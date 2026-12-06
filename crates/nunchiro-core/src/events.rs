@@ -45,9 +45,157 @@ pub struct Event {
     pub data: Option<serde_json::Value>,
 }
 
+const HOT_EVENTS: usize = 64;
+const FLUSH_EVENTS: usize = 32;
+
+struct ColdEvents {
+    first_id: u64,
+    last_id: u64,
+    count: usize,
+    skip: usize,
+    raw_len: usize,
+    compressed: bool,
+    data: Box<[u8]>,
+}
+impl ColdEvents {
+    fn from_batch(first_id: u64, last_id: u64, count: usize, raw: &[u8]) -> Self {
+        if raw.len() <= crate::replay::CHUNK_BYTES {
+            let comp = crate::replay::lz4_compress(raw);
+            if comp.len() < raw.len() {
+                return Self {
+                    first_id,
+                    last_id,
+                    count,
+                    skip: 0,
+                    raw_len: raw.len(),
+                    compressed: true,
+                    data: comp.into_boxed_slice(),
+                };
+            }
+        }
+        Self {
+            first_id,
+            last_id,
+            count,
+            skip: 0,
+            raw_len: raw.len(),
+            compressed: false,
+            data: raw.to_vec().into_boxed_slice(),
+        }
+    }
+    fn decode_since(&self, since: u64, out: &mut Vec<Event>) {
+        if self.last_id <= since {
+            return;
+        }
+        let decompressed;
+        let raw: &[u8] = if self.compressed {
+            decompressed = crate::replay::lz4_decompress(&self.data, self.raw_len);
+            &decompressed
+        } else {
+            &self.data
+        };
+        for line in raw
+            .split(|&b| b == b'\n')
+            .filter(|l| !l.is_empty())
+            .skip(self.skip)
+        {
+            if let Ok(event) = serde_json::from_slice::<Event>(line)
+                && event.id > since
+            {
+                out.push(event);
+            }
+        }
+    }
+}
+
 struct Log {
     next: u64,
-    ring: VecDeque<Event>,
+    cold: VecDeque<ColdEvents>,
+    cold_count: usize,
+    hot: VecDeque<Event>,
+}
+impl Log {
+    fn new(next: u64) -> Self {
+        Self {
+            next,
+            cold: VecDeque::new(),
+            cold_count: 0,
+            hot: VecDeque::with_capacity(HOT_EVENTS),
+        }
+    }
+    fn flush_hot(&mut self) {
+        let take = self.hot.len().min(FLUSH_EVENTS);
+        let mut raw = Vec::with_capacity(4096);
+        let mut line = Vec::with_capacity(256);
+        let (mut first_id, mut last_id, mut count) = (0u64, 0u64, 0usize);
+        for _ in 0..take {
+            let Some(e) = self.hot.pop_front() else {
+                break;
+            };
+            line.clear();
+            if serde_json::to_writer(&mut line, &e).is_err() {
+                continue;
+            }
+            line.push(b'\n');
+            if !raw.is_empty() && raw.len() + line.len() > crate::replay::CHUNK_BYTES {
+                self.cold
+                    .push_back(ColdEvents::from_batch(first_id, last_id, count, &raw));
+                self.cold_count += count;
+                raw.clear();
+                count = 0;
+            }
+            if count == 0 {
+                first_id = e.id;
+            }
+            last_id = e.id;
+            count += 1;
+            raw.extend_from_slice(&line);
+        }
+        if count > 0 {
+            self.cold
+                .push_back(ColdEvents::from_batch(first_id, last_id, count, &raw));
+            self.cold_count += count;
+        }
+    }
+    fn push_event(&mut self, event: Event) {
+        if self.hot.len() == HOT_EVENTS {
+            self.flush_hot();
+        }
+        self.hot.push_back(event);
+        while self.cold_count + self.hot.len() > CAPACITY {
+            if let Some(front) = self.cold.front_mut() {
+                front.skip += 1;
+                self.cold_count -= 1;
+                if front.skip >= front.count {
+                    self.cold.pop_front();
+                }
+            } else {
+                self.hot.pop_front();
+            }
+        }
+    }
+    fn oldest(&self) -> u64 {
+        self.cold
+            .front()
+            .map(|c| c.first_id + c.skip as u64)
+            .or_else(|| self.hot.front().map(|e| e.id))
+            .unwrap_or(self.next)
+    }
+    fn read(&self, since: Option<u64>) -> (Vec<Event>, u64, bool) {
+        let latest = self.next - 1;
+        let Some(since) = since else {
+            return (vec![], latest, false);
+        };
+        let gap = since > latest || since.saturating_add(1) < self.oldest();
+        let mut events = Vec::new();
+        if since < latest {
+            for batch in &self.cold {
+                batch.decode_since(since, &mut events);
+            }
+            events.extend(self.hot.iter().filter(|e| e.id > since).cloned());
+        }
+        (events, latest, gap)
+    }
 }
 
 // One core per process; per-core state (which sessions were seen) lives in `Seen`, owned by the registry.
@@ -57,10 +205,7 @@ fn with_log<T>(f: impl FnOnce(&mut Log) -> T) -> T {
     let mut log = LOG.lock().unwrap_or_else(|e| e.into_inner());
     // shortcut: ids start at the core's start time in µs, so a later core's ids are above an earlier one's unless the
     // wall clock went back; such a `since` then reads as inside the ring. Upgrade to a core epoch in the id if it bites.
-    f(log.get_or_insert_with(|| Log {
-        next: crate::queue::now_ms() * 1000,
-        ring: VecDeque::new(),
-    }))
+    f(log.get_or_insert_with(|| Log::new(crate::queue::now_ms() * 1000)))
 }
 
 /// Bytes of an event's `data` (as JSON) kept, so `CAPACITY` bounds the ring's memory too.
@@ -83,10 +228,7 @@ pub fn push(mut event: Event) {
         event.at = crate::queue::now_ms();
         log.next += 1;
         journal_append(&event); // under the ring's lock, so the journal's lines keep the ids' order
-        if log.ring.len() == CAPACITY {
-            log.ring.pop_front();
-        }
-        log.ring.push_back(event);
+        log.push_event(event);
     })
 }
 
@@ -347,16 +489,7 @@ pub fn history(home: &Path, days: i64) -> Vec<serde_json::Value> {
 /// `visible` runs after the log lock is released (it may touch the file system), so a slow reader never holds up a
 /// producer, a room write included.
 pub fn read(since: Option<u64>, visible: impl Fn(&Event) -> bool) -> (Vec<Event>, u64, bool) {
-    let (mut events, latest, gap) = with_log(|log| {
-        let latest = log.next - 1;
-        let Some(since) = since else {
-            return (vec![], latest, false);
-        };
-        let oldest = log.ring.front().map_or(log.next, |e| e.id);
-        let gap = since > latest || since + 1 < oldest;
-        let events: Vec<Event> = log.ring.iter().filter(|e| e.id > since).cloned().collect();
-        (events, latest, gap)
-    });
+    let (mut events, latest, gap) = with_log(|log| log.read(since));
     events.retain(|e| visible(e));
     (events, latest, gap)
 }
@@ -814,5 +947,38 @@ mod tests {
             worktree("created", Path::new(project), Path::new("/w"));
         }
         assert!(read(Some(start), mine).2);
+    }
+
+    #[test]
+    fn compressed_ring_keeps_capacity_events_with_bounded_memory() {
+        let mut log = Log::new(1_000);
+        let mut expected = Vec::with_capacity(CAPACITY + 100);
+        for k in 0..(CAPACITY + 100) {
+            let mut e = Event {
+                kind: "state".into(),
+                project: PathBuf::from("/tmp/soak-project"),
+                session: Some(format!("seat-{:02}", k % 5)),
+                label: Some(format!("soak-c{}", k % 5)),
+                state: Some(if k % 2 == 0 { "working" } else { "waiting" }.into()),
+                ..Event::default()
+            };
+            e.id = log.next;
+            e.at = 1_700_000_000_000 + k as u64 * 100;
+            log.next += 1;
+            expected.push(e.clone());
+            log.push_event(e);
+        }
+        let cold_bytes: usize = log.cold.iter().map(|c| c.data.len()).sum();
+        assert!(
+            cold_bytes <= 160 * 1024,
+            "compressed cold ring bytes {cold_bytes} exceeded 160 KiB"
+        );
+        let first_kept = expected[100].id;
+        let (events, latest, gap) = log.read(Some(first_kept - 1));
+        assert!(!gap);
+        assert_eq!(latest, expected.last().unwrap().id);
+        assert_eq!(events.len(), CAPACITY);
+        assert_eq!(events, &expected[100..]);
+        assert!(log.read(Some(first_kept - 2)).2);
     }
 }

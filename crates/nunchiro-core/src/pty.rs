@@ -18,7 +18,6 @@
 use crate::holder::frame::{self, read_frame, write_frame};
 use portable_pty::CommandBuilder;
 use std::{
-    collections::VecDeque,
     io::{Read, Write},
     os::fd::{AsRawFd, RawFd},
     os::unix::net::UnixStream,
@@ -106,99 +105,9 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-pub const REPLAY_BYTES: usize = 1024 * 1024;
 pub const INPUT_BYTES: usize = 64 * 1024;
-
-/// v1a-27: see `Pty::tail`.
-pub struct Tail(Arc<Mutex<Replay>>);
-impl Tail {
-    pub fn end(&self) -> u64 {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).end
-    }
-}
-
-#[derive(Default)]
-pub(crate) struct Replay {
-    bytes: VecDeque<u8>,
-    end: u64,
-}
-impl Replay {
-    pub(crate) fn push(&mut self, data: &[u8]) {
-        self.end += data.len() as u64;
-        // Room is made before the bytes go in and the buffer grows to `REPLAY_BYTES` at most, so a full ring holds
-        // 1 MiB of memory. Filled first and cut after, its buffer doubled past the bound (up to 2 MiB), and a ring
-        // writes through all of its buffer in time.
-        // The buffer is the bound from the first byte and room is made before bytes go in, so a ring holds 1 MiB of
-        // memory at most and a page of it counts only once written. Filled first and cut after, the buffer doubled
-        // on its way up (each step left its old buffer behind, used) and past the bound (up to 2 MiB), and a ring
-        // writes through all of its buffer in time.
-        let data = &data[data.len().saturating_sub(REPLAY_BYTES)..];
-        if self.bytes.capacity() < REPLAY_BYTES && !data.is_empty() {
-            self.bytes.reserve_exact(REPLAY_BYTES - self.bytes.len());
-        }
-        let excess = (self.bytes.len() + data.len()).saturating_sub(REPLAY_BYTES);
-        self.bytes.drain(..excess);
-        self.bytes.extend(data);
-    }
-    /// V2-1b: the ring's bytes and end cursor, as a holder hands them to a reattaching core.
-    pub(crate) fn parts(&self) -> (Vec<u8>, u64) {
-        (self.bytes.iter().copied().collect(), self.end)
-    }
-    pub(crate) fn from_parts(bytes: Vec<u8>, end: u64) -> Self {
-        let mut replay = Self {
-            bytes: bytes.into(),
-            end,
-        };
-        let excess = replay.bytes.len().saturating_sub(REPLAY_BYTES);
-        replay.bytes.drain(..excess);
-        replay
-    }
-    pub(crate) fn read_at_most(&self, after: u64, max: usize) -> Result<crate::api::Reply, String> {
-        if after > self.end {
-            return Err("output cursor is ahead of session".into());
-        }
-        let first = self.end - self.bytes.len() as u64;
-        let start = after.max(first);
-        Ok(crate::api::Reply::Output {
-            data: self
-                .bytes
-                .iter()
-                .skip((start - first) as usize)
-                .take(max)
-                .copied()
-                .collect(),
-            start,
-            end: self.end,
-            truncated: after < first,
-        })
-    }
-}
-
-/// v1a-40: a stopped session's replay restored from its scrollback file.
-pub struct Saved(Arc<Mutex<Replay>>);
-impl Saved {
-    pub fn new(bytes: Vec<u8>) -> Self {
-        // The file keeps no cursor: a full window had older output dropped, so it starts one byte in and a read
-        // from 0 reports `truncated`. shortcut: output of exactly REPLAY_BYTES with nothing dropped reads as
-        // truncated too; store the end cursor if a client ever needs cursors stable across a restart.
-        let dropped = (bytes.len() >= REPLAY_BYTES) as u64;
-        Self(Arc::new(Mutex::new(Replay {
-            end: bytes.len() as u64 + dropped,
-            bytes: bytes.into(),
-        })))
-    }
-    pub fn read(&self, after: u64) -> Result<crate::api::Reply, String> {
-        let r = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        r.read_at_most(after, usize::MAX)
-    }
-    pub fn tail(&self) -> Tail {
-        Tail(self.0.clone())
-    }
-    pub fn bytes(&self) -> Vec<u8> {
-        let r = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        r.bytes.iter().copied().collect()
-    }
-}
+pub(crate) use crate::replay::Replay;
+pub use crate::replay::{REPLAY_BYTES, Saved, Tail};
 
 /// V2-1b: what a reattach found.
 pub enum Attach {
@@ -690,7 +599,7 @@ impl Pty {
     /// v1a-40: the replay's bytes, copied under its mutex once.
     pub fn snapshot(&self) -> Vec<u8> {
         let r = self.replay.lock().unwrap_or_else(|e| e.into_inner());
-        r.bytes.iter().copied().collect()
+        r.parts().0
     }
     pub fn write(&mut self, data: &[u8]) -> Result<(), String> {
         if data.len() > INPUT_BYTES {
@@ -815,16 +724,16 @@ mod tests {
             sent.extend_from_slice(&chunk);
             replay.push(&chunk);
             assert!(
-                replay.bytes.capacity() <= REPLAY_BYTES,
+                replay.memory_bytes() <= REPLAY_BYTES,
                 "turn {turn}: the ring holds {} bytes of memory for its {REPLAY_BYTES}",
-                replay.bytes.capacity()
+                replay.memory_bytes()
             );
         }
         replay.push(&vec![b'z'; REPLAY_BYTES + 5]); // one read larger than the whole ring
         sent.extend_from_slice(&vec![b'z'; REPLAY_BYTES + 5]);
         replay.push(b"end");
         sent.extend_from_slice(b"end");
-        assert!(replay.bytes.capacity() <= REPLAY_BYTES);
+        assert!(replay.memory_bytes() <= REPLAY_BYTES);
         let (kept, end) = replay.parts();
         assert_eq!(end, sent.len() as u64);
         assert!(kept == sent[sent.len() - REPLAY_BYTES..]);

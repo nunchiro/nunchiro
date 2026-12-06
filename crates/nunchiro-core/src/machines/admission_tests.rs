@@ -411,6 +411,248 @@ fn durable_start_receipt_survives_sessions_save_and_reopen() {
 }
 
 #[test]
+fn stale_cross_epoch_receipt_fails_closed_until_closed_or_failed_and_never_collides_across_leads() {
+    let epoch1 = "11111111-1111-4111-8111-111111111111";
+    let epoch2 = "22222222-2222-4222-8222-222222222222";
+    let lead_a = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let lead_b = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+    let e1_a = crate::machines::forwarded_caller_id(epoch1, lead_a);
+    let e2_a = crate::machines::forwarded_caller_id(epoch2, lead_a);
+    let e2_b = crate::machines::forwarded_caller_id(epoch2, lead_b);
+    assert_eq!(crate::machines::caller_lead_id(&e1_a), Some(lead_a));
+    assert_eq!(crate::machines::caller_lead_id(&e2_a), Some(lead_a));
+    assert_eq!(crate::machines::caller_lead_id(&e2_b), Some(lead_b));
+    assert_eq!(crate::machines::caller_lead_id("not-a-uuid-lead"), None);
+    assert_eq!(crate::machines::caller_lead_id(&format!("{epoch1}-")), None);
+    assert_eq!(crate::machines::caller_lead_id(epoch1), None);
+
+    let dir = temp_dir("stale-rcpt");
+    let proj = dir.join("repo");
+    std::fs::create_dir_all(&proj).unwrap();
+    let session_json = serde_json::json!({
+        "version": 1,
+        "sessions": [{
+            "id": "old-epoch-worker",
+            "kind": "claude",
+            "project": proj,
+            "cwd": proj,
+            "label": "Worker",
+            "state": "resumable",
+            "agent_session_id": "conv-1",
+            "agent_version": null,
+            "untested": false,
+            "pid": null,
+            "parent": e1_a,
+            "start_receipt": "rcpt-cross-epoch-1",
+            "remote_worker": true
+        }]
+    });
+    std::fs::write(
+        dir.join("sessions.json"),
+        serde_json::to_vec_pretty(&session_json).unwrap(),
+    )
+    .unwrap();
+
+    let mut sessions = Sessions::open(&dir).unwrap();
+
+    // Resumable session under an old epoch is detected as stale for the same lead under a new epoch.
+    assert_eq!(
+        sessions
+            .find_stale_receipt_session(&e2_a, "rcpt-cross-epoch-1")
+            .as_deref(),
+        Some("old-epoch-worker")
+    );
+    // Same epoch is NOT stale (same-epoch receipt dedupe handles it).
+    assert_eq!(
+        sessions.find_stale_receipt_session(&e1_a, "rcpt-cross-epoch-1"),
+        None
+    );
+    // A different lead using the same receipt must NOT collide.
+    assert_eq!(
+        sessions.find_stale_receipt_session(&e2_b, "rcpt-cross-epoch-1"),
+        None
+    );
+    // Active (Running) and Exited (unclosed) sessions under an old epoch also fail closed.
+    sessions.set_state_for_test("old-epoch-worker", crate::api::SessionState::Running);
+    assert_eq!(
+        sessions
+            .find_stale_receipt_session(&e2_a, "rcpt-cross-epoch-1")
+            .as_deref(),
+        Some("old-epoch-worker")
+    );
+    sessions.set_state_for_test("old-epoch-worker", crate::api::SessionState::Exited);
+    assert_eq!(
+        sessions
+            .find_stale_receipt_session(&e2_a, "rcpt-cross-epoch-1")
+            .as_deref(),
+        Some("old-epoch-worker")
+    );
+    // Closed or Failed sessions under an old epoch allow a fresh start with the same receipt.
+    sessions.set_state_for_test("old-epoch-worker", crate::api::SessionState::Closed);
+    assert_eq!(
+        sessions.find_stale_receipt_session(&e2_a, "rcpt-cross-epoch-1"),
+        None
+    );
+    sessions.set_state_for_test("old-epoch-worker", crate::api::SessionState::Failed);
+    assert_eq!(
+        sessions.find_stale_receipt_session(&e2_a, "rcpt-cross-epoch-1"),
+        None
+    );
+}
+
+#[test]
+fn inflight_cross_epoch_receipt_claim_fails_closed_without_blocking_other_leads() {
+    let epoch1 = "11111111-1111-4111-8111-111111111111";
+    let epoch2 = "22222222-2222-4222-8222-222222222222";
+    let lead_a = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let lead_b = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+    let e1_a = crate::machines::forwarded_caller_id(epoch1, lead_a);
+    let e2_a = crate::machines::forwarded_caller_id(epoch2, lead_a);
+    let e2_b = crate::machines::forwarded_caller_id(epoch2, lead_b);
+    let rcpt = format!("r-inflight-{}", crate::store::new_id().unwrap());
+
+    let dir = temp_dir("inflight-stale");
+    let registry = Mutex::new(Sessions::open(&dir).unwrap());
+
+    // Simulate an in-flight slow worktree start from before origin restart: claimed in RECEIPTS,
+    // not yet committed to `sessions.entries`.
+    let mut old_claim = admission::ReceiptClaim::empty();
+    {
+        let sessions = registry.lock().unwrap();
+        let (_s, hit) = admission::claim_or_wait_receipt(
+            &registry,
+            sessions,
+            Some(e1_a.clone()),
+            rcpt.clone(),
+            &mut old_claim,
+        )
+        .unwrap();
+        assert!(hit.is_none());
+    }
+
+    // New-epoch retry for the SAME lead must fail closed with `start_receipt_stale:`.
+    let mut stale_claim = admission::ReceiptClaim::empty();
+    {
+        let sessions = registry.lock().unwrap();
+        let err = admission::claim_or_wait_receipt(
+            &registry,
+            sessions,
+            Some(e2_a.clone()),
+            rcpt.clone(),
+            &mut stale_claim,
+        )
+        .map(|(_, hit)| hit)
+        .expect_err("in-flight cross-epoch retry for the same lead must fail closed");
+        assert!(
+            err.contains("start_receipt_stale:"),
+            "expected start_receipt_stale:, got: {err}"
+        );
+    }
+
+    // A different lead using the same receipt string must NOT be blocked.
+    let mut other_lead_claim = admission::ReceiptClaim::empty();
+    {
+        let sessions = registry.lock().unwrap();
+        let (_s, hit) = admission::claim_or_wait_receipt(
+            &registry,
+            sessions,
+            Some(e2_b),
+            rcpt.clone(),
+            &mut other_lead_claim,
+        )
+        .expect("different lead must not be blocked by lead_a's in-flight claim");
+        assert!(hit.is_none());
+    }
+
+    // Once the old in-flight claim is released (e.g. prepare failed), lead_a can start fresh.
+    drop(old_claim);
+    let mut fresh_claim = admission::ReceiptClaim::empty();
+    {
+        let sessions = registry.lock().unwrap();
+        let (_s, hit) = admission::claim_or_wait_receipt(
+            &registry,
+            sessions,
+            Some(e2_a),
+            rcpt,
+            &mut fresh_claim,
+        )
+        .expect("after old in-flight claim drops, new-epoch retry should be allowed");
+        assert!(hit.is_none());
+    }
+}
+
+#[test]
+fn same_epoch_receipt_match_takes_precedence_over_cross_epoch_stale_check() {
+    let epoch1 = "11111111-1111-4111-8111-111111111111";
+    let epoch2 = "22222222-2222-4222-8222-222222222222";
+    let lead_a = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let e1_a = crate::machines::forwarded_caller_id(epoch1, lead_a);
+    let e2_a = crate::machines::forwarded_caller_id(epoch2, lead_a);
+
+    let dir = temp_dir("same-epoch-first");
+    let proj = dir.join("repo");
+    std::fs::create_dir_all(&proj).unwrap();
+    let session_json = serde_json::json!({
+        "version": 1,
+        "sessions": [
+            {
+                "id": "old-epoch-worker",
+                "kind": "claude",
+                "project": proj,
+                "cwd": proj,
+                "label": "Old",
+                "state": "resumable",
+                "agent_session_id": "conv-old",
+                "agent_version": null,
+                "untested": false,
+                "pid": null,
+                "parent": e1_a,
+                "start_receipt": "rcpt-same-epoch-wins",
+                "remote_worker": true
+            },
+            {
+                "id": "current-epoch-worker",
+                "kind": "claude",
+                "project": proj,
+                "cwd": proj,
+                "label": "Current",
+                "state": "resumable",
+                "agent_session_id": "conv-cur",
+                "agent_version": null,
+                "untested": false,
+                "pid": null,
+                "parent": e2_a,
+                "start_receipt": "rcpt-same-epoch-wins",
+                "remote_worker": true
+            }
+        ]
+    });
+    std::fs::write(
+        dir.join("sessions.json"),
+        serde_json::to_vec_pretty(&session_json).unwrap(),
+    )
+    .unwrap();
+
+    let registry = Mutex::new(Sessions::open(&dir).unwrap());
+    let mut claim = admission::ReceiptClaim::empty();
+    let sessions = registry.lock().unwrap();
+    let (_s, hit) = admission::claim_or_wait_receipt(
+        &registry,
+        sessions,
+        Some(e2_a),
+        "rcpt-same-epoch-wins".into(),
+        &mut claim,
+    )
+    .expect("same-epoch match must return the current-epoch session cleanly");
+    match hit {
+        Some(Reply::Started { session }) => assert_eq!(session.id, "current-epoch-worker"),
+        other => panic!("expected Started for current-epoch-worker, got: {other:?}"),
+    }
+}
+
+#[test]
 fn default_remote_start_routes_mapped_project_and_refuses_unmapped_without_fallback() {
     let dir = temp_dir("route");
     let local_proj = dir.join("local-repo");

@@ -646,12 +646,34 @@ const RECEIPTS_MAX: usize = 1024;
 // receipt with the session record if retries across restarts are needed.
 static RECEIPTS: Mutex<std::collections::VecDeque<(ReceiptKey, Option<String>)>> =
     Mutex::new(std::collections::VecDeque::new());
-/// `None`: the receipt is new and now claimed by this start. `Some(None)`: a start with it still runs.
-/// `Some(Some(id))`: it started session `id`.
-fn receipt_claim(key: &ReceiptKey) -> Option<Option<String>> {
+enum ClaimOutcome {
+    Claimed,
+    InFlight,
+    Started(String),
+    StaleInFlight,
+}
+fn receipt_claim(key: &ReceiptKey) -> ClaimOutcome {
     let mut receipts = RECEIPTS.lock().unwrap_or_else(|e| e.into_inner());
+    // Exact same-caller (same-epoch) match wins before cross-epoch stale check.
     if let Some((_, id)) = receipts.iter().find(|(k, _)| k == key) {
-        return Some(id.clone());
+        return match id {
+            Some(id) => ClaimOutcome::Started(id.clone()),
+            None => ClaimOutcome::InFlight,
+        };
+    }
+    // DF-01: fail closed if the same lead already has an in-flight start for this receipt under
+    // an earlier origin `remote_epoch` (e.g. a slow worktree prepare that has not committed yet).
+    if let Some(caller_id) = key.0.as_deref()
+        && let Some(lead) = crate::machines::caller_lead_id(caller_id)
+        && receipts.iter().any(|((other_caller, other_receipt), id)| {
+            id.is_none()
+                && other_receipt == &key.1
+                && other_caller.as_deref().is_some_and(|other| {
+                    other != caller_id && crate::machines::caller_lead_id(other) == Some(lead)
+                })
+        })
+    {
+        return ClaimOutcome::StaleInFlight;
     }
     if receipts.len() >= RECEIPTS_MAX {
         // Never drop a claim still starting: its retry would start a second session.
@@ -660,7 +682,7 @@ fn receipt_claim(key: &ReceiptKey) -> Option<Option<String>> {
         }
     }
     receipts.push_back((key.clone(), None));
-    None
+    ClaimOutcome::Claimed
 }
 /// A claimed receipt; dropped before `started`, it is released so a later retry starts again.
 pub(crate) struct ReceiptClaim(Option<ReceiptKey>);
@@ -698,21 +720,36 @@ pub(crate) fn claim_or_wait_receipt<'a>(
     String,
 > {
     check_receipt(&receipt)?;
+    // Exact same-epoch / same-caller match first so retries on the current epoch deduplicate cleanly.
     if let Some(existing) = sessions.find_session_by_receipt(caller_id.as_deref(), &receipt) {
         return Ok((
             sessions,
             Some(crate::api::Reply::Started { session: existing }),
         ));
     }
+    // DF-01: fail closed on a committed session from an earlier origin epoch before claiming.
+    if let Some(cid) = caller_id.as_deref()
+        && let Some(existing_id) = sessions.find_stale_receipt_session(cid, &receipt)
+    {
+        return Err(format!(
+            "start_receipt_stale: this receipt already started session {existing_id} before the origin core restarted; close that session or use a new receipt"
+        ));
+    }
     let key = (caller_id, receipt);
     let until = std::time::Instant::now() + RECEIPT_WAIT;
     loop {
         match receipt_claim(&key) {
-            None => {
+            ClaimOutcome::Claimed => {
                 claim.0 = Some(key);
                 return Ok((sessions, None));
             }
-            Some(Some(id)) => {
+            ClaimOutcome::StaleInFlight => {
+                return Err(
+                    "start_receipt_stale: this receipt is already starting from before the origin core restarted; wait for it to finish and close that session, or use a new receipt"
+                        .into(),
+                );
+            }
+            ClaimOutcome::Started(id) => {
                 let reply =
                     sessions
                         .handle(crate::api::Request::AgentGet { id })
@@ -724,14 +761,14 @@ pub(crate) fn claim_or_wait_receipt<'a>(
                         })?;
                 return Ok((sessions, Some(reply)));
             }
-            Some(None) if std::time::Instant::now() < until => {
+            ClaimOutcome::InFlight if std::time::Instant::now() < until => {
                 drop(sessions);
                 std::thread::sleep(Duration::from_millis(50));
                 sessions = registry
                     .lock()
                     .map_err(|_| "session registry unavailable")?;
             }
-            Some(None) => {
+            ClaimOutcome::InFlight => {
                 return Err("start_receipt_busy: a start with this receipt still runs".into());
             }
         }

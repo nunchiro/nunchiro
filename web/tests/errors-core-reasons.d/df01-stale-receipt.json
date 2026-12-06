@@ -1,0 +1,4 @@
+{
+  "start_receipt_stale: this receipt already started session {} before the origin core restarted; close that session or use a new receipt": "agent: forwarded remote start with a session caller receipt; window requests never send Request::Forwarded",
+  "start_receipt_stale: this receipt is already starting from before the origin core restarted; wait for it to finish and close that session, or use a new receipt": "agent: forwarded remote start with a session caller receipt while an earlier epoch start is in flight; window requests never send Request::Forwarded"
+}

@@ -127,6 +127,29 @@ impl Sessions {
             })
             .map(|e| e.meta.clone())
     }
+    /// DF-01: find an unclosed, non-failed local session started with `receipt` by the same lead
+    /// under an earlier origin `remote_epoch`.
+    pub(crate) fn find_stale_receipt_session(
+        &self,
+        caller_id: &str,
+        receipt: &str,
+    ) -> Option<String> {
+        let lead = crate::machines::caller_lead_id(caller_id)?;
+        self.entries
+            .values()
+            .find(|e| {
+                e.meta.machine.is_none()
+                    && e.meta.start_receipt.as_deref() == Some(receipt)
+                    // Closed sessions were explicitly ended; Failed sessions (including an ACP
+                    // worker that failed later) are already stopped, so permitting a fresh start
+                    // with the same receipt is intentional.
+                    && !matches!(e.meta.state, SessionState::Closed | SessionState::Failed)
+                    && e.meta.parent.as_deref().is_some_and(|parent| {
+                        parent != caller_id && crate::machines::caller_lead_id(parent) == Some(lead)
+                    })
+            })
+            .map(|e| e.meta.id.clone())
+    }
     /// SET-2: persist receipt and remote-worker marker on a newly started session.
     pub(crate) fn mark_started_receipt(
         &mut self,
@@ -190,6 +213,12 @@ impl Sessions {
     #[cfg(test)]
     pub(crate) fn mark_remote_grant_for_test(&mut self, id: &str) {
         self.grants.remote.insert(id.to_string());
+    }
+    #[cfg(test)]
+    pub(crate) fn set_state_for_test(&mut self, id: &str, state: SessionState) {
+        if let Some(entry) = self.entries.get_mut(id) {
+            entry.meta.state = state;
+        }
     }
     pub(crate) fn is_remote_session(&self, id: &str) -> bool {
         self.grants.remote.contains(id)
@@ -615,7 +644,7 @@ impl Sessions {
         };
         let forwarded = Request::Forwarded {
             caller: crate::machines::Caller {
-                id: format!("{}-{}", self.remote_epoch, caller.id),
+                id: crate::machines::forwarded_caller_id(&self.remote_epoch, &caller.id),
                 project,
                 // v1a-06; below Full access its children's permission questions go to the owner.
                 permission_answers: access == crate::machines::MachineAccess::FullAccess

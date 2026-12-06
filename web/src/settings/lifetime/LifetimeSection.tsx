@@ -28,8 +28,9 @@ const DEFAULT_LIFETIME: LifetimeValues['lifetime'] = 'keep_running';
 type T = (key: Key, args?: Record<string, string | number>) => string;
 
 export function LifetimeSection({ core, t, part }: { core: CoreClient; t: T; part: 'general' | 'history' }) {
-  const { isRemote, machineReadOnly } = useScope();
+  const { isRemote, machineReadOnly, localCore } = useScope();
   const [values, setValues] = useState<LifetimeValues | null>(null);
+  const [localStartAtLogin, setLocalStartAtLogin] = useState<boolean | null>(null);
   const [error, setError] = useState('');
   const [askClose, setAskClose] = useFeatureSetting(ASK_CLOSE_RUNNING);
   const apply = async (patch: Patch) => {
@@ -52,6 +53,20 @@ export function LifetimeSection({ core, t, part }: { core: CoreClient; t: T; par
     core.request({ op: 'quit_settings' }).then((r) => (setValues((r as { settings: LifetimeValues }).settings), setError('')), (e) => setError(rawError(e)));
   };
   useEffect(load, [core]);
+  useEffect(() => {
+    if (part !== 'general' || !isRemote || !localCore) {
+      setLocalStartAtLogin(null);
+      return;
+    }
+    let live = true;
+    localCore.request({ op: 'quit_settings' }).then(
+      (r) => live && setLocalStartAtLogin(!!(r as { settings: LifetimeValues }).settings.start_at_login),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [part, isRemote, localCore]);
 
   // Ticket 250 (final draft): General shows when agents end, start at login and keep awake; D1 moves Terminal History into
   // a card on the Terminal page. Same values, one core request per page (the hook switch moved to 스킬·훅, features/extensions.tsx, ticket 391).
@@ -75,6 +90,7 @@ export function LifetimeSection({ core, t, part }: { core: CoreClient; t: T; par
     );
   }
 
+  const startAtLogin = isRemote ? (localStartAtLogin ?? false) : !!values?.start_at_login;
   const rows = !values ? null : (
     <>
       <Row
@@ -97,7 +113,7 @@ export function LifetimeSection({ core, t, part }: { core: CoreClient; t: T; par
           />
         }
       />
-      <Row label={t('settings.row.startAtLogin')} desc={t('settings.row.startAtLoginDesc')} chip={isRemote ? <span className="sbar-local-tag">{t('settings.scope.thisMac')}</span> : undefined} reset={!isRemote && <Reset t={t} label={t('settings.row.startAtLogin')} show={values.start_at_login} run={() => void apply({ start_at_login: false })} />} control={<Switch setting="startAtLogin" label={t('settings.row.startAtLogin')} checked={values.start_at_login} disabled={isRemote || machineReadOnly} onChange={(v) => void apply({ start_at_login: v })} />} />
+      <Row label={t('settings.row.startAtLogin')} desc={t('settings.row.startAtLoginDesc')} chip={isRemote ? <span className="sbar-local-tag">{t('settings.scope.thisMac')}</span> : undefined} reset={!isRemote && <Reset t={t} label={t('settings.row.startAtLogin')} show={startAtLogin} run={() => void apply({ start_at_login: false })} />} control={<Switch setting="startAtLogin" label={t('settings.row.startAtLogin')} checked={startAtLogin} disabled={isRemote || machineReadOnly} onChange={(v) => void apply({ start_at_login: v })} />} />
       <Row label={t('lifetime.keepAwake')} desc={t('lifetime.keepAwakeHint')} reset={!machineReadOnly && <Reset t={t} label={t('lifetime.keepAwake')} show={values.keep_awake} run={() => void apply({ keep_awake: false })} />} control={<Switch setting="keepAwake" label={t('lifetime.keepAwake')} checked={values.keep_awake} disabled={machineReadOnly} onChange={(v) => void apply({ keep_awake: v })} />} />
       <Row label={t('closeAsk.row')} desc={t('closeAsk.rowDesc', { key: keyText('tab.close') })} chip={isRemote ? <span className="sbar-local-tag">{t('settings.scope.thisMac')}</span> : undefined} reset={!isRemote && <Reset t={t} label={t('closeAsk.row')} show={askClose !== false} run={() => setAskClose(false)} />} control={<Switch setting="confirmCloseRunning" label={t('closeAsk.row')} checked={askClose} disabled={isRemote} onChange={setAskClose} />} />
     </>

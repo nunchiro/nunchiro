@@ -31,7 +31,7 @@ import { blockers, quoted, runningOn, shownSigned, usageAsk, type AgentPermissio
 import { renameAccount } from './rename';
 import { AGENTS_OFF, legacyChoice, NEW_DEFAULTS, type AgentCli } from '../agents/newDefaults';
 import { useFeatureSetting } from '../useFeatureSetting';
-import { checkOnOpen, checkOwn, ownLogin, sessionEnded, useOwnChecks, withOwnChecks } from './ownCheck';
+import { checkOnOpen, checkOwn, getOwnChecks, LOCAL_SCOPE, ownLogin, sessionEnded, useOwnChecks, withOwnChecks } from './ownCheck';
 import { NewSessionsCard, defaultAgentSummary } from './defaults';
 import type { AddForm } from './rows';
 import { ADD_ID, ProviderSplit } from './ProviderSplit';
@@ -143,7 +143,8 @@ export function AccountsPage({
   const [, setEnded] = useState(0); // redraws when `loginEnded` changes
   const [agentsOff] = useFeatureSetting(AGENTS_OFF);
   const [defaultAgent] = useFeatureSetting(DEFAULT_AGENT);
-  const { isRemote } = useScope();
+  const { isRemote, machine: scopeMachine } = useScope();
+  const scopeKey = isRemote ? scopeMachine : LOCAL_SCOPE;
   const [newDefaults] = useFeatureSetting(NEW_DEFAULTS);
 
   // Ticket 391: while an old stored permission is being moved into the core (features/new-session-defaults.tsx), the core's
@@ -216,7 +217,7 @@ export function AccountsPage({
     readAgents().then(
       (r) => {
         // Accounts probe 11-10: opening the page checks each found agent's "Your own" not known yet or older than a minute.
-        if (!cancelled) checkOnOpen(core, r.terminal.filter((a) => a.found).map((a) => a.agent));
+        if (!cancelled) checkOnOpen(core, r.terminal.filter((a) => a.found).map((a) => a.agent), scopeKey);
         setOpening(false);
         const queued = accountsAsk.row;
         accountsAsk.row = '';
@@ -229,7 +230,7 @@ export function AccountsPage({
       cancelled = true;
       clearInterval(age);
     };
-  }, [accountsRead, readAgents]);
+  }, [accountsRead, core, readAgents, scopeKey]);
 
   // Ticket 391: a later ask (the AGENTS event while the page is open) selects its agent; before the first read it waits.
   const read = useRef(false);
@@ -261,7 +262,8 @@ export function AccountsPage({
 
   const [usage, setUsage] = useState<AccountUsage[] | null>(null);
   const [polled, setSessions] = useState<Session[]>([]);
-  const sessions = live ?? polled;
+  const allSessions = live ?? polled;
+  const sessions = allSessions.filter((s) => (isRemote ? s.machine === scopeMachine : !s.machine));
   // Ticket 358: a just-started ACP agent reports its models after the page read the list; re-read when that happens.
   const acpReported = sessions.filter((s) => s.kind === 'acp' && (s as WithLog).model).map((s) => s.id).join();
   const reportedRead = useRef(acpReported);
@@ -282,14 +284,14 @@ export function AccountsPage({
     busy.current = true;
     try {
       if (!isRemote) void snapshot().catch(() => {});
-      setAccounts(withOwnChecks((await core.accounts()).accounts));
+      setAccounts(withOwnChecks((await core.accounts()).accounts, getOwnChecks(scopeKey)));
       setError('');
     } catch (e) {
       setError(rawError(e));
     } finally {
       busy.current = false;
     }
-  }, [core, isRemote, snapshot]);
+  }, [core, isRemote, scopeKey, snapshot]);
 
   // The totals read transcript files, so they have their own request: a slow count never holds the sign-in list.
   const counting = useRef(false);
@@ -322,21 +324,22 @@ export function AccountsPage({
     };
   }, [refresh, count]);
 
-  const checks = useOwnChecks();
+  const checks = useOwnChecks(scopeKey);
   const [opening, setOpening] = useState(true);
   const checking = (agent: AccountAgent) => !!checks[agent]?.running || (opening && !checks[agent]?.done);
   const checked = (agent: AccountAgent) => !!checks[agent]?.done;
   const drawn = accounts && withOwnChecks(accounts, checks);
   useMarkProviderReady(
-    (!!terminal && !!drawn && terminal.some((f) => f.found && drawn.some((a) => a.agent === f.agent && shownSigned(sessions, a) === 'yes'))) ||
-      rows.some((r) => r.acp && r.found_path && r.source !== 'service' && r.state === 'approved'),
+    !isRemote &&
+      ((!!terminal && !!drawn && terminal.some((f) => f.found && drawn.some((a) => a.agent === f.agent && shownSigned(sessions, a) === 'yes'))) ||
+        rows.some((r) => r.acp && r.found_path && r.source !== 'service' && r.state === 'approved')),
   );
   const [checkError, setCheckError] = useState<Partial<Record<AccountAgent, string>>>({});
   const check = async (agent: AccountAgent) => {
     setError('');
     setCheckError((m) => ({ ...m, [agent]: '' }));
     try {
-      return (await checkOwn(core, agent, true)) ?? undefined;
+      return (await checkOwn(core, agent, true, scopeKey)) ?? undefined;
     } catch (e) {
       const why = rawError(e);
       setError(why);

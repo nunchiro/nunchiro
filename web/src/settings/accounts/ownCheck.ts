@@ -2,12 +2,13 @@
 // the two pages never state one fact differently. Opening either page checks every found agent whose state is not known
 // yet or is older than FRESH_MS; nothing re-checks while a page stays open, and "Check" or "Check again" forces one.
 import { useSyncExternalStore } from 'react';
-import type { Account, AccountAgent, CoreClient } from '../../api';
+import { ScopeCancelledError, type Account, type AccountAgent, type CoreClient } from '../../api';
 import { openSession } from '../../tree';
 import type { Session } from '../../types';
 
 /** The page's freshness rule: the "Checked just now" line's minute (`ageText`), the core's `OWN_CHECK_EVERY` too. */
 export const FRESH_MS = 60_000;
+export const LOCAL_SCOPE = '\0local';
 
 export interface OwnCheck {
   /** The last answer; null before one came back, or when the request itself failed. */
@@ -33,40 +34,66 @@ export type OwnChecks = Partial<Record<AccountAgent, OwnCheck>>;
 export const RE_ASKS = 5;
 export const RE_ASK_MS = 5_000;
 
-let checks: OwnChecks = {};
-const running = new Map<AccountAgent, Promise<Account | null>>();
+type RunningCheck = { core: CoreClient; promise: Promise<Account | null> };
+const EMPTY_CHECKS: OwnChecks = {};
+const checksByScope = new Map<string, OwnChecks>();
+const runningByScope = new Map<string, Map<AccountAgent, RunningCheck>>();
 const listeners = new Set<() => void>();
-const set = (agent: AccountAgent, next: OwnCheck) => {
-  checks = { ...checks, [agent]: next };
+
+const scopeOf = (core: CoreClient, scopeKey?: string) => scopeKey || core.scopeMachine || LOCAL_SCOPE;
+export const getOwnChecks = (scopeKey = LOCAL_SCOPE): OwnChecks => checksByScope.get(scopeKey) ?? EMPTY_CHECKS;
+const runningFor = (scopeKey: string) => {
+  let map = runningByScope.get(scopeKey);
+  if (!map) runningByScope.set(scopeKey, (map = new Map()));
+  return map;
+};
+const set = (scopeKey: string, agent: AccountAgent, next: OwnCheck) => {
+  const prev = checksByScope.get(scopeKey) ?? EMPTY_CHECKS;
+  checksByScope.set(scopeKey, { ...prev, [agent]: next });
   for (const l of listeners) l();
 };
 
-/** Checks `agent`'s "Your own" unless a check is running (its answer is shared) or, without `force`, one came back
- *  within FRESH_MS. Rejects when the request failed; the state then reads "Couldn't check". */
-export function checkOwn(core: CoreClient, agent: AccountAgent, force = false): Promise<Account | null> {
+/** Clears all scoped own-check caches and in-flight entries (primarily for tests). */
+export function resetOwnChecks() {
+  checksByScope.clear();
+  runningByScope.clear();
+  for (const l of listeners) l();
+}
+
+/** Checks `agent`'s "Your own" unless a check is running on the same `core` (its answer is shared) or, without `force`,
+ *  one came back within FRESH_MS for the same scope. Rejects when the request failed; the state then reads "Couldn't check". */
+export function checkOwn(core: CoreClient, agent: AccountAgent, force = false, scopeKey?: string): Promise<Account | null> {
+  const scope = scopeOf(core, scopeKey);
+  const running = runningFor(scope);
   const now = running.get(agent);
-  if (now) return now;
-  const last = checks[agent];
+  if (now && now.core === core) return now.promise;
+  const last = getOwnChecks(scope)[agent];
   if (!force && last?.done && last.account && Date.now() - last.at < FRESH_MS) return Promise.resolve(last.account);
-  set(agent, { account: last?.account ?? null, done: last?.done ?? false, at: last?.at ?? 0, running: true, forced: last?.forced ?? false });
+  set(scope, agent, { account: last?.account ?? null, done: last?.done ?? false, at: last?.at ?? 0, running: true, forced: last?.forced ?? false });
   const asked = ask(core, agent, force).then(
     (account) => {
+      if (runningByScope.get(scope)?.get(agent)?.promise !== asked) return account;
       running.delete(agent);
       // The page closed while the check was still queued: no answer, so the state is as before this check.
       if (!account) {
-        set(agent, { ...(last ?? { account: null, done: false, at: 0, forced: false }), running: false });
+        set(scope, agent, { ...(last ?? { account: null, done: false, at: 0, forced: false }), running: false });
         return last?.account ?? null;
       }
-      set(agent, { account, done: true, at: Date.now(), running: false, forced: force });
+      set(scope, agent, { account, done: true, at: Date.now(), running: false, forced: force });
       return account;
     },
     (e: unknown) => {
+      if (runningByScope.get(scope)?.get(agent)?.promise !== asked) throw e;
       running.delete(agent);
-      set(agent, { account: null, done: true, at: Date.now(), running: false, forced: force });
+      if (e instanceof ScopeCancelledError) {
+        set(scope, agent, { ...(last ?? { account: null, done: false, at: 0, forced: false }), running: false });
+        throw e;
+      }
+      set(scope, agent, { account: null, done: true, at: Date.now(), running: false, forced: force });
       throw e;
     },
   );
-  running.set(agent, asked);
+  running.set(agent, { core, promise: asked });
   return asked;
 }
 
@@ -83,17 +110,17 @@ async function ask(core: CoreClient, agent: AccountAgent, force: boolean): Promi
 }
 
 /** What a page opening does: every found agent not known yet, or known for longer than FRESH_MS, is checked once. */
-export function checkOnOpen(core: CoreClient, agents: AccountAgent[]) {
-  for (const agent of agents) void checkOwn(core, agent).catch(() => {});
+export function checkOnOpen(core: CoreClient, agents: AccountAgent[], scopeKey?: string) {
+  for (const agent of agents) void checkOwn(core, agent, false, scopeKey).catch(() => {});
 }
 
 const subscribe = (l: () => void) => (listeners.add(l), () => void listeners.delete(l));
-/** The window's checks; a page re-renders when one starts or comes back. */
-export const useOwnChecks = () => useSyncExternalStore(subscribe, () => checks);
+/** The window's checks for `scopeKey` (defaults to This Mac); a page re-renders when one starts or comes back. */
+export const useOwnChecks = (scopeKey = LOCAL_SCOPE) => useSyncExternalStore(subscribe, () => getOwnChecks(scopeKey));
 
 /** `list` with each "Your own" row as this window's last answer for it, once that came back (the list's own row is the core's
  *  last check, `unknown` while one runs); the row keeps the list's default marks. */
-export function withOwnChecks(list: Account[], now: OwnChecks = checks): Account[] {
+export function withOwnChecks(list: Account[], now: OwnChecks = getOwnChecks(LOCAL_SCOPE)): Account[] {
   const next = list.map((a) => {
     const got = a.default && now[a.agent]?.done && !now[a.agent]?.running ? now[a.agent]?.account : null;
     return got && (got.signed_in !== a.signed_in || got.plan !== a.plan) ? { ...got, label: a.label, session_default: a.session_default, fell_back: a.fell_back } : a;

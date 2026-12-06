@@ -4,8 +4,10 @@ import { LANGUAGES, resolveLanguage, type T } from '../../i18n';
 import { DEFAULTS, type Settings } from '../../settings';
 import { Reset, Row, Select } from '../shell/Row';
 import { PageSummary } from '../shell/PageActions';
+import { useScope } from '../shell/scope';
 
 export function LanguagePicker({ t, settings, update }: { t: T; settings: Settings; update: (patch: Partial<Settings>) => void }) {
+  const { isRemote } = useScope();
   // Look 1117 v11-A-S3-3: the hint explains System, so it shows only while System is picked.
   const system = settings.language === 'system';
   const nameOf = (id: string) => LANGUAGES.find((l) => l.id === id)?.name ?? `${t('language.system')} (${LANGUAGES.find((l) => l.id === resolveLanguage('system', navigator.language))!.name})`;
@@ -14,6 +16,7 @@ export function LanguagePicker({ t, settings, update }: { t: T; settings: Settin
     <PageSummary parts={[[t('summary.language'), nameOf(settings.language)]]} />
     <Row
       label={t('settings.row.language')}
+      chip={isRemote ? <span className="sbar-local-tag">{t('settings.scope.thisMac')}</span> : undefined}
       desc={system && <span id="language-note">{t('settings.row.languageDesc')}</span>}
       reset={<Reset t={t} label={t('settings.row.language')} show={settings.language !== DEFAULTS.language} run={() => update({ language: DEFAULTS.language })} />}
       control={

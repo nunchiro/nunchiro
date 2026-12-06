@@ -98,9 +98,12 @@ class Poll {
   };
 }
 const polls = new WeakMap<ApprovalCore, Poll>();
-export function useWidgetList(core: ApprovalCore) {
-  let poll = polls.get(core);
-  if (!poll) polls.set(core, (poll = new Poll(core)));
-  const list = useSyncExternalStore(poll.subscribe, poll.snapshot);
-  return { list, error: poll.error, refresh: poll.refresh };
+const noopSubscribe = () => () => {};
+const nullSnapshot = () => null;
+const noopRefresh = () => {};
+export function useWidgetList(core: ApprovalCore | null) {
+  let poll = core ? polls.get(core) : undefined;
+  if (core && !poll) polls.set(core, (poll = new Poll(core)));
+  const list = useSyncExternalStore(poll ? poll.subscribe : noopSubscribe, poll ? poll.snapshot : nullSnapshot);
+  return { list, error: poll?.error ?? '', refresh: poll?.refresh ?? noopRefresh };
 }

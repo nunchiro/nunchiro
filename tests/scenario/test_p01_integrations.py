@@ -657,6 +657,14 @@ class RemoteRunner(unittest.TestCase):
         self.assertIn("close", row["evidence"])
         self.assertEqual(events[-1], ("stop",))
 
+    def test_window_auth_refusal_hints_debug_build(self):
+        def refused(_req):
+            raise RuntimeError("operation not granted")
+        events = []
+        row = self.runner(fake_core(events), files=refused)("mini", "/srv/app", "20261203T000000")
+        self.assertEqual(row["status"], "no", row)
+        self.assertIn("debug build", row["evidence"])
+
     def test_no_build_is_a_skip(self):
         self.args.nunchiro = os.path.join(self.tmp.name, "absent")
         row = self.runner(fake_core(self.events))("mini", "/srv/app", "20261203T000000")

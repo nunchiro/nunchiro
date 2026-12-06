@@ -8,6 +8,7 @@ output text is logged. gh and glab writes are refused unless a write repository 
 first (-R, --repo or a link into it), and no later flag or link can name another one. The wrapper runs this file with
 `--wrap`, under `python -I`: keep the module-level imports standard."""
 import base64
+import fcntl
 import json
 import os
 import re
@@ -249,7 +250,12 @@ def shape(data):
 
 def _append(log, record):
     with open(log, "a", encoding="utf-8") as f:
-        f.write(json.dumps(record) + "\n")
+        fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+        try:
+            f.write(json.dumps(record) + "\n")
+            f.flush()
+        finally:
+            fcntl.flock(f.fileno(), fcntl.LOCK_UN)
 
 
 def invocations(log):
@@ -303,8 +309,14 @@ def wrap(config, tool, args):
         print(f"p01 pass-through: {tool} did not start: {e.strerror}", file=sys.stderr)
         done(127)
         return 127
+    def forward_signal(number, _frame):
+        try:
+            child.send_signal(number)
+        except ProcessLookupError:
+            pass
+
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        signal.signal(sig, lambda number, _frame: child.send_signal(number))
+        signal.signal(sig, forward_signal)
     head, size = bytearray(), 0
     while chunk := os.read(child.stdout.fileno(), 65536):  # as it comes: the ssh channel is a live stream
         size += len(chunk)
@@ -491,7 +503,7 @@ class CoreProcess:
         return r.stdout
 
     def call(self, request):
-        token = (self.home / "core.token").read_text()
+        token = (self.home / "core.token").read_text().strip()
         with socket.socket(socket.AF_UNIX) as s:
             s.settimeout(60)
             s.connect(str(self.home / "core.sock"))

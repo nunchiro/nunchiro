@@ -476,23 +476,24 @@ def core_bt7(core, a):
     core.watch_failing_checks(repo, project)
 
     def reads():
-        return [r for r in ran(core.receipts(since), "gh", "pr", "list", "--repo", repo)
-                if real_core.CHECKS_FIELDS in r["argv"]]
+        return [(i, r) for i, r in enumerate(core.receipts(since), start=since)
+                if ran([r], "gh", "pr", "list", "--repo", repo) and real_core.CHECKS_FIELDS in r["argv"]]
     first = real_core.wait(reads, FIRST_READ, 1) or []
-    failing = bool(first) and first[0]["shape"] not in ("empty", "json-array(0)")
+    failing = bool(first) and first[0][1]["shape"] not in ("empty", "json-array(0)")
     good = view["number"] == int(number) and view["checks"] == "fail" and bool(names) and failing
     said = (f"core pr_view of {repo} #{number}: checks {view['checks']!r}, failing {names[:8]}; the checks_failed "
-            f"trigger's read through gh answered {first[0]['shape'] if first else 'nothing'}")
+            f"trigger's read through gh answered {first[0][1]['shape'] if first else 'nothing'}")
     read = proven(core, since, good, said, [("gh", "pr", "view", a.bt7), ("gh", "pr", "list", "--repo", repo)])
     if read["status"] != "yes":
         return {"BT7-read": read, "BT7": row("skip", "BT7-read did not pass, so no fire was awaited")}
+    since_fire = first[0][0] + 1
     fired = a.bt7_wait and real_core.wait(lambda: "waiting for your yes" in core.trigger_last(), a.bt7_wait, 5)
     if not fired:
         why = (f"no new failing check on {repo} within {a.bt7_wait}s" if a.bt7_wait else
                "no --bt7-wait given, so no fire was awaited")
         return {"BT7-read": read, "BT7": row("skip", f"{why}; what failed before the first read fires nothing")}
     said = f"the checks_failed trigger on {repo} fired on a new failing check: a card waits for the owner's yes"
-    return {"BT7-read": read, "BT7": proven(core, since, True, said, [("gh", "pr", "list", "--repo", repo)])}
+    return {"BT7-read": read, "BT7": proven(core, since_fire, True, said, [("gh", "pr", "list", "--repo", repo)])}
 
 
 def core_reads(a, which, core_cls=real_core.RealCore):
@@ -825,8 +826,10 @@ def remote_runner(a, core_cls, ok, root):
             result = check_remote(files, run_cmd_ssh, machine, remote_project, session_id, stamp)
         except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as e:
             # ValueError: json.JSONDecodeError too; SubprocessError: Core.run() timeouts
+            hint = (" (a release build gives its window socket only to the app: pass a debug build as --nunchiro)"
+                    if "operation not granted" in str(e) else "")
             result = row("no", f"M1: could not set up or finish the remote session on {machine}: "
-                               f"{type(e).__name__}: {e}")
+                               f"{type(e).__name__}: {e}{hint}")
         finally:
             try:
                 if local is not None and session_id:

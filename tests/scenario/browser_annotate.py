@@ -50,9 +50,7 @@ browser_site.PROBES["/annotate-tamper"] = f"<!doctype html><title>Shop</title>{T
 
 def main():
     app, cli = sys.argv[1:3]
-    os.environ["NUNCHIRO_BROWSER_TEST_HUMAN"] = "1"  # WP3's hook plays the owner's hands
-    os.environ["NUNCHIRO_ANNOTATE_TEST"] = "1"  # Lab copies the environment when it starts the app
-    lab = Lab(app, cli)
+    lab = Lab(app, cli, {"NUNCHIRO_BROWSER_TEST_HUMAN": "1", "NUNCHIRO_ANNOTATE_TEST": "1"})
     checks = {}
 
     def check(name, ok, detail=""):

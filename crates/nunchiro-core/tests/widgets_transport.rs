@@ -20,16 +20,28 @@ impl Core {
         let home = home::short(&format!("wt-{tag}"));
         fs::write(home.join("settings.json"), settings).unwrap();
         let path = home.clone();
-        let task = thread::spawn(move || server::serve_recording(&path));
+        let mut core = Self {
+            home,
+            task: Some(thread::spawn(move || server::serve_recording(&path))),
+        };
         let start = Instant::now();
-        while !home.join("core.sock").exists() {
-            assert!(start.elapsed() < Duration::from_secs(30));
+        while !matches!(
+            server::call(&core.home, Request::Snapshot),
+            Ok(Reply::Snapshot { .. })
+        ) {
+            if core.task.as_ref().unwrap().is_finished() {
+                panic!(
+                    "core failed: {:?}",
+                    core.task.take().unwrap().join().unwrap()
+                );
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(30),
+                "core did not become ready"
+            );
             thread::sleep(Duration::from_millis(10));
         }
-        Self {
-            home,
-            task: Some(task),
-        }
+        core
     }
     fn owner(&self, request: Request) -> Response {
         raw(

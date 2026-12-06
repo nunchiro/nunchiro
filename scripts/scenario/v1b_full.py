@@ -60,9 +60,11 @@ TRUST = ".claude.json:trust:"
 # app's managed app-server daemon) flips it whenever one of them starts (seen 2026-12-01: 49 files born in one second).
 # The Claude desktop app's synced skills (.claude/skills/synced/<account>_<org>/...): the app rewrites them and their
 # manifest.json when the account's skills change, whatever runs on the Mac (seen 2026-12-02: 8 files of the bundled
-# docx, pptx and xlsx skills changed during a 4 h soak; owner ruling of that day). A file there that names one of
-# ours stays a problem, and .claude/skills beside it is the user's own.
-FOREIGN_PATHS = (".codex/skills/.system", ".claude/skills/synced")
+# docx, pptx and xlsx skills changed during a 4 h soak; owner ruling of that day).
+# Claude Code's skill sync trash (.claude/skills/.trash/<ts>-<pid>-<hash>/...): Claude Code moves replaced synced
+# skills into this folder at start (seen 2026-12-06: 27 files moved during accuracy.py; owner ruling of that day).
+# A file there that names one of ours stays a problem, and .claude/skills beside it is the user's own.
+FOREIGN_PATHS = (".codex/skills/.system", ".claude/skills/synced", ".claude/skills/.trash")
 
 
 def foreign_line(line, ours, home=lib.HOME):
@@ -156,7 +158,7 @@ def manifest_diff(before, after, ours, home=lib.HOME):
         elif os.path.basename(k) == "config.toml":
             foreign.append(f"{k} {what} (diffed by the v1a guard: a change naming our paths or trust is a problem there)")
         elif foreign_line(f"{k} {what}", ours, home):
-            foreign.append(f"{k} {what} (another program's own skills: Codex's bundled ones or the Claude desktop app's synced ones)")
+            foreign.append(f"{k} {what} (another program's own skills: Codex's bundled ones or Claude's synced/trashed ones)")
         else:
             problems.append(f"{k} {what}")
     return problems, foreign

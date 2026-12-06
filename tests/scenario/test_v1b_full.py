@@ -270,6 +270,28 @@ class ForeignWriters(Home):
         self.assertFalse(v1b_full.foreign_line(".codex/skills/.system/../../config.toml changed", (), self.home))
         self.assertFalse(v1b_full.foreign_line(self.home + "/.claude/settings.json: ['+x']", (), self.home))  # a lib.guard_check line
 
+    def test_claude_skills_trash_is_foreign_and_neighbors_stay_problems(self):
+        before = v1b_full.manifest(self.home)
+        self.put(".claude/skills/.trash/1796534300118-32152-hash/artifact-emulator/SKILL.md", "# trashed\n")
+        problems, foreign = self.diff(before, ours=["/repo/scripts"])
+        self.assertEqual(problems, [])
+        self.assertEqual(len(foreign), 1)
+        self.assertIn(".claude/skills/.trash/1796534300118-32152-hash/artifact-emulator/SKILL.md added", foreign[0])
+        # A trashed skill that names one of our paths, or a sibling beside .trash, stays a problem.
+        before = v1b_full.manifest(self.home)
+        self.put(".claude/skills/.trash/1796534300118-32152-hash/ours/SKILL.md", "run /repo/scripts/hook.sh\n")
+        self.put(".claude/skills/.trashcan/SKILL.md", "# sibling\n")
+        self.put(".claude/skills/mine/SKILL.md", "# user\n")
+        problems, foreign = self.diff(before, ours=["/repo/scripts"])
+        self.assertEqual(problems, [
+            ".claude/skills/.trash/1796534300118-32152-hash/ours/SKILL.md added",
+            ".claude/skills/.trashcan/SKILL.md added",
+            ".claude/skills/mine/SKILL.md added",
+        ])
+        self.assertEqual(foreign, [])
+        self.assertFalse(v1b_full.foreign_line(".claude/skills/.trash/../../settings.json changed", (), self.home))
+
+
 
 class Guard(unittest.TestCase):
     def test_guard_unchanged(self):

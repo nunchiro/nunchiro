@@ -266,3 +266,43 @@ fn offered_keeps_the_google_and_terminal_methods_only() {
     let ids: Vec<_> = methods.iter().map(|m| m.id.as_str()).collect();
     assert_eq!(ids, ["oauth-personal", "terminal-login"]);
 }
+
+#[test]
+fn session_env_passes_safe_shell_vars_for_managed_runtime_without_duplicates() {
+    let root = std::env::temp_dir().join(format!("nunchiro-agy-senv-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("bin")).unwrap();
+    let executable = |name: &str| {
+        let path = root.join("bin").join(name);
+        std::fs::write(&path, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    };
+    let par = executable("agy_acp_server.par");
+    let _harness = executable("localharness_external");
+    let cli = executable("agy");
+    let entry = |name: &str, env: Vec<&str>| Entry {
+        name: name.into(),
+        command: String::new(),
+        args: vec![],
+        env: env.into_iter().map(String::from).collect(),
+        display: None,
+    };
+    // Non-antigravity and non-runtime CLI entries get nothing.
+    assert!(session_env(&entry("other", vec![]), &par).is_empty());
+    assert!(session_env(&entry(NAME, vec![]), &cli).is_empty());
+    // Managed Antigravity runtime gets HOME/PATH when present, skipping names already in entry.env.
+    let all = session_env(&entry(NAME, vec![]), &par);
+    let keys: Vec<&str> = all.iter().map(|(k, _)| k.as_str()).collect();
+    if std::env::var("HOME").is_ok() {
+        assert!(keys.contains(&"HOME"), "HOME missing from {keys:?}");
+    }
+    if std::env::var("PATH").is_ok() {
+        assert!(keys.contains(&"PATH"), "PATH missing from {keys:?}");
+    }
+    for k in &keys {
+        assert!(SESSION_ENV.contains(k), "unexpected var {k}");
+    }
+    let dedup = session_env(&entry(NAME, vec!["HOME", "PATH"]), &par);
+    assert!(!dedup.iter().any(|(k, _)| k == "HOME" || k == "PATH"));
+    std::fs::remove_dir_all(&root).unwrap();
+}

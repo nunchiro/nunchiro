@@ -53,6 +53,117 @@ fn kept_behind(session: &Session, send: &str, machine: Option<&str>) -> String {
         session.id
     )
 }
+fn read_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
+    let mut lines = 50;
+    let mut source = "screen";
+    let mut i = 0;
+    while i < tail.len() {
+        let option = tail[i];
+        i += 1;
+        let value = *tail.get(i).ok_or("missing read option value")?;
+        match option {
+            "--lines" => lines = value.parse().map_err(|_| "invalid line count")?,
+            "--source" if ["screen", "transcript"].contains(&value) => source = value,
+            _ => return Err("invalid read option".into()),
+        }
+        i += 1;
+    }
+    let call_read = |id: String| {
+        super::call(
+            home,
+            Request::AgentRead {
+                id,
+                source: source.into(),
+                lines,
+            },
+        )
+    };
+    let reply = if can_direct_id(name) {
+        match call_read(name.into()) {
+            Err(e) if e == "session not found" => call_read(resolve(home, name)?.id)?,
+            other => other?,
+        }
+    } else {
+        call_read(resolve(home, name)?.id)?
+    };
+    match reply {
+        Reply::Text { text } => {
+            println!("{text}");
+            Ok(())
+        }
+        _ => Err("invalid read reply".into()),
+    }
+}
+
+fn can_direct_id(id: &str) -> bool {
+    std::env::var_os("NUNCHIRO_TOKEN").is_none()
+        && !id.is_empty()
+        && id.len() <= 80
+        && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+}
+
+fn dispatch_prompt(
+    home: &Path,
+    command: &str,
+    name: &str,
+    text: &str,
+) -> Result<(String, Reply), String> {
+    if command == "prompt" && can_direct_id(name) {
+        return match super::call(
+            home,
+            Request::AgentPrompt {
+                id: name.into(),
+                text: text.into(),
+            },
+        ) {
+            Ok(reply) => Ok((name.to_string(), reply)),
+            Err(e) if e == "session not found" => {
+                let id = resolve(home, name)?.id;
+                let reply = super::call(
+                    home,
+                    Request::AgentPrompt {
+                        id: id.clone(),
+                        text: text.into(),
+                    },
+                )?;
+                Ok((id, reply))
+            }
+            Err(e) => Err(e),
+        };
+    }
+    let b = resolve(home, name)?;
+    // Home look S1-1: a lead's `agent send <assistant> "<job>"` typed the job into Claude's input and never
+    // submitted it; the assistant sat idle. To an agent, `send` submits as `prompt` does (send-keys stays for
+    // keys); only a shell gets the exact text with no Enter.
+    let submit = command == "prompt" || b.kind != AgentKind::Shell;
+    let id = b.id.clone();
+    let request = if submit {
+        Request::AgentPrompt {
+            id: id.clone(),
+            text: text.into(),
+        }
+    } else {
+        Request::AgentSend {
+            id: id.clone(),
+            text: text.into(),
+        }
+    };
+    let reply = super::call(home, request)?;
+    Ok((id, reply))
+}
+
+fn first_wait_session(home: &Path, name: &str) -> Result<Session, String> {
+    if can_direct_id(name) {
+        match get(home, name) {
+            Ok(s) => Ok(s),
+            Err(e) if e == "session not found" => resolve(home, name),
+            Err(e) => Err(e),
+        }
+    } else {
+        resolve(home, name)
+    }
+}
+
 fn resolve(home: &Path, name: &str) -> Result<Session, String> {
     let Reply::Snapshot { mut sessions, .. } = super::call(home, Request::Snapshot)? else {
         return Err("invalid snapshot reply".into());
@@ -433,37 +544,7 @@ fn verb(home: &Path, args: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
-        ["read", name, tail @ ..] => {
-            let session = resolve(home, name)?;
-            let mut lines = 50;
-            let mut source = "screen";
-            let mut i = 0;
-            while i < tail.len() {
-                let option = tail[i];
-                i += 1;
-                let value = *tail.get(i).ok_or("missing read option value")?;
-                match option {
-                    "--lines" => lines = value.parse().map_err(|_| "invalid line count")?,
-                    "--source" if ["screen", "transcript"].contains(&value) => source = value,
-                    _ => return Err("invalid read option".into()),
-                }
-                i += 1;
-            }
-            match super::call(
-                home,
-                Request::AgentRead {
-                    id: session.id,
-                    source: source.into(),
-                    lines,
-                },
-            )? {
-                Reply::Text { text } => {
-                    println!("{text}");
-                    Ok(())
-                }
-                _ => Err("invalid read reply".into()),
-            }
-        }
+        ["read", name, tail @ ..] => read_agent(home, name, tail),
         ["send-keys", name, keys @ ..] if !keys.is_empty() => {
             let session = resolve(home, name)?;
             let reply = super::call(
@@ -493,10 +574,14 @@ fn verb(home: &Path, args: &[String]) -> Result<(), String> {
         ["wait", name, tail @ ..] => {
             let (_, until, timeout) =
                 options(&tail.iter().map(|s| (*s).into()).collect::<Vec<_>>())?;
-            let session = resolve(home, name)?;
+            let mut first = Some(first_wait_session(home, name)?);
+            let id = first.as_ref().unwrap().id.clone();
             let start = Instant::now();
             loop {
-                let session = get(home, &session.id)?;
+                let session = match first.take() {
+                    Some(s) => s,
+                    None => get(home, &id)?,
+                };
                 if matches(&session, &until) {
                     return output(&session);
                 }
@@ -518,30 +603,14 @@ fn verb(home: &Path, args: &[String]) -> Result<(), String> {
         [command @ ("prompt" | "send"), name, text, tail @ ..] => {
             let (wait, until, timeout) =
                 options(&tail.iter().map(|s| (*s).into()).collect::<Vec<_>>())?;
-            let before = resolve(home, name)?;
-            // Home look S1-1: a lead's `agent send <assistant> "<job>"` typed the job into Claude's input and never
-            // submitted it; the assistant sat idle. To an agent, `send` submits as `prompt` does (send-keys stays for
-            // keys); only a shell gets the exact text with no Enter.
-            let submit = *command == "prompt" || before.kind != AgentKind::Shell;
-            let request = if submit {
-                Request::AgentPrompt {
-                    id: before.id.clone(),
-                    text: (*text).into(),
-                }
-            } else {
-                Request::AgentSend {
-                    id: before.id.clone(),
-                    text: (*text).into(),
-                }
-            };
-            let reply = super::call(home, request)?;
+            let (id, reply) = dispatch_prompt(home, command, name, text)?;
             let Reply::Delivery { send } = reply else {
                 return Err("invalid send reply".into());
             };
             let machine = std::env::var("NUNCHIRO_MACHINE").ok();
             if send.status == "queued" && (!wait || *command == "send") {
                 // Kept behind a question: exit 2 with the reason, as for every blocked agent.
-                let session = get(home, &before.id)?;
+                let session = get(home, &id)?;
                 if at_dialog(&session) {
                     return Err(kept_behind(&session, &send.id, machine.as_deref()));
                 }
@@ -552,13 +621,13 @@ fn verb(home: &Path, args: &[String]) -> Result<(), String> {
                 return Ok(());
             }
             if *command == "send" {
-                return output(&get(home, &before.id)?);
+                return output(&get(home, &id)?);
             }
             let start = Instant::now();
             let mut active = false;
             let mut delivered_since = None;
             loop {
-                let session = get(home, &before.id)?;
+                let session = get(home, &id)?;
                 let row = session
                     .send_queue
                     .iter()

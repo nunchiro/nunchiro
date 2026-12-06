@@ -18390,6 +18390,14 @@
         "session": {
           "type": "string"
         },
+        "told": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "why": {
           "type": "string"
         }

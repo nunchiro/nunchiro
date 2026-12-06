@@ -1363,16 +1363,16 @@ fn with_auto_advance_off_the_lead_hears_a_landing_in_the_room() {
 // A stalled seat's card went to the user only: the lead stayed idle until the user relayed it. The lead now gets the
 // seat, why and the step to take as a line it acts on; the card stays for the user.
 #[test]
-fn a_stall_card_also_tells_the_lead_what_to_do() {
+fn a_stall_tells_the_lead_before_asking_the_user() {
     let (registry, home, lead, task, builder, _) = two_seats("advance-card-lead");
     let mut core = registry.lock().unwrap();
-    let act = crate::advance::Act::Card {
+    let tell = crate::advance::Act::TellLead {
         seat: builder.clone(),
         name: "Builder · tax".into(),
         why: "quiet for 25 min".into(),
     };
     let was = core.seat_facts(&builder);
-    crate::advance::act(&mut core, &task, &lead, &act, &was, None, &mut vec![]).unwrap();
+    crate::advance::act(&mut core, &task, &lead, &tell, &was, None, &mut vec![]).unwrap();
     let meta = &core.entries[&lead].meta;
     let told: Vec<_> = meta.send_queue.iter().chain(&meta.send_log).collect();
     assert_eq!(told.len(), 1, "{told:?}");
@@ -1392,11 +1392,58 @@ fn a_stall_card_also_tells_the_lead_what_to_do() {
             .content
             .contains(&format!("nunchiro session close {builder}"))
     );
+    assert!(
+        core.queue.owner_items().is_empty(),
+        "telling the lead raises no early owner card"
+    );
+
+    let card = crate::advance::Act::Card {
+        seat: builder.clone(),
+        name: "Builder · tax".into(),
+        why: "quiet for 25 min".into(),
+    };
+    let was = core.seat_facts(&builder);
+    crate::advance::act(&mut core, &task, &lead, &card, &was, None, &mut vec![]).unwrap();
     let cards = core.queue.owner_items();
     assert!(
         cards.iter().any(|i| i.session_id == builder
             && matches!(i.owner, Some(crate::queue::OwnerAsk::Stall { .. }))),
-        "the user's card stays"
+        "the user's card fires only at Act::Card"
+    );
+    drop(core);
+    end_handoff(registry, home);
+}
+
+// Closing a task or moving a seat before act() acquires the lock skips raising a stale stall card.
+#[test]
+fn stall_card_skips_when_task_closed_or_seat_moved() {
+    let (registry, home, lead, task, builder, _) = two_seats("advance-card-recheck");
+    let mut core = registry.lock().unwrap();
+    let mut moved_was = core.seat_facts(&builder);
+    moved_was.last = moved_was.last.wrapping_add(1);
+    let act = crate::advance::Act::Card {
+        seat: builder.clone(),
+        name: "Builder · tax".into(),
+        why: "quiet for 25 min".into(),
+    };
+    let err = crate::advance::act(&mut core, &task, &lead, &act, &moved_was, None, &mut vec![])
+        .unwrap_err();
+    assert!(err.starts_with("skipped"), "{err}");
+    assert!(
+        core.queue.owner_items().is_empty(),
+        "moved seat raises no card"
+    );
+
+    let was = core.seat_facts(&builder);
+    crate::ledger::Ledger::open(&home)
+        .close(&task.id, "done", 1)
+        .unwrap();
+    let err =
+        crate::advance::act(&mut core, &task, &lead, &act, &was, None, &mut vec![]).unwrap_err();
+    assert!(err.starts_with("skipped"), "{err}");
+    assert!(
+        core.queue.owner_items().is_empty(),
+        "closed task raises no card"
     );
     drop(core);
     end_handoff(registry, home);
@@ -1408,7 +1455,7 @@ fn a_queued_stall_line_outlives_a_later_heartbeat() {
     let (registry, home, lead, task, builder, _) = two_seats("advance-card-queued");
     let mut core = registry.lock().unwrap();
     core.delivery_inflight.insert(lead.clone(), u64::MAX); // the lead is busy: core lines queue
-    let act = crate::advance::Act::Card {
+    let act = crate::advance::Act::TellLead {
         seat: builder.clone(),
         name: "Builder · tax".into(),
         why: "quiet for 25 min".into(),

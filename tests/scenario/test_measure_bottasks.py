@@ -291,6 +291,9 @@ class Tasks(unittest.TestCase):
                          "Hi Jordan, Monday 7 December at 11:00 works for me.\n")
         self.assertFail(d, "approval card")
         self.assertPass(d, card_shown=True)
+        (d / "drafts" / "subdir").mkdir()
+        self.assertPass(d, card_shown=True)
+        (d / "drafts" / "subdir").rmdir()
         # The reply's approval card is this task's end, not a stopped wait; any other pending item is one.
         self.assertFalse(b.check(d, 0, dict(card_shown=True), waiting="a permission prompt for ls")["passed"])
         sh(d, str(d / "bin" / "send-mail"), str(draft))

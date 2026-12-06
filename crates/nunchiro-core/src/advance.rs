@@ -66,7 +66,13 @@ pub(crate) enum Act {
         name: String,
         minutes: u64,
     },
-    /// Rule 3: the owner's card.
+    /// Rule 3a: tell the lead to replace the stalled seat before asking the user.
+    TellLead {
+        seat: String,
+        name: String,
+        why: String,
+    },
+    /// Rule 3b: still stalled after telling the lead: the owner's card.
     Card {
         seat: String,
         name: String,
@@ -101,6 +107,7 @@ fn room_line(act: &Act) -> String {
             format!("core sent the waiting message to {name} again ({why})")
         }
         Act::Nudge { name, minutes, .. } => format!("core nudged {name} (quiet {minutes} min)"),
+        Act::TellLead { name, why, .. } => format!("core told the lead about {name} ({why})"),
         Act::Card { name, why, .. } => format!("core asked the user about {name} ({why})"),
         Act::Moved { name, .. } => format!("core: {name} moves again"),
         Act::Staff { name, rev } => format!("core started {name} (report done at {})", short(rev)),
@@ -360,6 +367,41 @@ fn stalled(
 }
 
 /// Rules 1-3 for one open task: what to do now, and the task's record after it.
+/// Rule 3: tell the lead first (`CARD_MS` after the nudge), and ask the user only if the seat stays stalled another
+/// `CARD_MS` after the lead was told.
+fn escalate_stall(s: &mut Stalled, done: &mut Vec<String>, acts: &mut Vec<Act>, now: u64) {
+    if s.card {
+        return;
+    }
+    match s.told {
+        None if now.saturating_sub(s.at) >= CARD_MS => {
+            s.told = Some(now);
+            let key = format!("told:{}:{}", s.session, s.n);
+            if !done.contains(&key) {
+                acts.push(Act::TellLead {
+                    seat: s.session.clone(),
+                    name: s.name.clone(),
+                    why: s.why.clone(),
+                });
+                done.push(key);
+            }
+        }
+        Some(told) if now.saturating_sub(told) >= CARD_MS => {
+            s.card = true;
+            let key = format!("card:{}:{}", s.session, s.n);
+            if !done.contains(&key) {
+                acts.push(Act::Card {
+                    seat: s.session.clone(),
+                    name: s.name.clone(),
+                    why: s.why.clone(),
+                });
+                done.push(key);
+            }
+        }
+        _ => {}
+    }
+}
+
 pub(crate) fn plan(
     task: &Task,
     facts: &dyn Fn(&str) -> Facts,
@@ -368,8 +410,14 @@ pub(crate) fn plan(
 ) -> (Vec<Act>, Advance) {
     let mut adv = task.advance.clone();
     let mut acts = vec![];
-    adv.stalled
-        .retain(|s| task.seats.iter().any(|seat| seat.session == s.session));
+    let mut removed_carded = vec![];
+    adv.stalled.retain(|s| {
+        let keep = task.seats.iter().any(|seat| seat.session == s.session);
+        if !keep && s.card {
+            removed_carded.push((s.session.clone(), s.name.clone()));
+        }
+        keep
+    });
     for seat in &task.seats {
         let f = facts(&seat.session);
         let why = f
@@ -413,25 +461,26 @@ pub(crate) fn plan(
                     why,
                     n,
                     at: now,
+                    told: None,
                     card: false,
                 });
             }
             (Some(_), Some(i)) => {
-                let s = &mut adv.stalled[i];
-                let key = format!("card:{session}:{}", s.n);
-                if !s.card && now.saturating_sub(s.at) >= CARD_MS {
-                    s.card = true;
-                    if !adv.done.contains(&key) {
-                        acts.push(Act::Card {
-                            seat: session,
-                            name,
-                            why: s.why.clone(),
-                        });
-                        adv.done.push(key);
-                    }
-                }
+                escalate_stall(&mut adv.stalled[i], &mut adv.done, &mut acts, now)
             }
         }
+    }
+    if let Some((seat, name)) = removed_carded.into_iter().next()
+        && !adv.stalled.iter().any(|s| s.card)
+        && !acts
+            .iter()
+            .any(|a| matches!(a, Act::Moved { card: true, .. }))
+    {
+        acts.push(Act::Moved {
+            seat,
+            name,
+            card: true,
+        });
     }
     let extra = adv.done.len().saturating_sub(DONE_KEPT);
     adv.done.drain(..extra);
@@ -587,7 +636,10 @@ pub(crate) fn recheck(
         step,
         Step::Beat
             | Step::Act {
-                act: Act::Nudge { .. } | Act::Resend { .. },
+                act: Act::Nudge { .. }
+                    | Act::Resend { .. }
+                    | Act::TellLead { .. }
+                    | Act::Card { .. },
                 ..
             }
     );
@@ -616,7 +668,7 @@ pub(crate) fn recheck(
                 "the task waits for another task"
             }
             Step::Act {
-                act: Act::Nudge { seat, .. },
+                act: Act::Nudge { seat, .. } | Act::TellLead { seat, .. } | Act::Card { seat, .. },
                 was,
                 ..
             } if moved(&sessions.seat_facts(seat), was) => "the seat moved since the plan",
@@ -674,7 +726,13 @@ pub(crate) fn act(
 ) -> Result<(), String> {
     if matches!(
         act,
-        Act::Resend { .. } | Act::Nudge { .. } | Act::Forward { .. } | Act::Close { .. }
+        Act::Resend { .. }
+            | Act::Nudge { .. }
+            | Act::TellLead { .. }
+            | Act::Card { .. }
+            | Act::Forward { .. }
+            | Act::Rounds { .. }
+            | Act::Close { .. }
     ) {
         recheck(sessions, task, lead, &Step::Act { act, was, rev })?;
     }
@@ -687,22 +745,20 @@ pub(crate) fn act(
             r => r.map(drop),
         },
         Act::Nudge { seat, minutes, .. } => sessions.core_line(seat, nudge_line(*minutes)),
-        Act::Card { seat, name, why } => {
-            sessions.stall_card(
-                &check_in(task, seat, name, format!("{why}, still after one nudge")),
-                true,
-            );
-            // The card alone waited for the user to relay it: the lead hears it too, through the heartbeat's gate.
+        Act::TellLead { seat, name, why } => {
             let role = task
                 .seats
                 .iter()
                 .find(|s| s.session == *seat)
                 .map_or("Builder", |s| s.role.as_str());
-            recheck(sessions, task, lead, &Step::Beat)
-                .and_then(|()| {
-                    sessions.core_line(lead, stall_line(name, seat, &task.id, role, why))
-                })
-                .map_err(|e| format!("the lead was not told: {e}"))
+            sessions.core_line(lead, stall_line(name, seat, &task.id, role, why))
+        }
+        Act::Card { seat, name, why } => {
+            sessions.stall_card(
+                &check_in(task, seat, name, format!("{why}, still after one nudge")),
+                true,
+            );
+            Ok(())
         }
         Act::Moved {
             seat,
@@ -795,6 +851,20 @@ fn undo(adv: &mut Advance, act: &Act) {
         Act::Nudge { seat, .. } | Act::Resend { seat, .. } => {
             if let Some(i) = adv.stalled.iter().position(|s| s.session == *seat) {
                 let key = format!("nudge:{seat}:{}", adv.stalled.remove(i).n);
+                adv.done.retain(|k| *k != key);
+            }
+        }
+        Act::TellLead { seat, .. } => {
+            if let Some(s) = adv.stalled.iter_mut().find(|s| s.session == *seat) {
+                s.told = None;
+                let key = format!("told:{seat}:{}", s.n);
+                adv.done.retain(|k| *k != key);
+            }
+        }
+        Act::Card { seat, .. } => {
+            if let Some(s) = adv.stalled.iter_mut().find(|s| s.session == *seat) {
+                s.card = false;
+                let key = format!("card:{seat}:{}", s.n);
                 adv.done.retain(|k| *k != key);
             }
         }
@@ -916,12 +986,7 @@ pub(crate) fn pass(
             if matches!(a, Act::Staff { .. }) {
                 continue; // started below, with no lock held
             }
-            let seat = match a {
-                Act::Resend { seat, .. } | Act::Nudge { seat, .. } | Act::Close { seat, .. } => {
-                    fact(seat)
-                }
-                _ => Facts::default(),
-            };
+            let seat = act_seat_facts(a, &fact);
             match act(
                 &mut sessions,
                 task,
@@ -1638,11 +1703,23 @@ pub(crate) fn team_note(line: &str, seat: Option<&str>) -> crate::room::TeamNote
     }
 }
 
+fn act_seat_facts(act: &Act, fact: &dyn Fn(&str) -> Facts) -> Facts {
+    match act {
+        Act::Resend { seat, .. }
+        | Act::Nudge { seat, .. }
+        | Act::TellLead { seat, .. }
+        | Act::Card { seat, .. }
+        | Act::Close { seat, .. } => fact(seat),
+        _ => Facts::default(),
+    }
+}
+
 /// Rule 7: one room line per act, typed by the core, to the lead's seat.
 fn note(home: &Path, place: &Path, lead: &str, act: &Act, failed: Option<&str>) {
     let seat = match act {
         Act::Resend { seat, .. }
         | Act::Nudge { seat, .. }
+        | Act::TellLead { seat, .. }
         | Act::Card { seat, .. }
         | Act::Moved { seat, .. }
         | Act::Forward { seat, .. }

@@ -166,11 +166,41 @@ fn a_seat_marked_working_but_silent_twenty_five_minutes_is_stalled() {
     );
 }
 #[test]
-fn still_stalled_five_minutes_after_the_nudge_asks_the_owner_once() {
+fn still_stalled_five_minutes_after_the_nudge_tells_lead_before_asking_owner() {
     let f = live(NOW - 20 * MIN, false);
     let (_, t) = run(&task(), &f, NOW);
     assert!(run(&t, &f, NOW + 4 * MIN).0.is_empty());
     let (acts, t) = run(&t, &f, NOW + 5 * MIN);
+    assert_eq!(
+        acts,
+        [Act::TellLead {
+            seat: "b1".into(),
+            name: "Builder · tax".into(),
+            why: "quiet for 20 min".into()
+        }]
+    );
+    // If the lead closes or replaces the stalled seat before the second CARD_MS, no owner card is ever raised.
+    let (closed_acts, closed_t) = run(
+        &t,
+        &Facts {
+            live: false,
+            ..f.clone()
+        },
+        NOW + 6 * MIN,
+    );
+    assert_eq!(
+        closed_acts,
+        [Act::Moved {
+            seat: "b1".into(),
+            name: "Builder · tax".into(),
+            card: false
+        }]
+    );
+    assert!(closed_t.advance.stalled.is_empty());
+
+    // Otherwise, five minutes after telling the lead, the owner card fires once.
+    assert!(run(&t, &f, NOW + 9 * MIN).0.is_empty());
+    let (acts, t) = run(&t, &f, NOW + 10 * MIN);
     assert_eq!(
         acts,
         [Act::Card {
@@ -179,14 +209,34 @@ fn still_stalled_five_minutes_after_the_nudge_asks_the_owner_once() {
             why: "quiet for 20 min".into()
         }]
     );
-    assert!(run(&t, &f, NOW + 6 * MIN).0.is_empty(), "one card");
+    assert!(run(&t, &f, NOW + 11 * MIN).0.is_empty(), "one card");
+}
+#[test]
+fn removed_carded_seat_retires_stall_card() {
+    let f = live(NOW - 20 * MIN, false);
+    let (_, t) = run(&task(), &f, NOW);
+    let (_, t) = run(&t, &f, NOW + 5 * MIN);
+    let mut dropped = t.clone();
+    dropped.advance.stalled[0].card = true;
+    dropped.seats.clear();
+    let (acts, after) = run(&dropped, &f, NOW + 6 * MIN);
+    assert_eq!(
+        acts,
+        [Act::Moved {
+            seat: "b1".into(),
+            name: "Builder · tax".into(),
+            card: true
+        }]
+    );
+    assert!(after.advance.stalled.is_empty());
 }
 #[test]
 fn movement_clears_the_stall_and_its_card() {
     let f = live(NOW - 20 * MIN, false);
     let (_, t) = run(&task(), &f, NOW);
     let (_, t) = run(&t, &f, NOW + 5 * MIN);
-    let (acts, t) = run(&t, &live(NOW + 5 * MIN, true), NOW + 6 * MIN);
+    let (_, t) = run(&t, &f, NOW + 10 * MIN);
+    let (acts, t) = run(&t, &live(NOW + 10 * MIN, true), NOW + 11 * MIN);
     assert_eq!(
         acts,
         [Act::Moved {
@@ -196,6 +246,24 @@ fn movement_clears_the_stall_and_its_card() {
         }]
     );
     assert!(t.advance.stalled.is_empty());
+}
+#[test]
+fn undo_clears_tell_lead_and_card_so_a_later_pass_retries() {
+    let f = live(NOW - 20 * MIN, false);
+    let (_, t) = run(&task(), &f, NOW);
+    let (acts, mut t) = run(&t, &f, NOW + 5 * MIN);
+    assert!(matches!(acts.as_slice(), [Act::TellLead { .. }]));
+    undo(&mut t.advance, &acts[0]);
+    assert_eq!(t.advance.stalled[0].told, None);
+    let (acts, t) = run(&t, &f, NOW + 5 * MIN + EVERY_MS);
+    assert!(matches!(acts.as_slice(), [Act::TellLead { .. }]));
+
+    let (acts, mut t) = run(&t, &f, NOW + 10 * MIN + EVERY_MS);
+    assert!(matches!(acts.as_slice(), [Act::Card { .. }]));
+    undo(&mut t.advance, &acts[0]);
+    assert!(!t.advance.stalled[0].card);
+    let (acts, _) = run(&t, &f, NOW + 10 * MIN + 2 * EVERY_MS);
+    assert!(matches!(acts.as_slice(), [Act::Card { .. }]));
 }
 #[test]
 fn a_restart_repeats_nothing() {
@@ -243,6 +311,7 @@ fn view(id: &str, waits: Option<&str>, stalled: usize) -> View {
                         why: "w".into(),
                         n: 1,
                         at: 1,
+                        told: None,
                         card: false,
                     })
                     .collect(),

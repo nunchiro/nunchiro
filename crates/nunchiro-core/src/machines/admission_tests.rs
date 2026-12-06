@@ -667,3 +667,53 @@ fn slot_guard_recovers_and_releases_slot_even_after_mutex_poison() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn remote_active_workers_excludes_ended_agent_with_lingering_shell() {
+    let dir = temp_dir("remote-active-workers");
+    let mut sessions = Sessions::open(&dir).unwrap();
+    let ended: crate::api::Session = serde_json::from_value(serde_json::json!({
+        "id": "remote-ended-1",
+        "kind": "claude",
+        "project": "/tmp/p",
+        "cwd": "/tmp/p",
+        "label": "Worker",
+        "state": "running",
+        "agent_ended": true,
+        "remote_worker": true,
+        "agent_session_id": null,
+        "agent_version": null,
+        "untested": false,
+        "pid": null,
+    }))
+    .unwrap();
+    sessions.remote.cache.insert("other".into(), vec![ended]);
+    assert_eq!(
+        sessions.remote_active_workers("other"),
+        Some(0),
+        "ended remote agent with lingering shell must not count as active worker"
+    );
+
+    let live: crate::api::Session = serde_json::from_value(serde_json::json!({
+        "id": "remote-live-1",
+        "kind": "claude",
+        "project": "/tmp/p",
+        "cwd": "/tmp/p",
+        "label": "Worker",
+        "state": "running",
+        "agent_ended": false,
+        "remote_worker": true,
+        "agent_session_id": null,
+        "agent_version": null,
+        "untested": false,
+        "pid": null,
+    }))
+    .unwrap();
+    sessions.remote.cache.insert("other".into(), vec![live]);
+    assert_eq!(
+        sessions.remote_active_workers("other"),
+        Some(1),
+        "live remote worker must count as active worker"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

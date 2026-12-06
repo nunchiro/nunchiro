@@ -364,9 +364,13 @@ fn format_tasks_reply(
         let account = place.account.as_deref().map_or(String::new(), |a| {
             format!(" Seats start on the account {a}.")
         });
+        let default_machine = place
+            .default_machine
+            .as_deref()
+            .map_or(String::new(), |m| format!(" Default machine: {m}."));
         let _ = writeln!(
             out,
-            "Way of working here: {} (levels.md). Seats here {seats}. Auto-advance: {auto}. One writer per task.{account}",
+            "Way of working here: {} (levels.md). Seats here {seats}. Auto-advance: {auto}. One writer per task.{account}{default_machine}",
             place.way
         );
     }
@@ -412,5 +416,22 @@ mod tests {
 
         let all_places = format_tasks_reply(&[], None, true, true, false);
         assert_eq!(all_places, "No open task.\n");
+    }
+
+    #[test]
+    fn place_summary_includes_default_machine_only_when_set() {
+        let mut place = nunchiro_core::ledger::Place::default();
+        let default_out = format_tasks_reply(&[], Some(&place), false, false, false);
+        assert!(
+            !default_out.contains("Default machine:"),
+            "default place must not mention Default machine: {default_out:?}"
+        );
+
+        place.default_machine = Some("mbp".into());
+        let with_machine = format_tasks_reply(&[], Some(&place), false, false, false);
+        assert!(
+            with_machine.contains("Default machine: mbp."),
+            "place with default_machine must confirm it: {with_machine:?}"
+        );
     }
 }

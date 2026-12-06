@@ -214,12 +214,36 @@ fn meta_cmd(home: &Path, args: &[String]) -> Result<(), String> {
     super::call(
         home,
         Request::MachineMetaSet {
-            target,
+            target: target.clone(),
             role_note,
             max_workers,
         },
     )?;
+    let file = machines::meta::load(home)?;
+    let meta = match &target {
+        machines::meta::MetaTarget::ThisMac => file.this_mac,
+        machines::meta::MetaTarget::Alias { alias } => file.for_alias(alias),
+    };
+    println!("{}", format_meta_confirmation(&target, &meta));
     Ok(())
+}
+
+fn format_meta_confirmation(
+    target: &machines::meta::MetaTarget,
+    meta: &machines::meta::Meta,
+) -> String {
+    let label = match target {
+        machines::meta::MetaTarget::ThisMac => machines::meta::local_label(),
+        machines::meta::MetaTarget::Alias { alias } => alias.clone(),
+    };
+    let cap = meta
+        .max_workers
+        .map_or_else(|| "unlimited".into(), |c| c.to_string());
+    let role = meta
+        .role_note
+        .as_deref()
+        .map_or(String::new(), |r| format!("  {r}"));
+    format!("{label}  workers:{cap}{role}")
 }
 // V2-12m-a: the long-lived relay on the ControlMaster. It says hello first, then pushes this core's rows whenever
 // they change. It reads nothing from the channel and ends when the master closes its stdin or stops reading.
@@ -305,5 +329,53 @@ fn claim(home: &Path, item: &str) -> Result<std::path::PathBuf, String> {
             }
         }
         Err(e) => Err(e.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_meta_confirmation;
+    use nunchiro_core::machines::meta::{Meta, MetaTarget};
+
+    #[test]
+    fn meta_confirmation_formats_this_mac_and_alias_with_role_and_cap() {
+        assert_eq!(
+            format_meta_confirmation(
+                &MetaTarget::ThisMac,
+                &Meta {
+                    role_note: Some("orchestrator".into()),
+                    max_workers: Some(4),
+                },
+            ),
+            "This Mac  workers:4  orchestrator"
+        );
+        assert_eq!(
+            format_meta_confirmation(&MetaTarget::ThisMac, &Meta::default()),
+            "This Mac  workers:unlimited"
+        );
+        assert_eq!(
+            format_meta_confirmation(
+                &MetaTarget::Alias {
+                    alias: "mbp".into(),
+                },
+                &Meta {
+                    role_note: Some("heavy builds".into()),
+                    max_workers: None,
+                },
+            ),
+            "mbp  workers:unlimited  heavy builds"
+        );
+        assert_eq!(
+            format_meta_confirmation(
+                &MetaTarget::Alias {
+                    alias: "mbp".into(),
+                },
+                &Meta {
+                    role_note: None,
+                    max_workers: Some(2),
+                },
+            ),
+            "mbp  workers:2"
+        );
     }
 }

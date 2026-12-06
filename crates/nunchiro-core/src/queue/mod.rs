@@ -1026,6 +1026,7 @@ impl Queue {
                 for i in &mut s.items {
                     i.actionable = false;
                     i.reconciled = true;
+                    i.hook_event_id = None;
                 }
             }
             Ok(())

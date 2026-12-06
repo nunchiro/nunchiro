@@ -95,7 +95,11 @@ pub(crate) enum Act {
         line: String,
     },
     /// Part B rule 3: a review asked for changes again after `ROUNDS` rounds: the user is asked.
-    Rounds { seat: String, name: String },
+    Rounds {
+        seat: String,
+        name: String,
+        rev: String,
+    },
     /// Review SHOULD 1: the Reviewer the core started recorded its verdict and ended its turn: it is closed.
     Close { seat: String, name: String },
 }
@@ -221,7 +225,11 @@ pub(crate) fn review_plan(
                 });
             } else if adv.round == ROUNDS {
                 adv.round += 1;
-                acts.push(Act::Rounds { seat, name });
+                acts.push(Act::Rounds {
+                    seat,
+                    name,
+                    rev: rev.into(),
+                });
             }
         }
     }
@@ -713,8 +721,8 @@ pub(crate) fn recheck(
 }
 
 /// A planned act, done only when `recheck` passes under the same lock right before it. A Resend the delivery checks
-/// canceled adds its seat to `refused`. Owner cards (Card, Moved, Rounds) start and close nothing; a Card also tells
-/// the lead.
+/// canceled adds its seat to `refused`. Owner cards (Card, Moved, Rounds) start and close nothing; `TellLead` warns
+/// the lead before a stalled seat raises `Card`.
 pub(crate) fn act(
     sessions: &mut crate::sessions::Sessions,
     task: &Task,
@@ -770,7 +778,7 @@ pub(crate) fn act(
         }
         Act::Moved { .. } => Ok(()),
         Act::Forward { seat, line, .. } => sessions.core_line(seat, line.clone()),
-        Act::Rounds { seat, name } => {
+        Act::Rounds { seat, name, .. } => {
             sessions.stall_card(
                 &check_in(
                     task,
@@ -868,7 +876,7 @@ fn undo(adv: &mut Advance, act: &Act) {
                 adv.done.retain(|k| *k != key);
             }
         }
-        Act::Forward { rev, .. } => {
+        Act::Forward { rev, .. } | Act::Rounds { rev, .. } => {
             let key = format!("forward:{rev}");
             adv.done.retain(|k| *k != key);
             adv.round = adv.round.saturating_sub(1);

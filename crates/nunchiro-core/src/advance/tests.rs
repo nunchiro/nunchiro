@@ -266,6 +266,30 @@ fn undo_clears_tell_lead_and_card_so_a_later_pass_retries() {
     assert!(matches!(acts.as_slice(), [Act::Card { .. }]));
 }
 #[test]
+fn undo_clears_rounds_so_a_later_pass_replans() {
+    let mut t = built();
+    t.advance.round = ROUNDS;
+    let (acts, mut next) = review(
+        &verdict(&t, "c4", false),
+        "team",
+        "c4",
+        Facts::default(),
+        true,
+    );
+    assert!(matches!(acts[..], [Act::Rounds { .. }]), "{acts:?}");
+    assert_eq!(next.advance.round, ROUNDS + 1);
+    undo(&mut next.advance, &acts[0]);
+    assert_eq!(next.advance.round, ROUNDS);
+    let (acts, _) = review(
+        &verdict(&next, "c4", false),
+        "team",
+        "c4",
+        Facts::default(),
+        true,
+    );
+    assert!(matches!(acts[..], [Act::Rounds { .. }]), "{acts:?}");
+}
+#[test]
 fn a_restart_repeats_nothing() {
     let home = home("restart");
     let l = Ledger::open(&home);

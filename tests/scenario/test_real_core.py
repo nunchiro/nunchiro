@@ -114,6 +114,18 @@ class PassThrough(Wrapped):
         self.assertEqual(real_core.shape(b""), "empty")
         self.assertEqual(real_core.shape(b"Logged in"), "text")
 
+    def test_concurrent_receipt_appends_never_corrupt_jsonl(self):
+        import concurrent.futures
+        payload = "x" * 6000  # larger than PIPE_BUF to exercise flock serialization
+        def write_one(i):
+            real_core._append(self.log, {"id": f"c{i}", "event": "start", "tool": "gh", "argv": [payload]})
+            real_core._append(self.log, {"id": f"c{i}", "event": "exit", "rc": 0, "stdout_bytes": 1, "shape": "text"})
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(write_one, range(24)))
+        seen = real_core.invocations(self.log)
+        self.assertEqual(len(seen), 24)
+        self.assertTrue(all(s["rc"] == 0 and s["argv"] == [payload] for s in seen))
+
     def test_a_started_call_with_no_exit_is_kept_with_no_exit_code(self):
         self.log.write_text(json.dumps({"id": "a", "event": "start", "tool": "ssh", "argv": ["box"]}) + "\n")
         [seen] = real_core.invocations(self.log)
@@ -450,6 +462,7 @@ class FakeLive(real_core.Drivers):
     quiet = ()  # window ops that answer but leave no receipt
     answers = {}  # window ops answered with this instead
     fires = True
+    fire_poll = True
     made = []
 
     def __init__(self, bin_, name, settings=None, env=None, write_repo=None, which=None):
@@ -471,6 +484,9 @@ class FakeLive(real_core.Drivers):
                                     "url,headRefOid,statusCheckRollup", "--jq", "x"))
             return ""
         if args[:2] == ("trigger", "list"):
+            if self.fires and self.fire_poll:
+                self.log.append(receipt("gh", "pr", "list", "--repo", REPO, "--state", "open", "--limit", "50",
+                                        "--json", "url,headRefOid,statusCheckRollup", "--jq", "x"))
             last = {"reason": "waiting for your yes in Decisions"} if self.fires else None
             return json.dumps([{"name": "p01-bt7", "last": last}])
         return ""
@@ -635,6 +651,13 @@ class Routed(unittest.TestCase):
         add = next(c for c in core.made[0].cli if c[:2] == ("trigger", "add"))
         self.assertNotIn("--auto", add, "a fire raises a card and starts no agent")
         self.assertEqual(add[add.index("--event") + 1], "checks_failed")
+
+    def test_bt7_fire_requires_a_fresh_poll_receipt_after_bt7_read(self):
+        # A fire with no second poll receipt after BT7-read must not reuse BT7-read's baseline receipt.
+        _, ev, _ = self.run_main("--bt7", PR_URL, "--bt7-wait", "5", core=self.live(fires=True, fire_poll=False))
+        self.assertEqual(ev["rows"]["BT7-read"]["status"], "yes", ev["rows"]["BT7-read"])
+        self.assertEqual(ev["rows"]["BT7"]["status"], "no", ev["rows"]["BT7"])
+        self.assertIn("no receipt of a real", ev["rows"]["BT7"]["evidence"])
 
     def test_bt7_with_no_new_failure_proves_the_read_but_not_the_fire(self):
         _, ev, _ = self.run_main("--bt7", PR_URL, core=self.live(fires=False))

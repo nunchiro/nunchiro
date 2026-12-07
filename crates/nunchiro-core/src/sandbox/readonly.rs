@@ -355,11 +355,10 @@ mod tests {
     use std::os::unix::net::UnixListener;
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "ns-sb-ro-{name}-{}-{}",
-            std::process::id(),
-            crate::store::new_id().unwrap()
-        ));
+        // Short `/tmp` path so `home/core.sock` stays under macOS `SUN_LEN` (104 bytes)
+        // even when CI sets `TMPDIR` to a long `/var/folders/...` directory.
+        let id = crate::store::new_id().unwrap();
+        let dir = PathBuf::from("/tmp").join(format!("ns-ro-{name}-{}", &id[..8]));
         fs::create_dir_all(&dir).unwrap();
         fs::canonicalize(dir).unwrap()
     }

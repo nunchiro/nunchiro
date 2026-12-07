@@ -630,18 +630,22 @@ fn group_settles(mut no_live_members: impl FnMut() -> bool, wait: std::time::Dur
     }
 }
 fn group_has_no_live_members(pgid: i32) -> bool {
+    group_live(pgid) == Some(false)
+}
+/// Whether process group `pgid` has a live (not zombie) member now; `None` when `/bin/ps` cannot say (no proof).
+pub(crate) fn group_live(pgid: i32) -> Option<bool> {
     // Darwin returns EPERM for a group containing only its unreaped zombie leader.
     let mut ps = crate::process::command("/bin/ps");
     ps.args(["-A", "-o", "pgid=,stat="]);
-    let Ok(output) = crate::process::output(ps, std::time::Duration::from_secs(1)) else {
-        return false;
-    };
-    output.status.success()
-        && !String::from_utf8_lossy(&output.stdout).lines().any(|line| {
-            let mut words = line.split_whitespace();
-            words.next().and_then(|word| word.parse::<i32>().ok()) == Some(pgid)
-                && words.next().is_none_or(|state| !state.starts_with('Z'))
-        })
+    let output = crate::process::output(ps, std::time::Duration::from_secs(1)).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&output.stdout).lines().any(|line| {
+        let mut words = line.split_whitespace();
+        words.next().and_then(|word| word.parse::<i32>().ok()) == Some(pgid)
+            && words.next().is_none_or(|state| !state.starts_with('Z'))
+    }))
 }
 
 impl Drop for Local {

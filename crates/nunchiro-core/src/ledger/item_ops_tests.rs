@@ -1244,3 +1244,45 @@ fn hand_to_seat_preserves_lead_and_hand_to_new_starts_seat_with_links() {
     let _ = reg.lock().unwrap().handle(Request::Stop);
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// SF-3: the owner's answer to an ask the policy raised wakes the task's lead seat, never the identity
+/// `policy:<place>`, which no session answers to; an agent's ask still wakes its asker, and the owner's own none.
+#[test]
+fn policy_sf3_an_answer_to_a_policy_ask_wakes_the_lead_seat() {
+    use super::item_ops::answer_wake_to;
+    let lead = "lead-session".to_string();
+    assert_eq!(answer_wake_to("policy:/p", Some(&lead)), Some(lead.clone()));
+    assert_eq!(answer_wake_to("policy:/p", None), None);
+    assert_eq!(answer_wake_to("w1", Some(&lead)), Some("w1".into()));
+    assert_eq!(answer_wake_to("user", Some(&lead)), None);
+}
+
+/// SF-9: a reviewer starts for the session that asked (its own start path: token origin, Home lock, design hold); a
+/// policy review for the place coordinator's live session; the owner's, or a policy's with no coordinator, for nobody.
+#[test]
+fn policy_sf9_a_review_starts_as_its_callers_own_start() {
+    let home = scratch("sf9-review-caller");
+    let mut core = Sessions::open(&home).unwrap();
+    let lead = start_shell(&mut core, &home, &home, "lead");
+    let ledger = Ledger::open(&home);
+    let (task, _) = ledger.make(&home, None, "x", &[], true, 1).unwrap();
+    let policy = crate::policy::identity(&home);
+    let caller = super::review::review_caller(&mut core, &task, Some(&lead)).unwrap();
+    assert_eq!(
+        (caller.id.as_str(), caller.project.as_path()),
+        (lead.as_str(), home.as_path())
+    );
+    assert!(super::review::review_caller(&mut core, &task, None).is_none());
+    assert!(super::review::review_caller(&mut core, &task, Some(&policy)).is_none());
+    ledger
+        .set_rule(&home, |p| {
+            p.coordinator = Some(lead.clone());
+            Ok(())
+        })
+        .unwrap();
+    let caller = super::review::review_caller(&mut core, &task, Some(&policy)).unwrap();
+    assert_eq!(caller.id, lead, "the coordinator's own session");
+    let _ = core.handle(Request::Stop);
+    drop(core);
+    let _ = std::fs::remove_dir_all(home);
+}

@@ -619,11 +619,26 @@ fn wake_target(
     caller_session: Option<&str>,
 ) -> Option<String> {
     let sessions = registry.lock().ok()?;
+    let target = lead_seat(&sessions, task)?;
+    (caller_session != Some(target.as_str())).then_some(target)
+}
+
+/// The seat that hears a task's news: its place's coordinator, else its lead (their live session when one runs).
+fn lead_seat(sessions: &crate::sessions::Sessions, task: &Task) -> Option<String> {
     let key = sessions
         .coordinator_key(&task.place)
         .or_else(|| task.lead.clone())?;
-    let target = sessions.seat_of(&key).unwrap_or(key);
-    (caller_session != Some(target.as_str())).then_some(target)
+    Some(sessions.seat_of(&key).unwrap_or(key))
+}
+
+/// SF-3: who hears the owner's answer to an ask: its asker, but an ask the policy raised (`policy:<place>`, no
+/// session) goes to the task's lead seat (`lead`, read before the ledger write), or to no one.
+pub(super) fn answer_wake_to(by: &str, lead: Option<&String>) -> Option<String> {
+    match by {
+        "user" => None,
+        by if by.starts_with("policy:") => lead.cloned(),
+        by => Some(by.to_string()),
+    }
 }
 
 fn op_wait(
@@ -730,6 +745,7 @@ fn op_answer(
     if answer.is_empty() {
         return Err("an answer requires non-empty text".into());
     }
+    let lead = wake_target(registry, &task, None);
     let updated = ledger.change_task_with_wakes(&task.id, |t, owed| {
         let Some(open) = t.ask.as_ref() else {
             return Err(format!("item_changed: task {} has no open ask", t.id));
@@ -743,10 +759,10 @@ fn op_answer(
         let open = t.ask.take().unwrap();
         t.updated = now;
         t.bump_seq();
-        if open.by != "user" {
+        if let Some(to) = answer_wake_to(&open.by, lead.as_ref()) {
             owed.push(OwedWake {
                 id: format!("answer-{}-{}", t.id, open.id),
-                to: open.by,
+                to,
                 line: format!("Owner answered ask {} on task {}: {answer}", open.id, t.id),
                 at: now,
             });
@@ -1131,6 +1147,11 @@ pub(crate) fn answer_item_ask(
     let now = crate::queue::now_ms();
     let ledger = Ledger::open(sessions.home());
     let answer_clean = redact::redact_secrets(&reply_text).trim().to_string();
+    let lead = ledger
+        .list()?
+        .into_iter()
+        .find(|t| t.id == task)
+        .and_then(|t| lead_seat(sessions, &t));
     let updated = ledger.change_task_with_wakes(&task, |t, owed| {
         if let Some(open) = &t.ask
             && open.id == ask_id
@@ -1138,10 +1159,10 @@ pub(crate) fn answer_item_ask(
             let open = t.ask.take().unwrap();
             t.updated = now;
             t.bump_seq();
-            if open.by != "user" {
+            if let Some(to) = answer_wake_to(&open.by, lead.as_ref()) {
                 owed.push(OwedWake {
                     id: format!("answer-{}-{}", t.id, open.id),
-                    to: open.by,
+                    to,
                     line: format!(
                         "Owner answered ask {} on task {}: {answer_clean}",
                         open.id, t.id

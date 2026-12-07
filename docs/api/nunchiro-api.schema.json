@@ -5360,6 +5360,17 @@
           },
           "type": "array"
         },
+        "replacing": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PendingReplace"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "U6: the writer the policy stopped, until its replacement starts or the owner hears it did not."
+        },
         "request_id": {
           "description": "Optional idempotency token passed via `task new --request <id>` (§3.1, §3.7).",
           "type": [
@@ -8053,6 +8064,51 @@
       ],
       "type": "object"
     },
+    "PendingReplace": {
+      "description": "U6: a writer `replace` stopped, waiting for its exit proof before its replacement starts. Stored on the item\n(`Task.replacing`), so a core restart still completes or escalates it (K8).",
+      "properties": {
+        "at": {
+          "description": "When it was stopped (ms).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "old": {
+          "description": "The stopped seat's session.",
+          "type": "string"
+        },
+        "proc_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProcId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its agent's identity at the stop, the key of the Destroyed proof."
+        }
+      },
+      "required": [
+        "old",
+        "name",
+        "at"
+      ],
+      "type": "object"
+    },
     "PermissionChoice": {
       "description": "Ticket 362 (owner 11-09): an agent's stored permission for the sessions the owner starts. `Own` adds no flag and leaves\nthe agent's own setting in charge. Stored by these names: never rename one.",
       "enum": [
@@ -8621,6 +8677,32 @@
       "required": [
         "case",
         "cause"
+      ],
+      "type": "object"
+    },
+    "ProcId": {
+      "description": "One process as launched: its pid, its process group, and its start time (microseconds since the epoch).",
+      "properties": {
+        "birth_us": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pgid": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pid": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "pid",
+        "pgid",
+        "birth_us"
       ],
       "type": "object"
     },
@@ -19532,6 +19614,13 @@
         },
         "episode": {
           "type": "string"
+        },
+        "errors": {
+          "description": "Failed tries in a row: a failure does not spend its episode until `ERR_TRIES`.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
         },
         "rule": {
           "type": "string"

@@ -4,7 +4,6 @@
 use super::run::{WriterView, who};
 use super::*;
 use crate::ledger::{By, Task, TaskAsk};
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -20,7 +19,7 @@ enum Did {
     Skipped(String),
 }
 
-/// Runs one planned step; true when the action ran (the row's count moves).
+/// Runs one planned step; what it did, for the row's tally (`record`).
 pub(crate) fn run_step(
     registry: &Registry,
     home: &Path,
@@ -28,7 +27,7 @@ pub(crate) fn run_step(
     writer: Option<&WriterView>,
     rev: Option<&str>,
     step: &Step,
-) -> bool {
+) -> Done {
     let (rule, result) = match step {
         Step::Limit { rule, reason, .. } => {
             raise(registry, task, reason);
@@ -36,10 +35,13 @@ pub(crate) fn run_step(
         }
         Step::Act { rule, .. } => (rule, act(registry, home, task, writer, rev, rule)),
     };
-    let (line, acted) = match result {
-        Ok(Did::Done(what)) => (format!("{what}."), true),
-        Ok(Did::Skipped(why)) => (format!("skipped: {why}."), false),
-        Err(e) => (format!("failed: {e}"), false),
+    let (line, done) = match result {
+        Ok(Did::Done(what)) if matches!(step, Step::Act { .. }) => {
+            (format!("{what}."), Done::Acted)
+        }
+        Ok(Did::Done(what)) => (format!("{what}."), Done::Skipped),
+        Ok(Did::Skipped(why)) => (format!("skipped: {why}."), Done::Skipped),
+        Err(e) => (format!("failed: {e}"), Done::Failed),
     };
     say(
         registry,
@@ -52,7 +54,20 @@ pub(crate) fn run_step(
             rule.line()
         ),
     );
-    acted && matches!(step, Step::Act { .. })
+    done
+}
+
+/// MF-6: a row's action failed `ERR_TRIES` times in a row (a judge's at once): the row stops and the owner decides.
+pub(crate) fn raise_failed(registry: &Registry, task: &Task, step: &Step) {
+    let (Step::Act { rule, .. } | Step::Limit { rule, .. }) = step;
+    raise(
+        registry,
+        task,
+        &format!(
+            "policy {} failed and stopped; the owner decides what happens next",
+            rule.line()
+        ),
+    );
 }
 
 fn act(
@@ -66,7 +81,7 @@ fn act(
     match rule.act {
         Action::Review => review(registry, task, rev),
         Action::Forward => forward(registry, task, writer, rev),
-        Action::CloseSeat => close_seats(registry, task, writer),
+        Action::CloseSeat => close_seats(registry, task),
         Action::Replace => replace(registry, home, task, writer),
         Action::Failover => Ok(failover(registry, task, writer)),
         Action::Judge => item_op(registry, task, "prove", String::new()).map(Did::Done),
@@ -120,8 +135,22 @@ fn item_op(
     })
 }
 
-/// The item reads `needs_you` with `reason`: an open ask, which raises the owner's Decision item.
+/// The item reads `needs_you` with `reason`: an open ask, which raises the owner's Decision item. An ask already open
+/// (an agent's question, or one raised before) already reads `needs_you` and is never replaced (SF-3).
 fn raise(registry: &Registry, task: &Task, reason: &str) {
+    // Read now: an earlier step of this pass may have raised one.
+    let home = registry.lock().ok().map(|s| s.home().to_path_buf());
+    let open = home
+        .and_then(|h| crate::ledger::Ledger::open(&h).list().ok())
+        .and_then(|all| all.into_iter().find(|t| t.id == task.id))
+        .map_or(task.ask.is_some(), |t| t.ask.is_some());
+    if open {
+        eprintln!(
+            "policy: task {}: an ask is open; not raised again: {reason}",
+            task.id
+        );
+        return;
+    }
     if let Err(e) = item_op(registry, task, "ask", reason.to_string()) {
         eprintln!("policy: task {}: needs_you not raised: {e}", task.id);
     }
@@ -131,7 +160,7 @@ fn raise(registry: &Registry, task: &Task, reason: &str) {
 pub(crate) fn needs_you_for_session(registry: &Registry, home: &Path, session: &str, reason: &str) {
     if let Some(task) = crate::ledger::Ledger::open(home)
         .of_seat(session)
-        .filter(|t| t.closed.is_none())
+        .filter(|t| t.closed.is_none() && t.custody.holder != crate::ledger::CustodyHolder::Owner)
     {
         raise(registry, &task, reason);
     }
@@ -190,7 +219,7 @@ fn forward(
         "{} asked for changes on task {}: {}. Fix them and commit; a clean turn end asks for the next review.",
         review.name,
         task.id,
-        fence::neutralize(&note)
+        fence::sanitize(&note)
     );
     registry
         .lock()
@@ -199,29 +228,48 @@ fn forward(
     Ok(Did::Done(format!("sent the findings to {}", w.name)))
 }
 
-/// T3: only seats that rest (`Settled ∧ Resting`): never a working one, never `--keep-open`, never a writer whose
-/// tree still has changes, never the coordinator.
-fn close_seats(
-    registry: &Registry,
-    task: &Task,
-    writer: Option<&WriterView>,
-) -> Result<Did, String> {
+/// T3: only seats that rest (`Settled ∧ Resting`): never a working one, never `--keep-open` (the seat's flag or the
+/// session's grant), never a writer whose tree has changes or cannot be read (each live writer's own tree, read with
+/// no lock held), never the coordinator, never the task's lead, never a seat whose children still run.
+fn close_seats(registry: &Registry, task: &Task) -> Result<Did, String> {
+    let writers: Vec<(String, PathBuf)> = {
+        let sessions = registry
+            .lock()
+            .map_err(|_| "session registry unavailable")?;
+        task.seats
+            .iter()
+            .filter(|s| s.writes)
+            .map(|s| (s.session.clone(), sessions.seat_facts(&s.session)))
+            .filter(|(_, f)| f.live)
+            .map(|(id, f)| (id, f.cwd))
+            .collect()
+    };
+    let dirty: std::collections::BTreeSet<String> = writers
+        .into_iter()
+        .filter(|(_, cwd)| tree_dirty(cwd))
+        .map(|(id, _)| id)
+        .collect();
     let mut sessions = registry
         .lock()
         .map_err(|_| "session registry unavailable")?;
     let coordinator = sessions
         .coordinator_key(&task.place)
         .and_then(|k| sessions.seat_of(&k));
-    let dirty = writer.is_some_and(|w| w.dirty);
+    let lead = task.lead.as_deref().and_then(|l| sessions.seat_of(l));
     let mut closed = vec![];
     for seat in &task.seats {
         let f = sessions.seat_facts(&seat.session);
-        let resting = f.live && !f.working && !f.waits && sessions.seat_idle(&seat.session);
-        if !resting
-            || seat.keep_open
-            || (seat.writes && dirty)
-            || coordinator.as_deref() == Some(seat.session.as_str())
-        {
+        let id = Some(seat.session.as_str());
+        let now = SeatNow {
+            resting: f.live && !f.working && !f.waits && sessions.seat_idle(&seat.session),
+            keep_open: seat.keep_open || sessions.is_keep_open(&seat.session),
+            dirty: dirty.contains(&seat.session),
+            coordinator: coordinator.as_deref() == id
+                || sessions.not_the_coordinator(&seat.session).is_err(),
+            lead: lead.as_deref() == id,
+            children: sessions.has_live_child(&seat.session),
+        };
+        if !closable(&now) {
             continue;
         }
         if sessions.close(&seat.session, false, false).is_ok() {
@@ -232,6 +280,27 @@ fn close_seats(
         true => Did::Skipped("no seat rests".into()),
         false => Did::Done(format!("closed {}", closed.join(", "))),
     })
+}
+
+/// What `close_seats` knows of one seat now.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct SeatNow {
+    pub resting: bool,
+    pub keep_open: bool,
+    pub dirty: bool,
+    pub coordinator: bool,
+    pub lead: bool,
+    pub children: bool,
+}
+
+/// T3, pure: a seat closes only when it rests and nothing keeps it.
+pub(crate) fn closable(s: &SeatNow) -> bool {
+    s.resting && !s.keep_open && !s.dirty && !s.coordinator && !s.lead && !s.children
+}
+
+/// A writer's tree has tracked changes, or git did not say (fail closed, T3).
+pub(crate) fn tree_dirty(cwd: &Path) -> bool {
+    gate::tree_state_bounded(cwd, super::run::GIT_WAIT).is_none_or(|(dirty, _)| dirty)
 }
 
 /// Quota: `agent failover` comes with the switch; until then the owner decides, with the reason.
@@ -247,18 +316,7 @@ fn failover(registry: &Registry, task: &Task, writer: Option<&WriterView>) -> Di
     Did::Done("the owner decides the failover".into())
 }
 
-/// A stopped writer waiting for its exit proof (U6).
-struct Pending {
-    old: String,
-    name: String,
-    kind: Option<crate::api::AgentKind>,
-    proc_id: Option<crate::proc_id::ProcId>,
-    at: u64,
-    task: String,
-}
-static PENDING: Mutex<BTreeMap<(PathBuf, String), Pending>> = Mutex::new(BTreeMap::new());
-
-/// U6 step 1: `agent stop` of the stalled writer, its identity kept for the proof.
+/// U6 step 1: `agent stop` of the stalled writer, its identity kept on the item for the proof (`Task.replacing`).
 fn replace(
     registry: &Registry,
     home: &Path,
@@ -276,76 +334,126 @@ fn replace(
         sessions.close(&w.session, false, false)?;
         id
     };
-    let pending = Pending {
+    let pending = PendingReplace {
         old: w.session.clone(),
         name: w.name.clone(),
         kind: w.kind,
         proc_id,
         at: crate::queue::now_ms(),
-        task: task.id.clone(),
     };
-    PENDING
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert((home.to_path_buf(), task.id.clone()), pending);
+    let stored = crate::ledger::Ledger::open(home).change_task_with_wakes(&task.id, |t, _| {
+        t.replacing = Some(pending.clone());
+        Ok(true)
+    });
+    if let Err(e) = stored {
+        // K8: the writer is stopped and nothing would follow it up: the owner hears it now.
+        raise(
+            registry,
+            task,
+            &format!(
+                "{} was stopped, but its replacement was not recorded ({e}): no replacement starts",
+                w.name
+            ),
+        );
+        return Err(e);
+    }
     Ok(Did::Done(format!(
         "stopped {}; a replacement starts once its exit is proved",
         w.name
     )))
 }
 
-/// U6 step 2, each pass: a stop whose exit is proved (`Destroyed`) starts the replacement with `--follows`; one with
-/// no proof by `STOP_PROOF_MS` escalates (K8) and starts nothing.
+/// What U6 step 2 does with one pending replacement now.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum FollowUp {
+    /// Not proved yet, within `STOP_PROOF_MS`: wait.
+    Wait,
+    Start,
+    Escalate(String),
+    /// The owner holds the task (`task take`): no replacement starts on top of their work.
+    Drop(String),
+}
+
+/// U6 step 2, pure: a proved `Destroyed` starts the replacement; no proof by `STOP_PROOF_MS` escalates (K8); an owner
+/// who holds the task keeps it.
+pub(super) fn follow_up(
+    p: &PendingReplace,
+    fate: crate::proc_id::Fate,
+    owner_holds: bool,
+    now: u64,
+) -> FollowUp {
+    if owner_holds {
+        return FollowUp::Drop(format!(
+            "the owner holds the task: no replacement of {} starts",
+            p.name
+        ));
+    }
+    match after_stop(fate) {
+        AfterStop::StartFollows => FollowUp::Start,
+        AfterStop::Escalate if now.saturating_sub(p.at) < STOP_PROOF_MS => FollowUp::Wait,
+        AfterStop::Escalate => FollowUp::Escalate(format!(
+            "{} was stopped but its exit is not proved (stop_unknown): no replacement started",
+            p.name
+        )),
+    }
+}
+
+/// The stopped agent's fate: its session ended, its leader is gone (pid and birth), and its process group has no
+/// live member (`holder::local::group_live`); anything the core cannot see is `Unknown` (K8).
+fn stop_fate(registry: &Registry, p: &PendingReplace) -> crate::proc_id::Fate {
+    let ended = registry.lock().is_ok_and(|s| !s.seat_facts(&p.old).live);
+    match p.proc_id {
+        Some(id) if ended => {
+            let group = i32::try_from(id.pgid)
+                .ok()
+                .and_then(crate::holder::local::group_live);
+            crate::proc_id::fate(&id, None, group, crate::proc_id::look(id.pid))
+        }
+        _ => crate::proc_id::Fate::Unknown,
+    }
+}
+
+/// U6 step 2, each pass, over every item with a pending replacement (stored, so a restart keeps it).
 pub(crate) fn replace_follow_ups(registry: &Registry, home: &Path, now: u64) {
-    let mine: Vec<(PathBuf, String)> = PENDING
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .keys()
-        .filter(|(h, _)| h == home)
-        .cloned()
+    let ledger = crate::ledger::Ledger::open(home);
+    let pending: Vec<Task> = ledger
+        .list()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|t| t.replacing.is_some())
         .collect();
-    for key in mine {
-        let Some(p) = PENDING
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&key)
-        else {
+    for task in pending {
+        let Some(p) = task.replacing.clone() else {
             continue;
         };
-        let ended = registry.lock().is_ok_and(|s| !s.seat_facts(&p.old).live);
-        let fate = match p.proc_id {
-            Some(id) if ended => {
-                crate::proc_id::fate(&id, None, Some(false), crate::proc_id::look(id.pid))
-            }
-            _ => crate::proc_id::Fate::Unknown,
+        let owner = task.custody.holder == crate::ledger::CustodyHolder::Owner;
+        let step = match task.closed {
+            Some(_) => FollowUp::Drop(String::new()),
+            None => follow_up(&p, stop_fate(registry, &p), owner, now),
         };
-        let Some(task) = crate::ledger::Ledger::open(home)
-            .list()
-            .ok()
-            .and_then(|all| {
-                all.into_iter()
-                    .find(|t| t.id == p.task && t.closed.is_none())
-            })
-        else {
+        if matches!(step, FollowUp::Wait) {
             continue;
-        };
-        let line = match after_stop(fate) {
-            AfterStop::StartFollows => match start_follows(registry, home, &task, &p) {
+        }
+        // Claimed before the start: a restart in between never starts a second writer (K4); a failure is raised.
+        let claimed =
+            ledger.change_task_with_wakes(&task.id, |t, _| Ok(t.replacing.take().is_some()));
+        if let Err(e) = claimed {
+            eprintln!("policy: task {}: replacement not claimed: {e}", task.id);
+            continue;
+        }
+        let line = match step {
+            FollowUp::Wait => continue,
+            FollowUp::Drop(why) if why.is_empty() => continue,
+            FollowUp::Drop(why) => why,
+            FollowUp::Start => match start_follows(registry, home, &task, &p) {
                 Ok(id) => format!("{} replaced {} (follows it)", id, p.name),
-                Err(e) => format!("the replacement of {} did not start: {e}", p.name),
+                Err(e) => {
+                    let why = format!("the replacement of {} did not start: {e}", p.name);
+                    raise(registry, &task, &why);
+                    why
+                }
             },
-            AfterStop::Escalate if now.saturating_sub(p.at) < STOP_PROOF_MS => {
-                PENDING
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .insert(key, p);
-                continue;
-            }
-            AfterStop::Escalate => {
-                let why = format!(
-                    "{} was stopped but its exit is not proved (stop_unknown): no replacement started",
-                    p.name
-                );
+            FollowUp::Escalate(why) => {
                 raise(registry, &task, &why);
                 why
             }
@@ -359,51 +467,89 @@ pub(crate) fn replace_follow_ups(registry: &Registry, home: &Path, now: u64) {
     }
 }
 
-/// The replacement writer, started as the lead's own `task staff` start (`advance::in_core`: the lead's account,
-/// its recheck, the place's limits), then marked as following the stopped seat.
+/// The replacement writer. It starts as the lead's own start would (`launch_as` for the lead's live session) or,
+/// with no lead running (an observed item, a lead that stopped), as the core's own seat (`start_hand_seat`, `task
+/// review`), and its seat is recorded with `follows` in the same write.
 fn start_follows(
     registry: &Registry,
     home: &Path,
     task: &Task,
-    p: &Pending,
+    p: &PendingReplace,
 ) -> Result<String, String> {
-    let lead = {
-        let sessions = registry
+    let lock = || {
+        registry
             .lock()
-            .map_err(|_| "session registry unavailable")?;
-        task.lead
-            .as_deref()
-            .and_then(|l| sessions.seat_of(l))
-            .ok_or("the task's lead does not run")?
+            .map_err(|_| "session registry unavailable".to_string())
     };
-    let rev = crate::ledger::revision_of(task).ok_or("the task's files cannot be read")?;
-    let plan = crate::ledger::staff_plan(
+    let lead = task.lead.as_deref().and_then(|l| lock().ok()?.seat_of(l));
+    let reply = crate::ledger::staff_plan(
         registry,
         home,
         task,
         "Builder",
-        None,
+        task.worktrees.first().cloned(),
         None,
         None,
         None,
         p.kind,
-        Some(&lead),
+        lead.as_deref(),
     )?;
+    let crate::api::Reply::Staff {
+        folder,
+        session: start,
+        level,
+        ..
+    } = reply
+    else {
+        return Err("no seat to start".into());
+    };
+    let launch = {
+        let mut sessions = lock()?;
+        let caller = lead.as_ref().and_then(|id| {
+            let project = sessions.session_of(id).ok()?.project;
+            Some(crate::grants::Caller {
+                id: id.clone(),
+                project,
+            })
+        });
+        sessions
+            .launch_as(caller.as_ref(), start, false)?
+            .with_folder(folder.clone())
+    };
+    let mut prepared = launch.prepare()?;
+    let (session, known) = {
+        let mut sessions = lock()?;
+        let session = sessions.start(&prepared)?;
+        prepared.committed = true;
+        let _ = sessions.seated(&session.id, level);
+        (session.clone(), sessions.seat_bot(&session.id))
+    };
+    let now = crate::queue::now_ms();
+    let seat = crate::ledger::Seat {
+        session: session.id.clone(),
+        name: session.label.clone(),
+        role: "builder".into(),
+        writes: true,
+        briefed: true,
+        worktree: folder,
+        at: now,
+        bot: known.as_ref().and_then(|k| k.0.clone()),
+        family: known.map(|k| k.1),
+        kind: Some(session.kind),
+        follows: Some(p.old.clone()),
+        briefed_by: Some(crate::ledger::BriefBy::Core),
+        keep_open: false,
+    };
+    crate::ledger::Ledger::open(home).change_task_with_wakes(&task.id, |t, _| {
+        t.seats.push(seat.clone());
+        t.updated = now;
+        Ok(true)
+    })?;
     let prompt = format!(
         "You replace {} on task {}: it stalled and was stopped. Read the task (`nunchiro task show {}`) and its \
          worktree, continue the work, and commit when done.",
         p.name, task.id, task.id
     );
-    let (_, session, _) = crate::ledger::seat_up(plan, Some(prompt), &mut |r| {
-        crate::advance::in_core(registry, task, &lead, &rev, r)
-    })?;
-    let old = p.old.clone();
-    crate::ledger::Ledger::open(home).change_task_with_wakes(&task.id, |t, _| {
-        let Some(seat) = t.seats.iter_mut().find(|s| s.session == session.id) else {
-            return Ok(false);
-        };
-        seat.follows = Some(old);
-        Ok(true)
-    })?;
+    lock()?.core_line(&session.id, prompt)?;
     Ok(session.id)
 }

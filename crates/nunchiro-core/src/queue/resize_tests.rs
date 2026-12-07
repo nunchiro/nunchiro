@@ -124,6 +124,55 @@ fn t1130_outward_card_names_its_kind() {
     }
     fs::remove_dir_all(home).unwrap();
 }
+/// U3 (K1): a hooked outward call and an ACP request keep their marks on disk: after a restart (a new `Queue` on
+/// the same file, `tools` empty) the annotated copy still names the outward kind, and an elicitation keeps its mark.
+#[test]
+fn policy_mf1_outward_and_elicitation_marks_survive_a_restart() {
+    let (home, mut q) = queue("mf1");
+    let ask = serde_json::json!({"tool_name": "mcp__claude_ai_Gmail__send_message", "tool_use_id": "ev", "tool_input": {"to": ["a@example.org"]}, "nunchiro_event_id": "ev"});
+    q.observe("s", "PermissionRequest", &ask, "hook", 10)
+        .unwrap();
+    q.register("a", AgentKind::Acp, 1).unwrap();
+    let post = q
+        .acp_ask_with(
+            "a",
+            Kind::Permission,
+            "Allow: Send message".into(),
+            (None, Some("post".into())),
+        )
+        .unwrap();
+    let asked = q
+        .acp_ask_with(
+            "a",
+            Kind::Permission,
+            "Which schema?".into(),
+            (Some(ELICITATION.into()), None),
+        )
+        .unwrap();
+    drop(q);
+    let q = Queue::open(&home).unwrap();
+    let annotated = |pick: &dyn Fn(&Decision) -> bool| {
+        let mut item = q.items().into_iter().find(|i| pick(i)).unwrap();
+        q.annotate(&mut item, &home, false);
+        item
+    };
+    // A restart clears the hook id (`open`): the item is found by its source.
+    let hooked = annotated(&|i| i.sources.contains("hook"));
+    assert_eq!(hooked.outward.as_deref(), Some("mail"));
+    assert_eq!(
+        hooked.tool.as_deref(),
+        Some("mcp__claude_ai_Gmail__send_message")
+    );
+    assert_eq!(
+        annotated(&|i| i.id == post).outward.as_deref(),
+        Some("post")
+    );
+    assert_eq!(
+        annotated(&|i| i.id == asked).tool.as_deref(),
+        Some(ELICITATION)
+    );
+    fs::remove_dir_all(home).unwrap();
+}
 #[test]
 fn n1_question_keeps_its_words_through_redraws() {
     let (home, mut q) = queue("n1");

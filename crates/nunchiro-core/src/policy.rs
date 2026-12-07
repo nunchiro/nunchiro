@@ -326,6 +326,45 @@ pub struct Tally {
     pub episode: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stopped: bool,
+    /// Failed tries in a row: a failure does not spend its episode until `ERR_TRIES`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub errors: u8,
+}
+
+fn is_zero(n: &u8) -> bool {
+    *n == 0
+}
+
+/// A row's action that fails is tried again on the next passes, at most this many times in a row; then the row stops
+/// and the item reads `needs_you` (MF-6: never a silent dead end, never a loop).
+pub const ERR_TRIES: u8 = 3;
+
+/// What one step did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Done {
+    /// The action ran: the row's count moves.
+    Acted,
+    /// Its precondition did not hold (or it reported the limit): the episode is spent, the count is not.
+    Skipped,
+    /// It failed: tried again until `ERR_TRIES` (a judge's failure at once: its receipt is the owner's to read).
+    Failed,
+}
+
+/// U6: a writer `replace` stopped, waiting for its exit proof before its replacement starts. Stored on the item
+/// (`Task.replacing`), so a core restart still completes or escalates it (K8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct PendingReplace {
+    /// The stopped seat's session.
+    pub old: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<crate::api::AgentKind>,
+    /// Its agent's identity at the stop, the key of the Destroyed proof.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proc_id: Option<crate::proc_id::ProcId>,
+    /// When it was stopped (ms).
+    pub at: u64,
 }
 
 /// One planned step.
@@ -373,8 +412,9 @@ pub fn plan(rules: &[Rule], fired: &[(Trigger, String)], tally: &[Tally]) -> Vec
     out
 }
 
-/// `tally` after `step`. `acted`: the action ran (only then does the count move); either way the episode is seen.
-pub fn record(tally: &mut Vec<Tally>, step: &Step, acted: bool) {
+/// `tally` after `step` did `done`. True when this failure used the row's last try: the row stops (as at its limit)
+/// and the item reads `needs_you`. A failure before that leaves the episode unseen, so the next pass tries again.
+pub fn record(tally: &mut Vec<Tally>, step: &Step, done: Done) -> bool {
     let (rule, episode, limit) = match step {
         Step::Act { rule, episode } => (rule, episode, false),
         Step::Limit { rule, episode, .. } => (rule, episode, true),
@@ -391,11 +431,22 @@ pub fn record(tally: &mut Vec<Tally>, step: &Step, acted: bool) {
         }
     };
     let t = &mut tally[at];
+    if done == Done::Failed && !limit {
+        t.errors = t.errors.saturating_add(1);
+        if t.errors < ERR_TRIES && rule.act != Action::Judge {
+            return false;
+        }
+        t.stopped = true;
+    }
     t.episode = episode.clone();
     t.stopped |= limit;
-    if acted && !limit {
+    if done == Done::Acted && !limit {
         t.count = t.count.saturating_add(1);
     }
+    if done != Done::Failed {
+        t.errors = 0;
+    }
+    done == Done::Failed && !limit
 }
 
 /// U6: what `replace` does after its `agent stop`.

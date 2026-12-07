@@ -133,6 +133,9 @@ pub struct Task {
     /// reported. The core's own record.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub policy: Vec<crate::policy::Tally>,
+    /// U6: the writer the policy stopped, until its replacement starts or the owner hears it did not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replacing: Option<crate::policy::PendingReplace>,
 }
 
 impl Task {
@@ -849,8 +852,8 @@ pub(super) struct Stored {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) owed: Vec<OwedWake>,
     /// ORCH-2 §4.3 (Phase 2): the places of this file were marked `classic` once (`Ledger::read`). Every file with a
-    /// place this build writes has it, so a place the owner later sets to `interactive` (no profile) is never marked
-    /// again. A file with no place has nothing to mark and is written without it.
+    /// place, a task or a hosted mark this build writes has it, so a place the owner later sets to `interactive` (no
+    /// profile) is never marked again. A file with none of them has nothing to mark and is written without it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) classic_migrated: bool,
 }

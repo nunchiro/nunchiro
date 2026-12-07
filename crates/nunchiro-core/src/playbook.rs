@@ -180,7 +180,12 @@ fn apply(current: &Place, text: &str) -> Result<Place, String> {
     Ok(p)
 }
 
+/// The file is the whole `[unattended]` rule set, as for the judge and the policy rows: a missing table or field is
+/// its default, so a value once set can be cleared from the file too.
 fn apply_unattended(p: &mut Place, u: Option<UnattendedRules>) -> Result<(), String> {
+    p.deny_after_min = None;
+    p.failover.clear();
+    p.proof = "claim".into();
     let Some(u) = u else {
         return Ok(());
     };
@@ -279,6 +284,13 @@ pub(crate) fn change_list(current: &Place, next: &Place) -> Vec<String> {
             None => format!("{k}: {v}"),
         })
         .collect();
+    // A rule the file drops (no `[[policy]]` row, no `[unattended]` table) goes back to its default: the card names it,
+    // or a deletion would pass unseen behind one harmless change (K2).
+    out.extend(
+        was.iter()
+            .filter(|(k, _)| *k != "judge" && !now.contains_key(*k))
+            .map(|(k, w)| format!("{k}: {w} → default")),
+    );
     if current.judge.is_some() && next.judge.is_none() {
         out.push("judge: the project's test command".into());
     }
@@ -413,6 +425,49 @@ mod tests {
         std::os::unix::fs::symlink(&away, p.join(".nunchiro")).unwrap();
         written(&p, &rules);
         assert!(!away.join("playbook.toml").exists());
+        let _ = std::fs::remove_dir_all(p);
+    }
+
+    /// K2: a file that drops the owner's `[[policy]]` rows and `[unattended]` table behind one harmless change shows
+    /// every dropped rule on the card, and the dropped `[unattended]` values really go back to their defaults.
+    #[test]
+    fn policy_mf2_a_dropped_rule_is_named_and_unattended_values_clear() {
+        let p = project("dropped");
+        let rules = Place {
+            policy: vec![crate::policy::bundle(crate::policy::Profile::Classic)[0]],
+            deny_after_min: Some(15),
+            failover: vec!["second".into()],
+            proof: "core".into(),
+            small_fixes: false,
+            ..Place::default()
+        };
+        written(&p, &rules);
+        let text = read_text(&p).unwrap();
+        let start = text.find("[unattended]").unwrap();
+        let decoy = text[..start]
+            .replace("small_fixes = false", "small_fixes = true")
+            .replace(
+                "[[policy]]\non = \"turn_end_clean\"\nact = \"review\"\nmax = 3\n",
+                "",
+            );
+        assert!(
+            !decoy.contains("[[policy]]") && !decoy.contains("deny_after_min"),
+            "{decoy}"
+        );
+        std::fs::write(path(&p), &decoy).unwrap();
+        let next = edited(&p, &rules).unwrap().next.unwrap();
+        assert!(next.policy.is_empty());
+        assert_eq!((next.deny_after_min, next.failover.len()), (None, 0));
+        assert_eq!(next.proof, "claim");
+        let all = change_list(&rules, &next);
+        assert!(all.iter().any(|c| c.starts_with("small_fixes:")), "{all:?}");
+        for dropped in ["policy:", "unattended:"] {
+            assert!(
+                all.iter()
+                    .any(|c| c.starts_with(dropped) && c.ends_with("→ default")),
+                "{dropped} hidden: {all:?}"
+            );
+        }
         let _ = std::fs::remove_dir_all(p);
     }
 }

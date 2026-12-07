@@ -22,41 +22,34 @@ pub(crate) fn who(place: &Path, lead: Option<String>) -> Who {
     }
 }
 
-/// The core's startup step, once per core (U4): each repeating schedule whose last run's session the core cannot see
-/// now enters its system pause (K8). The `classic` migration needs no step: `Ledger::read` does it.
-pub(crate) fn startup(registry: &Mutex<crate::sessions::Sessions>) {
-    let Ok(mut sessions) = registry.lock() else {
-        return;
-    };
-    // Asked before the write, once per session (the registry and the schedules are both the registry's).
-    let lost: std::collections::BTreeSet<String> = sessions
-        .schedules
-        .list()
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|e| e.last.as_ref()?.session.clone())
-        .filter(|s| sessions.run_end_unknown(s))
-        .collect();
-    let now = crate::queue::now_ms();
-    match sessions
-        .schedules
-        .pause_unknown_runs(&|s| lost.contains(s), now)
-    {
-        Ok(ids) if !ids.is_empty() => {
-            for id in ids {
+/// The core's startup step, once per core (U4), run by `Sessions::open` before the registry is shared: before any
+/// event is observed and before any schedule follows a run (`observe_events` would mark a lost run `failed` first, and
+/// a failed run never enters the pause). Each repeating schedule whose last run's session `unknown` names (the core
+/// cannot see how it ended) enters its system pause (K8). True when any entered. The `classic` migration needs no
+/// step: `Ledger::read` does it.
+pub(crate) fn startup(
+    schedules: &mut crate::schedule::Schedules,
+    unknown: &dyn Fn(&str) -> bool,
+) -> bool {
+    match schedules.pause_unknown_runs(unknown, crate::queue::now_ms()) {
+        Ok(ids) => {
+            for id in &ids {
                 eprintln!("policy: schedule {id} paused: its last run's end is unknown");
             }
-            sessions.schedules_changed();
+            !ids.is_empty()
         }
-        Ok(_) => {}
-        Err(e) => eprintln!("policy: pause_for_unknown not checked: {e}"),
+        Err(e) => {
+            eprintln!("policy: pause_for_unknown not checked: {e}");
+            false
+        }
     }
 }
 
-/// U4: an end of `state` the core observed itself (an exit, a failure, a turn end it recorded) is a verified terminal
-/// receipt for a run paused as unknown. `lost` (the process is gone and nobody saw it end) is not.
+/// U4: an end of `state` the core observed itself, from a state it had seen before (an exit, a failure, a turn end
+/// it recorded), is a verified terminal receipt for a run paused as unknown. A first state (`before` is `None`: a row
+/// read at start reads `exited` when its process could not be found) and `lost` are not.
 pub(crate) fn observed_end(before: Option<&str>, state: &str) -> bool {
-    matches!(state, "exited" | "failed") || (state == "waiting" && before.is_some())
+    before.is_some() && matches!(state, "exited" | "failed" | "waiting")
 }
 
 /// `task policy list`: each place's profile, who acts on it, and its rows.
@@ -116,6 +109,8 @@ pub(crate) struct WriterView {
     pub dirty: bool,
     pub head: Option<String>,
     pub moved: bool,
+    /// The commit the seat's session started at (`Session.start_commit`), read under the registry lock.
+    pub start: Option<String>,
 }
 
 impl WriterView {
@@ -141,8 +136,13 @@ pub(crate) fn item_facts(
         .signal
         .as_ref()
         .filter(|s| s.revision.as_deref().is_none_or(at_rev));
-    let settled = (signal_now.is_some() || verdict.is_some_and(|(_, pass)| pass))
-        .then(|| rev.unwrap_or("none").to_string());
+    // MF-6: an item with a worktree whose revision git did not read now has no settled episode (a transient read
+    // failure would flap it between the revision and "none").
+    let settles = signal_now.is_some() || verdict.is_some_and(|(_, pass)| pass);
+    let settled = match rev {
+        Some(r) => settles.then(|| r.to_string()),
+        None => (settles && task.worktrees.is_empty()).then(|| "none".to_string()),
+    };
     let Some(w) = w else {
         return ItemFacts {
             settled,
@@ -150,12 +150,14 @@ pub(crate) fn item_facts(
             ..ItemFacts::default()
         };
     };
-    let clean = turn_end_clean(&WriterFacts {
-        turn_ended: w.turn_ended(),
-        dirty: w.dirty,
-        moved: w.moved,
-        verdict_at_head: verdict.is_some(),
-    });
+    // A tree git did not read (no `head`) is no clean turn end (fail closed).
+    let clean = w.head.is_some()
+        && turn_end_clean(&WriterFacts {
+            turn_ended: w.turn_ended(),
+            dirty: w.dirty,
+            moved: w.moved,
+            verdict_at_head: verdict.is_some(),
+        });
     let quiet = now.saturating_sub(w.last.max(w.since));
     let stalled = w.live
         && signal_now.is_none()
@@ -173,23 +175,30 @@ pub(crate) fn item_facts(
     }
 }
 
-/// `HEAD` of `dir` moved away from the place's checked-out commit: it has commits the place does not. A seat with no
-/// worktree of its own (`dir` is the place) never reads moved: the pass cannot tell its start.
-fn moved(dir: &Path, place: &Path) -> bool {
-    if dir == place {
-        return false;
-    }
-    let wait = std::time::Duration::from_secs(5);
-    let Some(base) = crate::process::git_read(place, &["rev-parse", "HEAD"], wait)
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o).trim().to_string())
-    else {
-        return false;
+/// The bound of each git read the pass makes with no lock held.
+pub(crate) const GIT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// U1 (SF-2): `HEAD` of `dir` moved since the seat started: it has commits its start commit (`start`, the session's
+/// own record) does not. With no start commit recorded, it is read against the place's checked-out commit, and a seat
+/// with no worktree of its own (`dir` is the place) then never reads moved: the pass cannot tell its start.
+pub(crate) fn moved(dir: &Path, place: &Path, start: Option<&str>) -> bool {
+    let base = match start {
+        Some(sha) => sha.to_string(),
+        None if dir == place => return false,
+        None => {
+            let Some(base) = crate::process::git_read(place, &["rev-parse", "HEAD"], GIT_WAIT)
+                .ok()
+                .map(|o| String::from_utf8_lossy(&o).trim().to_string())
+            else {
+                return false;
+            };
+            base
+        }
     };
     crate::process::git_read(
         dir,
         &["rev-list", "--count", &format!("{base}..HEAD")],
-        wait,
+        GIT_WAIT,
     )
     .ok()
     .and_then(|o| String::from_utf8_lossy(&o).trim().parse::<u64>().ok())
@@ -211,6 +220,9 @@ fn writer_of(sessions: &crate::sessions::Sessions, task: &Task) -> Option<Writer
         since: f.since,
         cwd: f.cwd,
         quota_until: sessions.quota_until(&seat.session),
+        start: sessions.start_sha(&seat.session),
+        // Fail closed (U1, T3): dirty until git says the tree is clean.
+        dirty: true,
         ..WriterView::default()
     })
 }
@@ -246,13 +258,8 @@ pub(crate) fn pass(registry: &Mutex<crate::sessions::Sessions>, home: &Path, now
         Ok(mut sessions) => sessions.unattended_denies(now),
         Err(_) => return,
     };
-    for session in denied {
-        super::act::needs_you_for_session(
-            registry,
-            home,
-            &session,
-            "a tool permission prompt waited with no one to approve it; the core denied it (U3)",
-        );
+    for (session, why) in denied {
+        super::act::needs_you_for_session(registry, home, &session, why);
     }
 }
 
@@ -272,22 +279,26 @@ fn item_pass(
     };
     let rev = crate::ledger::revision_of(task);
     if let Some(w) = writer.as_mut().filter(|w| w.live) {
-        if let Some((dirty, head)) = gate::tree_state(&w.cwd) {
+        if let Some((dirty, head)) = gate::tree_state_bounded(&w.cwd, GIT_WAIT) {
             (w.dirty, w.head) = (dirty, Some(head));
         }
-        w.moved = moved(&w.cwd, &task.place);
+        w.moved = moved(&w.cwd, &task.place, w.start.as_deref());
     }
     settle_line(registry, rows, writer.as_ref());
     let facts = item_facts(task, writer.as_ref(), rev.as_deref(), now);
     let steps = plan(rows, &fired(&facts), &task.policy);
     let ledger = Ledger::open(home);
     for step in steps {
-        let acted =
+        let done =
             super::act::run_step(registry, home, task, writer.as_ref(), rev.as_deref(), &step);
+        let mut spent = false;
         ledger.change_task_with_wakes(&task.id, |t, _| {
-            record(&mut t.policy, &step, acted);
+            spent = record(&mut t.policy, &step, done);
             Ok(true)
         })?;
+        if spent {
+            super::act::raise_failed(registry, task, &step);
+        }
     }
     Ok(())
 }

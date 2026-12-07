@@ -154,6 +154,13 @@ impl Ledger {
             ));
         }
         if !stored.classic_migrated {
+            // SF-5: before profiles a place was stored only once the owner changed one of its rules; a place with
+            // the default rules lived only in its tasks and hosted marks. Each is seeded (default rules) so it is
+            // marked too, and the next write keeps it.
+            let seen = stored.tasks.iter().map(|t| &t.place).chain(&stored.hosted);
+            for place in seen.cloned().collect::<Vec<_>>() {
+                stored.places.entry(place).or_default();
+            }
             coordinate::mark_classic(&mut stored.places);
             stored.classic_migrated = true;
         }
@@ -290,8 +297,10 @@ impl Ledger {
                 over -= drop as usize;
                 !drop
             });
-            // ORCH-2 Phase 2: the marker goes with the first place, so a file with none stays as it was written.
-            stored.classic_migrated = !stored.places.is_empty();
+            // ORCH-2 Phase 2: the marker goes with the first place, task or hosted mark (SF-5: a task's place is a
+            // place too), so an empty file stays as it was written and no file this build wrote is migrated again.
+            stored.classic_migrated =
+                !stored.places.is_empty() || !stored.tasks.is_empty() || !stored.hosted.is_empty();
             // Never a file its own reader refuses: closed tasks go, oldest first (board-manual first), until it fits.
             let mut bytes = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
             while bytes.len() as u64 > FILE_MAX {
@@ -1481,6 +1490,7 @@ fn build_new_task(
         history: vec![],
         ever_code: false,
         policy: vec![],
+        replacing: None,
     };
     if let Some(link) = ref_link {
         let _ = task.add_link(link)?;

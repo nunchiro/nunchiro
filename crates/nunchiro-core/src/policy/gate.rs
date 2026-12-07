@@ -37,7 +37,8 @@ static BLOCKS: Mutex<BTreeMap<(String, String), u8>> = Mutex::new(BTreeMap::new(
 /// Takes one of the (session, revision)'s `cap` uses; false when none is left.
 pub(crate) fn take_use(session: &str, revision: &str, cap: u8) -> bool {
     let mut all = BLOCKS.lock().unwrap_or_else(|e| e.into_inner());
-    // Bounded: a long-lived core forgets the oldest revisions first.
+    // Bounded: past 4,096 (session, revision) pairs the whole map is cleared at once, so a long-lived core may give a
+    // revision its blocks again, as a restart does.
     if all.len() > 4096 {
         all.clear();
     }
@@ -63,7 +64,12 @@ fn used(session: &str, revision: &str) -> u8 {
 /// The tracked changes of `dir` (untracked files do not count) and its `HEAD`, read with a short bound so a hook
 /// still answers in time. `None` when git does not answer: the gate then lets the turn end.
 pub(crate) fn tree_state(dir: &Path) -> Option<(bool, String)> {
-    let wait = std::time::Duration::from_millis(600);
+    tree_state_bounded(dir, std::time::Duration::from_millis(600))
+}
+
+/// `tree_state` with its own bound per git command. The policy pass reads off the lock and can wait longer; its
+/// callers read `None` as dirty (fail closed).
+pub(crate) fn tree_state_bounded(dir: &Path, wait: std::time::Duration) -> Option<(bool, String)> {
     let head = crate::process::git_read(dir, &["rev-parse", "HEAD"], wait).ok()?;
     let head = String::from_utf8_lossy(&head).trim().to_string();
     let status = crate::process::git_read(
@@ -91,7 +97,13 @@ pub(crate) fn on_stop(
         t.closed.is_none() && t.custody.holder != crate::ledger::CustodyHolder::Owner
     })?;
     let writes = task.seats.iter().any(|s| s.session == me && s.writes);
-    let rules = super::rules(&ledger.place(&task.place));
+    let place = ledger.place(&task.place);
+    // SF-1: a place `advance.rs` still runs (`classic` with its bundle) is not the gate's: its writer ends its turn
+    // with REPORT.md, and no clean turn end would follow a block.
+    if !super::drives(&place) {
+        return None;
+    }
+    let rules = super::rules(&place);
     if !settle_gate(writes, &rules, true, 0) {
         return None;
     }
@@ -146,14 +158,38 @@ fn is_outward_permission(item: &Decision) -> bool {
     {
         return true;
     }
-    false
+    [Some(&item.text), item.screen_text.as_ref()]
+        .into_iter()
+        .flatten()
+        .any(|t| names_outward_mcp(t))
+}
+
+/// A text (a card's or the screen's) that names an outward MCP call: an `mcp__<server>__<tool>` token
+/// `outward::kind` reads as outward, or a screen's MCP tool header (`claude_ai_Gmail - send_message (MCP)`) whose
+/// words hold an outward verb (`send`, `post`, `publish`, `reply`, `forward`, or `create` with `event`). A screen
+/// prompt and a prompt that outlived a restart carry no hook tool, so their text is all the gate has (K1).
+fn names_outward_mcp(text: &str) -> bool {
+    let token = |c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    let named = text
+        .split(token)
+        .filter(|w| w.starts_with("mcp__"))
+        .any(|w| crate::outward::kind(w, &serde_json::Value::Null).is_some());
+    named
+        || text
+            .lines()
+            .filter_map(|l| l.split_once("(MCP)"))
+            .any(|(head, _)| {
+                crate::outward::kind(&format!("mcp__screen__{head}"), &serde_json::Value::Null)
+                    .is_some()
+            })
 }
 
 /// U3, pure: `item` (as `Queue::annotate` marked it) is a tool permission prompt the core may deny: an actionable
-/// permission request of an agent, not an owner card, not an outward call, not a plan, not folder trust or sign-in,
-/// and one `grants::check_answer` lets a deny answer.
+/// permission request of an agent, not an ACP elicitation, not an owner card, not an outward call, not a plan, not
+/// folder trust or sign-in, and one `grants::check_answer` lets a deny answer.
 pub fn tool_permission(item: &Decision) -> bool {
     item.kind == Kind::Permission
+        && item.tool.as_deref() != Some(queue::ELICITATION)
         && item.owner.is_none()
         && item.actionable
         && !item.reconciled

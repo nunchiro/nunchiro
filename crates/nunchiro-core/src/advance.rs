@@ -521,8 +521,6 @@ pub(crate) fn spawn(
         .spawn(move || {
             let mut beats = BTreeMap::new();
             let mut last = 0;
-            // ORCH-2 O2-09: U4's pause for runs whose end is unknown (the classic migration is `Ledger::read`'s).
-            crate::policy::run::startup(&registry);
             while !stopping.load(Ordering::SeqCst) {
                 std::thread::sleep(std::time::Duration::from_secs(1));
                 let now = crate::queue::now_ms();

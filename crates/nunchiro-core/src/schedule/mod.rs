@@ -789,10 +789,8 @@ impl Schedules {
     /// ORCH-2 U4: the owner's precheck of entry `id` (empty: none). One line of at most `PRECHECK_MAX` characters.
     pub fn set_precheck(&mut self, id: &str, command: &str) -> Result<(), String> {
         let command = command.trim();
-        if command.chars().count() > PRECHECK_MAX || command.chars().any(char::is_control) {
-            return Err(format!(
-                "a precheck is one command line of at most {PRECHECK_MAX} characters"
-            ));
+        if !command.is_empty() {
+            check_precheck(command)?;
         }
         self.edit(|all| {
             let e = all
@@ -990,6 +988,22 @@ pub(crate) fn restore(home: &Path, bytes: &[u8]) -> Result<usize, String> {
     })
 }
 
+/// SF-8: a stored precheck is one command line the owner can read as it runs: not empty, at most `PRECHECK_MAX`
+/// characters, and no character a screen does not show as itself (a control, a bidi override, a hidden one).
+fn check_precheck(command: &str) -> Result<(), String> {
+    if command.is_empty()
+        || command.chars().count() > PRECHECK_MAX
+        || command
+            .chars()
+            .any(|c| c.is_control() || !crate::delivery::shown(c))
+    {
+        return Err(format!(
+            "a precheck is one command line of at most {PRECHECK_MAX} characters"
+        ));
+    }
+    Ok(())
+}
+
 fn read(path: &Path, key: &[u8]) -> Result<Vec<Entry>, String> {
     let Some(bytes) = read_file(path)? else {
         return Ok(vec![]);
@@ -1012,6 +1026,9 @@ fn read(path: &Path, key: &[u8]) -> Result<Vec<Entry>, String> {
         check_at(&e.at, e.daily).map_err(|m| format!("{FILE}: {m}"))?;
         check_days(&e.days, e.daily).map_err(|m| format!("{FILE}: {m}"))?;
         e.run.check_stored().map_err(|m| format!("{FILE}: {m}"))?;
+        if let Some(p) = &e.precheck {
+            check_precheck(p).map_err(|m| format!("{FILE}: {m}"))?;
+        }
         if !ids.insert(e.id.as_str()) || !e.run.project.is_absolute() {
             return Err(format!(
                 "{FILE}: duplicate id or relative project in {}",
@@ -1191,7 +1208,8 @@ fn run_entry(
 /// `PRECHECK_LIMIT`. Any failure to run it (no commit, a dirty checkout, a timeout) is a failed precheck: fail closed.
 fn precheck(registry: &Mutex<Sessions>, entry: &Entry, command: &str) -> Result<(), String> {
     let home = lock(registry)?.home().to_path_buf();
-    let project = &entry.run.project;
+    let team = crate::team::Team::open(&home);
+    let project = &precheck_folder(entry, &team.list().unwrap_or_default(), &team.home());
     let commit = crate::process::git_read(
         project,
         &["rev-parse", "HEAD"],
@@ -1207,6 +1225,18 @@ fn precheck(registry: &Mutex<Sessions>, entry: &Entry, command: &str) -> Result<
         commit,
     };
     crate::judge::run(command, &[tree], &home, PRECHECK_LIMIT, &log)
+}
+
+/// NIT-2: where a precheck runs: a teammate's run in the teammate's project now (Home when it has none), as its seat
+/// opens (`schedules_in`, `team::open_seat`); any other run, or a teammate gone, in the entry's own project.
+fn precheck_folder(entry: &Entry, mates: &[crate::team::Teammate], team_home: &Path) -> PathBuf {
+    entry
+        .run
+        .teammate
+        .as_ref()
+        .and_then(|id| mates.iter().find(|t| t.id == *id))
+        .map(|t| t.project.clone().unwrap_or_else(|| team_home.to_path_buf()))
+        .unwrap_or_else(|| entry.run.project.clone())
 }
 
 /// The run a precheck stopped: recorded as a skipped slot whose reason starts with `SKIPPED_PRECHECK`.

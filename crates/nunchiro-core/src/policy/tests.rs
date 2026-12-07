@@ -1,7 +1,7 @@
 use super::run::{WriterView, item_facts, listing, observed_end};
 use super::*;
 use crate::queue::{Decision, Kind, OwnerAsk};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The frozen vocabulary rule: a seventh trigger or action needs an explicit owner decision recorded in
 /// `decisions.toml` (ORCH-2 §7 decision 6). Change these counts only together with that record.
@@ -242,7 +242,7 @@ fn policy_plan_acts_once_per_episode_and_stops_at_max() {
         let steps = plan(&[review], &fired, &tally);
         assert_eq!(steps.len(), 1);
         assert!(matches!(steps[0], Step::Act { .. }));
-        record(&mut tally, &steps[0], true);
+        record(&mut tally, &steps[0], Done::Acted);
         // The same episode again: nothing.
         assert!(plan(&[review], &fired, &tally).is_empty());
     }
@@ -254,7 +254,7 @@ fn policy_plan_acts_once_per_episode_and_stops_at_max() {
         panic!("{steps:?}");
     };
     assert!(reason.contains("limit of 3"), "{reason}");
-    record(&mut tally, &steps[0], true);
+    record(&mut tally, &steps[0], Done::Acted);
     assert_eq!(tally[0].count, 3, "a limit is no act");
     let fired = [(Trigger::TurnEndClean, "w1@rev5".to_string())];
     assert!(plan(&[review], &fired, &tally).is_empty(), "reported once");
@@ -265,7 +265,12 @@ fn policy_plan_acts_once_per_episode_and_stops_at_max() {
         let fired = [(Trigger::Settled, format!("rev{n}"))];
         let steps = plan(&[close], &fired, &tally);
         assert_eq!(steps.len(), 1);
-        record(&mut tally, &steps[0], n % 2 == 0);
+        let done = if n % 2 == 0 {
+            Done::Acted
+        } else {
+            Done::Skipped
+        };
+        record(&mut tally, &steps[0], done);
     }
     assert_eq!(tally[0].count, 10);
     // A trigger no row names does nothing.
@@ -598,6 +603,9 @@ fn policy_u4_only_an_observed_end_is_a_verified_receipt() {
         "a new session's first state"
     );
     assert!(!observed_end(Some("working"), "lost"), "gone, no exit seen");
+    // MF-3: a row read at start reads `exited` when its process could not be found: no exit was seen.
+    assert!(!observed_end(None, "exited"), "a first state is no receipt");
+    assert!(!observed_end(None, "failed"), "a first state is no receipt");
     assert!(!observed_end(Some("waiting"), "working"));
 }
 
@@ -804,4 +812,311 @@ fn policy_moa_graft_u3_defense_in_depth_never_denies_trust_signin_or_raw_outward
     let mut reconciled = make("Run cargo test");
     reconciled.reconciled = true;
     assert!(!gate::tool_permission(&reconciled));
+}
+
+#[test]
+fn policy_mf1_u3_never_denies_an_elicitation_or_an_outward_mcp_named_only_in_text() {
+    let make = |text: &str, screen: Option<&str>| Decision {
+        text: text.into(),
+        screen_text: screen.map(Into::into),
+        ..prompt(0)
+    };
+    // An ACP elicitation (a question, a sign-in URL) keeps its mark: never a tool permission.
+    let elicitation = Decision {
+        tool: Some(crate::queue::ELICITATION.into()),
+        text: "Authorize Linear workspace (https://linear.app/authorize)".into(),
+        ..prompt(0)
+    };
+    assert!(!gate::tool_permission(&elicitation));
+    // No hook tool (a screen prompt, or one after a restart): the text and the screen still name the call.
+    for (text, screen) in [
+        ("Allow: mcp__claude_ai_Gmail__send_message", None),
+        ("Allow: mcp__slack__chat_postMessage", None),
+        (
+            "Do you want to proceed?",
+            Some("claude_ai_Gmail - send_message (MCP)"),
+        ),
+        (
+            "Do you want to proceed?",
+            Some("claude_ai_Google_Calendar - create_event (MCP)"),
+        ),
+        (
+            "linear - reply_to_issue (MCP)\nDo you want to proceed?",
+            None,
+        ),
+    ] {
+        assert!(
+            !gate::tool_permission(&make(text, screen)),
+            "U3 would deny an outward call: {text} / {screen:?}"
+        );
+    }
+    // A read-only MCP call or a plain command stays a prompt U3 may deny.
+    for (text, screen) in [
+        ("Allow: mcp__claude_ai_Gmail__search_threads", None),
+        (
+            "Do you want to proceed?",
+            Some("filesystem - read_file (MCP)"),
+        ),
+        ("Run cargo test", None),
+    ] {
+        assert!(
+            gate::tool_permission(&make(text, screen)),
+            "{text} / {screen:?}"
+        );
+    }
+}
+
+#[test]
+fn policy_mf5_an_unread_tree_is_never_a_clean_turn_end_and_never_closes() {
+    let now = 10 * 3_600_000;
+    let task = task_at("/p");
+    // git did not answer: no HEAD read, so no clean turn end even with every other fact clean.
+    let unread = WriterView {
+        head: None,
+        ..writer(now)
+    };
+    assert_eq!(
+        item_facts(&task, Some(&unread), Some("abc"), now).turn_end_clean,
+        None
+    );
+    // A folder git cannot read is dirty; a clean repository is not, until a tracked file changes.
+    let dir = home("mf5-tree");
+    assert!(act::tree_dirty(&dir), "no repository: fail closed");
+    let git = |args: &[&str]| {
+        assert!(
+            std::process::Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.org"])
+                .args(args)
+                .current_dir(&dir)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    };
+    git(&["init", "-q"]);
+    std::fs::write(dir.join("a.txt"), "1").unwrap();
+    git(&["add", "a.txt"]);
+    git(&["commit", "-qm", "one"]);
+    assert!(!act::tree_dirty(&dir));
+    std::fs::write(dir.join("a.txt"), "2").unwrap();
+    assert!(act::tree_dirty(&dir));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn policy_sf7_close_seat_keeps_keep_open_coordinator_lead_children_and_dirty_seats() {
+    let rests = act::SeatNow {
+        resting: true,
+        ..act::SeatNow::default()
+    };
+    assert!(act::closable(&rests));
+    for (what, seat) in [
+        (
+            "working",
+            act::SeatNow {
+                resting: false,
+                ..rests
+            },
+        ),
+        (
+            "keep-open",
+            act::SeatNow {
+                keep_open: true,
+                ..rests
+            },
+        ),
+        (
+            "dirty tree",
+            act::SeatNow {
+                dirty: true,
+                ..rests
+            },
+        ),
+        (
+            "coordinator",
+            act::SeatNow {
+                coordinator: true,
+                ..rests
+            },
+        ),
+        (
+            "lead",
+            act::SeatNow {
+                lead: true,
+                ..rests
+            },
+        ),
+        (
+            "children run",
+            act::SeatNow {
+                children: true,
+                ..rests
+            },
+        ),
+    ] {
+        assert!(!act::closable(&seat), "{what} closed");
+    }
+}
+
+#[test]
+fn policy_mf6_a_failed_action_is_retried_then_stops_and_raises() {
+    let review = rule(Trigger::TurnEndClean, Action::Review, Some(3));
+    let fired = [(Trigger::TurnEndClean, "w1@rev1".to_string())];
+    let mut tally = vec![];
+    for n in 1..ERR_TRIES {
+        let steps = plan(&[review], &fired, &tally);
+        assert_eq!(steps.len(), 1, "try {n}: the same episode is tried again");
+        assert!(!record(&mut tally, &steps[0], Done::Failed));
+    }
+    let steps = plan(&[review], &fired, &tally);
+    assert!(
+        record(&mut tally, &steps[0], Done::Failed),
+        "the last try raises"
+    );
+    assert_eq!(tally[0].count, 0, "a failure is no act");
+    let next = [(Trigger::TurnEndClean, "w1@rev2".to_string())];
+    assert!(
+        plan(&[review], &next, &tally).is_empty(),
+        "stopped: no loop on new episodes"
+    );
+    // A success clears the failures.
+    let mut tally = vec![];
+    let steps = plan(&[review], &fired, &tally);
+    record(&mut tally, &steps[0], Done::Failed);
+    record(&mut tally, &steps[0], Done::Acted);
+    assert_eq!((tally[0].errors, tally[0].count), (0, 1));
+    // A judge's failure raises at once.
+    let judge = rule(Trigger::VerdictPass, Action::Judge, None);
+    let fired = [(Trigger::VerdictPass, "5".to_string())];
+    let mut tally = vec![];
+    let steps = plan(&[judge], &fired, &tally);
+    assert!(record(&mut tally, &steps[0], Done::Failed));
+}
+
+#[test]
+fn policy_mf6_an_unread_revision_never_settles_an_item_with_a_worktree() {
+    let mut task = task_at("/p");
+    task.signal = Some(crate::ledger::Signal::new(
+        "w1",
+        crate::ledger::SignalOutcome::Done,
+        None,
+        "done",
+        1,
+    ));
+    assert_eq!(
+        item_facts(&task, None, None, 1).settled.as_deref(),
+        Some("none")
+    );
+    task.worktrees = vec![PathBuf::from("/p/w")];
+    assert_eq!(
+        item_facts(&task, None, None, 1).settled,
+        None,
+        "git did not answer"
+    );
+    assert_eq!(
+        item_facts(&task, None, Some("abc"), 1).settled.as_deref(),
+        Some("abc")
+    );
+}
+
+#[test]
+fn policy_sf5_classic_migration_covers_places_known_only_by_their_tasks() {
+    let h = home("migrate-tasks");
+    let ledger = crate::ledger::Ledger::open(&h);
+    ledger
+        .make(&PathBuf::from("/plain"), None, "x", &[], true, 1)
+        .unwrap();
+    // A ledger file from before profiles: a task at a place with default rules, no stored place, no marker.
+    let file = h.join("ledger.json");
+    let mut raw: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let raw = raw.as_object_mut().unwrap();
+    raw.remove("classic_migrated");
+    raw.remove("places");
+    std::fs::write(&file, serde_json::to_vec_pretty(raw).unwrap()).unwrap();
+    assert_eq!(
+        ledger.place(&PathBuf::from("/plain")).profile.as_deref(),
+        Some("classic")
+    );
+    let _ = std::fs::remove_dir_all(h);
+}
+
+#[test]
+fn policy_sf2_moved_counts_from_the_seat_start_commit() {
+    let dir = home("sf2-moved");
+    let git = |args: &[&str]| -> String {
+        let out = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.org"])
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    git(&["init", "-q"]);
+    std::fs::write(dir.join("a.txt"), "1").unwrap();
+    git(&["add", "a.txt"]);
+    git(&["commit", "-qm", "one"]);
+    let start = git(&["rev-parse", "HEAD"]);
+    // A writer working in the place itself: with its start commit the pass can tell.
+    assert!(
+        !run::moved(&dir, &dir, Some(&start)),
+        "no commit since the start"
+    );
+    std::fs::write(dir.join("a.txt"), "2").unwrap();
+    git(&["commit", "-qam", "two"]);
+    assert!(run::moved(&dir, &dir, Some(&start)));
+    // A worktree that branched ahead of the place's HEAD has not moved until it commits itself.
+    let head = git(&["rev-parse", "HEAD"]);
+    assert!(!run::moved(&dir, Path::new("/elsewhere"), Some(&head)));
+    // No start commit recorded: the place itself never reads moved.
+    assert!(!run::moved(&dir, &dir, None));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn policy_mf4_a_replacement_starts_only_on_a_proved_exit_and_never_over_the_owner() {
+    use crate::proc_id::Fate;
+    use act::FollowUp;
+    let p = PendingReplace {
+        old: "w1".into(),
+        name: "Builder".into(),
+        kind: None,
+        proc_id: None,
+        at: 1_000,
+    };
+    assert_eq!(
+        act::follow_up(&p, Fate::Destroyed, false, 1_000),
+        FollowUp::Start
+    );
+    assert_eq!(
+        act::follow_up(&p, Fate::Unknown, false, 1_000),
+        FollowUp::Wait
+    );
+    assert!(matches!(
+        act::follow_up(&p, Fate::Unknown, false, 1_000 + act::STOP_PROOF_MS),
+        FollowUp::Escalate(_)
+    ));
+    assert!(matches!(
+        act::follow_up(&p, Fate::Destroyed, true, 1_000),
+        FollowUp::Drop(_)
+    ));
+}
+
+/// MF-4: the process group of a stopped agent is read, not assumed: a live member reads live, none reads ended.
+#[test]
+fn policy_mf4_the_process_group_is_read_not_assumed() {
+    use std::os::unix::process::CommandExt;
+    let mut child = std::process::Command::new("/bin/sleep")
+        .arg("30")
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let pgid = child.id() as i32;
+    assert_eq!(crate::holder::local::group_live(pgid), Some(true));
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert_eq!(crate::holder::local::group_live(pgid), Some(false));
 }

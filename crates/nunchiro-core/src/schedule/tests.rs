@@ -1044,3 +1044,57 @@ fn a_precheck_is_inside_the_mac_and_one_short_line() {
     assert_eq!(Schedules::load(&dir).list().unwrap()[0].precheck, None);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// SF-8: a precheck with a character the screen does not show (a bidi override, a zero-width one) is refused when set,
+/// and an entry stored with one, or with an empty one, does not load.
+#[test]
+fn policy_sf8_a_precheck_shows_as_it_runs() {
+    let utc = |_: i64| 0;
+    let dir = home("precheck-hidden");
+    let mut all = Schedules::load(&dir);
+    let made = all
+        .add(run(&dir), "21:00".into(), true, None, &known(&dir), 0, &utc)
+        .unwrap();
+    for bad in ["test -f \u{202e}ydaer", "true\u{200b}", "a\tb"] {
+        assert!(all.set_precheck(&made.id, bad).is_err(), "{bad:?}");
+    }
+    for stored in ["rm -rf ~ \u{202e}#", ""] {
+        all.edit(|e| {
+            e[0].precheck = Some(stored.into());
+            Ok(())
+        })
+        .unwrap();
+        let err = Schedules::load(&dir).list().unwrap_err();
+        assert!(err.contains("a precheck is one command line"), "{err}");
+    }
+}
+
+/// NIT-2: a teammate's run is prechecked in the teammate's project now, as its seat opens there.
+#[test]
+fn policy_nit2_a_teammate_precheck_runs_where_the_teammate_works() {
+    let utc = |_: i64| 0;
+    let dir = home("precheck-mate");
+    let mut all = Schedules::load(&dir);
+    let mut entry = all
+        .add(run(&dir), "21:00".into(), true, None, &known(&dir), 0, &utc)
+        .unwrap();
+    let mate: crate::team::Teammate = serde_json::from_value(serde_json::json!({
+        "id": "m1", "name": "Mate", "job": "x", "kind": "claude", "project": "/moved/there"
+    }))
+    .unwrap();
+    let team_home = PathBuf::from("/team/home");
+    assert_eq!(
+        super::precheck_folder(&entry, std::slice::from_ref(&mate), &team_home),
+        dir
+    );
+    entry.run.teammate = Some("m1".into());
+    assert_eq!(
+        super::precheck_folder(&entry, std::slice::from_ref(&mate), &team_home),
+        PathBuf::from("/moved/there")
+    );
+    assert_eq!(
+        super::precheck_folder(&entry, &[], &team_home),
+        dir,
+        "gone: the entry's project"
+    );
+}

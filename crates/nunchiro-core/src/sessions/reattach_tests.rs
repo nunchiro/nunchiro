@@ -926,3 +926,87 @@ fn a_canary_turn_left_by_a_stopped_core_is_closed_at_open() {
     drop(core);
     let _ = fs::remove_dir_all(home);
 }
+
+/// ORCH-2 U4 (K8), MF-3: the startup pause runs inside `Sessions::open`, before any event is observed. A scheduled
+/// run whose row was saved running and did not come back (read `exited`: no conversation to resume), or whose row is
+/// gone, enters its pause; a run whose session closed before the restart does not. The first tick after the start
+/// (`observe_events`, a first state of `exited`) neither lifts the pause nor marks the run failed first.
+#[test]
+fn policy_mf3_startup_pauses_lost_scheduled_runs_before_any_event() {
+    let home = scratch("mf3");
+    // A row saved running names its pid (a gone one here: nothing comes back).
+    let row = |id: &str, state: &str| -> Session {
+        let pid = (state == "running").then_some(999_999);
+        serde_json::from_value(serde_json::json!({
+            "id": id, "kind": "claude", "project": home, "cwd": home, "label": "run", "state": state,
+            "agent_session_id": null, "agent_version": null, "untested": false, "pid": pid,
+        }))
+        .unwrap()
+    };
+    let (crashed, closed) = (store::new_id().unwrap(), store::new_id().unwrap());
+    let live = store::Live {
+        token_sha256: store::token_sha256("t"),
+        holder: None,
+        agent_started: None,
+        run_start: 0,
+        launch_args: None,
+        past_start: false,
+        agent_pid: None,
+        proc_id: None,
+    };
+    store::save(
+        &home,
+        vec![row(&crashed, "running"), row(&closed, "closed")],
+        BTreeMap::from([(crashed.clone(), live)]),
+    )
+    .unwrap();
+    let mut all = crate::schedule::Schedules::load(&home);
+    let known = std::collections::BTreeSet::from([home.to_string_lossy().into_owned()]);
+    let mut ids = vec![];
+    for session in [crashed.as_str(), "gone-session", closed.as_str()] {
+        let run = crate::schedule::Run {
+            kind: AgentKind::Claude,
+            project: home.clone(),
+            label: session.into(),
+            model: None,
+            effort: None,
+            task: None,
+            teammate: None,
+            level: None,
+        };
+        let e = all
+            .add(run, "09:00".into(), true, None, &known, 0, &|_| 0)
+            .unwrap();
+        let last = crate::schedule::Last {
+            session: Some(session.into()),
+            at: 1,
+            result: None,
+            reason: None,
+        };
+        all.record(&e, last);
+        ids.push(e.id);
+    }
+    let mut core = Sessions::open(&home).unwrap();
+    let paused = |core: &Sessions| -> Vec<bool> {
+        let list = core.schedules.list().unwrap();
+        ids.iter()
+            .map(|id| {
+                list.iter()
+                    .find(|e| e.id == *id)
+                    .unwrap()
+                    .pause_for_unknown
+                    .is_some()
+            })
+            .collect()
+    };
+    assert_eq!(paused(&core), vec![true, true, false]);
+    core.tick().unwrap();
+    assert_eq!(
+        paused(&core),
+        vec![true, true, false],
+        "a first state is no receipt"
+    );
+    let _ = core.handle(Request::Stop);
+    drop(core);
+    let _ = fs::remove_dir_all(home);
+}

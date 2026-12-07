@@ -13,7 +13,7 @@ N decisions waiting (count text)	Decisions widget count line	web/src/decisions/D
 N decisions waiting (count text)	Decision card header	web/src/chat/DecisionCard.tsx	decisions.waiting
 N decisions waiting (count text)	Tree head colour strip (orange bars, ticket 388)	web/src/tree/strip.tsx	tree.strip.o
 session status dot (working, waiting, idle, done)	Tree session row	web/src/tree/RowIcon.tsx	RowIcon
-session status dot (working, waiting, idle, done)	Board session card	web/src/board/CardView.tsx	className="st"
+session status dot (working, waiting, idle, done)	Board session card	web/src/board/CardView.tsx	className="bdot"
 session status dot (working, waiting, idle, done)	Tab bar tab dot	web/src/chrome/CentreView.tsx	className="tdot sdot"
 session status dot (working, waiting, idle, done)	Session header dot	web/src/chrome/CentreView.tsx	className="st"
 start a new session	Tree project "+" button	web/src/Sidebar.tsx	tree.newSession

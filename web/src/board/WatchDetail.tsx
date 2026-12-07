@@ -1,7 +1,7 @@
 // V2.5-69 (ticket 289, needs 208) + M2 BRD-3: unified right-docked 2-tab panel (Details / History) beside the Board grid
 // in both Columns and Watch views. Details shows status, what was done, outcome (receipt + PR), duration, agent, worktree
 // and project; History shows chronological from -> to entries with timestamps and Undo without expanding card heights.
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import type { CoreClient } from '../api';
 import { Icon } from '../icons/Icon';
 import { composing } from '../keys';
@@ -101,6 +101,7 @@ function DetailBody({
   card,
   agent,
   role,
+  column,
   place,
   done,
   since,
@@ -113,6 +114,7 @@ function DetailBody({
   card: Card;
   agent?: Session;
   role?: string;
+  column?: Column;
   place: string;
   done: string;
   since: number;
@@ -122,6 +124,13 @@ function DetailBody({
 }) {
   const receipt = card.receipt;
   const cwd = agent?.cwd;
+  const shortcutHint = column
+    ? card.source === 'manual'
+      ? t('board.shortcuts.hint')
+      : card.source === 'session'
+        ? t('board.shortcuts.hintMove')
+        : null
+    : null;
   return (
     <>
       {detailRow(t('board.watch.row.status'), <>{place}{agent && ` · ${t(`mw.status.${status(agent)}`)}`}</>)}
@@ -166,7 +175,7 @@ function DetailBody({
         ),
       )}
       {card.project && detailRow(t('board.watch.row.project'), <span title={card.project}>{base(card.project)}</span>)}
-      {card.source !== 'integration' && <p className="wd-hints">{t('board.shortcuts.hint')}</p>}
+      {shortcutHint && <p className="wd-hints">{shortcutHint}</p>}
     </>
   );
 }
@@ -210,24 +219,37 @@ export function WatchDetail({
   const [max, setMax] = useState(false);
   const [tab, setTab] = useState<DetailTab>('details');
   const [renaming, setRenaming] = useState(false);
+  const titleBtnRef = useRef<HTMLButtonElement>(null);
+  const restoreTitleFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!renaming && restoreTitleFocus.current) {
+      restoreTitleFocus.current = false;
+      titleBtnRef.current?.focus();
+    }
+  }, [renaming]);
   const uid = useId();
   const pr = usePrChip(core, card);
+  // The agent is the card's own session, else the first attached one that still exists.
   // Look 1117 v5 (B-S2-1): a task card's own session_id is the session that made it, not its agent (agentOf).
   const own = card.source === 'manual' ? null : card.session_id;
   const agent = (card.source === 'manual' ? undefined : session) ?? sessions.find((s) => card.attachments?.some((a) => a.session_id === s.id) || s.id === own);
   const role = card.attachments?.find((a) => a.session_id === agent?.id)?.role;
   const sid = agent?.id ?? agentOf(card);
   const title = card.source === 'session' && session ? sessionName(session) : card.title;
+  // Ticket 289 item 3: what was done is the coordinator's note (the REPORT task line) when there is one, else the agent's last
+  // message; a receipt's result follows either.
   const summary = useSummary(core, sid, `${card.updated_at}:${agent ? status(agent) : ''}`);
   const done = [unmark(card.note ?? '') || unmark(summary ?? ''), card.receipt && `${card.receipt.result}`].filter(Boolean).join(' · ');
   const since = now - (card.last_moved_at ?? card.updated_at);
   const created = card.history?.find((h) => h.kind === 'create')?.at;
   const place = column ? columnTitle(t, column) : bucketWord(t, bucket);
   const key = keyOf(card);
+  // Closing is the opening played back: the panel is the old state, the card the new one.
   const close = useCallback(
     () => morph(panel.current, onClose, () => document.querySelector<HTMLElement>(`.wcard[data-card="${CSS.escape(key)}"], .bcard[data-card="${CSS.escape(key)}"]`)),
     [onClose, key],
   );
+  /** The widest the panel may be: the grid beside it keeps its room. */
   const room = () => panel.current!.parentElement!.getBoundingClientRect().width - GRID_MIN - 1;
   const size = (w: number) => {
     const next = Math.round(Math.min(room(), Math.max(DETAIL_MIN, w)));
@@ -236,6 +258,7 @@ export function WatchDetail({
   };
   const reset = () => (setWidth(null), saveDetailWidth(null));
   const drag = (e: PointerEvent<HTMLDivElement>) => {
+    // From the press, not from the pointer's distance to the edge: a press a pixel off the middle does not make the panel jump.
     const w0 = panel.current!.getBoundingClientRect().width;
     const x0 = e.clientX;
     resizing(e.currentTarget, e.pointerId, (ev) => size(w0 + x0 - ev.clientX));
@@ -244,7 +267,8 @@ export function WatchDetail({
     const dx = e.key === 'ArrowLeft' ? STEP : e.key === 'ArrowRight' ? -STEP : 0;
     if (dx) (e.preventDefault(), size(panel.current!.getBoundingClientRect().width + dx));
   };
-  // The panel takes the first Esc in it, unless a menu or inline rename input is active.
+  // The panel takes the first Esc in it, whatever inside has focus (a click leaves focus on the page in WebKit),
+  // unless an open menu or inline rename input takes its own Esc.
   useEffect(() => {
     const esc = (e: globalThis.KeyboardEvent) => {
       if (e.key !== 'Escape' || composing(e) || e.defaultPrevented) return;
@@ -271,16 +295,20 @@ export function WatchDetail({
               t={t}
               title={title}
               className="btt-edit wd-title-edit"
-              onSave={(next) => {
+              onSave={(next, restoreFocus) => {
+                restoreTitleFocus.current = restoreFocus;
                 setRenaming(false);
                 void onRename(card, next);
               }}
-              onCancel={() => setRenaming(false)}
+              onCancel={(restoreFocus) => {
+                restoreTitleFocus.current = restoreFocus;
+                setRenaming(false);
+              }}
             />
           ) : (
             <h2 title={title}>
               {card.source === 'manual' && onRename ? (
-                <button type="button" className="wd-title-btn" title={t('board.rename.hint')} onClick={() => setRenaming(true)}>
+                <button ref={titleBtnRef} type="button" className="wd-title-btn" title={t('board.rename.hint')} onClick={() => setRenaming(true)}>
                   {title}
                 </button>
               ) : (
@@ -304,25 +332,23 @@ export function WatchDetail({
           detailsPanelId={detailsPanelId}
           historyPanelId={historyPanelId}
         />
-        {tab === 'details' ? (
-          <div role="tabpanel" id={detailsPanelId} aria-labelledby={detailsTabId} className="wdb">
-            <DetailBody t={t} core={core} card={card} agent={agent} role={role} place={place} done={done} since={since} created={created} now={now} pr={pr} />
-          </div>
-        ) : (
-          <div role="tabpanel" id={historyPanelId} aria-labelledby={historyTabId} className="wdb wdb-hist">
-            {showHistory ? (
-              <History t={t} card={card} columns={columns} off={undoOff} onUndo={() => onUndo(card)} />
-            ) : (
-              <p className="dim wd-empty">{t('board.hist.empty')}</p>
-            )}
-          </div>
-        )}
+        <div role="tabpanel" id={detailsPanelId} aria-labelledby={detailsTabId} className="wdb" hidden={tab !== 'details'}>
+          <DetailBody t={t} core={core} card={card} agent={agent} role={role} column={column} place={place} done={done} since={since} created={created} now={now} pr={pr} />
+        </div>
+        <div role="tabpanel" id={historyPanelId} aria-labelledby={historyTabId} className="wdb wdb-hist" hidden={tab !== 'history'}>
+          {showHistory ? (
+            <History t={t} card={card} columns={columns} off={undoOff} onUndo={() => onUndo(card)} />
+          ) : (
+            <p className="dim wd-empty">{t('board.hist.empty')}</p>
+          )}
+        </div>
         <footer className="wdf">
           {sid && (
             <button type="button" className="bdbtn" onClick={() => onOpenSession(sid)}>
               {t('board.watch.openSession')}
             </button>
           )}
+          {/* Ticket 991 B16: a task card not done starts its session from here too, not only from inside Edit card. */}
           {card.source === 'manual' && bucket !== 'done' && (
             <button type="button" className="bdbtn" title={t('board.start.hint')} onClick={() => startCard(card)}>
               {agent ? t('board.start.another') : t('board.start.button')}

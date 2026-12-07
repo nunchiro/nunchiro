@@ -168,6 +168,7 @@ export function CardView({
     }
   }
   const hasChipControls = task || chips.length > MAX_CARD_CHIPS;
+  const isRenaming = renaming && task && !!onRenameSave && !!onRenameCancel;
   const body = (
     <>
       <span className="btop">
@@ -184,7 +185,7 @@ export function CardView({
         </span>
       </span>
       <span className="bt">
-        {renaming && task && onRenameSave && onRenameCancel ? (
+        {isRenaming ? (
           <InlineTitle t={t} title={title} onSave={onRenameSave} onCancel={onRenameCancel} />
         ) : (
           <span className="btt" title={title}>{title}</span>
@@ -220,7 +221,7 @@ export function CardView({
     'data-you': yourTurn(card, session) || undefined,
     'data-bad': broken(card, session) || undefined,
     'data-open': open || undefined,
-    'data-renaming': (renaming && task) || undefined,
+    'data-renaming': isRenaming || undefined,
     'data-dragging': dragging || undefined,
     // needs 172: a card with nothing to do on click is no button (no tab stop, no pointer).
     'data-inert': !actionable(card) || undefined,
@@ -233,9 +234,10 @@ export function CardView({
   // and state are the one button (the tab stop), the rest are its siblings, and a click anywhere still opens the card.
   if (facts || hasChipControls) {
     // tabIndex -1: the menu hands focus back to the card (its data-menu row) when it closes.
+    // Omit role="button"/tabIndex while inline rename is active so the <input> is never nested inside an interactive role.
     return (
       <div {...props} tabIndex={-1}>
-        <div className="bmain" role="button" tabIndex={0} aria-label={label}>{body}</div>
+        <div className="bmain" {...(isRenaming ? {} : { role: 'button', tabIndex: 0, 'aria-label': label })}>{body}</div>
         {extras}
       </div>
     );

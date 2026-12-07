@@ -305,7 +305,7 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE }: { 
     if (drag.consumeClick()) return;
     const key = keyOf(card);
     if (renamingKey === key) return;
-    // M2 BRD-3: clicking the title of an already-selected manual card (or double-clicking any title) starts inline rename.
+    // M2 BRD-3: clicking the title of an already-selected manual card enters inline rename.
     if (card.source === 'manual' && detail === key && (e.target as HTMLElement | null)?.closest('.btt')) {
       setRenamingKey(key);
       return;
@@ -362,7 +362,9 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE }: { 
     const active = document.activeElement as HTMLElement | null;
     const dlg = active?.closest('[role="dialog"], [role="alertdialog"]');
     if (dlg && !dlg.contains(root.current)) return false;
-    const focusedKey = active && root.current.contains(active) ? active.closest<HTMLElement>('[data-card]')?.getAttribute('data-card') : null;
+    const inBoard = !!active && root.current.contains(active);
+    if (!inBoard) return false;
+    const focusedKey = active.closest<HTMLElement>('[data-card]')?.getAttribute('data-card') ?? null;
     const targetKey = focusedKey ?? detail;
     const card = targetKey ? (find(targetKey) ?? (detailCard && keyOf(detailCard) === targetKey ? detailCard : null)) : null;
     if (!card) return false;
@@ -371,7 +373,7 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE }: { 
       setRenamingKey(keyOf(card));
       return true;
     }
-    if (!movable(card)) return false;
+    if (watching || !movable(card)) return false;
     if (shortcut.kind === 'done') {
       moveToDone(card);
       return true;

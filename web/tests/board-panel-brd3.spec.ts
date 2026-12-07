@@ -1,6 +1,7 @@
 // M2 BRD-3: Unified right-docked Details/History 2-tab panel (Columns + Watch), inline title rename on manual cards
 // (click title when selected / double-click / ⇧⌘R, Enter & blur save, Escape cancels, empty reverts), macOS-native
 // shortcuts (⌘[, ⌘], ⌘↩ alongside Alt+Arrow, ignored in inputs/textareas/contenteditable), and 8-locale i18n + AA contrast.
+import AxeBuilder from '@axe-core/playwright';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
@@ -57,17 +58,25 @@ test('board_brd3_2tab_panel_columns_and_watch: Details and History tabs with Und
   await expect(detail).toBeVisible();
   await expect(card).toHaveAttribute('data-open', 'true');
 
-  // Accessible 2-tab bar: Details active by default, History inactive.
+  // Accessible 2-tab bar: Details active by default, History inactive; both aria-controls panels stay in the DOM.
   const tablist = detail.getByRole('tablist', { name: 'Card sections' });
   const detailsTab = tablist.getByRole('tab', { name: 'Details' });
   const historyTab = tablist.getByRole('tab', { name: 'History' });
   await expect(detailsTab).toHaveAttribute('aria-selected', 'true');
   await expect(historyTab).toHaveAttribute('aria-selected', 'false');
+  const detailsPanelId = (await detailsTab.getAttribute('aria-controls'))!;
+  const historyPanelId = (await historyTab.getAttribute('aria-controls'))!;
+  const detailsPanelEl = detail.locator(`[id="${detailsPanelId}"]`);
+  const historyPanelEl = detail.locator(`[id="${historyPanelId}"]`);
+  await expect(detailsPanelEl).toHaveAttribute('role', 'tabpanel');
+  await expect(historyPanelEl).toHaveAttribute('role', 'tabpanel');
+  await expect(detailsPanelEl).not.toHaveAttribute('hidden', '');
+  await expect(historyPanelEl).toHaveAttribute('hidden', '');
   const detailsPanel = detail.getByRole('tabpanel', { name: 'Details' });
   await expect(detailsPanel).toBeVisible();
   await expect(detailsPanel.locator('.wdr').first()).toContainText('Working');
   await expect(detailsPanel).toContainText('codex-1');
-  await expect(detailsPanel).toContainText('⌘[ / ⌘]');
+  await expect(detailsPanel.locator('.wd-hints')).toContainText('⌘[ / ⌘] move · ⌘↩ done · ⇧⌘R rename');
 
   // ArrowRight switches from Details to History and moves focus to the History tab.
   await detailsTab.focus();
@@ -75,6 +84,8 @@ test('board_brd3_2tab_panel_columns_and_watch: Details and History tabs with Und
   await expect(historyTab).toBeFocused();
   await expect(historyTab).toHaveAttribute('aria-selected', 'true');
   await expect(detailsTab).toHaveAttribute('aria-selected', 'false');
+  await expect(detailsPanelEl).toHaveAttribute('hidden', '');
+  await expect(historyPanelEl).not.toHaveAttribute('hidden', '');
   const historyPanel = detail.getByRole('tabpanel', { name: 'History' });
   await expect(historyPanel).toBeVisible();
   await expect(historyPanel.locator('.bhist li').first()).toContainText('you To do → Working');
@@ -102,12 +113,13 @@ test('board_brd3_2tab_panel_columns_and_watch: Details and History tabs with Und
   await expect(detail).toHaveCount(0);
   await expect(card.locator('.bmain')).toBeFocused();
 
-  // Watch view keeps the unified 2-tab panel working seamlessly.
+  // Watch view keeps the unified 2-tab panel working seamlessly and omits column-only shortcut hints.
   await board.getByRole('button', { name: 'View options' }).click();
   await app.getByRole('menuitemradio', { name: 'View: watch' }).click();
   await app.keyboard.press('Escape');
   await board.locator('.wcard').filter({ hasText: 'Inspect panel card' }).click();
   await expect(detail).toBeVisible();
+  await expect(detail.locator('.wd-hints')).toHaveCount(0);
   await detail.getByRole('tab', { name: 'History' }).click();
   await expect(detail.locator('.bhist li').first()).toContainText('you undo Working → To do');
 });
@@ -132,11 +144,15 @@ test('board_brd3_inline_title_rename: click selected title, Enter/blur save, Esc
   await expect(detail).toBeVisible();
   await expect(board.getByRole('textbox', { name: 'Rename card title' })).toHaveCount(0);
 
-  // 2. Clicking the title of the already-selected card enters inline rename; Enter saves via board_put.
+  // 2. Clicking the title of the already-selected card enters inline rename; axe nested-interactive stays clean; Enter saves via board_put.
   await cardOf(app, 'Original title').locator('.btt').click();
-  const input = cardOf(app, 'Original title').or(board.locator('.bcard[data-renaming="true"]')).getByRole('textbox', { name: 'Rename card title' });
+  const renamingCard = board.locator('.bcard[data-renaming="true"]');
+  const input = cardOf(app, 'Original title').or(renamingCard).getByRole('textbox', { name: 'Rename card title' });
   await expect(input).toBeVisible();
   await expect(input).toBeFocused();
+  await expect(renamingCard.locator('.bmain')).not.toHaveAttribute('role', 'button');
+  const axe = await new AxeBuilder({ page: app }).include('.bcard[data-renaming="true"]').withRules(['nested-interactive']).analyze();
+  expect(axe.violations).toEqual([]);
   await input.fill('Renamed via Enter');
   await input.press('Enter');
   await expect(board.getByRole('textbox', { name: 'Rename card title' })).toHaveCount(0);
@@ -205,6 +221,101 @@ test('board_brd3_inline_title_rename: click selected title, Enter/blur save, Esc
   await cardOf(app, 'live-shell').focus();
   await app.keyboard.press('Shift+Meta+KeyR');
   await expect(board.getByRole('textbox', { name: 'Rename card title' })).toHaveCount(0);
+});
+
+test('board_brd3_panel_header_rename: .wd-title-btn click, Enter saves, Escape cancels, blur saves, focus returns to .wd-title-btn', async ({ app, core }) => {
+  seed(core, [{ id: 'ph1', title: 'Panel header title', column: 'todo' }]);
+  const puts: unknown[] = [];
+  await overlay(app, { forward: { board_put: (r) => (puts.push(r), r) } });
+  await openBoard(app, core);
+
+  await cardOf(app, 'Panel header title').locator('.bmain').click();
+  const detail = app.getByRole('complementary', { name: 'Card detail' });
+  await expect(detail).toBeVisible();
+
+  // 1. Click .wd-title-btn -> Enter saves and returns focus to .wd-title-btn.
+  const titleBtn = detail.locator('.wd-title-btn');
+  await titleBtn.click();
+  const enterInput = detail.locator('.wd-title-edit');
+  await expect(enterInput).toBeVisible();
+  await expect(enterInput).toBeFocused();
+  await enterInput.fill('Panel Enter rename');
+  await enterInput.press('Enter');
+  await expect(enterInput).toHaveCount(0);
+  await expect(titleBtn).toHaveText('Panel Enter rename');
+  await expect(titleBtn).toBeFocused();
+  await expect(cardOf(app, 'Panel Enter rename')).toBeVisible();
+  await expect.poll(() => stored(core, 'ph1')?.title).toBe('Panel Enter rename');
+  expect(puts).toHaveLength(1);
+
+  // 2. Click .wd-title-btn -> Escape cancels without saving and returns focus to .wd-title-btn.
+  await titleBtn.click();
+  const escInput = detail.locator('.wd-title-edit');
+  await expect(escInput).toBeFocused();
+  await escInput.fill('Panel discarded');
+  await escInput.press('Escape');
+  await expect(escInput).toHaveCount(0);
+  await expect(detail).toBeVisible();
+  await expect(titleBtn).toHaveText('Panel Enter rename');
+  await expect(titleBtn).toBeFocused();
+  expect(puts).toHaveLength(1);
+
+  // 3. Click .wd-title-btn -> blur saves and keeps focus where the user moved it.
+  await titleBtn.click();
+  const blurInput = detail.locator('.wd-title-edit');
+  await expect(blurInput).toBeFocused();
+  await blurInput.fill('Panel blur rename');
+  await detail.getByRole('tab', { name: 'History' }).click();
+  await expect(blurInput).toHaveCount(0);
+  await expect(titleBtn).toHaveText('Panel blur rename');
+  await expect(titleBtn).not.toBeFocused();
+  await expect.poll(() => stored(core, 'ph1')?.title).toBe('Panel blur rename');
+  expect(puts).toHaveLength(2);
+});
+
+test('board_brd3_shortcut_outside_board_falls_through: with panel open, Meta+[ outside Board does not move card and is not hijacked', async ({ app, core }) => {
+  seed(core, [{ id: 'out1', title: 'Scoped shortcut card', column: 'working' }]);
+  await openBoard(app, core);
+  const card = cardOf(app, 'Scoped shortcut card');
+
+  await card.locator('.bmain').click();
+  const detail = app.getByRole('complementary', { name: 'Card detail' });
+  await expect(detail).toBeVisible();
+
+  // Move focus to a non-input button outside .board (the overlay topbar's Close Board control) and observe window capture keydown.
+  // Because dispatchBoardKey calls stopImmediatePropagation() only when it claims the key (while useGlobalKeys calls stopPropagation()),
+  // a later window capture listener fires iff the Board let Meta+[ fall through to global keys (decision.back).
+  const outsideBtn = app.getByRole('button', { name: 'Close Board' });
+  await outsideBtn.focus();
+  await expect(outsideBtn).toBeFocused();
+  const focusedOutside = await app.evaluate(() => {
+    (window as unknown as { __brd3KeyEvents?: string[] }).__brd3KeyEvents = [];
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey && e.code === 'BracketLeft') {
+        (window as unknown as { __brd3KeyEvents: string[] }).__brd3KeyEvents.push(e.code);
+      }
+    };
+    (window as unknown as { __brd3KeyCleanup?: () => void }).__brd3KeyCleanup = () => window.removeEventListener('keydown', onKey, true);
+    window.addEventListener('keydown', onKey, true);
+    return !!document.activeElement && !document.activeElement.closest('.board');
+  });
+  expect(focusedOutside).toBe(true);
+
+  await app.keyboard.press('Meta+BracketLeft');
+  await app.waitForTimeout(150);
+  expect(await columnOf(app, 'Scoped shortcut card')).toBe('working');
+  expect(await app.evaluate(() => (window as unknown as { __brd3KeyEvents?: string[] }).__brd3KeyEvents ?? [])).toEqual(['BracketLeft']);
+
+  // Focusing back inside the Board's detail panel restores the detail fallback so Meta+[ moves the card and is claimed by Board.
+  await detail.getByRole('tab', { name: 'Details' }).focus();
+  await app.keyboard.press('Meta+BracketLeft');
+  await expect.poll(() => columnOf(app, 'Scoped shortcut card')).toBe('todo');
+  const afterBoardHandled = await app.evaluate(() => {
+    const w = window as unknown as { __brd3KeyEvents?: string[]; __brd3KeyCleanup?: () => void };
+    w.__brd3KeyCleanup?.();
+    return w.__brd3KeyEvents ?? [];
+  });
+  expect(afterBoardHandled).toEqual(['BracketLeft']);
 });
 
 test('board_brd3_macos_shortcuts_and_input_guard: ⌘[, ⌘], ⌘↩ work alongside Alt+Arrow and are ignored in inputs, textareas and contenteditable', async ({ app, core }) => {
@@ -290,6 +401,7 @@ test('board_brd3_i18n_8_locales: every BRD-3 key exists and is non-empty across 
     'board.rename.label',
     'board.rename.hint',
     'board.shortcuts.hint',
+    'board.shortcuts.hintMove',
   ] as const;
   for (const key of keys) {
     expect(EN[key], `en ${key}`).toBeTruthy();

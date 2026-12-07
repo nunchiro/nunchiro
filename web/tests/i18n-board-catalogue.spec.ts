@@ -82,7 +82,6 @@ const BEFORE: Record<string, string> = {
   'board.hist.undoHint': "Put the card back as it was before its last change",
   'board.hist.nothing': "Nothing to undo",
   'board.hist.undo': "Undo last change",
-  'board.hist.toggle': "History of {title}",
   'board.col.proof': "proof",
   'board.col.proofHint': "Moving a card here needs a receipt (proof = true)",
   'board.lane.none': "no group",

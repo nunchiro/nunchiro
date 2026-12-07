@@ -1003,6 +1003,9 @@ button.bproj:focus-visible,
   flex: 1;
   font-weight: 600;
 }
+.wdb[hidden] {
+  display: none;
+}
 .wdb-hist .bhist ol {
   margin-top: 0;
   padding: 2px 0 2px 8px;

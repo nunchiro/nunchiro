@@ -8,6 +8,7 @@ declare module '../index' {
     "board.rename.label": true;
     "board.rename.hint": true;
     "board.shortcuts.hint": true;
+    "board.shortcuts.hintMove": true;
   }
 }
 
@@ -19,6 +20,7 @@ export const en = {
   "board.rename.label": "Rename card title",
   "board.rename.hint": "Click to rename title (⇧⌘R)",
   "board.shortcuts.hint": "⌘[ / ⌘] move · ⌘↩ done · ⇧⌘R rename",
+  "board.shortcuts.hintMove": "⌘[ / ⌘] move · ⌘↩ done",
 };
 
 export const ko = {
@@ -29,6 +31,7 @@ export const ko = {
   "board.rename.label": "카드 제목 바꾸기",
   "board.rename.hint": "클릭해서 제목 바꾸기 (⇧⌘R)",
   "board.shortcuts.hint": "⌘[ / ⌘] 이동 · ⌘↩ 완료 · ⇧⌘R 이름 바꾸기",
+  "board.shortcuts.hintMove": "⌘[ / ⌘] 이동 · ⌘↩ 완료",
 };
 
 export const ja = {
@@ -39,6 +42,7 @@ export const ja = {
   "board.rename.label": "カードタイトルを変更",
   "board.rename.hint": "クリックしてタイトルを変更 (⇧⌘R)",
   "board.shortcuts.hint": "⌘[ / ⌘] 移動 · ⌘↩ 完了 · ⇧⌘R 名前変更",
+  "board.shortcuts.hintMove": "⌘[ / ⌘] 移動 · ⌘↩ 完了",
 };
 
 export const zhHans = {
@@ -49,6 +53,7 @@ export const zhHans = {
   "board.rename.label": "重命名卡片标题",
   "board.rename.hint": "点击重命名标题（⇧⌘R）",
   "board.shortcuts.hint": "⌘[ / ⌘] 移动 · ⌘↩ 完成 · ⇧⌘R 重命名",
+  "board.shortcuts.hintMove": "⌘[ / ⌘] 移动 · ⌘↩ 完成",
 };
 
 export const zhHant = {
@@ -59,6 +64,7 @@ export const zhHant = {
   "board.rename.label": "重新命名卡片標題",
   "board.rename.hint": "點擊重新命名標題（⇧⌘R）",
   "board.shortcuts.hint": "⌘[ / ⌘] 移動 · ⌘↩ 完成 · ⇧⌘R 重新命名",
+  "board.shortcuts.hintMove": "⌘[ / ⌘] 移動 · ⌘↩ 完成",
 };
 
 export const es = {
@@ -69,6 +75,7 @@ export const es = {
   "board.rename.label": "Renombrar título de la tarjeta",
   "board.rename.hint": "Haz clic para renombrar el título (⇧⌘R)",
   "board.shortcuts.hint": "⌘[ / ⌘] mover · ⌘↩ hecho · ⇧⌘R renombrar",
+  "board.shortcuts.hintMove": "⌘[ / ⌘] mover · ⌘↩ hecho",
 };
 
 export const fr = {
@@ -79,6 +86,7 @@ export const fr = {
   "board.rename.label": "Renommer le titre de la carte",
   "board.rename.hint": "Cliquer pour renommer le titre (⇧⌘R)",
   "board.shortcuts.hint": "⌘[ / ⌘] déplacer · ⌘↩ terminé · ⇧⌘R renommer",
+  "board.shortcuts.hintMove": "⌘[ / ⌘] déplacer · ⌘↩ terminé",
 };
 
 export const pt = {
@@ -89,4 +97,5 @@ export const pt = {
   "board.rename.label": "Renomear título do cartão",
   "board.rename.hint": "Clique para renomear o título (⇧⌘R)",
   "board.shortcuts.hint": "⌘[ / ⌘] mover · ⌘↩ concluído · ⇧⌘R renomear",
+  "board.shortcuts.hintMove": "⌘[ / ⌘] mover · ⌘↩ concluído",
 };

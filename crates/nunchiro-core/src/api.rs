@@ -27,6 +27,8 @@ pub const SIDE_CHAT_ARG: &str = "--nunchiro-side-chat";
 /// Internal launch directive: the core started this launch on its own, so it starts with no MCP server of the owner's
 /// (`agent_permission::no_mcp_args`). Consumed by `Launch::prepare`, never passed to an agent.
 pub const NO_MCP_ARG: &str = "--nunchiro-no-mcp";
+pub const READ_ONLY_ARG: &str = "--nunchiro-read-only";
+pub const KEEP_OPEN_ARG: &str = "--nunchiro-keep-open";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -1799,6 +1801,8 @@ pub enum Request {
         /// `new` and `after`: the ids of the tasks of the same place it waits for; `after` with none clears them.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         after: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        item: Option<Box<crate::ledger::ItemParams>>,
     },
     /// Ticket 990 slice i: the user's roles (`roles.rs`). `list`: anyone. `save` (`role`) and `remove` (`name`): the
     /// owner's only. `propose` (`role`, `why`): a place's lead asks the user on a card.

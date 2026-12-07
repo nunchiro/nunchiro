@@ -33,6 +33,7 @@ fn seat(session: &str, at: u64, follows: Option<&str>) -> Seat {
         kind: None,
         follows: follows.map(Into::into),
         briefed_by: None,
+        keep_open: false,
     }
 }
 

@@ -69,12 +69,39 @@ impl Sessions {
     /// Whether this session's launch held it to reading (`caps::launched_read_only`); a launch the core no longer
     /// knows (a restored or resumed run) counts as one that writes.
     pub(crate) fn launched_read_only(&self, id: &str) -> bool {
-        self.entries.get(id).is_some_and(|e| {
-            e.read_only
-                || e.args
-                    .as_deref()
-                    .is_some_and(|args| crate::caps::launched_read_only(e.meta.kind, args))
-        })
+        self.grants.read_only.contains(id)
+            || self.entries.get(id).is_some_and(|e| {
+                e.read_only
+                    || e.args
+                        .as_deref()
+                        .is_some_and(|args| crate::caps::launched_read_only(e.meta.kind, args))
+            })
+    }
+    pub(crate) fn is_keep_open(&self, id: &str) -> bool {
+        self.grants.keep_open.contains(id)
+    }
+    /// Resolves a live local session of `place` by session id or label (for `task hand --to`).
+    pub(crate) fn resolve_seat_in_place(&self, target: &str, place: &Path) -> Option<String> {
+        if let Some(e) = self.entries.get(target)
+            && e.agent_live()
+            && e.meta.project == place
+        {
+            return Some(e.meta.id.clone());
+        }
+        self.entries
+            .values()
+            .find(|e| e.agent_live() && e.meta.project == place && e.meta.label == target)
+            .map(|e| e.meta.id.clone())
+    }
+    /// Sets `parent` on a newly started core-owned session (e.g. `task review` when a non-writer coordinator exists).
+    pub(crate) fn set_core_parent(&mut self, child: &str, parent: &str) {
+        self.grants
+            .parents
+            .insert(child.to_string(), parent.to_string());
+        if let Some(entry) = self.entries.get_mut(child) {
+            entry.meta.parent = Some(parent.to_string());
+        }
+        let _ = self.save();
     }
     /// ORCH-2 K3 step 5: whether a Claude session's live permission mode is bounded by a ceiling (child, core-started
     /// `no_mcp`, read-only launch, or read-only ledger seat).
@@ -744,6 +771,32 @@ impl Sessions {
         }
         Ok(())
     }
+    /// M2 §3.1: raises one Decision item for an open `task ask` on a Work Item.
+    pub(crate) fn ask_item(
+        &mut self,
+        session: &str,
+        task: &crate::ledger::Task,
+        ask: &crate::ledger::Ask,
+    ) -> Result<String, String> {
+        self.queue.ask_owner(
+            session,
+            queue::OwnerAsk::ItemAsk {
+                task: task.id.clone(),
+                title: task.title.clone(),
+                place: task.place.clone(),
+                ask_id: ask.id.clone(),
+                text: ask.text.clone(),
+                options: ask.options.clone(),
+                by: ask.by.clone(),
+            },
+        )
+    }
+    /// Retires the open Decision card for `task`'s item ask (when answered or closed).
+    pub(crate) fn retire_item_ask(&mut self, task: &str) -> Result<(), String> {
+        self.queue.answer_owner(
+            |i| matches!(&i.owner, Some(queue::OwnerAsk::ItemAsk { task: t, .. }) if t == task),
+        )
+    }
     /// A closed task has no merge card: a task the user dropped kept its card, and a yes there would have kept
     /// lessons of a dropped branch (real look 11-17).
     pub(crate) fn retire_merge_card(&mut self, task: &str) -> Result<(), String> {
@@ -757,9 +810,16 @@ impl Sessions {
                 eprintln!("board: task {task} cards not retired: {e}");
             }
         }
-        // Ticket 1004: nor a stall card.
+        // Ticket 1004: nor a stall card. M2: nor an open item ask card.
         self.queue.answer_owner(|i| {
-            matches!(&i.owner, Some(queue::OwnerAsk::Merge { task: t, .. } | queue::OwnerAsk::Stall { task: t, .. }) if t == task)
+            matches!(
+                &i.owner,
+                Some(
+                    queue::OwnerAsk::Merge { task: t, .. }
+                        | queue::OwnerAsk::Stall { task: t, .. }
+                        | queue::OwnerAsk::ItemAsk { task: t, .. }
+                ) if t == task
+            )
         })
     }
     /// Ticket 1004: a check-in's answer (`ledger::CheckIn::stalled`), on the task's card: raised once per stall,

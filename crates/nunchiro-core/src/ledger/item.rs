@@ -117,6 +117,9 @@ pub struct Task {
     /// Monotonic change counter incremented on every write that touches this item (§3.1, §3.5).
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub seq: u64,
+    /// Optional idempotency token passed via `task new --request <id>` (§3.1, §3.7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
 }
 
 impl Task {
@@ -643,6 +646,9 @@ pub struct Seat {
     /// Who authored this seat's brief; absent on pre-M2 seats (strictly read as briefed by a session; §2.1, §5.3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub briefed_by: Option<BriefBy>,
+    /// Opt-out of auto-close when the seat was started with `--keep-open` (§2.4, §3.7).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_open: bool,
 }
 
 /// What the user said to a seat directly, in the user's words (masked and cut by the caller).
@@ -843,6 +849,18 @@ pub struct View {
     /// A seat that writes sat on it before it waited: `started before "<title>" landed`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub early: Option<String>,
+    /// Derived M2 Work Item status (`planned`, `working`, `review`, `waiting`, `needs_you`, `done`, `dropped`; §3.3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    /// One-line explanation for `status` (§3.7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+    /// Who acts next (`owner`, `external`, `writer`, `coordinator`, `none`; §2.5, §3.7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_actor: Option<String>,
+    /// Seats collapsed by `follows` retry/failover lineage (`links::workers`; §3.1, §3.7).
+    #[serde(default)]
+    pub workers: Vec<links::Worker>,
 }
 fn is_zero_usize(n: &usize) -> bool {
     *n == 0

@@ -24,6 +24,7 @@ fn ask(operation: &str, text: &str, project: Option<&Path>) -> Request {
         why: None,
         account: None,
         after: vec![],
+        item: None,
     }
 }
 fn caller(reg: &std::sync::Mutex<crate::sessions::Sessions>, id: &str) -> crate::grants::Caller {

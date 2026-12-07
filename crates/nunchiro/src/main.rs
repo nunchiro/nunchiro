@@ -20,6 +20,7 @@ mod trigger;
 mod passwd; // ticket 1082 round 2: the account's home, which HOME cannot move
 mod schedule; // ticket 993
 mod task; // ticket 990 slice g
+mod task_m2; // M2 §3.7 Work Item CLI ops
 mod update; // ticket 1082
 mod update_claims; // ticket 1082 round 3: shared with the app
 mod widget;

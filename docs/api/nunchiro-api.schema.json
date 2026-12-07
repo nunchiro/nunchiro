@@ -4640,6 +4640,105 @@
         }
       ]
     },
+    "ItemParams": {
+      "description": "Additive M2 parameters carried on `Request::Task.item` (§3.7).",
+      "properties": {
+        "acp_agent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ask_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "follows": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "keep_open": {
+          "type": "boolean"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "link": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemLink"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "link_index": {
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "outcome": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SignalOutcome"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "parent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reference": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "request_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "wait_on": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WaitOn"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
     "ItemReceipt": {
       "description": "Proof receipt recorded on a Work Item (§3.1, §3.5).",
       "properties": {
@@ -4857,6 +4956,10 @@
             "string",
             "null"
           ]
+        },
+        "keep_open": {
+          "description": "Opt-out of auto-close when the seat was started with `--keep-open` (§2.4, §3.7).",
+          "type": "boolean"
         },
         "kind": {
           "anyOf": [
@@ -5085,6 +5188,13 @@
           ],
           "description": "Slice h: the user's yes to the merge, for the files at this revision only."
         },
+        "next_actor": {
+          "description": "Who acts next (`owner`, `external`, `writer`, `coordinator`, `none`; §2.5, §3.7).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "ordered": {
           "anyOf": [
             {
@@ -5146,6 +5256,13 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "request_id": {
+          "description": "Optional idempotency token passed via `task new --request <id>` (§3.1, §3.7).",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "review": {
           "anyOf": [
@@ -5214,6 +5331,13 @@
           "description": "`needs` (a seat waits for the user), `working`, `review` (a reviewer runs, or the files changed after the\nreview), `changes` (the review asked for changes), `approved` (the review passed and nothing changed since),\n`merge` (approved, and the user said yes to merging these files), `asked` (no seat works and one of its room asks\nis open), `idle`, or how it closed.",
           "type": "string"
         },
+        "status": {
+          "description": "Derived M2 Work Item status (`planned`, `working`, `review`, `waiting`, `needs_you`, `done`, `dropped`; §3.3).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "stuck": {
           "description": "A task it waits for was dropped: what the user is asked (the state is then `needs`).",
           "type": [
@@ -5263,6 +5387,21 @@
         "watch": {
           "$ref": "#/$defs/Watch",
           "description": "Stall episode and 3-strike start breaker counters (§2.3, §2.5, §3.1)."
+        },
+        "why": {
+          "description": "One-line explanation for `status` (§3.7).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workers": {
+          "default": [],
+          "description": "Seats collapsed by `follows` retry/failover lineage (`links::workers`; §3.1, §3.7).",
+          "items": {
+            "$ref": "#/$defs/Worker"
+          },
+          "type": "array"
         },
         "worktrees": {
           "items": {
@@ -7324,6 +7463,49 @@
             "why",
             "from",
             "place"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "M2 §3.1 (`task ask`): an agent's question on a Work Item that raises one Decision item for the owner.",
+          "properties": {
+            "ask_id": {
+              "type": "string"
+            },
+            "by": {
+              "type": "string"
+            },
+            "options": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "place": {
+              "type": "string"
+            },
+            "task": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "type": {
+              "const": "item_ask",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "task",
+            "title",
+            "place",
+            "ask_id",
+            "text",
+            "by"
           ],
           "type": "object"
         }
@@ -16746,6 +16928,16 @@
                 "null"
               ]
             },
+            "item": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ItemParams"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "level": {
               "anyOf": [
                 {
@@ -20786,6 +20978,48 @@
         "unpriced"
       ],
       "type": "object"
+    },
+    "Worker": {
+      "description": "One collapsed retry/failover chain on a Work Item (§3.1).",
+      "properties": {
+        "attempts": {
+          "description": "Number of seat attempts belonging to this lineage (>= 1).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "current": {
+          "description": "Session id of the latest seat in this lineage.",
+          "type": "string"
+        },
+        "root": {
+          "description": "Session id of the root seat in this lineage.",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/WorkerState",
+          "description": "Derived state of the `current` seat."
+        }
+      },
+      "required": [
+        "root",
+        "current",
+        "attempts",
+        "state"
+      ],
+      "type": "object"
+    },
+    "WorkerState": {
+      "description": "Derived state of a collapsed worker lineage (§3.1).",
+      "enum": [
+        "working",
+        "completed",
+        "failed",
+        "stopped",
+        "unknown",
+        "missing"
+      ],
+      "type": "string"
     },
     "Worktree": {
       "additionalProperties": false,

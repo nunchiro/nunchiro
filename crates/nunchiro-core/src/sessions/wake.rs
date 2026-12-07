@@ -362,6 +362,17 @@ impl Sessions {
         let Some(task) = crate::ledger::Ledger::open(&self.home).of_seat(seat) else {
             return;
         };
+        if reached == Reached::Done {
+            let since = self.queue.attention(seat).working_since;
+            crate::ledger::shim_report_signal(
+                &self.home,
+                &task,
+                seat,
+                &entry.meta.cwd,
+                since,
+                queue::now_ms(),
+            );
+        }
         // The core's own line for a failed session (problems.rs), never what the agent printed while it ran.
         let error = (reached == Reached::Failed).then(|| {
             let cause = entry.meta.problem.as_ref().map(|p| one_line(&p.cause));

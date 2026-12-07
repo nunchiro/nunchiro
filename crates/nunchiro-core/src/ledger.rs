@@ -16,11 +16,13 @@ mod checkout; // which branch a project's checkout is on, and whether it is the 
 mod coordinate;
 pub mod goal;
 mod item;
+pub mod item_ops;
 pub mod links;
 mod ops;
 pub(crate) mod record;
 pub mod redact;
 mod remotes; // what a project's git remotes mean for the no-card route into main
+pub mod review;
 pub(crate) use ops::under;
 mod defaults;
 mod staff; // a place's defaults and their serde helpers
@@ -43,9 +45,17 @@ pub use item::{
     STALL_QUIET, STALL_SAME, Seat, Signal, SignalOutcome, Stall, Stalled, Task, Told, View,
     WAIT_NOTE_MAX, Wait, WaitOn, Watch,
 };
+pub use item_ops::{
+    ItemParams, may_verdict, parse_link, parse_outcome, parse_ref_link, parse_report_signal,
+    parse_wait_on,
+};
+pub(crate) use item_ops::{answer_item_ask, enrich_views, shim_report_signal};
 pub use lines::lines;
 pub use links::{LINKS_MAX, MAX_FOLLOWS_HOPS, Worker, WorkerState, workers};
 pub use redact::{REDACTED, redact_secrets};
+pub use review::{
+    BUILTIN_REVIEW_MD, compose_review_brief, load_review_instructions, review_level_floor,
+};
 pub use staff::seat_up;
 pub(crate) use staff::{reviewer_kind, seat_args, staff_plan};
 pub use view::{DigestRow, FailedRun, SeatNow, view};
@@ -514,6 +524,7 @@ impl Ledger {
                     column: None,
                     pin: None,
                     seq: 0,
+                    request_id: None,
                 };
                 s.next += 1;
                 s.tasks.push(task);
@@ -783,13 +794,45 @@ impl Ledger {
         read_only: bool,
         known: Option<(Option<String>, String)>,
     ) -> Result<Task, String> {
-        let writes = !read_only;
+        self.seat_with_write(id, session, name, worktree, now, live, !read_only, known)
+    }
+
+    /// Records a seat on a named task using the core-verified `writes` capability directly (never
+    /// overridden by the seat's display name; §2.1).
+    #[allow(clippy::too_many_arguments)]
+    pub fn seat_with_write(
+        &self,
+        id: &str,
+        session: &str,
+        name: &str,
+        worktree: Option<&Path>,
+        now: u64,
+        live: &dyn Fn(&str) -> bool,
+        writes: bool,
+        known: Option<(Option<String>, String)>,
+    ) -> Result<Task, String> {
         let role = crate::roles::of(self.file.parent().unwrap_or(Path::new("")), name)
             .filter(|(_, w)| *w == writes)
             .map_or_else(
                 || if writes { "builder" } else { "reviewer" }.into(),
                 |(r, _)| r,
             );
+        self.seat_with_role(id, session, name, role, writes, worktree, now, live, known)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn seat_with_role(
+        &self,
+        id: &str,
+        session: &str,
+        name: &str,
+        role: String,
+        writes: bool,
+        worktree: Option<&Path>,
+        now: u64,
+        live: &dyn Fn(&str) -> bool,
+        known: Option<(Option<String>, String)>,
+    ) -> Result<Task, String> {
         self.change_then(
             |s| {
                 // A session sits on one open task; a closed task keeps its seats (its record: `team::track`).
@@ -832,6 +875,7 @@ impl Ledger {
                     kind: None,
                     follows: None,
                     briefed_by: None,
+                    keep_open: false,
                 });
                 t.staff_receipt = None;
                 t.updated = now;
@@ -1241,6 +1285,8 @@ fn pre_m2_backup_path(file: &Path) -> PathBuf {
     PathBuf::from(os)
 }
 
+#[cfg(test)]
+mod item_ops_tests;
 #[cfg(test)]
 mod m2_tests;
 #[cfg(test)]

@@ -358,6 +358,10 @@ fn view(id: &str, waits: Option<&str>, stalled: usize) -> View {
         waiters: 0,
         stuck: None,
         early: None,
+        status: None,
+        why: None,
+        next_actor: None,
+        workers: vec![],
     }
 }
 #[test]
@@ -514,6 +518,7 @@ fn with_reviewer(t: &Task, at: u64) -> Task {
         kind: None,
         follows: None,
         briefed_by: None,
+        keep_open: false,
     });
     t
 }

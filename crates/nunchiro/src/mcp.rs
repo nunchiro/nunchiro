@@ -377,6 +377,43 @@ fn tools() -> Vec<Tool> {
         },
     ]
 }
+fn item_tools() -> Vec<Tool> {
+    vec![Tool {
+        name: "task_settle",
+        description: "Record an explicit outcome signal (done, failed, blocked) on a Work Item (nunchiro task settle).",
+        schema: || {
+            schema(
+                &["outcome"],
+                json!({
+                    "id": {"type": "string", "description": "item id (optional inside a seat session)"},
+                    "outcome": {"type": "string", "enum": ["done", "failed", "blocked"]},
+                    "note": {"type": "string", "description": "optional one-line note (redacted before write)"}
+                }),
+            )
+        },
+        build: |v| {
+            let mut a = vec!["task".into(), "settle".into()];
+            if let Some(id) = v
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                a.push(id.into());
+            }
+            a.extend(["--outcome".into(), text(v, "outcome")?]);
+            opt(v, "note", "--note", &mut a);
+            a.push("--json".into());
+            Ok(a)
+        },
+    }]
+}
+
+fn all_tools() -> Vec<Tool> {
+    let mut list = tools();
+    list.extend(item_tools());
+    list
+}
+
 /// `agent <verb> [options] -- <positional>...`: the options first, then `--`, so a body or id that starts with `--` is
 /// never read as an option (review round 1, SHOULD 2).
 fn room(
@@ -427,7 +464,7 @@ fn call_tool(params: &Value) -> Value {
     let empty = json!({});
     let args = params.get("arguments").unwrap_or(&empty);
     let result = (|| {
-        let tool = tools()
+        let tool = all_tools()
             .into_iter()
             .find(|t| t.name == name)
             .ok_or_else(|| format!("unknown tool {name}"))?;
@@ -470,7 +507,7 @@ fn handle(message: &Value) -> Option<Value> {
             "serverInfo": {"name": "nunchiro", "version": env!("CARGO_PKG_VERSION")},
         }),
         "ping" => json!({}),
-        "tools/list" => json!({"tools": tools().iter().map(|t| json!({
+        "tools/list" => json!({"tools": all_tools().iter().map(|t| json!({
             "name": t.name, "description": t.description, "inputSchema": (t.schema)(),
         })).collect::<Vec<_>>()}),
         "tools/call" => call_tool(&message["params"]),
@@ -548,6 +585,34 @@ mod tests {
             )
             .unwrap(),
             ["agent", "wait", "w", "--until", "idle", "--timeout", "5"]
+        );
+        let build_all = |name: &str, args: Value| {
+            (all_tools()
+                .into_iter()
+                .find(|t| t.name == name)
+                .unwrap()
+                .build)(&args)
+        };
+        assert_eq!(
+            build_all(
+                "task_settle",
+                json!({"id": "t7", "outcome": "done", "note": "all green"})
+            )
+            .unwrap(),
+            [
+                "task",
+                "settle",
+                "t7",
+                "--outcome",
+                "done",
+                "--note",
+                "all green",
+                "--json"
+            ]
+        );
+        assert_eq!(
+            build_all("task_settle", json!({"outcome": "blocked"})).unwrap(),
+            ["task", "settle", "--outcome", "blocked", "--json"]
         );
         assert!(build("agent_read", json!({})).is_err());
     }

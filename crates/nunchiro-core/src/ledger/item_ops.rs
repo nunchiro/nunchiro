@@ -1,0 +1,1143 @@
+//! M2 §3.7 Work Item operations (`settle`, `wait`, `resume`, `ask`, `answer`, `link`, `unlink`,
+//! `take`, `hand`, `profile`, `review`), `may_verdict` (K5), `View` enrichment, and the `REPORT.md`
+//! `STATUS: done|failed|blocked` shim (§5.1).
+use super::links::{WorkerState, lineage_root, workers};
+use super::ops::{Ask as TaskAsk, Who};
+use super::redact;
+use super::*;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+
+/// Task operations handled directly by this module (never bloated into `ops::serve`).
+pub(crate) const ITEM_OPS: &[&str] = &[
+    "settle", "wait", "resume", "ask", "answer", "link", "unlink", "take", "hand", "profile",
+    "review",
+];
+
+/// Additive M2 parameters carried on `Request::Task.item` (§3.7).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct ItemParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<SignalOutcome>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_on: Option<WaitOn>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<Link>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link_index: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<crate::api::AgentKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acp_agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follows: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_open: bool,
+}
+
+/// Parses `--outcome done|failed|blocked`.
+pub fn parse_outcome(word: &str) -> Result<SignalOutcome, String> {
+    match word.trim().to_ascii_lowercase().as_str() {
+        "done" => Ok(SignalOutcome::Done),
+        "failed" => Ok(SignalOutcome::Failed),
+        "blocked" => Ok(SignalOutcome::Blocked),
+        _ => Err("outcome must be done, failed, or blocked".into()),
+    }
+}
+
+/// Parses `task wait --on pr:<n>|item:<id>|until:<time>|other`.
+pub fn parse_wait_on(spec: &str, now_ms: u64) -> Result<WaitOn, String> {
+    let spec = spec.trim();
+    if spec == "other" {
+        return Ok(WaitOn::Other);
+    }
+    if let Some(num) = spec.strip_prefix("pr:") {
+        let n: u32 = num
+            .trim()
+            .trim_start_matches('#')
+            .parse()
+            .ok()
+            .filter(|&n| n > 0)
+            .ok_or("wait --on pr:<n> requires a positive PR number")?;
+        return Ok(WaitOn::Pr(n));
+    }
+    if let Some(id) = spec.strip_prefix("item:") {
+        let id = id.trim();
+        if id.is_empty() {
+            return Err("wait --on item:<id> requires an item id".into());
+        }
+        return Ok(WaitOn::Item(id.into()));
+    }
+    if let Some(raw) = spec.strip_prefix("until:") {
+        let ms = parse_until_ms(raw.trim(), now_ms)?;
+        return Ok(WaitOn::Until(ms));
+    }
+    Err("wait --on must be pr:<n>, item:<id>, until:<time>, or other".into())
+}
+
+fn parse_until_ms(raw: &str, now_ms: u64) -> Result<u64, String> {
+    if raw.is_empty() {
+        return Err(
+            "wait --on until:<time> requires a timestamp or duration (e.g. 30m, 2h)".into(),
+        );
+    }
+    if let Ok(ms) = raw.parse::<u64>() {
+        return Ok(ms);
+    }
+    if let Some((num, unit)) = raw.len().checked_sub(1).map(|i| raw.split_at(i))
+        && let Ok(n) = num.parse::<u64>()
+    {
+        let mult = match unit {
+            "s" => Some(1_000u64),
+            "m" => Some(60_000),
+            "h" => Some(3_600_000),
+            "d" => Some(86_400_000),
+            _ => None,
+        };
+        if let Some(m) = mult {
+            return Ok(now_ms.saturating_add(n.saturating_mul(m)));
+        }
+    }
+    Err("wait --on until:<time> expects epoch ms or duration like 30m, 2h, 1d".into())
+}
+
+/// Parses `task link` target `pr:<owner/repo#n>|file:<path>|url:<url>`.
+pub fn parse_link(spec: &str) -> Result<Link, String> {
+    let spec = spec.trim();
+    if let Some(pr) = spec.strip_prefix("pr:") {
+        let (repo, num) = pr
+            .split_once('#')
+            .ok_or("pr link must be pr:<owner/repo#n>")?;
+        let repo = repo.trim();
+        let Some((owner, name)) = repo.split_once('/') else {
+            return Err("pr link must be pr:<owner/repo#n>".into());
+        };
+        if owner.is_empty() || name.is_empty() || name.contains('/') {
+            return Err("pr link must be pr:<owner/repo#n>".into());
+        }
+        let number: u32 = num
+            .trim()
+            .parse()
+            .ok()
+            .filter(|&n| n > 0)
+            .ok_or("pr link number must be a positive integer")?;
+        return Ok(Link::Pr {
+            repo: repo.into(),
+            number,
+            seen: PrSeen::Unknown,
+            seen_at: 0,
+        });
+    }
+    if let Some(path) = spec.strip_prefix("file:") {
+        let path = path.trim();
+        if path.is_empty() {
+            return Err("file link requires a path".into());
+        }
+        return Ok(Link::File {
+            path: PathBuf::from(path),
+        });
+    }
+    if let Some(url) = spec.strip_prefix("url:") {
+        let url = url.trim();
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
+            return Err("url link must start with http:// or https://".into());
+        }
+        return Ok(Link::Url {
+            url: redact::redact_url(url),
+        });
+    }
+    Err("link target must be pr:<owner/repo#n>, file:<path>, or url:<url>".into())
+}
+
+/// Parses `task new --ref <path|url>` into a `Link`.
+pub fn parse_ref_link(spec: &str) -> Result<Link, String> {
+    let spec = spec.trim();
+    if spec.is_empty() {
+        return Err("--ref requires a file path or URL".into());
+    }
+    if spec.starts_with("pr:") || spec.starts_with("file:") || spec.starts_with("url:") {
+        return parse_link(spec);
+    }
+    if spec.starts_with("http://") || spec.starts_with("https://") {
+        return Ok(Link::Url {
+            url: redact::redact_url(spec),
+        });
+    }
+    Ok(Link::File {
+        path: PathBuf::from(spec),
+    })
+}
+
+/// Dispatches M2 Work Item operations (`ITEM_OPS`), off the registry lock.
+pub(crate) fn serve_item_op(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    caller: Option<&crate::grants::Caller>,
+    ask: TaskAsk,
+) -> crate::api::Response {
+    let now = crate::queue::now_ms();
+    let (home, who) = {
+        let sessions = registry
+            .lock()
+            .map_err(|_| "session registry unavailable".to_string())?;
+        (
+            sessions.home().to_path_buf(),
+            sessions.task_caller(caller, ask.project.as_deref())?,
+        )
+    };
+    let ledger = Ledger::open(&home);
+    match ask.operation.as_str() {
+        "settle" => op_settle(registry, &home, &ledger, &who, &ask, now),
+        "wait" => op_wait(registry, &home, &ledger, &who, &ask, now),
+        "resume" => op_resume(registry, &home, &ledger, &who, &ask, now),
+        "ask" => op_ask(registry, &home, &ledger, &who, &ask, now),
+        "answer" => op_answer(registry, &home, &ledger, &who, &ask, now),
+        "link" => op_link(registry, &home, &ledger, &who, &ask, now),
+        "unlink" => op_unlink(registry, &home, &ledger, &who, &ask, now),
+        "take" => op_take(registry, &home, &ledger, &who, &ask, now),
+        "hand" => op_hand(registry, &home, &ledger, &who, &ask, now),
+        "profile" => op_profile(&ledger, &who, &ask),
+        "review" => super::review::op_review(registry, &home, &who, &ask, now),
+        _ => Err("unknown task operation".into()),
+    }
+}
+
+/// `task new` with additive `--parent`, `--ref`, `--request` (idempotent by `request_id` per place).
+pub(crate) fn create_task(
+    ledger: &Ledger,
+    who: &Who,
+    ask: &TaskAsk,
+    orderer: &str,
+    now: u64,
+) -> Result<Vec<Task>, String> {
+    if !who.decides {
+        return Err("only the coordinator of a place or the user may make a task".into());
+    }
+    let place = who
+        .place
+        .as_deref()
+        .ok_or("name the project with --project")?;
+    let params = ask.item.as_ref();
+    let req_id = params
+        .and_then(|p| p.request_id.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(req_id) = req_id
+        && let Some(existing) = ledger
+            .list()?
+            .into_iter()
+            .find(|t| t.place == place && t.request_id.as_deref() == Some(req_id))
+    {
+        return Ok(vec![existing]);
+    }
+    let parent = params
+        .and_then(|p| p.parent.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(pid) = parent {
+        let all = ledger.list()?;
+        if !all
+            .iter()
+            .any(|t| t.id == pid && t.place == place && t.closed.is_none())
+        {
+            return Err(format!("no open parent task {pid} in this place"));
+        }
+    }
+    let ref_link = match params.and_then(|p| p.reference.as_deref()) {
+        Some(r) => Some(parse_ref_link(r)?),
+        None => None,
+    };
+    ledger.check_new_after(place, &ask.after)?;
+    let (mut task, created) = ledger.make(
+        place,
+        who.lead.as_deref(),
+        &ask.text,
+        &ask.accept,
+        false,
+        now,
+    )?;
+    if created && (parent.is_some() || ref_link.is_some() || req_id.is_some()) {
+        task = ledger.change_task_with_wakes(&task.id, |t, _| {
+            if let Some(pid) = parent {
+                t.parent = Some(pid.into());
+            }
+            if let Some(rid) = req_id {
+                t.request_id = Some(rid.into());
+            }
+            if let Some(link) = ref_link.clone() {
+                t.add_link(link)?;
+            }
+            t.updated = now;
+            Ok(true)
+        })?;
+    }
+    if !ask.after.is_empty() {
+        task = ledger.set_after(&task.id, &ask.after, orderer, now)?;
+    }
+    Ok(vec![task])
+}
+
+/// Stamps M2 seat metadata (`follows`, `keep_open`, `briefed_by`) on an assigned seat.
+pub(crate) fn stamp_seat_meta(
+    ledger: &Ledger,
+    task_id: &str,
+    session: &str,
+    who: &Who,
+    ask: &TaskAsk,
+    keep_open_launched: bool,
+) -> Result<Task, String> {
+    let follows = ask
+        .item
+        .as_ref()
+        .and_then(|p| p.follows.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let keep_open = keep_open_launched || ask.item.as_ref().is_some_and(|p| p.keep_open);
+    let briefed_by = match &who.session {
+        None => BriefBy::Owner,
+        Some(s) => BriefBy::Session(s.clone()),
+    };
+    ledger.change_task_with_wakes(task_id, |t, _| {
+        let Some(seat) = t.seats.iter_mut().find(|s| s.session == session) else {
+            return Ok(false);
+        };
+        let mut changed = false;
+        if let Some(f) = &follows
+            && seat.follows.as_deref() != Some(f.as_str())
+        {
+            seat.follows = Some(f.clone());
+            changed = true;
+        }
+        if keep_open && !seat.keep_open {
+            seat.keep_open = true;
+            changed = true;
+        }
+        if seat.briefed_by.is_none() {
+            seat.briefed_by = Some(briefed_by.clone());
+            changed = true;
+        }
+        Ok(changed)
+    })
+}
+
+/// K5 verdict authority invariant (§2.2): true only when all 5 rules hold.
+pub fn may_verdict(
+    task: &Task,
+    seat: &Seat,
+    sessions: &crate::sessions::Sessions,
+    is_lead: bool,
+) -> Result<(), String> {
+    if is_lead {
+        return Err("this session is the place's coordinator or the task's lead: its review would be its own; another session reviews it".into());
+    }
+    if seat.writes {
+        return Err(format!(
+            "only a reviewer seat of task {} that is not the bot that wrote it reviews it (a \
+             read-only seat: `nunchiro task staff <id> Reviewer` starts one)",
+            task.id
+        ));
+    }
+    let index: HashMap<&str, (usize, &Seat)> = task
+        .seats
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (s.session.as_str(), (i, s)))
+        .collect();
+    let root = lineage_root(seat.session.as_str(), &index);
+    let lineage_wrote = task
+        .seats
+        .iter()
+        .any(|s| s.writes && lineage_root(s.session.as_str(), &index) == root);
+    if lineage_wrote {
+        return Err(format!(
+            "a seat whose lineage held write capability on task {} cannot record a verdict",
+            task.id
+        ));
+    }
+    let writers: Vec<&str> = task
+        .seats
+        .iter()
+        .filter(|s| s.writes)
+        .map(|s| s.session.as_str())
+        .collect();
+    if let Some(BriefBy::Session(briefer)) = &seat.briefed_by
+        && writers.contains(&briefer.as_str())
+    {
+        return Err(format!(
+            "a seat briefed by a writer of task {} cannot record a verdict; use `nunchiro task review {}`",
+            task.id, task.id
+        ));
+    }
+    let same_bot = seat.bot.is_some() && task.seats.iter().any(|w| w.writes && w.bot == seat.bot);
+    let own = if seat.briefed_by == Some(BriefBy::Core) {
+        same_bot
+    } else {
+        super::record::own_work(task, seat, sessions)
+    };
+    if own {
+        return Err(format!(
+            "only a reviewer seat of task {} that is not the bot that wrote it reviews it (a \
+             read-only seat: `nunchiro task staff <id> Reviewer` starts one)",
+            task.id
+        ));
+    }
+    Ok(())
+}
+
+/// Checks verdict authority for `ops::serve`'s `pass | changes` arm.
+pub(crate) fn check_verdict<G: std::ops::Deref<Target = crate::sessions::Sessions>>(
+    task: &Task,
+    who: &Who,
+    lock: &dyn Fn() -> Result<G, String>,
+    leads_it: &dyn Fn(&Task, &str) -> Result<bool, String>,
+) -> Result<(String, bool), String> {
+    let Some(session) = &who.session else {
+        return Ok(("user".to_string(), false));
+    };
+    let is_lead = leads_it(task, session)?;
+    let Some(seat) = task.seats.iter().find(|s| s.session == *session) else {
+        if is_lead {
+            return Err("this session is the place's coordinator or the task's lead: its review would be its own; another session reviews it".into());
+        }
+        return Err(format!(
+            "only a reviewer seat of task {} that is not the bot that wrote it reviews it (a \
+             read-only seat: `nunchiro task staff <id> Reviewer` starts one)",
+            task.id
+        ));
+    };
+    let sessions = lock()?;
+    may_verdict(task, seat, &sessions, is_lead)?;
+    Ok((session.clone(), false))
+}
+
+fn resolve_item(
+    ledger: &Ledger,
+    who: &Who,
+    id: &Option<String>,
+    allow_seat_default: bool,
+) -> Result<Task, String> {
+    let mine = |t: &Task| who.place.as_ref().is_none_or(|p| *p == t.place);
+    if allow_seat_default
+        && id.is_none()
+        && let Some(session) = &who.session
+    {
+        return ledger
+            .of_seat(session)
+            .filter(mine)
+            .ok_or_else(|| "this session is no seat of a task of its place; name the task".into());
+    }
+    let id = id
+        .as_deref()
+        .ok_or("name the task: its id is in `nunchiro task list`")?;
+    ledger
+        .list()?
+        .into_iter()
+        .find(|t| t.id == id && mine(t))
+        .ok_or_else(|| format!("no task {id} in this place"))
+}
+
+fn require_open_participant(task: &Task, who: &Who, verb: &str) -> Result<(), String> {
+    if task.closed.is_some() {
+        return Err(format!("task {} is closed", task.id));
+    }
+    let is_seat = who
+        .session
+        .as_ref()
+        .is_some_and(|s| task.seats.iter().any(|seat| seat.session == *s));
+    if who.decides || is_seat {
+        Ok(())
+    } else {
+        Err(format!(
+            "only a seat of task {}, the place coordinator, or the owner may {verb}",
+            task.id
+        ))
+    }
+}
+
+fn reply_task(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    task: Task,
+) -> crate::api::Response {
+    crate::events::tasks(&task.place);
+    Ok(crate::api::Reply::Tasks {
+        tasks: views(registry, home, vec![task])?,
+        place: None,
+    })
+}
+
+fn op_settle(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    ledger: &Ledger,
+    who: &Who,
+    ask: &TaskAsk,
+    now: u64,
+) -> crate::api::Response {
+    let task = resolve_item(ledger, who, &ask.id, true)?;
+    require_open_participant(&task, who, "settle it")?;
+    let outcome = ask
+        .item
+        .as_ref()
+        .and_then(|p| p.outcome)
+        .ok_or("settle requires --outcome done|failed|blocked")?;
+    let rev = (!task.worktrees.is_empty())
+        .then(|| revision_of(&task))
+        .flatten();
+    let by = who.session.clone().unwrap_or_else(|| "user".into());
+    let signal = Signal::new(&by, outcome, rev, &ask.text, now);
+    let outcome_word = match outcome {
+        SignalOutcome::Done => "done",
+        SignalOutcome::Failed => "failed",
+        SignalOutcome::Blocked => "blocked",
+    };
+    let wake_to = wake_target(registry, &task, who.session.as_deref());
+    let updated = ledger.change_task_with_wakes(&task.id, |t, owed| {
+        let note_part = if signal.note.is_empty() {
+            String::new()
+        } else {
+            format!(": {}", signal.note)
+        };
+        t.set_signal(signal.clone());
+        t.updated = now;
+        if let Some(to) = &wake_to {
+            let line = redact::redact_secrets(&format!(
+                "task {} settled as {outcome_word} by {}{note_part}",
+                t.id, who.name
+            ));
+            owed.push(OwedWake {
+                id: format!("settle-{}-{}", t.id, t.seq),
+                to: to.clone(),
+                line,
+                at: now,
+            });
+        }
+        Ok(true)
+    })?;
+    reply_task(registry, home, updated)
+}
+
+fn wake_target(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    task: &Task,
+    caller_session: Option<&str>,
+) -> Option<String> {
+    let sessions = registry.lock().ok()?;
+    let key = sessions
+        .coordinator_key(&task.place)
+        .or_else(|| task.lead.clone())?;
+    let target = sessions.seat_of(&key).unwrap_or(key);
+    (caller_session != Some(target.as_str())).then_some(target)
+}
+
+fn op_wait(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    ledger: &Ledger,
+    who: &Who,
+    ask: &TaskAsk,
+    now: u64,
+) -> crate::api::Response {
+    let task = resolve_item(ledger, who, &ask.id, false)?;
+    require_open_participant(&task, who, "mark it waiting")?;
+    let on = ask
+        .item
+        .as_ref()
+        .and_then(|p| p.wait_on.clone())
+        .ok_or("wait requires --on pr:<n>|item:<id>|until:<time>|other")?;
+    if let WaitOn::Item(ref other) = on
+        && other == &task.id
+    {
+        return Err("an item cannot wait on itself".into());
+    }
+    let by = who.session.clone().unwrap_or_else(|| "user".into());
+    let wait = Wait::new(on, &ask.text, by, now)?;
+    let updated = ledger.change_task_with_wakes(&task.id, |t, _| {
+        t.set_wait(wait.clone())?;
+        t.updated = now;
+        Ok(true)
+    })?;
+    reply_task(registry, home, updated)
+}
+
+fn op_resume(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    ledger: &Ledger,
+    who: &Who,
+    ask: &TaskAsk,
+    now: u64,
+) -> crate::api::Response {
+    let task = resolve_item(ledger, who, &ask.id, false)?;
+    require_open_participant(&task, who, "resume it")?;
+    let updated = ledger.change_task_with_wakes(&task.id, |t, _| {
+        if t.wait.take().is_none() {
+            return Ok(false);
+        }
+        t.updated = now;
+        t.bump_seq();
+        Ok(true)
+    })?;
+    reply_task(registry, home, updated)
+}
+
+fn op_ask(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    ledger: &Ledger,
+    who: &Who,
+    ask: &TaskAsk,
+    now: u64,
+) -> crate::api::Response {
+    let task = resolve_item(ledger, who, &ask.id, false)?;
+    require_open_participant(&task, who, "ask the owner on it")?;
+    let by = who.session.clone().unwrap_or_else(|| "user".into());
+    let ask_id = format!("ask-{}", crate::store::new_id()?);
+    let item_ask = Ask::new(ask_id, &ask.text, ask.accept.clone(), &by, now)?;
+    let updated = ledger.change_task_with_wakes(&task.id, |t, _| {
+        t.set_ask(item_ask.clone())?;
+        t.updated = now;
+        Ok(true)
+    })?;
+    if let Some(saved_ask) = &updated.ask {
+        let mut sessions = registry
+            .lock()
+            .map_err(|_| "session registry unavailable".to_string())?;
+        sessions.ask_item(&by, &updated, saved_ask)?;
+    }
+    reply_task(registry, home, updated)
+}
+
+fn op_answer(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    ledger: &Ledger,
+    who: &Who,
+    ask: &TaskAsk,
+    now: u64,
+) -> crate::api::Response {
+    if who.session.is_some() {
+        return Err("only the user may answer an item question".into());
+    }
+    let task = resolve_item(ledger, who, &ask.id, false)?;
+    if task.closed.is_some() {
+        return Err(format!("task {} is closed", task.id));
+    }
+    let ask_id = ask
+        .item
+        .as_ref()
+        .and_then(|p| p.ask_id.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or("answer requires --ask <ask-id>")?;
+    let answer = redact::redact_secrets(&ask.text).trim().to_string();
+    if answer.is_empty() {
+        return Err("an answer requires non-empty text".into());
+    }
+    let updated = ledger.change_task_with_wakes(&task.id, |t, owed| {
+        let Some(open) = t.ask.as_ref() else {
+            return Err(format!("item_changed: task {} has no open ask", t.id));
+        };
+        if open.id != ask_id {
+            return Err(format!(
+                "item_changed: ask {ask_id} is stale; current ask is {}",
+                open.id
+            ));
+        }
+        let open = t.ask.take().unwrap();
+        t.updated = now;
+        t.bump_seq();
+        if open.by != "user" {
+            owed.push(OwedWake {
+                id: format!("answer-{}-{}", t.id, open.id),
+                to: open.by,
+                line: format!("Owner answered ask {} on task {}: {answer}", open.id, t.id),
+                at: now,
+            });
+        }
+        Ok(true)
+    })?;
+    if let Ok(mut sessions) = registry.lock() {
+        let _ = sessions.retire_item_ask(&updated.id);
+    }
+    reply_task(registry, home, updated)
+}
+
+fn op_link(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    ledger: &Ledger,
+    who: &Who,
+    ask: &TaskAsk,
+    now: u64,
+) -> crate::api::Response {
+    let task = resolve_item(ledger, who, &ask.id, false)?;
+    require_open_participant(&task, who, "add a link to it")?;
+    let link = match ask.item.as_ref().and_then(|p| p.link.clone()) {
+        Some(link) => link,
+        None => parse_link(&ask.text)?,
+    };
+    let updated = ledger.change_task_with_wakes(&task.id, |t, _| {
+        let changed = t.add_link(link.clone())?;
+        if changed {
+            t.updated = now;
+        }
+        Ok(changed)
+    })?;
+    reply_task(registry, home, updated)
+}
+
+fn op_unlink(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    ledger: &Ledger,
+    who: &Who,
+    ask: &TaskAsk,
+    now: u64,
+) -> crate::api::Response {
+    let task = resolve_item(ledger, who, &ask.id, false)?;
+    require_open_participant(&task, who, "remove a link from it")?;
+    let index = ask
+        .item
+        .as_ref()
+        .and_then(|p| p.link_index)
+        .or_else(|| ask.text.trim().parse::<usize>().ok())
+        .filter(|&n| n >= 1)
+        .ok_or("unlink requires a 1-based link number")?;
+    let updated = ledger.change_task_with_wakes(&task.id, |t, _| {
+        if index > t.links.len() {
+            return Err(format!(
+                "task {} has {} link(s); cannot unlink #{index}",
+                t.id,
+                t.links.len()
+            ));
+        }
+        t.links.remove(index - 1);
+        t.updated = now;
+        t.bump_seq();
+        Ok(true)
+    })?;
+    reply_task(registry, home, updated)
+}
+
+fn op_take(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    ledger: &Ledger,
+    who: &Who,
+    ask: &TaskAsk,
+    now: u64,
+) -> crate::api::Response {
+    if who.session.is_some() {
+        return Err("only the user may take or hand custody of a task".into());
+    }
+    let task = resolve_item(ledger, who, &ask.id, false)?;
+    if task.closed.is_some() {
+        return Err(format!("task {} is closed", task.id));
+    }
+    let notify_to = {
+        let sessions = registry
+            .lock()
+            .map_err(|_| "session registry unavailable".to_string())?;
+        task.seats
+            .iter()
+            .rev()
+            .find(|s| s.writes && sessions.seat_now(&s.session).live)
+            .map(|s| s.session.clone())
+            .or_else(|| {
+                sessions
+                    .coordinator_key(&task.place)
+                    .and_then(|k| sessions.seat_of(&k))
+            })
+    };
+    let updated = ledger.change_task_with_wakes(&task.id, |t, owed| {
+        t.custody = Custody {
+            holder: CustodyHolder::Owner,
+            since: now,
+            by: "owner".into(),
+        };
+        t.updated = now;
+        t.bump_seq();
+        if let Some(to) = &notify_to {
+            owed.push(OwedWake {
+                id: format!("take-{}-{}", t.id, t.seq),
+                to: to.clone(),
+                line: format!("The owner took custody of task {} ({}).", t.id, t.title),
+                at: now,
+            });
+        }
+        Ok(true)
+    })?;
+    reply_task(registry, home, updated)
+}
+
+fn op_hand(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    ledger: &Ledger,
+    who: &Who,
+    ask: &TaskAsk,
+    now: u64,
+) -> crate::api::Response {
+    if who.session.is_some() {
+        return Err("only the user may take or hand custody of a task".into());
+    }
+    let task = resolve_item(ledger, who, &ask.id, false)?;
+    if task.closed.is_some() {
+        return Err(format!("task {} is closed", task.id));
+    }
+    let target = ask
+        .item
+        .as_ref()
+        .and_then(|p| p.to.as_deref())
+        .or_else(|| (!ask.text.trim().is_empty()).then_some(ask.text.trim()))
+        .ok_or("hand requires --to <seat>|<teammate>|new")?;
+    let (new_lead, wake_to, by_label) = resolve_hand_target(registry, home, &task, target)?;
+    let links_summary = format_links_brief(&task.links);
+    let updated = ledger.change_task_with_wakes(&task.id, |t, owed| {
+        t.custody = Custody {
+            holder: CustodyHolder::Agent,
+            since: now,
+            by: by_label.clone(),
+        };
+        if let Some(lead) = &new_lead {
+            t.lead = Some(lead.clone());
+        }
+        t.updated = now;
+        t.bump_seq();
+        if let Some(to) = &wake_to {
+            let line = if links_summary.is_empty() {
+                format!("The owner handed task {} ({}) to you.", t.id, t.title)
+            } else {
+                format!(
+                    "The owner handed task {} ({}) to you. Links: {links_summary}",
+                    t.id, t.title
+                )
+            };
+            owed.push(OwedWake {
+                id: format!("hand-{}-{}", t.id, t.seq),
+                to: to.clone(),
+                line: redact::redact_secrets(&line),
+                at: now,
+            });
+        }
+        Ok(true)
+    })?;
+    reply_task(registry, home, updated)
+}
+
+fn resolve_hand_target(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    task: &Task,
+    target: &str,
+) -> Result<(Option<String>, Option<String>, String), String> {
+    if target == "new" {
+        return Ok((None, None, "new".into()));
+    }
+    let team = crate::team::Team::open(home);
+    let place_proj = team.place(&task.place);
+    if let Ok(all) = team.list()
+        && let Some(mate) = all.into_iter().find(|m| {
+            m.project == place_proj && (m.id == target || m.name.eq_ignore_ascii_case(target))
+        })
+    {
+        let seat = registry
+            .lock()
+            .ok()
+            .and_then(|s| s.seat_of(&mate.id))
+            .unwrap_or_else(|| mate.id.clone());
+        return Ok((Some(mate.id.clone()), Some(seat), mate.id));
+    }
+    let sessions = registry
+        .lock()
+        .map_err(|_| "session registry unavailable".to_string())?;
+    if let Some(sid) = sessions.resolve_seat_in_place(target, &task.place) {
+        let lead_key = sessions
+            .seat_bot(&sid)
+            .and_then(|(bot, _)| bot)
+            .unwrap_or_else(|| sid.clone());
+        return Ok((Some(lead_key), Some(sid.clone()), sid));
+    }
+    Err(format!(
+        "unknown hand target {target:?}: name a live seat, a teammate, or new"
+    ))
+}
+
+fn format_links_brief(links: &[Link]) -> String {
+    links
+        .iter()
+        .map(|l| match l {
+            Link::Pr { repo, number, .. } => format!("pr:{repo}#{number}"),
+            Link::File { path } => format!("file:{}", path.display()),
+            Link::Url { url } => url.clone(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn op_profile(ledger: &Ledger, who: &Who, ask: &TaskAsk) -> crate::api::Response {
+    if who.session.is_some() {
+        return Err(RULES_USER_ONLY.into());
+    }
+    let place = who
+        .place
+        .as_deref()
+        .ok_or("name the project with --project")?;
+    let val = ask.text.trim();
+    let stored = match val {
+        "interactive" => None,
+        "unattended" | "classic" => Some(val.to_string()),
+        _ => return Err("profile must be interactive, unattended, or classic".into()),
+    };
+    let now_is = ledger.set_rule(place, |p| {
+        p.profile = stored;
+        Ok(())
+    })?;
+    crate::events::tasks(place);
+    Ok(crate::api::Reply::Tasks {
+        tasks: vec![],
+        place: Some(now_is),
+    })
+}
+
+/// Handles owner answering an `OwnerAsk::ItemAsk` card in Decisions.
+pub(crate) fn answer_item_ask(
+    sessions: &mut crate::sessions::Sessions,
+    decision_id: &str,
+    answer: &crate::queue::Answer,
+) -> Result<Option<crate::api::Reply>, String> {
+    let Some(item) = sessions.queue.owner_decision(decision_id) else {
+        return Ok(None);
+    };
+    let Some(crate::queue::OwnerAsk::ItemAsk {
+        task,
+        ask_id,
+        options,
+        ..
+    }) = item.owner
+    else {
+        return Ok(None);
+    };
+    let reply_text = match answer {
+        crate::queue::Answer::AllowOnce => options
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "approved".into()),
+        crate::queue::Answer::Deny => "declined".into(),
+        crate::queue::Answer::DenyWith { text } => crate::queue::deny_note(text),
+        _ => return Err("an item question takes allow_once or deny".into()),
+    };
+    let now = crate::queue::now_ms();
+    let ledger = Ledger::open(sessions.home());
+    let answer_clean = redact::redact_secrets(&reply_text).trim().to_string();
+    let updated = ledger.change_task_with_wakes(&task, |t, owed| {
+        if let Some(open) = &t.ask
+            && open.id == ask_id
+        {
+            let open = t.ask.take().unwrap();
+            t.updated = now;
+            t.bump_seq();
+            if open.by != "user" {
+                owed.push(OwedWake {
+                    id: format!("answer-{}-{}", t.id, open.id),
+                    to: open.by,
+                    line: format!(
+                        "Owner answered ask {} on task {}: {answer_clean}",
+                        open.id, t.id
+                    ),
+                    at: now,
+                });
+            }
+            return Ok(true);
+        }
+        Ok(false)
+    })?;
+    sessions.queue.answer_owner(|i| i.id == decision_id)?;
+    crate::events::tasks(&updated.place);
+    Ok(Some(crate::api::Reply::Ack))
+}
+
+/// Enriches `View` rows with derived M2 `status`, `why`, `next_actor`, and collapsed `workers`.
+pub(crate) fn enrich_views(views: &mut [View], now: &BTreeMap<String, SeatNow>) {
+    for v in views {
+        let collapsed = workers(&v.task, |sid| worker_state(now.get(sid)));
+        let (status, why, next_actor) = derive_status_and_actor(v);
+        v.status = Some(status.to_string());
+        v.why = Some(why);
+        v.next_actor = Some(next_actor.to_string());
+        v.workers = collapsed;
+    }
+}
+
+fn worker_state(now: Option<&SeatNow>) -> WorkerState {
+    match now {
+        Some(n) if n.live => WorkerState::Working,
+        Some(n) if n.state == "failed" => WorkerState::Failed,
+        Some(n) if n.state == "exited" => WorkerState::Completed,
+        Some(n) if n.state == "lost" => WorkerState::Unknown,
+        Some(n) if n.state == "closed" => WorkerState::Stopped,
+        _ => WorkerState::Missing,
+    }
+}
+
+fn derive_status_and_actor(v: &View) -> (&'static str, String, &'static str) {
+    let t = &v.task;
+    if let Some(c) = &t.closed {
+        let status = if c.how == "dropped" {
+            "dropped"
+        } else {
+            "done"
+        };
+        return (status, format!("closed ({})", c.how), "none");
+    }
+    let owner_held = t.custody.holder == CustodyHolder::Owner;
+    if t.ask.is_some() {
+        return ("needs_you", "open owner ask".into(), "owner");
+    }
+    if t.watch.breaker_open {
+        return ("needs_you", "start breaker open".into(), "owner");
+    }
+    if v.state == "needs" || v.stuck.is_some() {
+        return ("needs_you", "seat needs decision".into(), "owner");
+    }
+    if let Some(w) = &t.wait {
+        let actor = if owner_held { "owner" } else { "external" };
+        return ("waiting", format!("waiting: {}", w.note), actor);
+    }
+    if !v.blockers.is_empty() {
+        let actor = if owner_held { "owner" } else { "external" };
+        let ids = v
+            .blockers
+            .iter()
+            .map(|b| b.id.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        return ("waiting", format!("blocked by {ids}"), actor);
+    }
+    if v.state == "working" {
+        let actor = if owner_held { "owner" } else { "writer" };
+        let why = if owner_held {
+            "owner custody".into()
+        } else {
+            "writer working".into()
+        };
+        return ("working", why, actor);
+    }
+    if let Some(sig) = &t.signal
+        && !matches!(v.state.as_str(), "approved" | "merge")
+    {
+        let word = match sig.outcome {
+            SignalOutcome::Done => "done",
+            SignalOutcome::Failed => "failed",
+            SignalOutcome::Blocked => "blocked",
+        };
+        let actor = if owner_held { "owner" } else { "coordinator" };
+        return ("review", format!("settled as {word}"), actor);
+    }
+    match v.state.as_str() {
+        "review" | "changes" | "approved" | "merge" => {
+            let why = match v.state.as_str() {
+                "changes" => "changes requested",
+                "approved" => "approved, awaiting merge",
+                "merge" => "merge approved",
+                _ => "in review",
+            };
+            let actor = if owner_held { "owner" } else { "coordinator" };
+            ("review", why.into(), actor)
+        }
+        _ if t.seats.is_empty() => {
+            let actor = if owner_held { "owner" } else { "coordinator" };
+            let why = if owner_held {
+                "owner custody".into()
+            } else {
+                "no seats yet".into()
+            };
+            ("planned", why, actor)
+        }
+        _ => {
+            let actor = if owner_held { "owner" } else { "writer" };
+            let why = if owner_held {
+                "owner custody".into()
+            } else {
+                "writer resting, unsettled".into()
+            };
+            ("working", why, actor)
+        }
+    }
+}
+
+/// Parses a `REPORT.md` `STATUS: <outcome> [note]` line into a `SignalOutcome` and optional note (§5.1).
+pub fn parse_report_signal(status_line: &str) -> Option<(SignalOutcome, String)> {
+    let rest = status_line
+        .trim()
+        .strip_prefix("STATUS:")
+        .or_else(|| status_line.trim().strip_prefix("status:"))?
+        .trim();
+    let mut parts = rest.splitn(2, |c: char| c.is_whitespace() || c == ':' || c == '-');
+    let first = parts.next()?.trim().to_ascii_lowercase();
+    let outcome = match first.as_str() {
+        "done" => SignalOutcome::Done,
+        "failed" | "fail" | "error" => SignalOutcome::Failed,
+        "blocked" | "block" => SignalOutcome::Blocked,
+        _ => return None,
+    };
+    let note = parts
+        .next()
+        .unwrap_or("")
+        .trim_start_matches([':', '-', '—', ' '])
+        .trim()
+        .to_string();
+    Some((outcome, note))
+}
+
+/// `REPORT.md` `STATUS: done|failed|blocked` shim (§5.1): records an equivalent redacted `Signal`
+/// on the seat's open Work Item without disturbing existing `wake.rs` wake lines.
+pub(crate) fn shim_report_signal(
+    home: &Path,
+    task: &Task,
+    seat: &str,
+    cwd: &Path,
+    since: u64,
+    now: u64,
+) {
+    let Some(status) = crate::sessions::report_status(cwd, since) else {
+        return;
+    };
+    let Some((outcome, note)) = parse_report_signal(&status) else {
+        return;
+    };
+    let rev = (!task.worktrees.is_empty())
+        .then(|| revision_of(task))
+        .flatten();
+    let signal = Signal::new(seat, outcome, rev, &note, now);
+    let ledger = Ledger::open(home);
+    let _ = ledger.change_task_with_wakes(&task.id, |t, _| {
+        if t.closed.is_some() {
+            return Ok(false);
+        }
+        if let Some(prev) = &t.signal
+            && prev.by == signal.by
+            && prev.outcome == signal.outcome
+            && prev.revision == signal.revision
+            && prev.note == signal.note
+        {
+            return Ok(false);
+        }
+        t.set_signal(signal.clone());
+        t.updated = now;
+        Ok(true)
+    });
+}

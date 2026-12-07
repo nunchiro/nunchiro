@@ -51,6 +51,7 @@ fn task_req(op: &str, text: &str, project: PathBuf) -> Request {
         why: None,
         account: None,
         after: vec![],
+        item: None,
     }
 }
 

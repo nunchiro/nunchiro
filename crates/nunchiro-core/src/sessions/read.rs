@@ -275,7 +275,8 @@ impl Sessions {
                     | queue::OwnerAsk::GoalEnd { place, .. }
                     | queue::OwnerAsk::Bot { place, .. }
                     | queue::OwnerAsk::Trigger { place, .. }
-                    | queue::OwnerAsk::SessionClose { place, .. }, // ticket 1113
+                    | queue::OwnerAsk::SessionClose { place, .. } // ticket 1113
+                    | queue::OwnerAsk::ItemAsk { place, .. },
                 ) => place.clone(),
                 _ => continue,
             };

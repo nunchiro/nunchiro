@@ -788,6 +788,8 @@ impl Sessions {
             home_lock: meta.home_lock, // refused above for Claude, never set on Codex: `start` refuses it
             home_mode: None,
             no_mcp: meta.no_mcp, // Codex keeps its flags in `permission`; Claude's are added back above
+            read_only: self.grants.read_only.contains(id),
+            keep_open: self.grants.keep_open.contains(id),
             permission,
             command,
             approved_args,

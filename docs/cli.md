@@ -312,7 +312,7 @@ transcript of the turn, as it does for Home folders. The version is recorded in 
 agent) and not checked again, also after a restart or when two installs alternate. `nunchiro account version-check off` turns this turn off; the seats then wait
 for your own session's first message. A test core (`NUNCHIRO_KEYCHAIN` set, or a home in the temp folder) never runs it.
 
-### `nunchiro agent start <name> --kind claude|codex|shell --project <dir> [--worktree] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]`
+### `nunchiro agent start <name> --kind claude|codex|shell --project <dir> [--worktree] [--item <id>|new:"<outcome>"] [--read-only] [--preset <name>] [--follows <session>] [--keep-open] [--prompt "<text>"] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]`
 While macOS reports memory pressure (warning or critical), a new agent session is not started and the command says so
 in one sentence that names memory (one reading at the start; running sessions, resumed conversations, model switches
 and sessions a core brings back are never held; a reading that fails allows the start; a warning while at least 25 % of memory is free reads as normal, since macOS keeps warning set long after memory is free again). `--anyway` starts it all the
@@ -738,8 +738,8 @@ outcome with acceptance conditions that uses zero or more worktrees. The owner's
 with `--project DIR`); a session reaches the tasks of its own place. Add `--json` for the record as JSON.
 
 ### `nunchiro task new "<outcome>"`
-`nunchiro task new "<outcome>" [--accept "<condition>"]... [--after <id>]... [--project DIR]`. For the lead of a place and the owner.
-Asked twice with the same outcome, it gives the same open task back. A worktree a lead makes joins the open task of
+`nunchiro task new "<outcome>" [--accept "<condition>"]... [--after <id>]... [--parent <id>] [--ref <path|url>] [--request <id>] [--project DIR]`. For the lead of a place and the owner.
+Asked twice with the same outcome (or the same `--request <id>`), it gives the same open task back. `--parent <id>` links the item under an open parent item in the same place, and `--ref <path|url>` attaches an initial link (URL credentials are redacted before writing). A worktree a lead makes joins the open task of
 its name, else gets a task of its own. `--after` names a task of the same place this one waits for (see `task after`).
 
 ### `nunchiro task after`
@@ -762,10 +762,10 @@ task whose blocker was dropped reads `needs` with `asks: …` and its lead is to
 runs leaves the seat alone and reads `started before "<title>" landed`.
 
 ### `nunchiro task list`
-`nunchiro task list [--all] [--project DIR]` and `nunchiro task show <id>`. Each task with its state now (`needs`,
+`nunchiro task list [--all] [--project DIR]` and `nunchiro task show <id> [--json]`. Each task with its state now (`needs`,
 `working`, `review`, `changes`, `approved`, `merge`, `asked` (a seat waits for an answer to its room ask), `idle`, or how
 it closed), its worktrees, its seats, what the user told a seat directly, open questions, the review and proposed
-lessons. The first line says the place's way of working and what its seats may do without asking. `--all` lists closed tasks too.
+lessons. `--json` includes derived `status`, `why`, `next_actor`, lineage-collapsed `workers`, `links`, `custody`, `wait`, `ask`, `signal`, and `seq`. The first line says the place's way of working and what its seats may do without asking. `--all` lists closed tasks too.
 `nunchiro task list --all-places [--all]` is the Home lead's: every place's tasks under each place's folder, read
 only. Every other session and lead is refused. The Home lead also reads one other project with `--project DIR` and
 `nunchiro task show <id>`; a change to another project's task is refused ("the Home lead reads other projects' tasks;
@@ -965,6 +965,39 @@ Without it the seat starts on the place's account (`task account`), else on the 
 the role's agent is refused with the list of its labels. A lead may name only its own account or the place's account the
 user set; any other is refused (ACCOUNTPICK). The printed line and the seat line of `task show` and `task list` name the
 account ("on Opus · high · official", "seat: … (…, running, on official)").
+
+### `nunchiro task settle [<id>] --outcome done|failed|blocked [--note "<one line>"]`
+Records an explicit outcome `Signal` (`done`, `failed`, or `blocked`) on the item (or the calling seat's open item when `<id>` is omitted), redacting secrets from `--note` before writing to `ledger.json`, bumping `seq`, and enqueueing an atomic owed wake. Also exposed as the `task_settle` MCP tool in `nunchiro mcp`.
+
+### `nunchiro task review <id> [--kind claude|codex|acp:<name>] [--level light|standard|deep] [--note "<author claim>"]`
+Any session in the place (including the writer) or the owner may request an independent review. Starts one read-only seat with `briefed_by = core`, composes the brief from the item record and `~/.nunchiro/skills/orchestration/review.md` (before the built-in copy), fences any writer note inside `<<< >>>` as the author's claim, enforces level floor >= writer's level, and prefers another model family with pre-flight without blocking.
+
+### `nunchiro task wait <id> --on pr:<n>|item:<id>|until:<time>|other --note "<1..200 chars>"`
+Records an open external wait on the item with a required 1..=200 char note (redacted before write).
+
+### `nunchiro task resume <id>`
+Clears the open external wait on the item and bumps `seq`.
+
+### `nunchiro task ask <id> "<question>" [--accept "<option>"]...`
+Records an open owner question on the item (redacting secrets before write) and raises one Decision card for the owner.
+
+### `nunchiro task answer <id> --ask <ask-id> "<answer>"`
+Owner-only. Answers the open ask matching `<ask-id>`, clears the ask and its Decision card, and enqueues an atomic owed wake. Refused with `item_changed` if `<ask-id>` is stale or no ask is open.
+
+### `nunchiro task link <id> pr:<owner/repo#n>|file:<path>|url:<url>`
+Attaches a deduplicated link to the item (up to 64 links; URL credentials are redacted before write).
+
+### `nunchiro task unlink <id> <n>`
+Removes the 1-based `<n>`th link from the item and bumps `seq`.
+
+### `nunchiro task take <id>`
+Owner-only. Takes workspace custody of the item (`custody.holder = owner`) and wakes the active writer/coordinator with one fact line.
+
+### `nunchiro task hand <id> --to <seat>|<teammate>|new`
+Owner-only. Hands workspace custody back to a live seat, teammate, or `new`, preserving links, history, and status and waking the receiver with the item's links.
+
+### `nunchiro task profile interactive|unattended|classic --project DIR`
+Owner-only. Persists the place's orchestration profile (`Place.profile`) in `ledger.json` (`interactive` clears the override).
 
 ### `nunchiro task pass`
 `nunchiro task pass ["<note>"] [--task <id>]` and `nunchiro task changes "<what must change>" [--task <id>]` record

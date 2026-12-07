@@ -75,20 +75,7 @@ pub fn lines(v: &View, whole: bool) -> String {
         _ => {}
     }
     if let Some(r) = &t.review {
-        let verdict = if r.pass { "pass" } else { "changes asked" };
-        let mut parts = r.note.lines();
-        let note = match parts.next() {
-            None => String::new(),
-            Some(first) if whole => {
-                let rest: String = parts.map(|l| format!("\n    {l}")).collect();
-                format!(": {first}{rest}")
-            }
-            Some(first) if parts.next().is_some() => {
-                format!(": {first} (more: nunchiro task show {})", t.id)
-            }
-            Some(first) => format!(": {first}"),
-        };
-        out += &format!("  review by {}: {verdict}{note}\n", r.name);
+        append_review_line(&mut out, &t.id, r, whole);
     }
     for l in &t.learned {
         out += &format!("  lesson proposed by {}: {}\n", l.name, l.text);
@@ -99,11 +86,67 @@ pub fn lines(v: &View, whole: bool) -> String {
             None => "  the user said yes to merging these files\n",
         };
     }
-    if whole && let Some(o) = &t.ordered {
-        out += &format!("  order set by {}\n", o.by);
-    }
-    if whole && let Some(p) = &v.package {
-        out += &package::lines(p, &t.id);
+    if whole {
+        if let Some(o) = &t.ordered {
+            out += &format!("  order set by {}\n", o.by);
+        }
+        if let Some(p) = &v.package {
+            out += &package::lines(p, &t.id);
+        }
+        append_item_lines(&mut out, t);
     }
     out
+}
+
+fn append_review_line(out: &mut String, id: &str, r: &Review, whole: bool) {
+    let verdict = if r.pass { "pass" } else { "changes asked" };
+    let mut parts = r.note.lines();
+    let note = match parts.next() {
+        None => String::new(),
+        Some(first) if whole => {
+            let rest: String = parts.map(|l| format!("\n    {l}")).collect();
+            format!(": {first}{rest}")
+        }
+        Some(first) if parts.next().is_some() => {
+            format!(": {first} (more: nunchiro task show {id})")
+        }
+        Some(first) => format!(": {first}"),
+    };
+    *out += &format!("  review by {}: {verdict}{note}\n", r.name);
+}
+
+fn append_item_lines(out: &mut String, t: &Task) {
+    if let Some(parent) = &t.parent {
+        *out += &format!("  parent: {parent}\n");
+    }
+    if t.custody.holder == CustodyHolder::Owner {
+        *out += "  custody: owner\n";
+    }
+    if let Some(sig) = &t.signal {
+        let word = match sig.outcome {
+            SignalOutcome::Done => "done",
+            SignalOutcome::Failed => "failed",
+            SignalOutcome::Blocked => "blocked",
+        };
+        let suffix = if sig.note.is_empty() {
+            String::new()
+        } else {
+            format!(" · {}", sig.note)
+        };
+        *out += &format!("  signal: {word} by {}{suffix}\n", sig.by);
+    }
+    if let Some(w) = &t.wait {
+        *out += &format!("  waiting: {}\n", w.note);
+    }
+    if let Some(a) = &t.ask {
+        *out += &format!("  ask ({}): {}\n", a.id, a.text);
+    }
+    for (i, link) in t.links.iter().enumerate() {
+        let label = match link {
+            Link::Pr { repo, number, .. } => format!("pr:{repo}#{number}"),
+            Link::File { path } => format!("file:{}", path.display()),
+            Link::Url { url } => url.clone(),
+        };
+        *out += &format!("  link {}: {label}\n", i + 1);
+    }
 }

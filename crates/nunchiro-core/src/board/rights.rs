@@ -689,17 +689,20 @@ pub(crate) fn close_write(
             session_id,
             column: Some(column),
         } => {
-            // R2-NIT-1 / R3-NIT-1: reject malformed text or unknown session_id before guard closes ledger.
+            // R2-NIT-1 / R3-NIT-1 / R4-MF-1: reject malformed text or a newly supplied unknown
+            // session_id before the guard closes the ledger, preserving Ticket 621's `!had(sid)`
+            // exemption when the card already holds a pruned/resumed creator session_id.
             check_text(request)?;
             super::validate_text(title, note)?;
+            let Some(card) = find("manual", id) else {
+                return Ok(None);
+            };
             if let Some(sid) = session_id
+                && card["session_id"].as_str() != Some(sid.as_str())
                 && !sessions.iter().any(|s| s.id == *sid)
             {
                 return Err("linked board session not found".into());
             }
-            let Some(card) = find("manual", id) else {
-                return Ok(None);
-            };
             let mut linked: Vec<String> = session_id.iter().cloned().collect();
             linked.extend(attached(card));
             (card, column.clone(), linked, has_receipt(card), false)

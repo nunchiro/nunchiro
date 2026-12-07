@@ -616,7 +616,7 @@ fn r3_nit1_close_write_rejects_missing_board_put_session_id() {
         .unwrap()
         .to_string();
     let bad_done = Request::BoardPut {
-        id: Some(card_id),
+        id: Some(card_id.clone()),
         title: "Card".into(),
         note: String::new(),
         session_id: Some("nonexistent-session".into()),
@@ -629,6 +629,19 @@ fn r3_nit1_close_write_rejects_missing_board_put_session_id() {
     assert!(
         err.contains("linked board session not found"),
         "unexpected error: {err}"
+    );
+    // R4-MF-1 (Ticket 621): keeping a card's already-linked pruned/resumed creator session_id
+    // must remain allowed on BoardPut edits/moves.
+    let kept_pruned = Request::BoardPut {
+        id: Some(card_id),
+        title: "Card".into(),
+        note: "Updated note".into(),
+        session_id: Some(lead.clone()),
+        column: Some("working".into()),
+    };
+    assert!(
+        crate::board::rights::close_write(&home, &[], &lead, &kept_pruned).is_ok(),
+        "R4-MF-1: close_write rejected a card keeping its own pruned creator session_id"
     );
     let _ = core.handle(Request::Stop);
     drop(core);

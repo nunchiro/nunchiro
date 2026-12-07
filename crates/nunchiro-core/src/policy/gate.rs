@@ -87,7 +87,9 @@ pub(crate) fn on_stop(
         return None;
     }
     let ledger = crate::ledger::Ledger::open(home);
-    let task = ledger.of_seat(me).filter(|t| t.closed.is_none())?;
+    let task = ledger.of_seat(me).filter(|t| {
+        t.closed.is_none() && t.custody.holder != crate::ledger::CustodyHolder::Owner
+    })?;
     let writes = task.seats.iter().any(|s| s.session == me && s.writes);
     let rules = super::rules(&ledger.place(&task.place));
     if !settle_gate(writes, &rules, true, 0) {
@@ -103,14 +105,61 @@ pub(crate) fn on_stop(
     Some(serde_json::json!({"decision": "block", "reason": SETTLE_LINE}))
 }
 
-/// U3, pure: `item` (as `Queue::annotate` marked it) is a tool permission prompt the core may deny: a permission
-/// request of an agent, not an owner card, not an outward call, not a plan, and one `grants::check_answer` lets a
-/// deny answer.
+/// Defense-in-depth check for folder-trust or sign-in/authentication prompts even when screen-only.
+fn is_trust_or_signin(item: &Decision) -> bool {
+    if queue::trusts_folder(item, &Answer::AllowOnce) {
+        return true;
+    }
+    let lower = item.text.to_ascii_lowercase();
+    const MARKERS: &[&str] = &[
+        "trust this folder",
+        "accessing workspace:",
+        "do you trust the files in this folder",
+        "sign in",
+        "sign-in",
+        "log in",
+        "login",
+        "authenticate",
+        "oauth",
+        "device code",
+        "api key",
+    ];
+    MARKERS.iter().any(|m| lower.contains(m))
+}
+
+/// Defense-in-depth outward check even if a screen-only permission prompt lacked hook tool metadata.
+fn is_outward_permission(item: &Decision) -> bool {
+    if item.outward.is_some() {
+        return true;
+    }
+    if let Some(tool) = item.tool.as_deref() {
+        let input = serde_json::from_str::<serde_json::Value>(&item.text).unwrap_or_default();
+        if crate::outward::kind(tool, &input).is_some() {
+            return true;
+        }
+    }
+    if crate::outward::kind("Bash", &serde_json::json!({ "command": item.text })).is_some() {
+        return true;
+    }
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&item.text)
+        && crate::outward::kind("Bash", &v).is_some()
+    {
+        return true;
+    }
+    false
+}
+
+/// U3, pure: `item` (as `Queue::annotate` marked it) is a tool permission prompt the core may deny: an actionable
+/// permission request of an agent, not an owner card, not an outward call, not a plan, not folder trust or sign-in,
+/// and one `grants::check_answer` lets a deny answer.
 pub fn tool_permission(item: &Decision) -> bool {
     item.kind == Kind::Permission
         && item.owner.is_none()
-        && item.outward.is_none()
+        && item.actionable
+        && !item.reconciled
+        && !is_outward_permission(item)
         && !queue::is_plan(item)
+        && !is_trust_or_signin(item)
         && crate::grants::check_answer(item, &Answer::Deny, true).is_ok()
 }
 

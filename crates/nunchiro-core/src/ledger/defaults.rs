@@ -60,6 +60,7 @@ impl Default for Place {
             failover: vec![],
             proof: claim(),
             policy: vec![],
+            deny_after_min: None,
         }
     }
 }

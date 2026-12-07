@@ -52,10 +52,24 @@ struct Rules {
     goal_run_budget: Option<u8>,
     #[serde(default, skip_serializing)]
     daily_budget: Option<u8>,
+    /// ORCH-2 §4.2: optional `[unattended]` table (`deny_after_min`, `failover`, `proof`). Rejects separate `depth`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unattended: Option<UnattendedRules>,
     /// ORCH-2 §4: `[[policy]]` rows that replace the profile's bundle. Absent: the bundle. Last, so TOML writes the
     /// tables after every plain value.
     #[serde(skip_serializing_if = "Option::is_none")]
     policy: Option<Vec<crate::policy::Rule>>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UnattendedRules {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    deny_after_min: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failover: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    proof: Option<String>,
 }
 
 fn rules_of(p: &Place) -> Rules {
@@ -75,6 +89,12 @@ fn rules_of(p: &Place) -> Rules {
         coordinator_context_handover: Some(p.context_handover),
         goal_run_budget: None,
         daily_budget: None,
+        unattended: (p.deny_after_min.is_some() || !p.failover.is_empty() || p.proof != "claim")
+            .then(|| UnattendedRules {
+                deny_after_min: p.deny_after_min,
+                failover: (!p.failover.is_empty()).then(|| p.failover.clone()),
+                proof: (p.proof != "claim").then(|| p.proof.clone()),
+            }),
         policy: (!p.policy.is_empty()).then(|| p.policy.clone()),
     }
 }
@@ -138,6 +158,7 @@ fn apply(current: &Place, text: &str) -> Result<Place, String> {
     // The file is the whole rule set for the policy too: no `[[policy]]` row is the profile's bundle.
     p.policy = r.policy.unwrap_or_default();
     crate::policy::check(&p.policy)?;
+    apply_unattended(&mut p, r.unattended)?;
     if let Some(v) = r.seats {
         if !["ask", "edits", "auto"].contains(&v.as_str()) {
             return Err("seats is ask, edits or auto".into());
@@ -157,6 +178,38 @@ fn apply(current: &Place, text: &str) -> Result<Place, String> {
         crate::sessions::schedules::shown_as_stored(text)?;
     }
     Ok(p)
+}
+
+fn apply_unattended(p: &mut Place, u: Option<UnattendedRules>) -> Result<(), String> {
+    let Some(u) = u else {
+        return Ok(());
+    };
+    if let Some(mins) = u.deny_after_min {
+        if mins == 0 || mins > 1440 {
+            return Err("unattended.deny_after_min is 1 to 1440".into());
+        }
+        p.deny_after_min = Some(mins);
+    }
+    if let Some(list) = u.failover {
+        if list.len() > 8
+            || list
+                .iter()
+                .any(|s| s.trim().is_empty() || s.chars().any(char::is_control))
+        {
+            return Err("unattended.failover has at most 8 plain account labels".into());
+        }
+        for label in &list {
+            crate::sessions::schedules::shown_as_stored(label)?;
+        }
+        p.failover = list;
+    }
+    if let Some(proof) = u.proof {
+        if !matches!(proof.as_str(), "claim" | "core") {
+            return Err("unattended.proof is claim or core".into());
+        }
+        p.proof = proof;
+    }
+    Ok(())
 }
 
 /// Writes the file from the rules in force (after the user changed one in Settings, or said no to an edit). The

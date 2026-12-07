@@ -8136,6 +8136,15 @@
             "null"
           ]
         },
+        "deny_after_min": {
+          "description": "Optional U3 tool-permission timeout override in minutes for the `unattended` profile (`[unattended]`; §4.2).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "direction": {
           "anyOf": [
             {

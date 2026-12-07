@@ -231,10 +231,11 @@ pub(crate) fn pass(registry: &Mutex<crate::sessions::Sessions>, home: &Path, now
     };
     for (place, rules_of) in &driven {
         let rows = rules(rules_of);
-        for task in tasks
-            .iter()
-            .filter(|t| t.place == *place && t.closed.is_none())
-        {
+        for task in tasks.iter().filter(|t| {
+            t.place == *place
+                && t.closed.is_none()
+                && t.custody.holder != crate::ledger::CustodyHolder::Owner
+        }) {
             if let Err(e) = item_pass(registry, home, task, &rows, now) {
                 eprintln!("policy: task {}: {e}", task.id);
             }

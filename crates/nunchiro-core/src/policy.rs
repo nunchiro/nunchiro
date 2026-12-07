@@ -220,7 +220,14 @@ pub fn core_proof(place: &Place) -> bool {
 
 /// U3: how long a tool permission prompt waits before the core denies it; `None`: never (every other profile).
 pub fn deny_after_ms(place: &Place) -> Option<u64> {
-    (place.auto && Profile::of(place) == Profile::Unattended).then_some(DENY_AFTER_MIN * 60_000)
+    (place.auto && Profile::of(place) == Profile::Unattended).then(|| {
+        let mins = place
+            .deny_after_min
+            .map(u64::from)
+            .filter(|&m| m > 0)
+            .unwrap_or(DENY_AFTER_MIN);
+        mins.saturating_mul(60_000)
+    })
 }
 
 /// The identity a policy action runs as.

@@ -737,3 +737,71 @@ fn policy_playbook_rows_are_only_a_proposal_until_the_owner_says_yes() {
     }
     let _ = std::fs::remove_dir_all(project);
 }
+
+#[test]
+fn policy_moa_graft_unattended_table_rejects_depth_and_honors_deny_after_min() {
+    let project = home("unattended-table");
+    let rules_now = place(Some("unattended"));
+    crate::playbook::written(&project, &rules_now);
+    let file = crate::playbook::path(&project);
+    let text = std::fs::read_to_string(&file).unwrap();
+    let edit = format!(
+        "{text}\n[unattended]\ndeny_after_min = 15\nfailover = [\"official\", \"second\"]\nproof = \"core\"\n"
+    );
+    std::fs::write(&file, &edit).unwrap();
+    let next = crate::playbook::edited(&project, &rules_now)
+        .unwrap()
+        .next
+        .unwrap();
+    assert_eq!(next.deny_after_min, Some(15));
+    assert_eq!(next.failover, vec!["official", "second"]);
+    assert_eq!(next.proof, "core");
+    assert_eq!(deny_after_ms(&next), Some(15 * 60_000));
+    crate::playbook::written(&project, &next);
+    assert!(crate::playbook::edited(&project, &next).is_none());
+
+    // Separate unattended depth override is rejected (LOCKED Owner Decision 3: global orch.depth only).
+    let bad_depth = format!("{text}\n[unattended]\ndepth = 2\n");
+    std::fs::write(&file, &bad_depth).unwrap();
+    assert!(
+        crate::playbook::edited(&project, &rules_now)
+            .unwrap()
+            .next
+            .is_err(),
+        "[unattended] must reject separate depth"
+    );
+    let _ = std::fs::remove_dir_all(project);
+}
+
+#[test]
+fn policy_moa_graft_u3_defense_in_depth_never_denies_trust_signin_or_raw_outward() {
+    let make = |text: &str| Decision {
+        text: text.into(),
+        ..prompt(0)
+    };
+    assert!(gate::tool_permission(&make("Run cargo test")));
+    for protected in [
+        "Do you trust the files in this folder?",
+        "Accessing workspace: /tmp/demo",
+        "Sign in to continue (OAuth device code)",
+        "cargo publish --allow-dirty",
+        "npm publish",
+    ] {
+        assert!(
+            !gate::tool_permission(&make(protected)),
+            "U3 defense-in-depth must never deny: {protected}"
+        );
+    }
+    let mcp_outward = Decision {
+        tool: Some("mcp__gmail__send_message".into()),
+        text: r#"{"to":"a@b.com"}"#.into(),
+        ..prompt(0)
+    };
+    assert!(!gate::tool_permission(&mcp_outward));
+    let mut inactive = make("Run cargo test");
+    inactive.actionable = false;
+    assert!(!gate::tool_permission(&inactive));
+    let mut reconciled = make("Run cargo test");
+    reconciled.reconciled = true;
+    assert!(!gate::tool_permission(&reconciled));
+}

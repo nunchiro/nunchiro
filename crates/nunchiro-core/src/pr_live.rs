@@ -719,6 +719,44 @@ pub(crate) fn note_found(url: &str) {
 pub(crate) fn note_made(session: &str, url: &str, draft: bool) {
     note(session, url, draft, None);
 }
+/// O2-07 Trigger 2 (PR open, §3.2): records the PR in memory (`note_made`) and, when `orch.items != "off"`,
+/// attaches `Link::Pr` to the session's open Work Item or creates an observed Work Item (`auto = true`).
+pub fn observe_pr_url(
+    home: &std::path::Path,
+    session: &crate::ledger::ObservedSession,
+    url: &str,
+    draft: bool,
+    now: u64,
+) -> Result<Option<crate::ledger::Task>, String> {
+    if !crate::ledger::items_enabled(home) {
+        return Ok(None);
+    }
+    let Some(pull) = Pull::parse(url) else {
+        return Ok(None);
+    };
+    let Ok(number) = u32::try_from(pull.number) else {
+        return Ok(None);
+    };
+    let repo = format!("{}/{}", pull.owner, pull.repo);
+    let task =
+        crate::ledger::Ledger::open(home).observe_pr_open(session, &repo, number, draft, now)?;
+    crate::events::tasks(&task.place);
+    Ok(Some(task))
+}
+pub(crate) fn note_made_observed(
+    home: &std::path::Path,
+    session: Option<&crate::ledger::ObservedSession>,
+    session_id: &str,
+    url: &str,
+    draft: bool,
+) {
+    note_made(session_id, url, draft);
+    if let Some(obs) = session
+        && let Err(e) = observe_pr_url(home, obs, url, draft, crate::queue::now_ms())
+    {
+        eprintln!("pr_live: observed item not updated for PR: {e}");
+    }
+}
 /// `note_made` for a PR found in `agent`'s terminal output (`link_later`): never over a PR the app made itself.
 fn note_linked(session: &str, url: &str, draft: bool, agent: String) {
     let app_made = MADE.lock().ok().is_some_and(|m| {
@@ -811,7 +849,14 @@ fn link_none(session: &str) {
 
 /// `link_due` said yes: when the branch's own PR (gh, by branch) is one `agent` printed and not the session's PR yet, it
 /// becomes the session's PR, also after an earlier linked one (a new PR on another branch).
-pub(crate) fn link_later(session: &str, agent: String, dir: std::path::PathBuf, output: &[u8]) {
+pub(crate) fn link_later(
+    home: std::path::PathBuf,
+    obs: Option<crate::ledger::ObservedSession>,
+    session: &str,
+    agent: String,
+    dir: std::path::PathBuf,
+    output: &[u8],
+) {
     let links = pr_links(output);
     if links.is_empty() {
         link_none(session);
@@ -823,7 +868,13 @@ pub(crate) fn link_later(session: &str, agent: String, dir: std::path::PathBuf, 
             && links.contains(&pr.url)
             && made_chip(&session).is_none_or(|c| c.url != pr.url)
         {
-            note_linked(&session, &pr.url, pr.state == PrState::Draft, agent);
+            let draft = pr.state == PrState::Draft;
+            note_linked(&session, &pr.url, draft, agent);
+            if let Some(obs) = obs.as_ref()
+                && let Err(e) = observe_pr_url(&home, obs, &pr.url, draft, crate::queue::now_ms())
+            {
+                eprintln!("pr_live: observed item not updated for linked PR: {e}");
+            }
         }
     });
 }
@@ -848,15 +899,24 @@ pub(crate) fn link_from_output(
     if !on || !link_due(id) {
         return;
     }
-    let agent = sessions.session_meta(id).ok().map(|m| match m.kind {
+    let home = sessions.home().to_path_buf();
+    let meta = sessions.session_meta(id).ok();
+    let agent = meta.as_ref().map(|m| match m.kind {
         AgentKind::Claude => "Claude".to_string(),
         AgentKind::Codex => "Codex".to_string(),
-        AgentKind::Acp => m.acp_agent.unwrap_or_else(|| "the agent".into()),
+        AgentKind::Acp => m.acp_agent.clone().unwrap_or_else(|| "the agent".into()),
         AgentKind::Shell => "Shell".to_string(),
+    });
+    let obs = meta.map(|m| crate::ledger::ObservedSession {
+        id: m.id,
+        label: m.label,
+        project: m.project,
+        cwd: m.cwd,
+        kind: m.kind,
     });
     if let (Some(agent), Some((dir, output))) = (agent, sessions.output_tail(id)) {
         drop(sessions);
-        link_later(id, agent, dir, &output);
+        link_later(home, obs, id, agent, dir, &output);
     }
 }
 

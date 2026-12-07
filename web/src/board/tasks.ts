@@ -98,13 +98,16 @@ export function staleMinutes(card: Card, column: Column | undefined, now: number
 }
 
 export const yourTurn = (card: Card, session?: Session) =>
-  (session ? status(session) === 'waiting' : card.state === 'needs_decision') || !!card.attachments?.some((a) => a.state === 'needs_decision');
+  (card.source === 'item'
+    ? card.item_status === 'needs_you'
+    : (session ? status(session) === 'waiting' : card.state === 'needs_decision') || !!card.attachments?.some((a) => a.state === 'needs_decision'));
 
 /** A result that starts with a failure word, or counts a non-zero failure ("ok. 12 passed; 0 failed" is a pass). */
 const failed = (result: string) => /^\s*(fail|failed|failure|error)\b/i.test(result) || /\b[1-9]\d*\s+(failed|failures?|errors?)\b/i.test(result);
 export const broken = (card: Card, session?: Session) => (session ? status(session) === 'failed' : false) || (!!card.receipt && failed(card.receipt.result));
 
 const TODO_DOT = 'todo'; // a data token: the To do column claims no state
+const WAIT_DOT = 'wait'; // a data token: external wait (never orange/needs_you)
 
 /**
  * Ticket 1090: the one rule for "working" on a card that is not a session's own (a task, an integration card): one of
@@ -113,10 +116,17 @@ const TODO_DOT = 'todo'; // a data token: the To do column claims no state
  */
 export const seatWorking = (card: Card) => !!card.attachments?.some((a) => a.state === 'working');
 
-/** The task card's dot (draft B): red broken, orange your turn, else its column's state colour (To do: grey). */
+/** The task card's dot (draft B + O2-07): red broken, orange your turn, muted wait, else its state colour (To do: grey). */
 export function taskDot(card: Card, session: Session | undefined, column: Column | undefined) {
   if (broken(card, session)) return 'bad';
   if (yourTurn(card, session)) return 'you';
+  if (card.source === 'item') {
+    if (card.item_status === 'waiting') return WAIT_DOT;
+    if (card.item_status === 'working') return 'working';
+    if (card.item_status === 'review') return 'review';
+    if (card.item_status === 'done') return 'done';
+    if (card.item_status === 'planned') return TODO_DOT;
+  }
   const state = column?.states[0] ?? TODO_DOT;
   return state === 'working' && !seatWorking(card) ? TODO_DOT : state;
 }
@@ -148,11 +158,11 @@ export function passes(card: Card, f: Filters, column: Column | undefined, colum
   return true;
 }
 
-/** C7b: the board search. Case-insensitive substring over the title, note, ref, group and the project's folder name. */
+/** C7b: the board search. Case-insensitive substring over the title, note, ref, group, wait note and the project's folder name. */
 export function matchesQuery(card: Card, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
-  return [card.title, card.note, card.ref, card.group, card.project && base(card.project)].some((f) => !!f && f.toLowerCase().includes(q));
+  return [card.title, card.note, card.ref, card.group, card.wait_note, card.project && base(card.project)].some((f) => !!f && f.toLowerCase().includes(q));
 }
 
 /** needs 154: the coordinator is the session with child sessions (the most, in the filtered project). */

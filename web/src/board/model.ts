@@ -3,11 +3,11 @@
 import { dropNeighborsForIndex } from './drop';
 import type { Key, T } from '../i18n';
 
-export type State = 'working' | 'needs_decision' | 'review' | 'done';
+export type State = 'working' | 'needs_decision' | 'waiting' | 'review' | 'done';
 /** A card's own state also has idle: a seat with no turn yet, claimed by no column (the core's State::Idle). */
 export type CardState = State | 'idle';
-export const STATES: State[] = ['working', 'needs_decision', 'review', 'done'];
-export const STATE_WORD: Record<State, string> = { working: 'working', needs_decision: 'needs decision', review: 'review', done: 'done' };
+export const STATES: State[] = ['working', 'needs_decision', 'waiting', 'review', 'done'];
+export const STATE_WORD: Record<State, string> = { working: 'working', needs_decision: 'needs decision', waiting: 'waiting', review: 'review', done: 'done' };
 
 export interface Column {
   id: string;
@@ -48,10 +48,39 @@ export interface Change {
   to: string;
   reason: string | null;
 }
+/** ORCH-2 O2-07: Work Item metadata carried on `source: 'item'` cards. */
+export type ItemLink =
+  | { kind: 'pr'; repo: string; number: number; seen: 'open' | 'draft' | 'merged' | 'closed' | 'unknown'; seen_at: number }
+  | { kind: 'file'; path: string }
+  | { kind: 'url'; url: string };
+export interface ItemCustody {
+  holder: 'agent' | 'owner';
+  since: number;
+  by: string;
+}
+export interface ItemWorker {
+  root: string;
+  current: string;
+  label: string | null;
+  role: string;
+  attempts: number;
+  state: 'working' | 'completed' | 'failed' | 'stopped' | 'unknown' | 'missing';
+}
+export interface ItemPin {
+  column: string;
+  over: string;
+}
+export interface ItemEvent {
+  at: number;
+  kind: 'signal' | 'verdict' | 'wait' | 'ask' | 'custody' | 'alert';
+  actor: string;
+  text: string;
+}
+export type ItemStatus = 'planned' | 'working' | 'review' | 'waiting' | 'needs_you' | 'done' | 'dropped';
 export interface Card {
   id: string;
   /** `integration` cards come from ticket 17's sources; this widget shows them but does not move them. */
-  source: 'session' | 'manual' | 'integration';
+  source: 'session' | 'manual' | 'item' | 'integration';
   title: string;
   note: string;
   /** The core's words for the card (w11-core): its note, else its own task's outcome, else its title. */
@@ -77,6 +106,19 @@ export interface Card {
   task?: string | null;
   /** An integration card's link (the core accepts http(s) with a host only). */
   url?: string | null;
+  /** O2-07 Work Item fields (present on `source === 'item'` cards). */
+  item_status?: ItemStatus | null;
+  is_code_item?: boolean;
+  links?: ItemLink[];
+  custody?: ItemCustody | null;
+  next_actor?: string | null;
+  why?: string | null;
+  workers?: ItemWorker[];
+  wait_note?: string | null;
+  pin?: ItemPin | null;
+  receipt_by?: 'seat' | 'core' | null;
+  item_events?: ItemEvent[];
+  open_work?: string[];
 }
 export interface Snapshot {
   columns: Column[];
@@ -117,7 +159,9 @@ export const hostOf = (url: string) => {
   }
 };
 /** needs 172: what a click on the card does: edit it, open its session, open its link, or nothing (then it is no button). */
-export const actionable = (c: Card) => c.source === 'manual' || !!c.session_id || !!link(c);
+export const actionable = (c: Card) => c.source === 'manual' || c.source === 'item' || !!c.session_id || !!link(c);
+/** True when `c` is a Work Item or manual task card (shares 3-tier anatomy, Details/History panel, and move rules). */
+export const isTaskLike = (c: Card) => c.source === 'manual' || c.source === 'item';
 
 /** V2.5-37: what the swimlanes follow (draft B header strip). */
 export type LaneKey = 'group' | 'project' | 'role' | 'none';

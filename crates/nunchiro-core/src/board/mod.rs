@@ -103,6 +103,11 @@ mod decisions;
 pub use decisions::{Decision, current as decisions, resolve};
 // v1b-16
 mod write;
+// ORCH-2 O2-07: Work Item (`Source::Item`) board cards, derived status, pin vs stored column.
+mod items;
+#[cfg(test)]
+mod items_tests;
+pub use items::CODE_ITEM_MOVE_REFUSED;
 // V2.5-35 (ticket 183): who may write which card; every board request goes through `rights::serve`.
 pub mod rights;
 // V2.5-39 (ticket 187): the turn-end nudge; its history line goes through `push_change`.
@@ -115,6 +120,7 @@ pub mod nudge;
 pub enum Source {
     Session,
     Manual,
+    Item,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,6 +132,7 @@ pub enum State {
     Idle,
     Working,
     NeedsDecision,
+    Waiting,
     Review,
     Done,
 }
@@ -280,7 +287,18 @@ pub fn handle(home: &Path, sessions: &[Session], request: Request) -> Response {
 
 /// `handle` with the name history records for the writer.
 pub fn handle_as(home: &Path, sessions: &[Session], request: Request, actor: &str) -> Response {
-    run(home, sessions, Err(request), actor)
+    run(home, sessions, Err(request), actor, &[])
+}
+
+/// `handle_as` with active merge-card task ids so `Source::Item` derives `needs_you` accurately.
+pub(crate) fn handle_as_merging(
+    home: &Path,
+    sessions: &[Session],
+    request: Request,
+    actor: &str,
+    merging: &[String],
+) -> Response {
+    run(home, sessions, Err(request), actor, merging)
 }
 
 /// V2.5-36: the task writes (`board_task_put`, `board_undo`); replies with the snapshot as `handle` does.
@@ -290,7 +308,17 @@ pub fn handle_task(
     request: BoardTaskRequest,
     actor: &str,
 ) -> Response {
-    run(home, sessions, Ok(request), actor)
+    run(home, sessions, Ok(request), actor, &[])
+}
+
+pub(crate) fn handle_task_merging(
+    home: &Path,
+    sessions: &[Session],
+    request: BoardTaskRequest,
+    actor: &str,
+    merging: &[String],
+) -> Response {
+    run(home, sessions, Ok(request), actor, merging)
 }
 
 fn run(
@@ -298,6 +326,7 @@ fn run(
     sessions: &[Session],
     request: Result<BoardTaskRequest, Request>,
     actor: &str,
+    merging: &[String],
 ) -> Response {
     if actor.is_empty() || actor.len() > 256 {
         return Err("board actor must have 1 to 256 bytes".into());
@@ -309,7 +338,7 @@ fn run(
     release_drags(&mut disk, sessions);
     let request = match request {
         Ok(task) => {
-            apply_task(&mut disk, sessions, task, actor)?;
+            apply_task(home, &mut disk, sessions, task, actor, merging)?;
             Request::BoardSnapshot
         }
         Err(request) => request,
@@ -400,28 +429,7 @@ fn run(
             }
         }
         Request::BoardDelete { id } => {
-            let at = disk
-                .manual
-                .iter()
-                .position(|c| c.id == id)
-                .ok_or("manual card not found")?;
-            let card = disk.manual.remove(at);
-            let mut waited_by = vec![];
-            // V2.5-36: no card keeps waiting on a deleted one.
-            for card in &mut disk.manual {
-                if card.waits_on.contains(&id) {
-                    waited_by.push(card.id.clone());
-                    card.waits_on.retain(|w| *w != id);
-                }
-            }
-            // Q9 ko-J12-1: kept whole, so `board_undo` brings back every field and the waits on it.
-            disk.deleted.push(persistence::Deleted {
-                card,
-                at,
-                waited_by,
-            });
-            let over = disk.deleted.len().saturating_sub(DELETED);
-            disk.deleted.drain(..over);
+            delete_manual(home, &mut disk, &id)?;
         }
         Request::BoardMove {
             source: Source::Manual,
@@ -433,6 +441,16 @@ fn run(
             let before = card.clone();
             card.column = column;
             commit(card, before, actor)?;
+        }
+        Request::BoardMove {
+            source: Source::Item,
+            id,
+            column,
+        } => {
+            items::move_item(home, &mut disk, sessions, &id, &column, actor, merging)?;
+        }
+        Request::BoardDone { id, receipt } => {
+            items::done_item(home, &mut disk, sessions, &id, receipt, actor, merging)?;
         }
         Request::BoardMove {
             source: Source::Session,
@@ -499,15 +517,58 @@ fn run(
     }
     // v1b-16
     let revision = write::revision(&disk);
+    let snapshot = build_snapshot(home, disk, sessions, revision, merging);
+    Ok(Reply::BoardSnapshot { board: snapshot })
+}
+
+fn delete_manual(home: &Path, disk: &mut persistence::Disk, id: &str) -> Result<(), String> {
+    let at = disk
+        .manual
+        .iter()
+        .position(|c| c.id == id)
+        .ok_or("manual card not found")?;
+    let card = disk.manual.remove(at);
+    let mut waited_by = vec![];
+    // V2.5-36: no card keeps waiting on a deleted one.
+    for card in &mut disk.manual {
+        if card.waits_on.contains(&id.to_string()) {
+            waited_by.push(card.id.clone());
+            card.waits_on.retain(|w| w != id);
+        }
+    }
+    // Q9 ko-J12-1: kept whole, so `board_undo` brings back every field and the waits on it.
+    disk.deleted.push(persistence::Deleted {
+        card,
+        at,
+        waited_by,
+    });
+    let over = disk.deleted.len().saturating_sub(DELETED);
+    disk.deleted.drain(..over);
+    if crate::ledger::items_enabled(home) {
+        let _ = crate::ledger::Ledger::open(home).remove_manual_item(id);
+    }
+    Ok(())
+}
+
+fn build_snapshot(
+    home: &Path,
+    disk: persistence::Disk,
+    sessions: &[Session],
+    revision: String,
+    merging: &[String],
+) -> Snapshot {
+    let mut tasks = crate::ledger::Ledger::open(home).list().unwrap_or_default();
+    let proj = items::project(home, &disk, sessions, &mut tasks, merging);
     let columns = disk.columns;
-    // Look 11-17 v5 item 9: a task card's text is its own task's outcome.
-    let tasks = crate::ledger::Ledger::open(home).list().unwrap_or_default();
-    // V2.5-36: a session attached to a task card shows under it, not as a card of its own.
-    let attached: std::collections::BTreeSet<&str> = disk
+    // V2.5-36 + O2-07: a session attached to a task card or linked to a Work Item has no session card of its own.
+    let mut attached: std::collections::BTreeSet<&str> = disk
         .manual
         .iter()
         .flat_map(|c| c.attachments.iter().map(|a| a.session_id.as_str()))
         .collect();
+    for sid in &proj.linked_sessions {
+        attached.insert(sid.as_str());
+    }
     let mut cards: Vec<_> = sessions.iter().filter(|s| !attached.contains(s.id.as_str())).map(|s| {
         let state = session_state(s, disk.seen.get(&s.id).copied().unwrap_or(0));
         let column = state_column(&columns, &state);
@@ -523,9 +584,11 @@ fn run(
             "last_moved_at": updated_at, "history": [], "can_undo": false,
         })
     }).collect();
+    cards.extend(proj.cards);
     cards.extend(
         disk.manual
             .iter()
+            .filter(|c| !proj.promoted_manual.contains(&c.id))
             .map(|c| manual_card(c, &columns, sessions, &disk.seen, &tasks)),
     );
     let source_states = sources::merge(home, &columns, &mut cards);
@@ -548,25 +611,25 @@ fn run(
     }
     // v1b-18: manual edits and board reads refresh the decision items at once.
     decisions::publish(home, decisions::raised(&columns, &cards), &disk.resolved);
-    Ok(Reply::BoardSnapshot {
-        board: Snapshot {
-            columns,
-            cards,
-            error: disk.config_error,
-            sources: source_states,
-            // v1b-16
-            revision,
-            settings: disk.settings.unwrap_or_default(),
-        },
-    })
+    Snapshot {
+        columns,
+        cards,
+        error: disk.config_error,
+        sources: source_states,
+        // v1b-16
+        revision,
+        settings: disk.settings.unwrap_or_default(),
+    }
 }
 
 /// V2.5-36: `board_task_put` and `board_undo` on the loaded store; an error leaves it unwritten.
 fn apply_task(
+    home: &Path,
     disk: &mut persistence::Disk,
     sessions: &[Session],
     request: BoardTaskRequest,
     actor: &str,
+    merging: &[String],
 ) -> Result<(), String> {
     match request {
         BoardTaskRequest::BoardTaskPut {
@@ -624,63 +687,85 @@ fn apply_task(
             validate_task(card)?;
             commit(card, before, actor)?;
         }
-        // Q9 ko-J12-1: undo on a deleted card restores it whole (a closed linked session too).
-        BoardTaskRequest::BoardUndo { id } if !disk.manual.iter().any(|c| c.id == id) => {
-            let i = disk
-                .deleted
-                .iter()
-                .rposition(|d| d.card.id == id)
-                .ok_or("manual card not found")?;
-            if disk.manual.len() >= 4096 {
-                return Err("board manual card limit exceeded".into());
-            }
-            let persistence::Deleted {
-                mut card,
-                at,
-                waited_by,
-            } = disk.deleted.remove(i);
-            // Nothing waits on a gone card, so its own waits close no loop; drop cards deleted since.
-            card.waits_on
-                .retain(|w| disk.manual.iter().any(|c| c.id == *w));
-            card.undo = None;
-            card.updated_at = next_update(card.updated_at)?;
-            push_change(&mut card, actor, ChangeKind::Undo, None, None);
-            disk.manual.insert(at.min(disk.manual.len()), card);
-            for waiter in waited_by {
-                if !would_cycle(&disk.manual, &waiter, std::slice::from_ref(&id))
-                    && let Some(c) = disk.manual.iter_mut().find(|c| c.id == waiter)
-                    && c.waits_on.len() < 64
-                {
-                    c.waits_on.push(id.clone());
-                }
-            }
-        }
         BoardTaskRequest::BoardUndo { id } => {
-            let mut prev = manual_mut(disk, &id)?
-                .undo
-                .clone()
-                .ok_or("nothing to undo on this card")?;
-            // The restored waits_on drops cards deleted since and must still be acyclic.
-            prev.waits_on
-                .retain(|w| disk.manual.iter().any(|c| c.id == *w));
-            if would_cycle(&disk.manual, &id, &prev.waits_on) {
-                return Err("undo would make a waits_on cycle".into());
-            }
-            let card = manual_mut(disk, &id)?;
-            let (from, updated_at, last_moved_at) =
-                (card.column.clone(), card.updated_at, card.last_moved_at);
-            let history = std::mem::take(&mut card.history);
-            *card = *prev;
-            card.history = history;
-            card.updated_at = next_update(updated_at)?;
-            card.last_moved_at = if card.column == from {
-                last_moved_at
-            } else {
-                card.updated_at
-            };
-            push_change(card, actor, ChangeKind::Undo, Some(from), None);
+            apply_undo(home, disk, sessions, id, actor, merging)?;
         }
     }
+    Ok(())
+}
+
+fn apply_undo(
+    home: &Path,
+    disk: &mut persistence::Disk,
+    sessions: &[Session],
+    id: String,
+    actor: &str,
+    merging: &[String],
+) -> Result<(), String> {
+    if !disk.manual.iter().any(|c| c.id == id) {
+        if disk.item_meta.contains_key(&id) {
+            return items::undo_item(home, disk, sessions, &id, actor, merging);
+        }
+        let i = disk
+            .deleted
+            .iter()
+            .rposition(|d| d.card.id == id)
+            .ok_or("manual card not found")?;
+        if disk.manual.len() >= 4096 {
+            return Err("board manual card limit exceeded".into());
+        }
+        let persistence::Deleted {
+            mut card,
+            at,
+            waited_by,
+        } = disk.deleted.remove(i);
+        card.waits_on
+            .retain(|w| disk.manual.iter().any(|c| c.id == *w));
+        card.undo = None;
+        card.updated_at = next_update(card.updated_at)?;
+        push_change(&mut card, actor, ChangeKind::Undo, None, None);
+        disk.manual.insert(at.min(disk.manual.len()), card);
+        for waiter in waited_by {
+            if !would_cycle(&disk.manual, &waiter, std::slice::from_ref(&id))
+                && let Some(c) = disk.manual.iter_mut().find(|c| c.id == waiter)
+                && c.waits_on.len() < 64
+            {
+                c.waits_on.push(id.clone());
+            }
+        }
+        return Ok(());
+    }
+    if disk.item_meta.get(&id).is_some_and(|m| m.undo.is_some())
+        && disk
+            .manual
+            .iter()
+            .find(|c| c.id == id)
+            .is_some_and(|c| c.undo.is_none())
+    {
+        return items::undo_item(home, disk, sessions, &id, actor, merging);
+    }
+    let mut prev = manual_mut(disk, &id)?
+        .undo
+        .clone()
+        .ok_or("nothing to undo on this card")?;
+    prev.waits_on
+        .retain(|w| disk.manual.iter().any(|c| c.id == *w));
+    if would_cycle(&disk.manual, &id, &prev.waits_on) {
+        return Err("undo would make a waits_on cycle".into());
+    }
+    let card = manual_mut(disk, &id)?;
+    let (from, updated_at, last_moved_at) =
+        (card.column.clone(), card.updated_at, card.last_moved_at);
+    let history = std::mem::take(&mut card.history);
+    *card = *prev;
+    card.history = history;
+    card.updated_at = next_update(updated_at)?;
+    card.last_moved_at = if card.column == from {
+        last_moved_at
+    } else {
+        card.updated_at
+    };
+    push_change(card, actor, ChangeKind::Undo, Some(from), None);
     Ok(())
 }
 
@@ -768,6 +853,9 @@ pub fn task_cards_by_merge(board: &mut Snapshot, merging: &[String]) {
         return;
     };
     for card in &mut board.cards {
+        if card["source"] == "item" {
+            continue;
+        }
         let waits = card["task"]
             .as_str()
             .is_none_or(|t| merging.iter().any(|m| m == t));

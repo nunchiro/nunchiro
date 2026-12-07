@@ -19,6 +19,7 @@ pub mod goal;
 mod item;
 pub mod item_ops;
 pub mod links;
+pub mod observe;
 mod ops;
 pub(crate) mod record;
 pub mod redact;
@@ -59,6 +60,7 @@ pub use item_ops::{
 pub(crate) use item_ops::{answer_item_ask, enrich_views, shim_report_signal};
 pub use lines::lines;
 pub use links::{LINKS_MAX, MAX_FOLLOWS_HOPS, Worker, WorkerState, workers};
+pub use observe::{ITEMS_FEATURE, ManualItemSync, ObservedSession, items_enabled};
 pub use redact::{REDACTED, redact_secrets};
 pub use review::{
     BUILTIN_REVIEW_MD, compose_review_brief, load_review_instructions, review_level_floor,
@@ -1456,6 +1458,7 @@ fn build_new_task(
         seq: 0,
         request_id: req_id.map(Into::into),
         history: vec![],
+        ever_code: false,
     };
     if let Some(link) = ref_link {
         let _ = task.add_link(link)?;
@@ -1469,6 +1472,9 @@ fn finalize_tasks(before: &std::collections::HashMap<String, Task>, tasks: &mut 
         match before.get(&task.id) {
             None => task.redact_text(),
             Some(prev) if task != prev => {
+                if prev.is_code_item() && !task.is_code_item() {
+                    task.ever_code = true;
+                }
                 task.redact_text();
                 if task.seq == prev.seq {
                     task.bump_seq();
@@ -1509,5 +1515,7 @@ mod m2_tests;
 mod o2_08_r2_tests;
 #[cfg(test)]
 mod o2_08_tests;
+#[cfg(test)]
+mod observe_tests;
 #[cfg(test)]
 mod tests;

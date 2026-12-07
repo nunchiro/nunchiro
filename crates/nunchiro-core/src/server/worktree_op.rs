@@ -98,6 +98,15 @@ pub(crate) fn worktree(
     // Ticket 990: one line in the room when a lead's team gains or loses a worktree (a remove that only asked for a
     // confirm, `loss`, changed nothing).
     if loss.is_none() {
+        update_ledger_for_worktree(
+            registry,
+            caller.as_ref(),
+            &operation,
+            &before,
+            &worktrees,
+            merged,
+            handed.as_deref(),
+        )?;
         let name = |w: &Worktree| {
             if w.label.is_empty() {
                 w.branch.clone()
@@ -150,53 +159,6 @@ pub(crate) fn worktree(
             },
             _ => None,
         };
-        // Ticket 990 slice g: the ledger follows a lead's worktrees: a new one is its own task (or joins the open task
-        // of its name), a removed one leaves its task, a handed one joins, a taken one is no task's.
-        {
-            let home = registry
-                .lock()
-                .map_err(|_| "session registry unavailable")?
-                .home()
-                .to_path_buf();
-            let ledger = crate::ledger::Ledger::open(&home);
-            let now = crate::queue::now_ms();
-            let done = match (operation.as_str(), &before, worktrees.last()) {
-                ("create", _, Some(made)) => made.team.as_deref().map(|lead| {
-                    ledger
-                        .worktree_made(&made.project, lead, &made.path, &name(made), now)
-                        .map(|_| made.project.clone())
-                }),
-                ("remove" | "forget", Some(w), _) => Some(
-                    ledger
-                        .worktree_gone(&w.path, merged, now)
-                        .and_then(|closed| {
-                            // N24: a task closed with its last worktree retires its merge and board cards.
-                            if let Some(id) = closed {
-                                registry
-                                    .lock()
-                                    .map_err(|_| "session registry unavailable")?
-                                    .retire_merge_card(&id)?;
-                            }
-                            Ok(w.project.clone())
-                        }),
-                ),
-                ("team", Some(w), _) => Some(
-                    match handed.as_deref().filter(|l| !l.is_empty()) {
-                        Some(lead) => ledger
-                            .worktree_made(&w.project, lead, &w.path, &name(w), now)
-                            .map(|_| ()),
-                        None => ledger.worktree_taken(&w.path, now),
-                    }
-                    .map(|_| w.project.clone()),
-                ),
-                _ => None,
-            };
-            match done {
-                Some(Ok(project)) => crate::events::tasks(&project),
-                Some(Err(e)) => eprintln!("ledger not updated: {e}"),
-                None => {}
-            }
-        }
         if let Some((project, lead, body, note)) = told {
             registry
                 .lock()
@@ -304,4 +266,95 @@ pub(crate) fn started_reply(
         record_started_worktree(registry, worktree, started);
     }
     result.map(|session| Reply::Started { session })
+}
+
+/// Ticket 990 slice g + O2-07 Trigger 1: keeps the ledger synced with worktree lifecycle events
+/// (lead worktrees, observed session worktrees when `orch.items != "off"`, removal, and handoff).
+fn update_ledger_for_worktree(
+    registry: &Mutex<Sessions>,
+    caller: Option<&crate::grants::Caller>,
+    operation: &str,
+    before: &Option<Worktree>,
+    worktrees: &[Worktree],
+    merged: Option<bool>,
+    handed: Option<&str>,
+) -> Result<(), String> {
+    let name = |w: &Worktree| {
+        if w.label.is_empty() {
+            w.branch.clone()
+        } else {
+            w.label.clone()
+        }
+    };
+    let (home, creator_obs) = {
+        let s = registry
+            .lock()
+            .map_err(|_| "session registry unavailable")?;
+        let obs = caller.and_then(|c| {
+            s.session_meta(&c.id)
+                .ok()
+                .map(|m| crate::ledger::ObservedSession {
+                    id: m.id,
+                    label: m.label,
+                    project: m.project,
+                    cwd: m.cwd,
+                    kind: m.kind,
+                })
+        });
+        (s.home().to_path_buf(), obs)
+    };
+    let ledger = crate::ledger::Ledger::open(&home);
+    let now = crate::queue::now_ms();
+    let done = match (operation, before, worktrees.last()) {
+        ("create", _, Some(made)) => match made.team.as_deref() {
+            Some(lead) => Some(
+                ledger
+                    .worktree_made(&made.project, lead, &made.path, &name(made), now)
+                    .map(|_| made.project.clone()),
+            ),
+            None if creator_obs.is_some() && crate::ledger::items_enabled(&home) => Some(
+                ledger
+                    .observe_worktree(
+                        &made.project,
+                        None,
+                        &made.path,
+                        &name(made),
+                        creator_obs.as_ref(),
+                        true,
+                        now,
+                    )
+                    .map(|_| made.project.clone()),
+            ),
+            None => None,
+        },
+        ("remove" | "forget", Some(w), _) => Some(
+            ledger
+                .worktree_gone(&w.path, merged, now)
+                .and_then(|closed| {
+                    if let Some(id) = closed {
+                        registry
+                            .lock()
+                            .map_err(|_| "session registry unavailable")?
+                            .retire_merge_card(&id)?;
+                    }
+                    Ok(w.project.clone())
+                }),
+        ),
+        ("team", Some(w), _) => Some(
+            match handed.filter(|l| !l.is_empty()) {
+                Some(lead) => ledger
+                    .worktree_made(&w.project, lead, &w.path, &name(w), now)
+                    .map(|_| ()),
+                None => ledger.worktree_taken(&w.path, now),
+            }
+            .map(|_| w.project.clone()),
+        ),
+        _ => None,
+    };
+    match done {
+        Some(Ok(project)) => crate::events::tasks(&project),
+        Some(Err(e)) => eprintln!("ledger not updated: {e}"),
+        None => {}
+    }
+    Ok(())
 }

@@ -126,9 +126,23 @@ pub struct Task {
     /// Append-only item lifecycle history events (e.g. linked PR reopened after close; §3.3, §3.5).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub history: Vec<ItemEvent>,
+    /// True once this item has ever held a seat, worktree, or PR link, locking it into derived-status mode (§3.3).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ever_code: bool,
 }
 
 impl Task {
+    /// True when this item is a code item (has, or ever had, a seat, worktree, or PR link; §3.3).
+    pub fn is_code_item(&self) -> bool {
+        self.ever_code
+            || self.auto
+            || !self.seats.is_empty()
+            || !self.worktrees.is_empty()
+            || self.links.iter().any(|l| matches!(l, Link::Pr { .. }))
+            || self.review.is_some()
+            || self.merge.is_some()
+    }
+
     /// Increments the monotonic item change counter (`seq`) on mutation (§3.1, §3.5).
     pub fn bump_seq(&mut self) {
         self.seq = self.seq.saturating_add(1);

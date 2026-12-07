@@ -277,6 +277,7 @@ fn state_name(state: &State) -> &'static str {
         State::Idle => "idle",
         State::Working => "working",
         State::NeedsDecision => "needs_decision",
+        State::Waiting => "waiting",
         State::Review => "review",
         State::Done => "done",
     }

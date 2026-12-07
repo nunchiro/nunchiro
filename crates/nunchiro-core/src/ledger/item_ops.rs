@@ -1201,6 +1201,21 @@ fn derive_status_and_actor(v: &View) -> (&'static str, String, &'static str) {
             .join(", ");
         return ("waiting", format!("blocked by {ids}"), actor);
     }
+    if t.review.as_ref().is_some_and(|r| r.pass)
+        && !v.stale
+        && t.links.iter().any(|l| {
+            matches!(
+                l,
+                Link::Pr {
+                    seen: PrSeen::Open | PrSeen::Draft,
+                    ..
+                }
+            )
+        })
+    {
+        let actor = if owner_held { "owner" } else { "external" };
+        return ("waiting", "PR checks pending".into(), actor);
+    }
     if v.state == "working" {
         let actor = if owner_held { "owner" } else { "writer" };
         let why = if owner_held {

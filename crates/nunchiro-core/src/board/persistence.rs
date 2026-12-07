@@ -35,8 +35,33 @@ pub(super) struct Disk {
     // move history, and its `updated_at` follows later activity.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub done_at: BTreeMap<String, u64>,
+    // ORCH-2 O2-07: board-side history, undo state and preserved note/group/ref for Source::Item cards.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub item_meta: BTreeMap<String, ItemBoardMeta>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
+}
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub(super) struct ItemBoardMeta {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<super::Change>,
+    #[serde(default)]
+    pub last_moved_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo: Option<ItemUndo>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub group: String,
+    #[serde(default, rename = "ref", skip_serializing_if = "String::is_empty")]
+    pub reference: String,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(super) struct ItemUndo {
+    pub column: Option<String>,
+    pub pin: Option<crate::ledger::Pin>,
+    pub closed: Option<crate::ledger::Closed>,
+    pub last_moved_at: u64,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Deleted {
@@ -112,6 +137,7 @@ impl Default for Disk {
             settings: None,            // V2.5-38
             deleted: vec![],
             done_at: BTreeMap::new(),
+            item_meta: BTreeMap::new(),
             extra: BTreeMap::new(),
         }
     }

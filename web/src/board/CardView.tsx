@@ -7,11 +7,11 @@ import { pullUrl, type PrChipData } from '../chat/PrChip';
 import { sessionName } from '../Sidebar';
 import { RowIcon, type IconKind } from '../tree/RowIcon';
 import { status, type Session } from '../types';
-import { actionable, columnTitle, hostOf, keyOf, link, type Card, type Column } from './model';
+import { actionable, columnTitle, hostOf, isTaskLike, keyOf, link, type Card, type Column } from './model';
 import type { T } from './Board';
 import { DoneFacts } from './DoneFacts';
 import { InlineTitle } from './InlineTitle';
-import { attachmentChip, ChipRow, MAX_CARD_CHIPS, RefLink, Stale, type ChipItem } from './CardParts';
+import { attachmentChip, ChipRow, MAX_CARD_CHIPS, prChipItem, prLinkUrl, RefLink, Stale, type ChipItem } from './CardParts';
 import { base, broken, ownerMoved, receiptMissing, shortId, staleMinutes, taskDot, unmark, yourTurn } from './tasks';
 import type { Field } from './views';
 
@@ -26,7 +26,7 @@ export function Bdot({ s }: { s: string }) {
   );
 }
 
-const DOT = { working: 'working', needs_decision: 'waiting', review: 'idle', done: 'done', idle: 'idle' } as const;
+const DOT = { working: 'working', needs_decision: 'waiting', waiting: 'wait', review: 'idle', done: 'done', idle: 'idle' } as const;
 /** Data tokens, not words: the meta-row dot of a card that is not a task, and the chip row's classes. */
 const MARK = { bad: 'bad', you: 'you', idle: 'idle' } as const;
 const ROW = { meta: 'bmt bchips bmeta', plain: 'bmt bchips' } as const;
@@ -88,7 +88,7 @@ export function CardView({
 }) {
   const [pr, setPr] = useState<PrChipData | null>(null);
   // A task card's PR comes from its first attached session (ticket 177's line), a session card's from itself.
-  const prSession = card.source === 'session' ? card.session_id : card.source === 'manual' ? (card.attachments?.[0]?.session_id ?? null) : null;
+  const prSession = card.source === 'session' ? card.session_id : isTaskLike(card) ? (card.attachments?.[0]?.session_id ?? card.session_id) : null;
   useEffect(() => {
     setPr(null);
     if (!prSession) return;
@@ -98,7 +98,9 @@ export function CardView({
     }, () => {});
     return () => { active = false; };
   }, [core, prSession, card.updated_at]);
-  const prUrl = pr && pullUrl(pr.url);
+  const linkedPr = card.links?.find((l) => l.kind === 'pr');
+  const linkedPrHref = linkedPr && linkedPr.kind === 'pr' ? prLinkUrl(linkedPr.repo, linkedPr.number) : null;
+  const prUrl = (pr && pullUrl(pr.url)) || linkedPrHref;
   const key = keyOf(card);
   const report = ctx.setPr;
   useEffect(() => report(key, prUrl || null), [report, key, prUrl]);
@@ -107,32 +109,57 @@ export function CardView({
   // Look 1117 v5 (B-S2-1): the core's words for the card (its note, else its task's outcome), not its title again.
   const own = unmark(card.note || card.text || '');
   const said = own === card.title ? '' : own;
-  const note = said || (prUrl && ctx.fields.pr ? `${t('chat.pr.prefix')} #${prUrl.split('/').pop()}` : '');
+  const note = said || (card.source !== 'item' && prUrl && ctx.fields.pr ? `${t('chat.pr.prefix')} #${prUrl.split('/').pop()}` : '');
   // V1A-58: a live session's card says what its header, tree and AGENTS row say (status()); the column holds the board's
   // own placement. Only a closed session falls back to the core's state word.
   const live = card.source === 'session' && session ? status(session) : null;
   const dot = live ?? (card.stale ? 'stale' : card.state && DOT[card.state]);
-  const word = live ?? (card.state ? (card.stale ? t('board.word.stale') : card.state === 'idle' ? '' : t(`board.state.${card.state}`)) : card.source === 'integration' ? card.source_name : t('board.word.manual'));
+  const word = live ?? (card.state ? (card.stale ? t('board.word.stale') : card.state === 'idle' ? '' : t(`board.state.${card.state}`)) : card.source === 'integration' ? card.source_name : card.source === 'item' ? t('board.item.word') : t('board.word.manual'));
   const title = card.source === 'session' && session ? sessionName(session) : card.title;
-  const label = `${t('board.card.aria', { title, word: String(word) })}${card.project ? t('board.card.ariaProject', { project: base(card.project) }) : ''}${card.source === 'session' ? t('board.card.ariaOpens') : card.source === 'manual' ? t('board.card.ariaEdit') : ''}`;
+  const label = `${t('board.card.aria', { title, word: String(word) })}${card.project ? t('board.card.ariaProject', { project: base(card.project) }) : ''}${card.source === 'session' ? t('board.card.ariaOpens') : isTaskLike(card) ? t('board.card.ariaEdit') : ''}`;
   const task = card.source === 'manual';
+  const item = card.source === 'item';
   const stale = staleMinutes(card, column, ctx.now, ctx.threshold);
   const f = ctx.fields;
   const waits = f.waits ? (card.waits_on ?? []) : [];
   const missing = receiptMissing(card, ctx.columns);
-  // BRD-1 Tier 1: a 4px live-state dot + quiet mono meta (`#id · agent` for tasks, `kind` for sessions). Your turn and
+  // BRD-1 Tier 1: a 4px live-state dot + quiet mono meta (`#id · agent` for tasks/items, `kind` for sessions). Your turn and
   // broken keep the tree rows' hand and x-circle glyph instead of the dot, so neither is colour alone (WCAG 1.4.1).
-  const dotState = task ? taskDot(card, session, column) : broken(card, session) ? MARK.bad : dot === 'waiting' ? MARK.you : (dot ?? MARK.idle);
-  const agent = task
-    ? (card.attachments?.find((a) => a.label)?.label ?? t('board.word.manual'))
-    : card.source === 'integration'
-      ? (card.source_name ?? '')
-      : '';
+  const dotState = isTaskLike(card) ? taskDot(card, session, column) : broken(card, session) ? MARK.bad : dot === 'waiting' ? MARK.you : (dot ?? MARK.idle);
+  const firstWorker = card.workers?.[0];
+  const agent = item
+    ? (firstWorker ? (firstWorker.label || shortId(firstWorker.current)) : card.is_code_item ? '' : t('board.word.manual'))
+    : task
+      ? (card.attachments?.find((a) => a.label)?.label ?? t('board.word.manual'))
+      : card.source === 'integration'
+        ? (card.source_name ?? '')
+        : '';
   // BRD-1 Tier 3: one bottom chip row that folds past 2 chips into +N. Order is fold priority: urgent state first
-  // (pinned, never folded), then auto, ref, stale, the other attachments, waits on, project.
+  // (pinned, never folded), then item chips (`waiting · <note>`, `PR #N`, `<k> workers`, `receipt`) or task chips.
   const chips: ChipItem[] = [];
   const project = (name: string): ChipItem => ({ key: 'proj', label: name, node: <span className="btag" title={card.project!}>{name}</span> });
-  if (task) {
+  if (item) {
+    if (card.item_status === 'waiting' && card.wait_note) {
+      const waitText = t('board.item.waitingChip', { note: card.wait_note });
+      chips.push({ key: 'wait', label: waitText, pin: true, node: <span className="bwait" data-chip="waiting" title={waitText}>{waitText}</span> });
+    }
+    if (f.pr) {
+      for (const l of card.links ?? []) {
+        if (l.kind === 'pr') chips.push(prChipItem(t, l));
+      }
+    }
+    const workerCount = card.workers?.length ?? 0;
+    if (workerCount > 1) {
+      const workersText = t('board.item.workers', { n: workerCount });
+      chips.push({ key: 'workers', label: workersText, node: <span className="bitem-workers" data-chip="workers">{workersText}</span> });
+    }
+    if (f.receipt && card.receipt) {
+      const rcText = t('board.item.receiptChip');
+      const rcTip = `${card.receipt.sha !== '-' ? `${card.receipt.sha.slice(0, 7)} · ` : ''}${card.receipt.command} · ${card.receipt.result}`;
+      chips.push({ key: 'receipt', label: rcText, node: <span className="bitem-rc" data-chip="receipt" data-pass={broken(card) ? 'false' : 'true'} title={rcTip}>{rcText}</span> });
+    }
+    if (f.project && card.project && !projectLane) chips.push(project(base(card.project)));
+  } else if (task) {
     const atts = f.role ? (card.attachments ?? []).map((a) => attachmentChip(t, a, ctx.openSession)) : [];
     chips.push(...atts.filter((c) => c.pin));
     if (f.ref && card.ref) chips.push({ key: 'ref', label: card.ref, node: <RefLink t={t} card={card} fallback={ctx.coordinator} /> });
@@ -140,7 +167,7 @@ export function CardView({
     chips.push(...atts.filter((c) => !c.pin));
     for (const id of waits) {
       const text = t('board.task.waitsOn', { id: shortId(id) });
-      chips.push({ key: `wo:${id}`, label: text, node: <span className="bwo" title={ctx.cards.find((c) => c.source === 'manual' && c.id === id)?.title}>{text}</span> });
+      chips.push({ key: `wo:${id}`, label: text, node: <span className="bwo" title={ctx.cards.find((c) => isTaskLike(c) && c.id === id)?.title}>{text}</span> });
     }
     if (f.project && card.project) chips.push(project(base(card.project)));
   } else if (card.source === 'session') {
@@ -167,18 +194,18 @@ export function CardView({
       if (metaText) chips.push({ key: 'meta', label: metaText, node: <span className="bmeta dim">{metaText}</span> });
     }
   }
-  const hasChipControls = task || chips.length > MAX_CARD_CHIPS;
+  const hasChipControls = isTaskLike(card) || chips.length > MAX_CARD_CHIPS;
   const isRenaming = renaming && task && !!onRenameSave && !!onRenameCancel;
   const body = (
     <>
       <span className="btop">
         <span className="btop-l">
           <Bdot s={dotState} />
-          {task && <span className="bid" title={card.id}>#{shortId(card.id)}</span>}
+          {isTaskLike(card) && <span className="bid" title={card.id}>#{shortId(card.id)}</span>}
           {card.source === 'session' && session && <span className="bid">{session.kind}</span>}
           {agent && (
             <>
-              {task && <span className="btop-sep" aria-hidden>·</span>}
+              {isTaskLike(card) && <span className="btop-sep" aria-hidden>·</span>}
               <span className="bagent" title={agent}>{agent}</span>
             </>
           )}
@@ -199,13 +226,13 @@ export function CardView({
     <>
       {hasChipControls && chips.length > 0 && <ChipRow t={t} items={chips} className={card.source === 'session' ? ROW.meta : ROW.plain} />}
       {facts && f.pr && <DoneFacts t={t} core={core} chip={{ ...pr, url: prUrl }} number={prUrl.split('/').pop()!} updatedAt={card.updated_at} onOpenSession={prSession ? () => ctx.openSession(prSession) : undefined} />}
-      {f.receipt && card.receipt && (
+      {!item && f.receipt && card.receipt && (
         <span className="brc" title={card.receipt.sha}>
           {card.receipt.sha !== '-' && `${card.receipt.sha.slice(0, 7)} · `}
           {card.receipt.command} · <b data-pass={broken(card) ? 'false' : 'true'}>{card.receipt.result}</b>
         </span>
       )}
-      {f.receipt && !card.receipt && ownerMoved(card, column) && <span className="brc">{t('board.task.ownerMoved')}</span>}
+      {!item && f.receipt && !card.receipt && ownerMoved(card, column) && <span className="brc">{t('board.task.ownerMoved')}</span>}
       {missing && <span className="bmiss">{t('board.task.missing', { column: column ? columnTitle(t, column) : '', to: columnTitle(t, missing) })}</span>}
     </>
   );

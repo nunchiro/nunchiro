@@ -3,7 +3,7 @@ import { useState, type MouseEvent, type ReactNode } from 'react';
 import { openFileAt } from '../files/open';
 import { Icon } from '../icons/Icon';
 import { openExternal, webUrl } from '../sandbox/link';
-import { columnTitle, type Attachment, type Card, type Column } from './model';
+import { columnTitle, type Attachment, type Card, type Column, type ItemEvent, type ItemLink } from './model';
 import type { T } from './Board';
 import { shortId } from './tasks';
 
@@ -64,6 +64,41 @@ export interface ChipItem {
   pin?: boolean;
 }
 
+/** O2-07: safe external PR link builder for `Link::Pr` (`https://github.com/<owner/repo>/pull/<n>`). */
+export function prLinkUrl(repo: string, num: number): string | null {
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) || !Number.isInteger(num) || num <= 0) return null;
+  return webUrl(`https://github.com/${repo}/pull/${num}`);
+}
+
+/** O2-07: compact `PR #N` chip for a Work Item's linked pull request. */
+export function prChipItem(t: T, link: Extract<ItemLink, { kind: 'pr' }>): ChipItem {
+  const label = t('board.item.prChip', { n: link.number });
+  const href = prLinkUrl(link.repo, link.number);
+  const tip = `${link.repo}#${link.number}`;
+  const node = href ? (
+    <a
+      className="bitem-pr"
+      data-chip="pr"
+      href={href}
+      title={tip}
+      aria-label={label}
+      onPointerDown={stop}
+      onKeyDown={(e) => stop(e)}
+      onClick={(e) => {
+        e.preventDefault();
+        stop(e);
+        void openExternal(href);
+      }}
+    >
+      {label}
+    </a>
+  ) : (
+    <span className="bitem-pr" data-chip="pr" title={tip}>
+      {label}
+    </span>
+  );
+  return { key: `pr:${link.repo}#${link.number}`, label, node };
+}
 /** Max chips shown on a card face before folding the rest into a compact `+N` overflow chip (BRD-1). */
 export const MAX_CARD_CHIPS = 2;
 
@@ -134,7 +169,11 @@ export function Stale({ t, minutes }: { t: T; minutes: number }) {
 const MOVED = { undo: 'board.hist.undone', move: 'board.hist.moved' } as const;
 const hm = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 
-/** Newest first: who, when, from -> to; a refused write in red with its reason; "Undo last change" under it. */
+type TimelineRow =
+  | { at: number; src: 'change'; change: NonNullable<Card['history']>[number] }
+  | { at: number; src: 'event'; event: ItemEvent };
+
+/** Newest first: board Change rows merged with O2-07 item lifecycle events (signal, verdict, wait, ask, custody, alert) + Undo. */
 export function History({ t, card, columns, off, onUndo }: { t: T; card: Card; columns: Column[]; off: boolean; onUndo: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const name = (id: string | null) => {
@@ -142,10 +181,12 @@ export function History({ t, card, columns, off, onUndo }: { t: T; card: Card; c
     return c ? columnTitle(t, c) : (id ?? '');
   };
   const who = (actor: string) => (actor === 'owner' ? t('board.hist.you') : actor);
-  const rows = [...(card.history ?? [])].reverse();
-  // The change undo would take back: the newest one that changed the card (draft B marks it).
-  const last = card.can_undo ? rows.findIndex((h) => h.kind !== 'refused') : -1;
-  const what = (h: (typeof rows)[number]) =>
+  const changeRows: TimelineRow[] = (card.history ?? []).map((change) => ({ at: change.at, src: 'change', change }));
+  const eventRows: TimelineRow[] = (card.item_events ?? []).map((event) => ({ at: event.at, src: 'event', event }));
+  const rows = [...changeRows, ...eventRows].reverse().sort((a, b) => b.at - a.at);
+  // The change undo would take back: the newest board Change that changed the card (draft B marks it).
+  const last = card.can_undo ? rows.findIndex((r) => r.src === 'change' && r.change.kind !== 'refused') : -1;
+  const what = (h: NonNullable<Card['history']>[number]) =>
     h.kind === 'create'
       ? t('board.hist.created', { to: name(h.to) })
       : h.kind === 'edit'
@@ -156,14 +197,23 @@ export function History({ t, card, columns, off, onUndo }: { t: T; card: Card; c
   return (
     <div className="bhist" role="group" aria-label={t('board.hist.label')} onPointerDown={stop} onClick={stop} onKeyDown={(e) => stop(e)}>
       <ol>
-        {rows.map((h, i) => (
-          <li key={`${h.at}-${i}`} data-kind={h.kind} data-last={i === last || undefined}>
-            <time dateTime={new Date(h.at).toISOString()}>{hm(h.at)}</time>
-            <span>
-              <b>{who(h.actor)}</b> {what(h)}
-            </span>
-          </li>
-        ))}
+        {rows.map((r, i) =>
+          r.src === 'change' ? (
+            <li key={`c-${r.at}-${i}`} data-kind={r.change.kind} data-last={i === last || undefined}>
+              <time dateTime={new Date(r.at).toISOString()}>{hm(r.at)}</time>
+              <span>
+                <b>{who(r.change.actor)}</b> {what(r.change)}
+              </span>
+            </li>
+          ) : (
+            <li key={`e-${r.at}-${i}`} data-kind={r.event.kind} data-item-event="true">
+              <time dateTime={new Date(r.at).toISOString()}>{hm(r.at)}</time>
+              <span>
+                <b>{who(r.event.actor)}</b> {r.event.text}
+              </span>
+            </li>
+          ),
+        )}
       </ol>
       <button
         type="button"

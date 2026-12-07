@@ -54,6 +54,24 @@ export function bucketOf(card: Card, columns: Column[], session?: Session): Buck
         return session && !session.attention.working && !session.pending.some((d) => d.kind === 'background') ? 'idle' : 'working';
     }
   }
+  if (card.source === 'item') {
+    switch (card.item_status) {
+      case 'needs_you':
+        return 'attention';
+      case 'done':
+      case 'dropped':
+        return 'done';
+      case 'working':
+        return 'working';
+      case 'waiting':
+        // §3.3: waiting NEVER enters Needs you (attention); stays in working/next.
+        return seatWorking(card) ? 'working' : 'next';
+      case 'review':
+        return 'done';
+      default:
+        return 'next';
+    }
+  }
   const column = columns.find((c) => c.id === card.column);
   const claims = (s: Column['states'][number]) => !!column?.states.includes(s);
   if (column?.needs_decision || claims('needs_decision') || (claims('review') && !card.task)) return 'attention';

@@ -1,0 +1,4 @@
+{
+  "cannot move a code item: its column is derived from live state; use task settle, task wait, or task done": "agent: O2-07 code-item move refusal when a session attempts to move a derived-status item; owner drags pin instead",
+  "board item not found: {}": "guard: O2-07 board item lookup guard when a move/done/undo names a missing Work Item id"
+}

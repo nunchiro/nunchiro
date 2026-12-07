@@ -354,3 +354,147 @@ fn liveness_owner_and_external_rows_never_alert() {
     waiting.wait_live = true;
     assert!(run(&waiting, 0, 240 * M).is_empty());
 }
+
+/// A passed item: the coordinator `lead` is next, in `state`, last active at `last`.
+fn passed(state: SeatState, last: u64) -> ItemFacts {
+    let mut item = writing(SeatState::Resting, 0);
+    (item.settled, item.verdict) = (true, Some(Verdict::Pass));
+    item.coordinator = Some(SeatView {
+        last,
+        ..lead(state, false)
+    });
+    item
+}
+
+#[test]
+fn liveness_coordinator_owner_decision_routes_its_turn_to_the_owner() {
+    use SeatState::*;
+    for s in [
+        NeedsYou,
+        Held(HoldCause::PromptOpen),
+        Held(HoldCause::Dialog),
+    ] {
+        for verdict in [Some(Verdict::Pass), Some(Verdict::Changes), None] {
+            let mut item = passed(s, 0);
+            item.verdict = verdict;
+            assert_eq!(
+                next_actor(&item).map(|n| (n.actor, n.alert)),
+                Some((NextActor::Owner, false)),
+                "{s:?} {verdict:?}"
+            );
+            assert!(run(&item, 0, 240 * M).is_empty(), "{s:?} {verdict:?}");
+        }
+    }
+    // While the writer is next, the coordinator's own decision is not this item's.
+    let mut writer = writing(SeatState::Resting, 0);
+    writer.coordinator = Some(lead(NeedsYou, false));
+    assert_eq!(
+        next_actor(&writer).unwrap().actor,
+        NextActor::Writer("w".into())
+    );
+}
+
+#[test]
+fn liveness_coordinator_working_or_held_keeps_its_turn_silent() {
+    use SeatState::*;
+    for s in [
+        Working,
+        Starting,
+        Held(HoldCause::ComposerDraft),
+        Held(HoldCause::Busy),
+        Held(HoldCause::Unknown),
+    ] {
+        assert!(run(&passed(s, 0), 0, 240 * M).is_empty(), "{s:?}");
+    }
+}
+
+#[test]
+fn liveness_coordinator_activity_starts_its_quiet_clock() {
+    let lines = run(&passed(SeatState::Resting, 15 * M), 0, 60 * M);
+    assert_eq!(lines.first().map(|(t, _)| *t), Some(35 * M));
+}
+
+/// The writer row's lines over an hour: `seat(m)` is the writer's state and last activity at minute `m`.
+fn lines_with(seat: &dyn Fn(u64) -> (SeatState, u64)) -> Vec<(u64, u8)> {
+    let mut ep = None;
+    let mut out = vec![];
+    for m in 0..=120 {
+        let (state, last) = seat(m);
+        let (next, alert) = watch(&writing(state, last), ep.as_ref(), m * M);
+        ep = next;
+        out.extend(alert.map(|a| (m, a.line)));
+    }
+    out
+}
+
+#[test]
+fn liveness_work_after_a1_restarts_the_ten_minutes_to_a2() {
+    // A1 at 20 min; the writer works at 25 min, the revision unchanged, and rests again.
+    let lines = lines_with(&|m| (SeatState::Resting, if m >= 25 { 25 * M } else { 0 }));
+    assert_eq!(lines, vec![(20, 1), (35, 2), (45, 3)]);
+}
+
+#[test]
+fn liveness_hold_after_a1_never_escalates() {
+    for cause in [
+        HoldCause::PromptOpen,
+        HoldCause::Dialog,
+        HoldCause::ComposerDraft,
+        HoldCause::Busy,
+        HoldCause::Unknown,
+    ] {
+        let lines = lines_with(&|m| {
+            let s = if m > 20 {
+                SeatState::Held(cause)
+            } else {
+                SeatState::Resting
+            };
+            (s, 0)
+        });
+        assert_eq!(lines, vec![(20, 1)], "{cause:?}");
+    }
+}
+
+fn waiting(id: &str, on: &str, msg: &str) -> SeatView {
+    SeatView {
+        waits_on: Some((on.into(), msg.into())),
+        ..seat(id, SeatState::Resting, 0)
+    }
+}
+
+#[test]
+fn liveness_deadlock_an_ended_seat_does_not_hide_a_live_cycle() {
+    // An ended seat waits on nobody, or on a seat it can no longer hear from: neither counts.
+    let gone = seat("old", SeatState::Ended, 0);
+    let gone_waiting = SeatView {
+        waits_on: Some(("x".into(), "m0".into())),
+        ..gone.clone()
+    };
+    for g in [gone, gone_waiting] {
+        assert_eq!(
+            deadlock(&[waiting("a", "b", "m7"), g, waiting("b", "a", "m9")]),
+            Some(vec!["m7".into(), "m9".into()])
+        );
+    }
+}
+
+#[test]
+fn liveness_deadlock_a_wait_outside_the_tree_is_no_cycle() {
+    assert_eq!(deadlock(&[waiting("w", "lead", "m1")]), None);
+    assert_eq!(
+        deadlock(&[waiting("a", "b", "m1"), waiting("b", "lead", "m2")]),
+        None
+    );
+}
+
+#[test]
+fn liveness_deadlock_cites_only_the_cycle_s_messages() {
+    assert_eq!(
+        deadlock(&[
+            waiting("x", "lead", "m1"),
+            waiting("y", "z", "m2"),
+            waiting("z", "y", "m3")
+        ]),
+        Some(vec!["m2".into(), "m3".into()])
+    );
+}

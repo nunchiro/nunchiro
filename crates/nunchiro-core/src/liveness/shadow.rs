@@ -1,16 +1,19 @@
 //! ORCH-2 §5.1 Phase 0b: the watch beside `advance.rs`, logging only. Each pass of the auto-advance thread reads the
 //! open items and their seats as `advance.rs` does, runs `watch`, and journals each line it would send as one
 //! `would_alert` event. It types nothing into a session, raises no card, writes no ledger field, and changes nothing
-//! `advance.rs` does. `orch.kernel = "off"` turns it off; absent or any other value reads as `"shadow"`.
+//! `advance.rs` does. `orch.kernel = "off"` turns it off; absent or any other value reads as `"shadow"`. A place whose
+//! `auto` is off has no policy and no watch (§5.3): its tasks are not read.
 //!
-//! The shadow reads only what `advance::Facts` carries, so two inputs are approximate until Phase 2 reads them
-//! directly: a queued row's hold cause (asking reads `PromptOpen`, working reads `Busy`, anything else `Unknown`;
-//! `ComposerDraft` is not told apart), and the gate (`way` team or strict, or any review path, needs a verdict).
+//! The shadow reads only what `advance::Facts` and the ledger carry, so three inputs are approximate until Phase 2
+//! reads them directly: a queued row's hold cause (asking reads `PromptOpen`, working reads `Busy`, anything else
+//! `Unknown`; `ComposerDraft` is not told apart), the gate (`way` team or strict, or any review path, needs a
+//! verdict), and `settled` (a `Signal` or a verdict at the revision; a clean turn end with `STATUS: done` in
+//! REPORT.md does not count yet, `O2-06` adds that shim).
 use super::*;
 use crate::advance::Facts;
-use crate::ledger::{CustodyHolder, Ledger, Task};
+use crate::ledger::{CustodyHolder, Ledger, Place, Task};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 /// The `settings.json` feature key: `"off"` stops the shadow.
@@ -22,10 +25,15 @@ struct Memory {
     episodes: BTreeMap<String, Episode>,
     holds: BTreeSet<(String, u64)>,
 }
-static MEMORY: Mutex<Memory> = Mutex::new(Memory {
-    episodes: BTreeMap::new(),
-    holds: BTreeSet::new(),
-});
+impl Memory {
+    const fn new() -> Self {
+        Self {
+            episodes: BTreeMap::new(),
+            holds: BTreeSet::new(),
+        }
+    }
+}
+static MEMORY: Mutex<Memory> = Mutex::new(Memory::new());
 
 /// The shadow runs unless the owner set `orch.kernel` to `"off"`.
 pub fn on(value: Option<&str>) -> bool {
@@ -136,53 +144,32 @@ fn journal(task: &Task, to: Option<String>, data: serde_json::Value) {
     });
 }
 
-/// One shadow pass (the auto-advance thread, after `advance::pass`).
-pub(crate) fn pass(registry: &Mutex<crate::sessions::Sessions>, home: &Path, now: u64) {
-    let ledger = Ledger::open(home);
-    let Ok(all) = ledger.list() else {
-        return;
-    };
-    let tasks: Vec<Task> = all
-        .into_iter()
+/// The open tasks with seats in a place whose `auto` is on, each with whether its gate needs a verdict. `place` is
+/// read once per place, not once per task.
+fn watched(all: Vec<Task>, place: &dyn Fn(&Path) -> Place) -> Vec<(Task, bool)> {
+    let mut places: BTreeMap<PathBuf, Place> = BTreeMap::new();
+    all.into_iter()
         .filter(|t| t.closed.is_none() && !t.seats.is_empty())
-        .collect();
-    let (facts, leads) = {
-        let Ok(sessions) = registry.lock() else {
-            return;
-        };
-        if !on(sessions.feature::<String>(FEATURE).as_deref()) {
-            return;
-        }
-        let facts: BTreeMap<String, Facts> = tasks
-            .iter()
-            .flat_map(|t| &t.seats)
-            .map(|s| (s.session.clone(), sessions.seat_facts(&s.session)))
-            .collect();
-        let leads: Leads = tasks
-            .iter()
-            .filter_map(|t| t.lead.as_ref())
-            .filter_map(|l| {
-                let seat = sessions.seat_of(l)?;
-                let f = sessions.seat_facts(&seat);
-                Some((l.clone(), (seat, f)))
-            })
-            .collect();
-        (facts, leads)
-    };
-    // Git reads with no lock held.
-    let items: Vec<(&Task, ItemFacts)> = tasks
-        .iter()
-        .map(|t| {
-            let place = ledger.place(&t.place);
-            let gate =
-                matches!(place.way.as_str(), "team" | "strict") || !place.review_paths.is_empty();
-            let rev = crate::ledger::revision_of(t).unwrap_or_default();
-            (t, item_of(t, gate, &rev, &facts, &leads, now))
+        .filter_map(|t| {
+            let p = places
+                .entry(t.place.clone())
+                .or_insert_with(|| place(&t.place));
+            let gate = matches!(p.way.as_str(), "team" | "strict") || !p.review_paths.is_empty();
+            p.auto.then_some((t, gate))
         })
-        .collect();
-    let mut memory = MEMORY.lock().unwrap_or_else(|e| e.into_inner());
+        .collect()
+}
+
+/// One look at `items`: each line the watch would send now, as `(task, seat, data)` to journal.
+fn look<'a>(
+    items: &[(&'a Task, ItemFacts)],
+    facts: &BTreeMap<String, Facts>,
+    memory: &mut Memory,
+    now: u64,
+) -> Vec<(&'a Task, Option<String>, serde_json::Value)> {
+    let mut out = vec![];
     let mut held_now = BTreeSet::new();
-    for (task, item) in &items {
+    for (task, item) in items {
         let (kept, alert) = watch(item, memory.episodes.get(&item.id), now);
         match kept {
             Some(ep) => memory.episodes.insert(item.id.clone(), ep),
@@ -193,7 +180,7 @@ pub(crate) fn pass(registry: &Mutex<crate::sessions::Sessions>, home: &Path, now
                 To::Seat(s) => Some(s.clone()),
                 To::Digest => None,
             };
-            journal(task, to, serde_json::json!(a));
+            out.push((*task, to, serde_json::json!(a)));
         }
         for s in &task.seats {
             let Some(f) = facts.get(&s.session) else {
@@ -208,13 +195,64 @@ pub(crate) fn pass(registry: &Mutex<crate::sessions::Sessions>, home: &Path, now
                 && memory.holds.insert((s.session.clone(), since))
             {
                 let data = serde_json::json!({"item": task.id, "line": "hold", "to": "digest"});
-                journal(task, Some(s.session.clone()), data);
+                out.push((*task, Some(s.session.clone()), data));
             }
         }
     }
     let open: BTreeSet<&String> = items.iter().map(|(_, i)| &i.id).collect();
     memory.episodes.retain(|id, _| open.contains(id));
     memory.holds.retain(|h| held_now.contains(h));
+    out
+}
+
+/// One shadow pass (the auto-advance thread, after `advance::pass`).
+pub(crate) fn pass(registry: &Mutex<crate::sessions::Sessions>, home: &Path, now: u64) {
+    // The owner's switch first: off, not even the ledger is read.
+    match registry.lock() {
+        Ok(sessions) if on(sessions.feature::<String>(FEATURE).as_deref()) => {}
+        _ => return,
+    }
+    let ledger = Ledger::open(home);
+    let Ok(all) = ledger.list() else {
+        return;
+    };
+    let tasks = watched(all, &|p| ledger.place(p));
+    let memory = || MEMORY.lock().unwrap_or_else(|e| e.into_inner());
+    if tasks.is_empty() {
+        *memory() = Memory::new();
+        return;
+    }
+    let (facts, leads) = {
+        let Ok(sessions) = registry.lock() else {
+            return;
+        };
+        let facts: BTreeMap<String, Facts> = tasks
+            .iter()
+            .flat_map(|(t, _)| &t.seats)
+            .map(|s| (s.session.clone(), sessions.seat_facts(&s.session)))
+            .collect();
+        let leads: Leads = tasks
+            .iter()
+            .filter_map(|(t, _)| t.lead.as_ref())
+            .filter_map(|l| {
+                let seat = sessions.seat_of(l)?;
+                let f = sessions.seat_facts(&seat);
+                Some((l.clone(), (seat, f)))
+            })
+            .collect();
+        (facts, leads)
+    };
+    // Git reads with no lock held.
+    let items: Vec<(&Task, ItemFacts)> = tasks
+        .iter()
+        .map(|(t, gate)| {
+            let rev = crate::ledger::revision_of(t).unwrap_or_default();
+            (t, item_of(t, *gate, &rev, &facts, &leads, now))
+        })
+        .collect();
+    for (task, to, data) in look(&items, &facts, &mut memory(), now) {
+        journal(task, to, data);
+    }
 }
 
 #[cfg(test)]
@@ -303,6 +341,43 @@ mod tests {
         assert_eq!(held(false, true), Some(HoldCause::Busy));
         assert_eq!(held(false, false), Some(HoldCause::Unknown));
         assert!(seat_facts(&Facts::default(), false).ended, "not run: ended");
+    }
+
+    /// The lines journalled over an hour for a stalled writer in a place whose auto is `auto`.
+    fn journalled(auto: bool) -> usize {
+        let place = Place {
+            auto,
+            ..Place::default()
+        };
+        let tasks = watched(vec![task(None)], &|_| place.clone());
+        let facts = BTreeMap::from([("w".to_string(), resting(0)), ("r".to_string(), resting(0))]);
+        let leads = Leads::from([("lead".to_string(), ("L".to_string(), resting(0)))]);
+        let mut memory = Memory::new();
+        (0..=60)
+            .map(|m| {
+                let items: Vec<(&Task, ItemFacts)> = tasks
+                    .iter()
+                    .map(|(t, gate)| (t, item_of(t, *gate, "r1", &facts, &leads, m * M)))
+                    .collect();
+                look(&items, &facts, &mut memory, m * M).len()
+            })
+            .sum()
+    }
+
+    #[test]
+    fn liveness_shadow_place_with_auto_off_journals_nothing() {
+        assert_eq!(journalled(false), 0, "§5.3: auto off, no watch");
+        assert_eq!(journalled(true), 3, "A1, A2, A3 where auto is on");
+    }
+
+    #[test]
+    fn liveness_shadow_reads_each_place_once() {
+        let reads = std::cell::Cell::new(0);
+        let tasks = watched(vec![task(None), task(None), task(None)], &|_| {
+            reads.set(reads.get() + 1);
+            Place::default()
+        });
+        assert_eq!((tasks.len(), reads.get()), (3, 1));
     }
 
     #[test]

@@ -1011,10 +1011,11 @@ pub fn fire(
                 .filter(|e| again.contains(&e.id) || again.contains(&retry_key(&e.id)))
                 .partition(|e| again.contains(&retry_key(&e.id)));
             // A retry of an entry switched off or paused for an unknown run does not run: the failure is the owner's
-            // card. A once entry is switched off by its own fire, so only a repeating entry's pause applies.
+            // card. A once entry is switched off by its own fire, so only a repeating entry's switch is the user's; a
+            // system pause holds any entry.
             let (retries, off): (Vec<Entry>, Vec<Entry>) = retries
                 .into_iter()
-                .partition(|e| !((e.paused || e.pause_for_unknown.is_some()) && e.daily));
+                .partition(|e| !(e.pause_for_unknown.is_some() || (e.paused && e.daily)));
             for e in &off {
                 let reason = e.last.as_ref().and_then(|l| l.reason.clone());
                 sessions.failed_run_card(&e.id, reason.as_deref().unwrap_or_default());
@@ -1189,7 +1190,7 @@ fn hold_run(entry: &Entry, now_ms: u64) {
                     .into_iter()
                     .find(|e| e.id == entry.id)
                     .ok_or("the schedule was removed while it waited for memory")?;
-                if (now.paused || now.pause_for_unknown.is_some()) && entry.daily {
+                if now.pause_for_unknown.is_some() || (now.paused && entry.daily) {
                     let mut sessions = lock(registry)?;
                     sessions
                         .schedules

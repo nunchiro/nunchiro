@@ -282,3 +282,45 @@ fn liveness_replay_p35_6r1_sigstop_still_alerts_one_episode() {
         ]
     );
 }
+
+#[test]
+fn liveness_replay_t195_coordinator_busy_held_or_asking_after_the_pass_makes_no_line() {
+    for word in [
+        "held:composer_draft",
+        "held:busy",
+        "held:unknown",
+        "needs_you",
+        "working",
+    ] {
+        let mut f = load(include_str!("fixtures/t195.json"));
+        // The coordinator stays in `word` from just after the pass to the end of the log.
+        f.events
+            .retain(|e| e.seat.as_deref() != Some("L") || e.at_s < 0);
+        f.events.push(ev(100, Some(("L", word)), None));
+        let out = replay(&f);
+        assert!(out.alerts.is_empty(), "{word}: {:?}", out.alerts);
+    }
+}
+
+#[test]
+fn liveness_replay_p35_6r1_after_a1_a_hold_never_escalates() {
+    for word in ["held:composer_draft", "held:unknown", "held:busy"] {
+        let mut f = load(include_str!("fixtures/p35_6r1_sigstop.json"));
+        f.end_s = 3600;
+        f.events.push(ev(1600, Some(("W", word)), None));
+        let out = replay(&f);
+        let lines: Vec<u8> = out.alerts.iter().map(|(_, a)| a.line).collect();
+        assert_eq!(lines, vec![1], "{word}: {:?}", out.alerts);
+    }
+}
+
+#[test]
+fn liveness_replay_p35_6r1_work_after_a1_restarts_the_ten_minutes_to_a2() {
+    let mut f = load(include_str!("fixtures/p35_6r1_sigstop.json"));
+    f.end_s = 3600;
+    f.events.push(ev(1700, Some(("W", "working")), None));
+    f.events.push(ev(1800, Some(("W", "resting")), None));
+    let out = replay(&f);
+    let a2 = out.alerts.iter().find(|(_, a)| a.line == 2).expect("A2");
+    assert!(a2.0 >= 1800 + 600, "A2 at {} s: {:?}", a2.0, out.alerts);
+}

@@ -19,18 +19,28 @@ pub struct ProcId {
 impl ProcId {
     /// The agent of a holder: a session leader, so its group is its own pid. `None` without a start time (a record
     /// from before start times were kept): such a process can never be proved destroyed.
+    /// `None` also for a pid outside the POSIX range (`valid_id`).
     pub fn leader(pid: u32, birth_us: Option<u64>) -> Option<Self> {
-        let birth_us = birth_us.filter(|b| *b != 0)?;
-        Some(Self {
+        let id = Self {
             pid,
             pgid: pid,
-            birth_us,
-        })
+            birth_us: birth_us?,
+        };
+        valid_id(&id).then_some(id)
     }
 }
 
-/// What the OS said about a pid: `Ok(None)` no process has it, `Ok(Some(birth))` one does, with that start time
-/// (a zombie still holds its pid, so it is present). `Err`: the lookup failed.
+/// An identity the core can reason about: a start time, and a pid and group above 1 that fit a POSIX `pid_t`.
+/// Trap: 0 and 1 are no single process to `kill` (0 is the caller's own group, 1 is launchd or init), and a value above
+/// `i32::MAX` turns negative as a `pid_t`, which `kill` reads as a whole process group.
+pub fn valid_id(id: &ProcId) -> bool {
+    let posix = |n: u32| n > 1 && n <= i32::MAX as u32;
+    id.birth_us != 0 && posix(id.pid) && posix(id.pgid)
+}
+
+/// What the OS said about a pid: `Ok(None)` no process has it, `Ok(Some(birth))` one does, with that start time.
+/// A zombie (exited, not yet reaped) reads absent on both OSes: macOS's `proc_pidinfo` has no BSD info for it, and
+/// Linux reads its state `Z`. `Err`: the lookup failed.
 pub type OsLook = std::io::Result<Option<u64>>;
 
 /// What the launch handle (the holder that spawned and waits on the leader) saw.
@@ -56,13 +66,16 @@ pub enum Fate {
 /// 2. No handle (the core restarted): the launching holder reports no live group (`holder_group_live ==
 ///    Some(false)`), and the OS shows no process with this pid and this birth.
 ///
-/// Everything else, a failed lookup included, is `Unknown`.
+/// Everything else, a failed lookup and an identity that is not `valid_id` included, is `Unknown`.
 pub fn fate(
     id: &ProcId,
     handle: Option<HandleSaw>,
     holder_group_live: Option<bool>,
     os: OsLook,
 ) -> Fate {
+    if !valid_id(id) {
+        return Fate::Unknown;
+    }
     let proved = match handle {
         Some(h) => h.leader_reaped && h.group_live == Some(false),
         // A process on the pid with another birth is not ours; a failed look is no proof of anything.
@@ -79,9 +92,9 @@ pub fn fate(
 }
 
 /// The core may signal `id` only when the OS shows a process with its pid born at its birth. A reused pid (another
-/// birth), a missing one, a record with no birth, or a failed lookup: never.
+/// birth), a missing one, an identity that is not `valid_id`, or a failed lookup: never.
 pub fn may_signal(id: &ProcId, os: OsLook) -> bool {
-    id.birth_us != 0 && matches!(os, Ok(Some(b)) if b == id.birth_us)
+    valid_id(id) && matches!(os, Ok(Some(b)) if b == id.birth_us)
 }
 
 /// The OS's start time of `pid` now (`OsLook`). macOS: `proc_pidinfo` (as `peer::started`); Linux: field 22 of
@@ -108,7 +121,6 @@ fn linux_look(pid: u32) -> OsLook {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
     };
-    let ticks = start_ticks(&stat).ok_or_else(|| std::io::Error::other("unreadable /proc stat"))?;
     let boot = std::fs::read_to_string("/proc/stat")?
         .lines()
         .find_map(|l| l.strip_prefix("btime ")?.trim().parse::<u64>().ok())
@@ -117,15 +129,28 @@ fn linux_look(pid: u32) -> OsLook {
     if hz <= 0 {
         return Err(std::io::Error::other("no clock tick"));
     }
-    Ok(Some(boot * 1_000_000 + ticks * 1_000_000 / hz as u64))
+    stat_birth(&stat, boot, hz as u64)
 }
 
-/// Field 22 (`starttime`, clock ticks after boot) of a `/proc/<pid>/stat` line. The command name (field 2) may hold
-/// spaces and parentheses, so the fields are counted after its last `)`.
-pub fn start_ticks(stat: &str) -> Option<u64> {
-    // After the name come field 3 (state) onward, so field 22 is the 20th word.
-    let (_, rest) = stat.rsplit_once(')')?;
-    rest.split_whitespace().nth(19)?.parse().ok()
+/// The birth (microseconds since the epoch) a `/proc/<pid>/stat` line gives with the boot time `boot_s` (seconds) and
+/// `hz` clock ticks per second; `Ok(None)` for a zombie, as macOS reads one. Field 22 (`starttime`) is in ticks after
+/// boot. The command name (field 2) may hold spaces and parentheses, so the fields are counted after its last `)`.
+pub fn stat_birth(stat: &str, boot_s: u64, hz: u64) -> OsLook {
+    let bad = || std::io::Error::other("unreadable /proc stat");
+    let (_, named) = stat.split_once('(').ok_or_else(bad)?;
+    let (_, rest) = named.rsplit_once(')').ok_or_else(bad)?;
+    let mut fields = rest.split_whitespace();
+    // Field 3, the state: a zombie has exited and only waits to be reaped.
+    if fields.next().ok_or_else(bad)? == "Z" {
+        return Ok(None);
+    }
+    // Fields 4 to 21 come before it, so field 22 is the 19th word after the state.
+    let ticks: u64 = fields.nth(18).ok_or_else(bad)?.parse().map_err(|_| bad())?;
+    // Wide math: a malformed line must fail, never overflow.
+    let us = (boot_s as u128 * 1_000_000)
+        .checked_add(ticks as u128 * 1_000_000 / hz.max(1) as u128)
+        .ok_or_else(bad)?;
+    u64::try_from(us).map(Some).map_err(|_| bad())
 }
 
 #[cfg(test)]
@@ -237,11 +262,97 @@ mod tests {
     }
 
     #[test]
-    fn proc_id_linux_stat_start_ticks_skip_a_name_with_spaces_and_parens() {
-        let stat = "123 (a b) c) S 1 123 123 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 98765 1000 10";
-        assert_eq!(start_ticks(stat), Some(98765));
-        assert_eq!(start_ticks("123 (x) S 1"), None);
-        assert_eq!(start_ticks("garbage"), None);
+    fn proc_id_no_birth_is_never_destroyed_and_never_signalled() {
+        let unborn = ProcId { birth_us: 0, ..ID };
+        let reaped = Some(HandleSaw {
+            leader_reaped: true,
+            group_live: Some(false),
+        });
+        // The handle reaped it, the pid is free, or another process holds it: none of it is about a process with
+        // no birth.
+        assert_eq!(fate(&unborn, reaped, None, Ok(None)), Fate::Unknown);
+        assert_eq!(fate(&unborn, None, Some(false), Ok(None)), Fate::Unknown);
+        assert_eq!(
+            fate(&unborn, None, Some(false), Ok(Some(ID.birth_us))),
+            Fate::Unknown
+        );
+        assert!(!may_signal(&unborn, Ok(Some(ID.birth_us))));
+    }
+
+    #[test]
+    fn proc_id_pid_or_group_outside_the_posix_range_is_no_identity() {
+        let reaped = Some(HandleSaw {
+            leader_reaped: true,
+            group_live: Some(false),
+        });
+        for bad in [0, 1, i32::MAX as u32 + 1, u32::MAX] {
+            assert_eq!(ProcId::leader(bad, Some(9)), None, "{bad}");
+            let pid = ProcId {
+                pid: bad,
+                pgid: bad,
+                ..ID
+            };
+            let group = ProcId { pgid: bad, ..ID };
+            for id in [pid, group] {
+                assert_eq!(fate(&id, reaped, None, Ok(None)), Fate::Unknown, "{id:?}");
+                assert_eq!(
+                    fate(&id, None, Some(false), Ok(None)),
+                    Fate::Unknown,
+                    "{id:?}"
+                );
+                assert!(!may_signal(&id, Ok(Some(ID.birth_us))), "{id:?}");
+            }
+        }
+        assert!(ProcId::leader(2, Some(9)).is_some());
+        assert!(ProcId::leader(i32::MAX as u32, Some(9)).is_some());
+    }
+
+    const STAT: &str =
+        "123 (a b) c) S 1 123 123 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 98765 1000 10";
+
+    #[test]
+    fn proc_id_a_zombie_child_reads_absent_on_this_os() {
+        let mut child = std::process::Command::new("/usr/bin/true")
+            .spawn()
+            .expect("spawn");
+        let pid = child.id();
+        // Exited and not yet reaped: a zombie until `wait` below.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !matches!(look(pid), Ok(None)) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let seen = look(pid);
+        child.wait().expect("reap");
+        assert!(matches!(seen, Ok(None)), "{seen:?}");
+    }
+
+    #[test]
+    fn proc_id_linux_stat_birth_is_boot_plus_start_ticks() {
+        assert_eq!(
+            stat_birth(STAT, 1_000, 100).unwrap(),
+            Some(1_000_000_000 + 987_650_000)
+        );
+    }
+
+    #[test]
+    fn proc_id_linux_stat_zombie_reads_absent() {
+        let zombie = STAT.replace(") S ", ") Z ");
+        assert_eq!(stat_birth(&zombie, 1_000, 100).unwrap(), None);
+    }
+
+    #[test]
+    fn proc_id_linux_stat_without_a_name_is_unreadable() {
+        let no_open = STAT.replace("(a b) c)", "a b) c)");
+        assert!(stat_birth(&no_open, 1_000, 100).is_err());
+        assert!(stat_birth("123 (x) S 1", 1_000, 100).is_err());
+        assert!(stat_birth("garbage", 1_000, 100).is_err());
+    }
+
+    #[test]
+    fn proc_id_linux_stat_huge_ticks_fail_instead_of_overflowing() {
+        let huge = STAT.replace("98765", &u64::MAX.to_string());
+        assert!(stat_birth(&huge, 1_000, 100).is_err());
+        assert!(stat_birth(STAT, u64::MAX, 1).is_err());
     }
 
     #[test]

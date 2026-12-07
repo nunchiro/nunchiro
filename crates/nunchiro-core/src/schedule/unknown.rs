@@ -12,6 +12,7 @@
 use super::{Entry, Schedules};
 use crate::ledger::ReceiptBy;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 /// The system pause of one entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,16 +33,26 @@ pub struct TerminalReceipt {
     pub by: ReceiptBy,
 }
 
-/// K8: `e` enters the system pause when it repeats, its last run started a session and has no result yet, and that
-/// session's end is unknown now (`unknown`). True when it entered now.
+/// The session `e` would enter the system pause for, if that session's end is unknown: `e` repeats, is not paused
+/// for one already, and its last run started a session and is still open. `NeedsYou` is open too: `follow` sets it
+/// while the session waits on the owner, and the run may still go on.
+pub fn should_enter(e: &Entry) -> Option<&str> {
+    let open = e
+        .last
+        .as_ref()
+        .filter(|l| matches!(l.result, None | Some(super::Outcome::NeedsYou)))?;
+    if !e.daily || e.pause_for_unknown.is_some() {
+        return None;
+    }
+    open.session.as_deref()
+}
+
+/// K8: `e` enters the system pause when `should_enter` names a session and that session's end is unknown now
+/// (`unknown`). True when it entered now.
 pub fn enter(e: &mut Entry, unknown: &dyn Fn(&str) -> bool, now: u64) -> bool {
-    let open = e.last.as_ref().filter(|l| l.result.is_none());
-    let Some(session) = open.and_then(|l| l.session.clone()) else {
+    let Some(session) = should_enter(e).filter(|s| unknown(s)).map(str::to_owned) else {
         return false;
     };
-    if !e.daily || e.pause_for_unknown.is_some() || !unknown(&session) {
-        return false;
-    }
     e.pause_for_unknown = Some(UnknownPause {
         session,
         since: now,
@@ -49,14 +60,17 @@ pub fn enter(e: &mut Entry, unknown: &dyn Fn(&str) -> bool, now: u64) -> bool {
     true
 }
 
-/// Lifts `e`'s system pause on a verified receipt for the paused run's session. The owner's `paused` is never
-/// touched. True when lifted.
+/// `receipt` lifts `e`'s system pause: a verified receipt for the paused run's session.
+pub fn should_lift(e: &Entry, receipt: &TerminalReceipt) -> bool {
+    receipt.by == ReceiptBy::Core
+        && e.pause_for_unknown
+            .as_ref()
+            .is_some_and(|p| p.session == receipt.session)
+}
+
+/// Lifts `e`'s system pause when `should_lift`. The owner's `paused` is never touched. True when lifted.
 pub fn lift(e: &mut Entry, receipt: &TerminalReceipt) -> bool {
-    let ours = e
-        .pause_for_unknown
-        .as_ref()
-        .is_some_and(|p| p.session == receipt.session);
-    if !ours || receipt.by != ReceiptBy::Core {
+    if !should_lift(e, receipt) {
         return false;
     }
     e.pause_for_unknown = None;
@@ -64,26 +78,36 @@ pub fn lift(e: &mut Entry, receipt: &TerminalReceipt) -> bool {
 }
 
 impl Schedules {
-    /// `enter` on every entry, in one write when any changed; the ids that entered.
+    /// `enter` on every entry, in one write when any changed; the ids that entered. `unknown` is asked once per
+    /// session, before the write.
     pub fn pause_unknown_runs(
         &mut self,
         unknown: &dyn Fn(&str) -> bool,
         now: u64,
     ) -> Result<Vec<String>, String> {
-        let would = |e: &Entry| enter(&mut e.clone(), unknown, now);
-        if !self.list()?.iter().any(would) {
+        let lost: BTreeSet<String> = self
+            .list()?
+            .iter()
+            .filter_map(should_enter)
+            .collect::<BTreeSet<&str>>()
+            .into_iter()
+            .filter(|s| unknown(s))
+            .map(str::to_owned)
+            .collect();
+        if lost.is_empty() {
             return Ok(vec![]);
         }
+        let lost = |s: &str| lost.contains(s);
         self.edit(|all| {
             Ok(all
                 .iter_mut()
-                .filter_map(|e| enter(e, unknown, now).then(|| e.id.clone()))
+                .filter_map(|e| enter(e, &lost, now).then(|| e.id.clone()))
                 .collect())
         })
     }
     /// `lift` on every entry paused for `receipt`'s session, in one write when any changed; how many lifted.
     pub fn lift_unknown(&mut self, receipt: &TerminalReceipt) -> Result<usize, String> {
-        if !self.list()?.iter().any(|e| lift(&mut e.clone(), receipt)) {
+        if !self.list()?.iter().any(|e| should_lift(e, receipt)) {
             return Ok(0);
         }
         self.edit(|all| {
@@ -268,6 +292,41 @@ mod tests {
         assert_eq!(due_at(&mut two, e.next_ms), 0);
         std::fs::remove_dir_all(&dir).unwrap();
         std::fs::remove_dir_all(&dir2).unwrap();
+    }
+
+    #[test]
+    fn schedule_unknown_a_run_that_needs_you_is_still_open_and_pauses() {
+        let dir = home("needs");
+        let mut all = running(&dir, 9 * 3_600_000, true);
+        let e = all.list().unwrap()[0].clone();
+        let next = e.next_ms;
+        let asking = Last {
+            session: Some("s1".into()),
+            at: 9 * 3_600_000,
+            result: Some(Outcome::NeedsYou),
+            reason: None,
+        };
+        all.record(&e, asking);
+        assert_eq!(
+            all.pause_unknown_runs(&|s| s == "s1", DAY).unwrap().len(),
+            1
+        );
+        assert_eq!(due_at(&mut all, next), 0, "skipped while paused");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn schedule_unknown_asks_about_each_session_once() {
+        let dir = home("once");
+        let mut all = running(&dir, 1, true);
+        let calls = std::cell::Cell::new(0);
+        let unknown = |s: &str| {
+            calls.set(calls.get() + 1);
+            s == "s1"
+        };
+        assert_eq!(all.pause_unknown_runs(&unknown, DAY).unwrap().len(), 1);
+        assert_eq!(calls.get(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

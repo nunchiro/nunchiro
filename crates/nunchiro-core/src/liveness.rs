@@ -241,14 +241,30 @@ pub struct Next {
     pub cites: Vec<String>,
 }
 
-/// §2.5's table, first match; `None` when nothing is owed (settled, and the gate needs no verdict).
-pub fn next_actor(item: &ItemFacts) -> Option<Next> {
-    let row = |actor, status, alert| Next {
+fn row(actor: NextActor, status: &'static str, alert: bool) -> Next {
+    Next {
         actor,
         status,
         alert,
         cites: vec![],
-    };
+    }
+}
+
+/// §2.5's table, first match; `None` when nothing is owed (settled, and the gate needs no verdict). When the
+/// coordinator is next but its own owner decision is open, the owner is next: that card is already in front of them.
+pub fn next_actor(item: &ItemFacts) -> Option<Next> {
+    let next = table(item)?;
+    let asking = item
+        .coordinator
+        .as_ref()
+        .is_some_and(|c| c.state.needs_owner());
+    if next.actor == NextActor::Coordinator && asking {
+        return Some(row(NextActor::Owner, "owner", false));
+    }
+    Some(next)
+}
+
+fn table(item: &ItemFacts) -> Option<Next> {
     if item.owner_custody || item.owner_ask || item.seats.iter().any(|s| s.state.needs_owner()) {
         return Some(row(NextActor::Owner, "owner", false));
     }
@@ -274,10 +290,12 @@ pub fn next_actor(item: &ItemFacts) -> Option<Next> {
     }
 }
 
-/// §2.5 deadlock: every seat of the tree waits on another agent and none moves. The message ids of the cycle the
-/// first seat's waits lead into, in order; every wait's id when the waits leave the tree.
+/// §2.5 deadlock: every live seat of the tree waits on another agent, none moves, and the waits close a cycle. The
+/// message ids of the first cycle found (walking from each seat in order), in cycle order. An ended seat is history:
+/// it neither blocks the check nor joins a cycle. A wait that leaves the tree (on the lead, say) is no cycle.
 pub fn deadlock(seats: &[SeatView]) -> Option<Vec<String>> {
-    let waits: Vec<(&str, &str, &str)> = seats
+    let live: Vec<&SeatView> = seats.iter().filter(|s| s.state.counts_live()).collect();
+    let waits: Vec<(&str, &str, &str)> = live
         .iter()
         .filter(|s| !s.state.moving())
         .filter_map(|s| {
@@ -285,20 +303,27 @@ pub fn deadlock(seats: &[SeatView]) -> Option<Vec<String>> {
             Some((s.id.as_str(), on.as_str(), msg.as_str()))
         })
         .collect();
-    if seats.is_empty() || waits.len() != seats.len() {
+    if live.is_empty() || waits.len() != live.len() {
         return None;
     }
-    // Follow the waits from the first seat; the walk repeats a seat once it is inside the cycle.
-    let mut path: Vec<(&str, &str)> = vec![];
-    let mut at = waits[0].0;
-    while let Some(&(_, on, msg)) = waits.iter().find(|w| w.0 == at) {
-        if let Some(i) = path.iter().position(|(seat, _)| *seat == at) {
-            return Some(path[i..].iter().map(|(_, m)| m.to_string()).collect());
+    let mut done: Vec<&str> = vec![];
+    for &(start, _, _) in &waits {
+        // A walk that reaches a seat an earlier walk passed finds nothing new.
+        let mut path: Vec<(&str, &str)> = vec![];
+        let mut at = start;
+        while !done.contains(&at) {
+            if let Some(i) = path.iter().position(|(seat, _)| *seat == at) {
+                return Some(path[i..].iter().map(|(_, m)| m.to_string()).collect());
+            }
+            let Some(&(_, on, msg)) = waits.iter().find(|w| w.0 == at) else {
+                break;
+            };
+            path.push((at, msg));
+            at = on;
         }
-        path.push((at, msg));
-        at = on;
+        done.extend(path.iter().map(|(seat, _)| *seat));
     }
-    Some(waits.iter().map(|w| w.2.to_string()).collect())
+    None
 }
 
 /// One item's episode: its key, when the key began, and the lines it has had.
@@ -349,10 +374,16 @@ pub fn watch(
             ..Episode::default()
         },
     };
-    if !next.alert || ep.lines >= LINES || item.seats.iter().any(|s| s.state.moving()) {
+    let coordinator = item.coordinator.as_ref();
+    // The tree, and the coordinator when the turn is its own: its work, hold or activity counts as the tree's does.
+    let relevant: Vec<&SeatView> = item
+        .seats
+        .iter()
+        .chain(coordinator.filter(|_| next.actor == NextActor::Coordinator))
+        .collect();
+    if !next.alert || ep.lines >= LINES || relevant.iter().any(|s| s.state.moving()) {
         return (Some(ep), None);
     }
-    let coordinator = item.coordinator.as_ref();
     // T4: a coordinator waiting while a descendant moves is not done, and not alerted.
     if next.actor == NextActor::Coordinator
         && coordinator
@@ -360,18 +391,21 @@ pub fn watch(
     {
         return (Some(ep), None);
     }
-    let due = if ep.lines == 0 {
-        // A delivery hold is transport, not a stall: it never starts an episode (its own note covers it).
-        let held = item
-            .seats
-            .iter()
-            .any(|s| matches!(s.state, SeatState::Held(_)));
-        let quiet_since = item.seats.iter().map(|s| s.last).fold(ep.since, u64::max);
-        !held && now.saturating_sub(quiet_since) >= STALL_MS
-    } else {
-        now.saturating_sub(ep.last) >= STEP_MS
+    // A delivery hold is transport, not a stall: it never starts or escalates an episode (its own note covers it).
+    if relevant
+        .iter()
+        .any(|s| matches!(s.state, SeatState::Held(_)))
+    {
+        return (Some(ep), None);
+    }
+    // Quiet counts from the episode's start (A1) or its last line (A2, A3), or from later activity: work after a line
+    // that left the facts as they were earns the full wait again.
+    let (from, wait) = match ep.lines {
+        0 => (ep.since, STALL_MS),
+        _ => (ep.last, STEP_MS),
     };
-    if !due {
+    let quiet_since = relevant.iter().map(|s| s.last).fold(from, u64::max);
+    if now.saturating_sub(quiet_since) < wait {
         return (Some(ep), None);
     }
     let first = match &next.actor {

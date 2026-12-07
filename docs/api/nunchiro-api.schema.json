@@ -1143,6 +1143,38 @@
       ],
       "type": "object"
     },
+    "Ask": {
+      "description": "Open owner question raised by an agent on a Work Item (§3.1).",
+      "properties": {
+        "at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "by": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "options": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text",
+        "by",
+        "at"
+      ],
+      "type": "object"
+    },
     "Attachment": {
       "properties": {
         "role": {
@@ -1732,6 +1764,30 @@
         "text"
       ],
       "type": "object"
+    },
+    "BriefBy": {
+      "description": "Who authored the initial brief of a seat (used by K5 verdict authority; §2.1, §2.2).",
+      "oneOf": [
+        {
+          "enum": [
+            "owner",
+            "core"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "session": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "session"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "BrowserStatus": {
       "description": "Settings > Browser access: what the window shows and changes (window only, `BrowserFrame`).",
@@ -2718,6 +2774,32 @@
         "wrong"
       ],
       "type": "object"
+    },
+    "Custody": {
+      "description": "Workspace custody record on a Work Item (§3.1, §3.6).",
+      "properties": {
+        "by": {
+          "type": "string"
+        },
+        "holder": {
+          "$ref": "#/$defs/CustodyHolder",
+          "default": "agent"
+        },
+        "since": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "CustodyHolder": {
+      "description": "Who currently holds custody of a Work Item (§3.1, §3.6).",
+      "enum": [
+        "agent",
+        "owner"
+      ],
+      "type": "string"
     },
     "Daily": {
       "properties": {
@@ -4489,6 +4571,99 @@
       ],
       "type": "object"
     },
+    "ItemLink": {
+      "description": "External artifact linked to a Work Item (§3.1).",
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "pr",
+              "type": "string"
+            },
+            "number": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "repo": {
+              "type": "string"
+            },
+            "seen": {
+              "$ref": "#/$defs/PrSeen",
+              "default": "unknown"
+            },
+            "seen_at": {
+              "default": 0,
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "repo",
+            "number"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "file",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "url",
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "url"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ItemReceipt": {
+      "description": "Proof receipt recorded on a Work Item (§3.1, §3.5).",
+      "properties": {
+        "by": {
+          "$ref": "#/$defs/ReceiptBy"
+        },
+        "command": {
+          "type": "string"
+        },
+        "result": {
+          "type": "string"
+        },
+        "sha": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sha",
+        "command",
+        "result",
+        "by"
+      ],
+      "type": "object"
+    },
     "Job": {
       "properties": {
         "id": {
@@ -4659,7 +4834,25 @@
           "description": "Slice h: its first prompt from the lead carried the notes it reads.",
           "type": "boolean"
         },
+        "briefed_by": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BriefBy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Who authored this seat's brief; absent on pre-M2 seats (strictly read as briefed by a session; §2.1, §5.3)."
+        },
         "family": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "follows": {
+          "description": "Prior session id this seat continues/replaces for retry/failover lineage (§2.1, §3.1).",
           "type": [
             "string",
             "null"
@@ -4732,6 +4925,17 @@
           },
           "type": "array"
         },
+        "ask": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ask"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Open owner question (`task ask`; §3.1)."
+        },
         "asking": {
           "description": "The seats (session ids) with an open ask: they wait for the answer, also while their turn runs the wait. The\nwindow reads the state from the seats again with it (look 1117 v11 B N11-S2-3).",
           "items": {
@@ -4767,10 +4971,21 @@
             }
           ]
         },
+        "column": {
+          "description": "Stored column id for manual (non-code) items (§3.1, §3.3).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "created": {
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "custody": {
+          "$ref": "#/$defs/Custody",
+          "description": "Who currently holds custody of the item (defaults to `Agent`; §3.1, §3.6)."
         },
         "early": {
           "description": "A seat that writes sat on it before it waited: `started before \"<title>\" landed`.",
@@ -4845,6 +5060,13 @@
           },
           "type": "array"
         },
+        "links": {
+          "description": "Deduplicated external links (PRs, files, URLs), capped at `LINKS_MAX` (64; §3.1).",
+          "items": {
+            "$ref": "#/$defs/ItemLink"
+          },
+          "type": "array"
+        },
         "live": {
           "description": "The seats whose session runs now.",
           "items": {
@@ -4885,9 +5107,38 @@
           ],
           "description": "Ticket 1095: the task's work package, read for `show` and the package verbs only (its own file)."
         },
+        "parent": {
+          "description": "Optional parent item id for item trees (Arena candidates, split work; §3.1).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Pin"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Owner's board drag pin over a derived status (§3.1, §3.3)."
+        },
         "place": {
           "description": "The project root, or the Home folder.",
           "type": "string"
+        },
+        "receipt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ItemReceipt"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Proof receipt from a seat claim or core sandboxed judge (`task prove`; §3.1, §3.5)."
         },
         "released": {
           "description": "The tasks of `after` whose landing or drop its lead was told (advance.rs `release`), so a restart tells it once.",
@@ -4920,6 +5171,23 @@
           },
           "description": "Ticket 1081: each seat's last activity (ms), for \"N min ago\".",
           "type": "object"
+        },
+        "seq": {
+          "description": "Monotonic change counter incremented on every write that touches this item (§3.1, §3.5).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "signal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Signal"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Latest explicit outcome signal recorded by a seat (`task settle`; §3.1)."
         },
         "staff_receipt": {
           "type": [
@@ -4968,6 +5236,17 @@
           "minimum": 0,
           "type": "integer"
         },
+        "wait": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Wait"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Open external wait (`task wait`; §3.1)."
+        },
         "waiters": {
           "description": "How many open tasks wait for this one.",
           "format": "uint",
@@ -4980,6 +5259,10 @@
             "string",
             "null"
           ]
+        },
+        "watch": {
+          "$ref": "#/$defs/Watch",
+          "description": "Stall episode and 3-strike start breaker counters (§2.3, §2.5, §3.1)."
         },
         "worktrees": {
           "items": {
@@ -7371,6 +7654,22 @@
       ],
       "type": "string"
     },
+    "Pin": {
+      "description": "Owner board-column drag pin over a derived status (§3.1, §3.3).",
+      "properties": {
+        "column": {
+          "type": "string"
+        },
+        "over": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "column",
+        "over"
+      ],
+      "type": "object"
+    },
     "Place": {
       "description": "Slice i: what a place (a project, or Home) decided for the work done in it. A role carries neither: the same\nBuilder asks before each edit in one project and edits freely in another.",
       "properties": {
@@ -7438,6 +7737,13 @@
           ],
           "description": "The goal run's direction (`goal.rs`): drafted by the coordinator, started by the user's Start alone (or at once\nwith \"Act, then report\"), ended when the judge passes."
         },
+        "failover": {
+          "description": "Owner-ordered failover account labels for quota recovery (§2.6, §3.1).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "judge": {
           "description": "The judge: the command a goal run must pass. Absent: the project's test command (`judge_default`); empty: none.\nAgents cannot change it.",
           "type": [
@@ -7456,6 +7762,13 @@
         "one_heavy": {
           "description": "\"Heavy work on this Mac: One at a time\" (`task heavy one|auto`, auto): one heavy job of this place at a time.",
           "type": "boolean"
+        },
+        "profile": {
+          "description": "Owner-selected orchestration profile (`classic`, `unattended`; absent = `interactive`; §3.1, §4).",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "review_paths": {
           "description": "Paths (prefixes, relative to the project) where a Reviewer must pass every change, whatever the way.",
@@ -7699,6 +8012,17 @@
         "checks"
       ],
       "type": "object"
+    },
+    "PrSeen": {
+      "description": "Last observed state of a linked pull request (§3.1, §3.5).",
+      "enum": [
+        "open",
+        "draft",
+        "merged",
+        "closed",
+        "unknown"
+      ],
+      "type": "string"
     },
     "PrState": {
       "enum": [
@@ -8221,6 +8545,14 @@
         "result"
       ],
       "type": "object"
+    },
+    "ReceiptBy": {
+      "description": "Provenance of an item's proof receipt (§3.1, §3.5).",
+      "enum": [
+        "seat",
+        "core"
+      ],
+      "type": "string"
     },
     "Record": {
       "description": "What one bot's work came to.",
@@ -18173,6 +18505,46 @@
       ],
       "type": "object"
     },
+    "Signal": {
+      "description": "Explicit seat outcome signal on a Work Item (§3.1).",
+      "properties": {
+        "at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "by": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "outcome": {
+          "$ref": "#/$defs/SignalOutcome"
+        },
+        "revision": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "by",
+        "outcome",
+        "at"
+      ],
+      "type": "object"
+    },
+    "SignalOutcome": {
+      "description": "Outcome reported by `task settle` (§3.1).",
+      "enum": [
+        "done",
+        "failed",
+        "blocked"
+      ],
+      "type": "string"
+    },
     "SignedIn": {
       "enum": [
         "yes",
@@ -20097,6 +20469,107 @@
         "not_kept",
         "keep_days"
       ],
+      "type": "object"
+    },
+    "Wait": {
+      "description": "Open external wait recorded on a Work Item (§3.1).",
+      "properties": {
+        "by": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "on": {
+          "$ref": "#/$defs/WaitOn"
+        },
+        "since": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "on",
+        "note",
+        "by",
+        "since"
+      ],
+      "type": "object"
+    },
+    "WaitOn": {
+      "description": "What a Work Item is explicitly waiting on (§3.1).",
+      "oneOf": [
+        {
+          "enum": [
+            "other"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "pr": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "pr"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "item": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "item"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "until": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "until"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Watch": {
+      "description": "Stall-watch episode and 3-strike breaker state on a Work Item (§2.3, §2.5, §3.1).",
+      "properties": {
+        "alerts": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "breaker": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "breaker_open": {
+          "type": "boolean"
+        },
+        "episode": {
+          "type": "string"
+        }
+      },
       "type": "object"
     },
     "WebPage": {

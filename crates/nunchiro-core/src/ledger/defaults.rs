@@ -50,6 +50,8 @@ impl Default for Place {
             direction: None,
             trusted: None,
             judge_found: None,
+            profile: None,
+            failover: vec![],
         }
     }
 }

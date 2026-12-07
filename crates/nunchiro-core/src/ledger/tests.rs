@@ -1028,6 +1028,8 @@ fn a_task_with_no_package_prints_as_before() {
             bot: None,
             family: None,
             kind: None,
+            follows: None,
+            briefed_by: None,
         }],
         told: vec![],
         review: Some(Review {
@@ -1055,6 +1057,17 @@ fn a_task_with_no_package_prints_as_before() {
         fixes: 0,
         fixers: vec![],
         kind: None,
+        parent: None,
+        links: vec![],
+        signal: None,
+        wait: None,
+        ask: None,
+        custody: Custody::default(),
+        receipt: None,
+        watch: Watch::default(),
+        column: None,
+        pin: None,
+        seq: 0,
     };
     let v = view(task, &|_| SeatNow::default(), vec![], "r");
     let before = "t3 [approved] Tax in cents\n  accept: tests pass\n  worktree: /p/w\n  seat: builder · Builder · tax (s1, ended)\n  review by Reviewer · tax: pass: fine\n    second\n";
@@ -1940,6 +1953,8 @@ fn a_bot_never_reviews_its_own_task() {
         bot: bot.map(Into::into),
         family: None,
         kind: None,
+        follows: None,
+        briefed_by: None,
     };
     let home = std::env::temp_dir().join(format!(
         "nunchiro-ownwork-{}",

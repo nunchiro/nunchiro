@@ -1,0 +1,6 @@
+{
+  "a wait note is required (1..=200 chars)": "internal: Wait::new validation for M2 Phase 0b shadow item schema; no window request constructs a Wait yet",
+  "an ask needs question text": "internal: Ask::new validation for M2 Phase 0b shadow item schema; no window request constructs an Ask yet",
+  "an item holds at most {} links": "internal: Task::add_link 64-link cap for M2 Phase 0b shadow item schema; no window request adds links yet",
+  "ledger.json backup read: {}": "internal: one-time pre-M2 backup OS read failure during ledger write; internal persistence error, never a window-facing refusal"
+}

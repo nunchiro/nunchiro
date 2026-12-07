@@ -20,7 +20,8 @@
         }
       ],
       "created": 1,
-      "updated": 3
+      "updated": 3,
+      "seq": 1
     },
     {
       "id": "t2",
@@ -31,7 +32,8 @@
         "how": "done"
       },
       "created": 2,
-      "updated": 4
+      "updated": 4,
+      "seq": 1
     }
   ]
 }

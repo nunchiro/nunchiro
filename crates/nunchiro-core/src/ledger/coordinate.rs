@@ -116,22 +116,25 @@ impl Ledger {
 
     /// The user's yes to merging the files at `revision`.
     pub fn merge_ok(&self, id: &str, revision: &str, now: u64) -> Result<Task, String> {
-        self.change(|s| {
-            let t = s
-                .tasks
-                .iter_mut()
-                .find(|t| t.id == id && t.closed.is_none())
-                .ok_or_else(|| format!("no open task {id}"))?;
-            grant(t, revision);
-            t.merge = Some(MergeOk {
-                revision: revision.into(),
-                at: now,
-                into: None,
-                pr: false,
-            });
-            t.updated = now;
-            Ok((t.clone(), true))
-        })
+        self.change_then(
+            |s| {
+                let t = s
+                    .tasks
+                    .iter_mut()
+                    .find(|t| t.id == id && t.closed.is_none())
+                    .ok_or_else(|| format!("no open task {id}"))?;
+                grant(t, revision);
+                t.merge = Some(MergeOk {
+                    revision: revision.into(),
+                    at: now,
+                    into: None,
+                    pr: false,
+                });
+                t.updated = now;
+                Ok(((), true))
+            },
+            |s, ()| task_by_id(s, id),
+        )
     }
 
     /// The user's no: any yes left from an earlier answer goes, its commits too. A task the ledger does not hold open
@@ -169,38 +172,41 @@ impl Ledger {
         given: &Place,
         now: u64,
     ) -> Result<Task, String> {
-        self.change(|s| {
-            let place = s
-                .tasks
-                .iter()
-                .find(|t| t.id == id && t.closed.is_none())
-                .map(|t| t.place.clone())
-                .ok_or_else(|| format!("no open task {id}"))?;
-            let rules = s.places.get(&place).cloned().unwrap_or_default();
-            if merge_rules(&rules) != merge_rules(given) {
-                return Err("the user's merge rules changed while this was decided: nothing was merged; ask again".into());
-            }
-            let t = s
-                .tasks
-                .iter_mut()
-                .find(|t| t.id == id && t.closed.is_none())
-                .ok_or_else(|| format!("no open task {id}"))?;
-            // Kept with the branch this yes names: its commits are reviewed work there and nowhere else.
-            for c in revision.split_whitespace() {
-                let pair = (c.to_string(), into.to_string());
-                if !t.granted_into.contains(&pair) {
-                    t.granted_into.push(pair);
+        self.change_then(
+            |s| {
+                let place = s
+                    .tasks
+                    .iter()
+                    .find(|t| t.id == id && t.closed.is_none())
+                    .map(|t| t.place.clone())
+                    .ok_or_else(|| format!("no open task {id}"))?;
+                let rules = s.places.get(&place).cloned().unwrap_or_default();
+                if merge_rules(&rules) != merge_rules(given) {
+                    return Err("the user's merge rules changed while this was decided: nothing was merged; ask again".into());
                 }
-            }
-            t.merge = Some(MergeOk {
-                revision: revision.into(),
-                at: now,
-                into: Some(into.into()),
-                pr,
-            });
-            t.updated = now;
-            Ok((t.clone(), true))
-        })
+                let t = s
+                    .tasks
+                    .iter_mut()
+                    .find(|t| t.id == id && t.closed.is_none())
+                    .ok_or_else(|| format!("no open task {id}"))?;
+                // Kept with the branch this yes names: its commits are reviewed work there and nowhere else.
+                for c in revision.split_whitespace() {
+                    let pair = (c.to_string(), into.to_string());
+                    if !t.granted_into.contains(&pair) {
+                        t.granted_into.push(pair);
+                    }
+                }
+                t.merge = Some(MergeOk {
+                    revision: revision.into(),
+                    at: now,
+                    into: Some(into.into()),
+                    pr,
+                });
+                t.updated = now;
+                Ok(((), true))
+            },
+            |s, ()| task_by_id(s, id),
+        )
     }
 
     /// The coordinator moved: the place's open tasks led by `from` follow it to `to`, so its seats, reviews, merges

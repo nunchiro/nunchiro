@@ -512,6 +512,8 @@ fn with_reviewer(t: &Task, at: u64) -> Task {
         bot: None,
         family: None,
         kind: None,
+        follows: None,
+        briefed_by: None,
     });
     t
 }

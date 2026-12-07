@@ -60,3 +60,52 @@ fn claude_2_1_337_add_dir_cut_off_and_diff_boundaries() {
         "2.1.337 add-dir prompt inside an Edit diff must not raise a card"
     );
 }
+
+/// Claude Code 2.1.337 asks "Allow external CLAUDE.md file imports?" unnumbered at start. It must read as a live start
+/// question (wide, narrow, cursor on either row) and must not end the start.
+#[test]
+fn claude_external_imports_dialog_is_a_live_start_question() {
+    let wide = " Allow external CLAUDE.md file imports?\n\n External imports: /tmp/orchard/AGENTS.md\n\n \u{276f} No, disable external imports\n   Yes, allow external imports\n\n Enter to confirm \u{b7} Esc to disable\n";
+    let on_yes = wide.replace(
+        "\u{276f} No, disable external imports\n   Yes, allow external imports",
+        "  No, disable external imports\n \u{276f} Yes, allow external imports",
+    );
+    let narrow = wide.replace(
+        "Enter to confirm \u{b7} Esc",
+        "Enter to confirm \u{b7}\n Esc",
+    );
+    for text in [wide.to_string(), on_yes, narrow] {
+        assert!(live_start(&text), "{text}");
+        assert!(start_rows(&text), "{text}");
+        assert!(start_question_left(&text), "{text}");
+        assert!(!past_start(&text), "{text}");
+        let mut s = Screen::new(120, 40);
+        s.feed(text.replace('\n', "\r\n").as_bytes());
+        let shown = s.text();
+        let d = s.detect_in(AgentKind::Claude, &shown).expect("a card");
+        assert_eq!(d.kind, Kind::Dialog);
+        assert!(
+            d.choices.is_empty(),
+            "terminal-only: Yes loads external files"
+        );
+        assert!(!s.started(), "{text}");
+    }
+}
+
+#[test]
+fn claude_external_imports_cut_off_and_diff_boundaries() {
+    let cutoff = " Allow external CLAUDE.md file imports?\n \u{2193} No, disable external imports\n Esc to disable \u{b7} To allow it, first make the window taller\n";
+    assert!(cut_off(cutoff));
+    assert!(live_start(cutoff));
+    assert!(start_question_left(cutoff));
+    let mut s = Screen::new(80, 24);
+    s.feed(cutoff.replace('\n', "\r\n").as_bytes());
+    let text = s.text();
+    assert!(s.detect_in(AgentKind::Claude, &text).is_some());
+
+    let diff = " \u{23fa} Update(crates/x/screen_tests.rs)\n  \u{23bf}  Updated crates/x/screen_tests.rs with 6 additions\n      12 +   Allow external CLAUDE.md file imports?\n      13 +   External imports: /tmp/p/AGENTS.md\n      14 +   \u{276f} No, disable external imports\n      15 +     Yes, allow external imports\n      16 +   Enter to confirm \u{b7} Esc to disable\n";
+    let mut s2 = Screen::new(120, 40);
+    s2.feed(diff.replace('\n', "\r\n").as_bytes());
+    let text2 = s2.text();
+    assert!(s2.detect_in(AgentKind::Claude, &text2).is_none());
+}

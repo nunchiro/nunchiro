@@ -1,5 +1,6 @@
 //! Read-only adapters for current terminal and transcript turn state.
 pub mod screen;
+mod start;
 pub mod transcript;
 
 use std::{

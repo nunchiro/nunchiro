@@ -512,6 +512,16 @@ const SITES: &[(&str, &str, Site)] = &[
         r#"start: StartSession {"#,
         RESTART,
     ),
+    (
+        "sessions/failover.rs",
+        r#"let start = StartSession {"#,
+        RESTART,
+    ),
+    (
+        "sessions/failover.rs",
+        r#"let mut launch = sessions.launch(start);"#,
+        RESTART,
+    ),
     ("sessions/handoff_acp.rs", r#".launch(StartSession {"#, ACP),
     (
         "sessions/handoff.rs",

@@ -681,8 +681,14 @@ fn op_resume(
 ) -> crate::api::Response {
     let task = resolve_item(ledger, who, &ask.id, false)?;
     require_open_participant(&task, who, "resume it")?;
+    let is_owner = who.session.is_none();
     let updated = ledger.change_task_with_wakes(&task.id, |t, _| {
-        if t.wait.take().is_none() {
+        let mut changed = t.wait.take().is_some();
+        // K7 (§2.3): owner explicit resume also resets an open start breaker.
+        if is_owner && super::breaker::reset(t) {
+            changed = true;
+        }
+        if !changed {
             return Ok(false);
         }
         t.updated = now;

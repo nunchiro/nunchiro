@@ -372,6 +372,13 @@ fn launch_review_seat(
             .lock()
             .map_err(|_| "session registry unavailable".to_string())?;
         let all = ledger.list()?;
+        let cur = all
+            .iter()
+            .find(|t| t.id == task.id && t.closed.is_none())
+            .ok_or_else(|| format!("no open task {}", task.id))?;
+        if spec.caller.is_some() && cur.watch.breaker_open {
+            return Err(crate::ledger::breaker::open_refusal(&cur.id));
+        }
         let live = |s: &str| sessions.seat_now(s).live;
         crate::ledger::under_limit(&all, &task.place, &live, &|l: &str| sessions.seat_of(l))?;
         let session = sessions.start(&prepared)?;

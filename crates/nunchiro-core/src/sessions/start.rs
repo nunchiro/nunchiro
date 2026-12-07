@@ -96,6 +96,10 @@ impl Sessions {
         remote: bool,
     ) -> Result<Launch, String> {
         if let Some(caller) = caller {
+            // ORCH-2 K7 (§2.3): depth fence (orch.depth, 1..=6, default 3) blocks runaway spawn trees early.
+            if start.resume.is_none() && start.kind != AgentKind::Shell {
+                self.check_depth(&caller.id)?;
+            }
             // Design first (project_notes.rs): no seat of the place starts until the user approves a direction.
             crate::project_notes::hold_for(self, &caller.id, &start.project)?;
             let own = self.caller_account(caller, remote);
@@ -251,6 +255,16 @@ impl Sessions {
         self.entry(&session.id)?.version_probe = launch.version_probe.take(); // V1A-89
         if launch.start.resume.is_some() {
             self.merge_yes_on_resume(&session.id);
+        }
+        // ORCH-2 K7 (§2.3): an owner start in a task's worktree resets an open start breaker on that task.
+        if (launch.owner || launch.owner_terminal) && launch.start.kind != AgentKind::Shell {
+            let ledger = crate::ledger::Ledger::open(&self.home);
+            if let Some(task) = ledger
+                .of_worktree(&launch.cwd)
+                .filter(|t| t.watch.breaker_open || t.watch.breaker > 0)
+            {
+                let _ = ledger.reset_breaker(&task.id);
+            }
         }
         // Look 11-17 v3 P5: a resume knows its mode before Claude draws its footer.
         self.entry(&session.id)?.meta.ran_mode = launch.ran_mode.clone(); // Ticket 991 (B6 chip): Codex draws no footer to read it from again, so it is stored now.

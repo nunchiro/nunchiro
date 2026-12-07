@@ -394,7 +394,8 @@ impl Sessions {
             | Request::AgentKeys { id, .. }
             | Request::SendText { id, .. }
             | Request::SendKeys { id, .. }
-            | Request::CancelSend { id, .. } => id.clone(),
+            | Request::CancelSend { id, .. }
+            | Request::AgentFailover { id, .. } => id.clone(),
             Request::Answer { item, .. } => match self.queue.decision(item) {
                 Ok(d) => d.session_id,
                 Err(_) => return Ok(()), // not an agent's item: answering it reaches no seat
@@ -728,6 +729,10 @@ impl Sessions {
         let Some((task, cwd)) = in_task else {
             return Ok(read_only);
         };
+        // ORCH-2 K7 (§2.3): an open 3-strike start breaker blocks automated/agent starts until owner reset or failover.
+        if task.watch.breaker_open {
+            return Err(crate::ledger::breaker::open_refusal(&task.id));
+        }
         let live = |s: &str| self.seat_now(s).live;
         if !read_only && !handoff {
             let free = ledger.writer_free(cwd, live);
@@ -740,6 +745,35 @@ impl Sessions {
         crate::ledger::under_limit(&all, &task.place, &live, &|l: &str| self.seat_of(l))?;
         Ok(read_only)
     }
+    /// ORCH-2 K7 (§2.3): spawn depth of `id` (0 = owner-started root; child = parent + 1), cycle-safe.
+    pub(crate) fn session_depth(&self, id: &str) -> u8 {
+        let mut depth: u8 = 0;
+        let mut cur = id;
+        let mut seen = std::collections::BTreeSet::new();
+        while seen.insert(cur) && depth < 16 {
+            let parent = self
+                .entries
+                .get(cur)
+                .and_then(|e| e.meta.parent.as_deref())
+                .or_else(|| self.grants.parents.get(cur).map(String::as_str));
+            let Some(p) = parent else {
+                break;
+            };
+            depth = depth.saturating_add(1);
+            cur = p;
+        }
+        depth
+    }
+
+    /// ORCH-2 K7 (§2.3): enforces `orch.depth` (owner-only 1..=6, default 3) before starting a child seat.
+    pub(crate) fn check_depth(&self, caller_id: &str) -> Result<(), String> {
+        let limit = crate::caps::Limits::from_features(&self.settings.features).depth;
+        if self.session_depth(caller_id) >= limit {
+            return Err(crate::caps::Refusal::Depth { limit }.to_string());
+        }
+        Ok(())
+    }
+
     /// `remote`: this request came forwarded from another machine (ticket 32: per request, never remembered).
     pub(crate) fn start_granted(
         &mut self,
@@ -747,6 +781,10 @@ impl Sessions {
         launch: &Launch,
         remote: bool,
     ) -> Result<Session, String> {
+        // ORCH-2 K7 TOCTOU re-check under lock: enforce global `orch.depth` before starting any child agent.
+        if launch.start.resume.is_none() && launch.start.kind != AgentKind::Shell {
+            self.check_depth(&caller.id)?;
+        }
         // v1a-16: re-read the store on every start; a yes is never cached. v1a-23: remote callers only.
         let worktree = launch.project != caller.project;
         if worktree && remote && !self.created_worktree(caller, &launch.project)? {

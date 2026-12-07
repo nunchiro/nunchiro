@@ -205,10 +205,15 @@ pub fn rules(place: &Place) -> Vec<Rule> {
     bundle(Profile::of(place))
 }
 
-/// Whether the policy pass (`run.rs`) acts at this place in this phase. `classic` is today's auto-advance as data:
-/// `advance.rs` still runs it until the switch, so the pass leaves a classic place with its bundle alone. The owner's
-/// own rows, or the unattended profile, are the pass's; `advance.rs` then leaves the place alone.
+/// Whether the policy pass (`run.rs`) acts at this place in live mode (O2-10 switch): every place with active rules,
+/// including `classic` (which replaces `advance.rs` Part B), `unattended`, and explicit `[[policy]]` rows.
 pub fn drives(place: &Place) -> bool {
+    !rules(place).is_empty()
+}
+
+/// Whether the policy pass acts at this place under `orch.kernel = "shadow"` rollback (leaving `classic` with its
+/// bundle to `advance.rs`), and whether U2's dirty-tree settle gate applies (not legacy `REPORT.md` `classic` places).
+pub fn drives_in_shadow(place: &Place) -> bool {
     !rules(place).is_empty()
         && (Profile::of(place) == Profile::Unattended || !place.policy.is_empty())
 }

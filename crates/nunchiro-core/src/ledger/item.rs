@@ -494,11 +494,22 @@ pub struct Watch {
     pub breaker: u8,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub breaker_open: bool,
+    /// Per-lineage (`follows` root) consecutive failed starts or crashes without a completed turn (K7).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub breaker_roots: std::collections::BTreeMap<String, u8>,
+    /// Crashed seat session IDs already counted against `breaker_roots` (idempotent across ticks/restarts).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub breaker_seen: Vec<String>,
 }
 
 impl Watch {
     pub fn is_default(&self) -> bool {
-        self.episode.is_empty() && self.alerts == 0 && self.breaker == 0 && !self.breaker_open
+        self.episode.is_empty()
+            && self.alerts == 0
+            && self.breaker == 0
+            && !self.breaker_open
+            && self.breaker_roots.is_empty()
+            && self.breaker_seen.is_empty()
     }
 }
 

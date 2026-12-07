@@ -11,6 +11,8 @@ pub(crate) enum Reached {
     BlockedPermission,
     /// Look v9 B N2-S2-1: the turn ended with the seat's ask to its lead open in the room; it waits for that answer.
     AsksLead,
+    /// ORCH-2 §2.6: the seat reached its usage limit (one fact wake to the parent, never a stall alert).
+    QuotaHeld,
     Failed,
     Exited,
 }
@@ -21,6 +23,7 @@ impl Reached {
             Self::BlockedQuestion => "blocked (question)",
             Self::BlockedPermission => "blocked (permission)",
             Self::AsksLead => "waits for your answer to its question in the room",
+            Self::QuotaHeld => "reached its usage limit (quota held)",
             Self::Failed => "failed",
             Self::Exited => "exited",
         }
@@ -43,6 +46,7 @@ pub(crate) fn reached(session: &Session) -> Option<Reached> {
                 Reached::BlockedQuestion
             }
         }
+        SessionState::Running if session.limit.is_some() => Reached::QuotaHeld,
         SessionState::Running if session.attention.working || session.completion_seq == 0 => {
             return None;
         }
@@ -327,6 +331,13 @@ impl Sessions {
                     Err(e) => e == "agent_blocked" || e == "screen not current, try again",
                 };
             if !retry {
+                if key.0 == Reached::Done {
+                    let prev = self.breaker_turn_seen.get(&child).copied().unwrap_or(0);
+                    if key.1 > prev {
+                        self.breaker_turn_seen.insert(child.clone(), key.1);
+                        let _ = crate::ledger::Ledger::open(&self.home).record_breaker_turn(&child);
+                    }
+                }
                 self.check_in(&child, key.0);
                 self.wakes.entry(child).or_default().insert(key);
             }

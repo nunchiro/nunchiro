@@ -75,7 +75,7 @@ pub const KNOWN_FEATURES: &[&str] = &[
     "env.names",
     "env.strip_secrets", // ticket 1008: sessions/seat_env.rs (names only)
     "env.keep_secrets",
-    "orch.kernel", // ORCH-2 O2-05: liveness/shadow.rs ("off" stops the shadow watch; default "shadow")
+    "orch.kernel", // ORCH-2 O2-10: liveness live watch (default "live"; "shadow" rolls back to advance.rs; "off" disables)
     "orch.seatbelt", // ORCH-2 O2-08: sandbox/readonly.rs ("on" wraps read-only seats in macOS Seatbelt; default "off")
     "orch.close_guard", // ORCH-2 O2-08: ledger/close.rs ("enforce" refuses agent close with open work; default "warn")
     "orch.items", // ORCH-2 O2-07: observed items + Source::Item board cards ("off" restores pre-O2-07; default "on")
@@ -1001,6 +1001,14 @@ pub enum Request {
     },
     AgentGet {
         id: String,
+    },
+    /// ORCH-2 §2.6, §3.7 (O2-10): continue a seat's conversation on another permitted account or switch its model.
+    AgentFailover {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
     },
     /// Ticket 573 slice 2: the event log after `since` (`None`: none yet, only the cursor). A session's token sees its
     /// own project's events only; the owner sees all, or `project`'s.

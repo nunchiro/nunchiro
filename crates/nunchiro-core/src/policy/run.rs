@@ -75,8 +75,6 @@ pub fn listing(places: &[(PathBuf, Place)]) -> String {
             out.push("  auto-advance is off: no policy runs".into());
         } else if rows.is_empty() {
             out.push("  no policy runs".into());
-        } else if !drives(p) {
-            out.push("  run by auto-advance until the switch".into());
         }
         out.extend(rows.iter().map(|r| format!("  {}", r.line())));
         if let Some(ms) = deny_after_ms(p) {
@@ -229,12 +227,24 @@ fn writer_of(sessions: &crate::sessions::Sessions, task: &Task) -> Option<Writer
 
 /// One pass. Places whose rows the pass drives, their open items, the plan and its steps; then U3.
 pub(crate) fn pass(registry: &Mutex<crate::sessions::Sessions>, home: &Path, now: u64) {
+    let shadow = registry.lock().is_ok_and(|s| {
+        crate::liveness::shadow::mode(
+            s.feature::<String>(crate::liveness::shadow::FEATURE)
+                .as_deref(),
+        ) == crate::liveness::shadow::Mode::Shadow
+    });
     let ledger = Ledger::open(home);
     let driven: Vec<(PathBuf, Place)> = ledger
         .places()
         .unwrap_or_default()
         .into_iter()
-        .filter(|(_, p)| drives(p))
+        .filter(|(_, p)| {
+            if shadow {
+                drives_in_shadow(p)
+            } else {
+                drives(p)
+            }
+        })
         .collect();
     let tasks = if driven.is_empty() {
         vec![]
@@ -243,12 +253,13 @@ pub(crate) fn pass(registry: &Mutex<crate::sessions::Sessions>, home: &Path, now
     };
     for (place, rules_of) in &driven {
         let rows = rules(rules_of);
+        let u2_on = drives_in_shadow(rules_of);
         for task in tasks.iter().filter(|t| {
             t.place == *place
                 && t.closed.is_none()
                 && t.custody.holder != crate::ledger::CustodyHolder::Owner
         }) {
-            if let Err(e) = item_pass(registry, home, task, &rows, now) {
+            if let Err(e) = item_pass(registry, home, task, &rows, u2_on, now) {
                 eprintln!("policy: task {}: {e}", task.id);
             }
         }
@@ -269,6 +280,7 @@ fn item_pass(
     home: &Path,
     task: &Task,
     rows: &[Rule],
+    u2_on: bool,
     now: u64,
 ) -> Result<(), String> {
     let mut writer = {
@@ -284,7 +296,9 @@ fn item_pass(
         }
         w.moved = moved(&w.cwd, &task.place, w.start.as_deref());
     }
-    settle_line(registry, rows, writer.as_ref());
+    if u2_on {
+        settle_line(registry, rows, writer.as_ref());
+    }
     let facts = item_facts(task, writer.as_ref(), rev.as_deref(), now);
     let steps = plan(rows, &fired(&facts), &task.policy);
     let ledger = Ledger::open(home);

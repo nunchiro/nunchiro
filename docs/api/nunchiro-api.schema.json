@@ -14135,6 +14135,36 @@
           "x-stability": "stable"
         },
         {
+          "description": "ORCH-2 §2.6, §3.7 (O2-10): continue a seat's conversation on another permitted account or switch its model.",
+          "properties": {
+            "account": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "agent_failover",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "id"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
           "description": "Ticket 573 slice 2: the event log after `since` (`None`: none yet, only the cursor). A session's token sees its\nown project's events only; the owner sees all, or `project`'s.",
           "properties": {
             "op": {
@@ -21252,6 +21282,23 @@
         },
         "breaker_open": {
           "type": "boolean"
+        },
+        "breaker_roots": {
+          "additionalProperties": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "description": "Per-lineage (`follows` root) consecutive failed starts or crashes without a completed turn (K7).",
+          "type": "object"
+        },
+        "breaker_seen": {
+          "description": "Crashed seat session IDs already counted against `breaker_roots` (idempotent across ticks/restarts).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "episode": {
           "type": "string"

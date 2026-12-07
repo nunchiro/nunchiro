@@ -166,11 +166,18 @@ fn policy_rules_in_force_follow_profile_rows_and_auto() {
         ..place(Some("unattended"))
     };
     assert_eq!(rules(&rows), own);
-    // Who acts: classic stays with auto-advance until the switch; unattended and the owner's rows are the pass's.
-    assert!(!drives(&place(Some("classic"))));
+    // Who acts: in live mode (O2-10 switch) classic is driven by policy too; under shadow rollback classic stays with
+    // advance.rs while unattended and the owner's rows are policy's.
+    assert!(drives(&place(Some("classic"))));
+    assert!(!drives_in_shadow(&place(Some("classic"))));
     assert!(!drives(&place(None)));
     assert!(drives(&place(Some("unattended"))));
+    assert!(drives_in_shadow(&place(Some("unattended"))));
     assert!(drives(&Place {
+        policy: own.clone(),
+        ..place(None)
+    }));
+    assert!(drives_in_shadow(&Place {
         policy: own,
         ..place(None)
     }));
@@ -637,7 +644,7 @@ fn policy_list_names_profile_rows_and_who_acts() {
     assert!(text.contains("  stalled → replace (max 1)"), "{text}");
     assert!(text.contains("denied after 10 min"), "{text}");
     assert!(
-        text.contains("/b: profile classic (bundle)\n  run by auto-advance until the switch"),
+        text.contains("/b: profile classic (bundle)\n  turn_end_clean → review (max 3)"),
         "{text}"
     );
     assert!(

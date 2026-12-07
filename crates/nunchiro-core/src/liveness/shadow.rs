@@ -16,8 +16,27 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// The `settings.json` feature key: `"off"` stops the shadow.
+/// The `settings.json` feature key: default `"live"`; `"shadow"` rolls back to `advance.rs` + shadow logging; `"off"`
+/// disables the liveness watch.
 pub const FEATURE: &str = "orch.kernel";
+
+/// Operating mode of `orch.kernel` (§5.1 Phase 2 switch).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Live,
+    Shadow,
+    Off,
+}
+
+/// Resolves `orch.kernel`: absent or `"live"` runs live, `"shadow"` rolls back to `advance.rs` + shadow logging,
+/// `"off"` disables the liveness watch.
+pub fn mode(value: Option<&str>) -> Mode {
+    match value {
+        Some("off") => Mode::Off,
+        Some("shadow") => Mode::Shadow,
+        _ => Mode::Live,
+    }
+}
 
 /// The episodes of the last pass by item, and the unknown holds already journalled (memory only: after a restart
 /// an episode may be journalled once more).
@@ -35,9 +54,9 @@ impl Memory {
 }
 static MEMORY: Mutex<Memory> = Mutex::new(Memory::new());
 
-/// The shadow runs unless the owner set `orch.kernel` to `"off"`.
+/// The liveness watch runs unless the owner set `orch.kernel` to `"off"`.
 pub fn on(value: Option<&str>) -> bool {
-    value != Some("off")
+    mode(value) != Mode::Off
 }
 
 /// A seat's registry facts as `SeatFacts`. A seat the registry does not run reads `Ended`.
@@ -59,10 +78,10 @@ fn seat_facts(f: &Facts, children: bool) -> SeatFacts {
 }
 
 /// The lead's seat and its facts, by the task's `lead` key.
-type Leads = BTreeMap<String, (String, Facts)>;
+pub(super) type Leads = BTreeMap<String, (String, Facts)>;
 
 /// The watch's view of `task` at revision `rev`.
-fn item_of(
+pub(super) fn item_of(
     task: &Task,
     gate: bool,
     rev: &str,
@@ -78,7 +97,10 @@ fn item_of(
             let f = facts.get(&s.session).cloned().unwrap_or_default();
             SeatView {
                 id: s.session.clone(),
-                parent: lead.map(|(seat, _)| seat.clone()),
+                // Carbon O2-05 note (b): never set a seat as its own parent when the coordinator is seated as writer.
+                parent: lead
+                    .map(|(seat, _)| seat.clone())
+                    .filter(|seat| seat != &s.session),
                 state: state(&seat_facts(&f, false), now),
                 last: f.last,
                 waits_on: None,
@@ -146,7 +168,7 @@ fn journal(task: &Task, to: Option<String>, data: serde_json::Value) {
 
 /// The open tasks with seats in a place whose `auto` is on, each with whether its gate needs a verdict. `place` is
 /// read once per place, not once per task.
-fn watched(all: Vec<Task>, place: &dyn Fn(&Path) -> Place) -> Vec<(Task, bool)> {
+pub(super) fn watched(all: Vec<Task>, place: &dyn Fn(&Path) -> Place) -> Vec<(Task, bool)> {
     let mut places: BTreeMap<PathBuf, Place> = BTreeMap::new();
     all.into_iter()
         .filter(|t| t.closed.is_none() && !t.seats.is_empty())
@@ -182,20 +204,27 @@ fn look<'a>(
             };
             out.push((*task, to, serde_json::json!(a)));
         }
-        for s in &task.seats {
-            let Some(f) = facts.get(&s.session) else {
-                continue;
-            };
+        // Carbon O2-05 note (a): check the coordinator's unknown holds > 5 min as well as the item's seats.
+        let coord = item
+            .coordinator
+            .as_ref()
+            .and_then(|c| facts.get(&c.id).map(|f| (&c.id, f)));
+        let all_seats = task
+            .seats
+            .iter()
+            .filter_map(|s| facts.get(&s.session).map(|f| (&s.session, f)))
+            .chain(coord);
+        for (sid, f) in all_seats {
             let Some((_, since)) = f.queued else {
                 continue;
             };
-            held_now.insert((s.session.clone(), since));
+            held_now.insert((sid.clone(), since));
             let cause = seat_facts(f, false).held.unwrap_or(HoldCause::Unknown);
             if hold_note(cause, since, now) == Some(HoldNote::Digest)
-                && memory.holds.insert((s.session.clone(), since))
+                && memory.holds.insert((sid.clone(), since))
             {
                 let data = serde_json::json!({"item": task.id, "line": "hold", "to": "digest"});
-                out.push((*task, Some(s.session.clone()), data));
+                out.push((*task, Some(sid.clone()), data));
             }
         }
     }
@@ -226,7 +255,7 @@ pub(crate) fn pass(registry: &Mutex<crate::sessions::Sessions>, home: &Path, now
         let Ok(sessions) = registry.lock() else {
             return;
         };
-        let facts: BTreeMap<String, Facts> = tasks
+        let mut facts: BTreeMap<String, Facts> = tasks
             .iter()
             .flat_map(|(t, _)| &t.seats)
             .map(|s| (s.session.clone(), sessions.seat_facts(&s.session)))
@@ -237,6 +266,7 @@ pub(crate) fn pass(registry: &Mutex<crate::sessions::Sessions>, home: &Path, now
             .filter_map(|l| {
                 let seat = sessions.seat_of(l)?;
                 let f = sessions.seat_facts(&seat);
+                facts.entry(seat.clone()).or_insert_with(|| f.clone());
                 Some((l.clone(), (seat, f)))
             })
             .collect();

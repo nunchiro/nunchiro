@@ -1,4 +1,4 @@
-//! ORCH-2 §2.4, §2.5 (O2-05, Phase 0b shadow): seat state and the item stall watch, as pure functions.
+//! ORCH-2 §2.4, §2.5 (O2-05, O2-10 live switch): seat state and the item stall watch, as pure functions.
 //!
 //! A `SeatState` is derived on every read from what the registry, the queue and the ledger know now. It is never
 //! stored and never typed by an agent. The watch judges items, not seats: one first-match table per open item names
@@ -6,10 +6,11 @@
 //! three lines (A1 to the next actor, A2 to its parent, A3 one Digest line). A delivery hold is a transport state,
 //! never a stall.
 //!
-//! Phase 0b runs this beside `advance.rs` only to log what it would say (`shadow.rs`, gated by `orch.kernel`).
-//! Nothing here changes what `advance.rs` does.
+//! `orch.kernel` defaults to `"live"` (`live.rs`); `"shadow"` rolls back to `advance.rs` + `shadow.rs` logging;
+//! `"off"` disables the liveness watch.
 use serde::Serialize;
 
+pub mod live;
 pub mod shadow;
 
 const MIN: u64 = 60_000;
@@ -391,10 +392,10 @@ pub fn watch(
     {
         return (Some(ep), None);
     }
-    // A delivery hold is transport, not a stall: it never starts or escalates an episode (its own note covers it).
+    // A delivery hold is transport, not a stall; QuotaHeld is a state, not a stall (§2.6).
     if relevant
         .iter()
-        .any(|s| matches!(s.state, SeatState::Held(_)))
+        .any(|s| matches!(s.state, SeatState::Held(_) | SeatState::QuotaHeld))
     {
         return (Some(ep), None);
     }
@@ -414,8 +415,11 @@ pub fn watch(
     };
     let to = match ep.lines {
         0 => first.map(|s| To::Seat(s.id.clone())),
-        // A2 goes to the parent seat; a root has none, so its A2 is counted and not sent.
-        1 => first.and_then(|s| s.parent.clone()).map(To::Seat),
+        // A2 goes to the parent seat; a root (or a coordinator seated as writer) has no distinct parent, so its A2 is
+        // counted and not sent.
+        1 => first
+            .and_then(|s| s.parent.as_deref().filter(|p| *p != s.id))
+            .map(|p| To::Seat(p.to_string())),
         _ => Some(To::Digest),
     };
     ep.lines += 1;

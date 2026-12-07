@@ -565,6 +565,7 @@ pub(crate) fn request_allowed(request: &Request) -> bool {
         // Refused in the first cut; starting sessions is a later ticket that widens this on purpose.
         RemoteService { .. }
         | Remote { .. }
+        | AgentFailover { .. }
         | AddMachine { .. }
         | ForgetMachine { .. }
         | MachineDetails { .. }

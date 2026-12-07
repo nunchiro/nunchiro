@@ -18,10 +18,6 @@ pub(super) fn composer(screen: &str, kind: AgentKind) -> Option<String> {
     let mark = if codex { '›' } else { '❯' };
     let at = rows.iter().rposition(|r| r.starts_with(mark))?;
     let below = &rows[at + 1..];
-    let inner = below
-        .iter()
-        .take_while(|r| r.starts_with("  ") || !codex && r.is_empty())
-        .count();
     // v1a-24 r3: the same marks and option rows `detect` reads as choices.
     let cursor = |r: &&str| r.trim_start().starts_with(waiting::screen::CHOICE_MARKS);
     let numbered = |r: &&str| waiting::screen::choice_row(r).is_some();
@@ -55,10 +51,14 @@ pub(super) fn composer(screen: &str, kind: AgentKind) -> Option<String> {
     let top = |r: &str, bottom: &str| r == bottom || r.starts_with("──") && r.ends_with(" ─");
     let boxed = if codex {
         // The composer's shape, as the dialog reader takes it (`waiting::screen::codex_box`).
-        waiting::screen::codex_box(&rows, at).is_some()
-            && !choice(&below[..inner])
-            && !choice(below.get(inner + 1..).unwrap_or_default())
+        waiting::screen::codex_box(&rows, at).is_some_and(|(inner, _)| {
+            !choice(&below[..inner]) && !choice(below.get(inner + 1..).unwrap_or_default())
+        })
     } else {
+        let inner = below
+            .iter()
+            .take_while(|r| r.starts_with("  ") || r.is_empty())
+            .count();
         // Ticket 1121: a real 2.1.331 seat's screen as the core read it kept the top rule and the `❯` row but lost the
         // bottom rule (blank rows, then footer pieces: `◔ 30%  2  8`, `(shift+tab to cycle) · ← 2 agents`). With
         // the rule right above, an unnumbered row, nothing under it but indented or blank rows that hold no option, and
@@ -100,16 +100,19 @@ pub(super) fn box_text(screen: &str, kind: AgentKind) -> Option<String> {
     let at = rows
         .iter()
         .rposition(|r| r.starts_with(if codex { '›' } else { '\u{276f}' }))?;
-    let more = rows[at + 1..].iter().take_while(|r| {
-        if codex {
-            r.starts_with("  ")
-        } else {
-            r.is_empty() || !r.chars().all(|c| c == '\u{2500}')
-        }
-    });
+    let more: Vec<&str> = if codex {
+        let (inner, _) = waiting::screen::codex_box(&rows, at)?;
+        rows[at + 1..at + 1 + inner].to_vec()
+    } else {
+        rows[at + 1..]
+            .iter()
+            .copied()
+            .take_while(|r| r.is_empty() || !r.chars().all(|c| c == '\u{2500}'))
+            .collect()
+    };
     Some(
         std::iter::once(first.as_str())
-            .chain(more.map(|r| r.trim()))
+            .chain(more.into_iter().map(str::trim))
             .collect::<Vec<_>>()
             .join(" "),
     )

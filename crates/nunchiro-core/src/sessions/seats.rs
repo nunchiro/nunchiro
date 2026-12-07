@@ -70,10 +70,45 @@ impl Sessions {
     /// knows (a restored or resumed run) counts as one that writes.
     pub(crate) fn launched_read_only(&self, id: &str) -> bool {
         self.entries.get(id).is_some_and(|e| {
-            e.args
-                .as_deref()
-                .is_some_and(|args| crate::caps::launched_read_only(e.meta.kind, args))
+            e.read_only
+                || e.args
+                    .as_deref()
+                    .is_some_and(|args| crate::caps::launched_read_only(e.meta.kind, args))
         })
+    }
+    /// ORCH-2 K3 step 5: whether a Claude session's live permission mode is bounded by a ceiling (child, core-started
+    /// `no_mcp`, read-only launch, or read-only ledger seat).
+    pub(crate) fn claude_mode_capped(&self, id: &str) -> bool {
+        let Some(entry) = self.entries.get(id) else {
+            return false;
+        };
+        if entry.meta.kind != AgentKind::Claude {
+            return false;
+        }
+        entry.meta.parent.is_some()
+            || entry.meta.no_mcp
+            || self.launched_read_only(id)
+            || crate::ledger::Ledger::open(&self.home).seats_read_only(&[id.to_string()])
+    }
+    /// ORCH-2 K3 step 5: raw Shift+Tab escapes cycle Claude's mode past its ceiling; a capped session changes mode
+    /// only through `set_mode`.
+    pub(super) fn check_send_text_caps(&self, id: &str, text: &str) -> Result<(), String> {
+        if self.claude_mode_capped(id) && has_shift_tab_seq(text) {
+            return Err(
+                "caps_escalation_denied: change this session's mode from its mode list".into(),
+            );
+        }
+        Ok(())
+    }
+    pub(super) fn lead_enter(&mut self, id: &str, text: &str) -> Result<(), String> {
+        if text.ends_with('\r') {
+            let meta = &self.entry(id)?.meta;
+            let (seat, project) = (meta.teammate.clone(), meta.project.clone());
+            if seat.is_some() && self.team_lead_of(id) == seat {
+                crate::events::owner_prompt(&project, id);
+            }
+        }
+        Ok(())
     }
     pub(crate) fn seat_of(&self, teammate: &str) -> Option<String> {
         self.entries
@@ -1321,4 +1356,56 @@ impl Sessions {
             Err(format!("The teammate is removed, but {}.", left.join("; ")))
         }
     }
+}
+
+/// Whether raw terminal bytes carry a Shift+Tab escape sequence (CSI `Z` / BackTab, Kitty keyboard protocol
+/// `CSI 9;<mod>u`, or xterm `modifyOtherKeys` `CSI 27;<mod>;9~`), in either 7-bit (`ESC [`) or 8-bit (`U+009B`) CSI.
+pub(super) fn has_shift_tab_seq(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let start = if matches!(bytes.get(i..i + 2), Some([0x1b, b'['] | [0xc2, 0x9b])) {
+            i + 2
+        } else {
+            i += 1;
+            continue;
+        };
+        let mut p = start;
+        while p < bytes.len() && (0x30..=0x3f).contains(&bytes[p]) {
+            p += 1;
+        }
+        let params = &text[start..p];
+        let mut q = p;
+        while q < bytes.len() && (0x20..=0x2f).contains(&bytes[q]) {
+            q += 1;
+        }
+        let Some(&fin) = bytes.get(q) else {
+            break;
+        };
+        if (0x40..=0x7e).contains(&fin) {
+            if fin == b'Z' {
+                return true;
+            }
+            if fin == b'u'
+                && params.contains(';')
+                && params.split(';').next().and_then(|k| k.split(':').next()) == Some("9")
+            {
+                return true;
+            }
+            if fin == b'~' {
+                let mut parts = params.split(';');
+                if parts.next() == Some("27")
+                    && parts.next().is_some()
+                    && parts.next() == Some("9")
+                    && parts.next().is_none()
+                {
+                    return true;
+                }
+            }
+            i = q + 1;
+        } else {
+            i = start;
+        }
+    }
+    false
 }

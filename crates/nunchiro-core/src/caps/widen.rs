@@ -7,15 +7,34 @@ use super::rank;
 use crate::agent_permission::{CODEX_PERMISSION_KEYS, names_codex_key};
 use crate::api::{AgentKind, PermissionChoice};
 
-/// Claude flags that set its mode or pre-approve tools some other way: a settings file or inline JSON can set
-/// `permissions.defaultMode` (in any spelling, escaped or not); `--bare` skips the settings layers that may limit it.
-const CLAUDE_WIDENING: [&str; 6] = [
+/// Claude flags that set its mode, load external agents/plugins/MCP servers, or pre-approve tools some other way.
+/// Mirrors `agent_permission::capped_args`.
+const CLAUDE_WIDENING: [&str; 13] = [
     "--settings",
     "--setting-sources",
     "--allowedtools",
     "--allowed-tools",
     "--permission-prompt-tool",
     "--bare",
+    "--agents",
+    "--agent",
+    "--plugin-dir",
+    "--plugin-url",
+    "--mcp-config",
+    "--inherit-permission-mode",
+    "--permission-prompts",
+];
+
+/// Codex long flags that pick a profile, override approvals/sandbox (dropping the core's ceiling args), or alter
+/// trust/rules/config below full access.
+const CODEX_WIDENING: [&str; 7] = [
+    "--profile",
+    "--ask-for-approval",
+    "--sandbox",
+    "--trust",
+    "--ignore-rules",
+    "--ignore-user-config",
+    "--dangerously-bypass-hook-trust",
 ];
 
 /// The first caller argument that would run `kind` above `permission`, as spelled (with its value when it takes the
@@ -62,8 +81,12 @@ fn widens_at(
             valued("--permission-mode", None, &|mode| above(claude_mode(mode)))
         }
         AgentKind::Codex => {
-            // `-p` is Codex's profile (Claude's `-p` is its prompt): a profile may carry its own policy.
-            if (low.starts_with("-p") && !low.starts_with("--")) || flag == "--profile" {
+            // `-p` (profile), `-a` (approvals), `-s` (sandbox) and their long forms can carry or override Codex's
+            // policy (Claude's `-p` is its prompt, never checked here).
+            if (!low.starts_with("--")
+                && (low.starts_with("-p") || low.starts_with("-a") || low.starts_with("-s")))
+                || CODEX_WIDENING.contains(&flag)
+            {
                 return Some(false);
             }
             if flag == "--approve-for-me" && above(PermissionChoice::Auto) {

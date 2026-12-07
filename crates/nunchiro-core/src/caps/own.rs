@@ -47,7 +47,8 @@ pub(super) fn own_from(
             files.extend(config.map(|c| c.join("settings.json")));
             claude(&files)
         }
-        AgentKind::Codex => codex_files(config, cwd).map_or(PermissionChoice::Ask, |f| codex(&f)),
+        AgentKind::Codex => codex_files(config, cwd)
+            .map_or(PermissionChoice::Ask, |(f, trusted)| codex(&f, trusted)),
         AgentKind::Acp | AgentKind::Shell => PermissionChoice::Ask,
     }
 }
@@ -120,9 +121,10 @@ fn claude(files: &[PathBuf]) -> PermissionChoice {
 /// the user's `config.toml`. As Codex (and `codex_sandbox::from_config`), the project layers count only in a folder
 /// that `config.toml` trusts; an untrusted repository's own file never decides. None on any doubt: `config.toml` there
 /// but unreadable or malformed, a trust level this build does not know, a folder there that does not resolve.
-fn codex_files(config: Option<&Path>, cwd: Option<&Path>) -> Option<Vec<PathBuf>> {
+fn codex_files(config: Option<&Path>, cwd: Option<&Path>) -> Option<(Vec<PathBuf>, bool)> {
     let top = config.map(|c| c.join("config.toml"));
     let mut files = vec![];
+    let mut folder_trusted = false;
     if let (Some(top), Some(cwd)) = (&top, cwd) {
         let table: toml::Table = match layer(top).ok()? {
             None => toml::Table::new(),
@@ -131,13 +133,16 @@ fn codex_files(config: Option<&Path>, cwd: Option<&Path>) -> Option<Vec<PathBuf>
         // A folder that is not there holds no project layer; one that does not resolve otherwise is a doubt.
         let cwd = match fs::canonicalize(cwd) {
             Ok(cwd) => cwd,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Some(vec![top.clone()]),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                return Some((vec![top.clone()], false));
+            }
             Err(_) => return None,
         };
         let (root, main) = crate::codex_sandbox::git_roots(&cwd);
         let trust =
             crate::codex_sandbox::trust(&table, &cwd, root.as_deref(), main.as_deref()).ok()?;
         if trust == Some(true) {
+            folder_trusted = true;
             let stop = root.as_deref().unwrap_or(&cwd);
             for dir in cwd.ancestors() {
                 files.push(dir.join(".codex/config.toml"));
@@ -148,11 +153,11 @@ fn codex_files(config: Option<&Path>, cwd: Option<&Path>) -> Option<Vec<PathBuf>
         }
     }
     files.extend(top);
-    Some(files)
+    Some((files, folder_trusted))
 }
 
 /// Codex's approvals, sandbox and reviewer, each from the first layer that sets it.
-fn codex(files: &[PathBuf]) -> PermissionChoice {
+fn codex(files: &[PathBuf], folder_trusted: bool) -> PermissionChoice {
     let mut keys: [Option<String>; 3] = Default::default();
     for file in files {
         let Ok(found) = layer(file) else {
@@ -188,11 +193,20 @@ fn codex(files: &[PathBuf]) -> PermissionChoice {
         }
     }
     let [approval, sandbox, reviewer] = keys.each_ref().map(Option::as_deref);
+    // An unlisted/untrusted folder defaults to a read-only sandbox (codex_sandbox.rs:131-141); only an explicitly
+    // writable sandbox or a trusted folder's default sandbox lets an automatic reviewer act as `Auto`.
+    let writable_sandbox = match sandbox {
+        Some("workspace-write" | "danger-full-access") => true,
+        Some(_) => false,
+        None => folder_trusted,
+    };
     match (approval, sandbox, reviewer) {
         (Some("never"), Some("danger-full-access"), _) => PermissionChoice::FullAccess,
         (Some("never"), Some("workspace-write"), _) => PermissionChoice::Auto,
-        // The reviewer approves for the seat, but a read-only sandbox still holds every write: no auto there.
-        (_, sandbox, Some("agent")) if sandbox != Some("read-only") => PermissionChoice::Auto,
+        // Codex's automatic reviewer approves for the seat, but a read-only sandbox still holds every write.
+        (_, _, Some("agent" | "auto_review" | "guardian_subagent")) if writable_sandbox => {
+            PermissionChoice::Auto
+        }
         _ => PermissionChoice::Ask,
     }
 }

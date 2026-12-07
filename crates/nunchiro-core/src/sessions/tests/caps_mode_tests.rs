@@ -65,3 +65,62 @@ fn a_childs_raw_shift_tab_is_refused() {
         true
     )));
 }
+
+/// Carbon re-audit HIGH-1: raw Shift+Tab escapes via `SendText` and `agent_keys` on read-only sessions are refused.
+#[test]
+fn shift_tab_escape_via_send_text_and_read_only_agent_keys_are_refused() {
+    let mut f = footer_session("caps-send-text-st", "\u{23f8} manual mode");
+    let send = |core: &mut Sessions, id: &str, text: &str| {
+        core.handle(Request::SendText {
+            id: id.into(),
+            text: text.into(),
+            seen: vec![],
+            composer: false,
+            unheard: false,
+        })
+    };
+    let seqs = [
+        "\x1b[Z",
+        "\x1b[1;2Z",
+        "\x1b[9;2u",
+        "\x1b[27;2;9~",
+        "\u{9b}Z",
+        "hi\x1b[Z",
+    ];
+    // Read-only Claude session with parent=None and no_mcp=false: both agent_keys and SendText Shift+Tab refused.
+    f.core.entries.get_mut(&f.id).unwrap().args =
+        Some(crate::caps::read_only_args(AgentKind::Claude));
+    assert!(by_caps(f.core.agent_keys(
+        "user",
+        &f.id,
+        vec!["shift+tab".into()],
+        true
+    )));
+    for seq in seqs {
+        assert!(by_caps(send(&mut f.core, &f.id, seq)), "ro {seq:?}");
+    }
+    // Non-Shift+Tab control sequences (lone Esc, arrow key, bracketed paste) stay allowed.
+    for ok in ["\x1b", "\x1b[A", "\x1b[200~hello\x1b[201~"] {
+        assert!(!by_caps(send(&mut f.core, &f.id, ok)), "allowed {ok:?}");
+    }
+    // Read-only launch whose `args` were cleared (e.g., `--env` start) still keeps `read_only = true`.
+    let entry = f.core.entries.get_mut(&f.id).unwrap();
+    entry.args = None;
+    entry.read_only = true;
+    assert!(by_caps(send(&mut f.core, &f.id, "\x1b[Z")));
+    assert!(by_caps(f.core.agent_keys(
+        "user",
+        &f.id,
+        vec!["shift+tab".into()],
+        true
+    )));
+    // Child session: SendText Shift+Tab is also refused.
+    let entry = f.core.entries.get_mut(&f.id).unwrap();
+    entry.read_only = false;
+    entry.meta.parent = Some("lead".into());
+    assert!(by_caps(send(&mut f.core, &f.id, "\x1b[Z")));
+    // Owner's writable session: not blocked by caps.
+    f.core.entries.get_mut(&f.id).unwrap().meta.parent = None;
+    f.core.entries.get_mut(&f.id).unwrap().meta.no_mcp = false;
+    assert!(!by_caps(send(&mut f.core, &f.id, "\x1b[Z")));
+}

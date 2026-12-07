@@ -755,13 +755,10 @@ impl Sessions {
                 walk: None,
                 walk_error: None,
                 // Launched in it by the owner's arguments or stored choice.
-                skip_chosen: start
-                    .args
-                    .iter()
-                    .chain(permission)
-                    .any(|a| a == START_IN_SKIP),
+                skip_chosen: has_start_in_skip(&start.args, permission),
                 skip_hold: None,
                 args: (start.resume.is_none() && env.is_empty()).then(|| start.args.clone()), // W35: env is not kept
+                read_only: crate::caps::launched_read_only(start.kind, &start.args),
                 launch: env.is_empty().then(|| start.args.clone()),
                 permission: permission.to_vec(),
                 bypass_disabled,
@@ -1168,6 +1165,10 @@ fn claude_own_hooks(
         }
     }
     Ok(())
+}
+
+fn has_start_in_skip(args: &[String], permission: &[String]) -> bool {
+    args.iter().chain(permission).any(|a| a == START_IN_SKIP)
 }
 
 fn shell_quote(s: &str) -> String {

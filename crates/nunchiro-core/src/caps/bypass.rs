@@ -167,34 +167,41 @@ fn codex_override(kv: &str) -> bool {
 }
 
 /// Step 5 for the arguments the core builds: below full access every bypass goes, a flag and the value it takes
-/// (`--permission-mode bypassPermissions`, `-c approval_policy=never`) together.
+/// (`--permission-mode bypassPermissions`, `-c approval_policy=never`) together. Loops to a fixed point so an
+/// interleaved single-token bypass (`-a --yolo never`) cannot uncover a two-word bypass after one pass.
 pub fn strip_bypass(args: &mut Vec<String>, effective: PermissionChoice) {
     if effective == PermissionChoice::FullAccess {
         return;
     }
-    let given = given(args);
     let alone = |a: &String| names_bypass(std::slice::from_ref(a)).is_some();
-    let mut kept = Vec::with_capacity(args.len());
-    let mut i = 0;
-    while i < args.len() {
-        let drop = if let Some((_, took_next)) = hit_at(&given, i) {
-            1 + usize::from(took_next)
-        } else if alone(&args[i]) {
-            1
-        } else if args.get(i + 1).is_some_and(|n| !alone(n))
-            && names_bypass(&args[i..=i + 1]).is_some()
-        {
-            // A pair only the word pass of `names_bypass` reads as one (`-a`, `never extra`): both go.
-            2
-        } else {
-            0
-        };
-        if drop == 0 {
-            kept.push(args[i].clone());
-            i += 1;
-        } else {
-            i += drop;
+    while names_bypass(args).is_some() {
+        let before = args.len();
+        let given = given(args);
+        let mut kept = Vec::with_capacity(args.len());
+        let mut i = 0;
+        while i < args.len() {
+            let drop = if let Some((_, took_next)) = hit_at(&given, i) {
+                1 + usize::from(took_next)
+            } else if alone(&args[i]) {
+                1
+            } else if args.get(i + 1).is_some_and(|n| !alone(n))
+                && names_bypass(&args[i..=i + 1]).is_some()
+            {
+                // A pair only the word pass of `names_bypass` reads as one (`-a`, `never extra`): both go.
+                2
+            } else {
+                0
+            };
+            if drop == 0 {
+                kept.push(args[i].clone());
+                i += 1;
+            } else {
+                i += drop;
+            }
+        }
+        *args = kept;
+        if args.len() == before {
+            break;
         }
     }
-    *args = kept;
 }

@@ -822,13 +822,9 @@ impl Sessions {
         self.refresh()?;
         self.observe()?;
         self.touch_input(id); // ticket 992: keys from any caller may change the input box
-        // ORCH-2 K3 step 5: a raw Shift+Tab walks Claude's mode cycle past any ceiling; a session the core or another
-        // session started changes its mode only through `set_mode`, which holds it to its ceiling.
-        let meta = &self.entry(id)?.meta;
-        if meta.kind == AgentKind::Claude
-            && (meta.parent.is_some() || meta.no_mcp)
-            && keys.iter().any(|k| k.eq_ignore_ascii_case("shift+tab"))
-        {
+        // ORCH-2 K3 step 5: a raw Shift+Tab walks Claude's mode cycle past any ceiling; a capped session (child,
+        // core-started `no_mcp`, or read-only launch/seat) changes its mode only through `set_mode`.
+        if self.claude_mode_capped(id) && keys.iter().any(|k| k.eq_ignore_ascii_case("shift+tab")) {
             return Err(
                 "caps_escalation_denied: change this session's mode from its mode list".into(),
             );

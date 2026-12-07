@@ -38,6 +38,7 @@ impl Sessions {
                         skip_chosen: false,
                         skip_hold: None,
                         args: None,
+                        read_only: false,
                         launch: None,              // from its live record below
                         permission: vec![],        // ticket 362
                         bypass_disabled: false,    // read at the first pick (`set_mode`)

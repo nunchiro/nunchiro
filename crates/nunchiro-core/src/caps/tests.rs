@@ -663,6 +663,25 @@ fn strip_bypass_drops_a_two_word_bypass_in_any_spelling() {
             &["--add-dir", "/x"],
         ),
         (&["\"--yolo\"", "--model", "o3"], &["--model", "o3"]),
+        (&["-a", "--yolo", "never"], &[]),
+        (
+            &["--permission-mode", "--yolo", "dontAsk", "--model", "opus"],
+            &["--model", "opus"],
+        ),
+        (
+            &["-s", "--yolo", "danger-full-access", "--model", "opus"],
+            &["--model", "opus"],
+        ),
+        (
+            &[
+                "--permission-mode",
+                "--yolo",
+                "bypassPermissions",
+                "--model",
+                "opus",
+            ],
+            &["--permission-mode", "--model", "opus"],
+        ),
     ];
     for (given, want) in cases {
         assert!(names_bypass(&s(given)).is_some(), "{given:?}");
@@ -717,5 +736,42 @@ fn a_session_ceiling_meets_read_only_and_the_parent() {
     assert_eq!(ran_choice(Some("full-access")), FullAccess);
     for unknown in [None, Some("own"), Some("plan"), Some("something new")] {
         assert_eq!(ran_choice(unknown), Ask, "{unknown:?}");
+    }
+}
+
+/// Carbon re-audit HIGH-2: remaining Claude and Codex CLI permission-widening flags are refused below full access.
+#[test]
+fn remaining_claude_and_codex_widening_flags_are_refused() {
+    let claude_refused: &[&[&str]] = &[
+        &["--agents", "{}"],
+        &["--agent", "custom"],
+        &["--plugin-dir", "/tmp/p"],
+        &["--plugin-url=https://example.invalid/p.zip"],
+        &["--mcp-config", "/tmp/mcp.json"],
+        &["--inherit-permission-mode"],
+        &["--permission-prompts"],
+    ];
+    for seats in ["ask", "edits", "auto"] {
+        for args in claude_refused {
+            let e = refusal(AgentKind::Claude, seats, args).unwrap_or_default();
+            assert!(e.starts_with("caps_"), "claude {seats} {args:?}: {e}");
+        }
+    }
+    let codex_refused: &[&[&str]] = &[
+        &["-a", "on-request"],
+        &["-a=on-request"],
+        &["--ask-for-approval", "untrusted"],
+        &["-s", "workspace-write"],
+        &["-s=read-only"],
+        &["--sandbox", "workspace-write"],
+        &["--trust"],
+        &["--ignore-rules"],
+        &["--ignore-user-config"],
+    ];
+    for seats in ["ask", "auto"] {
+        for args in codex_refused {
+            let e = refusal(AgentKind::Codex, seats, args).unwrap_or_default();
+            assert!(e.starts_with("caps_"), "codex {seats} {args:?}: {e}");
+        }
     }
 }

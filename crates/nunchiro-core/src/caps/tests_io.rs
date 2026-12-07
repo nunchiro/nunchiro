@@ -507,23 +507,63 @@ fn codex_own_reads_a_project_layer_only_in_a_trusted_folder() {
     );
 }
 
-/// Audit O2-03 HIGH-4: the agent reviewer is auto only where the sandbox lets the seat write.
+/// Audit O2-03 HIGH-4 + Carbon re-audit: the automatic reviewer is auto only where the sandbox lets the seat write
+/// (an unlisted/untrusted folder defaults to read-only), and covers Codex 0.161.0 reviewer spellings too.
 #[test]
 fn codex_own_agent_reviewer_in_a_read_only_sandbox_is_ask() {
-    let cfg = scratch("own-codex-ro");
-    let at = |text: &str| {
+    let dir = scratch("own-codex-ro");
+    let (cfg, trusted, unlisted) = (dir.join("cfg"), dir.join("trusted"), dir.join("unlisted"));
+    fs::create_dir_all(&trusted).unwrap();
+    fs::create_dir_all(&unlisted).unwrap();
+    let trusted_canon = fs::canonicalize(&trusted).unwrap();
+    let at = |text: &str, cwd: Option<&Path>| {
         write(&cfg.join("config.toml"), text);
-        own(AgentKind::Codex, Some(&cfg), None)
+        own(AgentKind::Codex, Some(&cfg), cwd)
     };
-    assert_eq!(
-        at("sandbox_mode = \"read-only\"\napprovals_reviewer = \"agent\"\n"),
-        Ask
-    );
-    assert_eq!(
-        at("sandbox_mode = \"workspace-write\"\napprovals_reviewer = \"agent\"\n"),
-        Auto
-    );
-    assert_eq!(at("approvals_reviewer = \"agent\"\n"), Auto);
+    for reviewer in ["agent", "auto_review", "guardian_subagent"] {
+        assert_eq!(
+            at(
+                &format!("sandbox_mode = \"read-only\"\napprovals_reviewer = \"{reviewer}\"\n"),
+                Some(&trusted)
+            ),
+            Ask,
+            "explicit read-only {reviewer}"
+        );
+        assert_eq!(
+            at(
+                &format!(
+                    "sandbox_mode = \"workspace-write\"\napprovals_reviewer = \"{reviewer}\"\n"
+                ),
+                None
+            ),
+            Auto,
+            "explicit workspace-write {reviewer}"
+        );
+        assert_eq!(
+            at(&format!("approvals_reviewer = \"{reviewer}\"\n"), None),
+            Ask,
+            "no cwd unlisted default read-only {reviewer}"
+        );
+        assert_eq!(
+            at(
+                &format!("approvals_reviewer = \"{reviewer}\"\n"),
+                Some(&unlisted)
+            ),
+            Ask,
+            "unlisted folder default read-only {reviewer}"
+        );
+        assert_eq!(
+            at(
+                &format!(
+                    "approvals_reviewer = \"{reviewer}\"\n[projects.\"{}\"]\ntrust_level = \"trusted\"\n",
+                    trusted_canon.display()
+                ),
+                Some(&trusted)
+            ),
+            Auto,
+            "trusted folder default workspace-write {reviewer}"
+        );
+    }
 }
 
 /// Audit O2-03 LOW-1: a mode that any Claude layer turns off (`disableBypassPermissionsMode`, `disableAutoMode`) is

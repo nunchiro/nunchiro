@@ -164,8 +164,10 @@ test('picker_failure_message_clears_on_handoff', async ({ app, core }) => {
   await chip(app, 'model').click();
   await menu(app, 'model').getByRole('menuitemradio', { name: 'Opus' }).click();
   const msg = app.locator('.pk-msg[data-error]');
+  // An unrecognised picker only fails once the core has waited 4 s for it (model_mode.rs), so the default 5 s expect
+  // timeout leaves 1 s for the settle, the screen read and the page render: too little for a loaded WebKit runner.
   // The text says what to do next: check the terminal, press Esc, try again.
-  await expect(msg).toContainText('switch failed');
+  await expect(msg).toContainText('switch failed', { timeout: 20_000 });
   await expect(msg).toContainText('check the terminal');
   await expect(msg).toContainText('Esc');
   await expect(msg).toContainText('try again');

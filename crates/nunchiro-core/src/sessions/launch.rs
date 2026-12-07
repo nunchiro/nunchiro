@@ -228,7 +228,7 @@ impl Launch {
     }
     /// An internal launch asks for no MCP server (`NO_MCP_ARG`); its flags go in at `settle_no_mcp`, once its account
     /// folder is known. In the permission, not the arguments: a plain Codex start keeps Nunchiro's hooks (`spawn`).
-    fn take_no_mcp_arg(&mut self) {
+    pub(super) fn take_no_mcp_arg(&mut self) {
         let asked = self.start.args.len();
         self.start.args.retain(|arg| arg != crate::api::NO_MCP_ARG);
         // Or kept from the session this resume or restart continues (`Sessions::launch`).
@@ -240,15 +240,14 @@ impl Launch {
         // Read-only enforcement (FINAL-SPEC §1.4 & §8.6): Claude receives `--permission-mode plan`,
         // while Codex/ACP `--read-only` is soft-enforced (tracked via `grants.read_only` for ledger
         // `writes = false` and K5 verdict authority) until O2-08's Seatbelt probe lands.
-        if self.start.args.len() != ro_before {
-            self.read_only = true;
-            if self.start.kind == AgentKind::Claude
-                && !crate::caps::launched_read_only(self.start.kind, &self.start.args)
-            {
-                let mut ro = crate::caps::read_only_args(AgentKind::Claude);
-                ro.append(&mut self.start.args);
-                self.start.args = ro;
-            }
+        self.read_only |= self.start.args.len() != ro_before;
+        if self.read_only
+            && self.start.kind == AgentKind::Claude
+            && !crate::caps::launched_read_only(self.start.kind, &self.start.args)
+        {
+            let mut ro = crate::caps::read_only_args(AgentKind::Claude);
+            ro.append(&mut self.start.args);
+            self.start.args = ro;
         }
         let ko_before = self.start.args.len();
         self.start
@@ -275,6 +274,12 @@ impl Launch {
     }
     pub fn prepare(mut self) -> Result<Self, String> {
         self.take_no_mcp_arg();
+        if self.read_only
+            && self.start.kind == AgentKind::Codex
+            && !crate::caps::codex_sandbox_stays_read_only(&self.start.args)
+        {
+            return Err("read-only session cannot use writable sandbox flags".into());
+        }
         self.check_side_chat()?;
         #[cfg(test)]
         if let Some(hook) = IN_PREPARE.take() {

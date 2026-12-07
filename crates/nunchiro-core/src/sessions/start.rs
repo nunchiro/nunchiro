@@ -203,15 +203,15 @@ impl Sessions {
         if launch.start.kind == AgentKind::Acp {
             // MF-2: an ACP resume takes its seats back too, so one writer per task holds across it as for Claude.
             self.resume_gate(&launch.start, &launch.project)?;
-            let session = self.spawn_acp(launch)?; // V2-4a
-            self.record_launch_flags(&session.id, launch);
+            let mut session = self.spawn_acp(launch)?; // V2-4a
+            session.read_only |= self.record_launch_flags(&session.id, launch);
             return Ok(session);
         }
         if self.entries.values().filter(|e| e.pty.is_some()).count() >= 32 {
             return Err("maximum 32 retained PTYs; close an exited session first".into());
         }
         let restored = self.resume_gate(&launch.start, &launch.project)?;
-        let session = self.spawn(
+        let mut session = self.spawn(
             &launch.id,
             &launch.project,
             &launch.cwd,
@@ -241,7 +241,7 @@ impl Sessions {
             launch.codex_asked.as_ref(),
             launch.readonly_sandbox.as_ref(),
         )?;
-        self.record_launch_flags(&session.id, launch);
+        session.read_only |= self.record_launch_flags(&session.id, launch);
         if let Some(entry) = self.entries.get_mut(&session.id) {
             if let Some(Ok(key)) = &launch.checkout_key {
                 entry.checkout_key = Some(key.clone());
@@ -263,10 +263,10 @@ impl Sessions {
         }
         Ok(session)
     }
-    pub(super) fn record_launch_flags(&mut self, id: &str, launch: &Launch) {
-        if launch.read_only
-            || crate::caps::launched_read_only(launch.start.kind, &launch.start.args)
-        {
+    pub(super) fn record_launch_flags(&mut self, id: &str, launch: &Launch) -> bool {
+        let ro = launch.read_only
+            || crate::caps::launched_read_only(launch.start.kind, &launch.start.args);
+        if ro {
             self.grants.read_only.insert(id.to_string());
             // R2-MF-2: on the row too, so a core restart reattaches (or resumes) it read-only, not as a writer.
             let marked = self.entries.get_mut(id).is_some_and(|e| {
@@ -280,6 +280,7 @@ impl Sessions {
         if launch.keep_open {
             self.grants.keep_open.insert(id.to_string());
         }
+        ro
     }
 }
 // v1a-33: how long a new session's folder probe may take before the session reads as blocked. macOS file access

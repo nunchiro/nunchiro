@@ -426,3 +426,211 @@ fn r2_mf3_acp_resume_takes_the_seats() {
     drop(core);
     let _ = fs::remove_dir_all(home);
 }
+
+/// R3-MF-1: resuming an unseated read-only Claude session without `--read-only` restores
+/// `--disallowedTools`, and resuming a read-only Codex session with writable sandbox flags is
+/// refused (never spawning a writable process marked `read_only = true`).
+#[test]
+fn r3_mf1_unseated_readonly_resume_restores_claude_and_refuses_writable_codex() {
+    let home = scratch("r3mf1");
+    let repo = repo_in(&home);
+    let mut core = Sessions::open(&home).unwrap();
+    let claude_id = cat_as(&mut core, &repo, AgentKind::Claude);
+    {
+        let e = core.entries.get_mut(&claude_id).unwrap();
+        e.read_only = true;
+        e.meta.read_only = true;
+        e.meta.agent_session_id = Some("conv-r3-claude".into());
+        e.meta.state = SessionState::Exited;
+    }
+    let start_claude = StartSession {
+        account: None,
+        kind: AgentKind::Claude,
+        project: repo.clone(),
+        worktree: false,
+        label: String::new(),
+        args: vec![],
+        model: None,
+        effort: None,
+        resume: Some("conv-r3-claude".into()),
+    };
+    let mut launch = core.launch(start_claude.clone());
+    assert!(launch.read_only);
+    launch.take_no_mcp_arg();
+    assert!(
+        crate::caps::launched_read_only(AgentKind::Claude, &launch.start.args),
+        "R3-MF-1: inherited read_only Claude resume dropped --disallowedTools: {:?}",
+        launch.start.args
+    );
+    let restored = core.resume_gate(&start_claude, &repo).unwrap();
+    let effective = restored.as_ref().unwrap_or(&start_claude);
+    assert!(
+        crate::caps::launched_read_only(AgentKind::Claude, &effective.args),
+        "R3-MF-1: resume_gate did not restore --disallowedTools for unseated read-only Claude: {:?}",
+        effective.args
+    );
+
+    let codex_id = cat_as(&mut core, &repo, AgentKind::Codex);
+    {
+        let e = core.entries.get_mut(&codex_id).unwrap();
+        e.read_only = true;
+        e.meta.read_only = true;
+        e.meta.agent_session_id = Some("conv-r3-codex".into());
+        e.meta.state = SessionState::Exited;
+    }
+    for bad in [
+        vec!["--sandbox".into(), "workspace-write".into()],
+        vec!["--full-auto".into()],
+    ] {
+        let start_codex = StartSession {
+            account: None,
+            kind: AgentKind::Codex,
+            project: repo.clone(),
+            worktree: false,
+            label: String::new(),
+            args: bad.clone(),
+            model: None,
+            effort: None,
+            resume: Some("conv-r3-codex".into()),
+        };
+        let err = core
+            .resume_gate(&start_codex, &repo)
+            .expect_err(&format!("R3-MF-1: writable Codex resume {bad:?} allowed"));
+        assert!(
+            err.contains("writable sandbox"),
+            "unexpected Codex refusal: {err}"
+        );
+    }
+    let _ = core.handle(Request::Stop);
+    drop(core);
+    let _ = fs::remove_dir_all(home);
+}
+
+/// R3-MF-2: `seat_read_only` consumes the `STAFFED` note even when the planned reader is already
+/// `launched_read_only`, so a later hand-started writable Codex with the same label cannot steal it.
+#[test]
+fn r3_mf2_seat_read_only_consumes_staffed_note_before_short_circuit() {
+    let home = scratch("r3mf2");
+    let repo = repo_in(&home);
+    let mut core = Sessions::open(&home).unwrap();
+    let ledger = crate::ledger::Ledger::open(&home);
+    let (task, _) = ledger.make(&repo, None, "Review", &[], false, 1).unwrap();
+    let lead = cat_as(&mut core, &repo, AgentKind::Claude);
+    let now = queue::now_ms();
+    let label = "Codex reviewer · Review";
+    crate::ledger::staffed(&task.id, label, vec![], now, Some(&lead));
+
+    let r1 = cat_as(&mut core, &repo, AgentKind::Codex);
+    {
+        let e = core.entries.get_mut(&r1).unwrap();
+        e.read_only = true;
+        e.meta.read_only = true;
+        e.args = Some(vec![]);
+    }
+    assert!(core.seat_read_only(&task, &r1, label, now, Some(&lead)));
+
+    let w2 = cat_as(&mut core, &repo, AgentKind::Codex);
+    core.entries.get_mut(&w2).unwrap().args = Some(vec![]);
+    assert!(
+        !core.seat_read_only(&task, &w2, label, now, Some(&lead)),
+        "R3-MF-2: leftover STAFFED note turned writable Codex w2 read-only"
+    );
+    let _ = core.handle(Request::Stop);
+    drop(core);
+    let _ = fs::remove_dir_all(home);
+}
+
+/// R3-SF-1: writer-gate `live` closures treat a prior seat as live while its ACP resume is loading.
+#[test]
+fn r3_sf1_writer_gates_treat_acp_loading_prior_as_live() {
+    let home = scratch("r3sf1");
+    let repo = repo_in(&home);
+    let wt1 = home.join("wt1");
+    let wt2 = home.join("wt2");
+    fs::create_dir_all(&wt1).unwrap();
+    fs::create_dir_all(&wt2).unwrap();
+    let mut core = Sessions::open(&home).unwrap();
+    let ledger = crate::ledger::Ledger::open(&home);
+    let old = cat_as(&mut core, &wt1, AgentKind::Acp);
+    let task = ledger.worktree_made(&repo, &old, &wt1, "Multi", 1).unwrap();
+    let _ = ledger.worktree_made(&repo, &old, &wt2, "Multi", 1).unwrap();
+    ledger
+        .seat_with_write(
+            &task.id,
+            &old,
+            "Builder",
+            Some(&wt1),
+            2,
+            &|_| false,
+            true,
+            None,
+        )
+        .unwrap();
+    core.entries.get_mut(&old).unwrap().meta.state = SessionState::Exited;
+    let loading = cat_as(&mut core, &wt1, AgentKind::Acp);
+    core.acp_loading.insert(loading, vec![old]);
+
+    let child = cat_as(&mut core, &wt2, AgentKind::Claude);
+    let child_session = core.entries[&child].meta.clone();
+    let res = core
+        .seat_child(&ledger, &wt2, &child_session, false)
+        .expect("wt2 is in task");
+    assert!(
+        res.is_err(),
+        "R3-SF-1: seat_child allowed a second writer while ACP resume was loading"
+    );
+    let _ = core.handle(Request::Stop);
+    drop(core);
+    let _ = fs::remove_dir_all(home);
+}
+
+/// R3-NIT-1: `close_write` rejects `BoardPut` with a nonexistent `session_id` before the guard can
+/// close the linked ledger item.
+#[test]
+fn r3_nit1_close_write_rejects_missing_board_put_session_id() {
+    let home = scratch("r3nit1");
+    let repo = repo_in(&home);
+    let mut core = Sessions::open(&home).unwrap();
+    let lead = cat_as(&mut core, &repo, AgentKind::Claude);
+    let snap = core.snapshot_sessions();
+    let put_create = Request::BoardPut {
+        id: None,
+        title: "Card".into(),
+        note: String::new(),
+        session_id: Some(lead.clone()),
+        column: None,
+    };
+    let Ok(Reply::BoardSnapshot { board }) = crate::board::rights::serve(
+        &home,
+        &snap,
+        crate::board::rights::Writer::Owner,
+        put_create,
+    ) else {
+        panic!("expected BoardSnapshot response");
+    };
+    let card_id = board
+        .cards
+        .iter()
+        .find(|c| c["source"] == "manual")
+        .and_then(|c| c["id"].as_str())
+        .unwrap()
+        .to_string();
+    let bad_done = Request::BoardPut {
+        id: Some(card_id),
+        title: "Card".into(),
+        note: String::new(),
+        session_id: Some("nonexistent-session".into()),
+        column: Some("done".into()),
+    };
+    let err = match crate::board::rights::close_write(&home, &snap, &lead, &bad_done) {
+        Err(e) => e,
+        Ok(_) => panic!("R3-NIT-1: close_write accepted nonexistent session_id on BoardPut"),
+    };
+    assert!(
+        err.contains("linked board session not found"),
+        "unexpected error: {err}"
+    );
+    let _ = core.handle(Request::Stop);
+    drop(core);
+    let _ = fs::remove_dir_all(home);
+}

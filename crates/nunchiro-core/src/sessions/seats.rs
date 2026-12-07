@@ -61,10 +61,10 @@ impl Sessions {
         let Some(e) = self.entries.get(id) else {
             return false;
         };
-        self.launched_read_only(id)
-            || e.args.as_deref().is_some_and(|args| {
-                crate::ledger::take_staffed(&task.id, label, e.meta.kind, args, now, by)
-            })
+        let staffed = e.args.as_deref().is_some_and(|args| {
+            crate::ledger::take_staffed(&task.id, label, e.meta.kind, args, now, by)
+        });
+        staffed || self.launched_read_only(id)
     }
     /// MF-2 (K4): the checkout key of every live agent that writes, but `except` (the session being seated, or the runs
     /// a resume continues). A writer whose key was never read counts by its folder, compared as a path. No `git` here.

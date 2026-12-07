@@ -689,9 +689,14 @@ pub(crate) fn close_write(
             session_id,
             column: Some(column),
         } => {
-            // R2-NIT-1: a card text `serve` refuses after the guard would still have closed the ledger item.
+            // R2-NIT-1 / R3-NIT-1: reject malformed text or unknown session_id before guard closes ledger.
             check_text(request)?;
             super::validate_text(title, note)?;
+            if let Some(sid) = session_id
+                && !sessions.iter().any(|s| s.id == *sid)
+            {
+                return Err("linked board session not found".into());
+            }
             let Some(card) = find("manual", id) else {
                 return Ok(None);
             };

@@ -28,7 +28,14 @@ impl Sessions {
         }
         let prior = self.prior_runs(start, project);
         let ledger = crate::ledger::Ledger::open(&self.home);
-        let held = ledger.seats_read_only(&prior);
+        let held =
+            prior.iter().any(|id| self.launched_read_only(id)) || ledger.seats_read_only(&prior);
+        if held
+            && start.kind == AgentKind::Codex
+            && !crate::caps::codex_sandbox_stays_read_only(&start.args)
+        {
+            return Err("read-only session cannot use writable sandbox flags".into());
+        }
         // First, as `caps::launched_read_only` reads them (Codex has none: its seat stays read-only by its earlier seats).
         let back = crate::caps::read_only_args(start.kind);
         let put_back =
@@ -39,7 +46,7 @@ impl Sessions {
         });
         let resumed = restored.as_ref().unwrap_or(start);
         let read_only = held || crate::caps::launched_read_only(resumed.kind, &resumed.args);
-        let live = |s: &str| self.entries.get(s).is_some_and(|e| e.agent_live());
+        let live = |s: &str| self.seat_now(s).live;
         if let Err(e) = ledger.resume_free(&prior, &live, read_only) {
             self.writer_refused(project, &e);
             return Err(e);
@@ -65,6 +72,7 @@ impl Sessions {
     ) -> Result<(), String> {
         let ledger = crate::ledger::Ledger::open(&self.home);
         let read_only = crate::caps::launched_read_only(start.kind, &start.args)
+            || prior.iter().any(|p| self.launched_read_only(p))
             || ledger.seats_read_only(prior);
         ledger.reseat(prior, id, read_only)
     }

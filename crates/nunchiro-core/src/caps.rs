@@ -431,7 +431,7 @@ pub fn launched_read_only(kind: AgentKind, args: &[String]) -> bool {
 /// preset (`--full-auto`, `--yolo`, `--approve-for-me`, the bypass flag). Every one must be read-only, not only the last
 /// as this reads it: a value of another flag (`-m -sread-only`) would look like a sandbox word here and not to Codex.
 /// Any other word naming the sandbox, or a flag where a value belongs, counts as a writer too.
-fn codex_sandbox_stays_read_only(args: &[String]) -> bool {
+pub(crate) fn codex_sandbox_stays_read_only(args: &[String]) -> bool {
     let read_only = |v: &str| v.trim().trim_matches(['"', '\'']) == "read-only";
     let mut words = args.iter().take_while(|a| *a != "--");
     while let Some(arg) = words.next() {

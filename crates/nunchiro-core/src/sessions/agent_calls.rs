@@ -560,14 +560,14 @@ impl Sessions {
     }
     /// A child started in a task's worktree takes its seat on that task, with the bot and model family the core knows
     /// it as (`team::track`), in one write; none when no task uses the folder.
-    fn seat_child(
+    pub(super) fn seat_child(
         &self,
         ledger: &crate::ledger::Ledger,
         cwd: &Path,
         child: &Session,
         read_only: bool,
     ) -> Option<Result<crate::ledger::Task, String>> {
-        let live = |s: &str| self.entries.get(s).is_some_and(|e| e.agent_live());
+        let live = |s: &str| self.seat_now(s).live;
         let t = ledger.of_worktree(cwd)?;
         let (now, label, known) = (queue::now_ms(), &child.label, self.seat_bot(&child.id));
         Some(ledger.seat_with_write(
@@ -611,9 +611,7 @@ impl Sessions {
             }
         };
         let prior = self.prior_runs(&launch.start, &launch.project);
-        let live = |s: &str| {
-            !prior.iter().any(|p| p == s) && self.entries.get(s).is_some_and(|e| e.agent_live())
-        };
+        let live = |s: &str| !prior.iter().any(|p| p == s) && self.seat_now(s).live;
         let seat_keys = self.live_writer_keys(&prior);
         let res = crate::ledger::check_checkout_conflict(
             all,
@@ -651,7 +649,7 @@ impl Sessions {
         let Some((task, cwd)) = in_task else {
             return Ok(read_only);
         };
-        let live = |s: &str| self.entries.get(s).is_some_and(|e| e.agent_live());
+        let live = |s: &str| self.seat_now(s).live;
         if !read_only {
             let free = ledger.writer_free(cwd, live);
             if let Err(e) = free {

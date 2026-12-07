@@ -19,5 +19,6 @@
   "--follows {}: name an earlier seat of task {} other than this one": "cli: agent start/task assign --follows validation; the window never sends --follows (MF-3)",
   "--follows {}: that seat still runs (or its state is unknown); stop it first": "cli: agent start/task assign --follows refusal while the followed seat is live or lost (MF-3)",
   "session {} already follows another seat": "cli: task assign --follows refusal when the seat already records another predecessor (MF-3)",
-  "checkout_unresolved: {} was not read before the start": "guard: K4 fail-closed refusal when a writer start reached the registry without its checkout key read off-lock (MF-2)"
+  "checkout_unresolved: {} was not read before the start": "guard: K4 fail-closed refusal when a writer start reached the registry without its checkout key read off-lock (MF-2)",
+  "read-only session cannot use writable sandbox flags": "guard: K4/K5 refusal when a read-only Codex start or resume passes writable sandbox flags (R3-MF-1)"
 }

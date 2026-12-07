@@ -34,9 +34,36 @@ fn spawn_core(tag: &str) -> (home::ServeGuard, std::path::PathBuf) {
     (guard, proj)
 }
 
+fn spawn_core_with_fake_claude(tag: &str) -> (home::ServeGuard, std::path::PathBuf) {
+    let h = home::short(tag);
+    let proj = h.join("proj");
+    let bin_dir = h.join("fakebin");
+    fs::create_dir_all(&proj).unwrap();
+    fs::create_dir_all(&bin_dir).unwrap();
+    let proj = fs::canonicalize(&proj).unwrap();
+    let fake_claude = bin_dir.join("claude");
+    fs::write(
+        &fake_claude,
+        "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"2.1.76 (Claude Code)\"; exit 0; fi\nstty raw -echo 2>/dev/null || true\ni=0; while [ ! -f \"$NUNCHIRO_HOME/stop\" ] && [ $i -lt 1200 ]; do sleep 0.05; i=$((i+1)); done\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&fake_claude, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let path_env = format!(
+        "{}:{}",
+        bin_dir.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let guard = home::spawn_serve(&h, &[("PATH", &path_env)]);
+    (guard, proj)
+}
+
 #[test]
 fn task_cli_m2_item_ops_and_redaction() {
-    let (guard, proj) = spawn_core("m2ops");
+    let (guard, proj) = spawn_core_with_fake_claude("m2ops");
     let h = &guard.home;
     let p = proj.to_str().unwrap();
     let secret = format!("{}{}", "sk-ant-", "api03-CLISECRET0123456789abcdef");
@@ -96,9 +123,9 @@ fn task_cli_m2_item_ops_and_redaction() {
     );
     ok_cli(h, &["task", "unlink", "t2", "2", "--project", p]);
 
-    // 3. task settle (redacts secrets)
+    // 3. task settle (redacts secrets + idempotent by --request)
     let note = format!("done with {secret}");
-    ok_cli(
+    let settled1: Value = serde_json::from_str(&ok_cli(
         h,
         &[
             "task",
@@ -108,9 +135,57 @@ fn task_cli_m2_item_ops_and_redaction() {
             "done",
             "--note",
             &note,
+            "--request",
+            "req-settle-cli-1",
+            "--project",
+            p,
+            "--json",
+        ],
+    ))
+    .unwrap();
+    let settled2: Value = serde_json::from_str(&ok_cli(
+        h,
+        &[
+            "task",
+            "settle",
+            "t2",
+            "--outcome",
+            "done",
+            "--note",
+            "retry note",
+            "--request",
+            "req-settle-cli-1",
+            "--project",
+            p,
+            "--json",
+        ],
+    ))
+    .unwrap();
+    assert_eq!(settled1["tasks"][0]["seq"], settled2["tasks"][0]["seq"]);
+    assert_eq!(
+        settled1["tasks"][0]["signal"]["at"],
+        settled2["tasks"][0]["signal"]["at"]
+    );
+    // Unsupported ops refuse --request cleanly.
+    let (bad_req_ok, _, bad_req_err) = cli(
+        h,
+        &[
+            "task",
+            "wait",
+            "t2",
+            "--on",
+            "other",
+            "--note",
+            "ci",
+            "--request",
+            "req-bad",
             "--project",
             p,
         ],
+    );
+    assert!(
+        !bad_req_ok && bad_req_err.contains("--request"),
+        "{bad_req_err}"
     );
 
     // 4. task wait / resume (redacts secrets)
@@ -216,7 +291,42 @@ fn task_cli_m2_item_ops_and_redaction() {
     .unwrap();
     assert_eq!(taken["tasks"][0]["custody"]["holder"], "owner");
     assert_eq!(taken["tasks"][0]["next_actor"], "owner");
-    ok_cli(h, &["task", "hand", "t2", "--to", "new", "--project", p]);
+    let handed: Value = serde_json::from_str(&ok_cli(
+        h,
+        &[
+            "task",
+            "hand",
+            "t2",
+            "--to",
+            "new",
+            "--project",
+            p,
+            "--json",
+        ],
+    ))
+    .unwrap();
+    let handed_sid = handed["tasks"][0]["custody"]["by"]
+        .as_str()
+        .expect("hand --to new records started seat id");
+    assert_ne!(handed_sid, "new");
+    assert!(
+        handed["tasks"][0]["seats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["session"] == handed_sid && s["writes"] == true),
+        "hand --to new must start and seat a new writing seat"
+    );
+    assert!(
+        handed["tasks"][0]["lead"].is_null(),
+        "hand --to new must not write a bare session id into Task.lead"
+    );
+    let _ = fs::write(h.join("stop"), "");
+    let _ = Command::new(env!("CARGO_BIN_EXE_nunchiro"))
+        .args(["session", "close", handed_sid])
+        .env("NUNCHIRO_HOME", h)
+        .env_remove("NUNCHIRO_TOKEN")
+        .output();
     let prof = ok_cli(h, &["task", "profile", "unattended", "--project", p]);
     assert!(prof.contains("Profile: unattended."), "{prof}");
 
@@ -286,12 +396,42 @@ fn agent_start_additive_item_read_only_follows_and_keep_open_flags() {
     assert_eq!(task["workers"][0]["root"], "prev-seat");
     assert_eq!(task["workers"][0]["current"], sid);
 
+    // Post-start assign failure must report the started session id so the caller never loses track of it.
+    let (bad_ok, _, bad_err) = cli(
+        h,
+        &[
+            "agent",
+            "start",
+            "orphan-check",
+            "--kind",
+            "shell",
+            "--project",
+            p,
+            "--item",
+            "t999",
+            "--",
+            sh,
+        ],
+    );
+    assert!(!bad_ok, "assigning to nonexistent item t999 must fail");
+    assert!(
+        bad_err.contains("started session ") && bad_err.contains("orphan-check"),
+        "post-start assign error must include started session id and label: {bad_err}"
+    );
+    let orphan_id = bad_err
+        .split("started session ")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .expect("session id in error");
+
     let _ = fs::write(h.join("stop"), "");
-    let _ = Command::new(env!("CARGO_BIN_EXE_nunchiro"))
-        .args(["session", "close", sid])
-        .env("NUNCHIRO_HOME", h)
-        .env_remove("NUNCHIRO_TOKEN")
-        .output();
+    for close_id in [sid, orphan_id] {
+        let _ = Command::new(env!("CARGO_BIN_EXE_nunchiro"))
+            .args(["session", "close", close_id])
+            .env("NUNCHIRO_HOME", h)
+            .env_remove("NUNCHIRO_TOKEN")
+            .output();
+    }
 }
 
 #[test]

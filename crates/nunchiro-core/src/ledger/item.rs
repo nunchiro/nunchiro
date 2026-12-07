@@ -286,6 +286,9 @@ pub struct Signal {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
     pub at: u64,
+    /// Optional idempotency token passed via `task settle --request <id>` (§3.7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
 }
 
 impl Signal {
@@ -303,6 +306,7 @@ impl Signal {
             revision,
             note: redact::sanitize_line(note, SIGNAL_NOTE_MAX),
             at,
+            request_id: None,
         }
     }
 }

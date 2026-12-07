@@ -435,6 +435,14 @@ const SITES: &[(&str, &str, Site)] = &[
         Own("the window's Start: the owner's own launch"),
     ),
     (
+        "ledger/item_ops.rs",
+        r#"sessions.launch(start).with_folder(folder.clone())"#,
+        In(StaffedSeat {
+            writes: true,
+            edits: false,
+        }),
+    ),
+    (
         "ledger/review.rs",
         r#"let start = crate::api::StartSession {"#,
         In(READ_ONLY_SEAT),

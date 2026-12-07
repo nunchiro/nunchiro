@@ -213,7 +213,7 @@ pub(crate) fn serve_item_op(
     }
 }
 
-/// `task new` with additive `--parent`, `--ref`, `--request` (idempotent by `request_id` per place).
+/// `task new` with additive `--parent`, `--ref`, `--request` (atomically idempotent by `request_id` per place).
 pub(crate) fn create_task(
     ledger: &Ledger,
     who: &Who,
@@ -229,62 +229,25 @@ pub(crate) fn create_task(
         .as_deref()
         .ok_or("name the project with --project")?;
     let params = ask.item.as_ref();
-    let req_id = params
-        .and_then(|p| p.request_id.as_deref())
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    if let Some(req_id) = req_id
-        && let Some(existing) = ledger
-            .list()?
-            .into_iter()
-            .find(|t| t.place == place && t.request_id.as_deref() == Some(req_id))
-    {
-        return Ok(vec![existing]);
-    }
-    let parent = params
-        .and_then(|p| p.parent.as_deref())
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    if let Some(pid) = parent {
-        let all = ledger.list()?;
-        if !all
-            .iter()
-            .any(|t| t.id == pid && t.place == place && t.closed.is_none())
-        {
-            return Err(format!("no open parent task {pid} in this place"));
-        }
-    }
     let ref_link = match params.and_then(|p| p.reference.as_deref()) {
         Some(r) => Some(parse_ref_link(r)?),
         None => None,
     };
-    ledger.check_new_after(place, &ask.after)?;
-    let (mut task, created) = ledger.make(
+    let (task, _) = ledger.make_item(
         place,
         who.lead.as_deref(),
         &ask.text,
         &ask.accept,
         false,
+        Some(NewItem {
+            parent: params.and_then(|p| p.parent.as_deref()),
+            ref_link,
+            request_id: params.and_then(|p| p.request_id.as_deref()),
+            after: &ask.after,
+            orderer,
+        }),
         now,
     )?;
-    if created && (parent.is_some() || ref_link.is_some() || req_id.is_some()) {
-        task = ledger.change_task_with_wakes(&task.id, |t, _| {
-            if let Some(pid) = parent {
-                t.parent = Some(pid.into());
-            }
-            if let Some(rid) = req_id {
-                t.request_id = Some(rid.into());
-            }
-            if let Some(link) = ref_link.clone() {
-                t.add_link(link)?;
-            }
-            t.updated = now;
-            Ok(true)
-        })?;
-    }
-    if !ask.after.is_empty() {
-        task = ledger.set_after(&task.id, &ask.after, orderer, now)?;
-    }
     Ok(vec![task])
 }
 
@@ -493,11 +456,18 @@ fn op_settle(
         .as_ref()
         .and_then(|p| p.outcome)
         .ok_or("settle requires --outcome done|failed|blocked")?;
+    let req_id = ask
+        .item
+        .as_ref()
+        .and_then(|p| p.request_id.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let rev = (!task.worktrees.is_empty())
         .then(|| revision_of(&task))
         .flatten();
     let by = who.session.clone().unwrap_or_else(|| "user".into());
-    let signal = Signal::new(&by, outcome, rev, &ask.text, now);
+    let mut signal = Signal::new(&by, outcome, rev, &ask.text, now);
+    signal.request_id = req_id.map(String::from);
     let outcome_word = match outcome {
         SignalOutcome::Done => "done",
         SignalOutcome::Failed => "failed",
@@ -505,6 +475,11 @@ fn op_settle(
     };
     let wake_to = wake_target(registry, &task, who.session.as_deref());
     let updated = ledger.change_task_with_wakes(&task.id, |t, owed| {
+        if let Some(rid) = req_id
+            && t.signal.as_ref().and_then(|s| s.request_id.as_deref()) == Some(rid)
+        {
+            return Ok(false);
+        }
         let note_part = if signal.note.is_empty() {
             String::new()
         } else {
@@ -783,6 +758,13 @@ fn op_take(
     reply_task(registry, home, updated)
 }
 
+struct HandTarget {
+    new_lead: Option<String>,
+    wake_to: String,
+    by_label: String,
+    new_seat: Option<Seat>,
+}
+
 fn op_hand(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,
     home: &Path,
@@ -804,35 +786,36 @@ fn op_hand(
         .and_then(|p| p.to.as_deref())
         .or_else(|| (!ask.text.trim().is_empty()).then_some(ask.text.trim()))
         .ok_or("hand requires --to <seat>|<teammate>|new")?;
-    let (new_lead, wake_to, by_label) = resolve_hand_target(registry, home, &task, target)?;
+    let resolved = resolve_hand_target(registry, home, &task, target, ask, now)?;
     let links_summary = format_links_brief(&task.links);
     let updated = ledger.change_task_with_wakes(&task.id, |t, owed| {
+        if let Some(seat) = &resolved.new_seat {
+            t.seats.push(seat.clone());
+        }
         t.custody = Custody {
             holder: CustodyHolder::Agent,
             since: now,
-            by: by_label.clone(),
+            by: resolved.by_label.clone(),
         };
-        if let Some(lead) = &new_lead {
+        if let Some(lead) = &resolved.new_lead {
             t.lead = Some(lead.clone());
         }
         t.updated = now;
         t.bump_seq();
-        if let Some(to) = &wake_to {
-            let line = if links_summary.is_empty() {
-                format!("The owner handed task {} ({}) to you.", t.id, t.title)
-            } else {
-                format!(
-                    "The owner handed task {} ({}) to you. Links: {links_summary}",
-                    t.id, t.title
-                )
-            };
-            owed.push(OwedWake {
-                id: format!("hand-{}-{}", t.id, t.seq),
-                to: to.clone(),
-                line: redact::redact_secrets(&line),
-                at: now,
-            });
-        }
+        let line = if links_summary.is_empty() {
+            format!("The owner handed task {} ({}) to you.", t.id, t.title)
+        } else {
+            format!(
+                "The owner handed task {} ({}) to you. Links: {links_summary}",
+                t.id, t.title
+            )
+        };
+        owed.push(OwedWake {
+            id: format!("hand-{}-{}", t.id, t.seq),
+            to: resolved.wake_to.clone(),
+            line: redact::redact_secrets(&line),
+            at: now,
+        });
         Ok(true)
     })?;
     reply_task(registry, home, updated)
@@ -843,9 +826,11 @@ fn resolve_hand_target(
     home: &Path,
     task: &Task,
     target: &str,
-) -> Result<(Option<String>, Option<String>, String), String> {
+    ask: &TaskAsk,
+    now: u64,
+) -> Result<HandTarget, String> {
     if target == "new" {
-        return Ok((None, None, "new".into()));
+        return start_hand_seat(registry, home, task, ask, now);
     }
     let team = crate::team::Team::open(home);
     let place_proj = team.place(&task.place);
@@ -859,21 +844,99 @@ fn resolve_hand_target(
             .ok()
             .and_then(|s| s.seat_of(&mate.id))
             .unwrap_or_else(|| mate.id.clone());
-        return Ok((Some(mate.id.clone()), Some(seat), mate.id));
+        return Ok(HandTarget {
+            new_lead: Some(mate.id.clone()),
+            wake_to: seat,
+            by_label: mate.id,
+            new_seat: None,
+        });
     }
     let sessions = registry
         .lock()
         .map_err(|_| "session registry unavailable".to_string())?;
     if let Some(sid) = sessions.resolve_seat_in_place(target, &task.place) {
-        let lead_key = sessions
-            .seat_bot(&sid)
-            .and_then(|(bot, _)| bot)
-            .unwrap_or_else(|| sid.clone());
-        return Ok((Some(lead_key), Some(sid.clone()), sid));
+        // Task.lead is strictly a teammate id (ledger/item.rs:26); never write a bare session id there.
+        let lead_key = sessions.seat_bot(&sid).and_then(|(bot, _)| bot);
+        return Ok(HandTarget {
+            new_lead: lead_key,
+            wake_to: sid.clone(),
+            by_label: sid,
+            new_seat: None,
+        });
     }
     Err(format!(
         "unknown hand target {target:?}: name a live seat, a teammate, or new"
     ))
+}
+
+/// Starts a fresh writing Builder seat in the item's place/worktree for `task hand --to new` (§3.6),
+/// using the Builder role's default kind (or `--kind` if specified) and place seat permissions.
+fn start_hand_seat(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    task: &Task,
+    ask: &TaskAsk,
+    now: u64,
+) -> Result<HandTarget, String> {
+    let reply = staff_plan(
+        registry,
+        home,
+        task,
+        "Builder",
+        task.worktrees.first().cloned(),
+        ask.level,
+        ask.effort.clone(),
+        ask.account.clone(),
+        ask.item.as_ref().and_then(|p| p.kind),
+        None,
+    )?;
+    let crate::api::Reply::Staff {
+        folder,
+        session: start,
+        level,
+        ..
+    } = reply
+    else {
+        return Err("no seat to start".into());
+    };
+    let launch = {
+        let sessions = registry
+            .lock()
+            .map_err(|_| "session registry unavailable".to_string())?;
+        sessions.launch(start).with_folder(folder.clone())
+    };
+    let mut prepared = launch.prepare()?;
+    let (session, known) = {
+        let mut sessions = registry
+            .lock()
+            .map_err(|_| "session registry unavailable".to_string())?;
+        let session = sessions.start(&prepared)?;
+        prepared.committed = true;
+        let _ = sessions.seated(&session.id, level);
+        let known = sessions.seat_bot(&session.id);
+        (session, known)
+    };
+    let seat = Seat {
+        session: session.id.clone(),
+        name: session.label.clone(),
+        role: "builder".into(),
+        writes: true,
+        briefed: true,
+        worktree: folder,
+        at: now,
+        bot: known.as_ref().and_then(|k| k.0.clone()),
+        family: known.map(|k| k.1),
+        kind: Some(session.kind),
+        follows: None,
+        briefed_by: Some(BriefBy::Owner),
+        keep_open: false,
+    };
+    Ok(HandTarget {
+        new_lead: None,
+        wake_to: session.id.clone(),
+        by_label: session.id,
+        new_seat: Some(seat),
+    })
 }
 
 fn format_links_brief(links: &[Link]) -> String {
@@ -1103,7 +1166,8 @@ pub fn parse_report_signal(status_line: &str) -> Option<(SignalOutcome, String)>
     Some((outcome, note))
 }
 
-/// `REPORT.md` `STATUS: done|failed|blocked` shim (§5.1): records an equivalent redacted `Signal`
+/// `REPORT.md` `STATUS: done|failed|blocked` shim (§5.1): runs off the registry lock inside
+/// `CheckIn::stalled` for writing seats only, recording an equivalent redacted `Signal`
 /// on the seat's open Work Item without disturbing existing `wake.rs` wake lines.
 pub(crate) fn shim_report_signal(
     home: &Path,
@@ -1111,21 +1175,22 @@ pub(crate) fn shim_report_signal(
     seat: &str,
     cwd: &Path,
     since: u64,
+    revision: Option<&str>,
     now: u64,
 ) {
+    if !task.seats.iter().any(|s| s.session == seat && s.writes) {
+        return;
+    }
     let Some(status) = crate::sessions::report_status(cwd, since) else {
         return;
     };
     let Some((outcome, note)) = parse_report_signal(&status) else {
         return;
     };
-    let rev = (!task.worktrees.is_empty())
-        .then(|| revision_of(task))
-        .flatten();
-    let signal = Signal::new(seat, outcome, rev, &note, now);
+    let signal = Signal::new(seat, outcome, revision.map(String::from), &note, now);
     let ledger = Ledger::open(home);
     let _ = ledger.change_task_with_wakes(&task.id, |t, _| {
-        if t.closed.is_some() {
+        if t.closed.is_some() || !t.seats.iter().any(|s| s.session == seat && s.writes) {
             return Ok(false);
         }
         if let Some(prev) = &t.signal

@@ -13,7 +13,7 @@ nunchiro task promise|waiting \"<what>\" --who \"<name>\" [--due YYYY-MM-DD] (th
 nunchiro task loop-close <id> [\"<why>\"] (the Home lead: asks the user on a card to close it; the user's own shell closes it at once)\n\
 nunchiro task attach <id> --path <worktree> | assign <id> <session>\n\
 nunchiro task staff <id> <role> [--path <worktree>] [--prompt \"<first words>\"] [--level light|standard|deep] [--effort <effort>] [--account <label>] (starts a seat of that role; --account: the lead's own account or the place's)\n\
-nunchiro task settle [<id>] --outcome done|failed|blocked [--note \"<one line>\"] (records an explicit outcome signal on the item)\n\
+nunchiro task settle [<id>] --outcome done|failed|blocked [--note \"<one line>\"] [--request <id>] (records an explicit outcome signal on the item)\n\
 nunchiro task review <id> [--kind claude|codex|acp:<name>] [--level light|standard|deep] [--note \"<author claim>\"] (starts an independent core-briefed read-only review seat)\n\
 nunchiro task wait <id> --on pr:<n>|item:<id>|until:<time>|other --note \"<1..200 chars>\" (marks the item waiting on an external event)\n\
 nunchiro task resume <id> (clears the open wait on the item)\n\
@@ -213,6 +213,9 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     let list = matches!(operation.as_str(), "list" | "list-all");
     let goal = operation == "goal";
     let show = operation == "show" || package.is_some();
+    if operation != "new" && request_id.is_some() {
+        return Err("--request is only supported on task new and task settle".into());
+    }
     let item = super::task_m2::new_item_params(parent, reference, request_id)?;
     super::ensure_core(home)?;
     let reply = super::call(

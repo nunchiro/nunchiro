@@ -75,6 +75,9 @@ fn parse_m2_flags(args: &[String]) -> Result<M2Parsed, String> {
 pub fn parse_m2_task(args: &[String]) -> Result<(Request, bool), String> {
     let op = args.first().map(String::as_str).unwrap_or("");
     let mut p = parse_m2_flags(&args[1..])?;
+    if op != "settle" && p.params.request_id.is_some() {
+        return Err("--request is only supported on task new and task settle".into());
+    }
     let mut plain = p.plain.into_iter();
     match op {
         "settle" => {
@@ -321,5 +324,31 @@ mod tests {
         assert!(parse_m2_task(&args(&["answer", "t3", "yes"])).is_err());
         assert!(parse_m2_task(&args(&["hand", "t3"])).is_err());
         assert!(parse_m2_task(&args(&["unlink", "t3", "0"])).is_err());
+        assert!(
+            parse_m2_task(&args(&[
+                "wait",
+                "t3",
+                "--on",
+                "other",
+                "--note",
+                "ci",
+                "--request",
+                "r1",
+            ]))
+            .is_err()
+        );
+        let (req, _) = parse_m2_task(&args(&[
+            "settle",
+            "t3",
+            "--outcome",
+            "done",
+            "--request",
+            "r1",
+        ]))
+        .unwrap();
+        let Request::Task { item: Some(p), .. } = req else {
+            panic!("expected task");
+        };
+        assert_eq!(p.request_id.as_deref(), Some("r1"));
     }
 }

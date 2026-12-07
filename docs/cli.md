@@ -966,8 +966,8 @@ the role's agent is refused with the list of its labels. A lead may name only it
 user set; any other is refused (ACCOUNTPICK). The printed line and the seat line of `task show` and `task list` name the
 account ("on Opus · high · official", "seat: … (…, running, on official)").
 
-### `nunchiro task settle [<id>] --outcome done|failed|blocked [--note "<one line>"]`
-Records an explicit outcome `Signal` (`done`, `failed`, or `blocked`) on the item (or the calling seat's open item when `<id>` is omitted), redacting secrets from `--note` before writing to `ledger.json`, bumping `seq`, and enqueueing an atomic owed wake. Also exposed as the `task_settle` MCP tool in `nunchiro mcp`.
+### `nunchiro task settle [<id>] --outcome done|failed|blocked [--note "<one line>"] [--request <id>]`
+Records an explicit outcome `Signal` (`done`, `failed`, or `blocked`) on the item (or the calling seat's open item when `<id>` is omitted), redacting secrets from `--note` before writing to `ledger.json`, bumping `seq`, and enqueueing an atomic owed wake. Passing `--request <id>` makes retries idempotent (returning the existing item without bumping `seq` or emitting a duplicate owed wake). Also exposed as the `task_settle` MCP tool in `nunchiro mcp` (with optional `request` parameter).
 
 ### `nunchiro task review <id> [--kind claude|codex|acp:<name>] [--level light|standard|deep] [--note "<author claim>"]`
 Any session in the place (including the writer) or the owner may request an independent review. Starts one read-only seat with `briefed_by = core`, composes the brief from the item record and `~/.nunchiro/skills/orchestration/review.md` (before the built-in copy), fences any writer note inside `<<< >>>` as the author's claim, enforces level floor >= writer's level, and prefers another model family with pre-flight without blocking.
@@ -994,7 +994,7 @@ Removes the 1-based `<n>`th link from the item and bumps `seq`.
 Owner-only. Takes workspace custody of the item (`custody.holder = owner`) and wakes the active writer/coordinator with one fact line.
 
 ### `nunchiro task hand <id> --to <seat>|<teammate>|new`
-Owner-only. Hands workspace custody back to a live seat, teammate, or `new`, preserving links, history, and status and waking the receiver with the item's links.
+Owner-only. Hands workspace custody back to a live seat, teammate, or `new` (which starts a fresh writing Builder seat in the item's place/worktree using the Builder role's default kind), preserving links, history, and status and waking the receiver with the item's links.
 
 ### `nunchiro task profile interactive|unattended|classic --project DIR`
 Owner-only. Persists the place's orchestration profile (`Place.profile`) in `ledger.json` (`interactive` clears the override).

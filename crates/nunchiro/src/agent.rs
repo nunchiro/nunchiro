@@ -821,7 +821,12 @@ fn start_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
     let reply = super::call(home, req)?;
     if let Reply::Started { ref session } = reply {
         if let Some(ref tid) = item_id {
-            link_started_seat(home, tid, session, &m2)?;
+            link_started_seat(home, tid, session, &m2).map_err(|e| {
+                format!(
+                    "started session {} ({}), but assigning to item {tid} failed: {e}",
+                    session.id, session.label
+                )
+            })?;
         }
         if let Some(text) = m2.prompt {
             super::call(

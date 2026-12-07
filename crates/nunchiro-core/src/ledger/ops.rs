@@ -139,6 +139,15 @@ pub(crate) fn dispatch(
                 after,
                 item,
             };
+            if !matches!(ask.operation.as_str(), "new" | "settle")
+                && ask
+                    .item
+                    .as_ref()
+                    .and_then(|p| p.request_id.as_deref())
+                    .is_some_and(|s| !s.trim().is_empty())
+            {
+                return Err("--request is only supported on task new and task settle".into());
+            }
             if super::item_ops::ITEM_OPS.contains(&ask.operation.as_str()) {
                 return super::item_ops::serve_item_op(registry, caller, ask);
             }
@@ -1142,18 +1151,15 @@ pub(crate) fn serve(
             )?;
             // Look v9 B N-S3-6: the level `staff` opened the seat at, so its rows show the bars and what it runs.
             lock()?.seated(session, ask.level)?;
-            let seated = kept_kind(&ledger, &mut *lock()?, session, seated)?;
-            vec![
-                super::item_ops::stamp_seat_meta(
-                    &ledger,
-                    &task.id,
-                    session,
-                    &who,
-                    &ask,
-                    keep_open_launched,
-                )
-                .unwrap_or(seated),
-            ]
+            let _ = kept_kind(&ledger, &mut *lock()?, session, seated)?;
+            vec![super::item_ops::stamp_seat_meta(
+                &ledger,
+                &task.id,
+                session,
+                &who,
+                &ask,
+                keep_open_launched,
+            )?]
         }
         verdict @ ("pass" | "changes") => {
             // The task is named, or it is the one the calling seat sits on.

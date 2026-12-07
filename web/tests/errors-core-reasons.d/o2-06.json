@@ -31,5 +31,6 @@
   "unknown hand target \"{}\": name a live seat, a teammate, or new": "cli: task hand target resolution refusal; only CLI sends task hand in M2 Phase 1",
   "profile must be interactive, unattended, or classic": "cli: task profile value validation; only CLI sends task profile in M2 Phase 1",
   "an item question takes allow_once or deny": "guard: OwnerAsk::ItemAsk card answer shape guard; the window sends allow_once or deny",
-  "acp review requires acp:<name>": "cli: task review --kind acp:<name> guard when acp agent name is omitted"
+  "acp review requires acp:<name>": "cli: task review --kind acp:<name> guard when acp agent name is omitted",
+  "--request is only supported on task new and task settle": "cli: --request idempotency guard; only CLI/MCP sends --request on task new and task settle"
 }

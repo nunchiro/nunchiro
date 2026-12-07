@@ -230,6 +230,9 @@ impl Launch {
         self.start
             .args
             .retain(|arg| arg != crate::api::READ_ONLY_ARG);
+        // Read-only enforcement (FINAL-SPEC §1.4 & §8.6): Claude receives `--permission-mode plan`,
+        // while Codex/ACP `--read-only` is soft-enforced (tracked via `grants.read_only` for ledger
+        // `writes = false` and K5 verdict authority) until O2-08's Seatbelt probe lands.
         if self.start.args.len() != ro_before {
             self.read_only = true;
             if self.start.kind == AgentKind::Claude

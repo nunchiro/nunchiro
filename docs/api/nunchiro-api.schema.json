@@ -18714,6 +18714,13 @@
         "outcome": {
           "$ref": "#/$defs/SignalOutcome"
         },
+        "request_id": {
+          "description": "Optional idempotency token passed via `task settle --request <id>` (§3.7).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "revision": {
           "type": [
             "string",

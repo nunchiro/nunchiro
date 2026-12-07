@@ -74,7 +74,13 @@ pub fn compose_review_brief(
             match link {
                 Link::Pr { repo, number, .. } => out.push_str(&format!("- pr:{repo}#{number}\n")),
                 Link::File { path } => out.push_str(&format!("- file:{}\n", path.display())),
-                Link::Url { url } => out.push_str(&format!("- {url}\n")),
+                Link::Url { url } => {
+                    let safe = redact::redact_url(url)
+                        .replace(['\r', '\n'], " ")
+                        .replace("<<<", "< < <")
+                        .replace(">>>", "> > >");
+                    out.push_str(&format!("- url (untrusted data): <<< {safe} >>>\n"));
+                }
             }
         }
     }
@@ -219,7 +225,7 @@ fn check_safety_limit(
     under_limit(&all, &task.place, &live, &|l: &str| sessions.seat_of(l))
 }
 
-fn pick_review_kind(
+pub(super) fn pick_review_kind(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,
     home: &Path,
     task: &Task,
@@ -234,14 +240,10 @@ fn pick_review_kind(
     {
         return (kind, None, params.acp_agent.clone());
     }
-    if let Some((picked, same, _)) = reviewer_kind(registry, home, task) {
-        return (picked, Some(same), None);
-    }
-    let default_kind = crate::roles::Roles::open(home)
-        .get("Reviewer")
-        .map(|r| r.kind)
-        .unwrap_or(crate::api::AgentKind::Claude);
-    (default_kind, None, None)
+    // §2.2: `task review` prefers another model family by default (with pre-flight and smooth
+    // same-family fallback), regardless of whether `Place.reviewer_family` is toggled on.
+    let (picked, same, _) = reviewer_kind_prefer_other(registry, home, task);
+    (picked, Some(same), None)
 }
 
 struct ReviewSpec {
@@ -307,6 +309,9 @@ fn launch_review_seat(
     spec: ReviewLaunch,
 ) -> Result<crate::api::Session, String> {
     let in_home = crate::home_lock::in_home(home, &task.place);
+    // Read-only enforcement (FINAL-SPEC §1.4 & §8.6): Claude runs under `--permission-mode plan`;
+    // Codex (`--sandbox read-only` via `seat_args`) and ACP `--read-only` (`READ_ONLY_ARG`) are
+    // soft-enforced until O2-08's Seatbelt probe lands (core records `writes = false` + K5 checks).
     let mut args = if spec.kind == crate::api::AgentKind::Acp {
         let name = spec
             .acp_agent

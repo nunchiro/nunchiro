@@ -387,7 +387,8 @@ fn item_tools() -> Vec<Tool> {
                 json!({
                     "id": {"type": "string", "description": "item id (optional inside a seat session)"},
                     "outcome": {"type": "string", "enum": ["done", "failed", "blocked"]},
-                    "note": {"type": "string", "description": "optional one-line note (redacted before write)"}
+                    "note": {"type": "string", "description": "optional one-line note (redacted before write)"},
+                    "request": {"type": "string", "description": "optional idempotency token for safe retries"}
                 }),
             )
         },
@@ -402,6 +403,7 @@ fn item_tools() -> Vec<Tool> {
             }
             a.extend(["--outcome".into(), text(v, "outcome")?]);
             opt(v, "note", "--note", &mut a);
+            opt(v, "request", "--request", &mut a);
             a.push("--json".into());
             Ok(a)
         },
@@ -613,6 +615,23 @@ mod tests {
         assert_eq!(
             build_all("task_settle", json!({"outcome": "blocked"})).unwrap(),
             ["task", "settle", "--outcome", "blocked", "--json"]
+        );
+        assert_eq!(
+            build_all(
+                "task_settle",
+                json!({"id": "t7", "outcome": "done", "request": "req-99"})
+            )
+            .unwrap(),
+            [
+                "task",
+                "settle",
+                "t7",
+                "--outcome",
+                "done",
+                "--request",
+                "req-99",
+                "--json"
+            ]
         );
         assert!(build("agent_read", json!({})).is_err());
     }

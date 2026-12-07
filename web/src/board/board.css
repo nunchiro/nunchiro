@@ -354,6 +354,28 @@ button.bproj:focus-visible,
 .bdot[data-s='bad'],
 .bdot[data-s='failed'] { background: var(--light-bad, var(--bad)); }
 .bdot[data-s='stale'] { background: var(--light-warn, var(--stale)); }
+.bdot[data-s='wait'] { background: var(--muted); }
+.bwait,
+.bitem-pr,
+.bitem-workers,
+.bitem-rc {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 var(--sp-4);
+  border-radius: var(--r-4);
+  background: var(--tint-1);
+  color: var(--muted);
+  font-size: var(--fs-11);
+  text-decoration: none;
+}
+.bitem-pr { color: var(--text); }
+.bitem-pr:hover { background: var(--tint-2); }
+.bitem-rc[data-pass='true'] { color: var(--ok); }
+.bitem-rc[data-pass='false'] { color: var(--bad); }
 .bcard .btop .bdot {
   width: 4px;
   height: 4px;

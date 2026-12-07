@@ -67,6 +67,14 @@ pub(super) fn raised(columns: &[Column], cards: &[Value]) -> Vec<Decision> {
             let identity = match c["source"].as_str()? {
                 // Look 1117 v12 B N12-S2-1: a lead's task card raises nothing; its merge card is the decision.
                 "manual" if in_column && c["task"].is_null() => format!("manual:{id}"),
+                // O2-07 §3.3: `needs_you` always raises a Decision item; `waiting` NEVER does.
+                "item"
+                    if c["item_status"].as_str() != Some("waiting")
+                        && (c["item_status"].as_str() == Some("needs_you")
+                            || (c["is_code_item"] == false && in_column)) =>
+                {
+                    format!("item:{id}")
+                }
                 "integration" if in_column || flag.is_some() => {
                     format!("integration:{}:{id}", c["source_name"].as_str()?)
                 }
@@ -211,7 +219,7 @@ fn cards<'a>(home: &Path, disk: &Disk, sessions: impl FnOnce() -> &'a [Session])
         ..Disk::default()
     };
     view.reload(home);
-    let columns = view.columns;
+    let columns = view.columns.clone();
     let asking: Vec<_> = disk
         .manual
         .iter()
@@ -223,13 +231,31 @@ fn cards<'a>(home: &Path, disk: &Disk, sessions: impl FnOnce() -> &'a [Session])
         })
         .collect();
     let mut cards = vec![];
-    if !asking.is_empty() {
+    let items_tasks = if crate::ledger::items_enabled(home) {
+        crate::ledger::Ledger::open(home).list().unwrap_or_default()
+    } else {
+        vec![]
+    };
+    if !asking.is_empty() || !items_tasks.is_empty() {
         let sessions = sessions();
         cards.extend(
             asking
                 .into_iter()
-                .map(|c| super::manual_card(c, &columns, sessions, &disk.seen, &[])),
+                .map(|c| super::manual_card(c, &columns, sessions, &disk.seen, &items_tasks)),
         );
+        if !items_tasks.is_empty() {
+            let mut v = view;
+            v.manual = disk.manual.clone();
+            v.seen = disk.seen.clone();
+            let proj = super::items::project_readonly(home, &v, sessions, &items_tasks, &[]);
+            cards.retain(|c| {
+                !(c["source"] == "manual"
+                    && c["id"]
+                        .as_str()
+                        .is_some_and(|id| proj.promoted_manual.contains(id)))
+            });
+            cards.extend(proj.cards);
+        }
     }
     if home.join("board.toml").exists() {
         super::sources::merge(home, &columns, &mut cards);

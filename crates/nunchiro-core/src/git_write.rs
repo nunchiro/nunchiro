@@ -943,7 +943,28 @@ pub(crate) fn answer(registry: &Mutex<Sessions>, request: Request) -> Response {
                 &base,
                 draft,
             )?;
-            crate::pr_live::note_made(&session, &made.url, draft);
+            let (home, obs) = registry
+                .lock()
+                .ok()
+                .map(|s| {
+                    let obs =
+                        s.session_meta(&session)
+                            .ok()
+                            .map(|m| crate::ledger::ObservedSession {
+                                id: m.id,
+                                label: m.label,
+                                project: m.project,
+                                cwd: m.cwd,
+                                kind: m.kind,
+                            });
+                    (Some(s.home().to_path_buf()), obs)
+                })
+                .unwrap_or((None, None));
+            if let Some(home) = home {
+                crate::pr_live::note_made_observed(&home, obs.as_ref(), &session, &made.url, draft);
+            } else {
+                crate::pr_live::note_made(&session, &made.url, draft);
+            }
             Ok(Reply::PrCreated {
                 url: made.url,
                 number: made.number,

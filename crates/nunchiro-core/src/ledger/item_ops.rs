@@ -1144,14 +1144,174 @@ pub(crate) fn answer_item_ask(
     Ok(Some(crate::api::Reply::Ack))
 }
 
+/// Inputs needed to derive a Work Item's §3.3 status uniformly across `task show` and the Board.
+#[derive(Debug, Clone)]
+pub(crate) struct DeriveFacts<'a> {
+    pub blockers: &'a [Blocker],
+    pub seat_needs_you: bool,
+    pub merging: bool,
+    pub any_working: bool,
+    pub writer_unsettled: bool,
+    pub in_review: bool,
+    pub review_stale: bool,
+}
+
+/// Unified derived §3.3 status, explanation, next actor, and optional wait note.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DerivedStatus {
+    pub status: &'static str,
+    pub why: String,
+    pub next_actor: &'static str,
+    pub wait_note: Option<String>,
+}
+
+/// Derives a Work Item's status in exact §3.3 priority order:
+/// `done`/`dropped` -> `needs_you` -> `waiting` -> `working` -> `review` -> `planned`.
+pub(crate) fn derive_item_status(task: &Task, facts: &DeriveFacts<'_>) -> DerivedStatus {
+    if let Some(c) = &task.closed {
+        let status = if c.how == "dropped" {
+            "dropped"
+        } else {
+            "done"
+        };
+        return DerivedStatus {
+            status,
+            why: format!("closed ({})", c.how),
+            next_actor: "none",
+            wait_note: None,
+        };
+    }
+    let owner_held = task.custody.holder == CustodyHolder::Owner;
+    if let Some(why) = needs_you_why(task, facts) {
+        return DerivedStatus {
+            status: "needs_you",
+            why,
+            next_actor: "owner",
+            wait_note: None,
+        };
+    }
+    if let Some((why, note)) = derive_wait(task, facts.blockers, facts.review_stale) {
+        return DerivedStatus {
+            status: "waiting",
+            why,
+            next_actor: if owner_held { "owner" } else { "external" },
+            wait_note: Some(note),
+        };
+    }
+    if facts.any_working || facts.writer_unsettled {
+        let why = if owner_held {
+            "owner custody"
+        } else if facts.any_working {
+            "writer working"
+        } else {
+            "writer resting, unsettled"
+        };
+        return DerivedStatus {
+            status: "working",
+            why: why.into(),
+            next_actor: if owner_held { "owner" } else { "writer" },
+            wait_note: None,
+        };
+    }
+    if facts.in_review {
+        return DerivedStatus {
+            status: "review",
+            why: review_why(task),
+            next_actor: if owner_held { "owner" } else { "coordinator" },
+            wait_note: None,
+        };
+    }
+    DerivedStatus {
+        status: "planned",
+        why: if owner_held {
+            "owner custody".into()
+        } else {
+            "no seat worked yet".into()
+        },
+        next_actor: if owner_held { "owner" } else { "coordinator" },
+        wait_note: None,
+    }
+}
+
+fn needs_you_why(task: &Task, facts: &DeriveFacts<'_>) -> Option<String> {
+    let dropped = facts.blockers.iter().find(|b| b.dropped);
+    if task.ask.is_some() {
+        Some("open owner ask".into())
+    } else if task.watch.breaker_open {
+        Some("start breaker open".into())
+    } else if facts.merging {
+        Some("merge approval pending".into())
+    } else if let Some(b) = dropped {
+        Some(format!("blocker {} was dropped", b.id))
+    } else if facts.seat_needs_you {
+        Some("seat needs decision".into())
+    } else {
+        None
+    }
+}
+
+fn derive_wait(task: &Task, blks: &[Blocker], review_stale: bool) -> Option<(String, String)> {
+    if let Some(w) = &task.wait {
+        return Some((format!("waiting: {}", w.note), w.note.clone()));
+    }
+    let open: Vec<&str> = blks
+        .iter()
+        .filter(|b| !b.dropped)
+        .map(|b| b.id.as_str())
+        .collect();
+    if !open.is_empty() {
+        let ids = open.join(", ");
+        return Some((format!("blocked by {ids}"), format!("after {ids}")));
+    }
+    if task.review.as_ref().is_some_and(|r| r.pass)
+        && !review_stale
+        && let Some(num) = task.links.iter().find_map(|l| match l {
+            Link::Pr {
+                number,
+                seen: PrSeen::Open | PrSeen::Draft,
+                ..
+            } => Some(*number),
+            _ => None,
+        })
+    {
+        return Some((
+            format!("PR #{num} checks pending"),
+            format!("PR #{num} checks"),
+        ));
+    }
+    None
+}
+
+fn review_why(task: &Task) -> String {
+    if let Some(r) = &task.review {
+        if r.pass {
+            return if task.merge.is_some() {
+                "merge approved".into()
+            } else {
+                "approved, awaiting merge".into()
+            };
+        }
+        return "changes requested".into();
+    }
+    if let Some(sig) = &task.signal {
+        let word = match sig.outcome {
+            SignalOutcome::Done => "done",
+            SignalOutcome::Failed => "failed",
+            SignalOutcome::Blocked => "blocked",
+        };
+        return format!("settled as {word}");
+    }
+    "ready for review".into()
+}
+
 /// Enriches `View` rows with derived M2 `status`, `why`, `next_actor`, and collapsed `workers`.
 pub(crate) fn enrich_views(views: &mut [View], now: &BTreeMap<String, SeatNow>) {
     for v in views {
         let collapsed = workers(&v.task, |sid| worker_state(now.get(sid)));
-        let (status, why, next_actor) = derive_status_and_actor(v);
-        v.status = Some(status.to_string());
-        v.why = Some(why);
-        v.next_actor = Some(next_actor.to_string());
+        let derived = derive_status_and_actor(v, now);
+        v.status = Some(derived.status.to_string());
+        v.why = Some(derived.why);
+        v.next_actor = Some(derived.next_actor.to_string());
         v.workers = collapsed;
     }
 }
@@ -1167,90 +1327,43 @@ pub(super) fn worker_state(now: Option<&SeatNow>) -> WorkerState {
     }
 }
 
-fn derive_status_and_actor(v: &View) -> (&'static str, String, &'static str) {
+fn derive_status_and_actor(v: &View, now: &BTreeMap<String, SeatNow>) -> DerivedStatus {
     let t = &v.task;
-    if let Some(c) = &t.closed {
-        let status = if c.how == "dropped" {
-            "dropped"
-        } else {
-            "done"
-        };
-        return (status, format!("closed ({})", c.how), "none");
-    }
-    let owner_held = t.custody.holder == CustodyHolder::Owner;
-    if t.ask.is_some() {
-        return ("needs_you", "open owner ask".into(), "owner");
-    }
-    if t.watch.breaker_open {
-        return ("needs_you", "start breaker open".into(), "owner");
-    }
-    if v.state == "needs" || v.stuck.is_some() {
-        return ("needs_you", "seat needs decision".into(), "owner");
-    }
-    if let Some(w) = &t.wait {
-        let actor = if owner_held { "owner" } else { "external" };
-        return ("waiting", format!("waiting: {}", w.note), actor);
-    }
-    if !v.blockers.is_empty() {
-        let actor = if owner_held { "owner" } else { "external" };
-        let ids = v
-            .blockers
-            .iter()
-            .map(|b| b.id.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        return ("waiting", format!("blocked by {ids}"), actor);
-    }
-    if v.state == "working" {
-        let actor = if owner_held { "owner" } else { "writer" };
-        let why = if owner_held {
-            "owner custody".into()
-        } else {
-            "writer working".into()
-        };
-        return ("working", why, actor);
-    }
-    if let Some(sig) = &t.signal
-        && !matches!(v.state.as_str(), "approved" | "merge")
-    {
-        let word = match sig.outcome {
-            SignalOutcome::Done => "done",
-            SignalOutcome::Failed => "failed",
-            SignalOutcome::Blocked => "blocked",
-        };
-        let actor = if owner_held { "owner" } else { "coordinator" };
-        return ("review", format!("settled as {word}"), actor);
-    }
-    match v.state.as_str() {
-        "review" | "changes" | "approved" | "merge" => {
-            let why = match v.state.as_str() {
-                "changes" => "changes requested",
-                "approved" => "approved, awaiting merge",
-                "merge" => "merge approved",
-                _ => "in review",
-            };
-            let actor = if owner_held { "owner" } else { "coordinator" };
-            ("review", why.into(), actor)
-        }
-        _ if t.seats.is_empty() => {
-            let actor = if owner_held { "owner" } else { "coordinator" };
-            let why = if owner_held {
-                "owner custody".into()
-            } else {
-                "no seats yet".into()
-            };
-            ("planned", why, actor)
-        }
-        _ => {
-            let actor = if owner_held { "owner" } else { "writer" };
-            let why = if owner_held {
-                "owner custody".into()
-            } else {
-                "writer resting, unsettled".into()
-            };
-            ("working", why, actor)
-        }
-    }
+    let settled = t.signal.is_some() || t.review.is_some();
+    let seat_needs_you = v.state == "needs"
+        || t.seats.iter().any(|s| {
+            now.get(&s.session).is_some_and(|n| {
+                n.state == "failed" || (n.live && matches!(n.state, "question" | "permission"))
+            })
+        });
+    let writer_live = t
+        .seats
+        .iter()
+        .any(|s| s.writes && now.get(&s.session).is_some_and(|n| n.live));
+    let any_working = v.state == "working";
+    let writer_unsettled = writer_live && !settled;
+    let any_seat_worked = t.seats.iter().any(|s| {
+        !now.get(&s.session)
+            .is_some_and(|n| n.live && n.state == "idle")
+    });
+    let in_review = settled
+        || matches!(
+            v.state.as_str(),
+            "review" | "changes" | "approved" | "merge"
+        )
+        || any_seat_worked;
+    derive_item_status(
+        t,
+        &DeriveFacts {
+            blockers: &v.blockers,
+            seat_needs_you,
+            merging: false,
+            any_working,
+            writer_unsettled,
+            in_review,
+            review_stale: v.stale,
+        },
+    )
 }
 
 /// Parses a `REPORT.md` `STATUS: <outcome> [note]` line into a `SignalOutcome` and optional note (§5.1).

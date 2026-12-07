@@ -31,17 +31,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
             println!("{HELP}");
             Ok(())
         }
-        ["list"] => {
-            let mut board = call(home, Request::BoardSnapshot)?;
-            mark_archived(&mut board);
-            if json {
-                return print(&board);
-            }
-            for card in cards(&board).iter().filter(|c| c["source"] == "manual") {
-                println!("{}", line(card));
-            }
-            Ok(())
-        }
+        ["list"] => run_list(home, json),
         ["create" | "add", rest @ ..] => {
             let (request, column, why) = add(rest)?;
             let title = match &request {
@@ -84,10 +74,11 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
         ["move", id, column] => {
             let board = call(home, Request::BoardSnapshot)?;
             let column = column_id(&board, column)?;
+            let source = card_source(&board, id);
             let board = call(
                 home,
                 Request::BoardMove {
-                    source: nunchiro_core::board::Source::Manual,
+                    source,
                     id: id.to_string(),
                     column: column.clone(),
                 },
@@ -136,6 +127,34 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
 
 fn usage() -> String {
     format!("usage:\n{HELP}")
+}
+
+fn run_list(home: &Path, json: bool) -> Result<(), String> {
+    let mut board = call(home, Request::BoardSnapshot)?;
+    mark_archived(&mut board);
+    if json {
+        return print(&board);
+    }
+    for card in cards(&board)
+        .iter()
+        .filter(|c| matches!(c["source"].as_str(), Some("manual" | "item")))
+    {
+        println!("{}", line(card));
+    }
+    Ok(())
+}
+
+fn card_source(board: &Value, id: &str) -> nunchiro_core::board::Source {
+    cards(board)
+        .into_iter()
+        .find(|c| c["id"] == id)
+        .and_then(|c| c["source"].as_str().map(String::from))
+        .map(|s| match s.as_str() {
+            "item" => nunchiro_core::board::Source::Item,
+            "session" => nunchiro_core::board::Source::Session,
+            _ => nunchiro_core::board::Source::Manual,
+        })
+        .unwrap_or(nunchiro_core::board::Source::Manual)
 }
 
 fn call(home: &Path, request: Request) -> Result<Value, String> {
@@ -294,7 +313,7 @@ fn title(board: &Value, id: &str) -> String {
 fn landed(board: &Value, id: &str, asked: &str, json: bool) -> Result<(), String> {
     let card = cards(board)
         .into_iter()
-        .find(|c| c["source"] == "manual" && c["id"] == id)
+        .find(|c| matches!(c["source"].as_str(), Some("manual" | "item")) && c["id"] == id)
         .ok_or_else(|| format!("board card not found: {id}"))?;
     let column = card["column"].as_str().unwrap_or_default().to_string();
     if json {

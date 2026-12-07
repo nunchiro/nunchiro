@@ -1,0 +1,6 @@
+{
+  "cannot move a code item: its column is derived from live state; use task settle, task wait, or task done": "agent: O2-07 code-item move refusal when a session attempts to move a derived-status item; owner drags pin instead",
+  "board item not found: {}": "guard: O2-07 board item lookup guard when a move/done/undo names a missing Work Item id",
+  "cannot edit a code item with board task put": "guard: O2-07 BoardTaskPut guard refusing manual-item attachment edits against a code item; WatchDetail hides Start on code items",
+  "a manual item accepts at most one writer attachment": "guard: O2-07 BoardTaskPut guard enforcing one_writer on a manual ledger item; WatchDetail Start attaches a single fresh session"
+}

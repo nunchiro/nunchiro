@@ -9,11 +9,12 @@ import { isDone, type Lane } from './tasks';
 import { cardCount } from './WatchGrid';
 import './columns.css';
 
-/** Geometric 14px status icons for column headers (WCAG 1.4.1 non-color distinction across all 5 states + idle). */
-export type ColIconKind = 'todo' | 'working' | 'needs_decision' | 'review' | 'done' | 'idle';
+/** Geometric 14px status icons for column headers (WCAG 1.4.1 non-color distinction across all states + idle). */
+export type ColIconKind = 'todo' | 'working' | 'needs_decision' | 'waiting' | 'review' | 'done' | 'idle';
 
 export function columnIconKind(col: Pick<Column, 'id' | 'states' | 'needs_decision' | 'proof'>): ColIconKind {
   if (col.needs_decision || col.states.includes('needs_decision')) return 'needs_decision';
+  if (col.states.includes('waiting')) return 'waiting';
   if (col.states.includes('working')) return 'working';
   if (col.states.includes('review')) return 'review';
   if (col.states.includes('done') || col.proof) return 'done';
@@ -35,6 +36,12 @@ export function ColIcon({ kind }: { kind: ColIconKind }) {
         <>
           <path d="M7 1.75L12.25 7L7 12.25L1.75 7Z" strokeLinejoin="round" />
           <circle cx="7" cy="7" r="1.35" fill="currentColor" stroke="none" />
+        </>
+      )}
+      {kind === 'waiting' && (
+        <>
+          <circle cx="7" cy="7" r="4.75" />
+          <path d="M7 4.25V7.25L9 8.5" strokeLinecap="round" strokeLinejoin="round" />
         </>
       )}
       {kind === 'review' && (

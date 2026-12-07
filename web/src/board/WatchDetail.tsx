@@ -3,17 +3,19 @@
 // and project; History shows chronological from -> to entries with timestamps and Undo without expanding card heights.
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import type { CoreClient } from '../api';
+import { openFileAt } from '../files/open';
 import { Icon } from '../icons/Icon';
 import { composing } from '../keys';
+import { openExternal, webUrl } from '../sandbox/link';
 import { sessionName } from '../Sidebar';
 import { status, type Session } from '../types';
 import { resizing } from '../layout/resizing';
 import type { T } from './Board';
 import { startCard } from './CardEditor';
-import { History } from './CardParts';
+import { History, prLinkUrl } from './CardParts';
 import { DoneFacts } from './DoneFacts';
 import { InlineTitle } from './InlineTitle';
-import { columnTitle, keyOf, type Card, type Column } from './model';
+import { columnTitle, keyOf, type Card, type Column, type ItemLink } from './model';
 import { isTypingTarget } from './shortcuts';
 import { base, unmark } from './tasks';
 import { DETAIL_MIN, DETAIL_W, GRID_MIN, loadDetailWidth, morph, saveDetailWidth, type Bucket } from './watch';
@@ -95,6 +97,83 @@ const detailRow = (name: string, body: ReactNode) => (
   </div>
 );
 
+const ACTOR_KEY = {
+  owner: 'board.item.actor.owner',
+  external: 'board.item.actor.external',
+  writer: 'board.item.actor.writer',
+  coordinator: 'board.item.actor.coordinator',
+  none: 'board.item.actor.none',
+} as const;
+
+const ITEM_STATUS_KEY = {
+  needs_you: 'board.item.status.needs_you',
+  waiting: 'board.item.status.waiting',
+  working: 'board.item.status.working',
+  review: 'board.item.status.review',
+  planned: 'board.item.status.planned',
+  done: 'board.item.status.done',
+  dropped: 'board.item.status.dropped',
+} as const;
+
+function renderItemLink(t: T, link: ItemLink, sid: string | null, i: number) {
+  if (link.kind === 'pr') {
+    const href = prLinkUrl(link.repo, link.number);
+    const label = `${t('board.item.prChip', { n: link.number })} · ${link.repo} (${link.seen})`;
+    return href ? (
+      <a
+        key={`pr-${link.repo}-${link.number}-${i}`}
+        className="wd-link"
+        href={href}
+        title={href}
+        onClick={(e) => {
+          e.preventDefault();
+          void openExternal(href);
+        }}
+      >
+        {label}
+      </a>
+    ) : (
+      <span key={`pr-${i}`} className="wd-link mono">{label}</span>
+    );
+  }
+  if (link.kind === 'url') {
+    const href = webUrl(link.url);
+    return href ? (
+      <a
+        key={`url-${i}`}
+        className="wd-link"
+        href={href}
+        title={href}
+        onClick={(e) => {
+          e.preventDefault();
+          void openExternal(href);
+        }}
+      >
+        {href}
+      </a>
+    ) : (
+      <span key={`url-${i}`} className="wd-link mono">{link.url}</span>
+    );
+  }
+  const usable = !!sid && !/^[a-z]+:/i.test(link.path);
+  return usable ? (
+    <a
+      key={`file-${i}`}
+      className="wd-link mono"
+      href="#"
+      title={link.path}
+      onClick={(e) => {
+        e.preventDefault();
+        openFileAt(sid!, link.path.replace(/^\.?\//, ''));
+      }}
+    >
+      {link.path}
+    </a>
+  ) : (
+    <span key={`file-${i}`} className="wd-link mono" title={link.path}>{link.path}</span>
+  );
+}
+
 function DetailBody({
   t,
   core,
@@ -102,6 +181,8 @@ function DetailBody({
   agent,
   role,
   column,
+  columns,
+  sid,
   place,
   done,
   since,
@@ -115,6 +196,8 @@ function DetailBody({
   agent?: Session;
   role?: string;
   column?: Column;
+  columns: Column[];
+  sid: string | null;
   place: string;
   done: string;
   since: number;
@@ -124,16 +207,48 @@ function DetailBody({
 }) {
   const receipt = card.receipt;
   const cwd = agent?.cwd;
+  const isItem = card.source === 'item';
+  const custodyText = card.custody
+    ? `${t(card.custody.holder === 'owner' ? 'board.item.custody.owner' : 'board.item.custody.agent')}${card.custody.by ? ` · ${card.custody.by}` : ''}`
+    : null;
+  const actorKey = card.next_actor && card.next_actor in ACTOR_KEY ? ACTOR_KEY[card.next_actor as keyof typeof ACTOR_KEY] : null;
+  const pinCol = card.pin ? columns.find((c) => c.id === card.pin!.column) : undefined;
+  const pinOverLabel = card.pin
+    ? card.pin.over in ITEM_STATUS_KEY
+      ? t(ITEM_STATUS_KEY[card.pin.over as keyof typeof ITEM_STATUS_KEY])
+      : card.pin.over
+    : '';
   const shortcutHint = column
     ? card.source === 'manual'
       ? t('board.shortcuts.hint')
-      : card.source === 'session'
+      : card.source === 'session' || card.source === 'item'
         ? t('board.shortcuts.hintMove')
         : null
     : null;
   return (
     <>
-      {detailRow(t('board.watch.row.status'), <>{place}{agent && ` · ${t(`mw.status.${status(agent)}`)}`}</>)}
+      {detailRow(t('board.watch.row.status'), <>{place}{card.why ? ` · ${card.why}` : ''}{agent && ` · ${t(`mw.status.${status(agent)}`)}`}</>)}
+      {isItem && card.pin && detailRow(t('board.item.row.pinned'), t('board.item.pinnedOver', { column: pinCol ? columnTitle(t, pinCol) : card.pin.column, status: pinOverLabel }))}
+      {isItem && custodyText && detailRow(t('board.item.row.custody'), <span data-custody={card.custody!.holder}>{custodyText}</span>)}
+      {isItem && actorKey && detailRow(t('board.item.row.nextActor'), <span data-next-actor={card.next_actor!}>{t(actorKey)}</span>)}
+      {isItem &&
+        detailRow(
+          t('board.item.row.links'),
+          card.links && card.links.length > 0 ? (
+            <span className="wd-links">{card.links.map((l, i) => renderItemLink(t, l, sid, i))}</span>
+          ) : (
+            <span className="dim">{t('board.item.noLinks')}</span>
+          ),
+        )}
+      {isItem && card.open_work && card.open_work.length > 0 &&
+        detailRow(
+          t('board.item.row.openWork'),
+          <ul className="wd-open-work">
+            {card.open_work.map((line, i) => (
+              <li key={i}>{line}</li>
+            ))}
+          </ul>,
+        )}
       {detailRow(t('board.watch.row.done'), done || <span className="dim">{t('board.watch.noSummary')}</span>)}
       {detailRow(
         t('board.watch.row.outcome'),
@@ -284,7 +399,7 @@ export function WatchDetail({
   const historyTabId = `${uid}-ht`;
   const detailsPanelId = `${uid}-dp`;
   const historyPanelId = `${uid}-hp`;
-  const showHistory = card.source === 'manual' || (card.history?.length ?? 0) > 0;
+  const showHistory = card.source === 'manual' || card.source === 'item' || (card.history?.length ?? 0) > 0 || (card.item_events?.length ?? 0) > 0;
   return (
     <>
       {!max && <div className="wdiv" role="separator" aria-orientation="vertical" aria-label={t('board.watch.resize')} aria-valuenow={width ?? DETAIL_W} aria-valuemin={DETAIL_MIN} tabIndex={0} title={t('board.watch.resizeTip')} onPointerDown={drag} onKeyDown={nudge} onDoubleClick={reset} />}
@@ -333,7 +448,7 @@ export function WatchDetail({
           historyPanelId={historyPanelId}
         />
         <div role="tabpanel" id={detailsPanelId} aria-labelledby={detailsTabId} className="wdb" hidden={tab !== 'details'}>
-          <DetailBody t={t} core={core} card={card} agent={agent} role={role} column={column} place={place} done={done} since={since} created={created} now={now} pr={pr} />
+          <DetailBody t={t} core={core} card={card} agent={agent} role={role} column={column} columns={columns} sid={sid} place={place} done={done} since={since} created={created} now={now} pr={pr} />
         </div>
         <div role="tabpanel" id={historyPanelId} aria-labelledby={historyTabId} className="wdb wdb-hist" hidden={tab !== 'history'}>
           {showHistory ? (
@@ -349,7 +464,7 @@ export function WatchDetail({
             </button>
           )}
           {/* Ticket 991 B16: a task card not done starts its session from here too, not only from inside Edit card. */}
-          {card.source === 'manual' && bucket !== 'done' && (
+          {(card.source === 'manual' || (card.source === 'item' && card.is_code_item === false)) && bucket !== 'done' && (
             <button type="button" className="bdbtn" title={t('board.start.hint')} onClick={() => startCard(card)}>
               {agent ? t('board.start.another') : t('board.start.button')}
             </button>

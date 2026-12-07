@@ -61,13 +61,11 @@ pub enum Lifetime {
     EndWithApp,
 }
 
-/// Ticket 250: the feature ids an absorb ticket has shipped a core reader for. A support bundle (`nunchiro diagnose`)
-/// keeps a `features` entry only under one of these keys; add the id here with the reader.
+/// Feature ids with a core reader; `nunchiro diagnose` keeps `features` entries under these keys.
 pub const KNOWN_FEATURES: &[&str] = &[
-    "git.branch_prefix", // v25f: read at worktree create
-    "git.auto_pull",     // ticket 335: read by auto_pull.rs
-    // Needs 225 (codex_reset.rs): the flags of Codex reset tickets; the agent mode and the weekly cap are not flags.
-    "usage.codex_resets",
+    "git.branch_prefix",  // v25f: read at worktree create
+    "git.auto_pull",      // ticket 335: read by auto_pull.rs
+    "usage.codex_resets", // Needs 225 (codex_reset.rs)
     "usage.codex_reset_weekly_only",
     "usage.codex_reset_keep_last",
     "usage.codex_reset_expiring",
@@ -78,6 +76,7 @@ pub const KNOWN_FEATURES: &[&str] = &[
     "orch.kernel", // ORCH-2 O2-05: liveness/shadow.rs ("off" stops the shadow watch; default "shadow")
     "orch.seatbelt", // ORCH-2 O2-08: sandbox/readonly.rs ("on" wraps read-only seats in macOS Seatbelt; default "off")
     "orch.close_guard", // ORCH-2 O2-08: ledger/close.rs ("enforce" refuses agent close with open work; default "warn")
+    "orch.items", // ORCH-2 O2-07: observed items + Source::Item board cards ("off" restores pre-O2-07; default "on")
 ];
 
 // v1a-09: the settings the window edits; absent fields stay as they are.

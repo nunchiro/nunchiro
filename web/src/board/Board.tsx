@@ -9,7 +9,7 @@ import { CardEditor, type CardDraft } from './CardEditor';
 import { ColumnEditor } from './ColumnEditor';
 import { useCardDrag } from './drag';
 import { dropNeighborsForIndex } from './drop';
-import { actionable, arrange, columnTitle, keyOf, link, remember, loadPrefs, movable, placeCard, savePrefs, SETTINGS, withColumn, type BoardSettings, type Card, type Column, type Snapshot } from './model';
+import { actionable, arrange, columnTitle, isTaskLike, keyOf, link, remember, loadPrefs, movable, placeCard, savePrefs, SETTINGS, withColumn, type BoardSettings, type Card, type Column, type Snapshot } from './model';
 import { CardView, type CardCtx } from './CardView';
 import { LaneGrid } from './Columns';
 import { CliLine, ColourKey, Coordinator, SearchField, Strip } from './Strip';
@@ -223,9 +223,23 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE }: { 
       });
       if (column === card.column) return;
       apply(withColumn(shown, key, column));
-      void act({ op: 'board_move', source: card.source, id: card.id, column }).catch(() => {});
+      const targetCol = shown.columns.find((c) => c.id === column);
+      const closingItem = card.source === 'item' && !!targetCol && isDone(targetCol);
+      void act({ op: 'board_move', source: card.source, id: card.id, column }).then(
+        () => {
+          if (closingItem) {
+            pushUndo({
+              label: t('board.item.closedUndo', { title: card.title }),
+              undo: async () => {
+                apply(await request({ op: 'board_undo', id: card.id }));
+              },
+            });
+          }
+        },
+        () => {},
+      );
     },
-    [filtered, shown, lists, apply, act],
+    [filtered, shown, lists, apply, act, request, t],
   );
   const laneOf = useCallback((key: string) => lanes.find((l) => l.cards.some((c) => keyOf(c) === key))?.key ?? '', [lanes]);
   /**
@@ -294,8 +308,8 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE }: { 
       return;
     }
     if (watching) return setDetail(keyOf(card)); // V2.5-69: the detail opens in place; "Open session" inside it jumps
-    // M2 BRD-3: a manual card opens its right-docked Details/History 2-tab panel without expanding card height.
-    if (card.source === 'manual') {
+    // M2 BRD-3 + O2-07: manual and Work Item cards open the right-docked Details/History 2-tab panel without expanding card height.
+    if (isTaskLike(card)) {
       setEditing(false);
       setDetail(keyOf(card));
     } else if (card.session_id) onOpen(card.session_id);

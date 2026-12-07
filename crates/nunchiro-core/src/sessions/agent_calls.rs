@@ -581,6 +581,68 @@ impl Sessions {
             known,
         ))
     }
+
+    /// O2-07 Trigger 1: hands off an auto worktree item's creator seat to the first worker child,
+    /// or creates an observed Work Item when a child starts with `--worktree` and no item owns it.
+    fn observe_child_worktree(
+        &self,
+        ledger: &crate::ledger::Ledger,
+        in_task: Option<&(crate::ledger::Task, PathBuf)>,
+        caller_lead: (&str, Option<&str>),
+        child: &Session,
+        writes: bool,
+        worktree_created: bool,
+    ) {
+        if !crate::ledger::items_enabled(&self.home) {
+            return;
+        }
+        let (caller_id, lead) = caller_lead;
+        let obs = crate::ledger::ObservedSession {
+            id: child.id.clone(),
+            label: child.label.clone(),
+            project: child.project.clone(),
+            cwd: child.cwd.clone(),
+            kind: child.kind,
+        };
+        if let Some((task, cwd)) = in_task
+            && writes
+            && task.auto
+            && task.seats.len() == 1
+            && task.seats[0].session == caller_id
+            && task.seats[0].writes
+        {
+            if ledger
+                .handoff_auto_writer(&task.id, caller_id, &obs, cwd, queue::now_ms())
+                .unwrap_or(false)
+            {
+                crate::events::tasks(&task.place);
+            }
+            return;
+        }
+        if !worktree_created
+            || child.kind == AgentKind::Shell
+            || ledger.of_worktree(&child.cwd).is_some()
+        {
+            return;
+        }
+        let name = child
+            .cwd
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&child.label);
+        match ledger.observe_worktree(
+            &child.project,
+            lead,
+            &child.cwd,
+            name,
+            Some(&obs),
+            writes,
+            queue::now_ms(),
+        ) {
+            Ok(task) => crate::events::tasks(&task.place),
+            Err(e) => eprintln!("ledger observed worktree item not recorded: {e}"),
+        }
+    }
     /// A start takes a staffing note (`take_staffed`) only from a session this core holds, the one that planned it: a
     /// caller the core does not hold (the user, an outside token, a session relayed from another Mac) never takes one.
     pub(super) fn start_takes_note(&self, task: &str, launch: &Launch, caller: &str) -> bool {
@@ -596,6 +658,7 @@ impl Sessions {
         all: &[crate::ledger::Task],
         launch: &Launch,
         in_task: Option<&(crate::ledger::Task, PathBuf)>,
+        handoff_caller: Option<&str>,
     ) -> Result<(), String> {
         let candidate = match &launch.checkout_key {
             Some(Ok(k)) => k,
@@ -611,8 +674,18 @@ impl Sessions {
             }
         };
         let prior = self.prior_runs(&launch.start, &launch.project);
-        let live = |s: &str| !prior.iter().any(|p| p == s) && self.seat_now(s).live;
         let seat_keys = self.live_writer_keys(&prior);
+        // O2-07 worktree handoff: when the lead in the parent checkout created an observed auto-item
+        // and starts the first worker in that worktree, skip only the lead's seat-ownership check
+        // while still refusing if the lead is physically running inside `candidate`.
+        let skip_handoff = handoff_caller.filter(|c| {
+            !seat_keys
+                .get(*c)
+                .is_some_and(|k| crate::ledger::checkout_conflicts(candidate, k))
+        });
+        let live = |s: &str| {
+            skip_handoff != Some(s) && !prior.iter().any(|p| p == s) && self.seat_now(s).live
+        };
         let res = crate::ledger::check_checkout_conflict(
             all,
             candidate,
@@ -643,14 +716,20 @@ impl Sessions {
             || launch.read_only
             || crate::caps::launched_read_only(launch.start.kind, &launch.start.args);
         let all = ledger.list()?;
+        let handoff = in_task.is_some_and(|(task, _)| {
+            task.auto
+                && task.seats.len() == 1
+                && task.seats[0].session == caller
+                && task.seats[0].writes
+        });
         if !read_only && launch.start.kind != AgentKind::Shell {
-            self.check_launch_checkout(&all, launch, in_task)?;
+            self.check_launch_checkout(&all, launch, in_task, handoff.then_some(caller))?;
         }
         let Some((task, cwd)) = in_task else {
             return Ok(read_only);
         };
         let live = |s: &str| self.seat_now(s).live;
-        if !read_only {
+        if !read_only && !handoff {
             let free = ledger.writer_free(cwd, live);
             if let Err(e) = free {
                 self.writer_refused(&task.place, &e);
@@ -751,6 +830,15 @@ impl Sessions {
                 None => {}
                 Some(Err(e)) => eprintln!("ledger seat not recorded: {e}"),
             }
+        } else {
+            self.observe_child_worktree(
+                &ledger,
+                in_task.as_ref(),
+                (&caller.id, lead.as_deref()),
+                &child,
+                !read_only,
+                launch.worktree_created,
+            );
         }
         self.grants
             .parents
@@ -999,17 +1087,19 @@ impl Sessions {
     /// V2.5-35: every board request, under the registry lock, with the live sessions the rights check reads.
     pub(super) fn board(&self, writer: crate::board::rights::Writer, request: Request) -> Response {
         let sessions = self.snapshot_sessions();
-        let mut reply = crate::board::rights::serve(&self.home, &sessions, writer, request)?;
+        let merging: Vec<String> = self
+            .queue
+            .owner_items()
+            .into_iter()
+            .filter_map(|i| match i.owner {
+                Some(queue::OwnerAsk::Merge { task, .. }) => Some(task),
+                _ => None,
+            })
+            .collect();
+        let mut reply = crate::board::rights::serve_with_merging(
+            &self.home, &sessions, writer, request, &merging,
+        )?;
         if let Reply::BoardSnapshot { board } = &mut reply {
-            let merging: Vec<String> = self
-                .queue
-                .owner_items()
-                .into_iter()
-                .filter_map(|i| match i.owner {
-                    Some(queue::OwnerAsk::Merge { task, .. }) => Some(task),
-                    _ => None,
-                })
-                .collect();
             crate::board::task_cards_by_merge(board, &merging);
         }
         Ok(reply)

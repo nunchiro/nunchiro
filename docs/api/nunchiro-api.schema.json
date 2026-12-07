@@ -1497,7 +1497,8 @@
     "BoardSource": {
       "enum": [
         "session",
-        "manual"
+        "manual",
+        "item"
       ],
       "type": "string"
     },
@@ -1506,6 +1507,7 @@
         "idle",
         "working",
         "needs_decision",
+        "waiting",
         "review",
         "done"
       ],
@@ -5136,6 +5138,10 @@
             "string",
             "null"
           ]
+        },
+        "ever_code": {
+          "description": "True once this item has ever held a seat, worktree, or PR link, locking it into derived-status mode (§3.3).",
+          "type": "boolean"
         },
         "fixers": {
           "items": {

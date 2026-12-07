@@ -10,7 +10,10 @@
 //! - An agent's move into a `proof` column without a receipt lands in Review instead (`RECEIPT_NEEDED`).
 //!
 //! Writes and refusals land in the card history under the caller's label.
-use super::{Column, Receipt, Snapshot, Source, State, handle_as, handle_task, record_refusal};
+use super::{
+    CODE_ITEM_MOVE_REFUSED, Column, Receipt, Snapshot, Source, State, handle_as_merging,
+    handle_task_merging, items, record_refusal,
+};
 use crate::api::{BoardTaskRequest, Reply, Request, Response, Session, SessionState};
 use serde_json::Value;
 use std::{collections::BTreeSet, path::Path};
@@ -232,8 +235,8 @@ pub(super) fn actor(sessions: &[Session], writer: Writer) -> String {
     }
 }
 
-fn snapshot(home: &Path, sessions: &[Session]) -> Result<Snapshot, String> {
-    match handle_as(home, sessions, Request::BoardSnapshot, "owner")? {
+fn snapshot(home: &Path, sessions: &[Session], merging: &[String]) -> Result<Snapshot, String> {
+    match handle_as_merging(home, sessions, Request::BoardSnapshot, "owner", merging)? {
         Reply::BoardSnapshot { board } => Ok(board),
         _ => Err("board snapshot expected".into()),
     }
@@ -264,19 +267,97 @@ type Perform<'a> = Box<dyn Fn(Option<String>) -> Response + 'a>;
 
 /// Every board request; `handle_as` / `handle_task` do the write after `check` allowed it.
 pub fn serve(home: &Path, sessions: &[Session], writer: Writer, request: Request) -> Response {
-    let actor = &actor(sessions, writer);
+    serve_with_merging(home, sessions, writer, request, &[])
+}
+
+/// `serve` with active merge-card task ids so `Source::Item` derives `needs_you` accurately.
+pub(crate) fn serve_with_merging(
+    home: &Path,
+    sessions: &[Session],
+    writer: Writer,
+    request: Request,
+    merging: &[String],
+) -> Response {
+    let actor = actor(sessions, writer);
+    let session = matches!(writer, Writer::Session(_));
+    let request = match serve_fast_path(home, sessions, writer, &actor, request, merging)? {
+        Ok(reply) => return Ok(reply),
+        Err(request) => request,
+    };
+    if session {
+        check_text(&request)?;
+    }
+    let board = snapshot(home, sessions, merging)?;
+    let (write, op) = plan_write(home, sessions, &board, writer, &actor, request, merging)?;
+    let card = write
+        .card
+        .filter(|c| matches!(c["source"].as_str(), Some("manual" | "item")));
+    let record = |to: Option<&str>, why: &str| {
+        if let Some(card) = card {
+            let id = card["id"].as_str().unwrap_or_default();
+            let from = card["column"].as_str().unwrap_or_default();
+            let to = to.unwrap_or(from);
+            let res = if card["source"] == "item" {
+                items::record_item_refusal(home, id, &actor, from, to, why)
+            } else {
+                record_refusal(home, id, &actor, to, why)
+            };
+            if let Err(e) = res {
+                eprintln!("board: refusal not recorded: {e}");
+            }
+        }
+    };
+    let lead = is_lead_writer(home, sessions, writer);
+    match check_as(sessions, &board.columns, writer, &write, lead) {
+        Verdict::Allow => op(None),
+        Verdict::Review(review) => {
+            record(write.to, RECEIPT_NEEDED);
+            op(Some(review))
+        }
+        Verdict::Refuse(why) => {
+            record(write.to, &why);
+            Err(why)
+        }
+    }
+}
+
+fn is_lead_writer(home: &Path, sessions: &[Session], writer: Writer) -> bool {
+    match writer {
+        Writer::Session(caller) => sessions
+            .iter()
+            .find(|s| s.id == caller)
+            .and_then(|s| s.teammate.as_deref())
+            .is_some_and(|mate| {
+                crate::team::Team::open(home)
+                    .list()
+                    .is_ok_and(|all| all.iter().any(|t| t.lead && t.id == mate))
+            }),
+        Writer::Owner => false,
+    }
+}
+
+fn serve_fast_path(
+    home: &Path,
+    sessions: &[Session],
+    writer: Writer,
+    actor: &str,
+    request: Request,
+    merging: &[String],
+) -> Result<Result<Reply, Request>, String> {
     let session = matches!(writer, Writer::Session(_));
     match request {
-        Request::BoardSnapshot => return handle_as(home, sessions, request, actor),
+        Request::BoardSnapshot => {
+            return handle_as_merging(home, sessions, request, actor, merging).map(Ok);
+        }
         Request::BoardSelf => {
             let Writer::Session(caller) = writer else {
                 return Err("board self runs inside a session".into());
             };
-            let mut board = snapshot(home, sessions)?;
+            let mut board = snapshot(home, sessions, merging)?;
             let mine = board
                 .cards
                 .iter()
-                .filter(|c| c["source"] == "manual")
+                .filter(|c| matches!(c["source"].as_str(), Some("manual" | "item")))
                 .filter(|c| {
                     c["attachments"]
                         .as_array()
@@ -285,26 +366,32 @@ pub fn serve(home: &Path, sessions: &[Session], writer: Writer, request: Request
                 .max_by_key(|c| c["updated_at"].as_u64())
                 .cloned();
             board.cards = mine.into_iter().collect();
-            return Ok(Reply::BoardSnapshot { board });
+            return Ok(Ok(Reply::BoardSnapshot { board }));
         }
-        // Owner only (the window's own edits); `check_agent` refuses these first, this is the second wall.
         Request::BoardSeen { .. }
         | Request::BoardDelete { .. }
         | Request::BoardColumnsPut { .. }
-        | Request::BoardSettingsPut { .. } // V2.5-38
+        | Request::BoardSettingsPut { .. }
         | Request::BoardUndo { .. }
             if session =>
         {
             return Err("operation not granted".into());
         }
         Request::BoardUndo { id } => {
-            return handle_task(home, sessions, BoardTaskRequest::BoardUndo { id }, actor);
+            return handle_task_merging(
+                home,
+                sessions,
+                BoardTaskRequest::BoardUndo { id },
+                actor,
+                merging,
+            )
+            .map(Ok);
         }
         Request::BoardSeen { .. }
         | Request::BoardDelete { .. }
         | Request::BoardColumnsPut { .. }
         | Request::BoardSettingsPut { .. } => {
-            return handle_as(home, sessions, request, actor);
+            return handle_as_merging(home, sessions, request, actor, merging).map(Ok);
         }
         Request::BoardTaskPut {
             receipt: Some(Some(ref r)),
@@ -316,11 +403,6 @@ pub fn serve(home: &Path, sessions: &[Session], writer: Writer, request: Request
         } => check_receipt(r)?,
         _ => {}
     }
-    // An agent's card text reaches the owner's terminal (`board list`): plain text only.
-    if session {
-        check_text(&request)?;
-    }
-    // The owner's and the window's writes go to the model unchanged; `check` would allow them all.
     if !session {
         match request {
             Request::BoardTaskPut {
@@ -339,15 +421,26 @@ pub fn serve(home: &Path, sessions: &[Session], writer: Writer, request: Request
                     waits_on,
                     attachments,
                 };
-                return handle_task(home, sessions, task, actor);
+                return handle_task_merging(home, sessions, task, actor, merging).map(Ok);
             }
             Request::BoardPut { .. } | Request::BoardMove { .. } => {
-                return handle_as(home, sessions, request, actor);
+                return handle_as_merging(home, sessions, request, actor, merging).map(Ok);
             }
-            _ => {}
+            other => return Ok(Err(other)),
         }
     }
-    let board = snapshot(home, sessions)?;
+    Ok(Err(request))
+}
+
+fn plan_write<'a>(
+    home: &'a Path,
+    sessions: &'a [Session],
+    board: &'a Snapshot,
+    writer: Writer<'a>,
+    actor: &'a str,
+    request: Request,
+    merging: &'a [String],
+) -> Result<(Write<'a>, Perform<'a>), String> {
     let manual = |id: &str| {
         board
             .cards
@@ -356,165 +449,38 @@ pub fn serve(home: &Path, sessions: &[Session], writer: Writer, request: Request
             .ok_or_else(|| format!("board card not found: {id}"))
     };
     let has_receipt = |card: &Value| !card["receipt"].is_null();
-    let first = board.columns[0].id.clone();
-    // The write, then the request that does it with the column the verdict picked.
-    let (write, op): (Write, Perform) = match request {
+    match request {
         Request::BoardPut {
             id,
             title,
             note,
             session_id,
             column,
-        } => {
-            let card = id.as_deref().map(manual).transpose()?;
-            // An agent's new card is linked to its writer, so it has a project from the start.
-            let session_id = match writer {
-                Writer::Session(caller) if id.is_none() && session_id.is_none() => {
-                    Some(caller.to_string())
-                }
-                _ => session_id,
-            };
-            let mut linked: Vec<String> = session_id.iter().cloned().collect();
-            linked.extend(card.map(attached).unwrap_or_default());
-            let target = column.clone().unwrap_or_else(|| first.clone());
-            let changes = card.is_none_or(|c| c["column"] != target.as_str());
-            let to = changes
-                .then(|| board.columns.iter().find(|c| c.id == target))
-                .flatten();
-            (
-                Write {
-                    card,
-                    links: linked,
-                    to: to.map(|c| c.id.as_str()),
-                    receipt: card.is_some_and(has_receipt),
-                    move_only: false,
-                },
-                Box::new(move |over: Option<String>| {
-                    handle_as(
-                        home,
-                        sessions,
-                        Request::BoardPut {
-                            id: id.clone(),
-                            title: title.clone(),
-                            note: note.clone(),
-                            session_id: session_id.clone(),
-                            column: over.or_else(|| column.clone()),
-                        },
-                        actor,
-                    )
-                }),
-            )
-        }
+        } => plan_put(
+            home, sessions, board, writer, actor, merging, id, title, note, session_id, column,
+        ),
         Request::BoardAdd {
             title,
             group,
             reference,
             waits_on,
             attachments,
-        } => {
-            let session_id = match writer {
-                Writer::Session(caller) => Some(caller.to_string()),
-                Writer::Owner => None,
-            };
-            let mut linked: Vec<String> = session_id.iter().cloned().collect();
-            linked.extend(attachments.iter().flatten().map(|a| a.session_id.clone()));
-            let before: BTreeSet<String> = board
-                .cards
-                .iter()
-                .filter(|c| c["source"] == "manual")
-                .filter_map(|c| c["id"].as_str().map(String::from))
-                .collect();
-            let task = group.is_some()
-                || reference.is_some()
-                || waits_on.is_some()
-                || attachments.is_some();
-            (
-                Write {
-                    card: None,
-                    links: linked,
-                    to: Some(board.columns[0].id.as_str()),
-                    receipt: false,
-                    move_only: false,
-                },
-                Box::new(move |_| {
-                    let put = Request::BoardPut {
-                        id: None,
-                        title: title.clone(),
-                        note: String::new(),
-                        session_id: session_id.clone(),
-                        column: None,
-                    };
-                    let reply = handle_as(home, sessions, put, actor)?;
-                    if !task {
-                        return Ok(reply);
-                    }
-                    let Reply::BoardSnapshot { board } = &reply else {
-                        return Err("board snapshot expected".into());
-                    };
-                    let id = board
-                        .cards
-                        .iter()
-                        .filter(|c| c["source"] == "manual" && c["title"] == title.as_str())
-                        .filter_map(|c| c["id"].as_str())
-                        .find(|id| !before.contains(*id))
-                        .ok_or("new board card not found")?
-                        .to_string();
-                    let task = BoardTaskRequest::BoardTaskPut {
-                        id: id.clone(),
-                        group: group.clone(),
-                        reference: reference.clone(),
-                        receipt: None,
-                        waits_on: waits_on.clone(),
-                        attachments: attachments.clone(),
-                    };
-                    // A refused task field takes the new card back out: the add writes all or nothing.
-                    handle_task(home, sessions, task, actor).inspect_err(|_| {
-                        if let Err(e) =
-                            handle_as(home, sessions, Request::BoardDelete { id }, actor)
-                        {
-                            eprintln!("board: refused add not taken back: {e}");
-                        }
-                    })
-                }),
-            )
-        }
-        Request::BoardMove { source, id, column } => {
-            let kind = match source {
-                Source::Manual => "manual",
-                Source::Session => "session",
-            };
-            let card = board
-                .cards
-                .iter()
-                .find(|c| c["source"] == kind && c["id"] == id.as_str());
-            let card = card.ok_or_else(|| format!("board card not found: {id}"))?;
-            let to = board
-                .columns
-                .iter()
-                .find(|c| c.id == column)
-                .map(|c| c.id.as_str());
-            (
-                Write {
-                    card: Some(card),
-                    links: links(card),
-                    to,
-                    receipt: has_receipt(card),
-                    move_only: true,
-                },
-                Box::new(move |over: Option<String>| {
-                    handle_as(
-                        home,
-                        sessions,
-                        Request::BoardMove {
-                            source,
-                            id: id.clone(),
-                            column: over.unwrap_or_else(|| column.clone()),
-                        },
-                        actor,
-                    )
-                }),
-            )
-        }
+        } => Ok(plan_add(
+            home,
+            sessions,
+            board,
+            writer,
+            actor,
+            merging,
+            title,
+            group,
+            reference,
+            waits_on,
+            attachments,
+        )),
+        Request::BoardMove { source, id, column } => plan_move(
+            home, sessions, board, writer, actor, merging, source, id, column,
+        ),
         Request::BoardTaskPut {
             id,
             group,
@@ -541,7 +507,7 @@ pub fn serve(home: &Path, sessions: &[Session], writer: Writer, request: Request
                 waits_on,
                 attachments,
             };
-            (
+            Ok((
                 Write {
                     card: Some(card),
                     links: linked,
@@ -549,79 +515,329 @@ pub fn serve(home: &Path, sessions: &[Session], writer: Writer, request: Request
                     receipt: has_receipt(card),
                     move_only: false,
                 },
-                Box::new(move |_| handle_task(home, sessions, task.clone(), actor)),
-            )
+                Box::new(move |_| {
+                    handle_task_merging(home, sessions, task.clone(), actor, merging)
+                }),
+            ))
         }
         Request::BoardDone { id, receipt } => {
-            let card = manual(&id)?;
-            let to = done_column(&board.columns).ok_or("the board has no Done column")?;
-            let done = to.to_string();
-            (
-                Write {
-                    card: Some(card),
-                    links: links(card),
-                    to: Some(to),
-                    receipt: receipt.is_some() || has_receipt(card),
-                    move_only: true,
+            plan_done(home, sessions, board, writer, actor, merging, id, receipt)
+        }
+        _ => Err("not a board request".into()),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plan_put<'a>(
+    home: &'a Path,
+    sessions: &'a [Session],
+    board: &'a Snapshot,
+    writer: Writer<'a>,
+    actor: &'a str,
+    merging: &'a [String],
+    id: Option<String>,
+    title: String,
+    note: String,
+    session_id: Option<String>,
+    column: Option<String>,
+) -> Result<(Write<'a>, Perform<'a>), String> {
+    let card = id
+        .as_deref()
+        .map(|id| {
+            board
+                .cards
+                .iter()
+                .find(|c| c["source"] == "manual" && c["id"] == id)
+                .ok_or_else(|| format!("board card not found: {id}"))
+        })
+        .transpose()?;
+    let session_id = match writer {
+        Writer::Session(caller) if id.is_none() && session_id.is_none() => Some(caller.to_string()),
+        _ => session_id,
+    };
+    let mut linked: Vec<String> = session_id.iter().cloned().collect();
+    linked.extend(card.map(attached).unwrap_or_default());
+    let target = column
+        .clone()
+        .unwrap_or_else(|| board.columns[0].id.clone());
+    let changes = card.is_none_or(|c| c["column"] != target.as_str());
+    let to = changes
+        .then(|| board.columns.iter().find(|c| c.id == target))
+        .flatten();
+    Ok((
+        Write {
+            card,
+            links: linked,
+            to: to.map(|c| c.id.as_str()),
+            receipt: card.is_some_and(|c| !c["receipt"].is_null()),
+            move_only: false,
+        },
+        Box::new(move |over: Option<String>| {
+            handle_as_merging(
+                home,
+                sessions,
+                Request::BoardPut {
+                    id: id.clone(),
+                    title: title.clone(),
+                    note: note.clone(),
+                    session_id: session_id.clone(),
+                    column: over.or_else(|| column.clone()),
                 },
-                Box::new(move |over: Option<String>| {
-                    // A redirected move stores no receipt: there was none.
-                    if over.is_none()
-                        && let Some(receipt) = &receipt
-                    {
-                        let put = BoardTaskRequest::BoardTaskPut {
-                            id: id.clone(),
-                            group: None,
-                            reference: None,
-                            receipt: Some(Some(receipt.clone())),
-                            waits_on: None,
-                            attachments: None,
-                        };
-                        handle_task(home, sessions, put, actor)?;
+                actor,
+                merging,
+            )
+        }),
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plan_add<'a>(
+    home: &'a Path,
+    sessions: &'a [Session],
+    board: &'a Snapshot,
+    writer: Writer<'a>,
+    actor: &'a str,
+    merging: &'a [String],
+    title: String,
+    group: Option<String>,
+    reference: Option<String>,
+    waits_on: Option<Vec<String>>,
+    attachments: Option<Vec<super::Attachment>>,
+) -> (Write<'a>, Perform<'a>) {
+    let session_id = match writer {
+        Writer::Session(caller) => Some(caller.to_string()),
+        Writer::Owner => None,
+    };
+    let mut linked: Vec<String> = session_id.iter().cloned().collect();
+    linked.extend(attachments.iter().flatten().map(|a| a.session_id.clone()));
+    let before: BTreeSet<String> = board
+        .cards
+        .iter()
+        .filter(|c| c["source"] == "manual")
+        .filter_map(|c| c["id"].as_str().map(String::from))
+        .collect();
+    let has_task =
+        group.is_some() || reference.is_some() || waits_on.is_some() || attachments.is_some();
+    (
+        Write {
+            card: None,
+            links: linked,
+            to: Some(board.columns[0].id.as_str()),
+            receipt: false,
+            move_only: false,
+        },
+        Box::new(move |_| {
+            let put = Request::BoardPut {
+                id: None,
+                title: title.clone(),
+                note: String::new(),
+                session_id: session_id.clone(),
+                column: None,
+            };
+            let reply = handle_as_merging(home, sessions, put, actor, merging)?;
+            if !has_task {
+                return Ok(reply);
+            }
+            let Reply::BoardSnapshot { board } = &reply else {
+                return Err("board snapshot expected".into());
+            };
+            let id = board
+                .cards
+                .iter()
+                .filter(|c| c["source"] == "manual" && c["title"] == title.as_str())
+                .filter_map(|c| c["id"].as_str())
+                .find(|id| !before.contains(*id))
+                .ok_or("new board card not found")?
+                .to_string();
+            let task = BoardTaskRequest::BoardTaskPut {
+                id: id.clone(),
+                group: group.clone(),
+                reference: reference.clone(),
+                receipt: None,
+                waits_on: waits_on.clone(),
+                attachments: attachments.clone(),
+            };
+            handle_task_merging(home, sessions, task, actor, merging).inspect_err(|_| {
+                if let Err(e) =
+                    handle_as_merging(home, sessions, Request::BoardDelete { id }, actor, merging)
+                {
+                    eprintln!("board: refused add not taken back: {e}");
+                }
+            })
+        }),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plan_move<'a>(
+    home: &'a Path,
+    sessions: &'a [Session],
+    board: &'a Snapshot,
+    writer: Writer<'a>,
+    actor: &'a str,
+    merging: &'a [String],
+    source: Source,
+    id: String,
+    column: String,
+) -> Result<(Write<'a>, Perform<'a>), String> {
+    let kind = match source {
+        Source::Manual => "manual",
+        Source::Session => "session",
+        Source::Item => "item",
+    };
+    let card = board
+        .cards
+        .iter()
+        .find(|c| c["source"] == kind && c["id"] == id.as_str())
+        .or_else(|| {
+            (source == Source::Manual).then(|| {
+                board
+                    .cards
+                    .iter()
+                    .find(|c| c["source"] == "item" && c["id"] == id.as_str())
+            })?
+        })
+        .ok_or_else(|| format!("board card not found: {id}"))?;
+    let actual_source = if card["source"] == "item" {
+        Source::Item
+    } else {
+        source
+    };
+    if matches!(writer, Writer::Session(_))
+        && card["source"] == "item"
+        && card["is_code_item"] == true
+    {
+        let from = card["column"].as_str().unwrap_or_default();
+        let _ = items::record_item_refusal(home, &id, actor, from, &column, CODE_ITEM_MOVE_REFUSED);
+        return Err(
+            "cannot move a code item: its column is derived from live state; use task settle, task wait, or task done"
+                .into(),
+        );
+    }
+    let to = board
+        .columns
+        .iter()
+        .find(|c| c.id == column)
+        .map(|c| c.id.as_str());
+    Ok((
+        Write {
+            card: Some(card),
+            links: links(card),
+            to,
+            receipt: !card["receipt"].is_null(),
+            move_only: true,
+        },
+        Box::new(move |over: Option<String>| {
+            handle_as_merging(
+                home,
+                sessions,
+                Request::BoardMove {
+                    source: actual_source,
+                    id: id.clone(),
+                    column: over.unwrap_or_else(|| column.clone()),
+                },
+                actor,
+                merging,
+            )
+        }),
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plan_done<'a>(
+    home: &'a Path,
+    sessions: &'a [Session],
+    board: &'a Snapshot,
+    writer: Writer<'a>,
+    actor: &'a str,
+    merging: &'a [String],
+    id: String,
+    receipt: Option<Receipt>,
+) -> Result<(Write<'a>, Perform<'a>), String> {
+    let card = board
+        .cards
+        .iter()
+        .find(|c| matches!(c["source"].as_str(), Some("manual" | "item")) && c["id"] == id.as_str())
+        .ok_or_else(|| format!("board card not found: {id}"))?;
+    let is_item = card["source"] == "item";
+    let is_code = card["is_code_item"] == true;
+    let to = done_column(&board.columns).ok_or("the board has no Done column")?;
+    if matches!(writer, Writer::Session(_)) && is_item && is_code {
+        let from = card["column"].as_str().unwrap_or_default();
+        let _ = items::record_item_refusal(home, &id, actor, from, to, CODE_ITEM_MOVE_REFUSED);
+        return Err(CODE_ITEM_MOVE_REFUSED.into());
+    }
+    let done = to.to_string();
+    Ok((
+        Write {
+            card: Some(card),
+            links: links(card),
+            to: Some(to),
+            receipt: receipt.is_some() || !card["receipt"].is_null(),
+            move_only: true,
+        },
+        Box::new(move |over: Option<String>| {
+            if is_item {
+                if let Some(col) = over {
+                    if is_code {
+                        return handle_as_merging(
+                            home,
+                            sessions,
+                            Request::BoardSnapshot,
+                            actor,
+                            merging,
+                        );
                     }
-                    let column = over.unwrap_or_else(|| done.clone());
-                    handle_as(
+                    return handle_as_merging(
                         home,
                         sessions,
                         Request::BoardMove {
-                            source: Source::Manual,
+                            source: Source::Item,
                             id: id.clone(),
-                            column,
+                            column: col,
                         },
                         actor,
-                    )
-                }),
-            )
-        }
-        _ => return Err("not a board request".into()),
-    };
-    let card = write.card.filter(|c| c["source"] == "manual");
-    let record = |to: Option<&str>, why: &str| {
-        if let Some(card) = card {
-            let id = card["id"].as_str().unwrap_or_default();
-            let to = to.or_else(|| card["column"].as_str()).unwrap_or_default();
-            if let Err(e) = record_refusal(home, id, actor, to, why) {
-                eprintln!("board: refusal not recorded: {e}");
+                        merging,
+                    );
+                }
+                return handle_as_merging(
+                    home,
+                    sessions,
+                    Request::BoardDone {
+                        id: id.clone(),
+                        receipt: receipt.clone(),
+                    },
+                    actor,
+                    merging,
+                );
             }
-        }
-    };
-    match check_as(
-        sessions,
-        &board.columns,
-        writer,
-        &write,
-        is_lead(home, sessions, writer),
-    ) {
-        Verdict::Allow => op(None),
-        Verdict::Review(review) => {
-            record(write.to, RECEIPT_NEEDED);
-            op(Some(review))
-        }
-        Verdict::Refuse(why) => {
-            record(write.to, &why);
-            Err(why)
-        }
-    }
+            if over.is_none()
+                && let Some(receipt) = &receipt
+            {
+                let put = BoardTaskRequest::BoardTaskPut {
+                    id: id.clone(),
+                    group: None,
+                    reference: None,
+                    receipt: Some(Some(receipt.clone())),
+                    waits_on: None,
+                    attachments: None,
+                };
+                handle_task_merging(home, sessions, put, actor, merging)?;
+            }
+            let column = over.unwrap_or_else(|| done.clone());
+            handle_as_merging(
+                home,
+                sessions,
+                Request::BoardMove {
+                    source: Source::Manual,
+                    id: id.clone(),
+                    column,
+                },
+                actor,
+                merging,
+            )
+        }),
+    ))
 }
 
 /// Ticket 990: the caller is the seat of a lead teammate (the mark the core put on the session when it opened it).
@@ -656,7 +872,7 @@ pub(crate) fn close_write(
     caller: &str,
     request: &Request,
 ) -> Result<Option<CloseWrite>, String> {
-    let board = snapshot(home, sessions)?;
+    let board = snapshot(home, sessions, &[])?;
     let find = |kind: &str, id: &str| {
         board
             .cards
@@ -666,9 +882,16 @@ pub(crate) fn close_write(
     let has_receipt = |card: &Value| !card["receipt"].is_null();
     let (card, to, links, receipt, move_only) = match request {
         Request::BoardDone { id, receipt } => {
-            let (Some(card), Some(to)) = (find("manual", id), done_column(&board.columns)) else {
+            let (Some(card), Some(to)) = (
+                find("manual", id).or_else(|| find("item", id)),
+                done_column(&board.columns),
+            ) else {
                 return Ok(None);
             };
+            // Agents cannot close code items via `BoardDone` (`board::handle_as` refuses with `CODE_ITEM_MOVE_REFUSED`).
+            if card["source"] == "item" && card["is_code_item"] == true {
+                return Ok(None);
+            }
             let receipt = receipt.is_some() || has_receipt(card);
             (card, to.to_string(), links(card), receipt, true)
         }
@@ -676,10 +899,19 @@ pub(crate) fn close_write(
             let kind = match source {
                 Source::Manual => "manual",
                 Source::Session => "session",
+                Source::Item => "item",
             };
-            let Some(card) = find(kind, id) else {
+            let Some(card) = find(kind, id).or_else(|| {
+                (*source == Source::Manual)
+                    .then(|| find("item", id))
+                    .flatten()
+            }) else {
                 return Ok(None);
             };
+            // Agents cannot move code items directly (`plan_move` refuses and records `CODE_ITEM_MOVE_REFUSED`).
+            if card["source"] == "item" && card["is_code_item"] == true {
+                return Ok(None);
+            }
             (card, column.clone(), links(card), has_receipt(card), true)
         }
         Request::BoardPut {

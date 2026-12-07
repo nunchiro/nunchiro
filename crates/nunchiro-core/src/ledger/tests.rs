@@ -1090,6 +1090,7 @@ fn a_task_with_no_package_prints_as_before() {
         seq: 0,
         request_id: None,
         history: vec![],
+        ever_code: false,
     };
     let v = view(task, &|_| SeatNow::default(), vec![], "r");
     let before = "t3 [approved] Tax in cents\n  accept: tests pass\n  worktree: /p/w\n  seat: builder · Builder · tax (s1, ended)\n  review by Reviewer · tax: pass: fine\n    second\n";

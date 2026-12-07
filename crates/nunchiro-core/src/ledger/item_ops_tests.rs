@@ -715,6 +715,38 @@ fn item_ops_end_to_end_redaction_idempotency_stale_ask_custody_and_profile() {
     )
     .unwrap();
     assert_eq!(ledger.place(&proj).profile, None);
+    // ORCH-2: `task policy list` is the owner's, as every rule of a place; a seat is refused.
+    let seat = Caller {
+        id: s2.clone(),
+        project: proj.clone(),
+    };
+    let refused = dispatch(
+        &reg,
+        Some(&seat),
+        task_req("policy", None, "list", &proj, None),
+    );
+    assert_eq!(refused.unwrap_err(), RULES_USER_ONLY);
+    dispatch(
+        &reg,
+        None,
+        task_req("profile", None, "unattended", &proj, None),
+    )
+    .unwrap();
+    let Ok(Reply::Text { text }) =
+        dispatch(&reg, None, task_req("policy", None, "list", &proj, None))
+    else {
+        panic!("policy list is text");
+    };
+    assert!(text.contains("profile unattended (bundle)"), "{text}");
+    assert!(text.contains("quota → failover (max 2)"), "{text}");
+    assert!(dispatch(&reg, None, task_req("policy", None, "set", &proj, None)).is_err());
+    assert!(dispatch(&reg, None, task_req("profile", None, "turbo", &proj, None)).is_err());
+    dispatch(
+        &reg,
+        None,
+        task_req("profile", None, "interactive", &proj, None),
+    )
+    .unwrap();
 
     // 8. learn redacts secrets before persisting to ledger.json.
     let learned = first_view(dispatch(

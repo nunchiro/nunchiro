@@ -1091,6 +1091,7 @@ fn a_task_with_no_package_prints_as_before() {
         request_id: None,
         history: vec![],
         ever_code: false,
+        policy: vec![],
     };
     let v = view(task, &|_| SeatNow::default(), vec![], "r");
     let before = "t3 [approved] Tax in cents\n  accept: tests pass\n  worktree: /p/w\n  seat: builder · Builder · tax (s1, ended)\n  review by Reviewer · tax: pass: fine\n    second\n";
@@ -1137,10 +1138,14 @@ fn an_old_ledger_loads_unchanged_and_packages_stay_out_of_it() {
     assert_eq!(tasks[0].seats[0].name, "Builder · old");
     assert_eq!(l.place(Path::new("/p")).way, "strict");
     let stored = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+    // ORCH-2 Phase 2: the one addition is the classic migration of an auto, strict place with no profile.
+    let mut migrated = stored(old);
+    migrated["places"]["/p"]["profile"] = "classic".into();
+    migrated["classic_migrated"] = true.into();
     assert_eq!(
         stored(&serde_json::to_string(&l.read().unwrap()).unwrap()),
-        stored(old),
-        "read and written back, nothing is added or lost"
+        migrated,
+        "read and written back, nothing else is added or lost"
     );
     // A package and a brief go to their own file; ledger.json stays byte for byte.
     let packages = Packages::open(&home);

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 /// Task operations handled directly by this module (never bloated into `ops::serve`).
 pub(crate) const ITEM_OPS: &[&str] = &[
     "settle", "wait", "resume", "ask", "answer", "link", "unlink", "take", "hand", "profile",
-    "review", "prove",
+    "review", "prove", "policy",
 ];
 
 /// Additive M2 parameters carried on `Request::Task.item` (§3.7).
@@ -239,7 +239,7 @@ pub fn parse_ref_link(spec: &str) -> Result<Link, String> {
 /// Dispatches M2 Work Item operations (`ITEM_OPS`), off the registry lock.
 pub(crate) fn serve_item_op(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,
-    caller: Option<&crate::grants::Caller>,
+    caller: super::ops::By<'_>,
     ask: TaskAsk,
 ) -> crate::api::Response {
     let now = crate::queue::now_ms();
@@ -249,7 +249,7 @@ pub(crate) fn serve_item_op(
             .map_err(|_| "session registry unavailable".to_string())?;
         (
             sessions.home().to_path_buf(),
-            sessions.task_caller(caller, ask.project.as_deref())?,
+            caller.who(&sessions, ask.project.as_deref())?,
         )
     };
     let ledger = Ledger::open(&home);
@@ -264,6 +264,7 @@ pub(crate) fn serve_item_op(
         "take" => op_take(registry, &home, &ledger, &who, &ask, now),
         "hand" => op_hand(registry, &home, &ledger, &who, &ask, now),
         "profile" => op_profile(&ledger, &who, &ask),
+        "policy" => op_policy(&ledger, &who, &ask),
         "review" => super::review::op_review(registry, &home, &who, &ask, now),
         "prove" => super::close::op_prove(registry, &home, &ledger, &who, &ask, now),
         _ => Err("unknown task operation".into()),
@@ -1070,12 +1071,7 @@ fn op_profile(ledger: &Ledger, who: &Who, ask: &TaskAsk) -> crate::api::Response
         .place
         .as_deref()
         .ok_or("name the project with --project")?;
-    let val = ask.text.trim();
-    let stored = match val {
-        "interactive" => None,
-        "unattended" | "classic" => Some(val.to_string()),
-        _ => return Err("profile must be interactive, unattended, or classic".into()),
-    };
+    let stored = crate::policy::Profile::parse(&ask.text)?.stored();
     let now_is = ledger.set_rule(place, |p| {
         p.profile = stored;
         Ok(())
@@ -1084,6 +1080,24 @@ fn op_profile(ledger: &Ledger, who: &Who, ask: &TaskAsk) -> crate::api::Response
     Ok(crate::api::Reply::Tasks {
         tasks: vec![],
         place: Some(now_is),
+    })
+}
+
+/// `task policy list [--project DIR]`: the profile and the rows in force at one place, or at every place with stored
+/// rules. The owner's alone, as every rule of a place.
+fn op_policy(ledger: &Ledger, who: &Who, ask: &TaskAsk) -> crate::api::Response {
+    if who.session.is_some() {
+        return Err(RULES_USER_ONLY.into());
+    }
+    if ask.text.trim() != "list" {
+        return Err("policy takes list: nunchiro task policy list [--project DIR]".into());
+    }
+    let places = match &who.place {
+        Some(p) => vec![(p.clone(), ledger.try_place(p)?)],
+        None => ledger.places()?,
+    };
+    Ok(crate::api::Reply::Text {
+        text: crate::policy::run::listing(&places),
     })
 }
 

@@ -6,7 +6,8 @@ use std::path::Path;
 
 pub const USAGE: &str = "nunchiro schedule list [--json] (the user: all; a place's lead: its place's; the Home lead: all)\n\
 nunchiro schedule propose --who <teammate> --when \"daily HH:MM | weekdays HH:MM | weekly <day> HH:MM | once YYYY-MM-DD HH:MM\" --task \"<text>\" [--level light|standard|deep] (a lead: asks the user on a card; default light)\n\
-nunchiro schedule change <id> pause|resume|remove (a lead: asks the user on a card)";
+nunchiro schedule change <id> pause|resume|remove (a lead: asks the user on a card)\n\
+nunchiro schedule set <id> --precheck \"<command>\" (the user's alone: each run first passes this command in the judge's sandbox within 60 s, or it is skipped and no agent starts; \"\" removes it)";
 
 /// "in 3 h 20 min", from the core's own next time.
 fn until(next_ms: u64) -> String {
@@ -30,9 +31,14 @@ fn lines(e: &Entry) -> String {
         let flat = task.split_whitespace().collect::<Vec<_>>().join(" ");
         head += &format!(": {}", flat.chars().take(160).collect::<String>());
     }
-    let next = match e.paused {
-        true => "off".to_string(),
-        false => format!("next {}", until(e.next_ms)),
+    let next = match (e.paused, &e.pause_for_unknown) {
+        (true, _) => "off".to_string(),
+        (false, Some(_)) => "held: its last run's end is unknown".to_string(),
+        (false, None) => format!("next {}", until(e.next_ms)),
+    };
+    let next = match &e.precheck {
+        Some(c) => format!("{next} · precheck: {c}"),
+        None => next,
     };
     let last = match &e.last {
         None => "never ran".to_string(),
@@ -42,7 +48,8 @@ fn lines(e: &Entry) -> String {
             (Some(Outcome::NeedsYou), _) => "last run: waits for the user".into(),
             (Some(Outcome::Failed), Some(why)) => format!("last run: failed ({why})"),
             (Some(Outcome::Failed), None) => "last run: failed".into(),
-            (Some(Outcome::Skipped), _) => "last run: skipped (more than 2 h late)".into(),
+            (Some(Outcome::Skipped), Some(why)) => format!("last run: skipped ({why})"),
+            (Some(Outcome::Skipped), None) => "last run: skipped (more than 2 h late)".into(),
             (Some(Outcome::Held), _) => "last run: held (the Mac was low on memory)".into(),
         },
     };
@@ -54,6 +61,13 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     let (request, json) = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["list"] => (Request::ScheduleList, false),
         ["list", "--json"] => (Request::ScheduleList, true),
+        ["set", id, "--precheck", command] => (
+            Request::SchedulePrecheck {
+                id: id.into(),
+                command: command.into(),
+            },
+            false,
+        ),
         ["change", id, change @ ("pause" | "resume" | "remove")] => (
             Request::ScheduleChange {
                 id: id.into(),

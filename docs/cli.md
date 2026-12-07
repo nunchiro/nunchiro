@@ -1005,6 +1005,20 @@ Owner-only. Hands workspace custody back to a live seat, teammate, or `new` (whi
 
 ### `nunchiro task profile interactive|unattended|classic --project DIR`
 Owner-only. Persists the place's orchestration profile (`Place.profile`) in `ledger.json` (`interactive` clears the override).
+A profile is a bundle of policy rows (`on` one of `turn_end_clean`, `settled`, `verdict_changes`, `verdict_pass`,
+`stalled`, `quota`; `act` one of `review`, `forward`, `close_seat`, `replace`, `failover`, `judge`; optional `max`
+1 to 10). `interactive` has none. `classic` is what auto-advance does today. `unattended` runs `turn_end_clean →
+review (max 3)`, `verdict_changes → forward (max 3)`, `settled → close_seat`, `stalled → replace (max 1)`, `quota →
+failover (max 2)`, requires core proof, and denies a tool permission prompt no one answered for 10 minutes ("No one
+is here to approve this. Use another way, or settle as blocked."); it never denies an Outbox card, an outward
+request, a plan, a question, a dialog, folder trust, a sign-in or a merge card. A place with auto-advance off runs
+no policy. `[[policy]]` rows in `.nunchiro/playbook.toml` replace the bundle once the owner says yes on the Decisions
+card. When a row reaches its `max`, the item reads `needs_you` with the reason. Policy actions use the lead's
+request path as `policy:<place>`, within the coordinator's limits.
+
+### `nunchiro task policy list [--project DIR]`
+Owner-only. Prints each place's profile, the policy rows in force (bundle or playbook), who runs them, and the
+unattended deny time.
 
 ### `nunchiro task prove <id>`
 Runs the place's configured judge in the `judge.rs` sandbox at the item's current clean revision (off the ledger lock) and atomically stores `Receipt { by: Core }` on the item. Required before agent closes when the place rule `proof` is set to `core`.
@@ -1254,6 +1268,12 @@ or edits it) and how its last run ended (`finished`, `waits for the user`,
 `failed` with the reason, `still working`, or `never ran`). `--json` prints the core's rows: `id`, `run`, `at`,
 `daily`, `days` (0 Sunday to 6 Saturday; absent: every day), `paused`, `next_ms` and `last` (`session`, `at`,
 `result`: `finished` | `needs_you` | `failed`, `reason`).
+
+### `nunchiro schedule set <id> --precheck "<command>"`
+Owner-only, refused inside any session. Each run of the schedule first runs `<command>` (one line, at most 300
+characters; `""` clears it) in the judge sandbox at the project's committed HEAD, for at most 60 seconds. A non-zero
+exit, a timeout or a dirty checkout records the run as skipped (`skipped_precheck: <why>`) and starts no agent. The
+precheck is inside the schedule's integrity code: a hand edit of the file that changes it stops all schedules.
 
 ### `nunchiro schedule propose --who <teammate> --when "<when>" --task "<text>" [--level light|standard|deep]`
 For a place's lead: asks the user, on a card with one sentence ("Lister · Every day 9:00 PM · Haiku: sort the

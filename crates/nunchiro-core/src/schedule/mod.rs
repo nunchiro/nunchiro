@@ -55,6 +55,11 @@ const DAY_MS: u64 = 86_400_000;
 const LATE_MS: u64 = 2 * 3_600_000;
 /// Ticket 1002: the run log keeps this many runs before the last one.
 const EARLIER_MAX: usize = 9;
+/// ORCH-2 U4: a precheck's longest command and longest run.
+const PRECHECK_MAX: usize = 300;
+pub(crate) const PRECHECK_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+/// The reason a run the precheck stopped records, first word the code the readers match.
+pub(crate) const SKIPPED_PRECHECK: &str = "skipped_precheck";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -97,6 +102,11 @@ pub struct Entry {
     /// schedule until it is updated: the safe side.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pause_for_unknown: Option<UnknownPause>,
+    /// ORCH-2 U4: the owner's command each run must pass first, in the judge's sandbox within `PRECHECK_LIMIT`; a
+    /// non-zero exit records `skipped_precheck` and starts no agent. Inside the MAC while set, so a file edit that
+    /// changes or clears it is refused on load. Not written when unset, so an entry from before keeps its bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub precheck: Option<String>,
 }
 
 /// Ticket 993: an entry's last run.
@@ -336,7 +346,19 @@ fn mac_of(key: &[u8], e: &Entry) -> String {
     // Days join the message only when there are any, so an entry from before days keeps its MAC. So does `paused`,
     // only when set: switched off is the owner's word that nothing runs, and a file edit that clears it must not
     // start unattended work (Codex look on wave 14).
-    let msg = if let Some(p) = &e.pause_for_unknown {
+    // ORCH-2 U4: a precheck joins the message whole (its own tuple length, so no other form can match it).
+    let msg = if let Some(c) = &e.precheck {
+        serde_json::to_vec(&(
+            &e.id,
+            &e.run,
+            &e.at,
+            e.daily,
+            &e.days,
+            e.paused,
+            &e.pause_for_unknown,
+            c,
+        ))
+    } else if let Some(p) = &e.pause_for_unknown {
         serde_json::to_vec(&(&e.id, &e.run, &e.at, e.daily, &e.days, e.paused, p))
     } else if e.paused {
         serde_json::to_vec(&(&e.id, &e.run, &e.at, e.daily, &e.days, true))
@@ -650,6 +672,7 @@ impl Schedules {
             last: None,
             earlier: vec![],
             pause_for_unknown: None,
+            precheck: None,
         };
         entry.mac = mac_of(&key, &entry);
         Ok(entry)
@@ -700,8 +723,9 @@ impl Schedules {
                 let fired = !old.daily && old.last.as_ref().is_some_and(|l| l.at >= old.next_ms);
                 (entry.paused, entry.last) = (old.paused && !fired, old.last.filter(ran));
                 entry.earlier = old.earlier;
-                // ORCH-2 U4: an edit is no receipt; the run it waits on is still unknown.
+                // ORCH-2 U4: an edit is no receipt; the run it waits on is still unknown. Its precheck stays.
                 entry.pause_for_unknown = old.pause_for_unknown;
+                entry.precheck = old.precheck;
             }
             if all.len() >= MAX_ENTRIES {
                 return Err(format!("at most {MAX_ENTRIES} schedules"));
@@ -759,6 +783,23 @@ impl Schedules {
                 push_last(e, skipped_waiting(now_ms, SWITCHED_OFF));
             }
             e.paused = paused;
+            Ok(())
+        })
+    }
+    /// ORCH-2 U4: the owner's precheck of entry `id` (empty: none). One line of at most `PRECHECK_MAX` characters.
+    pub fn set_precheck(&mut self, id: &str, command: &str) -> Result<(), String> {
+        let command = command.trim();
+        if command.chars().count() > PRECHECK_MAX || command.chars().any(char::is_control) {
+            return Err(format!(
+                "a precheck is one command line of at most {PRECHECK_MAX} characters"
+            ));
+        }
+        self.edit(|all| {
+            let e = all
+                .iter_mut()
+                .find(|e| e.id == id)
+                .ok_or("no such schedule")?;
+            e.precheck = Some(command.to_string()).filter(|c| !c.is_empty());
             Ok(())
         })
     }
@@ -1064,6 +1105,14 @@ fn run_entry(
     who: crate::pressure::Who,
     retried: bool,
 ) -> Result<String, String> {
+    // ORCH-2 U4: a precheck that does not pass is a skipped slot, and no agent starts.
+    if let Some(why) = entry
+        .precheck
+        .as_deref()
+        .and_then(|c| precheck(registry, entry, c).err())
+    {
+        return skipped_precheck(registry, entry, now_ms, why);
+    }
     let result = if stopping.load(Ordering::SeqCst) {
         Err("core is stopping".into())
     } else {
@@ -1136,6 +1185,54 @@ fn run_entry(
         return run_entry(registry, stopping, &now, crate::queue::now_ms(), who, true);
     }
     result
+}
+
+/// ORCH-2 U4: runs `command` in the judge's sandbox (`judge.rs`) at the project's checked-out commit, within
+/// `PRECHECK_LIMIT`. Any failure to run it (no commit, a dirty checkout, a timeout) is a failed precheck: fail closed.
+fn precheck(registry: &Mutex<Sessions>, entry: &Entry, command: &str) -> Result<(), String> {
+    let home = lock(registry)?.home().to_path_buf();
+    let project = &entry.run.project;
+    let commit = crate::process::git_read(
+        project,
+        &["rev-parse", "HEAD"],
+        std::time::Duration::from_secs(10),
+    )
+    .map(|o| String::from_utf8_lossy(&o).trim().to_string())
+    .map_err(|e| format!("no commit to run it at: {e}"))?;
+    let log = home
+        .join("judge")
+        .join(format!("precheck-{}.log", entry.id));
+    let tree = crate::judge::Tree {
+        repo: project.clone(),
+        commit,
+    };
+    crate::judge::run(command, &[tree], &home, PRECHECK_LIMIT, &log)
+}
+
+/// The run a precheck stopped: recorded as a skipped slot whose reason starts with `SKIPPED_PRECHECK`.
+fn skipped_precheck(
+    registry: &Mutex<Sessions>,
+    entry: &Entry,
+    now_ms: u64,
+    why: String,
+) -> Result<String, String> {
+    let flat = why.split_whitespace().collect::<Vec<_>>().join(" ");
+    let reason = format!(
+        "{SKIPPED_PRECHECK}: {}",
+        flat.chars().take(180).collect::<String>()
+    );
+    eprintln!("schedule {}: {reason}", entry.id);
+    if let Ok(mut sessions) = lock(registry) {
+        let last = Last {
+            session: None,
+            at: now_ms,
+            result: Some(Outcome::Skipped),
+            reason: Some(reason.clone()),
+        };
+        sessions.schedules.record(entry, last);
+        sessions.schedules_changed();
+    }
+    Err(reason)
 }
 
 /// Lead structure m5 F3: the runs whose failure is the owner's at once: the owner's own (Run now, Run it again) and a

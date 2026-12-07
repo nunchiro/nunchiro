@@ -110,6 +110,7 @@ pub mod libs;
 pub mod liveness; // ORCH-2 O2-05: seat state and the item stall watch (Phase 0b: shadow only)
 pub mod notes; // ticket 990 slice h: accepted notes
 mod playbook; // the user's rules as a file in the project; an agent's edit waits for the user
+pub mod policy; // ORCH-2 O2-09: profiles, the 6 x 6 policy rows, rules U1-U7
 pub mod roles; // ticket 990 slice i: the user's roles
 // v2-5a
 pub mod export; // the user's data out to one file and into a fresh home

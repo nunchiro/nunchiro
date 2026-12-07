@@ -654,6 +654,41 @@
         }
       ]
     },
+    "Action3": {
+      "description": "The six actions (owner decision 6).",
+      "oneOf": [
+        {
+          "const": "review",
+          "description": "U5: `task review` (pre-flighted kind, same-family fallback, level floor).",
+          "type": "string"
+        },
+        {
+          "const": "forward",
+          "description": "The verdict's note goes to the writer.",
+          "type": "string"
+        },
+        {
+          "const": "close_seat",
+          "description": "The settled item's resting seats close (never a working one, never `--keep-open`, never a dirty tree).",
+          "type": "string"
+        },
+        {
+          "const": "replace",
+          "description": "U6: `agent stop`; only a proved `Destroyed` starts a new seat with `--follows`.",
+          "type": "string"
+        },
+        {
+          "const": "failover",
+          "description": "Another account or model for the same conversation.",
+          "type": "string"
+        },
+        {
+          "const": "judge",
+          "description": "`task prove`: the place judge in the sandbox, a core receipt.",
+          "type": "string"
+        }
+      ]
+    },
     "Advance": {
       "description": "Ticket 1081: the core's auto-advance record of a task. Kept so a restart repeats no nudge and no card.",
       "properties": {
@@ -5300,6 +5335,13 @@
           "description": "The project root, or the Home folder.",
           "type": "string"
         },
+        "policy": {
+          "description": "What each policy row did on this item (`policy::Tally`): its count, the last episode, whether its limit was\nreported. The core's own record.",
+          "items": {
+            "$ref": "#/$defs/Tally"
+          },
+          "type": "array"
+        },
         "receipt": {
           "anyOf": [
             {
@@ -8130,6 +8172,13 @@
         "one_heavy": {
           "description": "\"Heavy work on this Mac: One at a time\" (`task heavy one|auto`, auto): one heavy job of this place at a time.",
           "type": "boolean"
+        },
+        "policy": {
+          "description": "The owner's `[[policy]]` rows in force (`policy.rs`); empty: the profile's bundle. Written only from Settings or\na playbook edit the owner said yes to (K2).",
+          "items": {
+            "$ref": "#/$defs/Rule"
+          },
+          "type": "array"
         },
         "profile": {
           "description": "Owner-selected orchestration profile (`classic`, `unattended`; absent = `interactive`; §3.1, §4).",
@@ -16595,6 +16644,28 @@
           "x-stability": "window"
         },
         {
+          "description": "ORCH-2 U4: the command a run of entry `id` must pass first (`nunchiro schedule set <id> --precheck`), run in\nthe judge's sandbox; empty: none. Owner only.",
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "schedule_precheck",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "id",
+            "command"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
           "description": "Ticket 993: the lead of a place proposes a schedule for a teammate of its place, by name\n(`nunchiro schedule propose`). `when` is `daily HH:MM`, `weekdays HH:MM`, `weekly <day> HH:MM` or\n`once YYYY-MM-DD HH:MM`. Nothing is stored: the user gets a card (`queue::OwnerAsk::Schedule`) and only its\nyes adds the entry. Refused to every other caller and to a session that does a scheduled run.",
           "properties": {
             "level": {
@@ -17859,6 +17930,32 @@
       ],
       "type": "object"
     },
+    "Rule": {
+      "additionalProperties": false,
+      "description": "One row: when `on` fires, do `act`, at most `max` times on one item (none: no count, once per episode).\n`deny_unknown_fields`: a row with a condition, a stage or anything else does not read.",
+      "properties": {
+        "act": {
+          "$ref": "#/$defs/Action3"
+        },
+        "max": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "on": {
+          "$ref": "#/$defs/Trigger2"
+        }
+      },
+      "required": [
+        "on",
+        "act"
+      ],
+      "type": "object"
+    },
     "Saved": {
       "description": "What settings.json holds for the alias, without what `ssh -G` adds: the Edit form starts from these.",
       "properties": {
@@ -17981,6 +18078,13 @@
         "paused": {
           "description": "Ticket 993: the user switched it off: it stays listed and does not run. `next_ms` means nothing while paused;\na resume sets it again. Like `next_ms`, outside the MAC.",
           "type": "boolean"
+        },
+        "precheck": {
+          "description": "ORCH-2 U4: the owner's command each run must pass first, in the judge's sandbox within `PRECHECK_LIMIT`; a\nnon-zero exit records `skipped_precheck` and starts no agent. Inside the MAC while set, so a file edit that\nchanges or clears it is refused on load. Not written when unset, so an entry from before keeps its bytes.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "run": {
           "$ref": "#/$defs/ScheduleRun"
@@ -19407,6 +19511,31 @@
       ],
       "type": "object"
     },
+    "Tally": {
+      "description": "What the policy did with one row on one item: how many times it acted, the last episode it saw, and whether its\nlimit was reported (once). Stored on the item (`Task.policy`), so a restart keeps the count.",
+      "properties": {
+        "count": {
+          "default": 0,
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "episode": {
+          "type": "string"
+        },
+        "rule": {
+          "type": "string"
+        },
+        "stopped": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "rule"
+      ],
+      "type": "object"
+    },
     "Target": {
       "additionalProperties": false,
       "description": "Where a web widget's act goes: a running session labelled `session` in the placement's project, or a new\n`start` agent there. Exactly one.",
@@ -20086,6 +20215,41 @@
         "run"
       ],
       "type": "object"
+    },
+    "Trigger2": {
+      "description": "The six triggers (owner decision 6). Each is derived from facts the core observed.",
+      "oneOf": [
+        {
+          "const": "turn_end_clean",
+          "description": "U1: the writer's turn ended, no tracked file changed, `HEAD` moved since the seat started, no verdict at `HEAD`.",
+          "type": "string"
+        },
+        {
+          "const": "settled",
+          "description": "The work has an outcome: a settle signal, or a pass, at the current revision.",
+          "type": "string"
+        },
+        {
+          "const": "verdict_changes",
+          "description": "A verdict `changes` at the current revision.",
+          "type": "string"
+        },
+        {
+          "const": "verdict_pass",
+          "description": "A verdict `pass` at the current revision.",
+          "type": "string"
+        },
+        {
+          "const": "stalled",
+          "description": "The writer is quiet past the stall time, or marked working with no activity (liveness not proven).",
+          "type": "string"
+        },
+        {
+          "const": "quota",
+          "description": "The writer's agent reached its usage limit.",
+          "type": "string"
+        }
+      ]
     },
     "Turn": {
       "description": "The three flags are the scorecard's words: a prompt sent, an answer read, the turn's end seen.",

@@ -31,6 +31,7 @@ mod staff; // a place's defaults and their serde helpers
 pub use defaults::{SAFETY_LIMIT, TURN_BUDGETS};
 mod view;
 mod writers; // one writer per task and the hidden safety limit
+pub(crate) use ops::Ask as TaskAsk; // a policy builds its requests as a lead's CLI call
 pub(crate) use ops::*;
 use staff::known_account;
 pub use writers::{CheckoutKey, checkout_conflicts, checkout_key};
@@ -139,17 +140,22 @@ impl Ledger {
                     places: Default::default(),
                     hosted: Default::default(),
                     owed: vec![],
+                    classic_migrated: true,
                 });
             }
             Err(e) => return Err(format!("ledger.json: {e}")),
         };
-        let stored: Stored =
+        let mut stored: Stored =
             serde_json::from_slice(&bytes).map_err(|e| format!("ledger.json: {e}"))?;
         if stored.version != 1 {
             return Err(format!(
                 "ledger.json has version {}, this build reads 1",
                 stored.version
             ));
+        }
+        if !stored.classic_migrated {
+            coordinate::mark_classic(&mut stored.places);
+            stored.classic_migrated = true;
         }
         Ok(stored)
     }
@@ -284,6 +290,8 @@ impl Ledger {
                 over -= drop as usize;
                 !drop
             });
+            // ORCH-2 Phase 2: the marker goes with the first place, so a file with none stays as it was written.
+            stored.classic_migrated = !stored.places.is_empty();
             // Never a file its own reader refuses: closed tasks go, oldest first (board-manual first), until it fits.
             let mut bytes = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
             while bytes.len() as u64 > FILE_MAX {
@@ -1472,6 +1480,7 @@ fn build_new_task(
         request_id: req_id.map(Into::into),
         history: vec![],
         ever_code: false,
+        policy: vec![],
     };
     if let Some(link) = ref_link {
         let _ = task.add_link(link)?;

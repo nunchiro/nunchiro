@@ -59,6 +59,7 @@ impl Default for Place {
             profile: None,
             failover: vec![],
             proof: claim(),
+            policy: vec![],
         }
     }
 }

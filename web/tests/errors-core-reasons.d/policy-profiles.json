@@ -1,0 +1,10 @@
+{
+  "at most {} [[policy]] rows": "guard: a playbook edit with these rows does not read as a proposal, so no Decisions card exists for the window to answer",
+  "a [[policy]] max is 1 to {}": "guard: a playbook edit with this row does not read as a proposal, so no Decisions card exists for the window to answer",
+  "[[policy]] {} is there twice": "guard: a playbook edit with this row does not read as a proposal, so no Decisions card exists for the window to answer",
+  "policy takes list: nunchiro task policy list [--project DIR]": "cli: only the nunchiro task policy command line sends this op with a wrong word",
+  "a precheck is one command line of at most {} characters": "cli: only nunchiro schedule set --precheck sends a precheck; the browser role is refused the request",
+  "no commit to run it at: {}": "internal: a scheduled run's skip reason written into its last-run note, never a reply to a request",
+  "the task's lead does not run": "internal: the policy pass's own replacement step, logged and raised as needs_you, never a reply to a window request",
+  "the task's files cannot be read": "internal: the policy pass's own replacement step, logged and raised as needs_you, never a reply to a window request"
+}

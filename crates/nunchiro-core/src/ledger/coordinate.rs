@@ -20,6 +20,11 @@ impl Ledger {
         })
     }
 
+    /// Every place with stored rules, and those rules.
+    pub fn places(&self) -> Result<Vec<(PathBuf, Place)>, String> {
+        Ok(self.read()?.places.into_iter().collect())
+    }
+
     /// Whether the core has ever seen `place` with a remote on a host. An unreadable ledger says yes: the card, never
     /// a local merge.
     pub fn host_seen(&self, place: &Path) -> bool {
@@ -273,6 +278,18 @@ fn grant(t: &mut Task, revision: &str) {
     for c in revision.split_whitespace() {
         if !t.granted.iter().any(|g| g == c) {
             t.granted.push(c.to_string());
+        }
+    }
+}
+
+/// ORCH-2 §4.3, §5.3 (Phase 2): each place of a ledger file from before profiles with auto-advance on, `way` team or
+/// strict and no profile reads `classic`, in the ledger only (no project file). `auto = false` stays without a
+/// profile: no policy. `Ledger::read` runs it once per file, before the file has `classic_migrated`; the next write
+/// stores both, with no write of its own at startup.
+pub(super) fn mark_classic(places: &mut std::collections::BTreeMap<PathBuf, Place>) {
+    for p in places.values_mut() {
+        if p.auto && p.profile.is_none() && matches!(p.way.as_str(), "team" | "strict") {
+            p.profile = Some("classic".into());
         }
     }
 }

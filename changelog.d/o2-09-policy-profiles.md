@@ -1,0 +1,5 @@
+- Places now have orchestration profiles. `nunchiro task profile interactive|classic|unattended --project DIR` picks one, and `nunchiro task policy list` shows the rules in force. Unattended places review clean turn ends, forward review notes, close idle seats, replace a stalled builder only after its old process is proven gone, and ask you when a usage limit is reached or a rule hits its limit.
+- In an unattended place, a tool permission prompt that no one answers for 10 minutes is denied with a short note to the agent. Outbox cards, outward requests, plans, questions, dialogs, folder trust, sign-ins and merge cards always wait for you.
+- A builder that tries to end its turn with uncommitted changes is asked, at most twice per revision, to commit or revert first.
+- `nunchiro schedule set <id> --precheck "<command>"` runs a short check before each scheduled run; when it fails, the run is skipped and no agent starts. A schedule held because its last run's end was unknown resumes once the core sees that run end.
+- Text from webhooks and GitHub triggers now reaches agents fenced and labelled as information, not instructions.

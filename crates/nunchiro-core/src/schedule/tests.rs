@@ -239,6 +239,7 @@ fn stored_once_without_a_date_still_loads_and_fires() {
         last: None,
         earlier: vec![],
         pause_for_unknown: None,
+        precheck: None,
     };
     old.mac = mac_of(&key, &old);
     let file = serde_json::json!({"version": 1, "schedules": [old]});
@@ -270,6 +271,7 @@ fn a_retired_model_fails_its_run_not_the_file() {
         last: None,
         earlier: vec![],
         pause_for_unknown: None,
+        precheck: None,
     };
     old.mac = mac_of(&key, &old);
     let file = serde_json::json!({"version": 1, "schedules": [old]});
@@ -980,7 +982,65 @@ fn browser_role_refuses_schedule() {
             id: "x".into(),
             paused: true,
         },
+        Request::SchedulePrecheck {
+            id: "x".into(),
+            command: "true".into(),
+        },
     ] {
         assert!(!crate::http::browser::request_allowed(&r), "{r:?}");
     }
+}
+
+/// ORCH-2 U4: the precheck is the owner's, inside the MAC: a file edit that drops or changes it makes the whole file
+/// refused, and an edit of the entry's time keeps it.
+#[test]
+fn a_precheck_is_inside_the_mac_and_one_short_line() {
+    let utc = |_: i64| 0;
+    let dir = home("precheck");
+    let mut all = Schedules::load(&dir);
+    let made = all
+        .add(run(&dir), "21:00".into(), true, None, &known(&dir), 0, &utc)
+        .unwrap();
+    for bad in ["a\nb", &"x".repeat(PRECHECK_MAX + 1)] {
+        assert!(all.set_precheck(&made.id, bad).is_err(), "{bad:?}");
+    }
+    assert!(all.set_precheck("no-such", "true").is_err());
+    all.set_precheck(&made.id, "  test -f ready  ").unwrap();
+    let e = Schedules::load(&dir).list().unwrap()[0].clone();
+    assert_eq!(e.precheck.as_deref(), Some("test -f ready"));
+    // An edit of the time keeps the precheck.
+    let edited = all
+        .add(
+            run(&dir),
+            "22:00".into(),
+            true,
+            Some(made.id.as_str()),
+            &known(&dir),
+            0,
+            &utc,
+        )
+        .unwrap();
+    assert_eq!(edited.precheck.as_deref(), Some("test -f ready"));
+    // A hand edit that changes or drops it: refused whole.
+    let file = dir.join(FILE);
+    let text = std::fs::read_to_string(&file).unwrap();
+    let stored: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let mut changed = stored.clone();
+    changed["schedules"][0]["precheck"] = "true".into();
+    let mut dropped = stored.clone();
+    dropped["schedules"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("precheck");
+    for tampered in [changed, dropped] {
+        std::fs::write(&file, tampered.to_string()).unwrap();
+        let err = Schedules::load(&dir).list().unwrap_err();
+        assert!(err.contains("not written by this core"), "{err}");
+    }
+    std::fs::write(&file, &text).unwrap();
+    // Empty clears it, and an entry without one keeps its old MAC form.
+    let mut all = Schedules::load(&dir);
+    all.set_precheck(&edited.id, "").unwrap();
+    assert_eq!(Schedules::load(&dir).list().unwrap()[0].precheck, None);
+    let _ = std::fs::remove_dir_all(dir);
 }

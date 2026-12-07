@@ -315,13 +315,19 @@ pub(crate) fn prove_revision(task: &Task) -> Option<String> {
     })
 }
 
-/// The place's `proof` rule and its explicit judge command, as stored (no git: safe under the ledger lock).
+/// The place's `proof` rule in force (the owner's, or the unattended profile's `core`: `policy::core_proof`) and its
+/// explicit judge command, as stored (no git: safe under the ledger lock).
 pub(super) fn place_rules(stored: &item::Stored, place: &Path) -> (String, Option<String>) {
     stored.places.get(place).map_or_else(
         || ("claim".to_string(), None),
         |p| {
             (
-                p.proof.clone(),
+                if crate::policy::core_proof(p) {
+                    "core"
+                } else {
+                    "claim"
+                }
+                .to_string(),
                 p.judge.clone().filter(|j| !j.trim().is_empty()),
             )
         },

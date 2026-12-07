@@ -52,6 +52,10 @@ struct Rules {
     goal_run_budget: Option<u8>,
     #[serde(default, skip_serializing)]
     daily_budget: Option<u8>,
+    /// ORCH-2 §4: `[[policy]]` rows that replace the profile's bundle. Absent: the bundle. Last, so TOML writes the
+    /// tables after every plain value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    policy: Option<Vec<crate::policy::Rule>>,
 }
 
 fn rules_of(p: &Place) -> Rules {
@@ -71,6 +75,7 @@ fn rules_of(p: &Place) -> Rules {
         coordinator_context_handover: Some(p.context_handover),
         goal_run_budget: None,
         daily_budget: None,
+        policy: (!p.policy.is_empty()).then(|| p.policy.clone()),
     }
 }
 
@@ -130,6 +135,9 @@ fn apply(current: &Place, text: &str) -> Result<Place, String> {
         }
         p.way = v;
     }
+    // The file is the whole rule set for the policy too: no `[[policy]]` row is the profile's bundle.
+    p.policy = r.policy.unwrap_or_default();
+    crate::policy::check(&p.policy)?;
     if let Some(v) = r.seats {
         if !["ask", "edits", "auto"].contains(&v.as_str()) {
             return Err("seats is ask, edits or auto".into());

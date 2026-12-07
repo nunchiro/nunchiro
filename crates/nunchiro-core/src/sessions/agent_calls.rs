@@ -219,7 +219,7 @@ impl Sessions {
             | Request::ScheduleAdd { .. }
             | Request::ScheduleRemove { .. }
             | Request::ScheduleRunNow { .. } // ticket 993
-            | Request::SchedulePause { .. }
+            | Request::SchedulePause { .. } | Request::SchedulePrecheck { .. } // ORCH-2 U4: the precheck too
             // V2-1b r3 (S1): only the owner makes the core exit and leave its holders without a core for anyone to
             // attach. `stop` stays a session's (v1a-23, OWNERC D'): it ends every holder with the core.
             | Request::Exit

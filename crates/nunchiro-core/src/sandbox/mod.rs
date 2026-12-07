@@ -18,8 +18,8 @@ use std::{
 pub mod proxy;
 pub mod readonly;
 pub use readonly::{
-    ReadOnlyCheckout, readonly_checkout_policy, seatbelt_available, wrap_readonly_argv,
-    wrap_readonly_command,
+    ReadOnlyCheckout, SEATBELT_FEATURE, readonly_checkout_policy, seatbelt_available,
+    seatbelt_enabled, wrap_readonly_argv, wrap_readonly_command,
 };
 #[derive(Debug, Clone)]
 pub struct Profile {

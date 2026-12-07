@@ -1415,6 +1415,10 @@ fn close_task_op(
 ) -> crate::api::Response {
     let close_how = if how == "done" { "done" } else { "dropped" };
     let is_owner = who.session.is_none();
+    let enforce_close_guard = registry
+        .lock()
+        .ok()
+        .is_some_and(|s| s.close_guard_enforced());
     let receipt = ask.item.as_ref().and_then(|p| p.receipt.clone());
     let (closed, blockers) = super::close::close_item_guarded(
         registry,
@@ -1423,6 +1427,7 @@ fn close_task_op(
             task_id: &task.id,
             how: close_how,
             is_owner,
+            enforce_close_guard,
             caller_session: who.session.as_deref(),
             caller_name: &who.name,
             receipt,
@@ -1435,11 +1440,14 @@ fn close_task_op(
     crate::advance::release(registry, home);
     crate::events::tasks(&closed.place);
     let mut out = views(registry, home, vec![closed])?;
-    if is_owner
-        && !blockers.is_empty()
+    if !blockers.is_empty()
         && let Some(v) = out.first_mut()
     {
-        v.close_warning = super::close::format_owner_confirm(&blockers);
+        v.close_warning = if is_owner {
+            super::close::format_owner_confirm(&blockers)
+        } else {
+            Some(super::close::format_warn_note(&v.task.id, &blockers))
+        };
         v.open_work = blockers;
     }
     Ok(crate::api::Reply::Tasks {

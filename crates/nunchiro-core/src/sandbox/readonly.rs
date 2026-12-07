@@ -18,6 +18,15 @@ use std::{
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 const GIT_DISCOVER_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// `settings.json` feature key gating live macOS Seatbelt wrapping of read-only seats (§1.4).
+/// Defaults to `"off"` until cross-agent live probes complete; set to `"on"` to opt in.
+pub const SEATBELT_FEATURE: &str = "orch.seatbelt";
+
+/// Returns true only when `orch.seatbelt` is explicitly set to `"on"`.
+pub fn seatbelt_enabled(features: &std::collections::BTreeMap<String, serde_json::Value>) -> bool {
+    features.get(SEATBELT_FEATURE).and_then(|v| v.as_str()) == Some("on")
+}
+
 /// Configuration for the read-only checkout macOS Seatbelt wrapper (§1.4).
 #[derive(Debug, Clone)]
 pub struct ReadOnlyCheckout {
@@ -73,7 +82,7 @@ pub fn seatbelt_available() -> bool {
 
 fn discover_git_dirs(checkout: &Path) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    for flag in ["--absolute-git-dir", "--git-common-dir"] {
+    for flag in ["--show-toplevel", "--absolute-git-dir", "--git-common-dir"] {
         let Ok(out) =
             crate::process::git_read(checkout, &["rev-parse", flag], GIT_DISCOVER_TIMEOUT)
         else {
@@ -101,6 +110,27 @@ fn discover_git_dirs(checkout: &Path) -> Vec<PathBuf> {
     dirs
 }
 
+fn discover_git_toplevel(checkout: &Path) -> Option<PathBuf> {
+    let out = crate::process::git_read(
+        checkout,
+        &["rev-parse", "--show-toplevel"],
+        GIT_DISCOVER_TIMEOUT,
+    )
+    .ok()?;
+    let text = String::from_utf8(out).ok()?;
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let raw = PathBuf::from(trimmed);
+    let abs = if raw.is_absolute() {
+        raw
+    } else {
+        checkout.join(raw)
+    };
+    Some(canonical_or_parent(&abs))
+}
+
 fn sbpl_literal(path: &Path) -> Result<String, String> {
     let text = path.to_str().ok_or("non-UTF-8 sandbox path")?;
     if text
@@ -124,8 +154,12 @@ fn canonical_or_parent(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-fn inside_any(candidate: &Path, denied: &[PathBuf]) -> bool {
-    denied.iter().any(|d| candidate.starts_with(d))
+/// Rejects any candidate that either sits inside a denied path OR contains a denied path,
+/// so an allowed parent folder can never reopen the checkout or its `.git` directory.
+fn overlaps_denied(candidate: &Path, denied: &[PathBuf]) -> bool {
+    denied
+        .iter()
+        .any(|d| candidate.starts_with(d) || d.starts_with(candidate))
 }
 
 fn collect_denied_paths(spec: &ReadOnlyCheckout) -> Result<Vec<PathBuf>, String> {
@@ -145,12 +179,19 @@ fn collect_denied_paths(spec: &ReadOnlyCheckout) -> Result<Vec<PathBuf>, String>
     } else {
         spec.git_dirs.clone()
     };
+    let mut has_toplevel = false;
     for dir in git_dirs {
         let canon = canonical_or_parent(&dir);
+        if canon_checkout.starts_with(&canon) {
+            has_toplevel = true;
+        }
         set.insert(canon.clone());
         if dir != canon {
             set.insert(dir);
         }
+    }
+    if !has_toplevel && let Some(toplevel) = discover_git_toplevel(&canon_checkout) {
+        set.insert(toplevel);
     }
     Ok(set.into_iter().collect())
 }
@@ -172,19 +213,19 @@ pub fn readonly_checkout_policy(spec: &ReadOnlyCheckout) -> Result<String, Strin
     .collect();
     if let Some(tmpdir) = std::env::var_os("TMPDIR").map(PathBuf::from) {
         let canon = canonical_or_parent(&tmpdir);
-        if !inside_any(&canon, &denied) {
+        if !overlaps_denied(&canon, &denied) {
             allow_subpaths.insert(canon);
         }
     }
     if let Some(target) = &spec.cargo_target_dir {
         let canon = canonical_or_parent(target);
-        if !inside_any(&canon, &denied) {
+        if !overlaps_denied(&canon, &denied) {
             allow_subpaths.insert(canon);
         }
     }
     for dir in &spec.agent_config_dirs {
         let canon = canonical_or_parent(dir);
-        if !inside_any(&canon, &denied) {
+        if !overlaps_denied(&canon, &denied) {
             allow_subpaths.insert(canon);
         }
     }
@@ -201,7 +242,7 @@ pub fn readonly_checkout_policy(spec: &ReadOnlyCheckout) -> Result<String, Strin
         sock_paths.insert(sock.clone());
         sock_paths.insert(canonical_or_parent(sock));
         for s in sock_paths {
-            if !inside_any(&s, &denied) {
+            if !overlaps_denied(&s, &denied) {
                 let q = sbpl_literal(&s)?;
                 sbpl.push_str(&format!("(allow file-write* (literal {q}))\n"));
                 sbpl.push_str(&format!(
@@ -439,6 +480,72 @@ mod tests {
             "CARGO_TARGET_DIR inside checkout must not punch a hole"
         );
         assert!(!wt.join("target/evil").exists());
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn seatbelt_readonly_subdir_denies_repo_root_escape_and_rejects_containing_allow_dirs() {
+        assert!(seatbelt_available());
+        let root = scratch("subdir-escape");
+        let repo = root.join("repo");
+        let subdir = repo.join("crates/foo");
+        let tmp_allowed = root.join("tmp-ok");
+        let cargo_target = root.join("cargo-target");
+        let home = root.join("nunchiro-home");
+        for d in [&subdir, &tmp_allowed, &cargo_target, &home] {
+            fs::create_dir_all(d).unwrap();
+        }
+        git(&repo, &["init", "-q", "-b", "main"]);
+        fs::write(repo.join("root.txt"), "root\n").unwrap();
+        git(&repo, &["add", "root.txt"]);
+        git(&repo, &["commit", "-qm", "init"]);
+
+        // Construct a spec starting in `repo/crates/foo` with a parent directory (`root`) that
+        // CONTAINS `repo` passed as an agent config dir and another spec with `root` as cargo target.
+        let mut spec = ReadOnlyCheckout::discover(&subdir, &home, Some(&root));
+        spec.cargo_target_dir = Some(cargo_target.clone());
+
+        // Containing parent `root` MUST NOT be emitted into allow_subpaths!
+        let policy = readonly_checkout_policy(&spec).unwrap();
+        assert!(
+            !policy.contains(&format!("(subpath \"{}\")", root.display())),
+            "containing parent folder must never be added to allow_subpaths: {policy}"
+        );
+        let mut parent_target_spec = spec.clone();
+        parent_target_spec.cargo_target_dir = Some(root.clone());
+        let policy2 = readonly_checkout_policy(&parent_target_spec).unwrap();
+        assert!(
+            !policy2.contains(&format!("(subpath \"{}\")", root.display())),
+            "containing CARGO_TARGET_DIR must never be added to allow_subpaths: {policy2}"
+        );
+
+        // Escaping via `../` from `repo/crates/foo` into `repo/escape.txt` MUST fail!
+        let out = run_sh(&spec, &subdir, "echo bad > ../../escape.txt");
+        assert!(
+            !out.status.success(),
+            "subdirectory read-only seat must not escape via ../ to write in repo root"
+        );
+        assert!(!repo.join("escape.txt").exists());
+
+        // Writing to /tmp and external CARGO_TARGET_DIR MUST still succeed!
+        let tmp_file = tmp_allowed.join("ok.txt");
+        let target_file = cargo_target.join("ok.bin");
+        let out = run_sh(
+            &spec,
+            &subdir,
+            &format!(
+                "echo ok > '{}' && echo ok > '{}'",
+                tmp_file.display(),
+                target_file.display()
+            ),
+        );
+        assert!(
+            out.status.success(),
+            "writes to /tmp and external CARGO_TARGET_DIR must succeed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(tmp_file.exists() && target_file.exists());
 
         let _ = fs::remove_dir_all(root);
     }

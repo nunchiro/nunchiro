@@ -823,6 +823,8 @@ fn diagnose_features_drop_numbers() {
             "env.strip_secrets",
             "env.keep_secrets",
             "orch.kernel",
+            "orch.seatbelt",
+            "orch.close_guard",
         ],
         "add a known id below when one ships"
     );

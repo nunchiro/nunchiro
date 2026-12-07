@@ -1021,7 +1021,7 @@ proposes a lesson for the merge card (the newest two are kept). It becomes a not
 are now and they are committed. The answer arrives as a room message; a yes names the exact commit to merge.
 
 ### `nunchiro task done`
-`nunchiro task done <id> [--receipt "<sha> · <command> · <result>"]` closes a task whose outcome was accepted; `nunchiro task drop <id> [--receipt "<sha> · <command> · <result>"]` gives it up (its proposed lessons go with it, and its worktree is kept). Agent closes run the fail-closed close guard (refreshing linked PRs off-lock and refusing while open work remains or when `proof = core` lacks a current-revision core receipt); owner closes are never refused and surface any open work as one confirm line. `nunchiro task way solo|team|strict --project DIR` and `nunchiro task seats ask|edits|auto --project DIR` are the owner's choices for a place.
+`nunchiro task done <id> [--receipt "<sha> · <command> · <result>"]` closes a task whose outcome was accepted; `nunchiro task drop <id> [--receipt "<sha> · <command> · <result>"]` gives it up (its proposed lessons go with it, and its worktree is kept). Agent closes run the three-step close guard (refreshing linked PRs off-lock, refusing concurrent `item_changed` and missing `proof = core` receipts, and warning in Phase 1 `orch.close_guard = "warn"` or refusing under `"enforce"` when open work remains); owner closes are never refused and surface any open work as one confirm line. `nunchiro task way solo|team|strict --project DIR` and `nunchiro task seats ask|edits|auto --project DIR` are the owner's choices for a place.
 
 ### `nunchiro task seats ask|edits|auto`
 `nunchiro task seats ask|edits|auto --project DIR` (owner only; the older word `grant` still works) sets what a place's

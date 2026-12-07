@@ -12,6 +12,17 @@ use std::time::Duration;
 const HISTORY_MAX: usize = 50;
 /// Bounded git timeout for close-guard unmerged/dirty probes (computed off-lock).
 const GIT_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+/// `settings.json` feature key for K9 close-guard enforcement (§5.1, §7 Decision 5).
+/// Phase 1 defaults to `"warn"` (logs telemetry + records history warning without refusing);
+/// set to `"enforce"` to refuse agent closes with open work.
+pub const CLOSE_GUARD_FEATURE: &str = "orch.close_guard";
+
+/// Returns true only when `orch.close_guard` is explicitly set to `"enforce"` (§7 Decision 5).
+pub fn close_guard_enforced(
+    features: &std::collections::BTreeMap<String, serde_json::Value>,
+) -> bool {
+    features.get(CLOSE_GUARD_FEATURE).and_then(|v| v.as_str()) == Some("enforce")
+}
 
 /// One open-work blocker checked by the fail-closed close guard (K9, §3.5).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -198,6 +209,23 @@ pub fn format_refusal(task_id: &str, items: &[OpenWork]) -> String {
     )
 }
 
+/// Formats the one-line warn-mode note naming each blocker and its next command (§5.1, §7 Decision 5).
+pub fn format_warn_note(task_id: &str, items: &[OpenWork]) -> String {
+    let summaries: Vec<String> = items.iter().map(blocker_summary).collect();
+    let mut nexts: Vec<String> = Vec::new();
+    for item in items {
+        let cmd = next_command(task_id, item);
+        if !nexts.contains(&cmd) {
+            nexts.push(cmd);
+        }
+    }
+    format!(
+        "close_guard_warn: {}. Next: {}",
+        summaries.join("; "),
+        nexts.join("; ")
+    )
+}
+
 /// Formats the one-line owner confirmation note when the owner closes an item with open work (§3.5).
 pub fn format_owner_confirm(items: &[OpenWork]) -> Option<String> {
     if items.is_empty() {
@@ -251,7 +279,8 @@ pub(crate) fn compute_unmerged(task: &Task) -> Vec<UnmergedWorktree> {
             .and_then(|o| String::from_utf8(o).ok())
             .and_then(|s| s.trim().parse::<u32>().ok())
             .unwrap_or(1),
-            None => 0,
+            // Fail closed when base HEAD is unreadable or unborn for a real git worktree.
+            None => 1,
         };
         if ahead > 0 || dirty {
             out.push(UnmergedWorktree {
@@ -285,6 +314,7 @@ pub(crate) struct CloseRequest<'a> {
     pub task_id: &'a str,
     pub how: &'a str,
     pub is_owner: bool,
+    pub enforce_close_guard: bool,
     pub caller_session: Option<&'a str>,
     pub caller_name: &'a str,
     pub receipt: Option<crate::board::Receipt>,
@@ -382,7 +412,7 @@ pub(crate) fn close_item_with_hooks(
     let kind = crate::team::track::kind_of(&super::ops::changed(&snap.task));
     let now_map = seat_states(&snap.task)?;
     // Step 3 (under ledger lock again): verify seq/links, run open_work, check proof, commit atomically.
-    ledger.commit_close_guarded(
+    let (closed, blockers) = ledger.commit_close_guarded(
         &snap,
         &req,
         CloseStep2Facts {
@@ -394,7 +424,24 @@ pub(crate) fn close_item_with_hooks(
             now_map,
             wake_to,
         },
-    )
+    )?;
+    if !req.is_owner && !req.enforce_close_guard && !blockers.is_empty() {
+        let warning = format_warn_note(&closed.id, &blockers);
+        crate::events::push(crate::events::Event {
+            kind: "close_guard_warn".into(),
+            project: closed.place.clone(),
+            session: req.caller_session.map(str::to_string),
+            label: Some(req.caller_name.to_string()),
+            data: Some(serde_json::json!({
+                "task": closed.id,
+                "how": req.how,
+                "blockers": blockers,
+                "warning": warning,
+            })),
+            ..Default::default()
+        });
+    }
+    Ok((closed, blockers))
 }
 
 pub(crate) struct CloseStep2Facts {
@@ -444,9 +491,14 @@ pub(super) fn apply_close_step3(
         ));
     }
     apply_pr_updates(t, &facts_in.pr_states, req.now);
-    let collapsed = workers(t, |sid| {
+    let caller_root = caller_lineage_root(t, req.caller_session);
+    let mut collapsed = workers(t, |sid| {
         super::item_ops::worker_state(facts_in.now_map.get(sid))
     });
+    if let Some(caller) = req.caller_session {
+        collapsed
+            .retain(|w| w.current != caller && caller_root.as_deref() != Some(w.root.as_str()));
+    }
     let facts = Facts {
         workers: collapsed,
         open_children,
@@ -457,6 +509,17 @@ pub(super) fn apply_close_step3(
     let blockers = open_work(t, &facts);
     if !req.is_owner {
         verify_agent_close_gates(t, snap, req, facts_in, &blockers)?;
+        if !req.enforce_close_guard && !blockers.is_empty() {
+            t.history.push(ItemEvent {
+                at: req.now,
+                kind: "close_guard_warn".into(),
+                note: format_warn_note(&t.id, &blockers),
+            });
+            if t.history.len() > HISTORY_MAX {
+                let drop_n = t.history.len() - HISTORY_MAX;
+                t.history.drain(..drop_n);
+            }
+        }
     }
     if let Some(r) = &req.receipt
         && t.receipt
@@ -494,6 +557,17 @@ pub(super) fn apply_close_step3(
     Ok((closed, blockers, true))
 }
 
+fn caller_lineage_root(task: &Task, caller: Option<&str>) -> Option<String> {
+    let caller = caller?;
+    let index: std::collections::HashMap<&str, (usize, &Seat)> = task
+        .seats
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (s.session.as_str(), (i, s)))
+        .collect();
+    Some(super::links::lineage_root(caller, &index))
+}
+
 fn apply_pr_updates(t: &mut Task, pr_states: &BTreeMap<(String, u32), PrSeen>, now: u64) {
     for link in &mut t.links {
         if let Link::Pr {
@@ -517,7 +591,7 @@ fn verify_agent_close_gates(
     facts_in: &CloseStep2Facts,
     blockers: &[OpenWork],
 ) -> Result<(), String> {
-    if !blockers.is_empty() {
+    if req.enforce_close_guard && !blockers.is_empty() {
         return Err(format_refusal(&t.id, blockers));
     }
     if req.how == "done" && snap.place_proof == "core" {
@@ -716,7 +790,7 @@ pub(crate) fn guard_board_close(
         }
         _ => return Ok(()),
     };
-    let (sessions_snap, caller_name) = {
+    let (sessions_snap, caller_name, enforce_close_guard) = {
         let s = registry
             .lock()
             .map_err(|_| "session registry unavailable".to_string())?;
@@ -724,7 +798,7 @@ pub(crate) fn guard_board_close(
             .session_meta(&caller.id)
             .map(|m| m.label.clone())
             .unwrap_or_else(|_| caller.id.clone());
-        (s.snapshot_sessions(), name)
+        (s.snapshot_sessions(), name, s.close_guard_enforced())
     };
     let crate::api::Reply::BoardSnapshot { board } = crate::board::handle_as(
         home,
@@ -757,6 +831,7 @@ pub(crate) fn guard_board_close(
             task_id: &task_id,
             how: "done",
             is_owner: false,
+            enforce_close_guard,
             caller_session: Some(&caller.id),
             caller_name: &caller_name,
             receipt,

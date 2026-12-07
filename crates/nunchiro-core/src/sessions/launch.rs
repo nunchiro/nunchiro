@@ -97,7 +97,7 @@ pub struct Launch {
     /// Started with no MCP server of the owner's (`Session::no_mcp`): asked by `NO_MCP_ARG`, or kept from the session a
     /// resume or restart continues; `prepare` settles it and `spawn` records it.
     pub(super) no_mcp: bool,
-    pub(super) read_only: bool,
+    pub(crate) read_only: bool,
     pub(super) keep_open: bool,
     pub(super) permission: Vec<String>,
     /// Look 11-17 N2: the mode a resumed Claude row last showed (`Session::ran_mode`).
@@ -128,7 +128,7 @@ pub struct Launch {
     /// ORCH-2 K4 (§3.4): open tasks' worktree checkout keys precomputed outside both locks.
     pub(super) worktree_keys: BTreeMap<PathBuf, crate::ledger::CheckoutKey>,
     /// ORCH-2 Amendment 1 (§1.4): bounded macOS Seatbelt read-only checkout spec for read-only seats.
-    pub(super) readonly_sandbox: Option<crate::sandbox::ReadOnlyCheckout>,
+    pub(crate) readonly_sandbox: Option<crate::sandbox::ReadOnlyCheckout>,
 }
 pub(super) fn managed_start_folder(
     home: &Path,
@@ -537,22 +537,24 @@ impl Launch {
     }
     /// ORCH-2 K4 (§3.4) & Amendment 1 (§1.4): computes checkout keys (for writers) or read-only
     /// Seatbelt checkout spec (for read-only seats) outside both registry and ledger locks.
-    pub(super) fn prepare_checkout_keys(&mut self) {
+    pub(crate) fn prepare_checkout_keys(&mut self) {
         if self.start.kind == AgentKind::Shell {
             return;
         }
         let is_ro =
             self.read_only || crate::caps::launched_read_only(self.start.kind, &self.start.args);
         if is_ro {
-            let canon_home = fs::canonicalize(&self.home).unwrap_or_else(|_| self.home.clone());
-            let canon_cwd = fs::canonicalize(&self.cwd).unwrap_or_else(|_| self.cwd.clone());
-            if !canon_home.starts_with(&canon_cwd) {
-                let account_dir = self.config.as_ref().map(|(_, d)| d.as_path());
-                self.readonly_sandbox = Some(crate::sandbox::ReadOnlyCheckout::discover(
-                    &self.cwd,
-                    &self.home,
-                    account_dir,
-                ));
+            if crate::sandbox::seatbelt_enabled(&self.settings.features) {
+                let canon_home = fs::canonicalize(&self.home).unwrap_or_else(|_| self.home.clone());
+                let canon_cwd = fs::canonicalize(&self.cwd).unwrap_or_else(|_| self.cwd.clone());
+                if !canon_home.starts_with(&canon_cwd) {
+                    let account_dir = self.config.as_ref().map(|(_, d)| d.as_path());
+                    self.readonly_sandbox = Some(crate::sandbox::ReadOnlyCheckout::discover(
+                        &self.cwd,
+                        &self.home,
+                        account_dir,
+                    ));
+                }
             }
             return;
         }

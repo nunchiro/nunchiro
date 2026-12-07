@@ -502,6 +502,10 @@ impl Sessions {
         self.revision
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
+    /// ORCH-2 O2-08 (§5.1, §7 Decision 5): true only when `orch.close_guard == "enforce"`.
+    pub(crate) fn close_guard_enforced(&self) -> bool {
+        crate::ledger::close::close_guard_enforced(&self.settings.features)
+    }
     /// Idle CPU: a window loop builds no snapshot while this and the output count stand still (http/mod.rs). What it
     /// does not count (the clock, a file) a window still sees within its `SNAPSHOT_FORCE`.
     pub(crate) fn revision(&self) -> u64 {

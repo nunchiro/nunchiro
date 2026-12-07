@@ -76,6 +76,8 @@ pub const KNOWN_FEATURES: &[&str] = &[
     "env.strip_secrets", // ticket 1008: sessions/seat_env.rs (names only)
     "env.keep_secrets",
     "orch.kernel", // ORCH-2 O2-05: liveness/shadow.rs ("off" stops the shadow watch; default "shadow")
+    "orch.seatbelt", // ORCH-2 O2-08: sandbox/readonly.rs ("on" wraps read-only seats in macOS Seatbelt; default "off")
+    "orch.close_guard", // ORCH-2 O2-08: ledger/close.rs ("enforce" refuses agent close with open work; default "warn")
 ];
 
 // v1a-09: the settings the window edits; absent fields stay as they are.

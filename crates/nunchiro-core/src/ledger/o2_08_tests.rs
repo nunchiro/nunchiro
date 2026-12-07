@@ -448,6 +448,7 @@ fn k9_three_step_close_refreshes_off_lock_detects_item_changed_and_never_refuses
             task_id: &task.id,
             how: "done",
             is_owner: false,
+            enforce_close_guard: true,
             caller_session: Some("lead-1"),
             caller_name: "Lead",
             receipt: None,
@@ -473,6 +474,7 @@ fn k9_three_step_close_refreshes_off_lock_detects_item_changed_and_never_refuses
             task_id: &task.id,
             how: "done",
             is_owner: false,
+            enforce_close_guard: true,
             caller_session: Some("lead-1"),
             caller_name: "Lead",
             receipt: None,
@@ -501,6 +503,7 @@ fn k9_three_step_close_refreshes_off_lock_detects_item_changed_and_never_refuses
             task_id: &task.id,
             how: "done",
             is_owner: false,
+            enforce_close_guard: true,
             caller_session: Some("lead-1"),
             caller_name: "Lead",
             receipt: Some(crate::board::Receipt {
@@ -543,6 +546,7 @@ fn k9_three_step_close_refreshes_off_lock_detects_item_changed_and_never_refuses
             task_id: &t2.id,
             how: "done",
             is_owner: true,
+            enforce_close_guard: true,
             caller_session: None,
             caller_name: "user",
             receipt: None,
@@ -652,6 +656,7 @@ fn o2_08_task_prove_and_proof_core_rule_enforce_sandbox_receipt_at_current_revis
             task_id: &task.id,
             how: "done",
             is_owner: false,
+            enforce_close_guard: true,
             caller_session: Some("lead-1"),
             caller_name: "Lead",
             receipt: Some(crate::board::Receipt {
@@ -718,6 +723,7 @@ fn o2_08_task_prove_and_proof_core_rule_enforce_sandbox_receipt_at_current_revis
             task_id: &task.id,
             how: "done",
             is_owner: false,
+            enforce_close_guard: true,
             caller_session: Some("lead-1"),
             caller_name: "Lead",
             receipt: None,
@@ -738,6 +744,7 @@ fn o2_08_task_prove_and_proof_core_rule_enforce_sandbox_receipt_at_current_revis
             task_id: &task.id,
             how: "done",
             is_owner: false,
+            enforce_close_guard: true,
             caller_session: Some("lead-1"),
             caller_name: "Lead",
             receipt: None,
@@ -814,6 +821,19 @@ fn k9_guard_board_close_refuses_agent_board_done_and_move_with_open_work() {
         project: proj.clone(),
     };
 
+    // Enable `orch.close_guard = "enforce"` to verify hard K9 refusal on BoardDone and BoardMove -> Done.
+    registry
+        .lock()
+        .unwrap()
+        .quit_settings(crate::api::LifetimePatch {
+            features: Some(std::collections::BTreeMap::from([(
+                super::close::CLOSE_GUARD_FEATURE.into(),
+                serde_json::json!("enforce"),
+            )])),
+            ..Default::default()
+        })
+        .unwrap();
+
     // Moving to a non-done column is unaffected by the close guard.
     super::close::guard_board_close(
         &registry,
@@ -885,5 +905,362 @@ fn k9_guard_board_close_refuses_agent_board_done_and_move_with_open_work() {
         .find(|t| t.id == task.id)
         .unwrap();
     assert!(closed.closed.is_some());
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
+fn k9_closing_agent_excludes_own_lineage_but_blocks_other_live_worker() {
+    let home = scratch("k9-own-lineage");
+    let proj = home.join("proj");
+    std::fs::create_dir_all(&proj).unwrap();
+    let ledger = Ledger::open(&home);
+
+    // (a) Closing agent seated as sole live writer (including after a retry `follows` chain)
+    // must NOT block itself under enforce mode.
+    let (t1, _) = ledger
+        .make(&proj, None, "Self-closing writer", &[], false, 1)
+        .unwrap();
+    ledger
+        .seat_with_write(&t1.id, "w1", "Builder", None, 2, &|_| false, true, None)
+        .unwrap();
+    ledger
+        .change_task_with_wakes(&t1.id, |t, _| {
+            let mut retry = t.seats[0].clone();
+            retry.session = "w1-retry".into();
+            retry.at = 3;
+            retry.follows = Some("w1".into());
+            t.seats.push(retry);
+            t.bump_seq();
+            Ok(true)
+        })
+        .unwrap();
+
+    let working = |sid: &str| {
+        (
+            sid.to_string(),
+            SeatNow {
+                live: true,
+                state: "working",
+            },
+        )
+    };
+
+    let (closed1, blockers1) = super::close::close_item_with_hooks(
+        &ledger,
+        super::close::CloseRequest {
+            task_id: &t1.id,
+            how: "done",
+            is_owner: false,
+            enforce_close_guard: true,
+            caller_session: Some("w1-retry"),
+            caller_name: "Builder",
+            receipt: None,
+            now: 10,
+        },
+        None,
+        &|_| std::collections::BTreeMap::new(),
+        &|_| Ok(std::collections::BTreeMap::from([working("w1-retry")])),
+    )
+    .expect("closing agent must not block itself when sole live worker");
+    assert!(closed1.closed.is_some());
+    assert!(blockers1.is_empty());
+
+    // (b) Closing agent seated on t2 alongside ANOTHER live worker `w2` MUST still be refused!
+    let (t2, _) = ledger
+        .make(&proj, None, "Co-seated task", &[], false, 20)
+        .unwrap();
+    ledger
+        .seat_with_write(&t2.id, "w1", "Builder", None, 21, &|_| false, true, None)
+        .unwrap();
+    ledger
+        .seat_with_write(&t2.id, "w2", "Reviewer", None, 22, &|_| false, false, None)
+        .unwrap();
+
+    let err = super::close::close_item_with_hooks(
+        &ledger,
+        super::close::CloseRequest {
+            task_id: &t2.id,
+            how: "done",
+            is_owner: false,
+            enforce_close_guard: true,
+            caller_session: Some("w1"),
+            caller_name: "Builder",
+            receipt: None,
+            now: 25,
+        },
+        None,
+        &|_| std::collections::BTreeMap::new(),
+        &|_| {
+            Ok(std::collections::BTreeMap::from([
+                working("w1"),
+                working("w2"),
+            ]))
+        },
+    )
+    .unwrap_err();
+    assert!(
+        err.starts_with("item_has_open_work:")
+            && err.contains("worker w2 (working)")
+            && !err.contains("worker w1"),
+        "expected only other live worker w2 to block, got: {err}"
+    );
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
+fn k9_compute_unmerged_fails_closed_when_place_head_unreadable() {
+    let home = scratch("k9-unborn-head");
+    let place = home.join("place-unborn");
+    let wt = home.join("wt-clean");
+    std::fs::create_dir_all(&place).unwrap();
+    std::fs::create_dir_all(&wt).unwrap();
+    // Base place repo has NO commits (unborn HEAD -> `git rev-parse HEAD` fails).
+    git(&place, &["init", "-q", "-b", "main"]);
+    // Real git worktree has a clean commit.
+    git(&wt, &["init", "-q", "-b", "feat"]);
+    std::fs::write(wt.join("f.txt"), "hi\n").unwrap();
+    git(&wt, &["add", "f.txt"]);
+    git(&wt, &["commit", "-qm", "init"]);
+
+    let ledger = Ledger::open(&home);
+    let task = ledger
+        .worktree_made(&place, "lead", &wt, "unborn", 1)
+        .unwrap();
+    let unmerged = super::close::compute_unmerged(&task);
+    assert_eq!(
+        unmerged,
+        vec![UnmergedWorktree {
+            worktree: wt.clone(),
+            ahead: 1,
+            dirty: false,
+        }],
+        "unreadable/unborn base HEAD must fail closed as Unmerged (ahead = 1)"
+    );
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
+fn k9_warn_mode_default_logs_and_allows_while_still_refusing_item_changed_and_proof_core() {
+    // 1) Feature parser defaults to warn (false) unless explicitly `"enforce"`.
+    let mut features = std::collections::BTreeMap::new();
+    assert!(!super::close::close_guard_enforced(&features));
+    features.insert(
+        super::close::CLOSE_GUARD_FEATURE.into(),
+        serde_json::json!("warn"),
+    );
+    assert!(!super::close::close_guard_enforced(&features));
+    features.insert(
+        super::close::CLOSE_GUARD_FEATURE.into(),
+        serde_json::json!("enforce"),
+    );
+    assert!(super::close::close_guard_enforced(&features));
+
+    let home = scratch("k9-warn-mode");
+    let repo = home.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("ok.txt"), "pass\n").unwrap();
+    git(&repo, &["add", "ok.txt"]);
+    git(&repo, &["commit", "-qm", "init"]);
+
+    let ledger = Ledger::open(&home);
+    let (task, _) = ledger
+        .make(&repo, Some("coord"), "Warn mode close", &[], false, 1)
+        .unwrap();
+    ledger
+        .change_task_with_wakes(&task.id, |t, _| {
+            t.add_link(Link::Pr {
+                repo: "org/repo".into(),
+                number: 700,
+                seen: PrSeen::Open,
+                seen_at: 1,
+            })?;
+            Ok(true)
+        })
+        .unwrap();
+
+    // 2) Even in warn mode, concurrent item mutation during off-lock refresh MUST refuse `item_changed`.
+    let ledger_cb = Ledger::open(&home);
+    let tid_cb = task.id.clone();
+    let changed_err = super::close::close_item_with_hooks(
+        &ledger,
+        super::close::CloseRequest {
+            task_id: &task.id,
+            how: "done",
+            is_owner: false,
+            enforce_close_guard: false,
+            caller_session: Some("lead-1"),
+            caller_name: "Lead",
+            receipt: None,
+            now: 5,
+        },
+        None,
+        &move |_| {
+            ledger_cb
+                .change_task_with_wakes(&tid_cb, |t, _| {
+                    t.set_signal(Signal::new("w1", SignalOutcome::Done, None, "race", 5));
+                    Ok(true)
+                })
+                .unwrap();
+            std::collections::BTreeMap::new()
+        },
+        &|_| Ok(std::collections::BTreeMap::new()),
+    )
+    .unwrap_err();
+    assert!(changed_err.starts_with("item_changed:"), "{changed_err}");
+
+    // 3) Even in warn mode, owner opt-in `Place.proof = "core"` MUST still refuse `proof_required`!
+    ledger
+        .set_rule(&repo, |p| super::ops::rule(p, "proof", "core", None))
+        .unwrap();
+    let proof_err = super::close::close_item_with_hooks(
+        &ledger,
+        super::close::CloseRequest {
+            task_id: &task.id,
+            how: "done",
+            is_owner: false,
+            enforce_close_guard: false,
+            caller_session: Some("lead-1"),
+            caller_name: "Lead",
+            receipt: None,
+            now: 6,
+        },
+        None,
+        &|_| std::collections::BTreeMap::new(),
+        &|_| Ok(std::collections::BTreeMap::new()),
+    )
+    .unwrap_err();
+    assert!(proof_err.starts_with("proof_required:"), "{proof_err}");
+
+    // 4) Switch proof back to default `"claim"`: warn mode allows close with open PR #700,
+    //    records one `close_guard_warn` ItemEvent, returns blockers, and emits telemetry event!
+    ledger
+        .set_rule(&repo, |p| super::ops::rule(p, "proof", "claim", None))
+        .unwrap();
+    let (_, cursor, _) = crate::events::read(None, |_| true);
+    let (closed, blockers) = super::close::close_item_with_hooks(
+        &ledger,
+        super::close::CloseRequest {
+            task_id: &task.id,
+            how: "done",
+            is_owner: false,
+            enforce_close_guard: false,
+            caller_session: Some("lead-1"),
+            caller_name: "Lead",
+            receipt: None,
+            now: 10,
+        },
+        None,
+        &|_| std::collections::BTreeMap::new(),
+        &|_| Ok(std::collections::BTreeMap::new()),
+    )
+    .expect("warn mode (Phase 1 default) must allow close with open work");
+    assert!(closed.closed.is_some());
+    assert_eq!(
+        blockers,
+        vec![OpenWork::Pr {
+            number: 700,
+            seen: PrSeen::Open
+        }]
+    );
+    let warn_event = closed
+        .history
+        .iter()
+        .find(|e| e.kind == "close_guard_warn")
+        .expect("warn mode must record close_guard_warn ItemEvent");
+    assert!(
+        warn_event.note.contains("PR #700 (open)") && warn_event.note.contains("Next:"),
+        "{}",
+        warn_event.note
+    );
+    let (emitted, _, _) = crate::events::read(Some(cursor), |_| true);
+    assert!(
+        emitted.iter().any(|e| {
+            e.kind == "close_guard_warn"
+                && e.data.as_ref().and_then(|d| d["task"].as_str()) == Some(task.id.as_str())
+        }),
+        "warn mode must emit close_guard_warn telemetry event: {emitted:?}"
+    );
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
+fn o2_08_orch_seatbelt_switch_gates_readonly_sandbox_off_by_default() {
+    let mut features = std::collections::BTreeMap::new();
+    assert!(!crate::sandbox::seatbelt_enabled(&features));
+    features.insert(
+        crate::sandbox::SEATBELT_FEATURE.into(),
+        serde_json::json!("off"),
+    );
+    assert!(!crate::sandbox::seatbelt_enabled(&features));
+    features.insert(
+        crate::sandbox::SEATBELT_FEATURE.into(),
+        serde_json::json!("on"),
+    );
+    assert!(crate::sandbox::seatbelt_enabled(&features));
+
+    // Verify Launch::prepare_checkout_keys respects `orch.seatbelt` for read-only vs writer seats.
+    let home = scratch("seatbelt-switch");
+    let repo = home.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("f.txt"), "hi\n").unwrap();
+    git(&repo, &["add", "f.txt"]);
+    git(&repo, &["commit", "-qm", "init"]);
+
+    let mut sessions = crate::sessions::Sessions::open(&home).unwrap();
+    let ro_start = || crate::api::StartSession {
+        account: None,
+        kind: crate::api::AgentKind::Claude,
+        project: repo.clone(),
+        worktree: false,
+        label: "Reviewer".into(),
+        args: vec![crate::api::READ_ONLY_ARG.into()],
+        model: None,
+        effort: None,
+        resume: None,
+    };
+    let writer_start = || crate::api::StartSession {
+        args: vec![],
+        label: "Builder".into(),
+        ..ro_start()
+    };
+
+    // Default (`orch.seatbelt` unset): read-only seat does NOT attach Seatbelt sandbox.
+    let mut l_default = sessions.launch(ro_start());
+    l_default.cwd = repo.clone();
+    l_default.read_only = true;
+    l_default.prepare_checkout_keys();
+    assert!(
+        l_default.readonly_sandbox.is_none(),
+        "orch.seatbelt defaults to off; live sandbox-exec must not wrap read-only seats"
+    );
+
+    // Opt-in (`orch.seatbelt = "on"`): read-only seat DOES attach Seatbelt sandbox, writer NEVER does.
+    sessions
+        .quit_settings(crate::api::LifetimePatch {
+            features: Some(std::collections::BTreeMap::from([(
+                crate::sandbox::SEATBELT_FEATURE.into(),
+                serde_json::json!("on"),
+            )])),
+            ..Default::default()
+        })
+        .unwrap();
+    let mut l_on = sessions.launch(ro_start());
+    l_on.cwd = repo.clone();
+    l_on.read_only = true;
+    l_on.prepare_checkout_keys();
+    assert!(
+        l_on.readonly_sandbox.is_some(),
+        "orch.seatbelt = on must enable Seatbelt spec for read-only seats"
+    );
+
+    let mut l_writer = sessions.launch(writer_start());
+    l_writer.cwd = repo.clone();
+    l_writer.prepare_checkout_keys();
+    assert!(
+        l_writer.readonly_sandbox.is_none(),
+        "writers must never be wrapped in read-only Seatbelt"
+    );
     let _ = std::fs::remove_dir_all(home);
 }

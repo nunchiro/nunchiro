@@ -139,10 +139,12 @@ pub fn gitlab_remote(remote: &str) -> Option<(String, String)> {
     gitlab_project(host, rest.strip_suffix(".git").unwrap_or(rest))
 }
 
-/// `(host, path, number)` of `https://<host>/<path>/-/issues/<n>`, nothing more.
+/// `(host, path, number)` of `https://<host>/<path>/-/issues/<n>` or `/-/work_items/<n>`, nothing more.
 pub fn gitlab_issue_url(url: &str) -> Option<(String, String, u64)> {
     let (host, rest) = url.strip_prefix("https://")?.split_once('/')?;
-    let (path, n) = rest.split_once("/-/issues/")?;
+    let (path, n) = rest
+        .split_once("/-/issues/")
+        .or_else(|| rest.split_once("/-/work_items/"))?;
     if n.is_empty() || n.len() > 9 || !n.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
@@ -698,6 +700,53 @@ mod tests {
                 .count(),
             8000
         );
+    }
+
+    #[test]
+    fn gitlab_work_items_urls_are_accepted_as_issues() {
+        let url = "https://gitlab.com/acme/sub/app/-/work_items/40";
+        assert_eq!(
+            gitlab_issue_url(url),
+            Some(("gitlab.com".into(), "acme/sub/app".into(), 40))
+        );
+        for bad in [
+            "https://gitlab.com/acme/sub/app/-/work_items/40/",
+            "https://gitlab.com/acme/sub/app/-/work_items/40#note_1",
+            "https://gitlab.com/acme/sub/app/-/work_items/",
+            "https://gitlab.com/acme/sub/app/-/work_items/1234567890",
+            "https://gitlab.com/acme/sub/app/work_items/40",
+            "https://gitlab.com/app/-/work_items/40",
+            "https://gitlab.com/acme/../-/work_items/40",
+            "http://gitlab.com/acme/sub/app/-/work_items/40",
+        ] {
+            assert_eq!(gitlab_issue_url(bad), None, "{bad}");
+        }
+
+        let list_out = br#"[
+          {"id":940,"iid":40,"title":"Work item issue","state":"opened","updated_at":"2026-11-04T10:00:00.000Z","labels":["bug"],"author":{"username":"carol"},"user_notes_count":1,"web_url":"https://gitlab.com/acme/sub/app/-/work_items/40"},
+          {"id":941,"iid":41,"title":"wrong project","state":"opened","web_url":"https://gitlab.com/evil/app/-/work_items/41"},
+          {"id":942,"iid":42,"title":"bad trailing slash","state":"opened","web_url":"https://gitlab.com/acme/sub/app/-/work_items/42/"}
+        ]"#;
+        let rows = parse_gitlab_list("gitlab.com", "acme/sub/app", list_out).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            (
+                rows[0].repo.as_str(),
+                rows[0].number,
+                rows[0].url.as_str(),
+                rows[0].source
+            ),
+            ("acme/sub/app", 40, url, Id::Gitlab)
+        );
+
+        let view_out = br#"{"id":940,"iid":40,"title":"Work item issue","description":"details","state":"opened","created_at":"2026-11-04T09:00:00.000Z","labels":["bug"],"author":{"username":"carol"},"web_url":"https://gitlab.com/acme/sub/app/-/work_items/40"}"#;
+        let v = parse_gitlab_view(url, view_out).unwrap();
+        assert_eq!(
+            (v.number, v.url.as_str(), v.repo.as_str(), v.source),
+            (40, url, "acme/sub/app", Id::Gitlab)
+        );
+        let other = String::from_utf8_lossy(view_out).replace("work_items/40", "work_items/41");
+        assert!(parse_gitlab_view(url, other.as_bytes()).is_err());
     }
 
     #[test]

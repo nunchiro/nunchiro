@@ -10,7 +10,7 @@ import { status, type Session } from '../types';
 import { actionable, columnTitle, hostOf, keyOf, link, type Card, type Column } from './model';
 import type { T } from './Board';
 import { DoneFacts } from './DoneFacts';
-import { Chips, History, RefLink, Stale, WaitsOn } from './CardParts';
+import { attachmentChip, ChipRow, History, MAX_CARD_CHIPS, RefLink, Stale, type ChipItem } from './CardParts';
 import { base, broken, ownerMoved, receiptMissing, shortId, staleMinutes, taskDot, unmark, yourTurn } from './tasks';
 import type { Field } from './views';
 
@@ -86,51 +86,95 @@ export function CardView({ t, core, card, session, column, projectLane = false, 
   const f = ctx.fields;
   const waits = f.waits ? (card.waits_on ?? []) : [];
   const missing = receiptMissing(card, ctx.columns);
+  // BRD-1 Tier 1: crisp 4px live-state dot + quiet mono meta (`#id · agent` for tasks, `kind` for sessions).
+  const dotState = task ? taskDot(card, session, column) : (dot ?? 'idle');
+  const agent = task
+    ? (card.attachments?.find((a) => a.label)?.label ?? t('board.word.manual'))
+    : card.source === 'integration'
+      ? (card.source_name ?? '')
+      : '';
+  // BRD-1 Tier 3: unified compact bottom chip row with +N overflow folding (>2 chips).
+  const chips: ChipItem[] = [];
+  if (task) {
+    if (stale !== null) chips.push({ key: 'stale', label: t('board.task.stale', { n: stale }), node: <Stale t={t} minutes={stale} /> });
+    if (f.role && card.attachments?.length) {
+      for (const a of card.attachments) chips.push(attachmentChip(t, a, ctx.openSession));
+    }
+    for (const id of waits) {
+      const text = t('board.task.waitsOn', { id: shortId(id) });
+      chips.push({
+        key: `wo:${id}`,
+        label: text,
+        node: (
+          <span className="bwo" title={ctx.cards.find((c) => c.source === 'manual' && c.id === id)?.title}>
+            {text}
+          </span>
+        ),
+      });
+    }
+    if (f.project && card.project) {
+      const name = base(card.project);
+      chips.push({ key: 'proj', label: name, node: <span className="btag" title={card.project}>{name}</span> });
+    }
+    if (f.ref && card.ref) {
+      chips.push({ key: 'ref', label: card.ref, node: <RefLink t={t} card={card} fallback={ctx.coordinator} /> });
+    }
+  } else if (card.source === 'session') {
+    if (card.project && !projectLane) {
+      const name = base(card.project);
+      chips.push({ key: 'proj', label: name, node: <span className="btag" title={card.project}>{name}</span> });
+    }
+    const stateText = `${live === 'working' ? '●' : live === 'waiting' ? '◆' : '○'} ${word}${card.session_id && !session ? t('board.card.sessionClosed') : ''}${session?.folder_gone ? t('board.card.folderGone') : ''}`;
+    chips.push({
+      key: 'state',
+      label: stateText,
+      node: (
+        <span className="bra" data-state={live ?? card.state ?? undefined}>
+          <b>—</b>
+          <span data-tone={live === 'working' ? 'w' : live === 'waiting' ? 'y' : 'o'}>{stateText}</span>
+        </span>
+      ),
+    });
+    chips.push({ key: 'auto', label: t('board.task.auto'), node: <span className="bauto">{t('board.task.auto')}</span> });
+    if (session?.account) {
+      chips.push({ key: 'acct', label: session.account, node: <span className="bauto" data-account>{session.account}</span> });
+    }
+  } else {
+    if (card.project) {
+      const name = base(card.project);
+      chips.push({ key: 'proj', label: name, node: <span className="btag" title={card.project}>{name}</span> });
+    }
+    if (!note || (card.session_id && !session)) {
+      const metaText = `${word}${card.session_id && !session ? t('board.card.sessionClosed') : ''}`;
+      if (metaText) chips.push({ key: 'meta', label: metaText, node: <span className="bmeta dim">{metaText}</span> });
+    }
+  }
+  const hasChipControls = task || chips.length > MAX_CARD_CHIPS;
   const body = (
     <>
+      <span className="btop">
+        <span className="btop-l">
+          <i className="bdot" data-s={dotState} data-size="4" aria-hidden />
+          {task && <span className="bid" title={card.id}>#{shortId(card.id)}</span>}
+          {card.source === 'session' && session && <span className="bid">{session.kind}</span>}
+          {agent && (
+            <>
+              {task && <span className="btop-sep" aria-hidden>·</span>}
+              <span className="bagent" title={agent}>{agent}</span>
+            </>
+          )}
+        </span>
+      </span>
       <span className="bt">
-        {/* V2.5-82: a session waiting on you draws the your-turn hand the task card and the tree row draw, not a plain dot. */}
-        {card.state && (dot === 'waiting' ? <Bdot s="you" /> : <i className="st" data-s={dot} aria-hidden />)}
-        {task && <Bdot s={taskDot(card, session, column)} />}
-        {task && <span className="bid" title={card.id}>#{shortId(card.id)} </span>}
-        {/* Draft B: a task card leaves the project to its lane unless the view shows the "project" field (ticket 186). */}
-        {card.project && (task ? ctx.fields.project : !(projectLane && card.source === 'session')) && <span className="btag" title={card.project}>{base(card.project)}</span>}
-        <span className="btt">{title}</span>
-        {card.source === 'session' && session && <span className="bid"> {session.kind}</span>}
+        <span className="btt" title={title}>{title}</span>
       </span>
       {note && (said || !facts) && <span className="bnote" title={note}>{note}</span>}
-      {card.source === 'session' ? (
-        // Draft B: a session card says it is automatic, with its state as a chip (shape and word, never colour alone).
-        <span className="bmt bmeta">
-          <span className="bauto">{t('board.task.auto')}</span>
-          {session?.account && <span className="bauto" data-account>{session.account}</span> /* ticket 1070: the account the Agents widget showed */}
-          <span className="bra">
-            <b>—</b>
-            <span data-tone={live === 'working' ? 'w' : live === 'waiting' ? 'y' : 'o'}>
-              {live === 'working' ? '●' : live === 'waiting' ? '◆' : '○'} {word}
-              {card.session_id && !session && t('board.card.sessionClosed')}
-              {session?.folder_gone && t('board.card.folderGone')}
-            </span>
-          </span>
-        </span>
-      ) : (
-        (!note || (card.session_id && !session)) && !task && <span className="bmeta dim">
-          {word}
-          {card.session_id && !session && t('board.card.sessionClosed')}
-        </span>
-      )}
+      {!hasChipControls && chips.length > 0 && <ChipRow items={chips} className="bmt bchips bmeta" />}
     </>
   );
   const extras = (
     <>
-      {((f.ref && card.ref) || waits.length > 0 || stale !== null) && (
-        <span className="bmt">
-          {f.ref && card.ref && <RefLink t={t} card={card} fallback={ctx.coordinator} />}
-          <WaitsOn t={t} ids={waits} cards={ctx.cards} />
-          {stale !== null && <Stale t={t} minutes={stale} />}
-        </span>
-      )}
-      {f.role && !!card.attachments?.length && <Chips t={t} attachments={card.attachments} onOpen={ctx.openSession} />}
+      {hasChipControls && chips.length > 0 && <ChipRow items={chips} className={card.source === 'session' ? 'bmt bchips bmeta' : 'bmt bchips'} />}
       {facts && f.pr && <DoneFacts t={t} core={core} chip={{ ...pr, url: prUrl }} number={prUrl.split('/').pop()!} updatedAt={card.updated_at} onOpenSession={prSession ? () => ctx.openSession(prSession) : undefined} />}
       {f.receipt && card.receipt && (
         <span className="brc" title={card.receipt.sha}>
@@ -156,6 +200,7 @@ export function CardView({ t, core, card, session, column, projectLane = false, 
     'data-menu-arg': key, // r7: the card menu's commands get the card key (board/cardMenu.ts)
     'data-source': card.source,
     'data-state': live ?? card.state,
+    'data-done': done || undefined,
     'data-you': yourTurn(card, session) || undefined,
     'data-bad': broken(card, session) || undefined,
     'data-open': open || undefined,
@@ -169,7 +214,7 @@ export function CardView({ t, core, card, session, column, projectLane = false, 
   // V2.5-34h: a card with buttons or links inside (PR facts, a task card's ref, chips and history) cannot be one
   // role=button (the accessibility tree drops the inner controls). So the card is a plain container; the title, note
   // and state are the one button (the tab stop), the rest are its siblings, and a click anywhere still opens the card.
-  if (facts || task) {
+  if (facts || hasChipControls) {
     // tabIndex -1: the menu hands focus back to the card (its data-menu row) when it closes.
     return (
       <div {...props} tabIndex={-1}>

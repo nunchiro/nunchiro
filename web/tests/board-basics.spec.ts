@@ -92,6 +92,11 @@ test('chip_opens_session: a live chip is a button that opens its session (click 
   await expect(selected(app)).toHaveAttribute('data-tab', sonnet.id);
   await expect(app.getByRole('dialog', { name: 'Edit card' })).toHaveCount(0);
   await app.locator('.ib.r').getByRole('button', { name: /^Board( · |$)/ }).click(); // v25f: opening a session closed the Board modal
+  // BRD-1: the 3rd chip folds into +1 with its label in the tooltip; expanding reveals the plain-text gone chip.
+  const more = card.locator('.bchip-more');
+  await expect(more).toHaveText('+1');
+  await expect(more).toHaveAttribute('title', /docs · session gone/);
+  await more.click();
   const gone = card.locator('.bra').filter({ hasText: 'session gone' });
   await expect(gone).toHaveText('docs ○ session gone');
   await expect(card.getByRole('button', { name: /session gone/ })).toHaveCount(0);

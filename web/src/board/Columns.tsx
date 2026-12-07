@@ -8,6 +8,51 @@ import { isDone, type Lane } from './tasks';
 import { cardCount } from './WatchGrid';
 import './columns.css';
 
+/** Geometric 14px status icons for column headers (WCAG 1.4.1 non-color distinction across all 5 states + idle). */
+export type ColIconKind = 'todo' | 'working' | 'needs_decision' | 'review' | 'done' | 'idle';
+
+export function columnIconKind(col: Pick<Column, 'id' | 'states' | 'needs_decision' | 'proof'>): ColIconKind {
+  if (col.needs_decision || col.states.includes('needs_decision')) return 'needs_decision';
+  if (col.states.includes('working')) return 'working';
+  if (col.states.includes('review')) return 'review';
+  if (col.states.includes('done') || col.proof) return 'done';
+  return 'todo';
+}
+
+export function ColIcon({ kind }: { kind: ColIconKind }) {
+  return (
+    <svg className="bcol-ic" data-col-icon={kind} width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true" focusable="false">
+      {kind === 'todo' && <circle cx="7" cy="7" r="4.75" />}
+      {kind === 'working' && (
+        <>
+          <circle cx="7" cy="7" r="4.75" opacity="0.28" />
+          <path d="M7 2.25A4.75 4.75 0 0 1 11.75 7" strokeLinecap="round" />
+          <circle cx="7" cy="7" r="1.75" fill="currentColor" stroke="none" />
+        </>
+      )}
+      {kind === 'needs_decision' && (
+        <>
+          <path d="M7 1.75L12.25 7L7 12.25L1.75 7Z" strokeLinejoin="round" />
+          <circle cx="7" cy="7" r="1.35" fill="currentColor" stroke="none" />
+        </>
+      )}
+      {kind === 'review' && (
+        <>
+          <circle cx="7" cy="7" r="4.75" />
+          <circle cx="7" cy="7" r="2" fill="currentColor" stroke="none" />
+        </>
+      )}
+      {kind === 'done' && (
+        <>
+          <circle cx="7" cy="7" r="4.75" />
+          <path d="M4.75 7.25L6.3 8.8L9.5 5.4" strokeLinecap="round" strokeLinejoin="round" />
+        </>
+      )}
+      {kind === 'idle' && <circle cx="7" cy="7" r="4.75" strokeDasharray="2.2 2.2" />}
+    </svg>
+  );
+}
+
 /** `archived`: the Archive's test (ticket 1066); those cards leave the Done cells but still count in a lane's "n/m done". */
 export function LaneGrid({ t, columns, lanes, counts, cell, onAdd, archived, now }: { t: T; columns: Column[]; lanes: Lane[]; counts: Map<string, number>; cell: (card: Card, column: Column, lane: Lane | null) => ReactNode; onAdd: (column: string) => void; archived: (card: Card) => boolean; now: number }) {
   const [folded, setFolded] = useState<Set<string>>(new Set());
@@ -23,6 +68,7 @@ export function LaneGrid({ t, columns, lanes, counts, cell, onAdd, archived, now
       {columns.map((col) => (
         <section key={col.id} className="bcol" data-head={col.id} data-column={col.id} data-state={col.states[0]} aria-label={columnTitle(t, col)}>
           <header className="bch">
+            <ColIcon kind={columnIconKind(col)} />
             <b title={columnTitle(t, col)}>{columnTitle(t, col)}</b>
             {col.needs_decision && (
               <span className="bnd" data-zero={!counts.get(col.id)} title={t('board.col.needsYouHint')}>

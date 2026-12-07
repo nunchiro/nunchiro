@@ -441,7 +441,7 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE }: { 
         </span>
         {!watching && <ColourKey t={t} />}
         {!watching && coord && <Coordinator t={t} coord={coord} open={cli} onToggle={() => setCli(!cli)} cli={cliId} onOpen={onOpen} />}
-        <button className="btn" onClick={addCard} disabled={!shown}>
+        <button className="btn badd-primary" onClick={addCard} disabled={!shown}>
           {t('board.addCard')}
         </button>
         {!watching && (

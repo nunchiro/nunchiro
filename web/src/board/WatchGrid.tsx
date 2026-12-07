@@ -19,7 +19,16 @@ import { startCard } from './CardEditor';
 import { elapsed, morph, summaryOf, type Bucket } from './watch';
 import { kindOfChip, STATE_PRESENTATION } from './prFacts';
 import { Archive, DoneDays } from './Archive';
+import { ColIcon, type ColIconKind } from './Columns';
 import './watch.css';
+
+const BUCKET_ICON: Record<Bucket, ColIconKind> = {
+  attention: 'needs_decision',
+  working: 'working',
+  next: 'todo',
+  done: 'done',
+  idle: 'idle',
+};
 
 export const bucketWord = (t: T, b: Bucket) => t(`board.watch.col.${b}`);
 /** "1 card", "2 cards": the singular form for one, the plural otherwise (other languages pick by their own rules in `t`). */
@@ -215,6 +224,7 @@ export function WatchGrid({ t, buckets, lanes, counts, bucketOf, cell, old, now 
     <div className="wcols" style={{ gridTemplateColumns: `repeat(${buckets.length}, minmax(140px, 1fr))` }}>
       {buckets.map((b) => (
         <div key={b} className="wch" data-bucket={b}>
+          <ColIcon kind={BUCKET_ICON[b]} />
           <b title={bucketWord(t, b)}>{bucketWord(t, b)}</b>
           <span className="bcount dim" aria-label={cardCount(t, counts.get(b) ?? 0)}>
             {counts.get(b) ?? 0}

@@ -10,9 +10,9 @@
   overflow: hidden;
 }
 .board .bhead {
-  /* Ticket 1041 (A): one 32 px row on the 8 px grid, no rule under it (inventory N140); 12 px body text */
-  height: 32px;
-  border-bottom: 0;
+  /* BRD-1: quiet 1-row top bar with subtle hairline border on Design Book neutral tokens */
+  height: 36px;
+  border-bottom: 1px solid var(--line);
   padding: 0 12px;
   font-size: var(--fs-12);
   font-weight: 400;
@@ -43,6 +43,17 @@
   height: var(--btn-h-sm);
   padding: 0 var(--btn-pad-sm);
   font-size: var(--fs-sm);
+}
+.bhead .badd-primary {
+  background: var(--text);
+  color: var(--panel);
+  font-weight: 600;
+  border-color: transparent;
+}
+.bhead .badd-primary:hover:not(:disabled) {
+  background: var(--text);
+  color: var(--panel);
+  opacity: 0.9;
 }
 .bproj {
   /* The chip gives way first, so + Card and Columns stay visible in a narrow zone. */
@@ -194,17 +205,16 @@ button.bproj:focus-visible,
   font-weight: 400;
 }
 .bcard {
-  /* draft B .cd */
+  /* BRD-1 Tier 3: elevated 8px neutral card with hairline border, replacing left status rail bars. */
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 0;
-  min-height: 62px;
-  padding: 6px 8px;
-  /* Ticket 1041 (A, inventory N041): no outline; the card is one tint step over the board's panel. */
-  border: 0;
+  gap: 4px;
+  padding: 8px 9px;
+  border: 1px solid var(--line);
   border-radius: var(--r-8);
-  background: var(--tint-1);
+  background: var(--raised);
+  box-shadow: var(--shadow-card);
   font-size: var(--fs-12);
   line-height: 1.4;
   cursor: grab;
@@ -212,44 +222,94 @@ button.bproj:focus-visible,
   -webkit-user-select: none;
   touch-action: none;
 }
+/* BRD-1: the crisp 4px live-state dot in the top meta row replaces the left status rail bar (widgets-7a.css). */
+.board .bcard::before,
+.board .bcard[data-bad]::before,
+.board .bcard:has(.bdot[data-g='fail'])::before {
+  content: none;
+}
 .bcard:hover {
-  background: var(--tint-2); /* a tint, not the working blue (N072) */
+  border-color: var(--faint, var(--line));
+  background: var(--raised);
 }
 .bcard:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -1px;
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
 }
 .bcard[data-inert] {
   /* needs 172: no click action, so no pointer and no hover cue. */
   cursor: default;
 }
 .bcard[data-inert]:hover {
-  background: var(--tint-1);
+  border-color: var(--line);
+  background: var(--raised);
 }
 .bcard[data-dragging] {
   opacity: 0.4;
+}
+/* BRD-1 Tier 1: quiet 11px mono meta top row with 4px live-state dot + #id · agent. */
+.btop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  font-family: var(--font-mono, ui-monospace, Menlo, monospace);
+  font-size: var(--fs-11);
+  line-height: 1.3;
+  color: var(--muted);
+}
+.bcard[data-source='manual'] .btop {
+  padding-right: 16px; /* room for the history chevron */
+}
+.btop-l {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.btop-sep {
+  flex: none;
+  opacity: 0.65;
+}
+.bagent {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 .bt {
   display: block;
   min-width: 0;
 }
 .btag {
-  display: inline;
+  display: inline-flex;
+  align-items: center;
   font: 600 var(--fs-10) system-ui;
   border-radius: var(--r-4);
-  padding: 0 4px;
-  background: var(--panel); /* a lighter chip on the card's tint: muted words keep 4.5:1 (stacked tints fell to 3.8 in dark) */
+  padding: 1px 6px;
+  background: var(--tint-1);
   color: var(--muted);
-  margin-right: 4px;
   overflow-wrap: anywhere;
 }
+/* BRD-1 Tier 2: standalone 13px medium hero title (up to 3 lines; muted in Done). */
 .btt {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
   overflow-wrap: anywhere;
-  font-weight: 600;
-  font-size: calc(var(--fs-12) + 0.5px);
+  font-weight: 500;
+  font-size: var(--fs-13);
+  line-height: 1.35;
+  color: var(--text);
+}
+.bcard[data-done] .btt {
+  color: var(--muted);
 }
 .bdot {
-  /* draft B .ct .st: the task card's dot in its column's colour; orange your turn, red broken */
+  /* Shared dot (WatchCard / ListView) and 4px live-state dot in .bcard .btop. */
   display: inline-block;
   width: 8px;
   height: 8px;
@@ -258,23 +318,32 @@ button.bproj:focus-visible,
   vertical-align: 1px;
   background: var(--idle);
 }
-.bdot[data-s='working'] { background: var(--light-run); }
+.bdot[data-s='working'] { background: var(--light-run, var(--run)); }
 .bdot[data-s='needs_decision'],
-.bdot[data-s='you'] { background: var(--you); }
+.bdot[data-s='you'],
+.bdot[data-s='waiting'] { background: var(--light-you, var(--you)); }
 .bdot[data-s='review'] { background: var(--ok); }
-.bdot[data-s='done'] { background: var(--done); }
-.bdot[data-s='bad'] { background: var(--bad); }
+.bdot[data-s='done'] { background: var(--light-done, var(--done)); }
+.bdot[data-s='bad'],
+.bdot[data-s='failed'] { background: var(--light-bad, var(--bad)); }
+.bdot[data-s='stale'] { background: var(--light-warn, var(--stale)); }
+.bcard .btop .bdot {
+  width: 4px;
+  height: 4px;
+  margin: 0;
+  flex: none;
+  vertical-align: middle;
+}
 /* The glyph replaces the disc for your turn and broken (hand, x-circle): a second cue besides the colour. */
 .bdot[data-g] { position: relative; background: none; border-radius: 0; }
 .bdot[data-g] svg { position: absolute; left: 50%; top: 50%; width: 12px; height: 12px; transform: translate(-50%, -50%); }
 .bdot[data-g='hand'] { color: var(--you); }
 .bdot[data-g='fail'] { color: var(--bad); }
 .bid {
+  flex: none;
   color: var(--muted);
-  font-size: calc(var(--fs-12) + 0.5px);
-}
-.bcard[data-source='manual'] .bt {
-  padding-right: 14px; /* the history chevron */
+  font-family: var(--font-mono, ui-monospace, Menlo, monospace);
+  font-size: var(--fs-11);
 }
 .bnote,
 .bmeta {
@@ -284,10 +353,10 @@ button.bproj:focus-visible,
   min-width: 0;
 }
 .bnote {
-  margin-top: 3px;
+  margin-top: 0;
   color: var(--muted);
   font-size: var(--fs-11);
-  line-height: 1.45; /* frame-ko-e's note; draft B draws none */
+  line-height: 1.4;
 }
 .bmeta {
   font-size: calc(var(--fs-11) - 0.5px);
@@ -391,23 +460,33 @@ button.bproj:focus-visible,
   flex-wrap: wrap;
 }
 
-/* Your turn and broken: the left state edge in widgets-7a.css (solid warm, dashed red: shape as well as colour). */
+/* BRD-1: neutral foreground selection ring on open/selected cards (never working-blue). */
 .bcard[data-open] {
-  background: var(--select-bg);
+  border-color: var(--text);
+  outline: 1px solid var(--text);
+  outline-offset: 0;
+  background: var(--raised);
 }
 .bnote {
   white-space: normal;
   overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
 }
 
 /* V2.5-34: Done card PR lines. Fact line first, quiet line second; the detail is opt-in (its button), never on the face. */
 .bmain {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   min-width: 0;
   border-radius: var(--r-6);
 }
 .bmain:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 2px solid var(--text);
   outline-offset: 2px;
 }
 .bfact,
@@ -589,6 +668,19 @@ button.bproj:focus-visible,
   width: 14px;
   height: 14px;
 }
+.bflt-cnt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: var(--r-round);
+  background: var(--text);
+  color: var(--panel);
+  font: 700 var(--fs-10) system-ui;
+  line-height: 1;
+}
 .bfc {
   /* the pressed chip's x glyph sits beside its label without making the chip taller than the others */
   display: inline-flex;
@@ -637,17 +729,44 @@ button.bproj:focus-visible,
   outline-offset: 1px;
 }
 
-/* Task card parts (draft B .mt, .ref, .ra, .wo, .stale, .rc, .miss, .hist, .ub). */
+/* BRD-1 Tier 3: compact 4px-gap bottom chip row with +N overflow folding. */
 .bmt {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  margin-top: 4px;
+  margin-top: 2px;
   align-items: center;
   min-width: 0;
 }
+.bchips {
+  margin-top: 0;
+}
+.bchip-slot {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+.bchip-more {
+  flex: none;
+  border: 0;
+  border-radius: var(--r-4);
+  padding: 1px 6px;
+  background: var(--tint-2);
+  color: var(--text);
+  font: 600 var(--fs-10) var(--font-mono, ui-monospace, Menlo, monospace);
+  line-height: 1.4;
+  cursor: pointer;
+}
+.bchip-more:hover {
+  background: var(--tint-3, var(--tint-2));
+}
+.bchip-more:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
 .bref {
-  font: 11px ui-monospace, Menlo, monospace;
+  font: 10.5px var(--font-mono, ui-monospace, Menlo, monospace);
   color: var(--link-text);
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -661,20 +780,27 @@ button.bproj:focus-visible,
 .bra {
   display: inline-flex;
   align-items: center;
-  font: 600 10.5px system-ui;
+  font: 600 10px system-ui;
   border-radius: var(--r-4);
-  background: var(--panel); /* lighter than the card's tint, so the muted state words keep 4.5:1 */
+  background: var(--tint-1);
   overflow: hidden;
   max-width: 100%;
 }
+.bra[data-state='working'] {
+  background: color-mix(in srgb, var(--light-run, var(--run)) 12%, var(--raised));
+}
+.bra[data-state='needs_decision'],
+.bra[data-state='waiting'] {
+  background: var(--you-bg);
+}
 .bra b {
-  background: var(--tint-1); /* the role tab, one step darker than its state (two surfaces, no outline) */
-  padding: 0 5px;
+  background: var(--tint-1);
+  padding: 1px 5px;
   color: var(--muted);
   font-weight: 600;
 }
 .bra span {
-  padding: 0 5px;
+  padding: 1px 5px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -683,21 +809,21 @@ button.bproj:focus-visible,
 .bra [data-tone='y'] { color: var(--you); }
 .bra [data-tone='o'] { color: var(--muted); }
 .bwo {
-  font: 600 10.5px system-ui;
+  font: 600 10px system-ui;
   color: var(--muted);
-  background: var(--panel); /* the words "waits on #id" carry the pending state; a lighter chip on the card tint keeps 4.5:1 */
+  background: var(--tint-1);
   border-radius: var(--r-4);
-  padding: 0 5px;
+  padding: 1px 6px;
 }
 .bstale {
   display: inline-flex;
   gap: 3px;
   align-items: center;
-  font: 700 10.5px system-ui;
+  font: 700 10px system-ui;
   color: var(--stale);
   background: var(--stale-bg); /* the clock, the words and the yellow tint carry it; no dashed outline */
-  border-radius: calc(var(--r-6) * 1.5);
-  padding: 0 6px 0 4px;
+  border-radius: var(--r-4);
+  padding: 1px 6px 1px 4px;
 }
 .bstale svg {
   width: 11px;
@@ -867,11 +993,11 @@ button.bproj:focus-visible,
 }
 /* draft B .auto: "auto · session card" */
 .bauto {
-  font: 600 var(--fs-10) system-ui;
+  font: 500 var(--fs-10) system-ui;
   color: var(--muted);
-  background: var(--panel); /* a lighter chip on the card's tint: muted words keep 4.5:1 (stacked tints fell to 3.8 in dark) */
+  background: var(--tint-1);
   border-radius: var(--r-4);
-  padding: 0 4px;
+  padding: 1px 6px;
 }
 /* draft B .fc.add and the role menu under it */
 .bfadd {

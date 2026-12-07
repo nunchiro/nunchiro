@@ -12,22 +12,21 @@
   /* Ticket 447: a lane row is as tall as its tallest column. With auto rows the min-height below is a row's floor, and
      rows past it only grow into the board's free height, so a long column ran over the next lane. */
   grid-auto-rows: max-content;
-  gap: 8px;
-  padding: 8px 12px 12px;
+  gap: 10px;
+  padding: 10px 12px 12px;
 }
 .wch {
   position: sticky;
-  top: -8px;
+  top: 0;
   z-index: 1;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
-  padding: 4px 2px;
-  background: var(--panel); /* sticky over the cards; no rule under it (ticket 1041 A) */
-  font-size: var(--fs-11);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--muted);
+  padding: 7px 10px;
+  border-radius: var(--r-12);
+  background: var(--page); /* Tier-2 neutral track header */
+  font-size: var(--fs-12);
+  color: var(--text);
 }
 .wch b {
   font-weight: 600;
@@ -43,6 +42,8 @@
 }
 .wch .bcount {
   margin-left: auto;
+  background: var(--raised);
+  border-radius: var(--r-round);
 }
 .wlane {
   grid-column: 1 / -1;
@@ -56,6 +57,9 @@
 .wcol {
   min-width: 0;
   min-height: 24px;
+  padding: 8px;
+  border-radius: var(--r-12);
+  background: var(--page);
 }
 .wcards {
   list-style: none;
@@ -63,38 +67,47 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 7px;
 }
 .wnone {
   margin: 0;
-  padding: 2px;
+  padding: 2px 4px;
   font-size: var(--fs-11);
 }
 .wcard {
+  /* BRD-1 Tier 3: elevated 8px neutral card matching Columns view, replacing left status rail bars. */
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
-  padding: 6px 8px;
-  /* Ticket 1041 (A, N041): no outline; one tint step over the board. Hover and open are tints, not the working blue. */
-  border: 0;
+  padding: 8px 9px;
+  border: 1px solid var(--line);
   border-radius: var(--r-8);
-  background: var(--tint-1);
+  background: var(--raised);
+  box-shadow: var(--shadow-card);
   font-size: var(--fs-12);
   line-height: 1.4;
   cursor: pointer;
 }
+.board .wcard::before,
+.board .wcard[data-bad]::before,
+.board .wcard[data-bucket='done']::before {
+  content: none;
+}
 .wcard:hover {
-  background: var(--tint-2);
+  border-color: var(--faint, var(--line));
+  background: var(--raised);
 }
 .wcard:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -1px;
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
 }
 .wcard[data-open] {
-  background: var(--select-bg);
+  border-color: var(--text);
+  outline: 1px solid var(--text);
+  outline-offset: 0;
+  background: var(--raised);
 }
-/* Needs you, done and broken: the left state edge in widgets-7a.css, the same shapes as the columns view (N073). */
 .wt {
   display: flex;
   align-items: center;
@@ -114,7 +127,13 @@
   -webkit-line-clamp: 2;
   line-clamp: 2;
   overflow-wrap: anywhere;
-  font-weight: 600;
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--text);
+}
+.wcard[data-bucket='done'] .wtt {
+  color: var(--muted);
 }
 .wnote,
 .wfact {
@@ -220,8 +239,7 @@
   color: var(--text);
 }
 .wdx:focus-visible,
-.bvo button:focus-visible,
-.wcard:focus-visible {
+.bvo button:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }

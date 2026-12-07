@@ -205,10 +205,10 @@ test('board_session_card_compact: a session card says "auto · session card" wit
   await expect(session.locator('.bra')).toHaveText(/^—[●○◆] (working|idle)$/);
   await expect(session.locator('.bid')).toHaveText(' shell');
   await expect(session.locator('.btag')).toHaveCount(0); // its lane is "nunchiro", so the tag would repeat it
-  // Two rows, the same height as a task card with two rows (draft B .cd min-height 62px), no empty space below.
+  // BRD-1: compact 3-tier anatomy (top meta row, 13px title, bottom chip row), matching a task card's height without bloat.
   const [s, t] = [(await session.boundingBox())!.height, (await cardOf(app, 'Task beside it').boundingBox())!.height];
-  expect(Math.abs(s - t)).toBeLessThan(2);
-  expect(s).toBeLessThanOrEqual(63); // draft B .cd min-height: 62px; two rows fit inside it
+  expect(Math.abs(s - t)).toBeLessThanOrEqual(4);
+  expect(s).toBeLessThanOrEqual(84);
   // Another lane key keeps the project tag: there the lane does not name it.
   await board.getByRole('group', { name: 'Lanes' }).getByRole('button', { name: 'none' }).click();
   await expect(session.locator('.btag')).toHaveText('nunchiro');

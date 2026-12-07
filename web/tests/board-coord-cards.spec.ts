@@ -26,8 +26,13 @@ test('board_card_chips_and_ref: #id, ref link, role + assignee chips with state 
   await openBoard(app, core);
   const c12 = cardOf(app, 'board.toml fields');
   await expect(c12.locator('.bid')).toHaveText('#12 ');
-  // Four attached sessions: four chips, each role + assignee + a shape and word per state (never colour alone).
+  // BRD-1: >2 chips fold behind +N with folded chip labels in the tooltip; expanding shows all four role chips + ref.
   const chips = c12.locator('.bra');
+  await expect(chips).toHaveCount(2);
+  const more = c12.locator('.bchip-more');
+  await expect(more).toHaveText('+3');
+  await expect(more).toHaveAttribute('title', /build2.*docs.*183\.md/);
+  await more.click();
   await expect(chips).toHaveCount(4);
   await expect(chips.nth(0)).toHaveText('buildOpus ● working');
   await expect(chips.nth(0).locator('[data-tone]')).toHaveAttribute('data-tone', 'w');

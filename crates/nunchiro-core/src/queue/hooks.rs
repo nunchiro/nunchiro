@@ -16,8 +16,24 @@ pub const ELICITATION: &str = "acp:elicitation";
 pub const HOLD_MS: u64 = 1_800_000;
 const HOLDS: usize = 8;
 
-/// R2-SF-1: resets an in-place superseded `Decision` slot, retaining persisted `tool`/`outward` marks only when
-/// re-proving a post-restart hooked prompt on screen.
+/// Whether a screen frame still shows the same hooked MCP tool (`mcp__<server>__<op>`), even when a narrow
+/// terminal wraps `<server> - <op>` onto the line above `(MCP)` or draws box gutters (`│`).
+fn same_mcp_on_screen(tool: Option<&str>, text: &str) -> bool {
+    let Some((server, op)) = tool
+        .and_then(|t| t.strip_prefix("mcp__"))
+        .and_then(|rest| rest.split_once("__"))
+    else {
+        return false;
+    };
+    let compact: String = text
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '\u{2502}')
+        .collect();
+    compact.contains(&format!("{server}-{op}(MCP)"))
+}
+
+/// R2-SF-1 / R3-MF-2: resets an in-place superseded `Decision` slot, retaining persisted `tool`/`outward` marks only
+/// when re-proving the same hooked prompt on screen (including live windowless and post-restart wrapped MCP prompts).
 pub(super) fn reset_replaced_item(
     item: &mut Decision,
     agent: crate::api::AgentKind,
@@ -28,10 +44,10 @@ pub(super) fn reset_replaced_item(
 ) -> Result<(), String> {
     let asked = (source == "screen" && super::asked_on_screen(kind, &item.text, text))
         .then(|| item.text.clone());
-    let keep_marks = item.reconciled
-        && source == "screen"
-        && item.sources.contains("hook")
-        && super::own_request(agent, text, &item.text);
+    let keep_marks = source == "screen"
+        && *kind == Kind::Permission
+        && ((item.sources.contains("hook") && super::own_request(agent, text, &item.text))
+            || same_mcp_on_screen(item.tool.as_deref(), text));
     if !keep_marks {
         (item.tool, item.outward) = (None, None);
     }

@@ -351,17 +351,12 @@ fn launch_review_seat(
         resume: None,
         account: spec.account,
     };
-    let home = registry
-        .lock()
-        .map_err(|_| "session registry unavailable".to_string())?
-        .home()
-        .to_path_buf();
     let asker = if spec.caller.is_some() {
         crate::plugins::Asker::Agent
     } else {
         crate::plugins::Asker::Owner
     };
-    crate::plugins::check_start(&home, asker, &start)?;
+    crate::plugins::check_start(home, asker, &start)?;
     let launch = {
         let mut sessions = registry
             .lock()

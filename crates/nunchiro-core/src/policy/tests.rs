@@ -844,6 +844,18 @@ fn policy_mf1_u3_never_denies_an_elicitation_or_an_outward_mcp_named_only_in_tex
             "linear - reply_to_issue (MCP)\nDo you want to proceed?",
             None,
         ),
+        (
+            "Do you want to proceed?",
+            Some("● claude_ai_Google_Calendar - create_event\n  (MCP)"),
+        ),
+        (
+            "Do you want to proceed?",
+            Some("│ ● claude_ai_Gmail - send_message │\n│   (MCP) │"),
+        ),
+        (
+            "Send mail: Nunchiro asks before every outward\naction, in every session",
+            None,
+        ),
     ] {
         assert!(
             !gate::tool_permission(&make(text, screen)),
@@ -1168,17 +1180,37 @@ fn policy_r2_mf1_commit_follows_seat_enforces_custody_closed_one_writer_and_seat
     assert!(
         act::commit_follows_seat_with_live(&ledger, &task.id, make_seat("w2"), &|_| false).is_err()
     );
-    // 3. Returning custody to agent and filling SEATS_KEPT with ended seats evicts oldest ended seat cleanly.
+    // 2b. Closed task refuses commit even when custody is agent.
     ledger
         .change_task_with_wakes(&task.id, |t, _| {
             t.custody.holder = crate::ledger::CustodyHolder::Agent;
+            t.closed = Some(crate::ledger::Closed {
+                at: 99,
+                how: "done".into(),
+            });
+            Ok(true)
+        })
+        .unwrap();
+    assert!(
+        act::commit_follows_seat_with_live(&ledger, &task.id, make_seat("w2"), &|_| false).is_err()
+    );
+    // 3. Reopening and filling SEATS_KEPT with live reader seats refuses without evicting any live seat.
+    ledger
+        .change_task_with_wakes(&task.id, |t, _| {
+            t.closed = None;
             t.seats.clear();
             for i in 0..crate::ledger::SEATS_KEPT {
-                t.seats.push(make_seat(&format!("old-{i}")));
+                let mut reader = make_seat(&format!("old-{i}"));
+                reader.writes = false;
+                t.seats.push(reader);
             }
             Ok(true)
         })
         .unwrap();
+    assert!(
+        act::commit_follows_seat_with_live(&ledger, &task.id, make_seat("w2"), &|_| true).is_err()
+    );
+    // 4. With ended seats at SEATS_KEPT capacity, commit evicts the oldest ended seat cleanly.
     act::commit_follows_seat_with_live(&ledger, &task.id, make_seat("w2"), &|_| false).unwrap();
     let after = ledger.list().unwrap();
     let saved = after.iter().find(|t| t.id == task.id).unwrap();

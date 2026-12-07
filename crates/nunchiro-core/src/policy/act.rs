@@ -537,20 +537,18 @@ fn start_follows(
     };
     let mut prepared = launch.prepare()?;
     let ledger = crate::ledger::Ledger::open(home);
-    let (session, known) = start_follows_locked(
+    let session = start_follows_locked(
         registry,
         &ledger,
         task,
-        lead.as_deref(),
-        level,
+        FollowsSpec {
+            p,
+            lead: lead.as_deref(),
+            level,
+            folder,
+        },
         &mut prepared,
     )?;
-    if let Err(e) = commit_follows_seat(registry, &ledger, task, p, &session, folder, known) {
-        if let Ok(mut s) = lock() {
-            let _ = s.close(&session.id, false, false);
-        }
-        return Err(e);
-    }
     let prompt = format!(
         "You replace {} on task {}: it stalled and was stopped. Read the task (`nunchiro task show {}`) and its \
          worktree, continue the work, and commit when done.",
@@ -560,16 +558,20 @@ fn start_follows(
     Ok(session.id)
 }
 
-type SeatBot = Option<(Option<String>, String)>;
+struct FollowsSpec<'a> {
+    p: &'a PendingReplace,
+    lead: Option<&'a str>,
+    level: Option<crate::team::Level>,
+    folder: Option<PathBuf>,
+}
 
 fn start_follows_locked(
     registry: &Registry,
     ledger: &crate::ledger::Ledger,
     task: &Task,
-    lead: Option<&str>,
-    level: Option<crate::team::Level>,
+    spec: FollowsSpec<'_>,
     prepared: &mut crate::sessions::Launch,
-) -> Result<(crate::api::Session, SeatBot), String> {
+) -> Result<crate::api::Session, String> {
     let mut sessions = registry
         .lock()
         .map_err(|_| "session registry unavailable".to_string())?;
@@ -593,49 +595,33 @@ fn start_follows_locked(
     crate::ledger::under_limit(&all, &cur.place, &live, &|l: &str| sessions.seat_of(l))?;
     let session = sessions.start(prepared)?;
     prepared.committed = true;
-    let _ = sessions.seated(&session.id, level);
-    if let Some(parent) = lead {
+    let _ = sessions.seated(&session.id, spec.level);
+    if let Some(parent) = spec.lead {
         sessions.set_core_parent(&session.id, parent);
     }
-    Ok((session.clone(), sessions.seat_bot(&session.id)))
-}
-
-fn commit_follows_seat(
-    registry: &Registry,
-    ledger: &crate::ledger::Ledger,
-    task: &Task,
-    p: &PendingReplace,
-    session: &crate::api::Session,
-    folder: Option<PathBuf>,
-    known: Option<(Option<String>, String)>,
-) -> Result<(), String> {
-    let live_ids: std::collections::BTreeSet<String> = {
-        let sessions = registry
-            .lock()
-            .map_err(|_| "session registry unavailable".to_string())?;
-        task.seats
-            .iter()
-            .map(|s| s.session.as_str())
-            .filter(|id| *id != session.id && sessions.seat_now(id).live)
-            .map(str::to_string)
-            .collect()
-    };
+    let known = sessions.seat_bot(&session.id);
     let seat = crate::ledger::Seat {
         session: session.id.clone(),
         name: session.label.clone(),
         role: "builder".into(),
         writes: true,
         briefed: true,
-        worktree: folder,
+        worktree: spec.folder,
         at: crate::queue::now_ms(),
         bot: known.as_ref().and_then(|k| k.0.clone()),
         family: known.map(|k| k.1),
         kind: Some(session.kind),
-        follows: Some(p.old.clone()),
+        follows: Some(spec.p.old.clone()),
         briefed_by: Some(crate::ledger::BriefBy::Core),
         keep_open: false,
     };
-    commit_follows_seat_with_live(ledger, &task.id, seat, &|id| live_ids.contains(id))
+    if let Err(e) = commit_follows_seat_with_live(ledger, &task.id, seat, &|id| {
+        id != session.id && sessions.seat_now(id).live
+    }) {
+        let _ = sessions.close(&session.id, false, false);
+        return Err(e);
+    }
+    Ok(session)
 }
 
 pub(super) fn commit_follows_seat_with_live(

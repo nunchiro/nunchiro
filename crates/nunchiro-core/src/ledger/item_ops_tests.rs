@@ -1274,6 +1274,13 @@ fn policy_sf9_a_review_starts_as_its_callers_own_start() {
     );
     assert!(super::review::review_caller(&mut core, &task, None).is_none());
     assert!(super::review::review_caller(&mut core, &task, Some(&policy)).is_none());
+    let mut with_lead = task.clone();
+    with_lead.lead = Some(lead.clone());
+    let fallback = super::review::review_caller(&mut core, &with_lead, Some(&policy)).unwrap();
+    assert_eq!(
+        fallback.id, lead,
+        "falls back to task.lead when no coordinator"
+    );
     ledger
         .set_rule(&home, |p| {
             p.coordinator = Some(lead.clone());

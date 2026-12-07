@@ -174,7 +174,8 @@ fn policy_mf1_outward_and_elicitation_marks_survive_a_restart() {
     fs::remove_dir_all(home).unwrap();
 }
 
-/// R2-SF-1: reusing a reconciled outward slot for a different local prompt clears stale `tool`/`outward` marks.
+/// R2-SF-1 / R3-MF-2 / R3-MF-3: in-place slot reuse preserves `tool`/`outward` marks while the same hooked MCP prompt
+/// stays on screen (live windowless, redrawn, and post-restart), and clears them when a different prompt takes the slot.
 #[test]
 fn policy_r2_sf1_slot_reuse_clears_stale_outward_marks_on_new_prompt() {
     let (home, mut q) = queue("r2-sf1");
@@ -188,15 +189,51 @@ fn policy_r2_sf1_slot_reuse_clears_stale_outward_marks_on_new_prompt() {
         .unwrap();
     let id1 = q.items()[0].id.clone();
     assert_eq!(q.decision(&id1).unwrap().outward.as_deref(), Some("mail"));
-    // Replace the slot with a different local permission prompt on screen after the outward prompt ended.
-    q.observe(
+    // 1. Live windowless wrapped screen frame for the SAME outward MCP prompt keeps marks across reset_replaced_item.
+    q.upsert(
         "s",
-        "PostToolUse",
-        &serde_json::json!({"tool_use_id": "ev1"}),
-        "hook",
-        15,
+        "main",
+        Kind::Permission,
+        "● claude_ai_Gmail - send_message\n  (MCP)\nDo you want to proceed?".into(),
+        vec![],
+        Evidence {
+            source: "screen",
+            at: 15,
+            hook: None,
+        },
     )
     .unwrap();
+    assert_eq!(q.items().len(), 1);
+    let kept1 = q.items().into_iter().find(|i| i.session_id == "s").unwrap();
+    assert_ne!(kept1.id, id1, "reset_replaced_item must run in-place");
+    assert_eq!(
+        kept1.tool.as_deref(),
+        Some("mcp__claude_ai_Gmail__send_message")
+    );
+    assert_eq!(kept1.outward.as_deref(), Some("mail"));
+    // 2. A subsequent box-gutter redraw of the same MCP prompt still preserves marks.
+    q.upsert(
+        "s",
+        "main",
+        Kind::Permission,
+        "│ ● claude_ai_Gmail - send_message │\n│   (MCP) │\n1. Yes".into(),
+        vec![],
+        Evidence {
+            source: "screen",
+            at: 18,
+            hook: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(q.items().len(), 1);
+    let kept2 = q.items().into_iter().find(|i| i.session_id == "s").unwrap();
+    assert_ne!(kept2.id, kept1.id);
+    assert_eq!(
+        kept2.tool.as_deref(),
+        Some("mcp__claude_ai_Gmail__send_message")
+    );
+    assert_eq!(kept2.outward.as_deref(), Some("mail"));
+    // 3. Reusing the SAME non-empty "main" slot for a different local prompt clears stale outward marks.
     q.upsert(
         "s",
         "main",
@@ -210,14 +247,66 @@ fn policy_r2_sf1_slot_reuse_clears_stale_outward_marks_on_new_prompt() {
         },
     )
     .unwrap();
+    assert_eq!(q.items().len(), 1);
     let item2 = q.items().into_iter().find(|i| i.session_id == "s").unwrap();
-    assert_ne!(item2.id, id1);
+    assert_ne!(item2.id, kept2.id);
     assert_eq!(item2.tool, None, "new prompt must clear stale outward tool");
     assert_eq!(
         item2.outward, None,
         "new prompt must clear stale outward mark"
     );
     fs::remove_dir_all(home).unwrap();
+    // 4. Post-restart reconciliation (Queue::open) preserves marks for the same wrapped MCP prompt, clears for another.
+    let (home2, mut q2) = queue("r2-sf1-reopen");
+    q2.observe("s", "PermissionRequest", &ask, "hook", 25)
+        .unwrap();
+    let mut reopened = Queue::open(&home2).unwrap();
+    reopened
+        .upsert(
+            "s",
+            "main",
+            Kind::Permission,
+            "● claude_ai_Gmail - send_message\n  (MCP)\nDo you want to proceed?".into(),
+            vec![],
+            Evidence {
+                source: "screen",
+                at: 25,
+                hook: None,
+            },
+        )
+        .unwrap();
+    let s2 = reopened
+        .items()
+        .into_iter()
+        .find(|i| i.session_id == "s")
+        .unwrap();
+    assert_eq!(
+        s2.tool.as_deref(),
+        Some("mcp__claude_ai_Gmail__send_message")
+    );
+    assert_eq!(s2.outward.as_deref(), Some("mail"));
+    reopened
+        .upsert(
+            "s",
+            "main",
+            Kind::Permission,
+            "● filesystem - read_file (MCP)\nDo you want to proceed?".into(),
+            vec![],
+            Evidence {
+                source: "screen",
+                at: 25,
+                hook: None,
+            },
+        )
+        .unwrap();
+    let s2_other = reopened
+        .items()
+        .into_iter()
+        .find(|i| i.session_id == "s")
+        .unwrap();
+    assert_eq!(s2_other.tool, None);
+    assert_eq!(s2_other.outward, None);
+    fs::remove_dir_all(home2).unwrap();
 }
 #[test]
 fn n1_question_keeps_its_words_through_redraws() {

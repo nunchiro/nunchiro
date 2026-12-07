@@ -169,19 +169,43 @@ fn is_outward_permission(item: &Decision) -> bool {
 /// words hold an outward verb (`send`, `post`, `publish`, `reply`, `forward`, or `create` with `event`). A screen
 /// prompt and a prompt that outlived a restart carry no hook tool, so their text is all the gate has (K1).
 fn names_outward_mcp(text: &str) -> bool {
+    let collapsed: String = text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase();
+    if collapsed.contains("before every outward action") {
+        return true;
+    }
     let token = |c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-');
     let named = text
         .split(token)
         .filter(|w| w.starts_with("mcp__"))
         .any(|w| crate::outward::kind(w, &serde_json::Value::Null).is_some());
-    named
-        || text
-            .lines()
-            .filter_map(|l| l.split_once("(MCP)"))
-            .any(|(head, _)| {
-                crate::outward::kind(&format!("mcp__screen__{head}"), &serde_json::Value::Null)
-                    .is_some()
-            })
+    if named {
+        return true;
+    }
+    let lines: Vec<&str> = text.lines().collect();
+    lines.iter().enumerate().any(|(i, l)| {
+        let Some((head, _)) = l.split_once("(MCP)") else {
+            return false;
+        };
+        let candidate = if head.chars().any(|c| c.is_ascii_alphanumeric()) {
+            head
+        } else {
+            lines[..i]
+                .iter()
+                .rev()
+                .copied()
+                .find(|p| p.chars().any(|c| c.is_ascii_alphanumeric()))
+                .unwrap_or("")
+        };
+        crate::outward::kind(
+            &format!("mcp__screen__{candidate}"),
+            &serde_json::Value::Null,
+        )
+        .is_some()
+    })
 }
 
 /// U3, pure: `item` (as `Queue::annotate` marked it) is a tool permission prompt the core may deny: an actionable

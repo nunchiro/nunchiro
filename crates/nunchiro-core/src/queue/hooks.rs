@@ -16,8 +16,9 @@ pub const ELICITATION: &str = "acp:elicitation";
 pub const HOLD_MS: u64 = 1_800_000;
 const HOLDS: usize = 8;
 
-/// Whether a screen frame still shows the same hooked MCP tool (`mcp__<server>__<op>`), even when a narrow
-/// terminal wraps `<server> - <op>` onto the line above `(MCP)` or draws box gutters (`│`).
+/// Whether a screen frame still shows the same hooked MCP tool (`mcp__<server>__<op>`), both zero-arg
+/// (`<server> - <op> (MCP)`) and argument-bearing (`<server> - <op>(<args...>) (MCP)`), even when a narrow
+/// terminal wraps across lines or draws box gutters (`│`).
 fn same_mcp_on_screen(tool: Option<&str>, text: &str) -> bool {
     let Some((server, op)) = tool
         .and_then(|t| t.strip_prefix("mcp__"))
@@ -29,7 +30,11 @@ fn same_mcp_on_screen(tool: Option<&str>, text: &str) -> bool {
         .chars()
         .filter(|c| !c.is_whitespace() && *c != '\u{2502}')
         .collect();
-    compact.contains(&format!("{server}-{op}(MCP)"))
+    let prefix = format!("{server}-{op}(");
+    compact.find(&prefix).is_some_and(|at| {
+        let rest = &compact[at + prefix.len()..];
+        rest.starts_with("MCP)") || rest.contains("(MCP)")
+    })
 }
 
 /// R2-SF-1 / R3-MF-2: resets an in-place superseded `Decision` slot, retaining persisted `tool`/`outward` marks only

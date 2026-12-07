@@ -170,6 +170,7 @@ fn is_outward_permission(item: &Decision) -> bool {
 /// prompt and a prompt that outlived a restart carry no hook tool, so their text is all the gate has (K1).
 fn names_outward_mcp(text: &str) -> bool {
     let collapsed: String = text
+        .replace('\u{2502}', " ")
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
@@ -185,26 +186,30 @@ fn names_outward_mcp(text: &str) -> bool {
     if named {
         return true;
     }
-    let lines: Vec<&str> = text.lines().collect();
-    lines.iter().enumerate().any(|(i, l)| {
-        let Some((head, _)) = l.split_once("(MCP)") else {
-            return false;
-        };
-        let candidate = if head.chars().any(|c| c.is_ascii_alphanumeric()) {
-            head
-        } else {
-            lines[..i]
-                .iter()
-                .rev()
-                .copied()
-                .find(|p| p.chars().any(|c| c.is_ascii_alphanumeric()))
-                .unwrap_or("")
-        };
-        crate::outward::kind(
-            &format!("mcp__screen__{candidate}"),
-            &serde_json::Value::Null,
-        )
-        .is_some()
+    let is_outward = |cand: &str| {
+        !cand.is_empty()
+            && crate::outward::kind(&format!("mcp__screen__{cand}"), &serde_json::Value::Null)
+                .is_some()
+    };
+    fn ident_tail(s: &str) -> &str {
+        let start = s
+            .char_indices()
+            .rev()
+            .find(|(_, c)| !(c.is_ascii_alphanumeric() || *c == '_' || *c == '-'))
+            .map_or(0, |(i, c)| i + c.len_utf8());
+        &s[start..]
+    }
+    let compact: String = text
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '\u{2502}')
+        .collect();
+    let parts: Vec<&str> = compact.split("(MCP)").collect();
+    parts[..parts.len().saturating_sub(1)].iter().any(|seg| {
+        is_outward(ident_tail(seg))
+            || seg.match_indices('(').any(|(idx, _)| {
+                let before = ident_tail(&seg[..idx]);
+                before.contains('-') && is_outward(before)
+            })
     })
 }
 

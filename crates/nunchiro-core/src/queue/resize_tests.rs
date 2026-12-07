@@ -211,12 +211,12 @@ fn policy_r2_sf1_slot_reuse_clears_stale_outward_marks_on_new_prompt() {
         Some("mcp__claude_ai_Gmail__send_message")
     );
     assert_eq!(kept1.outward.as_deref(), Some("mail"));
-    // 2. A subsequent box-gutter redraw of the same MCP prompt still preserves marks.
+    // 2. A subsequent box-gutter redraw with multi-line wrapped arguments still preserves marks.
     q.upsert(
         "s",
         "main",
         Kind::Permission,
-        "│ ● claude_ai_Gmail - send_message │\n│   (MCP) │\n1. Yes".into(),
+        "│ Tool use │\n│   claude_ai_Gmail - send_message(to: [\"a@example.org\"], │\n│   body: \"hello\") (MCP) │\n│ Do you want to proceed? │".into(),
         vec![],
         Evidence {
             source: "screen",
@@ -256,7 +256,7 @@ fn policy_r2_sf1_slot_reuse_clears_stale_outward_marks_on_new_prompt() {
         "new prompt must clear stale outward mark"
     );
     fs::remove_dir_all(home).unwrap();
-    // 4. Post-restart reconciliation (Queue::open) preserves marks for the same wrapped MCP prompt, clears for another.
+    // 4. Post-restart reconciliation (Queue::open) preserves marks for argument-bearing wrapped MCP, clears for another.
     let (home2, mut q2) = queue("r2-sf1-reopen");
     q2.observe("s", "PermissionRequest", &ask, "hook", 25)
         .unwrap();
@@ -266,7 +266,7 @@ fn policy_r2_sf1_slot_reuse_clears_stale_outward_marks_on_new_prompt() {
             "s",
             "main",
             Kind::Permission,
-            "● claude_ai_Gmail - send_message\n  (MCP)\nDo you want to proceed?".into(),
+            "Tool use\n  claude_ai_Gmail - send_message(to: [\"a@example.org\"],\n  body: \"hello\") (MCP)\nDo you want to proceed?".into(),
             vec![],
             Evidence {
                 source: "screen",
@@ -290,7 +290,7 @@ fn policy_r2_sf1_slot_reuse_clears_stale_outward_marks_on_new_prompt() {
             "s",
             "main",
             Kind::Permission,
-            "● filesystem - read_file (MCP)\nDo you want to proceed?".into(),
+            "Tool use\n  fs - write_file(file_path: \"/p/a.txt\",\n  content: \"hi\") (MCP)\nDo you want to proceed?".into(),
             vec![],
             Evidence {
                 source: "screen",

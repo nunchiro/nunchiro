@@ -856,6 +856,24 @@ fn policy_mf1_u3_never_denies_an_elicitation_or_an_outward_mcp_named_only_in_tex
             "Send mail: Nunchiro asks before every outward\naction, in every session",
             None,
         ),
+        (
+            "│ Send mail: Nunchiro asks before every outward │\n│ action, in every session │",
+            None,
+        ),
+        (
+            "Do you want to proceed?",
+            Some(
+                "Tool use\n  claude_ai_Gmail - send_message(to: [\"a@example.org\"],\n  body: \"hello\") (MCP)\nDo you want to proceed?",
+            ),
+        ),
+        (
+            "Do you want to proceed?",
+            Some("Tool use\n  claude_ai_Google_Calendar - create_\n  event (MCP)"),
+        ),
+        (
+            "Do you want to proceed?",
+            Some("Tool use\n  slack - chat_postMessage(channel: \"#ops\",\n  text: \"hi\") (MCP)"),
+        ),
     ] {
         assert!(
             !gate::tool_permission(&make(text, screen)),
@@ -868,6 +886,12 @@ fn policy_mf1_u3_never_denies_an_elicitation_or_an_outward_mcp_named_only_in_tex
         (
             "Do you want to proceed?",
             Some("filesystem - read_file (MCP)"),
+        ),
+        (
+            "Do you want to proceed?",
+            Some(
+                "Tool use\n  fs - write_file(file_path: \"/p/a.txt\",\n  content: \"hi\") (MCP)\nDo you want to proceed?",
+            ),
         ),
         ("Run cargo test", None),
     ] {

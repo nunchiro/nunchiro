@@ -362,6 +362,15 @@ impl Sessions {
         let Some(task) = crate::ledger::Ledger::open(&self.home).of_seat(seat) else {
             return;
         };
+        let writes = task.seats.iter().any(|s| s.session == seat && s.writes);
+        let (cwd, since) = if reached == Reached::Done && writes {
+            (
+                Some(entry.meta.cwd.clone()),
+                self.queue.attention(seat).working_since,
+            )
+        } else {
+            (None, 0)
+        };
         // The core's own line for a failed session (problems.rs), never what the agent printed while it ran.
         let error = (reached == Reached::Failed).then(|| {
             let cause = entry.meta.problem.as_ref().map(|p| one_line(&p.cause));
@@ -373,6 +382,9 @@ impl Sessions {
             session: seat.into(),
             name,
             error,
+            cwd,
+            since,
+            writes,
         });
     }
 }
@@ -1059,6 +1071,9 @@ mod tests {
             session: seat.clone(),
             name: "w1".into(),
             error: error.map(Into::into),
+            cwd: None,
+            since: 0,
+            writes: false,
         };
         // Twenty turn ends of each task's seats: quiet ones on `tax`, failed ones on `docs`.
         let turns = || {

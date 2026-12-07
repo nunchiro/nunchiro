@@ -36,6 +36,7 @@ pub(crate) struct Ask {
     pub why: Option<String>,
     pub account: Option<String>,
     pub after: Vec<String>,
+    pub item: Option<Box<ItemParams>>,
 }
 
 /// Lead structure m5 F3: the daily Digest (`task daily`: `text` is since when, ms), read by the user and the Home lead;
@@ -116,34 +117,45 @@ pub(crate) fn dispatch(
             why,
             account,
             after,
+            item,
         } => {
+            let ask = Ask {
+                operation,
+                id,
+                text,
+                accept,
+                project,
+                path,
+                session,
+                cites,
+                all,
+                level,
+                who,
+                due,
+                effort,
+                package,
+                why,
+                account,
+                after,
+                item,
+            };
+            if !matches!(ask.operation.as_str(), "new" | "settle")
+                && ask
+                    .item
+                    .as_ref()
+                    .and_then(|p| p.request_id.as_deref())
+                    .is_some_and(|s| !s.trim().is_empty())
+            {
+                return Err("--request is only supported on task new and task settle".into());
+            }
+            if super::item_ops::ITEM_OPS.contains(&ask.operation.as_str()) {
+                return super::item_ops::serve_item_op(registry, caller, ask);
+            }
             // Mockup m5 F4: a one-writer refusal of a staffing step is said in the task's room too.
-            let named = matches!(operation.as_str(), "staff" | "assign" | "attach")
-                .then(|| id.clone())
+            let named = matches!(ask.operation.as_str(), "staff" | "assign" | "attach")
+                .then(|| ask.id.clone())
                 .flatten();
-            let r = serve(
-                registry,
-                caller,
-                Ask {
-                    operation,
-                    id,
-                    text,
-                    accept,
-                    project,
-                    path,
-                    session,
-                    cites,
-                    all,
-                    level,
-                    who,
-                    due,
-                    effort,
-                    package,
-                    why,
-                    account,
-                    after,
-                },
-            );
+            let r = serve(registry, caller, ask);
             if let (Err(e), Some(id)) = (&r, named)
                 && writer_refusal(e)
                 && let Ok(mut sessions) = registry.lock()
@@ -1029,27 +1041,7 @@ pub(crate) fn serve(
                 place: Some(now_is),
             });
         }
-        "new" => {
-            decides("make")?;
-            let place = who
-                .place
-                .as_deref()
-                .ok_or("name the project with --project")?;
-            ledger.check_new_after(place, &ask.after)?;
-            let (task, _) = ledger.make(
-                place,
-                who.lead.as_deref(),
-                &ask.text,
-                &ask.accept,
-                false,
-                now,
-            )?;
-            if ask.after.is_empty() {
-                vec![task]
-            } else {
-                vec![ledger.set_after(&task.id, &ask.after, &orderer, now)?]
-            }
-        }
+        "new" => super::item_ops::create_task(&ledger, &who, &ask, &orderer, now)?,
         // What a task waits for, set as a whole; none clears it. The lead of the place and the user.
         "after" => {
             decides("change the order of")?;
@@ -1123,8 +1115,13 @@ pub(crate) fn serve(
             let (label, cwd) = lock()?.seat_place(session, &task.place)?;
             // A seat is read-only only when its launch is, or when the core staffed it from a role that does not write:
             // never by its name alone. One already seated keeps the flag its start recorded.
-            let read_only =
-                lock()?.seat_read_only(&task, session, &label, now, who.session.as_deref());
+            let (read_only, keep_open_launched) = {
+                let s = lock()?;
+                (
+                    s.seat_read_only(&task, session, &label, now, who.session.as_deref()),
+                    s.is_keep_open(session),
+                )
+            };
             let writes = !read_only;
             if !writes && leads_it(&task, session)? {
                 return Err(format!(
@@ -1142,19 +1139,27 @@ pub(crate) fn serve(
             // The running seats, and the bot and model family the core knows the session as (what the track record
             // counts), read in one lock. One writer per task: the record refuses a second live writer (`Ledger::seat_as`).
             let (running, known) = super::record::seat_facts(&*lock()?, &task, session);
-            let seated = ledger.seat_as(
+            let seated = ledger.seat_with_write(
                 &task.id,
                 session,
                 &label,
                 worktree.as_deref(),
                 now,
                 &|s| running.contains(s),
-                read_only,
+                writes,
                 known,
             )?;
             // Look v9 B N-S3-6: the level `staff` opened the seat at, so its rows show the bars and what it runs.
             lock()?.seated(session, ask.level)?;
-            vec![kept_kind(&ledger, &mut *lock()?, session, seated)?]
+            let _ = kept_kind(&ledger, &mut *lock()?, session, seated)?;
+            vec![super::item_ops::stamp_seat_meta(
+                &ledger,
+                &task.id,
+                session,
+                &who,
+                &ask,
+                keep_open_launched,
+            )?]
         }
         verdict @ ("pass" | "changes") => {
             // The task is named, or it is the one the calling seat sits on.
@@ -1165,26 +1170,9 @@ pub(crate) fn serve(
                     .ok_or("this session is no seat of a task of its place; name the task")?,
                 _ => named(&ask.id)?,
             };
-            // A review is a reviewer's: the user, or a seat of this task that does not write. Never the builder's own.
-            let by = match &who.session {
-                None => "user".to_string(),
-                Some(session) => {
-                    let seat = task.seats.iter().find(|s| s.session == *session);
-                    if seat.is_none_or(|s| s.writes || super::record::own_work_now(&task, s, &lock))
-                    {
-                        return Err(format!(
-                            "only a reviewer seat of task {} that is not the bot that wrote it reviews it (a \
-                             read-only seat: `nunchiro task staff <id> Reviewer` starts one)",
-                            task.id
-                        ));
-                    }
-                    session.clone()
-                }
-            };
-            let lead = who.session.is_some() && leads_it(&task, &by)?;
-            if lead {
-                return Err("this session is the place's coordinator or the task's lead: its review would be its own; another session reviews it".into());
-            }
+            // K5 verdict authority (§2.2): never a writer, a writer-lineage seat, a writer-briefed seat,
+            // the writer's bot, or the place coordinator / item lead.
+            let (by, lead) = super::item_ops::check_verdict(&task, &who, &lock, &leads_it)?;
             // Read now, with no lock: the review speaks for exactly these files.
             let revision = revision_of(&task).ok_or(
                 "the task's files cannot be read as one revision now: no review can bind to them",

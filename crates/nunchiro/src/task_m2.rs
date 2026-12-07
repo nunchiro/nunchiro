@@ -1,0 +1,354 @@
+//! M2 §3.7 CLI parsing and request construction for new Work Item subcommands and flags.
+use nunchiro_core::api::{AgentKind, Request};
+use nunchiro_core::ledger::{ItemParams, parse_link, parse_outcome, parse_ref_link, parse_wait_on};
+use std::path::PathBuf;
+
+/// Returns true if `op` is one of the new M2 §3.7 task operations parsed here.
+pub fn is_m2_op(op: &str) -> bool {
+    matches!(
+        op,
+        "settle"
+            | "wait"
+            | "resume"
+            | "ask"
+            | "answer"
+            | "link"
+            | "unlink"
+            | "take"
+            | "hand"
+            | "profile"
+            | "review"
+    )
+}
+
+#[derive(Default)]
+struct M2Parsed {
+    id: Option<String>,
+    text: String,
+    accept: Vec<String>,
+    project: Option<PathBuf>,
+    level: Option<nunchiro_core::team::Level>,
+    effort: Option<String>,
+    json: bool,
+    params: ItemParams,
+    plain: Vec<String>,
+}
+
+fn parse_m2_flags(args: &[String]) -> Result<M2Parsed, String> {
+    let mut out = M2Parsed::default();
+    let mut words = args.iter();
+    while let Some(word) = words.next() {
+        let mut val = || words.next().cloned().ok_or("missing task option value");
+        match word.as_str() {
+            "--json" => out.json = true,
+            "--project" => out.project = Some(PathBuf::from(val()?)),
+            "--task" => out.id = Some(val()?),
+            "--accept" => out.accept.push(val()?),
+            "--outcome" => out.params.outcome = Some(parse_outcome(&val()?)?),
+            "--note" => out.text = val()?,
+            "--on" => {
+                let raw = val()?;
+                let now = nunchiro_core::queue::now_ms();
+                out.params.wait_on = Some(parse_wait_on(&raw, now)?);
+            }
+            "--ask" => out.params.ask_id = Some(val()?),
+            "--to" => out.params.to = Some(val()?),
+            "--kind" => parse_review_kind(&val()?, &mut out.params)?,
+            "--effort" => out.effort = Some(val()?),
+            "--level" => {
+                out.level = Some(
+                    nunchiro_core::team::Level::parse(&val()?)
+                        .ok_or("--level is light, standard or deep")?,
+                );
+            }
+            "--request" => out.params.request_id = Some(val()?),
+            option if option.starts_with("--") => {
+                return Err(format!("unknown task option {option}"));
+            }
+            w => out.plain.push(w.to_string()),
+        }
+    }
+    Ok(out)
+}
+
+/// Parses one M2 §3.7 task subcommand into `(Request, json_flag)`.
+pub fn parse_m2_task(args: &[String]) -> Result<(Request, bool), String> {
+    let op = args.first().map(String::as_str).unwrap_or("");
+    let mut p = parse_m2_flags(&args[1..])?;
+    if op != "settle" && p.params.request_id.is_some() {
+        return Err("--request is only supported on task new and task settle".into());
+    }
+    let mut plain = p.plain.into_iter();
+    match op {
+        "settle" => {
+            if let Some(first) = plain.next() {
+                p.id = Some(first);
+            }
+            if p.params.outcome.is_none() {
+                return Err("settle requires --outcome done|failed|blocked".into());
+            }
+        }
+        "wait" => {
+            p.id = plain.next().or(p.id);
+            if p.params.wait_on.is_none() {
+                return Err("wait requires --on pr:<n>|item:<id>|until:<time>|other".into());
+            }
+        }
+        "resume" | "take" | "review" => p.id = plain.next().or(p.id),
+        "ask" => {
+            p.id = plain.next().or(p.id);
+            p.text = plain.next().unwrap_or(p.text);
+        }
+        "answer" => {
+            p.id = plain.next().or(p.id);
+            p.text = plain.next().unwrap_or(p.text);
+            if p.params.ask_id.is_none() {
+                return Err("answer requires --ask <ask-id>".into());
+            }
+        }
+        "link" => {
+            p.id = plain.next().or(p.id);
+            let spec = plain
+                .next()
+                .ok_or("link requires pr:<owner/repo#n>|file:<path>|url:<url>")?;
+            p.params.link = Some(parse_link(&spec)?);
+        }
+        "unlink" => {
+            p.id = plain.next().or(p.id);
+            let raw = plain
+                .next()
+                .ok_or("unlink requires a 1-based link number")?;
+            let idx: usize = raw
+                .parse()
+                .ok()
+                .filter(|&n| n >= 1)
+                .ok_or("unlink requires a 1-based link number")?;
+            p.params.link_index = Some(idx);
+        }
+        "hand" => {
+            p.id = plain.next().or(p.id);
+            if p.params.to.is_none() {
+                return Err("hand requires --to <seat>|<teammate>|new".into());
+            }
+        }
+        "profile" => {
+            p.text = plain
+                .next()
+                .ok_or("profile requires interactive, unattended, or classic")?;
+        }
+        _ => return Err("unknown task operation".into()),
+    }
+    if plain.next().is_some() {
+        return Err(format!(
+            "too many words; quote the text\n{}",
+            super::task::USAGE
+        ));
+    }
+    Ok((
+        Request::Task {
+            operation: op.to_string(),
+            id: p.id,
+            text: p.text,
+            accept: p.accept,
+            project: p.project,
+            path: None,
+            session: None,
+            cites: None,
+            all: false,
+            level: p.level,
+            who: None,
+            due: None,
+            effort: p.effort,
+            package: None,
+            why: None,
+            account: None,
+            after: vec![],
+            item: Some(Box::new(p.params)),
+        },
+        p.json,
+    ))
+}
+
+fn parse_review_kind(raw: &str, params: &mut ItemParams) -> Result<(), String> {
+    let raw = raw.trim();
+    if let Some(name) = raw.strip_prefix("acp:") {
+        if name.trim().is_empty() {
+            return Err("--kind acp:<name> requires an agent name".into());
+        }
+        params.kind = Some(AgentKind::Acp);
+        params.acp_agent = Some(name.trim().to_string());
+        return Ok(());
+    }
+    params.kind = Some(match raw {
+        "claude" => AgentKind::Claude,
+        "codex" => AgentKind::Codex,
+        _ => return Err("--kind must be claude, codex, or acp:<name>".into()),
+    });
+    Ok(())
+}
+
+/// Validates `--ref` early on `task new` and builds an `ItemParams` when any additive `task new`
+/// flag (`--parent`, `--ref`, `--request`) was passed.
+pub fn new_item_params(
+    parent: Option<String>,
+    reference: Option<String>,
+    request_id: Option<String>,
+) -> Result<Option<Box<ItemParams>>, String> {
+    if let Some(r) = reference.as_deref() {
+        let _ = parse_ref_link(r)?;
+    }
+    if parent.is_none() && reference.is_none() && request_id.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(Box::new(ItemParams {
+        parent,
+        reference,
+        request_id,
+        ..Default::default()
+    })))
+}
+
+/// Prints a `Reply` for an M2 task op (handles `Started` for `task review`, `Tasks`, `Text`, or `--json`).
+pub fn print_m2_reply(
+    reply: nunchiro_core::api::Reply,
+    op: &str,
+    json: bool,
+) -> Result<(), String> {
+    use nunchiro_core::api::Reply;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string(&reply).map_err(|e| e.to_string())?
+        );
+        return Ok(());
+    }
+    match reply {
+        Reply::Started { session } => {
+            println!("started {} ({})", session.label, session.id);
+        }
+        Reply::Text { text } => println!("{text}"),
+        Reply::Tasks { tasks, place } => {
+            let show = op != "profile";
+            print!(
+                "{}",
+                super::task::format_tasks_reply(&tasks, place.as_ref(), false, false, show)
+            );
+        }
+        other => {
+            println!(
+                "{}",
+                serde_json::to_string(&other).map_err(|e| e.to_string())?
+            );
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nunchiro_core::ledger::{Link, SignalOutcome, WaitOn};
+
+    fn args(s: &[&str]) -> Vec<String> {
+        s.iter().map(|x| (*x).into()).collect()
+    }
+
+    #[test]
+    fn parses_m2_task_subcommands() {
+        let (req, json) = parse_m2_task(&args(&[
+            "settle",
+            "t3",
+            "--outcome",
+            "done",
+            "--note",
+            "ok",
+            "--json",
+        ]))
+        .unwrap();
+        assert!(json);
+        let Request::Task {
+            operation,
+            id,
+            text,
+            item: Some(p),
+            ..
+        } = req
+        else {
+            panic!("expected task");
+        };
+        assert_eq!(
+            (operation.as_str(), id.as_deref(), text.as_str()),
+            ("settle", Some("t3"), "ok")
+        );
+        assert_eq!(p.outcome, Some(SignalOutcome::Done));
+
+        let (req, _) = parse_m2_task(&args(&[
+            "review",
+            "t3",
+            "--kind",
+            "acp:gemini",
+            "--level",
+            "deep",
+        ]))
+        .unwrap();
+        let Request::Task {
+            level,
+            item: Some(p),
+            ..
+        } = req
+        else {
+            panic!("expected task");
+        };
+        assert_eq!(p.kind, Some(AgentKind::Acp));
+        assert_eq!(p.acp_agent.as_deref(), Some("gemini"));
+        assert_eq!(level, Some(nunchiro_core::team::Level::Deep));
+
+        let (req, _) =
+            parse_m2_task(&args(&["wait", "t3", "--on", "pr:12", "--note", "CI"])).unwrap();
+        let Request::Task { item: Some(p), .. } = req else {
+            panic!("expected task");
+        };
+        assert_eq!(p.wait_on, Some(WaitOn::Pr(12)));
+
+        let (req, _) = parse_m2_task(&args(&["link", "t3", "file:README.md"])).unwrap();
+        let Request::Task { item: Some(p), .. } = req else {
+            panic!("expected task");
+        };
+        assert_eq!(
+            p.link,
+            Some(Link::File {
+                path: "README.md".into()
+            })
+        );
+
+        assert!(parse_m2_task(&args(&["answer", "t3", "yes"])).is_err());
+        assert!(parse_m2_task(&args(&["hand", "t3"])).is_err());
+        assert!(parse_m2_task(&args(&["unlink", "t3", "0"])).is_err());
+        assert!(
+            parse_m2_task(&args(&[
+                "wait",
+                "t3",
+                "--on",
+                "other",
+                "--note",
+                "ci",
+                "--request",
+                "r1",
+            ]))
+            .is_err()
+        );
+        let (req, _) = parse_m2_task(&args(&[
+            "settle",
+            "t3",
+            "--outcome",
+            "done",
+            "--request",
+            "r1",
+        ]))
+        .unwrap();
+        let Request::Task { item: Some(p), .. } = req else {
+            panic!("expected task");
+        };
+        assert_eq!(p.request_id.as_deref(), Some("r1"));
+    }
+}

@@ -2,7 +2,7 @@
 use nunchiro_core::api::*;
 use std::path::{Path, PathBuf};
 
-pub const USAGE: &str = "nunchiro task new \"<outcome>\" [--accept \"<condition>\"]... [--after <id>]... [--project DIR]\n\
+pub const USAGE: &str = "nunchiro task new \"<outcome>\" [--accept \"<condition>\"]... [--after <id>]... [--parent <id>] [--ref <path|url>] [--request <id>] [--project DIR]\n\
 nunchiro task after <id> <id>... | --none (the lead or the user: the tasks of this place it waits for, set as a whole; --none clears them)\n\
 nunchiro task list [--all] [--project DIR] | show <id>\n\
 nunchiro task list --all-places [--all] (the Home lead only: every place's tasks, read only)\n\
@@ -13,6 +13,17 @@ nunchiro task promise|waiting \"<what>\" --who \"<name>\" [--due YYYY-MM-DD] (th
 nunchiro task loop-close <id> [\"<why>\"] (the Home lead: asks the user on a card to close it; the user's own shell closes it at once)\n\
 nunchiro task attach <id> --path <worktree> | assign <id> <session>\n\
 nunchiro task staff <id> <role> [--path <worktree>] [--prompt \"<first words>\"] [--level light|standard|deep] [--effort <effort>] [--account <label>] (starts a seat of that role; --account: the lead's own account or the place's)\n\
+nunchiro task settle [<id>] --outcome done|failed|blocked [--note \"<one line>\"] [--request <id>] (records an explicit outcome signal on the item)\n\
+nunchiro task review <id> [--kind claude|codex|acp:<name>] [--level light|standard|deep] [--note \"<author claim>\"] (starts an independent core-briefed read-only review seat)\n\
+nunchiro task wait <id> --on pr:<n>|item:<id>|until:<time>|other --note \"<1..200 chars>\" (marks the item waiting on an external event)\n\
+nunchiro task resume <id> (clears the open wait on the item)\n\
+nunchiro task ask <id> \"<question>\" [--accept \"<option>\"]... (raises an owner decision question on the item)\n\
+nunchiro task answer <id> --ask <ask-id> \"<answer>\" (the user's alone: answers the current open ask on the item)\n\
+nunchiro task link <id> pr:<owner/repo#n>|file:<path>|url:<url> (attaches a deduplicated link to the item, up to 64)\n\
+nunchiro task unlink <id> <n> (removes the nth link from the item)\n\
+nunchiro task take <id> (the user's alone: takes workspace custody of the item)\n\
+nunchiro task hand <id> --to <seat>|<teammate>|new (the user's alone: hands workspace custody to an agent)\n\
+nunchiro task profile interactive|unattended|classic --project DIR (the user's alone: sets the place's orchestration profile)\n\
 nunchiro task pass [\"<note>\"] [--task <id>] | changes \"<what to change>\" [--task <id>]\n\
 nunchiro task learn \"<a lesson in one line>\" [--cites <file>] [--task <id>]\n\
 nunchiro task ask-merge <id> (asks the user on a card; needs a passed review of the committed files)\n\
@@ -72,6 +83,14 @@ const TEXT_OPS: &[&str] = &[
     "heavy",
 ];
 pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
+    if let Some(first) = args.first()
+        && super::task_m2::is_m2_op(first)
+    {
+        let (req, json) = super::task_m2::parse_m2_task(args)?;
+        super::ensure_core(home)?;
+        let reply = super::call(home, req)?;
+        return super::task_m2::print_m2_reply(reply, first, json);
+    }
     // `ask-merge` only files a card for the user. It is not called `merge`: a real Claude lead in auto mode had
     // `nunchiro task merge` refused by its permission classifier as a destructive action. The old word still works.
     let mut operation = match args.first().ok_or(USAGE)?.as_str() {
@@ -86,6 +105,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     let (mut who, mut due) = (None, None); // ticket 1003
     let mut account = None; // ticket 1120
     let (mut after, mut none) = (vec![], false);
+    let (mut parent, mut reference, mut request_id) = (None, None, None);
     // Ticket 1095: `task package`.
     let (mut when, mut images, mut kind, mut approved) = (None, vec![], None, false);
     let (mut all, mut json, mut places) = (false, false, false);
@@ -99,6 +119,9 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
             "--json" => json = true,
             "--accept" => accept.push(value()?),
             "--after" => after.push(value()?),
+            "--parent" => parent = Some(value()?),
+            "--ref" => reference = Some(value()?),
+            "--request" => request_id = Some(value()?),
             "--none" => none = true,
             "--task" => id = Some(value()?),
             "--cites" => cites = Some(value()?),
@@ -190,6 +213,10 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     let list = matches!(operation.as_str(), "list" | "list-all");
     let goal = operation == "goal";
     let show = operation == "show" || package.is_some();
+    if operation != "new" && request_id.is_some() {
+        return Err("--request is only supported on task new and task settle".into());
+    }
+    let item = super::task_m2::new_item_params(parent, reference, request_id)?;
     super::ensure_core(home)?;
     let reply = super::call(
         home,
@@ -211,8 +238,23 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
             why: None,
             account,
             after,
+            item,
         },
     )?;
+    print_task_reply(home, reply, prompt, list, places, show, goal, json)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn print_task_reply(
+    home: &Path,
+    reply: Reply,
+    prompt: Option<String>,
+    list: bool,
+    places: bool,
+    show: bool,
+    goal: bool,
+    json: bool,
+) -> Result<(), String> {
     // Slice i: the core says what to start for the seat; the start, the seat on a task with no worktree and the first
     // prompt are this caller's own requests, so every start check holds.
     let reply = match reply {
@@ -282,52 +324,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
             outbox,
             loops,
             loop_cards,
-        } if !json => {
-            if projects.is_empty() {
-                println!("No project.");
-            }
-            // Ticket 993 rule 6: the count first, a failed scheduled run among it, each named in one line.
-            // Ticket 1002 lane 2: so is each waiting Outbox card.
-            let needs = projects.iter().map(|p| p.needs).sum::<usize>()
-                + failed_runs.len()
-                + outbox
-                + loop_cards;
-            if !projects.is_empty() || !failed_runs.is_empty() || outbox + loop_cards > 0 {
-                println!("{needs} need the user");
-            }
-            if outbox > 0 {
-                println!("Outbox: {outbox} waiting");
-            }
-            // Ticket 1003: counted by the core; `nunchiro task loops` names them.
-            if !loops.is_zero() {
-                println!(
-                    "Open loops: {} overdue · {} waiting · {} promised",
-                    loops.overdue, loops.waiting, loops.promises
-                );
-            }
-            for run in &failed_runs {
-                println!("Scheduled run failed: {} ({})", run.line, run.reason);
-            }
-            for p in &projects {
-                let lead = match (&p.lead, p.lead_state.as_deref()) {
-                    (Some(_), Some("failed")) => "a lead (failed)",
-                    (Some(_), _) => "a lead",
-                    (None, _) => "no leader",
-                };
-                println!(
-                    "{}: {lead} · {} open tasks · {} waiting for the user · {} working{}",
-                    p.project.display(),
-                    p.open,
-                    p.needs,
-                    p.working,
-                    if p.line.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" · last: {}", p.line)
-                    }
-                );
-            }
-        }
+        } if !json => print_digest(&projects, &failed_runs, outbox, &loops, loop_cards),
         Reply::Tasks { .. } if goal && !json => {
             println!("Asked the user on a card. The answer comes as a line in your room.");
         }
@@ -345,7 +342,55 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn format_tasks_reply(
+fn print_digest(
+    projects: &[nunchiro_core::ledger::DigestRow],
+    failed_runs: &[nunchiro_core::ledger::FailedRun],
+    outbox: usize,
+    loops: &nunchiro_core::loops::Counts,
+    loop_cards: usize,
+) {
+    if projects.is_empty() {
+        println!("No project.");
+    }
+    let needs =
+        projects.iter().map(|p| p.needs).sum::<usize>() + failed_runs.len() + outbox + loop_cards;
+    if !projects.is_empty() || !failed_runs.is_empty() || outbox + loop_cards > 0 {
+        println!("{needs} need the user");
+    }
+    if outbox > 0 {
+        println!("Outbox: {outbox} waiting");
+    }
+    if !loops.is_zero() {
+        println!(
+            "Open loops: {} overdue · {} waiting · {} promised",
+            loops.overdue, loops.waiting, loops.promises
+        );
+    }
+    for run in failed_runs {
+        println!("Scheduled run failed: {} ({})", run.line, run.reason);
+    }
+    for p in projects {
+        let lead = match (&p.lead, p.lead_state.as_deref()) {
+            (Some(_), Some("failed")) => "a lead (failed)",
+            (Some(_), _) => "a lead",
+            (None, _) => "no leader",
+        };
+        println!(
+            "{}: {lead} · {} open tasks · {} waiting for the user · {} working{}",
+            p.project.display(),
+            p.open,
+            p.needs,
+            p.working,
+            if p.line.is_empty() {
+                String::new()
+            } else {
+                format!(" · last: {}", p.line)
+            }
+        );
+    }
+}
+
+pub(crate) fn format_tasks_reply(
     tasks: &[nunchiro_core::ledger::View],
     place: Option<&nunchiro_core::ledger::Place>,
     list: bool,
@@ -371,9 +416,13 @@ fn format_tasks_reply(
             .default_machine
             .as_deref()
             .map_or(String::new(), |m| format!(" Default machine: {m}."));
+        let profile = place
+            .profile
+            .as_deref()
+            .map_or(String::new(), |p| format!(" Profile: {p}."));
         let _ = writeln!(
             out,
-            "Way of working here: {} (levels.md). Seats here {seats}. Auto-advance: {auto}. One writer per task.{account}{default_machine}",
+            "Way of working here: {} (levels.md). Seats here {seats}. Auto-advance: {auto}. One writer per task.{account}{default_machine}{profile}",
             place.way
         );
     }

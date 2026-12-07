@@ -130,15 +130,6 @@ pub(crate) fn own_work(task: &Task, seat: &Seat, sessions: &crate::sessions::Ses
         || sessions.started_under(&seat.session, &writers, &bots)
 }
 
-/// `own_work`, with the registry locked for the check; a registry that cannot be read refuses (fails closed).
-pub(super) fn own_work_now<G: std::ops::Deref<Target = crate::sessions::Sessions>>(
-    task: &Task,
-    seat: &Seat,
-    lock: &dyn Fn() -> Result<G, String>,
-) -> bool {
-    lock().map_or(true, |sessions| own_work(task, seat, &sessions))
-}
-
 /// For a seat being recorded: the task's running seats, and the bot and model family the core knows `session` as.
 pub(super) fn seat_facts(
     sessions: &crate::sessions::Sessions,

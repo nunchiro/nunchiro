@@ -97,6 +97,8 @@ pub struct Launch {
     /// Started with no MCP server of the owner's (`Session::no_mcp`): asked by `NO_MCP_ARG`, or kept from the session a
     /// resume or restart continues; `prepare` settles it and `spawn` records it.
     pub(super) no_mcp: bool,
+    pub(super) read_only: bool,
+    pub(super) keep_open: bool,
     pub(super) permission: Vec<String>,
     /// Look 11-17 N2: the mode a resumed Claude row last showed (`Session::ran_mode`).
     pub(super) ran_mode: Option<String>,
@@ -224,6 +226,28 @@ impl Launch {
         self.start.args.retain(|arg| arg != crate::api::NO_MCP_ARG);
         // Or kept from the session this resume or restart continues (`Sessions::launch`).
         self.no_mcp |= self.start.args.len() != asked;
+        let ro_before = self.start.args.len();
+        self.start
+            .args
+            .retain(|arg| arg != crate::api::READ_ONLY_ARG);
+        // Read-only enforcement (FINAL-SPEC §1.4 & §8.6): Claude receives `--permission-mode plan`,
+        // while Codex/ACP `--read-only` is soft-enforced (tracked via `grants.read_only` for ledger
+        // `writes = false` and K5 verdict authority) until O2-08's Seatbelt probe lands.
+        if self.start.args.len() != ro_before {
+            self.read_only = true;
+            if self.start.kind == AgentKind::Claude
+                && !crate::caps::launched_read_only(self.start.kind, &self.start.args)
+            {
+                let mut ro = crate::caps::read_only_args(AgentKind::Claude);
+                ro.append(&mut self.start.args);
+                self.start.args = ro;
+            }
+        }
+        let ko_before = self.start.args.len();
+        self.start
+            .args
+            .retain(|arg| arg != crate::api::KEEP_OPEN_ARG);
+        self.keep_open |= self.start.args.len() != ko_before;
     }
     /// A temporary Side chat starts only in its fixed read-only mode, never as a resume.
     fn check_side_chat(&self) -> Result<(), String> {

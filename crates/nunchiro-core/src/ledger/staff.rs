@@ -262,11 +262,22 @@ pub(crate) fn reviewer_kind(
     home: &Path,
     task: &Task,
 ) -> Option<(crate::api::AgentKind, crate::api::AgentKind, String)> {
-    use crate::api::AgentKind;
     let place = Ledger::open(home).place(&task.place);
     if !place.reviewer_family {
         return None;
     }
+    Some(reviewer_kind_prefer_other(registry, home, task))
+}
+
+/// Selects a cross-family Reviewer for `task` regardless of `Place.reviewer_family` (M2 §2.2
+/// `task review` default preference with start pre-flight and smooth same-family fallback).
+pub(crate) fn reviewer_kind_prefer_other(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    task: &Task,
+) -> (crate::api::AgentKind, crate::api::AgentKind, String) {
+    use crate::api::AgentKind;
+    let place = Ledger::open(home).place(&task.place);
     // The core never starts a seat into an agent's question about a folder (only the owner's click answers it): the
     // other family reviews only where its own config, on the account the seat would start on (`reviewer_config`: the
     // seat's, else the lead's own, else "Your own"), already trusts the seat's folder (the task's worktree, as
@@ -310,7 +321,7 @@ pub(crate) fn reviewer_kind(
         AgentKind::Codex => AgentKind::Codex,
         _ => AgentKind::Claude,
     };
-    Some((kind, same, why))
+    (kind, same, why)
 }
 
 /// The config folder a Reviewer of `agent` starts on in `place` (`None`: "Your own"), as its start picks the account
@@ -527,6 +538,7 @@ pub fn seat_up(
             why: None,
             account: None,
             after: vec![],
+            item: None,
         })?;
     }
     if let Some(text) = prompt {
@@ -549,6 +561,7 @@ pub fn seat_up(
             why: None,
             account: None,
             after: vec![],
+            item: None,
         }) {
             Ok(Reply::Text { text }) => text,
             // The seat runs: it gets the words without the package rather than no prompt at all.

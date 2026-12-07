@@ -198,6 +198,17 @@ pub enum OwnerAsk {
         from: String,
         place: PathBuf,
     },
+    /// M2 §3.1 (`task ask`): an agent's question on a Work Item that raises one Decision item for the owner.
+    ItemAsk {
+        task: String,
+        title: String,
+        place: PathBuf,
+        ask_id: String,
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        options: Vec<String>,
+        by: String,
+    },
 }
 impl OwnerAsk {
     /// Whether this kind's yes may come from outside its card (the answer strip, a tree row, a key), where one cut
@@ -368,6 +379,9 @@ fn owner_text_more(ask: &OwnerAsk) -> String {
             "{name}'s {file} is over the 6 KB its brief quotes, so the rest does not reach {name}: let {name} tidy it?"
         ),
         OwnerAsk::Roadmap { .. } | OwnerAsk::Design { .. } => crate::project_notes::card_text(ask),
+        OwnerAsk::ItemAsk {
+            task, title, text, ..
+        } => format!("Task {task} ({title}): {text}"),
         _ => unreachable!("owner_text says the other kinds"),
     }
 }
@@ -395,8 +409,100 @@ pub(super) const OWNER_KINDS: &[&str] = &[
     "trigger",
     "playbook",
     "goal_end",
+    "item_ask",
     // "budget": retired (Q6). Pending budget cards are retired on load and reported once in the Digest.
 ];
+
+fn same_owner_ask(i: &Decision, ask: &OwnerAsk, session: &str) -> bool {
+    match (&i.owner, ask) {
+        (
+            Some(OwnerAsk::Approval { subject, name, .. }),
+            OwnerAsk::Approval {
+                subject: s,
+                name: n,
+                ..
+            },
+        ) => subject == s && name == n,
+        (
+            Some(OwnerAsk::PermissionAnswers { project }),
+            OwnerAsk::PermissionAnswers { project: p },
+        ) => project == p,
+        (Some(OwnerAsk::LeadAccounts), OwnerAsk::LeadAccounts) => true,
+        (Some(OwnerAsk::Setup { path, .. }), OwnerAsk::Setup { path: p, .. }) => path == p,
+        (Some(OwnerAsk::CodexReset { folder, .. }), OwnerAsk::CodexReset { folder: f, .. }) => {
+            i.session_id == session && folder == f
+        }
+        (Some(OwnerAsk::Merge { task, .. }), OwnerAsk::Merge { task: t, .. })
+        | (Some(OwnerAsk::Stall { task, .. }), OwnerAsk::Stall { task: t, .. })
+        | (Some(OwnerAsk::ItemAsk { task, .. }), OwnerAsk::ItemAsk { task: t, .. }) => task == t,
+        (Some(OwnerAsk::Role { role, .. }), OwnerAsk::Role { role: r, .. }) => {
+            role.name.to_lowercase() == r.name.to_lowercase()
+        }
+        (Some(OwnerAsk::Goal { place, .. }), OwnerAsk::Goal { place: p, .. }) => place == p,
+        (Some(OwnerAsk::Outward { hash, .. }), OwnerAsk::Outward { hash: h, .. }) => hash == h,
+        (
+            Some(OwnerAsk::Schedule {
+                id,
+                run,
+                when,
+                change,
+                reason,
+                ..
+            }),
+            OwnerAsk::Schedule {
+                id: i,
+                run: r,
+                when: w,
+                change: c,
+                reason: why,
+                ..
+            },
+        ) => {
+            id == i
+                && (change == "failed") == (c == "failed")
+                && (change != "trigger" || reason == why)
+                && (id.is_some() || (run.teammate == r.teammate && when == w))
+        }
+        (
+            Some(OwnerAsk::Loop { change, row, .. }),
+            OwnerAsk::Loop {
+                change: c, row: r, ..
+            },
+        ) => {
+            change == c
+                && if c == "add" {
+                    crate::loops::same(row, r)
+                } else {
+                    row.id == r.id
+                }
+        }
+        (
+            Some(OwnerAsk::Tidy { teammate, file, .. }),
+            OwnerAsk::Tidy {
+                teammate: m,
+                file: f,
+                ..
+            },
+        ) => teammate == m && file == f,
+        (Some(a), b) if once_per_place(a).is_some() => once_per_place(a) == once_per_place(b),
+        (
+            Some(OwnerAsk::Trigger { name, place, .. }),
+            OwnerAsk::Trigger {
+                name: n, place: p, ..
+            },
+        ) => place == p && name == n,
+        (
+            Some(OwnerAsk::Bot { name, place, .. }),
+            OwnerAsk::Bot {
+                name: n, place: p, ..
+            },
+        ) => place == p && name.to_lowercase() == n.to_lowercase(),
+        (Some(OwnerAsk::SessionClose { target, .. }), OwnerAsk::SessionClose { target: t, .. }) => {
+            target == t
+        }
+        _ => false,
+    }
+}
 
 impl Queue {
     // v1a-23: owner items. One per subject (a new hash replaces the old ask) or per project; never a session item,
@@ -420,109 +526,7 @@ impl Queue {
         i
     }
     pub fn ask_owner(&mut self, session: &str, ask: OwnerAsk) -> Result<String, String> {
-        let same = |i: &Decision| match (&i.owner, &ask) {
-            (
-                Some(OwnerAsk::Approval { subject, name, .. }),
-                OwnerAsk::Approval {
-                    subject: s,
-                    name: n,
-                    ..
-                },
-            ) => subject == s && name == n,
-            (
-                Some(OwnerAsk::PermissionAnswers { project }),
-                OwnerAsk::PermissionAnswers { project: p },
-            ) => project == p,
-            (Some(OwnerAsk::LeadAccounts), OwnerAsk::LeadAccounts) => true,
-            (Some(OwnerAsk::Setup { path, .. }), OwnerAsk::Setup { path: p, .. }) => path == p,
-            // Needs 225: one waiting ask per session and account; a new reason replaces the old ask.
-            (Some(OwnerAsk::CodexReset { folder, .. }), OwnerAsk::CodexReset { folder: f, .. }) => {
-                i.session_id == session && folder == f
-            }
-            // One card per task: a new ask (a later revision, other lessons) replaces it.
-            (Some(OwnerAsk::Merge { task, .. }), OwnerAsk::Merge { task: t, .. }) => task == t,
-            // One card per role name.
-            (Some(OwnerAsk::Role { role, .. }), OwnerAsk::Role { role: r, .. }) => {
-                role.name.to_lowercase() == r.name.to_lowercase()
-            }
-            // One goal card per project: a newer goal for it replaces the one not yet answered.
-            (Some(OwnerAsk::Goal { place, .. }), OwnerAsk::Goal { place: p, .. }) => place == p,
-            // Ticket 1002 lane 2: one card per exact call; a changed byte is a card of its own (no batch, no reuse).
-            (Some(OwnerAsk::Outward { hash, .. }), OwnerAsk::Outward { hash: h, .. }) => hash == h,
-            // One card per entry (a later change replaces the earlier ask), and one per proposed teammate and time
-            // (a reworded task replaces it). An entry's failed-run card is its own: a lead's change does not replace
-            // it, a newer failure does.
-            (
-                Some(OwnerAsk::Schedule {
-                    id,
-                    run,
-                    when,
-                    change,
-                    reason,
-                    ..
-                }),
-                OwnerAsk::Schedule {
-                    id: i,
-                    run: r,
-                    when: w,
-                    change: c,
-                    reason: why,
-                    ..
-                },
-            ) => {
-                id == i
-                    && (change == "failed") == (c == "failed")
-                    // A trigger's cards are one per subject (`reason`), so another subject never replaces one.
-                    && (change != "trigger" || reason == why)
-                    && (id.is_some() || (run.teammate == r.teammate && when == w))
-            }
-            // One card per stalled task.
-            (Some(OwnerAsk::Stall { task, .. }), OwnerAsk::Stall { task: t, .. }) => task == t,
-            // Ticket 1003: one card per loop and change; a loop not stored yet is known by its words.
-            (
-                Some(OwnerAsk::Loop { change, row, .. }),
-                OwnerAsk::Loop {
-                    change: c, row: r, ..
-                },
-            ) => {
-                change == c
-                    && if c == "add" {
-                        crate::loops::same(row, r)
-                    } else {
-                        row.id == r.id
-                    }
-            }
-            // Ticket 1005: one card per teammate and file, however often its seat starts.
-            (
-                Some(OwnerAsk::Tidy { teammate, file, .. }),
-                OwnerAsk::Tidy {
-                    teammate: m,
-                    file: f,
-                    ..
-                },
-            ) => teammate == m && file == f,
-            // One card per place of these kinds (`once_per_place`); a newer ask replaces the one not yet answered.
-            (Some(a), b) if once_per_place(a).is_some() => once_per_place(a) == once_per_place(b),
-            // One proposal per trigger name and place; a reworded one replaces it.
-            (
-                Some(OwnerAsk::Trigger { name, place, .. }),
-                OwnerAsk::Trigger {
-                    name: n, place: p, ..
-                },
-            ) => place == p && name == n,
-            // One card per offered name and place; a reworded offer replaces it.
-            (
-                Some(OwnerAsk::Bot { name, place, .. }),
-                OwnerAsk::Bot {
-                    name: n, place: p, ..
-                },
-            ) => place == p && name.to_lowercase() == n.to_lowercase(),
-            (
-                Some(OwnerAsk::SessionClose { target, .. }),
-                OwnerAsk::SessionClose { target: t, .. },
-            ) => target == t,
-            _ => false,
-        };
+        let same = |i: &Decision| same_owner_ask(i, &ask, session);
         if let Some(i) = self
             .disk
             .owner

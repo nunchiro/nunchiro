@@ -33,6 +33,7 @@ fn seat(session: &str, at: u64, follows: Option<&str>) -> Seat {
         kind: None,
         follows: follows.map(Into::into),
         briefed_by: None,
+        keep_open: false,
     }
 }
 
@@ -1002,6 +1003,7 @@ fn change_with_wakes_redacts_direct_mutations_before_persisting() {
                     revision: None,
                     note: format!("direct write {direct_secret}"),
                     at: 6,
+                    request_id: None,
                 });
                 Ok(true)
             },
@@ -1239,6 +1241,7 @@ fn returned_tasks_match_persisted_seq_and_redacted_text() {
                 revision: None,
                 note: "password: hunter22".into(),
                 at: 4,
+                request_id: None,
             });
             Ok(true)
         })

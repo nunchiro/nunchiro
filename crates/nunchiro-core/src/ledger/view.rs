@@ -85,6 +85,10 @@ pub fn view(
         waiters: 0,
         stuck: None,
         early: None,
+        status: None,
+        why: None,
+        next_actor: None,
+        workers: vec![],
     }
 }
 
@@ -249,48 +253,7 @@ pub(crate) fn views(
         }
     }
     // Under the lock: only what each seat does now, and names.
-    let (now, names, levels, seen, accounts) = {
-        let mut sessions = registry
-            .lock()
-            .map_err(|_| "session registry unavailable".to_string())?;
-        let levels: std::collections::BTreeMap<String, crate::team::Level> = tasks
-            .iter()
-            .flat_map(|t| &t.seats)
-            .filter_map(|s| {
-                Some((
-                    s.session.clone(),
-                    sessions.session_of(&s.session).ok()?.level?,
-                ))
-            })
-            .collect();
-        let now: std::collections::BTreeMap<String, SeatNow> = tasks
-            .iter()
-            .flat_map(|t| &t.seats)
-            .map(|s| (s.session.clone(), sessions.seat_now(&s.session)))
-            .collect();
-        let names: std::collections::BTreeMap<String, String> = rooms
-            .values()
-            .flatten()
-            .flat_map(|m| [m.from.clone(), m.to.clone()])
-            .filter_map(|id| sessions.label_of(&id).map(|l| (id, l)))
-            .collect();
-        let seen: std::collections::BTreeMap<String, u64> = tasks
-            .iter()
-            .flat_map(|t| &t.seats)
-            .map(|s| (s.session.clone(), sessions.seat_facts(&s.session).last))
-            .collect();
-        let accounts: std::collections::BTreeMap<String, String> = tasks
-            .iter()
-            .flat_map(|t| &t.seats)
-            .filter_map(|s| {
-                Some((
-                    s.session.clone(),
-                    sessions.session_of(&s.session).ok()?.account?,
-                ))
-            })
-            .collect();
-        (now, names, levels, seen, accounts)
-    };
+    let (now, names, levels, seen, accounts) = read_seat_maps(registry, &tasks, &rooms)?;
     let roles = crate::roles::Roles::open(home).list().unwrap_or_default();
     // Every task, for what each waits for and what waits for it.
     let all = Ledger::open(home).list().unwrap_or_default();
@@ -299,7 +262,7 @@ pub(crate) fn views(
         _ if id == crate::room::PERSON => "the user".to_string(),
         _ => id.chars().take(6).collect(),
     };
-    Ok(tasks
+    let mut out: Vec<View> = tasks
         .into_iter()
         .zip(revisions)
         .zip(reported)
@@ -400,7 +363,9 @@ pub(crate) fn views(
                 ..v
             }
         })
-        .collect())
+        .collect();
+    enrich_views(&mut out, &now);
+    Ok(out)
 }
 
 /// Ticket 1120: the accounts of this task's seats only.
@@ -420,4 +385,61 @@ fn working(v: &View, now: &std::collections::BTreeMap<String, SeatNow>) -> bool 
         now.get(&s.session)
             .is_some_and(|n| n.live && n.state == "working")
     })
+}
+
+#[allow(clippy::type_complexity)]
+fn read_seat_maps(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    tasks: &[Task],
+    rooms: &std::collections::BTreeMap<PathBuf, Vec<crate::room::Message>>,
+) -> Result<
+    (
+        std::collections::BTreeMap<String, SeatNow>,
+        std::collections::BTreeMap<String, String>,
+        std::collections::BTreeMap<String, crate::team::Level>,
+        std::collections::BTreeMap<String, u64>,
+        std::collections::BTreeMap<String, String>,
+    ),
+    String,
+> {
+    let mut sessions = registry
+        .lock()
+        .map_err(|_| "session registry unavailable".to_string())?;
+    let levels = tasks
+        .iter()
+        .flat_map(|t| &t.seats)
+        .filter_map(|s| {
+            Some((
+                s.session.clone(),
+                sessions.session_of(&s.session).ok()?.level?,
+            ))
+        })
+        .collect();
+    let now = tasks
+        .iter()
+        .flat_map(|t| &t.seats)
+        .map(|s| (s.session.clone(), sessions.seat_now(&s.session)))
+        .collect();
+    let names = rooms
+        .values()
+        .flatten()
+        .flat_map(|m| [m.from.clone(), m.to.clone()])
+        .filter_map(|id| sessions.label_of(&id).map(|l| (id, l)))
+        .collect();
+    let seen = tasks
+        .iter()
+        .flat_map(|t| &t.seats)
+        .map(|s| (s.session.clone(), sessions.seat_facts(&s.session).last))
+        .collect();
+    let accounts = tasks
+        .iter()
+        .flat_map(|t| &t.seats)
+        .filter_map(|s| {
+            Some((
+                s.session.clone(),
+                sessions.session_of(&s.session).ok()?.account?,
+            ))
+        })
+        .collect();
+    Ok((now, names, levels, seen, accounts))
 }

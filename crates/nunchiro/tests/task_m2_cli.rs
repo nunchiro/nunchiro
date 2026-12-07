@@ -1,0 +1,539 @@
+//! End-to-end CLI tests for M2 O2-06 (§3.7 `task` subcommands, additive `agent start` flags,
+//! `task show --json` fields, stale ask refusal, idempotent `--request`, and pre-write redaction).
+#[path = "../../nunchiro-core/tests/fixtures/home.rs"]
+mod home;
+use serde_json::Value;
+use std::{fs, path::Path, process::Command};
+
+fn cli(home: &Path, args: &[&str]) -> (bool, String, String) {
+    let out = home::git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"))
+        .args(args)
+        .env("NUNCHIRO_HOME", home)
+        .env_remove("NUNCHIRO_TOKEN")
+        .output()
+        .unwrap();
+    (
+        out.status.success(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+fn ok_cli(home: &Path, args: &[&str]) -> String {
+    let (ok, out, err) = cli(home, args);
+    assert!(ok, "args={args:?}\nstdout={out}\nstderr={err}");
+    out
+}
+
+fn spawn_core(tag: &str) -> (home::ServeGuard, std::path::PathBuf) {
+    let h = home::short(tag);
+    let proj = h.join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    let proj = fs::canonicalize(&proj).unwrap();
+    let guard = home::spawn_serve(&h, &[]);
+    (guard, proj)
+}
+
+fn spawn_core_with_fake_claude(tag: &str) -> (home::ServeGuard, std::path::PathBuf) {
+    let h = home::short(tag);
+    let proj = h.join("proj");
+    let bin_dir = h.join("fakebin");
+    fs::create_dir_all(&proj).unwrap();
+    fs::create_dir_all(&bin_dir).unwrap();
+    let proj = fs::canonicalize(&proj).unwrap();
+    let fake_claude = bin_dir.join("claude");
+    fs::write(
+        &fake_claude,
+        "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"2.1.76 (Claude Code)\"; exit 0; fi\nstty raw -echo 2>/dev/null || true\ni=0; while [ ! -f \"$NUNCHIRO_HOME/stop\" ] && [ $i -lt 1200 ]; do sleep 0.05; i=$((i+1)); done\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&fake_claude, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let path_env = format!(
+        "{}:{}",
+        bin_dir.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let guard = home::spawn_serve(&h, &[("PATH", &path_env)]);
+    (guard, proj)
+}
+
+#[test]
+fn task_cli_m2_item_ops_and_redaction() {
+    let (guard, proj) = spawn_core_with_fake_claude("m2ops");
+    let h = &guard.home;
+    let p = proj.to_str().unwrap();
+    let secret = format!("{}{}", "sk-ant-", "api03-CLISECRET0123456789abcdef");
+
+    // 1. task new --parent --ref --request (idempotent)
+    ok_cli(h, &["task", "new", "Parent epic", "--project", p]);
+    let child1: Value = serde_json::from_str(&ok_cli(
+        h,
+        &[
+            "task",
+            "new",
+            "Ship O2-06",
+            "--parent",
+            "t1",
+            "--ref",
+            "docs/cli.md",
+            "--request",
+            "req-cli-1",
+            "--project",
+            p,
+            "--json",
+        ],
+    ))
+    .unwrap();
+    let child2: Value = serde_json::from_str(&ok_cli(
+        h,
+        &[
+            "task",
+            "new",
+            "Ship O2-06 retry",
+            "--request",
+            "req-cli-1",
+            "--project",
+            p,
+            "--json",
+        ],
+    ))
+    .unwrap();
+    assert_eq!(child1["tasks"][0]["id"], "t2");
+    assert_eq!(child2["tasks"][0]["id"], "t2");
+    assert_eq!(child1["tasks"][0]["parent"], "t1");
+
+    // 2. task link / unlink (URL credentials redacted)
+    let gh_tok = format!("{}{}", "ghp_", "abcdef0123456789abcdef0123456789abcd");
+    let url = format!("url:https://bot:{gh_tok}@github.com/nunchiro/nunchiro/pull/484");
+    ok_cli(h, &["task", "link", "t2", &url, "--project", p]);
+    ok_cli(
+        h,
+        &[
+            "task",
+            "link",
+            "t2",
+            "pr:nunchiro/nunchiro#484",
+            "--project",
+            p,
+        ],
+    );
+    ok_cli(h, &["task", "unlink", "t2", "2", "--project", p]);
+
+    // 3. task settle (redacts secrets + idempotent by --request)
+    let note = format!("done with {secret}");
+    let settled1: Value = serde_json::from_str(&ok_cli(
+        h,
+        &[
+            "task",
+            "settle",
+            "t2",
+            "--outcome",
+            "done",
+            "--note",
+            &note,
+            "--request",
+            "req-settle-cli-1",
+            "--project",
+            p,
+            "--json",
+        ],
+    ))
+    .unwrap();
+    let settled2: Value = serde_json::from_str(&ok_cli(
+        h,
+        &[
+            "task",
+            "settle",
+            "t2",
+            "--outcome",
+            "done",
+            "--note",
+            "retry note",
+            "--request",
+            "req-settle-cli-1",
+            "--project",
+            p,
+            "--json",
+        ],
+    ))
+    .unwrap();
+    assert_eq!(settled1["tasks"][0]["seq"], settled2["tasks"][0]["seq"]);
+    assert_eq!(
+        settled1["tasks"][0]["signal"]["at"],
+        settled2["tasks"][0]["signal"]["at"]
+    );
+    // Unsupported ops refuse --request cleanly.
+    let (bad_req_ok, _, bad_req_err) = cli(
+        h,
+        &[
+            "task",
+            "wait",
+            "t2",
+            "--on",
+            "other",
+            "--note",
+            "ci",
+            "--request",
+            "req-bad",
+            "--project",
+            p,
+        ],
+    );
+    assert!(
+        !bad_req_ok && bad_req_err.contains("--request"),
+        "{bad_req_err}"
+    );
+
+    // 4. task wait / resume (redacts secrets)
+    let wait_note = format!("CI waiting token={secret}");
+    ok_cli(
+        h,
+        &[
+            "task",
+            "wait",
+            "t2",
+            "--on",
+            "pr:484",
+            "--note",
+            &wait_note,
+            "--project",
+            p,
+        ],
+    );
+    let shown_wait: Value = serde_json::from_str(&ok_cli(
+        h,
+        &["task", "show", "t2", "--json", "--project", p],
+    ))
+    .unwrap();
+    assert_eq!(shown_wait["tasks"][0]["status"], "waiting");
+    assert_eq!(shown_wait["tasks"][0]["next_actor"], "external");
+    ok_cli(h, &["task", "resume", "t2", "--project", p]);
+
+    // 5. task ask / answer (stale ask refused with item_changed)
+    let q = format!("Approve {secret}?");
+    let asked1: Value = serde_json::from_str(&ok_cli(
+        h,
+        &[
+            "task",
+            "ask",
+            "t2",
+            &q,
+            "--accept",
+            "Yes",
+            "--project",
+            p,
+            "--json",
+        ],
+    ))
+    .unwrap();
+    let ask1 = asked1["tasks"][0]["ask"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let asked2: Value = serde_json::from_str(&ok_cli(
+        h,
+        &[
+            "task",
+            "ask",
+            "t2",
+            "Updated question?",
+            "--project",
+            p,
+            "--json",
+        ],
+    ))
+    .unwrap();
+    let ask2 = asked2["tasks"][0]["ask"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (stale_ok, _, stale_err) = cli(
+        h,
+        &[
+            "task",
+            "answer",
+            "t2",
+            "--ask",
+            &ask1,
+            "Yes",
+            "--project",
+            p,
+        ],
+    );
+    assert!(
+        !stale_ok && stale_err.contains("item_changed"),
+        "{stale_err}"
+    );
+    ok_cli(
+        h,
+        &[
+            "task",
+            "answer",
+            "t2",
+            "--ask",
+            &ask2,
+            "Go ahead",
+            "--project",
+            p,
+        ],
+    );
+
+    // 6. task take / hand + task profile
+    ok_cli(h, &["task", "take", "t2", "--project", p]);
+    let taken: Value = serde_json::from_str(&ok_cli(
+        h,
+        &["task", "show", "t2", "--json", "--project", p],
+    ))
+    .unwrap();
+    assert_eq!(taken["tasks"][0]["custody"]["holder"], "owner");
+    assert_eq!(taken["tasks"][0]["next_actor"], "owner");
+    let handed: Value = serde_json::from_str(&ok_cli(
+        h,
+        &[
+            "task",
+            "hand",
+            "t2",
+            "--to",
+            "new",
+            "--project",
+            p,
+            "--json",
+        ],
+    ))
+    .unwrap();
+    let handed_sid = handed["tasks"][0]["custody"]["by"]
+        .as_str()
+        .expect("hand --to new records started seat id");
+    assert_ne!(handed_sid, "new");
+    assert!(
+        handed["tasks"][0]["seats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["session"] == handed_sid && s["writes"] == true),
+        "hand --to new must start and seat a new writing seat"
+    );
+    assert!(
+        handed["tasks"][0]["lead"].is_null(),
+        "hand --to new must not write a bare session id into Task.lead"
+    );
+    let _ = fs::write(h.join("stop"), "");
+    let _ = Command::new(env!("CARGO_BIN_EXE_nunchiro"))
+        .args(["session", "close", handed_sid])
+        .env("NUNCHIRO_HOME", h)
+        .env_remove("NUNCHIRO_TOKEN")
+        .output();
+    let prof = ok_cli(h, &["task", "profile", "unattended", "--project", p]);
+    assert!(prof.contains("Profile: unattended."), "{prof}");
+
+    // 7. Raw ledger.json contains no raw secrets.
+    let disk = fs::read_to_string(h.join("ledger.json")).unwrap();
+    assert!(!disk.contains(&secret), "secret leaked to ledger.json");
+    assert!(!disk.contains(&gh_tok), "gh token leaked to ledger.json");
+}
+
+#[test]
+fn agent_start_additive_item_read_only_follows_and_keep_open_flags() {
+    let (guard, proj) = spawn_core("m2start");
+    let h = &guard.home;
+    let p = proj.to_str().unwrap();
+    let script = h.join("idle.sh");
+    fs::write(
+        &script,
+        "#!/bin/sh\nstty raw -echo\ni=0; while [ ! -f stop ] && [ $i -lt 1200 ]; do sleep 0.05; i=$((i+1)); done\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let sh = script.to_str().unwrap();
+
+    let started: Value = serde_json::from_str(&ok_cli(
+        h,
+        &[
+            "agent",
+            "start",
+            "auditor-1",
+            "--kind",
+            "shell",
+            "--project",
+            p,
+            "--item",
+            "new:Verify audit flow",
+            "--read-only",
+            "--keep-open",
+            "--follows",
+            "prev-seat",
+            "--",
+            sh,
+        ],
+    ))
+    .unwrap();
+    let item_id = started["item"].as_str().expect("item id in start output");
+    let sid = started["session"]["id"].as_str().unwrap();
+
+    let shown: Value = serde_json::from_str(&ok_cli(
+        h,
+        &["task", "show", item_id, "--json", "--project", p],
+    ))
+    .unwrap();
+    let task = &shown["tasks"][0];
+    assert_eq!(task["title"], "Verify audit flow");
+    let seat = &task["seats"][0];
+    assert_eq!(seat["session"], sid);
+    assert_eq!(
+        seat["writes"], false,
+        "--read-only must stamp writes=false even for non-reviewer name"
+    );
+    assert_eq!(seat["follows"], "prev-seat");
+    assert_eq!(seat["keep_open"], true);
+    assert_eq!(task["workers"][0]["root"], "prev-seat");
+    assert_eq!(task["workers"][0]["current"], sid);
+
+    // Post-start assign failure must report the started session id so the caller never loses track of it.
+    let (bad_ok, _, bad_err) = cli(
+        h,
+        &[
+            "agent",
+            "start",
+            "orphan-check",
+            "--kind",
+            "shell",
+            "--project",
+            p,
+            "--item",
+            "t999",
+            "--",
+            sh,
+        ],
+    );
+    assert!(!bad_ok, "assigning to nonexistent item t999 must fail");
+    assert!(
+        bad_err.contains("started session ") && bad_err.contains("orphan-check"),
+        "post-start assign error must include started session id and label: {bad_err}"
+    );
+    let orphan_id = bad_err
+        .split("started session ")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .expect("session id in error");
+
+    let _ = fs::write(h.join("stop"), "");
+    for close_id in [sid, orphan_id] {
+        let _ = Command::new(env!("CARGO_BIN_EXE_nunchiro"))
+            .args(["session", "close", close_id])
+            .env("NUNCHIRO_HOME", h)
+            .env_remove("NUNCHIRO_TOKEN")
+            .output();
+    }
+}
+
+#[test]
+fn task_review_starts_core_briefed_read_only_seat_that_may_verdict() {
+    let h = home::short("m2rev");
+    let proj = h.join("proj");
+    let bin_dir = h.join("fakebin");
+    fs::create_dir_all(&proj).unwrap();
+    fs::create_dir_all(&bin_dir).unwrap();
+    let proj = fs::canonicalize(&proj).unwrap();
+
+    // Fake `claude` CLI on PATH that answers `--version` and idles until stopped.
+    let fake_claude = bin_dir.join("claude");
+    fs::write(
+        &fake_claude,
+        "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"2.1.76 (Claude Code)\"; exit 0; fi\nstty raw -echo 2>/dev/null || true\ni=0; while [ ! -f \"$NUNCHIRO_HOME/stop\" ] && [ $i -lt 1200 ]; do sleep 0.05; i=$((i+1)); done\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&fake_claude, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let path_env = format!(
+        "{}:{}",
+        bin_dir.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let guard = home::spawn_serve(&h, &[("PATH", &path_env)]);
+    let p = proj.to_str().unwrap();
+
+    ok_cli(
+        &guard.home,
+        &[
+            "task",
+            "new",
+            "Implement K5 review",
+            "--accept",
+            "checks pass",
+            "--project",
+            p,
+        ],
+    );
+    // Start a writer seat on t1.
+    let started: Value = serde_json::from_str(&ok_cli(
+        &guard.home,
+        &[
+            "agent",
+            "start",
+            "writer-1",
+            "--kind",
+            "claude",
+            "--project",
+            p,
+            "--item",
+            "t1",
+        ],
+    ))
+    .unwrap();
+    let writer_id = started["session"]["id"].as_str().unwrap().to_string();
+
+    // Request `task review t1 --kind claude --level standard` (core-authored read-only reviewer).
+    let rev_started: Value = serde_json::from_str(&ok_cli(
+        &guard.home,
+        &[
+            "task",
+            "review",
+            "t1",
+            "--kind",
+            "claude",
+            "--level",
+            "standard",
+            "--note",
+            "Implemented cleanly",
+            "--project",
+            p,
+            "--json",
+        ],
+    ))
+    .unwrap();
+    let rev_id = rev_started["session"]["id"].as_str().unwrap().to_string();
+    assert_ne!(rev_id, writer_id);
+
+    let shown: Value = serde_json::from_str(&ok_cli(
+        &guard.home,
+        &["task", "show", "t1", "--json", "--project", p],
+    ))
+    .unwrap();
+    let seats = shown["tasks"][0]["seats"].as_array().unwrap();
+    let rev_seat = seats
+        .iter()
+        .find(|s| s["session"] == rev_id)
+        .expect("reviewer seated");
+    assert_eq!(rev_seat["writes"], false);
+    assert_eq!(rev_seat["briefed_by"], "core");
+
+    let _ = fs::write(guard.home.join("stop"), "");
+    for sid in [&writer_id, &rev_id] {
+        let _ = Command::new(env!("CARGO_BIN_EXE_nunchiro"))
+            .args(["session", "close", sid])
+            .env("NUNCHIRO_HOME", &guard.home)
+            .env_remove("NUNCHIRO_TOKEN")
+            .output();
+    }
+}

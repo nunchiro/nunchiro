@@ -17,6 +17,7 @@ fn seat(session: &str, writes: bool) -> Seat {
         kind: None,
         follows: None,
         briefed_by: None,
+        keep_open: false,
     }
 }
 

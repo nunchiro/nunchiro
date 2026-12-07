@@ -570,14 +570,14 @@ impl Sessions {
         let live = |s: &str| self.entries.get(s).is_some_and(|e| e.agent_live());
         let t = ledger.of_worktree(cwd)?;
         let (now, label, known) = (queue::now_ms(), &child.label, self.seat_bot(&child.id));
-        Some(ledger.seat_as(
+        Some(ledger.seat_with_write(
             &t.id,
             &child.id,
             label,
             Some(cwd),
             now,
             &live,
-            read_only,
+            !read_only,
             known,
         ))
     }
@@ -598,7 +598,8 @@ impl Sessions {
         in_task: Option<&(crate::ledger::Task, PathBuf)>,
         caller: &str,
     ) -> Result<bool, String> {
-        let read_only = crate::caps::launched_read_only(launch.start.kind, &launch.start.args)
+        let read_only = launch.read_only
+            || crate::caps::launched_read_only(launch.start.kind, &launch.start.args)
             || in_task.is_some_and(|(t, _)| self.start_takes_note(&t.id, launch, caller));
         let Some((task, cwd)) = in_task else {
             return Ok(read_only);

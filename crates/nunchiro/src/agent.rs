@@ -420,7 +420,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
 /// `nunchiro agent`, `agent --help` and `agent <verb> ... --help` print this (look v10 Home S2-3: a lead's
 /// `agent reply --help` failed with "unknown option --help", so it took its own working reply for a failure too and
 /// answered by typing into the worker's terminal instead).
-pub const USAGE: &str = "nunchiro agent start <name> --kind claude|codex --project <dir> [--worktree] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]
+pub const USAGE: &str = "nunchiro agent start <name> --kind claude|codex --project <dir> [--worktree] [--item <id>|new:\"<outcome>\"] [--read-only] [--preset <name>] [--follows <session>] [--keep-open] [--prompt \"<text>\"] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]
 nunchiro agent prompt <agent> <text> [--wait] [--until done|idle|blocked]... [--timeout <ms>]
 nunchiro agent send <agent> <text> [--wait] [--until ...] [--timeout <ms>]   (types the text into the agent's terminal)
 nunchiro agent wait <agent> --until working|done|idle|blocked|failed|exited [--timeout <ms>]
@@ -490,34 +490,7 @@ fn verb(home: &Path, args: &[String]) -> Result<(), String> {
         ["start", name, ..] if name.starts_with('-') => Err(format!(
             "usage: agent start <name> --kind claude|codex --project <dir> [options]; \"{name}\" is an option, not a name"
         )),
-        ["start", name, tail @ ..] => {
-            let mut args = vec![
-                "session".into(),
-                "start".into(),
-                "--label".into(),
-                (*name).into(),
-            ];
-            args.extend(tail.iter().map(|s| (*s).into()));
-            // Ticket 573 slice 2 (Orca): every start has a receipt; a retry passes it back with `--receipt`.
-            let options = tail.split(|s| *s == "--").next().unwrap_or_default();
-            let receipt = match options.iter().position(|s| *s == "--receipt") {
-                Some(i) => options
-                    .get(i + 1)
-                    .ok_or("missing value for --receipt")?
-                    .to_string(),
-                None => {
-                    let receipt = new_receipt()?;
-                    let at = args.iter().position(|s| s == "--").unwrap_or(args.len());
-                    args.splice(at..at, ["--receipt".into(), receipt.clone()]);
-                    receipt
-                }
-            };
-            let reply = super::call(home, super::parse(&args)?)?;
-            let mut value = serde_json::to_value(&reply).map_err(|e| e.to_string())?;
-            value["receipt"] = receipt.into();
-            println!("{value}");
-            Ok(())
-        }
+        ["start", name, tail @ ..] => start_agent(home, name, tail),
         ["get", name, "--json"] => output(&resolve(home, name)?),
         // V2.5-30: the core decides who "mine" is (the token's or the peer-checked session); no option names it.
         ["list", flags @ ..] => {
@@ -702,6 +675,283 @@ fn new_receipt() -> Result<String, String> {
         .and_then(|mut f| f.read_exact(&mut bytes))
         .map_err(|e| format!("receipt: {e}"))?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+#[derive(Default)]
+struct StartM2 {
+    item: Option<String>,
+    read_only: bool,
+    preset: Option<String>,
+    follows: Option<String>,
+    keep_open: bool,
+    prompt: Option<String>,
+    tail: Vec<String>,
+}
+
+fn parse_start_m2(tail: &[&str]) -> Result<StartM2, String> {
+    let mut out = StartM2::default();
+    let mut i = 0;
+    while i < tail.len() {
+        match tail[i] {
+            "--" => {
+                out.tail.extend(tail[i..].iter().map(|s| (*s).to_string()));
+                break;
+            }
+            "--read-only" => out.read_only = true,
+            "--keep-open" => out.keep_open = true,
+            flag @ ("--item" | "--preset" | "--follows" | "--prompt") => {
+                i += 1;
+                let val = *tail
+                    .get(i)
+                    .ok_or_else(|| format!("missing value for {flag}"))?;
+                match flag {
+                    "--item" => out.item = Some(val.into()),
+                    "--preset" => out.preset = Some(val.into()),
+                    "--follows" => out.follows = Some(val.into()),
+                    "--prompt" => out.prompt = Some(val.into()),
+                    _ => unreachable!(),
+                }
+            }
+            other => out.tail.push(other.to_string()),
+        }
+        i += 1;
+    }
+    Ok(out)
+}
+
+fn apply_preset(
+    home: &Path,
+    name: &str,
+    m2: &mut StartM2,
+    args: &mut Vec<String>,
+) -> Result<(), String> {
+    let Reply::Roles { roles } = super::call(
+        home,
+        Request::Role {
+            operation: "list".into(),
+            role: None,
+            name: None,
+            why: None,
+        },
+    )?
+    else {
+        return Err("invalid role reply".into());
+    };
+    let role = roles
+        .into_iter()
+        .find(|r| r.name.eq_ignore_ascii_case(name.trim()))
+        .ok_or_else(|| format!("unknown preset {name}"))?;
+    if !role.writes {
+        m2.read_only = true;
+    }
+    let at = args.iter().position(|s| s == "--").unwrap_or(args.len());
+    let has = |flag: &str| args[..at].iter().any(|a| a == flag);
+    let mut add = Vec::new();
+    if !has("--kind") && !has("--agent") {
+        let kind = match role.kind {
+            AgentKind::Codex => "codex",
+            AgentKind::Shell => "shell",
+            _ => "claude",
+        };
+        add.extend(["--kind".into(), kind.into()]);
+    }
+    if !has("--model")
+        && let Some(model) = role.model
+    {
+        add.extend(["--model".into(), model]);
+    }
+    if !has("--effort")
+        && let Some(effort) = role.effort
+    {
+        add.extend(["--effort".into(), effort]);
+    }
+    args.splice(at..at, add);
+    Ok(())
+}
+
+fn inject_start_flags(
+    req: &mut Request,
+    read_only: bool,
+    keep_open: bool,
+) -> Option<std::path::PathBuf> {
+    let start = match req {
+        Request::Start { session, .. } => session,
+        Request::StartAnyway { start } => match start.as_mut() {
+            Request::Start { session, .. } => session,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    if read_only {
+        start.args.push(READ_ONLY_ARG.into());
+    }
+    if keep_open {
+        start.args.push(KEEP_OPEN_ARG.into());
+    }
+    Some(start.project.clone())
+}
+
+fn start_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
+    let mut m2 = parse_start_m2(tail)?;
+    let mut args = vec![
+        "session".into(),
+        "start".into(),
+        "--label".into(),
+        name.into(),
+    ];
+    args.extend(m2.tail.iter().cloned());
+    if let Some(preset) = m2.preset.clone() {
+        apply_preset(home, &preset, &mut m2, &mut args)?;
+    }
+    let at_sep = args.iter().position(|s| s == "--").unwrap_or(args.len());
+    let receipt = match args[..at_sep].iter().position(|s| s == "--receipt") {
+        Some(i) => args
+            .get(i + 1)
+            .ok_or("missing value for --receipt")?
+            .clone(),
+        None => {
+            let receipt = new_receipt()?;
+            args.splice(at_sep..at_sep, ["--receipt".into(), receipt.clone()]);
+            receipt
+        }
+    };
+    let mut req = super::parse(&args)?;
+    let project = inject_start_flags(&mut req, m2.read_only, m2.keep_open);
+    let item_id = resolve_start_item(home, m2.item.as_deref(), project.clone(), &receipt)?;
+    let reply = super::call(home, req)?;
+    if let Reply::Started { ref session } = reply {
+        if let Some(ref tid) = item_id {
+            link_started_seat(home, tid, session, &m2).map_err(|e| {
+                format!(
+                    "started session {} ({}), but assigning to item {tid} failed: {e}",
+                    session.id, session.label
+                )
+            })?;
+        }
+        if let Some(text) = m2.prompt {
+            super::call(
+                home,
+                Request::AgentPrompt {
+                    id: session.id.clone(),
+                    text,
+                },
+            )?;
+        }
+    }
+    let mut value = serde_json::to_value(&reply).map_err(|e| e.to_string())?;
+    value["receipt"] = receipt.into();
+    if let Some(tid) = item_id {
+        value["item"] = tid.into();
+    }
+    println!("{value}");
+    Ok(())
+}
+
+fn resolve_start_item(
+    home: &Path,
+    spec: Option<&str>,
+    project: Option<std::path::PathBuf>,
+    receipt: &str,
+) -> Result<Option<String>, String> {
+    let Some(spec) = spec else {
+        return Ok(None);
+    };
+    if let Some(outcome) = spec.strip_prefix("new:") {
+        let outcome = outcome.trim().trim_matches('"');
+        let reply = super::call(
+            home,
+            Request::Task {
+                operation: "new".into(),
+                id: None,
+                text: outcome.into(),
+                accept: vec![],
+                project,
+                path: None,
+                session: None,
+                cites: None,
+                all: false,
+                level: None,
+                who: None,
+                due: None,
+                effort: None,
+                package: None,
+                why: None,
+                account: None,
+                after: vec![],
+                item: Some(Box::new(nunchiro_core::ledger::ItemParams {
+                    request_id: Some(receipt.into()),
+                    ..Default::default()
+                })),
+            },
+        )?;
+        let Reply::Tasks { tasks, .. } = reply else {
+            return Err("invalid task reply".into());
+        };
+        let created = tasks.first().ok_or("task was not created")?;
+        return Ok(Some(created.task.id.clone()));
+    }
+    Ok(Some(spec.to_string()))
+}
+
+fn link_started_seat(
+    home: &Path,
+    item_id: &str,
+    session: &Session,
+    m2: &StartM2,
+) -> Result<(), String> {
+    if session.cwd != session.project {
+        let _ = super::call(
+            home,
+            Request::Task {
+                operation: "attach".into(),
+                id: Some(item_id.into()),
+                text: String::new(),
+                accept: vec![],
+                project: Some(session.project.clone()),
+                path: Some(session.cwd.clone()),
+                session: None,
+                cites: None,
+                all: false,
+                level: None,
+                who: None,
+                due: None,
+                effort: None,
+                package: None,
+                why: None,
+                account: None,
+                after: vec![],
+                item: None,
+            },
+        );
+    }
+    super::call(
+        home,
+        Request::Task {
+            operation: "assign".into(),
+            id: Some(item_id.into()),
+            text: String::new(),
+            accept: vec![],
+            project: Some(session.project.clone()),
+            path: None,
+            session: Some(session.id.clone()),
+            cites: None,
+            all: false,
+            level: None,
+            who: None,
+            due: None,
+            effort: None,
+            package: None,
+            why: None,
+            account: None,
+            after: vec![],
+            item: Some(Box::new(nunchiro_core::ledger::ItemParams {
+                follows: m2.follows.clone(),
+                keep_open: m2.keep_open,
+                ..Default::default()
+            })),
+        },
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]

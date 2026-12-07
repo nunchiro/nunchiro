@@ -51,6 +51,8 @@ impl Sessions {
             home_lock,
             home_mode: None,
             no_mcp,
+            read_only: false,
+            keep_open: false,
             permission: vec![],
             ran_mode,
             command: None,
@@ -176,7 +178,9 @@ impl Sessions {
             });
         }
         if launch.start.kind == AgentKind::Acp {
-            return self.spawn_acp(launch); // V2-4a
+            let session = self.spawn_acp(launch)?; // V2-4a
+            self.record_launch_flags(&session.id, launch);
+            return Ok(session);
         }
         if self.entries.values().filter(|e| e.pty.is_some()).count() >= 32 {
             return Err("maximum 32 retained PTYs; close an exited session first".into());
@@ -211,6 +215,7 @@ impl Sessions {
             launch.ultracode,
             launch.codex_asked.as_ref(),
         )?;
+        self.record_launch_flags(&session.id, launch);
         self.entry(&session.id)?.version_probe = launch.version_probe.take(); // V1A-89
         if launch.start.resume.is_some() {
             self.merge_yes_on_resume(&session.id);
@@ -225,6 +230,16 @@ impl Sessions {
             return Ok(self.snapshot_session(&meta));
         }
         Ok(session)
+    }
+    fn record_launch_flags(&mut self, id: &str, launch: &Launch) {
+        if launch.read_only
+            || crate::caps::launched_read_only(launch.start.kind, &launch.start.args)
+        {
+            self.grants.read_only.insert(id.to_string());
+        }
+        if launch.keep_open {
+            self.grants.keep_open.insert(id.to_string());
+        }
     }
 }
 // v1a-33: how long a new session's folder probe may take before the session reads as blocked. macOS file access

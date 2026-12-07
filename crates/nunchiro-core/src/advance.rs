@@ -1698,6 +1698,9 @@ fn check_in(task: &Task, seat: &str, name: &str, why: String) -> crate::ledger::
         session: seat.into(),
         name: name.into(),
         error: Some(why),
+        cwd: None,
+        since: 0,
+        writes: false,
     }
 }
 

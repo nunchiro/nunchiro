@@ -18,6 +18,9 @@ pub(crate) struct Grants {
     pub worktrees: BTreeMap<String, PathBuf>,
     /// v1a-23: callers forwarded from another machine (V1A-06), the only ones still held to the V1A-04 rule.
     pub remote: BTreeSet<String>,
+    /// M2 §2.1, §3.7: sessions launched with `--read-only` (`READ_ONLY_ARG`) or `--keep-open` (`KEEP_OPEN_ARG`).
+    pub read_only: BTreeSet<String>,
+    pub keep_open: BTreeSet<String>,
 }
 impl Grants {
     /// Whether `caller` may reach `target`: any session for a local session caller (v1a-23), the caller's own

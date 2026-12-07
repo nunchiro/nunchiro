@@ -16,11 +16,13 @@ mod checkout; // which branch a project's checkout is on, and whether it is the 
 mod coordinate;
 pub mod goal;
 mod item;
+pub mod item_ops;
 pub mod links;
 mod ops;
 pub(crate) mod record;
 pub mod redact;
 mod remotes; // what a project's git remotes mean for the no-card route into main
+pub mod review;
 pub(crate) use ops::under;
 mod defaults;
 mod staff; // a place's defaults and their serde helpers
@@ -43,11 +45,19 @@ pub use item::{
     STALL_QUIET, STALL_SAME, Seat, Signal, SignalOutcome, Stall, Stalled, Task, Told, View,
     WAIT_NOTE_MAX, Wait, WaitOn, Watch,
 };
+pub use item_ops::{
+    ItemParams, may_verdict, parse_link, parse_outcome, parse_ref_link, parse_report_signal,
+    parse_wait_on,
+};
+pub(crate) use item_ops::{answer_item_ask, enrich_views, shim_report_signal};
 pub use lines::lines;
 pub use links::{LINKS_MAX, MAX_FOLLOWS_HOPS, Worker, WorkerState, workers};
 pub use redact::{REDACTED, redact_secrets};
+pub use review::{
+    BUILTIN_REVIEW_MD, compose_review_brief, load_review_instructions, review_level_floor,
+};
 pub use staff::seat_up;
-pub(crate) use staff::{reviewer_kind, seat_args, staff_plan};
+pub(crate) use staff::{reviewer_kind, reviewer_kind_prefer_other, seat_args, staff_plan};
 pub use view::{DigestRow, FailedRun, SeatNow, view};
 pub(crate) use view::{digest, views, working_now};
 
@@ -439,8 +449,37 @@ impl Ledger {
         auto: bool,
         now: u64,
     ) -> Result<(Task, bool), String> {
+        self.make_item(place, lead, title, accept, auto, None, now)
+    }
+
+    /// Atomically checks `request_id` (idempotent per place), validates `parent` and `after`, creates
+    /// the task (or reuses the matching open title), and stamps additive M2 fields in ONE ledger write.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn make_item(
+        &self,
+        place: &Path,
+        lead: Option<&str>,
+        title: &str,
+        accept: &[String],
+        auto: bool,
+        item: Option<NewItem<'_>>,
+        now: u64,
+    ) -> Result<(Task, bool), String> {
+        let req_id = item
+            .as_ref()
+            .and_then(|i| i.request_id)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let parent = item
+            .as_ref()
+            .and_then(|i| i.parent)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let ref_link = item.as_ref().and_then(|i| i.ref_link.clone());
+        let after = item.as_ref().map_or(&[][..], |i| i.after);
+        let orderer = item.as_ref().map_or("", |i| i.orderer);
         let title = line(title, TITLE_MAX);
-        if title.is_empty() {
+        if title.is_empty() && req_id.is_none() {
             return Err("a task needs its outcome in one line".into());
         }
         if accept.len() > ACCEPT_MAX {
@@ -455,66 +494,69 @@ impl Ledger {
             .collect();
         self.change_then(
             |s| {
-                let same = |t: &&mut Task| {
-                    t.closed.is_none()
-                        && t.place == place
-                        && t.title.to_lowercase() == title.to_lowercase()
-                };
-                if let Some(t) = s.tasks.iter_mut().find(same) {
-                    // The explicit call wins over the core's own: the task is the lead's from now, with its conditions.
-                    let named = t.auto && !auto;
-                    if named {
-                        t.auto = false;
-                        if t.accept.is_empty() {
-                            t.accept = accept;
-                        }
-                        t.updated = now;
-                    }
-                    return Ok(((t.id.clone(), false), named));
+                if let Some(rid) = req_id
+                    && let Some(existing) = s
+                        .tasks
+                        .iter()
+                        .find(|t| t.place == place && t.request_id.as_deref() == Some(rid))
+                {
+                    return Ok(((existing.id.clone(), false), false));
                 }
+                if title.is_empty() {
+                    return Err("a task needs its outcome in one line".into());
+                }
+                let lower = title.to_lowercase();
+                if let Some(existing_id) = s
+                    .tasks
+                    .iter()
+                    .find(|t| {
+                        t.closed.is_none() && t.place == place && t.title.to_lowercase() == lower
+                    })
+                    .map(|t| t.id.clone())
+                {
+                    let changed = reuse_existing_task(
+                        &mut s.tasks,
+                        &existing_id,
+                        place,
+                        auto,
+                        accept,
+                        after,
+                        orderer,
+                        now,
+                    )?;
+                    return Ok(((existing_id, false), changed));
+                }
+                if let Some(pid) = parent
+                    && !s
+                        .tasks
+                        .iter()
+                        .any(|t| t.id == pid && t.place == place && t.closed.is_none())
+                {
+                    return Err(format!("no open parent task {pid} in this place"));
+                }
+                let after_ids = if after.is_empty() {
+                    vec![]
+                } else {
+                    check_after(&s.tasks, None, place, after)?
+                };
                 if s.tasks.iter().filter(|t| t.closed.is_none()).count() >= OPEN_MAX {
                     return Err(format!("the ledger holds at most {OPEN_MAX} open tasks"));
                 }
                 let id = format!("t{}", s.next);
-                let task = Task {
-                    id: id.clone(),
-                    place: place.into(),
+                let task = build_new_task(
+                    id.clone(),
+                    place,
+                    lead,
                     title,
                     accept,
-                    lead: lead.map(Into::into),
                     auto,
-                    worktrees: vec![],
-                    seats: vec![],
-                    told: vec![],
-                    review: None,
-                    learned: vec![],
-                    merge: None,
-                    granted: vec![],
-                    granted_into: vec![],
-                    staff_receipt: None,
-                    closed: None,
-                    stall: None,
-                    advance: Advance::default(),
-                    after: vec![],
-                    ordered: None,
-                    released: vec![],
-                    created: now,
-                    updated: now,
-                    fixes: 0,
-                    fixers: vec![],
-                    kind: None,
-                    parent: None,
-                    links: vec![],
-                    signal: None,
-                    wait: None,
-                    ask: None,
-                    custody: Custody::default(),
-                    receipt: None,
-                    watch: Watch::default(),
-                    column: None,
-                    pin: None,
-                    seq: 0,
-                };
+                    parent,
+                    req_id,
+                    ref_link,
+                    after_ids,
+                    orderer,
+                    now,
+                )?;
                 s.next += 1;
                 s.tasks.push(task);
                 Ok(((id, true), true))
@@ -576,11 +618,6 @@ impl Ledger {
             let changed = !now.is_empty();
             Ok((now, changed))
         })
-    }
-
-    /// Refused before `make` when `after` is wrong for a new task of `place`, so a refusal leaves no task behind.
-    pub(crate) fn check_new_after(&self, place: &Path, after: &[String]) -> Result<(), String> {
-        check_after(&self.list()?, None, place, after).map(|_| ())
     }
 
     /// The open task that uses the worktree at `path`.
@@ -783,13 +820,45 @@ impl Ledger {
         read_only: bool,
         known: Option<(Option<String>, String)>,
     ) -> Result<Task, String> {
-        let writes = !read_only;
+        self.seat_with_write(id, session, name, worktree, now, live, !read_only, known)
+    }
+
+    /// Records a seat on a named task using the core-verified `writes` capability directly (never
+    /// overridden by the seat's display name; §2.1).
+    #[allow(clippy::too_many_arguments)]
+    pub fn seat_with_write(
+        &self,
+        id: &str,
+        session: &str,
+        name: &str,
+        worktree: Option<&Path>,
+        now: u64,
+        live: &dyn Fn(&str) -> bool,
+        writes: bool,
+        known: Option<(Option<String>, String)>,
+    ) -> Result<Task, String> {
         let role = crate::roles::of(self.file.parent().unwrap_or(Path::new("")), name)
             .filter(|(_, w)| *w == writes)
             .map_or_else(
                 || if writes { "builder" } else { "reviewer" }.into(),
                 |(r, _)| r,
             );
+        self.seat_with_role(id, session, name, role, writes, worktree, now, live, known)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn seat_with_role(
+        &self,
+        id: &str,
+        session: &str,
+        name: &str,
+        role: String,
+        writes: bool,
+        worktree: Option<&Path>,
+        now: u64,
+        live: &dyn Fn(&str) -> bool,
+        known: Option<(Option<String>, String)>,
+    ) -> Result<Task, String> {
         self.change_then(
             |s| {
                 // A session sits on one open task; a closed task keeps its seats (its record: `team::track`).
@@ -832,6 +901,7 @@ impl Ledger {
                     kind: None,
                     follows: None,
                     briefed_by: None,
+                    keep_open: false,
                 });
                 t.staff_receipt = None;
                 t.updated = now;
@@ -1188,6 +1258,10 @@ pub(crate) struct CheckIn {
     pub name: String,
     /// A failed seat's cause.
     pub error: Option<String>,
+    /// Working directory, turn-start timestamp, and writer flag for off-lock `REPORT.md` shim (§5.1).
+    pub cwd: Option<PathBuf>,
+    pub since: u64,
+    pub writes: bool,
 }
 impl CheckIn {
     /// Reads git and writes the ledger, so with no registry lock held. `Ledger::check_in`'s answer.
@@ -1195,6 +1269,20 @@ impl CheckIn {
         let revision = (!self.task.worktrees.is_empty())
             .then(|| revision_of(&self.task))
             .flatten();
+        if self.error.is_none()
+            && self.writes
+            && let Some(cwd) = &self.cwd
+        {
+            shim_report_signal(
+                home,
+                &self.task,
+                &self.session,
+                cwd,
+                self.since,
+                revision.as_deref(),
+                crate::queue::now_ms(),
+            );
+        }
         Ledger::open(home)
             .check_in(&self.task.id, revision.as_deref(), self.error.as_deref())
             .unwrap_or_else(|e| {
@@ -1202,6 +1290,122 @@ impl CheckIn {
                 None
             })
     }
+}
+
+/// Additive M2 fields for atomic task creation (`task new --parent --ref --request --after`).
+pub(crate) struct NewItem<'a> {
+    pub parent: Option<&'a str>,
+    pub ref_link: Option<Link>,
+    pub request_id: Option<&'a str>,
+    pub after: &'a [String],
+    pub orderer: &'a str,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reuse_existing_task(
+    tasks: &mut [Task],
+    existing_id: &str,
+    place: &Path,
+    auto: bool,
+    accept: Vec<String>,
+    after: &[String],
+    orderer: &str,
+    now: u64,
+) -> Result<bool, String> {
+    let after_ids = if after.is_empty() {
+        vec![]
+    } else {
+        check_after(tasks, Some(existing_id), place, after)?
+    };
+    let t = tasks
+        .iter_mut()
+        .find(|t| t.id == existing_id)
+        .ok_or("task lost")?;
+    let mut changed = false;
+    if t.auto && !auto {
+        t.auto = false;
+        if t.accept.is_empty() {
+            t.accept = accept;
+        }
+        t.updated = now;
+        changed = true;
+    }
+    if !after_ids.is_empty() && t.after != after_ids {
+        t.after = after_ids;
+        t.ordered = Some(Ordered {
+            by: orderer.into(),
+            at: now,
+        });
+        t.updated = now;
+        changed = true;
+    }
+    Ok(changed)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_new_task(
+    id: String,
+    place: &Path,
+    lead: Option<&str>,
+    title: String,
+    accept: Vec<String>,
+    auto: bool,
+    parent: Option<&str>,
+    req_id: Option<&str>,
+    ref_link: Option<Link>,
+    after: Vec<String>,
+    orderer: &str,
+    now: u64,
+) -> Result<Task, String> {
+    let ordered = (!after.is_empty()).then(|| Ordered {
+        by: orderer.into(),
+        at: now,
+    });
+    let mut task = Task {
+        id,
+        place: place.into(),
+        title,
+        accept,
+        lead: lead.map(Into::into),
+        auto,
+        worktrees: vec![],
+        seats: vec![],
+        told: vec![],
+        review: None,
+        learned: vec![],
+        merge: None,
+        granted: vec![],
+        granted_into: vec![],
+        staff_receipt: None,
+        closed: None,
+        stall: None,
+        advance: Advance::default(),
+        after,
+        ordered,
+        released: vec![],
+        created: now,
+        updated: now,
+        fixes: 0,
+        fixers: vec![],
+        kind: None,
+        parent: parent.map(Into::into),
+        links: vec![],
+        signal: None,
+        wait: None,
+        ask: None,
+        custody: Custody::default(),
+        receipt: None,
+        watch: Watch::default(),
+        column: None,
+        pin: None,
+        seq: 0,
+        request_id: req_id.map(Into::into),
+    };
+    if let Some(link) = ref_link {
+        let _ = task.add_link(link)?;
+        task.seq = 0;
+    }
+    Ok(task)
 }
 
 fn finalize_tasks(before: &std::collections::HashMap<String, Task>, tasks: &mut [Task]) {
@@ -1241,6 +1445,8 @@ fn pre_m2_backup_path(file: &Path) -> PathBuf {
     PathBuf::from(os)
 }
 
+#[cfg(test)]
+mod item_ops_tests;
 #[cfg(test)]
 mod m2_tests;
 #[cfg(test)]

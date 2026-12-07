@@ -17,7 +17,8 @@ import { ViewOptions } from './ViewOptions';
 import { cardCount, WatchCard, WatchGrid } from './WatchGrid';
 import { WatchDetail } from './WatchDetail';
 import { BUCKETS, bucketOf, byRecent, watchLaneKey, type Bucket } from './watch';
-import { aged, archivedIn, coordinator, lanes as laneList, matchesQuery, passes } from './tasks';
+import { aged, archivedIn, coordinator, isDone, lanes as laneList, matchesQuery, passes } from './tasks';
+import { isTypingTarget, registerBoardShortcuts, type BoardShortcut } from './shortcuts';
 import { CENTRE, loadView, MODES, saveView, type View } from './views';
 import { EditPanel, Pencil } from './EditPanel';
 import { ListView } from './ListView';
@@ -50,7 +51,7 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE }: { 
   const [editor, setEditor] = useState<{ card: Card | null; column: string } | null>(null);
   const [columnsOpen, setColumnsOpen] = useState(false);
   const [message, setMessage] = useState('');
-  // V2.5-69: the card whose detail is open in place (the watch view), by key.
+  // V2.5-69 + M2 BRD-3: the card whose right-docked Details/History panel is open, by key.
   const [detail, setDetail] = useState<string | null>(null);
   const [cli, setCli] = useState(false);
   // C7b: the search query is this window's, not part of the saved view.
@@ -58,7 +59,8 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE }: { 
   // A refused or unanswered board_undo leaves Undo disabled for this window, saying why (a reload retries).
   const [undoOff, setUndoOff] = useState(false);
   const cliId = useId();
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  // M2 BRD-3: manual card currently in in-place title rename, by key.
+  const [renamingKey, setRenamingKey] = useState<string | null>(null);
   const root = useRef<HTMLElement>(null);
   const inside = useRef({ pointer: false, focus: false });
   const liveRef = useRef(live);
@@ -193,7 +195,8 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE }: { 
   const detailCard = detail ? (live?.cards.find((c) => keyOf(c) === detail) ?? null) : null;
   useEffect(() => {
     if (detail && live && !detailCard) setDetail(null); // the card is gone (deleted, or its source ended)
-  }, [detail, live, detailCard]);
+    if (renamingKey && live && !live.cards.some((c) => keyOf(c) === renamingKey)) setRenamingKey(null);
+  }, [detail, renamingKey, live, detailCard]);
 
   const focusAfter = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -244,9 +247,9 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE }: { 
   const drag = useCardDrag(root, dropAt);
 
   const onKey = (e: React.KeyboardEvent, card: Card, column: Column) => {
-    if (composing(e.nativeEvent)) return;
+    if (composing(e.nativeEvent) || isTypingTarget(e.target)) return;
     if (!e.altKey) {
-      if ((e.code === 'Enter' || e.code === 'Space') && actionable(card)) (e.preventDefault(), open(card));
+      if (!e.metaKey && !e.ctrlKey && (e.code === 'Enter' || e.code === 'Space') && actionable(card)) (e.preventDefault(), open(card));
       return;
     }
     const by = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.code];
@@ -255,7 +258,7 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE }: { 
     e.stopPropagation();
     moveBy(card, column, by[0], by[1]);
   };
-  /** Alt+arrows and the card menu's next/prev: a column sideways keeps the card's row, up and down pass one neighbour. */
+  /** Alt+arrows, ⌘[/⌘] and the card menu's next/prev: a column sideways keeps the card's row, up and down pass one neighbour. */
   const moveBy = (card: Card, column: Column, dx: number, dy: number) => {
     const cols = shown!.columns;
     const ci = cols.findIndex((c) => c.id === column.id);
@@ -271,17 +274,44 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE }: { 
     focusAfter.current = key;
     dropAt(card, to.id, index, lane);
   };
+  /** M2 BRD-3 (⌘↩): move a movable card straight into the Done column, preserving focus on it. */
+  const moveToDone = (card: Card) => {
+    const doneCol = shown?.columns.find(isDone);
+    if (!doneCol || !movable(card) || card.column === doneCol.id) return;
+    const key = keyOf(card);
+    focusAfter.current = key;
+    dropAt(card, doneCol.id, 0, laneOf(key));
+  };
   const closeDetail = useCallback(() => {
     focusAfter.current = detail;
     setDetail(null);
   }, [detail]);
   const open = (card: Card) => {
+    if (view.density === 'list') {
+      if (card.source === 'manual') setEditor({ card, column: card.column });
+      else if (card.session_id) onOpen(card.session_id);
+      else if (link(card)) void openLink(link(card)!);
+      return;
+    }
     if (watching) return setDetail(keyOf(card)); // V2.5-69: the detail opens in place; "Open session" inside it jumps
-    // rc2b-fb (needs 190 (2)): a finished task opens its history and receipt in place; Edit stays in the card menu.
-    if (card.source === 'manual' && shown?.columns.find((c) => c.id === card.column)?.states.includes('done')) ctx.onToggle(card);
-    else if (card.source === 'manual') setEditor({ card, column: card.column });
-    else if (card.session_id) onOpen(card.session_id);
+    // M2 BRD-3: a manual card opens its right-docked Details/History 2-tab panel without expanding card height.
+    if (card.source === 'manual') {
+      setEditing(false);
+      setDetail(keyOf(card));
+    } else if (card.session_id) onOpen(card.session_id);
     else if (link(card)) void openLink(link(card)!);
+  };
+  const onCardClick = (e: React.MouseEvent, card: Card) => {
+    if (drag.consumeClick()) return;
+    const key = keyOf(card);
+    if (renamingKey === key) return;
+    // M2 BRD-3: clicking the title of an already-selected manual card (or double-clicking any title) starts inline rename.
+    if (card.source === 'manual' && detail === key && (e.target as HTMLElement | null)?.closest('.btt')) {
+      setRenamingKey(key);
+      return;
+    }
+    setRenamingKey(null);
+    open(card);
   };
 
   // needs 171 (r7): the card menu. A key is looked up among the shown cards and must still be in the live board (one
@@ -326,7 +356,47 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE }: { 
     return () => (off(), window.removeEventListener(CARD_EVENT, onCard));
   }, []);
 
+  const onShortcut = (shortcut: BoardShortcut): boolean => {
+    if (document.visibilityState !== 'visible' || !root.current?.offsetParent || !shown) return false;
+    if (editor || columnsOpen || document.querySelector('[role="menu"]')) return false;
+    const active = document.activeElement as HTMLElement | null;
+    const dlg = active?.closest('[role="dialog"], [role="alertdialog"]');
+    if (dlg && !dlg.contains(root.current)) return false;
+    const focusedKey = active && root.current.contains(active) ? active.closest<HTMLElement>('[data-card]')?.getAttribute('data-card') : null;
+    const targetKey = focusedKey ?? detail;
+    const card = targetKey ? (find(targetKey) ?? (detailCard && keyOf(detailCard) === targetKey ? detailCard : null)) : null;
+    if (!card) return false;
+    if (shortcut.kind === 'rename') {
+      if (card.source !== 'manual' || view.density === 'list' || watching) return false;
+      setRenamingKey(keyOf(card));
+      return true;
+    }
+    if (!movable(card)) return false;
+    if (shortcut.kind === 'done') {
+      moveToDone(card);
+      return true;
+    }
+    const col = shown.columns.find((c) => c.id === card.column) ?? shown.columns[0];
+    if (col) moveBy(card, col, shortcut.dx, 0);
+    return true;
+  };
+  const shortcutRef = useRef(onShortcut);
+  shortcutRef.current = onShortcut;
+  useEffect(() => registerBoardShortcuts((s) => shortcutRef.current(s)), []);
+
   const save = (card: Card | null) => (d: CardDraft) => act({ op: 'board_put', id: card?.id ?? null, ...d });
+  const renameCard = useCallback((card: Card, title: string) => act({ op: 'board_put', id: card.id, title, note: card.note, column: card.column, session_id: card.session_id }), [act]);
+  const undoCard = useCallback(
+    (card: Card) => {
+      const sent = act({ op: 'board_undo', id: card.id });
+      // A reply that comes after the 3 s below and says yes turns Undo back on; a refusal leaves it off with its reason.
+      sent.then(() => setUndoOff(false), () => {});
+      // Every frame with an id gets a reply since f268e65b; a reply the core still holds (or a lost socket) must not
+      // leave Undo live, so no answer in 3 s counts as refused too.
+      return Promise.race([sent, new Promise<void>((_, no) => setTimeout(() => no(new Error('no reply')), 3000))]).catch(() => setUndoOff(true));
+    },
+    [act],
+  );
   /** V2-6a: deleting runs at once; Undo (Q9 ko-J12-1: core `board_undo` on the deleted id) restores the card whole, at its old place in the order. */
   const remove = async (card: Card) => {
     const key = keyOf(card);
@@ -343,22 +413,15 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE }: { 
   const putColumns = (columns: Column[]) => act({ op: 'board_columns_put', revision: shown?.revision ?? '', columns });
   // V2.5-38: board.toml `[settings]`, same revision rule as the columns.
   const putSettings = (next: BoardSettings) => act({ op: 'board_settings_put', revision: shown?.revision ?? '', ...next });
-  const ctx: CardCtx = { columns: shown?.columns ?? [], cards: live?.cards ?? [], now, onUndo: (card) => {
-      const sent = act({ op: 'board_undo', id: card.id });
-      // A reply that comes after the 3 s below and says yes turns Undo back on; a refusal leaves it off with its reason.
-      sent.then(() => setUndoOff(false), () => {});
-      // Every frame with an id gets a reply since f268e65b; a reply the core still holds (or a lost socket) must not
-      // leave Undo live, so no answer in 3 s counts as refused too.
-      return Promise.race([sent, new Promise<void>((_, no) => setTimeout(() => no(new Error('no reply')), 3000))]).catch(() => setUndoOff(true));
-    },
-    undoOff,
-    open: expanded,
+  const ctx: CardCtx = {
+    columns: shown?.columns ?? [],
+    cards: live?.cards ?? [],
+    now,
     openSession: onOpen,
     setPr,
     coordinator: coord?.session.id ?? null,
     fields: view.fields,
     threshold,
-    onToggle: (card) => setExpanded((s) => (s.has(keyOf(card)) ? new Set([...s].filter((k) => k !== keyOf(card))) : new Set([...s, keyOf(card)]))),
   };
   // Ticket 1066: older done cards leave the Done column (counts and cells) but stay in the lanes' "n/m done".
   const archived = archivedIn(shown?.columns ?? [], settings.done_days, now);
@@ -367,7 +430,19 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE }: { 
   const drawn = watching ? watchLanes.reduce((n, l) => n + l.cards.length, 0) : [...lists.values()].reduce((n, cards) => n + cards.filter((c) => !archived(c)).length, 0);
   // V2.5-38: the pencil opens the edit panel (draft B); the panel sits beside the board, or over a narrow list.
   const pencil = (
-    <button type="button" className="bpen" aria-label={t('board.edit.open')} title={t('board.edit.open')} aria-pressed={editing} disabled={!shown} onClick={() => setEditing(!editing)}>
+    <button
+      type="button"
+      className="bpen"
+      aria-label={t('board.edit.open')}
+      title={t('board.edit.open')}
+      aria-pressed={editing}
+      disabled={!shown}
+      onClick={() => {
+        const next = !editing;
+        if (next) setDetail(null);
+        setEditing(next);
+      }}
+    >
       <Pencil />
     </button>
   );
@@ -486,21 +561,6 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE }: { 
           }}
         />
       )}
-      {watching && detailCard && shown && (
-        <WatchDetail
-          key={keyOf(detailCard)}
-          t={t}
-          core={core}
-          card={detailCard}
-          session={sessions.find((s) => s.id === detailCard.session_id)}
-          sessions={sessions}
-          bucket={bucketFor(detailCard)}
-          now={now}
-          onClose={closeDetail}
-          onOpenSession={onOpen}
-          onEdit={detailCard.source === 'manual' ? () => setEditor({ card: detailCard, column: detailCard.column }) : undefined}
-        />
-      )}
       {!watching && shown && (
         <LaneGrid
           t={t}
@@ -511,8 +571,56 @@ export function Board({ core, sessions, onOpen, t = ENGLISH, zone = CENTRE }: { 
           now={now}
           onAdd={(column) => setEditor({ card: null, column })}
           cell={(card, col, lane) => {
-            return <CardView t={t} core={core} card={card} column={col} projectLane={lane?.kind === 'project' || lane?.kind === 'fallback'} ctx={ctx} session={sessions.find((s) => s.id === card.session_id)} done={col.states.includes('done')} dragging={drag.key === keyOf(card)} onClick={() => !drag.consumeClick() && open(card)} onKeyDown={(e) => onKey(e, card, col)} onPointerDown={(e) => movable(card) && drag.start(e, card)} />;
+            const key = keyOf(card);
+            const isRenaming = renamingKey === key;
+            return (
+              <CardView
+                t={t}
+                core={core}
+                card={card}
+                column={col}
+                projectLane={lane?.kind === 'project' || lane?.kind === 'fallback'}
+                ctx={ctx}
+                session={sessions.find((s) => s.id === card.session_id)}
+                done={col.states.includes('done')}
+                open={detail === key}
+                renaming={isRenaming}
+                dragging={drag.key === key}
+                onClick={(e) => onCardClick(e, card)}
+                onKeyDown={(e) => onKey(e, card, col)}
+                onPointerDown={(e) => !isRenaming && movable(card) && drag.start(e, card)}
+                onRenameSave={(next, restoreFocus) => {
+                  setRenamingKey(null);
+                  if (restoreFocus) focusAfter.current = key;
+                  void renameCard(card, next).catch(() => {});
+                }}
+                onRenameCancel={(restoreFocus) => {
+                  setRenamingKey(null);
+                  if (restoreFocus) focusAfter.current = key;
+                }}
+              />
+            );
           }}
+        />
+      )}
+      {detailCard && shown && !editing && (
+        <WatchDetail
+          key={keyOf(detailCard)}
+          t={t}
+          core={core}
+          card={detailCard}
+          session={sessions.find((s) => s.id === detailCard.session_id)}
+          sessions={sessions}
+          bucket={bucketFor(detailCard)}
+          column={watching ? undefined : shown.columns.find((c) => c.id === detailCard.column)}
+          columns={shown.columns}
+          now={now}
+          undoOff={undoOff}
+          onUndo={undoCard}
+          onRename={detailCard.source === 'manual' ? (c, next) => renameCard(c, next).catch(() => {}) : undefined}
+          onClose={closeDetail}
+          onOpenSession={onOpen}
+          onEdit={detailCard.source === 'manual' ? () => setEditor({ card: detailCard, column: detailCard.column }) : undefined}
         />
       )}
       {!watching && panel}

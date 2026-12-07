@@ -75,14 +75,17 @@ test('card_menu_actions_run: open, edit, next, prev, delete with Undo and pull r
   await record(app);
   await openBoard(app, core);
   const middle = cardOf(app, 'Middle');
-  // Open and Edit: the card's editor, as a click on it.
-  for (const op of ['board.card.open', 'board.card.edit']) {
-    await menuOn(app, middle);
-    await item(app, op).click();
-    await expect(app.getByRole('dialog', { name: 'Edit card' })).toBeVisible();
-    await app.keyboard.press('Escape');
-    await expect(app.getByRole('dialog', { name: 'Edit card' })).toHaveCount(0);
-  }
+  // Open opens the right-docked detail panel; Edit opens the card editor dialog.
+  await menuOn(app, middle);
+  await item(app, 'board.card.open').click();
+  await expect(app.getByRole('complementary', { name: 'Card detail' })).toBeVisible();
+  await app.keyboard.press('Escape');
+  await expect(app.getByRole('complementary', { name: 'Card detail' })).toHaveCount(0);
+  await menuOn(app, middle);
+  await item(app, 'board.card.edit').click();
+  await expect(app.getByRole('dialog', { name: 'Edit card' })).toBeVisible();
+  await app.keyboard.press('Escape');
+  await expect(app.getByRole('dialog', { name: 'Edit card' })).toHaveCount(0);
   // Next and Prev: board_move, as Alt+Right and Alt+Left.
   await menuOn(app, middle);
   await item(app, 'board.card.next').click();
@@ -190,6 +193,7 @@ test('card_menu_stale_key_does_nothing: a card deleted between opening the menu 
   await openWindow(other, {}, core);
   await other.locator('.ib.r').getByRole('button', { name: /^Board( · |$)/ }).click(); // v25f: each window opens its own Board modal
   await other.locator('.board .bcard .btt', { hasText: /^Middle$/ }).click();
+  await other.getByRole('complementary', { name: 'Card detail' }).getByRole('button', { name: 'Edit card' }).click();
   await other.getByRole('dialog', { name: 'Edit card' }).getByRole('button', { name: 'Delete' }).click();
   await expect.poll(() => column(core, 'm1')).toBeUndefined();
   await other.close();

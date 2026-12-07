@@ -20,8 +20,11 @@ function seedNotes(core: Core, cards: (Seed & { note?: string })[]) {
 }
 const sessions = (core: Core) => core.cli('snapshot', '--json').sessions as { id: string; project: string; kind: string }[];
 
-/** The card's title: its centre may be an assignee chip, which opens that session instead of the editor. */
-const openCard = (app: Page, title: string) => cardOf(app, title).locator('.btt').click();
+/** Opens the card's right-docked detail panel, then its editor (the card's title avoids assignee chips). */
+const openCard = async (app: Page, title: string) => {
+  await cardOf(app, title).locator('.bmain').click();
+  await app.getByRole('complementary', { name: 'Card detail' }).getByRole('button', { name: 'Edit card' }).click();
+};
 /** Board → card (click 1) → the editor's labelled button (click 2) → the New tab popover. */
 async function startFrom(app: Page, title: string, name: RegExp = /^Start session…$/) {
   await openCard(app, title);

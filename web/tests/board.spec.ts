@@ -329,13 +329,14 @@ test('board manual card Hangul IME: Enter during composition does not submit', a
   await title.press('Enter');
   await expect(dialog).toHaveCount(0);
   await expect(card(app, '한글')).toContainText('메모');
-  // Edit and delete.
+  // Edit and delete (card click opens the right-docked detail panel; Edit card opens the editor).
   await card(app, '한글').click();
+  await app.getByRole('complementary', { name: 'Card detail' }).getByRole('button', { name: 'Edit card' }).click();
   const edit = app.getByRole('dialog', { name: 'Edit card' });
   await edit.getByLabel('Title').fill('고친 제목');
   await edit.getByRole('button', { name: 'Save' }).click();
   await expect(card(app, '고친 제목')).toBeVisible();
-  await card(app, '고친 제목').click();
+  await app.getByRole('complementary', { name: 'Card detail' }).getByRole('button', { name: 'Edit card' }).click();
   await app.getByRole('dialog', { name: 'Edit card' }).getByRole('button', { name: 'Delete' }).click();
   await expect(app.locator('.board .bcard')).toHaveCount(0);
 });
@@ -405,6 +406,7 @@ test('board card linked to a closed session still renders; opening a review sess
   await expect.poll(() => cardsIn(app, 'review'), { timeout: 15_000 }).toEqual(['finished']);
   await newCard(app, 'linked');
   await card(app, 'linked').click();
+  await app.getByRole('complementary', { name: 'Card detail' }).getByRole('button', { name: 'Edit card' }).click();
   const edit = app.getByRole('dialog', { name: 'Edit card' });
   await edit.getByLabel('Session').selectOption({ label: 'gone' });
   await edit.getByRole('button', { name: 'Save' }).click();
@@ -415,7 +417,7 @@ test('board card linked to a closed session still renders; opening a review sess
   await app.locator('.cbox textarea').focus();
   await expect.poll(() => cardsIn(app, 'done'), { timeout: 10_000 }).toEqual(['gone']);
   await expect(card(app, 'linked')).toBeVisible();
-  await card(app, 'linked').click();
+  await app.getByRole('complementary', { name: 'Card detail' }).getByRole('button', { name: 'Edit card' }).click();
   await expect(app.getByRole('dialog', { name: 'Edit card' }).getByLabel('Session')).toHaveValue(gone.id);
   await app.getByRole('dialog', { name: 'Edit card' }).getByRole('button', { name: 'Cancel' }).click();
   // Opening the review session sends board_seen: its finished turn is now done.

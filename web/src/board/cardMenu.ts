@@ -2,6 +2,7 @@
 // `data-menu-arg` to the board as a `nunchiro:board.card` event; each placed Board says here, per card key, which of them
 // the card can take, so the menu greys the rest (`Command.enabledFor` sees only the key). The key is page text: it is
 // only looked up, never evaluated or navigated to.
+import './shortcuts';
 export const CARD_OPS = ['open', 'edit', 'next', 'prev', 'pr', 'delete'] as const;
 export type CardOp = (typeof CARD_OPS)[number];
 export const CARD_EVENT = 'nunchiro:board.card';

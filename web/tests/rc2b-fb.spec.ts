@@ -114,7 +114,7 @@ test('settings_view_scrolls_to_end: with a sized composer zone, Settings fills i
   await expect.poll(async () => Math.round((await app.locator('[data-zone-id="composer"]').boundingBox())?.height ?? 0)).toBe(400);
 });
 
-test('done_card_opens_details: a task card in Done opens its history and receipt in place on click and Enter, no editor', async ({ app, core }) => {
+test('done_card_opens_details: a task card in Done opens its details and history in the right-docked panel on click and Enter, no editor', async ({ app, core }) => {
   seed(core, [
     { id: '10', title: 'Five columns', column: 'done', receipt: { sha: '0123456789abcdef', command: 'cargo test', result: 'pass' }, history: [{ actor: 'owner', kind: 'create', from: null, to: 'todo' }, { actor: 'coord-1031', kind: 'move', from: 'review', to: 'done' }] },
     { id: '12', title: 'Still working', column: 'working' },
@@ -122,19 +122,22 @@ test('done_card_opens_details: a task card in Done opens its history and receipt
   await openBoard(app, core);
   const done = cardOf(app, 'Five columns');
   await expect(done.locator('.brc')).toHaveText('0123456 · cargo test · pass');
-  const history = done.getByRole('group', { name: 'History' });
-  await expect(history).toHaveCount(0);
+  const detail = app.getByRole('complementary', { name: 'Card detail' });
+  await expect(detail).toHaveCount(0);
   await done.locator('.bmain').click();
-  await expect(history).toBeVisible();
-  await expect(history).toContainText('coord-1031');
+  await expect(detail).toBeVisible();
+  await detail.getByRole('tab', { name: 'History' }).click();
+  await expect(detail.getByRole('group', { name: 'History' })).toContainText('coord-1031');
   await expect(app.getByRole('dialog', { name: 'Edit card' })).toHaveCount(0);
-  await done.locator('.bmain').click(); // again closes it
-  await expect(history).toHaveCount(0);
+  await app.keyboard.press('Escape'); // closes the panel and restores focus to the card
+  await expect(detail).toHaveCount(0);
   await done.locator('.bmain').press('Enter');
-  await expect(history).toBeVisible();
+  await expect(detail).toBeVisible();
   await expect(app.getByRole('dialog', { name: 'Edit card' })).toHaveCount(0);
-  // Other columns keep theirs: a task card in Working opens the editor.
+  // M2 BRD-3: a task card in Working also opens the right-docked detail panel; Edit card inside it opens the editor.
   await cardOf(app, 'Still working').locator('.bmain').click();
+  await expect(detail.getByRole('heading', { name: 'Still working' })).toBeVisible();
+  await detail.getByRole('button', { name: 'Edit card' }).click();
   await expect(app.getByRole('dialog', { name: 'Edit card' })).toBeVisible();
 });
 

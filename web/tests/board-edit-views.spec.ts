@@ -365,13 +365,15 @@ test('board_undo_late_success: a board_undo answered yes after 3 s puts the card
   });
   await openBoard(app, core);
   const card = cardOf(app, 'Moved once');
-  await card.getByRole('button', { name: 'History of Moved once' }).click();
-  const undo = card.getByRole('button', { name: 'Undo last change' });
+  await card.locator('.bmain').click();
+  const detail = app.getByRole('complementary', { name: 'Card detail' });
+  await detail.getByRole('tab', { name: 'History' }).click();
+  const undo = detail.getByRole('button', { name: 'Undo last change' });
   await undo.click();
   // Past 3 s with no answer: disabled, saying why.
   await expect(undo).toHaveAttribute('title', 'Undo was refused or got no answer; reload the window to try again', { timeout: 3500 });
   // The late yes: the card is back in To do and Undo no longer carries the refusal.
   await expect(app.locator('.board .bcell[data-column="todo"] .btt', { hasText: 'Moved once' })).toBeVisible({ timeout: 5000 });
-  const after = cardOf(app, 'Moved once').getByRole('button', { name: 'Undo last change' });
+  const after = detail.getByRole('button', { name: 'Undo last change' });
   await expect(after).not.toHaveAttribute('title', 'Undo was refused or got no answer; reload the window to try again');
 });

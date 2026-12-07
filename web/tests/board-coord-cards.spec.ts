@@ -69,6 +69,7 @@ test('board_card_chips_and_ref edge: deleting the card a waits_on points at remo
   await expect(waiter.locator('.bwo')).toHaveText('waits on #12');
   await expect(waiter.locator('.bra')).toHaveText('build ○ session gone');
   await cardOf(app, 'Base card').locator('.bmain').click();
+  await app.getByRole('complementary', { name: 'Card detail' }).getByRole('button', { name: 'Edit card' }).click();
   await app.getByRole('dialog', { name: 'Edit card' }).getByRole('button', { name: 'Delete' }).click();
   await expect(cardOf(app, 'Base card')).toHaveCount(0);
   await expect(waiter.locator('.bwo')).toHaveCount(0);
@@ -148,7 +149,8 @@ test('board_stale_badge: 14 min unmoved shows the yellow clock badge; 9 min none
 });
 
 test('board_history_undo: who, when, from -> to; refused line red; Undo last change restores the column; nothing to undo is disabled', async ({ app, core }) => {
-  const at = (min: number) => Date.now() - min * 60_000;
+  const now = Date.now();
+  const at = (min: number) => now - min * 60_000;
   seed(core, [
     {
       id: '20', title: 'Tree flicker', column: 'review',
@@ -171,10 +173,18 @@ test('board_history_undo: who, when, from -> to; refused line red; Undo last cha
   });
   const board = await openBoard(app, core);
   const card = cardOf(app, 'Tree flicker');
+  const detail = app.getByRole('complementary', { name: 'Card detail' });
   await expect(card.locator('.bhist')).toHaveCount(0);
-  await card.getByRole('button', { name: 'History of Tree flicker' }).click();
-  await expect(card.getByRole('button', { name: 'History of Tree flicker' })).toHaveAttribute('aria-expanded', 'true');
-  const rows = card.locator('.bhist li');
+  await expect(detail).toHaveCount(0);
+  const heightBefore = (await card.boundingBox())!.height;
+  await card.locator('.bmain').click();
+  await expect(detail).toBeVisible();
+  await expect(card).toHaveAttribute('data-open', 'true');
+  await detail.getByRole('tab', { name: 'History' }).click();
+  await expect(detail.getByRole('tab', { name: 'History' })).toHaveAttribute('aria-selected', 'true');
+  // Opening history in the right-docked panel never expands the card's height in the grid.
+  expect(Math.abs((await card.boundingBox())!.height - heightBefore)).toBeLessThanOrEqual(1);
+  const rows = detail.locator('.bhist li');
   await expect(rows).toHaveCount(4);
   const hm = (min: number) => app.evaluate((t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }), at(min));
   await expect(rows.nth(0)).toHaveText(`${await hm(10)}review-Sonnet refused Review → Done: not your card`);
@@ -190,40 +200,46 @@ test('board_history_undo: who, when, from -> to; refused line red; Undo last cha
   await rows.nth(1).locator('span').click();
   await expect(app.getByRole('dialog', { name: 'Edit card' })).toHaveCount(0);
 
-  const undo = card.getByRole('button', { name: 'Undo last change' });
+  const undo = detail.getByRole('button', { name: 'Undo last change' });
   await expect(undo).toBeEnabled();
   await undo.click();
   expect(undone).toEqual([{ op: 'board_undo', id: '20' }]);
   await expect(board.locator('.bcell[data-column="working"]').locator('.btt', { hasText: 'Tree flicker' })).toBeVisible();
-  await expect(card.locator('.bhist li').first()).toContainText('you undo Review → Working');
-  await expect(card.getByRole('button', { name: 'Undo last change' })).toBeDisabled();
+  await expect(detail.locator('.bhist li').first()).toContainText('you undo Review → Working');
+  await expect(detail.getByRole('button', { name: 'Undo last change' })).toBeDisabled();
 
   // Edge: a card with nothing to undo shows the button disabled, with a tooltip saying so.
   const fresh = cardOf(app, 'Brand new');
-  await fresh.getByRole('button', { name: 'History of Brand new' }).click();
-  const none = fresh.getByRole('button', { name: 'Undo last change' });
+  await fresh.locator('.bmain').click();
+  await detail.getByRole('tab', { name: 'History' }).click();
+  const none = detail.getByRole('button', { name: 'Undo last change' });
   await expect(none).toBeDisabled();
   await expect(none).toHaveAttribute('title', 'Nothing to undo');
 });
 
-test('board_history_chevron_on_expanded_only: the chevron shows on the expanded card; a collapsed card shows it only under the pointer or focus', async ({ app, core }) => {
+test('board_history_right_panel_no_inline_expand: card-inline accordion is replaced by the right-docked 2-tab panel without expanding cards', async ({ app, core }) => {
   seed(core, [
     { id: '20', title: 'Open me', column: 'review' },
     { id: '21', title: 'Leave me', column: 'review' },
   ]);
   await openBoard(app, core);
-  const opacity = (title: string) => cardOf(app, title).locator('.bexp').evaluate((e) => getComputedStyle(e).opacity);
-  expect(await opacity('Open me')).toBe('0');
-  expect(await opacity('Leave me')).toBe('0');
-  // Still reachable: hovering the card (or focusing it) shows the labelled button.
-  await cardOf(app, 'Open me').hover();
-  await expect.poll(() => opacity('Open me')).toBe('1');
-  await cardOf(app, 'Open me').getByRole('button', { name: 'History of Open me' }).click();
-  await app.mouse.move(2, 2);
-  await expect.poll(() => opacity('Open me')).toBe('1');
-  expect(await opacity('Leave me')).toBe('0');
-  await cardOf(app, 'Leave me').locator('.bmain').focus();
-  await expect.poll(() => opacity('Leave me')).toBe('1');
+  await expect(app.locator('.board .bexp')).toHaveCount(0);
+  const openMe = cardOf(app, 'Open me');
+  const leaveMe = cardOf(app, 'Leave me');
+  const hBefore = (await openMe.boundingBox())!.height;
+  await openMe.locator('.bmain').click();
+  const detail = app.getByRole('complementary', { name: 'Card detail' });
+  await expect(detail).toBeVisible();
+  await expect(openMe).toHaveAttribute('data-open', 'true');
+  await expect(leaveMe).not.toHaveAttribute('data-open', 'true');
+  await detail.getByRole('tab', { name: 'History' }).click();
+  await expect(detail.getByRole('tabpanel', { name: 'History' })).toBeVisible();
+  expect(Math.abs((await openMe.boundingBox())!.height - hBefore)).toBeLessThanOrEqual(1);
+  // Clicking another card swaps the right-docked panel and moves the selection ring.
+  await leaveMe.locator('.bmain').click();
+  await expect(detail.getByRole('heading', { name: 'Leave me' })).toBeVisible();
+  await expect(leaveMe).toHaveAttribute('data-open', 'true');
+  await expect(openMe).not.toHaveAttribute('data-open', 'true');
 });
 
 test('board_undo_restores_card: through the real core, a moved card goes back with Undo and its history shows the undo', async ({ app, core }) => {
@@ -231,18 +247,20 @@ test('board_undo_restores_card: through the real core, a moved card goes back wi
   await openBoard(app, core);
   const card = cardOf(app, 'Move me');
   const cell = (column: string) => board(app).locator(`.bcell[data-column="${column}"] .btt`, { hasText: 'Move me' });
-  // A real move by keys (board_move), then the card's own Undo (board_undo, ticket 183's window route).
+  // A real move by keys (board_move), then the card's own Undo in the History tab (board_undo, ticket 183's window route).
   await card.locator('.bmain').focus();
   await app.keyboard.press('Alt+ArrowRight');
   await expect(cell('working')).toBeVisible();
-  await card.getByRole('button', { name: 'History of Move me' }).click();
-  await expect(card.locator('.bhist li').first()).toContainText('you To do → Working');
-  const undo = card.getByRole('button', { name: 'Undo last change' });
+  await card.locator('.bmain').click();
+  const detail = app.getByRole('complementary', { name: 'Card detail' });
+  await detail.getByRole('tab', { name: 'History' }).click();
+  await expect(detail.locator('.bhist li').first()).toContainText('you To do → Working');
+  const undo = detail.getByRole('button', { name: 'Undo last change' });
   await expect(undo).toBeEnabled();
   await undo.click();
   await expect(cell('todo')).toBeVisible();
   await expect(cell('working')).toHaveCount(0);
-  await expect(card.locator('.bhist li').first()).toContainText('you undo Working → To do');
+  await expect(detail.locator('.bhist li').first()).toContainText('you undo Working → To do');
   // One step: nothing more to undo, and the core kept it (the next poll agrees).
   await expect(undo).toBeDisabled();
   await expect(undo).toHaveAttribute('title', 'Nothing to undo');
@@ -261,8 +279,10 @@ test('board_undo_refused_disabled: a board_undo the core drops unanswered turns 
   await overlay(app, { drop: ['board_undo'] });
   await openBoard(app, core);
   const card = cardOf(app, 'Moved once');
-  await card.getByRole('button', { name: 'History of Moved once' }).click();
-  const undo = card.getByRole('button', { name: 'Undo last change' });
+  await card.locator('.bmain').click();
+  const detail = app.getByRole('complementary', { name: 'Card detail' });
+  await detail.getByRole('tab', { name: 'History' }).click();
+  const undo = detail.getByRole('button', { name: 'Undo last change' });
   await expect(undo).toBeEnabled();
   await undo.click();
   await expect(undo).toBeDisabled();

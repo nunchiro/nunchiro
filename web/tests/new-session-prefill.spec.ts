@@ -22,8 +22,8 @@ async function useFolder(dlg: ReturnType<Page['getByRole']>, dir: string) {
   await dlg.getByRole('option', { name: /Start in folder/ }).click();
 }
 async function fromCard(app: Page, title: string) {
-  await cardOf(app, title).locator('.btt').click();
-  await app.getByRole('dialog', { name: 'Edit card' }).getByRole('button', { name: 'Start session…', exact: true }).click();
+  await cardOf(app, title).locator('.bmain').click();
+  await app.getByRole('complementary', { name: 'Card detail' }).getByRole('button', { name: 'Start session…', exact: true }).click();
   const dlg = app.getByRole('dialog', { name: 'New tab' });
   await expect(dlg).toBeVisible();
   return dlg;

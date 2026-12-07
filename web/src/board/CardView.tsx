@@ -1,7 +1,7 @@
-// One card: session cards show the session's state in a word and a dot shape (never colour alone). V2.5-37 (draft B):
-// a task card also shows its #id, ref link, role + assignee chips, "waits on", the stale badge, the receipt line and,
-// expanded, its history with "Undo last change".
-import { useEffect, useState, type KeyboardEvent, type PointerEvent } from 'react';
+// One card: session cards show the session's state in a word and a dot shape (never colour alone). V2.5-37 (draft B) +
+// M2 BRD-3: a task card shows its #id, ref link, role + assignee chips, "waits on", the stale badge, the receipt line,
+// and supports in-place title rename; History and Undo live in the right-docked 2-tab detail panel (WatchDetail).
+import { useEffect, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import type { CoreClient } from '../api';
 import { pullUrl, type PrChipData } from '../chat/PrChip';
 import { sessionName } from '../Sidebar';
@@ -10,7 +10,8 @@ import { status, type Session } from '../types';
 import { actionable, columnTitle, hostOf, keyOf, link, type Card, type Column } from './model';
 import type { T } from './Board';
 import { DoneFacts } from './DoneFacts';
-import { attachmentChip, ChipRow, History, MAX_CARD_CHIPS, RefLink, Stale, type ChipItem } from './CardParts';
+import { InlineTitle } from './InlineTitle';
+import { attachmentChip, ChipRow, MAX_CARD_CHIPS, RefLink, Stale, type ChipItem } from './CardParts';
 import { base, broken, ownerMoved, receiptMissing, shortId, staleMinutes, taskDot, unmark, yourTurn } from './tasks';
 import type { Field } from './views';
 
@@ -29,19 +30,12 @@ const DOT = { working: 'working', needs_decision: 'waiting', review: 'idle', don
 /** Data tokens, not words: the meta-row dot of a card that is not a task, and the chip row's classes. */
 const MARK = { bad: 'bad', you: 'you', idle: 'idle' } as const;
 const ROW = { meta: 'bmt bchips bmeta', plain: 'bmt bchips' } as const;
-const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
 
 export interface CardCtx {
   columns: Column[];
   /** Every card on the board, for "waits on" ids and titles. */
   cards: Card[];
   now: number;
-  onUndo: (card: Card) => Promise<void>;
-  /** The core refused or did not answer board_undo: Undo is disabled with its reason. */
-  undoOff: boolean;
-  /** Expanded cards by key, kept by the board so a card that moves cell stays open. */
-  open: ReadonlySet<string>;
-  onToggle: (card: Card) => void;
   /** Opens a session (the Done detail's "Open session"). */
   openSession: (id: string) => void;
   /** r7: the card's PR url as this card found it, for the card menu's "Open pull request". */
@@ -53,9 +47,46 @@ export interface CardCtx {
   threshold: number;
 }
 
-export function CardView({ t, core, card, session, column, projectLane = false, ctx, done = false, dragging, onClick, onKeyDown, onPointerDown }: { t: T; core: CoreClient; card: Card; session?: Session; column?: Column; /** The card sits in a project lane, which already names its project. */ projectLane?: boolean; ctx: CardCtx; /** The card sits in a column that takes the done state. */ done?: boolean; dragging: boolean; onClick: () => void; onKeyDown: (e: KeyboardEvent) => void; onPointerDown: (e: PointerEvent) => void }) {
+export function CardView({
+  t,
+  core,
+  card,
+  session,
+  column,
+  projectLane = false,
+  ctx,
+  done = false,
+  open = false,
+  renaming = false,
+  dragging,
+  onClick,
+  onKeyDown,
+  onPointerDown,
+  onRenameSave,
+  onRenameCancel,
+}: {
+  t: T;
+  core: CoreClient;
+  card: Card;
+  session?: Session;
+  column?: Column;
+  /** The card sits in a project lane, which already names its project. */
+  projectLane?: boolean;
+  ctx: CardCtx;
+  /** The card sits in a column that takes the done state. */
+  done?: boolean;
+  /** Selected and shown in the right-docked Details/History panel. */
+  open?: boolean;
+  /** In-place title rename input is active on this manual card. */
+  renaming?: boolean;
+  dragging: boolean;
+  onClick: (e: MouseEvent) => void;
+  onKeyDown: (e: KeyboardEvent) => void;
+  onPointerDown: (e: PointerEvent) => void;
+  onRenameSave?: (next: string, restoreFocus: boolean) => void;
+  onRenameCancel?: (restoreFocus: boolean) => void;
+}) {
   const [pr, setPr] = useState<PrChipData | null>(null);
-  const open = ctx.open.has(keyOf(card));
   // A task card's PR comes from its first attached session (ticket 177's line), a session card's from itself.
   const prSession = card.source === 'session' ? card.session_id : card.source === 'manual' ? (card.attachments?.[0]?.session_id ?? null) : null;
   useEffect(() => {
@@ -153,7 +184,11 @@ export function CardView({ t, core, card, session, column, projectLane = false, 
         </span>
       </span>
       <span className="bt">
-        <span className="btt" title={title}>{title}</span>
+        {renaming && task && onRenameSave && onRenameCancel ? (
+          <InlineTitle t={t} title={title} onSave={onRenameSave} onCancel={onRenameCancel} />
+        ) : (
+          <span className="btt" title={title}>{title}</span>
+        )}
       </span>
       {note && (said || !facts) && <span className="bnote" title={note}>{note}</span>}
       {!hasChipControls && chips.length > 0 && <ChipRow t={t} items={chips} className={ROW.meta} />}
@@ -171,12 +206,6 @@ export function CardView({ t, core, card, session, column, projectLane = false, 
       )}
       {f.receipt && !card.receipt && ownerMoved(card, column) && <span className="brc">{t('board.task.ownerMoved')}</span>}
       {missing && <span className="bmiss">{t('board.task.missing', { column: column ? columnTitle(t, column) : '', to: columnTitle(t, missing) })}</span>}
-      {task && (
-        <button type="button" className="bexp" aria-expanded={open} aria-label={t('board.hist.toggle', { title })} title={t('board.hist.toggle', { title })} onPointerDown={stop} onKeyDown={(e) => stop(e)} onClick={(e) => (stop(e), ctx.onToggle(card))}>
-          <svg viewBox="0 0 10 10" aria-hidden><path d="M3.5 2l3 3-3 3" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg>
-        </button>
-      )}
-      {task && open && <History t={t} card={card} columns={ctx.columns} off={ctx.undoOff} onUndo={() => ctx.onUndo(card)} />}
     </>
   );
   const props = {
@@ -191,6 +220,7 @@ export function CardView({ t, core, card, session, column, projectLane = false, 
     'data-you': yourTurn(card, session) || undefined,
     'data-bad': broken(card, session) || undefined,
     'data-open': open || undefined,
+    'data-renaming': (renaming && task) || undefined,
     'data-dragging': dragging || undefined,
     // needs 172: a card with nothing to do on click is no button (no tab stop, no pointer).
     'data-inert': !actionable(card) || undefined,
@@ -198,7 +228,7 @@ export function CardView({ t, core, card, session, column, projectLane = false, 
     onKeyDown,
     onPointerDown,
   };
-  // V2.5-34h: a card with buttons or links inside (PR facts, a task card's ref, chips and history) cannot be one
+  // V2.5-34h: a card with buttons or links inside (PR facts, a task card's ref and chips) cannot be one
   // role=button (the accessibility tree drops the inner controls). So the card is a plain container; the title, note
   // and state are the one button (the tab stop), the rest are its siblings, and a click anywhere still opens the card.
   if (facts || hasChipControls) {

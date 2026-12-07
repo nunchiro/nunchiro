@@ -147,7 +147,7 @@ pub(crate) fn staff_plan(
             args: seat_args(
                 role.kind,
                 role.writes,
-                ledger.place(&task.place).seats == "edits",
+                &ledger.place(&task.place).seats,
                 crate::home_lock::in_home(home, &task.place),
             ),
             model,
@@ -177,30 +177,40 @@ fn seat_account(
         .or_else(|| crate::accounts::default_label(home, agent?))
 }
 
-/// The launch args of a seat the core staffs. A role that does not write starts read-only (`roles::read_only_args`);
-/// only so does its seat count as read-only under one writer per task. The project's grant, not the role's: where the
-/// user said so (`edits`), a Claude seat that writes edits files without asking (commands still ask); every other
-/// Claude seat is manual, named, so Claude's own default mode never decides. Outside Home a seat starts with no MCP
-/// server of the owner's (`NO_MCP_ARG`); in Home the seat lock decides both and refuses these flags (owner decision E1).
+/// The launch args of a seat the core staffs. A role that does not write starts read-only (`caps::read_only_args`);
+/// only so does its seat count as read-only under one writer per task. The project's grant (`seats`), not the role's,
+/// sets the permission through `caps::staffed` (K3) and the stored-choice mapping: `edits` lets a Claude seat that
+/// writes edit files without asking (commands still ask), `auto` runs it in auto mode, and every other Claude seat is
+/// manual, named, so Claude's own default mode never decides. No bypass flag goes in below full access. A Codex seat
+/// at `Ask` states nothing here: `agent_permission::internal_codex_mode` names its Ask mode at launch. Outside Home a
+/// seat starts with no MCP server of the owner's (`NO_MCP_ARG`); in Home the seat lock decides both (owner decision E1)
+/// and only a grant above `Ask` is named.
 pub(crate) fn seat_args(
     kind: crate::api::AgentKind,
     writes: bool,
-    edits: bool,
+    seats: &str,
     in_home: bool,
 ) -> Vec<String> {
-    use crate::api::AgentKind::{Claude, Codex};
-    let mut args = if writes {
+    use crate::api::{
+        AgentKind::{Claude, Codex},
+        PermissionChoice::Ask,
+    };
+    let place = Place {
+        seats: seats.into(),
+        ..Place::default()
+    };
+    let caps = crate::caps::staffed(kind, writes, &place);
+    let mut args = if caps.write {
         vec![]
     } else {
-        crate::roles::read_only_args(kind)
+        crate::caps::read_only_args(kind)
     };
-    let mode = if writes && edits {
-        "acceptEdits"
-    } else {
-        "manual"
+    let named = match kind {
+        Claude => !in_home || caps.permission != Ask,
+        _ => caps.permission != Ask,
     };
-    if kind == Claude && (!in_home || writes && edits) {
-        args.extend(["--permission-mode".into(), mode.into()]);
+    if named {
+        args.extend(crate::caps::permission_args(kind, caps.permission));
     }
     if matches!(kind, Claude | Codex) && !in_home {
         args.push(crate::api::NO_MCP_ARG.into());
@@ -419,7 +429,7 @@ fn seat_gates(
         staffed(
             &task.id,
             &name,
-            crate::roles::read_only_args(role.kind),
+            crate::caps::read_only_args(role.kind),
             crate::queue::now_ms(),
             by,
         );

@@ -131,8 +131,8 @@ fn apply(current: &Place, text: &str) -> Result<Place, String> {
         p.way = v;
     }
     if let Some(v) = r.seats {
-        if !["ask", "edits"].contains(&v.as_str()) {
-            return Err("seats is ask or edits".into());
+        if !["ask", "edits", "auto"].contains(&v.as_str()) {
+            return Err("seats is ask, edits or auto".into());
         }
         p.seats = v;
     }

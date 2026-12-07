@@ -64,6 +64,11 @@ impl Sessions {
             if k == crate::team::MEMORY_KEY && !v.is_null() {
                 crate::team::check_memory_settings(v)?;
             }
+            // ORCH-2 K7: the depth fence. This save is the owner's alone: `check_agent` refuses it to a session (also its
+            // CLI), the browser roles and the remote list never forward this key.
+            if k == crate::caps::DEPTH_KEY {
+                crate::caps::check_depth(v)?;
+            }
             if k == crate::home_lock::MODE_KEY {
                 crate::home_lock::check(v)?; // ticket 1002 lane 1
             }

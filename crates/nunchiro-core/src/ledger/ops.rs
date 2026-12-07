@@ -942,7 +942,7 @@ pub(crate) fn serve(
                 place: Some(now_is),
             });
         }
-        // Slice i: the user's choices for this place (`text`): `way` solo|team|strict, `grant` ask|edits. The
+        // Slice i: the user's choices for this place (`text`): `way` solo|team|strict, `grant` ask|edits|auto. The
         // place's lead hears a new way in the room.
         op @ ("way" | "grant" | "auto" | "account" | "merge-ask") => {
             if who.session.is_some() && op == "account" {
@@ -1002,6 +1002,8 @@ pub(crate) fn serve(
                     }
                 } else if now_is.seats == "edits" {
                     "The user lets seats here edit files in their worktree without asking; commands still ask.".to_string()
+                } else if now_is.seats == "auto" {
+                    "The user lets seats here run in auto mode: the agent's own safe checks decide, never full access; outward actions still ask.".to_string()
                 } else {
                     "The user wants seats here to ask before each edit and command.".to_string()
                 };
@@ -1123,7 +1125,7 @@ pub(crate) fn serve(
             // never by its name alone. One already seated keeps the flag its start recorded.
             let read_only =
                 lock()?.seat_read_only(&task, session, &label, now, who.session.as_deref());
-            let writes = crate::roles::of(&home, &label).1 || !read_only;
+            let writes = !read_only;
             if !writes && leads_it(&task, session)? {
                 return Err(format!(
                     "session {session} is the place's coordinator or the task's lead: its review would be its own; another session reviews it"

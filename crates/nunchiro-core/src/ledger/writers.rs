@@ -35,7 +35,7 @@ pub(crate) fn refusal_due(key: &str, now: u64) -> bool {
 
 /// The Codex seats the core staffed from a role that does not write (`staff_plan`): task, seat name, the planned
 /// args, when. Its start counts as read-only by the role (`take_staffed`): a Codex launch cannot say so
-/// (`roles::read_only_args`). One note per task and name; a hand start of the same name with no staffing is a writer.
+/// (`caps::read_only_args`). One note per task and name; a hand start of the same name with no staffing is a writer.
 /// `by`: the session that planned it (a lead's `task staff`, or the lead the core staffs for); none for the user's own.
 /// A start takes it only from that session, held by this core; the user's own note is taken only by the user's assign
 /// (`take_staffed`).

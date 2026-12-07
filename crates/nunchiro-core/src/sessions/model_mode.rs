@@ -413,6 +413,20 @@ impl Sessions {
         if meta.kind != AgentKind::Claude {
             return Err("only Claude sessions have a live permission-mode cycle".into());
         }
+        // ORCH-2 K3 step 5: a session the core or another session started stays under its place's ceiling, a
+        // read-only one (its launch or its seat) under `Ask`, and a child under its parent's mode.
+        let ledger = crate::ledger::Ledger::open(&self.home);
+        let read_only = self.launched_read_only(id) || ledger.seats_read_only(&[id.to_string()]);
+        if meta.parent.is_some() || meta.no_mcp || read_only {
+            let place = ledger.place(&meta.project);
+            let parent = meta.parent.as_deref().map(|p| {
+                crate::caps::ran_choice(
+                    self.entries.get(p).and_then(|e| e.meta.ran_mode.as_deref()),
+                )
+            });
+            let cap = crate::caps::session_ceiling(&place.seats, read_only, parent);
+            crate::caps::check_claude_mode_switch(cap, mode)?;
+        }
         if self.entry(id)?.walk.is_some() {
             return Err("a mode change is already running for this session".into());
         }

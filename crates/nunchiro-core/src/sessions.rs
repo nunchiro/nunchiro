@@ -168,6 +168,7 @@ struct Entry {
     // started as a resume (the conversation's first launch args are gone).
     switch: Option<Switch>,
     args: Option<Vec<String>>,
+    read_only: bool, // ORCH-2 K3: preserved when `--env` or `resume` clears `args`
     /// W35 round 5: what this run was started with, a resume's own too (none with `--env`), for a fast restart; kept
     /// in `store::Live`, never on the row.
     launch: Option<Vec<String>>,
@@ -505,16 +506,6 @@ impl Sessions {
         self.revision.load(std::sync::atomic::Ordering::SeqCst) + self.queue.revision()
     }
     /// Ticket 1130 C-C3: the person's Enter in a lead's own seat is a prompt to the lead (no text kept).
-    fn lead_enter(&mut self, id: &str, text: &str) -> Result<(), String> {
-        if text.ends_with('\r') {
-            let meta = &self.entry(id)?.meta;
-            let (seat, project) = (meta.teammate.clone(), meta.project.clone());
-            if seat.is_some() && self.team_lead_of(id) == seat {
-                crate::events::owner_prompt(&project, id);
-            }
-        }
-        Ok(())
-    }
     /// The owner's request as the window sends it: `handle`, and the project notes hear the user's composer send and
     /// Ctrl+Enter once accepted (project_notes.rs `said`).
     pub fn handle_heard(&mut self, request: Request) -> Response {
@@ -837,6 +828,7 @@ impl Sessions {
                 if self.walk_hold(&id) && text != "\x1b" {
                     return Err(MODE_BUSY.into());
                 }
+                self.check_send_text_caps(&id, &text)?;
                 self.lead_enter(&id, &text)?;
                 if composer {
                     self.composer_live(&id)?;

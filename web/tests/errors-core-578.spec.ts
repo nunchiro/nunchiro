@@ -188,6 +188,8 @@ const REASONS: [string, string][] = [
   ['Claude is not at its prompt', 'notReady'], // :6482
   ['agent is not at its composer; mode not changed', 'notReady'], // :6599
   ["bypass permissions is turned off by Claude's settings (disableBypassPermissionsMode)", 'bypassOff'], // :6618
+  ["caps_escalation_denied: change this session's mode from its mode list", 'capsCeiling'], // sessions/send.rs agent_keys
+  ['caps_escalation_denied: your ceiling is ask; start it with --permission ask', 'capsCeiling'], // caps.rs Refusal, set_mode
   ['unknown model', 'modelUnknown'], // :5750
   ['unknown effort for this model', 'modelUnknown'], // :5766
   ['this close can no longer be undone', 'undoLate'], // :4246

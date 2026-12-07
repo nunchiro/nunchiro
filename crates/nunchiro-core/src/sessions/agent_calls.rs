@@ -586,11 +586,10 @@ impl Sessions {
     pub(super) fn start_takes_note(&self, task: &str, launch: &Launch, caller: &str) -> bool {
         let (label, kind, args) = (&launch.start.label, launch.start.kind, &launch.start.args);
         self.entries.contains_key(caller)
-            && !crate::roles::of(&self.home, label).1
             && crate::ledger::take_staffed(task, label, kind, args, queue::now_ms(), Some(caller))
     }
     /// An agent start in a task's worktree (`in_task`), whoever's side starts it: one writer per task and the hidden
-    /// safety limit. A seat is read-only only when its launch is (`roles::read_only_args`), or when the core staffed it
+    /// safety limit. A seat is read-only only when its launch is (`caps::read_only_args`), or when the core staffed it
     /// from a role that does not write (`take_staffed`): never by its name alone. Whether it is read-only.
     fn task_start_gate(
         &mut self,
@@ -599,14 +598,13 @@ impl Sessions {
         in_task: Option<&(crate::ledger::Task, PathBuf)>,
         caller: &str,
     ) -> Result<bool, String> {
-        let label = &launch.start.label;
-        let read_only = crate::roles::launched_read_only(launch.start.kind, &launch.start.args)
+        let read_only = crate::caps::launched_read_only(launch.start.kind, &launch.start.args)
             || in_task.is_some_and(|(t, _)| self.start_takes_note(&t.id, launch, caller));
         let Some((task, cwd)) = in_task else {
             return Ok(read_only);
         };
         let live = |s: &str| self.entries.get(s).is_some_and(|e| e.agent_live());
-        if crate::roles::of(&self.home, label).1 || !read_only {
+        if !read_only {
             let free = ledger.writer_free(cwd, live);
             if let Err(e) = free {
                 self.writer_refused(&task.place, &e);

@@ -353,6 +353,8 @@ fn codex_config_overrides_reach_bypass() {
         &["-c", "\"approval_policy\"=never"],
         &["-c", "\"approval\\u005fpolicy\"=\"never\""],
         &["-c", "profiles.x.\"sandbox_mode\"='danger-full-access'"],
+        // O2-03 audit HIGH-2: `split_once` cuts inside the quoted key; a key that is no TOML key fails closed.
+        &["-c", "profiles.\"a=b\".approval_policy=never"],
     ] {
         assert!(reaches(args), "{args:?}");
     }
@@ -11051,6 +11053,7 @@ fn approved_arguments_reach_owner_starts_only() {
 mod advance_start_tests; // ticket 1081 part B security round
 mod agent_turn_tests; // VC1 part A: the canary's own turn
 mod budget_tests; // a goal run's and a day's budget
+mod caps_mode_tests; // ORCH-2 K3 step 5 inside a session: a mode change meets the ceiling
 mod codex_start_gate_tests; // the mark of a Codex start whose launch read no config
 mod compaction_tests; // a compaction is no prompt
 mod copy_tests; // a turn copies no history (send log, replayed hook ids)

@@ -1,4 +1,5 @@
 //! Bounded current-screen VT reader; scrollback never supplies a fresh decision.
+use super::start::{START_LABELS, START_NO, start_rows};
 use crate::{
     api::AgentKind,
     queue::{Choice, Kind},
@@ -949,18 +950,6 @@ pub fn cut_off(text: &str) -> bool {
         .contains(CUT_OFF)
 }
 
-/// Claude's unnumbered "No" option rows in start questions: folder trust ("No, exit") and Claude 2.1.337's `--add-dir`
-/// question ("No, start without it").
-const START_NO: [&str; 2] = ["No, exit", "No, start without it"];
-/// The unnumbered rows of the start questions: Claude's (`start_rows`), and Codex's trust list without numbers.
-const START_LABELS: [&str; 6] = [
-    "No, exit",
-    "No, start without it",
-    crate::queue::TRUST_YES,
-    "Yes, add it",
-    "Trust and continue",
-    "Quit",
-];
 /// Ticket 1192: a start question is the live screen only when its own rows end it: below its last block of option rows
 /// come only key-footer rows, and that block has at least two rows, one led by the cursor (Codex's `›` too). A diff row
 /// starts with its line number, so it is never an option row; an agent at work ends the screen with its own footer and
@@ -985,12 +974,15 @@ fn live_start(text: &str) -> bool {
         !l.contains("esc to interrupt")
             && (l.contains("enter to confirm")
                 || l.contains("esc")
-                    && ["cancel", "exit", "quit", "enter"]
+                    && ["cancel", "exit", "quit", "enter", "disable"]
                         .iter()
                         .any(|w| l.contains(w)))
     };
     let option = |l: &&str| {
-        l.starts_with(CHOICE_MARKS) || choice_row(l).is_some() || START_LABELS.contains(l)
+        l.starts_with(CHOICE_MARKS)
+            || choice_row(l).is_some()
+            || START_NO.contains(l)
+            || START_LABELS.contains(l)
     };
     let end = rows.iter().rposition(|l| !footer(l)).map_or(0, |i| i + 1);
     let start = rows[..end]
@@ -998,22 +990,6 @@ fn live_start(text: &str) -> bool {
         .rposition(|l| !option(l))
         .map_or(0, |i| i + 1);
     end - start >= 2 && rows[start..end].iter().any(|l| l.starts_with(CHOICE_MARKS))
-}
-
-/// w25-s: a start question's own option rows ("No, exit" and its Yes row), each a whole row: a narrow window wraps the
-/// question past the terminal's rows and its heading scrolls off the top, while these rows stay at the bottom.
-fn start_rows(text: &str) -> bool {
-    let rows: Vec<&str> = text
-        .lines()
-        .map(|l| {
-            l.trim_start_matches(|c: char| !c.is_alphanumeric())
-                .trim_end()
-        })
-        .collect();
-    rows.iter().any(|r| START_NO.contains(r))
-        && rows
-            .iter()
-            .any(|r| *r == "Yes, I trust this folder" || *r == "Yes, add it")
 }
 
 /// A start dialog other than folder trust that waits for the user before the session starts: Claude's theme picker,

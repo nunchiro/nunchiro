@@ -1,0 +1,45 @@
+/* BRD-2: Board drag physics — lifted real-sized card preview, smooth 170ms ease-out landing, and reduced-motion guards.
+   `.bghost` handles floating lift positioning and shadow; its inner `.bcard` reuses board.css `.bcard` styling directly. */
+.bdrag .bghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  margin: 0;
+  padding: 0;
+  max-width: none;
+  border-radius: var(--r-8);
+  background: transparent;
+  box-shadow: var(--shadow-float);
+  overflow: hidden;
+  text-overflow: clip;
+  white-space: normal;
+  pointer-events: none;
+  transform-origin: center center;
+  transform: translate3d(var(--drag-x, 0px), var(--drag-y, 0px), 0) scale(1.02) rotate(0.6deg);
+  will-change: transform;
+}
+
+.bdrag .bghost > .bcard {
+  box-sizing: border-box;
+  border-color: var(--faint, var(--line));
+  box-shadow: none;
+  pointer-events: none;
+}
+
+/* Smooth card landing after pointer drop (~170ms ease-out FLIP). */
+.bcols .bcards > li[data-landing='true'] {
+  position: relative;
+  z-index: 30;
+  transition: transform 170ms var(--ease-out);
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bdrag .bghost {
+    transform: translate3d(var(--drag-x, 0px), var(--drag-y, 0px), 0);
+  }
+
+  .bcols .bcards > li[data-landing='true'] {
+    transition: none;
+  }
+}

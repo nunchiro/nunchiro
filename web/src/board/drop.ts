@@ -44,3 +44,44 @@ export function dropIndexForPointer(cardCenterYs: readonly number[], pointerY: n
   }
   return index;
 }
+
+/** BRD-2: horizontal edge auto-scroll hot-zone width (px) inside the board scroll viewport. */
+export const EDGE_SCROLL_ZONE = 64;
+const EDGE_SCROLL_OUTER_SLOP = 24;
+const EDGE_SCROLL_MIN_SPEED = 180;
+const EDGE_SCROLL_MAX_SPEED = 720;
+
+export interface ViewportBox {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+/**
+ * Horizontal auto-scroll speed (px/s) while dragging near the left/right edges of `.bcols`.
+ * Returns 0 when outside the 64px edge zone, vertically outside the viewport, or already at the scroll bound.
+ */
+export function edgeScrollVelocity(
+  pointerX: number,
+  pointerY: number,
+  box: ViewportBox,
+  scrollLeft: number,
+  maxScrollLeft: number,
+  zone = EDGE_SCROLL_ZONE,
+): number {
+  if (maxScrollLeft <= 0 || pointerY < box.top || pointerY > box.bottom) return 0;
+  const distLeft = pointerX - box.left;
+  if (distLeft < zone && distLeft >= -EDGE_SCROLL_OUTER_SLOP) {
+    if (scrollLeft <= 0) return 0;
+    const ratio = Math.min(1, Math.max(0, (zone - Math.max(0, distLeft)) / zone));
+    return -(EDGE_SCROLL_MIN_SPEED + ratio * (EDGE_SCROLL_MAX_SPEED - EDGE_SCROLL_MIN_SPEED));
+  }
+  const distRight = box.right - pointerX;
+  if (distRight < zone && distRight >= -EDGE_SCROLL_OUTER_SLOP) {
+    if (scrollLeft >= maxScrollLeft - 0.5) return 0;
+    const ratio = Math.min(1, Math.max(0, (zone - Math.max(0, distRight)) / zone));
+    return EDGE_SCROLL_MIN_SPEED + ratio * (EDGE_SCROLL_MAX_SPEED - EDGE_SCROLL_MIN_SPEED);
+  }
+  return 0;
+}

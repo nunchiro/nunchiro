@@ -82,7 +82,7 @@ export const ko = {
   "board.item.actor.coordinator": "조정자",
   "board.item.actor.none": "없음",
   "board.item.status.needs_you": "결정 필요",
-  "board.item.status.waiting": "대기",
+  "board.item.status.waiting": "대기 중",
   "board.item.status.working": "작업 중",
   "board.item.status.review": "검토",
   "board.item.status.planned": "예정",

@@ -934,3 +934,87 @@ fn board_derive_and_task_show_agree_on_dropped_blocker_and_waiting() {
 
     let _ = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn sf_a_manual_item_board_task_put_attaches_session_and_close_write_skips_code_items() {
+    let home = temp_home("sfa-o208-wire");
+    let proj = home.join("proj");
+    let ledger = Ledger::open(&home);
+    let (manual_item, _) = ledger
+        .make(&proj, None, "Pure ledger manual item", &[], false, 1)
+        .unwrap();
+    let sessions = vec![make_session("w1", "codex-1", &proj, true, false)];
+
+    let before = snap(&home, &sessions, &[]);
+    assert_eq!(find_card(&before, &manual_item.id)["source"], "item");
+    assert_eq!(find_card(&before, &manual_item.id)["is_code_item"], false);
+
+    // SF-A: Owner Start session attaches a live session onto a pure ledger manual item via BoardTaskPut.
+    serve(
+        &home,
+        &sessions,
+        Writer::Owner,
+        Request::BoardTaskPut {
+            id: manual_item.id.clone(),
+            group: None,
+            reference: None,
+            receipt: None,
+            waits_on: None,
+            attachments: Some(vec![board::Attachment {
+                session_id: "w1".into(),
+                role: "worker".into(),
+            }]),
+        },
+    )
+    .unwrap();
+
+    let after = snap(&home, &sessions, &[]);
+    let card = find_card(&after, &manual_item.id);
+    assert_eq!(card["is_code_item"], true);
+    assert_eq!(card["session_id"], "w1");
+    assert!(
+        !after
+            .cards
+            .iter()
+            .any(|c| c["source"] == "session" && c["id"] == "w1"),
+        "attached session must deduplicate onto its promoted item card"
+    );
+
+    // O2-08 close_write integration: agent BoardDone / BoardMove on a code item returns Ok(None)
+    // so guard_board_close never closes the ledger item before serve refuses with CODE_ITEM_MOVE_REFUSED.
+    let cw_done = board::rights::close_write(
+        &home,
+        &sessions,
+        "w1",
+        &Request::BoardDone {
+            id: manual_item.id.clone(),
+            receipt: Some(Receipt {
+                sha: "abc".into(),
+                command: "cargo test".into(),
+                result: "ok".into(),
+            }),
+        },
+    )
+    .unwrap();
+    assert!(
+        cw_done.is_none(),
+        "code-item BoardDone must skip close_write"
+    );
+    let cw_move = board::rights::close_write(
+        &home,
+        &sessions,
+        "w1",
+        &Request::BoardMove {
+            source: board::Source::Item,
+            id: manual_item.id.clone(),
+            column: "done".into(),
+        },
+    )
+    .unwrap();
+    assert!(
+        cw_move.is_none(),
+        "code-item BoardMove must skip close_write"
+    );
+
+    let _ = fs::remove_dir_all(&home);
+}

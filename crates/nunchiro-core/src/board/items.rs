@@ -1,14 +1,14 @@
 //! ORCH-2 O2-07: Work Item (`Source::Item`) board projection, §3.3 derived status priority table,
 //! code-item `Pin` vs manual-item stored `column`, manual-card migration (§5.3), and item history/undo.
 use super::{
-    Change, ChangeKind, Column, HISTORY, Receipt, State, is_done, persistence, session_state,
-    state_column,
+    Attachment, Change, ChangeKind, Column, HISTORY, Receipt, State, is_done, persistence,
+    session_state, state_column,
 };
 use crate::api::{Session, SessionState};
 use crate::ledger::{
-    Closed, CustodyHolder, DeriveFacts, ItemReceipt, Ledger, Link, ManualItemSync, Pin, PrSeen,
-    ReceiptBy, SignalOutcome, Task, WaitOn, blockers, derive_item_status, items_enabled,
-    parse_ref_link, workers,
+    Closed, CustodyHolder, DeriveFacts, ItemReceipt, Ledger, Link, ManualItemSync, Pin, ReceiptBy,
+    SignalOutcome, Task, WaitOn, blockers, derive_item_status, items_enabled, parse_ref_link,
+    workers,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -358,18 +358,23 @@ pub(super) fn sync_manual_move(
 }
 
 /// Syncs explicit `BoardTaskPut` fields on a manual card into its ledger manual item (if present).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn sync_manual_task_put(
     home: &Path,
+    sessions: &[Session],
     id: &str,
     reference: Option<String>,
     waits_on: Option<Vec<String>>,
     receipt: Option<Option<Receipt>>,
+    attachments: Option<Vec<Attachment>>,
     updated_at: u64,
-) {
+) -> bool {
     if !items_enabled(home) {
-        return;
+        return false;
     }
+    let mut found = false;
     let _ = Ledger::open(home).sync_manual_edit(id, |t| {
+        found = true;
         if let Some(after) = waits_on {
             t.after = after;
         }
@@ -387,8 +392,38 @@ pub(super) fn sync_manual_task_put(
         {
             let _ = t.add_link(link);
         }
+        if let Some(atts) = attachments {
+            for att in atts {
+                if t.seats.iter().any(|s| s.session == att.session_id) {
+                    continue;
+                }
+                let live = sessions.iter().find(|s| s.id == att.session_id);
+                let name = live
+                    .map(|s| s.label.clone())
+                    .filter(|l| !l.trim().is_empty())
+                    .unwrap_or_else(|| att.session_id.clone());
+                t.seats.push(crate::ledger::Seat {
+                    session: att.session_id,
+                    name,
+                    role: att.role,
+                    writes: true,
+                    briefed: false,
+                    worktree: live.map(|s| s.project.clone()),
+                    at: updated_at,
+                    bot: None,
+                    family: None,
+                    kind: live.map(|s| s.kind),
+                    follows: None,
+                    briefed_by: Some(crate::ledger::BriefBy::Owner),
+                    keep_open: false,
+                });
+                t.ever_code = true;
+            }
+            t.bump_seq();
+        }
         t.updated = updated_at.max(t.updated);
     });
+    found
 }
 
 /// Syncs an explicit `BoardUndo` on a manual card back into its ledger manual item (if present).
@@ -791,6 +826,11 @@ fn item_events(task: &Task) -> Vec<Value> {
             "text": "start breaker open after consecutive failures",
         }));
     }
+    for ev in &task.history {
+        events.push(json!({
+            "at": ev.at, "kind": ev.kind, "actor": "nunchiro", "text": ev.note,
+        }));
+    }
     events.sort_by_key(|e| e["at"].as_u64().unwrap_or(0));
     events
 }
@@ -803,44 +843,21 @@ fn open_work_summary(
     if task.closed.is_some() {
         return vec![];
     }
-    let mut out = Vec::new();
-    for w in collapsed {
-        if w.state.is_live() {
-            let state = match w.state {
-                crate::ledger::WorkerState::Working => "working",
-                _ => "unknown",
-            };
-            out.push(format!("worker {} ({state})", w.current));
-        }
-    }
-    for l in &task.links {
-        if let Link::Pr { number, seen, .. } = l
-            && matches!(seen, PrSeen::Open | PrSeen::Draft | PrSeen::Unknown)
-        {
-            let word = match seen {
-                PrSeen::Open => "open",
-                PrSeen::Draft => "draft",
-                _ => "unknown",
-            };
-            out.push(format!("PR #{number} ({word})"));
-        }
-    }
-    if let Some(w) = &task.wait {
-        out.push(format!("wait: {}", w.note));
-    }
-    if task.ask.is_some() {
-        out.push("open owner ask".into());
-    }
-    if task.watch.breaker_open {
-        out.push("breaker open".into());
-    }
-    for child in all
+    let open_children = all
         .iter()
         .filter(|c| c.closed.is_none() && c.parent.as_deref() == Some(task.id.as_str()))
-    {
-        out.push(format!("child {}", child.id));
-    }
-    out
+        .map(|c| c.id.clone())
+        .collect();
+    let facts = crate::ledger::close::Facts {
+        workers: collapsed.to_vec(),
+        open_children,
+        ignore_unmerged: true,
+        ..Default::default()
+    };
+    crate::ledger::close::open_work(task, &facts)
+        .iter()
+        .map(crate::ledger::close::blocker_summary)
+        .collect()
 }
 
 /// Moves a Work Item (`Source::Item`) or updates its code-item `Pin` / owner close (§3.3).

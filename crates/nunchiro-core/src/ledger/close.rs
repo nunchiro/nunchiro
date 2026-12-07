@@ -930,13 +930,18 @@ pub(super) fn find_task_for_board_card(
     card: &serde_json::Value,
 ) -> Option<String> {
     let tasks = ledger.list().ok()?;
-    // MF-1: a card id names a ledger item only in the card's own project, never an item of another place.
+    // MF-1 + O2-07: a card id names a ledger item only in the card's own project, never an item of another place.
+    // For an unpromoted legacy `"manual"` card mirrored into the ledger, prefer any linked code task (`card["task"]`
+    // or an attached session's task) over the unpromoted manual mirror so K9 never misses open work on the linked task.
     let card_id = card["id"].as_str()?;
     let project = card["project"].as_str().map(Path::new);
-    if let Some(t) = tasks
-        .iter()
-        .find(|t| t.closed.is_none() && t.id == card_id && project == Some(t.place.as_path()))
-    {
+    let is_item_card = card["source"] == "item";
+    if let Some(t) = tasks.iter().find(|t| {
+        t.closed.is_none()
+            && t.id == card_id
+            && project == Some(t.place.as_path())
+            && (is_item_card || t.is_code_item())
+    }) {
         return Some(t.id.clone());
     }
     // R2-NIT-2: the task the board names for the card (by its attached sessions), before its `session_id`: a lead's
@@ -959,7 +964,7 @@ pub(super) fn find_task_for_board_card(
         linked_sessions.push(sid);
     }
     // R2-NIT-2: and only a task of the card's own place, as for its id above.
-    linked_sessions.iter().find_map(|sid| {
+    if let Some(id) = linked_sessions.iter().find_map(|sid| {
         tasks
             .iter()
             .find(|t| {
@@ -968,5 +973,12 @@ pub(super) fn find_task_for_board_card(
                     && t.seats.iter().any(|s| s.session == *sid)
             })
             .map(|t| t.id.clone())
-    })
+    }) {
+        return Some(id);
+    }
+    // Finally, fall back to an unpromoted manual item with the card's own id when no linked code task exists.
+    tasks
+        .iter()
+        .find(|t| t.closed.is_none() && t.id == card_id && project == Some(t.place.as_path()))
+        .map(|t| t.id.clone())
 }

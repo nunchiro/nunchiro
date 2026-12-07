@@ -568,6 +568,7 @@ fn delete_manual(home: &Path, disk: &mut persistence::Disk, id: &str) -> Result<
     disk.deleted.drain(..over);
     if let Some(meta) = disk.item_meta.get_mut(id) {
         meta.migrated = false;
+        meta.undo = None;
     }
     if crate::ledger::items_enabled(home) {
         let _ = crate::ledger::Ledger::open(home).remove_manual_item(id);
@@ -695,6 +696,23 @@ fn apply_task(
             let ref_sync = reference.clone();
             let waits_sync = waits_on.clone();
             let receipt_sync = receipt.clone();
+            let attachments_sync = attachments.clone();
+            if !disk.manual.iter().any(|c| c.id == id) {
+                let updated = crate::queue::now_ms();
+                if items::sync_manual_task_put(
+                    home,
+                    sessions,
+                    &id,
+                    ref_sync,
+                    waits_sync,
+                    receipt_sync,
+                    attachments_sync,
+                    updated,
+                ) {
+                    return Ok(());
+                }
+                return Err("manual card not found".into());
+            }
             let card = manual_mut(disk, &id)?;
             let before = card.clone();
             if let Some(group) = group {
@@ -715,7 +733,16 @@ fn apply_task(
             validate_task(card)?;
             commit(card, before, actor)?;
             let updated_at = card.updated_at;
-            items::sync_manual_task_put(home, &id, ref_sync, waits_sync, receipt_sync, updated_at);
+            items::sync_manual_task_put(
+                home,
+                sessions,
+                &id,
+                ref_sync,
+                waits_sync,
+                receipt_sync,
+                None,
+                updated_at,
+            );
         }
         BoardTaskRequest::BoardUndo { id } => {
             apply_undo(home, disk, sessions, id, actor, merging)?;

@@ -61,13 +61,11 @@ pub enum Lifetime {
     EndWithApp,
 }
 
-/// Ticket 250: the feature ids an absorb ticket has shipped a core reader for. A support bundle (`nunchiro diagnose`)
-/// keeps a `features` entry only under one of these keys; add the id here with the reader.
+/// Feature ids with a core reader; `nunchiro diagnose` keeps `features` entries under these keys.
 pub const KNOWN_FEATURES: &[&str] = &[
-    "git.branch_prefix", // v25f: read at worktree create
-    "git.auto_pull",     // ticket 335: read by auto_pull.rs
-    // Needs 225 (codex_reset.rs): the flags of Codex reset tickets; the agent mode and the weekly cap are not flags.
-    "usage.codex_resets",
+    "git.branch_prefix",  // v25f: read at worktree create
+    "git.auto_pull",      // ticket 335: read by auto_pull.rs
+    "usage.codex_resets", // Needs 225 (codex_reset.rs)
     "usage.codex_reset_weekly_only",
     "usage.codex_reset_keep_last",
     "usage.codex_reset_expiring",

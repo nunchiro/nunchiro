@@ -258,6 +258,11 @@ impl Client {
         config: &str,
         value: &str,
     ) -> Result<(), String> {
+        // ORCH-2 K3 step 5: the core starts an ACP agent with no permission flag (`caps` claims only Ask for it), so
+        // no mode option above Ask goes out from here.
+        if crate::caps::is_acp_mode_config_id(config) {
+            crate::caps::check_acp_mode_option(crate::api::PermissionChoice::Ask, value)?;
+        }
         let id = self.next;
         self.next += 1;
         self.setting.store(id, Ordering::SeqCst);

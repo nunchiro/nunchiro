@@ -14,7 +14,7 @@ use std::{
 pub(crate) const FEATURE_KEY: &str = "agents.permission";
 pub(crate) const ALLOW_SKIP: &str = "--allow-dangerously-skip-permissions";
 pub(crate) const START_IN_SKIP: &str = "--dangerously-skip-permissions";
-const CODEX_BYPASS: &str = "--dangerously-bypass-approvals-and-sandbox";
+pub(crate) const CODEX_BYPASS: &str = "--dangerously-bypass-approvals-and-sandbox";
 const SETTINGS_MAX: u64 = 1 << 20;
 
 #[cfg(test)]

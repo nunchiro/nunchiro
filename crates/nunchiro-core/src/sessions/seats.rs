@@ -61,20 +61,18 @@ impl Sessions {
         let Some(e) = self.entries.get(id) else {
             return false;
         };
-        let reviews = !crate::roles::of(&self.home, label).1;
         self.launched_read_only(id)
-            || reviews
-                && e.args.as_deref().is_some_and(|args| {
-                    crate::ledger::take_staffed(&task.id, label, e.meta.kind, args, now, by)
-                })
+            || e.args.as_deref().is_some_and(|args| {
+                crate::ledger::take_staffed(&task.id, label, e.meta.kind, args, now, by)
+            })
     }
-    /// Whether this session's launch held it to reading (`roles::launched_read_only`); a launch the core no longer
+    /// Whether this session's launch held it to reading (`caps::launched_read_only`); a launch the core no longer
     /// knows (a restored or resumed run) counts as one that writes.
     pub(crate) fn launched_read_only(&self, id: &str) -> bool {
         self.entries.get(id).is_some_and(|e| {
             e.args
                 .as_deref()
-                .is_some_and(|args| crate::roles::launched_read_only(e.meta.kind, args))
+                .is_some_and(|args| crate::caps::launched_read_only(e.meta.kind, args))
         })
     }
     pub(crate) fn seat_of(&self, teammate: &str) -> Option<String> {

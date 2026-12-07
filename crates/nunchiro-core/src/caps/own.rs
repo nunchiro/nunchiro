@@ -1,0 +1,153 @@
+//! K3 step 1: what `Own` means for one agent, read from its own configuration. Every doubt reads as `Ask` (fail closed):
+//! a layer that is there but cannot be read (a dangling link, a folder, a FIFO, over 1 MiB, not UTF-8, malformed), a
+//! value this build does not know, and a Codex profile, which may carry its own policy. The files are fixed names
+//! under the folders given; nothing in a file names another file to read.
+use crate::api::{AgentKind, PermissionChoice};
+use serde_json::Value;
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+const SETTINGS_MAX: u64 = 1 << 20;
+const CLAUDE_MANAGED: [&str; 2] = [
+    "/Library/Application Support/ClaudeCode/managed-settings.json",
+    "/etc/claude-code/managed-settings.json",
+];
+
+/// `Own` for `kind` started in `cwd` on the account folder `config_dir` (none: the agent's own default folder). ACP
+/// agents and shells keep no permission the core can read: `Ask`.
+pub fn resolve_own(
+    kind: AgentKind,
+    config_dir: Option<&Path>,
+    cwd: Option<&Path>,
+) -> PermissionChoice {
+    let config = crate::accounts::config_home(kind, config_dir);
+    let managed = CLAUDE_MANAGED.map(PathBuf::from);
+    own_from(kind, &managed, config.as_deref(), cwd)
+}
+
+/// `resolve_own` with the managed Claude layers given, so a test never reads the machine's own.
+pub(super) fn own_from(
+    kind: AgentKind,
+    managed: &[PathBuf],
+    config: Option<&Path>,
+    cwd: Option<&Path>,
+) -> PermissionChoice {
+    match kind {
+        AgentKind::Claude => {
+            // Claude's order, highest first: managed, its cached remote copy, the folder's local file, the folder's,
+            // the user's (or the account's).
+            let mut files = managed.to_vec();
+            files.extend(config.map(|c| c.join("remote-settings.json")));
+            files.extend(cwd.map(|c| c.join(".claude/settings.local.json")));
+            files.extend(cwd.map(|c| c.join(".claude/settings.json")));
+            files.extend(config.map(|c| c.join("settings.json")));
+            claude(&files)
+        }
+        AgentKind::Codex => {
+            // The project's file before the user's: the first layer that sets a key decides it.
+            let mut files: Vec<PathBuf> = cwd
+                .map(|c| c.join(".codex/config.toml"))
+                .into_iter()
+                .collect();
+            files.extend(config.map(|c| c.join("config.toml")));
+            codex(&files)
+        }
+        AgentKind::Acp | AgentKind::Shell => PermissionChoice::Ask,
+    }
+}
+
+/// One layer: `Ok(None)` when nothing is at `file`; `Err` when something is there that cannot be read, since that
+/// layer may be the one that decides. A link is followed, as the agent follows it (a dotfiles folder).
+fn layer(file: &Path) -> Result<Option<Vec<u8>>, ()> {
+    match fs::symlink_metadata(file) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(()),
+        Ok(_) => {}
+    }
+    let meta = fs::metadata(file).map_err(drop)?;
+    if !meta.is_file() || meta.len() > SETTINGS_MAX {
+        return Err(());
+    }
+    let handle = crate::store::open_regular_following(file).map_err(drop)?;
+    crate::store::read_capped(handle, SETTINGS_MAX)
+        .map(Some)
+        .map_err(drop)
+}
+
+/// The highest layer that sets `permissions.defaultMode` decides.
+fn claude(files: &[PathBuf]) -> PermissionChoice {
+    use PermissionChoice::*;
+    for file in files {
+        let Ok(found) = layer(file) else {
+            return Ask;
+        };
+        let Some(bytes) = found else {
+            continue;
+        };
+        let Ok(settings) = serde_json::from_slice::<Value>(&bytes) else {
+            return Ask;
+        };
+        let mode = match settings.get("permissions") {
+            None | Some(Value::Null) => continue,
+            Some(Value::Object(p)) => p.get("defaultMode"),
+            Some(_) => return Ask,
+        };
+        return match mode.map(|m| (m.is_null(), m.as_str())) {
+            None | Some((true, _)) => continue,
+            Some((_, Some("acceptEdits"))) => AcceptEdits,
+            Some((_, Some("auto"))) => Auto,
+            Some((_, Some("bypassPermissions"))) => FullAccess,
+            // "default", "manual", "plan", "dontAsk" and any value this build does not know.
+            Some(_) => Ask,
+        };
+    }
+    Ask
+}
+
+/// Codex's approvals, sandbox and reviewer, each from the first layer that sets it.
+fn codex(files: &[PathBuf]) -> PermissionChoice {
+    let mut keys: [Option<String>; 3] = Default::default();
+    for file in files {
+        let Ok(found) = layer(file) else {
+            return PermissionChoice::Ask;
+        };
+        let Some(bytes) = found else {
+            continue;
+        };
+        let Some(table) = String::from_utf8(bytes)
+            .ok()
+            .and_then(|text| text.parse::<toml::Table>().ok())
+        else {
+            return PermissionChoice::Ask;
+        };
+        // A profile, or a permission set by name, may redirect the keys read here.
+        if ["profile", "default_permissions", "permissions"]
+            .iter()
+            .any(|k| table.contains_key(*k))
+        {
+            return PermissionChoice::Ask;
+        }
+        for (slot, key) in
+            keys.iter_mut()
+                .zip(["approval_policy", "sandbox_mode", "approvals_reviewer"])
+        {
+            match table.get(key) {
+                None => {}
+                Some(toml::Value::String(v)) => {
+                    slot.get_or_insert_with(|| v.clone());
+                }
+                Some(_) => return PermissionChoice::Ask,
+            }
+        }
+    }
+    let [approval, sandbox, reviewer] = keys.each_ref().map(Option::as_deref);
+    match (approval, sandbox, reviewer) {
+        (Some("never"), Some("danger-full-access"), _) => PermissionChoice::FullAccess,
+        (_, _, Some("agent")) | (Some("never"), Some("workspace-write"), _) => {
+            PermissionChoice::Auto
+        }
+        _ => PermissionChoice::Ask,
+    }
+}

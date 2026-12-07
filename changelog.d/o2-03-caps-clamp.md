@@ -1,0 +1,2 @@
+- New `nunchiro task seats ask|edits|auto`: a place's seats can now run in auto mode. A seat never gets more than the session that starts it, never full access through `auto`, and never a skip or bypass flag below full access. New places still start at `ask`.
+- A seat whose name only starts with "review" no longer counts as read-only: only a read-only start makes a seat read-only, so such a seat now counts as the task's one writer.

@@ -223,7 +223,7 @@ pub(crate) fn act_start(home: &Path, kind: AgentKind, dir: &Path, label: &str) -
         project: dir.to_path_buf(),
         worktree: false,
         label: label.into(),
-        args: crate::ledger::seat_args(kind, true, false, crate::home_lock::in_home(home, dir)),
+        args: crate::ledger::seat_args(kind, true, "ask", crate::home_lock::in_home(home, dir)),
         model: None,
         effort: None,
         resume: None,

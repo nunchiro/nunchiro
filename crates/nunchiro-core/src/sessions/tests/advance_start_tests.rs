@@ -152,7 +152,16 @@ fn two_seats(
         .seat_on(&task.id, &builder, "Builder · tax", None, 1, &|_| true)
         .unwrap();
     ledger
-        .seat_on(&task.id, &reviewer, "Reviewer · tax", None, 1, &|_| true)
+        .seat_as(
+            &task.id,
+            &reviewer,
+            "Reviewer · tax",
+            None,
+            1,
+            &|_| true,
+            true,
+            None,
+        )
         .unwrap();
     let task = ledger
         .review(
@@ -573,7 +582,16 @@ fn seats_start_on_the_place_account_the_user_set() {
     drop(core);
     let ledger = Ledger::open(&home);
     let task = ledger
-        .seat_on(&task.id, &session.id, "Reviewer · tax", None, 2, &|_| true)
+        .seat_as(
+            &task.id,
+            &session.id,
+            "Reviewer · tax",
+            None,
+            2,
+            &|_| true,
+            true,
+            None,
+        )
         .unwrap();
     let view = crate::ledger::views(&registry, &home, vec![task.clone()])
         .unwrap()
@@ -1741,7 +1759,7 @@ fn the_other_family_reviewer_is_read_only_beside_a_live_writer() {
         panic!("no plan");
     };
     assert!(
-        crate::roles::launched_read_only(AgentKind::Claude, &session.args),
+        crate::caps::launched_read_only(AgentKind::Claude, &session.args),
         "the same-family fallback starts read-only: {session:?}"
     );
 }

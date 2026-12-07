@@ -490,6 +490,7 @@ pub enum SkipPermissions {
 }
 /// Ticket 362 (owner 11-09): an agent's stored permission for the sessions the owner starts. `Own` adds no flag and leaves
 /// the agent's own setting in charge. Stored by these names: never rename one.
+// No `Ord` or `PartialOrd`: `Own` has no rank, so order only through `caps::rank` after `caps::resolve`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]

@@ -413,6 +413,11 @@ impl Sessions {
         if meta.kind != AgentKind::Claude {
             return Err("only Claude sessions have a live permission-mode cycle".into());
         }
+        // ORCH-2 K3 step 5: a session the core or another session started stays under its place's ceiling.
+        if meta.parent.is_some() || meta.no_mcp {
+            let place = crate::ledger::Ledger::open(&self.home).place(&meta.project);
+            crate::caps::check_claude_mode_switch(crate::caps::ceiling(&place.seats), mode)?;
+        }
         if self.entry(id)?.walk.is_some() {
             return Err("a mode change is already running for this session".into());
         }

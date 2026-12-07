@@ -45,33 +45,6 @@ pub struct Roles {
     file: PathBuf,
 }
 
-/// The launch args `task staff` gives a role that does not write: Claude without its edit tools, first, so a launch
-/// with them counts as read-only (`launched_read_only`), whatever its name says. Codex gets none: a Codex seat is
-/// read-only by its role only, when the core staffed it (`ledger::take_staffed`).
-/// shortcut: what a read-only seat does with its shell (Claude's, and all of a staffed Codex's) is its brief's word,
-/// not enforced; upgrade to a read-only sandbox that still reaches the core when seats must be held to it.
-pub fn read_only_args(kind: AgentKind) -> Vec<String> {
-    match kind {
-        AgentKind::Claude => vec!["--disallowedTools".into(), CLAUDE_EDIT_TOOLS.into()],
-        _ => vec![],
-    }
-}
-const CLAUDE_EDIT_TOOLS: &str = "Edit,Write,MultiEdit,NotebookEdit";
-
-/// Whether a launch of `kind` with `args` carries the read-only restriction (`read_only_args`) as its first two
-/// arguments: later ones may be text after a `--` that Claude never reads as its options.
-pub fn launched_read_only(kind: AgentKind, args: &[String]) -> bool {
-    match (kind, args) {
-        (AgentKind::Claude, [flag, tools, ..]) => {
-            flag == "--disallowedTools"
-                && CLAUDE_EDIT_TOOLS
-                    .split(',')
-                    .all(|t| tools.split([',', ' ']).any(|x| x.trim() == t))
-        }
-        _ => false,
-    }
-}
-
 /// The roles every user has with no setup.
 pub fn defaults() -> Vec<Role> {
     vec![
@@ -257,20 +230,14 @@ pub fn seat_name(role: &str, task: &str) -> String {
     format!("{role} · {}…", head.trim_end())
 }
 
-/// The role a session's name says, and whether it writes: "<Role> · <task>" for a role the user has; else the older
-/// rule (a name that starts with `review` reviews, any other agent builds), so a lead that names its sessions the
-/// guide's old way still gets one writer and a reviewer.
-pub fn of(home: &Path, name: &str) -> (String, bool) {
-    if let Some((role, _)) = name.split_once('·')
-        && let Some(role) = Roles::open(home).get(role)
-    {
-        return (role.name.to_lowercase(), role.writes);
-    }
-    if name.trim().to_lowercase().starts_with("review") {
-        ("reviewer".into(), false)
-    } else {
-        ("builder".into(), true)
-    }
+/// The role a session's name says, and whether that role writes: "<Role> · <task>" for a role the user has; None for
+/// any other name. For display only: ORCH-2 `t97`, a name never decides read-only by its words ("rev-1094-r2" was a
+/// writer, "review-fix" a reader). A seat is read-only only when its launch is (`caps::launched_read_only`) or the core
+/// staffed it so.
+pub fn of(home: &Path, name: &str) -> Option<(String, bool)> {
+    let (role, _) = name.split_once('·')?;
+    let role = Roles::open(home).get(role)?;
+    Some((role.name.to_lowercase(), role.writes))
 }
 
 /// `Request::Role`.
@@ -343,15 +310,22 @@ mod tests {
             [("Builder", true), ("Reviewer", false), ("Scout", false)]
         );
         assert!(!home.join("roles.json").exists(), "a read writes nothing");
-        // A seat's name says its role; an unknown word before the dot, or the guide's old names, fall back.
-        assert_eq!(of(&home, "Reviewer · tax"), ("reviewer".into(), false));
-        assert_eq!(of(&home, "builder · tax"), ("builder".into(), true));
-        assert_eq!(of(&home, "review-tax"), ("reviewer".into(), false));
-        assert_eq!(of(&home, "lane-tax"), ("builder".into(), true));
+        // A seat's name says its role; an unknown word before the dot, or any other name, says none (`t97`).
         assert_eq!(
-            of(&home, "Frontend reviewer · header"),
-            ("builder".into(), true)
+            of(&home, "Reviewer · tax"),
+            Some(("reviewer".into(), false))
         );
+        assert_eq!(of(&home, "builder · tax"), Some(("builder".into(), true)));
+        for name in [
+            "review-tax",
+            "review-fix",
+            "Reviewer",
+            "rev-1094-r2",
+            "lane-tax",
+        ] {
+            assert_eq!(of(&home, name), None, "{name}");
+        }
+        assert_eq!(of(&home, "Frontend reviewer · header"), None);
         assert_eq!(
             seat_name("Reviewer", " Tax in integer cents "),
             "Reviewer · Tax in integer cents"
@@ -383,7 +357,7 @@ mod tests {
         );
         assert_eq!(
             of(&home, "Frontend reviewer · header"),
-            ("frontend reviewer".into(), false)
+            Some(("frontend reviewer".into(), false))
         );
         // The same name again replaces; a shell, a name with the seat separator, and an empty job are refused.
         assert_eq!(roles.save(new.clone()).unwrap().len(), 4);
@@ -441,7 +415,10 @@ mod tests {
             (reviewer.model, reviewer.effort, reviewer.writes),
             (None, None, false)
         );
-        assert_eq!(of(&home, "Reviewer · tax"), ("reviewer".into(), false));
+        assert_eq!(
+            of(&home, "Reviewer · tax"),
+            Some(("reviewer".into(), false))
+        );
         assert!(roles.remove("builder").is_err());
         assert_eq!(roles.save(defaults()[0].clone()).unwrap().len(), 3);
     }

@@ -18,6 +18,7 @@ nunchiro task learn \"<a lesson in one line>\" [--cites <file>] [--task <id>]\n\
 nunchiro task ask-merge <id> (asks the user on a card; needs a passed review of the committed files)\n\
 nunchiro task done <id> | drop <id>\n\
 nunchiro task package <id> quote \"<words, exactly>\" --who \"<who said it>\" --when \"<when>\" [--image <attached image>]... | unquote <n> | background \"<your text>\" | see \"<what the user will see>\" | shown <n> | approve <n> | link <path or URL> --kind mockup|doc|code|url [--approved] | unlink <n> (the lead or the user: the task's work package; a quote is never edited, only removed and added)\n\
+nunchiro task seats ask|edits|auto --project DIR (the user's choice for a place: what its seats may do without asking; auto never reaches full access; new places start at ask)\n\
 nunchiro task auto on|off --project DIR (the user's choice for a place: the core nudges stalled seats, wakes the lead, starts Reviewers)\n\
 nunchiro task account <label>|own --project DIR (the user's choice for a place: the agent account its seats start on, staffed and auto-started alike; own is the lead's own)\n\
 nunchiro task merge-ask on|off --project DIR (the user's choice for a place: a merge card before task work merges into the coordinator's working branch; off by default; the default branch follows main-ask)\n\
@@ -75,6 +76,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     // `nunchiro task merge` refused by its permission classifier as a destructive action. The old word still works.
     let mut operation = match args.first().ok_or(USAGE)?.as_str() {
         "ask-merge" => "merge".to_string(),
+        "seats" => "grant".to_string(), // ORCH-2: `task seats ask|edits|auto`; the older word still works
         other => other.to_string(),
     };
     let (mut id, mut text, mut accept, mut project, mut path, mut session) =
@@ -355,6 +357,7 @@ fn format_tasks_reply(
     if let Some(place) = place {
         let seats = match place.seats.as_str() {
             "edits" => "may edit files without asking; commands ask the user",
+            "auto" => "run in auto mode (never full access); outward actions ask the user",
             _ => "ask the user before each edit and command",
         };
         // Ticket 1081: whether the core nudges stalled seats and tells the lead what waits.

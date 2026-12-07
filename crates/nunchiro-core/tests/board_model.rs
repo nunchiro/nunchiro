@@ -660,9 +660,11 @@ fn v5_8_a_task_waiting_for_its_merge_is_in_needs_decision() {
     let ledger = nunchiro_core::ledger::Ledger::open(&home.0);
     let seated = |title: &str, seats: &[(&str, &str)]| {
         let (task, _) = ledger.make(&home.0, None, title, &[], false, 1).unwrap();
+        // A reviewer starts read-only: only its launch, never its name, makes it so (`t97`).
         for (seat, role) in seats {
+            let read_only = role.starts_with("Reviewer");
             ledger
-                .seat_on(&task.id, seat, role, None, 1, &|_| true)
+                .seat_as(&task.id, seat, role, None, 1, &|_| true, read_only, None)
                 .unwrap();
         }
         ledger
@@ -676,7 +678,7 @@ fn v5_8_a_task_waiting_for_its_merge_is_in_needs_decision() {
         seated("Add slug", &[("w1", "Builder")]),
         seated(
             "Greet in greet.py",
-            &[("w2", "Builder"), ("r2", "Reviewer")],
+            &[("w2", "Builder"), ("r2", "Reviewer · greet")],
         ),
     );
     let (ours, other) = (home.add("Add slug"), home.add("Other"));

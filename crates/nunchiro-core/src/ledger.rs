@@ -390,9 +390,10 @@ impl Ledger {
         if way.is_some_and(|w| !["solo", "team", "strict"].contains(&w)) {
             return Err("the way of working is solo, team or strict".into());
         }
-        if seats.is_some_and(|s| !["ask", "edits"].contains(&s)) {
+        // ORCH-2 decision 1: `auto` is a value now; the default stays `ask` until Phase 3.
+        if seats.is_some_and(|s| !["ask", "edits", "auto"].contains(&s)) {
             return Err(
-                "seats either ask before each edit (ask) or edit without asking (edits)".into(),
+                "seats ask before each edit (ask), edit without asking (edits) or run in auto mode (auto)".into(),
             );
         }
         self.change(|s| {
@@ -752,8 +753,8 @@ impl Ledger {
             .map(Some)
     }
 
-    /// Records a seat on a named task (`worktree` absent: a task that uses none).
-    /// The name alone decides whether it writes: for a seat whose launch is read-only (`seat_as`).
+    /// Records a seat that writes on a named task (`worktree` absent: a task that uses none): a start with no launch to
+    /// read is a writer, whatever its name (`t97`). A read-only seat is recorded by `seat_as`.
     pub fn seat_on(
         &self,
         id: &str,
@@ -763,12 +764,13 @@ impl Ledger {
         now: u64,
         live: &dyn Fn(&str) -> bool,
     ) -> Result<Task, String> {
-        self.seat_as(id, session, name, worktree, now, live, true, None)
+        self.seat_as(id, session, name, worktree, now, live, false, None)
     }
 
-    /// Records a seat on a named task. Its name says its role ("Reviewer · tax", by the user's roles), but a seat
-    /// counts as read-only only when its launch is (`read_only`, `roles::launched_read_only`): a name never dodges
-    /// one writer per task. `known`: the bot and model family the core knows the session as (`Sessions::seat_bot`).
+    /// Records a seat on a named task. Only its launch decides whether it writes (`read_only`,
+    /// `caps::launched_read_only`): a name never makes a seat read-only nor dodges one writer per task (`t97`). The name
+    /// gives its role's display name when it is a role of the user's that does as the launch does. `known`: the bot and
+    /// model family the core knows the session as (`Sessions::seat_bot`).
     #[allow(clippy::too_many_arguments)]
     pub fn seat_as(
         &self,
@@ -781,8 +783,13 @@ impl Ledger {
         read_only: bool,
         known: Option<(Option<String>, String)>,
     ) -> Result<Task, String> {
-        let (role, writes) = crate::roles::of(self.file.parent().unwrap_or(Path::new("")), name);
-        let writes = writes || !read_only;
+        let writes = !read_only;
+        let role = crate::roles::of(self.file.parent().unwrap_or(Path::new("")), name)
+            .filter(|(_, w)| *w == writes)
+            .map_or_else(
+                || if writes { "builder" } else { "reviewer" }.into(),
+                |(r, _)| r,
+            );
         self.change_then(
             |s| {
                 // A session sits on one open task; a closed task keeps its seats (its record: `team::track`).

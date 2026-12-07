@@ -93,7 +93,8 @@ fn argv(
             Some(prepared(core.launch_as(None, turn, false).unwrap()))
         }
         StaffedSeat { writes, edits } => {
-            let args = crate::ledger::seat_args(kind, writes, edits, false);
+            let seats = if edits { "edits" } else { "ask" };
+            let args = crate::ledger::seat_args(kind, writes, seats, false);
             Some(prepared(core.launch(start(&project, args))))
         }
         WidgetAct => {
@@ -290,7 +291,7 @@ fn an_internal_session_keeps_its_flags_on_every_relaunch() {
     };
     // A staffed seat that ran one turn: its conversation id is known and Claude's footer showed manual.
     let seat = |core: &mut Sessions, kind, account: Option<&str>| {
-        let args = crate::ledger::seat_args(kind, false, false, false);
+        let args = crate::ledger::seat_args(kind, false, "ask", false);
         let launch = core
             .launch(start(kind, args, None, account))
             .prepare()

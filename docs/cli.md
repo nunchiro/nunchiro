@@ -983,7 +983,13 @@ are now and they are committed. The answer arrives as a room message; a yes name
 ### `nunchiro task done`
 `nunchiro task done <id>` closes a task whose outcome the user accepted; `nunchiro task drop <id>` gives it up (its
 proposed lessons go with it). `nunchiro task way solo|team|strict --project DIR` and
-`nunchiro task grant ask|edits --project DIR` are the owner's choices for a place.
+`nunchiro task seats ask|edits|auto --project DIR` are the owner's choices for a place.
+
+### `nunchiro task seats ask|edits|auto`
+`nunchiro task seats ask|edits|auto --project DIR` (owner only; the older word `grant` still works) sets what a place's
+seats may do without asking: `ask` asks before each edit and command, `edits` edits files without asking while commands
+still ask, `auto` runs the seats in auto mode. A seat never gets more than the session that starts it, `auto` never
+reaches full access, and no seat below full access starts with a skip or bypass flag. A new place still starts at `ask`.
 
 ### `nunchiro task package`
 `nunchiro task package <id> quote "<words, exactly>" --who "<who said it>" --when "<when>" [--image <attached image>]... |

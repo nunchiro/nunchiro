@@ -181,11 +181,8 @@ fn one_writer_per_worktree_and_the_seat_follows_a_resume() {
     // A second builder while the first lives: refused with the words that name the first.
     let no = l.writer_free(&wt, |s| s == "s1").unwrap_err();
     assert!(no.contains("lane-tax") && no.contains("t1"), "{no}");
-    // A reviewer is a seat that does not write: it is never the second writer.
-    let t = l
-        .seat(&wt, "s2", "review-tax", 3, &|_| true)
-        .unwrap()
-        .unwrap();
+    // A reviewer is a seat whose launch does not write: it is never the second writer.
+    let t = reader(&l, &wt, "s2", "Reviewer · tax", 3, &|_| true).unwrap();
     assert_eq!(
         t.seats
             .iter()
@@ -194,18 +191,17 @@ fn one_writer_per_worktree_and_the_seat_follows_a_resume() {
         [("builder", true), ("reviewer", false)]
     );
     // The same start reported twice is one seat.
-    let t = l
-        .seat(&wt, "s2", "review-tax", 3, &|_| true)
-        .unwrap()
-        .unwrap();
+    let t = reader(&l, &wt, "s2", "Reviewer · tax", 3, &|_| true).unwrap();
     assert_eq!(t.seats.len(), 2);
     // The builder's run is resumed under a new id: still the one writer, now under that id.
     l.reseat(&["s1".into()], "s9", false).unwrap();
     assert!(l.writer_free(&wt, |s| s == "s9").is_err());
     // After one Codex look: a full task forgets its oldest ended seat, never a running one.
     for n in 0..SEATS_KEPT {
-        l.seat(&wt, &format!("r{n}"), "review-x", 5, &|s| s == "s9")
-            .unwrap();
+        reader(&l, &wt, &format!("r{n}"), "Reviewer · x", 5, &|s| {
+            s == "s9"
+        })
+        .unwrap();
     }
     let t = l.of_worktree(&wt).unwrap();
     assert_eq!(t.seats.len(), SEATS_KEPT);
@@ -215,7 +211,7 @@ fn one_writer_per_worktree_and_the_seat_follows_a_resume() {
     );
     assert!(l.writer_free(&wt, |s| s == "s9").is_err());
     assert!(
-        l.seat(&wt, "one-more", "review-x", 6, &|_| true).is_err(),
+        reader(&l, &wt, "one-more", "Reviewer · x", 6, &|_| true).is_err(),
         "all running: no seat is dropped for a new one"
     );
     // The builder ended: the next builder is a new seat.
@@ -246,12 +242,11 @@ fn one_writer_per_task_across_its_worktrees() {
         no.contains("already has a writer: Builder (s1)") && no.contains("One writer per task"),
         "{no}"
     );
-    // The record refuses it too (a hand-started seat assigned to the task), and a reviewer is never refused.
+    // The record refuses it too (a hand-started seat assigned to the task), and a reviewer is never refused. A name
+    // that only starts like a reviewer's is a writer (`t97`): refused as well.
     assert!(l.seat(&w2, "s2", "Builder 2", 4, &|s| s == "s1").is_err());
-    let r = l
-        .seat(&w2, "s3", "review-keys", 4, &|_| true)
-        .unwrap()
-        .unwrap();
+    assert!(l.seat(&w2, "s2", "review-keys", 4, &|s| s == "s1").is_err());
+    let r = reader(&l, &w2, "s3", "Reviewer · keys", 4, &|_| true).unwrap();
     assert_eq!(r.seats.iter().filter(|s| s.writes).count(), 1);
     // The writer ended: the next one may start.
     l.writer_free(&w2, |_| false).unwrap();
@@ -269,8 +264,30 @@ fn one_writer_per_task_across_its_worktrees() {
         l.seat_on(&bare.id, "b2", "Builder · docs", None, 7, &|_| true)
             .is_err()
     );
-    l.seat_on(&bare.id, "b3", "Reviewer · docs", None, 7, &|_| true)
-        .unwrap();
+    l.seat_as(
+        &bare.id,
+        "b3",
+        "Reviewer · docs",
+        None,
+        7,
+        &|_| true,
+        true,
+        None,
+    )
+    .unwrap();
+}
+
+/// A read-only seat on the task of `wt`: only a read-only launch makes one (`t97`); `seat` records a writer.
+fn reader(
+    l: &Ledger,
+    wt: &Path,
+    s: &str,
+    name: &str,
+    now: u64,
+    live: &dyn Fn(&str) -> bool,
+) -> Result<Task, String> {
+    let id = l.of_worktree(wt).ok_or("no task")?.id;
+    l.seat_as(&id, s, name, Some(wt), now, live, true, None)
 }
 
 /// Review of the one-writer rule: a name never makes a seat read-only (only its launch does), and a resumed writer is
@@ -278,7 +295,7 @@ fn one_writer_per_task_across_its_worktrees() {
 #[test]
 fn a_seat_is_read_only_by_its_launch_and_a_resume_keeps_one_writer() {
     use crate::api::AgentKind;
-    use crate::roles::{launched_read_only, read_only_args};
+    use crate::caps::{launched_read_only, read_only_args};
     assert!(launched_read_only(
         AgentKind::Claude,
         &read_only_args(AgentKind::Claude)
@@ -475,13 +492,15 @@ fn the_old_seat_cap_is_gone_and_the_safety_limit_holds() {
     let l = Ledger::open(&home);
     let (t, _) = l.make(&place, Some("lead"), "many", &[], false, 1).unwrap();
     for n in 0..SAFETY_LIMIT - 1 {
-        l.seat_on(
+        l.seat_as(
             &t.id,
             &format!("r{n}"),
             "Reviewer · many",
             None,
             2,
             &|_| true,
+            true,
+            None,
         )
         .unwrap();
     }
@@ -567,7 +586,7 @@ fn a_review_holds_for_one_revision_only() {
         .worktree_made(&home.join("p"), "lead", &wt, "tax", 1)
         .unwrap();
     l.seat(&wt, "s1", "lane-tax", 1, &|_| true).unwrap();
-    l.seat(&wt, "s2", "review-tax", 1, &|_| true).unwrap();
+    reader(&l, &wt, "s2", "Reviewer · tax", 1, &|_| true).unwrap();
     let idle = |_: &str| SeatNow {
         live: true,
         state: "waiting",

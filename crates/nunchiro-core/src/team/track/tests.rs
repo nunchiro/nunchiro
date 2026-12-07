@@ -33,7 +33,7 @@ fn task(
     l.seated_as(&b, Some(builder.0), builder.1).unwrap();
     if let Some(r) = reviewer {
         let s = format!("r{n}");
-        l.seat_on(&t.id, &s, "Reviewer", None, n, &|_| false)
+        l.seat_as(&t.id, &s, "Reviewer · tax", None, n, &|_| false, true, None)
             .unwrap();
         l.seated_as(&s, Some(r), "codex").unwrap();
     }
@@ -208,7 +208,7 @@ fn a_review_counts_for_the_seat_that_gave_it() {
             .unwrap();
         for who in ["ori", "other"] {
             let s = format!("{who}{n}");
-            l.seat_on(&t.id, &s, "Reviewer", None, n, &|_| false)
+            l.seat_as(&t.id, &s, "Reviewer · tax", None, n, &|_| false, true, None)
                 .unwrap();
             l.seated_as(&s, Some(who), "codex").unwrap();
         }

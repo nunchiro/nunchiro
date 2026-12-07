@@ -289,6 +289,10 @@ pub struct Session {
     /// core at spawn, never taken from a request.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_mcp: bool,
+    /// R2-MF-2: the run started read-only, so a core restart, resume or model switch keeps it read-only. Set by the
+    /// core at spawn, never taken from a request. Omitted when false (an older row reads as a writer).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read_only: bool,
     // CHAT-PERMCHIP: Claude's permission mode as its footer shows it; set per snapshot, omitted when unknown.
     // Ticket 991 (B6 chip): for Codex, the mode it was started in (`ran_mode`: own, ask, auto, full-access).
     #[serde(default, skip_serializing_if = "Option::is_none")]

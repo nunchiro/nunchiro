@@ -541,6 +541,7 @@ impl Sessions {
 }
 
 fn loaded_entry(meta: Session) -> Entry {
+    let read_only = meta.read_only; // R2-MF-2: a reattached or resumed run stays read-only
     Entry {
         meta,
         pty: None,
@@ -557,7 +558,7 @@ fn loaded_entry(meta: Session) -> Entry {
         skip_chosen: false,
         skip_hold: None,
         args: None,
-        read_only: false,
+        read_only,
         checkout_key: None,
         readonly_sandbox: None,
         launch: None,              // from its live record below

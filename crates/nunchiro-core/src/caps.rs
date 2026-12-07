@@ -418,17 +418,68 @@ pub fn launched_read_only(kind: AgentKind, args: &[String]) -> bool {
                     .split(',')
                     .all(|t| tools.split([',', ' ']).any(|x| x.trim() == t))
         }
-        // NIT-2: Codex's own sandbox (a read-only Side chat). Any later word that could set the sandbox again (`-s`,
-        // `--sandbox`, `-c sandbox_mode=...`, `--full-auto`, `--yolo`, the bypass flag) makes it a writer: Codex
-        // takes the last one.
-        (AgentKind::Codex, [flag, mode, rest @ ..]) => {
-            flag == "--sandbox"
-                && mode == "read-only"
-                && !rest.iter().any(|a| {
-                    a == "-s" || a == "--full-auto" || a == "--yolo" || a.contains("sandbox")
-                })
+        // NIT-2: Codex's own sandbox (a read-only Side chat), first, and nothing later that may set it otherwise.
+        (AgentKind::Codex, [flag, mode, ..]) => {
+            flag == "--sandbox" && mode == "read-only" && codex_sandbox_stays_read_only(args)
         }
         _ => false,
+    }
+}
+
+/// R2-MF-1: whether every word before `--` that sets Codex's sandbox sets it read-only. Codex takes the last one, in
+/// any spelling (`-s v`, `-sv`, `-s=v`, `--sandbox v`, `--sandbox=v`, `-c sandbox_mode=v` and its spellings) or a
+/// preset (`--full-auto`, `--yolo`, `--approve-for-me`, the bypass flag). Every one must be read-only, not only the last
+/// as this reads it: a value of another flag (`-m -sread-only`) would look like a sandbox word here and not to Codex.
+/// Any other word naming the sandbox, or a flag where a value belongs, counts as a writer too.
+fn codex_sandbox_stays_read_only(args: &[String]) -> bool {
+    let read_only = |v: &str| v.trim().trim_matches(['"', '\'']) == "read-only";
+    let mut words = args.iter().take_while(|a| *a != "--");
+    while let Some(arg) = words.next() {
+        // A flag's separate value; another flag in its place reads as a writer (`""`).
+        let mut next = || {
+            words
+                .next()
+                .map_or("", |v| if v.starts_with('-') { "" } else { v })
+        };
+        let attached = |prefixes: &[&str]| prefixes.iter().find_map(|p| arg.strip_prefix(p));
+        let value = if matches!(
+            arg.as_str(),
+            "--full-auto"
+                | "--yolo"
+                | "--approve-for-me"
+                | "--dangerously-bypass-approvals-and-sandbox"
+        ) {
+            return false;
+        } else if arg == "-s" || arg == "--sandbox" {
+            Some(next())
+        } else if let Some(v) = attached(&["--sandbox=", "-s=", "-s"]) {
+            Some(v)
+        } else if arg == "-c" || arg == "--config" {
+            match next() {
+                "" => Some(""),
+                v => sandbox_config(v),
+            }
+        } else if let Some(v) = attached(&["--config=", "-c=", "-c"]) {
+            sandbox_config(v)
+        } else if arg.contains("sandbox") {
+            return false;
+        } else {
+            None
+        };
+        if value.is_some_and(|v| !read_only(v)) {
+            return false;
+        }
+    }
+    true
+}
+
+/// The value of a `-c` override when it sets `sandbox_mode`; any other override that names the sandbox reads as a
+/// writer (`Some("")`).
+fn sandbox_config(v: &str) -> Option<&str> {
+    match v.split_once('=') {
+        Some((key, v)) if key.trim().trim_matches(['"', '\'']) == "sandbox_mode" => Some(v),
+        _ if v.contains("sandbox") => Some(""),
+        _ => None,
     }
 }
 

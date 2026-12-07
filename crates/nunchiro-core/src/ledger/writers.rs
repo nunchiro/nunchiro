@@ -110,8 +110,18 @@ pub(crate) fn check_checkout_conflict(
         .filter(|s| s.writes)
         .map(|s| s.session.as_str())
         .collect();
+    // R2-MF-2: a session seated only as a reader (a reattached Reviewer the registry no longer knows as one) writes
+    // nowhere a task gave it.
+    let reading: std::collections::BTreeSet<&str> = all
+        .iter()
+        .filter(|t| t.closed.is_none())
+        .flat_map(|t| &t.seats)
+        .filter(|s| !s.writes)
+        .map(|s| s.session.as_str())
+        .collect();
     for (session, key) in seat_keys {
         if !seated.contains(session.as_str())
+            && !reading.contains(session.as_str())
             && checkout_conflicts(candidate, key)
             && worktree_keys.values().any(|w| checkout_conflicts(key, w))
         {

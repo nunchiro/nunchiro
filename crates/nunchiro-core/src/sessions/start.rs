@@ -263,11 +263,19 @@ impl Sessions {
         }
         Ok(session)
     }
-    fn record_launch_flags(&mut self, id: &str, launch: &Launch) {
+    pub(super) fn record_launch_flags(&mut self, id: &str, launch: &Launch) {
         if launch.read_only
             || crate::caps::launched_read_only(launch.start.kind, &launch.start.args)
         {
             self.grants.read_only.insert(id.to_string());
+            // R2-MF-2: on the row too, so a core restart reattaches (or resumes) it read-only, not as a writer.
+            let marked = self.entries.get_mut(id).is_some_and(|e| {
+                e.read_only = true;
+                !std::mem::replace(&mut e.meta.read_only, true)
+            });
+            if marked && let Err(e) = self.save() {
+                eprintln!("start {id}: read-only flag not saved: {e}");
+            }
         }
         if launch.keep_open {
             self.grants.keep_open.insert(id.to_string());

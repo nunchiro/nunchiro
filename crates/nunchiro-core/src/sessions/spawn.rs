@@ -46,6 +46,16 @@ impl Sessions {
         }
         Ok(restored)
     }
+    /// Ticket 1018: Ultracode as Claude starts it when Nunchiro set none; Claude's answer to a toggle reads later.
+    fn run_modes(&self, ultracode: Option<bool>, kind: AgentKind) -> Option<Modes> {
+        let mut modes = self.start_modes.clone();
+        if let Some(on) = ultracode
+            && modes.as_ref().and_then(|m| m.ultracode).is_none()
+        {
+            modes.get_or_insert_default().ultracode = Some(on);
+        }
+        modes.filter(|_| kind == AgentKind::Claude)
+    }
     /// The resumed run takes the seats of `prior`; it writes unless its launch or its earlier seats were read-only.
     fn reseat_resumed(
         &self,
@@ -518,7 +528,13 @@ impl Sessions {
                     .chain([marker.into_os_string()]),
             );
         }
-        apply_readonly_sandbox(readonly_sandbox, &mut cmd)?;
+        apply_readonly_sandbox(
+            readonly_sandbox,
+            &self.home,
+            id,
+            artifacts.as_ref(),
+            &mut cmd,
+        )?;
         let resumed = prior_ids
             .iter()
             .max_by_key(|old| {
@@ -698,16 +714,9 @@ impl Sessions {
             limit: None,          // ticket 372: set per snapshot
             folder_gone: false,   // look 1117 v13: set per snapshot
             ended_ask: None,      // look 1117 v10 N10-S3-3: set per snapshot
-            // Ticket 1018: Ultracode as Claude starts it when Nunchiro set none; Claude's answer to a toggle reads later.
-            modes: {
-                let mut modes = self.start_modes.clone();
-                if let Some(on) = ultracode
-                    && modes.as_ref().and_then(|m| m.ultracode).is_none()
-                {
-                    modes.get_or_insert_default().ultracode = Some(on);
-                }
-                modes.filter(|_| start.kind == AgentKind::Claude)
-            },
+            modes: self.run_modes(ultracode, start.kind),
+            // R2-MF-2: kept on the row, so a core restart keeps the run read-only (`start` sets it for `--read-only`).
+            read_only: crate::caps::launched_read_only(start.kind, &start.args),
         };
         // Ticket 990 slice g: a seat is its session; the resumed run takes the seat of the run it continues.
         if let Err(e) = self.reseat_resumed(&prior_ids, id, start) {
@@ -760,7 +769,7 @@ impl Sessions {
                 skip_chosen: has_start_in_skip(&start.args, permission),
                 skip_hold: None,
                 args: (start.resume.is_none() && env.is_empty()).then(|| start.args.clone()), // W35: env is not kept
-                read_only: crate::caps::launched_read_only(start.kind, &start.args),
+                read_only: meta.read_only,
                 checkout_key: None,
                 readonly_sandbox: None, // `start` sets it from the launch
                 launch: env.is_empty().then(|| start.args.clone()),
@@ -1188,10 +1197,43 @@ pub(super) fn session_token() -> Result<String, String> {
 
 fn apply_readonly_sandbox(
     readonly_sandbox: Option<&crate::sandbox::ReadOnlyCheckout>,
+    home: &Path,
+    id: &str,
+    artifacts: Option<&(Option<String>, PathBuf)>,
     cmd: &mut portable_pty::CommandBuilder,
 ) -> Result<(), String> {
     if let Some(spec) = readonly_sandbox {
-        let _ = crate::sandbox::wrap_readonly_argv(spec, cmd.get_argv_mut())?;
+        let spec = run_sandbox(
+            spec,
+            home,
+            id,
+            artifacts.map(|(_, folder)| folder.as_path()),
+        );
+        let _ = crate::sandbox::wrap_readonly_argv(&spec, cmd.get_argv_mut())?;
     }
     Ok(())
+}
+
+/// R2-SF-1: the spec this run starts under writes this run's own ended marker and the artifact folder it really uses
+/// (a resume keeps the one of the run it continues). A model switch, fast restart or resume reuses an earlier run's
+/// spec, whose marker and folder name that run's id: the wrapper's marker write would be refused and the exit unseen.
+pub(super) fn run_sandbox(
+    spec: &crate::sandbox::ReadOnlyCheckout,
+    home: &Path,
+    id: &str,
+    artifacts: Option<&Path>,
+) -> crate::sandbox::ReadOnlyCheckout {
+    let folders = home.join("artifacts");
+    let mut spec = spec.clone();
+    spec.home_writable.retain(|p| {
+        !p.starts_with(&folders)
+            && !p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("agent-ended-"))
+    });
+    spec.home_writable.push(ended_marker(home, id));
+    spec.home_writable
+        .push(artifacts.map_or_else(|| folders.join(id), Path::to_path_buf));
+    spec
 }

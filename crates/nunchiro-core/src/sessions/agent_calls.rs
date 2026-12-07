@@ -638,9 +638,12 @@ impl Sessions {
         in_task: Option<&(crate::ledger::Task, PathBuf)>,
         caller: &str,
     ) -> Result<bool, String> {
-        let read_only = launch.read_only
-            || crate::caps::launched_read_only(launch.start.kind, &launch.start.args)
-            || in_task.is_some_and(|(t, _)| self.start_takes_note(&t.id, launch, caller));
+        // The staffing note is taken first, always: a staffed reader is read-only by its launch too (MF-4), and a note
+        // it left would make a later hand start of the same name read-only (K4, K5).
+        let staffed = in_task.is_some_and(|(t, _)| self.start_takes_note(&t.id, launch, caller));
+        let read_only = staffed
+            || launch.read_only
+            || crate::caps::launched_read_only(launch.start.kind, &launch.start.args);
         let all = ledger.list()?;
         if !read_only && launch.start.kind != AgentKind::Shell {
             self.check_launch_checkout(&all, launch, in_task)?;

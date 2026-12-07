@@ -241,3 +241,188 @@ fn mf4_staffed_codex_reader_and_resumed_reader_stay_read_only() {
     drop(core);
     end_writes(registry, home);
 }
+
+/// A home short enough for holder sockets (`sun_path`), for a test that restarts the core.
+fn short_home(tag: &str) -> PathBuf {
+    let home = std::env::temp_dir().join(format!("ns-{tag}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&home);
+    fs::create_dir_all(&home).unwrap();
+    fs::canonicalize(home).unwrap()
+}
+
+/// R2-MF-2: a read-only run keeps its flag on its row. After a core restart it is reattached read-only: it holds no
+/// checkout as a writer (K4), a model switch or fast restart reads it as read-only (`sandbox_kept`), and a resume of it
+/// launches read-only.
+#[test]
+fn r2_mf2_read_only_survives_a_core_restart() {
+    let home = short_home("r2mf2");
+    let mut core = Sessions::open(&home).unwrap();
+    let id = cat_as(&mut core, &home, AgentKind::Claude);
+    let start = |resume: Option<&str>| StartSession {
+        account: None,
+        kind: AgentKind::Claude,
+        project: home.clone(),
+        worktree: false,
+        label: String::new(),
+        args: vec![],
+        model: None,
+        effort: None,
+        resume: resume.map(String::from),
+    };
+    let mut launch = core.launch(start(None));
+    launch.read_only = true; // as `--read-only` leaves it (`take_no_mcp_arg`)
+    core.record_launch_flags(&id, &launch);
+    drop(launch);
+    {
+        let e = core.entries.get_mut(&id).unwrap();
+        e.meta.agent_version = Some("test".into()); // no `--version` probe at the reopen
+        e.meta.agent_session_id = Some("conv-r2mf2".into());
+    }
+    core.save().unwrap();
+    core.leave().unwrap();
+    drop(core);
+
+    let mut core = Sessions::open(&home).unwrap();
+    assert!(core.entries[&id].agent_live(), "the run was not reattached");
+    assert!(
+        core.launched_read_only(&id),
+        "R2-MF-2: a reattached read-only run reads as a writer"
+    );
+    assert!(
+        !core.live_writer_keys(&[]).contains_key(&id),
+        "R2-MF-2: a reattached read-only run holds its checkout as a writer"
+    );
+    let _ = core.close(&id, true, false);
+    let launch = core.launch(start(Some("conv-r2mf2")));
+    assert!(
+        launch.read_only,
+        "R2-MF-2: a resume after a core restart launched a read-only run as a writer"
+    );
+    drop(launch);
+    let _ = core.handle(Request::Stop);
+    drop(core);
+    let _ = fs::remove_dir_all(home);
+}
+
+/// R2-MF-2: a live session seated only as a reader holds no checkout as a writer, even when the registry does not know
+/// it as read-only (a row from before the flag was kept).
+#[test]
+fn r2_mf2_a_seated_reader_is_no_unseated_writer() {
+    let home = scratch("r2mf2-seat");
+    let repo = repo_in(&home);
+    let ledger = crate::ledger::Ledger::open(&home);
+    let (mut task, _) = ledger.make(&repo, None, "Read", &[], false, 1).unwrap();
+    let key = crate::ledger::checkout_key(&repo).unwrap();
+    task.worktrees = vec![repo.clone()];
+    task.seats.push(crate::ledger::Seat {
+        session: "reader".into(),
+        name: "Reviewer".into(),
+        role: "Reviewer".into(),
+        writes: false,
+        briefed: false,
+        worktree: Some(repo.clone()),
+        at: 1,
+        bot: None,
+        family: None,
+        kind: None,
+        follows: None,
+        briefed_by: None,
+        keep_open: false,
+    });
+    let all = vec![task];
+    let worktrees = BTreeMap::from([(repo.clone(), key.clone())]);
+    let seat_keys = BTreeMap::from([("reader".to_string(), key.clone())]);
+    let got = crate::ledger::check_checkout_conflict(&all, &key, &|_| true, &worktrees, &seat_keys);
+    assert!(
+        got.is_ok(),
+        "R2-MF-2: a seated reader blocked a writer: {got:?}"
+    );
+    let _ = fs::remove_dir_all(home);
+}
+
+/// R2-SF-1: a run started from an earlier run's Seatbelt spec (a model switch, fast restart or resume) writes its own
+/// ended marker and the artifact folder it really uses, and no longer the earlier run's.
+#[test]
+fn r2_sf1_a_restarted_run_writes_its_own_marker_and_folder() {
+    let home = scratch("r2sf1");
+    let marker = |id: &str| crate::sessions::refresh::ended_marker(&home, id);
+    let folder = |id: &str| home.join("artifacts").join(id);
+    let mut spec = crate::sandbox::ReadOnlyCheckout::discover(&home, &home, None);
+    spec.home_writable.extend([marker("old"), folder("old")]);
+    let kept = fs::canonicalize(&home)
+        .unwrap()
+        .join("artifacts")
+        .join("first");
+    let got = crate::sessions::spawn::run_sandbox(&spec, &home, "new", Some(&kept));
+    for want in [marker("new"), kept.clone(), home.join("hook-journal")] {
+        assert!(
+            got.home_writable.contains(&want),
+            "R2-SF-1: {want:?} not writable: {:?}",
+            got.home_writable
+        );
+    }
+    for gone in [marker("old"), folder("old")] {
+        assert!(
+            !got.home_writable.contains(&gone),
+            "R2-SF-1: the earlier run's {gone:?} stays writable"
+        );
+    }
+    let fresh = crate::sessions::spawn::run_sandbox(&spec, &home, "new", None);
+    assert!(fresh.home_writable.contains(&folder("new")));
+    let _ = fs::remove_dir_all(home);
+}
+
+/// R2-MF-3: a seat whose run is resumed over ACP reads as the loading run while it loads, and the run takes the seat
+/// once its load succeeds, so K4 and K9 follow it; a failed load leaves the seat where it was.
+#[test]
+fn r2_mf3_acp_resume_takes_the_seats() {
+    let home = scratch("r2mf3");
+    let repo = repo_in(&home);
+    let mut core = Sessions::open(&home).unwrap();
+    let ledger = crate::ledger::Ledger::open(&home);
+    let (task, _) = ledger.make(&repo, None, "Acp", &[], false, 1).unwrap();
+    let seats = |ledger: &crate::ledger::Ledger| -> Vec<(String, bool)> {
+        let t = ledger
+            .list()
+            .unwrap()
+            .into_iter()
+            .find(|t| t.id == task.id)
+            .unwrap();
+        t.seats
+            .iter()
+            .map(|s| (s.session.clone(), s.writes))
+            .collect()
+    };
+    let old = cat_as(&mut core, &repo, AgentKind::Acp);
+    ledger
+        .seat_with_write(&task.id, &old, "Builder", None, 2, &|_| false, true, None)
+        .unwrap();
+    core.entries.get_mut(&old).unwrap().meta.state = SessionState::Exited;
+    let failed = cat_as(&mut core, &repo, AgentKind::Acp);
+    let next = cat_as(&mut core, &repo, AgentKind::Acp);
+    core.acp_loading.insert(next.clone(), vec![old.clone()]);
+    assert!(
+        core.seat_now(&old).live,
+        "R2-MF-3: a seat whose run is loading over ACP reads as stopped"
+    );
+
+    core.acp_loading.insert(failed.clone(), vec![old.clone()]);
+    core.settle_acp_loads(vec![(failed, false)]);
+    assert_eq!(
+        seats(&ledger),
+        vec![(old.clone(), true)],
+        "a failed load moved the seat"
+    );
+
+    assert!(core.settle_acp_loads(vec![(next.clone(), true)]));
+    assert_eq!(
+        seats(&ledger),
+        vec![(next.clone(), true)],
+        "R2-MF-3: the loaded ACP run did not take the seat of the run it continues"
+    );
+    assert!(!core.entries.contains_key(&old));
+    assert!(core.seat_now(&next).live);
+    let _ = core.handle(Request::Stop);
+    drop(core);
+    let _ = fs::remove_dir_all(home);
+}

@@ -117,9 +117,18 @@ fn parse_until_ms(raw: &str, now_ms: u64) -> Result<u64, String> {
     Err("wait --on until:<time> expects epoch ms or duration like 30m, 2h, 1d".into())
 }
 
-/// Rejects ASCII/Unicode control characters (including CR, LF, NUL) in link targets (SF-B).
+/// Rejects ASCII/Unicode control characters (including CR, LF, NUL) in link targets (SF-B), and the hidden ones a
+/// screen does not show (bidi overrides, line separators, tag characters: `board::rights::hidden`, R2-SF-2).
 fn has_control_chars(s: &str) -> bool {
-    s.chars().any(char::is_control)
+    s.chars()
+        .any(|c| c.is_control() || crate::board::rights::hidden(c))
+}
+
+/// R2-SF-2: a PR repo is `owner/name` of the pieces `pr_live` reads (`refresh_prs_for_close` skips any other, so a
+/// close would never see that PR's state).
+fn pr_repo_ok(repo: &str) -> bool {
+    repo.split_once('/')
+        .is_some_and(|(owner, name)| crate::pr_live::piece(owner) && crate::pr_live::piece(name))
 }
 
 /// Validates a `Link` (including raw wire links) against control characters and structural rules.
@@ -129,10 +138,7 @@ pub(crate) fn validate_link(link: &Link) -> Result<(), String> {
             if has_control_chars(repo) {
                 return Err("link target must not contain control characters".into());
             }
-            let Some((owner, name)) = repo.split_once('/') else {
-                return Err("pr link must be pr:<owner/repo#n>".into());
-            };
-            if owner.is_empty() || name.is_empty() || name.contains('/') {
+            if !pr_repo_ok(repo) {
                 return Err("pr link must be pr:<owner/repo#n>".into());
             }
             if *number == 0 {
@@ -171,10 +177,7 @@ pub fn parse_link(spec: &str) -> Result<Link, String> {
             .split_once('#')
             .ok_or("pr link must be pr:<owner/repo#n>")?;
         let repo = repo.trim();
-        let Some((owner, name)) = repo.split_once('/') else {
-            return Err("pr link must be pr:<owner/repo#n>".into());
-        };
-        if owner.is_empty() || name.is_empty() || name.contains('/') {
+        if !pr_repo_ok(repo) {
             return Err("pr link must be pr:<owner/repo#n>".into());
         }
         let number: u32 = num

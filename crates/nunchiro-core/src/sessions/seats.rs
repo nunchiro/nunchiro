@@ -89,12 +89,13 @@ impl Sessions {
             })
             .collect()
     }
-    /// Whether this session's launch held it to reading (`caps::launched_read_only`); a launch the core no longer
-    /// knows (a restored or resumed run) counts as one that writes.
+    /// Whether this session's launch held it to reading (`caps::launched_read_only`), as its row keeps it across a core
+    /// restart (R2-MF-2); a launch the core no longer knows on a row from before that counts as one that writes.
     pub(crate) fn launched_read_only(&self, id: &str) -> bool {
         self.grants.read_only.contains(id)
             || self.entries.get(id).is_some_and(|e| {
                 e.read_only
+                    || e.meta.read_only
                     || e.args
                         .as_deref()
                         .is_some_and(|args| crate::caps::launched_read_only(e.meta.kind, args))
@@ -729,6 +730,16 @@ impl Sessions {
         Some((m.teammate.clone(), family))
     }
     pub(crate) fn seat_now(&self, id: &str) -> crate::ledger::SeatNow {
+        // R2-MF-3: a seat whose run is being resumed over ACP is that live run until its load ends (`settle_acp_loads`
+        // moves the seat then), so neither K4 nor K9 reads it as stopped in between.
+        let id = self
+            .acp_loading
+            .iter()
+            .find(|(next, prior)| {
+                prior.iter().any(|p| p == id)
+                    && self.entries.get(*next).is_some_and(Entry::agent_live)
+            })
+            .map_or(id, |(next, _)| next.as_str());
         let Some(e) = self.entries.get(id) else {
             return Default::default();
         };

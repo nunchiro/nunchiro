@@ -483,11 +483,47 @@ fn nit2_codex_read_only_sandbox_counts_as_read_only() {
             "--dangerously-bypass-approvals-and-sandbox",
         ],
         &["--sandbox", "workspace-write"],
+        // R2-MF-1: attached spellings, presets and a flag where the value belongs all make a writer.
+        &["--sandbox", "read-only", "-sworkspace-write"],
+        &["--sandbox", "read-only", "-s=danger-full-access"],
+        &["--sandbox", "read-only", "--sandbox=workspace-write"],
+        &["--sandbox", "read-only", "-csandbox_mode=workspace-write"],
+        &[
+            "--sandbox",
+            "read-only",
+            "--config=sandbox_mode=workspace-write",
+        ],
+        &["--sandbox", "read-only", "--yolo"],
+        &["--sandbox", "read-only", "--approve-for-me"],
+        &[
+            "--sandbox",
+            "read-only",
+            "-m",
+            "-sread-only",
+            "-sworkspace-write",
+        ],
+        &["--sandbox", "read-only", "-s", "--full-auto"],
+        &["--sandbox", "read-only", "-c", "-sworkspace-write"],
     ] {
         assert!(
             !crate::caps::launched_read_only(codex, &s(later)),
             "{later:?}"
         );
+    }
+    // R2-MF-1: a later word that keeps it read-only, or text after `--`, leaves it read-only.
+    for kept in [
+        &["--sandbox", "read-only", "-sread-only"][..],
+        &[
+            "--sandbox",
+            "read-only",
+            "-c",
+            "sandbox_mode=\"read-only\"",
+            "-m",
+            "o3",
+        ],
+        &["--sandbox", "read-only", "--", "-sworkspace-write"],
+    ] {
+        assert!(crate::caps::launched_read_only(codex, &s(kept)), "{kept:?}");
     }
 }
 
@@ -746,5 +782,225 @@ fn mf5_prove_and_core_proof_see_untracked_files_and_rule_changes() {
     );
     std::fs::remove_file(repo.join("late.rs")).unwrap();
     agent_close(&ledger, &task.id, 9, &|| {}).unwrap();
+    let _ = std::fs::remove_dir_all(home);
+}
+
+/// R2-SF-2: a link target with a hidden character (a bidi override, a line separator, a tag character) or a PR repo
+/// that is not `owner/name` of plain pieces is refused by `task link`, `task new --ref` and a raw wire link.
+#[test]
+fn r2_sf2_links_refuse_hidden_characters_and_bad_repos() {
+    use crate::ledger::{parse_link, parse_ref_link};
+    for spec in [
+        "url:https://example.com/\u{202E}gpj.exe",
+        "file:notes\u{2028}.md",
+        "pr:owner/re\u{E0041}po#1",
+        "pr:owner/\u{200B}repo#2",
+        "pr:../repo#1",
+        "pr:owner/..#1",
+        "pr:-owner/repo#1",
+        "pr:own er/repo#1",
+    ] {
+        assert!(
+            parse_link(spec).is_err(),
+            "R2-SF-2: task link took {spec:?}"
+        );
+        assert!(
+            parse_ref_link(spec).is_err(),
+            "R2-SF-2: --ref took {spec:?}"
+        );
+    }
+    assert!(parse_ref_link("notes\u{202E}.md").is_err());
+    assert!(parse_link("pr:nunchiro/nunchiro#496").is_ok());
+    for link in [
+        crate::ledger::Link::Pr {
+            repo: "../repo".into(),
+            number: 1,
+            seen: crate::ledger::PrSeen::Unknown,
+            seen_at: 0,
+        },
+        crate::ledger::Link::Url {
+            url: "https://example.com/\u{2066}x".into(),
+        },
+        crate::ledger::Link::File {
+            path: "a\u{FEFF}b".into(),
+        },
+    ] {
+        assert!(
+            crate::ledger::item_ops::validate_link(&link).is_err(),
+            "R2-SF-2: a wire link took {link:?}"
+        );
+    }
+}
+
+/// R2-NIT-1: a `BoardPut` into Done whose card text `serve` refuses (empty, hidden characters) closes no ledger item.
+#[test]
+fn r2_nit1_a_refused_board_put_closes_nothing() {
+    let home = scratch("r2nit1");
+    let proj = home.join("proj");
+    std::fs::create_dir_all(&proj).unwrap();
+    let ledger = Ledger::open(&home);
+    let (task, _) = ledger.make(&proj, None, "Text", &[], false, 1).unwrap();
+    let mut sessions = crate::sessions::Sessions::open(&home).unwrap();
+    let builder = live(&mut sessions, &proj, "Builder");
+    ledger
+        .seat_with_write(
+            &task.id,
+            &builder,
+            "Builder",
+            None,
+            2,
+            &|_| false,
+            true,
+            None,
+        )
+        .unwrap();
+    let snap = sessions.snapshot_sessions();
+    let crate::api::Reply::BoardSnapshot { board } = crate::board::handle_as(
+        &home,
+        &snap,
+        crate::api::Request::BoardPut {
+            id: None,
+            title: "Text".into(),
+            note: String::new(),
+            session_id: Some(builder.clone()),
+            column: Some("todo".into()),
+        },
+        "owner",
+    )
+    .unwrap() else {
+        panic!("expected board snapshot");
+    };
+    let card = board
+        .cards
+        .iter()
+        .find(|c| c["source"] == "manual")
+        .and_then(|c| c["id"].as_str())
+        .unwrap()
+        .to_string();
+    crate::board::handle_task(
+        &home,
+        &snap,
+        crate::api::BoardTaskRequest::BoardTaskPut {
+            id: card.clone(),
+            group: None,
+            reference: None,
+            receipt: Some(Some(receipt())),
+            waits_on: None,
+            attachments: Some(vec![crate::board::Attachment {
+                session_id: builder.clone(),
+                role: "builder".into(),
+            }]),
+        },
+        "owner",
+    )
+    .unwrap();
+    let registry = std::sync::Mutex::new(sessions);
+    set_guard(&registry, "warn");
+    let caller = crate::grants::Caller {
+        id: builder.clone(),
+        project: proj.clone(),
+    };
+    for title in ["", "Te\u{202E}xt"] {
+        let put = crate::api::Request::BoardPut {
+            id: Some(card.clone()),
+            title: title.into(),
+            note: String::new(),
+            session_id: None,
+            column: Some("done".into()),
+        };
+        let got = super::close::guard_board_close(&registry, &home, &caller, &put);
+        assert!(got.is_err(), "R2-NIT-1: {title:?} was not refused: {got:?}");
+        assert!(
+            is_open(&ledger, &task.id),
+            "R2-NIT-1: a BoardPut that serve refuses ({title:?}) closed the item"
+        );
+    }
+    drop(registry);
+    let _ = std::fs::remove_dir_all(home);
+}
+
+/// R2-NIT-2: a board card names its task by the board's `task` before its `session_id` (a lead's session is on every
+/// card it made), and a session link names only a task of the card's own place.
+#[test]
+fn r2_nit2_a_card_names_its_own_task() {
+    let home = scratch("r2nit2");
+    let (proj, other) = (home.join("proj"), home.join("other"));
+    std::fs::create_dir_all(&proj).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    let ledger = Ledger::open(&home);
+    let (lead_task, _) = ledger.make(&proj, None, "Lead's", &[], false, 1).unwrap();
+    let (work, _) = ledger.make(&proj, None, "Work", &[], false, 2).unwrap();
+    let (far, _) = ledger.make(&other, None, "Far", &[], false, 3).unwrap();
+    for (task, sid) in [(&lead_task, "lead"), (&work, "w"), (&far, "x")] {
+        ledger
+            .seat_with_write(&task.id, sid, "Builder", None, 4, &|_| false, true, None)
+            .unwrap();
+    }
+    let find = |card: serde_json::Value| super::close::find_task_for_board_card(&ledger, &card);
+    assert_eq!(
+        find(
+            serde_json::json!({"id": "c1", "project": proj, "session_id": "lead", "task": work.id})
+        ),
+        Some(work.id.clone()),
+        "R2-NIT-2: the lead's session named another task than the card's"
+    );
+    assert_eq!(
+        find(serde_json::json!({"id": "c2", "project": proj, "session_id": "x"})),
+        None,
+        "R2-NIT-2: a session link named a task of another place"
+    );
+    assert_eq!(
+        find(
+            serde_json::json!({"id": "c3", "project": proj, "attachments": [{"session_id": "w"}]})
+        ),
+        Some(work.id.clone())
+    );
+    let _ = std::fs::remove_dir_all(home);
+}
+
+/// R2-NIT-3: with `proof = "core"` and no judge of its own, a place is judged by its manifests' test command, and a
+/// core receipt from any other command does not close the item.
+#[test]
+fn r2_nit3_an_inferred_judge_binds_the_core_receipt() {
+    let home = scratch("r2nit3");
+    let repo = home.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("Cargo.toml"), "[package]\nname = \"x\"\n").unwrap();
+    git(&repo, &["add", "Cargo.toml"]);
+    git(&repo, &["commit", "-qm", "init"]);
+    let ledger = Ledger::open(&home);
+    ledger
+        .set_rule(&repo, |p| super::ops::rule(p, "proof", "core", None))
+        .unwrap();
+    let (task, _) = ledger.make(&repo, None, "Inferred", &[], false, 1).unwrap();
+    assert_eq!(
+        super::ops::judge_default(&task.place).as_deref(),
+        Some("cargo test")
+    );
+    let rev = super::close::prove_revision(&task).unwrap();
+    let stamp = |command: &str| {
+        ledger
+            .change_task_with_wakes(&task.id, |t, _| {
+                t.receipt = Some(ItemReceipt::new(
+                    rev.clone(),
+                    command,
+                    "pass",
+                    ReceiptBy::Core,
+                ));
+                Ok(true)
+            })
+            .unwrap();
+    };
+    stamp("true");
+    let forged = agent_close(&ledger, &task.id, 2, &|| {});
+    assert!(
+        forged
+            .as_ref()
+            .is_err_and(|e| e.starts_with("proof_required:")),
+        "R2-NIT-3: a core receipt of another command passed the inferred judge: {forged:?}"
+    );
+    stamp("cargo test");
+    agent_close(&ledger, &task.id, 3, &|| {}).unwrap();
     let _ = std::fs::remove_dir_all(home);
 }

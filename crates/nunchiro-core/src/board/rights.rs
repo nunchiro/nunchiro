@@ -684,10 +684,14 @@ pub(crate) fn close_write(
         }
         Request::BoardPut {
             id: Some(id),
+            title,
+            note,
             session_id,
             column: Some(column),
-            ..
         } => {
+            // R2-NIT-1: a card text `serve` refuses after the guard would still have closed the ledger item.
+            check_text(request)?;
+            super::validate_text(title, note)?;
             let Some(card) = find("manual", id) else {
                 return Ok(None);
             };

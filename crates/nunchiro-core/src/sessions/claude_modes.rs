@@ -789,7 +789,9 @@ impl Sessions {
             home_mode: None,
             no_mcp: meta.no_mcp, // Codex keeps its flags in `permission`; Claude's are added back above
             // MF-4: the switch restarts the run as it ran: read-only, in its Seatbelt spec, under its checkout key.
-            read_only: self.launched_read_only(id),
+            // R2-MF-2: a reattached run is read-only by its row or by its seat, so `sandbox_kept` refuses it unwrapped.
+            read_only: self.launched_read_only(id)
+                || crate::ledger::Ledger::open(&self.home).seats_read_only(&[id.to_string()]),
             keep_open: self.grants.keep_open.contains(id),
             permission,
             command,

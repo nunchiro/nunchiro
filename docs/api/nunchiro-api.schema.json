@@ -18489,6 +18489,10 @@
             "null"
           ]
         },
+        "read_only": {
+          "description": "R2-MF-2: the run started read-only, so a core restart, resume or model switch keeps it read-only. Set by the\ncore at spawn, never taken from a request. Omitted when false (an older row reads as a writer).",
+          "type": "boolean"
+        },
         "remote_worker": {
           "type": "boolean"
         },

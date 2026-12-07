@@ -438,6 +438,11 @@ pub(crate) fn close_item_with_hooks(
     } else {
         None
     };
+    // R2-NIT-3: a place with no judge of its own is judged by its manifests' test command (`judge_of`), as `task prove`
+    // ran it; read here, off both locks, so a core receipt must come from that one too.
+    let judge = (current_rev.is_some() && snap.place_judge.is_none())
+        .then(|| super::ops::judge_default(&snap.task.place))
+        .flatten();
     let kind = crate::team::track::kind_of(&super::ops::changed(&snap.task));
     let now_map = seat_states(&snap.task)?;
     // Step 3 (under ledger lock again): verify seq/links, run open_work, check proof, commit atomically.
@@ -449,6 +454,7 @@ pub(crate) fn close_item_with_hooks(
             unmerged,
             ignore_unmerged,
             current_rev,
+            judge,
             kind,
             now_map,
             wake_to,
@@ -478,6 +484,8 @@ pub(crate) struct CloseStep2Facts {
     pub unmerged: Vec<UnmergedWorktree>,
     pub ignore_unmerged: bool,
     pub current_rev: Option<String>,
+    /// R2-NIT-3: the judge the place's manifests name when it sets none (`CloseSnapshot::place_judge`).
+    pub judge: Option<String>,
     pub kind: Option<String>,
     pub now_map: BTreeMap<String, SeatNow>,
     pub wake_to: Option<String>,
@@ -626,7 +634,11 @@ fn verify_agent_close_gates(
         let core_ok = t.receipt.as_ref().is_some_and(|r| {
             r.by == ReceiptBy::Core
                 && facts_in.current_rev.as_deref() == Some(r.sha.as_str())
-                && snap.place_judge.as_deref().is_none_or(|j| j == r.command)
+                && snap
+                    .place_judge
+                    .as_deref()
+                    .or(facts_in.judge.as_deref())
+                    .is_none_or(|j| j == r.command)
         });
         if !core_ok {
             return Err(format!(
@@ -913,7 +925,10 @@ pub(crate) fn guard_board_close(
     }
 }
 
-fn find_task_for_board_card(ledger: &Ledger, card: &serde_json::Value) -> Option<String> {
+pub(super) fn find_task_for_board_card(
+    ledger: &Ledger,
+    card: &serde_json::Value,
+) -> Option<String> {
     let tasks = ledger.list().ok()?;
     // MF-1: a card id names a ledger item only in the card's own project, never an item of another place.
     let card_id = card["id"].as_str()?;
@@ -924,10 +939,15 @@ fn find_task_for_board_card(ledger: &Ledger, card: &serde_json::Value) -> Option
     {
         return Some(t.id.clone());
     }
-    let mut linked_sessions: Vec<&str> = Vec::new();
-    if let Some(sid) = card["session_id"].as_str() {
-        linked_sessions.push(sid);
+    // R2-NIT-2: the task the board names for the card (by its attached sessions), before its `session_id`: a lead's
+    // session is the `session_id` of every card it made, and seated elsewhere it would name another task.
+    if let Some(t) = card["task"]
+        .as_str()
+        .and_then(|id| tasks.iter().find(|t| t.closed.is_none() && t.id == id))
+    {
+        return Some(t.id.clone());
     }
+    let mut linked_sessions: Vec<&str> = Vec::new();
     if let Some(arr) = card["attachments"].as_array() {
         for att in arr {
             if let Some(sid) = att["session_id"].as_str() {
@@ -935,13 +955,18 @@ fn find_task_for_board_card(ledger: &Ledger, card: &serde_json::Value) -> Option
             }
         }
     }
-    tasks
-        .iter()
-        .find(|t| {
-            t.closed.is_none()
-                && t.seats
-                    .iter()
-                    .any(|s| linked_sessions.contains(&s.session.as_str()))
-        })
-        .map(|t| t.id.clone())
+    if let Some(sid) = card["session_id"].as_str() {
+        linked_sessions.push(sid);
+    }
+    // R2-NIT-2: and only a task of the card's own place, as for its id above.
+    linked_sessions.iter().find_map(|sid| {
+        tasks
+            .iter()
+            .find(|t| {
+                t.closed.is_none()
+                    && project == Some(t.place.as_path())
+                    && t.seats.iter().any(|s| s.session == *sid)
+            })
+            .map(|t| t.id.clone())
+    })
 }

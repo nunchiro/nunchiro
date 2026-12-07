@@ -906,7 +906,7 @@ impl Ledger {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn seat_with_role(
+    pub(crate) fn seat_with_role(
         &self,
         id: &str,
         session: &str,

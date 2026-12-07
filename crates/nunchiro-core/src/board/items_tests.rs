@@ -1016,5 +1016,128 @@ fn sf_a_manual_item_board_task_put_attaches_session_and_close_write_skips_code_i
         "code-item BoardMove must skip close_write"
     );
 
+    // MUST-FIX 1: BoardPut into Done on any Source::Item card (manual or code) must return None from close_write
+    // because serve/plan_put only applies BoardPut to Source::Manual cards.
+    let (manual_item2, _) = ledger
+        .make(&proj, None, "Second manual item", &[], false, 2)
+        .unwrap();
+    for item_id in [&manual_item.id, &manual_item2.id] {
+        let cw_put = board::rights::close_write(
+            &home,
+            &sessions,
+            "w1",
+            &Request::BoardPut {
+                id: Some(item_id.clone()),
+                title: "Renamed".into(),
+                note: String::new(),
+                session_id: None,
+                column: Some("done".into()),
+            },
+        )
+        .unwrap();
+        assert!(
+            cw_put.is_none(),
+            "BoardPut into Done on Source::Item {item_id} must skip close_write"
+        );
+    }
+
+    // SHOULD-FIX 1: BoardTaskPut refuses >1 writer attachment on a manual item, refuses code items with a clear
+    // error, and enforces one open task per session via seat_with_role (and agents cannot reach it).
+    let sessions2 = vec![
+        make_session("w1", "codex-1", &proj, true, false),
+        make_session("w2", "codex-2", &proj, true, false),
+    ];
+    let multi_err = serve(
+        &home,
+        &sessions2,
+        Writer::Owner,
+        Request::BoardTaskPut {
+            id: manual_item2.id.clone(),
+            group: None,
+            reference: None,
+            receipt: None,
+            waits_on: None,
+            attachments: Some(vec![
+                board::Attachment {
+                    session_id: "w1".into(),
+                    role: "worker".into(),
+                },
+                board::Attachment {
+                    session_id: "w2".into(),
+                    role: "worker".into(),
+                },
+            ]),
+        },
+    )
+    .unwrap_err();
+    assert!(multi_err.contains("at most one writer"), "{multi_err}");
+
+    let code_err = serve(
+        &home,
+        &sessions2,
+        Writer::Owner,
+        Request::BoardTaskPut {
+            id: manual_item.id.clone(),
+            group: None,
+            reference: None,
+            receipt: None,
+            waits_on: None,
+            attachments: Some(vec![board::Attachment {
+                session_id: "w2".into(),
+                role: "worker".into(),
+            }]),
+        },
+    )
+    .unwrap_err();
+    assert!(code_err.contains("code item"), "{code_err}");
+
+    let agent_err = serve(
+        &home,
+        &sessions2,
+        Writer::Session("w2"),
+        Request::BoardTaskPut {
+            id: manual_item2.id.clone(),
+            group: None,
+            reference: None,
+            receipt: None,
+            waits_on: None,
+            attachments: Some(vec![board::Attachment {
+                session_id: "w2".into(),
+                role: "worker".into(),
+            }]),
+        },
+    )
+    .unwrap_err();
+    assert!(agent_err.contains("not found"), "{agent_err}");
+
+    // Attaching w1 (currently seated on manual_item) onto manual_item2 moves w1 off manual_item.
+    serve(
+        &home,
+        &sessions2,
+        Writer::Owner,
+        Request::BoardTaskPut {
+            id: manual_item2.id.clone(),
+            group: None,
+            reference: None,
+            receipt: None,
+            waits_on: None,
+            attachments: Some(vec![board::Attachment {
+                session_id: "w1".into(),
+                role: "worker".into(),
+            }]),
+        },
+    )
+    .unwrap();
+    let tasks_after = ledger.list().unwrap();
+    let t1 = tasks_after.iter().find(|t| t.id == manual_item.id).unwrap();
+    let t2 = tasks_after
+        .iter()
+        .find(|t| t.id == manual_item2.id)
+        .unwrap();
+    assert!(t1.seats.is_empty(), "w1 must leave prior open task");
+    assert_eq!(t2.seats.len(), 1);
+    assert_eq!(t2.seats[0].session, "w1");
+    assert!(t2.ever_code);
+
     let _ = fs::remove_dir_all(&home);
 }

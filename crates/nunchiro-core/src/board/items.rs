@@ -358,8 +358,59 @@ pub(super) fn sync_manual_move(
 }
 
 /// Syncs explicit `BoardTaskPut` fields on a manual card into its ledger manual item (if present).
-#[allow(clippy::too_many_arguments)]
 pub(super) fn sync_manual_task_put(
+    home: &Path,
+    id: &str,
+    reference: Option<String>,
+    waits_on: Option<Vec<String>>,
+    receipt: Option<Option<Receipt>>,
+    updated_at: u64,
+) {
+    if !items_enabled(home) {
+        return;
+    }
+    let _ = Ledger::open(home).sync_manual_edit(id, |t| {
+        apply_manual_meta_fields(t, &reference, &waits_on, &receipt, updated_at);
+    });
+}
+
+fn apply_manual_meta_fields(
+    t: &mut Task,
+    reference: &Option<String>,
+    waits_on: &Option<Vec<String>>,
+    receipt: &Option<Option<Receipt>>,
+    updated_at: u64,
+) -> bool {
+    let before = t.clone();
+    if let Some(after) = waits_on {
+        t.after = after.clone();
+    }
+    if let Some(r) = receipt {
+        t.receipt = r.as_ref().map(|r| ItemReceipt {
+            sha: r.sha.clone(),
+            command: r.command.clone(),
+            result: r.result.clone(),
+            by: ReceiptBy::Seat,
+        });
+    }
+    if let Some(ref_str) = reference
+        && !ref_str.trim().is_empty()
+        && let Ok(link) = parse_ref_link(ref_str)
+    {
+        let _ = t.add_link(link);
+    }
+    if *t != before {
+        t.updated = updated_at.max(t.updated);
+        t.bump_seq();
+        return true;
+    }
+    false
+}
+
+/// Applies an owner `BoardTaskPut` onto a pure ledger manual item (created via `task new`, with no `disk.manual` row).
+/// Enforces `one_writer`, one open task per session, and `SEATS_KEPT` through `Ledger::seat_with_role`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn apply_manual_item_task_put(
     home: &Path,
     sessions: &[Session],
     id: &str,
@@ -368,62 +419,61 @@ pub(super) fn sync_manual_task_put(
     receipt: Option<Option<Receipt>>,
     attachments: Option<Vec<Attachment>>,
     updated_at: u64,
-) -> bool {
+) -> Result<(), String> {
     if !items_enabled(home) {
-        return false;
+        return Err("manual card not found".into());
     }
-    let mut found = false;
-    let _ = Ledger::open(home).sync_manual_edit(id, |t| {
-        found = true;
-        if let Some(after) = waits_on {
-            t.after = after;
-        }
-        if let Some(r) = receipt {
-            t.receipt = r.map(|r| ItemReceipt {
-                sha: r.sha,
-                command: r.command,
-                result: r.result,
-                by: ReceiptBy::Seat,
-            });
-        }
-        if let Some(ref_str) = reference
-            && !ref_str.trim().is_empty()
-            && let Ok(link) = parse_ref_link(&ref_str)
-        {
-            let _ = t.add_link(link);
-        }
-        if let Some(atts) = attachments {
-            for att in atts {
-                if t.seats.iter().any(|s| s.session == att.session_id) {
-                    continue;
-                }
-                let live = sessions.iter().find(|s| s.id == att.session_id);
-                let name = live
-                    .map(|s| s.label.clone())
-                    .filter(|l| !l.trim().is_empty())
-                    .unwrap_or_else(|| att.session_id.clone());
-                t.seats.push(crate::ledger::Seat {
-                    session: att.session_id,
-                    name,
-                    role: att.role,
-                    writes: true,
-                    briefed: false,
-                    worktree: live.map(|s| s.project.clone()),
-                    at: updated_at,
-                    bot: None,
-                    family: None,
-                    kind: live.map(|s| s.kind),
-                    follows: None,
-                    briefed_by: Some(crate::ledger::BriefBy::Owner),
-                    keep_open: false,
-                });
-                t.ever_code = true;
+    let ledger = Ledger::open(home);
+    let existing = ledger
+        .list()?
+        .into_iter()
+        .find(|t| t.id == id)
+        .ok_or_else(|| "manual card not found".to_string())?;
+    if existing.is_code_item() {
+        return Err("cannot edit a code item with board task put".into());
+    }
+    if let Some(atts) = &attachments
+        && atts.len() > 1
+    {
+        return Err("a manual item accepts at most one writer attachment".into());
+    }
+    let _ = ledger.sync_manual_edit(id, |t| {
+        apply_manual_meta_fields(t, &reference, &waits_on, &receipt, updated_at);
+    })?;
+    if let Some(att) = attachments.and_then(|mut v| v.pop()) {
+        let live_sess = sessions.iter().find(|s| s.id == att.session_id);
+        let name = live_sess
+            .map(|s| s.label.clone())
+            .filter(|l| !l.trim().is_empty())
+            .unwrap_or_else(|| att.session_id.clone());
+        let role = if att.role.trim().is_empty() {
+            "worker".to_string()
+        } else {
+            att.role
+        };
+        let is_live = |sid: &str| worker_state_of(sessions, sid).is_live();
+        ledger.seat_with_role(
+            id,
+            &att.session_id,
+            &name,
+            role,
+            true,
+            live_sess.map(|s| s.project.as_path()),
+            updated_at,
+            &is_live,
+            None,
+        )?;
+        ledger.change_task_with_wakes(id, |t, _| {
+            if let Some(seat) = t.seats.iter_mut().rfind(|s| s.session == att.session_id) {
+                seat.kind = live_sess.map(|s| s.kind);
+                seat.briefed_by = Some(crate::ledger::BriefBy::Owner);
             }
+            t.ever_code = true;
             t.bump_seq();
-        }
-        t.updated = updated_at.max(t.updated);
-    });
-    found
+            Ok(true)
+        })?;
+    }
+    Ok(())
 }
 
 /// Syncs an explicit `BoardUndo` on a manual card back into its ledger manual item (if present).

@@ -699,7 +699,7 @@ fn apply_task(
             let attachments_sync = attachments.clone();
             if !disk.manual.iter().any(|c| c.id == id) {
                 let updated = crate::queue::now_ms();
-                if items::sync_manual_task_put(
+                return items::apply_manual_item_task_put(
                     home,
                     sessions,
                     &id,
@@ -708,10 +708,7 @@ fn apply_task(
                     receipt_sync,
                     attachments_sync,
                     updated,
-                ) {
-                    return Ok(());
-                }
-                return Err("manual card not found".into());
+                );
             }
             let card = manual_mut(disk, &id)?;
             let before = card.clone();
@@ -733,16 +730,7 @@ fn apply_task(
             validate_task(card)?;
             commit(card, before, actor)?;
             let updated_at = card.updated_at;
-            items::sync_manual_task_put(
-                home,
-                sessions,
-                &id,
-                ref_sync,
-                waits_sync,
-                receipt_sync,
-                None,
-                updated_at,
-            );
+            items::sync_manual_task_put(home, &id, ref_sync, waits_sync, receipt_sync, updated_at);
         }
         BoardTaskRequest::BoardUndo { id } => {
             apply_undo(home, disk, sessions, id, actor, merging)?;

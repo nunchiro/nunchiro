@@ -489,13 +489,7 @@ fn plan_write<'a>(
             waits_on,
             attachments,
         } => {
-            let card = manual(&id).or_else(|_| {
-                board
-                    .cards
-                    .iter()
-                    .find(|c| c["source"] == "item" && c["id"] == id.as_str())
-                    .ok_or_else(|| format!("board card not found: {id}"))
-            })?;
+            let card = manual(&id)?;
             let mut linked: Vec<String> = card["session_id"]
                 .as_str()
                 .map(String::from)
@@ -932,7 +926,7 @@ pub(crate) fn close_write(
             // exemption when the card already holds a pruned/resumed creator session_id.
             check_text(request)?;
             super::validate_text(title, note)?;
-            let Some(card) = find("manual", id).or_else(|| find("item", id)) else {
+            let Some(card) = find("manual", id) else {
                 return Ok(None);
             };
             if let Some(sid) = session_id

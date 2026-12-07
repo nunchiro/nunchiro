@@ -822,6 +822,7 @@ fn diagnose_features_drop_numbers() {
             "env.names",
             "env.strip_secrets",
             "env.keep_secrets",
+            "orch.kernel",
         ],
         "add a known id below when one ships"
     );

@@ -17585,6 +17585,17 @@
           "minimum": 0,
           "type": "integer"
         },
+        "pause_for_unknown": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnknownPause"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ORCH-2 U4 (O2-05): the system pause K8 sets when the last run's end is unknown after a crash or a restart\n(`unknown.rs`). Apart from `paused`; inside the MAC while set. Not written when unset, so an entry from before\nkeeps its bytes. A core from before this reads a file with it as broken (`deny_unknown_fields`) and runs no\nschedule until it is updated: the safe side."
+        },
         "paused": {
           "description": "Ticket 993: the user switched it off: it stays listed and does not run. `next_ms` means nothing while paused;\na resume sets it again. Like `next_ms`, outside the MAC.",
           "type": "boolean"
@@ -19943,6 +19954,27 @@
           "type": "object"
         }
       ]
+    },
+    "UnknownPause": {
+      "additionalProperties": false,
+      "description": "The system pause of one entry.",
+      "properties": {
+        "session": {
+          "description": "The session of the run whose end is unknown: only a receipt for this session lifts the pause.",
+          "type": "string"
+        },
+        "since": {
+          "description": "When the pause began (unix ms).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "session",
+        "since"
+      ],
+      "type": "object"
     },
     "UsageLink": {
       "properties": {

@@ -1,0 +1,32 @@
+{
+  "source": "room 9e6221931155156c log.jsonl m26-m66 (t195, 2026-12-06). Seconds from m36 (the writer's turn end after the pass). W = writer (Builder), R = core-started Reviewer, L = coordinator. W's short turns after 2642 s answered the old core's nudges m42, m50, m58, m62; they stay in the replay as recorded. The old core sent W 4 nudges and the owner 1 stall card (m64). PR 460 merged by m54 is not modelled: the item stays open to the end, the stricter case.",
+  "item": "t195",
+  "coordinator": "L",
+  "writer": "W",
+  "end_s": 17700,
+  "old": {"writer_nudges": ["m42", "m50", "m58", "m62"], "owner_cards": ["m64"]},
+  "events": [
+    {"at_s": -2300, "seat": "L", "state": "resting"},
+    {"at_s": -2300, "seat": "W", "state": "working"},
+    {"at_s": -2300, "revision": "ec76cd406"},
+    {"at_s": -2237, "seat": "W", "state": "resting", "note": "m26 done at ec76cd406"},
+    {"at_s": -2237, "settled": true},
+    {"at_s": -2207, "seat": "R", "state": "working", "note": "m29 core started the Reviewer"},
+    {"at_s": -2187, "seat": "R", "state": "needs_you", "note": "m31 blocked (permission)"},
+    {"at_s": -2150, "seat": "R", "state": "working"},
+    {"at_s": -12, "verdict": "pass", "note": "m35 VERDICT: pass at ec76cd406"},
+    {"at_s": -12, "seat": "W", "state": "working"},
+    {"at_s": 0, "seat": "W", "state": "resting", "note": "m36"},
+    {"at_s": 152, "seat": "R", "state": "resting", "note": "m37"},
+    {"at_s": 2642, "seat": "W", "state": "working", "note": "after old nudge m42"},
+    {"at_s": 2665, "seat": "W", "state": "resting", "note": "m45"},
+    {"at_s": 9839, "seat": "W", "state": "working", "note": "after old nudge m50"},
+    {"at_s": 9846, "seat": "L", "state": "working", "note": "m54 reply"},
+    {"at_s": 9862, "seat": "L", "state": "resting"},
+    {"at_s": 9867, "seat": "W", "state": "resting", "note": "m55"},
+    {"at_s": 13437, "seat": "W", "state": "working", "note": "after old nudge m58"},
+    {"at_s": 13468, "seat": "W", "state": "resting", "note": "m60"},
+    {"at_s": 17031, "seat": "W", "state": "working", "note": "after old nudge m62"},
+    {"at_s": 17365, "seat": "W", "state": "resting", "note": "m65"}
+  ]
+}

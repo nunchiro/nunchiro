@@ -45,6 +45,7 @@ pub mod logs; // v2-13a
 pub mod loops; // ticket 1003
 mod opener; // ticket 800
 mod outbox; // ticket 1002 lane 2
+pub mod proc_id; // ORCH-2 O2-05: process identity and the Destroyed proof
 pub mod process; // V2-1b r3: `setsid` for the CLI restart helper
 mod user_env; // ticket 260
 // v1a-13
@@ -106,6 +107,7 @@ pub mod extensions;
 mod judge; // the user's judge, sandboxed, never with the owner's authority
 pub mod ledger; // ticket 990 slice g: the job ledger
 pub mod libs;
+pub mod liveness; // ORCH-2 O2-05: seat state and the item stall watch (Phase 0b: shadow only)
 pub mod notes; // ticket 990 slice h: accepted notes
 mod playbook; // the user's rules as a file in the project; an agent's edit waits for the user
 pub mod roles; // ticket 990 slice i: the user's roles

@@ -432,6 +432,7 @@ fn recorded(name: &str, version: u16) -> (PathBuf, std::process::Child, Fake, St
         launch_args: None,
         past_start: false,
         agent_pid: None,
+        proc_id: None,
     };
     store::save(&home, vec![row], BTreeMap::from([(id.clone(), live)])).unwrap();
     (home, agent, fake, id)
@@ -886,6 +887,7 @@ fn a_pre_lock_home_seat_behind_a_refusing_holder_ends_at_start() {
         launch_args: None,
         past_start: false,
         agent_pid: None,
+        proc_id: None,
     };
     store::save(&home, vec![row], BTreeMap::from([(id.clone(), live)])).unwrap();
     let mut core = Sessions::open(&home).unwrap();

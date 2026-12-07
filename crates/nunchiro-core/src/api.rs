@@ -73,6 +73,7 @@ pub const KNOWN_FEATURES: &[&str] = &[
     "env.names",
     "env.strip_secrets", // ticket 1008: sessions/seat_env.rs (names only)
     "env.keep_secrets",
+    "orch.kernel", // ORCH-2 O2-05: liveness/shadow.rs ("off" stops the shadow watch; default "shadow")
 ];
 
 // v1a-09: the settings the window edits; absent fields stay as they are.

@@ -238,6 +238,7 @@ fn stored_once_without_a_date_still_loads_and_fires() {
         paused: false,
         last: None,
         earlier: vec![],
+        pause_for_unknown: None,
     };
     old.mac = mac_of(&key, &old);
     let file = serde_json::json!({"version": 1, "schedules": [old]});
@@ -268,6 +269,7 @@ fn a_retired_model_fails_its_run_not_the_file() {
         paused: false,
         last: None,
         earlier: vec![],
+        pause_for_unknown: None,
     };
     old.mac = mac_of(&key, &old);
     let file = serde_json::json!({"version": 1, "schedules": [old]});

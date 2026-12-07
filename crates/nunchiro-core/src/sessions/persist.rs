@@ -436,10 +436,10 @@ impl Sessions {
             .filter_map(|(id, e)| {
                 let (holder, agent_started) = e.holder()?;
                 let holder = holder.clone();
-                let run_start = match (&e.pty, &e.stale) {
-                    (Some(pty), _) => pty.run_start(),
-                    (None, Some(stale)) => stale.run_start,
-                    (None, None) => 0,
+                let (run_start, pid) = match (&e.pty, &e.stale) {
+                    (Some(pty), _) => (pty.run_start(), Some(pty.pid())),
+                    (None, Some(stale)) => (stale.run_start, Some(stale.pid)),
+                    (None, None) => (0, None),
                 };
                 let live = store::Live {
                     token_sha256: e.token_hash.clone()?,
@@ -452,6 +452,8 @@ impl Sessions {
                         .filter(|a| claude_modes::storable(e.meta.kind, a)), // W35: allow list only
                     past_start: e.observer.screen.started(),
                     agent_pid: None,
+                    // ORCH-2 O2-05: the launch facts the holder reported, kept for a Destroyed proof after restart.
+                    proc_id: pid.and_then(|pid| crate::proc_id::ProcId::leader(pid, agent_started)),
                 };
                 Some((id.clone(), live))
             })
@@ -467,6 +469,7 @@ impl Sessions {
                     launch_args: None,
                     past_start: false,
                     agent_pid: None,
+                    proc_id: None,
                 },
             );
         }

@@ -1,0 +1,972 @@
+//! Fail-closed close guard (K9, §3.5), `task prove`, PR-reopened history/wake handling, and
+//! board-close guarding.
+use super::links::{Worker, WorkerState, workers};
+use super::ops::{Ask as TaskAsk, Who};
+use super::*;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// Maximum lifecycle history entries kept on a Work Item.
+const HISTORY_MAX: usize = 50;
+/// Bounded git timeout for close-guard unmerged/dirty probes (computed off-lock).
+const GIT_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+/// `settings.json` feature key for K9 close-guard enforcement (§5.1, §7 Decision 5).
+/// Phase 1 defaults to `"warn"` (logs telemetry + records history warning without refusing);
+/// set to `"enforce"` to refuse agent closes with open work.
+pub const CLOSE_GUARD_FEATURE: &str = "orch.close_guard";
+
+/// Returns true only when `orch.close_guard` is explicitly set to `"enforce"` (§7 Decision 5).
+pub fn close_guard_enforced(
+    features: &std::collections::BTreeMap<String, serde_json::Value>,
+) -> bool {
+    features.get(CLOSE_GUARD_FEATURE).and_then(|v| v.as_str()) == Some("enforce")
+}
+
+/// One open-work blocker checked by the fail-closed close guard (K9, §3.5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum OpenWork {
+    Worker {
+        root: String,
+        state: WorkerState,
+    },
+    Pr {
+        number: u32,
+        seen: PrSeen,
+    },
+    Wait,
+    Ask,
+    Child {
+        id: String,
+    },
+    Unmerged {
+        worktree: PathBuf,
+        ahead: u32,
+        dirty: bool,
+    },
+    Breaker,
+}
+
+/// Unmerged/dirty state of one worktree, measured off-lock.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnmergedWorktree {
+    pub worktree: PathBuf,
+    pub ahead: u32,
+    pub dirty: bool,
+}
+
+/// External facts supplied to `open_work` (§3.5).
+#[derive(Debug, Clone, Default)]
+pub struct Facts {
+    /// Collapsed worker lineages for the item (`links::workers`).
+    pub workers: Vec<Worker>,
+    /// Open child item ids whose `parent == Some(task.id)` and `closed.is_none()`.
+    pub open_children: Vec<String>,
+    /// Freshly refreshed PR states keyed by `(repo, number)`. Missing entries preserve `link.seen`.
+    pub pr_states: BTreeMap<(String, u32), PrSeen>,
+    /// Unmerged/dirty worktree facts computed outside the ledger lock.
+    pub unmerged: Vec<UnmergedWorktree>,
+    /// Set for `task drop` so `Unmerged` is excluded (worktree kept; §3.5).
+    pub ignore_unmerged: bool,
+}
+
+/// Pure close-guard check returning every open-work blocker on `task` given `facts` (K9, §3.5).
+pub fn open_work(task: &Task, facts: &Facts) -> Vec<OpenWork> {
+    let mut out = Vec::new();
+    for worker in &facts.workers {
+        if worker.state.is_live() {
+            out.push(OpenWork::Worker {
+                root: worker.root.clone(),
+                state: worker.state,
+            });
+        }
+    }
+    for link in &task.links {
+        if let Link::Pr {
+            repo, number, seen, ..
+        } = link
+        {
+            let effective = facts
+                .pr_states
+                .get(&(repo.clone(), *number))
+                .copied()
+                .unwrap_or(*seen);
+            if matches!(effective, PrSeen::Open | PrSeen::Draft | PrSeen::Unknown) {
+                out.push(OpenWork::Pr {
+                    number: *number,
+                    seen: effective,
+                });
+            }
+        }
+    }
+    if task.wait.is_some() {
+        out.push(OpenWork::Wait);
+    }
+    if task.ask.is_some() {
+        out.push(OpenWork::Ask);
+    }
+    for child in &facts.open_children {
+        out.push(OpenWork::Child { id: child.clone() });
+    }
+    if !facts.ignore_unmerged {
+        for wt in &facts.unmerged {
+            if wt.ahead > 0 || wt.dirty {
+                out.push(OpenWork::Unmerged {
+                    worktree: wt.worktree.clone(),
+                    ahead: wt.ahead,
+                    dirty: wt.dirty,
+                });
+            }
+        }
+    }
+    if task.watch.breaker_open {
+        out.push(OpenWork::Breaker);
+    }
+    out
+}
+
+fn worker_state_word(state: WorkerState) -> &'static str {
+    match state {
+        WorkerState::Working => "working",
+        WorkerState::Completed => "completed",
+        WorkerState::Failed => "failed",
+        WorkerState::Stopped => "stopped",
+        WorkerState::Unknown => "unknown",
+        WorkerState::Missing => "missing",
+    }
+}
+
+fn pr_seen_word(seen: PrSeen) -> &'static str {
+    match seen {
+        PrSeen::Open => "open",
+        PrSeen::Draft => "draft",
+        PrSeen::Merged => "merged",
+        PrSeen::Closed => "closed",
+        PrSeen::Unknown => "unknown",
+    }
+}
+
+/// Human-readable summary of one `OpenWork` blocker.
+pub fn blocker_summary(item: &OpenWork) -> String {
+    match item {
+        OpenWork::Worker { root, state } => {
+            format!("worker {root} ({})", worker_state_word(*state))
+        }
+        OpenWork::Pr { number, seen } => format!("PR #{number} ({})", pr_seen_word(*seen)),
+        OpenWork::Wait => "open wait".into(),
+        OpenWork::Ask => "open owner ask".into(),
+        OpenWork::Child { id } => format!("open child {id}"),
+        OpenWork::Unmerged {
+            worktree,
+            ahead,
+            dirty,
+        } => {
+            let mut parts = Vec::new();
+            if *ahead > 0 {
+                parts.push(format!("{ahead} ahead"));
+            }
+            if *dirty {
+                parts.push("dirty".into());
+            }
+            format!("unmerged {} ({})", worktree.display(), parts.join(", "))
+        }
+        OpenWork::Breaker => "start breaker open".into(),
+    }
+}
+
+/// Next command suggestion for one `OpenWork` blocker (§3.5).
+pub fn next_command(task_id: &str, item: &OpenWork) -> String {
+    match item {
+        OpenWork::Worker { root, .. } => format!("nunchiro agent stop {root}"),
+        OpenWork::Pr { number, .. } => {
+            format!("nunchiro task wait {task_id} --on pr:{number} --note \"PR\"")
+        }
+        OpenWork::Wait => format!("nunchiro task resume {task_id}"),
+        OpenWork::Ask => format!("nunchiro task show {task_id}"),
+        OpenWork::Child { id } => format!("nunchiro task done {id}"),
+        OpenWork::Unmerged { .. } => format!("nunchiro task ask-merge {task_id}"),
+        OpenWork::Breaker => format!("nunchiro task show {task_id}"),
+    }
+}
+
+/// Formats the agent refusal string naming each blocker and its next command (§3.5).
+pub fn format_refusal(task_id: &str, items: &[OpenWork]) -> String {
+    let summaries: Vec<String> = items.iter().map(blocker_summary).collect();
+    let mut nexts: Vec<String> = Vec::new();
+    for item in items {
+        let cmd = next_command(task_id, item);
+        if !nexts.contains(&cmd) {
+            nexts.push(cmd);
+        }
+    }
+    format!(
+        "item_has_open_work: {}. Next: {}",
+        summaries.join("; "),
+        nexts.join("; ")
+    )
+}
+
+/// Formats the one-line warn-mode note naming each blocker and its next command (§5.1, §7 Decision 5).
+pub fn format_warn_note(task_id: &str, items: &[OpenWork]) -> String {
+    let summaries: Vec<String> = items.iter().map(blocker_summary).collect();
+    let mut nexts: Vec<String> = Vec::new();
+    for item in items {
+        let cmd = next_command(task_id, item);
+        if !nexts.contains(&cmd) {
+            nexts.push(cmd);
+        }
+    }
+    format!(
+        "close_guard_warn: {}. Next: {}",
+        summaries.join("; "),
+        nexts.join("; ")
+    )
+}
+
+/// Formats the one-line owner confirmation note when the owner closes an item with open work (§3.5).
+pub fn format_owner_confirm(items: &[OpenWork]) -> Option<String> {
+    if items.is_empty() {
+        return None;
+    }
+    let summaries: Vec<String> = items.iter().map(blocker_summary).collect();
+    Some(format!("closed with open work: {}", summaries.join("; ")))
+}
+
+/// Extracts sorted PR link targets `(repo, number)` from `links`.
+pub(crate) fn pr_targets(links: &[Link]) -> Vec<(String, u32)> {
+    let mut out: Vec<(String, u32)> = links
+        .iter()
+        .filter_map(|l| match l {
+            Link::Pr { repo, number, .. } => Some((repo.clone(), *number)),
+            _ => None,
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// Computes unmerged/ahead/dirty worktree facts outside the ledger and registry locks (§3.5).
+pub(crate) fn compute_unmerged(task: &Task) -> Vec<UnmergedWorktree> {
+    if task.worktrees.is_empty() {
+        return vec![];
+    }
+    let place_head =
+        crate::process::git_read(&task.place, &["rev-parse", "HEAD"], GIT_PROBE_TIMEOUT)
+            .ok()
+            .and_then(|o| String::from_utf8(o).ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+    let mut out = Vec::new();
+    for wt in &task.worktrees {
+        if !wt.is_dir() {
+            continue;
+        }
+        // Only treat real git worktrees as git checkouts (fail closed if git probes fail inside one).
+        if crate::process::git_read(wt, &["rev-parse", "--git-dir"], GIT_PROBE_TIMEOUT).is_err() {
+            continue;
+        }
+        let dirty = crate::auto_pull::dirty_at(wt).unwrap_or(true);
+        let ahead = match &place_head {
+            Some(base) => crate::process::git_read(
+                wt,
+                &["rev-list", "--count", &format!("{base}..HEAD")],
+                GIT_PROBE_TIMEOUT,
+            )
+            .ok()
+            .and_then(|o| String::from_utf8(o).ok())
+            .and_then(|s| s.trim().parse::<u32>().ok())
+            .unwrap_or(1),
+            // Fail closed when base HEAD is unreadable or unborn for a real git worktree.
+            None => 1,
+        };
+        if ahead > 0 || dirty {
+            out.push(UnmergedWorktree {
+                worktree: wt.clone(),
+                ahead,
+                dirty,
+            });
+        }
+    }
+    out
+}
+
+/// Computes the canonical clean revision bound to `task prove` and `proof = "core"` (§3.5).
+/// MF-5: `revision` leaves untracked files out, and the judge refuses a tree that has any; an untracked file marks
+/// the revision dirty (`+untracked`) so it never matches a core receipt and `task prove` refuses it.
+pub(crate) fn prove_revision(task: &Task) -> Option<String> {
+    let (rev, trees) = if task.worktrees.is_empty() {
+        (revision(&task.place)?, vec![task.place.as_path()])
+    } else {
+        (
+            revision_of(task)?,
+            task.worktrees.iter().map(PathBuf::as_path).collect(),
+        )
+    };
+    let untracked = trees
+        .iter()
+        .any(|t| crate::auto_pull::dirty_at(t).unwrap_or(true));
+    Some(if untracked && !rev.contains('+') {
+        format!("{rev}+untracked")
+    } else {
+        rev
+    })
+}
+
+/// The place's `proof` rule and its explicit judge command, as stored (no git: safe under the ledger lock).
+pub(super) fn place_rules(stored: &item::Stored, place: &Path) -> (String, Option<String>) {
+    stored.places.get(place).map_or_else(
+        || ("claim".to_string(), None),
+        |p| {
+            (
+                p.proof.clone(),
+                p.judge.clone().filter(|j| !j.trim().is_empty()),
+            )
+        },
+    )
+}
+
+/// Snapshot captured in Step 1 under the ledger lock before off-lock PR/git probes.
+pub(crate) struct CloseSnapshot {
+    pub task: Task,
+    pub seq: u64,
+    pub pr_links: Vec<(String, u32)>,
+    pub place_proof: String,
+    /// MF-5: the place's explicit judge at Step 1; a core receipt must come from it.
+    pub place_judge: Option<String>,
+}
+
+/// Parameters for the 3-step fail-closed close guard (`K9`, §3.5).
+pub(crate) struct CloseRequest<'a> {
+    pub task_id: &'a str,
+    pub how: &'a str,
+    pub is_owner: bool,
+    pub enforce_close_guard: bool,
+    pub caller_session: Option<&'a str>,
+    pub caller_name: &'a str,
+    pub receipt: Option<crate::board::Receipt>,
+    pub now: u64,
+}
+
+/// Executes the exact 3-step K9 close guard (§3.5):
+/// 1. Under ledger lock: capture `seq`, PR links, and place `proof` rule.
+/// 2. Outside ledger & registry locks: refresh linked PRs (8 s limit, coalesced), compute git
+///    unmerged/ahead/dirty facts, and read live seat states.
+/// 3. Under ledger lock again: refuse `item_changed` if `seq` or PR link set changed; run
+///    `open_work` (refusing agents with `item_has_open_work`, never refusing owners); verify
+///    `proof = "core"` for agent closes; commit close + owed wakes atomically.
+pub(crate) fn close_item_guarded(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    ledger: &Ledger,
+    req: CloseRequest<'_>,
+) -> Result<(Task, Vec<OpenWork>), String> {
+    let wake_to = {
+        let snap = ledger.read_close_snapshot(req.task_id)?;
+        coordinator_wake_target(registry, &snap.task, req.caller_session)
+    };
+    close_item_with_hooks(
+        ledger,
+        req,
+        wake_to,
+        &crate::pr_live::refresh_prs_for_close,
+        &|task| seat_states_from_registry(registry, task),
+    )
+}
+
+fn coordinator_wake_target(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    task: &Task,
+    caller_session: Option<&str>,
+) -> Option<String> {
+    let sessions = registry.lock().ok()?;
+    let key = sessions
+        .coordinator_key(&task.place)
+        .or_else(|| task.lead.clone())?;
+    let target = sessions.seat_of(&key).unwrap_or(key);
+    (caller_session != Some(target.as_str())).then_some(target)
+}
+
+fn seat_states_from_registry(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    task: &Task,
+) -> Result<BTreeMap<String, SeatNow>, String> {
+    let sessions = registry
+        .lock()
+        .map_err(|_| "session registry unavailable".to_string())?;
+    Ok(task
+        .seats
+        .iter()
+        .map(|s| (s.session.clone(), sessions.seat_now(&s.session)))
+        .collect())
+}
+
+pub(crate) type PrRefreshHook<'a> = &'a dyn Fn(&[(String, u32)]) -> BTreeMap<(String, u32), PrSeen>;
+pub(crate) type SeatStateHook<'a> = &'a dyn Fn(&Task) -> Result<BTreeMap<String, SeatNow>, String>;
+
+/// Core 3-step K9 implementation with injectable PR refresh and seat-state hooks for deterministic testing.
+pub(crate) fn close_item_with_hooks(
+    ledger: &Ledger,
+    req: CloseRequest<'_>,
+    wake_to: Option<String>,
+    refresh_prs: PrRefreshHook<'_>,
+    seat_states: SeatStateHook<'_>,
+) -> Result<(Task, Vec<OpenWork>), String> {
+    if let Some(r) = &req.receipt {
+        crate::board::rights::check_receipt(r)?;
+    }
+    // Step 1 (under ledger lock): capture `seq` and PR links.
+    let snap = ledger.read_close_snapshot(req.task_id)?;
+    if snap.task.closed.is_some() {
+        return Ok((snap.task, vec![]));
+    }
+    // Step 2 (OUTSIDE both ledger and registry locks): refresh PRs, compute git unmerged & revision.
+    let pr_states = if snap.pr_links.is_empty() {
+        BTreeMap::new()
+    } else {
+        refresh_prs(&snap.pr_links)
+    };
+    let ignore_unmerged = req.how == "dropped";
+    let unmerged = if ignore_unmerged {
+        vec![]
+    } else {
+        compute_unmerged(&snap.task)
+    };
+    let current_rev = if !req.is_owner && req.how == "done" && snap.place_proof == "core" {
+        prove_revision(&snap.task)
+    } else {
+        None
+    };
+    // R2-NIT-3: a place with no judge of its own is judged by its manifests' test command (`judge_of`), as `task prove`
+    // ran it; read here, off both locks, so a core receipt must come from that one too.
+    let judge = (current_rev.is_some() && snap.place_judge.is_none())
+        .then(|| super::ops::judge_default(&snap.task.place))
+        .flatten();
+    let kind = crate::team::track::kind_of(&super::ops::changed(&snap.task));
+    let now_map = seat_states(&snap.task)?;
+    // Step 3 (under ledger lock again): verify seq/links, run open_work, check proof, commit atomically.
+    let (closed, blockers) = ledger.commit_close_guarded(
+        &snap,
+        &req,
+        CloseStep2Facts {
+            pr_states,
+            unmerged,
+            ignore_unmerged,
+            current_rev,
+            judge,
+            kind,
+            now_map,
+            wake_to,
+        },
+    )?;
+    if !req.is_owner && !req.enforce_close_guard && !blockers.is_empty() {
+        let warning = format_warn_note(&closed.id, &blockers);
+        crate::events::push(crate::events::Event {
+            kind: "close_guard_warn".into(),
+            project: closed.place.clone(),
+            session: req.caller_session.map(str::to_string),
+            label: Some(req.caller_name.to_string()),
+            data: Some(serde_json::json!({
+                "task": closed.id,
+                "how": req.how,
+                "blockers": blockers,
+                "warning": warning,
+            })),
+            ..Default::default()
+        });
+    }
+    Ok((closed, blockers))
+}
+
+pub(crate) struct CloseStep2Facts {
+    pub pr_states: BTreeMap<(String, u32), PrSeen>,
+    pub unmerged: Vec<UnmergedWorktree>,
+    pub ignore_unmerged: bool,
+    pub current_rev: Option<String>,
+    /// R2-NIT-3: the judge the place's manifests name when it sets none (`CloseSnapshot::place_judge`).
+    pub judge: Option<String>,
+    pub kind: Option<String>,
+    pub now_map: BTreeMap<String, SeatNow>,
+    pub wake_to: Option<String>,
+}
+
+/// Validates and executes Step 3 inside `Ledger::change_then` under `CHANGE`.
+pub(super) fn apply_close_step3(
+    stored: &mut item::Stored,
+    file: &Path,
+    snap: &CloseSnapshot,
+    req: &CloseRequest<'_>,
+    facts_in: &CloseStep2Facts,
+) -> Result<(Task, Vec<OpenWork>, bool), String> {
+    let open_children: Vec<String> = stored
+        .tasks
+        .iter()
+        .filter(|other| {
+            other.closed.is_none() && other.parent.as_deref() == Some(snap.task.id.as_str())
+        })
+        .map(|other| other.id.clone())
+        .collect();
+    let rules_now = place_rules(stored, &snap.task.place);
+    let t = stored
+        .tasks
+        .iter_mut()
+        .find(|t| t.id == snap.task.id)
+        .ok_or_else(|| format!("no task {}", snap.task.id))?;
+    if t.closed.is_some() {
+        if !req.is_owner {
+            return Err(format!(
+                "item_changed: task {} was closed concurrently",
+                t.id
+            ));
+        }
+        return Ok((t.clone(), vec![], false));
+    }
+    // MF-5: the owner may switch the place to `proof = "core"` or change its judge while Step 2 ran (neither bumps the
+    // task's `seq`); an agent's close is judged by the rules as they are now.
+    if !req.is_owner
+        && (t.seq != snap.seq
+            || pr_targets(&t.links) != snap.pr_links
+            || t.place != snap.task.place
+            || rules_now != (snap.place_proof.clone(), snap.place_judge.clone()))
+    {
+        return Err(format!(
+            "item_changed: task {} changed during close check; retry",
+            t.id
+        ));
+    }
+    apply_pr_updates(t, &facts_in.pr_states, req.now);
+    // MF-3: only the caller's own seat never blocks its close; any other live seat does, in its lineage or not (a
+    // grafted `follows` must not hide a live worker behind the caller's root).
+    let collapsed = workers(t, |sid| {
+        if Some(sid) == req.caller_session {
+            WorkerState::Completed
+        } else {
+            super::item_ops::worker_state(facts_in.now_map.get(sid))
+        }
+    });
+    let facts = Facts {
+        workers: collapsed,
+        open_children,
+        pr_states: facts_in.pr_states.clone(),
+        unmerged: facts_in.unmerged.clone(),
+        ignore_unmerged: facts_in.ignore_unmerged,
+    };
+    let blockers = open_work(t, &facts);
+    if !req.is_owner {
+        verify_agent_close_gates(t, snap, req, facts_in, &blockers)?;
+        if !req.enforce_close_guard && !blockers.is_empty() {
+            t.history.push(ItemEvent {
+                at: req.now,
+                kind: "close_guard_warn".into(),
+                note: format_warn_note(&t.id, &blockers),
+            });
+            if t.history.len() > HISTORY_MAX {
+                let drop_n = t.history.len() - HISTORY_MAX;
+                t.history.drain(..drop_n);
+            }
+        }
+    }
+    if let Some(r) = &req.receipt
+        && t.receipt
+            .as_ref()
+            .is_none_or(|cur| cur.by != ReceiptBy::Core)
+    {
+        t.receipt = Some(ItemReceipt::new(
+            r.sha.clone(),
+            &r.command,
+            &r.result,
+            ReceiptBy::Seat,
+        ));
+    }
+    t.closed = Some(Closed {
+        at: req.now,
+        how: req.how.into(),
+    });
+    t.kind = t.kind.take().or_else(|| facts_in.kind.clone());
+    t.updated = req.now;
+    t.redact_text();
+    t.bump_seq();
+    let closed = t.clone();
+    if let Some(to) = &facts_in.wake_to {
+        stored.owed.push(OwedWake {
+            id: format!("close-{}-{}", closed.id, closed.seq),
+            to: to.clone(),
+            line: format!(
+                "Task {} ({}) closed as {} by {}.",
+                closed.id, closed.title, req.how, req.caller_name
+            ),
+            at: req.now,
+        });
+    }
+    prune_unused_auto_drop(stored, file, &closed, req.how);
+    Ok((closed, blockers, true))
+}
+
+fn apply_pr_updates(t: &mut Task, pr_states: &BTreeMap<(String, u32), PrSeen>, now: u64) {
+    for link in &mut t.links {
+        if let Link::Pr {
+            repo,
+            number,
+            seen,
+            seen_at,
+        } = link
+            && let Some(fresh) = pr_states.get(&(repo.clone(), *number))
+        {
+            *seen = *fresh;
+            *seen_at = now;
+        }
+    }
+}
+
+fn verify_agent_close_gates(
+    t: &Task,
+    snap: &CloseSnapshot,
+    req: &CloseRequest<'_>,
+    facts_in: &CloseStep2Facts,
+    blockers: &[OpenWork],
+) -> Result<(), String> {
+    if req.enforce_close_guard && !blockers.is_empty() {
+        return Err(format_refusal(&t.id, blockers));
+    }
+    if req.how == "done" && snap.place_proof == "core" {
+        // MF-5: a receipt the core stored for an earlier judge does not prove the work to the place's judge now.
+        let core_ok = t.receipt.as_ref().is_some_and(|r| {
+            r.by == ReceiptBy::Core
+                && facts_in.current_rev.as_deref() == Some(r.sha.as_str())
+                && snap
+                    .place_judge
+                    .as_deref()
+                    .or(facts_in.judge.as_deref())
+                    .is_none_or(|j| j == r.command)
+        });
+        if !core_ok {
+            return Err(format!(
+                "proof_required: task {} requires a core proof receipt at the current revision. Next: nunchiro task prove {}",
+                t.id, t.id
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn prune_unused_auto_drop(stored: &mut item::Stored, file: &Path, closed: &Task, how: &str) {
+    if how == "dropped"
+        && closed.auto
+        && !stored
+            .tasks
+            .iter()
+            .any(|w| w.closed.is_none() && w.after.contains(&closed.id))
+        && closed.seats.is_empty()
+        && closed.told.is_empty()
+        && closed.review.is_none()
+        && file.parent().is_some_and(|home| {
+            Packages::open(home)
+                .get(&closed.id)
+                .is_ok_and(|p| p.is_empty())
+        })
+    {
+        stored.tasks.retain(|item| item.id != closed.id);
+    }
+}
+
+/// Records one history event and one atomic coordinator fact wake when a linked PR on a closed
+/// item is seen `Open` (or `Draft`) again, without reopening the item (§3.5).
+pub fn note_prs_reopened(
+    home: &Path,
+    observed: &BTreeMap<(String, u32), PrSeen>,
+    coordinator_of: &dyn Fn(&Path) -> Option<String>,
+    now: u64,
+) -> Result<Vec<String>, String> {
+    if observed.is_empty() {
+        return Ok(vec![]);
+    }
+    let ledger = Ledger::open(home);
+    let mut notified = Vec::new();
+    ledger.change_with_wakes(
+        |tasks, owed| {
+            let mut changed = false;
+            for t in tasks.iter_mut().filter(|t| t.closed.is_some()) {
+                let mut reopened = Vec::new();
+                for link in &mut t.links {
+                    if let Link::Pr {
+                        repo,
+                        number,
+                        seen,
+                        seen_at,
+                    } = link
+                        && let Some(&fresh) = observed.get(&(repo.clone(), *number))
+                        && fresh != PrSeen::Unknown
+                        && fresh != *seen
+                    {
+                        // SF-2: only a PR last seen closed or merged reopens; a first look (Unknown) at an open
+                        // PR records it quietly, and a PR seen closed again is recorded so its next reopen counts.
+                        let was_shut = matches!(*seen, PrSeen::Closed | PrSeen::Merged);
+                        let opens = matches!(fresh, PrSeen::Open | PrSeen::Draft);
+                        if !opens || !matches!(*seen, PrSeen::Open | PrSeen::Draft) {
+                            *seen = fresh;
+                            *seen_at = now;
+                            changed = true;
+                        }
+                        if opens && was_shut {
+                            reopened.push((repo.clone(), *number));
+                        }
+                    }
+                }
+                if reopened.is_empty() {
+                    continue;
+                }
+                changed = true;
+                notified.push(t.id.clone());
+                let coord = coordinator_of(&t.place);
+                for (repo, number) in reopened {
+                    let note = format!("PR #{number} ({repo}) seen open again after close");
+                    t.history.push(ItemEvent {
+                        at: now,
+                        kind: "pr_reopened".into(),
+                        note,
+                    });
+                    if t.history.len() > HISTORY_MAX {
+                        let drop_n = t.history.len() - HISTORY_MAX;
+                        t.history.drain(..drop_n);
+                    }
+                    t.bump_seq();
+                    if let Some(to) = &coord {
+                        owed.push(OwedWake {
+                            id: format!("pr-reopened-{}-{number}-{}", t.id, t.seq),
+                            to: to.clone(),
+                            line: format!(
+                                "PR #{number} ({repo}) on closed task {} ({}) is open again. The item stays closed.",
+                                t.id, t.title
+                            ),
+                            at: now,
+                        });
+                    }
+                }
+            }
+            Ok(changed)
+        },
+        |_, _| (),
+    )?;
+    Ok(notified)
+}
+
+/// `nunchiro task prove <id>`: runs the place judge in `judge.rs` sandbox at the current revision
+/// (off-lock) and atomically stores `Receipt { by: Core, ... }` (§3.5, §3.7).
+pub(crate) fn op_prove(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    ledger: &Ledger,
+    who: &Who,
+    ask: &TaskAsk,
+    now: u64,
+) -> crate::api::Response {
+    let task = super::item_ops::resolve_item_pub(ledger, who, &ask.id, true)?;
+    super::item_ops::require_open_participant_pub(&task, who, "prove it")?;
+    let place = ledger.place(&task.place);
+    let judge = super::ops::judge_of(&place, &task.place)
+        .ok_or("no judge command is configured for this place")?;
+    let rev = prove_revision(&task).ok_or(
+        "the task's files cannot be read as one revision now; task prove requires a git checkout",
+    )?;
+    if rev.contains('+') {
+        return Err(
+            "the task's checkout has uncommitted changes; commit them before running `nunchiro task prove`"
+                .into(),
+        );
+    }
+    let trees = prove_trees(&task, &rev)?;
+    let log = home.join("judge").join(format!("prove-{}.log", task.id));
+    crate::judge::run(&judge, &trees, home, crate::judge::LIMIT, &log)?;
+    if prove_revision(&task).as_deref() != Some(rev.as_str()) {
+        return Err(format!(
+            "task {}'s files changed while the judge ran; run `nunchiro task prove {}` again",
+            task.id, task.id
+        ));
+    }
+    let receipt = ItemReceipt::new(rev, &judge, "pass", ReceiptBy::Core);
+    let updated = ledger.change_task_with_wakes(&task.id, |t, _| {
+        if t.closed.is_some() {
+            return Err(format!("task {} is closed", t.id));
+        }
+        // MF-5: the judge ran up to `judge::LIMIT` off the lock. The receipt is for the trees and the judge it ran
+        // on: a task whose place or worktrees moved, or a place whose judge changed, gets none.
+        if t.place != task.place
+            || t.worktrees != task.worktrees
+            || ledger.try_place(&t.place)?.judge != place.judge
+        {
+            return Err(format!(
+                "task {} or its place's judge changed while the judge ran; run `nunchiro task prove {}` again",
+                t.id, t.id
+            ));
+        }
+        t.receipt = Some(receipt.clone());
+        t.updated = now;
+        t.bump_seq();
+        Ok(true)
+    })?;
+    crate::events::tasks(&updated.place);
+    Ok(crate::api::Reply::Tasks {
+        tasks: views(registry, home, vec![updated])?,
+        place: None,
+    })
+}
+
+fn prove_trees(task: &Task, rev: &str) -> Result<Vec<crate::judge::Tree>, String> {
+    if task.worktrees.is_empty() {
+        return Ok(vec![crate::judge::Tree {
+            repo: task.place.clone(),
+            commit: rev.to_string(),
+        }]);
+    }
+    let commits: Vec<&str> = rev.split_whitespace().collect();
+    if commits.len() != task.worktrees.len() {
+        return Err(format!(
+            "task {} revision count mismatch for {} worktrees",
+            task.id,
+            task.worktrees.len()
+        ));
+    }
+    Ok(task
+        .worktrees
+        .iter()
+        .zip(commits)
+        .map(|(w, c)| crate::judge::Tree {
+            repo: w.clone(),
+            commit: c.to_string(),
+        })
+        .collect())
+}
+
+/// An agent board write the K9 close guard sees first (MF-1: `BoardPut` with a card and a column moves it too).
+pub(crate) fn is_board_close(request: &crate::api::Request) -> bool {
+    matches!(
+        request,
+        crate::api::Request::BoardDone { .. }
+            | crate::api::Request::BoardMove { .. }
+            | crate::api::Request::BoardPut {
+                id: Some(_),
+                column: Some(_),
+                ..
+            }
+    )
+}
+
+/// Off-lock close guard for an agent's `BoardDone`, and `BoardMove` / `BoardPut { id, column }` into a done column
+/// (§3.5). MF-1: the board rights verdict comes first; only a write `serve` allows as asked closes the ledger item.
+pub(crate) fn guard_board_close(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    caller: &crate::grants::Caller,
+    request: &crate::api::Request,
+) -> Result<(), String> {
+    let (card_id, target_column, receipt) = match request {
+        crate::api::Request::BoardDone { id, receipt } => (id.as_str(), None, receipt.clone()),
+        crate::api::Request::BoardMove { id, column, .. } => {
+            (id.as_str(), Some(column.as_str()), None)
+        }
+        crate::api::Request::BoardPut {
+            id: Some(id),
+            column: Some(column),
+            ..
+        } => (id.as_str(), Some(column.as_str()), None),
+        _ => return Ok(()),
+    };
+    let (sessions_snap, caller_name, enforce_close_guard) = {
+        let s = registry
+            .lock()
+            .map_err(|_| "session registry unavailable".to_string())?;
+        let name = s
+            .session_meta(&caller.id)
+            .map(|m| m.label.clone())
+            .unwrap_or_else(|_| caller.id.clone());
+        (s.snapshot_sessions(), name, s.close_guard_enforced())
+    };
+    let Some(write) = crate::board::rights::close_write(home, &sessions_snap, &caller.id, request)?
+    else {
+        return Ok(());
+    };
+    // A refusal or a Review redirect is `serve`'s to record and do; the ledger item stays open either way.
+    if write.verdict != crate::board::rights::Verdict::Allow {
+        return Ok(());
+    }
+    let ledger = Ledger::open(home);
+    let Some(task_id) = find_task_for_board_card(&ledger, &write.card) else {
+        return Ok(());
+    };
+    let now = crate::queue::now_ms();
+    let res = close_item_guarded(
+        registry,
+        &ledger,
+        CloseRequest {
+            task_id: &task_id,
+            how: "done",
+            is_owner: false,
+            enforce_close_guard,
+            caller_session: Some(&caller.id),
+            caller_name: &caller_name,
+            receipt,
+            now,
+        },
+    );
+    match res {
+        Ok((closed, _)) => {
+            if let Ok(mut s) = registry.lock() {
+                let _ = s.retire_merge_card(&closed.id);
+            }
+            crate::events::tasks(&closed.place);
+            Ok(())
+        }
+        Err(why) => {
+            let col = target_column.unwrap_or("done");
+            let _ = crate::board::record_refusal(home, card_id, &caller_name, col, &why);
+            Err(why)
+        }
+    }
+}
+
+pub(super) fn find_task_for_board_card(
+    ledger: &Ledger,
+    card: &serde_json::Value,
+) -> Option<String> {
+    let tasks = ledger.list().ok()?;
+    // MF-1: a card id names a ledger item only in the card's own project, never an item of another place.
+    let card_id = card["id"].as_str()?;
+    let project = card["project"].as_str().map(Path::new);
+    if let Some(t) = tasks
+        .iter()
+        .find(|t| t.closed.is_none() && t.id == card_id && project == Some(t.place.as_path()))
+    {
+        return Some(t.id.clone());
+    }
+    // R2-NIT-2: the task the board names for the card (by its attached sessions), before its `session_id`: a lead's
+    // session is the `session_id` of every card it made, and seated elsewhere it would name another task.
+    if let Some(t) = card["task"]
+        .as_str()
+        .and_then(|id| tasks.iter().find(|t| t.closed.is_none() && t.id == id))
+    {
+        return Some(t.id.clone());
+    }
+    let mut linked_sessions: Vec<&str> = Vec::new();
+    if let Some(arr) = card["attachments"].as_array() {
+        for att in arr {
+            if let Some(sid) = att["session_id"].as_str() {
+                linked_sessions.push(sid);
+            }
+        }
+    }
+    if let Some(sid) = card["session_id"].as_str() {
+        linked_sessions.push(sid);
+    }
+    // R2-NIT-2: and only a task of the card's own place, as for its id above.
+    linked_sessions.iter().find_map(|sid| {
+        tasks
+            .iter()
+            .find(|t| {
+                t.closed.is_none()
+                    && project == Some(t.place.as_path())
+                    && t.seats.iter().any(|s| s.session == *sid)
+            })
+            .map(|t| t.id.clone())
+    })
+}

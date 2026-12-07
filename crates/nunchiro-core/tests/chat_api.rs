@@ -69,6 +69,7 @@ mod no_transcript {
             account_tab: false,
             home_lock: false,
             no_mcp: false,
+            read_only: false,
             home_mode: None,
             permission_mode: None,
             starting: false,

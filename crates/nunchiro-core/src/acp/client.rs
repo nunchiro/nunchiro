@@ -121,17 +121,32 @@ pub fn allowed_env(names: &[String]) -> Vec<(String, String)> {
 impl Client {
     /// Starts `command` in `root` with only `env`, and runs the handshake in the background: `session/load` of
     /// `resume` when given (the caller checked the agent declared it), else `session/new`.
-    pub fn spawn(
+    #[allow(clippy::too_many_arguments)]
+    pub fn spawn_with_readonly(
         command: &str,
         args: &[String],
         env: Vec<(String, String)>,
         root: &Path,
         denied: Vec<PathBuf>,
         resume: Option<String>,
+        read_only: bool,
+        readonly_sandbox: Option<&crate::sandbox::ReadOnlyCheckout>,
     ) -> Result<Self, String> {
-        let mut cmd = crate::process::command(command);
-        cmd.args(args)
-            .env_clear()
+        let readonly_policy = match readonly_sandbox {
+            Some(spec) if crate::sandbox::seatbelt_available() => {
+                Some(crate::sandbox::readonly_checkout_policy(spec)?)
+            }
+            _ => None,
+        };
+        let mut cmd = match readonly_sandbox {
+            Some(spec) => crate::sandbox::wrap_readonly_command(spec, command, args)?.0,
+            None => {
+                let mut c = crate::process::command(command);
+                c.args(args);
+                c
+            }
+        };
+        cmd.env_clear()
             .envs(env.iter().map(|(k, v)| (k, v)))
             .current_dir(root)
             .stdin(Stdio::piped())
@@ -166,6 +181,7 @@ impl Client {
             env,
             out: out.clone(),
             list: Mutex::new(BTreeMap::new()),
+            readonly_policy,
         });
         let prompting = Arc::new(AtomicU64::new(0));
         let setting = Arc::new(AtomicU64::new(0));
@@ -182,19 +198,10 @@ impl Client {
             load: false,
             initialized: false,
             opened: false,
+            read_only,
         };
-        out.send(
-            json!({"jsonrpc":"2.0","id":INITIALIZE,"method":"initialize","params":{
-                "protocolVersion": PROTOCOL,
-                "clientCapabilities": {
-                    "fs": {"readTextFile": true, "writeTextFile": true},
-                    "terminal": true,
-                    "elicitation": {"url": {}},
-                },
-                "clientInfo": {"name": "nunchiro", "version": env!("CARGO_PKG_VERSION")},
-            }}),
-        )
-        .map_err(|e| e.to_string())?;
+        out.send(initialize_request(read_only))
+            .map_err(|e| e.to_string())?;
         std::thread::Builder::new()
             .name("acp-read".into())
             .spawn(move || reader.run(stdout))
@@ -341,6 +348,7 @@ struct Reader {
     load: bool,
     initialized: bool,
     opened: bool,
+    read_only: bool,
 }
 impl Reader {
     fn run(mut self, stdout: std::process::ChildStdout) {
@@ -518,7 +526,11 @@ impl Reader {
             }
             "fs/read_text_file" => reply(read(&self.root, &self.denied, &params)),
             "fs/write_text_file" => {
-                reply(write(&self.root, &self.denied, &params).map(|()| Value::Null))
+                if self.read_only {
+                    reply(Err("read-only session cannot write files".into()));
+                } else {
+                    reply(write(&self.root, &self.denied, &params).map(|()| Value::Null));
+                }
             }
             // Ticket 1149: a command that acts outward (a publish, a release) waits for the owner's card
             // (`Acp::answer` makes the terminal on a yes); any other runs as before.
@@ -737,6 +749,7 @@ struct Terminals {
     env: Vec<(String, String)>,
     out: SyncSender<Value>,
     list: Mutex<BTreeMap<String, Arc<Terminal>>>,
+    readonly_policy: Option<String>,
 }
 struct Terminal {
     pid: Option<u32>,
@@ -768,6 +781,15 @@ impl Terminals {
             .cloned()
             .ok_or_else(|| "unknown terminal".into())
     }
+    fn build_command(&self, command: &str) -> portable_pty::CommandBuilder {
+        if let Some(policy) = &self.readonly_policy {
+            let mut c = portable_pty::CommandBuilder::new("/usr/bin/sandbox-exec");
+            c.args(["-p", policy.as_str(), "--", command]);
+            c
+        } else {
+            portable_pty::CommandBuilder::new(command)
+        }
+    }
     fn create(&self, params: &Value) -> Result<Value, String> {
         let command = params["command"].as_str().ok_or("missing command")?;
         let cwd = match params["cwd"].as_str() {
@@ -783,7 +805,7 @@ impl Terminals {
         if self.list.lock().map_err(|_| "terminals unavailable")?.len() >= TERMINALS_MAX {
             return Err("too many terminals".into());
         }
-        let mut cmd = portable_pty::CommandBuilder::new(command);
+        let mut cmd = self.build_command(command);
         cmd.env_clear();
         for (k, v) in &self.env {
             cmd.env(k, v);
@@ -969,10 +991,32 @@ fn fit(v: &mut Value) -> bool {
     false
 }
 
+/// The `initialize` request. NIT-1: a read-only seat is not offered `fs/write_text_file`, which it would be refused.
+fn initialize_request(read_only: bool) -> serde_json::Value {
+    json!({"jsonrpc":"2.0","id":INITIALIZE,"method":"initialize","params":{
+        "protocolVersion": PROTOCOL,
+        "clientCapabilities": {
+            "fs": {"readTextFile": true, "writeTextFile": !read_only},
+            "terminal": true,
+            "elicitation": {"url": {}},
+        },
+        "clientInfo": {"name": "nunchiro", "version": env!("CARGO_PKG_VERSION")},
+    }})
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::process::Command;
+
+    /// NIT-1: a read-only seat's `initialize` advertises no file writes.
+    #[test]
+    fn nit1_read_only_initialize_offers_no_write_text_file() {
+        let fs = |ro: bool| initialize_request(ro)["params"]["clientCapabilities"]["fs"].clone();
+        assert_eq!(fs(true)["writeTextFile"], false);
+        assert_eq!(fs(false)["writeTextFile"], true);
+        assert_eq!(fs(true)["readTextFile"], true);
+    }
 
     type Race = Box<dyn FnOnce()>;
 
@@ -1389,6 +1433,7 @@ mod tests {
                 env: vec![],
                 out,
                 list: Mutex::new(BTreeMap::new()),
+                readonly_policy: None,
             }),
             prompting: Arc::new(AtomicU64::new(0)),
             setting: Arc::new(AtomicU64::new(0)),
@@ -1396,6 +1441,7 @@ mod tests {
             load: false,
             initialized: true,
             opened: true,
+            read_only: false,
         };
         let big = "z".repeat(900 * 1024);
         let wide: Vec<Value> = (0..5000)

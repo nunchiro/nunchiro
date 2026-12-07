@@ -849,7 +849,7 @@ pub(crate) fn serve(
         // changes them, so a session's request is refused before anything is read.
         op @ ("main-ask" | "default-branch" | "default-machine" | "coordinator" | "judge"
         | "review-paths" | "unattended" | "heavy" | "small-fixes" | "reviewer-family"
-        | "turn-budget" | "context-handover" | "playbook-file") => {
+        | "turn-budget" | "context-handover" | "proof" | "playbook-file") => {
             if who.session.is_some() {
                 return Err(RULES_USER_ONLY.into());
             }
@@ -1123,6 +1123,14 @@ pub(crate) fn serve(
                 )
             };
             let writes = !read_only;
+            {
+                let s = lock()?;
+                let follows = ask.item.as_ref().and_then(|p| p.follows.as_deref());
+                super::item_ops::check_follows(&task, session, follows, &|id| {
+                    let now = s.seat_now(id);
+                    now.live || now.state == "lost"
+                })?;
+            }
             if !writes && leads_it(&task, session)? {
                 return Err(format!(
                     "session {session} is the place's coordinator or the task's lead: its review would be its own; another session reviews it"
@@ -1136,6 +1144,25 @@ pub(crate) fn serve(
                 }
             }
             let worktree = task.worktrees.iter().find(|w| **w == cwd).cloned();
+            // MF-2 (K4): every writer seat is checked against every live writer of its checkout, a task without
+            // worktrees too (its seats write in the place); only Home, a plain folder by design, is left out.
+            if writes && !crate::home_lock::in_home(&home, &cwd) {
+                let (live_all, seat_keys) = {
+                    let s = lock()?;
+                    let live_all: std::collections::BTreeSet<String> = ledger
+                        .list()?
+                        .iter()
+                        .filter(|t| t.closed.is_none())
+                        .flat_map(|t| &t.seats)
+                        .filter(|seat| {
+                            seat.writes && seat.session != session && s.seat_now(&seat.session).live
+                        })
+                        .map(|seat| seat.session.clone())
+                        .collect();
+                    (live_all, s.live_writer_keys(&[session.to_string()]))
+                };
+                ledger.writer_free_checkout(&cwd, |s| live_all.contains(s), &seat_keys)?;
+            }
             // The running seats, and the bot and model family the core knows the session as (what the track record
             // counts), read in one lock. One writer per task: the record refuses a second live writer (`Ledger::seat_as`).
             let (running, known) = super::record::seat_facts(&*lock()?, &task, session);
@@ -1373,15 +1400,7 @@ pub(crate) fn serve(
         how @ ("done" | "drop") => {
             decides("close")?;
             let task = named(&ask.id)?;
-            let closed = ledger.close(
-                &task.id,
-                if how == "done" { "done" } else { "dropped" },
-                now,
-            )?;
-            lock()?.retire_merge_card(&closed.id)?;
-            // Its waiters' lead hears it now, not at the next pass.
-            crate::advance::release(registry, &home);
-            vec![closed]
+            return close_task_op(registry, &home, &ledger, &who, &task, &ask, how, now);
         }
         _ => return Err("unknown task operation".into()),
     };
@@ -1390,6 +1409,60 @@ pub(crate) fn serve(
     }
     Ok(crate::api::Reply::Tasks {
         tasks: views(registry, &home, changed)?,
+        place: None,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn close_task_op(
+    registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    ledger: &Ledger,
+    who: &Who,
+    task: &Task,
+    ask: &Ask,
+    how: &str,
+    now: u64,
+) -> crate::api::Response {
+    let close_how = if how == "done" { "done" } else { "dropped" };
+    let is_owner = who.session.is_none();
+    let enforce_close_guard = registry
+        .lock()
+        .ok()
+        .is_some_and(|s| s.close_guard_enforced());
+    let receipt = ask.item.as_ref().and_then(|p| p.receipt.clone());
+    let (closed, blockers) = super::close::close_item_guarded(
+        registry,
+        ledger,
+        super::close::CloseRequest {
+            task_id: &task.id,
+            how: close_how,
+            is_owner,
+            enforce_close_guard,
+            caller_session: who.session.as_deref(),
+            caller_name: &who.name,
+            receipt,
+            now,
+        },
+    )?;
+    if let Ok(mut s) = registry.lock() {
+        let _ = s.retire_merge_card(&closed.id);
+    }
+    crate::advance::release(registry, home);
+    crate::events::tasks(&closed.place);
+    let mut out = views(registry, home, vec![closed])?;
+    if !blockers.is_empty()
+        && let Some(v) = out.first_mut()
+    {
+        v.close_warning = if is_owner {
+            super::close::format_owner_confirm(&blockers)
+        } else {
+            Some(super::close::format_warn_note(&v.task.id, &blockers))
+        };
+        v.open_work = blockers;
+    }
+    Ok(crate::api::Reply::Tasks {
+        tasks: out,
         place: None,
     })
 }

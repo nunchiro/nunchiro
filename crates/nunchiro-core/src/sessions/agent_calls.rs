@@ -560,14 +560,14 @@ impl Sessions {
     }
     /// A child started in a task's worktree takes its seat on that task, with the bot and model family the core knows
     /// it as (`team::track`), in one write; none when no task uses the folder.
-    fn seat_child(
+    pub(super) fn seat_child(
         &self,
         ledger: &crate::ledger::Ledger,
         cwd: &Path,
         child: &Session,
         read_only: bool,
     ) -> Option<Result<crate::ledger::Task, String>> {
-        let live = |s: &str| self.entries.get(s).is_some_and(|e| e.agent_live());
+        let live = |s: &str| self.seat_now(s).live;
         let t = ledger.of_worktree(cwd)?;
         let (now, label, known) = (queue::now_ms(), &child.label, self.seat_bot(&child.id));
         Some(ledger.seat_with_write(
@@ -588,9 +588,47 @@ impl Sessions {
         self.entries.contains_key(caller)
             && crate::ledger::take_staffed(task, label, kind, args, queue::now_ms(), Some(caller))
     }
-    /// An agent start in a task's worktree (`in_task`), whoever's side starts it: one writer per task and the hidden
-    /// safety limit. A seat is read-only only when its launch is (`caps::read_only_args`), or when the core staffed it
-    /// from a role that does not write (`take_staffed`): never by its name alone. Whether it is read-only.
+    /// K4 (§3.4): checks per-checkout writer exclusivity using precomputed off-lock checkout keys.
+    /// MF-2: a checkout whose key cannot be read refuses the writer (`checkout_unresolved`), but in Home and for a Home
+    /// seat (a plain folder by design); a resume is checked without the runs it continues.
+    fn check_launch_checkout(
+        &mut self,
+        all: &[crate::ledger::Task],
+        launch: &Launch,
+        in_task: Option<&(crate::ledger::Task, PathBuf)>,
+    ) -> Result<(), String> {
+        let candidate = match &launch.checkout_key {
+            Some(Ok(k)) => k,
+            _ if launch.home_lock || crate::home_lock::in_home(&self.home, &launch.cwd) => {
+                return Ok(());
+            }
+            Some(Err(e)) => return Err(e.clone()),
+            None => {
+                return Err(format!(
+                    "checkout_unresolved: {} was not read before the start",
+                    launch.cwd.display()
+                ));
+            }
+        };
+        let prior = self.prior_runs(&launch.start, &launch.project);
+        let live = |s: &str| !prior.iter().any(|p| p == s) && self.seat_now(s).live;
+        let seat_keys = self.live_writer_keys(&prior);
+        let res = crate::ledger::check_checkout_conflict(
+            all,
+            candidate,
+            &live,
+            &launch.worktree_keys,
+            &seat_keys,
+        );
+        if let Err(e) = &res {
+            let place = in_task.map_or(launch.project.as_path(), |(t, _)| t.place.as_path());
+            self.writer_refused(place, e);
+        }
+        res
+    }
+    /// An agent start in a task's worktree (`in_task`), whoever's side starts it: one writer per task and per physical
+    /// checkout (K4), plus the hidden safety limit. A seat is read-only only when its launch is (`caps::read_only_args`),
+    /// or when the core staffed it from a role that does not write (`take_staffed`): never by its name alone.
     fn task_start_gate(
         &mut self,
         ledger: &crate::ledger::Ledger,
@@ -598,13 +636,20 @@ impl Sessions {
         in_task: Option<&(crate::ledger::Task, PathBuf)>,
         caller: &str,
     ) -> Result<bool, String> {
-        let read_only = launch.read_only
-            || crate::caps::launched_read_only(launch.start.kind, &launch.start.args)
-            || in_task.is_some_and(|(t, _)| self.start_takes_note(&t.id, launch, caller));
+        // The staffing note is taken first, always: a staffed reader is read-only by its launch too (MF-4), and a note
+        // it left would make a later hand start of the same name read-only (K4, K5).
+        let staffed = in_task.is_some_and(|(t, _)| self.start_takes_note(&t.id, launch, caller));
+        let read_only = staffed
+            || launch.read_only
+            || crate::caps::launched_read_only(launch.start.kind, &launch.start.args);
+        let all = ledger.list()?;
+        if !read_only && launch.start.kind != AgentKind::Shell {
+            self.check_launch_checkout(&all, launch, in_task)?;
+        }
         let Some((task, cwd)) = in_task else {
             return Ok(read_only);
         };
-        let live = |s: &str| self.entries.get(s).is_some_and(|e| e.agent_live());
+        let live = |s: &str| self.seat_now(s).live;
         if !read_only {
             let free = ledger.writer_free(cwd, live);
             if let Err(e) = free {
@@ -613,9 +658,7 @@ impl Sessions {
             }
         }
         // The hidden safety limit of live task seats in a place, also for a seat started by hand.
-        crate::ledger::under_limit(&ledger.list()?, &task.place, &live, &|l: &str| {
-            self.seat_of(l)
-        })?;
+        crate::ledger::under_limit(&all, &task.place, &live, &|l: &str| self.seat_of(l))?;
         Ok(read_only)
     }
     /// `remote`: this request came forwarded from another machine (ticket 32: per request, never remembered).
@@ -946,13 +989,16 @@ impl Sessions {
         }
         self.handle(request)
     }
-    /// V2.5-35: every board request, under the registry lock, with the live sessions the rights check reads.
-    pub(super) fn board(&self, writer: crate::board::rights::Writer, request: Request) -> Response {
-        let sessions: Vec<_> = self
-            .entries
+    /// Returns a snapshot of every tracked session (used by board close-guard off-lock checks).
+    pub(crate) fn snapshot_sessions(&self) -> Vec<Session> {
+        self.entries
             .values()
             .map(|e| self.snapshot_session(&e.meta))
-            .collect();
+            .collect()
+    }
+    /// V2.5-35: every board request, under the registry lock, with the live sessions the rights check reads.
+    pub(super) fn board(&self, writer: crate::board::rights::Writer, request: Request) -> Response {
+        let sessions = self.snapshot_sessions();
         let mut reply = crate::board::rights::serve(&self.home, &sessions, writer, request)?;
         if let Reply::BoardSnapshot { board } = &mut reply {
             let merging: Vec<String> = self

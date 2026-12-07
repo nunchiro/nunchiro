@@ -354,12 +354,13 @@ fn agent_start_additive_item_read_only_follows_and_keep_open_flags() {
     }
     let sh = script.to_str().unwrap();
 
-    let started: Value = serde_json::from_str(&ok_cli(
+    // MF-3: `--follows` names an earlier seat of the same item that no longer runs.
+    let first: Value = serde_json::from_str(&ok_cli(
         h,
         &[
             "agent",
             "start",
-            "auditor-1",
+            "auditor-0",
             "--kind",
             "shell",
             "--project",
@@ -367,15 +368,55 @@ fn agent_start_additive_item_read_only_follows_and_keep_open_flags() {
             "--item",
             "new:Verify audit flow",
             "--read-only",
-            "--keep-open",
-            "--follows",
-            "prev-seat",
             "--",
             sh,
         ],
     ))
     .unwrap();
-    let item_id = started["item"].as_str().expect("item id in start output");
+    let item_id = first["item"].as_str().expect("item id in start output");
+    let prev = first["session"]["id"].as_str().unwrap();
+    ok_cli(h, &["session", "close", prev]);
+    let started: Value = home::wait_until(
+        "the first seat to end",
+        std::time::Duration::from_secs(10),
+        || {
+            let (ok, out, err) = cli(
+                h,
+                &[
+                    "agent",
+                    "start",
+                    "auditor-1",
+                    "--kind",
+                    "shell",
+                    "--project",
+                    p,
+                    "--item",
+                    item_id,
+                    "--read-only",
+                    "--keep-open",
+                    "--follows",
+                    prev,
+                    "--",
+                    sh,
+                ],
+            );
+            match ok {
+                true => Ok(serde_json::from_str::<Value>(&out).unwrap()),
+                // A start refused while the first seat still runs leaves its own session: close it and try again.
+                false if err.contains("still runs") => {
+                    if let Some(id) = err
+                        .split("started session ")
+                        .nth(1)
+                        .and_then(|r| r.split_whitespace().next())
+                    {
+                        let _ = cli(h, &["session", "close", id]);
+                    }
+                    Err(err)
+                }
+                false => panic!("auditor-1 start failed: {err}"),
+            }
+        },
+    );
     let sid = started["session"]["id"].as_str().unwrap();
 
     let shown: Value = serde_json::from_str(&ok_cli(
@@ -385,15 +426,19 @@ fn agent_start_additive_item_read_only_follows_and_keep_open_flags() {
     .unwrap();
     let task = &shown["tasks"][0];
     assert_eq!(task["title"], "Verify audit flow");
-    let seat = &task["seats"][0];
-    assert_eq!(seat["session"], sid);
+    let seat = task["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["session"] == sid)
+        .expect("auditor-1's seat");
     assert_eq!(
         seat["writes"], false,
         "--read-only must stamp writes=false even for non-reviewer name"
     );
-    assert_eq!(seat["follows"], "prev-seat");
+    assert_eq!(seat["follows"], prev);
     assert_eq!(seat["keep_open"], true);
-    assert_eq!(task["workers"][0]["root"], "prev-seat");
+    assert_eq!(task["workers"][0]["root"], prev);
     assert_eq!(task["workers"][0]["current"], sid);
 
     // Post-start assign failure must report the started session id so the caller never loses track of it.
@@ -536,4 +581,96 @@ fn task_review_starts_core_briefed_read_only_seat_that_may_verdict() {
             .env_remove("NUNCHIRO_TOKEN")
             .output();
     }
+}
+
+#[test]
+fn task_cli_o2_08_prove_proof_rule_receipt_and_open_work_show() {
+    let (guard, proj) = spawn_core("m2o208");
+    let h = &guard.home;
+    let p = proj.to_str().unwrap();
+
+    // Initialize a real git repo in proj so `task prove` can run the judge at HEAD.
+    let git = |args: &[&str]| {
+        let out = home::git_env::scrubbed("git")
+            .current_dir(&proj)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    fs::write(proj.join("marker.txt"), "ready\n").unwrap();
+    git(&["add", "marker.txt"]);
+    git(&["commit", "-qm", "init"]);
+
+    // Owner configures judge and proof = core.
+    ok_cli(
+        h,
+        &["task", "judge", "grep -q ready marker.txt", "--project", p],
+    );
+    ok_cli(h, &["task", "proof", "core", "--project", p]);
+    ok_cli(h, &["task", "new", "Ship O2-08", "--project", p]);
+    ok_cli(
+        h,
+        &[
+            "task",
+            "link",
+            "t1",
+            "pr:nunchiro/nunchiro#499",
+            "--project",
+            p,
+        ],
+    );
+
+    // `task show t1 --json` exposes `open_work` (including PR #499 with seen=unknown).
+    let shown: Value = serde_json::from_str(&ok_cli(
+        h,
+        &["task", "show", "t1", "--json", "--project", p],
+    ))
+    .unwrap();
+    let open = shown["tasks"][0]["open_work"]
+        .as_array()
+        .expect("open_work array");
+    assert!(
+        open.iter()
+            .any(|b| b["kind"] == "pr" && b["number"] == 499 && b["seen"] == "unknown"),
+        "{shown}"
+    );
+
+    // `task prove t1` runs the place judge in the sandbox and stores Receipt{by: core}.
+    let proved: Value = serde_json::from_str(&ok_cli(
+        h,
+        &["task", "prove", "t1", "--project", p, "--json"],
+    ))
+    .unwrap();
+    assert_eq!(proved["tasks"][0]["receipt"]["by"], "core");
+    assert_eq!(proved["tasks"][0]["receipt"]["result"], "pass");
+
+    // Owner close is never refused even with open PR #499, and surfaces one confirm line!
+    let done_out = ok_cli(h, &["task", "done", "t1", "--project", p]);
+    assert!(
+        done_out.contains("confirm: closed with open work: PR #499 (unknown)"),
+        "{done_out}"
+    );
+
+    // `task drop --receipt` accepts the three-part receipt format and stores Receipt{by: seat}.
+    ok_cli(h, &["task", "new", "Drop with receipt", "--project", p]);
+    let dropped: Value = serde_json::from_str(&ok_cli(
+        h,
+        &[
+            "task",
+            "drop",
+            "t2",
+            "--receipt",
+            "deadbeef · cargo test · 0 failed",
+            "--project",
+            p,
+            "--json",
+        ],
+    ))
+    .unwrap();
+    assert_eq!(dropped["tasks"][0]["receipt"]["by"], "seat");
+    assert_eq!(dropped["tasks"][0]["receipt"]["sha"], "deadbeef");
+    assert_eq!(dropped["tasks"][0]["state"], "dropped");
 }

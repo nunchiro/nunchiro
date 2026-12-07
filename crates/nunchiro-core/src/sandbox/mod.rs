@@ -16,6 +16,11 @@ use std::{
     time::{Duration, Instant},
 };
 pub mod proxy;
+pub mod readonly;
+pub use readonly::{
+    ReadOnlyCheckout, SEATBELT_FEATURE, readonly_checkout_policy, seatbelt_available,
+    seatbelt_enabled, wrap_readonly_argv, wrap_readonly_command,
+};
 #[derive(Debug, Clone)]
 pub struct Profile {
     pub home: PathBuf,

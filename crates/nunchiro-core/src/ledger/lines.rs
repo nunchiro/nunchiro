@@ -86,6 +86,9 @@ pub fn lines(v: &View, whole: bool) -> String {
             None => "  the user said yes to merging these files\n",
         };
     }
+    if let Some(warn) = &v.close_warning {
+        out += &format!("  confirm: {warn}\n");
+    }
     if whole {
         if let Some(o) = &t.ordered {
             out += &format!("  order set by {}\n", o.by);
@@ -93,7 +96,7 @@ pub fn lines(v: &View, whole: bool) -> String {
         if let Some(p) = &v.package {
             out += &package::lines(p, &t.id);
         }
-        append_item_lines(&mut out, t);
+        append_item_lines(&mut out, t, &v.open_work);
     }
     out
 }
@@ -115,7 +118,7 @@ fn append_review_line(out: &mut String, id: &str, r: &Review, whole: bool) {
     *out += &format!("  review by {}: {verdict}{note}\n", r.name);
 }
 
-fn append_item_lines(out: &mut String, t: &Task) {
+fn append_item_lines(out: &mut String, t: &Task, open_work: &[close::OpenWork]) {
     if let Some(parent) = &t.parent {
         *out += &format!("  parent: {parent}\n");
     }
@@ -141,12 +144,37 @@ fn append_item_lines(out: &mut String, t: &Task) {
     if let Some(a) = &t.ask {
         *out += &format!("  ask ({}): {}\n", a.id, a.text);
     }
+    if let Some(r) = &t.receipt {
+        let by = match r.by {
+            ReceiptBy::Core => "core",
+            ReceiptBy::Seat => "seat",
+        };
+        *out += &format!(
+            "  receipt ({by}): {} · {} · {}\n",
+            r.sha, r.command, r.result
+        );
+    }
+    if !open_work.is_empty() {
+        let list: Vec<String> = open_work.iter().map(close::blocker_summary).collect();
+        *out += &format!("  open work: {}\n", list.join("; "));
+    }
     for (i, link) in t.links.iter().enumerate() {
         let label = match link {
             Link::Pr { repo, number, .. } => format!("pr:{repo}#{number}"),
             Link::File { path } => format!("file:{}", path.display()),
             Link::Url { url } => url.clone(),
         };
+        // NIT-3: a hand-edited or older ledger may hold control or hidden characters; the terminal gets neither.
+        let label: String = label
+            .chars()
+            .map(|c| {
+                if c.is_control() || crate::board::rights::hidden(c) {
+                    ' '
+                } else {
+                    c
+                }
+            })
+            .collect();
         *out += &format!("  link {}: {label}\n", i + 1);
     }
 }

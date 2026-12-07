@@ -97,7 +97,7 @@ pub struct Launch {
     /// Started with no MCP server of the owner's (`Session::no_mcp`): asked by `NO_MCP_ARG`, or kept from the session a
     /// resume or restart continues; `prepare` settles it and `spawn` records it.
     pub(super) no_mcp: bool,
-    pub(super) read_only: bool,
+    pub(crate) read_only: bool,
     pub(super) keep_open: bool,
     pub(super) permission: Vec<String>,
     /// Look 11-17 N2: the mode a resumed Claude row last showed (`Session::ran_mode`).
@@ -123,6 +123,12 @@ pub struct Launch {
     /// Ticket 1150: the question this Codex start's Codex answered yes to (`ask_codex`, off the registry lock): it
     /// runs the outward hook. `spawn` starts a Codex only as exactly that one.
     pub(super) codex_asked: Option<crate::outward::CodexAsk>,
+    /// ORCH-2 K4 (§3.4): physical checkout key computed outside both registry and ledger locks.
+    pub(super) checkout_key: Option<Result<crate::ledger::CheckoutKey, String>>,
+    /// ORCH-2 K4 (§3.4): open tasks' worktree checkout keys precomputed outside both locks.
+    pub(super) worktree_keys: BTreeMap<PathBuf, crate::ledger::CheckoutKey>,
+    /// ORCH-2 Amendment 1 (§1.4): bounded macOS Seatbelt read-only checkout spec for read-only seats.
+    pub(crate) readonly_sandbox: Option<crate::sandbox::ReadOnlyCheckout>,
 }
 pub(super) fn managed_start_folder(
     home: &Path,
@@ -202,6 +208,7 @@ impl Launch {
         launch.start_commit = Some(crate::diff::start(&launch.cwd)); // v1b-11
         launch.read_codex_sandbox(); // for this folder
         launch.ask_codex()?; // and in it
+        launch.prepare_checkout_keys();
         Ok(launch)
     }
     /// V1A-89: Start waits `VERSION_WAIT` for `--version`; a slower probe goes on under `VERSION_CEILING` and
@@ -221,7 +228,7 @@ impl Launch {
     }
     /// An internal launch asks for no MCP server (`NO_MCP_ARG`); its flags go in at `settle_no_mcp`, once its account
     /// folder is known. In the permission, not the arguments: a plain Codex start keeps Nunchiro's hooks (`spawn`).
-    fn take_no_mcp_arg(&mut self) {
+    pub(super) fn take_no_mcp_arg(&mut self) {
         let asked = self.start.args.len();
         self.start.args.retain(|arg| arg != crate::api::NO_MCP_ARG);
         // Or kept from the session this resume or restart continues (`Sessions::launch`).
@@ -233,15 +240,14 @@ impl Launch {
         // Read-only enforcement (FINAL-SPEC §1.4 & §8.6): Claude receives `--permission-mode plan`,
         // while Codex/ACP `--read-only` is soft-enforced (tracked via `grants.read_only` for ledger
         // `writes = false` and K5 verdict authority) until O2-08's Seatbelt probe lands.
-        if self.start.args.len() != ro_before {
-            self.read_only = true;
-            if self.start.kind == AgentKind::Claude
-                && !crate::caps::launched_read_only(self.start.kind, &self.start.args)
-            {
-                let mut ro = crate::caps::read_only_args(AgentKind::Claude);
-                ro.append(&mut self.start.args);
-                self.start.args = ro;
-            }
+        self.read_only |= self.start.args.len() != ro_before;
+        if self.read_only
+            && self.start.kind == AgentKind::Claude
+            && !crate::caps::launched_read_only(self.start.kind, &self.start.args)
+        {
+            let mut ro = crate::caps::read_only_args(AgentKind::Claude);
+            ro.append(&mut self.start.args);
+            self.start.args = ro;
         }
         let ko_before = self.start.args.len();
         self.start
@@ -268,6 +274,12 @@ impl Launch {
     }
     pub fn prepare(mut self) -> Result<Self, String> {
         self.take_no_mcp_arg();
+        if self.read_only
+            && self.start.kind == AgentKind::Codex
+            && !crate::caps::codex_sandbox_stays_read_only(&self.start.args)
+        {
+            return Err("read-only session cannot use writable sandbox flags".into());
+        }
         self.check_side_chat()?;
         #[cfg(test)]
         if let Some(hook) = IN_PREPARE.take() {
@@ -525,7 +537,41 @@ impl Launch {
         self.settle_no_mcp();
         self.read_codex_sandbox();
         self.ask_codex()?;
+        self.prepare_checkout_keys();
         Ok(self)
+    }
+    /// ORCH-2 K4 (§3.4) & Amendment 1 (§1.4): computes checkout keys (for writers) or read-only
+    /// Seatbelt checkout spec (for read-only seats) outside both registry and ledger locks.
+    pub(crate) fn prepare_checkout_keys(&mut self) {
+        if self.start.kind == AgentKind::Shell {
+            return;
+        }
+        let is_ro =
+            self.read_only || crate::caps::launched_read_only(self.start.kind, &self.start.args);
+        if is_ro {
+            if crate::sandbox::seatbelt_enabled(&self.settings.features) {
+                let canon_home = fs::canonicalize(&self.home).unwrap_or_else(|_| self.home.clone());
+                let canon_cwd = fs::canonicalize(&self.cwd).unwrap_or_else(|_| self.cwd.clone());
+                if !canon_home.starts_with(&canon_cwd) {
+                    let account_dir = self.config.as_ref().map(|(_, d)| d.as_path());
+                    let mut spec = crate::sandbox::ReadOnlyCheckout::discover(
+                        &self.cwd,
+                        &self.home,
+                        account_dir,
+                    );
+                    spec.home_writable.extend([
+                        super::refresh::ended_marker(&self.home, &self.id),
+                        self.home.join("artifacts").join(&self.id),
+                    ]);
+                    self.readonly_sandbox = Some(spec);
+                }
+            }
+            return;
+        }
+        self.checkout_key = Some(crate::ledger::checkout_key(&self.cwd));
+        if let Ok(all) = crate::ledger::Ledger::open(&self.home).list() {
+            self.worktree_keys = crate::ledger::open_worktree_keys(&all);
+        }
     }
     /// The permission of an owner's start (ticket 362), or of a start another Mac's owner sent (`machine_start`): the
     /// stored choice at Full access, else capped by the machine's access (`agent_permission::capped_args`). Approved

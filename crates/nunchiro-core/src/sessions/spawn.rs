@@ -2,7 +2,7 @@
 use super::*;
 impl Sessions {
     /// The runs a resume of `start` continues (`spawn` finds them the same way).
-    fn prior_runs(&self, start: &StartSession, project: &Path) -> Vec<String> {
+    pub(super) fn prior_runs(&self, start: &StartSession, project: &Path) -> Vec<String> {
         self.entries
             .values()
             .filter(|entry| {
@@ -28,7 +28,14 @@ impl Sessions {
         }
         let prior = self.prior_runs(start, project);
         let ledger = crate::ledger::Ledger::open(&self.home);
-        let held = ledger.seats_read_only(&prior);
+        let held =
+            prior.iter().any(|id| self.launched_read_only(id)) || ledger.seats_read_only(&prior);
+        if held
+            && start.kind == AgentKind::Codex
+            && !crate::caps::codex_sandbox_stays_read_only(&start.args)
+        {
+            return Err("read-only session cannot use writable sandbox flags".into());
+        }
         // First, as `caps::launched_read_only` reads them (Codex has none: its seat stays read-only by its earlier seats).
         let back = crate::caps::read_only_args(start.kind);
         let put_back =
@@ -39,12 +46,22 @@ impl Sessions {
         });
         let resumed = restored.as_ref().unwrap_or(start);
         let read_only = held || crate::caps::launched_read_only(resumed.kind, &resumed.args);
-        let live = |s: &str| self.entries.get(s).is_some_and(|e| e.agent_live());
+        let live = |s: &str| self.seat_now(s).live;
         if let Err(e) = ledger.resume_free(&prior, &live, read_only) {
             self.writer_refused(project, &e);
             return Err(e);
         }
         Ok(restored)
+    }
+    /// Ticket 1018: Ultracode as Claude starts it when Nunchiro set none; Claude's answer to a toggle reads later.
+    fn run_modes(&self, ultracode: Option<bool>, kind: AgentKind) -> Option<Modes> {
+        let mut modes = self.start_modes.clone();
+        if let Some(on) = ultracode
+            && modes.as_ref().and_then(|m| m.ultracode).is_none()
+        {
+            modes.get_or_insert_default().ultracode = Some(on);
+        }
+        modes.filter(|_| kind == AgentKind::Claude)
     }
     /// The resumed run takes the seats of `prior`; it writes unless its launch or its earlier seats were read-only.
     fn reseat_resumed(
@@ -55,6 +72,7 @@ impl Sessions {
     ) -> Result<(), String> {
         let ledger = crate::ledger::Ledger::open(&self.home);
         let read_only = crate::caps::launched_read_only(start.kind, &start.args)
+            || prior.iter().any(|p| self.launched_read_only(p))
             || ledger.seats_read_only(prior);
         ledger.reseat(prior, id, read_only)
     }
@@ -86,6 +104,7 @@ impl Sessions {
         by_owner: bool,      // ticket 1008 round 2: the window or the owner's terminal
         ultracode: Option<bool>, // ticket 1018: as Claude's settings start it
         codex_asked: Option<&crate::outward::CodexAsk>, // ticket 1150: Codex said it runs the outward hook
+        readonly_sandbox: Option<&crate::sandbox::ReadOnlyCheckout>, // ORCH-2 Amendment 1 (§1.4)
     ) -> Result<Session, String> {
         let agent;
         let program = match start.kind {
@@ -517,6 +536,13 @@ impl Sessions {
                     .chain([marker.into_os_string()]),
             );
         }
+        apply_readonly_sandbox(
+            readonly_sandbox,
+            &self.home,
+            id,
+            artifacts.as_ref(),
+            &mut cmd,
+        )?;
         let resumed = prior_ids
             .iter()
             .max_by_key(|old| {
@@ -696,16 +722,9 @@ impl Sessions {
             limit: None,          // ticket 372: set per snapshot
             folder_gone: false,   // look 1117 v13: set per snapshot
             ended_ask: None,      // look 1117 v10 N10-S3-3: set per snapshot
-            // Ticket 1018: Ultracode as Claude starts it when Nunchiro set none; Claude's answer to a toggle reads later.
-            modes: {
-                let mut modes = self.start_modes.clone();
-                if let Some(on) = ultracode
-                    && modes.as_ref().and_then(|m| m.ultracode).is_none()
-                {
-                    modes.get_or_insert_default().ultracode = Some(on);
-                }
-                modes.filter(|_| start.kind == AgentKind::Claude)
-            },
+            modes: self.run_modes(ultracode, start.kind),
+            // R2-MF-2: kept on the row, so a core restart keeps the run read-only (`start` sets it for `--read-only`).
+            read_only: crate::caps::launched_read_only(start.kind, &start.args),
         };
         // Ticket 990 slice g: a seat is its session; the resumed run takes the seat of the run it continues.
         if let Err(e) = self.reseat_resumed(&prior_ids, id, start) {
@@ -758,7 +777,9 @@ impl Sessions {
                 skip_chosen: has_start_in_skip(&start.args, permission),
                 skip_hold: None,
                 args: (start.resume.is_none() && env.is_empty()).then(|| start.args.clone()), // W35: env is not kept
-                read_only: crate::caps::launched_read_only(start.kind, &start.args),
+                read_only: meta.read_only,
+                checkout_key: None,
+                readonly_sandbox: None, // `start` sets it from the launch
                 launch: env.is_empty().then(|| start.args.clone()),
                 permission: permission.to_vec(),
                 bypass_disabled,
@@ -1180,4 +1201,47 @@ pub(super) fn session_token() -> Result<String, String> {
     let token = store::new_id()? + &store::new_id()?;
     crate::logs::register(&token, "session");
     Ok(token)
+}
+
+fn apply_readonly_sandbox(
+    readonly_sandbox: Option<&crate::sandbox::ReadOnlyCheckout>,
+    home: &Path,
+    id: &str,
+    artifacts: Option<&(Option<String>, PathBuf)>,
+    cmd: &mut portable_pty::CommandBuilder,
+) -> Result<(), String> {
+    if let Some(spec) = readonly_sandbox {
+        let spec = run_sandbox(
+            spec,
+            home,
+            id,
+            artifacts.map(|(_, folder)| folder.as_path()),
+        );
+        let _ = crate::sandbox::wrap_readonly_argv(&spec, cmd.get_argv_mut())?;
+    }
+    Ok(())
+}
+
+/// R2-SF-1: the spec this run starts under writes this run's own ended marker and the artifact folder it really uses
+/// (a resume keeps the one of the run it continues). A model switch, fast restart or resume reuses an earlier run's
+/// spec, whose marker and folder name that run's id: the wrapper's marker write would be refused and the exit unseen.
+pub(super) fn run_sandbox(
+    spec: &crate::sandbox::ReadOnlyCheckout,
+    home: &Path,
+    id: &str,
+    artifacts: Option<&Path>,
+) -> crate::sandbox::ReadOnlyCheckout {
+    let folders = home.join("artifacts");
+    let mut spec = spec.clone();
+    spec.home_writable.retain(|p| {
+        !p.starts_with(&folders)
+            && !p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("agent-ended-"))
+    });
+    spec.home_writable.push(ended_marker(home, id));
+    spec.home_writable
+        .push(artifacts.map_or_else(|| folders.join(id), Path::to_path_buf));
+    spec
 }

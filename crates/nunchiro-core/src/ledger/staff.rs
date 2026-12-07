@@ -60,7 +60,7 @@ pub(crate) fn staff_plan(
         }
     }
     let folder = folder_of(task, path)?;
-    seat_gates(registry, &ledger, task, &role, by)?;
+    seat_gates(registry, home, &ledger, task, &role, folder.as_deref(), by)?;
     // Ticket 993 rule 9: a role's seat opens at a level as a teammate's does (`team::open_seat`): standard
     // when none is asked, the level table gives model and effort. A role with its own model keeps it (it
     // was the agent's own default before, the strongest and dearest model).
@@ -144,12 +144,7 @@ pub(crate) fn staff_plan(
             project: task.place.clone(),
             worktree: false,
             label: crate::roles::seat_name(&role.name, &task.title),
-            args: seat_args(
-                role.kind,
-                role.writes,
-                &ledger.place(&task.place).seats,
-                crate::home_lock::in_home(home, &task.place),
-            ),
+            args: staff_args(home, &ledger, task, &role),
             model,
             effort,
             resume: None,
@@ -159,6 +154,21 @@ pub(crate) fn staff_plan(
         why,
         receipt,
     })
+}
+
+/// A staffed role's launch args. MF-4: a role that does not write also carries `READ_ONLY_ARG`, so every agent kind
+/// starts read-only by its launch (Codex has no flag of its own): the core records it, refuses its ACP file writes and,
+/// with `orch.seatbelt` on, wraps it in Seatbelt, as `task review` does.
+fn staff_args(home: &Path, ledger: &Ledger, task: &Task, role: &crate::roles::Role) -> Vec<String> {
+    let place = ledger.place(&task.place);
+    let in_home = crate::home_lock::in_home(home, &task.place);
+    let mut args = seat_args(role.kind, role.writes, &place.seats, in_home);
+    if role.kind != crate::api::AgentKind::Shell
+        && !crate::caps::staffed(role.kind, role.writes, &place).write
+    {
+        args.push(crate::api::READ_ONLY_ARG.into());
+    }
+    args
 }
 
 /// The account a seat of `agent` starts on in `place` when none is asked: the place's where that agent has one by that
@@ -421,18 +431,37 @@ pub(crate) fn family_pick(
 /// when it starts with the planned args (`take_staffed`); a Claude one is read-only by its launch.
 fn seat_gates(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,
+    home: &Path,
     ledger: &Ledger,
     task: &Task,
     role: &crate::roles::Role,
+    folder: Option<&Path>,
     by: Option<&str>,
 ) -> Result<(), String> {
     let all = ledger.list()?;
+    // K4 (§3.4): compute checkout keys outside both the registry and ledger locks.
+    // MF-2: an unreadable checkout refuses a writer (`checkout_unresolved`) but in Home, a plain folder by design.
+    let checkout_check = if role.writes {
+        let dir = folder.unwrap_or(&task.place);
+        match checkout_key(dir) {
+            Ok(k) => Some((k, open_worktree_keys(&all))),
+            Err(_) if crate::home_lock::in_home(home, dir) => None,
+            Err(e) => return Err(e),
+        }
+    } else {
+        None
+    };
     let sessions = registry
         .lock()
         .map_err(|_| "session registry unavailable".to_string())?;
     let live = |s: &str| sessions.seat_now(s).live;
     if role.writes {
         one_writer(task, &live)?;
+        if let Some((candidate, wt_keys)) = &checkout_check {
+            // Every live writer counts, seated or not, with its own checkout key (MF-2).
+            let seat_keys = sessions.live_writer_keys(&[]);
+            check_checkout_conflict(&all, candidate, &live, wt_keys, &seat_keys)?;
+        }
     }
     under_limit(&all, &task.place, &live, &|l: &str| sessions.seat_of(l))?;
     if !role.writes && role.kind == crate::api::AgentKind::Codex {

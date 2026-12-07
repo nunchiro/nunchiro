@@ -239,18 +239,7 @@ impl Sessions {
         for (id, bytes) in saves {
             self.queue_save(id, bytes);
         }
-        // Ticket 1130 round 3: the rows a resumed ACP session continues leave only now, once its load succeeded (as
-        // `spawn_acp` dropped them at once before); a session that ended before that leaves them where they are.
-        for (id, loaded) in acp_settled {
-            if let Some(prior) = self.acp_loading.remove(&id)
-                && loaded
-            {
-                for old in prior {
-                    self.entries.remove(&old);
-                }
-                changed = true;
-            }
-        }
+        changed |= self.settle_acp_loads(acp_settled);
         for id in finished_workers {
             if let Err(e) = self.close_unsaved(&id, true) {
                 eprintln!("session {id}: finished worker not closed: {e}");
@@ -393,6 +382,32 @@ pub(super) fn agent_output(replay: &[u8]) -> &[u8] {
     &replay[..end.unwrap_or(replay.len())]
 }
 
+impl Sessions {
+    /// Ticket 1130 round 3: the rows a resumed ACP session continues leave only now, once its load succeeded (as
+    /// `spawn_acp` dropped them at once before); a session that ended before that leaves them where they are. True when
+    /// a row left.
+    pub(super) fn settle_acp_loads(&mut self, settled: Vec<(String, bool)>) -> bool {
+        let mut changed = false;
+        for (id, loaded) in settled {
+            if let Some(prior) = self.acp_loading.remove(&id)
+                && loaded
+            {
+                // R2-MF-3: the loaded run takes the seats of the runs it continues, as a PTY resume does at its spawn
+                // (`reseat_resumed`), so one writer per task (K4) and the close guard (K9) follow it.
+                let ledger = crate::ledger::Ledger::open(&self.home);
+                let read_only = self.launched_read_only(&id) || ledger.seats_read_only(&prior);
+                if let Err(e) = ledger.reseat(&prior, &id, read_only) {
+                    eprintln!("session {id}: ledger seat not moved: {e}");
+                }
+                for old in prior {
+                    self.entries.remove(&old);
+                }
+                changed = true;
+            }
+        }
+        changed
+    }
+}
 pub(super) fn ended_marker(home: &Path, id: &str) -> PathBuf {
     home.join(format!("agent-ended-{id}"))
 }

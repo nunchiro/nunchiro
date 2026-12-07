@@ -11067,6 +11067,7 @@ mod interrupt_mark_tests; // an interrupt key ends only the turn it stopped
 mod lock_followups_tests; // S-m1, Q9 en-b-J7-2, ticket 1002
 mod mac_tests; // the Mac's line for heavy work
 mod memory_tests;
+mod o2_08_r2_tests; // Carbon audit MF-2, MF-4: K4 counts every live writer, read-only kept
 mod own_review_tests; // a builder's own review child is its own work
 mod proc_id_tests; // ORCH-2 O2-05: the store keeps the agent's ProcId
 mod shown_tests; // a screen that reads as a dialog outside the agent's own prompt region

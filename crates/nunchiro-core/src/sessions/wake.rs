@@ -385,6 +385,7 @@ impl Sessions {
             cwd,
             since,
             writes,
+            writer_shim: None,
         });
     }
 }
@@ -1074,6 +1075,7 @@ mod tests {
             cwd: None,
             since: 0,
             writes: false,
+            writer_shim: None,
         };
         // Twenty turn ends of each task's seats: quiet ones on `tax`, failed ones on `docs`.
         let turns = || {

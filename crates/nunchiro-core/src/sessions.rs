@@ -169,6 +169,10 @@ struct Entry {
     switch: Option<Switch>,
     args: Option<Vec<String>>,
     read_only: bool, // ORCH-2 K3: preserved when `--env` or `resume` clears `args`
+    /// ORCH-2 K4 (§3.4): physical checkout key `(canonical_worktree, canonical_git_dir)` computed off-lock at launch.
+    checkout_key: Option<crate::ledger::CheckoutKey>,
+    /// MF-4: the read-only Seatbelt spec this run started under, so a model switch restarts it under the same one.
+    readonly_sandbox: Option<crate::sandbox::ReadOnlyCheckout>,
     /// W35 round 5: what this run was started with, a resume's own too (none with `--env`), for a fast restart; kept
     /// in `store::Live`, never on the row.
     launch: Option<Vec<String>>,
@@ -499,6 +503,10 @@ impl Sessions {
     pub(crate) fn changed(&self) {
         self.revision
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+    /// ORCH-2 O2-08 (§5.1, §7 Decision 5): true only when `orch.close_guard == "enforce"`.
+    pub(crate) fn close_guard_enforced(&self) -> bool {
+        crate::ledger::close::close_guard_enforced(&self.settings.features)
     }
     /// Idle CPU: a window loop builds no snapshot while this and the output count stand still (http/mod.rs). What it
     /// does not count (the clock, a file) a window still sees within its `SNAPSHOT_FORCE`.

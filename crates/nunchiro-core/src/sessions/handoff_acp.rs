@@ -244,6 +244,7 @@ impl Sessions {
             account_tab: false,
             home_lock: false, // ticket 1002: a failed start and an ACP session are never locked
             no_mcp: false,
+            read_only: false, // a failed start runs nothing
             home_mode: None,
             start_receipt: None,
             remote_worker: false,
@@ -275,34 +276,10 @@ impl Sessions {
             modes: None,
             acp_agent, // V2-4b: the sheet and the install page need the name
         };
+        let read_only = crate::caps::launched_read_only(start.kind, &start.args);
         self.entries.insert(
             id.clone(),
-            Entry {
-                meta: meta.clone(),
-                pty: None,
-                pty_size: None,
-                token: None,
-                token_hash: None,
-                stale: None,
-                observer: Default::default(),
-                input: Default::default(),
-                switch: None,
-                walk: None,
-                walk_error: None,
-                skip_chosen: false,
-                skip_hold: None,
-                args: Some(start.args.clone()),
-                read_only: crate::caps::launched_read_only(start.kind, &start.args),
-                permission: vec![],
-                bypass_disabled: false,
-                saved: Default::default(),
-                probe: None,
-                version_probe: None,
-                acp: None, // V2-4a
-                agent_ended: false,
-                card_due: None,
-                launch: None,
-            },
+            failed_entry(meta.clone(), start.args.clone(), read_only),
         );
         self.queue.close(&id, true)?;
         if let Err(e) = self.save() {
@@ -395,7 +372,14 @@ impl Sessions {
         }
         let proof = crate::approval::check_agent(&self.home, name)?;
         let prior = self.acp_prior(launch, name)?;
-        let acp = crate::acp::Acp::spawn(&proof, &launch.cwd, &self.home, start.resume.clone())?;
+        let acp = crate::acp::Acp::spawn_with_readonly(
+            &proof,
+            &launch.cwd,
+            &self.home,
+            start.resume.clone(),
+            launch.read_only,
+            launch.readonly_sandbox.as_ref(),
+        )?;
         let id = launch.id.clone();
         match prior.first() {
             Some(old) => {
@@ -456,6 +440,7 @@ impl Sessions {
             account_tab: false,
             home_lock: false, // ticket 1002: a failed start and an ACP session are never locked
             no_mcp: false,
+            read_only: launch.read_only, // R2-MF-2: kept across a core restart
             home_mode: None,
             start_receipt: None,
             remote_worker: false,
@@ -509,7 +494,13 @@ impl Sessions {
                 skip_chosen: false,
                 skip_hold: None,
                 args: None,
-                read_only: false,
+                read_only: launch.read_only,
+                checkout_key: launch
+                    .checkout_key
+                    .as_ref()
+                    .and_then(|r| r.as_ref().ok())
+                    .cloned(),
+                readonly_sandbox: launch.readonly_sandbox.clone(),
                 permission: vec![],
                 bypass_disabled: false,
                 saved: Default::default(),
@@ -627,5 +618,36 @@ impl Sessions {
         // caller, after this lock is released; under it every request waited on the walk.
         let path = entry.observer.transcript.clone();
         Ok((Default::default(), Some((meta, path))))
+    }
+}
+
+fn failed_entry(meta: Session, args: Vec<String>, read_only: bool) -> Entry {
+    Entry {
+        meta,
+        pty: None,
+        pty_size: None,
+        token: None,
+        token_hash: None,
+        stale: None,
+        observer: Default::default(),
+        input: Default::default(),
+        switch: None,
+        walk: None,
+        walk_error: None,
+        skip_chosen: false,
+        skip_hold: None,
+        args: Some(args),
+        read_only,
+        checkout_key: None,
+        readonly_sandbox: None,
+        permission: vec![],
+        bypass_disabled: false,
+        saved: Default::default(),
+        probe: None,
+        version_probe: None,
+        acp: None, // V2-4a
+        agent_ended: false,
+        card_due: None,
+        launch: None,
     }
 }

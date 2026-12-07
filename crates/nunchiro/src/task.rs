@@ -24,10 +24,11 @@ nunchiro task unlink <id> <n> (removes the nth link from the item)\n\
 nunchiro task take <id> (the user's alone: takes workspace custody of the item)\n\
 nunchiro task hand <id> --to <seat>|<teammate>|new (the user's alone: hands workspace custody to an agent)\n\
 nunchiro task profile interactive|unattended|classic --project DIR (the user's alone: sets the place's orchestration profile)\n\
+nunchiro task prove <id> (runs the place judge in the sandbox at the current revision and stores a core proof receipt)\n\
 nunchiro task pass [\"<note>\"] [--task <id>] | changes \"<what to change>\" [--task <id>]\n\
 nunchiro task learn \"<a lesson in one line>\" [--cites <file>] [--task <id>]\n\
 nunchiro task ask-merge <id> (asks the user on a card; needs a passed review of the committed files)\n\
-nunchiro task done <id> | drop <id>\n\
+nunchiro task done <id> [--receipt \"<sha> · <command> · <result>\"] | drop <id> [--receipt \"<sha> · <command> · <result>\"]\n\
 nunchiro task package <id> quote \"<words, exactly>\" --who \"<who said it>\" --when \"<when>\" [--image <attached image>]... | unquote <n> | background \"<your text>\" | see \"<what the user will see>\" | shown <n> | approve <n> | link <path or URL> --kind mockup|doc|code|url [--approved] | unlink <n> (the lead or the user: the task's work package; a quote is never edited, only removed and added)\n\
 nunchiro task seats ask|edits|auto --project DIR (the user's choice for a place: what its seats may do without asking; auto never reaches full access; new places start at ask)\n\
 nunchiro task auto on|off --project DIR (the user's choice for a place: the core nudges stalled seats, wakes the lead, starts Reviewers)\n\
@@ -35,7 +36,7 @@ nunchiro task account <label>|own --project DIR (the user's choice for a place: 
 nunchiro task merge-ask on|off --project DIR (the user's choice for a place: a merge card before task work merges into the coordinator's working branch; off by default; the default branch follows main-ask)\n\
 nunchiro task default-branch <name>|\"\" --project DIR (the user's alone: the project's default branch, which follows main-ask; until it is named every branch does; an agent is refused)\n\
 nunchiro task default-machine <alias>|this-mac|\"\" --project DIR (the user's alone: default target environment for workers in this project; an agent is refused)\n\
-nunchiro task main-ask on|off | coordinator <session id>|\"\" | judge \"<command>\"|\"\"|default | review-paths \"<path>, one a line\" | unattended card|act | small-fixes on|off | reviewer-family on|off | heavy auto|one | turn-budget 100|150|300|none | context-handover 70|80|90|none --project DIR (the user's rules for a place, Settings > Team > How this place works; an agent is refused)\n\
+nunchiro task main-ask on|off | coordinator <session id>|\"\" | judge \"<command>\"|\"\"|default | proof claim|core | review-paths \"<path>, one a line\" | unattended card|act | small-fixes on|off | reviewer-family on|off | heavy auto|one | turn-budget 100|150|300|none | context-handover 70|80|90|none --project DIR (the user's rules for a place, Settings > Team > How this place works; an agent is refused)\n\
 nunchiro task decide \"<the decision>\" --who \"<the user's words, exactly as the user sent them to you>\" (the coordinator: one line in the project notes' decisions; the core records the source)\n\
 nunchiro task roadmap \"1. <milestone> · <status>\n2. ...\" (the coordinator: the project notes' roadmap, on a card for the user)\n\
 nunchiro task design-ask \"<one question>\" --accept \"<option>\"... (the coordinator, while the user designs first: one question at a time on a card; the answer comes back and goes to the decisions)\n\
@@ -66,6 +67,7 @@ const TEXT_OPS: &[&str] = &[
     "default-machine",
     "coordinator",
     "judge",
+    "proof",
     "review-paths",
     "unattended",
     "small-fixes",
@@ -105,7 +107,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     let (mut who, mut due) = (None, None); // ticket 1003
     let mut account = None; // ticket 1120
     let (mut after, mut none) = (vec![], false);
-    let (mut parent, mut reference, mut request_id) = (None, None, None);
+    let (mut parent, mut reference, mut request_id, mut receipt) = (None, None, None, None);
     // Ticket 1095: `task package`.
     let (mut when, mut images, mut kind, mut approved) = (None, vec![], None, false);
     let (mut all, mut json, mut places) = (false, false, false);
@@ -122,6 +124,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
             "--parent" => parent = Some(value()?),
             "--ref" => reference = Some(value()?),
             "--request" => request_id = Some(value()?),
+            "--receipt" => receipt = Some(value()?),
             "--none" => none = true,
             "--task" => id = Some(value()?),
             "--cites" => cites = Some(value()?),
@@ -216,7 +219,10 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     if operation != "new" && request_id.is_some() {
         return Err("--request is only supported on task new and task settle".into());
     }
-    let item = super::task_m2::new_item_params(parent, reference, request_id)?;
+    if !matches!(operation.as_str(), "done" | "drop") && receipt.is_some() {
+        return Err("--receipt is only supported on task done and task drop".into());
+    }
+    let item = super::task_m2::new_item_params(parent, reference, request_id, receipt)?;
     super::ensure_core(home)?;
     let reply = super::call(
         home,

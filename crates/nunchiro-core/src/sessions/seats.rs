@@ -61,17 +61,41 @@ impl Sessions {
         let Some(e) = self.entries.get(id) else {
             return false;
         };
-        self.launched_read_only(id)
-            || e.args.as_deref().is_some_and(|args| {
-                crate::ledger::take_staffed(&task.id, label, e.meta.kind, args, now, by)
-            })
+        let staffed = e.args.as_deref().is_some_and(|args| {
+            crate::ledger::take_staffed(&task.id, label, e.meta.kind, args, now, by)
+        });
+        staffed || self.launched_read_only(id)
     }
-    /// Whether this session's launch held it to reading (`caps::launched_read_only`); a launch the core no longer
-    /// knows (a restored or resumed run) counts as one that writes.
+    /// MF-2 (K4): the checkout key of every live agent that writes, but `except` (the session being seated, or the runs
+    /// a resume continues). A writer whose key was never read counts by its folder, compared as a path. No `git` here.
+    pub(crate) fn live_writer_keys(
+        &self,
+        except: &[String],
+    ) -> BTreeMap<String, crate::ledger::CheckoutKey> {
+        self.entries
+            .iter()
+            .filter(|(id, e)| {
+                e.agent_live()
+                    && e.meta.kind != AgentKind::Shell
+                    && !except.contains(id)
+                    && !self.launched_read_only(id)
+            })
+            .map(|(id, e)| {
+                let key = e
+                    .checkout_key
+                    .clone()
+                    .unwrap_or_else(|| (e.meta.cwd.clone(), e.meta.cwd.clone()));
+                (id.clone(), key)
+            })
+            .collect()
+    }
+    /// Whether this session's launch held it to reading (`caps::launched_read_only`), as its row keeps it across a core
+    /// restart (R2-MF-2); a launch the core no longer knows on a row from before that counts as one that writes.
     pub(crate) fn launched_read_only(&self, id: &str) -> bool {
         self.grants.read_only.contains(id)
             || self.entries.get(id).is_some_and(|e| {
                 e.read_only
+                    || e.meta.read_only
                     || e.args
                         .as_deref()
                         .is_some_and(|args| crate::caps::launched_read_only(e.meta.kind, args))
@@ -706,6 +730,16 @@ impl Sessions {
         Some((m.teammate.clone(), family))
     }
     pub(crate) fn seat_now(&self, id: &str) -> crate::ledger::SeatNow {
+        // R2-MF-3: a seat whose run is being resumed over ACP is that live run until its load ends (`settle_acp_loads`
+        // moves the seat then), so neither K4 nor K9 reads it as stopped in between.
+        let id = self
+            .acp_loading
+            .iter()
+            .find(|(next, prior)| {
+                prior.iter().any(|p| p == id)
+                    && self.entries.get(*next).is_some_and(Entry::agent_live)
+            })
+            .map_or(id, |(next, _)| next.as_str());
         let Some(e) = self.entries.get(id) else {
             return Default::default();
         };
@@ -846,8 +880,35 @@ impl Sessions {
     }
     /// Ticket 1004: a check-in waits for the judge. One per task: a newer one takes the place of one not judged yet,
     /// so what waits is bounded by the open tasks however many turns end while the judge is busy (they count as one).
-    pub(crate) fn check_in_due(&mut self, c: crate::ledger::CheckIn) {
-        self.check_ins.retain(|o| o.task.id != c.task.id);
+    /// SF-A: when a newer non-writer check-in coalesces over a pending writer check-in for the same task, preserve
+    /// the pending writer's shim fields `(session, cwd, since)` so its `REPORT.md` is still shimmed off-lock.
+    pub(crate) fn check_in_due(&mut self, mut c: crate::ledger::CheckIn) {
+        let mut prior_shim = None;
+        self.check_ins.retain(|o| {
+            if o.task.id == c.task.id {
+                if prior_shim.is_none() {
+                    prior_shim = o.pending_writer_shim();
+                }
+                false
+            } else {
+                true
+            }
+        });
+        // MF-7: the writer's own newer turn (or its failure) must not drop the earlier turn's unread `REPORT.md`. With
+        // no shim of its own the check-in carries the prior one; the same writer in the same checkout reads from the
+        // earlier turn's start, or a report written in turn 1 is older than turn 2's `since` and is skipped.
+        match (c.pending_writer_shim(), prior_shim) {
+            (None, prior) => c.writer_shim = prior,
+            (Some((session, cwd, _)), Some((p_session, p_cwd, p_since)))
+                if session == p_session && cwd == p_cwd =>
+            {
+                c.since = c.since.min(p_since);
+                if let Some(shim) = &mut c.writer_shim {
+                    shim.2 = shim.2.min(p_since);
+                }
+            }
+            _ => {}
+        }
         self.check_ins.push(c);
     }
     /// Ticket 1004: the server's loop after a tick. One judge at a time (`busy`), on its own thread: it takes what

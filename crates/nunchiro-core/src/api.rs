@@ -76,6 +76,8 @@ pub const KNOWN_FEATURES: &[&str] = &[
     "env.strip_secrets", // ticket 1008: sessions/seat_env.rs (names only)
     "env.keep_secrets",
     "orch.kernel", // ORCH-2 O2-05: liveness/shadow.rs ("off" stops the shadow watch; default "shadow")
+    "orch.seatbelt", // ORCH-2 O2-08: sandbox/readonly.rs ("on" wraps read-only seats in macOS Seatbelt; default "off")
+    "orch.close_guard", // ORCH-2 O2-08: ledger/close.rs ("enforce" refuses agent close with open work; default "warn")
 ];
 
 // v1a-09: the settings the window edits; absent fields stay as they are.
@@ -287,6 +289,10 @@ pub struct Session {
     /// core at spawn, never taken from a request.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_mcp: bool,
+    /// R2-MF-2: the run started read-only, so a core restart, resume or model switch keeps it read-only. Set by the
+    /// core at spawn, never taken from a request. Omitted when false (an older row reads as a writer).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read_only: bool,
     // CHAT-PERMCHIP: Claude's permission mode as its footer shows it; set per snapshot, omitted when unknown.
     // Ticket 991 (B6 chip): for Codex, the mode it was started in (`ran_mode`: own, ask, auto, full-access).
     #[serde(default, skip_serializing_if = "Option::is_none")]

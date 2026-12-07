@@ -616,11 +616,13 @@ pub(crate) struct Acp {
 impl Acp {
     /// `home` is the core's home: it and the agents' own config folders stay out of reach of the agent's file
     /// requests, and the user's home folder itself is never a session root.
-    pub fn spawn(
+    pub fn spawn_with_readonly(
         proof: &crate::approval::AgentProof,
         root: &Path,
         home: &Path,
         resume: Option<String>,
+        read_only: bool,
+        readonly_sandbox: Option<&crate::sandbox::ReadOnlyCheckout>,
     ) -> Result<Self, String> {
         let entry = proof.entry();
         let user = std::env::var_os("HOME").map(PathBuf::from);
@@ -656,7 +658,16 @@ impl Acp {
             env.extend(antigravity::env(home, entry, &path, None)?);
         }
         Ok(Self {
-            client: Client::spawn(&entry.command, &entry.args, env, root, denied, resume)?,
+            client: Client::spawn_with_readonly(
+                &entry.command,
+                &entry.args,
+                env,
+                root,
+                denied,
+                resume,
+                read_only,
+                readonly_sandbox,
+            )?,
             home: home.to_path_buf(),
             agent: entry.name.clone(),
             models: None,

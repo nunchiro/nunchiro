@@ -89,6 +89,8 @@ pub fn view(
         why: None,
         next_actor: None,
         workers: vec![],
+        open_work: vec![],
+        close_warning: None,
     }
 }
 
@@ -365,7 +367,33 @@ pub(crate) fn views(
         })
         .collect();
     enrich_views(&mut out, &now);
+    populate_open_work(&mut out, &all);
     Ok(out)
+}
+
+/// Populates `View.open_work` off-lock for open items so `task show <id> --json` exposes blockers (§3.5, §3.7).
+fn populate_open_work(out: &mut [View], all: &[Task]) {
+    for v in out.iter_mut() {
+        if v.task.closed.is_some() {
+            continue;
+        }
+        let open_children: Vec<String> = all
+            .iter()
+            .filter(|other| {
+                other.closed.is_none() && other.parent.as_deref() == Some(v.task.id.as_str())
+            })
+            .map(|other| other.id.clone())
+            .collect();
+        let unmerged = super::close::compute_unmerged(&v.task);
+        let facts = super::close::Facts {
+            workers: v.workers.clone(),
+            open_children,
+            pr_states: Default::default(),
+            unmerged,
+            ignore_unmerged: false,
+        };
+        v.open_work = super::close::open_work(&v.task, &facts);
+    }
 }
 
 /// Ticket 1120: the accounts of this task's seats only.

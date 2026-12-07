@@ -18,6 +18,7 @@ pub fn is_m2_op(op: &str) -> bool {
             | "hand"
             | "profile"
             | "review"
+            | "prove"
     )
 }
 
@@ -94,7 +95,7 @@ pub fn parse_m2_task(args: &[String]) -> Result<(Request, bool), String> {
                 return Err("wait requires --on pr:<n>|item:<id>|until:<time>|other".into());
             }
         }
-        "resume" | "take" | "review" => p.id = plain.next().or(p.id),
+        "resume" | "take" | "review" | "prove" => p.id = plain.next().or(p.id),
         "ask" => {
             p.id = plain.next().or(p.id);
             p.text = plain.next().unwrap_or(p.text);
@@ -187,23 +188,48 @@ fn parse_review_kind(raw: &str, params: &mut ItemParams) -> Result<(), String> {
     Ok(())
 }
 
-/// Validates `--ref` early on `task new` and builds an `ItemParams` when any additive `task new`
-/// flag (`--parent`, `--ref`, `--request`) was passed.
+/// Parses `--receipt "<sha> · <command> · <result>"` for `task done|drop` (§3.7).
+pub fn parse_receipt_flag(text: &str) -> Result<nunchiro_core::board::Receipt, String> {
+    let parts: Vec<&str> = text.split(" · ").map(str::trim).collect();
+    match parts.as_slice() {
+        [sha, command, result]
+            if !sha.is_empty() && !command.is_empty() && !result.is_empty() =>
+        {
+            let r = nunchiro_core::board::Receipt {
+                sha: (*sha).into(),
+                command: (*command).into(),
+                result: (*result).into(),
+            };
+            nunchiro_core::board::rights::check_receipt(&r)?;
+            Ok(r)
+        }
+        _ => Err(
+            "--receipt expects \"<sha> · <command> · <result>\" (three non-empty parts separated by \" · \")"
+                .into(),
+        ),
+    }
+}
+
+/// Validates `--ref` early on `task new` and builds an `ItemParams` when any additive flag
+/// (`--parent`, `--ref`, `--request`, `--receipt`) was passed.
 pub fn new_item_params(
     parent: Option<String>,
     reference: Option<String>,
     request_id: Option<String>,
+    receipt: Option<String>,
 ) -> Result<Option<Box<ItemParams>>, String> {
     if let Some(r) = reference.as_deref() {
         let _ = parse_ref_link(r)?;
     }
-    if parent.is_none() && reference.is_none() && request_id.is_none() {
+    let receipt = receipt.as_deref().map(parse_receipt_flag).transpose()?;
+    if parent.is_none() && reference.is_none() && request_id.is_none() && receipt.is_none() {
         return Ok(None);
     }
     Ok(Some(Box::new(ItemParams {
         parent,
         reference,
         request_id,
+        receipt,
         ..Default::default()
     })))
 }

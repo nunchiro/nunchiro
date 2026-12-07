@@ -358,9 +358,9 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
         .to_string();
     let (builder_token, reviewer_token) = (token_of(&home, &builder), token_of(&home, &reviewer));
 
-    // A Codex Reviewer is read-only by its role (its launch cannot say so): the core staffs it beside the live builder,
-    // and it records a verdict. Its only argument is the core's own no-MCP directive, which the launch takes out; no
-    // argument of the role or the owner is added. A hand start of the same name is a writer, refused.
+    // A Codex Reviewer is read-only by its role: the core staffs it beside the live builder, and it records a verdict.
+    // Its only arguments are the core's own no-MCP and read-only directives (O2-08 MF-4), which the launch takes out;
+    // no argument of the role or the owner is added. A hand start of the same name is a writer, refused.
     let role = json!({"name":"Codex reviewer","job":"Reviews. Edits nothing.","kind":"codex","writes":false});
     let saved = raw(
         &home,
@@ -374,7 +374,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     );
     assert_eq!(
         staff["Ok"]["session"]["args"],
-        json!([NO_MCP_ARG]),
+        json!([NO_MCP_ARG, nunchiro_core::api::READ_ONLY_ARG]),
         "{staff}"
     );
     let started = raw(
@@ -511,7 +511,8 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
         "{staff}"
     );
     assert_eq!(staff["Ok"]["folder"], wt.as_str());
-    // Outside Home a staffed seat names its mode, and the core's own no-MCP directive (the launch takes it out) follows.
+    // Outside Home a staffed seat names its mode, and the core's own no-MCP and read-only directives (O2-08 MF-4; the
+    // launch takes both out) follow.
     assert_eq!(
         staff["Ok"]["session"]["args"],
         json!([
@@ -519,7 +520,8 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
             "Edit,Write,MultiEdit,NotebookEdit",
             "--permission-mode",
             "manual",
-            NO_MCP_ARG
+            NO_MCP_ARG,
+            nunchiro_core::api::READ_ONLY_ARG
         ])
     );
     // Ticket 993 rule 9: a role's seat opens at a level as a teammate's does: standard when none is asked, the
@@ -965,7 +967,8 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
             "Edit,Write,MultiEdit,NotebookEdit",
             "--permission-mode",
             "manual",
-            NO_MCP_ARG
+            NO_MCP_ARG,
+            nunchiro_core::api::READ_ONLY_ARG
         ])
     );
     let listed = task(&lead, json!({"operation":"list"}));

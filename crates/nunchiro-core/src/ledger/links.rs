@@ -85,32 +85,41 @@ pub fn workers(task: &Task, state_of: impl Fn(&str) -> WorkerState) -> Vec<Worke
         .collect();
 
     let mut order: Vec<String> = Vec::new();
-    // root -> (current_session, current_at, attempts)
-    let mut groups: HashMap<String, (&str, u64, u32)> = HashMap::new();
+    // root -> (current_session, current_at, attempts, live state of any seat in the lineage)
+    let mut groups: HashMap<String, (&str, u64, u32, Option<WorkerState>)> = HashMap::new();
+    // MF-3: a lineage is live while any of its seats is, not only its latest: a newer stopped seat that `follows` a
+    // working one must not hide it. Working outranks Unknown.
+    let live = |state: WorkerState, held: Option<WorkerState>| match (state, held) {
+        (WorkerState::Working, _) | (_, Some(WorkerState::Working)) => Some(WorkerState::Working),
+        (WorkerState::Unknown, _) => Some(WorkerState::Unknown),
+        (_, held) => held,
+    };
 
     for seat in &task.seats {
         let root = lineage_root(seat.session.as_str(), &index);
+        let state = state_of(seat.session.as_str());
         if let Some(entry) = groups.get_mut(&root) {
             entry.2 = entry.2.saturating_add(1);
+            entry.3 = live(state, entry.3);
             if seat.at >= entry.1 {
                 entry.0 = seat.session.as_str();
                 entry.1 = seat.at;
             }
         } else {
             order.push(root.clone());
-            groups.insert(root, (seat.session.as_str(), seat.at, 1));
+            groups.insert(root, (seat.session.as_str(), seat.at, 1, live(state, None)));
         }
     }
 
     order
         .into_iter()
         .map(|root| {
-            let (current, _, attempts) = groups[&root];
+            let (current, _, attempts, held) = groups[&root];
             Worker {
                 root,
                 current: current.to_string(),
                 attempts,
-                state: state_of(current),
+                state: held.unwrap_or_else(|| state_of(current)),
             }
         })
         .collect()

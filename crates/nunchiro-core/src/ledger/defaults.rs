@@ -16,6 +16,12 @@ pub(super) fn card() -> String {
 pub(super) fn is_card(u: &String) -> bool {
     u == "card"
 }
+pub(super) fn claim() -> String {
+    "claim".into()
+}
+pub(super) fn is_claim(p: &String) -> bool {
+    p == "claim"
+}
 /// The hidden safety limit: the live seats of one place (its tasks' seats and leads) past which no seat opens, the
 /// lead's nor the core's. A stop against runaway loops, not a speed setting: no user setting, no agent op. How much
 /// runs at once comes from one writer per task (`writer_free`).
@@ -52,6 +58,7 @@ impl Default for Place {
             judge_found: None,
             profile: None,
             failover: vec![],
+            proof: claim(),
         }
     }
 }

@@ -362,6 +362,8 @@ fn view(id: &str, waits: Option<&str>, stalled: usize) -> View {
         why: None,
         next_actor: None,
         workers: vec![],
+        open_work: vec![],
+        close_warning: None,
     }
 }
 #[test]

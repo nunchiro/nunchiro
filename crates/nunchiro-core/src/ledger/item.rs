@@ -1,5 +1,8 @@
 //! The ledger's data types: tasks, seats, reviews, places, the on-disk record, and read views.
-use super::defaults::{budget_default, card, is_budget_default, is_card, is_on, on};
+use super::close;
+use super::defaults::{
+    budget_default, card, claim, is_budget_default, is_card, is_claim, is_on, on,
+};
 use super::links;
 use super::package;
 use super::redact;
@@ -120,6 +123,9 @@ pub struct Task {
     /// Optional idempotency token passed via `task new --request <id>` (§3.1, §3.7).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
+    /// Append-only item lifecycle history events (e.g. linked PR reopened after close; §3.3, §3.5).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<ItemEvent>,
 }
 
 impl Task {
@@ -486,6 +492,15 @@ pub enum BriefBy {
     Session(String),
 }
 
+/// One append-only lifecycle event on a Work Item (e.g. PR reopened after close; §3.3, §3.5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct ItemEvent {
+    pub at: u64,
+    pub kind: String,
+    pub note: String,
+}
+
 /// Durable wake line committed atomically alongside an item mutation (K10; §3.1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -782,6 +797,9 @@ pub struct Place {
     /// Owner-ordered failover account labels for quota recovery (§2.6, §3.1).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub failover: Vec<String>,
+    /// Proof requirement for agent closes: `claim` (default) or `core` (`Receipt { by: Core }` required; §3.5).
+    #[serde(default = "claim", skip_serializing_if = "is_claim")]
+    pub proof: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -865,6 +883,12 @@ pub struct View {
     /// Seats collapsed by `follows` retry/failover lineage (`links::workers`; §3.1, §3.7).
     #[serde(default)]
     pub workers: Vec<links::Worker>,
+    /// Open-work close-guard blockers currently active on this item (§3.5, §3.7 `task show --json`).
+    #[serde(default)]
+    pub open_work: Vec<close::OpenWork>,
+    /// One-line confirmation note when the owner closes an item with open work (§3.5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub close_warning: Option<String>,
 }
 fn is_zero_usize(n: &usize) -> bool {
     *n == 0

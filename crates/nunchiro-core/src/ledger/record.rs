@@ -6,22 +6,25 @@ impl Ledger {
     /// The review of what the worktrees hold now. A later review replaces it.
     pub fn review(&self, id: &str, review: Review) -> Result<Task, String> {
         let kind = self.kind(id);
-        self.change(|s| {
-            let t = s
-                .tasks
-                .iter_mut()
-                .find(|t| t.id == id && t.closed.is_none())
-                .ok_or_else(|| format!("no open task {id}"))?;
-            t.updated = review.at;
-            t.merge = None; // the yes was for the earlier review's files
-            fixed(t, &review);
-            t.kind = kind.clone().or(t.kind.take());
-            t.review = Some(Review {
-                note: super::note(&review.note),
-                ..review
-            });
-            Ok((t.clone(), true))
-        })
+        self.change_then(
+            |s| {
+                let t = s
+                    .tasks
+                    .iter_mut()
+                    .find(|t| t.id == id && t.closed.is_none())
+                    .ok_or_else(|| format!("no open task {id}"))?;
+                t.updated = review.at;
+                t.merge = None; // the yes was for the earlier review's files
+                fixed(t, &review);
+                t.kind = kind.clone().or(t.kind.take());
+                t.review = Some(Review {
+                    note: super::note(&review.note),
+                    ..review
+                });
+                Ok(((), true))
+            },
+            |s, ()| super::task_by_id(s, id),
+        )
     }
 
     /// Closes task `id` and keeps what it touched, for its record.
@@ -42,6 +45,8 @@ impl Ledger {
             });
             t.kind = t.kind.take().or(kind.clone());
             t.updated = now;
+            t.redact_text();
+            t.bump_seq();
             let closed = t.clone();
             // A task the core made for a new worktree, dropped before anyone sat on it, leaves no row (real-app look
             // 11-17: a lead made its worktrees, then its own tasks, and the view read "2 dropped today").

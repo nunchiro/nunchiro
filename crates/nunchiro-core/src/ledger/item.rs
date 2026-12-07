@@ -1,8 +1,17 @@
 //! The ledger's data types: tasks, seats, reviews, places, the on-disk record, and read views.
 use super::defaults::{budget_default, card, is_budget_default, is_card, is_on, on};
+use super::links;
 use super::package;
+use super::redact;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+
+/// Maximum characters stored in `Signal.note` (§3.1).
+pub const SIGNAL_NOTE_MAX: usize = 200;
+/// Maximum characters stored in `Wait.note` (§3.1; minimum is 1).
+pub const WAIT_NOTE_MAX: usize = 200;
+/// Maximum characters stored in an `Ask` option line.
+const ASK_OPTION_MAX: usize = 200;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -75,6 +84,417 @@ pub struct Task {
     pub fixers: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    /// Optional parent item id for item trees (Arena candidates, split work; §3.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// Deduplicated external links (PRs, files, URLs), capped at `LINKS_MAX` (64; §3.1).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<Link>,
+    /// Latest explicit outcome signal recorded by a seat (`task settle`; §3.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal: Option<Signal>,
+    /// Open external wait (`task wait`; §3.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait: Option<Wait>,
+    /// Open owner question (`task ask`; §3.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<Ask>,
+    /// Who currently holds custody of the item (defaults to `Agent`; §3.1, §3.6).
+    #[serde(default, skip_serializing_if = "Custody::is_default")]
+    pub custody: Custody,
+    /// Proof receipt from a seat claim or core sandboxed judge (`task prove`; §3.1, §3.5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<ItemReceipt>,
+    /// Stall episode and 3-strike start breaker counters (§2.3, §2.5, §3.1).
+    #[serde(default, skip_serializing_if = "Watch::is_default")]
+    pub watch: Watch,
+    /// Stored column id for manual (non-code) items (§3.1, §3.3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column: Option<String>,
+    /// Owner's board drag pin over a derived status (§3.1, §3.3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin: Option<Pin>,
+    /// Monotonic change counter incremented on every write that touches this item (§3.1, §3.5).
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub seq: u64,
+}
+
+impl Task {
+    /// Increments the monotonic item change counter (`seq`) on mutation (§3.1, §3.5).
+    pub fn bump_seq(&mut self) {
+        self.seq = self.seq.saturating_add(1);
+    }
+
+    /// Adds or updates a link (redacting URL secrets, deduped by target, capped at `LINKS_MAX`)
+    /// and bumps `seq` if changed.
+    pub fn add_link(&mut self, mut link: Link) -> Result<bool, String> {
+        link.redact();
+        let changed = links::add_link(&mut self.links, link)?;
+        if changed {
+            self.bump_seq();
+        }
+        Ok(changed)
+    }
+
+    /// Records `signal` after redacting secrets and capping `note` to `SIGNAL_NOTE_MAX`, then bumps `seq`.
+    pub fn set_signal(&mut self, mut signal: Signal) {
+        signal.note = redact::sanitize_line(&signal.note, SIGNAL_NOTE_MAX);
+        self.signal = Some(signal);
+        self.bump_seq();
+    }
+
+    /// Records `wait` after redacting secrets and enforcing `1..=WAIT_NOTE_MAX` chars on `note`, then bumps `seq`.
+    pub fn set_wait(&mut self, mut wait: Wait) -> Result<(), String> {
+        wait.note = redact::sanitize_line(&wait.note, WAIT_NOTE_MAX);
+        if wait.note.is_empty() {
+            return Err("a wait note is required (1..=200 chars)".into());
+        }
+        self.wait = Some(wait);
+        self.bump_seq();
+        Ok(())
+    }
+
+    /// Records `ask` after redacting secrets from `text` and `options`, then bumps `seq`.
+    pub fn set_ask(&mut self, mut ask: Ask) -> Result<(), String> {
+        ask.text = redact::redact_secrets(&ask.text).trim().to_string();
+        if ask.text.is_empty() {
+            return Err("an ask needs question text".into());
+        }
+        ask.options = ask
+            .options
+            .into_iter()
+            .map(|o| redact::sanitize_line(&o, ASK_OPTION_MAX))
+            .filter(|o| !o.is_empty())
+            .collect();
+        self.ask = Some(ask);
+        self.bump_seq();
+        Ok(())
+    }
+
+    /// Defense-in-depth pre-write redaction of agent-authored free-text fields (`ORCH-1b` Amendment 2).
+    pub(super) fn redact_text(&mut self) {
+        if let Some(signal) = &mut self.signal {
+            signal.note = redact::sanitize_line(&signal.note, SIGNAL_NOTE_MAX);
+        }
+        if let Some(wait) = &mut self.wait {
+            wait.note = redact::sanitize_line(&wait.note, WAIT_NOTE_MAX);
+        }
+        if let Some(ask) = &mut self.ask {
+            ask.text = redact::redact_secrets(&ask.text).trim().to_string();
+            for opt in &mut ask.options {
+                *opt = redact::sanitize_line(opt, ASK_OPTION_MAX);
+            }
+        }
+        for lesson in &mut self.learned {
+            lesson.text = redact::sanitize_line(&lesson.text, crate::notes::TEXT_MAX);
+        }
+        if let Some(receipt) = &mut self.receipt {
+            receipt.command = redact::redact_secrets(&receipt.command);
+            receipt.result = redact::redact_secrets(&receipt.result);
+        }
+        for link in &mut self.links {
+            link.redact();
+        }
+    }
+}
+
+/// Last observed state of a linked pull request (§3.1, §3.5).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum PrSeen {
+    Open,
+    Draft,
+    Merged,
+    Closed,
+    #[default]
+    Unknown,
+}
+
+/// External artifact linked to a Work Item (§3.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema), schemars(rename = "ItemLink"))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Link {
+    Pr {
+        repo: String,
+        number: u32,
+        #[serde(default)]
+        seen: PrSeen,
+        #[serde(default)]
+        seen_at: u64,
+    },
+    File {
+        path: PathBuf,
+    },
+    Url {
+        url: String,
+    },
+}
+
+impl Link {
+    /// True when two links refer to the same underlying PR, file, or URL.
+    pub fn same_target(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Pr {
+                    repo: r1,
+                    number: n1,
+                    ..
+                },
+                Self::Pr {
+                    repo: r2,
+                    number: n2,
+                    ..
+                },
+            ) => r1 == r2 && n1 == n2,
+            (Self::File { path: p1 }, Self::File { path: p2 }) => p1 == p2,
+            (Self::Url { url: u1 }, Self::Url { url: u2 }) => u1 == u2,
+            _ => false,
+        }
+    }
+
+    /// Redacts secrets embedded inside a `Link::Url` without corrupting normal URLs.
+    pub(super) fn redact(&mut self) {
+        if let Self::Url { url } = self {
+            *url = redact::redact_url(url);
+        }
+    }
+}
+
+/// Outcome reported by `task settle` (§3.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SignalOutcome {
+    Done,
+    Failed,
+    Blocked,
+}
+
+/// Explicit seat outcome signal on a Work Item (§3.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Signal {
+    pub by: String,
+    pub outcome: SignalOutcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    pub at: u64,
+}
+
+impl Signal {
+    /// Constructs a `Signal` with secrets redacted and `note` capped at `SIGNAL_NOTE_MAX` chars.
+    pub fn new(
+        by: impl Into<String>,
+        outcome: SignalOutcome,
+        revision: Option<String>,
+        note: &str,
+        at: u64,
+    ) -> Self {
+        Self {
+            by: by.into(),
+            outcome,
+            revision,
+            note: redact::sanitize_line(note, SIGNAL_NOTE_MAX),
+            at,
+        }
+    }
+}
+
+/// What a Work Item is explicitly waiting on (§3.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum WaitOn {
+    Pr(u32),
+    Item(String),
+    Until(u64),
+    Other,
+}
+
+/// Open external wait recorded on a Work Item (§3.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Wait {
+    pub on: WaitOn,
+    pub note: String,
+    pub by: String,
+    pub since: u64,
+}
+
+impl Wait {
+    /// Constructs a `Wait` with secrets redacted and `note` validated to `1..=WAIT_NOTE_MAX` chars.
+    pub fn new(on: WaitOn, note: &str, by: impl Into<String>, since: u64) -> Result<Self, String> {
+        let note = redact::sanitize_line(note, WAIT_NOTE_MAX);
+        if note.is_empty() {
+            return Err("a wait note is required (1..=200 chars)".into());
+        }
+        Ok(Self {
+            on,
+            note,
+            by: by.into(),
+            since,
+        })
+    }
+}
+
+/// Open owner question raised by an agent on a Work Item (§3.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Ask {
+    pub id: String,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
+    pub by: String,
+    pub at: u64,
+}
+
+impl Ask {
+    /// Constructs an `Ask` with secrets redacted from `text` and `options`.
+    pub fn new(
+        id: impl Into<String>,
+        text: &str,
+        options: Vec<String>,
+        by: impl Into<String>,
+        at: u64,
+    ) -> Result<Self, String> {
+        let text = redact::redact_secrets(text).trim().to_string();
+        if text.is_empty() {
+            return Err("an ask needs question text".into());
+        }
+        let options = options
+            .into_iter()
+            .map(|o| redact::sanitize_line(&o, ASK_OPTION_MAX))
+            .filter(|o| !o.is_empty())
+            .collect();
+        Ok(Self {
+            id: id.into(),
+            text,
+            options,
+            by: by.into(),
+            at,
+        })
+    }
+}
+
+/// Who currently holds custody of a Work Item (§3.1, §3.6).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum CustodyHolder {
+    #[default]
+    Agent,
+    Owner,
+}
+
+/// Workspace custody record on a Work Item (§3.1, §3.6).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(default)]
+pub struct Custody {
+    pub holder: CustodyHolder,
+    #[serde(skip_serializing_if = "is_zero_u64")]
+    pub since: u64,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub by: String,
+}
+
+impl Custody {
+    pub fn is_default(&self) -> bool {
+        self.holder == CustodyHolder::Agent && self.since == 0 && self.by.is_empty()
+    }
+}
+
+/// Provenance of an item's proof receipt (§3.1, §3.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ReceiptBy {
+    Seat,
+    Core,
+}
+
+/// Proof receipt recorded on a Work Item (§3.1, §3.5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct ItemReceipt {
+    pub sha: String,
+    pub command: String,
+    pub result: String,
+    pub by: ReceiptBy,
+}
+
+impl ItemReceipt {
+    /// Constructs an `ItemReceipt`, redacting any secrets in `command` or `result`.
+    pub fn new(sha: impl Into<String>, command: &str, result: &str, by: ReceiptBy) -> Self {
+        Self {
+            sha: sha.into(),
+            command: redact::redact_secrets(command),
+            result: redact::redact_secrets(result),
+            by,
+        }
+    }
+}
+
+/// Stall-watch episode and 3-strike breaker state on a Work Item (§2.3, §2.5, §3.1).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(default)]
+pub struct Watch {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub episode: String,
+    #[serde(skip_serializing_if = "is_zero_u8")]
+    pub alerts: u8,
+    #[serde(skip_serializing_if = "is_zero_u8")]
+    pub breaker: u8,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub breaker_open: bool,
+}
+
+impl Watch {
+    pub fn is_default(&self) -> bool {
+        self.episode.is_empty() && self.alerts == 0 && self.breaker == 0 && !self.breaker_open
+    }
+}
+
+/// Owner board-column drag pin over a derived status (§3.1, §3.3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Pin {
+    pub column: String,
+    pub over: String,
+}
+
+/// Who authored the initial brief of a seat (used by K5 verdict authority; §2.1, §2.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum BriefBy {
+    Owner,
+    Core,
+    Session(String),
+}
+
+/// Durable wake line committed atomically alongside an item mutation (K10; §3.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct OwedWake {
+    pub id: String,
+    pub to: String,
+    pub line: String,
+    pub at: u64,
+}
+
+fn is_zero_u8(n: &u8) -> bool {
+    *n == 0
+}
+
+fn is_zero_u64(n: &u64) -> bool {
+    *n == 0
 }
 
 /// Ticket 1004: a task's check-ins. A check-in is a seat's turn that ended and was told to its lead (sessions/wake.rs).
@@ -217,6 +637,12 @@ pub struct Seat {
     /// The seat's agent when it started (`seat_kind`); absent on a seat recorded before it was kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<crate::api::AgentKind>,
+    /// Prior session id this seat continues/replaces for retry/failover lineage (§2.1, §3.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follows: Option<String>,
+    /// Who authored this seat's brief; absent on pre-M2 seats (strictly read as briefed by a session; §2.1, §5.3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub briefed_by: Option<BriefBy>,
 }
 
 /// What the user said to a seat directly, in the user's words (masked and cut by the caller).
@@ -340,9 +766,15 @@ pub struct Place {
     /// The project's own test command (`judge_default`), for Settings' Judge row. Reply only: never stored or read.
     #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub judge_found: Option<String>,
+    /// Owner-selected orchestration profile (`classic`, `unattended`; absent = `interactive`; §3.1, §4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    /// Owner-ordered failover account labels for quota recovery (§2.6, §3.1).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failover: Vec<String>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(super) struct Stored {
     pub(super) version: u32,
     pub(super) next: u32,
@@ -353,6 +785,9 @@ pub(super) struct Stored {
     /// never read from the repository, and no request clears it. Such a place never merges locally by the rules again.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub(super) hosted: std::collections::BTreeSet<PathBuf>,
+    /// Durable wakes committed atomically with item mutations; drained on delivery and surviving restart (K10; §3.1).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) owed: Vec<OwedWake>,
 }
 
 /// A task as a reader gets it: the record, and what the core worked out now.

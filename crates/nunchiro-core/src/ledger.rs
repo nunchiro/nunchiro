@@ -16,8 +16,10 @@ mod checkout; // which branch a project's checkout is on, and whether it is the 
 mod coordinate;
 pub mod goal;
 mod item;
+pub mod links;
 mod ops;
 pub(crate) mod record;
+pub mod redact;
 mod remotes; // what a project's git remotes mean for the no-card route into main
 pub(crate) use ops::under;
 mod defaults;
@@ -36,10 +38,14 @@ pub use after::{AFTER_MAX, blockers, waiters};
 pub(crate) use after::{not_started, quoted};
 use item::Stored;
 pub use item::{
-    Advance, Blocker, Closed, Lesson, MergeOk, Ordered, Place, Review, STALL_QUIET, STALL_SAME,
-    Seat, Stall, Stalled, Task, Told, View,
+    Advance, Ask, Blocker, BriefBy, Closed, Custody, CustodyHolder, ItemReceipt, Lesson, Link,
+    MergeOk, Ordered, OwedWake, Pin, Place, PrSeen, ReceiptBy, Review, SIGNAL_NOTE_MAX,
+    STALL_QUIET, STALL_SAME, Seat, Signal, SignalOutcome, Stall, Stalled, Task, Told, View,
+    WAIT_NOTE_MAX, Wait, WaitOn, Watch,
 };
 pub use lines::lines;
+pub use links::{LINKS_MAX, MAX_FOLLOWS_HOPS, Worker, WorkerState, workers};
+pub use redact::{REDACTED, redact_secrets};
 pub use staff::seat_up;
 pub(crate) use staff::{reviewer_kind, seat_args, staff_plan};
 pub use view::{DigestRow, FailedRun, SeatNow, view};
@@ -59,6 +65,8 @@ const TOLD_KEPT: usize = 50;
 const SEATS_KEPT: usize = 40;
 /// The merge card shows at most two lessons: a third pushes the oldest out.
 pub const LEARNED_KEPT: usize = 2;
+/// Maximum pending durable owed wakes kept in `ledger.json` (oldest dropped on overflow).
+pub const OWED_MAX: usize = 256;
 /// The same words to the same seat inside this window are one correction (the prompt paths can each report a send).
 const TOLD_TWICE_MS: u64 = 5_000;
 
@@ -108,6 +116,7 @@ impl Ledger {
                     tasks: vec![],
                     places: Default::default(),
                     hosted: Default::default(),
+                    owed: vec![],
                 });
             }
             Err(e) => return Err(format!("ledger.json: {e}")),
@@ -168,6 +177,7 @@ impl Ledger {
             }
         }
         if changed {
+            self.ensure_pre_m2_backup()?;
             let stored: Stored =
                 serde_json::from_value(raw).map_err(|e| format!("ledger.json: {e}"))?;
             let out = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
@@ -199,17 +209,46 @@ impl Ledger {
         })
     }
 
-    /// Reads, runs `f`, and writes when `f` says something changed.
-    fn change<T>(
+    /// One-time atomic copy of an existing `ledger.json` to `ledger.json.pre-m2` before the first
+    /// write, so a rollback can recover the pre-M2 file intact (§5.3). Never overwrites an existing
+    /// `.pre-m2` backup.
+    fn ensure_pre_m2_backup(&self) -> Result<(), String> {
+        let backup = pre_m2_backup_path(&self.file);
+        if backup.symlink_metadata().is_ok() {
+            return Ok(());
+        }
+        let existing = match store::open_regular(&self.file)
+            .and_then(|file| store::read_capped(file, FILE_MAX))
+        {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(format!("ledger.json backup read: {e}")),
+        };
+        store::write_capped(&backup, &existing, FILE_MAX)
+    }
+
+    /// Reads, runs `mutate`, finalizes modified/added tasks (pre-write secret redaction, monotonic
+    /// `seq` bump, `OWED_MAX` cap) and persists atomically when `changed` is true, then computes
+    /// the return value via `project` against the finalized `Stored` state so callers never
+    /// observe stale `seq` or unredacted text.
+    fn change_then<M, T>(
         &self,
-        f: impl FnOnce(&mut Stored) -> Result<(T, bool), String>,
+        mutate: impl FnOnce(&mut Stored) -> Result<(M, bool), String>,
+        project: impl FnOnce(&Stored, M) -> Result<T, String>,
     ) -> Result<T, String> {
         let _one = CHANGE
             .lock()
             .map_err(|_| "ledger unavailable".to_string())?;
         let mut stored = self.read()?;
-        let (out, changed) = f(&mut stored)?;
+        let before: std::collections::HashMap<String, Task> = stored
+            .tasks
+            .iter()
+            .map(|t| (t.id.clone(), t.clone()))
+            .collect();
+        let (meta, changed) = mutate(&mut stored)?;
         if changed {
+            finalize_tasks(&before, &mut stored.tasks);
+            cap_owed(&mut stored.owed);
             // The oldest closed tasks go first; an open task is never dropped.
             let closed = stored.tasks.iter().filter(|t| t.closed.is_some()).count();
             let mut over = closed.saturating_sub(CLOSED_KEPT);
@@ -227,9 +266,104 @@ impl Ledger {
                 stored.tasks.remove(at);
                 bytes = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
             }
+            self.ensure_pre_m2_backup()?;
             store::write_capped(&self.file, &bytes, FILE_MAX)?;
         }
-        Ok(out)
+        project(&stored, meta)
+    }
+
+    /// Reads, runs `f`, and writes when `f` says something changed.
+    /// Do not clone a mutated `Task` into the return value inside `f` (redaction and `seq`
+    /// bumping run after `f`); use `change_then` when returning a `Task`.
+    fn change<T>(
+        &self,
+        f: impl FnOnce(&mut Stored) -> Result<(T, bool), String>,
+    ) -> Result<T, String> {
+        self.change_then(f, |_, out| Ok(out))
+    }
+
+    /// Applies item mutations and owed wakes in one atomic `ledger.json` write (K10).
+    /// `project` runs after pre-write secret redaction, monotonic `seq` bumping, `OWED_MAX`
+    /// capping, and persistence so callers never observe stale `seq` or unredacted text.
+    pub fn change_with_wakes<T>(
+        &self,
+        mutate: impl FnOnce(&mut Vec<Task>, &mut Vec<OwedWake>) -> Result<bool, String>,
+        project: impl FnOnce(&[Task], &[OwedWake]) -> T,
+    ) -> Result<T, String> {
+        self.change_then(
+            |stored| {
+                let before_owed = stored.owed.clone();
+                let changed = mutate(&mut stored.tasks, &mut stored.owed)?;
+                Ok(((), changed || stored.owed != before_owed))
+            },
+            |stored, ()| Ok(project(&stored.tasks, &stored.owed)),
+        )
+    }
+
+    /// Atomically mutates task `id` alongside optional owed wakes (K10) and returns the
+    /// finalized persisted `Task` (with secrets redacted and `seq` bumped).
+    pub fn change_task_with_wakes(
+        &self,
+        id: &str,
+        mutate: impl FnOnce(&mut Task, &mut Vec<OwedWake>) -> Result<bool, String>,
+    ) -> Result<Task, String> {
+        self.change_then(
+            |stored| {
+                let before_owed = stored.owed.clone();
+                let task = stored
+                    .tasks
+                    .iter_mut()
+                    .find(|t| t.id == id)
+                    .ok_or_else(|| format!("no task {id}"))?;
+                let changed = mutate(task, &mut stored.owed)?;
+                Ok(((), changed || stored.owed != before_owed))
+            },
+            |stored, ()| task_by_id(stored, id),
+        )
+    }
+
+    /// Reads currently pending durable owed wakes without draining them.
+    pub fn owed_wakes(&self) -> Result<Vec<OwedWake>, String> {
+        Ok(self.read()?.owed)
+    }
+
+    /// Atomically enqueues one durable owed wake (idempotent by `wake.id`), dropping the oldest
+    /// wake if pending wakes exceed `OWED_MAX`.
+    pub fn enqueue_owed(&self, wake: OwedWake) -> Result<bool, String> {
+        self.change(|stored| {
+            if stored.owed.iter().any(|w| w.id == wake.id) {
+                return Ok((false, false));
+            }
+            stored.owed.push(wake);
+            cap_owed(&mut stored.owed);
+            Ok((true, true))
+        })
+    }
+
+    /// Atomically drains and returns all pending durable owed wakes in FIFO order.
+    pub fn drain_owed(&self) -> Result<Vec<OwedWake>, String> {
+        self.change(|stored| {
+            if stored.owed.is_empty() {
+                return Ok((vec![], false));
+            }
+            let drained = std::mem::take(&mut stored.owed);
+            Ok((drained, true))
+        })
+    }
+
+    /// Atomically removes only the owed wakes matching `ids` (leaving undelivered wakes durable).
+    pub fn drain_owed_by_ids(&self, ids: &[String]) -> Result<Vec<OwedWake>, String> {
+        if ids.is_empty() {
+            return Ok(vec![]);
+        }
+        self.change(|stored| {
+            let (drained, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut stored.owed)
+                .into_iter()
+                .partition(|w| ids.iter().any(|id| id == &w.id));
+            stored.owed = kept;
+            let changed = !drained.is_empty();
+            Ok((drained, changed))
+        })
     }
 
     pub fn list(&self) -> Result<Vec<Task>, String> {
@@ -318,59 +452,74 @@ impl Ledger {
             .map(|a| line(a, LINE_MAX))
             .filter(|a| !a.is_empty())
             .collect();
-        self.change(|s| {
-            let same = |t: &&mut Task| {
-                t.closed.is_none()
-                    && t.place == place
-                    && t.title.to_lowercase() == title.to_lowercase()
-            };
-            if let Some(t) = s.tasks.iter_mut().find(same) {
-                // The explicit call wins over the core's own: the task is the lead's from now, with its conditions.
-                let named = t.auto && !auto;
-                if named {
-                    t.auto = false;
-                    if t.accept.is_empty() {
-                        t.accept = accept;
+        self.change_then(
+            |s| {
+                let same = |t: &&mut Task| {
+                    t.closed.is_none()
+                        && t.place == place
+                        && t.title.to_lowercase() == title.to_lowercase()
+                };
+                if let Some(t) = s.tasks.iter_mut().find(same) {
+                    // The explicit call wins over the core's own: the task is the lead's from now, with its conditions.
+                    let named = t.auto && !auto;
+                    if named {
+                        t.auto = false;
+                        if t.accept.is_empty() {
+                            t.accept = accept;
+                        }
+                        t.updated = now;
                     }
-                    t.updated = now;
+                    return Ok(((t.id.clone(), false), named));
                 }
-                return Ok(((t.clone(), false), named));
-            }
-            if s.tasks.iter().filter(|t| t.closed.is_none()).count() >= OPEN_MAX {
-                return Err(format!("the ledger holds at most {OPEN_MAX} open tasks"));
-            }
-            let task = Task {
-                id: format!("t{}", s.next),
-                place: place.into(),
-                title,
-                accept,
-                lead: lead.map(Into::into),
-                auto,
-                worktrees: vec![],
-                seats: vec![],
-                told: vec![],
-                review: None,
-                learned: vec![],
-                merge: None,
-                granted: vec![],
-                granted_into: vec![],
-                staff_receipt: None,
-                closed: None,
-                stall: None,
-                advance: Advance::default(),
-                after: vec![],
-                ordered: None,
-                released: vec![],
-                created: now,
-                updated: now,
-                fixes: 0,
-                fixers: vec![],
-                kind: None,
-            };
-            s.next += 1;
-            s.tasks.push(task.clone());
-            Ok(((task, true), true))
-        })
+                if s.tasks.iter().filter(|t| t.closed.is_none()).count() >= OPEN_MAX {
+                    return Err(format!("the ledger holds at most {OPEN_MAX} open tasks"));
+                }
+                let id = format!("t{}", s.next);
+                let task = Task {
+                    id: id.clone(),
+                    place: place.into(),
+                    title,
+                    accept,
+                    lead: lead.map(Into::into),
+                    auto,
+                    worktrees: vec![],
+                    seats: vec![],
+                    told: vec![],
+                    review: None,
+                    learned: vec![],
+                    merge: None,
+                    granted: vec![],
+                    granted_into: vec![],
+                    staff_receipt: None,
+                    closed: None,
+                    stall: None,
+                    advance: Advance::default(),
+                    after: vec![],
+                    ordered: None,
+                    released: vec![],
+                    created: now,
+                    updated: now,
+                    fixes: 0,
+                    fixers: vec![],
+                    kind: None,
+                    parent: None,
+                    links: vec![],
+                    signal: None,
+                    wait: None,
+                    ask: None,
+                    custody: Custody::default(),
+                    receipt: None,
+                    watch: Watch::default(),
+                    column: None,
+                    pin: None,
+                    seq: 0,
+                };
+                s.next += 1;
+                s.tasks.push(task);
+                Ok(((id, true), true))
+            },
+            |s, (id, created)| Ok((task_by_id(s, &id)?, created)),
+        )
     }
 
     /// Sets what open task `id` waits for (`check_after`); `by` is who, kept on the task. Empty clears it.
@@ -381,25 +530,28 @@ impl Ledger {
         by: &str,
         now: u64,
     ) -> Result<Task, String> {
-        self.change(|s| {
-            let t = s
-                .tasks
-                .iter()
-                .find(|t| t.id == id && t.closed.is_none())
-                .ok_or_else(|| format!("no open task {id}"))?;
-            let ids = check_after(&s.tasks, Some(id), &t.place, after)?;
-            let t = s.tasks.iter_mut().find(|t| t.id == id).ok_or("task lost")?;
-            if t.after == ids {
-                return Ok((t.clone(), false));
-            }
-            t.after = ids;
-            t.ordered = Some(Ordered {
-                by: by.into(),
-                at: now,
-            });
-            t.updated = now;
-            Ok((t.clone(), true))
-        })
+        self.change_then(
+            |s| {
+                let t = s
+                    .tasks
+                    .iter()
+                    .find(|t| t.id == id && t.closed.is_none())
+                    .ok_or_else(|| format!("no open task {id}"))?;
+                let ids = check_after(&s.tasks, Some(id), &t.place, after)?;
+                let t = s.tasks.iter_mut().find(|t| t.id == id).ok_or("task lost")?;
+                if t.after == ids {
+                    return Ok(((), false));
+                }
+                t.after = ids;
+                t.ordered = Some(Ordered {
+                    by: by.into(),
+                    at: now,
+                });
+                t.updated = now;
+                Ok(((), true))
+            },
+            |s, ()| task_by_id(s, id),
+        )
     }
 
     /// Marks, on each open task of `waiters`, that its lead was told `blocker` closed. The ones marked now.
@@ -464,49 +616,53 @@ impl Ledger {
 
     /// Moves the worktree to this task, with the seats that sit in it. An unnamed task left with nothing is deleted.
     pub fn attach(&self, id: &str, path: &Path, now: u64) -> Result<Task, String> {
-        self.change(|s| {
-            let to = s
-                .tasks
-                .iter()
-                .position(|t| t.id == id && t.closed.is_none())
-                .ok_or_else(|| format!("no open task {id}"))?;
-            if s.tasks[to].worktrees.iter().any(|w| w == path) {
-                return Ok((s.tasks[to].clone(), false));
-            }
-            let mut seats = vec![];
-            let mut told = vec![];
-            for t in s.tasks.iter_mut().filter(|t| t.closed.is_none()) {
-                if t.worktrees.iter().any(|w| w == path) {
-                    t.worktrees.retain(|w| w != path);
-                    let (moved, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut t.seats)
-                        .into_iter()
-                        .partition(|s| s.worktree.as_deref() == Some(path));
-                    t.seats = kept;
-                    let sessions: Vec<&str> = moved.iter().map(|s| s.session.as_str()).collect();
-                    let (went, stay): (Vec<_>, Vec<_>) = std::mem::take(&mut t.told)
-                        .into_iter()
-                        .partition(|n| sessions.contains(&n.session.as_str()));
-                    t.told = stay;
-                    told.extend(went);
-                    seats.extend(moved);
-                    t.review = None; // it was bound to the worktree that left
-                    t.updated = now;
+        self.change_then(
+            |s| {
+                let to = s
+                    .tasks
+                    .iter()
+                    .position(|t| t.id == id && t.closed.is_none())
+                    .ok_or_else(|| format!("no open task {id}"))?;
+                if s.tasks[to].worktrees.iter().any(|w| w == path) {
+                    return Ok(((), false));
                 }
-            }
-            let target = s.tasks[to].id.clone();
-            drop_unused(&mut s.tasks, Some(&target), now);
-            let t = s
-                .tasks
-                .iter_mut()
-                .find(|t| t.id == target)
-                .ok_or("task lost")?;
-            t.worktrees.push(path.into());
-            t.seats.extend(seats);
-            t.told.extend(told);
-            t.review = None; // a review never covers a worktree it did not see
-            t.updated = now;
-            Ok((t.clone(), true))
-        })
+                let mut seats = vec![];
+                let mut told = vec![];
+                for t in s.tasks.iter_mut().filter(|t| t.closed.is_none()) {
+                    if t.worktrees.iter().any(|w| w == path) {
+                        t.worktrees.retain(|w| w != path);
+                        let (moved, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut t.seats)
+                            .into_iter()
+                            .partition(|s| s.worktree.as_deref() == Some(path));
+                        t.seats = kept;
+                        let sessions: Vec<&str> =
+                            moved.iter().map(|s| s.session.as_str()).collect();
+                        let (went, stay): (Vec<_>, Vec<_>) = std::mem::take(&mut t.told)
+                            .into_iter()
+                            .partition(|n| sessions.contains(&n.session.as_str()));
+                        t.told = stay;
+                        told.extend(went);
+                        seats.extend(moved);
+                        t.review = None; // it was bound to the worktree that left
+                        t.updated = now;
+                    }
+                }
+                let target = s.tasks[to].id.clone();
+                drop_unused(&mut s.tasks, Some(&target), now);
+                let t = s
+                    .tasks
+                    .iter_mut()
+                    .find(|t| t.id == target)
+                    .ok_or("task lost")?;
+                t.worktrees.push(path.into());
+                t.seats.extend(seats);
+                t.told.extend(told);
+                t.review = None; // a review never covers a worktree it did not see
+                t.updated = now;
+                Ok(((), true))
+            },
+            |s, ()| task_by_id(s, id),
+        )
     }
 
     /// The worktree's folder went. `merged`: nothing of it is left outside the project. The task closes with its
@@ -627,52 +783,55 @@ impl Ledger {
     ) -> Result<Task, String> {
         let (role, writes) = crate::roles::of(self.file.parent().unwrap_or(Path::new("")), name);
         let writes = writes || !read_only;
-        self.change(|s| {
-            // A session sits on one open task; a closed task keeps its seats (its record: `team::track`).
-            for t in s
-                .tasks
-                .iter_mut()
-                .filter(|t| t.closed.is_none() && t.id != id)
-            {
-                t.seats.retain(|s| s.session != session);
-            }
-            let t = s
-                .tasks
-                .iter_mut()
-                .find(|t| t.id == id && t.closed.is_none())
-                .ok_or_else(|| format!("no open task {id}"))?;
-            if t.seats.iter().any(|s| s.session == session) {
-                return Ok((t.clone(), false));
-            }
-            if writes {
-                one_writer(t, live)?;
-            }
-            // Full: the oldest ended seat makes room. A running seat is never forgotten (its record is what keeps a
-            // second writer out).
-            if t.seats.len() >= SEATS_KEPT {
-                let at = t
-                    .seats
-                    .iter()
-                    .position(|s| !live(&s.session))
-                    .ok_or_else(|| format!("task {id} already has {SEATS_KEPT} running seats"))?;
-                t.seats.remove(at);
-            }
-            t.seats.push(Seat {
-                session: session.into(),
-                name: name.into(),
-                role: role.clone(),
-                writes,
-                briefed: false,
-                worktree: worktree.map(Into::into),
-                at: now,
-                bot: known.as_ref().and_then(|k| k.0.clone()),
-                family: known.map(|k| k.1),
-                kind: None,
-            });
-            t.staff_receipt = None;
-            t.updated = now;
-            Ok((t.clone(), true))
-        })
+        self.change_then(
+            |s| {
+                // A session sits on one open task; a closed task keeps its seats (its record: `team::track`).
+                for t in s
+                    .tasks
+                    .iter_mut()
+                    .filter(|t| t.closed.is_none() && t.id != id)
+                {
+                    t.seats.retain(|s| s.session != session);
+                }
+                let t = s
+                    .tasks
+                    .iter_mut()
+                    .find(|t| t.id == id && t.closed.is_none())
+                    .ok_or_else(|| format!("no open task {id}"))?;
+                if t.seats.iter().any(|s| s.session == session) {
+                    return Ok(((), false));
+                }
+                if writes {
+                    one_writer(t, live)?;
+                }
+                // Full: the oldest ended seat makes room. A running seat is never forgotten (its record is what keeps a
+                // second writer out).
+                if t.seats.len() >= SEATS_KEPT {
+                    let Some(at) = t.seats.iter().position(|s| !live(&s.session)) else {
+                        return Err(format!("task {id} already has {SEATS_KEPT} running seats"));
+                    };
+                    t.seats.remove(at);
+                }
+                t.seats.push(Seat {
+                    session: session.into(),
+                    name: name.into(),
+                    role: role.clone(),
+                    writes,
+                    briefed: false,
+                    worktree: worktree.map(Into::into),
+                    at: now,
+                    bot: known.as_ref().and_then(|k| k.0.clone()),
+                    family: known.map(|k| k.1),
+                    kind: None,
+                    follows: None,
+                    briefed_by: None,
+                });
+                t.staff_receipt = None;
+                t.updated = now;
+                Ok(((), true))
+            },
+            |s, ()| task_by_id(s, id),
+        )
     }
 
     /// The seat got its notes.
@@ -758,30 +917,33 @@ impl Ledger {
 
     /// A seat's lesson from this task, for the merge card.
     pub fn learn(&self, id: &str, lesson: Lesson) -> Result<Task, String> {
-        let text = crate::notes::line(&lesson.text);
+        let text = redact::sanitize_line(&lesson.text, crate::notes::TEXT_MAX);
         if text.is_empty() {
             return Err("a lesson is a line or two".into());
         }
-        self.change(|s| {
-            let t = s
-                .tasks
-                .iter_mut()
-                .find(|t| t.id == id && t.closed.is_none())
-                .ok_or_else(|| format!("no open task {id}"))?;
-            if t.learned.iter().any(|l| l.text == text) {
-                return Ok((t.clone(), false));
-            }
-            t.updated = lesson.at;
-            t.learned.push(Lesson {
-                text,
-                cites: lesson.cites.as_deref().and_then(crate::notes::inside),
-                ..lesson
-            });
-            if t.learned.len() > LEARNED_KEPT {
-                t.learned.remove(0);
-            }
-            Ok((t.clone(), true))
-        })
+        self.change_then(
+            |s| {
+                let t = s
+                    .tasks
+                    .iter_mut()
+                    .find(|t| t.id == id && t.closed.is_none())
+                    .ok_or_else(|| format!("no open task {id}"))?;
+                if t.learned.iter().any(|l| l.text == text) {
+                    return Ok(((), false));
+                }
+                t.updated = lesson.at;
+                t.learned.push(Lesson {
+                    text,
+                    cites: lesson.cites.as_deref().and_then(crate::notes::inside),
+                    ..lesson
+                });
+                if t.learned.len() > LEARNED_KEPT {
+                    t.learned.remove(0);
+                }
+                Ok(((), true))
+            },
+            |s, ()| task_by_id(s, id),
+        )
     }
 
     /// Ticket 1095: keeps `text` as the brief of seat `session` of open task `id`. What the seat is sent: the package's
@@ -1035,5 +1197,44 @@ impl CheckIn {
     }
 }
 
+fn finalize_tasks(before: &std::collections::HashMap<String, Task>, tasks: &mut [Task]) {
+    for task in tasks {
+        match before.get(&task.id) {
+            None => task.redact_text(),
+            Some(prev) if task != prev => {
+                task.redact_text();
+                if task.seq == prev.seq {
+                    task.bump_seq();
+                }
+            }
+            Some(_) => {}
+        }
+    }
+}
+
+fn cap_owed(owed: &mut Vec<OwedWake>) {
+    if owed.len() > OWED_MAX {
+        let excess = owed.len() - OWED_MAX;
+        owed.drain(..excess);
+    }
+}
+
+fn task_by_id(stored: &Stored, id: &str) -> Result<Task, String> {
+    stored
+        .tasks
+        .iter()
+        .find(|t| t.id == id)
+        .cloned()
+        .ok_or_else(|| "task lost".to_string())
+}
+
+fn pre_m2_backup_path(file: &Path) -> PathBuf {
+    let mut os = file.as_os_str().to_os_string();
+    os.push(".pre-m2");
+    PathBuf::from(os)
+}
+
+#[cfg(test)]
+mod m2_tests;
 #[cfg(test)]
 mod tests;

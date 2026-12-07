@@ -4,18 +4,18 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  column-gap: 8px;
+  column-gap: 10px;
   align-content: start;
   padding: 0 12px 12px;
   overflow: auto;
 }
 .bcol {
-  /* The header cell of a column: sticky over the lanes. */
+  /* The header cell of a column: sticky over the lanes on the Tier-1 canvas. */
   position: sticky;
   top: 0;
   z-index: 2;
   min-width: 0;
-  padding: 8px 0 6px;
+  padding: 10px 0 6px;
   background: var(--panel);
   font-size: var(--fs-12);
   line-height: normal;
@@ -28,25 +28,65 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  padding: 3px 6px;
-  border-radius: var(--r-6);
-  background: var(--tint-1); /* ticket 1041 (A): a tint step, no outline */
-  font-weight: 700;
+  padding: 7px 10px;
+  border-radius: var(--r-12);
+  background: var(--page);
+  font-weight: 600;
   font-size: var(--fs-12);
 }
-.bch::before {
-  content: '';
+/* BRD-1: crisp 14px geometric column icons replace the 3px vertical bar (WCAG 1.4.1 non-color distinction). */
+.bcol-ic {
   flex: none;
-  width: 3px;
-  height: 12px;
-  border-radius: calc(var(--r-6) / 4);
-  background: var(--idle);
+  width: 14px;
+  height: 14px;
+  display: block;
+  color: var(--muted);
 }
-.bcol[data-state='working'] .bch::before { background: var(--light-run); }
-.bcol[data-state='needs_decision'] .bch::before,
-.bcol:has(.bnd) .bch::before { background: var(--light-you); }
-.bcol[data-state='review'] .bch::before { background: var(--ok); }
-.bcol[data-state='done'] .bch::before { background: var(--done); }
+.bcol-ic[data-col-icon='working'] { color: var(--light-run, var(--run)); }
+.bcol-ic[data-col-icon='needs_decision'] { color: var(--light-you, var(--you)); }
+.bcol-ic[data-col-icon='review'] { color: var(--ok); }
+.bcol-ic[data-col-icon='done'] { color: var(--light-done, var(--done)); }
+.bcol-ic[data-col-icon='idle'] { color: var(--faint, var(--idle)); }
+/* BRD-1: the To do fold. Open, a small chevron at the header's end; folded, the header is one button (icon, count) on
+   a 40 px rail, and the column's cells stay as an empty track. */
+.bcol-fold {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-left: auto;
+  padding: 2px;
+  border: 0;
+  border-radius: var(--r-4);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+.bcol-fold:hover {
+  background: var(--tint-1);
+  color: var(--text);
+}
+.bcol-fold:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.bcol-fold > svg:last-child {
+  width: 10px;
+  height: 10px;
+}
+.bcol[data-folded] .bch {
+  padding: 7px 0;
+  justify-content: center;
+}
+.bcol[data-folded] .bcol-fold {
+  flex-direction: column;
+  margin: 0;
+}
+.bcell[data-folded] {
+  padding: 0;
+}
 .bch b {
   flex: 0 1 auto;
   min-width: 0;
@@ -55,33 +95,33 @@
 }
 .bnd {
   flex: none;
-  padding: 0 4px;
-  border-radius: calc(var(--r-6) / 2);
+  padding: 1px 5px;
+  border-radius: var(--r-4);
   background: var(--you-bg); /* ticket 1041: orange words on a warm tint, no outline */
   color: var(--you);
   font-size: calc(var(--fs-11) - 0.5px);
 }
 /* Nothing waits on you here: the neutral colours of the zero count, not the alert ones (ticket 210 C7a). */
 .bnd[data-zero="true"] {
-  background: var(--panel);
+  background: var(--raised);
   color: var(--muted);
 }
 .bcount {
   flex: none;
   font: 600 10.5px system-ui;
   color: var(--muted);
-  padding: 0 6px;
-  border-radius: calc(var(--r-6) * 1.5);
-  background: var(--panel); /* a pill one step lighter than the head's tint, no outline */
+  padding: 1px 6px;
+  border-radius: var(--r-round);
+  background: var(--raised);
 }
 .bproof {
   flex: none;
   margin-left: auto;
-  font: 600 10px ui-monospace, Menlo, monospace;
-  color: var(--done); /* the purple words carry it, no outline */
+  font: 600 10px var(--font-mono, ui-monospace, Menlo, monospace);
+  color: var(--done);
   border-radius: var(--r-4);
-  padding: 0 4px;
-  background: var(--panel); /* AA contrast for 10 px purple on the header's grey */
+  padding: 1px 5px;
+  background: var(--raised);
 }
 
 /* Lane header: name, key tag, progress bar, n/m done (needs 155: the bar sits next to the title). */
@@ -165,12 +205,15 @@
   color: var(--muted);
 }
 
+/* BRD-1 Tier 2: rounded 12px neutral lane track holding elevated Tier-3 cards. */
 .bcell {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding-bottom: 8px;
+  gap: 7px;
+  padding: 8px;
+  border-radius: var(--r-12);
+  background: var(--page);
   font-size: var(--fs-12);
   line-height: normal;
 }
@@ -181,7 +224,7 @@
   list-style: none;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 7px;
 }
 .bcards > li {
   flex: none;
@@ -190,17 +233,18 @@
 .badd {
   flex: none;
   border: 0;
-  border-radius: var(--r-6);
-  padding: 4px 8px;
+  border-radius: var(--r-8);
+  padding: 5px 8px;
   color: var(--muted);
-  background: var(--tint-1); /* the empty-state affordance: its "+ Add" words on a tint, no dashed outline */
+  background: transparent;
   font: inherit;
   font-size: calc(var(--fs-11) + 0.5px);
   text-align: left;
   cursor: pointer;
 }
 .badd:hover {
-  background: var(--tint-2);
+  background: var(--tint-1);
+  color: var(--text);
 }
 .badd:focus-visible,
 .blfold:focus-visible {

@@ -144,6 +144,7 @@ export function Strip({ t, first, threshold = STALE_MIN, lane, filters, roles, o
     }
   };
   const toggleRole = (r: string) => onFilters({ ...filters, role: filters.role.includes(r) ? filters.role.filter((x) => x !== r) : [...filters.role, r] });
+  const activeCount = Number(filters.you) + Number(filters.stale) + Number(filters.missing) + Number(filters.hideIdle) + filters.role.length;
   return (
     <div className="bstrip">
       <span id={lanesId}>{t('board.lane.key')}</span>
@@ -157,6 +158,7 @@ export function Strip({ t, first, threshold = STALE_MIN, lane, filters, roles, o
       <span className="bflt">
         <svg viewBox="0 0 24 24" aria-hidden><path d="M3 5h18l-7 8v6l-4 2v-8z" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" /></svg>
         {t('board.filter.label')}
+        {activeCount > 0 && <span className="bflt-cnt" data-filter-count={activeCount}>{activeCount}</span>}
       </span>
       {chip('you', t('board.filter.you'))}
       {filters.role.length > 0 && (

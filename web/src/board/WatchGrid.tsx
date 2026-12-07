@@ -19,7 +19,16 @@ import { startCard } from './CardEditor';
 import { elapsed, morph, summaryOf, type Bucket } from './watch';
 import { kindOfChip, STATE_PRESENTATION } from './prFacts';
 import { Archive, DoneDays } from './Archive';
+import { ColIcon, type ColIconKind } from './Columns';
 import './watch.css';
+
+const BUCKET_ICON: Record<Bucket, ColIconKind> = {
+  attention: 'needs_decision',
+  working: 'working',
+  next: 'todo',
+  done: 'done',
+  idle: 'idle',
+};
 
 export const bucketWord = (t: T, b: Bucket) => t(`board.watch.col.${b}`);
 /** "1 card", "2 cards": the singular form for one, the plural otherwise (other languages pick by their own rules in `t`). */
@@ -152,8 +161,10 @@ export function WatchCard({ t, core, card, session, bucket, open, showProject, c
         onKeyDown={press}
       >
         <span className="wt">
-          {/* Inventory N011: your turn is the hand the columns view and the tree row draw (CardView, V2.5-82), also for a task under Needs you, which has no state of its own. */}
-          {you || bucket === 'attention' ? <Bdot s="you" /> : dot && <i className="st" data-s={dot} aria-hidden />}
+          {/* Inventory N011: your turn is the hand the columns view and the tree row draw (CardView, V2.5-82), also for a task
+              under Needs you, which has no state of its own. Broken is the x-circle: with the left edge gone (BRD-1) the
+              glyph is its non-colour cue. */}
+          {bad ? <Bdot s="bad" /> : you || bucket === 'attention' ? <Bdot s="you" /> : dot && <i className="st" data-s={dot} aria-hidden />}
           <span className="wtt" title={title}>
             {title}
           </span>
@@ -215,6 +226,7 @@ export function WatchGrid({ t, buckets, lanes, counts, bucketOf, cell, old, now 
     <div className="wcols" style={{ gridTemplateColumns: `repeat(${buckets.length}, minmax(140px, 1fr))` }}>
       {buckets.map((b) => (
         <div key={b} className="wch" data-bucket={b}>
+          <ColIcon kind={BUCKET_ICON[b]} />
           <b title={bucketWord(t, b)}>{bucketWord(t, b)}</b>
           <span className="bcount dim" aria-label={cardCount(t, counts.get(b) ?? 0)}>
             {counts.get(b) ?? 0}

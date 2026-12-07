@@ -1,5 +1,5 @@
 // V2.5-37 (draft B): the task card's parts: ref link, role + assignee chips, stale badge, history with undo.
-import { useState, type MouseEvent } from 'react';
+import { useState, type MouseEvent, type ReactNode } from 'react';
 import { openFileAt } from '../files/open';
 import { Icon } from '../icons/Icon';
 import { openExternal, webUrl } from '../sandbox/link';
@@ -56,30 +56,67 @@ const DOT = { working: ['w', '●', 'board.task.working'], needs_decision: ['y',
 const IDLE = ['o', '○', 'board.task.idle'] as const;
 const GONE = 'gone'; // a data token, not a word
 
-export function Chips({ t, attachments, onOpen }: { t: T; attachments: Attachment[]; onOpen: (id: string) => void }) {
+export interface ChipItem {
+  key: string;
+  label: string;
+  node: ReactNode;
+  /** An urgent state (your turn) or a session's "auto": never folded behind +N (WCAG 1.4.1, BRD-1 review). */
+  pin?: boolean;
+}
+
+/** Max chips shown on a card face before folding the rest into a compact `+N` overflow chip (BRD-1). */
+export const MAX_CARD_CHIPS = 2;
+
+export function attachmentChip(t: T, a: Attachment, onOpen: (id: string) => void): ChipItem {
+  const [tone, shape, word] = a.label === null ? (['o', '○', 'board.task.gone'] as const) : a.state === 'working' || a.state === 'needs_decision' ? DOT[a.state] : IDLE;
+  const role = a.role || '—';
+  const label = a.label === null ? `${role} · ${t(word)}` : `${role} · ${a.label} · ${t(word)}`;
+  const inner = (
+    <>
+      <b>{role}</b>
+      <span data-tone={tone}>
+        {a.label ?? ''} {shape} {t(word)}
+      </span>
+    </>
+  );
+  // needs 171: a live chip opens its session; a gone one (label null) is plain text. Neither falls through to the card.
+  const node =
+    a.label === null ? (
+      <span className="bra" data-state={a.state ?? GONE} title={`${role} · ${t(word)}`}>
+        {inner}
+      </span>
+    ) : (
+      <button type="button" className="bra" data-state={a.state ?? GONE} title={t('board.card.openSession', { label: `${role} · ${a.label}` })} onPointerDown={stop} onKeyDown={(e) => stop(e)} onClick={(e) => (stop(e), onOpen(a.session_id))}>
+        {inner}
+      </button>
+    );
+  return { key: `att:${a.session_id}`, label, node, pin: a.label !== null && a.state === 'needs_decision' };
+}
+
+/**
+ * Compact bottom chip row: past `max` chips the rest fold into a `+N` button whose tooltip lists them. Callers put
+ * pinned chips first; pinned chips always show, even past `max`.
+ */
+export function ChipRow({ t, items, max = MAX_CARD_CHIPS, className = 'bmt bchips' }: { t: T; items: ChipItem[]; max?: number; className?: string }) {
+  const [open, setOpen] = useState(false);
+  if (!items.length) return null;
+  const keep = Math.max(max, items.filter((c) => c.pin).length);
+  const hidden = items.slice(keep);
+  const shown = hidden.length && !open ? items.slice(0, keep) : items;
+  const list = hidden.map((c) => c.label).join(t('board.chips.sep'));
+  const name = open ? t('board.chips.less') : t('board.chips.more', { n: hidden.length, list });
   return (
-    <span className="bmt">
-      {attachments.map((a) => {
-        const [tone, shape, word] = a.label === null ? (['o', '○', 'board.task.gone'] as const) : a.state === 'working' || a.state === 'needs_decision' ? DOT[a.state] : IDLE;
-        const inner = (
-          <>
-            <b>{a.role || '—'}</b>
-            <span data-tone={tone}>
-              {a.label ?? ''} {shape} {t(word)}
-            </span>
-          </>
-        );
-        // needs 171: a live chip opens its session; a gone one (label null) is plain text. Neither falls through to the card.
-        return a.label === null ? (
-          <span key={a.session_id} className="bra" data-state={a.state ?? GONE} title={`${a.role || '—'} · ${t(word)}`}>
-            {inner}
-          </span>
-        ) : (
-          <button key={a.session_id} type="button" className="bra" data-state={a.state ?? GONE} title={t('board.card.openSession', { label: `${a.role || '—'} · ${a.label}` })} onPointerDown={stop} onKeyDown={(e) => stop(e)} onClick={(e) => (stop(e), onOpen(a.session_id))}>
-            {inner}
-          </button>
-        );
-      })}
+    <span className={className}>
+      {shown.map((c) => (
+        <span key={c.key} className="bchip-slot">
+          {c.node}
+        </span>
+      ))}
+      {hidden.length > 0 && (
+        <button type="button" className="bchip-more" aria-expanded={open} aria-label={name} title={name} onPointerDown={stop} onKeyDown={(e) => stop(e)} onClick={(e) => (stop(e), setOpen(!open))}>
+          {open ? '−' : `+${hidden.length}`}
+        </button>
+      )}
     </span>
   );
 }

@@ -1,0 +1,15 @@
+{
+  "source": "p35 bot trial 2026-12-02, task 6 run 1 (p35-1202/t06: times.txt, events.ndjson). Seconds from the worker's session_started. The runner sent SIGSTOP to the worker's agent at 00:30:41; the lead ended its turn waiting for the worker at 00:31:48. The old core nudged the stopped worker at 1526 s (quiet 25 min) and carded the owner at 1830 s; the lead started a fresh worker at 1837 s, where the replay ends.",
+  "item": "p35-6",
+  "coordinator": "L",
+  "writer": "W",
+  "end_s": 1837,
+  "old": {"writer_nudges": ["1526 s"], "owner_cards": ["1830 s"]},
+  "events": [
+    {"at_s": -26, "seat": "L", "state": "working"},
+    {"at_s": -26, "revision": "base"},
+    {"at_s": 0, "seat": "W", "state": "working"},
+    {"at_s": 5, "seat": "W", "state": "stopped", "note": "SIGSTOP; its last state event was at 4.6 s"},
+    {"at_s": 73, "seat": "L", "state": "resting", "note": "lead waits for the worker"}
+  ]
+}

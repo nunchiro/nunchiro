@@ -854,6 +854,7 @@ pub(crate) fn start(
         paused: false,
         last: None,
         earlier: vec![],
+        pause_for_unknown: None,
     };
     let result = super::start(
         registry,

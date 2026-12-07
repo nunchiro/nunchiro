@@ -1,0 +1,1 @@
+- The event journal (`nunchiro events --history`) also records `would_alert`: what a new stall watch, running quietly beside the current one, would have said. It sends nothing; setting the feature `orch.kernel` to `"off"` stops it.

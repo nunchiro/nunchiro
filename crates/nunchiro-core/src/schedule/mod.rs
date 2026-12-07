@@ -31,6 +31,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 mod github;
+mod unknown; // ORCH-2 U4: pause_for_unknown
+pub use unknown::{TerminalReceipt, UnknownPause};
 pub mod triggers; // a schedule whose time is an event // GitHub triggers, read with the user's `gh`
 mod webhook; // the loopback address webhook triggers are fired at
 /// The triggers' two threads: the webhook's loopback port (`webhook.rs`) and the GitHub reads (`github.rs`).
@@ -89,6 +91,12 @@ pub struct Entry {
     /// empty, so an entry from before keeps its bytes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub earlier: Vec<Last>,
+    /// ORCH-2 U4 (O2-05): the system pause K8 sets when the last run's end is unknown after a crash or a restart
+    /// (`unknown.rs`). Apart from `paused`; inside the MAC while set. Not written when unset, so an entry from before
+    /// keeps its bytes. A core from before this reads a file with it as broken (`deny_unknown_fields`) and runs no
+    /// schedule until it is updated: the safe side.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_for_unknown: Option<UnknownPause>,
 }
 
 /// Ticket 993: an entry's last run.
@@ -328,7 +336,9 @@ fn mac_of(key: &[u8], e: &Entry) -> String {
     // Days join the message only when there are any, so an entry from before days keeps its MAC. So does `paused`,
     // only when set: switched off is the owner's word that nothing runs, and a file edit that clears it must not
     // start unattended work (Codex look on wave 14).
-    let msg = if e.paused {
+    let msg = if let Some(p) = &e.pause_for_unknown {
+        serde_json::to_vec(&(&e.id, &e.run, &e.at, e.daily, &e.days, e.paused, p))
+    } else if e.paused {
         serde_json::to_vec(&(&e.id, &e.run, &e.at, e.daily, &e.days, true))
     } else if e.days.is_empty() {
         serde_json::to_vec(&(&e.id, &e.run, &e.at, e.daily))
@@ -639,6 +649,7 @@ impl Schedules {
             paused: false,
             last: None,
             earlier: vec![],
+            pause_for_unknown: None,
         };
         entry.mac = mac_of(&key, &entry);
         Ok(entry)
@@ -689,6 +700,8 @@ impl Schedules {
                 let fired = !old.daily && old.last.as_ref().is_some_and(|l| l.at >= old.next_ms);
                 (entry.paused, entry.last) = (old.paused && !fired, old.last.filter(ran));
                 entry.earlier = old.earlier;
+                // ORCH-2 U4: an edit is no receipt; the run it waits on is still unknown.
+                entry.pause_for_unknown = old.pause_for_unknown;
             }
             if all.len() >= MAX_ENTRIES {
                 return Err(format!("at most {MAX_ENTRIES} schedules"));
@@ -820,7 +833,8 @@ impl Schedules {
     /// paused entry is never due. Ticket 1002: one more than 2 h late moves on the same way but is not returned; its
     /// last run says it was skipped. Either way it runs once at most, however many of its times passed.
     pub fn take_due(&mut self, now_ms: u64, offset: &dyn Fn(i64) -> i64) -> Vec<Entry> {
-        let due = |e: &Entry| !e.paused && e.next_ms <= now_ms;
+        // ORCH-2 U4: a system pause for an unknown run holds it as the owner's switch does.
+        let due = |e: &Entry| !e.paused && e.pause_for_unknown.is_none() && e.next_ms <= now_ms;
         if !matches!(&self.entries, Ok(all) if all.iter().any(due)) {
             return vec![];
         }
@@ -996,10 +1010,12 @@ pub fn fire(
                 .into_iter()
                 .filter(|e| again.contains(&e.id) || again.contains(&retry_key(&e.id)))
                 .partition(|e| again.contains(&retry_key(&e.id)));
-            // A retry of an entry switched off since its failure does not run: the failure is the owner's card. A once
-            // entry is switched off by its own fire, so only a repeating entry's switch is the user's.
-            let (retries, off): (Vec<Entry>, Vec<Entry>) =
-                retries.into_iter().partition(|e| !(e.paused && e.daily));
+            // A retry of an entry switched off or paused for an unknown run does not run: the failure is the owner's
+            // card. A once entry is switched off by its own fire, so only a repeating entry's switch is the user's; a
+            // system pause holds any entry.
+            let (retries, off): (Vec<Entry>, Vec<Entry>) = retries
+                .into_iter()
+                .partition(|e| !(e.pause_for_unknown.is_some() || (e.paused && e.daily)));
             for e in &off {
                 let reason = e.last.as_ref().and_then(|l| l.reason.clone());
                 sessions.failed_run_card(&e.id, reason.as_deref().unwrap_or_default());
@@ -1174,7 +1190,7 @@ fn hold_run(entry: &Entry, now_ms: u64) {
                     .into_iter()
                     .find(|e| e.id == entry.id)
                     .ok_or("the schedule was removed while it waited for memory")?;
-                if now.paused && entry.daily {
+                if now.pause_for_unknown.is_some() || (now.paused && entry.daily) {
                     let mut sessions = lock(registry)?;
                     sessions
                         .schedules

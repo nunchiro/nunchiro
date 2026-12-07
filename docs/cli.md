@@ -442,9 +442,13 @@ holds:
   back live, that can be resumed, and that cannot;
 - `send_dropped`: an Enter the core held back for a typed message (`session`; `data` `{mark, requeued}`, `mark` one of
   the `enter_dropped_*` reasons, `requeued` when the message waits to be sent again);
-- `owner_prompt`: the person pressed Enter in a lead's own seat (`session`; no text).
+- `owner_prompt`: the person pressed Enter in a lead's own seat (`session`; no text);
+- `would_alert`: the shadow stall watch (ORCH-2 Phase 0b) would have sent a line; nothing was sent. `session` is the
+  seat it would go to (none for a Digest line); `data` is `{item, key, line, to, status, cites}`, or `{item, line:
+  "hold", to: "digest"}` for a message held over 5 minutes for an unknown reason. The `settings.json` feature
+  `orch.kernel` set to `"off"` stops it.
 
-These three also appear on the live stream. The journal holds every project's events, so `--history` is the owner's: a
+These four also appear on the live stream. The journal holds every project's events, so `--history` is the owner's: a
 session's token is refused. `--project` keeps one project's events.
 
 ## Room

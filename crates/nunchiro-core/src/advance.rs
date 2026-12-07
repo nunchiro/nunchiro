@@ -531,6 +531,8 @@ pub(crate) fn spawn(
                 if let Err(e) = pass(&registry, &home, &mut beats, now) {
                     eprintln!("auto-advance: {e}");
                 }
+                // ORCH-2 O2-05 (Phase 0b): the item watch beside this pass, journalling `would_alert` only.
+                crate::liveness::shadow::pass(&registry, &home, now);
                 // Not part of auto-advance: a lead hears what a landing freed in every place (typed into its box where
                 // auto-advance is on, in the room elsewhere).
                 release(&registry, &home);

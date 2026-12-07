@@ -1,0 +1,27 @@
+{
+  "source": "room b99d514588503246 log.jsonl (2026-11-23..25): the 22 owner stall cards whose reason was 'a message has waited 5 min to be delivered'. Seat ids left out. waited_s: seconds from the row's queue time to the old card (5 min to the resend, then the resend-to-card gap); cleared_s: seconds from the card to the seat's 'moves again' line, null when the log has none. The log does not record why each row was held.",
+  "holds": [
+    {"card": "m863", "resend": "m857", "waited_s": 601, "cleared_s": 1206},
+    {"card": "m907", "resend": "m901", "waited_s": 602, "cleared_s": 120},
+    {"card": "m939", "resend": "m935", "waited_s": 602, "cleared_s": null},
+    {"card": "m998", "resend": "m993", "waited_s": 602, "cleared_s": null},
+    {"card": "m999", "resend": "m994", "waited_s": 602, "cleared_s": 5738},
+    {"card": "m1000", "resend": "m995", "waited_s": 602, "cleared_s": null},
+    {"card": "m1010", "resend": "m1009", "waited_s": 601, "cleared_s": 876},
+    {"card": "m1017", "resend": "m1015", "waited_s": 602, "cleared_s": 1238},
+    {"card": "m1040", "resend": "m1038", "waited_s": 602, "cleared_s": 543},
+    {"card": "m1047", "resend": "m1042", "waited_s": 601, "cleared_s": 181},
+    {"card": "m1062", "resend": "m1061", "waited_s": 601, "cleared_s": 150},
+    {"card": "m1079", "resend": "m1077", "waited_s": 602, "cleared_s": 271},
+    {"card": "m1238", "resend": "m1237", "waited_s": 607, "cleared_s": 91},
+    {"card": "m1375", "resend": "m1374", "waited_s": 603, "cleared_s": 30},
+    {"card": "m1488", "resend": "m1486", "waited_s": 604, "cleared_s": 1338},
+    {"card": "m1621", "resend": "m1619", "waited_s": 603, "cleared_s": null},
+    {"card": "m1786", "resend": "m1778", "waited_s": 604, "cleared_s": 1346},
+    {"card": "m1893", "resend": "m1891", "waited_s": 605, "cleared_s": 428},
+    {"card": "m1917", "resend": "m1910", "waited_s": 607, "cleared_s": 641},
+    {"card": "m1957", "resend": "m1952", "waited_s": 604, "cleared_s": 366},
+    {"card": "m2124", "resend": "m2112", "waited_s": 603, "cleared_s": 670},
+    {"card": "m2135", "resend": "m2121", "waited_s": 601, "cleared_s": 91}
+  ]
+}

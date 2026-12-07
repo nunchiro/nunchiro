@@ -55,30 +55,36 @@ export function bucketOf(card: Card, columns: Column[], session?: Session): Buck
     }
   }
   if (card.source === 'item') {
-    switch (card.item_status) {
-      case 'needs_you':
-        return 'attention';
-      case 'done':
-      case 'dropped':
-        return 'done';
-      case 'working':
-        return 'working';
-      case 'waiting':
-        // §3.3: waiting NEVER enters Needs you (attention); stays in working/next.
-        return seatWorking(card) ? 'working' : 'next';
-      case 'review':
-        return 'done';
-      default:
-        return 'next';
+    if (card.is_code_item !== false) {
+      switch (card.item_status) {
+        case 'needs_you':
+          return 'attention';
+        case 'done':
+        case 'dropped':
+          return 'done';
+        case 'working':
+          return 'working';
+        case 'waiting':
+          // §3.3: waiting NEVER enters Needs you (attention); stays in working/next.
+          return seatWorking(card) ? 'working' : 'next';
+        case 'review':
+          return 'done';
+        default:
+          return 'next';
+      }
     }
+    if (card.item_status === 'needs_you') return 'attention';
+    if (card.item_status === 'done' || card.item_status === 'dropped') return 'done';
+    if (card.item_status === 'waiting') return seatWorking(card) ? 'working' : 'next';
   }
   const column = columns.find((c) => c.id === card.column);
   const claims = (s: Column['states'][number]) => !!column?.states.includes(s);
-  if (column?.needs_decision || claims('needs_decision') || (claims('review') && !card.task)) return 'attention';
+  const isLeadTask = card.source !== 'item' && !!card.task;
+  if (column?.needs_decision || claims('needs_decision') || (claims('review') && !isLeadTask)) return 'attention';
   if (claims('done') || column?.proof) return 'done';
   if (card.attachments?.some((a) => a.state === 'needs_decision')) return 'attention';
-  if (claims('review') && card.task) return 'done';
-  if (card.task) return seatWorking(card) ? 'working' : 'idle';
+  if (claims('review') && isLeadTask) return 'done';
+  if (isLeadTask) return seatWorking(card) ? 'working' : 'idle';
   // Ticket 1090: a Working column alone is not work; with no seat in a turn the card waits under Next.
   if (claims('working') && seatWorking(card)) return 'working';
   return 'next';

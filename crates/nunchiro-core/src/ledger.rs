@@ -53,13 +53,16 @@ pub use item::{
     STALL_QUIET, STALL_SAME, Seat, Signal, SignalOutcome, Stall, Stalled, Task, Told, View,
     WAIT_NOTE_MAX, Wait, WaitOn, Watch,
 };
+pub(crate) use item_ops::{
+    DeriveFacts, answer_item_ask, derive_item_status, enrich_views, shim_report_signal,
+};
 pub use item_ops::{
     ItemParams, may_verdict, parse_link, parse_outcome, parse_ref_link, parse_report_signal,
     parse_wait_on,
 };
-pub(crate) use item_ops::{answer_item_ask, enrich_views, shim_report_signal};
 pub use lines::lines;
 pub use links::{LINKS_MAX, MAX_FOLLOWS_HOPS, Worker, WorkerState, workers};
+use observe::open_non_manual_count;
 pub use observe::{ITEMS_FEATURE, ManualItemSync, ObservedSession, items_enabled};
 pub use redact::{REDACTED, redact_secrets};
 pub use review::{
@@ -269,17 +272,27 @@ impl Ledger {
             finalize_tasks(&before, &mut stored.tasks);
             cap_owed(&mut stored.owed);
             // The oldest closed tasks go first; an open task is never dropped.
-            let closed = stored.tasks.iter().filter(|t| t.closed.is_some()).count();
+            // Non-code board manual items are excluded so they never evict closed code-task history.
+            let closed = stored
+                .tasks
+                .iter()
+                .filter(|t| t.closed.is_some() && !t.is_board_manual())
+                .count();
             let mut over = closed.saturating_sub(CLOSED_KEPT);
             stored.tasks.retain(|t| {
-                let drop = over > 0 && t.closed.is_some();
+                let drop = over > 0 && t.closed.is_some() && !t.is_board_manual();
                 over -= drop as usize;
                 !drop
             });
-            // Never a file its own reader refuses: closed tasks go, oldest first, until it fits.
+            // Never a file its own reader refuses: closed tasks go, oldest first (board-manual first), until it fits.
             let mut bytes = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
             while bytes.len() as u64 > FILE_MAX {
-                let Some(at) = stored.tasks.iter().position(|t| t.closed.is_some()) else {
+                let Some(at) = stored
+                    .tasks
+                    .iter()
+                    .position(|t| t.closed.is_some() && t.is_board_manual())
+                    .or_else(|| stored.tasks.iter().position(|t| t.closed.is_some()))
+                else {
                     return Err("the ledger is full: close or drop tasks first".into());
                 };
                 stored.tasks.remove(at);
@@ -585,7 +598,7 @@ impl Ledger {
                 } else {
                     check_after(&s.tasks, None, place, after)?
                 };
-                if s.tasks.iter().filter(|t| t.closed.is_none()).count() >= OPEN_MAX {
+                if open_non_manual_count(&s.tasks) >= OPEN_MAX {
                     return Err(format!("the ledger holds at most {OPEN_MAX} open tasks"));
                 }
                 let id = format!("t{}", s.next);

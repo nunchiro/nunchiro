@@ -593,6 +593,9 @@ impl Sessions {
         writes: bool,
         worktree_created: bool,
     ) {
+        if !crate::ledger::items_enabled(&self.home) {
+            return;
+        }
         let (caller_id, lead) = caller_lead;
         let obs = crate::ledger::ObservedSession {
             id: child.id.clone(),
@@ -618,7 +621,6 @@ impl Sessions {
         }
         if !worktree_created
             || child.kind == AgentKind::Shell
-            || !crate::ledger::items_enabled(&self.home)
             || ledger.of_worktree(&child.cwd).is_some()
         {
             return;

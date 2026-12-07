@@ -6,14 +6,15 @@ use super::{
 };
 use crate::api::{Session, SessionState};
 use crate::ledger::{
-    Closed, CustodyHolder, ItemReceipt, Ledger, Link, ManualItemSync, Pin, PrSeen, ReceiptBy,
-    SignalOutcome, Task, WaitOn, blockers, items_enabled, workers,
+    Closed, CustodyHolder, DeriveFacts, ItemReceipt, Ledger, Link, ManualItemSync, Pin, PrSeen,
+    ReceiptBy, SignalOutcome, Task, WaitOn, blockers, derive_item_status, items_enabled,
+    parse_ref_link, workers,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-/// Refusal returned when an agent attempts to move a code item (§3.3).
+/// Refusal returned when an agent attempts to move or close a code item (§3.3).
 pub const CODE_ITEM_MOVE_REFUSED: &str = "cannot move a code item: its column is derived from live state; use task settle, task wait, or task done";
 
 /// Derived status and board placement metadata for a Work Item (§3.3).
@@ -28,7 +29,7 @@ pub(super) struct Derived {
     pub stale: bool,
 }
 
-/// Derives a code item's status in exact §3.3 priority order:
+/// Derives a code item's status via the shared §3.3 ledger derivation function:
 /// `done`/`dropped` -> `needs_you` -> `waiting` -> `working` -> `review` -> `planned`.
 pub(super) fn derive_code(
     task: &Task,
@@ -37,35 +38,52 @@ pub(super) fn derive_code(
     seen: &BTreeMap<String, u64>,
     merging: &[String],
 ) -> Derived {
-    if let Some(c) = &task.closed {
-        let status = if c.how == "dropped" {
-            "dropped"
-        } else {
-            "done"
-        };
-        return Derived {
-            status,
-            phase: State::Done,
-            board_state: State::Done,
-            why: format!("closed ({})", c.how),
-            next_actor: "none",
-            wait_note: None,
-            stale: false,
-        };
-    }
-    let owner_held = task.custody.holder == CustodyHolder::Owner;
-    let live_of = |sid: &str| {
-        sessions
-            .iter()
-            .find(|s| s.id == sid && !s.agent_ended && matches!(s.state, SessionState::Running))
-    };
-    let stale = task
-        .seats
-        .iter()
-        .any(|seat| live_of(&seat.session).is_some_and(|s| s.attention.stale));
     let blks = blockers(task, all);
-    let dropped_blocker = blks.iter().find(|b| b.dropped);
-    let seat_needs_you = task.seats.iter().any(|seat| {
+    let stale = seat_is_stale(task, sessions);
+    let seat_needs_you = seat_needs_decision(task, sessions);
+    let (phase, any_working, writer_unsettled) = derive_phase(task, sessions, seen);
+    let core = derive_item_status(
+        task,
+        &DeriveFacts {
+            blockers: &blks,
+            seat_needs_you,
+            merging: merging.iter().any(|m| m == &task.id),
+            any_working,
+            writer_unsettled,
+            in_review: phase == State::Review,
+            review_stale: false,
+        },
+    );
+    let board_state = status_board_state(core.status);
+    let phase = match core.status {
+        "done" | "dropped" => State::Done,
+        "needs_you" => State::NeedsDecision,
+        _ => phase,
+    };
+    Derived {
+        status: core.status,
+        phase,
+        board_state,
+        why: core.why,
+        next_actor: core.next_actor,
+        wait_note: core.wait_note,
+        stale: task.closed.is_none() && stale,
+    }
+}
+
+fn seat_is_stale(task: &Task, sessions: &[Session]) -> bool {
+    task.seats.iter().any(|seat| {
+        sessions.iter().any(|s| {
+            s.id == seat.session
+                && !s.agent_ended
+                && s.state == SessionState::Running
+                && s.attention.stale
+        })
+    })
+}
+
+fn seat_needs_decision(task: &Task, sessions: &[Session]) -> bool {
+    task.seats.iter().any(|seat| {
         sessions.iter().any(|s| {
             s.id == seat.session
                 && !s.agent_ended
@@ -73,88 +91,17 @@ pub(super) fn derive_code(
                     || (s.state == SessionState::Running
                         && (s.attention.failed || s.attention.waiting)))
         })
-    });
-    if task.ask.is_some()
-        || task.watch.breaker_open
-        || seat_needs_you
-        || merging.iter().any(|m| m == &task.id)
-        || dropped_blocker.is_some()
-    {
-        let why = if task.ask.is_some() {
-            "open owner ask".into()
-        } else if task.watch.breaker_open {
-            "start breaker open".into()
-        } else if merging.iter().any(|m| m == &task.id) {
-            "merge approval pending".into()
-        } else if let Some(b) = dropped_blocker {
-            format!("blocker {} was dropped", b.id)
-        } else {
-            "seat needs decision".into()
-        };
-        return Derived {
-            status: "needs_you",
-            phase: State::NeedsDecision,
-            board_state: State::NeedsDecision,
-            why,
-            next_actor: "owner",
-            wait_note: None,
-            stale,
-        };
-    }
-    let (phase, any_working, writer_unsettled) = derive_phase(task, sessions, seen);
-    if let Some((wait_why, wait_note)) = derive_wait(task, &blks) {
-        return Derived {
-            status: "waiting",
-            phase,
-            board_state: State::Waiting,
-            why: wait_why,
-            next_actor: if owner_held { "owner" } else { "external" },
-            wait_note: Some(wait_note),
-            stale,
-        };
-    }
-    if any_working || writer_unsettled {
-        let why = if owner_held {
-            "owner custody"
-        } else if any_working {
-            "writer working"
-        } else {
-            "writer resting, unsettled"
-        };
-        return Derived {
-            status: "working",
-            phase: State::Working,
-            board_state: State::Working,
-            why: why.into(),
-            next_actor: if owner_held { "owner" } else { "writer" },
-            wait_note: None,
-            stale,
-        };
-    }
-    if phase == State::Review {
-        let why = review_why(task);
-        return Derived {
-            status: "review",
-            phase: State::Review,
-            board_state: State::Review,
-            why,
-            next_actor: if owner_held { "owner" } else { "coordinator" },
-            wait_note: None,
-            stale,
-        };
-    }
-    Derived {
-        status: "planned",
-        phase: State::Idle,
-        board_state: State::Idle,
-        why: if owner_held {
-            "owner custody".into()
-        } else {
-            "no seat worked yet".into()
-        },
-        next_actor: if owner_held { "owner" } else { "coordinator" },
-        wait_note: None,
-        stale,
+    })
+}
+
+fn status_board_state(status: &str) -> State {
+    match status {
+        "done" | "dropped" => State::Done,
+        "needs_you" => State::NeedsDecision,
+        "waiting" => State::Waiting,
+        "working" => State::Working,
+        "review" => State::Review,
+        _ => State::Idle,
     }
 }
 
@@ -193,59 +140,6 @@ fn derive_phase(
     } else {
         (State::Idle, false, false)
     }
-}
-
-fn derive_wait(task: &Task, blks: &[crate::ledger::Blocker]) -> Option<(String, String)> {
-    if let Some(w) = &task.wait {
-        return Some((format!("waiting: {}", w.note), w.note.clone()));
-    }
-    let open: Vec<&str> = blks
-        .iter()
-        .filter(|b| !b.dropped)
-        .map(|b| b.id.as_str())
-        .collect();
-    if !open.is_empty() {
-        let ids = open.join(", ");
-        return Some((format!("blocked by {ids}"), format!("after {ids}")));
-    }
-    if task.review.as_ref().is_some_and(|r| r.pass)
-        && let Some(num) = task.links.iter().find_map(|l| match l {
-            Link::Pr {
-                number,
-                seen: PrSeen::Open | PrSeen::Draft,
-                ..
-            } => Some(*number),
-            _ => None,
-        })
-    {
-        return Some((
-            format!("PR #{num} checks pending"),
-            format!("PR #{num} checks"),
-        ));
-    }
-    None
-}
-
-fn review_why(task: &Task) -> String {
-    if let Some(r) = &task.review {
-        if r.pass {
-            return if task.merge.is_some() {
-                "merge approved".into()
-            } else {
-                "approved, awaiting merge".into()
-            };
-        }
-        return "changes requested".into();
-    }
-    if let Some(sig) = &task.signal {
-        let word = match sig.outcome {
-            SignalOutcome::Done => "done",
-            SignalOutcome::Failed => "failed",
-            SignalOutcome::Blocked => "blocked",
-        };
-        return format!("settled as {word}");
-    }
-    "ready for review".into()
 }
 
 /// Column placement for a derived status (§3.3). `waiting` NEVER enters `Needs decision`: it uses
@@ -334,38 +228,39 @@ fn promoted_to_item(task: &Task) -> bool {
         || task.custody.holder == CustodyHolder::Owner
 }
 
-/// Migrates/syncs `board.json` manual cards into `ledger.json` manual items with the same `id`
-/// (§3.3, §5.3). Returns `true` if any ledger task was added or updated.
-pub(super) fn sync_manual_to_ledger(
+/// One-way batched migration of unmigrated open `board.json` manual cards into `ledger.json`
+/// (§3.3, §5.3). Closed/Done manual cards stay in `board.json` until Phase 4 and are NEVER copied.
+/// Returns `true` only when at least one new item was written to `ledger.json`.
+fn sync_manual_to_ledger(
     home: &Path,
-    disk: &persistence::Disk,
+    disk: &mut persistence::Disk,
     sessions: &[Session],
     tasks: &[Task],
 ) -> bool {
     if disk.manual.is_empty() {
         return false;
     }
-    let ledger = Ledger::open(home);
-    let mut changed = false;
+    let mut pending = Vec::new();
     for card in &disk.manual {
-        let same_id = tasks.iter().find(|t| t.id == card.id);
-        if same_id.is_none() && legacy_linked_task(card, tasks).is_some() {
+        if disk.item_meta.get(&card.id).is_some_and(|m| m.migrated) {
             continue;
         }
-        if same_id.is_some_and(Task::is_code_item) {
+        if tasks.iter().any(|t| t.id == card.id) {
+            continue;
+        }
+        if legacy_linked_task(card, tasks).is_some() {
             continue;
         }
         let col = super::manual_column(card, &disk.columns);
-        let closed = disk
+        let in_done = disk
             .columns
             .iter()
             .find(|c| c.id == col)
-            .filter(|c| is_done(c))
-            .map(|_| Closed {
-                at: card.last_moved_at.max(card.updated_at),
-                how: "done".into(),
-            });
-        let spec = ManualItemSync {
+            .is_some_and(is_done);
+        if in_done {
+            continue;
+        }
+        pending.push(ManualItemSync {
             id: card.id.clone(),
             place: manual_place(home, card, sessions),
             title: card.title.clone(),
@@ -380,13 +275,23 @@ pub(super) fn sync_manual_to_ledger(
             }),
             created: card.history.first().map_or(card.updated_at, |h| h.at),
             updated: card.updated_at,
-            closed,
-        };
-        if ledger.sync_manual_item(&spec).unwrap_or(false) {
-            changed = true;
-        }
+            closed: None,
+        });
     }
-    changed
+    if pending.is_empty() {
+        return false;
+    }
+    let Ok(migrated) = Ledger::open(home).migrate_manual_items(&pending) else {
+        return false;
+    };
+    if migrated.is_empty() {
+        return false;
+    }
+    for id in &migrated {
+        disk.item_meta.entry(id.clone()).or_default().migrated = true;
+    }
+    let _ = disk.save(home);
+    true
 }
 
 fn manual_place(home: &Path, card: &persistence::Manual, sessions: &[Session]) -> PathBuf {
@@ -399,6 +304,120 @@ fn manual_place(home: &Path, card: &persistence::Manual, sessions: &[Session]) -
         .unwrap_or_else(|| home.to_path_buf())
 }
 
+/// Syncs an explicit `BoardPut` edit on a manual card into its ledger manual item (if present).
+pub(super) fn sync_manual_put(
+    home: &Path,
+    columns: &[Column],
+    id: &str,
+    title: &str,
+    column: &str,
+    updated_at: u64,
+) {
+    if !items_enabled(home) {
+        return;
+    }
+    let in_done = columns.iter().find(|c| c.id == column).is_some_and(is_done);
+    let _ = Ledger::open(home).sync_manual_edit(id, |t| {
+        let trimmed = title.trim();
+        if !trimmed.is_empty() {
+            t.title = trimmed.to_string();
+        }
+        t.column = Some(column.to_string());
+        if in_done && t.closed.is_none() {
+            t.closed = Some(Closed {
+                at: updated_at,
+                how: "done".into(),
+            });
+        } else if !in_done {
+            t.closed = None;
+        }
+        t.updated = updated_at.max(t.updated);
+    });
+}
+
+/// Syncs an explicit `BoardMove` on a manual card into its ledger manual item (if present).
+pub(super) fn sync_manual_move(
+    home: &Path,
+    columns: &[Column],
+    id: &str,
+    column: &str,
+    updated_at: u64,
+) {
+    if !items_enabled(home) {
+        return;
+    }
+    let in_done = columns.iter().find(|c| c.id == column).is_some_and(is_done);
+    let _ = Ledger::open(home).sync_manual_edit(id, |t| {
+        t.column = Some(column.to_string());
+        t.closed = in_done.then(|| Closed {
+            at: updated_at,
+            how: "done".into(),
+        });
+        t.updated = updated_at.max(t.updated);
+    });
+}
+
+/// Syncs explicit `BoardTaskPut` fields on a manual card into its ledger manual item (if present).
+pub(super) fn sync_manual_task_put(
+    home: &Path,
+    id: &str,
+    reference: Option<String>,
+    waits_on: Option<Vec<String>>,
+    receipt: Option<Option<Receipt>>,
+    updated_at: u64,
+) {
+    if !items_enabled(home) {
+        return;
+    }
+    let _ = Ledger::open(home).sync_manual_edit(id, |t| {
+        if let Some(after) = waits_on {
+            t.after = after;
+        }
+        if let Some(r) = receipt {
+            t.receipt = r.map(|r| ItemReceipt {
+                sha: r.sha,
+                command: r.command,
+                result: r.result,
+                by: ReceiptBy::Seat,
+            });
+        }
+        if let Some(ref_str) = reference
+            && !ref_str.trim().is_empty()
+            && let Ok(link) = parse_ref_link(&ref_str)
+        {
+            let _ = t.add_link(link);
+        }
+        t.updated = updated_at.max(t.updated);
+    });
+}
+
+/// Syncs an explicit `BoardUndo` on a manual card back into its ledger manual item (if present).
+pub(super) fn sync_manual_undo(home: &Path, columns: &[Column], card: &persistence::Manual) {
+    if !items_enabled(home) {
+        return;
+    }
+    let col = super::manual_column(card, columns);
+    let in_done = columns.iter().find(|c| c.id == col).is_some_and(is_done);
+    let _ = Ledger::open(home).sync_manual_edit(&card.id, |t| {
+        if !card.title.trim().is_empty() {
+            t.title = card.title.clone();
+        }
+        t.column = Some(col.to_string());
+        t.after = card.waits_on.clone();
+        t.receipt = card.receipt.as_ref().map(|r| ItemReceipt {
+            sha: r.sha.clone(),
+            command: r.command.clone(),
+            result: r.result.clone(),
+            by: ReceiptBy::Seat,
+        });
+        t.closed = in_done.then(|| Closed {
+            at: card.updated_at,
+            how: "done".into(),
+        });
+        t.updated = card.updated_at.max(t.updated);
+    });
+}
+
 /// Output of projecting Work Items onto the board snapshot.
 pub(super) struct ItemProjection {
     /// Manual card ids promoted to `Source::Item` (suppressed from `Source::Manual` emission).
@@ -409,28 +428,65 @@ pub(super) struct ItemProjection {
     pub cards: Vec<Value>,
 }
 
-/// Projects `tasks` into `Source::Item` cards, auto-clearing stale code-item pins and computing
-/// session deduplication. Returns empty when `orch.items = "off"`.
+/// Projects `tasks` into `Source::Item` cards, migrating unmigrated open manual cards once in a
+/// batch and clearing stale code-item pins when `merging` is complete.
 pub(super) fn project(
     home: &Path,
-    disk: &persistence::Disk,
+    disk: &mut persistence::Disk,
     sessions: &[Session],
     tasks: &mut Vec<Task>,
-    merging: &[String],
+    merging: Option<&[String]>,
 ) -> ItemProjection {
     if !items_enabled(home) {
-        return ItemProjection {
-            promoted_manual: BTreeSet::new(),
-            linked_sessions: BTreeSet::new(),
-            cards: vec![],
-        };
+        return empty_projection();
     }
     if sync_manual_to_ledger(home, disk, sessions, tasks) {
         *tasks = Ledger::open(home).list().unwrap_or_default();
     }
-    let mut legacy_tasks: BTreeSet<String> = BTreeSet::new();
-    let mut unpromoted_manual: BTreeSet<String> = BTreeSet::new();
-    let mut promoted_manual: BTreeSet<String> = BTreeSet::new();
+    let (proj, stale_pins) = project_cards(disk, sessions, tasks, merging.unwrap_or(&[]));
+    let to_clear: Vec<String> = stale_pins
+        .into_iter()
+        .filter(|(_, over)| merging.is_some() || over != "needs_you")
+        .map(|(id, _)| id)
+        .collect();
+    if !to_clear.is_empty() {
+        let _ = Ledger::open(home).clear_stale_pins(&to_clear, crate::queue::now_ms());
+    }
+    proj
+}
+
+/// Pure read-only Work Item projection for background decision reads (`decisions.rs`).
+/// Never writes to `ledger.json` or `board.json`, and never clears `Task.pin`.
+pub(super) fn project_readonly(
+    home: &Path,
+    disk: &persistence::Disk,
+    sessions: &[Session],
+    tasks: &[Task],
+    merging: &[String],
+) -> ItemProjection {
+    if !items_enabled(home) {
+        return empty_projection();
+    }
+    project_cards(disk, sessions, tasks, merging).0
+}
+
+fn empty_projection() -> ItemProjection {
+    ItemProjection {
+        promoted_manual: BTreeSet::new(),
+        linked_sessions: BTreeSet::new(),
+        cards: vec![],
+    }
+}
+
+fn project_cards(
+    disk: &persistence::Disk,
+    sessions: &[Session],
+    tasks: &[Task],
+    merging: &[String],
+) -> (ItemProjection, Vec<(String, String)>) {
+    let mut legacy_tasks = BTreeSet::new();
+    let mut unpromoted_manual = BTreeSet::new();
+    let mut promoted_manual = BTreeSet::new();
     for card in &disk.manual {
         if let Some(t) = tasks.iter().find(|t| t.id == card.id) {
             if promoted_to_item(t) {
@@ -445,7 +501,7 @@ pub(super) fn project(
     let mut stale_pins = Vec::new();
     let mut linked_sessions = BTreeSet::new();
     let mut cards = Vec::new();
-    for task in tasks.iter() {
+    for task in tasks {
         if legacy_tasks.contains(&task.id) || unpromoted_manual.contains(&task.id) {
             continue;
         }
@@ -457,8 +513,8 @@ pub(super) fn project(
             linked_sessions.insert(seat.session.clone());
         }
         let (col, pin_stale) = resolve_column(task, &disk.columns, &derived);
-        if pin_stale {
-            stale_pins.push(task.id.clone());
+        if pin_stale && let Some(pin) = &task.pin {
+            stale_pins.push((task.id.clone(), pin.over.clone()));
         }
         let legacy_manual = disk.manual.iter().find(|m| m.id == task.id);
         let meta = disk.item_meta.get(&task.id);
@@ -474,14 +530,14 @@ pub(super) fn project(
             meta,
         ));
     }
-    if !stale_pins.is_empty() {
-        let _ = Ledger::open(home).clear_stale_pins(&stale_pins, crate::queue::now_ms());
-    }
-    ItemProjection {
-        promoted_manual,
-        linked_sessions,
-        cards,
-    }
+    (
+        ItemProjection {
+            promoted_manual,
+            linked_sessions,
+            cards,
+        },
+        stale_pins,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -498,7 +554,46 @@ fn build_item_card(
 ) -> Value {
     let is_code = task.is_code_item();
     let collapsed = workers(task, |sid| worker_state_of(sessions, sid));
-    let workers_json: Vec<Value> = collapsed
+    let (workers_json, attachments) =
+        item_workers_and_attachments(task, sessions, seen, &collapsed);
+    let display = item_display_fields(task, legacy_manual, meta);
+    let receipt = task.receipt.as_ref().map(|r| Receipt {
+        sha: r.sha.clone(),
+        command: r.command.clone(),
+        result: r.result.clone(),
+    });
+    let active_pin = (!pin_stale && is_code).then(|| task.pin.clone()).flatten();
+    let item_status = if is_code {
+        derived.status
+    } else {
+        manual_item_status(task)
+    };
+    let state = is_code.then(|| derived.board_state.clone());
+    json!({
+        "id": task.id, "source": "item", "title": task.title, "note": display.note,
+        "text": display.text, "task": task.id,
+        "session_id": collapsed.first().map(|w| w.current.clone()),
+        "project": task.place, "column": col.id, "state": state, "stale": derived.stale,
+        "updated_at": task.updated, "group": display.group, "ref": display.reference,
+        "receipt": receipt, "waits_on": task.after, "attachments": attachments,
+        "last_moved_at": display.last_moved_at, "history": display.history,
+        "can_undo": meta.is_some_and(|m| m.undo.is_some()),
+        "item_status": item_status, "is_code_item": is_code, "links": task.links,
+        "custody": task.custody, "next_actor": derived.next_actor, "why": derived.why,
+        "workers": workers_json, "wait_note": derived.wait_note, "pin": active_pin,
+        "receipt_by": task.receipt.as_ref().map(|r| r.by),
+        "item_events": item_events(task),
+        "open_work": open_work_summary(task, all, &collapsed),
+    })
+}
+
+fn item_workers_and_attachments(
+    task: &Task,
+    sessions: &[Session],
+    seen: &BTreeMap<String, u64>,
+    collapsed: &[crate::ledger::Worker],
+) -> (Vec<Value>, Vec<Value>) {
+    let workers_json = collapsed
         .iter()
         .map(|w| {
             let live = sessions.iter().find(|s| s.id == w.current);
@@ -513,7 +608,7 @@ fn build_item_card(
             })
         })
         .collect();
-    let attachments: Vec<Value> = collapsed
+    let attachments = collapsed
         .iter()
         .map(|w| {
             let live = sessions.iter().find(|s| s.id == w.current);
@@ -531,7 +626,23 @@ fn build_item_card(
             })
         })
         .collect();
-    let first_session = collapsed.first().map(|w| w.current.clone());
+    (workers_json, attachments)
+}
+
+struct ItemDisplay<'a> {
+    note: &'a str,
+    text: &'a str,
+    group: &'a str,
+    reference: String,
+    history: Vec<Change>,
+    last_moved_at: u64,
+}
+
+fn item_display_fields<'a>(
+    task: &'a Task,
+    legacy_manual: Option<&'a persistence::Manual>,
+    meta: Option<&'a persistence::ItemBoardMeta>,
+) -> ItemDisplay<'a> {
     let note = meta
         .map(|m| m.note.as_str())
         .filter(|s| !s.is_empty())
@@ -558,12 +669,6 @@ fn build_item_card(
         .map(String::from)
         .or_else(|| first_ref_link(&task.links))
         .unwrap_or_default();
-    let receipt = task.receipt.as_ref().map(|r| Receipt {
-        sha: r.sha.clone(),
-        command: r.command.clone(),
-        result: r.result.clone(),
-    });
-    let receipt_by = task.receipt.as_ref().map(|r| r.by);
     let mut history: Vec<Change> = legacy_manual.map(|m| m.history.clone()).unwrap_or_default();
     if let Some(m) = meta {
         history.extend(m.history.iter().cloned());
@@ -573,15 +678,23 @@ fn build_item_card(
         .filter(|&t| t > 0)
         .or_else(|| legacy_manual.map(|m| m.last_moved_at))
         .unwrap_or(task.updated);
-    let active_pin = (!pin_stale && is_code).then(|| task.pin.clone()).flatten();
     let text = if !note.trim().is_empty() {
         note
     } else {
         task.title.as_str()
     };
-    let item_status = if is_code {
-        derived.status
-    } else if task.closed.is_some() {
+    ItemDisplay {
+        note,
+        text,
+        group,
+        reference,
+        history,
+        last_moved_at,
+    }
+}
+
+fn manual_item_status(task: &Task) -> &'static str {
+    if task.closed.is_some() {
         "done"
     } else if task.ask.is_some() {
         "needs_you"
@@ -589,25 +702,7 @@ fn build_item_card(
         "waiting"
     } else {
         "planned"
-    };
-    let state = if is_code {
-        Some(derived.board_state.clone())
-    } else {
-        None
-    };
-    json!({
-        "id": task.id, "source": "item", "title": task.title, "note": note, "text": text,
-        "task": task.id, "session_id": first_session, "project": task.place, "column": col.id,
-        "state": state, "stale": derived.stale, "updated_at": task.updated,
-        "group": group, "ref": reference, "receipt": receipt, "waits_on": task.after,
-        "attachments": attachments, "last_moved_at": last_moved_at, "history": history,
-        "can_undo": meta.is_some_and(|m| m.undo.is_some()),
-        "item_status": item_status, "is_code_item": is_code, "links": task.links,
-        "custody": task.custody, "next_actor": derived.next_actor, "why": derived.why,
-        "workers": workers_json, "wait_note": derived.wait_note, "pin": active_pin,
-        "receipt_by": receipt_by, "item_events": item_events(task),
-        "open_work": open_work_summary(task, all, &collapsed),
-    })
+    }
 }
 
 fn worker_state_of(sessions: &[Session], sid: &str) -> crate::ledger::WorkerState {
@@ -766,45 +861,57 @@ pub(super) fn move_item(
         .find(|t| t.id == id)
         .ok_or_else(|| format!("board item not found: {id}"))?;
     let derived = derive_code(task, &tasks, sessions, &disk.seen, merging);
-    let (from_col, _) = resolve_column(task, &disk.columns, &derived);
-    let from_id = from_col.id.clone();
-    let target = disk
+    let from_id = resolve_column(task, &disk.columns, &derived).0.id.clone();
+    let target_done = disk
         .columns
         .iter()
         .find(|c| c.id == to_column)
+        .map(is_done)
         .ok_or("board column not found")?;
-    let target_done = is_done(target);
     let now = crate::queue::now_ms();
 
-    if task.is_code_item() && actor != "owner" {
-        record_item_change(
-            disk,
-            id,
-            actor,
-            ChangeKind::Refused,
-            Some(from_id),
-            to_column,
-            Some(CODE_ITEM_MOVE_REFUSED),
-            now,
-        );
-        let _ = disk.save(home);
-        return Err(
-            "cannot move a code item: its column is derived from live state; use task settle, task wait, or task done"
-                .into(),
-        );
+    let is_code = task.is_code_item();
+    if is_code && actor != "owner" {
+        return refuse_code_item_move(home, disk, id, actor, from_id, to_column, now);
     }
 
-    let prev_moved = disk
-        .item_meta
-        .get(id)
-        .map_or(task.updated, |m| m.last_moved_at);
-    let undo = persistence::ItemUndo {
-        column: task.column.clone(),
-        pin: task.pin.clone(),
-        closed: task.closed.clone(),
-        last_moved_at: prev_moved,
-    };
-    let is_code = task.is_code_item();
+    let undo = item_undo_snapshot(disk, task);
+    apply_move_to_ledger(
+        &ledger,
+        disk,
+        &tasks,
+        sessions,
+        merging,
+        id,
+        to_column,
+        is_code,
+        target_done,
+        &derived,
+        now,
+    )?;
+    if !is_code && let Some(manual) = disk.manual.iter_mut().find(|m| m.id == id) {
+        let before = manual.clone();
+        manual.column = to_column.to_string();
+        super::commit(manual, before, actor)?;
+    }
+    finish_item_move(disk, id, actor, from_id, to_column, undo, now);
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_move_to_ledger(
+    ledger: &Ledger,
+    disk: &persistence::Disk,
+    tasks: &[Task],
+    sessions: &[Session],
+    merging: &[String],
+    id: &str,
+    to_column: &str,
+    is_code: bool,
+    target_done: bool,
+    derived: &Derived,
+    now: u64,
+) -> Result<(), String> {
     ledger.change_task_with_wakes(id, |t, _| {
         if is_code {
             if target_done {
@@ -817,7 +924,7 @@ pub(super) fn move_item(
                 let mut d = derived.clone();
                 if t.closed.is_some() {
                     t.closed = None;
-                    d = derive_code(t, &tasks, sessions, &disk.seen, merging);
+                    d = derive_code(t, tasks, sessions, &disk.seen, merging);
                 }
                 let natural = derived_column(&disk.columns, &d).id.clone();
                 t.pin = (to_column != natural).then(|| Pin {
@@ -835,29 +942,11 @@ pub(super) fn move_item(
         t.updated = now.max(t.updated);
         Ok(true)
     })?;
-    if !is_code && let Some(manual) = disk.manual.iter_mut().find(|m| m.id == id) {
-        let before = manual.clone();
-        manual.column = to_column.to_string();
-        super::commit(manual, before, actor)?;
-    }
-    let meta = disk.item_meta.entry(id.to_string()).or_default();
-    meta.undo = Some(undo);
-    meta.last_moved_at = now;
-    record_item_change(
-        disk,
-        id,
-        actor,
-        ChangeKind::Move,
-        Some(from_id),
-        to_column,
-        None,
-        now,
-    );
     Ok(())
 }
 
-/// Closes a Work Item via `board_done`, optionally storing a receipt; owner close is never refused
-/// and keeps one-step Undo.
+/// Closes a Work Item via `board_done`, optionally storing a receipt; agents cannot close code
+/// items (refused with `CODE_ITEM_MOVE_REFUSED`), while owner close always succeeds with Undo.
 pub(super) fn done_item(
     home: &Path,
     disk: &mut persistence::Disk,
@@ -888,17 +977,12 @@ pub(super) fn done_item(
     let derived = derive_code(task, &tasks, sessions, &disk.seen, merging);
     let from_id = resolve_column(task, &disk.columns, &derived).0.id.clone();
     let now = crate::queue::now_ms();
-    let prev_moved = disk
-        .item_meta
-        .get(id)
-        .map_or(task.updated, |m| m.last_moved_at);
-    let undo = persistence::ItemUndo {
-        column: task.column.clone(),
-        pin: task.pin.clone(),
-        closed: task.closed.clone(),
-        last_moved_at: prev_moved,
-    };
     let is_code = task.is_code_item();
+    if is_code && actor != "owner" {
+        return refuse_code_item_move(home, disk, id, actor, from_id, &done_col, now);
+    }
+
+    let undo = item_undo_snapshot(disk, task);
     ledger.change_task_with_wakes(id, |t, _| {
         if let Some(r) = &receipt {
             t.receipt = Some(ItemReceipt::new(
@@ -928,6 +1012,32 @@ pub(super) fn done_item(
         manual.column = done_col.clone();
         super::commit(manual, before, actor)?;
     }
+    finish_item_move(disk, id, actor, from_id, &done_col, undo, now);
+    Ok(())
+}
+
+fn item_undo_snapshot(disk: &persistence::Disk, task: &Task) -> persistence::ItemUndo {
+    let prev_moved = disk
+        .item_meta
+        .get(&task.id)
+        .map_or(task.updated, |m| m.last_moved_at);
+    persistence::ItemUndo {
+        column: task.column.clone(),
+        pin: task.pin.clone(),
+        closed: task.closed.clone(),
+        last_moved_at: prev_moved,
+    }
+}
+
+fn finish_item_move(
+    disk: &mut persistence::Disk,
+    id: &str,
+    actor: &str,
+    from_id: String,
+    to_column: &str,
+    undo: persistence::ItemUndo,
+    now: u64,
+) {
     let meta = disk.item_meta.entry(id.to_string()).or_default();
     meta.undo = Some(undo);
     meta.last_moved_at = now;
@@ -937,11 +1047,36 @@ pub(super) fn done_item(
         actor,
         ChangeKind::Move,
         Some(from_id),
-        &done_col,
+        to_column,
         None,
         now,
     );
-    Ok(())
+}
+
+fn refuse_code_item_move(
+    home: &Path,
+    disk: &mut persistence::Disk,
+    id: &str,
+    actor: &str,
+    from_id: String,
+    to_column: &str,
+    now: u64,
+) -> Result<(), String> {
+    record_item_change(
+        disk,
+        id,
+        actor,
+        ChangeKind::Refused,
+        Some(from_id),
+        to_column,
+        Some(CODE_ITEM_MOVE_REFUSED),
+        now,
+    );
+    let _ = disk.save(home);
+    Err(
+        "cannot move a code item: its column is derived from live state; use task settle, task wait, or task done"
+            .into(),
+    )
 }
 
 /// Undoes the last board move/close/pin on a `Source::Item` card.

@@ -55,6 +55,8 @@ pub(super) struct ItemBoardMeta {
     pub group: String,
     #[serde(default, rename = "ref", skip_serializing_if = "String::is_empty")]
     pub reference: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub migrated: bool,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct ItemUndo {

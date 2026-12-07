@@ -541,3 +541,396 @@ fn manual_card_migration_board_json_compat_promotion_and_orch_items_off_rollback
 
     let _ = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn agent_board_done_on_code_item_is_refused_while_owner_done_closes_it() {
+    let home = temp_home("mf1-agent-done-refused");
+    let proj = home.join("proj");
+    let ledger = Ledger::open(&home);
+    let (item, _) = ledger
+        .make(&proj, None, "Protected code item", &[], false, 1)
+        .unwrap();
+    ledger
+        .seat_on(&item.id, "w1", "Builder", None, 2, &|_| true)
+        .unwrap();
+    let sessions = vec![make_session("w1", "codex-1", &proj, true, false)];
+    let receipt = Receipt {
+        sha: "abc1234".into(),
+        command: "cargo test".into(),
+        result: "ok 1 passed".into(),
+    };
+
+    // Seated worker calling BoardDone with receipt on a code item must be refused.
+    let err = serve(
+        &home,
+        &sessions,
+        Writer::Session("w1"),
+        Request::BoardDone {
+            id: item.id.clone(),
+            receipt: Some(receipt.clone()),
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err, CODE_ITEM_MOVE_REFUSED);
+    let persisted = ledger
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|t| t.id == item.id)
+        .unwrap();
+    assert!(
+        persisted.closed.is_none(),
+        "agent BoardDone must leave task open"
+    );
+
+    // Second wall: direct handle_as with non-owner actor must also refuse BoardDone on code item.
+    let err2 = board::handle_as(
+        &home,
+        &sessions,
+        Request::BoardDone {
+            id: item.id.clone(),
+            receipt: Some(receipt.clone()),
+        },
+        "codex-1",
+    )
+    .unwrap_err();
+    assert_eq!(err2, CODE_ITEM_MOVE_REFUSED);
+    let persisted2 = ledger
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|t| t.id == item.id)
+        .unwrap();
+    assert!(persisted2.closed.is_none());
+
+    // Owner BoardDone still closes the code item cleanly.
+    serve(
+        &home,
+        &sessions,
+        Writer::Owner,
+        Request::BoardDone {
+            id: item.id.clone(),
+            receipt: Some(receipt),
+        },
+    )
+    .unwrap();
+    let closed = ledger
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|t| t.id == item.id)
+        .unwrap();
+    assert!(closed.closed.is_some());
+
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn done_manual_cards_never_evict_closed_code_tasks_or_block_open_max() {
+    let home = temp_home("mf2-sf4-manual-limits");
+    let proj = home.join("proj");
+    let ledger = Ledger::open(&home);
+
+    // 3 closed code tasks in ledger.json.
+    let mut closed_ids = Vec::new();
+    for i in 0..3u64 {
+        let (t, _) = ledger
+            .make(&proj, None, &format!("Closed code {i}"), &[], false, 10 + i)
+            .unwrap();
+        ledger
+            .attach(&t.id, &proj.join(format!("wt-{i}")), 20 + i)
+            .unwrap();
+        ledger.close(&t.id, "done", 30 + i).unwrap();
+        closed_ids.push(t.id);
+    }
+
+    // Seed 205 Done manual cards + 205 Open manual cards directly into board.json.
+    let mut manual_cards = Vec::new();
+    for i in 0..205u64 {
+        manual_cards.push(json!({
+            "id": format!("done-m-{i}"),
+            "title": format!("Done manual {i}"),
+            "note": "",
+            "session_id": null,
+            "column": "done",
+            "updated_at": 100 + i,
+            "last_moved_at": 100 + i,
+            "history": [],
+        }));
+    }
+    for i in 0..205u64 {
+        manual_cards.push(json!({
+            "id": format!("open-m-{i}"),
+            "title": format!("Open manual {i}"),
+            "note": "",
+            "session_id": null,
+            "column": "todo",
+            "updated_at": 500 + i,
+            "last_moved_at": 500 + i,
+            "history": [],
+        }));
+    }
+    let board_json = json!({
+        "version": 1,
+        "columns": [
+            {"id": "todo", "title": "To do", "states": [], "needs_decision": false},
+            {"id": "working", "title": "Working", "states": ["working"], "needs_decision": false},
+            {"id": "needs-decision", "title": "Needs decision", "states": ["needs_decision"], "needs_decision": true},
+            {"id": "review", "title": "Review", "states": ["review"], "needs_decision": false},
+            {"id": "done", "title": "Done", "states": ["done"], "needs_decision": false, "proof": true},
+        ],
+        "config_stamp": null,
+        "config_error": null,
+        "seen": {},
+        "manual": manual_cards,
+        "held": {},
+    });
+    fs::write(
+        home.join("board.json"),
+        serde_json::to_vec(&board_json).unwrap(),
+    )
+    .unwrap();
+
+    let _ = snap(&home, &[], &[]);
+
+    let tasks = ledger.list().unwrap();
+    for id in &closed_ids {
+        assert!(
+            tasks.iter().any(|t| &t.id == id && t.closed.is_some()),
+            "closed code task {id} must never be evicted by Done manual cards"
+        );
+    }
+    assert!(
+        !tasks.iter().any(|t| t.id.starts_with("done-m-")),
+        "Done manual cards must not be copied into ledger.json"
+    );
+
+    // 205 open manual items must NEVER block `task new` or observed worktree triggers (OPEN_MAX=200).
+    let (new_task, _) = ledger
+        .make(&proj, None, "Fresh code task", &[], false, 1000)
+        .expect("task new must not be blocked by open manual cards");
+    assert!(new_task.closed.is_none());
+    let obs = ledger
+        .observe_worktree(
+            &proj,
+            None,
+            &proj.join("wt-fresh"),
+            "wt-fresh",
+            None,
+            true,
+            1001,
+        )
+        .expect("observe_worktree must not be blocked by open manual cards");
+    assert!(obs.auto);
+
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn manual_migration_is_one_way_and_never_clobbers_ledger_state_on_snapshot() {
+    let home = temp_home("sf1-sf2-one-way-migration");
+
+    // Create two open manual cards via BoardAdd.
+    let Reply::BoardSnapshot { board: b1 } = serve(
+        &home,
+        &[],
+        Writer::Owner,
+        Request::BoardAdd {
+            title: "Manual blocker".into(),
+            group: None,
+            reference: None,
+            waits_on: None,
+            attachments: None,
+        },
+    )
+    .unwrap() else {
+        panic!();
+    };
+    let blocker_id = b1.cards[0]["id"].as_str().unwrap().to_string();
+
+    let Reply::BoardSnapshot { board: b2 } = serve(
+        &home,
+        &[],
+        Writer::Owner,
+        Request::BoardAdd {
+            title: "Manual card".into(),
+            group: None,
+            reference: None,
+            waits_on: None,
+            attachments: None,
+        },
+    )
+    .unwrap() else {
+        panic!();
+    };
+    let card_id = b2
+        .cards
+        .iter()
+        .find(|c| c["title"] == "Manual card")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // Update `after` and close via ledger (`task after` / `task done`).
+    let ledger = Ledger::open(&home);
+    ledger
+        .set_after(&card_id, std::slice::from_ref(&blocker_id), "owner", 200)
+        .unwrap();
+    ledger.close(&card_id, "done", 300).unwrap();
+
+    // Subsequent board snapshot MUST NOT clobber `closed` or `after` from stale board.json!
+    let _ = snap(&home, &[], &[]);
+    let task = ledger
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|t| t.id == card_id)
+        .expect("manual item still in ledger");
+    assert!(
+        task.closed.is_some(),
+        "snapshot must not clear ledger closed state"
+    );
+    assert_eq!(
+        task.after,
+        vec![blocker_id],
+        "snapshot must not overwrite ledger after"
+    );
+
+    // Steady-state snapshot must not recreate an already-migrated manual card once removed from ledger.
+    assert!(ledger.remove_manual_item(&card_id).unwrap());
+    let _ = snap(&home, &[], &[]);
+    assert!(
+        !ledger.list().unwrap().iter().any(|t| t.id == card_id),
+        "already-migrated manual card must not be recreated on snapshot"
+    );
+
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn pin_over_needs_you_with_pending_merge_survives_decisions_read() {
+    let home = temp_home("sf3-pin-survives-decisions");
+    let proj = home.join("proj");
+    let ledger = Ledger::open(&home);
+    let (item, _) = ledger
+        .make(&proj, None, "Merging pinned item", &[], false, 1)
+        .unwrap();
+    ledger
+        .seat_on(&item.id, "w1", "Builder", None, 2, &|_| true)
+        .unwrap();
+    let sessions = vec![make_session("w1", "codex-1", &proj, true, false)];
+    let merging = vec![item.id.clone()];
+
+    // With a pending merge card, derived status is `needs_you`. Owner pins it to `review`.
+    serve_with_merging(
+        &home,
+        &sessions,
+        Writer::Owner,
+        Request::BoardMove {
+            source: Source::Item,
+            id: item.id.clone(),
+            column: "review".into(),
+        },
+        &merging,
+    )
+    .unwrap();
+    let pinned = ledger
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|t| t.id == item.id)
+        .unwrap();
+    assert_eq!(
+        pinned.pin,
+        Some(crate::ledger::Pin {
+            column: "review".into(),
+            over: "needs_you".into(),
+        })
+    );
+
+    // Background decisions read (board::observe -> decisions::refresh -> items::project with empty merging)
+    // MUST NOT clear the pin!
+    board::observe(&home, || sessions.clone()).unwrap();
+    let after_decisions = ledger
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|t| t.id == item.id)
+        .unwrap();
+    assert_eq!(
+        after_decisions.pin, pinned.pin,
+        "decisions read with incomplete merging must never clear Task.pin"
+    );
+
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn board_derive_and_task_show_agree_on_dropped_blocker_and_waiting() {
+    let home = temp_home("sf5-unified-derive");
+    let proj = home.join("proj");
+    let ledger = Ledger::open(&home);
+
+    let (b_drop, _) = ledger
+        .make(&proj, None, "Dropped prereq", &[], false, 1)
+        .unwrap();
+    let (b_open, _) = ledger
+        .make(&proj, None, "Open prereq", &[], false, 2)
+        .unwrap();
+
+    let (t_drop, _) = ledger
+        .make(&proj, None, "Blocked on dropped", &[], false, 3)
+        .unwrap();
+    ledger.attach(&t_drop.id, &proj.join("wt-drop"), 4).unwrap();
+    ledger
+        .set_after(&t_drop.id, std::slice::from_ref(&b_drop.id), "owner", 5)
+        .unwrap();
+    ledger.close(&b_drop.id, "dropped", 6).unwrap();
+
+    let (t_wait, _) = ledger
+        .make(&proj, None, "Blocked on open", &[], false, 7)
+        .unwrap();
+    ledger.attach(&t_wait.id, &proj.join("wt-wait"), 8).unwrap();
+    ledger
+        .set_after(&t_wait.id, std::slice::from_ref(&b_open.id), "owner", 9)
+        .unwrap();
+
+    let board = snap(&home, &[], &[]);
+    let all = ledger.list().unwrap();
+    let mut views: Vec<_> = all
+        .iter()
+        .cloned()
+        .map(|t| {
+            let blks = crate::ledger::blockers(&t, &all);
+            let mut v = crate::ledger::view(t, &|_| crate::ledger::SeatNow::default(), vec![], "");
+            v.blockers = blks;
+            v
+        })
+        .collect();
+    crate::ledger::enrich_views(&mut views, &std::collections::BTreeMap::new());
+
+    for id in [&t_drop.id, &t_wait.id] {
+        let card = find_card(&board, id);
+        let view = views.iter().find(|v| &v.task.id == id).unwrap();
+        assert_eq!(
+            card["item_status"].as_str(),
+            view.status.as_deref(),
+            "status mismatch for {id}"
+        );
+        assert_eq!(
+            card["why"].as_str(),
+            view.why.as_deref(),
+            "why mismatch for {id}"
+        );
+        assert_eq!(
+            card["next_actor"].as_str(),
+            view.next_actor.as_deref(),
+            "next_actor mismatch for {id}"
+        );
+    }
+    assert_eq!(find_card(&board, &t_drop.id)["item_status"], "needs_you");
+    assert_eq!(find_card(&board, &t_wait.id)["item_status"], "waiting");
+
+    let _ = fs::remove_dir_all(&home);
+}

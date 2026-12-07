@@ -213,3 +213,125 @@ fn orch_items_off_disables_observed_pr_trigger_and_commits_never_create_items() 
 
     let _ = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn observe_pr_open_never_matches_readonly_reviewer_seat() {
+    let home = temp_home("sf9-reviewer-pr");
+    let proj = home.join("repo");
+    let wt = home.join("wt-review");
+    fs::create_dir_all(&proj).unwrap();
+    fs::create_dir_all(&wt).unwrap();
+    let ledger = Ledger::open(&home);
+
+    // Code item with a writer and a read-only reviewer seat.
+    let (task, _) = ledger
+        .make(&proj, None, "Item under review", &[], false, 10)
+        .unwrap();
+    ledger.attach(&task.id, &wt, 11).unwrap();
+    ledger
+        .seat_on(&task.id, "writer-1", "Builder", Some(&wt), 12, &|_| true)
+        .unwrap();
+    ledger
+        .seat_with_write(
+            &task.id,
+            "rev-1",
+            "Reviewer",
+            Some(&wt),
+            13,
+            &|_| true,
+            false,
+            None,
+        )
+        .unwrap();
+    let before = ledger
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|t| t.id == task.id)
+        .unwrap();
+    assert!(
+        before
+            .seats
+            .iter()
+            .any(|s| s.session == "rev-1" && !s.writes),
+        "reviewer seat must be read-only"
+    );
+
+    // Reviewer opens an unrelated PR from project root -> MUST NOT attach to `task`.
+    let rev_root = obs("rev-1", "Reviewer", proj.clone(), proj.clone());
+    let created = pr_live::observe_pr_url(
+        &home,
+        &rev_root,
+        "https://github.com/nunchiro/nunchiro/pull/888",
+        false,
+        50,
+    )
+    .unwrap()
+    .expect("separate observed item created");
+    assert_ne!(
+        created.id, task.id,
+        "read-only reviewer PR must not attach to item under review"
+    );
+    let after = ledger
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|t| t.id == task.id)
+        .unwrap();
+    assert!(
+        after.links.is_empty(),
+        "item under review must remain free of reviewer's unrelated PR"
+    );
+
+    // Reviewer opening an unrelated PR even while cwd is the reviewed worktree -> STILL must not attach.
+    let rev_wt = obs("rev-1", "Reviewer", proj.clone(), wt.clone());
+    let created2 = pr_live::observe_pr_url(
+        &home,
+        &rev_wt,
+        "https://github.com/nunchiro/nunchiro/pull/889",
+        false,
+        60,
+    )
+    .unwrap()
+    .expect("separate observed item created");
+    assert_ne!(created2.id, task.id);
+
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn handoff_auto_writer_respects_orch_items_off() {
+    let home = temp_home("sf8-handoff-off");
+    let proj = home.join("repo");
+    let wt = home.join("wt-auto");
+    let ledger = Ledger::open(&home);
+
+    let creator = obs("lead-1", "Lead", proj.clone(), proj.clone());
+    let item = ledger
+        .observe_worktree(&proj, None, &wt, "auto-wt", Some(&creator), true, 10)
+        .unwrap();
+
+    // Disable orch.items -> handoff_auto_writer must be a no-op.
+    fs::write(
+        home.join("settings.json"),
+        serde_json::json!({"features": {"orch.items": "off"}}).to_string(),
+    )
+    .unwrap();
+    let child = obs("child-1", "Builder", proj.clone(), wt.clone());
+    let handed = ledger
+        .handoff_auto_writer(&item.id, "lead-1", &child, &wt, 20)
+        .unwrap();
+    assert!(
+        !handed,
+        "handoff_auto_writer must not run when orch.items is off"
+    );
+    let persisted = ledger
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|t| t.id == item.id)
+        .unwrap();
+    assert_eq!(persisted.seats[0].session, "lead-1");
+
+    let _ = fs::remove_dir_all(&home);
+}

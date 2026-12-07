@@ -521,7 +521,7 @@ fn plan_write<'a>(
             ))
         }
         Request::BoardDone { id, receipt } => {
-            plan_done(home, sessions, board, actor, merging, id, receipt)
+            plan_done(home, sessions, board, writer, actor, merging, id, receipt)
         }
         _ => Err("not a board request".into()),
     }
@@ -743,10 +743,12 @@ fn plan_move<'a>(
     ))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn plan_done<'a>(
     home: &'a Path,
     sessions: &'a [Session],
     board: &'a Snapshot,
+    writer: Writer<'a>,
     actor: &'a str,
     merging: &'a [String],
     id: String,
@@ -760,6 +762,11 @@ fn plan_done<'a>(
     let is_item = card["source"] == "item";
     let is_code = card["is_code_item"] == true;
     let to = done_column(&board.columns).ok_or("the board has no Done column")?;
+    if matches!(writer, Writer::Session(_)) && is_item && is_code {
+        let from = card["column"].as_str().unwrap_or_default();
+        let _ = items::record_item_refusal(home, &id, actor, from, to, CODE_ITEM_MOVE_REFUSED);
+        return Err(CODE_ITEM_MOVE_REFUSED.into());
+    }
     let done = to.to_string();
     Ok((
         Write {

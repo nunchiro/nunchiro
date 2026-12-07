@@ -287,7 +287,7 @@ pub fn handle(home: &Path, sessions: &[Session], request: Request) -> Response {
 
 /// `handle` with the name history records for the writer.
 pub fn handle_as(home: &Path, sessions: &[Session], request: Request, actor: &str) -> Response {
-    run(home, sessions, Err(request), actor, &[])
+    run(home, sessions, Err(request), actor, None)
 }
 
 /// `handle_as` with active merge-card task ids so `Source::Item` derives `needs_you` accurately.
@@ -298,7 +298,7 @@ pub(crate) fn handle_as_merging(
     actor: &str,
     merging: &[String],
 ) -> Response {
-    run(home, sessions, Err(request), actor, merging)
+    run(home, sessions, Err(request), actor, Some(merging))
 }
 
 /// V2.5-36: the task writes (`board_task_put`, `board_undo`); replies with the snapshot as `handle` does.
@@ -308,7 +308,7 @@ pub fn handle_task(
     request: BoardTaskRequest,
     actor: &str,
 ) -> Response {
-    run(home, sessions, Ok(request), actor, &[])
+    run(home, sessions, Ok(request), actor, None)
 }
 
 pub(crate) fn handle_task_merging(
@@ -318,7 +318,7 @@ pub(crate) fn handle_task_merging(
     actor: &str,
     merging: &[String],
 ) -> Response {
-    run(home, sessions, Ok(request), actor, merging)
+    run(home, sessions, Ok(request), actor, Some(merging))
 }
 
 fn run(
@@ -326,11 +326,12 @@ fn run(
     sessions: &[Session],
     request: Result<BoardTaskRequest, Request>,
     actor: &str,
-    merging: &[String],
+    merging: Option<&[String]>,
 ) -> Response {
     if actor.is_empty() || actor.len() > 256 {
         return Err("board actor must have 1 to 256 bytes".into());
     }
+    let merging_slice = merging.unwrap_or(&[]);
     let mut disk = persistence::Disk::load(home)?;
     let old = disk.clone();
     let reset = reconcile_sessions(&mut disk, sessions);
@@ -338,7 +339,7 @@ fn run(
     release_drags(&mut disk, sessions);
     let request = match request {
         Ok(task) => {
-            apply_task(home, &mut disk, sessions, task, actor, merging)?;
+            apply_task(home, &mut disk, sessions, task, actor, merging_slice)?;
             Request::BoardSnapshot
         }
         Err(request) => request,
@@ -397,6 +398,9 @@ fn run(
                 card.session_id = session_id;
                 card.column = column;
                 commit(card, before, actor)?;
+                let (title, column, updated_at) =
+                    (card.title.clone(), card.column.clone(), card.updated_at);
+                items::sync_manual_put(home, &disk.columns, &id, &title, &column, updated_at);
             } else {
                 if disk.manual.len() >= 4096 {
                     return Err("board manual card limit exceeded".into());
@@ -441,16 +445,34 @@ fn run(
             let before = card.clone();
             card.column = column;
             commit(card, before, actor)?;
+            let (col, updated_at) = (card.column.clone(), card.updated_at);
+            items::sync_manual_move(home, &disk.columns, &id, &col, updated_at);
         }
         Request::BoardMove {
             source: Source::Item,
             id,
             column,
         } => {
-            items::move_item(home, &mut disk, sessions, &id, &column, actor, merging)?;
+            items::move_item(
+                home,
+                &mut disk,
+                sessions,
+                &id,
+                &column,
+                actor,
+                merging_slice,
+            )?;
         }
         Request::BoardDone { id, receipt } => {
-            items::done_item(home, &mut disk, sessions, &id, receipt, actor, merging)?;
+            items::done_item(
+                home,
+                &mut disk,
+                sessions,
+                &id,
+                receipt,
+                actor,
+                merging_slice,
+            )?;
         }
         Request::BoardMove {
             source: Source::Session,
@@ -544,6 +566,9 @@ fn delete_manual(home: &Path, disk: &mut persistence::Disk, id: &str) -> Result<
     });
     let over = disk.deleted.len().saturating_sub(DELETED);
     disk.deleted.drain(..over);
+    if let Some(meta) = disk.item_meta.get_mut(id) {
+        meta.migrated = false;
+    }
     if crate::ledger::items_enabled(home) {
         let _ = crate::ledger::Ledger::open(home).remove_manual_item(id);
     }
@@ -552,13 +577,13 @@ fn delete_manual(home: &Path, disk: &mut persistence::Disk, id: &str) -> Result<
 
 fn build_snapshot(
     home: &Path,
-    disk: persistence::Disk,
+    mut disk: persistence::Disk,
     sessions: &[Session],
     revision: String,
-    merging: &[String],
+    merging: Option<&[String]>,
 ) -> Snapshot {
     let mut tasks = crate::ledger::Ledger::open(home).list().unwrap_or_default();
-    let proj = items::project(home, &disk, sessions, &mut tasks, merging);
+    let proj = items::project(home, &mut disk, sessions, &mut tasks, merging);
     let columns = disk.columns;
     // V2.5-36 + O2-07: a session attached to a task card or linked to a Work Item has no session card of its own.
     let mut attached: std::collections::BTreeSet<&str> = disk
@@ -667,6 +692,9 @@ fn apply_task(
                     missing.session_id
                 ));
             }
+            let ref_sync = reference.clone();
+            let waits_sync = waits_on.clone();
+            let receipt_sync = receipt.clone();
             let card = manual_mut(disk, &id)?;
             let before = card.clone();
             if let Some(group) = group {
@@ -686,6 +714,8 @@ fn apply_task(
             }
             validate_task(card)?;
             commit(card, before, actor)?;
+            let updated_at = card.updated_at;
+            items::sync_manual_task_put(home, &id, ref_sync, waits_sync, receipt_sync, updated_at);
         }
         BoardTaskRequest::BoardUndo { id } => {
             apply_undo(home, disk, sessions, id, actor, merging)?;
@@ -703,7 +733,9 @@ fn apply_undo(
     merging: &[String],
 ) -> Result<(), String> {
     if !disk.manual.iter().any(|c| c.id == id) {
-        if disk.item_meta.contains_key(&id) {
+        if disk.item_meta.get(&id).is_some_and(|m| m.undo.is_some())
+            || (disk.item_meta.contains_key(&id) && !disk.deleted.iter().any(|d| d.card.id == id))
+        {
             return items::undo_item(home, disk, sessions, &id, actor, merging);
         }
         let i = disk
@@ -766,6 +798,8 @@ fn apply_undo(
         card.updated_at
     };
     push_change(card, actor, ChangeKind::Undo, Some(from), None);
+    let snapshot_card = card.clone();
+    items::sync_manual_undo(home, &disk.columns, &snapshot_card);
     Ok(())
 }
 

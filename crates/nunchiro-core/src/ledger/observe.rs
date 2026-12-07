@@ -48,6 +48,14 @@ pub struct ManualItemSync {
     pub closed: Option<Closed>,
 }
 
+/// Counts open non-manual tasks subject to `OPEN_MAX` (excludes non-code board manual items).
+pub(super) fn open_non_manual_count(tasks: &[Task]) -> usize {
+    tasks
+        .iter()
+        .filter(|t| t.closed.is_none() && !t.is_board_manual())
+        .count()
+}
+
 impl Ledger {
     /// Trigger 1 (Worktree creation, §3.2): finds the open item owning `path` or creates an observed
     /// Work Item (`auto = true`) and records `writer` cleanly when provided.
@@ -89,7 +97,7 @@ impl Ledger {
                     }
                     return Ok((t.id.clone(), changed));
                 }
-                if s.tasks.iter().filter(|t| t.closed.is_none()).count() >= OPEN_MAX {
+                if open_non_manual_count(&s.tasks) >= OPEN_MAX {
                     return Err(format!("the ledger holds at most {OPEN_MAX} open tasks"));
                 }
                 let id = format!("t{}", s.next);
@@ -120,9 +128,10 @@ impl Ledger {
         )
     }
 
-    /// Trigger 2 (PR open, §3.2): when `session` or its worktree already belongs to an open Work
-    /// Item, attaches `Link::Pr` to that item (deduped, capped at 64, bumping `seq`). Otherwise
-    /// creates an observed Work Item (`auto = true`) with `session` as writer and attaches `Link::Pr`.
+    /// Trigger 2 (PR open, §3.2): when `session` holds a **writing** seat on an open Work Item (or
+    /// works in its worktree without being a read-only seat on it), attaches `Link::Pr` to that
+    /// item (deduped, capped at 64, bumping `seq`). Otherwise creates an observed Work Item
+    /// (`auto = true`) with `session` as writer and attaches `Link::Pr`.
     pub fn observe_pr_open(
         &self,
         session: &ObservedSession,
@@ -141,8 +150,15 @@ impl Ledger {
             |s| {
                 let existing = s.tasks.iter_mut().find(|t| {
                     t.closed.is_none()
-                        && (t.seats.iter().any(|seat| seat.session == session.id)
+                        && (t
+                            .seats
+                            .iter()
+                            .any(|seat| seat.session == session.id && seat.writes)
                             || (session.cwd != session.project
+                                && !t
+                                    .seats
+                                    .iter()
+                                    .any(|seat| seat.session == session.id && !seat.writes)
                                 && t.worktrees.iter().any(|w| w == &session.cwd)))
                 });
                 if let Some(t) = existing {
@@ -152,7 +168,7 @@ impl Ledger {
                     }
                     return Ok((t.id.clone(), changed));
                 }
-                if s.tasks.iter().filter(|t| t.closed.is_none()).count() >= OPEN_MAX {
+                if open_non_manual_count(&s.tasks) >= OPEN_MAX {
                     return Err(format!("the ledger holds at most {OPEN_MAX} open tasks"));
                 }
                 let id = format!("t{}", s.next);
@@ -185,64 +201,72 @@ impl Ledger {
         )
     }
 
-    /// Migrates or syncs a `board.json` manual card into a manual Work Item with the same `id`
-    /// (§3.3, §5.3). Never overwrites a code item's derived state or fields.
-    pub fn sync_manual_item(&self, spec: &ManualItemSync) -> Result<bool, String> {
+    /// One-way batch migration of open `board.json` manual cards into `ledger.json` manual items
+    /// (§3.3, §5.3) in a single `Ledger::change` call. Never overwrites existing ledger tasks and
+    /// never copies closed/Done cards. Returns the ids inserted or already present.
+    pub fn migrate_manual_items(&self, specs: &[ManualItemSync]) -> Result<Vec<String>, String> {
+        if specs.is_empty() {
+            return Ok(vec![]);
+        }
         self.change(|s| {
-            let link = (!spec.reference.trim().is_empty())
-                .then(|| parse_ref_link(&spec.reference).ok())
-                .flatten();
-            if let Some(existing) = s.tasks.iter_mut().find(|t| t.id == spec.id) {
-                if existing.is_code_item() {
-                    return Ok((false, false));
+            let mut migrated = Vec::with_capacity(specs.len());
+            let mut changed = false;
+            for spec in specs {
+                if spec.closed.is_some() {
+                    continue;
                 }
-                let before = existing.clone();
-                let title = line(&spec.title, TITLE_MAX);
-                if !title.is_empty() {
-                    existing.title = title;
+                if s.tasks.iter().any(|t| t.id == spec.id) {
+                    migrated.push(spec.id.clone());
+                    continue;
                 }
-                existing.column = Some(spec.column.clone());
-                existing.after = spec.after.clone();
-                existing.receipt = spec.receipt.clone();
-                existing.closed = spec.closed.clone();
-                if let Some(ref l) = link {
-                    let _ = existing.add_link(l.clone());
-                }
-                existing.updated = spec.updated.max(existing.updated);
-                let changed = *existing != before;
-                return Ok((changed, changed));
+                let link = (!spec.reference.trim().is_empty())
+                    .then(|| parse_ref_link(&spec.reference).ok())
+                    .flatten();
+                let title = {
+                    let clean = line(&spec.title, TITLE_MAX);
+                    if clean.is_empty() {
+                        spec.id.clone()
+                    } else {
+                        clean
+                    }
+                };
+                let mut task = build_new_task(
+                    spec.id.clone(),
+                    &spec.place,
+                    None,
+                    title,
+                    vec![],
+                    false,
+                    None,
+                    None,
+                    link,
+                    spec.after.clone(),
+                    "",
+                    spec.created,
+                )?;
+                task.updated = spec.updated;
+                task.column = Some(spec.column.clone());
+                task.receipt = spec.receipt.clone();
+                s.tasks.push(task);
+                migrated.push(spec.id.clone());
+                changed = true;
             }
-            if s.tasks.iter().filter(|t| t.closed.is_none()).count() >= OPEN_MAX {
+            Ok((migrated, changed))
+        })
+    }
+
+    /// Applies an explicit board write (`BoardPut`, `BoardMove`, `BoardTaskPut`, `BoardUndo`) to an
+    /// existing non-code manual ledger item without touching code items or recreating closed ones.
+    pub fn sync_manual_edit(&self, id: &str, edit: impl FnOnce(&mut Task)) -> Result<bool, String> {
+        self.change(|s| {
+            let Some(existing) = s.tasks.iter_mut().find(|t| t.id == id && !t.is_code_item())
+            else {
                 return Ok((false, false));
-            }
-            let title = {
-                let clean = line(&spec.title, TITLE_MAX);
-                if clean.is_empty() {
-                    spec.id.clone()
-                } else {
-                    clean
-                }
             };
-            let mut task = build_new_task(
-                spec.id.clone(),
-                &spec.place,
-                None,
-                title,
-                vec![],
-                false,
-                None,
-                None,
-                link,
-                spec.after.clone(),
-                "",
-                spec.created,
-            )?;
-            task.updated = spec.updated;
-            task.column = Some(spec.column.clone());
-            task.receipt = spec.receipt.clone();
-            task.closed = spec.closed.clone();
-            s.tasks.push(task);
-            Ok((true, true))
+            let before = existing.clone();
+            edit(existing);
+            let changed = *existing != before;
+            Ok((changed, changed))
         })
     }
 
@@ -262,6 +286,7 @@ impl Ledger {
 
     /// Hands off an auto-created worktree item's initial creator writer seat to the first worker
     /// child launched by that creator inside the worktree, preserving K4 (one writer per item).
+    /// Gated on `orch.items` so rollback (`orch.items = "off"`) is completely clean.
     pub fn handoff_auto_writer(
         &self,
         task_id: &str,
@@ -270,6 +295,9 @@ impl Ledger {
         worktree: &Path,
         now: u64,
     ) -> Result<bool, String> {
+        if self.file.parent().is_some_and(|h| !items_enabled(h)) {
+            return Ok(false);
+        }
         self.change(|s| {
             let Some(t) = s
                 .tasks

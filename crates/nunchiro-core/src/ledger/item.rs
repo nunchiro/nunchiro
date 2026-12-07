@@ -143,6 +143,13 @@ impl Task {
             || self.merge.is_some()
     }
 
+    /// True when this item is a non-code board manual item (carries a stored board column and has
+    /// never held a seat, worktree, PR link, review, or merge). Excluded from `OPEN_MAX` and
+    /// `CLOSED_KEPT` so manual cards never block code tasks or evict closed code-task history.
+    pub fn is_board_manual(&self) -> bool {
+        !self.is_code_item() && self.column.is_some()
+    }
+
     /// Increments the monotonic item change counter (`seq`) on mutation (§3.1, §3.5).
     pub fn bump_seq(&mut self) {
         self.seq = self.seq.saturating_add(1);

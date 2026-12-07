@@ -4,7 +4,7 @@ import { Fragment, useMemo, useState, type KeyboardEvent } from 'react';
 import type { Session } from '../types';
 import { sessionName } from '../Sidebar';
 import { Bdot } from './CardView';
-import { columnTitle, keyOf, type Card, type Column } from './model';
+import { columnTitle, isTaskLike, keyOf, type Card, type Column } from './model';
 import type { T } from './Board';
 import { broken, isDone, shortId, taskDot, yourTurn, type Lane } from './tasks';
 import { Archive, DoneDays } from './Archive';
@@ -64,12 +64,12 @@ export function ListView({ t, columns, lanes, old, now, sessions, onOpen, onKey 
     const bad = broken(card, session);
     const word = bad ? t('board.list.broken') : you ? t('board.task.yourTurn') : '';
     // Ticket 1090: a session card's dot is its own state (working only in a turn), not the column it was dragged to.
-    const dot = card.source === 'manual' ? taskDot(card, session, column) : you ? DOT.you : (card.state ?? DOT.todo);
+    const dot = isTaskLike(card) ? taskDot(card, session, column) : you ? DOT.you : (card.state ?? DOT.todo);
     return (
       <li key={keyOf(card)}>
         <button type="button" className="bli" data-card={keyOf(card)} data-menu="board" data-menu-arg={keyOf(card)} data-you={you || undefined} data-bad={bad || undefined} aria-label={t('board.card.aria', { title, word: [column && columnTitle(t, column), word].filter(Boolean).join(', ') })} onClick={() => onOpen(card)} onKeyDown={(e) => onKey(e, card, column ?? columns[0])}>
           <Bdot s={dot} />
-          {card.source === 'manual' && <span className="bid">#{shortId(card.id)}</span>}
+          {isTaskLike(card) && <span className="bid">#{shortId(card.id)}</span>}
           <span className="bltt">{title}</span>
           <span className="blcol">{column && columnTitle(t, column)}</span>
         </button>

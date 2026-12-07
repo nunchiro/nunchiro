@@ -7,6 +7,8 @@ import type { Page } from '@playwright/test';
 import { expect, test, type Core } from './fixtures';
 import { busyShell, cardOf, openBoard } from './fixtures/board/coord';
 import * as boardItemsI18n from '../src/i18n/areas/board-items';
+import { bucketOf } from '../src/board/watch';
+import type { Card, Column } from '../src/board/model';
 
 interface StoredTask {
   id: string;
@@ -259,4 +261,91 @@ test('board_o207_i18n_8_locales: all board-items keys exist and are non-empty ac
       expect((table as Record<string, string>)[k].trim().length, `${lang}.${k}`).toBeGreaterThan(0);
     }
   }
+});
+
+test('board_o207_sf12_ui_polish_watch_bucket_list_view_and_pinned_status: manual item watch bucket, list #id/dot, Start button, and localized pinned-over status', async ({ app, core }) => {
+  // 1. bucketOf: non-code manual Source::Item respects its column (Review -> attention) like legacy manual cards.
+  const columns: Column[] = [
+    { id: 'todo', title: 'To do', states: [], needs_decision: false },
+    { id: 'working', title: 'Working', states: ['working'], needs_decision: false },
+    { id: 'needs-decision', title: 'Needs decision', states: ['needs_decision'], needs_decision: true },
+    { id: 'review', title: 'Review', states: ['review'], needs_decision: false },
+    { id: 'done', title: 'Done', states: ['done'], needs_decision: false, proof: true },
+  ];
+  const baseCard: Card = {
+    id: 'm1',
+    source: 'item',
+    title: 'Manual item in review',
+    note: '',
+    session_id: null,
+    project: '/tmp/p',
+    column: 'review',
+    state: null,
+    stale: false,
+    updated_at: 1,
+    task: 'm1',
+    item_status: 'planned',
+    is_code_item: false,
+  };
+  expect(bucketOf(baseCard, columns)).toBe('attention');
+  expect(bucketOf({ ...baseCard, item_status: 'waiting' }, columns)).toBe('next');
+  expect(bucketOf({ ...baseCard, is_code_item: true, item_status: 'review' }, columns)).toBe('done');
+
+  // 2. WatchDetail: localized status label in pinnedOver (no raw snake_case `needs_you`),
+  //    Start button visible for non-code manual Source::Item, and ListView renders #id + taskDot.
+  const p = core.project('nunchiro');
+  const w1 = busyShell(core, p, 'codex-sf12');
+  const now = Date.now();
+  writeLedger(core, [
+    {
+      id: 't401',
+      place: p,
+      title: 'Pinned over needs decision',
+      worktrees: [path.join(p, 'wt-401')],
+      seats: [{ session: w1.id, name: 'codex-sf12', role: 'writer', writes: true, at: now - 5000 }],
+      ask: { id: 'ask-401', text: 'Approve deploy?', options: [], by: w1.id, at: now - 2000 },
+      pin: { column: 'review', over: 'needs_you' },
+      created: now - 10000,
+      updated: now - 1000,
+    },
+    {
+      id: 't402',
+      place: p,
+      title: 'Waiting list item',
+      worktrees: [path.join(p, 'wt-402')],
+      wait: { on: 'other', note: 'vendor', by: 'owner', since: now - 1000 },
+      created: now - 10000,
+      updated: now - 1000,
+    },
+    {
+      id: 't403',
+      place: p,
+      title: 'Manual startable item',
+      column: 'todo',
+      created: now - 10000,
+      updated: now - 1000,
+    },
+  ]);
+
+  await openBoard(app, core);
+  await cardOf(app, 'Pinned over needs decision').locator('.bmain').click();
+  const detail = app.getByRole('complementary', { name: 'Card detail' });
+  const detailsPanel = detail.getByRole('tabpanel', { name: 'Details' });
+  await expect(detailsPanel).toContainText('Review (over Needs decision)');
+  await expect(detailsPanel).not.toContainText('needs_you');
+  // Code item does not show manual Start session button.
+  await expect(detail.getByRole('button', { name: 'Start session' })).toHaveCount(0);
+
+  // Manual Source::Item card shows Start session button in WatchDetail.
+  await cardOf(app, 'Manual startable item').locator('.bmain').click();
+  await expect(detail.getByRole('button', { name: 'Start session' })).toBeVisible();
+
+  // ListView renders #id and taskDot (`wait`) for Source::Item cards.
+  await app.locator('.board .bpen').click();
+  await app.getByRole('button', { name: 'one-line list' }).click();
+  await app.locator('.board .bpen').click();
+  const listRow = app.locator('.board .blist .bli').filter({ hasText: 'Waiting list item' });
+  await expect(listRow).toBeVisible();
+  await expect(listRow.locator('.bid')).toHaveText('#t402');
+  await expect(listRow.locator('.bdot')).toHaveAttribute('data-s', 'wait');
 });

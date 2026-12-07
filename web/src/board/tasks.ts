@@ -122,10 +122,12 @@ export function taskDot(card: Card, session: Session | undefined, column: Column
   if (yourTurn(card, session)) return 'you';
   if (card.source === 'item') {
     if (card.item_status === 'waiting') return WAIT_DOT;
-    if (card.item_status === 'working') return 'working';
-    if (card.item_status === 'review') return 'review';
-    if (card.item_status === 'done') return 'done';
-    if (card.item_status === 'planned') return TODO_DOT;
+    if (card.is_code_item !== false) {
+      if (card.item_status === 'working') return 'working';
+      if (card.item_status === 'review') return 'review';
+      if (card.item_status === 'done') return 'done';
+      if (card.item_status === 'planned') return TODO_DOT;
+    }
   }
   const state = column?.states[0] ?? TODO_DOT;
   return state === 'working' && !seatWorking(card) ? TODO_DOT : state;

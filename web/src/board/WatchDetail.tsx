@@ -105,6 +105,16 @@ const ACTOR_KEY = {
   none: 'board.item.actor.none',
 } as const;
 
+const ITEM_STATUS_KEY = {
+  needs_you: 'board.item.status.needs_you',
+  waiting: 'board.item.status.waiting',
+  working: 'board.item.status.working',
+  review: 'board.item.status.review',
+  planned: 'board.item.status.planned',
+  done: 'board.item.status.done',
+  dropped: 'board.item.status.dropped',
+} as const;
+
 function renderItemLink(t: T, link: ItemLink, sid: string | null, i: number) {
   if (link.kind === 'pr') {
     const href = prLinkUrl(link.repo, link.number);
@@ -203,6 +213,11 @@ function DetailBody({
     : null;
   const actorKey = card.next_actor && card.next_actor in ACTOR_KEY ? ACTOR_KEY[card.next_actor as keyof typeof ACTOR_KEY] : null;
   const pinCol = card.pin ? columns.find((c) => c.id === card.pin!.column) : undefined;
+  const pinOverLabel = card.pin
+    ? card.pin.over in ITEM_STATUS_KEY
+      ? t(ITEM_STATUS_KEY[card.pin.over as keyof typeof ITEM_STATUS_KEY])
+      : card.pin.over
+    : '';
   const shortcutHint = column
     ? card.source === 'manual'
       ? t('board.shortcuts.hint')
@@ -213,7 +228,7 @@ function DetailBody({
   return (
     <>
       {detailRow(t('board.watch.row.status'), <>{place}{card.why ? ` · ${card.why}` : ''}{agent && ` · ${t(`mw.status.${status(agent)}`)}`}</>)}
-      {isItem && card.pin && detailRow(t('board.item.row.pinned'), t('board.item.pinnedOver', { column: pinCol ? columnTitle(t, pinCol) : card.pin.column, status: card.pin.over }))}
+      {isItem && card.pin && detailRow(t('board.item.row.pinned'), t('board.item.pinnedOver', { column: pinCol ? columnTitle(t, pinCol) : card.pin.column, status: pinOverLabel }))}
       {isItem && custodyText && detailRow(t('board.item.row.custody'), <span data-custody={card.custody!.holder}>{custodyText}</span>)}
       {isItem && actorKey && detailRow(t('board.item.row.nextActor'), <span data-next-actor={card.next_actor!}>{t(actorKey)}</span>)}
       {isItem &&
@@ -449,7 +464,7 @@ export function WatchDetail({
             </button>
           )}
           {/* Ticket 991 B16: a task card not done starts its session from here too, not only from inside Edit card. */}
-          {card.source === 'manual' && bucket !== 'done' && (
+          {(card.source === 'manual' || (card.source === 'item' && card.is_code_item === false)) && bucket !== 'done' && (
             <button type="button" className="bdbtn" title={t('board.start.hint')} onClick={() => startCard(card)}>
               {agent ? t('board.start.another') : t('board.start.button')}
             </button>

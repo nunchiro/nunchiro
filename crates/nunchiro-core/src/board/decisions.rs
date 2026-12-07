@@ -244,11 +244,10 @@ fn cards<'a>(home: &Path, disk: &Disk, sessions: impl FnOnce() -> &'a [Session])
                 .map(|c| super::manual_card(c, &columns, sessions, &disk.seen, &items_tasks)),
         );
         if !items_tasks.is_empty() {
-            let mut tasks = items_tasks;
             let mut v = view;
             v.manual = disk.manual.clone();
             v.seen = disk.seen.clone();
-            let proj = super::items::project(home, &v, sessions, &mut tasks, &[]);
+            let proj = super::items::project_readonly(home, &v, sessions, &items_tasks, &[]);
             cards.retain(|c| {
                 !(c["source"] == "manual"
                     && c["id"]

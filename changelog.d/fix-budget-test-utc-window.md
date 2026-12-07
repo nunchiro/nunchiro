@@ -1,0 +1,1 @@
+- Fix a time-of-day flake in the budget upgrade schedule test that failed between 09:00 and 11:00 UTC by choosing a daily schedule hour 12 hours away from the current UTC hour.

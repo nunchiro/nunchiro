@@ -123,6 +123,10 @@ fn upgrade_retires_pending_budget_cards_and_cap_stop_without_auto_resume() {
     store::save(&home, vec![closed_session], BTreeMap::new()).unwrap();
 
     // Seed a past-due schedule in schedules.json (> LATE_MS past due; must NOT re-run on open/tick).
+    // Pick a daily UTC hour 12h away from `now` so today's slot never falls inside `take_due`'s
+    // 2h `LATE_MS` catch-up window regardless of the UTC time when the test runs.
+    let now = queue::now_ms();
+    let far_daily_at = format!("{:02}:00", ((now / 3_600_000) + 12) % 24);
     let mut schedules = crate::schedule::Schedules::load(&home);
     let sched = schedules
         .add(
@@ -136,11 +140,11 @@ fn upgrade_retires_pending_budget_cards_and_cap_stop_without_auto_resume() {
                 teammate: None,
                 level: None,
             },
-            "09:00".into(),
+            far_daily_at,
             true,
             None,
             &std::collections::BTreeSet::from([project.to_string_lossy().to_string()]),
-            queue::now_ms(),
+            now,
             &|_| 0,
         )
         .unwrap();
@@ -148,7 +152,7 @@ fn upgrade_retires_pending_budget_cards_and_cap_stop_without_auto_resume() {
     let sched_path = home.join("schedules.json");
     let mut sdisk: serde_json::Value =
         serde_json::from_slice(&fs::read(&sched_path).unwrap()).unwrap();
-    let past_ms = queue::now_ms().saturating_sub(3 * 3_600_000);
+    let past_ms = now.saturating_sub(3 * 3_600_000);
     let arr = sdisk
         .get_mut("schedules")
         .and_then(|v| v.as_array_mut())

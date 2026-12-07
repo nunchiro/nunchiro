@@ -144,7 +144,7 @@ fn from_config(home: &Path, profile: Option<&str>, cwd: &Path) -> Result<(String
 /// What Codex's `config.toml` (`top`) says of the folder `cwd`: trusted, untrusted, or (None) nothing. The first of
 /// the folder, its git root and a worktree's main repository with an entry decides; a parent folder that is no git
 /// root does not count.
-fn trust(
+pub(crate) fn trust(
     top: &toml::Table,
     cwd: &Path,
     root: Option<&Path>,

@@ -14,6 +14,7 @@ declare module '../index' {
     'err.c.agentBusy': true;
     'err.c.notReady': true;
     'err.c.bypassOff': true;
+    'err.c.capsCeiling': true;
     'err.c.modelUnknown': true;
     'err.c.undoLate': true;
     'err.c.sideChat': true;
@@ -63,6 +64,7 @@ export const en = {
   'err.c.agentBusy': "The agent is busy right now. Wait until it is idle, then switch the model.",
   'err.c.notReady': "The agent is not ready for input. Wait until its prompt shows, then try again.",
   'err.c.bypassOff': "Claude’s own settings turn bypass permissions off. Allow it in Claude’s settings, then try again.",
+  'err.c.capsCeiling': "This session cannot go above the permission it was started with. Pick a lower mode, or start a new session with more permission.",
   'err.c.modelUnknown': "The agent does not offer that model or effort. Pick one from the list.",
   'err.c.undoLate': "That close can no longer be undone. Open it again from Past conversations.",
   'err.c.sideChat': "A side chat is temporary and cannot be reopened. Open a new side chat.",
@@ -111,6 +113,7 @@ export const ko = {
   'err.c.agentBusy': "에이전트가 지금 작업 중입니다. 작업이 끝나 쉬는 상태가 되면 모델을 바꾸세요.",
   'err.c.notReady': "에이전트가 아직 입력을 받을 수 없습니다. 입력창이 나타날 때까지 기다린 뒤 다시 시도하세요.",
   'err.c.bypassOff': "Claude 자체 설정에서 권한 우회가 꺼져 있습니다. Claude 설정에서 허용한 뒤 다시 시도하세요.",
+  'err.c.capsCeiling': "이 세션은 시작할 때 받은 권한보다 높게 바꿀 수 없습니다. 더 낮은 모드를 고르거나, 더 높은 권한으로 새 세션을 시작하세요.",
   'err.c.modelUnknown': "에이전트가 그 모델이나 생각 수준을 제공하지 않습니다. 목록에서 고르세요.",
   'err.c.undoLate': "닫은 것을 더 이상 되돌릴 수 없습니다. “지난 대화”에서 다시 여세요.",
   'err.c.sideChat': "보조 채팅은 임시라서 다시 열 수 없습니다. 새 보조 채팅을 여세요.",
@@ -159,6 +162,7 @@ export const ja = {
   'err.c.agentBusy': "エージェントは今、作業中です。アイドルになってから、モデルを切り替えてください。",
   'err.c.notReady': "エージェントはまだ入力を受け付けられません。エージェントのプロンプトが表示されるまで待ってから、もう一度お試しください。",
   'err.c.bypassOff': "Claude 自体の設定で権限のバイパスがオフになっています。Claude の設定で許可してから、もう一度お試しください。",
+  'err.c.capsCeiling': "このセッションは、開始時の権限より上には変更できません。より低いモードを選ぶか、より高い権限で新しいセッションを開始してください。",
   'err.c.modelUnknown': "エージェントはそのモデルまたは思考レベルを提供していません。一覧から選んでください。",
   'err.c.undoLate': 'この「閉じる」はもう元に戻せません。「過去の会話」から開き直してください。',
   'err.c.sideChat': "サイドチャットは一時的なもので、再び開くことはできません。新しいサイドチャットを開いてください。",
@@ -207,6 +211,7 @@ export const zhHans = {
   'err.c.agentBusy': "代理正忙。请等它空闲后再切换模型。",
   'err.c.notReady': "代理尚未准备好接收输入。请等它的输入框出现后再试。",
   'err.c.bypassOff': "Claude 自身的设置关闭了绕过权限。请在 Claude 的设置中允许后重试。",
+  'err.c.capsCeiling': "此会话不能超出启动时的权限。请选择更低的模式，或以更高的权限启动新会话。",
   'err.c.modelUnknown': "代理不提供该模型或思考程度。请从列表中选择。",
   'err.c.undoLate': "已无法撤销该关闭操作。请从“过去的对话”中重新打开。",
   'err.c.sideChat': "侧边聊天是临时的，无法重新打开。请打开一个新的侧边聊天。",
@@ -255,6 +260,7 @@ export const zhHant = {
   'err.c.agentBusy': "代理正忙。請等它閒置後再切換模型。",
   'err.c.notReady': "代理尚未準備好接收輸入。請等它的輸入框出現後再試。",
   'err.c.bypassOff': 'Claude 自身的設定關閉了「繞過權限」模式。請在 Claude 的設定中允許後再試一次。',
+  'err.c.capsCeiling': "此工作階段不能超出啟動時的權限。請選擇較低的模式，或以較高的權限啟動新的工作階段。",
   'err.c.modelUnknown': "代理不提供該模型或思考程度。請從清單中選擇。",
   'err.c.undoLate': "已無法復原該關閉操作。請從「過去的對話」中重新開啟。",
   'err.c.sideChat': "側邊聊天是暫時的，無法重新開啟。請開啟新的側邊聊天。",
@@ -303,6 +309,7 @@ export const es = {
   'err.c.agentBusy': "El agente está ocupado ahora. Espera a que quede libre y cambia el modelo.",
   'err.c.notReady': "El agente aún no está listo para recibir texto. Espera a que aparezca su prompt e inténtalo de nuevo.",
   'err.c.bypassOff': "La configuración de Claude desactiva omitir permisos. Permítelo en la configuración de Claude e inténtalo de nuevo.",
+  'err.c.capsCeiling': "Esta sesión no puede superar el permiso con el que se inició. Elige un modo más bajo o inicia una nueva sesión con más permiso.",
   'err.c.modelUnknown': "El agente no ofrece ese modelo ni ese esfuerzo. Elige uno de la lista.",
   'err.c.undoLate': "Ya no se puede deshacer ese cierre. Ábrela de nuevo desde Conversaciones anteriores.",
   'err.c.sideChat': "Un chat lateral es temporal y no se puede reabrir. Abre un chat lateral nuevo.",
@@ -351,6 +358,7 @@ export const fr = {
   'err.c.agentBusy': "L’agent est occupé pour le moment. Attendez qu’il soit inactif, puis changez de modèle.",
   'err.c.notReady': "L’agent n’est pas prêt à recevoir du texte. Attendez que son invite s’affiche, puis réessayez.",
   'err.c.bypassOff': "Les réglages de Claude désactivent le mode Contourner les autorisations. Autorisez ce mode dans les réglages de Claude, puis réessayez.",
+  'err.c.capsCeiling': "Cette session ne peut pas dépasser l’autorisation avec laquelle elle a démarré. Choisissez un mode plus bas, ou démarrez une nouvelle session avec plus d’autorisation.",
   'err.c.modelUnknown': "L’agent ne propose pas ce modèle ni ce niveau d’effort. Choisissez-en un dans la liste.",
   'err.c.undoLate': "Cette fermeture ne peut plus être annulée. Rouvrez-la depuis Conversations passées.",
   'err.c.sideChat': "Une discussion latérale est temporaire et ne peut pas être rouverte. Ouvrez-en une nouvelle.",
@@ -399,6 +407,7 @@ export const pt = {
   'err.c.agentBusy': "O agente está ocupado agora. Espere até que fique livre e troque o modelo.",
   'err.c.notReady': "O agente ainda não está pronto para receber texto. Espere o prompt aparecer e tente de novo.",
   'err.c.bypassOff': 'As configurações do Claude desativam o modo Ignorar permissões. Permita-o nas configurações do Claude e tente de novo.',
+  'err.c.capsCeiling': "Esta sessão não pode ir além da permissão com que foi iniciada. Escolha um modo mais baixo ou inicie uma nova sessão com mais permissão.",
   'err.c.modelUnknown': "O agente não oferece esse modelo nem esse esforço. Escolha um da lista.",
   'err.c.undoLate': "Não é mais possível desfazer esse fechamento. Abra de novo em Conversas anteriores.",
   'err.c.sideChat': "Uma conversa lateral é temporária e não pode ser reaberta. Abra uma nova conversa lateral.",

@@ -16,9 +16,14 @@ use std::collections::BTreeMap;
 mod bypass;
 mod mode;
 mod own;
+mod widen;
 pub use bypass::{names_bypass, strip_bypass};
-pub use mode::{check_acp_mode_option, check_claude_mode_switch, is_acp_mode_config_id};
+pub use mode::{
+    check_acp_mode_option, check_claude_mode_switch, is_acp_mode_config_id, ran_choice,
+    session_ceiling,
+};
 pub use own::resolve_own;
+pub use widen::names_widening;
 
 /// The `settings.json` `features` key of the depth fence. Only the owner's settings write reaches it
 /// (`Sessions::quit_settings`); no session, remote caller or browser role does.
@@ -151,12 +156,16 @@ pub enum Refusal {
     Spawn,
     /// A bypass flag from the caller below full access.
     Bypass { flag: String, ceiling: String },
+    /// A caller's flag that sets the permission some other way above the ceiling (`names_widening`).
+    Widening { flag: String, ceiling: String },
 }
 
 impl Refusal {
     pub fn code(&self) -> &'static str {
         match self {
-            Refusal::Escalation { .. } | Refusal::Spawn => "caps_escalation_denied",
+            Refusal::Escalation { .. } | Refusal::Spawn | Refusal::Widening { .. } => {
+                "caps_escalation_denied"
+            }
             Refusal::Depth { .. } => "depth_limit",
             Refusal::Bypass { .. } => "caps_bypass_denied",
         }
@@ -181,6 +190,10 @@ impl std::fmt::Display for Refusal {
             Refusal::Bypass { flag, ceiling } => write!(
                 f,
                 "{code}: {flag} needs full access and your ceiling is {ceiling}; start it without that flag, with --permission {ceiling}"
+            ),
+            Refusal::Widening { flag, ceiling } => write!(
+                f,
+                "{code}: {flag} sets its own permission and your ceiling is {ceiling}; start it without that flag, with --permission {ceiling}"
             ),
         }
     }
@@ -326,6 +339,13 @@ pub fn clamp(
         && let Some(flag) = names_bypass(&ask.args)
     {
         return Err(Refusal::Bypass {
+            flag,
+            ceiling: name(permission).into(),
+        });
+    }
+    // A flag that sets the permission some other way (a settings file, a profile, a mode above this one).
+    if let Some(flag) = names_widening(ask.kind, permission, &ask.args) {
+        return Err(Refusal::Widening {
             flag,
             ceiling: name(permission).into(),
         });

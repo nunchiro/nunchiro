@@ -382,7 +382,7 @@ fn codex_capped_stated(user: &[String]) -> bool {
         })
 }
 /// Config keys that set approvals, the sandbox or its reach, or pick a profile that may set them.
-const CODEX_PERMISSION_KEYS: [&str; 8] = [
+pub(crate) const CODEX_PERMISSION_KEYS: [&str; 8] = [
     "approval_policy",
     "sandbox_mode",
     "approvals_reviewer",
@@ -392,29 +392,33 @@ const CODEX_PERMISSION_KEYS: [&str; 8] = [
     "permissions",
     "default_permissions",
 ];
-/// One `-c key=value` override names a Codex permission key, read as Codex reads it (as `bypass_override` in
+/// One `-c key=value` override names a Codex permission key (`names_codex_key`).
+fn names_permission_key(kv: &str) -> bool {
+    names_codex_key(kv, &CODEX_PERMISSION_KEYS)
+}
+/// One `-c key=value` override names one of `keys`, read as Codex reads it (as `bypass_override` in
 /// sessions/launch.rs): the key alone as TOML (dotted, quoted or escaped), and the whole override as TOML (inline tables
 /// and arrays of them). Fails closed: an override with no `=`, or a key that is no TOML key, may name anything.
-fn names_permission_key(kv: &str) -> bool {
-    fn in_value(value: &toml::Value) -> bool {
+pub(crate) fn names_codex_key(kv: &str, keys: &[&str]) -> bool {
+    fn in_value(value: &toml::Value, keys: &[&str]) -> bool {
         match value {
-            toml::Value::Table(t) => in_table(t),
-            toml::Value::Array(a) => a.iter().any(in_value),
+            toml::Value::Table(t) => in_table(t, keys),
+            toml::Value::Array(a) => a.iter().any(|v| in_value(v, keys)),
             _ => false,
         }
     }
-    fn in_table(table: &toml::Table) -> bool {
+    fn in_table(table: &toml::Table, keys: &[&str]) -> bool {
         table
             .iter()
-            .any(|(k, v)| CODEX_PERMISSION_KEYS.contains(&k.as_str()) || in_value(v))
+            .any(|(k, v)| keys.contains(&k.as_str()) || in_value(v, keys))
     }
     let Some((key, _)) = kv.split_once('=') else {
         return true;
     };
-    let Ok(keys) = format!("{key} = true").parse::<toml::Table>() else {
+    let Ok(named) = format!("{key} = true").parse::<toml::Table>() else {
         return true;
     };
-    in_table(&keys) || kv.parse::<toml::Table>().is_ok_and(|t| in_table(&t))
+    in_table(&named, keys) || kv.parse::<toml::Table>().is_ok_and(|t| in_table(&t, keys))
 }
 
 /// A start on a machine capped below Full access: the capped choice's arguments with Skip permissions out of Claude's

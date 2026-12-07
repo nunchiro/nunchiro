@@ -1,6 +1,6 @@
 //! K3 step 5, inside a session: a mode change passes the same ceiling as the start (`sessions/model_mode.rs` for
 //! Claude's cycle, `acp/client.rs` for an ACP mode option), so a child cannot widen itself after it starts.
-use super::{Refusal, name, rank, resolve};
+use super::{Refusal, ceiling, meet, name, rank, resolve};
 use crate::api::PermissionChoice;
 
 fn above(ceiling: PermissionChoice) -> Refusal {
@@ -56,14 +56,48 @@ pub fn check_acp_mode_option(
     Ok(asked)
 }
 
-/// An ACP config option that sets the permission or approval mode, by its id.
+/// An ACP config option that sets the permission, approval or sandbox mode, by its id in any case and with any `-`
+/// or `_` (`permissionMode`, `approval_policy`, `sandbox-mode`).
 pub fn is_acp_mode_config_id(config_id: &str) -> bool {
     matches!(
         config_id
             .trim()
             .to_ascii_lowercase()
-            .replace('_', "-")
+            .replace(['-', '_'], "")
             .as_str(),
-        "mode" | "permission-mode" | "approval-mode"
+        "mode"
+            | "permissionmode"
+            | "approvalmode"
+            | "runtimemode"
+            | "sandbox"
+            | "sandboxmode"
+            | "approvalpolicy"
+            | "permissions"
     )
+}
+
+/// The ceiling of a mode change inside a session the core or another session started: its place's, `Ask` when its
+/// launch or its seat is read-only, and never above its parent's mode (`parent`, `ran_choice`).
+pub fn session_ceiling(
+    seats: &str,
+    read_only: bool,
+    parent: Option<PermissionChoice>,
+) -> PermissionChoice {
+    if read_only {
+        return PermissionChoice::Ask;
+    }
+    let cap = ceiling(seats);
+    parent.map_or(cap, |p| meet(cap, p))
+}
+
+/// The choice a session's stored mode (`Session.ran_mode`) stands for: Claude's footer name or Codex's stored
+/// choice. None, or a name this build does not know, is `Ask` (fail closed).
+pub fn ran_choice(ran_mode: Option<&str>) -> PermissionChoice {
+    use PermissionChoice::*;
+    match ran_mode.map(str::trim) {
+        Some("accept edits") => AcceptEdits,
+        Some("auto") => Auto,
+        Some("bypass permissions" | "full-access") => FullAccess,
+        _ => Ask,
+    }
 }

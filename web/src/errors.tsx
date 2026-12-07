@@ -146,6 +146,8 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^(agent is not running|session is not running|the session ended)$/, 'err.session', 'err.session.todo'],
   [/^(Codex's input box is not on the screen|Claude is not at its prompt|agent is not at its composer)/, 'err.c.notReady'],
   [/^bypass permissions is turned off by Claude's settings/, 'err.c.bypassOff'],
+  // caps.rs Refusal (ORCH-2 K3): a mode change or a raw Shift+Tab above a session's ceiling.
+  [/^caps_escalation_denied: /, 'err.c.capsCeiling'],
   [/^(unknown model|unknown effort for this model|invalid model or effort|pick one of the agent's models)$/, 'err.c.modelUnknown'],
   [/^this (session was resumed meanwhile; it can no longer be undone|close can no longer be undone)$/, 'err.c.undoLate'],
   [/^Side chat is temporary; open a new side chat$/, 'err.c.sideChat'],

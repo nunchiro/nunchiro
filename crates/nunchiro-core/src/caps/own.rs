@@ -1,7 +1,9 @@
 //! K3 step 1: what `Own` means for one agent, read from its own configuration. Every doubt reads as `Ask` (fail closed):
 //! a layer that is there but cannot be read (a dangling link, a folder, a FIFO, over 1 MiB, not UTF-8, malformed), a
 //! value this build does not know, and a Codex profile, which may carry its own policy. The files are fixed names
-//! under the folders given; nothing in a file names another file to read.
+//! under the folders given; nothing in a file names another file to read. A Codex project layer is read only in a
+//! folder the user's `config.toml` trusts, as Codex reads it.
+use crate::agent_permission::ClaudeLimits;
 use crate::api::{AgentKind, PermissionChoice};
 use serde_json::Value;
 use std::{
@@ -45,15 +47,7 @@ pub(super) fn own_from(
             files.extend(config.map(|c| c.join("settings.json")));
             claude(&files)
         }
-        AgentKind::Codex => {
-            // The project's file before the user's: the first layer that sets a key decides it.
-            let mut files: Vec<PathBuf> = cwd
-                .map(|c| c.join(".codex/config.toml"))
-                .into_iter()
-                .collect();
-            files.extend(config.map(|c| c.join("config.toml")));
-            codex(&files)
-        }
+        AgentKind::Codex => codex_files(config, cwd).map_or(PermissionChoice::Ask, |f| codex(&f)),
         AgentKind::Acp | AgentKind::Shell => PermissionChoice::Ask,
     }
 }
@@ -76,9 +70,13 @@ fn layer(file: &Path) -> Result<Option<Vec<u8>>, ()> {
         .map_err(drop)
 }
 
-/// The highest layer that sets `permissions.defaultMode` decides.
+/// The highest layer that sets `permissions.defaultMode` decides, unless any layer turns that mode off
+/// (`disableBypassPermissionsMode`, `disableAutoMode`, as `agent_permission::claude_limits` reads them): then Claude
+/// does not start in it, and `Ask` is the safe reading.
 fn claude(files: &[PathBuf]) -> PermissionChoice {
     use PermissionChoice::*;
+    let says = |v: Option<&Value>| v.and_then(Value::as_str) == Some("disable");
+    let (mut mode, mut limits) = (None, ClaudeLimits::default());
     for file in files {
         let Ok(found) = layer(file) else {
             return Ask;
@@ -89,21 +87,68 @@ fn claude(files: &[PathBuf]) -> PermissionChoice {
         let Ok(settings) = serde_json::from_slice::<Value>(&bytes) else {
             return Ask;
         };
-        let mode = match settings.get("permissions") {
-            None | Some(Value::Null) => continue,
-            Some(Value::Object(p)) => p.get("defaultMode"),
+        let permissions = match settings.get("permissions") {
+            None | Some(Value::Null) => None,
+            Some(Value::Object(p)) => Some(p),
             Some(_) => return Ask,
         };
-        return match mode.map(|m| (m.is_null(), m.as_str())) {
-            None | Some((true, _)) => continue,
-            Some((_, Some("acceptEdits"))) => AcceptEdits,
-            Some((_, Some("auto"))) => Auto,
-            Some((_, Some("bypassPermissions"))) => FullAccess,
-            // "default", "manual", "plan", "dontAsk" and any value this build does not know.
-            Some(_) => Ask,
-        };
+        limits.bypass_disabled |=
+            says(permissions.and_then(|p| p.get("disableBypassPermissionsMode")));
+        limits.auto_disabled |= says(settings.get("disableAutoMode"))
+            || says(permissions.and_then(|p| p.get("disableAutoMode")));
+        if mode.is_none() {
+            mode = match permissions.and_then(|p| p.get("defaultMode")) {
+                None | Some(Value::Null) => None,
+                Some(m) => Some(match m.as_str() {
+                    Some("acceptEdits") => AcceptEdits,
+                    Some("auto") => Auto,
+                    Some("bypassPermissions") => FullAccess,
+                    // "default", "manual", "plan", "dontAsk" and any value this build does not know.
+                    _ => Ask,
+                }),
+            };
+        }
     }
-    Ask
+    match mode {
+        Some(FullAccess) if limits.bypass_disabled => Ask,
+        Some(Auto) if limits.auto_disabled => Ask,
+        mode => mode.unwrap_or(Ask),
+    }
+}
+
+/// Codex's layers, nearest first: the project's `.codex/config.toml` in `cwd` and each folder up to its git root, then
+/// the user's `config.toml`. As Codex (and `codex_sandbox::from_config`), the project layers count only in a folder
+/// that `config.toml` trusts; an untrusted repository's own file never decides. None on any doubt: `config.toml` there
+/// but unreadable or malformed, a trust level this build does not know, a folder there that does not resolve.
+fn codex_files(config: Option<&Path>, cwd: Option<&Path>) -> Option<Vec<PathBuf>> {
+    let top = config.map(|c| c.join("config.toml"));
+    let mut files = vec![];
+    if let (Some(top), Some(cwd)) = (&top, cwd) {
+        let table: toml::Table = match layer(top).ok()? {
+            None => toml::Table::new(),
+            Some(bytes) => String::from_utf8(bytes).ok()?.parse().ok()?,
+        };
+        // A folder that is not there holds no project layer; one that does not resolve otherwise is a doubt.
+        let cwd = match fs::canonicalize(cwd) {
+            Ok(cwd) => cwd,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Some(vec![top.clone()]),
+            Err(_) => return None,
+        };
+        let (root, main) = crate::codex_sandbox::git_roots(&cwd);
+        let trust =
+            crate::codex_sandbox::trust(&table, &cwd, root.as_deref(), main.as_deref()).ok()?;
+        if trust == Some(true) {
+            let stop = root.as_deref().unwrap_or(&cwd);
+            for dir in cwd.ancestors() {
+                files.push(dir.join(".codex/config.toml"));
+                if dir == stop {
+                    break;
+                }
+            }
+        }
+    }
+    files.extend(top);
+    Some(files)
 }
 
 /// Codex's approvals, sandbox and reviewer, each from the first layer that sets it.
@@ -145,9 +190,9 @@ fn codex(files: &[PathBuf]) -> PermissionChoice {
     let [approval, sandbox, reviewer] = keys.each_ref().map(Option::as_deref);
     match (approval, sandbox, reviewer) {
         (Some("never"), Some("danger-full-access"), _) => PermissionChoice::FullAccess,
-        (_, _, Some("agent")) | (Some("never"), Some("workspace-write"), _) => {
-            PermissionChoice::Auto
-        }
+        (Some("never"), Some("workspace-write"), _) => PermissionChoice::Auto,
+        // The reviewer approves for the seat, but a read-only sandbox still holds every write: no auto there.
+        (_, sandbox, Some("agent")) if sandbox != Some("read-only") => PermissionChoice::Auto,
         _ => PermissionChoice::Ask,
     }
 }

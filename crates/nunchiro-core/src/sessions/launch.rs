@@ -786,6 +786,11 @@ fn bypass_override(kv: &str) -> bool {
     let Some((key, value)) = kv.split_once('=') else {
         return false;
     };
+    // A key that is no TOML key fails closed: `split_once` may have cut inside a quoted key
+    // (`profiles."a=b".approval_policy=never`), which Codex reads whole.
+    if format!("{key} = true").parse::<toml::Table>().is_err() {
+        return true;
+    }
     let value = value.trim();
     let value = format!("v = {value}")
         .parse::<toml::Table>()

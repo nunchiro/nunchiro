@@ -497,3 +497,225 @@ fn the_depth_fence_reads_fails_closed_and_refuses() {
         "caps_escalation_denied: this seat starts no seats. Finish this work in this session."
     );
 }
+
+/// The refusal of a start of `kind` in a place of `seats` whose caller passed `args`, if any.
+fn refusal(kind: AgentKind, seats: &str, args: &[&str]) -> Option<String> {
+    let a = CapsAsk {
+        args: s(args),
+        ..CapsAsk::new(kind)
+    };
+    clamp(&Caps::owner(), &place(seats), &Limits::default(), &a)
+        .err()
+        .map(|e| e.to_string())
+}
+
+/// Audit O2-03 HIGH-1: below full access a Claude caller sets its mode no other way: no settings file or inline JSON
+/// (escaped or not), no setting sources, no allow list, no prompt tool, no `--bare`, no `dontAsk`, and no
+/// `--permission-mode` above the ceiling; Codex's `--approve-for-me` and agent reviewer above it neither.
+#[test]
+fn a_caller_cannot_widen_the_permission_another_way() {
+    let always: &[&[&str]] = &[
+        &["--settings", "/tmp/s.json"],
+        &[
+            "--settings",
+            r#"{"permissions":{"defaultMode":"bypassPermissions"}}"#,
+        ],
+        &["--settings=/tmp/s.json"],
+        &["--setting-sources", "user,project"],
+        &["--allowedTools", "Bash"],
+        &["--allowed-tools=Bash"],
+        &["--permission-prompt-tool", "mcp__x__approve"],
+        &["--bare"],
+        &["--permission-mode", "dontAsk"],
+        &["--permission-mode=dont-ask"],
+        &["--permission-mode", "superAdmin"],
+    ];
+    for seats in ["ask", "edits", "auto"] {
+        for args in always {
+            let e = refusal(AgentKind::Claude, seats, args);
+            assert!(
+                e.as_deref().is_some_and(|e| e.starts_with("caps_")),
+                "{seats} {args:?}: {e:?}"
+            );
+        }
+    }
+    let above: &[(AgentKind, &str, &[&str])] = &[
+        (AgentKind::Claude, "ask", &["--permission-mode", "auto"]),
+        (
+            AgentKind::Claude,
+            "ask",
+            &["--permission-mode", "acceptEdits"],
+        ),
+        (AgentKind::Claude, "ask", &["--PERMISSION-MODE", "\"auto\""]),
+        (AgentKind::Claude, "edits", &["--permission-mode=auto"]),
+        (AgentKind::Codex, "ask", &["--approve-for-me"]),
+        (AgentKind::Codex, "ask", &["-c", "approvals_reviewer=agent"]),
+        (
+            AgentKind::Codex,
+            "edits",
+            &["-c", "approvals_reviewer=\"agent\""],
+        ),
+    ];
+    for (kind, seats, args) in above {
+        let e = refusal(*kind, seats, args).unwrap_or_default();
+        assert!(
+            e.starts_with("caps_escalation_denied"),
+            "{kind:?} {seats} {args:?}: {e}"
+        );
+    }
+    assert_eq!(
+        refusal(AgentKind::Claude, "ask", &["--permission-mode", "auto"]).unwrap(),
+        "caps_escalation_denied: --permission-mode auto sets its own permission and your ceiling is ask; start it without that flag, with --permission ask"
+    );
+    let within: &[(AgentKind, &str, &[&str])] = &[
+        (AgentKind::Claude, "ask", &["--permission-mode", "plan"]),
+        (
+            AgentKind::Claude,
+            "edits",
+            &["--permission-mode", "acceptEdits"],
+        ),
+        (AgentKind::Claude, "auto", &["--permission-mode", "auto"]),
+        (
+            AgentKind::Claude,
+            "ask",
+            &["--disallowedTools", "Edit,Write", "--model", "opus"],
+        ),
+        (AgentKind::Codex, "auto", &["--approve-for-me"]),
+        (
+            AgentKind::Codex,
+            "auto",
+            &["-c", "approvals_reviewer=agent"],
+        ),
+        (
+            AgentKind::Codex,
+            "ask",
+            &["-c", "model=o3", "-C", "/tmp/work"],
+        ),
+        (AgentKind::Shell, "ask", &["--settings", "x"]),
+    ];
+    for (kind, seats, args) in within {
+        assert_eq!(
+            refusal(*kind, seats, args),
+            None,
+            "{kind:?} {seats} {args:?}"
+        );
+    }
+}
+
+/// Audit O2-03 HIGH-2: below full access a Codex caller picks no profile and names no permission key in a `-c`
+/// override; an override whose key does not read as TOML (a `=` inside a quoted key) fails closed. Claude's `-p` is
+/// its prompt and stays.
+#[test]
+fn a_codex_caller_picks_no_profile_and_overrides_no_permission_key() {
+    let refused: &[&[&str]] = &[
+        &["-p", "open"],
+        &["-popen"],
+        &["-p=open"],
+        &["--profile", "open"],
+        &["--profile=open"],
+        &["-c", "profiles.\"a=b\".approval_policy=never"],
+        &["-c", "profile=open"],
+        &["-c", "default_permissions=open"],
+        &["-c", "permissions.open.x=1"],
+        &["-c", "sandbox_permissions=[\"disk-full-write-access\"]"],
+        &["-c", "sandbox_workspace_write.writable_roots=[\"/\"]"],
+        &["-c", "approval_policy=on-request"],
+        &["--config=sandbox_mode=workspace-write"],
+        &["-c", "no-equals-sign"],
+    ];
+    for seats in ["ask", "auto"] {
+        for args in refused {
+            let e = refusal(AgentKind::Codex, seats, args).unwrap_or_default();
+            assert!(e.starts_with("caps_"), "{seats} {args:?}: {e}");
+        }
+    }
+    assert_eq!(refusal(AgentKind::Claude, "ask", &["-p", "hi"]), None);
+    assert_eq!(
+        refusal(AgentKind::Claude, "ask", &["-p", "open the profile"]),
+        None
+    );
+    // The split key is a bypass for every agent's built arguments too.
+    assert!(names_bypass(&s(&["-c", "profiles.\"a=b\".approval_policy=never"])).is_some());
+}
+
+/// Audit O2-03 HIGH-3: `strip_bypass` drops what `names_bypass` finds, in any case and in quotes, a flag with its value
+/// together, and nothing after it.
+#[test]
+fn strip_bypass_drops_a_two_word_bypass_in_any_spelling() {
+    let cases: &[(&[&str], &[&str])] = &[
+        (&["-a", "\"never\""], &[]),
+        (&["-a", "'never'", "--model", "o3"], &["--model", "o3"]),
+        (&["--ASK-FOR-APPROVAL", "never"], &[]),
+        (&["-C", "approval_policy=never"], &[]),
+        (&["-S", "Danger-Full-Access"], &[]),
+        (&["--Permission-Mode", "dontAsk"], &[]),
+        (
+            &[
+                "--PERMISSION-MODE",
+                "bypassPermissions",
+                "--disallowedTools",
+                "Edit,Write",
+            ],
+            &["--disallowedTools", "Edit,Write"],
+        ),
+        (
+            &["-a", "never extra", "--add-dir", "/x"],
+            &["--add-dir", "/x"],
+        ),
+        (&["\"--yolo\"", "--model", "o3"], &["--model", "o3"]),
+    ];
+    for (given, want) in cases {
+        assert!(names_bypass(&s(given)).is_some(), "{given:?}");
+        for p in [Own, Ask, AcceptEdits, Auto] {
+            let mut args = s(given);
+            strip_bypass(&mut args, p);
+            assert_eq!(args, s(want), "{p:?} {given:?}");
+            assert_eq!(names_bypass(&args), None, "{p:?} {given:?}: {args:?}");
+        }
+    }
+}
+
+/// Audit O2-03 MEDIUM-6: an ACP mode option is found by its id in camelCase too, and the sandbox and approval policy
+/// ids count.
+#[test]
+fn an_acp_mode_option_id_is_found_in_any_spelling() {
+    for id in [
+        "permissionMode",
+        "approvalMode",
+        "runtimeMode",
+        "sandboxMode",
+        "sandbox",
+        "approval_policy",
+        "approvalPolicy",
+        "Permissions",
+        "PERMISSION-MODE",
+    ] {
+        assert!(is_acp_mode_config_id(id), "{id}");
+    }
+    for id in ["model", "modelId", "thought_level", "reasoningEffort"] {
+        assert!(!is_acp_mode_config_id(id), "{id}");
+    }
+}
+
+/// Audit O2-03 MEDIUM-7: an in-session mode change of a read-only session is `Ask`, of a child at most its parent's.
+#[test]
+fn a_session_ceiling_meets_read_only_and_the_parent() {
+    assert_eq!(session_ceiling("auto", false, None), Auto);
+    assert_eq!(session_ceiling("auto", true, None), Ask);
+    assert_eq!(
+        session_ceiling("auto", false, Some(AcceptEdits)),
+        AcceptEdits
+    );
+    assert_eq!(
+        session_ceiling("edits", false, Some(FullAccess)),
+        AcceptEdits
+    );
+    assert_eq!(session_ceiling("auto", false, Some(Own)), Ask);
+    assert_eq!(ran_choice(Some("accept edits")), AcceptEdits);
+    assert_eq!(ran_choice(Some("auto")), Auto);
+    assert_eq!(ran_choice(Some("bypass permissions")), FullAccess);
+    assert_eq!(ran_choice(Some("full-access")), FullAccess);
+    for unknown in [None, Some("own"), Some("plan"), Some("something new")] {
+        assert_eq!(ran_choice(unknown), Ask, "{unknown:?}");
+    }
+}

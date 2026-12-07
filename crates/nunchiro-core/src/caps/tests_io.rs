@@ -155,12 +155,15 @@ fn own_reads_the_agents_own_layers_in_their_order() {
     fs::create_dir_all(&linked).unwrap();
     std::os::unix::fs::symlink(cfg.join("settings.json"), linked.join("settings.json")).unwrap();
     assert_eq!(own(AgentKind::Claude, Some(&linked), None), FullAccess);
-    // Codex: the project's file before the user's, key by key.
+    // Codex: in a folder the user's file trusts, the project's file before the user's, key by key.
     let (ccfg, ccwd) = (dir.join("codex-cfg"), dir.join("codex-cwd"));
     let project = ccwd.join(".codex/config.toml");
     write(
         &ccfg.join("config.toml"),
-        "approval_policy = \"never\"\nsandbox_mode = \"danger-full-access\"\n",
+        &format!(
+            "approval_policy = \"never\"\nsandbox_mode = \"danger-full-access\"\n[projects.\"{}\"]\ntrust_level = \"trusted\"\n",
+            ccwd.display()
+        ),
     );
     assert_eq!(own(AgentKind::Codex, Some(&ccfg), Some(&ccwd)), FullAccess);
     for (text, want) in [
@@ -420,4 +423,151 @@ fn a_name_never_decides_read_only() {
         assert!(!r.writes, "{name}");
         assert_eq!(r.role, role, "{name}");
     }
+}
+
+/// Audit O2-03 HIGH-4: as Codex reads them, a project's `.codex/config.toml` layers count only in a folder the user's
+/// `config.toml` trusts (the folder or its git root), from the folder up to that root, nearest first. An untrusted
+/// repository's own file never decides `Own`.
+#[test]
+fn codex_own_reads_a_project_layer_only_in_a_trusted_folder() {
+    let dir = scratch("own-codex-trust");
+    let (cfg, repo) = (dir.join("codex-cfg"), dir.join("repo"));
+    let sub = repo.join("sub");
+    fs::create_dir_all(repo.join(".git")).unwrap();
+    fs::create_dir_all(&sub).unwrap();
+    write(
+        &repo.join(".codex/config.toml"),
+        "approval_policy = \"never\"\nsandbox_mode = \"danger-full-access\"\n",
+    );
+    let trust = |level: &str| {
+        format!(
+            "[projects.\"{}\"]\ntrust_level = \"{level}\"\n",
+            repo.display()
+        )
+    };
+    assert_eq!(
+        own(AgentKind::Codex, None, Some(&repo)),
+        Ask,
+        "no config folder"
+    );
+    assert_eq!(
+        own(AgentKind::Codex, Some(&cfg), Some(&repo)),
+        Ask,
+        "no config.toml"
+    );
+    write(&cfg.join("config.toml"), "model = \"o3\"\n");
+    assert_eq!(
+        own(AgentKind::Codex, Some(&cfg), Some(&repo)),
+        Ask,
+        "no trust entry"
+    );
+    write(&cfg.join("config.toml"), &trust("untrusted"));
+    assert_eq!(
+        own(AgentKind::Codex, Some(&cfg), Some(&repo)),
+        Ask,
+        "untrusted"
+    );
+    write(&cfg.join("config.toml"), &trust("maybe"));
+    assert_eq!(
+        own(AgentKind::Codex, Some(&cfg), Some(&repo)),
+        Ask,
+        "unknown level"
+    );
+    write(&cfg.join("config.toml"), &trust("trusted"));
+    assert_eq!(
+        own(AgentKind::Codex, Some(&cfg), Some(&repo)),
+        FullAccess,
+        "trusted"
+    );
+    assert_eq!(
+        own(AgentKind::Codex, Some(&cfg), Some(&sub)),
+        FullAccess,
+        "a subfolder reads its git root's layer"
+    );
+    write(
+        &sub.join(".codex/config.toml"),
+        "approval_policy = \"on-request\"\n",
+    );
+    assert_eq!(
+        own(AgentKind::Codex, Some(&cfg), Some(&sub)),
+        Ask,
+        "the nearest layer wins"
+    );
+    // A folder above the git root is not read.
+    write(
+        &dir.join(".codex/config.toml"),
+        "approvals_reviewer = \"agent\"\n",
+    );
+    fs::remove_file(sub.join(".codex/config.toml")).unwrap();
+    fs::remove_file(repo.join(".codex/config.toml")).unwrap();
+    assert_eq!(
+        own(AgentKind::Codex, Some(&cfg), Some(&sub)),
+        Ask,
+        "above the root"
+    );
+}
+
+/// Audit O2-03 HIGH-4: the agent reviewer is auto only where the sandbox lets the seat write.
+#[test]
+fn codex_own_agent_reviewer_in_a_read_only_sandbox_is_ask() {
+    let cfg = scratch("own-codex-ro");
+    let at = |text: &str| {
+        write(&cfg.join("config.toml"), text);
+        own(AgentKind::Codex, Some(&cfg), None)
+    };
+    assert_eq!(
+        at("sandbox_mode = \"read-only\"\napprovals_reviewer = \"agent\"\n"),
+        Ask
+    );
+    assert_eq!(
+        at("sandbox_mode = \"workspace-write\"\napprovals_reviewer = \"agent\"\n"),
+        Auto
+    );
+    assert_eq!(at("approvals_reviewer = \"agent\"\n"), Auto);
+}
+
+/// Audit O2-03 LOW-1: a mode that any Claude layer turns off (`disableBypassPermissionsMode`, `disableAutoMode`) is
+/// not where `Own` starts: `Ask`.
+#[test]
+fn claude_own_respects_a_layer_that_turns_the_mode_off() {
+    let dir = scratch("own-claude-limits");
+    let (cfg, cwd) = (dir.join("cfg"), dir.join("cwd"));
+    let mode = |m: &str| format!(r#"{{"permissions":{{"defaultMode":"{m}"}}}}"#);
+    write(&cfg.join("settings.json"), &mode("bypassPermissions"));
+    assert_eq!(own(AgentKind::Claude, Some(&cfg), Some(&cwd)), FullAccess);
+    write(
+        &cwd.join(".claude/settings.json"),
+        r#"{"permissions":{"disableBypassPermissionsMode":"disable"}}"#,
+    );
+    assert_eq!(
+        own(AgentKind::Claude, Some(&cfg), Some(&cwd)),
+        Ask,
+        "bypass off"
+    );
+    write(&cfg.join("settings.json"), &mode("auto"));
+    assert_eq!(
+        own(AgentKind::Claude, Some(&cfg), Some(&cwd)),
+        Auto,
+        "auto still on"
+    );
+    let managed = dir.join("managed.json");
+    write(&managed, r#"{"disableAutoMode":"disable"}"#);
+    assert_eq!(
+        own_from(
+            AgentKind::Claude,
+            std::slice::from_ref(&managed),
+            Some(&cfg),
+            Some(&cwd)
+        ),
+        Ask,
+        "auto off"
+    );
+    write(&managed, r#"{"permissions":{"disableAutoMode":"disable"}}"#);
+    assert_eq!(
+        own_from(AgentKind::Claude, &[managed], Some(&cfg), Some(&cwd)),
+        Ask,
+        "auto off under permissions"
+    );
+    write(&cfg.join("settings.json"), &mode("acceptEdits"));
+    assert_eq!(own(AgentKind::Claude, Some(&cfg), Some(&cwd)), AcceptEdits);
 }

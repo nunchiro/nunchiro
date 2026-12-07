@@ -229,6 +229,22 @@
 .bcards > li {
   flex: none;
 }
+/* BRD-2: source card collapses when dragging within the same column/lane so the drop-slot placeholder replaces it without jump. */
+.bcards > li[data-drag-hidden='true'] {
+  display: none;
+}
+/* BRD-2: open card-height drop-slot placeholder and subtle neutral target column tint. */
+.bcell[data-drop-target='true'] {
+  background: color-mix(in srgb, var(--tint-1) 60%, var(--page));
+}
+.bdropslot {
+  flex: none;
+  box-sizing: border-box;
+  border: 1.5px dashed var(--faint);
+  border-radius: var(--r-8);
+  background: var(--tint-1);
+  pointer-events: none;
+}
 
 .badd {
   flex: none;

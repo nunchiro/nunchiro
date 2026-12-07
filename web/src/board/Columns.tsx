@@ -1,9 +1,10 @@
 // The board grid (V2.5-37, draft B): one header row of columns (title, needs-decision mark, count, proof badge), then a
 // swimlane per lane key with its progress bar and "n/m done", each lane a row of cells under the columns.
-import { Fragment, useState, type ReactNode } from 'react';
+import { Fragment, useRef, useState, type ReactNode } from 'react';
 import { columnTitle, keyOf, type Card, type Column } from './model';
 import type { T } from './Board';
 import { Archive, DoneDays } from './Archive';
+import { useActiveDrag, type ActiveDrag } from './drag';
 import { isDone, type Lane } from './tasks';
 import { cardCount } from './WatchGrid';
 import './columns.css';
@@ -68,8 +69,60 @@ const RAIL_PX = 40;
 const RAIL = `${RAIL_PX}px`;
 const FOLD_PATH = { open: 'M6.5 2l-3 3 3 3', shut: 'M3.5 2l3 3-3 3' };
 
+/** Renders a cell's card list with an open card-height drop-slot placeholder when targeted by an active drag. */
+function renderCellCards({
+  t,
+  cards,
+  col,
+  lane,
+  isDoneCol,
+  now,
+  drag,
+  cell,
+}: {
+  t: T;
+  cards: Card[];
+  col: Column;
+  lane: Lane | null;
+  isDoneCol: boolean;
+  now: number;
+  drag: ActiveDrag | null;
+  cell: (card: Card, column: Column, lane: Lane | null) => ReactNode;
+}) {
+  const laneKey = lane?.key ?? '';
+  const targetIndex = drag?.target && drag.target.column === col.id && drag.target.lane === laneKey ? drag.target.index : -1;
+  const isTarget = targetIndex >= 0;
+  // While a drop slot is open, the card is lifted off its origin cell (represented by `.bghost` + `.bdropslot`),
+  // avoiding dimmed low-contrast text and preventing layout jump in both source and target columns on drop.
+  const hideOrigin = !!drag?.target && drag.origin.column === col.id && drag.origin.lane === laneKey;
+  const slot = isTarget && drag ? <li key="__drop_slot__" className="bdropslot" data-drop-slot="true" aria-hidden="true" style={{ height: drag.height }} /> : null;
+  let visibleIndex = 0;
+  let slotPlaced = false;
+  const item = (card: Card) => {
+    const k = keyOf(card);
+    const hidden = hideOrigin && !!drag && k === drag.key;
+    const before = !!slot && !hidden && !slotPlaced && visibleIndex === targetIndex;
+    if (before) slotPlaced = true;
+    if (!hidden) visibleIndex += 1;
+    return (
+      <Fragment key={k}>
+        {before ? slot : null}
+        <li data-drag-hidden={hidden ? 'true' : undefined}>{cell(card, col, lane)}</li>
+      </Fragment>
+    );
+  };
+  return (
+    <>
+      {isDoneCol ? <DoneDays t={t} cards={cards} now={now} item={item} /> : cards.map(item)}
+      {slot && !slotPlaced ? slot : null}
+    </>
+  );
+}
+
 /** `archived`: the Archive's test (ticket 1066); those cards leave the Done cells but still count in a lane's "n/m done". */
 export function LaneGrid({ t, columns, lanes, counts, cell, onAdd, archived, now }: { t: T; columns: Column[]; lanes: Lane[]; counts: Map<string, number>; cell: (card: Card, column: Column, lane: Lane | null) => ReactNode; onAdd: (column: string) => void; archived: (card: Card) => boolean; now: number }) {
+  const colsRef = useRef<HTMLDivElement>(null);
+  const drag = useActiveDrag(colsRef);
   const [folded, setFolded] = useState<Set<string>>(new Set());
   const [todoShut, setTodoShut] = useState(loadTodoFold);
   const foldTodo = () => {
@@ -97,7 +150,7 @@ export function LaneGrid({ t, columns, lanes, counts, cell, onAdd, archived, now
   const track = `minmax(clamp(140px, ${share}, 240px), 280px)`;
   const widths = columns.map((c) => (shut(c) ? RAIL : track)).join(' ');
   return (
-    <div className="bcols" style={{ gridTemplateColumns: widths }}>
+    <div ref={colsRef} className="bcols" style={{ gridTemplateColumns: widths }}>
       {columns.map((col) => {
         const name = columnTitle(t, col);
         const icon = <ColIcon kind={columnIconKind(col)} />;
@@ -162,22 +215,21 @@ export function LaneGrid({ t, columns, lanes, counts, cell, onAdd, archived, now
               </div>
             )}
             {open &&
-              columns.map((col) =>
-                shut(col) ? (
-                  <div key={col.id} className="bcell" data-column={col.id} data-lane={lane?.key ?? ''} data-folded />
+              columns.map((col) => {
+                const laneKey = lane?.key ?? '';
+                const isTarget = !!drag?.target && drag.target.column === col.id && drag.target.lane === laneKey;
+                const cards = lane?.cards.filter((c) => c.column === col.id && !archived(c)) ?? [];
+                return shut(col) ? (
+                  <div key={col.id} className="bcell" data-column={col.id} data-lane={laneKey} data-folded />
                 ) : (
-                  <div key={col.id} className="bcell" data-column={col.id} data-lane={lane?.key ?? ''}>
+                  <div key={col.id} className="bcell" data-column={col.id} data-lane={laneKey} data-drop-target={isTarget ? 'true' : undefined}>
                     <ul className="bcards">
-                      {(() => {
-                        const cards = lane?.cards.filter((c) => c.column === col.id && !archived(c)) ?? [];
-                        const item = (card: Card) => <li key={keyOf(card)}>{cell(card, col, lane)}</li>;
-                        return done.has(col.id) ? <DoneDays t={t} cards={cards} now={now} item={item} /> : cards.map(item);
-                      })()}
+                      {renderCellCards({ t, cards, col, lane, isDoneCol: done.has(col.id), now, drag, cell })}
                     </ul>
                     {li === 0 && <button className="badd" onClick={() => onAdd(col.id)}>{t('board.col.add')}</button>}
                   </div>
-                ),
-              )}
+                );
+              })}
           </Fragment>
         );
       })}

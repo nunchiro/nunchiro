@@ -35,7 +35,7 @@
 192 crates/nunchiro-core/src/advance.rs::pass
 187 crates/nunchiro-core/src/team.rs::window
 186 crates/nunchiro-core/src/sessions/room.rs::room
-182 crates/nunchiro-core/src/ledger.rs::views
+182 crates/nunchiro-core/src/ledger/view.rs::views
 177 crates/nunchiro-core/src/holder/local.rs::spawn
 175 crates/nunchiro-core/src/session_context.rs::read
 169 app/src-tauri/src/browser/agent.rs::handle

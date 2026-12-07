@@ -13058,3 +13058,23 @@ fn t1190_a_yes_after_the_start_is_refused() {
     f.core.entries[&f.id].observer.screen.mark_started();
     t1190_refused(&mut f, &item);
 }
+
+/// ORCH-2 U4: a schedule's precheck is the owner's alone: no session sets or clears it.
+#[test]
+fn a_session_cannot_set_a_schedule_precheck() {
+    let f = unobserved("precheck-guard", &dialog_after(0));
+    let caller = crate::grants::Caller {
+        id: f.id.clone(),
+        project: f.home.clone(),
+    };
+    for command in ["true", ""] {
+        let ask = Request::SchedulePrecheck {
+            id: "x".into(),
+            command: command.into(),
+        };
+        assert_eq!(
+            f.core.check_agent(&caller, &ask).unwrap_err(),
+            "operation not granted"
+        );
+    }
+}

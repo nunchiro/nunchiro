@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 /// One process as launched: its pid, its process group, and its start time (microseconds since the epoch).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct ProcId {
     pub pid: u32,
     pub pgid: u32,

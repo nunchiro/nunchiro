@@ -122,7 +122,7 @@ impl Sessions {
         }
         Ok(Some(Reply::Ack))
     }
-    fn answer_inner(
+    pub(super) fn answer_inner(
         &mut self,
         id: &str,
         answer: queue::Answer,

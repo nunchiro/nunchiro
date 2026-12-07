@@ -17,6 +17,25 @@ pub(crate) struct Who {
     pub name: String,
 }
 
+/// Who a task request comes from: a caller (`None`: the owner), or a policy acting for a place (ORCH-2 §4), whose
+/// `Who` the policy built with the place coordinator's authority (`policy::run::who`).
+pub(crate) enum By<'a> {
+    Caller(Option<&'a crate::grants::Caller>),
+    Policy(Box<Who>),
+}
+impl By<'_> {
+    pub(crate) fn who(
+        self,
+        sessions: &crate::sessions::Sessions,
+        project: Option<&std::path::Path>,
+    ) -> Result<Who, String> {
+        match self {
+            By::Caller(caller) => sessions.task_caller(caller, project),
+            By::Policy(who) => Ok(*who),
+        }
+    }
+}
+
 /// `Request::Task`, as its fields.
 pub(crate) struct Ask {
     pub operation: String,
@@ -149,13 +168,13 @@ pub(crate) fn dispatch(
                 return Err("--request is only supported on task new and task settle".into());
             }
             if super::item_ops::ITEM_OPS.contains(&ask.operation.as_str()) {
-                return super::item_ops::serve_item_op(registry, caller, ask);
+                return super::item_ops::serve_item_op(registry, By::Caller(caller), ask);
             }
             // Mockup m5 F4: a one-writer refusal of a staffing step is said in the task's room too.
             let named = matches!(ask.operation.as_str(), "staff" | "assign" | "attach")
                 .then(|| ask.id.clone())
                 .flatten();
-            let r = serve(registry, caller, ask);
+            let r = serve(registry, By::Caller(caller), ask);
             if let (Err(e), Some(id)) = (&r, named)
                 && writer_refusal(e)
                 && let Ok(mut sessions) = registry.lock()
@@ -193,7 +212,7 @@ pub(crate) fn dispatch(
 /// each seat does now.
 pub(crate) fn serve(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,
-    caller: Option<&crate::grants::Caller>,
+    caller: By<'_>,
     ask: Ask,
 ) -> crate::api::Response {
     let lock = || {
@@ -206,7 +225,7 @@ pub(crate) fn serve(
         let sessions = lock()?;
         (
             sessions.home().to_path_buf(),
-            sessions.task_caller(caller, ask.project.as_deref())?,
+            caller.who(&sessions, ask.project.as_deref())?,
         )
     };
     let ledger = Ledger::open(&home);

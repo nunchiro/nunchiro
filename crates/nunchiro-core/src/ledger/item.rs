@@ -129,6 +129,13 @@ pub struct Task {
     /// True once this item has ever held a seat, worktree, or PR link, locking it into derived-status mode (§3.3).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ever_code: bool,
+    /// What each policy row did on this item (`policy::Tally`): its count, the last episode, whether its limit was
+    /// reported. The core's own record.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub policy: Vec<crate::policy::Tally>,
+    /// U6: the writer the policy stopped, until its replacement starts or the owner hears it did not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replacing: Option<crate::policy::PendingReplace>,
 }
 
 impl Task {
@@ -821,6 +828,13 @@ pub struct Place {
     /// Proof requirement for agent closes: `claim` (default) or `core` (`Receipt { by: Core }` required; §3.5).
     #[serde(default = "claim", skip_serializing_if = "is_claim")]
     pub proof: String,
+    /// The owner's `[[policy]]` rows in force (`policy.rs`); empty: the profile's bundle. Written only from Settings or
+    /// a playbook edit the owner said yes to (K2).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub policy: Vec<crate::policy::Rule>,
+    /// Optional U3 tool-permission timeout override in minutes for the `unattended` profile (`[unattended]`; §4.2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deny_after_min: Option<u32>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -837,6 +851,11 @@ pub(super) struct Stored {
     /// Durable wakes committed atomically with item mutations; drained on delivery and surviving restart (K10; §3.1).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) owed: Vec<OwedWake>,
+    /// ORCH-2 §4.3 (Phase 2): the places of this file were marked `classic` once (`Ledger::read`). Every file with a
+    /// place, a task or a hosted mark this build writes has it, so a place the owner later sets to `interactive` (no
+    /// profile) is never marked again. A file with none of them has nothing to mark and is written without it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) classic_migrated: bool,
 }
 
 /// A task as a reader gets it: the record, and what the core worked out now.

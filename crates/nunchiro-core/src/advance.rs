@@ -533,6 +533,8 @@ pub(crate) fn spawn(
                 }
                 // ORCH-2 O2-05 (Phase 0b): the item watch beside this pass, journalling `would_alert` only.
                 crate::liveness::shadow::pass(&registry, &home, now);
+                // ORCH-2 O2-09: the places a policy drives (unattended, or the owner's own rows), and U3.
+                crate::policy::run::pass(&registry, &home, now);
                 // Not part of auto-advance: a lead hears what a landing freed in every place (typed into its box where
                 // auto-advance is on, in the room elsewhere).
                 release(&registry, &home);
@@ -548,9 +550,13 @@ fn watched(ledger: &Ledger) -> Result<Vec<Task>, String> {
         .filter(|t| t.closed.is_none() && t.lead.is_some())
         .collect();
     let places: BTreeSet<PathBuf> = tasks.iter().map(|t| t.place.clone()).collect();
+    // A place a policy drives (`policy::drives`) is the policy pass's, never this module's too.
     let auto: BTreeSet<PathBuf> = places
         .into_iter()
-        .filter(|p| ledger.place(p).auto)
+        .filter(|p| {
+            let rules = ledger.place(p);
+            rules.auto && !crate::policy::drives(&rules)
+        })
         .collect();
     Ok(tasks
         .into_iter()

@@ -182,6 +182,7 @@ pub(crate) fn op_review(
             folder: folder.clone(),
             brief: brief.clone(),
             now,
+            caller: who.session.clone(),
         },
     );
     let session = match first {
@@ -204,6 +205,7 @@ pub(crate) fn op_review(
                     folder,
                     brief,
                     now,
+                    caller: who.session.clone(),
                 },
             )?
         }
@@ -223,6 +225,8 @@ struct ReviewLaunch {
     folder: Option<PathBuf>,
     brief: String,
     now: u64,
+    /// The session the review is started for (`Who::session`): the reviewer starts as that session's own start would.
+    caller: Option<String>,
 }
 
 fn check_safety_limit(
@@ -347,17 +351,29 @@ fn launch_review_seat(
         resume: None,
         account: spec.account,
     };
+    let asker = if spec.caller.is_some() {
+        crate::plugins::Asker::Agent
+    } else {
+        crate::plugins::Asker::Owner
+    };
+    crate::plugins::check_start(home, asker, &start)?;
     let launch = {
-        let sessions = registry
+        let mut sessions = registry
             .lock()
             .map_err(|_| "session registry unavailable".to_string())?;
-        sessions.launch(start).with_folder(spec.folder.clone())
+        let caller = review_caller(&mut sessions, task, spec.caller.as_deref());
+        sessions
+            .launch_as(caller.as_ref(), start, false)?
+            .with_folder(spec.folder.clone())
     };
     let mut prepared = launch.prepare()?;
     let (session, known) = {
         let mut sessions = registry
             .lock()
             .map_err(|_| "session registry unavailable".to_string())?;
+        let all = ledger.list()?;
+        let live = |s: &str| sessions.seat_now(s).live;
+        crate::ledger::under_limit(&all, &task.place, &live, &|l: &str| sessions.seat_of(l))?;
         let session = sessions.start(&prepared)?;
         prepared.committed = true;
         let _ = sessions.seated(&session.id, spec.level);
@@ -377,18 +393,42 @@ fn launch_review_seat(
         let known = sessions.seat_bot(&session.id);
         (session, known)
     };
-    record_review_seat(
+    if let Err(e) = record_review_seat(
         ledger,
         task,
         &session,
         spec.folder.as_deref(),
         known,
         spec.now,
-    )?;
+    ) {
+        if let Ok(mut sessions) = registry.lock() {
+            let _ = sessions.close(&session.id, false, false);
+        }
+        return Err(e);
+    }
     if let Ok(mut sessions) = registry.lock() {
         let _ = sessions.core_line(&session.id, spec.brief);
     }
     Ok(session)
+}
+
+/// SF-9: who a reviewer starts for, so its start carries that session's token origin, Home lock and design hold
+/// (`Sessions::launch_as`): a session caller itself; the policy (`policy:<place>`, the coordinator's authority) as the
+/// place coordinator's live session (or `task.lead`'s live session); the owner (or a policy with neither running) as nobody.
+pub(super) fn review_caller(
+    sessions: &mut crate::sessions::Sessions,
+    task: &Task,
+    caller: Option<&str>,
+) -> Option<crate::grants::Caller> {
+    let id = match caller? {
+        policy if policy.starts_with("policy:") => sessions
+            .coordinator_key(&task.place)
+            .and_then(|k| sessions.seat_of(&k))
+            .or_else(|| task.lead.as_deref().and_then(|l| sessions.seat_of(l)))?,
+        session => session.to_string(),
+    };
+    let project = sessions.session_of(&id).ok()?.project;
+    Some(crate::grants::Caller { id, project })
 }
 
 fn record_review_seat(

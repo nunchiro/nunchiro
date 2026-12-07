@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 /// Task operations handled directly by this module (never bloated into `ops::serve`).
 pub(crate) const ITEM_OPS: &[&str] = &[
     "settle", "wait", "resume", "ask", "answer", "link", "unlink", "take", "hand", "profile",
-    "review", "prove",
+    "review", "prove", "policy",
 ];
 
 /// Additive M2 parameters carried on `Request::Task.item` (§3.7).
@@ -239,7 +239,7 @@ pub fn parse_ref_link(spec: &str) -> Result<Link, String> {
 /// Dispatches M2 Work Item operations (`ITEM_OPS`), off the registry lock.
 pub(crate) fn serve_item_op(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,
-    caller: Option<&crate::grants::Caller>,
+    caller: super::ops::By<'_>,
     ask: TaskAsk,
 ) -> crate::api::Response {
     let now = crate::queue::now_ms();
@@ -249,7 +249,7 @@ pub(crate) fn serve_item_op(
             .map_err(|_| "session registry unavailable".to_string())?;
         (
             sessions.home().to_path_buf(),
-            sessions.task_caller(caller, ask.project.as_deref())?,
+            caller.who(&sessions, ask.project.as_deref())?,
         )
     };
     let ledger = Ledger::open(&home);
@@ -264,6 +264,7 @@ pub(crate) fn serve_item_op(
         "take" => op_take(registry, &home, &ledger, &who, &ask, now),
         "hand" => op_hand(registry, &home, &ledger, &who, &ask, now),
         "profile" => op_profile(&ledger, &who, &ask),
+        "policy" => op_policy(&ledger, &who, &ask),
         "review" => super::review::op_review(registry, &home, &who, &ask, now),
         "prove" => super::close::op_prove(registry, &home, &ledger, &who, &ask, now),
         _ => Err("unknown task operation".into()),
@@ -618,11 +619,26 @@ fn wake_target(
     caller_session: Option<&str>,
 ) -> Option<String> {
     let sessions = registry.lock().ok()?;
+    let target = lead_seat(&sessions, task)?;
+    (caller_session != Some(target.as_str())).then_some(target)
+}
+
+/// The seat that hears a task's news: its place's coordinator, else its lead (their live session when one runs).
+fn lead_seat(sessions: &crate::sessions::Sessions, task: &Task) -> Option<String> {
     let key = sessions
         .coordinator_key(&task.place)
         .or_else(|| task.lead.clone())?;
-    let target = sessions.seat_of(&key).unwrap_or(key);
-    (caller_session != Some(target.as_str())).then_some(target)
+    Some(sessions.seat_of(&key).unwrap_or(key))
+}
+
+/// SF-3: who hears the owner's answer to an ask: its asker, but an ask the policy raised (`policy:<place>`, no
+/// session) goes to the task's lead seat (`lead`, read before the ledger write), or to no one.
+pub(super) fn answer_wake_to(by: &str, lead: Option<&String>) -> Option<String> {
+    match by {
+        "user" => None,
+        by if by.starts_with("policy:") => lead.cloned(),
+        by => Some(by.to_string()),
+    }
 }
 
 fn op_wait(
@@ -729,6 +745,7 @@ fn op_answer(
     if answer.is_empty() {
         return Err("an answer requires non-empty text".into());
     }
+    let lead = wake_target(registry, &task, None);
     let updated = ledger.change_task_with_wakes(&task.id, |t, owed| {
         let Some(open) = t.ask.as_ref() else {
             return Err(format!("item_changed: task {} has no open ask", t.id));
@@ -742,10 +759,10 @@ fn op_answer(
         let open = t.ask.take().unwrap();
         t.updated = now;
         t.bump_seq();
-        if open.by != "user" {
+        if let Some(to) = answer_wake_to(&open.by, lead.as_ref()) {
             owed.push(OwedWake {
                 id: format!("answer-{}-{}", t.id, open.id),
-                to: open.by,
+                to,
                 line: format!("Owner answered ask {} on task {}: {answer}", open.id, t.id),
                 at: now,
             });
@@ -1070,12 +1087,7 @@ fn op_profile(ledger: &Ledger, who: &Who, ask: &TaskAsk) -> crate::api::Response
         .place
         .as_deref()
         .ok_or("name the project with --project")?;
-    let val = ask.text.trim();
-    let stored = match val {
-        "interactive" => None,
-        "unattended" | "classic" => Some(val.to_string()),
-        _ => return Err("profile must be interactive, unattended, or classic".into()),
-    };
+    let stored = crate::policy::Profile::parse(&ask.text)?.stored();
     let now_is = ledger.set_rule(place, |p| {
         p.profile = stored;
         Ok(())
@@ -1084,6 +1096,24 @@ fn op_profile(ledger: &Ledger, who: &Who, ask: &TaskAsk) -> crate::api::Response
     Ok(crate::api::Reply::Tasks {
         tasks: vec![],
         place: Some(now_is),
+    })
+}
+
+/// `task policy list [--project DIR]`: the profile and the rows in force at one place, or at every place with stored
+/// rules. The owner's alone, as every rule of a place.
+fn op_policy(ledger: &Ledger, who: &Who, ask: &TaskAsk) -> crate::api::Response {
+    if who.session.is_some() {
+        return Err(RULES_USER_ONLY.into());
+    }
+    if ask.text.trim() != "list" {
+        return Err("policy takes list: nunchiro task policy list [--project DIR]".into());
+    }
+    let places = match &who.place {
+        Some(p) => vec![(p.clone(), ledger.try_place(p)?)],
+        None => ledger.places()?,
+    };
+    Ok(crate::api::Reply::Text {
+        text: crate::policy::run::listing(&places),
     })
 }
 
@@ -1117,6 +1147,11 @@ pub(crate) fn answer_item_ask(
     let now = crate::queue::now_ms();
     let ledger = Ledger::open(sessions.home());
     let answer_clean = redact::redact_secrets(&reply_text).trim().to_string();
+    let lead = ledger
+        .list()?
+        .into_iter()
+        .find(|t| t.id == task)
+        .and_then(|t| lead_seat(sessions, &t));
     let updated = ledger.change_task_with_wakes(&task, |t, owed| {
         if let Some(open) = &t.ask
             && open.id == ask_id
@@ -1124,10 +1159,10 @@ pub(crate) fn answer_item_ask(
             let open = t.ask.take().unwrap();
             t.updated = now;
             t.bump_seq();
-            if open.by != "user" {
+            if let Some(to) = answer_wake_to(&open.by, lead.as_ref()) {
                 owed.push(OwedWake {
                     id: format!("answer-{}-{}", t.id, open.id),
-                    to: open.by,
+                    to,
                     line: format!(
                         "Owner answered ask {} on task {}: {answer_clean}",
                         open.id, t.id

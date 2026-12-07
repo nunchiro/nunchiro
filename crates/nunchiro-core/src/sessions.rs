@@ -61,6 +61,7 @@ use send::{hand_edits, typed_error};
 mod settings;
 mod spawn;
 mod start;
+mod unattended; // ORCH-2 U3 and the policy pass's registry reads
 mod worktrees;
 pub(crate) use answer::*;
 use close::*;
@@ -1174,14 +1175,8 @@ impl Sessions {
                 self.schedules.shown().map(|schedules| Reply::Schedules { schedules })
             }
             // Ticket 993
-            Request::SchedulePause { id, paused } => {
-                self.schedules.pause(&id, paused, crate::queue::now_ms(), &crate::usage::local_offset)?;
-                if paused {
-                    self.drop_failed_card(&id);
-                }
-                self.schedules_changed();
-                self.schedules.shown().map(|schedules| Reply::Schedules { schedules })
-            }
+            Request::SchedulePause { id, paused } => self.schedule_pause(&id, paused),
+            Request::SchedulePrecheck { id, command } => self.schedule_precheck(&id, &command), // ORCH-2 U4
             // The run starts a session off the registry lock (`schedule::run_now`; server.rs, http/mod.rs).
             Request::ScheduleRunNow { .. } => Err("run now runs off the registry lock".into()),
             // A proposal is a lead's ask for the owner's card; the owner needs none.

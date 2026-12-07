@@ -450,6 +450,30 @@ impl Sessions {
         };
         self.queue.ask_owner(&card_key, ask).map(|_| ())
     }
+    /// Ticket 993: the owner switches a schedule off or on.
+    pub(super) fn schedule_pause(&mut self, id: &str, paused: bool) -> Response {
+        self.schedules.pause(
+            id,
+            paused,
+            crate::queue::now_ms(),
+            &crate::usage::local_offset,
+        )?;
+        if paused {
+            self.drop_failed_card(id);
+        }
+        self.schedules_changed();
+        self.schedules
+            .shown()
+            .map(|schedules| Reply::Schedules { schedules })
+    }
+    /// ORCH-2 U4: the owner's precheck of a schedule; owner only, as every schedule change.
+    pub(super) fn schedule_precheck(&mut self, id: &str, command: &str) -> Response {
+        self.schedules.set_precheck(id, command)?;
+        self.schedules_changed();
+        self.schedules
+            .shown()
+            .map(|schedules| Reply::Schedules { schedules })
+    }
     pub(super) fn drop_failed_card(&mut self, entry: &str) {
         self.drop_failed_cards(|id| id == entry);
     }

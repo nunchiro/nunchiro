@@ -17,6 +17,7 @@ pub fn is_m2_op(op: &str) -> bool {
             | "take"
             | "hand"
             | "profile"
+            | "policy"
             | "review"
             | "prove"
     )
@@ -132,11 +133,7 @@ pub fn parse_m2_task(args: &[String]) -> Result<(Request, bool), String> {
                 return Err("hand requires --to <seat>|<teammate>|new".into());
             }
         }
-        "profile" => {
-            p.text = plain
-                .next()
-                .ok_or("profile requires interactive, unattended, or classic")?;
-        }
+        "profile" | "policy" => p.text = place_word(op, plain.next())?,
         _ => return Err("unknown task operation".into()),
     }
     if plain.next().is_some() {
@@ -168,6 +165,15 @@ pub fn parse_m2_task(args: &[String]) -> Result<(Request, bool), String> {
         },
         p.json,
     ))
+}
+
+/// The one word of `task profile <profile>` and `task policy list`.
+fn place_word(op: &str, word: Option<String>) -> Result<String, String> {
+    if op == "profile" {
+        return word.ok_or_else(|| "profile requires interactive, unattended, or classic".into());
+    }
+    word.filter(|w| w == "list")
+        .ok_or_else(|| "policy takes list: nunchiro task policy list [--project DIR]".into())
 }
 
 fn parse_review_kind(raw: &str, params: &mut ItemParams) -> Result<(), String> {

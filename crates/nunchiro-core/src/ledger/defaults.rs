@@ -59,6 +59,8 @@ impl Default for Place {
             profile: None,
             failover: vec![],
             proof: claim(),
+            policy: vec![],
+            deny_after_min: None,
         }
     }
 }

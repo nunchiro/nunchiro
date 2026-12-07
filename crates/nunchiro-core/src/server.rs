@@ -643,6 +643,7 @@ pub(crate) fn remote_from_owner(
             | Request::ScheduleRemove { .. }
             | Request::ScheduleRunNow { .. } // ticket 993
             | Request::SchedulePause { .. }
+            | Request::SchedulePrecheck { .. } // ORCH-2 U4
             | Request::SchedulePropose { .. }
             | Request::ScheduleChange { .. }
             | Request::BotOffer { .. } | Request::TriggerPropose { .. } // made on this Mac, by its owner's yes
@@ -1824,7 +1825,9 @@ fn connection(
                     nudged = Some(nudge);
                     Ok(Reply::HookDecision { decision })
                 }
-                None => reply,
+                // ORCH-2 U2: a writer's turn end with changed tracked files, under a `turn_end_clean` row, is held.
+                None => crate::policy::gate::on_stop(home, registry, &me, &event)
+                    .map_or(reply, |d| Ok(Reply::HookDecision { decision: Some(d) })),
             };
         }
         // v1b-02: only the durable append moves; success still precedes the existing Ack.

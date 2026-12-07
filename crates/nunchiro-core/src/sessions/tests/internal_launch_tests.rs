@@ -449,7 +449,7 @@ const SITES: &[(&str, &str, Site)] = &[
     ),
     (
         "ledger/review.rs",
-        r#"sessions.launch(start).with_folder(spec.folder.clone())"#,
+        r#".launch_as(caller.as_ref(), start, false)?"#,
         In(READ_ONLY_SEAT),
     ),
     (
@@ -461,6 +461,15 @@ const SITES: &[(&str, &str, Site)] = &[
         "machines.rs",
         r#".launch_as(Some(caller), session, true)?"#,
         Own("a start forwarded from another Mac: checked there"),
+    ),
+    (
+        "policy/act.rs",
+        r#".launch_as(caller.as_ref(), start, false)?"#,
+        // U6's replacement writer: the lead's own start when it runs, else the core's builder seat (as a hand seat).
+        In(StaffedSeat {
+            writes: true,
+            edits: false,
+        }),
     ),
     (
         "schedule/mod.rs",

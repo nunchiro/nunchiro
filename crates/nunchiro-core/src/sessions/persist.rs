@@ -347,6 +347,20 @@ impl Sessions {
             limit_resumes: BTreeMap::new(), // ticket 372
             events: Default::default(),
         };
+        // ORCH-2 U4 (K8), before any event is observed or any schedule follows a run: a scheduled run's end is
+        // unknown when its session did not come back and either has no row, was running when the last core saved, or
+        // is gone with no exit seen (`Resumable`). A row saved running then read `Exited` was never seen to end.
+        let rows = &sessions.entries;
+        let unknown = |s: &str| {
+            !kept.contains(s)
+                && (live.contains_key(s)
+                    || rows
+                        .get(s)
+                        .is_none_or(|e| e.meta.state == SessionState::Resumable))
+        };
+        if crate::policy::run::startup(&mut sessions.schedules, &unknown) {
+            sessions.schedules_changed();
+        }
         // Ticket 990: the stored parent links, so a lead still hears its workers after a core restart.
         sessions.restore_parents();
         // Ticket 1073 round 4: once per home, the conversations of sessions closed before ran.json existed (before

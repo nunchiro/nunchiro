@@ -219,7 +219,7 @@ impl Sessions {
             | Request::ScheduleAdd { .. }
             | Request::ScheduleRemove { .. }
             | Request::ScheduleRunNow { .. } // ticket 993
-            | Request::SchedulePause { .. }
+            | Request::SchedulePause { .. } | Request::SchedulePrecheck { .. } // ORCH-2 U4: the precheck too
             // V2-1b r3 (S1): only the owner makes the core exit and leave its holders without a core for anyone to
             // attach. `stop` stays a session's (v1a-23, OWNERC D'): it ends every holder with the core.
             | Request::Exit
@@ -653,7 +653,7 @@ impl Sessions {
     /// K4 (§3.4): checks per-checkout writer exclusivity using precomputed off-lock checkout keys.
     /// MF-2: a checkout whose key cannot be read refuses the writer (`checkout_unresolved`), but in Home and for a Home
     /// seat (a plain folder by design); a resume is checked without the runs it continues.
-    fn check_launch_checkout(
+    pub(crate) fn check_launch_checkout(
         &mut self,
         all: &[crate::ledger::Task],
         launch: &Launch,

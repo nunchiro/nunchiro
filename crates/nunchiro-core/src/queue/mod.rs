@@ -42,7 +42,7 @@ pub mod risk; // V2-8e
 mod screen;
 mod seen;
 mod session_scope; // ticket 1030
-pub use hooks::{HOLD_MS, SESSION_ALLOW};
+pub use hooks::{ELICITATION, HOLD_MS, SESSION_ALLOW};
 use once::once_per_place;
 use owner::OWNER_KINDS;
 pub use owner::OwnerAsk;
@@ -1363,10 +1363,6 @@ impl Queue {
                         .iter()
                         .find(|i| i.hook_event_id.as_deref() == Some(event))
                     {
-                        self.tools.insert(
-                            item.id.clone(),
-                            p["tool_name"].as_str().unwrap_or("").into(),
-                        );
                         match p["permission_suggestions"].as_array() {
                             Some(all) if !all.is_empty() => {
                                 let tool = p["tool_name"].as_str().unwrap_or("").to_string();
@@ -1380,6 +1376,7 @@ impl Queue {
                         }
                     }
                 }
+                self.stamp_tool(id, p);
             }
             "PreToolUse" if QUESTION_TOOLS.contains(&p["tool_name"].as_str().unwrap_or("")) => {
                 self.upsert(
@@ -1606,19 +1603,10 @@ impl Queue {
                 || (source == "screen" && item.kind != kind)
                 || (hook.is_some() && item.hook_event_id.is_some() && hook != item.hook_event_id)
             {
-                let asked = (source == "screen" && asked_on_screen(&kind, &item.text, &text))
-                    .then(|| item.text.clone());
-                item.id = store::new_id()?;
-                item.screen_text = None;
-                item.hook_event_id = None;
-                item.sources.clear();
-                item.choices.clear();
-                item.kind = kind.clone();
-                item.text = asked.unwrap_or_else(|| text.clone());
+                hooks::reset_replaced_item(item, agent, source, &kind, &text, now)?;
                 if stacks {
                     stacked.insert(item.id.clone()); // v1b-30
                 }
-                item.observed_at = now;
             }
             item.sources.insert(source.into());
             item.actionable = true;
@@ -1805,7 +1793,14 @@ impl Queue {
     }
     /// V2-4a: a request an ACP agent made of a person (`session/request_permission`, an elicitation), one item each,
     /// whether or not a prompt is in flight; its id is the answer's key. Scope `acp`, so a turn's end never drops it.
-    pub fn acp_ask(&mut self, id: &str, kind: Kind, text: String) -> Result<String, String> {
+    /// The request's own marks (`tool`, `outward`) stay on the stored item, so a restart keeps them (U3, K1).
+    pub fn acp_ask_with(
+        &mut self,
+        id: &str,
+        kind: Kind,
+        text: String,
+        (tool, outward): (Option<String>, Option<String>),
+    ) -> Result<String, String> {
         let item = store::new_id()?;
         let now = now_ms();
         let key = item.clone();
@@ -1835,8 +1830,8 @@ impl Queue {
                 deny_note: false,
                 allow_always: None,
                 allow_scope: None,
-                tool: None,
-                outward: None,
+                tool,
+                outward,
             });
             s.attention.waiting = true;
             Ok(())

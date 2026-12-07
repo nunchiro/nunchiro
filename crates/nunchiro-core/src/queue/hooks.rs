@@ -4,6 +4,10 @@ use super::*;
 /// Ticket 1030: the label of a hook item's session allow when the screen shows no option 2 to name it.
 pub const SESSION_ALLOW: &str = "Yes, allow for this session";
 
+/// The stored `tool` mark of an ACP elicitation (a question or a sign-in the agent asks a person): never a tool
+/// permission U3 may deny (K1). Not an MCP name, so the window shows no tool for it.
+pub const ELICITATION: &str = "acp:elicitation";
+
 /// Ticket 991 B3: see `Queue::hold_hook`.
 /// Look 11-17 v4f Home S2-8: 30 minutes. A Write card answered after the 5 minutes this was before went through the
 /// screen, whose proof fails for a long body, and was refused. The hook names its own request, so the card answers
@@ -12,7 +16,85 @@ pub const SESSION_ALLOW: &str = "Yes, allow for this session";
 pub const HOLD_MS: u64 = 1_800_000;
 const HOLDS: usize = 8;
 
+/// Whether a screen frame still shows the same hooked MCP tool (`mcp__<server>__<op>`), both zero-arg
+/// (`<server> - <op> (MCP)`) and argument-bearing (`<server> - <op>(<args...>) (MCP)`), even when a narrow
+/// terminal wraps across lines or draws box gutters (`│`).
+fn same_mcp_on_screen(tool: Option<&str>, text: &str) -> bool {
+    let Some((server, op)) = tool
+        .and_then(|t| t.strip_prefix("mcp__"))
+        .and_then(|rest| rest.split_once("__"))
+    else {
+        return false;
+    };
+    let compact: String = text
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '\u{2502}')
+        .collect();
+    let prefix = format!("{server}-{op}(");
+    compact.find(&prefix).is_some_and(|at| {
+        let rest = &compact[at + prefix.len()..];
+        rest.starts_with("MCP)") || rest.contains("(MCP)")
+    })
+}
+
+/// R2-SF-1 / R3-MF-2: resets an in-place superseded `Decision` slot, retaining persisted `tool`/`outward` marks only
+/// when re-proving the same hooked prompt on screen (including live windowless and post-restart wrapped MCP prompts).
+pub(super) fn reset_replaced_item(
+    item: &mut Decision,
+    agent: crate::api::AgentKind,
+    source: &str,
+    kind: &Kind,
+    text: &str,
+    now: u64,
+) -> Result<(), String> {
+    let asked = (source == "screen" && super::asked_on_screen(kind, &item.text, text))
+        .then(|| item.text.clone());
+    let keep_marks = source == "screen"
+        && *kind == Kind::Permission
+        && ((item.sources.contains("hook") && super::own_request(agent, text, &item.text))
+            || same_mcp_on_screen(item.tool.as_deref(), text));
+    if !keep_marks {
+        (item.tool, item.outward) = (None, None);
+    }
+    item.id = store::new_id()?;
+    item.screen_text = None;
+    item.hook_event_id = None;
+    item.sources.clear();
+    item.choices.clear();
+    item.kind = kind.clone();
+    item.text = asked.unwrap_or_else(|| text.to_string());
+    item.observed_at = now;
+    Ok(())
+}
+
 impl Queue {
+    /// `acp_ask_with` with no marks.
+    pub fn acp_ask(&mut self, id: &str, kind: Kind, text: String) -> Result<String, String> {
+        self.acp_ask_with(id, kind, text, (None, None))
+    }
+    /// The hook's tool for the item its `PermissionRequest` made: in memory (`tools`, v1b-32 r2), and on the stored
+    /// item as an MCP name only (as the card shows it) with its outward kind, since `tools` is memory only and a
+    /// restart must not make an outward call read as an ordinary prompt (U3, K1).
+    pub(super) fn stamp_tool(&mut self, id: &str, p: &Value) {
+        let Some(event) = p["nunchiro_event_id"].as_str() else {
+            return;
+        };
+        let tool = p["tool_name"].as_str().unwrap_or("");
+        let input = p.get("tool_input").unwrap_or(&Value::Null);
+        let outward = crate::outward::kind(tool, input).map(|k| k.name().to_string());
+        let Some(s) = self.disk.sessions.get_mut(id) else {
+            return;
+        };
+        if let Some(item) = s
+            .items
+            .iter_mut()
+            .find(|i| i.hook_event_id.as_deref() == Some(event))
+        {
+            self.tools.insert(item.id.clone(), tool.into());
+            item.tool = tool.starts_with("mcp__").then(|| tool.to_string());
+            item.outward = outward;
+        }
+    }
     pub fn connect(&mut self, now: u64) {
         self.client_until = now + 3000;
     }
@@ -138,7 +220,12 @@ impl Queue {
         }
         let acp = item.sources.contains("acp");
         let tool = self.tools.get(&item.id).filter(|t| !t.is_empty() && !acp);
-        item.tool = tool.filter(|t| t.starts_with("mcp__")).cloned();
+        // The stored marks (`stamp_tool`, `acp_ask_with`) outlive the memory-only `tools`: an outward mark is never lost.
+        let (kept_tool, kept_outward) = (item.tool.take(), item.outward.take());
+        item.tool = tool
+            .filter(|t| t.starts_with("mcp__"))
+            .cloned()
+            .or(kept_tool);
         // A Codex approval prompt is known from the screen only (no hook), so it stays risky: the agent writes the
         // command, and a command can draw rows that read as a harmless prompt (Codex look, wave 10).
         // Look v31 a S2-1: a locked seat's call of a tool on the lock's read list (the owner's mail and calendar; its
@@ -151,7 +238,8 @@ impl Queue {
             true => crate::outward::kind("Bash", &json!({"command": item.text})),
             false => tool.and_then(|t| crate::outward::kind(t, &input)),
         }
-        .map(|k| k.name().to_string());
+        .map(|k| k.name().to_string())
+        .or(kept_outward);
         // Ticket 1130 S1: an outward call is never one "allow always" may cover.
         item.risky = item.outward.is_some()
             || (!read && risk::risky(tool.map(String::as_str), &item.text, cwd));

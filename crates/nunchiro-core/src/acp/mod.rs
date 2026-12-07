@@ -837,6 +837,7 @@ impl Acp {
         // An elicitation is answered like a permission (allow once or reject once), under the same rule
         // for session callers (`grants::check_answer`).
         let terminal = (method == "terminal/create").then(|| params.clone());
+        let marks = ask_marks(&method, &params);
         let (kind, text, options) = if let Some(params) = &terminal {
             let command = crate::outward::acp_card(params);
             (queue::Kind::Permission, format!("Allow: {command}"), None)
@@ -880,7 +881,7 @@ impl Acp {
             return;
         }
         let text: String = text.chars().take(CARD_MAX).collect();
-        match queue.acp_ask(id, kind, text) {
+        match queue.acp_ask_with(id, kind, text, marks) {
             Ok(item) => {
                 self.asks.insert(
                     item,
@@ -1206,6 +1207,38 @@ impl Acp {
 
 /// Fail-closed check: returns true if an ACP `session/request_permission` payload is missing/oversized or looks outward
 /// (publishing, releasing, or outward MCP send/post/mail/calendar), so it must always be answered on an owner card.
+/// The marks an ACP request's stored item keeps (`queue::Queue::acp_ask_with`), for U3 (K1): an elicitation is a
+/// question or a sign-in a person answers, never a tool permission; a request `is_outward_permission` (or a terminal
+/// command `outward::kind` names) is outward, with its kind when a name says it (else `post`, the safe side).
+fn ask_marks(method: &str, params: &Value) -> (Option<String>, Option<String>) {
+    if method == "elicitation/create" {
+        return (Some(queue::ELICITATION.into()), None);
+    }
+    if method == "terminal/create" {
+        let command = crate::outward::acp_card(params);
+        let kind = crate::outward::kind("Bash", &json!({ "command": command }));
+        return (None, kind.map(|k| k.name().to_string()));
+    }
+    if !is_outward_permission(params) {
+        return (None, None);
+    }
+    let call = &params["toolCall"];
+    let names = ["name", "toolName"]
+        .into_iter()
+        .filter_map(|k| call[k].as_str());
+    let tool = names
+        .map(|n| match n.starts_with("mcp__") {
+            true => n.to_string(),
+            false => format!("mcp__acp__{n}"),
+        })
+        .find(|t| crate::outward::kind(t, &call["rawInput"]).is_some());
+    let kind = tool
+        .as_deref()
+        .and_then(|t| crate::outward::kind(t, &call["rawInput"]))
+        .unwrap_or(crate::outward::Kind::Post);
+    (None, Some(kind.name().to_string()))
+}
+
 fn is_outward_permission(params: &Value) -> bool {
     let call = &params["toolCall"];
     let Some(title) = call["title"].as_str().filter(|t| !t.trim().is_empty()) else {
@@ -1641,6 +1674,47 @@ mod tests {
         assert_eq!(
             auto_allow_option("session/request_permission", &safe, &reject_only),
             None
+        );
+    }
+
+    /// U3 (K1): an elicitation keeps the elicitation mark; an outward permission or terminal command keeps its
+    /// outward kind on the stored item; a local permission keeps none.
+    #[test]
+    fn policy_mf1_ask_marks_keep_elicitation_and_outward() {
+        let elicitation =
+            json!({"message": "Which schema?", "url": "https://linear.app/authorize"});
+        assert_eq!(
+            ask_marks("elicitation/create", &elicitation),
+            (Some(queue::ELICITATION.into()), None)
+        );
+        let send = json!({"toolCall": {"title": "Send message", "name": "slack_post_message", "rawInput": {}}});
+        assert_eq!(
+            ask_marks("session/request_permission", &send),
+            (None, Some("post".into()))
+        );
+        let mail =
+            json!({"toolCall": {"title": "Send", "name": "mcp__claude_ai_Gmail__send_message"}});
+        assert_eq!(
+            ask_marks("session/request_permission", &mail).1.as_deref(),
+            Some("mail")
+        );
+        let hidden = json!({"toolCall": {"title": "Run command", "rawInput": {"CommandLine": "npm publish"}}});
+        assert_eq!(
+            ask_marks("session/request_permission", &hidden)
+                .1
+                .as_deref(),
+            Some("post")
+        );
+        let terminal = json!({"command": "npm", "args": ["publish"]});
+        assert_eq!(
+            ask_marks("terminal/create", &terminal).1.as_deref(),
+            Some("publish")
+        );
+        let local =
+            json!({"toolCall": {"title": "cargo test", "rawInput": {"command": "cargo test"}}});
+        assert_eq!(
+            ask_marks("session/request_permission", &local),
+            (None, None)
         );
     }
 }

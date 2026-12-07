@@ -124,6 +124,190 @@ fn t1130_outward_card_names_its_kind() {
     }
     fs::remove_dir_all(home).unwrap();
 }
+/// U3 (K1): a hooked outward call and an ACP request keep their marks on disk: after a restart (a new `Queue` on
+/// the same file, `tools` empty) the annotated copy still names the outward kind, and an elicitation keeps its mark.
+#[test]
+fn policy_mf1_outward_and_elicitation_marks_survive_a_restart() {
+    let (home, mut q) = queue("mf1");
+    let ask = serde_json::json!({"tool_name": "mcp__claude_ai_Gmail__send_message", "tool_use_id": "ev", "tool_input": {"to": ["a@example.org"]}, "nunchiro_event_id": "ev"});
+    q.observe("s", "PermissionRequest", &ask, "hook", 10)
+        .unwrap();
+    q.register("a", AgentKind::Acp, 1).unwrap();
+    let post = q
+        .acp_ask_with(
+            "a",
+            Kind::Permission,
+            "Allow: Send message".into(),
+            (None, Some("post".into())),
+        )
+        .unwrap();
+    let asked = q
+        .acp_ask_with(
+            "a",
+            Kind::Permission,
+            "Which schema?".into(),
+            (Some(ELICITATION.into()), None),
+        )
+        .unwrap();
+    drop(q);
+    let q = Queue::open(&home).unwrap();
+    let annotated = |pick: &dyn Fn(&Decision) -> bool| {
+        let mut item = q.items().into_iter().find(|i| pick(i)).unwrap();
+        q.annotate(&mut item, &home, false);
+        item
+    };
+    // A restart clears the hook id (`open`): the item is found by its source.
+    let hooked = annotated(&|i| i.sources.contains("hook"));
+    assert_eq!(hooked.outward.as_deref(), Some("mail"));
+    assert_eq!(
+        hooked.tool.as_deref(),
+        Some("mcp__claude_ai_Gmail__send_message")
+    );
+    assert_eq!(
+        annotated(&|i| i.id == post).outward.as_deref(),
+        Some("post")
+    );
+    assert_eq!(
+        annotated(&|i| i.id == asked).tool.as_deref(),
+        Some(ELICITATION)
+    );
+    fs::remove_dir_all(home).unwrap();
+}
+
+/// R2-SF-1 / R3-MF-2 / R3-MF-3: in-place slot reuse preserves `tool`/`outward` marks while the same hooked MCP prompt
+/// stays on screen (live windowless, redrawn, and post-restart), and clears them when a different prompt takes the slot.
+#[test]
+fn policy_r2_sf1_slot_reuse_clears_stale_outward_marks_on_new_prompt() {
+    let (home, mut q) = queue("r2-sf1");
+    let ask = serde_json::json!({
+        "tool_name": "mcp__claude_ai_Gmail__send_message",
+        "tool_use_id": "ev1",
+        "tool_input": {"to": ["a@example.org"]},
+        "nunchiro_event_id": "ev1"
+    });
+    q.observe("s", "PermissionRequest", &ask, "hook", 10)
+        .unwrap();
+    let id1 = q.items()[0].id.clone();
+    assert_eq!(q.decision(&id1).unwrap().outward.as_deref(), Some("mail"));
+    // 1. Live windowless wrapped screen frame for the SAME outward MCP prompt keeps marks across reset_replaced_item.
+    q.upsert(
+        "s",
+        "main",
+        Kind::Permission,
+        "● claude_ai_Gmail - send_message\n  (MCP)\nDo you want to proceed?".into(),
+        vec![],
+        Evidence {
+            source: "screen",
+            at: 15,
+            hook: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(q.items().len(), 1);
+    let kept1 = q.items().into_iter().find(|i| i.session_id == "s").unwrap();
+    assert_ne!(kept1.id, id1, "reset_replaced_item must run in-place");
+    assert_eq!(
+        kept1.tool.as_deref(),
+        Some("mcp__claude_ai_Gmail__send_message")
+    );
+    assert_eq!(kept1.outward.as_deref(), Some("mail"));
+    // 2. A subsequent box-gutter redraw with multi-line wrapped arguments still preserves marks.
+    q.upsert(
+        "s",
+        "main",
+        Kind::Permission,
+        "│ Tool use │\n│   claude_ai_Gmail - send_message(to: [\"a@example.org\"], │\n│   body: \"hello\") (MCP) │\n│ Do you want to proceed? │".into(),
+        vec![],
+        Evidence {
+            source: "screen",
+            at: 18,
+            hook: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(q.items().len(), 1);
+    let kept2 = q.items().into_iter().find(|i| i.session_id == "s").unwrap();
+    assert_ne!(kept2.id, kept1.id);
+    assert_eq!(
+        kept2.tool.as_deref(),
+        Some("mcp__claude_ai_Gmail__send_message")
+    );
+    assert_eq!(kept2.outward.as_deref(), Some("mail"));
+    // 3. Reusing the SAME non-empty "main" slot for a different local prompt clears stale outward marks.
+    q.upsert(
+        "s",
+        "main",
+        Kind::Permission,
+        "Allow Bash: cargo test".into(),
+        vec![],
+        Evidence {
+            source: "screen",
+            at: 20,
+            hook: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(q.items().len(), 1);
+    let item2 = q.items().into_iter().find(|i| i.session_id == "s").unwrap();
+    assert_ne!(item2.id, kept2.id);
+    assert_eq!(item2.tool, None, "new prompt must clear stale outward tool");
+    assert_eq!(
+        item2.outward, None,
+        "new prompt must clear stale outward mark"
+    );
+    fs::remove_dir_all(home).unwrap();
+    // 4. Post-restart reconciliation (Queue::open) preserves marks for argument-bearing wrapped MCP, clears for another.
+    let (home2, mut q2) = queue("r2-sf1-reopen");
+    q2.observe("s", "PermissionRequest", &ask, "hook", 25)
+        .unwrap();
+    let mut reopened = Queue::open(&home2).unwrap();
+    reopened
+        .upsert(
+            "s",
+            "main",
+            Kind::Permission,
+            "Tool use\n  claude_ai_Gmail - send_message(to: [\"a@example.org\"],\n  body: \"hello\") (MCP)\nDo you want to proceed?".into(),
+            vec![],
+            Evidence {
+                source: "screen",
+                at: 25,
+                hook: None,
+            },
+        )
+        .unwrap();
+    let s2 = reopened
+        .items()
+        .into_iter()
+        .find(|i| i.session_id == "s")
+        .unwrap();
+    assert_eq!(
+        s2.tool.as_deref(),
+        Some("mcp__claude_ai_Gmail__send_message")
+    );
+    assert_eq!(s2.outward.as_deref(), Some("mail"));
+    reopened
+        .upsert(
+            "s",
+            "main",
+            Kind::Permission,
+            "Tool use\n  fs - write_file(file_path: \"/p/a.txt\",\n  content: \"hi\") (MCP)\nDo you want to proceed?".into(),
+            vec![],
+            Evidence {
+                source: "screen",
+                at: 25,
+                hook: None,
+            },
+        )
+        .unwrap();
+    let s2_other = reopened
+        .items()
+        .into_iter()
+        .find(|i| i.session_id == "s")
+        .unwrap();
+    assert_eq!(s2_other.tool, None);
+    assert_eq!(s2_other.outward, None);
+    fs::remove_dir_all(home2).unwrap();
+}
 #[test]
 fn n1_question_keeps_its_words_through_redraws() {
     let (home, mut q) = queue("n1");

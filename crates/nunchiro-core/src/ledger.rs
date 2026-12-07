@@ -31,6 +31,7 @@ mod staff; // a place's defaults and their serde helpers
 pub use defaults::{SAFETY_LIMIT, TURN_BUDGETS};
 mod view;
 mod writers; // one writer per task and the hidden safety limit
+pub(crate) use ops::Ask as TaskAsk; // a policy builds its requests as a lead's CLI call
 pub(crate) use ops::*;
 use staff::known_account;
 pub use writers::{CheckoutKey, checkout_conflicts, checkout_key};
@@ -84,7 +85,7 @@ const LINE_MAX: usize = 300;
 const NOTE_MAX: usize = 4000;
 /// What the user told a task's seats directly: the newest are kept.
 const TOLD_KEPT: usize = 50;
-const SEATS_KEPT: usize = 40;
+pub(crate) const SEATS_KEPT: usize = 40;
 /// The merge card shows at most two lessons: a third pushes the oldest out.
 pub const LEARNED_KEPT: usize = 2;
 /// Maximum pending durable owed wakes kept in `ledger.json` (oldest dropped on overflow).
@@ -139,17 +140,29 @@ impl Ledger {
                     places: Default::default(),
                     hosted: Default::default(),
                     owed: vec![],
+                    classic_migrated: true,
                 });
             }
             Err(e) => return Err(format!("ledger.json: {e}")),
         };
-        let stored: Stored =
+        let mut stored: Stored =
             serde_json::from_slice(&bytes).map_err(|e| format!("ledger.json: {e}"))?;
         if stored.version != 1 {
             return Err(format!(
                 "ledger.json has version {}, this build reads 1",
                 stored.version
             ));
+        }
+        if !stored.classic_migrated {
+            // SF-5: before profiles a place was stored only once the owner changed one of its rules; a place with
+            // the default rules lived only in its tasks and hosted marks. Each is seeded (default rules) so it is
+            // marked too, and the next write keeps it.
+            let seen = stored.tasks.iter().map(|t| &t.place).chain(&stored.hosted);
+            for place in seen.cloned().collect::<Vec<_>>() {
+                stored.places.entry(place).or_default();
+            }
+            coordinate::mark_classic(&mut stored.places);
+            stored.classic_migrated = true;
         }
         Ok(stored)
     }
@@ -284,6 +297,10 @@ impl Ledger {
                 over -= drop as usize;
                 !drop
             });
+            // ORCH-2 Phase 2: the marker goes with the first place, task or hosted mark (SF-5: a task's place is a
+            // place too), so an empty file stays as it was written and no file this build wrote is migrated again.
+            stored.classic_migrated =
+                !stored.places.is_empty() || !stored.tasks.is_empty() || !stored.hosted.is_empty();
             // Never a file its own reader refuses: closed tasks go, oldest first (board-manual first), until it fits.
             let mut bytes = serde_json::to_vec_pretty(&stored).map_err(|e| e.to_string())?;
             while bytes.len() as u64 > FILE_MAX {
@@ -1472,6 +1489,8 @@ fn build_new_task(
         request_id: req_id.map(Into::into),
         history: vec![],
         ever_code: false,
+        policy: vec![],
+        replacing: None,
     };
     if let Some(link) = ref_link {
         let _ = task.add_link(link)?;

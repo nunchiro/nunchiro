@@ -24,6 +24,7 @@ nunchiro task unlink <id> <n> (removes the nth link from the item)\n\
 nunchiro task take <id> (the user's alone: takes workspace custody of the item)\n\
 nunchiro task hand <id> --to <seat>|<teammate>|new (the user's alone: hands workspace custody to an agent)\n\
 nunchiro task profile interactive|unattended|classic --project DIR (the user's alone: sets the place's orchestration profile)\n\
+nunchiro task policy list [--project DIR] (the user's alone: each place's profile and the policy rows in force)\n\
 nunchiro task prove <id> (runs the place judge in the sandbox at the current revision and stores a core proof receipt)\n\
 nunchiro task pass [\"<note>\"] [--task <id>] | changes \"<what to change>\" [--task <id>]\n\
 nunchiro task learn \"<a lesson in one line>\" [--cites <file>] [--task <id>]\n\

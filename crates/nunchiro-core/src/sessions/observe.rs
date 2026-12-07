@@ -43,6 +43,16 @@ impl Sessions {
             .collect();
         // Ticket 993: a schedule's last result follows its session, only on a change of that session's state.
         for (id, before, state) in self.events.observe(rows) {
+            // ORCH-2 U4: an end the core observed lifts a system pause waiting on this run; the owner's switch stays.
+            if crate::policy::run::observed_end(before, state) {
+                let receipt = crate::schedule::TerminalReceipt {
+                    session: id.clone(),
+                    by: crate::ledger::ReceiptBy::Core,
+                };
+                if self.schedules.lift_unknown(&receipt).unwrap_or(0) > 0 {
+                    self.schedules_changed();
+                }
+            }
             if !self.schedules.follow(&id, before, state) {
                 continue;
             }

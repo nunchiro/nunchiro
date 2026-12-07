@@ -1447,6 +1447,98 @@ fn codex_box_is_the_bottom_block_only() {
         assert_eq!(codex(screen), None, "{screen:?}");
     }
 }
+
+#[test]
+fn codex_0174_ruled_box_and_thread_title_footer() {
+    let codex = |s: &str| composer(s, AgentKind::Codex);
+    let r = "─".repeat(80);
+    // Real Codex 0.174.0 idle, early-startup, typed, wrapped, blank-row-in-box, and thread-title footers.
+    for (screen, expected, full) in [
+        (
+            format!(
+                "{r}\n› Ask Codex to do anything\n{r}\n  GPT-5.6-Luna low · ~/p\n  ← for agents · ? for shortcuts"
+            ),
+            "",
+            "",
+        ),
+        (
+            format!("{r}\n› Ask Codex to do anything\n{r}\n  ? for shortcuts"),
+            "",
+            "",
+        ),
+        (
+            format!("{r}\n› reply ok #1\n{r}\n  GPT-5.6-Luna low · ~/p"),
+            "reply ok #1",
+            "reply ok #1",
+        ),
+        (
+            format!(
+                "{r}\n› line one\n  line two\n{r}\n  GPT-5.6-Luna low · ~/p\n  ⚠ 2 warnings · f2 to view"
+            ),
+            "line one",
+            "line one line two",
+        ),
+        (
+            format!("{r}\n› line one\n\n  line two\n{r}\n  GPT-5.6-Luna low · ~/p"),
+            "line one",
+            "line one  line two",
+        ),
+        (
+            format!(
+                "{r}\n› Ask Codex to do anything\n{r}\n  GPT-5.6-Luna low · ~/p · reply ok #1\n  ← for agents · ? for shortcuts"
+            ),
+            "",
+            "",
+        ),
+        // Unframed Codex 0.161.0 box sitting right below a markdown rule in the transcript.
+        (
+            format!("{r}\n› hi\n\n  GPT-6.1-Sol default · ~/p\n  ? for shortcuts"),
+            "hi",
+            "hi",
+        ),
+    ] {
+        assert_eq!(codex(&screen).as_deref(), Some(expected), "{screen:?}");
+        assert_eq!(
+            box_text(&screen, AgentKind::Codex).as_deref(),
+            Some(full),
+            "{screen:?}"
+        );
+    }
+    // Fail closed on dialogs / mismatched rules / choice rows.
+    for screen in [
+        format!("{r}\n› hi\n{r}\n  Press enter to confirm"),
+        format!("{r}\n› hi\n{r}\n  GPT-5.6-Luna low · ~/p\n  › 1. Yes"),
+        format!("{r}\n› 1. Yes\n{r}\n  GPT-5.6-Luna low · ~/p"),
+        format!(
+            "{r}\n› hi\n{r}\n  GPT-5.6-Luna low · ~/p\n  ← for agents · ? for shortcuts\n  extra"
+        ),
+    ] {
+        assert_eq!(codex(&screen), None, "{screen:?}");
+    }
+    // under_box ignores quoted permission text in the transcript above a Codex 0.174.0 box with a thread title.
+    let quoted = format!(
+        "• Would you like to run ls?\r\n  1. Yes\r\n  2. No\r\n\r\n{r}\r\n› Ask Codex to do anything\r\n{r}\r\n  GPT-5.6-Luna low · ~/p · reply ok #1\r\n  ← for agents · ? for shortcuts\r\n"
+    );
+    let mut s = waiting::screen::Screen::new(120, 30);
+    s.started = true.into();
+    s.feed(quoted.as_bytes());
+    assert!(
+        s.detect(AgentKind::Codex).is_none(),
+        "quoted transcript above 0.174 box must not raise a card"
+    );
+
+    // Rate-limit dialog drawn above a Codex 0.174.0 ruled composer still raises a Question card.
+    let rate_limit = format!(
+        "─ Worked for 7s • 5:02 AM\r\n\r\n  Approaching rate limits\r\n  Switch to gpt-6-luna?\r\n\r\n› 1. Switch to gpt-6-luna\r\n  2. Keep current model\r\n\r\n  enter select · esc back\r\n\r\n{r}\r\n› Ask Codex to do anything\r\n{r}\r\n  GPT-5.6-Luna low · ~/p\r\n  ← for agents · ? for shortcuts\r\n"
+    );
+    s.reset();
+    s.started = true.into();
+    s.feed(rate_limit.as_bytes());
+    let d = s
+        .detect(AgentKind::Codex)
+        .expect("rate-limit dialog above 0.174 box must raise a card");
+    assert_eq!(d.kind, queue::Kind::Question);
+}
 // v1b-21: stop cancels queued sends without finish_send; their act hashes go with them.
 #[test]
 fn stop_drops_act_hashes_of_canceled_sends() {

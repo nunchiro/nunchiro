@@ -747,23 +747,38 @@ fn conversation(kind: AgentKind, text: &str) -> Option<String> {
     )
 }
 
-/// Codex's composer by its shape (Codex 0.161.0), in `rows` (the screen without its blank rows at the end): the `›`
-/// row at `at`, no numbered option; indented rows of its text; one blank row; then one or two indented footer rows
-/// to the end of the screen, the first `<model> <effort> · <cwd>`. Gives that first footer row. One reading for
-/// both that need it: `sessions::screen::composer` (where a send is typed) and `under_box` (what is no dialog). A
-/// `›` row of any other shape is a dialog's own: its text field, its notes row, its cursor.
-pub(crate) fn codex_box<'a>(rows: &[&'a str], at: usize) -> Option<&'a str> {
+/// Codex's composer by its shape (Codex 0.161.0 unframed blank-row separator or 0.174.0+ matching `─` rules), in
+/// `rows` (the screen without its blank rows at the end): the `›` row at `at`, no numbered option; its text rows; the
+/// closing rule (or blank row); then one or two indented footer rows to the end of the screen, the first
+/// `<model> <effort> · <cwd>` (or `? for shortcuts` inside a ruled box before the model row draws). Gives
+/// `(inner_rows, footer[0])`. One reading for `sessions::screen::{composer, box_text}` and `under_box`.
+pub(crate) fn codex_box<'a>(rows: &[&'a str], at: usize) -> Option<(usize, &'a str)> {
     let below = rows.get(at + 1..)?;
-    let inner = below.iter().take_while(|r| r.starts_with("  ")).count();
+    let rule = |r: &str| !r.is_empty() && r.chars().all(|c| c == '\u{2500}');
+    let framed = at > 0
+        && rule(rows[at - 1])
+        && below
+            .iter()
+            .find(|r| !r.starts_with("  ") && !r.is_empty())
+            .is_some_and(|r| *r == rows[at - 1]);
+    let inner = below
+        .iter()
+        .take_while(|r| r.starts_with("  ") || framed && r.is_empty())
+        .count();
+    let closed = if framed {
+        below.get(inner) == Some(&rows[at - 1])
+    } else {
+        below.get(inner).is_some_and(|r| r.is_empty())
+    };
     let footer = below.get(inner + 1..)?;
     (choice_row(rows[at]).is_none()
-        && below[inner].is_empty()
+        && closed
         && (1..=2).contains(&footer.len())
         && footer
             .iter()
             .all(|r| r.starts_with("  ") && !r.trim().is_empty())
-        && footer[0].contains(" \u{b7} "))
-    .then(|| footer[0])
+        && (footer[0].contains(" \u{b7} ") || framed && footer[0].trim() == "? for shortcuts"))
+        .then(|| (inner, footer[0]))
 }
 
 /// A dialog takes the place of the agent's input box, at the bottom of the conversation. So with the box on the
@@ -803,9 +818,11 @@ fn under_box(kind: AgentKind, text: &str) -> &str {
     } else {
         let lines: Vec<&str> = rows.iter().map(|(_, l)| *l).collect();
         let end = lines.iter().rposition(|l| !l.trim().is_empty());
-        codex_box(&lines[..=end.unwrap_or(input)], input).is_some_and(|footer| {
-            let cwd = footer.rsplit(" \u{b7} ").next().unwrap_or_default();
-            cwd.trim_start().starts_with(['~', '/'])
+        codex_box(&lines[..=end.unwrap_or(input)], input).is_some_and(|(_, footer)| {
+            footer
+                .split(" \u{b7} ")
+                .skip(1)
+                .any(|part| part.trim_start().starts_with(['~', '/']))
         })
     };
     let below = &rows[input + 1..];

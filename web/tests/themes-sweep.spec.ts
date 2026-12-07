@@ -628,7 +628,8 @@ test('552 board: card editor and widget editor', { tag: '@shots' }, async ({ app
   boardSeed(core, [{ id: 'c1', title: 'Write the release notes', column: 'todo' }]);
   await openBoard(app, core);
   const board = app.locator('.board');
-  await cardOf(app, 'Write the release notes').locator('.btt').click();
+  await cardOf(app, 'Write the release notes').locator('.bmain').click();
+  await app.getByRole('complementary', { name: 'Card detail' }).getByRole('button', { name: 'Edit card' }).click();
   await expect(app.getByRole('dialog', { name: 'Edit card' })).toBeVisible();
   await both(app, 'board-card-editor');
   await app.keyboard.press('Escape');

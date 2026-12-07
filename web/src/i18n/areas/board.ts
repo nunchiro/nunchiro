@@ -73,7 +73,6 @@ declare module '../index' {
     "board.hist.undoHint": true;
     "board.hist.nothing": true;
     "board.hist.undo": true;
-    "board.hist.toggle": true;
     "board.col.proof": true;
     "board.col.proofHint": true;
     "board.lane.none": true;
@@ -237,7 +236,6 @@ export const en = {
   "board.hist.undoHint": "Put the card back as it was before its last change",
   "board.hist.nothing": "Nothing to undo",
   "board.hist.undo": "Undo last change",
-  "board.hist.toggle": "History of {title}",
   "board.col.proof": "proof",
   "board.col.proofHint": "Moving a card here needs a receipt (proof = true)",
   "board.lane.none": "no group",
@@ -399,7 +397,6 @@ export const ko = {
   "board.hist.undoHint": "마지막 변경 전으로 카드를 되돌립니다",
   "board.hist.nothing": "되돌릴 변경 없음",
   "board.hist.undo": "마지막 변경 되돌리기",
-  "board.hist.toggle": "{title} 기록",
   "board.col.proof": "영수증",
   "board.col.proofHint": "이 열로 옮기려면 영수증 필요 (proof = true)",
   "board.lane.none": "그룹 없음",
@@ -561,7 +558,6 @@ export const ja = {
   "board.hist.undoHint": "最後の変更の前の状態にカードを戻します",
   "board.hist.nothing": "取り消す変更はありません",
   "board.hist.undo": "最後の変更を取り消す",
-  "board.hist.toggle": "{title} の履歴",
   "board.col.proof": "証跡",
   "board.col.proofHint": "この列への移動には証跡が必要（proof = true）",
   "board.lane.none": "グループなし",
@@ -723,7 +719,6 @@ export const zhHans = {
   "board.hist.undoHint": "把卡片恢复到上次更改之前",
   "board.hist.nothing": "没有可撤销的更改",
   "board.hist.undo": "撤销上次更改",
-  "board.hist.toggle": "{title} 的历史",
   "board.col.proof": "凭证",
   "board.col.proofHint": "移到此列需要凭证 (proof = true)",
   "board.lane.none": "无分组",
@@ -885,7 +880,6 @@ export const zhHant = {
   "board.hist.undoHint": "把卡片還原到上次變更之前",
   "board.hist.nothing": "沒有可復原的變更",
   "board.hist.undo": "復原上次變更",
-  "board.hist.toggle": "{title} 的歷史",
   "board.col.proof": "佐證",
   "board.col.proofHint": "移到此欄需要佐證（proof = true）",
   "board.lane.none": "無分組",
@@ -1047,7 +1041,6 @@ export const es = {
   "board.hist.undoHint": "Devuelve la tarjeta a como estaba antes del último cambio",
   "board.hist.nothing": "Nada que deshacer",
   "board.hist.undo": "Deshacer último cambio",
-  "board.hist.toggle": "Historial de {title}",
   "board.col.proof": "prueba",
   "board.col.proofHint": "Mover una tarjeta aquí requiere un comprobante (proof = true)",
   "board.lane.none": "sin grupo",
@@ -1209,7 +1202,6 @@ export const fr = {
   "board.hist.undoHint": "Remet la carte comme avant son dernier changement",
   "board.hist.nothing": "Rien à annuler",
   "board.hist.undo": "Annuler le dernier changement",
-  "board.hist.toggle": "Historique de {title}",
   "board.col.proof": "preuve",
   "board.col.proofHint": "Déplacer une carte ici demande un justificatif (proof = true)",
   "board.lane.none": "sans groupe",
@@ -1371,7 +1363,6 @@ export const pt = {
   "board.hist.undoHint": "Volta o cartão a como estava antes da última mudança",
   "board.hist.nothing": "Nada para desfazer",
   "board.hist.undo": "Desfazer última mudança",
-  "board.hist.toggle": "Histórico de {title}",
   "board.col.proof": "comprovante",
   "board.col.proofHint": "Mover um cartão para cá exige um comprovante (proof = true)",
   "board.lane.none": "sem grupo",

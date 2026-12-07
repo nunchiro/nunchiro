@@ -202,9 +202,10 @@ for (const scheme of ['light', 'dark'] as const) {
     expect(surfaces.laneBg).not.toBe(surfaces.canvasBg);
     expect(surfaces.cardBg).not.toBe(surfaces.laneBg);
 
-    // Expanding a card applies neutral --text selection ring (never working-blue).
+    // Selecting a card opens the right-docked panel and applies neutral --text selection ring (never working-blue).
     const active = cardOf(app, 'Active neutral card');
-    await active.getByRole('button', { name: 'History of Active neutral card' }).click();
+    await active.locator('.bmain').click();
+    await expect(app.getByRole('complementary', { name: 'Card detail' })).toBeVisible();
     await expect(active).toHaveAttribute('data-open', 'true');
     const ring = await active.evaluate((el) => {
       const cs = getComputedStyle(el);

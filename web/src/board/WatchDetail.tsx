@@ -1,7 +1,7 @@
-// V2.5-69 (ticket 289, needs 208): a card's detail in place on the Board, beside the grid. What the card is, what was
-// done, what came of it (receipt, pull request: V2.5-34h), how long, which agent, which worktree. "Open session" is the one
-// way from here to the session tab. Esc or Close puts focus back on the card.
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+// V2.5-69 (ticket 289, needs 208) + M2 BRD-3: unified right-docked 2-tab panel (Details / History) beside the Board grid
+// in both Columns and Watch views. Details shows status, what was done, outcome (receipt + PR), duration, agent, worktree
+// and project; History shows chronological from -> to entries with timestamps and Undo without expanding card heights.
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import type { CoreClient } from '../api';
 import { Icon } from '../icons/Icon';
 import { composing } from '../keys';
@@ -10,8 +10,11 @@ import { status, type Session } from '../types';
 import { resizing } from '../layout/resizing';
 import type { T } from './Board';
 import { startCard } from './CardEditor';
+import { History } from './CardParts';
 import { DoneFacts } from './DoneFacts';
-import { keyOf, type Card } from './model';
+import { InlineTitle } from './InlineTitle';
+import { columnTitle, keyOf, type Card, type Column } from './model';
+import { isTypingTarget } from './shortcuts';
 import { base, unmark } from './tasks';
 import { DETAIL_MIN, DETAIL_W, GRID_MIN, loadDetailWidth, morph, saveDetailWidth, type Bucket } from './watch';
 import { agentOf, ago, bucketWord, usePrChip, useSummary } from './WatchGrid';
@@ -25,12 +28,206 @@ const Corners = ({ out }: { out: boolean }) => (
 
 /** One step of the edge's arrow keys. */
 const STEP = 24;
+type DetailTab = 'details' | 'history';
 
-export function WatchDetail({ t, core, card, session, sessions, bucket, now, onClose, onOpenSession, onEdit }: { t: T; core: CoreClient; card: Card; session?: Session; sessions: Session[]; bucket: Bucket; now: number; onClose: () => void; onOpenSession: (id: string) => void; onEdit?: () => void }) {
+function DetailTabs({
+  t,
+  tab,
+  onTab,
+  detailsTabId,
+  historyTabId,
+  detailsPanelId,
+  historyPanelId,
+}: {
+  t: T;
+  tab: DetailTab;
+  onTab: (next: DetailTab) => void;
+  detailsTabId: string;
+  historyTabId: string;
+  detailsPanelId: string;
+  historyPanelId: string;
+}) {
+  const detailsRef = useRef<HTMLButtonElement>(null);
+  const historyRef = useRef<HTMLButtonElement>(null);
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End') return;
+    e.preventDefault();
+    const next: DetailTab = e.key === 'Home' ? 'details' : e.key === 'End' ? 'history' : tab === 'details' ? 'history' : 'details';
+    onTab(next);
+    (next === 'details' ? detailsRef : historyRef).current?.focus();
+  };
+  return (
+    <div className="wdtabs" role="tablist" aria-label={t('board.detail.tabs')} onKeyDown={onKeyDown}>
+      <button
+        ref={detailsRef}
+        type="button"
+        role="tab"
+        id={detailsTabId}
+        className="wdtab"
+        aria-selected={tab === 'details'}
+        aria-controls={detailsPanelId}
+        tabIndex={tab === 'details' ? 0 : -1}
+        onClick={() => onTab('details')}
+      >
+        {t('board.detail.tab.details')}
+      </button>
+      <button
+        ref={historyRef}
+        type="button"
+        role="tab"
+        id={historyTabId}
+        className="wdtab"
+        aria-selected={tab === 'history'}
+        aria-controls={historyPanelId}
+        tabIndex={tab === 'history' ? 0 : -1}
+        onClick={() => onTab('history')}
+      >
+        {t('board.detail.tab.history')}
+      </button>
+    </div>
+  );
+}
+
+const detailRow = (name: string, body: ReactNode) => (
+  <div className="wdr">
+    <span className="wdk">{name}</span>
+    <span className="wdv">{body}</span>
+  </div>
+);
+
+function DetailBody({
+  t,
+  core,
+  card,
+  agent,
+  role,
+  column,
+  place,
+  done,
+  since,
+  created,
+  now,
+  pr,
+}: {
+  t: T;
+  core: CoreClient;
+  card: Card;
+  agent?: Session;
+  role?: string;
+  column?: Column;
+  place: string;
+  done: string;
+  since: number;
+  created?: number;
+  now: number;
+  pr: ReturnType<typeof usePrChip>;
+}) {
+  const receipt = card.receipt;
+  const cwd = agent?.cwd;
+  const shortcutHint = column
+    ? card.source === 'manual'
+      ? t('board.shortcuts.hint')
+      : card.source === 'session'
+        ? t('board.shortcuts.hintMove')
+        : null
+    : null;
+  return (
+    <>
+      {detailRow(t('board.watch.row.status'), <>{place}{agent && ` · ${t(`mw.status.${status(agent)}`)}`}</>)}
+      {detailRow(t('board.watch.row.done'), done || <span className="dim">{t('board.watch.noSummary')}</span>)}
+      {detailRow(
+        t('board.watch.row.outcome'),
+        receipt || pr ? (
+          <>
+            {receipt && (
+              <span className="wor" title={receipt.sha}>
+                {receipt.sha !== '-' && <><span className="mono">{receipt.sha.slice(0, 7)}</span> · </>}
+                {receipt.command} · {receipt.result}
+              </span>
+            )}
+            {pr && <DoneFacts t={t} core={core} chip={pr.chip} number={pr.number} updatedAt={card.updated_at} />}
+          </>
+        ) : (
+          <span className="dim">{t('board.watch.noOutcome')}</span>
+        ),
+      )}
+      {detailRow(t('board.watch.row.duration'), <>{t('board.watch.inBucket', { time: ago(t, since), bucket: place })}{created ? ` · ${ago(t, now - created) === t('board.watch.ago.now') ? t('board.watch.createdNow') : t('board.watch.created', { time: ago(t, now - created) })}` : ''}</>)}
+      {detailRow(
+        t('board.watch.row.agent'),
+        agent ? (
+          <>
+            {sessionName(agent)} · {agent.kind}
+            {role ? ` · ${role}` : ''}
+          </>
+        ) : (
+          <span className="dim">{t('board.watch.noAgent')}</span>
+        ),
+      )}
+      {detailRow(
+        t('board.watch.row.worktree'),
+        cwd ? (
+          <span title={cwd}>
+            <span className="mono">{base(cwd)}</span>
+            {agent && cwd !== agent.project ? ` · ${t('board.watch.isWorktree')}` : ''}
+          </span>
+        ) : (
+          <span className="dim">{t('board.watch.noWorktree')}</span>
+        ),
+      )}
+      {card.project && detailRow(t('board.watch.row.project'), <span title={card.project}>{base(card.project)}</span>)}
+      {shortcutHint && <p className="wd-hints">{shortcutHint}</p>}
+    </>
+  );
+}
+
+export function WatchDetail({
+  t,
+  core,
+  card,
+  session,
+  sessions,
+  bucket,
+  column,
+  columns,
+  now,
+  undoOff,
+  onUndo,
+  onRename,
+  onClose,
+  onOpenSession,
+  onEdit,
+}: {
+  t: T;
+  core: CoreClient;
+  card: Card;
+  session?: Session;
+  sessions: Session[];
+  bucket: Bucket;
+  column?: Column;
+  columns: Column[];
+  now: number;
+  undoOff: boolean;
+  onUndo: (card: Card) => Promise<void>;
+  onRename?: (card: Card, title: string) => Promise<void>;
+  onClose: () => void;
+  onOpenSession: (id: string) => void;
+  onEdit?: () => void;
+}) {
   const panel = useRef<HTMLElement>(null);
   // Ticket 297 item 3: the width is dragged (or keyed) from the edge and kept in this window; maximise is for this open only.
   const [width, setWidth] = useState<number | null>(loadDetailWidth);
   const [max, setMax] = useState(false);
+  const [tab, setTab] = useState<DetailTab>('details');
+  const [renaming, setRenaming] = useState(false);
+  const titleBtnRef = useRef<HTMLButtonElement>(null);
+  const restoreTitleFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!renaming && restoreTitleFocus.current) {
+      restoreTitleFocus.current = false;
+      titleBtnRef.current?.focus();
+    }
+  }, [renaming]);
+  const uid = useId();
   const pr = usePrChip(core, card);
   // The agent is the card's own session, else the first attached one that still exists.
   // Look 1117 v5 (B-S2-1): a task card's own session_id is the session that made it, not its agent (agentOf).
@@ -39,17 +236,19 @@ export function WatchDetail({ t, core, card, session, sessions, bucket, now, onC
   const role = card.attachments?.find((a) => a.session_id === agent?.id)?.role;
   const sid = agent?.id ?? agentOf(card);
   const title = card.source === 'session' && session ? sessionName(session) : card.title;
-  const receipt = card.receipt;
   // Ticket 289 item 3: what was done is the coordinator's note (the REPORT task line) when there is one, else the agent's last
   // message; a receipt's result follows either.
   const summary = useSummary(core, sid, `${card.updated_at}:${agent ? status(agent) : ''}`);
-  const done = [unmark(card.note ?? '') || unmark(summary ?? ''), receipt && `${receipt.result}`].filter(Boolean).join(' · ');
+  const done = [unmark(card.note ?? '') || unmark(summary ?? ''), card.receipt && `${card.receipt.result}`].filter(Boolean).join(' · ');
   const since = now - (card.last_moved_at ?? card.updated_at);
   const created = card.history?.find((h) => h.kind === 'create')?.at;
-  const cwd = agent?.cwd;
+  const place = column ? columnTitle(t, column) : bucketWord(t, bucket);
   const key = keyOf(card);
   // Closing is the opening played back: the panel is the old state, the card the new one.
-  const close = useCallback(() => morph(panel.current, onClose, () => document.querySelector<HTMLElement>(`.wcard[data-card="${CSS.escape(key)}"]`)), [onClose, key]);
+  const close = useCallback(
+    () => morph(panel.current, onClose, () => document.querySelector<HTMLElement>(`.wcard[data-card="${CSS.escape(key)}"], .bcard[data-card="${CSS.escape(key)}"]`)),
+    [onClose, key],
+  );
   /** The widest the panel may be: the grid beside it keeps its room. */
   const room = () => panel.current!.parentElement!.getBoundingClientRect().width - GRID_MIN - 1;
   const size = (w: number) => {
@@ -59,40 +258,64 @@ export function WatchDetail({ t, core, card, session, sessions, bucket, now, onC
   };
   const reset = () => (setWidth(null), saveDetailWidth(null));
   const drag = (e: PointerEvent<HTMLDivElement>) => {
-    const el = e.currentTarget;
     // From the press, not from the pointer's distance to the edge: a press a pixel off the middle does not make the panel jump.
     const w0 = panel.current!.getBoundingClientRect().width;
     const x0 = e.clientX;
-    resizing(el, e.pointerId, (ev) => size(w0 + x0 - ev.clientX));
+    resizing(e.currentTarget, e.pointerId, (ev) => size(w0 + x0 - ev.clientX));
   };
   const nudge = (e: KeyboardEvent<HTMLDivElement>) => {
     const dx = e.key === 'ArrowLeft' ? STEP : e.key === 'ArrowRight' ? -STEP : 0;
     if (dx) (e.preventDefault(), size(panel.current!.getBoundingClientRect().width + dx));
   };
-  // The panel takes the first Esc in it, whatever inside has focus (a click leaves focus on the page in WebKit).
+  // The panel takes the first Esc in it, whatever inside has focus (a click leaves focus on the page in WebKit),
+  // unless an open menu or inline rename input takes its own Esc.
   useEffect(() => {
     const esc = (e: globalThis.KeyboardEvent) => {
       if (e.key !== 'Escape' || composing(e) || e.defaultPrevented) return;
-      if (document.querySelector('[role="menu"]')) return; // an open menu takes its own Esc
+      if (document.querySelector('[role="menu"]') || isTypingTarget(e.target) || isTypingTarget(document.activeElement)) return;
       e.preventDefault();
       close();
     };
     window.addEventListener('keydown', esc);
     return () => window.removeEventListener('keydown', esc);
   }, [close]);
-  const row = (name: string, body: React.ReactNode) => (
-    <div className="wdr">
-      <span className="wdk">{name}</span>
-      <span className="wdv">{body}</span>
-    </div>
-  );
   const fit = t(max ? 'board.watch.restore' : 'board.watch.maximise');
+  const detailsTabId = `${uid}-dt`;
+  const historyTabId = `${uid}-ht`;
+  const detailsPanelId = `${uid}-dp`;
+  const historyPanelId = `${uid}-hp`;
+  const showHistory = card.source === 'manual' || (card.history?.length ?? 0) > 0;
   return (
     <>
       {!max && <div className="wdiv" role="separator" aria-orientation="vertical" aria-label={t('board.watch.resize')} aria-valuenow={width ?? DETAIL_W} aria-valuemin={DETAIL_MIN} tabIndex={0} title={t('board.watch.resizeTip')} onPointerDown={drag} onKeyDown={nudge} onDoubleClick={reset} />}
       <aside ref={panel} className="wdetail" role="complementary" aria-label={t('board.watch.detail')} data-detail={key} data-max={max ? '' : undefined} data-sized={width ? '' : undefined} style={width && !max ? { width } : undefined}>
         <header className="wdh">
-          <h2 title={title}>{title}</h2>
+          {renaming && card.source === 'manual' && onRename ? (
+            <InlineTitle
+              t={t}
+              title={title}
+              className="btt-edit wd-title-edit"
+              onSave={(next, restoreFocus) => {
+                restoreTitleFocus.current = restoreFocus;
+                setRenaming(false);
+                void onRename(card, next);
+              }}
+              onCancel={(restoreFocus) => {
+                restoreTitleFocus.current = restoreFocus;
+                setRenaming(false);
+              }}
+            />
+          ) : (
+            <h2 title={title}>
+              {card.source === 'manual' && onRename ? (
+                <button ref={titleBtnRef} type="button" className="wd-title-btn" title={t('board.rename.hint')} onClick={() => setRenaming(true)}>
+                  {title}
+                </button>
+              ) : (
+                title
+              )}
+            </h2>
+          )}
           <button type="button" className="wdx" aria-label={fit} title={fit} onClick={() => setMax(!max)}>
             <Corners out={!max} />
           </button>
@@ -100,49 +323,24 @@ export function WatchDetail({ t, core, card, session, sessions, bucket, now, onC
             <Icon name="x" />
           </button>
         </header>
-        <div className="wdb">
-          {row(t('board.watch.row.status'), <>{bucketWord(t, bucket)}{agent && ` · ${t(`mw.status.${status(agent)}`)}`}</>)}
-          {row(t('board.watch.row.done'), done || <span className="dim">{t('board.watch.noSummary')}</span>)}
-          {row(
-            t('board.watch.row.outcome'),
-            receipt || pr ? (
-              <>
-                {receipt && (
-                  <span className="wor" title={receipt.sha}>
-                    {receipt.sha !== '-' && <><span className="mono">{receipt.sha.slice(0, 7)}</span> · </>}
-                    {receipt.command} · {receipt.result}
-                  </span>
-                )}
-                {pr && <DoneFacts t={t} core={core} chip={pr.chip} number={pr.number} updatedAt={card.updated_at} />}
-              </>
-            ) : (
-              <span className="dim">{t('board.watch.noOutcome')}</span>
-            ),
+        <DetailTabs
+          t={t}
+          tab={tab}
+          onTab={setTab}
+          detailsTabId={detailsTabId}
+          historyTabId={historyTabId}
+          detailsPanelId={detailsPanelId}
+          historyPanelId={historyPanelId}
+        />
+        <div role="tabpanel" id={detailsPanelId} aria-labelledby={detailsTabId} className="wdb" hidden={tab !== 'details'}>
+          <DetailBody t={t} core={core} card={card} agent={agent} role={role} column={column} place={place} done={done} since={since} created={created} now={now} pr={pr} />
+        </div>
+        <div role="tabpanel" id={historyPanelId} aria-labelledby={historyTabId} className="wdb wdb-hist" hidden={tab !== 'history'}>
+          {showHistory ? (
+            <History t={t} card={card} columns={columns} off={undoOff} onUndo={() => onUndo(card)} />
+          ) : (
+            <p className="dim wd-empty">{t('board.hist.empty')}</p>
           )}
-          {row(t('board.watch.row.duration'), <>{t('board.watch.inBucket', { time: ago(t, since), bucket: bucketWord(t, bucket) })}{created ? ` · ${ago(t, now - created) === t('board.watch.ago.now') ? t('board.watch.createdNow') : t('board.watch.created', { time: ago(t, now - created) })}` : ''}</>)}
-          {row(
-            t('board.watch.row.agent'),
-            agent ? (
-              <>
-                {sessionName(agent)} · {agent.kind}
-                {role ? ` · ${role}` : ''}
-              </>
-            ) : (
-              <span className="dim">{t('board.watch.noAgent')}</span>
-            ),
-          )}
-          {row(
-            t('board.watch.row.worktree'),
-            cwd ? (
-              <span title={cwd}>
-                <span className="mono">{base(cwd)}</span>
-                {agent && cwd !== agent.project ? ` · ${t('board.watch.isWorktree')}` : ''}
-              </span>
-            ) : (
-              <span className="dim">{t('board.watch.noWorktree')}</span>
-            ),
-          )}
-          {card.project && row(t('board.watch.row.project'), <span title={card.project}>{base(card.project)}</span>)}
         </div>
         <footer className="wdf">
           {sid && (

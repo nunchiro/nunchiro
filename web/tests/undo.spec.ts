@@ -125,6 +125,7 @@ test('undo_delete_card_restores', async ({ app, core }) => {
   await make('two', 'n2 body', 'review');
   await make('three', 'n3', 'review');
   await app.locator('.board .bcard', { hasText: 'two' }).click();
+  await app.getByRole('complementary', { name: 'Card detail' }).getByRole('button', { name: 'Edit card' }).click();
   await app.getByRole('dialog', { name: 'Edit card' }).getByRole('button', { name: 'Delete' }).click();
   await expect.poll(() => col('review')).toEqual(['one', 'three']);
   await expect(line(app)).toContainText('Deleted card');

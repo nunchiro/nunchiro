@@ -80,7 +80,10 @@ test('integration_card_without_action_is_inert: no button role, no tab stop, no 
   const inner = app.locator('[role="dialog"]:not([aria-label="Board"])'); // v25f: the Board itself sits in a dialog
   await expect(inner).toHaveCount(0);
   expect(await app.locator('.board').innerHTML()).toBe(before);
-  // A manual card still opens its editor.
+  // A manual card opens its right-docked detail panel, where Edit card opens its editor.
   await cardOf(app, 'Manual task').locator('.bmain').click();
+  const detail = app.getByRole('complementary', { name: 'Card detail' });
+  await expect(detail).toBeVisible();
+  await detail.getByRole('button', { name: 'Edit card' }).click();
   await expect(inner).toBeVisible();
 });

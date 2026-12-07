@@ -156,7 +156,8 @@ for (const scheme of SCHEMES)
     // Esc also closes the board widget (it is a popover over the page): open it again.
     if (!(await board.isVisible())) await app.getByRole('button', { name: /^Board/ }).first().click();
     await app.mouse.move(2, 2); // the board holds still while the pointer is over it (needs 26)
-    await cardOf(app, 'A card').locator('.btt').click();
+    await cardOf(app, 'A card').locator('.bmain').click();
+    await app.getByRole('complementary', { name: 'Card detail' }).getByRole('button', { name: 'Edit card' }).click();
     await expect(app.getByRole('dialog', { name: 'Edit card' })).toBeVisible();
     found.push(...(await offenders(app, 'card editor', want)));
 

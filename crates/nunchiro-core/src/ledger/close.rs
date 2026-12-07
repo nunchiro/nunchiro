@@ -294,11 +294,38 @@ pub(crate) fn compute_unmerged(task: &Task) -> Vec<UnmergedWorktree> {
 }
 
 /// Computes the canonical clean revision bound to `task prove` and `proof = "core"` (§3.5).
+/// MF-5: `revision` leaves untracked files out, and the judge refuses a tree that has any; an untracked file marks
+/// the revision dirty (`+untracked`) so it never matches a core receipt and `task prove` refuses it.
 pub(crate) fn prove_revision(task: &Task) -> Option<String> {
-    if !task.worktrees.is_empty() {
-        return revision_of(task);
-    }
-    revision(&task.place)
+    let (rev, trees) = if task.worktrees.is_empty() {
+        (revision(&task.place)?, vec![task.place.as_path()])
+    } else {
+        (
+            revision_of(task)?,
+            task.worktrees.iter().map(PathBuf::as_path).collect(),
+        )
+    };
+    let untracked = trees
+        .iter()
+        .any(|t| crate::auto_pull::dirty_at(t).unwrap_or(true));
+    Some(if untracked && !rev.contains('+') {
+        format!("{rev}+untracked")
+    } else {
+        rev
+    })
+}
+
+/// The place's `proof` rule and its explicit judge command, as stored (no git: safe under the ledger lock).
+pub(super) fn place_rules(stored: &item::Stored, place: &Path) -> (String, Option<String>) {
+    stored.places.get(place).map_or_else(
+        || ("claim".to_string(), None),
+        |p| {
+            (
+                p.proof.clone(),
+                p.judge.clone().filter(|j| !j.trim().is_empty()),
+            )
+        },
+    )
 }
 
 /// Snapshot captured in Step 1 under the ledger lock before off-lock PR/git probes.
@@ -307,6 +334,8 @@ pub(crate) struct CloseSnapshot {
     pub seq: u64,
     pub pr_links: Vec<(String, u32)>,
     pub place_proof: String,
+    /// MF-5: the place's explicit judge at Step 1; a core receipt must come from it.
+    pub place_judge: Option<String>,
 }
 
 /// Parameters for the 3-step fail-closed close guard (`K9`, §3.5).
@@ -470,6 +499,7 @@ pub(super) fn apply_close_step3(
         })
         .map(|other| other.id.clone())
         .collect();
+    let rules_now = place_rules(stored, &snap.task.place);
     let t = stored
         .tasks
         .iter_mut()
@@ -484,21 +514,29 @@ pub(super) fn apply_close_step3(
         }
         return Ok((t.clone(), vec![], false));
     }
-    if !req.is_owner && (t.seq != snap.seq || pr_targets(&t.links) != snap.pr_links) {
+    // MF-5: the owner may switch the place to `proof = "core"` or change its judge while Step 2 ran (neither bumps the
+    // task's `seq`); an agent's close is judged by the rules as they are now.
+    if !req.is_owner
+        && (t.seq != snap.seq
+            || pr_targets(&t.links) != snap.pr_links
+            || t.place != snap.task.place
+            || rules_now != (snap.place_proof.clone(), snap.place_judge.clone()))
+    {
         return Err(format!(
             "item_changed: task {} changed during close check; retry",
             t.id
         ));
     }
     apply_pr_updates(t, &facts_in.pr_states, req.now);
-    let caller_root = caller_lineage_root(t, req.caller_session);
-    let mut collapsed = workers(t, |sid| {
-        super::item_ops::worker_state(facts_in.now_map.get(sid))
+    // MF-3: only the caller's own seat never blocks its close; any other live seat does, in its lineage or not (a
+    // grafted `follows` must not hide a live worker behind the caller's root).
+    let collapsed = workers(t, |sid| {
+        if Some(sid) == req.caller_session {
+            WorkerState::Completed
+        } else {
+            super::item_ops::worker_state(facts_in.now_map.get(sid))
+        }
     });
-    if let Some(caller) = req.caller_session {
-        collapsed
-            .retain(|w| w.current != caller && caller_root.as_deref() != Some(w.root.as_str()));
-    }
     let facts = Facts {
         workers: collapsed,
         open_children,
@@ -557,17 +595,6 @@ pub(super) fn apply_close_step3(
     Ok((closed, blockers, true))
 }
 
-fn caller_lineage_root(task: &Task, caller: Option<&str>) -> Option<String> {
-    let caller = caller?;
-    let index: std::collections::HashMap<&str, (usize, &Seat)> = task
-        .seats
-        .iter()
-        .enumerate()
-        .map(|(i, s)| (s.session.as_str(), (i, s)))
-        .collect();
-    Some(super::links::lineage_root(caller, &index))
-}
-
 fn apply_pr_updates(t: &mut Task, pr_states: &BTreeMap<(String, u32), PrSeen>, now: u64) {
     for link in &mut t.links {
         if let Link::Pr {
@@ -595,8 +622,11 @@ fn verify_agent_close_gates(
         return Err(format_refusal(&t.id, blockers));
     }
     if req.how == "done" && snap.place_proof == "core" {
+        // MF-5: a receipt the core stored for an earlier judge does not prove the work to the place's judge now.
         let core_ok = t.receipt.as_ref().is_some_and(|r| {
-            r.by == ReceiptBy::Core && facts_in.current_rev.as_deref() == Some(r.sha.as_str())
+            r.by == ReceiptBy::Core
+                && facts_in.current_rev.as_deref() == Some(r.sha.as_str())
+                && snap.place_judge.as_deref().is_none_or(|j| j == r.command)
         });
         if !core_ok {
             return Err(format!(
@@ -654,12 +684,21 @@ pub fn note_prs_reopened(
                         seen_at,
                     } = link
                         && let Some(&fresh) = observed.get(&(repo.clone(), *number))
-                        && matches!(fresh, PrSeen::Open | PrSeen::Draft)
-                        && !matches!(*seen, PrSeen::Open | PrSeen::Draft)
+                        && fresh != PrSeen::Unknown
+                        && fresh != *seen
                     {
-                        *seen = fresh;
-                        *seen_at = now;
-                        reopened.push((repo.clone(), *number));
+                        // SF-2: only a PR last seen closed or merged reopens; a first look (Unknown) at an open
+                        // PR records it quietly, and a PR seen closed again is recorded so its next reopen counts.
+                        let was_shut = matches!(*seen, PrSeen::Closed | PrSeen::Merged);
+                        let opens = matches!(fresh, PrSeen::Open | PrSeen::Draft);
+                        if !opens || !matches!(*seen, PrSeen::Open | PrSeen::Draft) {
+                            *seen = fresh;
+                            *seen_at = now;
+                            changed = true;
+                        }
+                        if opens && was_shut {
+                            reopened.push((repo.clone(), *number));
+                        }
                     }
                 }
                 if reopened.is_empty() {
@@ -738,6 +777,17 @@ pub(crate) fn op_prove(
         if t.closed.is_some() {
             return Err(format!("task {} is closed", t.id));
         }
+        // MF-5: the judge ran up to `judge::LIMIT` off the lock. The receipt is for the trees and the judge it ran
+        // on: a task whose place or worktrees moved, or a place whose judge changed, gets none.
+        if t.place != task.place
+            || t.worktrees != task.worktrees
+            || ledger.try_place(&t.place)?.judge != place.judge
+        {
+            return Err(format!(
+                "task {} or its place's judge changed while the judge ran; run `nunchiro task prove {}` again",
+                t.id, t.id
+            ));
+        }
         t.receipt = Some(receipt.clone());
         t.updated = now;
         t.bump_seq();
@@ -776,7 +826,22 @@ fn prove_trees(task: &Task, rev: &str) -> Result<Vec<crate::judge::Tree>, String
         .collect())
 }
 
-/// Off-lock close guard for agent `Request::BoardDone` and `Request::BoardMove` into a done column (§3.5).
+/// An agent board write the K9 close guard sees first (MF-1: `BoardPut` with a card and a column moves it too).
+pub(crate) fn is_board_close(request: &crate::api::Request) -> bool {
+    matches!(
+        request,
+        crate::api::Request::BoardDone { .. }
+            | crate::api::Request::BoardMove { .. }
+            | crate::api::Request::BoardPut {
+                id: Some(_),
+                column: Some(_),
+                ..
+            }
+    )
+}
+
+/// Off-lock close guard for an agent's `BoardDone`, and `BoardMove` / `BoardPut { id, column }` into a done column
+/// (§3.5). MF-1: the board rights verdict comes first; only a write `serve` allows as asked closes the ledger item.
 pub(crate) fn guard_board_close(
     registry: &std::sync::Mutex<crate::sessions::Sessions>,
     home: &Path,
@@ -788,6 +853,11 @@ pub(crate) fn guard_board_close(
         crate::api::Request::BoardMove { id, column, .. } => {
             (id.as_str(), Some(column.as_str()), None)
         }
+        crate::api::Request::BoardPut {
+            id: Some(id),
+            column: Some(column),
+            ..
+        } => (id.as_str(), Some(column.as_str()), None),
         _ => return Ok(()),
     };
     let (sessions_snap, caller_name, enforce_close_guard) = {
@@ -800,27 +870,16 @@ pub(crate) fn guard_board_close(
             .unwrap_or_else(|_| caller.id.clone());
         (s.snapshot_sessions(), name, s.close_guard_enforced())
     };
-    let crate::api::Reply::BoardSnapshot { board } = crate::board::handle_as(
-        home,
-        &sessions_snap,
-        crate::api::Request::BoardSnapshot,
-        "owner",
-    )?
+    let Some(write) = crate::board::rights::close_write(home, &sessions_snap, &caller.id, request)?
     else {
         return Ok(());
     };
-    let is_done_col = match target_column {
-        None => true,
-        Some(col) => board
-            .columns
-            .iter()
-            .any(|c| c.id == col && (c.proof || c.states.contains(&crate::board::State::Done))),
-    };
-    if !is_done_col {
+    // A refusal or a Review redirect is `serve`'s to record and do; the ledger item stays open either way.
+    if write.verdict != crate::board::rights::Verdict::Allow {
         return Ok(());
     }
     let ledger = Ledger::open(home);
-    let Some(task_id) = find_task_for_board_card(&ledger, &board, card_id) else {
+    let Some(task_id) = find_task_for_board_card(&ledger, &write.card) else {
         return Ok(());
     };
     let now = crate::queue::now_ms();
@@ -854,19 +913,17 @@ pub(crate) fn guard_board_close(
     }
 }
 
-fn find_task_for_board_card(
-    ledger: &Ledger,
-    board: &crate::board::Snapshot,
-    card_id: &str,
-) -> Option<String> {
+fn find_task_for_board_card(ledger: &Ledger, card: &serde_json::Value) -> Option<String> {
     let tasks = ledger.list().ok()?;
-    if let Some(t) = tasks.iter().find(|t| t.closed.is_none() && t.id == card_id) {
+    // MF-1: a card id names a ledger item only in the card's own project, never an item of another place.
+    let card_id = card["id"].as_str()?;
+    let project = card["project"].as_str().map(Path::new);
+    if let Some(t) = tasks
+        .iter()
+        .find(|t| t.closed.is_none() && t.id == card_id && project == Some(t.place.as_path()))
+    {
         return Some(t.id.clone());
     }
-    let card = board
-        .cards
-        .iter()
-        .find(|c| c["id"].as_str() == Some(card_id))?;
     let mut linked_sessions: Vec<&str> = Vec::new();
     if let Some(sid) = card["session_id"].as_str() {
         linked_sessions.push(sid);

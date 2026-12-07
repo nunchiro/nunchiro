@@ -351,15 +351,13 @@ impl Ledger {
             .find(|t| t.id == id)
             .cloned()
             .ok_or_else(|| format!("no task {id}"))?;
-        let place_proof = stored
-            .places
-            .get(&task.place)
-            .map_or_else(|| "claim".to_string(), |p| p.proof.clone());
+        let (place_proof, place_judge) = close::place_rules(&stored, &task.place);
         Ok(close::CloseSnapshot {
             seq: task.seq,
             pr_links: close::pr_targets(&task.links),
             task,
             place_proof,
+            place_judge,
         })
     }
 
@@ -1507,6 +1505,8 @@ fn pre_m2_backup_path(file: &Path) -> PathBuf {
 mod item_ops_tests;
 #[cfg(test)]
 mod m2_tests;
+#[cfg(test)]
+mod o2_08_r2_tests;
 #[cfg(test)]
 mod o2_08_tests;
 #[cfg(test)]

@@ -788,7 +788,8 @@ impl Sessions {
             home_lock: meta.home_lock, // refused above for Claude, never set on Codex: `start` refuses it
             home_mode: None,
             no_mcp: meta.no_mcp, // Codex keeps its flags in `permission`; Claude's are added back above
-            read_only: self.grants.read_only.contains(id),
+            // MF-4: the switch restarts the run as it ran: read-only, in its Seatbelt spec, under its checkout key.
+            read_only: self.launched_read_only(id),
             keep_open: self.grants.keep_open.contains(id),
             permission,
             command,
@@ -803,13 +804,14 @@ impl Sessions {
             codex_hooks_clear: None,
             codex_listed: None,
             codex_asked: None,
-            checkout_key: None,
+            checkout_key: self.entry(id)?.checkout_key.clone().map(Ok),
             worktree_keys: BTreeMap::new(),
-            readonly_sandbox: None,
+            readonly_sandbox: self.entry(id)?.readonly_sandbox.clone(),
             ultracode: None,
             // v1b-11 merge: the same conversation keeps its start commit (spawn prefers the prior's too).
             start_commit: meta.start_commit.clone(),
         };
+        sandbox_kept(&launch, name)?;
         if meta.kind == AgentKind::Codex {
             self.take_switch_hooks(&mut launch, &meta)?;
         }
@@ -846,6 +848,23 @@ impl Sessions {
                 format!("{name} stopped and did not restart ({e}); resume it from the session")
             })
     }
+}
+
+/// MF-4: a switch restarts a read-only run in the Seatbelt spec its start read. That spec is read with `git`, never
+/// under the registry lock; a reattached read-only run has none kept, so it restarts from Resume (which reads it off
+/// the lock) rather than without its sandbox. The home-under-checkout case has no spec by design (`prepare_checkout_keys`).
+fn sandbox_kept(launch: &Launch, name: &str) -> Result<(), String> {
+    let canon = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    if launch.read_only
+        && launch.readonly_sandbox.is_none()
+        && crate::sandbox::seatbelt_enabled(&launch.settings.features)
+        && !canon(&launch.home).starts_with(canon(&launch.cwd))
+    {
+        return Err(format!(
+            "{name} runs read-only under Seatbelt, kept by no earlier start of this core: resume it from the session to switch"
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

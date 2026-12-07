@@ -549,11 +549,16 @@ impl Launch {
                 let canon_cwd = fs::canonicalize(&self.cwd).unwrap_or_else(|_| self.cwd.clone());
                 if !canon_home.starts_with(&canon_cwd) {
                     let account_dir = self.config.as_ref().map(|(_, d)| d.as_path());
-                    self.readonly_sandbox = Some(crate::sandbox::ReadOnlyCheckout::discover(
+                    let mut spec = crate::sandbox::ReadOnlyCheckout::discover(
                         &self.cwd,
                         &self.home,
                         account_dir,
-                    ));
+                    );
+                    spec.home_writable.extend([
+                        super::refresh::ended_marker(&self.home, &self.id),
+                        self.home.join("artifacts").join(&self.id),
+                    ]);
+                    self.readonly_sandbox = Some(spec);
                 }
             }
             return;

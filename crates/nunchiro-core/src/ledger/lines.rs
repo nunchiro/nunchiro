@@ -164,6 +164,17 @@ fn append_item_lines(out: &mut String, t: &Task, open_work: &[close::OpenWork]) 
             Link::File { path } => format!("file:{}", path.display()),
             Link::Url { url } => url.clone(),
         };
+        // NIT-3: a hand-edited or older ledger may hold control or hidden characters; the terminal gets neither.
+        let label: String = label
+            .chars()
+            .map(|c| {
+                if c.is_control() || crate::board::rights::hidden(c) {
+                    ' '
+                } else {
+                    c
+                }
+            })
+            .collect();
         *out += &format!("  link {}: {label}\n", i + 1);
     }
 }

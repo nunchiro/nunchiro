@@ -171,6 +171,8 @@ struct Entry {
     read_only: bool, // ORCH-2 K3: preserved when `--env` or `resume` clears `args`
     /// ORCH-2 K4 (§3.4): physical checkout key `(canonical_worktree, canonical_git_dir)` computed off-lock at launch.
     checkout_key: Option<crate::ledger::CheckoutKey>,
+    /// MF-4: the read-only Seatbelt spec this run started under, so a model switch restarts it under the same one.
+    readonly_sandbox: Option<crate::sandbox::ReadOnlyCheckout>,
     /// W35 round 5: what this run was started with, a resume's own too (none with `--env`), for a fast restart; kept
     /// in `store::Live`, never on the row.
     launch: Option<Vec<String>>,

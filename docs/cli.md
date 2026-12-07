@@ -331,7 +331,10 @@ A caller that may retry should pass its own `--receipt`: a first call that times
 pattern), also when both run at once: the second waits up to 60 s for the first. A receipt is the caller's own (the
 owner's, or the starting session's); the core keeps the last 1024 in memory, so after a core restart the same receipt
 starts again. When the first start failed, a retry starts again. `session start` takes `--receipt` too. Inside a session `--model` and `--effort` take only what the window offers. The new agent may show a startup dialog
-(folder trust, hook review); read it with `agent read` and answer it with `agent send-keys`.
+(folder trust, hook review); read it with `agent read` and answer it with `agent send-keys`. `--follows <session>`
+(with `--item`) names an earlier seat of the same item that no longer runs, never the new seat itself; a seat that
+already follows one keeps it. A seat still running (or of unknown state) is refused, so a retry never hides a live
+worker from `task done`.
 
 ### `nunchiro agent prompt <agent> <text> [--wait] [--until done|idle|blocked]... [--timeout <ms>]`
 Sends `<text>` and presses Enter. Without `--wait` it returns the delivery. With `--wait` it returns the agent's

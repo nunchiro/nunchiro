@@ -418,6 +418,16 @@ pub fn launched_read_only(kind: AgentKind, args: &[String]) -> bool {
                     .split(',')
                     .all(|t| tools.split([',', ' ']).any(|x| x.trim() == t))
         }
+        // NIT-2: Codex's own sandbox (a read-only Side chat). Any later word that could set the sandbox again (`-s`,
+        // `--sandbox`, `-c sandbox_mode=...`, `--full-auto`, `--yolo`, the bypass flag) makes it a writer: Codex
+        // takes the last one.
+        (AgentKind::Codex, [flag, mode, rest @ ..]) => {
+            flag == "--sandbox"
+                && mode == "read-only"
+                && !rest.iter().any(|a| {
+                    a == "-s" || a == "--full-auto" || a == "--yolo" || a.contains("sandbox")
+                })
+        }
         _ => false,
     }
 }

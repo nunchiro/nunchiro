@@ -305,6 +305,39 @@ pub(crate) fn create_task(
     Ok(vec![task])
 }
 
+/// MF-3 (K8, §4.2 U6): `follows` names an earlier seat of the same task, not the seat itself, and one that no longer
+/// runs (`busy`: live or unknown). Following a live seat would collapse it into a newer, stopped one; a seat that
+/// already follows one keeps it.
+pub(crate) fn check_follows(
+    task: &Task,
+    session: &str,
+    follows: Option<&str>,
+    busy: &dyn Fn(&str) -> bool,
+) -> Result<(), String> {
+    let Some(f) = follows.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(());
+    };
+    if f == session || !task.seats.iter().any(|s| s.session == f) {
+        return Err(format!(
+            "--follows {f}: name an earlier seat of task {} other than this one",
+            task.id
+        ));
+    }
+    if busy(f) {
+        return Err(format!(
+            "--follows {f}: that seat still runs (or its state is unknown); stop it first"
+        ));
+    }
+    if task
+        .seats
+        .iter()
+        .any(|s| s.session == session && s.follows.as_deref().is_some_and(|o| o != f))
+    {
+        return Err(format!("session {session} already follows another seat"));
+    }
+    Ok(())
+}
+
 /// Stamps M2 seat metadata (`follows`, `keep_open`, `briefed_by`) on an assigned seat.
 pub(crate) fn stamp_seat_meta(
     ledger: &Ledger,
@@ -331,8 +364,9 @@ pub(crate) fn stamp_seat_meta(
             return Ok(false);
         };
         let mut changed = false;
+        // MF-3: `follows` is set once, on a fresh seat; a seated worker's lineage never moves under it.
         if let Some(f) = &follows
-            && seat.follows.as_deref() != Some(f.as_str())
+            && seat.follows.is_none()
         {
             seat.follows = Some(f.clone());
             changed = true;

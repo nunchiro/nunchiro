@@ -1600,10 +1600,7 @@ fn connection(
         }
         // ORCH-2 K9 (§3.5): agent board closes run PR refresh and git unmerged checks off both locks.
         if let Some(ref agent_caller) = caller
-            && matches!(
-                env.request,
-                Request::BoardDone { .. } | Request::BoardMove { .. }
-            )
+            && crate::ledger::close::is_board_close(&env.request)
         {
             drop(sessions);
             crate::ledger::close::guard_board_close(registry, home, agent_caller, &env.request)?;

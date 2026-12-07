@@ -57,6 +57,11 @@ impl Sessions {
                 entry.token_hash = Some(live.token_sha256.clone());
                 entry.launch = live.launch_args.clone(); // W35
                 entry.token = Some(store::new_id()? + &store::new_id()?);
+                // MF-2: a reattached agent keeps its place in the one-writer-per-checkout check (K4). Read here,
+                // before the registry is shared, so `git` never runs under its lock.
+                if entry.meta.kind != AgentKind::Shell {
+                    entry.checkout_key = crate::ledger::checkout_key(&entry.meta.cwd).ok();
+                }
                 kept.insert(id.clone());
             }
         }
@@ -554,6 +559,7 @@ fn loaded_entry(meta: Session) -> Entry {
         args: None,
         read_only: false,
         checkout_key: None,
+        readonly_sandbox: None,
         launch: None,              // from its live record below
         permission: vec![],        // ticket 362
         bypass_disabled: false,    // read at the first pick (`set_mode`)

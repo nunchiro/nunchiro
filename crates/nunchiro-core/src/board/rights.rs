@@ -605,20 +605,13 @@ pub fn serve(home: &Path, sessions: &[Session], writer: Writer, request: Request
             }
         }
     };
-    // Ticket 990: the caller is the seat of a lead teammate (the mark the core put on the session when it opened it).
-    let lead = match writer {
-        Writer::Session(caller) => sessions
-            .iter()
-            .find(|s| s.id == caller)
-            .and_then(|s| s.teammate.as_deref())
-            .is_some_and(|mate| {
-                crate::team::Team::open(home)
-                    .list()
-                    .is_ok_and(|all| all.iter().any(|t| t.lead && t.id == mate))
-            }),
-        Writer::Owner => false,
-    };
-    match check_as(sessions, &board.columns, writer, &write, lead) {
+    match check_as(
+        sessions,
+        &board.columns,
+        writer,
+        &write,
+        is_lead(home, sessions, writer),
+    ) {
         Verdict::Allow => op(None),
         Verdict::Review(review) => {
             record(write.to, RECEIPT_NEEDED);
@@ -629,4 +622,105 @@ pub fn serve(home: &Path, sessions: &[Session], writer: Writer, request: Request
             Err(why)
         }
     }
+}
+
+/// Ticket 990: the caller is the seat of a lead teammate (the mark the core put on the session when it opened it).
+fn is_lead(home: &Path, sessions: &[Session], writer: Writer) -> bool {
+    match writer {
+        Writer::Session(caller) => sessions
+            .iter()
+            .find(|s| s.id == caller)
+            .and_then(|s| s.teammate.as_deref())
+            .is_some_and(|mate| {
+                crate::team::Team::open(home)
+                    .list()
+                    .is_ok_and(|all| all.iter().any(|t| t.lead && t.id == mate))
+            }),
+        Writer::Owner => false,
+    }
+}
+
+/// O2-08 MF-1: an agent's board write that lands a card in a done column, with the verdict `serve` will give it.
+pub(crate) struct CloseWrite {
+    pub verdict: Verdict,
+    pub card: Value,
+}
+
+/// O2-08 MF-1: judges `BoardDone`, `BoardMove` and `BoardPut { id, column }` the way `serve` does, so the K9 close
+/// guard closes a ledger item only for a write `serve` will allow as asked. A `Review` redirect or a refusal must
+/// leave the ledger alone, or the item closes while the card stays out of Done. `None`: not a write into a done
+/// column, or no such card (`serve` refuses that on its own).
+pub(crate) fn close_write(
+    home: &Path,
+    sessions: &[Session],
+    caller: &str,
+    request: &Request,
+) -> Result<Option<CloseWrite>, String> {
+    let board = snapshot(home, sessions)?;
+    let find = |kind: &str, id: &str| {
+        board
+            .cards
+            .iter()
+            .find(|c| c["source"] == kind && c["id"] == id)
+    };
+    let has_receipt = |card: &Value| !card["receipt"].is_null();
+    let (card, to, links, receipt, move_only) = match request {
+        Request::BoardDone { id, receipt } => {
+            let (Some(card), Some(to)) = (find("manual", id), done_column(&board.columns)) else {
+                return Ok(None);
+            };
+            let receipt = receipt.is_some() || has_receipt(card);
+            (card, to.to_string(), links(card), receipt, true)
+        }
+        Request::BoardMove { source, id, column } => {
+            let kind = match source {
+                Source::Manual => "manual",
+                Source::Session => "session",
+            };
+            let Some(card) = find(kind, id) else {
+                return Ok(None);
+            };
+            (card, column.clone(), links(card), has_receipt(card), true)
+        }
+        Request::BoardPut {
+            id: Some(id),
+            session_id,
+            column: Some(column),
+            ..
+        } => {
+            let Some(card) = find("manual", id) else {
+                return Ok(None);
+            };
+            let mut linked: Vec<String> = session_id.iter().cloned().collect();
+            linked.extend(attached(card));
+            (card, column.clone(), linked, has_receipt(card), false)
+        }
+        _ => return Ok(None),
+    };
+    if !board
+        .columns
+        .iter()
+        .any(|c| c.id == to && super::is_done(c))
+    {
+        return Ok(None);
+    }
+    let writer = Writer::Session(caller);
+    let write = Write {
+        card: Some(card),
+        links,
+        to: Some(&to),
+        receipt,
+        move_only,
+    };
+    let verdict = check_as(
+        sessions,
+        &board.columns,
+        writer,
+        &write,
+        is_lead(home, sessions, writer),
+    );
+    Ok(Some(CloseWrite {
+        verdict,
+        card: card.clone(),
+    }))
 }

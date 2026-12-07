@@ -354,12 +354,13 @@ fn agent_start_additive_item_read_only_follows_and_keep_open_flags() {
     }
     let sh = script.to_str().unwrap();
 
-    let started: Value = serde_json::from_str(&ok_cli(
+    // MF-3: `--follows` names an earlier seat of the same item that no longer runs.
+    let first: Value = serde_json::from_str(&ok_cli(
         h,
         &[
             "agent",
             "start",
-            "auditor-1",
+            "auditor-0",
             "--kind",
             "shell",
             "--project",
@@ -367,15 +368,55 @@ fn agent_start_additive_item_read_only_follows_and_keep_open_flags() {
             "--item",
             "new:Verify audit flow",
             "--read-only",
-            "--keep-open",
-            "--follows",
-            "prev-seat",
             "--",
             sh,
         ],
     ))
     .unwrap();
-    let item_id = started["item"].as_str().expect("item id in start output");
+    let item_id = first["item"].as_str().expect("item id in start output");
+    let prev = first["session"]["id"].as_str().unwrap();
+    ok_cli(h, &["session", "close", prev]);
+    let started: Value = home::wait_until(
+        "the first seat to end",
+        std::time::Duration::from_secs(10),
+        || {
+            let (ok, out, err) = cli(
+                h,
+                &[
+                    "agent",
+                    "start",
+                    "auditor-1",
+                    "--kind",
+                    "shell",
+                    "--project",
+                    p,
+                    "--item",
+                    item_id,
+                    "--read-only",
+                    "--keep-open",
+                    "--follows",
+                    prev,
+                    "--",
+                    sh,
+                ],
+            );
+            match ok {
+                true => Ok(serde_json::from_str::<Value>(&out).unwrap()),
+                // A start refused while the first seat still runs leaves its own session: close it and try again.
+                false if err.contains("still runs") => {
+                    if let Some(id) = err
+                        .split("started session ")
+                        .nth(1)
+                        .and_then(|r| r.split_whitespace().next())
+                    {
+                        let _ = cli(h, &["session", "close", id]);
+                    }
+                    Err(err)
+                }
+                false => panic!("auditor-1 start failed: {err}"),
+            }
+        },
+    );
     let sid = started["session"]["id"].as_str().unwrap();
 
     let shown: Value = serde_json::from_str(&ok_cli(
@@ -385,15 +426,19 @@ fn agent_start_additive_item_read_only_follows_and_keep_open_flags() {
     .unwrap();
     let task = &shown["tasks"][0];
     assert_eq!(task["title"], "Verify audit flow");
-    let seat = &task["seats"][0];
-    assert_eq!(seat["session"], sid);
+    let seat = task["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["session"] == sid)
+        .expect("auditor-1's seat");
     assert_eq!(
         seat["writes"], false,
         "--read-only must stamp writes=false even for non-reviewer name"
     );
-    assert_eq!(seat["follows"], "prev-seat");
+    assert_eq!(seat["follows"], prev);
     assert_eq!(seat["keep_open"], true);
-    assert_eq!(task["workers"][0]["root"], "prev-seat");
+    assert_eq!(task["workers"][0]["root"], prev);
     assert_eq!(task["workers"][0]["current"], sid);
 
     // Post-start assign failure must report the started session id so the caller never loses track of it.

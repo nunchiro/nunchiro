@@ -220,9 +220,17 @@ fn k4_checkout_key_blocks_symlinks_shared_gitdir_and_unresolved_paths() {
     assert_eq!(k1.1, k_alt.1);
     assert!(checkout_conflicts(&k1, &k_alt));
 
-    // Unresolved paths fail closed with `checkout_unresolved`.
-    let non_git = home.join("plain");
+    // A plain folder is keyed by its own path; a `.git` that git cannot read fails closed.
+    let plain = home.join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let plain = std::fs::canonicalize(plain).unwrap();
+    assert_eq!(
+        checkout_key(&plain).unwrap(),
+        (plain.clone(), plain.clone())
+    );
+    let non_git = home.join("broken");
     std::fs::create_dir_all(&non_git).unwrap();
+    std::fs::write(non_git.join(".git"), "gitdir: /nowhere/at/all\n").unwrap();
     let err = checkout_key(&non_git).unwrap_err();
     assert!(err.starts_with("checkout_unresolved:"), "{err}");
     let missing_err = checkout_key(&home.join("does-not-exist")).unwrap_err();
@@ -249,7 +257,9 @@ fn k4_checkout_key_blocks_symlinks_shared_gitdir_and_unresolved_paths() {
             None,
         )
         .unwrap();
-    ledger.writer_free_checkout(&wt1, |s| s == "rev1").unwrap();
+    ledger
+        .writer_free_checkout(&wt1, |s| s == "rev1", &Default::default())
+        .unwrap();
 
     // Seat live writer on wt1.
     ledger
@@ -267,14 +277,14 @@ fn k4_checkout_key_blocks_symlinks_shared_gitdir_and_unresolved_paths() {
 
     // Symlink and alternate gitdir path are both refused while w1 is live!
     let e_sym = ledger
-        .writer_free_checkout(&symlink, |s| s == "w1")
+        .writer_free_checkout(&symlink, |s| s == "w1", &Default::default())
         .unwrap_err();
     assert!(
         e_sym.contains("already has a writer") && e_sym.contains("w1"),
         "{e_sym}"
     );
     let e_alt = ledger
-        .writer_free_checkout(&alt, |s| s == "w1")
+        .writer_free_checkout(&alt, |s| s == "w1", &Default::default())
         .unwrap_err();
     assert!(
         e_alt.contains("already has a writer") && e_alt.contains("w1"),
@@ -285,16 +295,20 @@ fn k4_checkout_key_blocks_symlinks_shared_gitdir_and_unresolved_paths() {
     let _t2 = ledger
         .worktree_made(&repo, "lead", &wt2, "task-two", 4)
         .unwrap();
-    ledger.writer_free_checkout(&wt2, |s| s == "w1").unwrap();
+    ledger
+        .writer_free_checkout(&wt2, |s| s == "w1", &Default::default())
+        .unwrap();
 
     // Unresolved checkout fails closed.
     let e_plain = ledger
-        .writer_free_checkout(&non_git, |_| false)
+        .writer_free_checkout(&non_git, |_| false, &Default::default())
         .unwrap_err();
     assert!(e_plain.starts_with("checkout_unresolved:"), "{e_plain}");
 
     // Once w1 ends, alt/wt1 are free again.
-    ledger.writer_free_checkout(&alt, |_| false).unwrap();
+    ledger
+        .writer_free_checkout(&alt, |_| false, &Default::default())
+        .unwrap();
     let _ = std::fs::remove_dir_all(home);
 }
 
@@ -814,10 +828,55 @@ fn k9_guard_board_close_refuses_agent_board_done_and_move_with_open_work() {
     .unwrap() else {
         panic!("expected board snapshot");
     };
-    let card_id = board.cards[0]["id"].as_str().unwrap().to_string();
+    let card_id = board
+        .cards
+        .iter()
+        .find(|c| c["source"] == "manual")
+        .and_then(|c| c["id"].as_str())
+        .unwrap()
+        .to_string();
+    // Round 2 MF-1: the board rights run first, so the caller is a live session attached to the card, and the card
+    // carries a receipt (the default Done column needs proof; without one the move lands in Review, closing nothing).
+    let mut live = sessions
+        .launch(crate::api::StartSession {
+            account: None,
+            kind: crate::api::AgentKind::Shell,
+            project: proj.clone(),
+            worktree: false,
+            label: "Closer".into(),
+            args: vec!["/bin/cat".into()],
+            model: None,
+            effort: None,
+            resume: None,
+        })
+        .prepare()
+        .unwrap();
+    let agent = sessions.start(&live).unwrap().id;
+    live.committed = true;
+    crate::board::handle_task(
+        &home,
+        &sessions.snapshot_sessions(),
+        crate::api::BoardTaskRequest::BoardTaskPut {
+            id: card_id.clone(),
+            group: None,
+            reference: None,
+            receipt: Some(Some(crate::board::Receipt {
+                sha: "abc".into(),
+                command: "cargo test".into(),
+                result: "ok".into(),
+            })),
+            waits_on: None,
+            attachments: Some(vec![crate::board::Attachment {
+                session_id: agent.clone(),
+                role: "closer".into(),
+            }]),
+        },
+        "owner",
+    )
+    .unwrap();
     let registry = std::sync::Mutex::new(sessions);
     let caller = crate::grants::Caller {
-        id: "agent-1".into(),
+        id: agent.clone(),
         project: proj.clone(),
     };
 
@@ -905,6 +964,7 @@ fn k9_guard_board_close_refuses_agent_board_done_and_move_with_open_work() {
         .find(|t| t.id == task.id)
         .unwrap();
     assert!(closed.closed.is_some());
+    let _ = registry.lock().unwrap().close(&agent, true, false);
     let _ = std::fs::remove_dir_all(home);
 }
 

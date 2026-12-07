@@ -498,6 +498,7 @@ impl Sessions {
                     .as_ref()
                     .and_then(|r| r.as_ref().ok())
                     .cloned(),
+                readonly_sandbox: launch.readonly_sandbox.clone(),
                 permission: vec![],
                 bypass_disabled: false,
                 saved: Default::default(),
@@ -636,6 +637,7 @@ fn failed_entry(meta: Session, args: Vec<String>, read_only: bool) -> Entry {
         args: Some(args),
         read_only,
         checkout_key: None,
+        readonly_sandbox: None,
         permission: vec![],
         bypass_disabled: false,
         saved: Default::default(),

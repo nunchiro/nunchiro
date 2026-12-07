@@ -12,6 +12,8 @@ pub type CheckoutKey = (PathBuf, PathBuf);
 
 /// Computes `(canonical_worktree_path, canonical_real_git_dir)` outside the ledger lock (§3.4).
 /// Fails closed with `checkout_unresolved` if canonicalization or `git rev-parse --absolute-git-dir` fails.
+/// A plain folder (no `.git` in it or above it) shares no git dir: its key is its own path twice, so two writers
+/// there still conflict. A `.git` that git cannot read (a broken or foreign pointer) stays unresolved.
 pub fn checkout_key(path: &Path) -> Result<CheckoutKey, String> {
     let worktree = std::fs::canonicalize(path)
         .map_err(|e| format!("checkout_unresolved: {}: {e}", path.display()))?;
@@ -21,12 +23,21 @@ pub fn checkout_key(path: &Path) -> Result<CheckoutKey, String> {
             worktree.display()
         ));
     }
-    let out = crate::process::git_read(
+    let out = match crate::process::git_read(
         &worktree,
         &["rev-parse", "--absolute-git-dir"],
         CHECKOUT_KEY_TIMEOUT,
-    )
-    .map_err(|e| format!("checkout_unresolved: {}: {e}", worktree.display()))?;
+    ) {
+        Ok(out) => out,
+        Err(_)
+            if !worktree
+                .ancestors()
+                .any(|a| a.join(".git").symlink_metadata().is_ok()) =>
+        {
+            return Ok((worktree.clone(), worktree));
+        }
+        Err(e) => return Err(format!("checkout_unresolved: {}: {e}", worktree.display())),
+    };
     let raw = String::from_utf8(out).map_err(|_| {
         format!(
             "checkout_unresolved: non-UTF-8 git dir for {}",
@@ -81,7 +92,8 @@ pub(crate) fn open_worktree_keys(tasks: &[Task]) -> BTreeMap<PathBuf, CheckoutKe
 }
 
 /// Enforces per-checkout writer exclusivity across all open tasks using precomputed checkout keys.
-/// Read-only seats (`!seat.writes`) are never counted.
+/// Read-only seats (`!seat.writes`) are never counted. `seat_keys`: every live writing session's key
+/// (`Sessions::live_writer_keys`), seated or not. No file system or `git` call here: it runs under locks.
 pub(crate) fn check_checkout_conflict(
     all: &[Task],
     candidate: &CheckoutKey,
@@ -89,6 +101,27 @@ pub(crate) fn check_checkout_conflict(
     worktree_keys: &BTreeMap<PathBuf, CheckoutKey>,
     seat_keys: &BTreeMap<String, CheckoutKey>,
 ) -> Result<(), String> {
+    // MF-2: a live writer not seated yet (between `agent start --item` and its assign, started by another lead, or
+    // through another path to the same `.git`) still holds a task's checkout: one in a task's checkout is counted.
+    let seated: std::collections::BTreeSet<&str> = all
+        .iter()
+        .filter(|t| t.closed.is_none())
+        .flat_map(|t| &t.seats)
+        .filter(|s| s.writes)
+        .map(|s| s.session.as_str())
+        .collect();
+    for (session, key) in seat_keys {
+        if !seated.contains(session.as_str())
+            && checkout_conflicts(candidate, key)
+            && worktree_keys.values().any(|w| checkout_conflicts(key, w))
+        {
+            return Err(format!(
+                "Refused: checkout {} already has a live writer: session {session}, in a task's checkout. \
+                 {ONE_WRITER} Use a separate worktree or a read-only seat.",
+                candidate.0.display()
+            ));
+        }
+    }
     for t in all.iter().filter(|t| t.closed.is_none()) {
         for s in t.seats.iter().filter(|s| s.writes && live(&s.session)) {
             let existing = seat_keys
@@ -96,11 +129,8 @@ pub(crate) fn check_checkout_conflict(
                 .or_else(|| s.worktree.as_ref().and_then(|wt| worktree_keys.get(wt)));
             let conflict = match existing {
                 Some(key) => checkout_conflicts(candidate, key),
-                None => s
-                    .worktree
-                    .as_ref()
-                    .and_then(|wt| std::fs::canonicalize(wt).ok())
-                    .is_some_and(|canon| canon == candidate.0),
+                // Ledger worktree paths are stored canonical: compared as they are, never canonicalized here.
+                None => s.worktree.as_ref().is_some_and(|wt| *wt == candidate.0),
             };
             if conflict {
                 return Err(format!(
@@ -188,10 +218,11 @@ pub(crate) fn take_staffed(
         return false;
     };
     all.retain(|s| now.saturating_sub(s.3) < STAFFED_MS);
-    // The plan's args carry `NO_MCP_ARG`; a prepared start's no longer do (`Launch::prepare` takes it out).
+    // The plan's args carry `NO_MCP_ARG` and, for a reader, `READ_ONLY_ARG` (MF-4); a prepared start's no longer do
+    // (`Launch::prepare` takes both out).
     let args: Vec<&String> = args
         .iter()
-        .filter(|a| *a != crate::api::NO_MCP_ARG)
+        .filter(|a| *a != crate::api::NO_MCP_ARG && *a != crate::api::READ_ONLY_ARG)
         .collect();
     let planned = |s: &Note| {
         s.0 == task
@@ -261,11 +292,12 @@ impl Ledger {
         &self,
         path: &Path,
         live: impl Fn(&str) -> bool,
+        seat_keys: &BTreeMap<String, CheckoutKey>,
     ) -> Result<CheckoutKey, String> {
         let candidate = checkout_key(path)?;
         let all = self.list()?;
         let keys = open_worktree_keys(&all);
-        check_checkout_conflict(&all, &candidate, &live, &keys, &BTreeMap::new())?;
+        check_checkout_conflict(&all, &candidate, &live, &keys, seat_keys)?;
         for t in all.iter().filter(|t| t.closed.is_none()) {
             let same_task = t.worktrees.iter().any(|w| {
                 w == path

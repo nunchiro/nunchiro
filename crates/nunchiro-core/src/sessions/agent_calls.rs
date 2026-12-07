@@ -589,27 +589,32 @@ impl Sessions {
             && crate::ledger::take_staffed(task, label, kind, args, queue::now_ms(), Some(caller))
     }
     /// K4 (§3.4): checks per-checkout writer exclusivity using precomputed off-lock checkout keys.
+    /// MF-2: a checkout whose key cannot be read refuses the writer (`checkout_unresolved`), but in Home and for a Home
+    /// seat (a plain folder by design); a resume is checked without the runs it continues.
     fn check_launch_checkout(
         &mut self,
         all: &[crate::ledger::Task],
         launch: &Launch,
         in_task: Option<&(crate::ledger::Task, PathBuf)>,
     ) -> Result<(), String> {
-        let Some(key_res) = &launch.checkout_key else {
-            return Ok(());
+        let candidate = match &launch.checkout_key {
+            Some(Ok(k)) => k,
+            _ if launch.home_lock || crate::home_lock::in_home(&self.home, &launch.cwd) => {
+                return Ok(());
+            }
+            Some(Err(e)) => return Err(e.clone()),
+            None => {
+                return Err(format!(
+                    "checkout_unresolved: {} was not read before the start",
+                    launch.cwd.display()
+                ));
+            }
         };
-        let candidate = match key_res {
-            Ok(k) => k,
-            Err(e) if in_task.is_some() => return Err(e.clone()),
-            Err(_) => return Ok(()),
+        let prior = self.prior_runs(&launch.start, &launch.project);
+        let live = |s: &str| {
+            !prior.iter().any(|p| p == s) && self.entries.get(s).is_some_and(|e| e.agent_live())
         };
-        let live = |s: &str| self.entries.get(s).is_some_and(|e| e.agent_live());
-        let seat_keys: BTreeMap<String, crate::ledger::CheckoutKey> = self
-            .entries
-            .iter()
-            .filter(|(_, e)| e.agent_live())
-            .filter_map(|(id, e)| Some((id.clone(), e.checkout_key.clone()?)))
-            .collect();
+        let seat_keys = self.live_writer_keys(&prior);
         let res = crate::ledger::check_checkout_conflict(
             all,
             candidate,
@@ -637,7 +642,7 @@ impl Sessions {
             || crate::caps::launched_read_only(launch.start.kind, &launch.start.args)
             || in_task.is_some_and(|(t, _)| self.start_takes_note(&t.id, launch, caller));
         let all = ledger.list()?;
-        if !read_only && launch.start.kind != AgentKind::Shell && launch.start.resume.is_none() {
+        if !read_only && launch.start.kind != AgentKind::Shell {
             self.check_launch_checkout(&all, launch, in_task)?;
         }
         let Some((task, cwd)) = in_task else {

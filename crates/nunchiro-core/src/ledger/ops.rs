@@ -1123,6 +1123,14 @@ pub(crate) fn serve(
                 )
             };
             let writes = !read_only;
+            {
+                let s = lock()?;
+                let follows = ask.item.as_ref().and_then(|p| p.follows.as_deref());
+                super::item_ops::check_follows(&task, session, follows, &|id| {
+                    let now = s.seat_now(id);
+                    now.live || now.state == "lost"
+                })?;
+            }
             if !writes && leads_it(&task, session)? {
                 return Err(format!(
                     "session {session} is the place's coordinator or the task's lead: its review would be its own; another session reviews it"
@@ -1136,10 +1144,12 @@ pub(crate) fn serve(
                 }
             }
             let worktree = task.worktrees.iter().find(|w| **w == cwd).cloned();
-            if writes && (worktree.is_some() || !task.worktrees.is_empty()) {
-                let live_all: std::collections::BTreeSet<String> = {
+            // MF-2 (K4): every writer seat is checked against every live writer of its checkout, a task without
+            // worktrees too (its seats write in the place); only Home, a plain folder by design, is left out.
+            if writes && !crate::home_lock::in_home(&home, &cwd) {
+                let (live_all, seat_keys) = {
                     let s = lock()?;
-                    ledger
+                    let live_all: std::collections::BTreeSet<String> = ledger
                         .list()?
                         .iter()
                         .filter(|t| t.closed.is_none())
@@ -1148,9 +1158,10 @@ pub(crate) fn serve(
                             seat.writes && seat.session != session && s.seat_now(&seat.session).live
                         })
                         .map(|seat| seat.session.clone())
-                        .collect()
+                        .collect();
+                    (live_all, s.live_writer_keys(&[session.to_string()]))
                 };
-                ledger.writer_free_checkout(&cwd, |s| live_all.contains(s))?;
+                ledger.writer_free_checkout(&cwd, |s| live_all.contains(s), &seat_keys)?;
             }
             // The running seats, and the bot and model family the core knows the session as (what the track record
             // counts), read in one lock. One writer per task: the record refuses a second live writer (`Ledger::seat_as`).

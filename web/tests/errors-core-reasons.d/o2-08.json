@@ -14,5 +14,10 @@
   "checkout_unresolved: {} is not a directory": "guard: K4 fail-closed refusal when checkout path does not point to a directory",
   "checkout_unresolved: empty git dir for {}": "guard: K4 fail-closed refusal when git rev-parse returns an empty git dir",
   "checkout_unresolved: git dir {}: {}": "guard: K4 fail-closed refusal when resolved git dir cannot be canonicalized",
-  "checkout_unresolved: git dir {} is not a directory": "guard: K4 fail-closed refusal when resolved git dir is not a directory"
+  "checkout_unresolved: git dir {} is not a directory": "guard: K4 fail-closed refusal when resolved git dir is not a directory",
+  "task {} or its place's judge changed while the judge ran; run `nunchiro task prove {}` again": "cli: task prove refusal when the task's place, worktrees or judge rule changed while the judge ran (MF-5)",
+  "--follows {}: name an earlier seat of task {} other than this one": "cli: agent start/task assign --follows validation; the window never sends --follows (MF-3)",
+  "--follows {}: that seat still runs (or its state is unknown); stop it first": "cli: agent start/task assign --follows refusal while the followed seat is live or lost (MF-3)",
+  "session {} already follows another seat": "cli: task assign --follows refusal when the seat already records another predecessor (MF-3)",
+  "checkout_unresolved: {} was not read before the start": "guard: K4 fail-closed refusal when a writer start reached the registry without its checkout key read off-lock (MF-2)"
 }

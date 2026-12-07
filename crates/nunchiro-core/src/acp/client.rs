@@ -200,18 +200,8 @@ impl Client {
             opened: false,
             read_only,
         };
-        out.send(
-            json!({"jsonrpc":"2.0","id":INITIALIZE,"method":"initialize","params":{
-                "protocolVersion": PROTOCOL,
-                "clientCapabilities": {
-                    "fs": {"readTextFile": true, "writeTextFile": true},
-                    "terminal": true,
-                    "elicitation": {"url": {}},
-                },
-                "clientInfo": {"name": "nunchiro", "version": env!("CARGO_PKG_VERSION")},
-            }}),
-        )
-        .map_err(|e| e.to_string())?;
+        out.send(initialize_request(read_only))
+            .map_err(|e| e.to_string())?;
         std::thread::Builder::new()
             .name("acp-read".into())
             .spawn(move || reader.run(stdout))
@@ -1001,10 +991,32 @@ fn fit(v: &mut Value) -> bool {
     false
 }
 
+/// The `initialize` request. NIT-1: a read-only seat is not offered `fs/write_text_file`, which it would be refused.
+fn initialize_request(read_only: bool) -> serde_json::Value {
+    json!({"jsonrpc":"2.0","id":INITIALIZE,"method":"initialize","params":{
+        "protocolVersion": PROTOCOL,
+        "clientCapabilities": {
+            "fs": {"readTextFile": true, "writeTextFile": !read_only},
+            "terminal": true,
+            "elicitation": {"url": {}},
+        },
+        "clientInfo": {"name": "nunchiro", "version": env!("CARGO_PKG_VERSION")},
+    }})
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::process::Command;
+
+    /// NIT-1: a read-only seat's `initialize` advertises no file writes.
+    #[test]
+    fn nit1_read_only_initialize_offers_no_write_text_file() {
+        let fs = |ro: bool| initialize_request(ro)["params"]["clientCapabilities"]["fs"].clone();
+        assert_eq!(fs(true)["writeTextFile"], false);
+        assert_eq!(fs(false)["writeTextFile"], true);
+        assert_eq!(fs(true)["readTextFile"], true);
+    }
 
     type Race = Box<dyn FnOnce()>;
 

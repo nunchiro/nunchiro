@@ -66,6 +66,29 @@ impl Sessions {
                 crate::ledger::take_staffed(&task.id, label, e.meta.kind, args, now, by)
             })
     }
+    /// MF-2 (K4): the checkout key of every live agent that writes, but `except` (the session being seated, or the runs
+    /// a resume continues). A writer whose key was never read counts by its folder, compared as a path. No `git` here.
+    pub(crate) fn live_writer_keys(
+        &self,
+        except: &[String],
+    ) -> BTreeMap<String, crate::ledger::CheckoutKey> {
+        self.entries
+            .iter()
+            .filter(|(id, e)| {
+                e.agent_live()
+                    && e.meta.kind != AgentKind::Shell
+                    && !except.contains(id)
+                    && !self.launched_read_only(id)
+            })
+            .map(|(id, e)| {
+                let key = e
+                    .checkout_key
+                    .clone()
+                    .unwrap_or_else(|| (e.meta.cwd.clone(), e.meta.cwd.clone()));
+                (id.clone(), key)
+            })
+            .collect()
+    }
     /// Whether this session's launch held it to reading (`caps::launched_read_only`); a launch the core no longer
     /// knows (a restored or resumed run) counts as one that writes.
     pub(crate) fn launched_read_only(&self, id: &str) -> bool {
@@ -860,8 +883,20 @@ impl Sessions {
                 true
             }
         });
-        if !c.writes && c.writer_shim.is_none() {
-            c.writer_shim = prior_shim;
+        // MF-7: the writer's own newer turn (or its failure) must not drop the earlier turn's unread `REPORT.md`. With
+        // no shim of its own the check-in carries the prior one; the same writer in the same checkout reads from the
+        // earlier turn's start, or a report written in turn 1 is older than turn 2's `since` and is skipped.
+        match (c.pending_writer_shim(), prior_shim) {
+            (None, prior) => c.writer_shim = prior,
+            (Some((session, cwd, _)), Some((p_session, p_cwd, p_since)))
+                if session == p_session && cwd == p_cwd =>
+            {
+                c.since = c.since.min(p_since);
+                if let Some(shim) = &mut c.writer_shim {
+                    shim.2 = shim.2.min(p_since);
+                }
+            }
+            _ => {}
         }
         self.check_ins.push(c);
     }

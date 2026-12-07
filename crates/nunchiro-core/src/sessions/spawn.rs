@@ -2,7 +2,7 @@
 use super::*;
 impl Sessions {
     /// The runs a resume of `start` continues (`spawn` finds them the same way).
-    fn prior_runs(&self, start: &StartSession, project: &Path) -> Vec<String> {
+    pub(super) fn prior_runs(&self, start: &StartSession, project: &Path) -> Vec<String> {
         self.entries
             .values()
             .filter(|entry| {
@@ -762,6 +762,7 @@ impl Sessions {
                 args: (start.resume.is_none() && env.is_empty()).then(|| start.args.clone()), // W35: env is not kept
                 read_only: crate::caps::launched_read_only(start.kind, &start.args),
                 checkout_key: None,
+                readonly_sandbox: None, // `start` sets it from the launch
                 launch: env.is_empty().then(|| start.args.clone()),
                 permission: permission.to_vec(),
                 bypass_disabled,

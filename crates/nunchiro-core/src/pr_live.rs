@@ -946,6 +946,25 @@ static CLOSE_FLIGHTS: LazyLock<CloseFlightMap> = LazyLock::new(Default::default)
 /// batches and never holding ledger or registry locks (§3.5). Failed lookups omit their PR from the
 /// returned map so callers preserve the last seen state (fail closed).
 pub(crate) fn refresh_prs_for_close(links: &[(String, u32)]) -> CloseFlightResult {
+    let env = shared().env.clone();
+    refresh_close_with(
+        links,
+        CLOSE_GUARD_TIMEOUT,
+        &|owner, repo, numbers, limit| run_close_batch(&env, owner, repo, numbers, limit),
+    )
+}
+
+/// One batch's `gh` lookup within `limit`: (owner, repo, numbers, limit).
+type CloseBatch<'a> = &'a (dyn Fn(&str, &str, &[u64], Duration) -> CloseFlightResult + Sync);
+
+/// SF-4: every repository's batch shares one `total` deadline, so a close waits at most `total` however many
+/// repositories its links name; a repository the deadline leaves no time for is omitted (its last seen state stays).
+fn refresh_close_with(
+    links: &[(String, u32)],
+    total: Duration,
+    run: CloseBatch,
+) -> CloseFlightResult {
+    let deadline = Instant::now() + total;
     let mut by_repo: BTreeMap<(String, String), BTreeSet<u64>> = BTreeMap::new();
     for (repo, number) in links {
         if *number == 0 {
@@ -961,21 +980,48 @@ pub(crate) fn refresh_prs_for_close(links: &[(String, u32)]) -> CloseFlightResul
                 .insert(u64::from(*number));
         }
     }
-    let env = shared().env.clone();
     let mut out = CloseFlightResult::new();
     for ((owner, repo), set) in by_repo {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break;
+        }
         let numbers: Vec<u64> = set.into_iter().take(PER_REPO).collect();
-        let part = refresh_repo_batch_coalesced(&env, owner, repo, numbers);
-        out.extend(part);
+        out.extend(refresh_repo_batch_coalesced(
+            owner, repo, numbers, deadline, run,
+        ));
     }
     out
 }
 
+/// SF-4: the leader's batch ends its flight however it ends, a panic included: the key leaves the map and every
+/// follower wakes, or followers of a panicked leader would wait forever.
+struct FlightEnd {
+    key: CloseBatchKey,
+    flight: CloseFlightSlot,
+    result: CloseFlightResult,
+}
+
+impl Drop for FlightEnd {
+    fn drop(&mut self) {
+        CLOSE_FLIGHTS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.key);
+        let (lock, cv) = &*self.flight;
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        guard.result = std::mem::take(&mut self.result);
+        guard.done = true;
+        cv.notify_all();
+    }
+}
+
 fn refresh_repo_batch_coalesced(
-    env: &[(OsString, OsString)],
     owner: String,
     repo: String,
     numbers: Vec<u64>,
+    deadline: Instant,
+    run: CloseBatch,
 ) -> CloseFlightResult {
     let key = (owner.clone(), repo.clone(), numbers.clone());
     let (flight, leader) = {
@@ -995,23 +1041,29 @@ fn refresh_repo_batch_coalesced(
         }
     };
     if !leader {
+        // A follower waits no longer than its own deadline either; what it did not get stays as last seen.
         let (lock, cv) = &*flight;
         let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
         while !guard.done {
-            guard = cv.wait(guard).unwrap_or_else(|e| e.into_inner());
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return CloseFlightResult::new();
+            }
+            guard = cv
+                .wait_timeout(guard, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
         }
         return guard.result.clone();
     }
-    let result = run_close_batch(env, &owner, &repo, &numbers);
-    {
-        let mut map = CLOSE_FLIGHTS.lock().unwrap_or_else(|e| e.into_inner());
-        map.remove(&key);
-    }
-    let (lock, cv) = &*flight;
-    let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-    guard.result = result.clone();
-    guard.done = true;
-    cv.notify_all();
+    let mut end = FlightEnd {
+        key,
+        flight,
+        result: CloseFlightResult::new(),
+    };
+    let left = deadline.saturating_duration_since(Instant::now());
+    let result = run(&owner, &repo, &numbers, left);
+    end.result = result.clone();
     result
 }
 
@@ -1020,11 +1072,12 @@ fn run_close_batch(
     owner: &str,
     repo: &str,
     numbers: &[u64],
+    limit: Duration,
 ) -> CloseFlightResult {
     let Ok(args) = argv(owner, repo, numbers) else {
         return BTreeMap::new();
     };
-    let Ok(out) = gh_output(env, &args, CLOSE_GUARD_TIMEOUT) else {
+    let Ok(out) = gh_output(env, &args, limit) else {
         return BTreeMap::new();
     };
     let Ok(live) = parse(owner, repo, numbers, &out.stdout) else {
@@ -1045,6 +1098,60 @@ fn run_close_batch(
 #[cfg(test)]
 mod link_tests {
     use super::*;
+
+    /// SF-4: the repositories of one close share one deadline; a later batch gets only what is left of it.
+    #[test]
+    fn sf4_close_refresh_shares_one_deadline_across_repositories() {
+        let limits = Mutex::new(Vec::new());
+        let links: Vec<(String, u32)> = (0..4).map(|i| (format!("sf4-o/r{i}"), 1)).collect();
+        let total = Duration::from_millis(400);
+        let started = Instant::now();
+        refresh_close_with(&links, total, &|_, _, _, limit| {
+            limits.lock().unwrap().push(limit);
+            std::thread::sleep(Duration::from_millis(150).min(limit));
+            BTreeMap::new()
+        });
+        let limits = limits.into_inner().unwrap();
+        assert!(
+            started.elapsed() < Duration::from_millis(1000),
+            "{limits:?}"
+        );
+        assert!(limits.iter().all(|l| *l <= total), "{limits:?}");
+        assert!(
+            limits.len() < 4,
+            "SF-4: every batch got a fresh limit: {limits:?}"
+        );
+    }
+
+    /// SF-4: a leader that panics still ends its flight, so a follower of the same batch returns.
+    #[test]
+    fn sf4_panicking_leader_releases_its_followers() {
+        let links = vec![("sf4-panic/r".to_string(), 7)];
+        let (go, ready) = std::sync::mpsc::channel();
+        let leader = {
+            let links = links.clone();
+            std::thread::spawn(move || {
+                refresh_close_with(&links, Duration::from_secs(30), &|_, _, _, _| {
+                    go.send(()).unwrap();
+                    std::thread::sleep(Duration::from_millis(200));
+                    panic!("gh lookup panicked");
+                })
+            })
+        };
+        ready.recv().unwrap();
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let got = refresh_close_with(&links, Duration::from_secs(30), &|_, _, _, _| {
+                BTreeMap::from([(("sf4-panic/r".to_string(), 7), crate::ledger::PrSeen::Open)])
+            });
+            done.send(got).unwrap();
+        });
+        assert!(leader.join().is_err());
+        let got = finished
+            .recv_timeout(Duration::from_secs(5))
+            .expect("SF-4: the follower of a panicked leader hangs");
+        assert!(got.is_empty() || got.len() == 1);
+    }
 
     #[test]
     fn pr_links_read_terminal_text() {

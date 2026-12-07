@@ -18,6 +18,26 @@ impl Sessions {
             .into_iter()
             .chain(side_parent(&start).and_then(|p| self.entries.get(&p)))
             .any(|e| e.meta.home_lock);
+        // MF-4: a resumed conversation that ran read-only (by its launch or its seats) resumes read-only, so its ACP
+        // file writes stay refused and, with `orch.seatbelt` on, `prepare` wraps it in Seatbelt again.
+        let prior_runs: Vec<String> = start
+            .resume
+            .as_ref()
+            .map(|id| {
+                self.entries
+                    .values()
+                    .filter(|e| {
+                        e.meta.kind == start.kind
+                            && e.meta.agent_session_id.as_ref() == Some(id)
+                            && Some(&e.meta.project) == project.as_ref()
+                    })
+                    .map(|e| e.meta.id.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let read_only = prior_runs.iter().any(|id| self.launched_read_only(id))
+            || (!prior_runs.is_empty()
+                && crate::ledger::Ledger::open(&self.home).seats_read_only(&prior_runs));
         Launch {
             home: self.home.clone(),
             settings: self.settings.clone(),
@@ -54,7 +74,7 @@ impl Sessions {
             home_lock,
             home_mode: None,
             no_mcp,
-            read_only: false,
+            read_only,
             keep_open: false,
             permission: vec![],
             ran_mode,
@@ -181,6 +201,8 @@ impl Sessions {
             });
         }
         if launch.start.kind == AgentKind::Acp {
+            // MF-2: an ACP resume takes its seats back too, so one writer per task holds across it as for Claude.
+            self.resume_gate(&launch.start, &launch.project)?;
             let session = self.spawn_acp(launch)?; // V2-4a
             self.record_launch_flags(&session.id, launch);
             return Ok(session);
@@ -220,10 +242,11 @@ impl Sessions {
             launch.readonly_sandbox.as_ref(),
         )?;
         self.record_launch_flags(&session.id, launch);
-        if let Some(Ok(key)) = &launch.checkout_key
-            && let Some(entry) = self.entries.get_mut(&session.id)
-        {
-            entry.checkout_key = Some(key.clone());
+        if let Some(entry) = self.entries.get_mut(&session.id) {
+            if let Some(Ok(key)) = &launch.checkout_key {
+                entry.checkout_key = Some(key.clone());
+            }
+            entry.readonly_sandbox = launch.readonly_sandbox.clone();
         }
         self.entry(&session.id)?.version_probe = launch.version_probe.take(); // V1A-89
         if launch.start.resume.is_some() {

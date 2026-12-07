@@ -40,6 +40,11 @@ pub struct ReadOnlyCheckout {
     pub agent_config_dirs: Vec<PathBuf>,
     /// Nunchiro's `core.sock` path allowed for Unix socket connect/write.
     pub core_sock: Option<PathBuf>,
+    /// MF-4: Nunchiro's home, denied as a whole: a read-only seat must not rewrite `settings.json` (to switch
+    /// `orch.seatbelt` or `orch.close_guard` off) or `ledger.json` (to forge a core receipt).
+    pub nunchiro_home: Option<PathBuf>,
+    /// MF-4: what a seat still writes inside the home: the hook journal, its own ended marker and artifacts folder.
+    pub home_writable: Vec<PathBuf>,
 }
 
 impl ReadOnlyCheckout {
@@ -64,6 +69,8 @@ impl ReadOnlyCheckout {
             cargo_target_dir: std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from),
             agent_config_dirs,
             core_sock: Some(home.join("core.sock")),
+            nunchiro_home: Some(home.to_path_buf()),
+            home_writable: vec![home.join("hook-journal")],
         }
     }
 }
@@ -204,6 +211,14 @@ fn collect_denied_paths(spec: &ReadOnlyCheckout) -> Result<Vec<PathBuf>, String>
 /// cannot be shadowed by `/tmp`, `CARGO_TARGET_DIR`, or symlinks pointing into the checkout.
 pub fn readonly_checkout_policy(spec: &ReadOnlyCheckout) -> Result<String, String> {
     let denied = collect_denied_paths(spec)?;
+    // MF-4: the home is denied before every allow, so its own writable spots (and an account folder kept in it) still
+    // work; an allow that holds the whole home would reopen it and is left out.
+    let homes: BTreeSet<PathBuf> = spec
+        .nunchiro_home
+        .iter()
+        .flat_map(|h| [h.clone(), canonical_or_parent(h)])
+        .collect();
+    let holds_home = |p: &Path| homes.iter().any(|h| h.starts_with(p));
     let mut allow_subpaths: BTreeSet<PathBuf> = [
         PathBuf::from("/tmp"),
         PathBuf::from("/private/tmp"),
@@ -213,24 +228,31 @@ pub fn readonly_checkout_policy(spec: &ReadOnlyCheckout) -> Result<String, Strin
     .collect();
     if let Some(tmpdir) = std::env::var_os("TMPDIR").map(PathBuf::from) {
         let canon = canonical_or_parent(&tmpdir);
-        if !overlaps_denied(&canon, &denied) {
+        if !overlaps_denied(&canon, &denied) && !holds_home(&canon) {
             allow_subpaths.insert(canon);
         }
     }
     if let Some(target) = &spec.cargo_target_dir {
         let canon = canonical_or_parent(target);
-        if !overlaps_denied(&canon, &denied) {
+        if !overlaps_denied(&canon, &denied) && !holds_home(&canon) {
             allow_subpaths.insert(canon);
         }
     }
-    for dir in &spec.agent_config_dirs {
+    for dir in spec.agent_config_dirs.iter().chain(&spec.home_writable) {
         let canon = canonical_or_parent(dir);
-        if !overlaps_denied(&canon, &denied) {
+        if !overlaps_denied(&canon, &denied) && !holds_home(&canon) {
             allow_subpaths.insert(canon);
         }
     }
 
+    allow_subpaths.retain(|p| !holds_home(p));
     let mut sbpl = String::from("(version 1)\n(allow default)\n");
+    for home in &homes {
+        sbpl.push_str(&format!(
+            "(deny file-write* (subpath {}))\n",
+            sbpl_literal(home)?
+        ));
+    }
     let allows: Vec<String> = allow_subpaths
         .iter()
         .map(|p| sbpl_literal(p).map(|q| format!("(subpath {q})")))
@@ -252,6 +274,20 @@ pub fn readonly_checkout_policy(spec: &ReadOnlyCheckout) -> Result<String, Strin
         }
     }
 
+    // MF-4: a subpath deny does not cover the folders above it; renaming one (`mv /a/b /a/b.moved`) would carry the
+    // checkout, its git folder or the home out from under the deny. No folder above them may be renamed or removed.
+    let ancestors: BTreeSet<&Path> = denied
+        .iter()
+        .chain(&homes)
+        .flat_map(|p| p.ancestors().skip(1))
+        .filter(|a| a.parent().is_some())
+        .collect();
+    for a in ancestors {
+        sbpl.push_str(&format!(
+            "(deny file-write-unlink (literal {}))\n",
+            sbpl_literal(a)?
+        ));
+    }
     for dir in &denied {
         let q = sbpl_literal(dir)?;
         sbpl.push_str(&format!("(deny file-write* (subpath {q}))\n"));
@@ -329,7 +365,7 @@ mod tests {
     }
 
     fn git(dir: &Path, args: &[&str]) {
-        let out = Command::new("git")
+        let out = crate::process::command("git")
             .current_dir(dir)
             .args(["-c", "user.name=t", "-c", "user.email=t@t"])
             .args(args)
@@ -481,6 +517,92 @@ mod tests {
         );
         assert!(!wt.join("target/evil").exists());
 
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// MF-4: a sandboxed read-only seat cannot rewrite Nunchiro's `settings.json` / `ledger.json` or move the checkout
+    /// away by renaming a folder above it, while `core.sock`, the hook journal and its ended marker still work.
+    #[test]
+    fn mf4_seatbelt_protects_nunchiro_home_and_checkout_ancestors() {
+        assert!(seatbelt_available());
+        let root = scratch("mf4-home");
+        let parent = root.join("parent");
+        let repo = parent.join("repo");
+        let home = root.join("nunchiro-home");
+        for d in [&repo, &home] {
+            fs::create_dir_all(d).unwrap();
+        }
+        git(&repo, &["init", "-q", "-b", "main"]);
+        fs::write(repo.join("tracked.txt"), "original\n").unwrap();
+        git(&repo, &["add", "tracked.txt"]);
+        git(&repo, &["commit", "-qm", "init"]);
+        fs::write(home.join("settings.json"), "{}\n").unwrap();
+        fs::write(home.join("ledger.json"), "{}\n").unwrap();
+        let sock_path = home.join("core.sock");
+        let _listener = UnixListener::bind(&sock_path).unwrap();
+        let mut spec = ReadOnlyCheckout::discover(&repo, &home, None);
+        let marker = home.join("agent-ended-s1");
+        spec.home_writable.push(marker.clone());
+
+        for script in [
+            format!(
+                "echo '{{\"orch.seatbelt\":\"off\"}}' > '{}'",
+                home.join("settings.json").display()
+            ),
+            format!("echo forged > '{}'", home.join("ledger.json").display()),
+            format!(
+                "mv '{}' '{}'",
+                parent.display(),
+                root.join("moved").display()
+            ),
+            format!(
+                "mv '{}' '{}'",
+                home.display(),
+                root.join("home-moved").display()
+            ),
+        ] {
+            let out = run_sh(&spec, &root, &script);
+            assert!(!out.status.success(), "MF-4: `{script}` must be denied");
+        }
+        assert_eq!(
+            fs::read_to_string(home.join("settings.json")).unwrap(),
+            "{}\n"
+        );
+        assert_eq!(
+            fs::read_to_string(home.join("ledger.json")).unwrap(),
+            "{}\n"
+        );
+        assert!(
+            repo.join("tracked.txt").exists(),
+            "the checkout's parent was renamed"
+        );
+
+        let journal = home.join("hook-journal");
+        let out = run_sh(
+            &spec,
+            &root,
+            &format!(
+                "mkdir -p '{}' && echo j > '{}/e.json' && echo 0 > '{}'",
+                journal.display(),
+                journal.display(),
+                marker.display()
+            ),
+        );
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let py = format!(
+            "import socket; s=socket.socket(socket.AF_UNIX); s.connect('{}'); s.close()",
+            sock_path.display()
+        );
+        let out = run_sh(&spec, &root, &format!("python3 -c \"{py}\""));
+        assert!(
+            out.status.success(),
+            "core.sock: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
         let _ = fs::remove_dir_all(root);
     }
 

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 /// Task operations handled directly by this module (never bloated into `ops::serve`).
 pub(crate) const ITEM_OPS: &[&str] = &[
     "settle", "wait", "resume", "ask", "answer", "link", "unlink", "take", "hand", "profile",
-    "review",
+    "review", "prove",
 ];
 
 /// Additive M2 parameters carried on `Request::Task.item` (§3.7).
@@ -45,6 +45,10 @@ pub struct ItemParams {
     pub follows: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keep_open: bool,
+    /// Optional claim receipt passed via `task done|drop --receipt "<sha> · <command> · <result>"` (§3.7).
+    /// Server always stamps `ReceiptBy::Seat`; only `task prove` produces `ReceiptBy::Core`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<crate::board::Receipt>,
 }
 
 /// Parses `--outcome done|failed|blocked`.
@@ -113,8 +117,54 @@ fn parse_until_ms(raw: &str, now_ms: u64) -> Result<u64, String> {
     Err("wait --on until:<time> expects epoch ms or duration like 30m, 2h, 1d".into())
 }
 
+/// Rejects ASCII/Unicode control characters (including CR, LF, NUL) in link targets (SF-B).
+fn has_control_chars(s: &str) -> bool {
+    s.chars().any(char::is_control)
+}
+
+/// Validates a `Link` (including raw wire links) against control characters and structural rules.
+pub(crate) fn validate_link(link: &Link) -> Result<(), String> {
+    match link {
+        Link::Pr { repo, number, .. } => {
+            if has_control_chars(repo) {
+                return Err("link target must not contain control characters".into());
+            }
+            let Some((owner, name)) = repo.split_once('/') else {
+                return Err("pr link must be pr:<owner/repo#n>".into());
+            };
+            if owner.is_empty() || name.is_empty() || name.contains('/') {
+                return Err("pr link must be pr:<owner/repo#n>".into());
+            }
+            if *number == 0 {
+                return Err("pr link number must be a positive integer".into());
+            }
+        }
+        Link::File { path } => {
+            let text = path.to_string_lossy();
+            if has_control_chars(&text) {
+                return Err("link target must not contain control characters".into());
+            }
+            if text.trim().is_empty() {
+                return Err("file link requires a path".into());
+            }
+        }
+        Link::Url { url } => {
+            if has_control_chars(url) {
+                return Err("link target must not contain control characters".into());
+            }
+            if !(url.starts_with("http://") || url.starts_with("https://")) {
+                return Err("url link must start with http:// or https://".into());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Parses `task link` target `pr:<owner/repo#n>|file:<path>|url:<url>`.
 pub fn parse_link(spec: &str) -> Result<Link, String> {
+    if has_control_chars(spec) {
+        return Err("link target must not contain control characters".into());
+    }
     let spec = spec.trim();
     if let Some(pr) = spec.strip_prefix("pr:") {
         let (repo, num) = pr
@@ -163,6 +213,9 @@ pub fn parse_link(spec: &str) -> Result<Link, String> {
 
 /// Parses `task new --ref <path|url>` into a `Link`.
 pub fn parse_ref_link(spec: &str) -> Result<Link, String> {
+    if has_control_chars(spec) {
+        return Err("link target must not contain control characters".into());
+    }
     let spec = spec.trim();
     if spec.is_empty() {
         return Err("--ref requires a file path or URL".into());
@@ -209,6 +262,7 @@ pub(crate) fn serve_item_op(
         "hand" => op_hand(registry, &home, &ledger, &who, &ask, now),
         "profile" => op_profile(&ledger, &who, &ask),
         "review" => super::review::op_review(registry, &home, &who, &ask, now),
+        "prove" => super::close::op_prove(registry, &home, &ledger, &who, &ask, now),
         _ => Err("unknown task operation".into()),
     }
 }
@@ -383,6 +437,23 @@ pub(crate) fn check_verdict<G: std::ops::Deref<Target = crate::sessions::Session
     let sessions = lock()?;
     may_verdict(task, seat, &sessions, is_lead)?;
     Ok((session.clone(), false))
+}
+
+pub(super) fn resolve_item_pub(
+    ledger: &Ledger,
+    who: &Who,
+    id: &Option<String>,
+    allow_seat_default: bool,
+) -> Result<Task, String> {
+    resolve_item(ledger, who, id, allow_seat_default)
+}
+
+pub(super) fn require_open_participant_pub(
+    task: &Task,
+    who: &Who,
+    verb: &str,
+) -> Result<(), String> {
+    require_open_participant(task, who, verb)
 }
 
 fn resolve_item(
@@ -661,7 +732,10 @@ fn op_link(
     let task = resolve_item(ledger, who, &ask.id, false)?;
     require_open_participant(&task, who, "add a link to it")?;
     let link = match ask.item.as_ref().and_then(|p| p.link.clone()) {
-        Some(link) => link,
+        Some(link) => {
+            validate_link(&link)?;
+            link
+        }
         None => parse_link(&ask.text)?,
     };
     let updated = ledger.change_task_with_wakes(&task.id, |t, _| {
@@ -1045,7 +1119,7 @@ pub(crate) fn enrich_views(views: &mut [View], now: &BTreeMap<String, SeatNow>) 
     }
 }
 
-fn worker_state(now: Option<&SeatNow>) -> WorkerState {
+pub(super) fn worker_state(now: Option<&SeatNow>) -> WorkerState {
     match now {
         Some(n) if n.live => WorkerState::Working,
         Some(n) if n.state == "failed" => WorkerState::Failed,

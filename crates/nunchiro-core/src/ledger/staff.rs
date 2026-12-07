@@ -60,7 +60,7 @@ pub(crate) fn staff_plan(
         }
     }
     let folder = folder_of(task, path)?;
-    seat_gates(registry, &ledger, task, &role, by)?;
+    seat_gates(registry, &ledger, task, &role, folder.as_deref(), by)?;
     // Ticket 993 rule 9: a role's seat opens at a level as a teammate's does (`team::open_seat`): standard
     // when none is asked, the level table gives model and effort. A role with its own model keeps it (it
     // was the agent's own default before, the strongest and dearest model).
@@ -424,15 +424,36 @@ fn seat_gates(
     ledger: &Ledger,
     task: &Task,
     role: &crate::roles::Role,
+    folder: Option<&Path>,
     by: Option<&str>,
 ) -> Result<(), String> {
     let all = ledger.list()?;
+    // K4 (§3.4): compute checkout keys outside both the registry and ledger locks.
+    let checkout_check = if role.writes {
+        match folder {
+            Some(wt) => Some((checkout_key(wt)?, open_worktree_keys(&all))),
+            None => checkout_key(&task.place)
+                .ok()
+                .map(|k| (k, open_worktree_keys(&all))),
+        }
+    } else {
+        None
+    };
     let sessions = registry
         .lock()
         .map_err(|_| "session registry unavailable".to_string())?;
     let live = |s: &str| sessions.seat_now(s).live;
     if role.writes {
         one_writer(task, &live)?;
+        if let Some((candidate, wt_keys)) = &checkout_check {
+            check_checkout_conflict(
+                &all,
+                candidate,
+                &live,
+                wt_keys,
+                &std::collections::BTreeMap::new(),
+            )?;
+        }
     }
     under_limit(&all, &task.place, &live, &|l: &str| sessions.seat_of(l))?;
     if !role.writes && role.kind == crate::api::AgentKind::Codex {

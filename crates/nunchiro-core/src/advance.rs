@@ -1701,6 +1701,7 @@ fn check_in(task: &Task, seat: &str, name: &str, why: String) -> crate::ledger::
         cwd: None,
         since: 0,
         writes: false,
+        writer_shim: None,
     }
 }
 

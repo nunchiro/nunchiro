@@ -1598,6 +1598,19 @@ fn connection(
             drop(sessions);
             return crate::ledger::dispatch(registry, caller.as_ref(), env.request);
         }
+        // ORCH-2 K9 (§3.5): agent board closes run PR refresh and git unmerged checks off both locks.
+        if let Some(ref agent_caller) = caller
+            && matches!(
+                env.request,
+                Request::BoardDone { .. } | Request::BoardMove { .. }
+            )
+        {
+            drop(sessions);
+            crate::ledger::close::guard_board_close(registry, home, agent_caller, &env.request)?;
+            sessions = registry
+                .lock()
+                .map_err(|_| "session registry unavailable")?;
+        }
         if let Request::Start {
             session,
             folder,

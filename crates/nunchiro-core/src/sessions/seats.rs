@@ -846,8 +846,23 @@ impl Sessions {
     }
     /// Ticket 1004: a check-in waits for the judge. One per task: a newer one takes the place of one not judged yet,
     /// so what waits is bounded by the open tasks however many turns end while the judge is busy (they count as one).
-    pub(crate) fn check_in_due(&mut self, c: crate::ledger::CheckIn) {
-        self.check_ins.retain(|o| o.task.id != c.task.id);
+    /// SF-A: when a newer non-writer check-in coalesces over a pending writer check-in for the same task, preserve
+    /// the pending writer's shim fields `(session, cwd, since)` so its `REPORT.md` is still shimmed off-lock.
+    pub(crate) fn check_in_due(&mut self, mut c: crate::ledger::CheckIn) {
+        let mut prior_shim = None;
+        self.check_ins.retain(|o| {
+            if o.task.id == c.task.id {
+                if prior_shim.is_none() {
+                    prior_shim = o.pending_writer_shim();
+                }
+                false
+            } else {
+                true
+            }
+        });
+        if !c.writes && c.writer_shim.is_none() {
+            c.writer_shim = prior_shim;
+        }
         self.check_ins.push(c);
     }
     /// Ticket 1004: the server's loop after a tick. One judge at a time (`busy`), on its own thread: it takes what

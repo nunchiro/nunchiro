@@ -588,9 +588,44 @@ impl Sessions {
         self.entries.contains_key(caller)
             && crate::ledger::take_staffed(task, label, kind, args, queue::now_ms(), Some(caller))
     }
-    /// An agent start in a task's worktree (`in_task`), whoever's side starts it: one writer per task and the hidden
-    /// safety limit. A seat is read-only only when its launch is (`caps::read_only_args`), or when the core staffed it
-    /// from a role that does not write (`take_staffed`): never by its name alone. Whether it is read-only.
+    /// K4 (§3.4): checks per-checkout writer exclusivity using precomputed off-lock checkout keys.
+    fn check_launch_checkout(
+        &mut self,
+        all: &[crate::ledger::Task],
+        launch: &Launch,
+        in_task: Option<&(crate::ledger::Task, PathBuf)>,
+    ) -> Result<(), String> {
+        let Some(key_res) = &launch.checkout_key else {
+            return Ok(());
+        };
+        let candidate = match key_res {
+            Ok(k) => k,
+            Err(e) if in_task.is_some() => return Err(e.clone()),
+            Err(_) => return Ok(()),
+        };
+        let live = |s: &str| self.entries.get(s).is_some_and(|e| e.agent_live());
+        let seat_keys: BTreeMap<String, crate::ledger::CheckoutKey> = self
+            .entries
+            .iter()
+            .filter(|(_, e)| e.agent_live())
+            .filter_map(|(id, e)| Some((id.clone(), e.checkout_key.clone()?)))
+            .collect();
+        let res = crate::ledger::check_checkout_conflict(
+            all,
+            candidate,
+            &live,
+            &launch.worktree_keys,
+            &seat_keys,
+        );
+        if let Err(e) = &res {
+            let place = in_task.map_or(launch.project.as_path(), |(t, _)| t.place.as_path());
+            self.writer_refused(place, e);
+        }
+        res
+    }
+    /// An agent start in a task's worktree (`in_task`), whoever's side starts it: one writer per task and per physical
+    /// checkout (K4), plus the hidden safety limit. A seat is read-only only when its launch is (`caps::read_only_args`),
+    /// or when the core staffed it from a role that does not write (`take_staffed`): never by its name alone.
     fn task_start_gate(
         &mut self,
         ledger: &crate::ledger::Ledger,
@@ -601,6 +636,10 @@ impl Sessions {
         let read_only = launch.read_only
             || crate::caps::launched_read_only(launch.start.kind, &launch.start.args)
             || in_task.is_some_and(|(t, _)| self.start_takes_note(&t.id, launch, caller));
+        let all = ledger.list()?;
+        if !read_only && launch.start.kind != AgentKind::Shell && launch.start.resume.is_none() {
+            self.check_launch_checkout(&all, launch, in_task)?;
+        }
         let Some((task, cwd)) = in_task else {
             return Ok(read_only);
         };
@@ -613,9 +652,7 @@ impl Sessions {
             }
         }
         // The hidden safety limit of live task seats in a place, also for a seat started by hand.
-        crate::ledger::under_limit(&ledger.list()?, &task.place, &live, &|l: &str| {
-            self.seat_of(l)
-        })?;
+        crate::ledger::under_limit(&all, &task.place, &live, &|l: &str| self.seat_of(l))?;
         Ok(read_only)
     }
     /// `remote`: this request came forwarded from another machine (ticket 32: per request, never remembered).
@@ -946,13 +983,16 @@ impl Sessions {
         }
         self.handle(request)
     }
-    /// V2.5-35: every board request, under the registry lock, with the live sessions the rights check reads.
-    pub(super) fn board(&self, writer: crate::board::rights::Writer, request: Request) -> Response {
-        let sessions: Vec<_> = self
-            .entries
+    /// Returns a snapshot of every tracked session (used by board close-guard off-lock checks).
+    pub(crate) fn snapshot_sessions(&self) -> Vec<Session> {
+        self.entries
             .values()
             .map(|e| self.snapshot_session(&e.meta))
-            .collect();
+            .collect()
+    }
+    /// V2.5-35: every board request, under the registry lock, with the live sessions the rights check reads.
+    pub(super) fn board(&self, writer: crate::board::rights::Writer, request: Request) -> Response {
+        let sessions = self.snapshot_sessions();
         let mut reply = crate::board::rights::serve(&self.home, &sessions, writer, request)?;
         if let Reply::BoardSnapshot { board } = &mut reply {
             let merging: Vec<String> = self

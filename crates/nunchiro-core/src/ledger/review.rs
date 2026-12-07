@@ -72,13 +72,16 @@ pub fn compose_review_brief(
         out.push_str("\nLinks:\n");
         for link in &task.links {
             match link {
-                Link::Pr { repo, number, .. } => out.push_str(&format!("- pr:{repo}#{number}\n")),
-                Link::File { path } => out.push_str(&format!("- file:{}\n", path.display())),
+                Link::Pr { repo, number, .. } => {
+                    let safe = fence_link_data(&format!("pr:{repo}#{number}"));
+                    out.push_str(&format!("- pr (untrusted data): <<< {safe} >>>\n"));
+                }
+                Link::File { path } => {
+                    let safe = fence_link_data(&format!("file:{}", path.display()));
+                    out.push_str(&format!("- file (untrusted data): <<< {safe} >>>\n"));
+                }
                 Link::Url { url } => {
-                    let safe = redact::redact_url(url)
-                        .replace(['\r', '\n'], " ")
-                        .replace("<<<", "< < <")
-                        .replace(">>>", "> > >");
+                    let safe = fence_link_data(&redact::redact_url(url));
                     out.push_str(&format!("- url (untrusted data): <<< {safe} >>>\n"));
                 }
             }
@@ -406,6 +409,16 @@ fn record_review_seat(
         Ok(true)
     })?;
     Ok(())
+}
+
+/// Sanitizes untrusted link text for inclusion inside `<<< ... >>>` markers (SF-B).
+fn fence_link_data(raw: &str) -> String {
+    redact::redact_secrets(raw)
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .replace("<<<", "< < <")
+        .replace(">>>", "> > >")
 }
 
 fn git_branch(dir: &Path) -> Option<String> {

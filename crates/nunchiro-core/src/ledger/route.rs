@@ -388,6 +388,12 @@ pub(crate) fn rule(
             p.turn_budget = b;
         }
         "context-handover" => p.context_handover = crate::team::turnover::context_choice(text)?,
+        "proof" => {
+            if !["claim", "core"].contains(&text) {
+                return Err("proof must be claim or core".into());
+            }
+            p.proof = text.into();
+        }
         _ => return Err("unknown rule".into()),
     }
     Ok(())

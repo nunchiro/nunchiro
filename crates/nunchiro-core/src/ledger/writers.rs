@@ -1,6 +1,130 @@
-//! One writer per task (the second structural rule next to the invariant, with no switch) and the hidden safety limit
+//! One writer per task and per physical checkout (K4, §3.4), plus the hidden safety limit
 //! of live seats in a place.
 use super::*;
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+/// Bounded timeout for computing a checkout's real git dir outside the ledger lock (§3.4).
+const CHECKOUT_KEY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Physical checkout identity: `(canonical_worktree_path, canonical_real_git_dir)` (K4, §3.4).
+pub type CheckoutKey = (PathBuf, PathBuf);
+
+/// Computes `(canonical_worktree_path, canonical_real_git_dir)` outside the ledger lock (§3.4).
+/// Fails closed with `checkout_unresolved` if canonicalization or `git rev-parse --absolute-git-dir` fails.
+pub fn checkout_key(path: &Path) -> Result<CheckoutKey, String> {
+    let worktree = std::fs::canonicalize(path)
+        .map_err(|e| format!("checkout_unresolved: {}: {e}", path.display()))?;
+    if !worktree.is_dir() {
+        return Err(format!(
+            "checkout_unresolved: {} is not a directory",
+            worktree.display()
+        ));
+    }
+    let out = crate::process::git_read(
+        &worktree,
+        &["rev-parse", "--absolute-git-dir"],
+        CHECKOUT_KEY_TIMEOUT,
+    )
+    .map_err(|e| format!("checkout_unresolved: {}: {e}", worktree.display()))?;
+    let raw = String::from_utf8(out).map_err(|_| {
+        format!(
+            "checkout_unresolved: non-UTF-8 git dir for {}",
+            worktree.display()
+        )
+    })?;
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Err(format!(
+            "checkout_unresolved: empty git dir for {}",
+            worktree.display()
+        ));
+    }
+    let git_dir = std::fs::canonicalize(Path::new(raw))
+        .map_err(|e| format!("checkout_unresolved: git dir {raw}: {e}"))?;
+    if !git_dir.is_dir() {
+        return Err(format!(
+            "checkout_unresolved: git dir {} is not a directory",
+            git_dir.display()
+        ));
+    }
+    Ok((worktree, git_dir))
+}
+
+/// Two physical checkouts conflict when either their canonical path or canonical `.git` dir matches (§3.4).
+pub fn checkout_conflicts(a: &CheckoutKey, b: &CheckoutKey) -> bool {
+    a.0 == b.0 || a.1 == b.1
+}
+
+/// Pre-computes `checkout_key` for every worktree of open tasks (call outside registry and ledger locks).
+pub(crate) fn open_worktree_keys(tasks: &[Task]) -> BTreeMap<PathBuf, CheckoutKey> {
+    let mut keys = BTreeMap::new();
+    for t in tasks.iter().filter(|t| t.closed.is_none()) {
+        for wt in &t.worktrees {
+            if !keys.contains_key(wt)
+                && let Ok(key) = checkout_key(wt)
+            {
+                keys.insert(wt.clone(), key);
+            }
+        }
+        for seat in &t.seats {
+            if seat.writes
+                && let Some(wt) = &seat.worktree
+                && !keys.contains_key(wt)
+                && let Ok(key) = checkout_key(wt)
+            {
+                keys.insert(wt.clone(), key);
+            }
+        }
+    }
+    keys
+}
+
+/// Enforces per-checkout writer exclusivity across all open tasks using precomputed checkout keys.
+/// Read-only seats (`!seat.writes`) are never counted.
+pub(crate) fn check_checkout_conflict(
+    all: &[Task],
+    candidate: &CheckoutKey,
+    live: &dyn Fn(&str) -> bool,
+    worktree_keys: &BTreeMap<PathBuf, CheckoutKey>,
+    seat_keys: &BTreeMap<String, CheckoutKey>,
+) -> Result<(), String> {
+    for t in all.iter().filter(|t| t.closed.is_none()) {
+        for s in t.seats.iter().filter(|s| s.writes && live(&s.session)) {
+            let existing = seat_keys
+                .get(&s.session)
+                .or_else(|| s.worktree.as_ref().and_then(|wt| worktree_keys.get(wt)));
+            let conflict = match existing {
+                Some(key) => checkout_conflicts(candidate, key),
+                None => s
+                    .worktree
+                    .as_ref()
+                    .and_then(|wt| std::fs::canonicalize(wt).ok())
+                    .is_some_and(|canon| canon == candidate.0),
+            };
+            if conflict {
+                return Err(format!(
+                    "Refused: checkout {} already has a writer on task {} ({}): {} ({}). {ONE_WRITER} \
+                     Use a separate worktree or a read-only seat.",
+                    candidate.0.display(),
+                    t.id,
+                    t.title,
+                    s.name,
+                    s.session
+                ));
+            }
+        }
+        // Also enforce per-item `one_writer` when `candidate` resolves to any worktree of `t`.
+        if t.worktrees.iter().any(|wt| {
+            worktree_keys
+                .get(wt)
+                .is_some_and(|k| checkout_conflicts(candidate, k))
+        }) {
+            one_writer(t, live)?;
+        }
+    }
+    Ok(())
+}
 
 /// The second structural rule, next to the invariant, with no switch: one live writing seat per task, whatever
 /// worktree it sits in. Read-only seats (reviewers, scouts, verifiers) are not counted. Parallel writing is parallel
@@ -128,6 +252,36 @@ impl Ledger {
             .filter(|s| prior.contains(&s.session))
             .collect();
         !held.is_empty() && held.iter().all(|s| !s.writes)
+    }
+
+    /// K4 per-checkout and per-item writer check, computing all `checkout_key` values outside the
+    /// ledger lock (§3.4). Fails closed with `checkout_unresolved` if `path`'s checkout key cannot be
+    /// computed. Read-only seats are never counted.
+    pub fn writer_free_checkout(
+        &self,
+        path: &Path,
+        live: impl Fn(&str) -> bool,
+    ) -> Result<CheckoutKey, String> {
+        let candidate = checkout_key(path)?;
+        let all = self.list()?;
+        let keys = open_worktree_keys(&all);
+        check_checkout_conflict(&all, &candidate, &live, &keys, &BTreeMap::new())?;
+        for t in all.iter().filter(|t| t.closed.is_none()) {
+            let same_task = t.worktrees.iter().any(|w| {
+                w == path
+                    || keys
+                        .get(w)
+                        .is_some_and(|k| checkout_conflicts(&candidate, k))
+            });
+            if same_task {
+                let waits = blockers(t, &all);
+                if !waits.is_empty() {
+                    return Err(not_started(t, &waits));
+                }
+                one_writer(t, &live)?;
+            }
+        }
+        Ok(candidate)
     }
 
     /// One writer per task across a resume: refused when a run in `prior` holds a writing seat on an open task that has

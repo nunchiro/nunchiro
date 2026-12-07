@@ -537,3 +537,95 @@ fn task_review_starts_core_briefed_read_only_seat_that_may_verdict() {
             .output();
     }
 }
+
+#[test]
+fn task_cli_o2_08_prove_proof_rule_receipt_and_open_work_show() {
+    let (guard, proj) = spawn_core("m2o208");
+    let h = &guard.home;
+    let p = proj.to_str().unwrap();
+
+    // Initialize a real git repo in proj so `task prove` can run the judge at HEAD.
+    let git = |args: &[&str]| {
+        let out = home::git_env::scrubbed("git")
+            .current_dir(&proj)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    fs::write(proj.join("marker.txt"), "ready\n").unwrap();
+    git(&["add", "marker.txt"]);
+    git(&["commit", "-qm", "init"]);
+
+    // Owner configures judge and proof = core.
+    ok_cli(
+        h,
+        &["task", "judge", "grep -q ready marker.txt", "--project", p],
+    );
+    ok_cli(h, &["task", "proof", "core", "--project", p]);
+    ok_cli(h, &["task", "new", "Ship O2-08", "--project", p]);
+    ok_cli(
+        h,
+        &[
+            "task",
+            "link",
+            "t1",
+            "pr:nunchiro/nunchiro#499",
+            "--project",
+            p,
+        ],
+    );
+
+    // `task show t1 --json` exposes `open_work` (including PR #499 with seen=unknown).
+    let shown: Value = serde_json::from_str(&ok_cli(
+        h,
+        &["task", "show", "t1", "--json", "--project", p],
+    ))
+    .unwrap();
+    let open = shown["tasks"][0]["open_work"]
+        .as_array()
+        .expect("open_work array");
+    assert!(
+        open.iter()
+            .any(|b| b["kind"] == "pr" && b["number"] == 499 && b["seen"] == "unknown"),
+        "{shown}"
+    );
+
+    // `task prove t1` runs the place judge in the sandbox and stores Receipt{by: core}.
+    let proved: Value = serde_json::from_str(&ok_cli(
+        h,
+        &["task", "prove", "t1", "--project", p, "--json"],
+    ))
+    .unwrap();
+    assert_eq!(proved["tasks"][0]["receipt"]["by"], "core");
+    assert_eq!(proved["tasks"][0]["receipt"]["result"], "pass");
+
+    // Owner close is never refused even with open PR #499, and surfaces one confirm line!
+    let done_out = ok_cli(h, &["task", "done", "t1", "--project", p]);
+    assert!(
+        done_out.contains("confirm: closed with open work: PR #499 (unknown)"),
+        "{done_out}"
+    );
+
+    // `task drop --receipt` accepts the three-part receipt format and stores Receipt{by: seat}.
+    ok_cli(h, &["task", "new", "Drop with receipt", "--project", p]);
+    let dropped: Value = serde_json::from_str(&ok_cli(
+        h,
+        &[
+            "task",
+            "drop",
+            "t2",
+            "--receipt",
+            "deadbeef · cargo test · 0 failed",
+            "--project",
+            p,
+            "--json",
+        ],
+    ))
+    .unwrap();
+    assert_eq!(dropped["tasks"][0]["receipt"]["by"], "seat");
+    assert_eq!(dropped["tasks"][0]["receipt"]["sha"], "deadbeef");
+    assert_eq!(dropped["tasks"][0]["state"], "dropped");
+}

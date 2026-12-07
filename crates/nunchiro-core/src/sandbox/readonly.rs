@@ -1,0 +1,445 @@
+//! Amendment 1 / C1 (§1.4): bounded macOS Seatbelt read-only checkout profile for read-only seats.
+//!
+//! Denies `file-write*` on the canonical checkout path and canonical `.git` / common git directories
+//! (including git worktrees whose `.git` dir sits outside the worktree) while preserving writes to
+//! `/tmp`, `CARGO_TARGET_DIR` (when outside the checkout), agent config directories, and Nunchiro's
+//! `core.sock`. On non-macOS platforms or when `/usr/bin/sandbox-exec` is absent, callers receive
+//! `Ok(false)` and never over-claim OS enforcement.
+use std::{
+    collections::BTreeSet,
+    ffi::OsString,
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    time::Duration,
+};
+
+#[cfg(target_os = "macos")]
+const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+const GIT_DISCOVER_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Configuration for the read-only checkout macOS Seatbelt wrapper (§1.4).
+#[derive(Debug, Clone)]
+pub struct ReadOnlyCheckout {
+    /// Working tree directory to protect against all `file-write*` operations.
+    pub checkout: PathBuf,
+    /// Distinct `.git` directory and/or git common directory (e.g. for git worktrees).
+    pub git_dirs: Vec<PathBuf>,
+    /// Optional `CARGO_TARGET_DIR` allowed for writes when outside the denied checkout/git dirs.
+    pub cargo_target_dir: Option<PathBuf>,
+    /// Agent config directories allowed for writes (e.g. `~/.claude`, `~/.codex`, account dir).
+    pub agent_config_dirs: Vec<PathBuf>,
+    /// Nunchiro's `core.sock` path allowed for Unix socket connect/write.
+    pub core_sock: Option<PathBuf>,
+}
+
+impl ReadOnlyCheckout {
+    /// Builds a `ReadOnlyCheckout` for `checkout`, discovering real `.git` and git common dirs
+    /// off-lock via `git rev-parse` plus standard writable temp/target/config/socket paths.
+    pub fn discover(checkout: &Path, home: &Path, account_dir: Option<&Path>) -> Self {
+        let mut git_dirs = discover_git_dirs(checkout);
+        git_dirs.sort();
+        git_dirs.dedup();
+        let mut agent_config_dirs = Vec::new();
+        if let Some(user_home) = std::env::var_os("HOME").map(PathBuf::from) {
+            for rel in [".claude", ".codex", ".config"] {
+                agent_config_dirs.push(user_home.join(rel));
+            }
+        }
+        if let Some(dir) = account_dir {
+            agent_config_dirs.push(dir.to_path_buf());
+        }
+        Self {
+            checkout: checkout.to_path_buf(),
+            git_dirs,
+            cargo_target_dir: std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from),
+            agent_config_dirs,
+            core_sock: Some(home.join("core.sock")),
+        }
+    }
+}
+
+/// Returns true only when macOS Seatbelt (`/usr/bin/sandbox-exec`) is available on this host.
+pub fn seatbelt_available() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        Path::new(SANDBOX_EXEC).is_file()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
+fn discover_git_dirs(checkout: &Path) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    for flag in ["--absolute-git-dir", "--git-common-dir"] {
+        let Ok(out) =
+            crate::process::git_read(checkout, &["rev-parse", flag], GIT_DISCOVER_TIMEOUT)
+        else {
+            continue;
+        };
+        let Ok(text) = String::from_utf8(out) else {
+            continue;
+        };
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let raw = PathBuf::from(trimmed);
+        let abs = if raw.is_absolute() {
+            raw
+        } else {
+            checkout.join(raw)
+        };
+        if let Ok(canon) = fs::canonicalize(&abs) {
+            dirs.push(canon);
+        } else {
+            dirs.push(abs);
+        }
+    }
+    dirs
+}
+
+fn sbpl_literal(path: &Path) -> Result<String, String> {
+    let text = path.to_str().ok_or("non-UTF-8 sandbox path")?;
+    if text
+        .chars()
+        .any(|c| c.is_control() || c == '"' || c == '\\')
+    {
+        return Err("invalid sandbox path".into());
+    }
+    Ok(format!("\"{text}\""))
+}
+
+fn canonical_or_parent(path: &Path) -> PathBuf {
+    if let Ok(c) = fs::canonicalize(path) {
+        return c;
+    }
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name())
+        && let Ok(canon_parent) = fs::canonicalize(parent)
+    {
+        return canon_parent.join(name);
+    }
+    path.to_path_buf()
+}
+
+fn inside_any(candidate: &Path, denied: &[PathBuf]) -> bool {
+    denied.iter().any(|d| candidate.starts_with(d))
+}
+
+fn collect_denied_paths(spec: &ReadOnlyCheckout) -> Result<Vec<PathBuf>, String> {
+    let canon_checkout = fs::canonicalize(&spec.checkout).map_err(|e| {
+        format!(
+            "read-only sandbox checkout {}: {e}",
+            spec.checkout.display()
+        )
+    })?;
+    let mut set = BTreeSet::new();
+    set.insert(canon_checkout.clone());
+    if spec.checkout != canon_checkout {
+        set.insert(spec.checkout.clone());
+    }
+    let git_dirs = if spec.git_dirs.is_empty() {
+        discover_git_dirs(&canon_checkout)
+    } else {
+        spec.git_dirs.clone()
+    };
+    for dir in git_dirs {
+        let canon = canonical_or_parent(&dir);
+        set.insert(canon.clone());
+        if dir != canon {
+            set.insert(dir);
+        }
+    }
+    Ok(set.into_iter().collect())
+}
+
+/// Builds a macOS Seatbelt (SBPL) profile that denies `file-write*` on the canonical checkout and
+/// any distinct `.git` / common git directories while allowing `/tmp`, `CARGO_TARGET_DIR` (when
+/// outside the denied paths), agent config directories, and `core.sock`.
+///
+/// In SBPL the last matching rule wins, so all checkout and `.git` denies are emitted last and
+/// cannot be shadowed by `/tmp`, `CARGO_TARGET_DIR`, or symlinks pointing into the checkout.
+pub fn readonly_checkout_policy(spec: &ReadOnlyCheckout) -> Result<String, String> {
+    let denied = collect_denied_paths(spec)?;
+    let mut allow_subpaths: BTreeSet<PathBuf> = [
+        PathBuf::from("/tmp"),
+        PathBuf::from("/private/tmp"),
+        PathBuf::from("/private/var/folders"),
+    ]
+    .into_iter()
+    .collect();
+    if let Some(tmpdir) = std::env::var_os("TMPDIR").map(PathBuf::from) {
+        let canon = canonical_or_parent(&tmpdir);
+        if !inside_any(&canon, &denied) {
+            allow_subpaths.insert(canon);
+        }
+    }
+    if let Some(target) = &spec.cargo_target_dir {
+        let canon = canonical_or_parent(target);
+        if !inside_any(&canon, &denied) {
+            allow_subpaths.insert(canon);
+        }
+    }
+    for dir in &spec.agent_config_dirs {
+        let canon = canonical_or_parent(dir);
+        if !inside_any(&canon, &denied) {
+            allow_subpaths.insert(canon);
+        }
+    }
+
+    let mut sbpl = String::from("(version 1)\n(allow default)\n");
+    let allows: Vec<String> = allow_subpaths
+        .iter()
+        .map(|p| sbpl_literal(p).map(|q| format!("(subpath {q})")))
+        .collect::<Result<Vec<_>, _>>()?;
+    sbpl.push_str(&format!("(allow file-write* {})\n", allows.join(" ")));
+
+    if let Some(sock) = &spec.core_sock {
+        let mut sock_paths = BTreeSet::new();
+        sock_paths.insert(sock.clone());
+        sock_paths.insert(canonical_or_parent(sock));
+        for s in sock_paths {
+            if !inside_any(&s, &denied) {
+                let q = sbpl_literal(&s)?;
+                sbpl.push_str(&format!("(allow file-write* (literal {q}))\n"));
+                sbpl.push_str(&format!(
+                    "(allow network-outbound (local unix-socket (path-literal {q})))\n"
+                ));
+            }
+        }
+    }
+
+    for dir in &denied {
+        let q = sbpl_literal(dir)?;
+        sbpl.push_str(&format!("(deny file-write* (subpath {q}))\n"));
+    }
+    Ok(sbpl)
+}
+
+/// Wraps an argv vector in-place with `/usr/bin/sandbox-exec -p <policy> --` on macOS when
+/// Seatbelt is available. Returns `Ok(true)` iff OS enforcement is active; `Ok(false)` when
+/// Seatbelt is unavailable (never over-claiming enforcement).
+pub fn wrap_readonly_argv(
+    spec: &ReadOnlyCheckout,
+    argv: &mut Vec<OsString>,
+) -> Result<bool, String> {
+    #[cfg(target_os = "macos")]
+    {
+        if !seatbelt_available() {
+            return Ok(false);
+        }
+        let policy = readonly_checkout_policy(spec)?;
+        argv.splice(
+            0..0,
+            [
+                OsString::from(SANDBOX_EXEC),
+                OsString::from("-p"),
+                OsString::from(policy),
+                OsString::from("--"),
+            ],
+        );
+        Ok(true)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (spec, argv);
+        Ok(false)
+    }
+}
+
+/// Builds a `std::process::Command` wrapped in macOS Seatbelt when available. Returns `(cmd, true)`
+/// iff OS Seatbelt enforcement is active; `(cmd, false)` otherwise.
+pub fn wrap_readonly_command(
+    spec: &ReadOnlyCheckout,
+    program: &str,
+    args: &[String],
+) -> Result<(Command, bool), String> {
+    #[cfg(target_os = "macos")]
+    {
+        if seatbelt_available() {
+            let policy = readonly_checkout_policy(spec)?;
+            let mut cmd = crate::process::command(SANDBOX_EXEC);
+            cmd.arg("-p").arg(policy).arg("--").arg(program).args(args);
+            return Ok((cmd, true));
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = spec;
+    let mut cmd = crate::process::command(program);
+    cmd.args(args);
+    Ok((cmd, false))
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixListener;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "ns-sb-ro-{name}-{}-{}",
+            std::process::id(),
+            crate::store::new_id().unwrap()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        fs::canonicalize(dir).unwrap()
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        let out = Command::new("git")
+            .current_dir(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    }
+
+    fn run_sh(spec: &ReadOnlyCheckout, cwd: &Path, script: &str) -> std::process::Output {
+        let args = vec!["-c".to_string(), script.to_string()];
+        let (mut cmd, enforced) = wrap_readonly_command(spec, "/bin/sh", &args).unwrap();
+        assert!(enforced, "macOS Seatbelt must be active in probe test");
+        cmd.current_dir(cwd).output().unwrap()
+    }
+
+    fn assert_denied_writes(spec: &ReadOnlyCheckout, repo: &Path, wt: &Path, tmp_allowed: &Path) {
+        // 1) Direct write into checkout MUST fail with OS permission denied.
+        let out = run_sh(spec, wt, "echo bad > new.txt");
+        assert!(!out.status.success(), "write to checkout must fail");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            err.contains("Operation not permitted") || err.contains("Permission denied"),
+            "expected OS permission error, got: {err}"
+        );
+        assert!(!wt.join("new.txt").exists());
+
+        // 2) Modifying existing tracked file MUST fail and preserve content.
+        let out = run_sh(spec, wt, "echo mut >> tracked.txt");
+        assert!(!out.status.success());
+        assert_eq!(
+            fs::read_to_string(wt.join("tracked.txt")).unwrap(),
+            "original\n"
+        );
+
+        // 3) Writing to worktree's real `.git/worktrees/feat` AND common `repo/.git/hooks` MUST fail!
+        let common_hook = repo.join(".git/hooks/evil");
+        let out = run_sh(spec, wt, &format!("echo x > '{}'", common_hook.display()));
+        assert!(!out.status.success(), "write to common .git must fail");
+        assert!(!common_hook.exists());
+
+        let wt_git_dir = repo.join(".git/worktrees/wt/evil");
+        let out = run_sh(spec, wt, &format!("echo x > '{}'", wt_git_dir.display()));
+        assert!(!out.status.success(), "write to worktree gitdir must fail");
+        assert!(!wt_git_dir.exists());
+
+        // 4) Writing through symlinks inside /tmp pointing into checkout MUST fail!
+        let file_link = tmp_allowed.join("escape-file");
+        let dir_link = tmp_allowed.join("escape-dir");
+        std::os::unix::fs::symlink(wt.join("tracked.txt"), &file_link).unwrap();
+        std::os::unix::fs::symlink(wt, &dir_link).unwrap();
+
+        let out = run_sh(spec, wt, &format!("echo bad > '{}'", file_link.display()));
+        assert!(
+            !out.status.success(),
+            "write via file symlink into checkout must fail"
+        );
+        assert_eq!(
+            fs::read_to_string(wt.join("tracked.txt")).unwrap(),
+            "original\n"
+        );
+
+        let out = run_sh(
+            spec,
+            wt,
+            &format!("echo bad > '{}/pwned.txt'", dir_link.display()),
+        );
+        assert!(
+            !out.status.success(),
+            "write via dir symlink into checkout must fail"
+        );
+        assert!(!wt.join("pwned.txt").exists());
+    }
+
+    #[test]
+    fn seatbelt_readonly_denies_checkout_git_and_symlinks_allows_tmp_target_config_and_sock() {
+        assert!(seatbelt_available());
+        let root = scratch("probe");
+        let repo = root.join("repo");
+        let wt = root.join("wt");
+        let tmp_allowed = root.join("tmp-ok");
+        let cargo_target = root.join("cargo-target");
+        let agent_cfg = root.join("agent-cfg");
+        let home = root.join("nunchiro-home");
+        for d in [&repo, &tmp_allowed, &cargo_target, &agent_cfg, &home] {
+            fs::create_dir_all(d).unwrap();
+        }
+        git(&repo, &["init", "-q", "-b", "main"]);
+        fs::write(repo.join("tracked.txt"), "original\n").unwrap();
+        git(&repo, &["add", "tracked.txt"]);
+        git(&repo, &["commit", "-qm", "init"]);
+        git(
+            &repo,
+            &["worktree", "add", "-q", "-b", "feat", wt.to_str().unwrap()],
+        );
+
+        let sock_path = home.join("core.sock");
+        let _listener = UnixListener::bind(&sock_path).unwrap();
+
+        let mut spec = ReadOnlyCheckout::discover(&wt, &home, Some(&agent_cfg));
+        spec.cargo_target_dir = Some(cargo_target.clone());
+        spec.core_sock = Some(sock_path.clone());
+
+        assert_denied_writes(&spec, &repo, &wt, &tmp_allowed);
+
+        // 5) Writing to /tmp, CARGO_TARGET_DIR, and agent config dir MUST succeed!
+        let tmp_file = tmp_allowed.join("ok.txt");
+        let target_file = cargo_target.join("artifact.bin");
+        let cfg_file = agent_cfg.join("state.json");
+        let out = run_sh(
+            &spec,
+            &wt,
+            &format!(
+                "echo ok > '{}' && echo ok > '{}' && echo ok > '{}'",
+                tmp_file.display(),
+                target_file.display(),
+                cfg_file.display()
+            ),
+        );
+        assert!(
+            out.status.success(),
+            "writes to /tmp, CARGO_TARGET_DIR, agent config must succeed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(tmp_file.exists() && target_file.exists() && cfg_file.exists());
+
+        // 6) Connecting to Nunchiro's `core.sock` MUST succeed!
+        let py = format!(
+            "import socket; s=socket.socket(socket.AF_UNIX); s.connect('{}'); s.close()",
+            sock_path.display()
+        );
+        let out = run_sh(&spec, &wt, &format!("python3 -c \"{}\"", py));
+        assert!(
+            out.status.success(),
+            "connecting to core.sock must succeed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+
+        // 7) Even if CARGO_TARGET_DIR points INSIDE the checkout, checkout write MUST stay denied!
+        let mut hostile_spec = spec.clone();
+        hostile_spec.cargo_target_dir = Some(wt.join("target"));
+        let out = run_sh(
+            &hostile_spec,
+            &wt,
+            "mkdir -p target && echo x > target/evil",
+        );
+        assert!(
+            !out.status.success(),
+            "CARGO_TARGET_DIR inside checkout must not punch a hole"
+        );
+        assert!(!wt.join("target/evil").exists());
+
+        let _ = fs::remove_dir_all(root);
+    }
+}

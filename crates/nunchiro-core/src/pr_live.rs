@@ -627,6 +627,12 @@ impl Poller {
 }
 
 static SHARED: LazyLock<Mutex<Poller>> = LazyLock::new(|| Mutex::new(Poller::from_env()));
+static LEDGER_HOME: LazyLock<Mutex<Option<std::path::PathBuf>>> = LazyLock::new(Default::default);
+pub(crate) fn set_home(home: &Path) {
+    if let Ok(mut slot) = LEDGER_HOME.lock() {
+        *slot = Some(home.to_path_buf());
+    }
+}
 fn shared() -> std::sync::MutexGuard<'static, Poller> {
     SHARED.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -646,12 +652,54 @@ fn start() {
                         }
                     };
                     let outcome = batch.run(&env);
+                    let observed = extract_observed_prs(&outcome);
                     shared().apply(batch, outcome, Instant::now());
+                    notify_reopened_prs(&observed);
                 }
                 thread::sleep(TICK);
             }
         });
     });
+}
+
+fn extract_observed_prs(outcome: &Outcome) -> BTreeMap<(String, u32), crate::ledger::PrSeen> {
+    let Outcome::Live(live) = outcome else {
+        return BTreeMap::new();
+    };
+    let mut out = BTreeMap::new();
+    for item in live {
+        if let Some(pull) = Pull::parse(&item.url)
+            && let Ok(num) = u32::try_from(pull.number)
+        {
+            out.insert(
+                (format!("{}/{}", pull.owner, pull.repo), num),
+                pr_state_to_seen(item.state),
+            );
+        }
+    }
+    out
+}
+
+fn notify_reopened_prs(observed: &BTreeMap<(String, u32), crate::ledger::PrSeen>) {
+    if observed.is_empty() {
+        return;
+    }
+    let home = LEDGER_HOME.lock().ok().and_then(|g| g.clone());
+    let Some(home) = home else {
+        return;
+    };
+    let ledger = crate::ledger::Ledger::open(&home);
+    let team = crate::team::Team::open(&home);
+    let _ = crate::ledger::note_prs_reopened(
+        &home,
+        observed,
+        &|place| {
+            ledger
+                .coordinator(place)
+                .or_else(|| team.lead_of(team.place(place).as_deref()).map(|t| t.id))
+        },
+        crate::queue::now_ms(),
+    );
 }
 
 /// Ticket 373: a PR the by-branch lookup found for a worktree's own branch: the PR view and list accept it, merge does
@@ -842,10 +890,13 @@ pub(crate) fn answer(registry: &Mutex<Sessions>, request: Request) -> Response {
         Request::PrFront { front } => (None, None, None, None, Some(front)),
         _ => return Err("not a live PR op".into()),
     };
-    let (on, offered, pinned) = registry
-        .lock()
-        .map_err(|_| "session registry unavailable")?
-        .pr_live(on, offered, watch)?;
+    let (on, offered, pinned) = {
+        let mut s = registry
+            .lock()
+            .map_err(|_| "session registry unavailable")?;
+        set_home(s.home());
+        s.pr_live(on, offered, watch)?
+    };
     let mut p = shared();
     p.sync(on, &pinned);
     if let Some(front) = front {
@@ -861,6 +912,134 @@ pub(crate) fn answer(registry: &Mutex<Sessions>, request: Request) -> Response {
         live: url.as_deref().and_then(|u| p.live(u)),
         hint: on.then(|| p.hint().map(String::from)).flatten(),
     })
+}
+
+/// Close-guard PR refresh timeout per repository batch (§3.5: 8 s limit).
+pub(crate) const CLOSE_GUARD_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// Maps a live `PrState` from `gh` to the persisted `ledger::PrSeen` state (§3.5).
+pub(crate) fn pr_state_to_seen(state: PrState) -> crate::ledger::PrSeen {
+    match state {
+        PrState::Merged => crate::ledger::PrSeen::Merged,
+        PrState::Closed => crate::ledger::PrSeen::Closed,
+        PrState::Draft => crate::ledger::PrSeen::Draft,
+        PrState::Open | PrState::Approved | PrState::ChecksPass | PrState::ChecksFail => {
+            crate::ledger::PrSeen::Open
+        }
+    }
+}
+
+type CloseBatchKey = (String, String, Vec<u64>);
+type CloseFlightResult = BTreeMap<(String, u32), crate::ledger::PrSeen>;
+type CloseFlightSlot = std::sync::Arc<(Mutex<CloseFlight>, std::sync::Condvar)>;
+type CloseFlightMap = Mutex<BTreeMap<CloseBatchKey, CloseFlightSlot>>;
+
+/// Single-flight coalescing state for concurrent close-guard `gh` lookups (§3.5).
+struct CloseFlight {
+    done: bool,
+    result: CloseFlightResult,
+}
+
+static CLOSE_FLIGHTS: LazyLock<CloseFlightMap> = LazyLock::new(Default::default);
+
+/// Refreshes linked PRs once via the user's `gh` with an 8 s limit, coalescing identical concurrent
+/// batches and never holding ledger or registry locks (§3.5). Failed lookups omit their PR from the
+/// returned map so callers preserve the last seen state (fail closed).
+pub(crate) fn refresh_prs_for_close(links: &[(String, u32)]) -> CloseFlightResult {
+    let mut by_repo: BTreeMap<(String, String), BTreeSet<u64>> = BTreeMap::new();
+    for (repo, number) in links {
+        if *number == 0 {
+            continue;
+        }
+        if let Some((owner, name)) = repo.split_once('/')
+            && piece(owner)
+            && piece(name)
+        {
+            by_repo
+                .entry((owner.to_string(), name.to_string()))
+                .or_default()
+                .insert(u64::from(*number));
+        }
+    }
+    let env = shared().env.clone();
+    let mut out = CloseFlightResult::new();
+    for ((owner, repo), set) in by_repo {
+        let numbers: Vec<u64> = set.into_iter().take(PER_REPO).collect();
+        let part = refresh_repo_batch_coalesced(&env, owner, repo, numbers);
+        out.extend(part);
+    }
+    out
+}
+
+fn refresh_repo_batch_coalesced(
+    env: &[(OsString, OsString)],
+    owner: String,
+    repo: String,
+    numbers: Vec<u64>,
+) -> CloseFlightResult {
+    let key = (owner.clone(), repo.clone(), numbers.clone());
+    let (flight, leader) = {
+        let mut map = CLOSE_FLIGHTS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = map.get(&key) {
+            (existing.clone(), false)
+        } else {
+            let created = std::sync::Arc::new((
+                Mutex::new(CloseFlight {
+                    done: false,
+                    result: BTreeMap::new(),
+                }),
+                std::sync::Condvar::new(),
+            ));
+            map.insert(key.clone(), created.clone());
+            (created, true)
+        }
+    };
+    if !leader {
+        let (lock, cv) = &*flight;
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        while !guard.done {
+            guard = cv.wait(guard).unwrap_or_else(|e| e.into_inner());
+        }
+        return guard.result.clone();
+    }
+    let result = run_close_batch(env, &owner, &repo, &numbers);
+    {
+        let mut map = CLOSE_FLIGHTS.lock().unwrap_or_else(|e| e.into_inner());
+        map.remove(&key);
+    }
+    let (lock, cv) = &*flight;
+    let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    guard.result = result.clone();
+    guard.done = true;
+    cv.notify_all();
+    result
+}
+
+fn run_close_batch(
+    env: &[(OsString, OsString)],
+    owner: &str,
+    repo: &str,
+    numbers: &[u64],
+) -> CloseFlightResult {
+    let Ok(args) = argv(owner, repo, numbers) else {
+        return BTreeMap::new();
+    };
+    let Ok(out) = gh_output(env, &args, CLOSE_GUARD_TIMEOUT) else {
+        return BTreeMap::new();
+    };
+    let Ok(live) = parse(owner, repo, numbers, &out.stdout) else {
+        return BTreeMap::new();
+    };
+    let full_repo = format!("{owner}/{repo}");
+    let mut mapped = BTreeMap::new();
+    for item in live {
+        if let Some(pull) = Pull::parse(&item.url)
+            && let Ok(num) = u32::try_from(pull.number)
+        {
+            mapped.insert((full_repo.clone(), num), pr_state_to_seen(item.state));
+        }
+    }
+    mapped
 }
 
 #[cfg(test)]

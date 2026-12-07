@@ -803,6 +803,9 @@ impl Sessions {
             codex_hooks_clear: None,
             codex_listed: None,
             codex_asked: None,
+            checkout_key: None,
+            worktree_keys: BTreeMap::new(),
+            readonly_sandbox: None,
             ultracode: None,
             // v1b-11 merge: the same conversation keeps its start commit (spawn prefers the prior's too).
             start_commit: meta.start_commit.clone(),

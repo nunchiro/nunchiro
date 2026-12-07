@@ -4571,6 +4571,28 @@
       ],
       "type": "object"
     },
+    "ItemEvent": {
+      "description": "One append-only lifecycle event on a Work Item (e.g. PR reopened after close; §3.3, §3.5).",
+      "properties": {
+        "at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "kind",
+        "note"
+      ],
+      "type": "object"
+    },
     "ItemLink": {
       "description": "External artifact linked to a Work Item (§3.1).",
       "oneOf": [
@@ -4707,6 +4729,17 @@
             "string",
             "null"
           ]
+        },
+        "receipt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Receipt"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Optional claim receipt passed via `task done|drop --receipt \"<sha> · <command> · <result>\"` (§3.7).\nServer always stamps `ReceiptBy::Seat`; only `task prove` produces `ReceiptBy::Core`."
         },
         "reference": {
           "type": [
@@ -5064,6 +5097,13 @@
           },
           "type": "array"
         },
+        "close_warning": {
+          "description": "One-line confirmation note when the owner closes an item with open work (§3.5).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "closed": {
           "anyOf": [
             {
@@ -5140,6 +5180,13 @@
           },
           "type": "array"
         },
+        "history": {
+          "description": "Append-only item lifecycle history events (e.g. linked PR reopened after close; §3.3, §3.5).",
+          "items": {
+            "$ref": "#/$defs/ItemEvent"
+          },
+          "type": "array"
+        },
         "id": {
           "type": "string"
         },
@@ -5194,6 +5241,14 @@
             "string",
             "null"
           ]
+        },
+        "open_work": {
+          "default": [],
+          "description": "Open-work close-guard blockers currently active on this item (§3.5, §3.7 `task show --json`).",
+          "items": {
+            "$ref": "#/$defs/OpenWork"
+          },
+          "type": "array"
         },
         "ordered": {
           "anyOf": [
@@ -6672,6 +6727,131 @@
       ],
       "type": "string"
     },
+    "OpenWork": {
+      "description": "One open-work blocker checked by the fail-closed close guard (K9, §3.5).",
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "worker",
+              "type": "string"
+            },
+            "root": {
+              "type": "string"
+            },
+            "state": {
+              "$ref": "#/$defs/WorkerState"
+            }
+          },
+          "required": [
+            "kind",
+            "root",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "pr",
+              "type": "string"
+            },
+            "number": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "seen": {
+              "$ref": "#/$defs/PrSeen"
+            }
+          },
+          "required": [
+            "kind",
+            "number",
+            "seen"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "wait",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "ask",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "child",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "ahead": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "dirty": {
+              "type": "boolean"
+            },
+            "kind": {
+              "const": "unmerged",
+              "type": "string"
+            },
+            "worktree": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "worktree",
+            "ahead",
+            "dirty"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "breaker",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "Opened": {
       "properties": {
         "cursor": {
@@ -7951,6 +8131,10 @@
             "string",
             "null"
           ]
+        },
+        "proof": {
+          "description": "Proof requirement for agent closes: `claim` (default) or `core` (`Receipt { by: Core }` required; §3.5).",
+          "type": "string"
         },
         "review_paths": {
           "description": "Paths (prefixes, relative to the project) where a Reviewer must pass every change, whatever the way.",

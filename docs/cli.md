@@ -1003,6 +1003,9 @@ Owner-only. Hands workspace custody back to a live seat, teammate, or `new` (whi
 ### `nunchiro task profile interactive|unattended|classic --project DIR`
 Owner-only. Persists the place's orchestration profile (`Place.profile`) in `ledger.json` (`interactive` clears the override).
 
+### `nunchiro task prove <id>`
+Runs the place's configured judge in the `judge.rs` sandbox at the item's current clean revision (off the ledger lock) and atomically stores `Receipt { by: Core }` on the item. Required before agent closes when the place rule `proof` is set to `core`.
+
 ### `nunchiro task pass`
 `nunchiro task pass ["<note>"] [--task <id>]` and `nunchiro task changes "<what must change>" [--task <id>]` record
 a review of the files as they are now. Only a seat of the task that does not write, or the owner, reviews; the
@@ -1018,9 +1021,7 @@ proposes a lesson for the merge card (the newest two are kept). It becomes a not
 are now and they are committed. The answer arrives as a room message; a yes names the exact commit to merge.
 
 ### `nunchiro task done`
-`nunchiro task done <id>` closes a task whose outcome the user accepted; `nunchiro task drop <id>` gives it up (its
-proposed lessons go with it). `nunchiro task way solo|team|strict --project DIR` and
-`nunchiro task seats ask|edits|auto --project DIR` are the owner's choices for a place.
+`nunchiro task done <id> [--receipt "<sha> · <command> · <result>"]` closes a task whose outcome was accepted; `nunchiro task drop <id> [--receipt "<sha> · <command> · <result>"]` gives it up (its proposed lessons go with it, and its worktree is kept). Agent closes run the fail-closed close guard (refreshing linked PRs off-lock and refusing while open work remains or when `proof = core` lacks a current-revision core receipt); owner closes are never refused and surface any open work as one confirm line. `nunchiro task way solo|team|strict --project DIR` and `nunchiro task seats ask|edits|auto --project DIR` are the owner's choices for a place.
 
 ### `nunchiro task seats ask|edits|auto`
 `nunchiro task seats ask|edits|auto --project DIR` (owner only; the older word `grant` still works) sets what a place's

@@ -19,38 +19,7 @@ impl Sessions {
         }
         let mut entries: BTreeMap<String, Entry> = rows
             .into_iter()
-            .map(|meta| {
-                (
-                    meta.id.clone(),
-                    Entry {
-                        meta,
-                        pty: None,
-                        pty_size: None,
-                        token: None,
-                        token_hash: None, // V2-1b
-                        stale: None,      // V2-1b
-                        observer: waiting::Observer::default(),
-                        input: crate::delivery::Input::default(),
-                        // v1a-10
-                        switch: None,
-                        walk: None,
-                        walk_error: None,
-                        skip_chosen: false,
-                        skip_hold: None,
-                        args: None,
-                        read_only: false,
-                        launch: None,              // from its live record below
-                        permission: vec![],        // ticket 362
-                        bypass_disabled: false,    // read at the first pick (`set_mode`)
-                        saved: Default::default(), // v1a-40
-                        probe: None,               // v1a-33
-                        version_probe: None,       // V1A-89
-                        acp: None,                 // V2-4a: ACP agents end with the core
-                        agent_ended: false,
-                        card_due: None,
-                    },
-                )
-            })
+            .map(|meta| (meta.id.clone(), loaded_entry(meta)))
             .collect();
         for entry in entries.values_mut() {
             crate::delivery::validate(&entry.meta.send_log)?;
@@ -563,6 +532,37 @@ impl Sessions {
                 eprintln!("scrollback remove {id}: {e}");
             }
         }
+    }
+}
+
+fn loaded_entry(meta: Session) -> Entry {
+    Entry {
+        meta,
+        pty: None,
+        pty_size: None,
+        token: None,
+        token_hash: None, // V2-1b
+        stale: None,      // V2-1b
+        observer: waiting::Observer::default(),
+        input: crate::delivery::Input::default(),
+        // v1a-10
+        switch: None,
+        walk: None,
+        walk_error: None,
+        skip_chosen: false,
+        skip_hold: None,
+        args: None,
+        read_only: false,
+        checkout_key: None,
+        launch: None,              // from its live record below
+        permission: vec![],        // ticket 362
+        bypass_disabled: false,    // read at the first pick (`set_mode`)
+        saved: Default::default(), // v1a-40
+        probe: None,               // v1a-33
+        version_probe: None,       // V1A-89
+        acp: None,                 // V2-4a: ACP agents end with the core
+        agent_ended: false,
+        card_due: None,
     }
 }
 /// V2-1b: takes a session whose holder outlived the last core back; `true` when it runs (attached, or kept unattached

@@ -86,6 +86,7 @@ impl Sessions {
         by_owner: bool,      // ticket 1008 round 2: the window or the owner's terminal
         ultracode: Option<bool>, // ticket 1018: as Claude's settings start it
         codex_asked: Option<&crate::outward::CodexAsk>, // ticket 1150: Codex said it runs the outward hook
+        readonly_sandbox: Option<&crate::sandbox::ReadOnlyCheckout>, // ORCH-2 Amendment 1 (§1.4)
     ) -> Result<Session, String> {
         let agent;
         let program = match start.kind {
@@ -517,6 +518,7 @@ impl Sessions {
                     .chain([marker.into_os_string()]),
             );
         }
+        apply_readonly_sandbox(readonly_sandbox, &mut cmd)?;
         let resumed = prior_ids
             .iter()
             .max_by_key(|old| {
@@ -759,6 +761,7 @@ impl Sessions {
                 skip_hold: None,
                 args: (start.resume.is_none() && env.is_empty()).then(|| start.args.clone()), // W35: env is not kept
                 read_only: crate::caps::launched_read_only(start.kind, &start.args),
+                checkout_key: None,
                 launch: env.is_empty().then(|| start.args.clone()),
                 permission: permission.to_vec(),
                 bypass_disabled,
@@ -1180,4 +1183,14 @@ pub(super) fn session_token() -> Result<String, String> {
     let token = store::new_id()? + &store::new_id()?;
     crate::logs::register(&token, "session");
     Ok(token)
+}
+
+fn apply_readonly_sandbox(
+    readonly_sandbox: Option<&crate::sandbox::ReadOnlyCheckout>,
+    cmd: &mut portable_pty::CommandBuilder,
+) -> Result<(), String> {
+    if let Some(spec) = readonly_sandbox {
+        let _ = crate::sandbox::wrap_readonly_argv(spec, cmd.get_argv_mut())?;
+    }
+    Ok(())
 }

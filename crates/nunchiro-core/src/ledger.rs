@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 // Ticket 1162: the request side and the staffing moved out; each child says its own in one `//!` line.
 mod after;
 mod checkout; // which branch a project's checkout is on, and whether it is the default one
+pub mod close;
 mod coordinate;
 pub mod goal;
 mod item;
@@ -31,17 +32,23 @@ mod view;
 mod writers; // one writer per task and the hidden safety limit
 pub(crate) use ops::*;
 use staff::known_account;
+pub use writers::{CheckoutKey, checkout_conflicts, checkout_key};
 pub(crate) use writers::{
-    at_limit, one_writer, refusal_due, staffed, take_staffed, under_limit, writer_refusal,
+    at_limit, check_checkout_conflict, one_writer, open_worktree_keys, refusal_due, staffed,
+    take_staffed, under_limit, writer_refusal,
 };
 mod lines;
 use after::check_after;
 pub use after::{AFTER_MAX, blockers, waiters};
 pub(crate) use after::{not_started, quoted};
+pub use close::{
+    Facts as CloseFacts, OpenWork, UnmergedWorktree, blocker_summary, format_owner_confirm,
+    format_refusal, next_command, note_prs_reopened, open_work,
+};
 use item::Stored;
 pub use item::{
-    Advance, Ask, Blocker, BriefBy, Closed, Custody, CustodyHolder, ItemReceipt, Lesson, Link,
-    MergeOk, Ordered, OwedWake, Pin, Place, PrSeen, ReceiptBy, Review, SIGNAL_NOTE_MAX,
+    Advance, Ask, Blocker, BriefBy, Closed, Custody, CustodyHolder, ItemEvent, ItemReceipt, Lesson,
+    Link, MergeOk, Ordered, OwedWake, Pin, Place, PrSeen, ReceiptBy, Review, SIGNAL_NOTE_MAX,
     STALL_QUIET, STALL_SAME, Seat, Signal, SignalOutcome, Stall, Stalled, Task, Told, View,
     WAIT_NOTE_MAX, Wait, WaitOn, Watch,
 };
@@ -330,6 +337,45 @@ impl Ledger {
             },
             |stored, ()| task_by_id(stored, id),
         )
+    }
+
+    /// Step 1 of the K9 close guard (§3.5): captures `seq`, PR links, and place `proof` rule under the ledger lock.
+    pub(crate) fn read_close_snapshot(&self, id: &str) -> Result<close::CloseSnapshot, String> {
+        let _one = CHANGE
+            .lock()
+            .map_err(|_| "ledger unavailable".to_string())?;
+        let stored = self.read()?;
+        let task = stored
+            .tasks
+            .iter()
+            .find(|t| t.id == id)
+            .cloned()
+            .ok_or_else(|| format!("no task {id}"))?;
+        let place_proof = stored
+            .places
+            .get(&task.place)
+            .map_or_else(|| "claim".to_string(), |p| p.proof.clone());
+        Ok(close::CloseSnapshot {
+            seq: task.seq,
+            pr_links: close::pr_targets(&task.links),
+            task,
+            place_proof,
+        })
+    }
+
+    /// Step 3 of the K9 close guard (§3.5): re-validates `seq`/PR links, runs `open_work` and proof
+    /// check, and commits the close + owed wakes atomically under the ledger lock.
+    pub(crate) fn commit_close_guarded(
+        &self,
+        snap: &close::CloseSnapshot,
+        req: &close::CloseRequest<'_>,
+        facts: close::CloseStep2Facts,
+    ) -> Result<(Task, Vec<OpenWork>), String> {
+        self.change(|stored| {
+            let (closed, blockers, changed) =
+                close::apply_close_step3(stored, &self.file, snap, req, &facts)?;
+            Ok(((closed, blockers), changed))
+        })
     }
 
     /// Reads currently pending durable owed wakes without draining them.
@@ -1262,23 +1308,34 @@ pub(crate) struct CheckIn {
     pub cwd: Option<PathBuf>,
     pub since: u64,
     pub writes: bool,
+    /// Pending writer shim `(session, cwd, since)` preserved when a newer non-writer check-in
+    /// coalesces for the same task (PR #495 SF-A).
+    pub writer_shim: Option<(String, PathBuf, u64)>,
 }
 impl CheckIn {
+    /// Returns the pending writer's `(session, cwd, since)` for off-lock `REPORT.md` shimming.
+    pub(crate) fn pending_writer_shim(&self) -> Option<(String, PathBuf, u64)> {
+        if self.error.is_none()
+            && self.writes
+            && let Some(cwd) = &self.cwd
+        {
+            return Some((self.session.clone(), cwd.clone(), self.since));
+        }
+        self.writer_shim.clone()
+    }
+
     /// Reads git and writes the ledger, so with no registry lock held. `Ledger::check_in`'s answer.
     pub(crate) fn stalled(&self, home: &Path) -> Option<bool> {
         let revision = (!self.task.worktrees.is_empty())
             .then(|| revision_of(&self.task))
             .flatten();
-        if self.error.is_none()
-            && self.writes
-            && let Some(cwd) = &self.cwd
-        {
+        if let Some((shim_session, shim_cwd, shim_since)) = self.pending_writer_shim() {
             shim_report_signal(
                 home,
                 &self.task,
-                &self.session,
-                cwd,
-                self.since,
+                &shim_session,
+                &shim_cwd,
+                shim_since,
                 revision.as_deref(),
                 crate::queue::now_ms(),
             );
@@ -1400,6 +1457,7 @@ fn build_new_task(
         pin: None,
         seq: 0,
         request_id: req_id.map(Into::into),
+        history: vec![],
     };
     if let Some(link) = ref_link {
         let _ = task.add_link(link)?;
@@ -1449,5 +1507,7 @@ fn pre_m2_backup_path(file: &Path) -> PathBuf {
 mod item_ops_tests;
 #[cfg(test)]
 mod m2_tests;
+#[cfg(test)]
+mod o2_08_tests;
 #[cfg(test)]
 mod tests;

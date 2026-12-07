@@ -33,6 +33,9 @@ impl Sessions {
             codex_hooks_clear: None,
             codex_listed: None,
             codex_asked: None,
+            checkout_key: None,
+            worktree_keys: BTreeMap::new(),
+            readonly_sandbox: None,
             ultracode: None,
             // v1a-09: a resumed conversation lives in the folder it ran in (a worktree), not the project's.
             folder: None,
@@ -214,8 +217,14 @@ impl Sessions {
             launch.owner || launch.owner_terminal, // ticket 1008 round 2
             launch.ultracode,
             launch.codex_asked.as_ref(),
+            launch.readonly_sandbox.as_ref(),
         )?;
         self.record_launch_flags(&session.id, launch);
+        if let Some(Ok(key)) = &launch.checkout_key
+            && let Some(entry) = self.entries.get_mut(&session.id)
+        {
+            entry.checkout_key = Some(key.clone());
+        }
         self.entry(&session.id)?.version_probe = launch.version_probe.take(); // V1A-89
         if launch.start.resume.is_some() {
             self.merge_yes_on_resume(&session.id);

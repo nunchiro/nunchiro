@@ -1,23 +1,15 @@
 /* BRD-2: Board drag physics — lifted real-sized card preview, smooth 170ms ease-out landing, and reduced-motion guards.
-   Selectors use .bdrag .bghost (specificity 0,2,0) to override board.css .bghost cleanly without touching board.css. */
+   `.bghost` handles floating lift positioning and shadow; its inner `.bcard` reuses board.css `.bcard` styling directly. */
 .bdrag .bghost {
   position: fixed;
   top: 0;
   left: 0;
   margin: 0;
+  padding: 0;
   max-width: none;
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 9px;
-  border: 1px solid var(--faint, var(--line));
   border-radius: var(--r-8);
-  background: var(--raised);
+  background: transparent;
   box-shadow: var(--shadow-float);
-  font-size: var(--fs-12);
-  line-height: 1.4;
-  color: var(--text);
   overflow: hidden;
   text-overflow: clip;
   white-space: normal;
@@ -27,25 +19,11 @@
   will-change: transform;
 }
 
-.bdrag .bghost[data-source='manual'] .btop {
-  padding-right: 16px;
-}
-
-.bdrag .bghost[data-done] .btt {
-  color: var(--muted);
-}
-
-.bdrag .bghost .btop .bdot {
-  width: 4px;
-  height: 4px;
-  margin: 0;
-  flex: none;
-  vertical-align: middle;
-}
-
-.bdrag .bghost .btop .bdot[data-g] {
-  width: 12px;
-  height: 12px;
+.bdrag .bghost > .bcard {
+  box-sizing: border-box;
+  border-color: var(--faint, var(--line));
+  box-shadow: none;
+  pointer-events: none;
 }
 
 /* Smooth card landing after pointer drop (~170ms ease-out FLIP). */

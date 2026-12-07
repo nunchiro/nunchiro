@@ -17,6 +17,7 @@ import './drag.css';
 const DRAG_THRESHOLD_PX = 4;
 const LAND_DURATION_MS = 170;
 const STRIP_ATTRS = ['id', 'tabindex', 'role', 'data-card', 'data-menu', 'data-menu-arg', 'data-menu-session', 'aria-expanded', 'aria-label', 'aria-controls'];
+const INTERACTIVE_SEL = 'a, button, input, select, textarea, [contenteditable]';
 
 export interface DropTarget {
   column: string;
@@ -34,6 +35,7 @@ export interface ActiveDrag {
 
 interface Drag {
   card: Card;
+  cardEl: HTMLElement | null;
   x0: number;
   y0: number;
   x: number;
@@ -44,7 +46,7 @@ interface Drag {
   height: number;
   done: boolean;
   origin: { column: string; lane: string };
-  preview: DocumentFragment;
+  preview: DocumentFragment | null;
   on: boolean;
   target: DropTarget | null;
 }
@@ -99,7 +101,14 @@ function prefersReducedMotion(): boolean {
 function sanitizeClone(root: Element) {
   for (const el of [root, ...root.querySelectorAll('*')]) {
     for (const attr of STRIP_ATTRS) el.removeAttribute(attr);
-    if (el instanceof HTMLButtonElement || el instanceof HTMLInputElement) el.disabled = true;
+    if (el instanceof HTMLButtonElement || el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) {
+      el.disabled = true;
+    }
+    if (el.matches(INTERACTIVE_SEL)) {
+      el.removeAttribute('href');
+      el.removeAttribute('contenteditable');
+      el.setAttribute('tabindex', '-1');
+    }
   }
 }
 
@@ -125,6 +134,7 @@ function measureDragStart(e: ReactPointerEvent, card: Card): Drag {
   const cell = cardEl.closest<HTMLElement>('.bcell[data-column]');
   return {
     card,
+    cardEl,
     x0: e.clientX,
     y0: e.clientY,
     x: e.clientX,
@@ -135,15 +145,19 @@ function measureDragStart(e: ReactPointerEvent, card: Card): Drag {
     height: Math.max(36, Math.round(rect.height)),
     done: cardEl.hasAttribute('data-done'),
     origin: { column: cell?.dataset.column ?? card.column, lane: cell?.dataset.lane ?? '' },
-    preview: cloneCardPreview(cardEl),
+    preview: null,
     on: false,
     target: null,
   };
 }
 
-function targetAt(root: HTMLElement, x: number, y: number, key: string): DropTarget | null {
+function targetAt(root: HTMLElement, x: number, y: number, key: string, originLane: string): DropTarget | null {
   const col = document.elementFromPoint(x, y)?.closest<HTMLElement>('.bcell[data-column]:not([data-folded]):not([data-archive-cell])');
   if (!col || !root.contains(col) || !col.querySelector('.bcards')) return null;
+  const column = col.dataset.column!;
+  const lane = col.dataset.lane ?? '';
+  // Board.tsx dropAt keeps a card in its own swimlane (cross-lane hovers land at the end of origin.lane).
+  if (lane !== originLane) return { column, lane: originLane, index: Infinity };
   const boxes = [...col.querySelectorAll<HTMLElement>('[data-card]')]
     .filter((el) => el.dataset.card !== key && !el.closest('[data-drag-hidden="true"]'))
     .map((el) => el.getBoundingClientRect());
@@ -151,7 +165,7 @@ function targetAt(root: HTMLElement, x: number, y: number, key: string): DropTar
     boxes.map((r) => r.top + r.height / 2),
     y,
   );
-  return { column: col.dataset.column!, lane: col.dataset.lane ?? '', index };
+  return { column, lane, index };
 }
 
 function runLandingFlip(root: HTMLElement, landing: Landing): (() => void) | undefined {
@@ -209,7 +223,7 @@ function createEdgeScroller(root: RefObject<HTMLElement | null>, dragRef: RefObj
     const prev = scroller.scrollLeft;
     scroller.scrollLeft = Math.max(0, Math.min(maxLeft, prev + (speed * dt) / 1000));
     if (scroller.scrollLeft === prev) return stop();
-    const nextTarget = targetAt(root.current, d.x, d.y, keyOf(d.card));
+    const nextTarget = targetAt(root.current, d.x, d.y, keyOf(d.card), d.origin.lane);
     if (!sameTarget(d.target, nextTarget)) onTarget(d, nextTarget);
     rafId = requestAnimationFrame(tick);
   };
@@ -243,29 +257,37 @@ interface DragSessionCtx {
 function attachDragListeners(ctx: DragSessionCtx): () => void {
   const scroller = createEdgeScroller(ctx.root, ctx.dragRef, (d, target) => ctx.set({ ...d, target }));
 
-  const move = (e: PointerEvent) => {
-    const d = ctx.dragRef.current;
-    if (!d || !ctx.root.current) return;
-    const on = d.on || Math.hypot(e.clientX - d.x0, e.clientY - d.y0) > DRAG_THRESHOLD_PX;
-    const target = on ? targetAt(ctx.root.current, e.clientX, e.clientY, keyOf(d.card)) : null;
-    const next: Drag = { ...d, on, x: e.clientX, y: e.clientY, target };
-    ctx.dragRef.current = next;
-    if (ctx.ghostEl.current && on) applyGhostPos(ctx.ghostEl.current, next);
-    if (on !== d.on || !sameTarget(d.target, target)) ctx.set(next);
-    scroller.maybeStart(next);
-  };
-
   const cancel = () => {
     scroller.stop();
     if (ctx.dragRef.current?.on) ctx.moved.current = true;
     ctx.set(null);
   };
 
+  const move = (e: PointerEvent) => {
+    const d = ctx.dragRef.current;
+    if (!d || !ctx.root.current) return;
+    if (e.buttons === 0) return cancel();
+    const on = d.on || Math.hypot(e.clientX - d.x0, e.clientY - d.y0) > DRAG_THRESHOLD_PX;
+    const target = on ? targetAt(ctx.root.current, e.clientX, e.clientY, keyOf(d.card), d.origin.lane) : null;
+    let preview = d.preview;
+    if (on && !preview) {
+      const srcEl = d.cardEl?.isConnected
+        ? d.cardEl
+        : ctx.root.current.querySelector<HTMLElement>(`[data-card="${CSS.escape(keyOf(d.card))}"]`) ?? d.cardEl;
+      if (srcEl) preview = cloneCardPreview(srcEl);
+    }
+    const next: Drag = { ...d, on, preview, cardEl: on ? null : d.cardEl, x: e.clientX, y: e.clientY, target };
+    ctx.dragRef.current = next;
+    if (ctx.ghostEl.current && on) applyGhostPos(ctx.ghostEl.current, next);
+    if (on !== d.on || !sameTarget(d.target, target)) ctx.set(next);
+    scroller.maybeStart(next);
+  };
+
   const up = (e: PointerEvent) => {
     scroller.stop();
     const d = ctx.dragRef.current;
     const rootEl = ctx.root.current;
-    const t = d?.on && rootEl ? targetAt(rootEl, e.clientX, e.clientY, keyOf(d.card)) : null;
+    const t = d?.on && rootEl ? targetAt(rootEl, e.clientX, e.clientY, keyOf(d.card), d.origin.lane) : null;
     ctx.set(null);
     if (!d?.on || !rootEl) return;
     ctx.moved.current = true;
@@ -334,9 +356,10 @@ export function useCardDrag(root: RefObject<HTMLElement | null>, place: (card: C
   const attachGhost = (el: HTMLDivElement | null) => {
     ghostEl.current = el;
     const d = ref.current;
-    if (!el || !d?.on) return;
+    if (!el || !d?.on || !d.preview) return;
     applyGhostPos(el, d);
-    if (!el.hasChildNodes()) el.appendChild(d.preview.cloneNode(true));
+    const card = el.firstElementChild;
+    if (card && !card.hasChildNodes()) card.appendChild(d.preview.cloneNode(true));
   };
 
   return {
@@ -355,14 +378,15 @@ export function useCardDrag(root: RefObject<HTMLElement | null>, place: (card: C
       return m;
     },
     layer: drag?.on ? (
-      <div className="bdrag" aria-hidden="true">
-        <div
-          ref={attachGhost}
-          className="bghost"
-          data-source={drag.card.source}
-          data-done={drag.done || undefined}
-          style={{ width: drag.width, minHeight: drag.height }}
-        />
+      <div className="bdrag" aria-hidden="true" inert>
+        <div ref={attachGhost} className="bghost" style={{ width: drag.width }}>
+          <div
+            className="bcard"
+            data-source={drag.card.source}
+            data-done={drag.done || undefined}
+            style={{ minHeight: drag.height }}
+          />
+        </div>
       </div>
     ) : null,
   };

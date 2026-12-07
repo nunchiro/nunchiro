@@ -283,6 +283,21 @@ test('board_drag_escape_and_pointercancel_clean_up_without_moving_or_opening', a
   await app.mouse.up();
   expect(await cardsIn(app, 'todo')).toEqual(['Cancel me']);
 
+  // pointermove with buttons === 0 (lost pointerup after blur / Cmd+Tab) also cleans up completely.
+  await startDrag(app, card);
+  await app.mouse.move(workingBox.x + workingBox.width / 2, workingBox.y + 24, { steps: 6 });
+  await expect(board.locator('.bdrag .bghost')).toBeVisible();
+  await expect(board.locator('[data-drop-slot="true"]')).toBeVisible();
+  await app.evaluate(
+    ({ x, y }) => window.dispatchEvent(new PointerEvent('pointermove', { clientX: x, clientY: y, buttons: 0 })),
+    { x: workingBox.x + workingBox.width / 2, y: workingBox.y + 24 },
+  );
+  await expect(board.locator('.bdrag')).toHaveCount(0);
+  await expect(board.locator('[data-drop-slot="true"]')).toHaveCount(0);
+  await expect(board.locator('[data-drop-target="true"]')).toHaveCount(0);
+  await app.mouse.up();
+  expect(await cardsIn(app, 'todo')).toEqual(['Cancel me']);
+
   // Keyboard Alt+Arrow move parity still works after cancelled drags.
   await card.locator('.bmain').focus();
   await app.keyboard.press('Alt+ArrowRight');
@@ -321,4 +336,70 @@ test('board_drag_same_column_reorder_and_folded_column_guard', async ({ app, cor
   await app.mouse.up();
   await expect(workingCell.locator('[data-drop-slot="true"]')).toHaveCount(0);
   await expect.poll(() => cardsIn(app, 'working')).toEqual(['Third card', 'First card', 'Second card']);
+});
+
+test('board_drag_cross_lane_drop_slot_opens_in_origin_lane_not_hovered_lane', async ({ app, core }) => {
+  seed(core, [
+    { id: 'a1', title: 'Alpha drag', column: 'todo', group: 'alpha' },
+    { id: 'a2', title: 'Alpha existing', column: 'working', group: 'alpha' },
+    { id: 'b1', title: 'Beta anchor', column: 'working', group: 'beta' },
+  ]);
+  const board = await openBoard(app, core);
+  const alphaWorking = board.locator('.bcell[data-column="working"][data-lane="g:alpha"]');
+  const betaWorking = board.locator('.bcell[data-column="working"][data-lane="g:beta"]');
+  const betaBox = (await betaWorking.boundingBox())!;
+
+  await startDrag(app, cardOf(app, 'Alpha drag'));
+  // Hover over lane g:beta in Working: card cannot change lanes, so the drop slot must open at the end of (working, g:alpha).
+  await app.mouse.move(betaBox.x + betaBox.width / 2, betaBox.y + betaBox.height / 2, { steps: 8 });
+
+  await expect(betaWorking.locator('.bdropslot')).toHaveCount(0);
+  await expect(betaWorking).not.toHaveAttribute('data-drop-target', 'true');
+  await expect(alphaWorking).toHaveAttribute('data-drop-target', 'true');
+  await expect(alphaWorking.locator('.bdropslot')).toBeVisible();
+  // Slot sits at the end of (working, g:alpha), after Alpha existing.
+  const order = await alphaWorking.locator('.bcards > li').evaluateAll((els) =>
+    els.map((el) => (el.classList.contains('bdropslot') ? 'slot' : (el.querySelector('.btt')?.textContent ?? ''))),
+  );
+  expect(order).toEqual(['Alpha existing', 'slot']);
+
+  await app.mouse.up();
+  await expect(board.locator('.bdropslot')).toHaveCount(0);
+  await expect
+    .poll(() => alphaWorking.locator('.bcard .btt').allTextContents())
+    .toEqual(['Alpha existing', 'Alpha drag']);
+  await expect(betaWorking.locator('.bcard .btt')).toHaveText(['Beta anchor']);
+});
+
+test('board_drag_ghost_is_inert_and_strips_focusable_ref_links', async ({ app, core }) => {
+  seed(core, [
+    { id: 'f1', title: 'Linked task card', column: 'todo', ref: 'https://example.com/org/repo/issues/42' },
+    { id: 'f2', title: 'Other task', column: 'working' },
+  ]);
+  const board = await openBoard(app, core);
+  const src = cardOf(app, 'Linked task card');
+  await expect(src.locator('a.bref[href]')).toHaveCount(1);
+
+  await startDrag(app, src);
+  const dragLayer = board.locator('.bdrag');
+  await expect(dragLayer.locator('.bghost')).toBeVisible();
+  await expect(dragLayer).toHaveAttribute('aria-hidden', 'true');
+  await expect(dragLayer).toHaveAttribute('inert', '');
+  await expect(dragLayer.locator('a[href]')).toHaveCount(0);
+  await expect(dragLayer.locator('a.bref')).toHaveAttribute('tabindex', '-1');
+
+  // WCAG 4.1.2: zero serious/critical axe violations (including aria-hidden-focus) when dragging a card with a ref link.
+  const axe = await new AxeBuilder({ page: app }).include('.board').analyze();
+  expect(axe.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical')).toEqual([]);
+
+  // Pressing Tab repeatedly during drag must never move focus inside .bdrag.
+  for (let i = 0; i < 6; i++) {
+    await app.keyboard.press('Tab');
+    const insideDrag = await app.evaluate(() => !!document.activeElement?.closest('.bdrag'));
+    expect(insideDrag).toBe(false);
+  }
+
+  await app.keyboard.press('Escape');
+  await app.mouse.up();
+  await expect(dragLayer).toHaveCount(0);
 });

@@ -99,14 +99,17 @@
   background: var(--raised);
 }
 .wcard:focus-visible {
-  outline: 2px solid var(--text);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
 .wcard[data-open] {
   border-color: var(--text);
+  background: var(--raised);
+}
+/* The selection ring gives way to the design book focus ring (--focus-ring) while the card has keyboard focus. */
+.wcard[data-open]:not(:focus-visible) {
   outline: 1px solid var(--text);
   outline-offset: 0;
-  background: var(--raised);
 }
 .wt {
   display: flex;

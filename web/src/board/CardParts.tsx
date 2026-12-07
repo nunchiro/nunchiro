@@ -60,6 +60,8 @@ export interface ChipItem {
   key: string;
   label: string;
   node: ReactNode;
+  /** An urgent state (your turn) or a session's "auto": never folded behind +N (WCAG 1.4.1, BRD-1 review). */
+  pin?: boolean;
 }
 
 /** Max chips shown on a card face before folding the rest into a compact `+N` overflow chip (BRD-1). */
@@ -80,25 +82,29 @@ export function attachmentChip(t: T, a: Attachment, onOpen: (id: string) => void
   // needs 171: a live chip opens its session; a gone one (label null) is plain text. Neither falls through to the card.
   const node =
     a.label === null ? (
-      <span key={a.session_id} className="bra" data-state={a.state ?? GONE} title={`${role} · ${t(word)}`}>
+      <span className="bra" data-state={a.state ?? GONE} title={`${role} · ${t(word)}`}>
         {inner}
       </span>
     ) : (
-      <button key={a.session_id} type="button" className="bra" data-state={a.state ?? GONE} title={t('board.card.openSession', { label: `${role} · ${a.label}` })} onPointerDown={stop} onKeyDown={(e) => stop(e)} onClick={(e) => (stop(e), onOpen(a.session_id))}>
+      <button type="button" className="bra" data-state={a.state ?? GONE} title={t('board.card.openSession', { label: `${role} · ${a.label}` })} onPointerDown={stop} onKeyDown={(e) => stop(e)} onClick={(e) => (stop(e), onOpen(a.session_id))}>
         {inner}
       </button>
     );
-  return { key: `att:${a.session_id}`, label, node };
+  return { key: `att:${a.session_id}`, label, node, pin: a.label !== null && a.state === 'needs_decision' };
 }
 
-/** Compact 4px-gap bottom chip row with `+N` overflow folding (>2 chips) and tooltip listing folded chips. */
-export function ChipRow({ items, max = MAX_CARD_CHIPS, className = 'bmt bchips' }: { items: ChipItem[]; max?: number; className?: string }) {
+/**
+ * Compact bottom chip row: past `max` chips the rest fold into a `+N` button whose tooltip lists them. Callers put
+ * pinned chips first; pinned chips always show, even past `max`.
+ */
+export function ChipRow({ t, items, max = MAX_CARD_CHIPS, className = 'bmt bchips' }: { t: T; items: ChipItem[]; max?: number; className?: string }) {
   const [open, setOpen] = useState(false);
   if (!items.length) return null;
-  const overflow = items.length > max;
-  const shown = overflow && !open ? items.slice(0, max) : items;
-  const hidden = overflow ? items.slice(max) : [];
-  const tip = hidden.map((c) => c.label).join(', ');
+  const keep = Math.max(max, items.filter((c) => c.pin).length);
+  const hidden = items.slice(keep);
+  const shown = hidden.length && !open ? items.slice(0, keep) : items;
+  const list = hidden.map((c) => c.label).join(t('board.chips.sep'));
+  const name = open ? t('board.chips.less') : t('board.chips.more', { n: hidden.length, list });
   return (
     <span className={className}>
       {shown.map((c) => (
@@ -106,26 +112,13 @@ export function ChipRow({ items, max = MAX_CARD_CHIPS, className = 'bmt bchips' 
           {c.node}
         </span>
       ))}
-      {overflow && (
-        <button
-          type="button"
-          className="bchip-more"
-          aria-expanded={open}
-          aria-label={open ? '−' : `+${hidden.length}: ${tip}`}
-          title={tip}
-          onPointerDown={stop}
-          onKeyDown={(e) => stop(e)}
-          onClick={(e) => (stop(e), setOpen(!open))}
-        >
+      {hidden.length > 0 && (
+        <button type="button" className="bchip-more" aria-expanded={open} aria-label={name} title={name} onPointerDown={stop} onKeyDown={(e) => stop(e)} onClick={(e) => (stop(e), setOpen(!open))}>
           {open ? '−' : `+${hidden.length}`}
         </button>
       )}
     </span>
   );
-}
-
-export function Chips({ t, attachments, onOpen }: { t: T; attachments: Attachment[]; onOpen: (id: string) => void }) {
-  return <ChipRow items={attachments.map((a) => attachmentChip(t, a, onOpen))} />;
 }
 
 export function Stale({ t, minutes }: { t: T; minutes: number }) {

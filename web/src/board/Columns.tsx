@@ -53,39 +53,92 @@ export function ColIcon({ kind }: { kind: ColIconKind }) {
   );
 }
 
+/** BRD-1: the To do column folds to a narrow rail (icon, count). Window storage, as views.ts keeps a zone's view. */
+const TODO_FOLD = 'nunchiro.board.todo-folded';
+function loadTodoFold() {
+  try {
+    return localStorage.getItem(TODO_FOLD) === '1';
+  } catch {
+    return false;
+  }
+}
+/** columns.css `.bcols` column-gap, and the width of a folded To do column. */
+const COL_GAP = 10;
+const RAIL_PX = 40;
+const RAIL = `${RAIL_PX}px`;
+const FOLD_PATH = { open: 'M6.5 2l-3 3 3 3', shut: 'M3.5 2l3 3-3 3' };
+
 /** `archived`: the Archive's test (ticket 1066); those cards leave the Done cells but still count in a lane's "n/m done". */
 export function LaneGrid({ t, columns, lanes, counts, cell, onAdd, archived, now }: { t: T; columns: Column[]; lanes: Lane[]; counts: Map<string, number>; cell: (card: Card, column: Column, lane: Lane | null) => ReactNode; onAdd: (column: string) => void; archived: (card: Card) => boolean; now: number }) {
   const [folded, setFolded] = useState<Set<string>>(new Set());
+  const [todoShut, setTodoShut] = useState(loadTodoFold);
+  const foldTodo = () => {
+    const next = !todoShut;
+    setTodoShut(next);
+    try {
+      localStorage.setItem(TODO_FOLD, next ? '1' : '0');
+    } catch {
+      // storage refused (private window): the fold still works for this page
+    }
+  };
+  // The first column that claims no state is the To do column; only it folds.
+  const todo = columns.find((c) => columnIconKind(c) === 'todo')?.id;
+  const shut = (col: Column) => todoShut && col.id === todo;
   const fold = (key: string) => setFolded((f) => (f.has(key) ? new Set([...f].filter((k) => k !== key)) : new Set([...f, key])));
   const done = new Set(columns.filter(isDone).map((c) => c.id));
   const old = lanes.flatMap((l) => l.cards).filter(archived);
   // An empty board still shows one row of cells: the "+ Add" buttons and the drop targets live there.
   const rows: (Lane | null)[] = lanes.length ? lanes : [null];
-  // 140 px: the five default columns fit the 812 px centre zone beside the Tree at 1440x900 (5 x 140 + 4 x 8 gap + 24
-  // padding = 756); a narrower zone scrolls sideways.
+  // BRD-1: a column is 240 to 280 px wide where the zone has room. In a narrower zone the columns share it evenly down
+  // to 140 px, so the five default columns still fit the 812 px centre zone beside the Tree at 1440x900 (drag and the
+  // prefix hints reach every column); below 140 px the grid scrolls sideways. A folded To do column is a 40 px rail.
+  const rails = columns.filter(shut).length;
+  const share = `calc((100% - ${rails * RAIL_PX + (columns.length - 1) * COL_GAP}px) / ${Math.max(1, columns.length - rails)})`;
+  const track = `minmax(clamp(140px, ${share}, 240px), 280px)`;
+  const widths = columns.map((c) => (shut(c) ? RAIL : track)).join(' ');
   return (
-    <div className="bcols" style={{ gridTemplateColumns: `repeat(${columns.length}, minmax(140px, 1fr))` }}>
-      {columns.map((col) => (
-        <section key={col.id} className="bcol" data-head={col.id} data-column={col.id} data-state={col.states[0]} aria-label={columnTitle(t, col)}>
-          <header className="bch">
-            <ColIcon kind={columnIconKind(col)} />
-            <b title={columnTitle(t, col)}>{columnTitle(t, col)}</b>
-            {col.needs_decision && (
-              <span className="bnd" data-zero={!counts.get(col.id)} title={t('board.col.needsYouHint')}>
-                {t('board.col.needsYou')}
-              </span>
-            )}
-            <span className="bcount dim" aria-label={cardCount(t, counts.get(col.id) ?? 0)}>
-              {counts.get(col.id) ?? 0}
-            </span>
-            {col.proof && (
-              <span className="bproof" title={t('board.col.proofHint')}>
-                {t('board.col.proof')}
-              </span>
-            )}
-          </header>
-        </section>
-      ))}
+    <div className="bcols" style={{ gridTemplateColumns: widths }}>
+      {columns.map((col) => {
+        const name = columnTitle(t, col);
+        const icon = <ColIcon kind={columnIconKind(col)} />;
+        const foldButton = (shown: boolean, children: ReactNode) => {
+          const label = shown ? t('board.col.fold', { column: name }) : t('board.col.unfold', { column: name });
+          return (
+            <button type="button" className="bcol-fold" aria-expanded={shown} aria-label={label} title={label} onClick={foldTodo}>
+              {children}
+              <svg viewBox="0 0 10 10" aria-hidden><path d={shown ? FOLD_PATH.open : FOLD_PATH.shut} fill="none" stroke="currentColor" strokeWidth="1.5" /></svg>
+            </button>
+          );
+        };
+        return (
+          <section key={col.id} className="bcol" data-head={col.id} data-column={col.id} data-state={col.states[0]} data-folded={shut(col) || undefined} aria-label={name}>
+            <header className="bch">
+              {shut(col) ? (
+                foldButton(false, <>{icon}<span className="bcount dim">{counts.get(col.id) ?? 0}</span></>)
+              ) : (
+                <>
+                  {icon}
+                  <b title={name}>{name}</b>
+                  {col.needs_decision && (
+                    <span className="bnd" data-zero={!counts.get(col.id)} title={t('board.col.needsYouHint')}>
+                      {t('board.col.needsYou')}
+                    </span>
+                  )}
+                  <span className="bcount dim" aria-label={cardCount(t, counts.get(col.id) ?? 0)}>
+                    {counts.get(col.id) ?? 0}
+                  </span>
+                  {col.proof && (
+                    <span className="bproof" title={t('board.col.proofHint')}>
+                      {t('board.col.proof')}
+                    </span>
+                  )}
+                  {col.id === todo && foldButton(true, null)}
+                </>
+              )}
+            </header>
+          </section>
+        );
+      })}
       {rows.map((lane, li) => {
         const total = lane?.cards.length ?? 0;
         const n = lane?.cards.filter((c) => done.has(c.column)).length ?? 0;
@@ -109,18 +162,22 @@ export function LaneGrid({ t, columns, lanes, counts, cell, onAdd, archived, now
               </div>
             )}
             {open &&
-              columns.map((col) => (
-                <div key={col.id} className="bcell" data-column={col.id} data-lane={lane?.key ?? ''}>
-                  <ul className="bcards">
-                    {(() => {
-                      const cards = lane?.cards.filter((c) => c.column === col.id && !archived(c)) ?? [];
-                      const item = (card: Card) => <li key={keyOf(card)}>{cell(card, col, lane)}</li>;
-                      return done.has(col.id) ? <DoneDays t={t} cards={cards} now={now} item={item} /> : cards.map(item);
-                    })()}
-                  </ul>
-                  {li === 0 && <button className="badd" onClick={() => onAdd(col.id)}>{t('board.col.add')}</button>}
-                </div>
-              ))}
+              columns.map((col) =>
+                shut(col) ? (
+                  <div key={col.id} className="bcell" data-column={col.id} data-lane={lane?.key ?? ''} data-folded />
+                ) : (
+                  <div key={col.id} className="bcell" data-column={col.id} data-lane={lane?.key ?? ''}>
+                    <ul className="bcards">
+                      {(() => {
+                        const cards = lane?.cards.filter((c) => c.column === col.id && !archived(c)) ?? [];
+                        const item = (card: Card) => <li key={keyOf(card)}>{cell(card, col, lane)}</li>;
+                        return done.has(col.id) ? <DoneDays t={t} cards={cards} now={now} item={item} /> : cards.map(item);
+                      })()}
+                    </ul>
+                    {li === 0 && <button className="badd" onClick={() => onAdd(col.id)}>{t('board.col.add')}</button>}
+                  </div>
+                ),
+              )}
           </Fragment>
         );
       })}

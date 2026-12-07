@@ -26,22 +26,26 @@ test('board_card_chips_and_ref: #id, ref link, role + assignee chips with state 
   await openBoard(app, core);
   const c12 = cardOf(app, 'board.toml fields');
   await expect(c12.locator('.bid')).toHaveText('#12 ');
-  // BRD-1: >2 chips fold behind +N with folded chip labels in the tooltip; expanding shows all four role chips + ref.
+  // BRD-1: past 2 chips the rest fold behind +N, named in its tooltip. Your turn comes first and never folds, then the
+  // ref; expanding shows the other three role chips.
   const chips = c12.locator('.bra');
-  await expect(chips).toHaveCount(2);
+  await expect(chips).toHaveCount(1);
+  await expect(chips.nth(0)).toHaveText('build2Codex ◆ your turn');
+  await expect(chips.nth(0).locator('[data-tone]')).toHaveCSS('color', await app.evaluate(() => getComputedStyle(document.querySelector('.board')!).getPropertyValue('--you').trim()).then(hexToRgb));
+  await expect(c12.getByRole('link', { name: 'docs/tickets/183.md' })).toBeVisible();
   const more = c12.locator('.bchip-more');
   await expect(more).toHaveText('+3');
-  await expect(more).toHaveAttribute('title', /build2.*docs.*183\.md/);
+  await expect(more).toHaveAttribute('title', 'Show 3 more: build · Opus · working, review · Sonnet · idle, docs · Haiku · idle');
   await more.click();
+  await expect(more).toHaveAccessibleName('Show fewer');
   await expect(chips).toHaveCount(4);
-  await expect(chips.nth(0)).toHaveText('buildOpus ● working');
-  await expect(chips.nth(0).locator('[data-tone]')).toHaveAttribute('data-tone', 'w');
-  await expect(chips.nth(1)).toHaveText(/^reviewSonnet ○ idle$/);
-  await expect(chips.nth(2)).toHaveText('build2Codex ◆ your turn');
-  await expect(chips.nth(2).locator('[data-tone]')).toHaveCSS('color', await app.evaluate(() => getComputedStyle(document.querySelector('.board')!).getPropertyValue('--you').trim()).then(hexToRgb));
+  await expect(chips.nth(1)).toHaveText('buildOpus ● working');
+  await expect(chips.nth(1).locator('[data-tone]')).toHaveAttribute('data-tone', 'w');
+  await expect(chips.nth(2)).toHaveText(/^reviewSonnet ○ idle$/);
   await expect(chips.nth(3)).toContainText('docs');
-  // The card with an asking agent reads as your turn: the orange left edge.
+  // The card with an asking agent reads as your turn: the hand glyph in its meta row, not colour alone.
   await expect(c12).toHaveAttribute('data-you', 'true');
+  await expect(c12.locator('.btop .bdot[data-g="hand"] svg')).toBeVisible();
   // waits on #12, display only.
   const c14 = cardOf(app, 'Undo last');
   await expect(c14.locator('.bwo')).toHaveText('waits on #12');
@@ -103,9 +107,10 @@ test('board_done_receipt_line: proof badge on Done; PR line then receipt line on
   await expect(cardOf(app, 'Cargo summary')).not.toHaveAttribute('data-bad', 'true');
   // A refusal into Done for another reason (rights) is not "receipt missing".
   await expect(cardOf(app, 'Not yours').locator('.bmiss')).toHaveCount(0);
-  // A failing receipt reads as broken: red word, red left edge.
+  // A failing receipt reads as broken: red word, x-circle glyph in the meta row.
   const bad = cardOf(app, 'Tokens');
   await expect(bad).toHaveAttribute('data-bad', 'true');
+  await expect(bad.locator('.btop .bdot[data-g="fail"] svg')).toBeVisible();
   await expect(bad.locator('.brc b')).toHaveAttribute('data-pass', 'false');
 });
 

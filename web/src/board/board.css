@@ -224,8 +224,7 @@ button.bproj:focus-visible,
 }
 /* BRD-1: the crisp 4px live-state dot in the top meta row replaces the left status rail bar (widgets-7a.css). */
 .board .bcard::before,
-.board .bcard[data-bad]::before,
-.board .bcard:has(.bdot[data-g='fail'])::before {
+.board .bcard[data-bad]::before {
   content: none;
 }
 .bcard:hover {
@@ -233,7 +232,7 @@ button.bproj:focus-visible,
   background: var(--raised);
 }
 .bcard:focus-visible {
-  outline: 2px solid var(--text);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
 .bcard[data-inert] {
@@ -333,6 +332,11 @@ button.bproj:focus-visible,
   margin: 0;
   flex: none;
   vertical-align: middle;
+}
+/* Your turn and broken keep their 12 px glyph in the meta row: the shape, not the 4 px colour dot, carries them. */
+.bcard .btop .bdot[data-g] {
+  width: 12px;
+  height: 12px;
 }
 /* The glyph replaces the disc for your turn and broken (hand, x-circle): a second cue besides the colour. */
 .bdot[data-g] { position: relative; background: none; border-radius: 0; }
@@ -463,9 +467,12 @@ button.bproj:focus-visible,
 /* BRD-1: neutral foreground selection ring on open/selected cards (never working-blue). */
 .bcard[data-open] {
   border-color: var(--text);
+  background: var(--raised);
+}
+/* The selection ring gives way to the design book focus ring (--focus-ring) while the card has keyboard focus. */
+.bcard[data-open]:not(:focus-visible) {
   outline: 1px solid var(--text);
   outline-offset: 0;
-  background: var(--raised);
 }
 .bnote {
   white-space: normal;
@@ -486,7 +493,7 @@ button.bproj:focus-visible,
   border-radius: var(--r-6);
 }
 .bmain:focus-visible {
-  outline: 2px solid var(--text);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
 .bfact,
@@ -740,6 +747,7 @@ button.bproj:focus-visible,
 }
 .bchips {
   margin-top: 0;
+  min-height: 14px; /* one chip tall (10 px words, 1 px padding): a row of only a ref link is no shorter, so a task card and a session card match */
 }
 .bchip-slot {
   display: inline-flex;
@@ -762,7 +770,7 @@ button.bproj:focus-visible,
   background: var(--tint-3, var(--tint-2));
 }
 .bchip-more:focus-visible {
-  outline: 2px solid var(--text);
+  outline: 2px solid var(--focus-ring);
   outline-offset: 1px;
 }
 .bref {

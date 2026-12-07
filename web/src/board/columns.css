@@ -47,6 +47,46 @@
 .bcol-ic[data-col-icon='review'] { color: var(--ok); }
 .bcol-ic[data-col-icon='done'] { color: var(--light-done, var(--done)); }
 .bcol-ic[data-col-icon='idle'] { color: var(--faint, var(--idle)); }
+/* BRD-1: the To do fold. Open, a small chevron at the header's end; folded, the header is one button (icon, count) on
+   a 40 px rail, and the column's cells stay as an empty track. */
+.bcol-fold {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-left: auto;
+  padding: 2px;
+  border: 0;
+  border-radius: var(--r-4);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+.bcol-fold:hover {
+  background: var(--tint-1);
+  color: var(--text);
+}
+.bcol-fold:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.bcol-fold > svg:last-child {
+  width: 10px;
+  height: 10px;
+}
+.bcol[data-folded] .bch {
+  padding: 7px 0;
+  justify-content: center;
+}
+.bcol[data-folded] .bcol-fold {
+  flex-direction: column;
+  margin: 0;
+}
+.bcell[data-folded] {
+  padding: 0;
+}
 .bch b {
   flex: 0 1 auto;
   min-width: 0;

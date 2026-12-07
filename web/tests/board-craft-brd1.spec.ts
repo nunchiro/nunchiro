@@ -1,6 +1,8 @@
 // M2 BRD-1: Board Visual Craft — 3-tier card anatomy (quiet mono meta row with 4px live-state dot replacing left rail
 // bars, 13px hero title muted in Done, folded bottom chip row with +N overflow), 14px geometric column header icons,
 // 3-tier neutral surface layering, neutral selection ring, and WCAG AA contrast across Light and Dark themes.
+// Review round: your turn and broken keep their glyph (never colour alone) and never fold, 240-280 px columns, the To do
+// fold, the design book focus ring, and a named +N button.
 import { expect, test } from './fixtures';
 import { cardOf, openBoard, overlay, seed } from './fixtures/board/coord';
 
@@ -152,6 +154,7 @@ test('board_craft_chip_overflow_folding: >2 chips fold behind +N with tooltip an
   await expect(more).toHaveText('+2');
   await expect(more).toHaveAttribute('aria-expanded', 'false');
   await expect(more).toHaveAttribute('title', /docs.*Codex.*qa.*Haiku/);
+  await expect(more).toHaveAccessibleName('Show 2 more: docs · Codex · idle, qa · Haiku · idle');
 
   // Height stays compact while folded (no vertical bloat compared to the 2-chip card).
   const [hTwo, hFourFolded] = [(await two.boundingBox())!.height, (await four.boundingBox())!.height];
@@ -162,6 +165,7 @@ test('board_craft_chip_overflow_folding: >2 chips fold behind +N with tooltip an
   await expect(app.getByRole('dialog', { name: 'Edit card' })).toHaveCount(0);
   await expect(four.locator('.bra')).toHaveCount(4);
   await expect(more).toHaveAttribute('aria-expanded', 'true');
+  await expect(more).toHaveAccessibleName('Show fewer');
   await more.click();
   await expect(four.locator('.bra')).toHaveCount(2);
   await expect(more).toHaveText('+2');
@@ -204,13 +208,10 @@ for (const scheme of ['light', 'dark'] as const) {
     await expect(active).toHaveAttribute('data-open', 'true');
     const ring = await active.evaluate((el) => {
       const cs = getComputedStyle(el);
-      return {
-        border: cs.borderTopColor,
-        text: getComputedStyle(el.querySelector('.btt')!).color,
-        run: getComputedStyle(document.documentElement).getPropertyValue('--light-run').trim(),
-      };
+      return { border: cs.borderTopColor, outline: cs.outlineColor, text: getComputedStyle(el.querySelector('.btt')!).color };
     });
     expect(ring.border).toBe(ring.text);
+    expect(ring.outline).toBe(ring.text);
 
     // WCAG 2.2 AA contrast (>= 4.5:1) on hero title, Done muted title, mono meta row, and primary + Card button.
     const done = cardOf(app, 'Done neutral card');
@@ -246,3 +247,134 @@ for (const scheme of ['light', 'dark'] as const) {
     await expect(done).toBeVisible();
   });
 }
+
+/** The colour a token resolves to on the page (a probe element reads it back as rgb). */
+const tokenColour = (app: import('@playwright/test').Page, token: string) =>
+  app.evaluate((name) => {
+    const probe = document.createElement('i');
+    probe.style.color = `var(${name})`;
+    document.querySelector('.board')!.append(probe);
+    const rgb = getComputedStyle(probe).color;
+    probe.remove();
+    return rgb;
+  }, token);
+
+test('board_craft_state_glyphs_never_fold: your turn and broken show their glyph and words by default in Columns and Watch (WCAG 1.4.1)', async ({ app, core }) => {
+  const p = core.project('nunchiro');
+  const [a1, a2, a3, a4] = ['Opus', 'Sonnet', 'Codex', 'Haiku'].map((l) => core.shell(p, l));
+  const four = [
+    { session_id: a1.id, role: 'build' },
+    { session_id: a2.id, role: 'review' },
+    { session_id: a3.id, role: 'docs' },
+    { session_id: a4.id, role: 'qa' },
+  ];
+  seed(core, [
+    { id: 'y1', title: 'Asks you card', column: 'working', ref: 'tickets/7', attachments: four },
+    { id: 'b1', title: 'Broken card', column: 'review', ref: 'tickets/8', attachments: four, receipt: { sha: 'abcdef1234', command: 'cargo test', result: 'fail' } },
+  ]);
+  // The last attached seat asks: its "your turn" chip comes 5th in attachment order, so only pinning keeps it shown.
+  await overlay(app, {
+    board: (b) => ({
+      ...b,
+      cards: (b.cards as { id: string; attachments?: { session_id: string; state: string | null }[] }[]).map((c) =>
+        c.id === 'y1' ? { ...c, attachments: c.attachments?.map((a) => ({ ...a, state: a.session_id === a4.id ? 'needs_decision' : 'working' })) } : c,
+      ),
+    }),
+  });
+  const board = await openBoard(app, core);
+
+  // Columns: the meta row draws the 12 px hand / x-circle glyph instead of the 4 px dot, before any +N is pressed.
+  const you = cardOf(app, 'Asks you card');
+  const bad = cardOf(app, 'Broken card');
+  await expect(you.locator('.bchip-more')).toHaveAttribute('aria-expanded', 'false');
+  await expect(bad.locator('.bchip-more')).toHaveAttribute('aria-expanded', 'false');
+  const hand = you.locator('.btop .bdot[data-g="hand"] svg');
+  await expect(hand).toBeVisible();
+  expect(Math.round((await hand.boundingBox())!.width)).toBe(12);
+  await expect(bad.locator('.btop .bdot[data-g="fail"] svg')).toBeVisible();
+  // The your-turn words are pinned first in the chip row, never folded behind +N.
+  const turn = you.locator('.bchips > .bchip-slot').first().locator('.bra');
+  await expect(turn).toHaveText('qaHaiku ◆ your turn');
+  await expect(turn).toBeVisible();
+  await expect(you.locator('.bchip-more')).not.toHaveAttribute('title', /your turn/);
+
+  // Watch: the same glyphs lead the card's first row.
+  await board.getByRole('button', { name: 'View options' }).click();
+  await app.getByRole('menuitemradio', { name: 'View: watch' }).click();
+  await app.keyboard.press('Escape');
+  const wYou = board.locator('.wcard').filter({ hasText: 'Asks you card' });
+  const wBad = board.locator('.wcard').filter({ hasText: 'Broken card' });
+  await expect(wYou.locator('.wt .bdot[data-g="hand"] svg')).toBeVisible();
+  await expect(wBad).toHaveAttribute('data-bad', 'true');
+  await expect(wBad.locator('.wt .bdot[data-g="fail"] svg')).toBeVisible();
+});
+
+test('board_craft_column_widths_and_todo_fold: columns 240-280 px, shared down to 140 px in a narrow zone; To do folds to a rail and stays folded', async ({ app, core }) => {
+  seed(core, [
+    { id: 'f1', title: 'Folded away', column: 'todo' },
+    { id: 'f2', title: 'Still shown', column: 'working' },
+  ]);
+  const board = await openBoard(app, core);
+  const widths = () => board.locator('.bcol').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().width)));
+  const scrolls = () => board.locator('.bcols').evaluate((e) => e.scrollWidth > e.clientWidth + 1);
+  // Wide: every column within 240-280 px.
+  await app.setViewportSize({ width: 1920, height: 900 });
+  await expect.poll(widths).toEqual([280, 280, 280, 280, 280]);
+  await app.setViewportSize({ width: 1440, height: 900 });
+  await expect.poll(async () => (await widths()).every((w) => w >= 240 && w <= 280)).toBe(true);
+  expect(await scrolls()).toBe(false);
+  // Narrow: the columns share the zone evenly and still fit, no sideways scroll.
+  await app.setViewportSize({ width: 900, height: 900 });
+  await expect.poll(async () => new Set(await widths()).size).toBe(1);
+  expect((await widths())[0]).toBeLessThan(240);
+  expect(await scrolls()).toBe(false);
+  await app.setViewportSize({ width: 1440, height: 900 });
+
+  // One click folds To do to a 40 px rail with its icon and count; its cards leave the face.
+  const todo = board.locator('.bcol[data-head="todo"]');
+  await todo.getByRole('button', { name: 'Collapse To do' }).click();
+  await expect(todo).toHaveAttribute('data-folded', 'true');
+  await expect.poll(async () => Math.round((await todo.boundingBox())!.width)).toBe(40);
+  const expand = todo.getByRole('button', { name: 'Expand To do' });
+  await expect(expand).toHaveAttribute('aria-expanded', 'false');
+  await expect(expand.locator('svg.bcol-ic[data-col-icon="todo"]')).toBeVisible();
+  await expect(expand.locator('.bcount')).toHaveText('1');
+  await expect(cardOf(app, 'Folded away')).toHaveCount(0);
+  await expect(cardOf(app, 'Still shown')).toBeVisible();
+  // The fold is kept in window storage: a reload keeps the rail.
+  await app.reload();
+  await app.mouse.move(2, 2); // the board stays open across a reload
+  await expect(app.locator('.board .bcol[data-head="todo"]')).toHaveAttribute('data-folded', 'true');
+  await app.locator('.board .bcol[data-head="todo"]').getByRole('button', { name: 'Expand To do' }).click();
+  await expect(cardOf(app, 'Folded away')).toBeVisible();
+  await expect(app.locator('.board .bcol[data-head="todo"]').getByRole('button', { name: 'Collapse To do' })).toHaveAttribute('aria-expanded', 'true');
+});
+
+test('board_craft_focus_ring: keyboard focus on cards and the +N button draws the design book --focus-ring, not the selection colour', async ({ app, core, browserName }) => {
+  const p = core.project('nunchiro');
+  const [a1, a2, a3] = ['Opus', 'Sonnet', 'Codex'].map((l) => core.shell(p, l));
+  seed(core, [{ id: 'r1', title: 'Ring card', column: 'working', attachments: [{ session_id: a1.id, role: 'build' }, { session_id: a2.id, role: 'review' }, { session_id: a3.id, role: 'docs' }] }]);
+  const board = await openBoard(app, core);
+  const ringColour = await tokenColour(app, '--focus-ring');
+  // Keyboard focus, so `:focus-visible` applies in WebKit too: Tab away and Shift+Tab back (macOS WebKit tabs to
+  // buttons only with Alt).
+  const tab = browserName === 'webkit' ? 'Alt+Tab' : 'Tab';
+  const keyFocus = async (target: import('@playwright/test').Locator) => {
+    await target.focus();
+    await app.keyboard.press(tab);
+    await app.keyboard.press(`Shift+${tab}`);
+    await expect(target).toBeFocused();
+  };
+  const card = cardOf(app, 'Ring card');
+  for (const target of [card.locator('.bmain'), card.locator('.bchip-more')]) {
+    await keyFocus(target);
+    await expect(target).toHaveCSS('outline-color', ringColour);
+    await expect(target).toHaveCSS('outline-style', 'solid');
+  }
+  await board.getByRole('button', { name: 'View options' }).click();
+  await app.getByRole('menuitemradio', { name: 'View: watch' }).click();
+  await app.keyboard.press('Escape');
+  const wcard = board.locator('.wcard').filter({ hasText: 'Ring card' });
+  await keyFocus(wcard);
+  await expect(wcard).toHaveCSS('outline-color', ringColour);
+});

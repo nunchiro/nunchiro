@@ -359,7 +359,8 @@ test('board prefix keys and hints reach cards with a Korean input source', async
   await physical(app, { code: 'KeyF', key: 'Process', keyCode: 229 });
   const hint = await app.locator('.hint[data-kind="element"]').evaluateAll((hs) => {
     const c = [...document.querySelectorAll('.board .bcard')].find((e) => e.textContent?.includes('one'))!.getBoundingClientRect();
-    return hs.find((h) => Math.abs(h.getBoundingClientRect().left - c.left) < 1 && Math.abs(h.getBoundingClientRect().top - c.top) < 1)?.getAttribute('data-keys');
+    // At the card's top-left corner, or moved left over its leading edge when a two-key label would cover its first character (ticket 408).
+    return hs.find((h) => { const r = h.getBoundingClientRect(); return Math.abs(r.top - c.top) < 1 && r.left < c.left + 1 && r.right > c.left; })?.getAttribute('data-keys');
   });
   expect(hint).toBeTruthy();
   // Ticket 389: labels are letters; with Korean input on the key is Process and its QWERTY code stands in.

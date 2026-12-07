@@ -1120,3 +1120,70 @@ fn policy_mf4_the_process_group_is_read_not_assumed() {
     child.wait().unwrap();
     assert_eq!(crate::holder::local::group_live(pgid), Some(false));
 }
+
+#[test]
+fn policy_r2_mf1_commit_follows_seat_enforces_custody_closed_one_writer_and_seats_cap() {
+    let h = home("r2-mf1");
+    let ledger = crate::ledger::Ledger::open(&h);
+    let place_dir = h.join("proj");
+    std::fs::create_dir_all(&place_dir).unwrap();
+    let (task, _) = ledger
+        .make(&place_dir, None, "Replace safety", &[], false, 1)
+        .unwrap();
+    let make_seat = |id: &str| crate::ledger::Seat {
+        session: id.into(),
+        name: id.into(),
+        role: "builder".into(),
+        writes: true,
+        briefed: true,
+        worktree: None,
+        at: 10,
+        bot: None,
+        family: None,
+        kind: None,
+        follows: Some("w0".into()),
+        briefed_by: Some(crate::ledger::BriefBy::Core),
+        keep_open: false,
+    };
+    // 1. Live concurrent writer refuses commit via one_writer.
+    ledger
+        .change_task_with_wakes(&task.id, |t, _| {
+            t.seats.push(make_seat("w-other"));
+            Ok(true)
+        })
+        .unwrap();
+    assert!(
+        act::commit_follows_seat_with_live(&ledger, &task.id, make_seat("w2"), &|id| {
+            id == "w-other"
+        })
+        .is_err()
+    );
+    // 2. Owner custody refuses commit.
+    ledger
+        .change_task_with_wakes(&task.id, |t, _| {
+            t.custody.holder = crate::ledger::CustodyHolder::Owner;
+            Ok(true)
+        })
+        .unwrap();
+    assert!(
+        act::commit_follows_seat_with_live(&ledger, &task.id, make_seat("w2"), &|_| false).is_err()
+    );
+    // 3. Returning custody to agent and filling SEATS_KEPT with ended seats evicts oldest ended seat cleanly.
+    ledger
+        .change_task_with_wakes(&task.id, |t, _| {
+            t.custody.holder = crate::ledger::CustodyHolder::Agent;
+            t.seats.clear();
+            for i in 0..crate::ledger::SEATS_KEPT {
+                t.seats.push(make_seat(&format!("old-{i}")));
+            }
+            Ok(true)
+        })
+        .unwrap();
+    act::commit_follows_seat_with_live(&ledger, &task.id, make_seat("w2"), &|_| false).unwrap();
+    let after = ledger.list().unwrap();
+    let saved = after.iter().find(|t| t.id == task.id).unwrap();
+    assert_eq!(saved.seats.len(), crate::ledger::SEATS_KEPT);
+    assert_eq!(saved.seats.last().unwrap().session, "w2");
+    assert!(!saved.seats.iter().any(|s| s.session == "old-0"));
+    let _ = std::fs::remove_dir_all(h);
+}

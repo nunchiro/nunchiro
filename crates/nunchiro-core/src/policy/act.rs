@@ -467,9 +467,9 @@ pub(crate) fn replace_follow_ups(registry: &Registry, home: &Path, now: u64) {
     }
 }
 
-/// The replacement writer. It starts as the lead's own start would (`launch_as` for the lead's live session) or,
-/// with no lead running (an observed item, a lead that stopped), as the core's own seat (`start_hand_seat`, `task
-/// review`), and its seat is recorded with `follows` in the same write.
+/// The replacement writer. It starts with the lead's or place coordinator's live session (`launch_as`, K3) or,
+/// when neither runs, as the core's own seat, enforces plugin/pressure/K4/`one_writer`/`SAFETY_LIMIT`/owner-custody
+/// gates right before starting, and records its seat with `follows` atomically (closing the process if the write fails).
 fn start_follows(
     registry: &Registry,
     home: &Path,
@@ -481,13 +481,25 @@ fn start_follows(
             .lock()
             .map_err(|_| "session registry unavailable".to_string())
     };
-    let lead = task.lead.as_deref().and_then(|l| lock().ok()?.seat_of(l));
+    let lead = {
+        let s = lock()?;
+        task.lead
+            .as_deref()
+            .and_then(|l| s.seat_of(l))
+            .or_else(|| s.coordinator_key(&task.place).and_then(|k| s.seat_of(&k)))
+    };
+    let worktree = task
+        .seats
+        .iter()
+        .rfind(|s| s.session == p.old)
+        .and_then(|s| s.worktree.clone())
+        .or_else(|| task.worktrees.first().cloned());
     let reply = crate::ledger::staff_plan(
         registry,
         home,
         task,
         "Builder",
-        task.worktrees.first().cloned(),
+        worktree,
         None,
         None,
         None,
@@ -503,6 +515,13 @@ fn start_follows(
     else {
         return Err("no seat to start".into());
     };
+    crate::pressure::check_once(
+        &start,
+        crate::pressure::Who::Session,
+        "replacement",
+        &task.id,
+    )?;
+    crate::plugins::check_start(home, crate::plugins::Asker::Agent, &start)?;
     let launch = {
         let mut sessions = lock()?;
         let caller = lead.as_ref().and_then(|id| {
@@ -517,34 +536,21 @@ fn start_follows(
             .with_folder(folder.clone())
     };
     let mut prepared = launch.prepare()?;
-    let (session, known) = {
-        let mut sessions = lock()?;
-        let session = sessions.start(&prepared)?;
-        prepared.committed = true;
-        let _ = sessions.seated(&session.id, level);
-        (session.clone(), sessions.seat_bot(&session.id))
-    };
-    let now = crate::queue::now_ms();
-    let seat = crate::ledger::Seat {
-        session: session.id.clone(),
-        name: session.label.clone(),
-        role: "builder".into(),
-        writes: true,
-        briefed: true,
-        worktree: folder,
-        at: now,
-        bot: known.as_ref().and_then(|k| k.0.clone()),
-        family: known.map(|k| k.1),
-        kind: Some(session.kind),
-        follows: Some(p.old.clone()),
-        briefed_by: Some(crate::ledger::BriefBy::Core),
-        keep_open: false,
-    };
-    crate::ledger::Ledger::open(home).change_task_with_wakes(&task.id, |t, _| {
-        t.seats.push(seat.clone());
-        t.updated = now;
-        Ok(true)
-    })?;
+    let ledger = crate::ledger::Ledger::open(home);
+    let (session, known) = start_follows_locked(
+        registry,
+        &ledger,
+        task,
+        lead.as_deref(),
+        level,
+        &mut prepared,
+    )?;
+    if let Err(e) = commit_follows_seat(registry, &ledger, task, p, &session, folder, known) {
+        if let Ok(mut s) = lock() {
+            let _ = s.close(&session.id, false, false);
+        }
+        return Err(e);
+    }
     let prompt = format!(
         "You replace {} on task {}: it stalled and was stopped. Read the task (`nunchiro task show {}`) and its \
          worktree, continue the work, and commit when done.",
@@ -552,4 +558,112 @@ fn start_follows(
     );
     lock()?.core_line(&session.id, prompt)?;
     Ok(session.id)
+}
+
+type SeatBot = Option<(Option<String>, String)>;
+
+fn start_follows_locked(
+    registry: &Registry,
+    ledger: &crate::ledger::Ledger,
+    task: &Task,
+    lead: Option<&str>,
+    level: Option<crate::team::Level>,
+    prepared: &mut crate::sessions::Launch,
+) -> Result<(crate::api::Session, SeatBot), String> {
+    let mut sessions = registry
+        .lock()
+        .map_err(|_| "session registry unavailable".to_string())?;
+    let all = ledger.list()?;
+    let cur = all
+        .iter()
+        .find(|t| {
+            t.id == task.id
+                && t.closed.is_none()
+                && t.custody.holder != crate::ledger::CustodyHolder::Owner
+        })
+        .ok_or_else(|| format!("no open task {}", task.id))?;
+    sessions.check_launch_checkout(
+        &all,
+        prepared,
+        Some(&(cur.clone(), prepared.cwd.clone())),
+        None,
+    )?;
+    let live = |s: &str| sessions.seat_now(s).live;
+    crate::ledger::one_writer(cur, &live)?;
+    crate::ledger::under_limit(&all, &cur.place, &live, &|l: &str| sessions.seat_of(l))?;
+    let session = sessions.start(prepared)?;
+    prepared.committed = true;
+    let _ = sessions.seated(&session.id, level);
+    if let Some(parent) = lead {
+        sessions.set_core_parent(&session.id, parent);
+    }
+    Ok((session.clone(), sessions.seat_bot(&session.id)))
+}
+
+fn commit_follows_seat(
+    registry: &Registry,
+    ledger: &crate::ledger::Ledger,
+    task: &Task,
+    p: &PendingReplace,
+    session: &crate::api::Session,
+    folder: Option<PathBuf>,
+    known: Option<(Option<String>, String)>,
+) -> Result<(), String> {
+    let live_ids: std::collections::BTreeSet<String> = {
+        let sessions = registry
+            .lock()
+            .map_err(|_| "session registry unavailable".to_string())?;
+        task.seats
+            .iter()
+            .map(|s| s.session.as_str())
+            .filter(|id| *id != session.id && sessions.seat_now(id).live)
+            .map(str::to_string)
+            .collect()
+    };
+    let seat = crate::ledger::Seat {
+        session: session.id.clone(),
+        name: session.label.clone(),
+        role: "builder".into(),
+        writes: true,
+        briefed: true,
+        worktree: folder,
+        at: crate::queue::now_ms(),
+        bot: known.as_ref().and_then(|k| k.0.clone()),
+        family: known.map(|k| k.1),
+        kind: Some(session.kind),
+        follows: Some(p.old.clone()),
+        briefed_by: Some(crate::ledger::BriefBy::Core),
+        keep_open: false,
+    };
+    commit_follows_seat_with_live(ledger, &task.id, seat, &|id| live_ids.contains(id))
+}
+
+pub(super) fn commit_follows_seat_with_live(
+    ledger: &crate::ledger::Ledger,
+    task_id: &str,
+    seat: crate::ledger::Seat,
+    live: &dyn Fn(&str) -> bool,
+) -> Result<(), String> {
+    let now = seat.at;
+    ledger
+        .change_task_with_wakes(task_id, |t, _| {
+            if t.closed.is_some() || t.custody.holder == crate::ledger::CustodyHolder::Owner {
+                return Err(format!("no open task {}", t.id));
+            }
+            crate::ledger::one_writer(t, live)?;
+            if t.seats.len() >= crate::ledger::SEATS_KEPT {
+                let Some(at) = t.seats.iter().position(|s| !live(&s.session)) else {
+                    return Err(format!(
+                        "task {} already has {} running seats",
+                        t.id,
+                        crate::ledger::SEATS_KEPT
+                    ));
+                };
+                t.seats.remove(at);
+            }
+            t.seats.push(seat.clone());
+            t.updated = now;
+            Ok(true)
+        })
+        .map(|_| ())
 }

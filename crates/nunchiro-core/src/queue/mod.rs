@@ -1603,19 +1603,10 @@ impl Queue {
                 || (source == "screen" && item.kind != kind)
                 || (hook.is_some() && item.hook_event_id.is_some() && hook != item.hook_event_id)
             {
-                let asked = (source == "screen" && asked_on_screen(&kind, &item.text, &text))
-                    .then(|| item.text.clone());
-                item.id = store::new_id()?;
-                item.screen_text = None;
-                item.hook_event_id = None;
-                item.sources.clear();
-                item.choices.clear();
-                item.kind = kind.clone();
-                item.text = asked.unwrap_or_else(|| text.clone());
+                hooks::reset_replaced_item(item, agent, source, &kind, &text, now)?;
                 if stacks {
                     stacked.insert(item.id.clone()); // v1b-30
                 }
-                item.observed_at = now;
             }
             item.sources.insert(source.into());
             item.actionable = true;

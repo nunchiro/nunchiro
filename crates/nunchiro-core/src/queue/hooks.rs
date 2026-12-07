@@ -16,6 +16,36 @@ pub const ELICITATION: &str = "acp:elicitation";
 pub const HOLD_MS: u64 = 1_800_000;
 const HOLDS: usize = 8;
 
+/// R2-SF-1: resets an in-place superseded `Decision` slot, retaining persisted `tool`/`outward` marks only when
+/// re-proving a post-restart hooked prompt on screen.
+pub(super) fn reset_replaced_item(
+    item: &mut Decision,
+    agent: crate::api::AgentKind,
+    source: &str,
+    kind: &Kind,
+    text: &str,
+    now: u64,
+) -> Result<(), String> {
+    let asked = (source == "screen" && super::asked_on_screen(kind, &item.text, text))
+        .then(|| item.text.clone());
+    let keep_marks = item.reconciled
+        && source == "screen"
+        && item.sources.contains("hook")
+        && super::own_request(agent, text, &item.text);
+    if !keep_marks {
+        (item.tool, item.outward) = (None, None);
+    }
+    item.id = store::new_id()?;
+    item.screen_text = None;
+    item.hook_event_id = None;
+    item.sources.clear();
+    item.choices.clear();
+    item.kind = kind.clone();
+    item.text = asked.unwrap_or_else(|| text.to_string());
+    item.observed_at = now;
+    Ok(())
+}
+
 impl Queue {
     /// `acp_ask_with` with no marks.
     pub fn acp_ask(&mut self, id: &str, kind: Kind, text: String) -> Result<String, String> {

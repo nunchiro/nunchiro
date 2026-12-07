@@ -351,6 +351,17 @@ fn launch_review_seat(
         resume: None,
         account: spec.account,
     };
+    let home = registry
+        .lock()
+        .map_err(|_| "session registry unavailable".to_string())?
+        .home()
+        .to_path_buf();
+    let asker = if spec.caller.is_some() {
+        crate::plugins::Asker::Agent
+    } else {
+        crate::plugins::Asker::Owner
+    };
+    crate::plugins::check_start(&home, asker, &start)?;
     let launch = {
         let mut sessions = registry
             .lock()
@@ -365,6 +376,9 @@ fn launch_review_seat(
         let mut sessions = registry
             .lock()
             .map_err(|_| "session registry unavailable".to_string())?;
+        let all = ledger.list()?;
+        let live = |s: &str| sessions.seat_now(s).live;
+        crate::ledger::under_limit(&all, &task.place, &live, &|l: &str| sessions.seat_of(l))?;
         let session = sessions.start(&prepared)?;
         prepared.committed = true;
         let _ = sessions.seated(&session.id, spec.level);
@@ -384,14 +398,19 @@ fn launch_review_seat(
         let known = sessions.seat_bot(&session.id);
         (session, known)
     };
-    record_review_seat(
+    if let Err(e) = record_review_seat(
         ledger,
         task,
         &session,
         spec.folder.as_deref(),
         known,
         spec.now,
-    )?;
+    ) {
+        if let Ok(mut sessions) = registry.lock() {
+            let _ = sessions.close(&session.id, false, false);
+        }
+        return Err(e);
+    }
     if let Ok(mut sessions) = registry.lock() {
         let _ = sessions.core_line(&session.id, spec.brief);
     }
@@ -400,7 +419,7 @@ fn launch_review_seat(
 
 /// SF-9: who a reviewer starts for, so its start carries that session's token origin, Home lock and design hold
 /// (`Sessions::launch_as`): a session caller itself; the policy (`policy:<place>`, the coordinator's authority) as the
-/// place coordinator's live session; the owner (or a policy with no coordinator running) as nobody.
+/// place coordinator's live session (or `task.lead`'s live session); the owner (or a policy with neither running) as nobody.
 pub(super) fn review_caller(
     sessions: &mut crate::sessions::Sessions,
     task: &Task,
@@ -409,7 +428,8 @@ pub(super) fn review_caller(
     let id = match caller? {
         policy if policy.starts_with("policy:") => sessions
             .coordinator_key(&task.place)
-            .and_then(|k| sessions.seat_of(&k))?,
+            .and_then(|k| sessions.seat_of(&k))
+            .or_else(|| task.lead.as_deref().and_then(|l| sessions.seat_of(l)))?,
         session => session.to_string(),
     };
     let project = sessions.session_of(&id).ok()?.project;

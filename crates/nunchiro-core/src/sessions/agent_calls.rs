@@ -653,7 +653,7 @@ impl Sessions {
     /// K4 (§3.4): checks per-checkout writer exclusivity using precomputed off-lock checkout keys.
     /// MF-2: a checkout whose key cannot be read refuses the writer (`checkout_unresolved`), but in Home and for a Home
     /// seat (a plain folder by design); a resume is checked without the runs it continues.
-    fn check_launch_checkout(
+    pub(crate) fn check_launch_checkout(
         &mut self,
         all: &[crate::ledger::Task],
         launch: &Launch,

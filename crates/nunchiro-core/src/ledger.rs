@@ -85,7 +85,7 @@ const LINE_MAX: usize = 300;
 const NOTE_MAX: usize = 4000;
 /// What the user told a task's seats directly: the newest are kept.
 const TOLD_KEPT: usize = 50;
-const SEATS_KEPT: usize = 40;
+pub(crate) const SEATS_KEPT: usize = 40;
 /// The merge card shows at most two lessons: a third pushes the oldest out.
 pub const LEARNED_KEPT: usize = 2;
 /// Maximum pending durable owed wakes kept in `ledger.json` (oldest dropped on overflow).

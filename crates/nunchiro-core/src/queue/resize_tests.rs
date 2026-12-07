@@ -173,6 +173,52 @@ fn policy_mf1_outward_and_elicitation_marks_survive_a_restart() {
     );
     fs::remove_dir_all(home).unwrap();
 }
+
+/// R2-SF-1: reusing a reconciled outward slot for a different local prompt clears stale `tool`/`outward` marks.
+#[test]
+fn policy_r2_sf1_slot_reuse_clears_stale_outward_marks_on_new_prompt() {
+    let (home, mut q) = queue("r2-sf1");
+    let ask = serde_json::json!({
+        "tool_name": "mcp__claude_ai_Gmail__send_message",
+        "tool_use_id": "ev1",
+        "tool_input": {"to": ["a@example.org"]},
+        "nunchiro_event_id": "ev1"
+    });
+    q.observe("s", "PermissionRequest", &ask, "hook", 10)
+        .unwrap();
+    let id1 = q.items()[0].id.clone();
+    assert_eq!(q.decision(&id1).unwrap().outward.as_deref(), Some("mail"));
+    // Replace the slot with a different local permission prompt on screen after the outward prompt ended.
+    q.observe(
+        "s",
+        "PostToolUse",
+        &serde_json::json!({"tool_use_id": "ev1"}),
+        "hook",
+        15,
+    )
+    .unwrap();
+    q.upsert(
+        "s",
+        "main",
+        Kind::Permission,
+        "Allow Bash: cargo test".into(),
+        vec![],
+        Evidence {
+            source: "screen",
+            at: 20,
+            hook: None,
+        },
+    )
+    .unwrap();
+    let item2 = q.items().into_iter().find(|i| i.session_id == "s").unwrap();
+    assert_ne!(item2.id, id1);
+    assert_eq!(item2.tool, None, "new prompt must clear stale outward tool");
+    assert_eq!(
+        item2.outward, None,
+        "new prompt must clear stale outward mark"
+    );
+    fs::remove_dir_all(home).unwrap();
+}
 #[test]
 fn n1_question_keeps_its_words_through_redraws() {
     let (home, mut q) = queue("n1");

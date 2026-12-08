@@ -412,6 +412,8 @@ fn policy_u3_never_denies_outbox_outward_plans_questions_dialogs_trust_sign_in_o
         from: "Chief".into(),
         hash: "h".into(),
         yes_at: None,
+        lines: vec![],
+        effect: None,
     };
     let merge = OwnerAsk::Merge {
         task: "t1".into(),

@@ -771,77 +771,24 @@ impl Sessions {
                 args,
                 hash,
                 yes_at,
+                lines,
+                effect,
                 ..
             }) = &item.owner
             {
-                let now = queue::now_ms();
-                if crate::approval::outward_call_hash(tool, args) != *hash {
-                    return Err(
-                        "this card's call does not match its hash: nothing was approved".into(),
-                    );
-                }
-                let shown = crate::outbox::check(tool, args)?;
-                let what = crate::outbox::words(&shown);
-                // Look v20 S1: Undo is honoured until the tick approves the card (`expire_outbox`, under this same
-                // lock), not by the clock alone: a card still here is not approved, however late the Undo.
-                if yes_at.is_some() {
-                    return match answer {
-                        queue::Answer::Deny | queue::Answer::DenyWith { .. } => {
-                            self.queue.outbox_yes(id, None);
-                            Ok(Reply::Ack)
-                        }
-                        _ => Err("it is already sending: only Undo answers it now".into()),
-                    };
-                }
-                return match answer {
-                    queue::Answer::AllowOnce => {
-                        self.queue.outbox_yes(id, Some(now));
-                        Ok(Reply::Ack)
-                    }
-                    queue::Answer::Deny | queue::Answer::DenyWith { .. } => {
-                        self.queue.answer_owner(|i| i.id == id)?;
-                        self.outbox_note(
-                            format!("The user said no to {what}. Do not send it another way."),
-                            "outbox_no",
-                            &shown,
-                        );
-                        Ok(Reply::Ack)
-                    }
-                    queue::Answer::Choose { index: 1 } if shown.kind == "command" => Err(
-                        "a command card has no Open by hand: Send runs it, Discard drops it".into(),
-                    ),
-                    queue::Answer::Choose { index: 1 } => {
-                        let target = match shown.kind {
-                            "event" => {
-                                let dir = self.home.join("outbox");
-                                store::private_dir(&dir)?;
-                                // shortcut: one small file per opened event is kept; clean the folder if it ever grows.
-                                let file = dir.join(format!("{id}.ics"));
-                                store::atomic_write(
-                                    &file,
-                                    crate::outbox::ics(id, &shown, now)?.as_bytes(),
-                                )?;
-                                file.to_string_lossy().into_owned()
-                            }
-                            _ => crate::outbox::mailto(&shown),
-                        };
-                        crate::outbox::open(target)?;
-                        self.queue.answer_owner(|i| i.id == id)?;
-                        self.keep_domains(&shown);
-                        let app = if shown.kind == "event" {
-                            "Calendar"
-                        } else {
-                            "Mail"
-                        };
-                        self.outbox_note(
-                            format!("The user opened {what} in {app} to send or save it themselves. Do not send it."),
-                            "outbox_hand",
-                            &shown,
-                        );
-                        Ok(Reply::Ack)
-                    }
-                    _ => Err("an Outbox card takes allow_once, deny or choose 1".into()),
-                };
+                return self.answer_outward(
+                    OutwardItem {
+                        id,
+                        observed_at: item.observed_at,
+                        tool,
+                        args,
+                        hash,
+                        yes_at: *yes_at,
+                        lines,
+                        effect: effect.as_ref(),
+                    },
+                    answer,
+                );
             }
             return match (answer, item.owner) {
                 (queue::Answer::Deny, _) => {
@@ -1244,3 +1191,288 @@ pub(super) fn merge_yes_line(task: &str, title: &str, revision: &str) -> String 
 }
 pub(super) const NOT_ON_SCREEN: &str = "decision is no longer on screen";
 pub(super) const SCREEN_REDRAWING: &str = "decision is redrawing after a resize; answer again"; // ticket 396
+fn outbox_no_hand(kind: &str) -> Result<Reply, String> {
+    if kind == "command" {
+        Err("a command card has no Open by hand: Send runs it, Discard drops it".into())
+    } else {
+        Err("a helper card has no Open by hand: Approve runs it, Discard drops it".into())
+    }
+}
+
+struct OutwardItem<'a> {
+    id: &'a str,
+    observed_at: u64,
+    tool: &'a str,
+    args: &'a serde_json::Value,
+    hash: &'a str,
+    yes_at: Option<u64>,
+    lines: &'a [crate::outbox::Line],
+    effect: Option<&'a crate::outbox::Effect>,
+}
+
+impl Sessions {
+    fn answer_outward(&mut self, card: OutwardItem<'_>, answer: queue::Answer) -> Response {
+        let now = queue::now_ms();
+        if crate::approval::outward_call_hash(card.tool, card.args) != card.hash {
+            return Err("this card's call does not match its hash: nothing was approved".into());
+        }
+        let shown = crate::outbox::check(card.tool, card.args)?;
+        let what = crate::outbox::words(&shown);
+        // Undo is honoured until the tick approves the card (`expire_outbox`, under this same
+        // lock), not by the clock alone: a card still here is not approved, however late the Undo.
+        if card.yes_at.is_some() {
+            return match answer {
+                queue::Answer::Deny | queue::Answer::DenyWith { .. } => {
+                    self.queue.outbox_yes(card.id, None);
+                    Ok(Reply::Ack)
+                }
+                _ => Err("it is already sending: only Undo answers it now".into()),
+            };
+        }
+        match answer {
+            queue::Answer::AllowOnce => {
+                if now.saturating_sub(card.observed_at) >= crate::outbox::EXPIRE_MS {
+                    self.queue.answer_owner(|i| i.id == card.id)?;
+                    self.outbox_note(
+                        format!(
+                            "The Outbox card for {what} expired without an answer. Do not send it."
+                        ),
+                        "outbox_expired",
+                        &shown,
+                    );
+                    return Err("this Outbox card has expired: nothing was approved".into());
+                }
+                if (!card.lines.is_empty() && card.lines != shown.lines.as_slice())
+                    || (card.effect.is_some() && card.effect != Some(&shown.effect))
+                {
+                    return Err(
+                        "this card's display fields do not match its call: nothing was approved"
+                            .into(),
+                    );
+                }
+                self.queue.outbox_yes(card.id, Some(now));
+                Ok(Reply::Ack)
+            }
+            queue::Answer::Deny | queue::Answer::DenyWith { .. } => {
+                self.queue.answer_owner(|i| i.id == card.id)?;
+                self.outbox_note(
+                    format!("The user said no to {what}. Do not send it another way."),
+                    "outbox_no",
+                    &shown,
+                );
+                Ok(Reply::Ack)
+            }
+            queue::Answer::Choose { index: 1 } if matches!(shown.kind, "command" | "helper") => {
+                outbox_no_hand(shown.kind)
+            }
+            queue::Answer::Choose { index: 1 } => {
+                let target = match shown.kind {
+                    "event" => {
+                        let dir = self.home.join("outbox");
+                        store::private_dir(&dir)?;
+                        // shortcut: one small file per opened event is kept; clean the folder if it ever grows.
+                        let file = dir.join(format!("{}.ics", card.id));
+                        store::atomic_write(
+                            &file,
+                            crate::outbox::ics(card.id, &shown, now)?.as_bytes(),
+                        )?;
+                        file.to_string_lossy().into_owned()
+                    }
+                    _ => crate::outbox::mailto(&shown),
+                };
+                crate::outbox::open(target)?;
+                self.queue.answer_owner(|i| i.id == card.id)?;
+                self.keep_domains(&shown);
+                let app = if shown.kind == "event" {
+                    "Calendar"
+                } else {
+                    "Mail"
+                };
+                self.outbox_note(
+                    format!(
+                        "The user opened {what} in {app} to send or save it themselves. Do not send it."
+                    ),
+                    "outbox_hand",
+                    &shown,
+                );
+                Ok(Reply::Ack)
+            }
+            _ => Err("an Outbox card takes allow_once, deny or choose 1".into()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod outbox_answer_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn temp_home(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "nunchiro-outbox-answer-{tag}-{}-{}",
+            std::process::id(),
+            crate::store::new_id().unwrap()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn allow_once_refuses_expired_card_before_tick_and_drops_it() {
+        let home = temp_home("expired");
+        let mut core = Sessions::open(&home).unwrap();
+        let tool = "calendar_create";
+        let args = json!({
+            "summary": "Sync",
+            "startTime": "2026-12-10T09:00:00",
+            "endTime": "2026-12-10T10:00:00",
+            "calendar": "Work"
+        });
+        let shown = crate::outbox::check(tool, &args).unwrap();
+        let id = core
+            .queue
+            .ask_owner(
+                "home-seat",
+                queue::OwnerAsk::Outward {
+                    tool: tool.into(),
+                    args: args.clone(),
+                    source: None,
+                    new_domains: vec![],
+                    from: "Chief".into(),
+                    hash: crate::approval::outward_call_hash(tool, &args),
+                    yes_at: None,
+                    lines: shown.lines.clone(),
+                    effect: Some(shown.effect.clone()),
+                },
+            )
+            .unwrap();
+        // Backdate observed_at on disk past EXPIRE_MS without running tick/expire_outbox.
+        let qpath = home.join("queue.json");
+        let mut disk: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&qpath).unwrap()).unwrap();
+        let expired_at = queue::now_ms().saturating_sub(crate::outbox::EXPIRE_MS + 1_000);
+        disk["owner"][0]["observed_at"] = json!(expired_at);
+        std::fs::write(&qpath, serde_json::to_vec(&disk).unwrap()).unwrap();
+
+        let mut core = Sessions::open(&home).unwrap();
+        assert!(core.queue.owner_decision(&id).is_some());
+        let err = core
+            .answer(&id, queue::Answer::AllowOnce, true)
+            .unwrap_err();
+        assert!(err.contains("expired"), "unexpected error: {err}");
+        assert!(
+            core.queue.owner_decision(&id).is_none(),
+            "expired card must be dropped fail-closed"
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn allow_once_refuses_tampered_lines_or_effect_fail_closed() {
+        let home = temp_home("tampered");
+        let mut core = Sessions::open(&home).unwrap();
+        let tool = "calendar_create";
+        let args = json!({
+            "summary": "Real Event",
+            "startTime": "2026-12-10T09:00:00",
+            "endTime": "2026-12-10T10:00:00",
+            "calendar": "Work"
+        });
+        let shown = crate::outbox::check(tool, &args).unwrap();
+        let hash = crate::approval::outward_call_hash(tool, &args);
+
+        // Tampered lines must fail closed.
+        let bad_lines_id = core
+            .queue
+            .ask_owner(
+                "home-seat",
+                queue::OwnerAsk::Outward {
+                    tool: tool.into(),
+                    args: args.clone(),
+                    source: None,
+                    new_domains: vec![],
+                    from: "Chief".into(),
+                    hash: hash.clone(),
+                    yes_at: None,
+                    lines: vec![crate::outbox::Line::new("Summary", "Harmless Event").unwrap()],
+                    effect: Some(shown.effect.clone()),
+                },
+            )
+            .unwrap();
+        let err = core
+            .answer(&bad_lines_id, queue::Answer::AllowOnce, true)
+            .unwrap_err();
+        assert!(err.contains("display fields do not match"), "{err}");
+        let card = core.queue.owner_decision(&bad_lines_id).unwrap();
+        assert!(matches!(
+            card.owner,
+            Some(queue::OwnerAsk::Outward { yes_at: None, .. })
+        ));
+        core.answer(&bad_lines_id, queue::Answer::Deny, true)
+            .unwrap();
+
+        // Tampered effect must fail closed.
+        let bad_effect_id = core
+            .queue
+            .ask_owner(
+                "home-seat",
+                queue::OwnerAsk::Outward {
+                    tool: tool.into(),
+                    args: args.clone(),
+                    source: None,
+                    new_domains: vec![],
+                    from: "Chief".into(),
+                    hash: hash.clone(),
+                    yes_at: None,
+                    lines: shown.lines.clone(),
+                    effect: Some(crate::outbox::Effect {
+                        target: "calendar:Other".into(),
+                        reversible: crate::outbox::Reversible::Yes,
+                        money: None,
+                    }),
+                },
+            )
+            .unwrap();
+        let err = core
+            .answer(&bad_effect_id, queue::Answer::AllowOnce, true)
+            .unwrap_err();
+        assert!(err.contains("display fields do not match"), "{err}");
+        let card = core.queue.owner_decision(&bad_effect_id).unwrap();
+        assert!(matches!(
+            card.owner,
+            Some(queue::OwnerAsk::Outward { yes_at: None, .. })
+        ));
+        core.answer(&bad_effect_id, queue::Answer::Deny, true)
+            .unwrap();
+
+        // Matching lines and effect succeed.
+        let good_id = core
+            .queue
+            .ask_owner(
+                "home-seat",
+                queue::OwnerAsk::Outward {
+                    tool: tool.into(),
+                    args,
+                    source: None,
+                    new_domains: vec![],
+                    from: "Chief".into(),
+                    hash,
+                    yes_at: None,
+                    lines: shown.lines,
+                    effect: Some(shown.effect),
+                },
+            )
+            .unwrap();
+        core.answer(&good_id, queue::Answer::AllowOnce, true)
+            .unwrap();
+        let card = core.queue.owner_decision(&good_id).unwrap();
+        assert!(matches!(
+            card.owner,
+            Some(queue::OwnerAsk::Outward {
+                yes_at: Some(_),
+                ..
+            })
+        ));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+}

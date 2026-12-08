@@ -156,7 +156,19 @@ fn outward(body: &str) -> OwnerAsk {
         new_domains: vec!["b.co".into()],
         from: "Chief".into(),
         yes_at: None,
+        lines: vec![],
+        effect: None,
     }
+}
+
+#[test]
+fn outward_lines_and_effect_are_additive() {
+    let legacy = outward("hi");
+    let raw = serde_json::to_string(&legacy).unwrap();
+    assert!(!raw.contains("\"lines\""), "{raw}");
+    assert!(!raw.contains("\"effect\""), "{raw}");
+    let decoded: OwnerAsk = serde_json::from_str(&raw).unwrap();
+    assert_eq!(decoded, legacy);
 }
 
 // Ticket 1002 lane 2: one card per exact copy; only Outbox cards older than the limit expire, and a tick with

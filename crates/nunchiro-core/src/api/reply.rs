@@ -560,6 +560,9 @@ pub enum Reply {
         /// Each bot's track record by id (`team::track`): counted by the core, no request writes it.
         #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
         records: std::collections::BTreeMap<String, crate::team::track::Record>,
+        /// Each bot's optional portrait sidecar by id (`team::face`), absent when none is saved.
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        faces: std::collections::BTreeMap<String, crate::team::FaceSidecar>,
         /// The folder every Home teammate works in.
         home: PathBuf,
         /// The id of the bot this request made (`bot_new`).
@@ -604,6 +607,12 @@ pub enum Reply {
     BotMemory {
         id: String,
         view: crate::team::MemoryView,
+    },
+    /// A bot's updated portrait sidecar after `bot_face_set` or `bot_face_clear`.
+    BotFace {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sidecar: Option<crate::team::FaceSidecar>,
     },
     /// Ticket 990 slice i: the user's roles.
     Roles {

@@ -38,7 +38,7 @@ export function BotOfferCard({ d, home, onAnswer, t }: { d: Decision; home?: str
   return (
     <div className="deccard hosted mcard rcard" role="group" aria-label={title} data-item={d.id} data-bot-offer={ask.name}>
       <div className="mc-head">
-        {from ? <Face t={t} face={from.face} name={from.name} eyes="rest" size={20} /> : <Avatar letter={ask.from} label={ask.from} c={hue(ask.from)} face={null} small />}
+        {from ? <Face t={t} face={from.face} name={from.name} eyes="rest" size={20} botId={from.id} sidecar={team.faces?.[from.id]} /> : <Avatar letter={ask.from} label={ask.from} c={hue(ask.from)} face={null} small />}
         <b>{title}</b>
       </div>
       <div className="rc-role">

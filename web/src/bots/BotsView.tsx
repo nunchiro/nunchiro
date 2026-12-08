@@ -10,12 +10,12 @@ import type { T } from '../i18n';
 import { Icon } from '../icons/Icon';
 import { PLAIN } from '../plainText';
 import { draftOf, LevelRule, LevelTable as LevelsTable, MatePicks, saveOp, UpTo, type Draft } from '../features/team';
-import { openSeat, setTeam, useTeam, type Team, type Teammate } from '../lead/lead';
+import { openSeat, refreshTeam, setTeam, useTeam, type Team, type Teammate } from '../lead/lead';
 import { isLevel, pairText, slotText, useLevels, type LevelTable } from '../lead/level';
 import { openSchedules, useScheduleList, whenWords } from '../schedule/schedules';
 import { basename } from '../tree';
 import type { Session } from '../types';
-import { eyesOf, LEVELS_FOLD, MEMORY_TAB, type Bot, type Eyes, type TrackRecord } from './bots';
+import { eyesOf, LEVELS_FOLD, MEMORY_TAB, type Bot, type Eyes, type FaceSidecar, type TrackRecord } from './bots';
 import { Face } from './Face';
 import { CoreFeatureClient } from '../settings/useFeatureSetting';
 import { MemoryRows, MemoryTab } from './BotMemory';
@@ -64,7 +64,7 @@ export function BotsView({ core, t, sessions, first, open, onNew }: Props) {
     const lost = !document.activeElement || document.activeElement === document.body;
     if (from && !page && shown === from && lost) (root.current?.querySelector<HTMLElement>('.bot-row') ?? root.current?.querySelector<HTMLElement>('[data-bots-new]'))?.focus();
   }, [page, shown]);
-  if (bot) return <BotPage root={root} core={core} t={t} bot={bot} record={team.records?.[bot.id]} mate={mates.get(bot.id)} eyes={eyes.get(bot.id)!} table={table} line={modelLine(t, table, bot, mates.get(bot.id))} back={() => setShown(null)} chat={() => chat(bot.id)} memory={first === bot.id + MEMORY_TAB} />;
+  if (bot) return <BotPage root={root} core={core} t={t} bot={bot} sidecar={team.faces?.[bot.id]} record={team.records?.[bot.id]} mate={mates.get(bot.id)} eyes={eyes.get(bot.id)!} table={table} line={modelLine(t, table, bot, mates.get(bot.id))} back={() => setShown(null)} chat={() => chat(bot.id)} memory={first === bot.id + MEMORY_TAB} />;
   const n = (e: Eyes) => bots.filter((b) => eyes.get(b.id) === e).length;
   const groups: [string, string, string, Bot[]][] = [
     ['seat', t('bots.group.seat'), t('bots.group.seatNote'), bots.filter((b) => b.seat.kind !== 'none')],
@@ -94,7 +94,7 @@ export function BotsView({ core, t, sessions, first, open, onNew }: Props) {
                 <div className="bots-list">
                   {list.map((b) => (
                     <button type="button" className="bot-row" key={b.id} data-bot={b.id} onClick={() => setShown(b.id)}>
-                      <Face t={t} face={b.face} name={b.name} eyes={eyes.get(b.id)!} />
+                      <Face t={t} face={b.face} name={b.name} eyes={eyes.get(b.id)!} botId={b.id} sidecar={team.faces?.[b.id]} />
                       <span>
                         <b className="bot-name">
                           <span className="wordcut">{b.name}</span>
@@ -154,10 +154,37 @@ export function BotsView({ core, t, sessions, first, open, onNew }: Props) {
   );
 }
 
-function BotPage({ root, core, t, bot, record, mate, eyes, table, line, back, chat, memory }: { root: RefObject<HTMLDivElement | null>; core: CoreClient; t: T; bot: Bot; record?: TrackRecord; mate?: Teammate; eyes: Eyes; table: LevelTable; line: string; back: () => void; chat: () => void; memory?: boolean }) {
+function BotPage({ root, core, t, bot, sidecar, record, mate, eyes, table, line, back, chat, memory }: { root: RefObject<HTMLDivElement | null>; core: CoreClient; t: T; bot: Bot; sidecar?: FaceSidecar; record?: TrackRecord; mate?: Teammate; eyes: Eyes; table: LevelTable; line: string; back: () => void; chat: () => void; memory?: boolean }) {
   const schedules = (useScheduleList() ?? []).filter((s) => s.run.teammate === bot.id);
   const [tab, setTab] = useState<'profile' | 'memory'>(memory ? 'memory' : 'profile');
+  const [faceErr, setFaceErr] = useState('');
+  const faceInput = useRef<HTMLInputElement>(null);
   const pinned = line !== t('bots.model.follows', { agent: agentWord(bot) });
+  const uploadFace = async (file: File | undefined) => {
+    if (!file) return;
+    setFaceErr('');
+    try {
+      const b64 = await new Promise<string>((ok, no) => {
+        const r = new FileReader();
+        r.onload = () => ok(String(r.result).split(',')[1] ?? '');
+        r.onerror = () => no(r.error);
+        r.readAsDataURL(file);
+      });
+      await core.request({ op: 'bot_face_set', id: bot.id, image_b64: b64 });
+      await refreshTeam(core);
+    } catch (e) {
+      setFaceErr(rawError(e));
+    }
+  };
+  const clearFace = async () => {
+    setFaceErr('');
+    try {
+      await core.request({ op: 'bot_face_clear', id: bot.id });
+      await refreshTeam(core);
+    } catch (e) {
+      setFaceErr(rawError(e));
+    }
+  };
   return (
     <div className="botsv" data-bots data-bot-page={bot.id} ref={root}>
       <div className="botsv-in">
@@ -165,7 +192,21 @@ function BotPage({ root, core, t, bot, record, mate, eyes, table, line, back, ch
           ← {t('bots.back')}
         </button>
         <div className="bot-head">
-          <Face t={t} face={bot.face} name={bot.name} eyes={eyes} size={56} />
+          <div className="bot-face-ctl">
+            <Face t={t} face={bot.face} name={bot.name} eyes={eyes} size={56} botId={bot.id} sidecar={sidecar} />
+            <input ref={faceInput} type="file" hidden accept="image/png,image/jpeg,image/webp,image/heic,image/heif" aria-label={t('bots.face.upload')} onChange={(e) => (void uploadFace(e.target.files?.[0]), (e.target.value = ''))} />
+            <div className="bot-face-acts">
+              <button type="button" className="btn" data-bot-face-upload onClick={() => faceInput.current?.click()}>
+                {t('bots.face.upload')}
+              </button>
+              {sidecar && (
+                <button type="button" className="btn" data-bot-face-reset onClick={() => void clearFace()}>
+                  {t('bots.face.reset')}
+                </button>
+              )}
+            </div>
+            <ErrorLine t={t} error={faceErr} className="dim" />
+          </div>
           <div>
             <h2 tabIndex={-1}>
               <span className="wordcut">{bot.name}</span>

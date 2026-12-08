@@ -3702,6 +3702,77 @@
       ],
       "type": "object"
     },
+    "FaceSidecar": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "at": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "image",
+              "type": "string"
+            },
+            "sha256": {
+              "type": "string"
+            },
+            "source": {
+              "$ref": "#/$defs/FaceSource"
+            },
+            "v": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "v",
+            "sha256",
+            "source",
+            "at"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "accent": {
+              "type": "string"
+            },
+            "extra": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "drawn",
+              "type": "string"
+            },
+            "v": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "v",
+            "accent",
+            "extra"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "FaceSource": {
+      "enum": [
+        "upload",
+        "generated"
+      ],
+      "type": "string"
+    },
     "Fact": {
       "description": "One index line. `date` and `from` are absent on a line someone wrote by hand.",
       "properties": {
@@ -7884,6 +7955,59 @@
             "type"
           ],
           "type": "object"
+        },
+        {
+          "description": "A bot proposes a custom portrait (staged image or closed drawn words) for a bot.\nNothing is written to `team/<bot>/face.{png,json}` before the owner's yes.",
+          "properties": {
+            "accent": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "bot": {
+              "type": "string"
+            },
+            "bot_name": {
+              "type": "string"
+            },
+            "extra": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "from": {
+              "type": "string"
+            },
+            "place": {
+              "type": "string"
+            },
+            "sha256": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "stage": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "face_offer",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "bot",
+            "bot_name",
+            "from",
+            "place"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -11778,6 +11902,13 @@
               "description": "Each place's coordinator session, where the user named one (`Place.coordinator`).",
               "type": "object"
             },
+            "faces": {
+              "additionalProperties": {
+                "$ref": "#/$defs/FaceSidecar"
+              },
+              "description": "Each bot's optional portrait sidecar by id (`team::face`), absent when none is saved.",
+              "type": "object"
+            },
             "gone": {
               "additionalProperties": {
                 "type": "string"
@@ -11952,6 +12083,33 @@
             "type",
             "id",
             "view"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A bot's updated portrait sidecar after `bot_face_set` or `bot_face_clear`.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "sidecar": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FaceSidecar"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": {
+              "const": "bot_face",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id"
           ],
           "type": "object"
         },
@@ -17057,6 +17215,102 @@
             "name",
             "job",
             "why"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "Owner-only direct update of a bot's portrait sidecar (`team/<id>/face.{png,json}`).\nRefused to session callers, tokens, and remote browsers. Reply: `BotFace`.",
+          "properties": {
+            "accent": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "extra": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "file": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "image_b64": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "bot_face_set",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "id"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "Owner-only removal of a bot's portrait sidecar. Refused to sessions, tokens, and browsers. Reply: `BotFace`.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "bot_face_clear",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "id"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "A bot's seat proposes a custom portrait (local file or closed drawn words) as an owner card (`FaceOffer`).\nNothing is written to `team/<bot>/face.{png,json}` before owner approval. Reply: `Ack`.",
+          "properties": {
+            "accent": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "bot": {
+              "default": "",
+              "type": "string"
+            },
+            "extra": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "file": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "bot_face_propose",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
           ],
           "type": "object",
           "x-stability": "window"

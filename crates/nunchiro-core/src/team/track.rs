@@ -232,6 +232,7 @@ pub(super) fn team_reply(
     let bots = team.bots()?;
     Ok(crate::api::Reply::Team {
         records: of_bots(home, &bots),
+        faces: super::face::read_all(home, &bots),
         teammates,
         bots,
         home: team.home(),

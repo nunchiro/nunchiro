@@ -278,6 +278,7 @@ impl Sessions {
                     | queue::OwnerAsk::Playbook { place, .. }
                     | queue::OwnerAsk::GoalEnd { place, .. }
                     | queue::OwnerAsk::Bot { place, .. }
+                    | queue::OwnerAsk::FaceOffer { place, .. }
                     | queue::OwnerAsk::Trigger { place, .. }
                     | queue::OwnerAsk::SessionClose { place, .. } // ticket 1113
                     | queue::OwnerAsk::ItemAsk { place, .. },

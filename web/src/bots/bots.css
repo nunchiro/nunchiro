@@ -69,10 +69,72 @@
   stroke-linecap: round;
 }
 /* Needs you (design book, faces): the warm outline 1.5 at offset 2 and its glow, the same light as the row; still. */
+.face .f-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 27%;
+  background: var(--face-tile);
+  border: 1.5px solid var(--face-tile);
+  box-sizing: border-box;
+}
+.face .f-extra-s {
+  fill: none;
+  stroke: var(--face-accent, var(--face-ink));
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.face .f-extra-f {
+  fill: var(--face-accent, var(--face-ink));
+}
+.face .f-visor {
+  opacity: 0.72;
+}
+.face[data-accent='lilac'] { --face-accent: var(--face-ink-lilac); }
+.face[data-accent='sky'] { --face-accent: var(--face-ink-sky); }
+.face[data-accent='mint'] { --face-accent: var(--face-ink-mint); }
+.face[data-accent='peach'] { --face-accent: var(--face-ink-peach); }
+.face[data-accent='teal'] { --face-accent: var(--face-ink-teal); }
+.face[data-accent='slate'] { --face-accent: var(--face-ink-slate); }
+.face[data-accent='gold'] { --face-accent: var(--light-you); }
+.face[data-accent='coral'] { --face-accent: var(--face-blush); }
+/* Needs you: warm outline + glow, plus a 10px status pip so waiting stays legible over portraits even at <20px. */
 .face[data-you] {
   outline: 1.5px solid var(--light-you);
   outline-offset: 2px;
   box-shadow: var(--glow-face-you);
+}
+.face .f-pip {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.5px solid var(--panel);
+  pointer-events: none;
+  box-sizing: border-box;
+}
+.face .f-pip[data-eyes='look'] {
+  background: var(--light-you);
+}
+.face .f-pip[data-eyes='work'] {
+  background: var(--run);
+}
+.bot-face-ctl {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.bot-face-acts {
+  display: flex;
+  gap: 6px;
+}
+.face-offer-body {
+  align-items: center;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) .face svg {

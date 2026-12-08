@@ -1254,6 +1254,13 @@ a name a teammate of the place already has, and when the name, the job or the re
 card would not show, such as a zero-width space, a tag character or a variation selector): the user reads on the
 card all of what the new bot gets as its job. A line break or a tab is fine; the card shows the text as one line.
 
+### `nunchiro bot face propose <bot> (--file <path> | --accent <word> --extra <word>)`
+For a bot's own session: proposes a custom portrait for `<bot>` (by id or name, or the caller's own bot when omitted).
+Pass either `--file <path>` (a local PNG, JPEG, HEIC, or WebP file at most 10 MiB; SVG and URLs are refused) or
+`--accent <word> --extra <word>` from the closed portrait word lists. The core sanitizes any image inside a sandbox
+into a 256x256 metadata-free PNG, stages it privately, and shows an owner preview card; nothing is written to the
+bot's sidecar files before the owner approves.
+
 ## Schedules
 
 Ticket 993. A schedule starts a session, or wakes a teammate with a task, at a set local time: once, every day, or

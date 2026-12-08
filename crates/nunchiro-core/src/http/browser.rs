@@ -747,7 +747,7 @@ pub(crate) fn request_allowed(request: &Request) -> bool {
         | SchedulePause { .. } | SchedulePrecheck { .. } // ORCH-2 U4: the precheck too
         | SchedulePropose { .. }
         | ScheduleChange { .. }
-        | BotOffer { .. } // a bot's seat only
+        | BotOffer { .. } | BotFaceSet { .. } | BotFaceClear { .. } | BotFacePropose { .. } // Mac window or bot seat only
         | TriggerPropose { .. } // a lead's seat only
         | BotMemory { .. } // a bot's seat only
         | OutboxStage { .. } // ticket 1002
@@ -1068,16 +1068,33 @@ fn connection(
             };
             json(&mut stream, "200 OK", value);
         }
-        ("GET", p) => match asset(p) {
-            Some((ctype, bytes)) => respond(&mut stream, "200 OK", ctype, &bytes, &[]),
-            None if ASSETS.is_empty() && p == "/" => text(
-                &mut stream,
-                "503 Service Unavailable",
-                "this Nunchiro was built without its web bundle",
-            ),
-            None => text(&mut stream, "404 Not Found", "not found"),
-        },
+        ("GET", p) => serve_get(&mut stream, &b.home, p),
         _ => text(&mut stream, "404 Not Found", "not found"),
+    }
+}
+
+fn serve_get(stream: &mut TcpStream, home: &Path, path: &str) {
+    if path.starts_with("/face/") {
+        match super::face::resolve(home, path) {
+            Some(bytes) => respond(
+                stream,
+                "200 OK",
+                "image/png",
+                &bytes,
+                &[("Cache-Control", "private, max-age=31536000, immutable")],
+            ),
+            None => text(stream, "404 Not Found", "not found"),
+        }
+        return;
+    }
+    match asset(path) {
+        Some((ctype, bytes)) => respond(stream, "200 OK", ctype, &bytes, &[]),
+        None if ASSETS.is_empty() && path == "/" => text(
+            stream,
+            "503 Service Unavailable",
+            "this Nunchiro was built without its web bundle",
+        ),
+        None => text(stream, "404 Not Found", "not found"),
     }
 }
 

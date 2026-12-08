@@ -642,7 +642,7 @@ pub(crate) fn remote_from_owner(
             | Request::SchedulePrecheck { .. } // ORCH-2 U4
             | Request::SchedulePropose { .. }
             | Request::ScheduleChange { .. }
-            | Request::BotOffer { .. } | Request::TriggerPropose { .. } // made on this Mac, by its owner's yes
+            | Request::BotOffer { .. } | Request::BotFaceSet { .. } | Request::BotFaceClear { .. } | Request::BotFacePropose { .. } | Request::TriggerPropose { .. } // made on this Mac
             | Request::BotMemory { .. } // a bot's memory is this Mac's
             | Request::OutboxStage { .. } | Request::OutboxSpend { .. } // the Outbox is this Mac's
             | Request::LibsResolve { .. } // v2-10c

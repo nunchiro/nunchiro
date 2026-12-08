@@ -1,10 +1,9 @@
-// Ticket 1168 (mockup docs/design/bots-1166.html, the same drawing): a bot's face. Drawn here, no image file: a head shape
-// on a pastel tile, and eyes that carry the state. The core picks the shape and the tile from the bot's id
-// (team/bots.rs `face_of`) and keeps them, so a bot has the same face everywhere. "Needs you" is also an orange ring,
-// because under about 20 px the eyes cannot be read.
-import type { CSSProperties } from 'react';
+// A bot's face: built-in 36 geometric faces, or an optional sidecar portrait (`team/<id>/face.{png,json}`).
+// Portraits are framed in `face.tile` tokens and preserve the orange `data-you` waiting ring + 10px status pip
+// even at <20px. Drawn extras come exclusively from the closed word allowlist — never raw SVG strings.
+import { useState, type CSSProperties } from 'react';
 import type { T } from '../i18n';
-import type { BotFace, Eyes } from './bots';
+import { FACE_ACCENTS, faceUrl, type BotFace, type Eyes, type FaceSidecar } from './bots';
 import './bots.css';
 
 // No colour is written here: each part has a class, and bots.css gives it a --face-* token (tokens.css) by the tile.
@@ -71,18 +70,108 @@ function EyesOf({ eyes }: { eyes: Eyes }) {
   );
 }
 
+/** Closed allowlist of drawn extras rendered as static trusted JSX shapes. */
+function DrawnExtra({ kind }: { kind: string }) {
+  switch (kind) {
+    case 'glasses':
+      return (
+        <g className="f-extra" aria-hidden="true">
+          <circle className="f-extra-s" cx="25" cy="44" r="6" />
+          <circle className="f-extra-s" cx="39" cy="44" r="6" />
+          <path className="f-extra-s" d="M31 44h2" />
+        </g>
+      );
+    case 'hat':
+      return (
+        <g className="f-extra" aria-hidden="true">
+          <rect className="f-extra-f" x="15" y="13" width="34" height="6" rx="3" />
+          <rect className="f-extra-f" x="21" y="5" width="22" height="10" rx="3" />
+        </g>
+      );
+    case 'badge':
+      return (
+        <g className="f-extra" aria-hidden="true">
+          <circle className="f-extra-f" cx="51" cy="51" r="6.5" />
+          <circle className="f-shine" cx="51" cy="51" r="2.2" />
+        </g>
+      );
+    case 'headphones':
+      return (
+        <g className="f-extra" aria-hidden="true">
+          <path className="f-extra-s" d="M12 39a20 20 0 0 1 40 0" />
+          <rect className="f-extra-f" x="7" y="34" width="6" height="13" rx="3" />
+          <rect className="f-extra-f" x="51" y="34" width="6" height="13" rx="3" />
+        </g>
+      );
+    case 'visor':
+      return (
+        <g className="f-extra" aria-hidden="true">
+          <rect className="f-extra-f f-visor" x="17" y="39" width="30" height="9" rx="4.5" />
+        </g>
+      );
+    case 'spark':
+      return (
+        <g className="f-extra" aria-hidden="true">
+          <path className="f-extra-f" d="M52 8l1.6 4.4L58 14l-4.4 1.6L52 20l-1.6-4.4L46 14l4.4-1.6Z" />
+        </g>
+      );
+    default:
+      return null;
+  }
+}
+
 /** One face. `size` in px; its label is "<name>, resting | working | needs you". */
-export function Face({ t, face, name, eyes, size = 40 }: { t: T; face: BotFace; name: string; eyes: Eyes; size?: number }) {
+export function Face({
+  t,
+  face,
+  name,
+  eyes,
+  size = 40,
+  botId,
+  sidecar,
+  previewSrc,
+}: {
+  t: T;
+  face: BotFace;
+  name: string;
+  eyes: Eyes;
+  size?: number;
+  botId?: string;
+  sidecar?: FaceSidecar | null;
+  previewSrc?: string;
+}) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const label = t('bots.face', { name, state: t(`bots.state.${eyes}`) });
+  const imgSrc = previewSrc ?? (sidecar?.kind === 'image' && botId ? faceUrl(botId, sidecar.sha256) : null);
+  const showImg = Boolean(imgSrc && failedSrc !== imgSrc);
+  const drawnAccent = sidecar?.kind === 'drawn' && (FACE_ACCENTS as readonly string[]).includes(sidecar.accent) ? sidecar.accent : undefined;
+  const drawnExtra = sidecar?.kind === 'drawn' ? sidecar.extra : 'none';
+  const showPip = eyes === 'look' || (showImg && eyes === 'work');
   return (
-    <span className="face" data-shape={face.shape} data-tile={face.tile} data-eyes={eyes} data-you={eyes === 'look' || undefined} style={{ '--s': `${size}px` } as CSSProperties}>
-      <svg viewBox="0 0 64 64" role="img" aria-label={t('bots.face', { name, state: t(`bots.state.${eyes}`) })}>
-        <rect className="f-tile" width="64" height="64" />
-        <Head shape={face.shape} />
-        {face.shape === 'bot' ? <rect className="f-skin" x="15" y="31" width="34" height="28" rx="12" /> : <ellipse className="f-skin" cx="32" cy="47" rx="16.5" ry="14" />}
-        <ellipse className="f-blush" cx="20" cy="50.5" rx="2.6" ry="1.6" />
-        <ellipse className="f-blush" cx="44" cy="50.5" rx="2.6" ry="1.6" />
-        <EyesOf eyes={eyes} />
-      </svg>
+    <span
+      className="face"
+      data-shape={face.shape}
+      data-tile={face.tile}
+      data-accent={drawnAccent}
+      data-portrait={showImg ? 'image' : sidecar?.kind === 'drawn' ? 'drawn' : undefined}
+      data-eyes={eyes}
+      data-you={eyes === 'look' || undefined}
+      style={{ '--s': `${size}px` } as CSSProperties}
+    >
+      {showImg ? (
+        <img className="f-img" src={imgSrc!} alt={label} onError={() => setFailedSrc(imgSrc)} />
+      ) : (
+        <svg viewBox="0 0 64 64" role="img" aria-label={label}>
+          <rect className="f-tile" width="64" height="64" />
+          <Head shape={face.shape} />
+          {face.shape === 'bot' ? <rect className="f-skin" x="15" y="31" width="34" height="28" rx="12" /> : <ellipse className="f-skin" cx="32" cy="47" rx="16.5" ry="14" />}
+          <ellipse className="f-blush" cx="20" cy="50.5" rx="2.6" ry="1.6" />
+          <ellipse className="f-blush" cx="44" cy="50.5" rx="2.6" ry="1.6" />
+          <EyesOf eyes={eyes} />
+          <DrawnExtra kind={drawnExtra} />
+        </svg>
+      )}
+      {showPip && <span className="f-pip" data-eyes={eyes} aria-hidden="true" />}
     </span>
   );
 }

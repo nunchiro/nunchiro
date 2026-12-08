@@ -1715,6 +1715,8 @@ pub fn window(
 }
 
 mod bots;
+pub mod face;
+pub use face::{FaceSidecar, FaceSource};
 mod briefed;
 mod handover;
 pub use handover::Fresh;

@@ -1672,6 +1672,35 @@ pub enum Request {
         job: String,
         why: String,
     },
+    /// Owner-only direct update of a bot's portrait sidecar (`team/<id>/face.{png,json}`).
+    /// Refused to session callers, tokens, and remote browsers. Reply: `BotFace`.
+    BotFaceSet {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        image_b64: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        accent: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        extra: Option<String>,
+    },
+    /// Owner-only removal of a bot's portrait sidecar. Refused to sessions, tokens, and browsers. Reply: `BotFace`.
+    BotFaceClear {
+        id: String,
+    },
+    /// A bot's seat proposes a custom portrait (local file or closed drawn words) as an owner card (`FaceOffer`).
+    /// Nothing is written to `team/<bot>/face.{png,json}` before owner approval. Reply: `Ack`.
+    BotFacePropose {
+        #[serde(default)]
+        bot: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        accent: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        extra: Option<String>,
+    },
     /// A bot's seat reads or changes its own memory (`nunchiro memory`): `operation` is `add` (`text` one fact;
     /// `topic` a topic file; `user` the shared USER.md; `from_user` the user said it), `forget` (`text`: words of the
     /// line) or `read` (`topic`, or the index). Nunchiro adds the date and the source; once the seat read outside

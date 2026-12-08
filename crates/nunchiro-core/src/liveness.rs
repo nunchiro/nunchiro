@@ -6,7 +6,7 @@
 //! three lines (A1 to the next actor, A2 to its parent, A3 one Digest line). A delivery hold is a transport state,
 //! never a stall.
 //!
-//! `orch.kernel` defaults to `"live"` (`live.rs`); `"shadow"` rolls back to `advance.rs` + `shadow.rs` logging;
+//! `orch.kernel` defaults to `"live"` (`live.rs`); `"shadow"` logs shadow decisions via `shadow.rs` only;
 //! `"off"` disables the liveness watch.
 use serde::Serialize;
 use std::path::PathBuf;

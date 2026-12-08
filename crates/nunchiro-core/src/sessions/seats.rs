@@ -46,14 +46,7 @@ impl Sessions {
     }
     /// Whether `id`, assigned to `task`, is a read-only seat: the flag its start recorded when it already sits there;
     /// else its launch (`launched_read_only`). Never by its name alone.
-    pub(crate) fn seat_read_only(
-        &self,
-        task: &crate::ledger::Task,
-        id: &str,
-        _label: &str,
-        _now: u64,
-        _by: Option<&str>,
-    ) -> bool {
+    pub(crate) fn seat_read_only(&self, task: &crate::ledger::Task, id: &str) -> bool {
         if let Some(seat) = task.seats.iter().find(|s| s.session == id) {
             return !seat.writes;
         }

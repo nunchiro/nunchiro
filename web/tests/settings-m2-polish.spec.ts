@@ -1,5 +1,5 @@
 // M2 final batch polish:
-// - O-337: Default base branch for new worktrees on Settings > Projects (project scope), backed by Place.default_branch
+// - O-337: Project default branch on Settings > Projects (project scope), backed by Place.default_branch
 // - O-267: Per-host "Mute alerts from this environment" switch in Settings > Environments reusing alertMachines
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -18,7 +18,7 @@ const git = (cwd: string, ...args: string[]) =>
     encoding: 'utf8',
   }).trim();
 
-test('O-337: project default base branch persists, updates worktree branches default_base, and resets to automatic', async ({ app, core }) => {
+test('O-337: project default branch persists, updates worktree branches default_base, and resets to automatic', async ({ app, core }) => {
   const dir = core.project('alpha');
   git(dir, 'init', '-q', '-b', 'main');
   fs.writeFileSync(path.join(dir, 'a.txt'), 'main\n');
@@ -39,7 +39,7 @@ test('O-337: project default base branch persists, updates worktree branches def
   await app.locator('.pj-row .pj-open').first().click();
   await expect(app.locator('.pj-one .pj-head h2')).toHaveText('alpha');
 
-  const select = app.getByLabel('Default base branch', { exact: true });
+  const select = app.getByLabel('Project default branch', { exact: true });
   await expect(select).toBeVisible();
   await expect(select).toHaveValue('');
   await select.selectOption('develop');
@@ -49,7 +49,7 @@ test('O-337: project default base branch persists, updates worktree branches def
   await app.reload();
   await openSettings(app);
   await goPage(app, 'projects');
-  await expect(app.getByLabel('Default base branch', { exact: true })).toHaveValue('develop');
+  await expect(app.getByLabel('Project default branch', { exact: true })).toHaveValue('develop');
 
   const branchesReply = owner(core, {
     op: 'worktree',
@@ -78,8 +78,8 @@ test('O-337: project default base branch persists, updates worktree branches def
   expect(git(wt!.path, 'rev-parse', 'HEAD')).toBe(developSha);
 
   // Reset clears Place.default_branch back to Automatic.
-  await app.getByRole('button', { name: /Reset.*Default base branch/i }).click();
-  await expect(app.getByLabel('Default base branch', { exact: true })).toHaveValue('');
+  await app.getByRole('button', { name: /Reset.*Project default branch/i }).click();
+  await expect(app.getByLabel('Project default branch', { exact: true })).toHaveValue('');
   const afterReset = owner(core, { op: 'task', operation: 'list', project: dir, all: true }) as {
     Ok?: { place?: { default_branch?: string | null } };
   };

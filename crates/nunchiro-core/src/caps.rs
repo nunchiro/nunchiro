@@ -397,7 +397,7 @@ pub fn of_seat(seat: &crate::ledger::Seat, place: &crate::ledger::Place) -> Caps
 
 /// The launch args `task staff` gives a role that does not write: Claude without its edit tools, first, so a launch
 /// with them counts as read-only (`launched_read_only`), whatever its name says. Codex gets none: a Codex seat is
-/// read-only by its role only, when the core staffed it (`ledger::take_staffed`).
+/// read-only by its role only, when the core staffed it.
 /// shortcut: what a read-only seat does with its shell (Claude's, and all of a staffed Codex's) is its brief's word,
 /// not enforced; upgrade to a read-only sandbox that still reaches the core when seats must be held to it (O2-08).
 pub fn read_only_args(kind: AgentKind) -> Vec<String> {

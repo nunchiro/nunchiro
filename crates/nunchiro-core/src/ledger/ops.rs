@@ -1143,10 +1143,7 @@ pub(crate) fn serve(
             // never by its name alone. One already seated keeps the flag its start recorded.
             let (read_only, keep_open_launched) = {
                 let s = lock()?;
-                (
-                    s.seat_read_only(&task, session, &label, now, who.session.as_deref()),
-                    s.is_keep_open(session),
-                )
+                (s.seat_read_only(&task, session), s.is_keep_open(session))
             };
             let writes = !read_only;
             {

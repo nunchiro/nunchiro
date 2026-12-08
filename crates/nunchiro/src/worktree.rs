@@ -31,27 +31,17 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
         }
         i += 1;
     }
-    // Ticket 1054: with no --base a new branch starts at origin's default branch as last fetched, else at HEAD (a
-    // lead's main checkout may be a detached HEAD far behind). Read here, not in the core: the core never fetches for a
-    // session token's empty base (ticket 374, security r2).
+    // Owner `create` with no --base leaves `base` empty so the core resolves `Place.default_branch` (fetching
+    // `origin/<branch>` when present) or falls back to origin's default branch / HEAD consistently across subfolders
+    // and remote machines. For a session token (ticket 1054, ticket 374 security r2), the core never fetches an empty
+    // base, so pass the local default ref here.
     let base = match base {
         Some(base) => base,
+        None if operation == "create" && std::env::var_os("NUNCHIRO_TOKEN").is_none() => {
+            String::new()
+        }
         None if operation == "create" => {
-            let dir = project.clone().or_else(|| std::env::current_dir().ok());
-            let configured = dir
-                .as_deref()
-                .and_then(|p| {
-                    std::fs::canonicalize(p)
-                        .ok()
-                        .or_else(|| Some(p.to_path_buf()))
-                })
-                .and_then(|p| {
-                    nunchiro_core::ledger::Ledger::open(home)
-                        .place(&p)
-                        .default_branch
-                })
-                .filter(|b| !b.is_empty());
-            let base = configured.unwrap_or_else(|| default_base(project.as_deref()));
+            let base = default_base(project.as_deref());
             eprintln!("base for a new branch: {base}");
             base
         }

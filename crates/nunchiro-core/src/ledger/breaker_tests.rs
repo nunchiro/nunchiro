@@ -219,21 +219,65 @@ fn breaker_u_mf_9_single_failover_cap_and_seats_kept_never_evicts_live_seat() {
     let t1 = ledger.list().unwrap().remove(0);
     assert!(!t1.watch.breaker_open);
     assert!(t1.watch.breaker_failover_used);
+    assert_eq!(t1.watch.breaker_failover_root.as_deref(), Some("b1"));
 
-    // Trip breaker a 2nd time with NO completed turn in between -> 2nd non-owner failover is REFUSED!
+    // Route 1 (Fable R2 M1): a closed-breaker non-owner failover MUST NOT clear breaker_failover_used.
+    assert!(
+        !ledger
+            .reseat_failover(&["b2".into()], "b2b", false, true, false, &|_| false)
+            .unwrap()
+    );
+    let t1b = ledger.list().unwrap().remove(0);
+    assert!(t1b.watch.breaker_failover_used);
+    assert_eq!(t1b.watch.breaker_failover_root.as_deref(), Some("b1"));
+
+    // Route 2 (Fable R2 M1): a different lineage (e.g. a reviewer seat) completing a turn MUST NOT clear it.
+    ledger
+        .change_task_with_wakes(&task.id, |t, _| {
+            let mut rev = seat("rev1", None, 15);
+            rev.writes = false;
+            rev.role = "reviewer".into();
+            t.seats.push(rev);
+            Ok(true)
+        })
+        .unwrap();
+    assert!(!ledger.record_breaker_turn("rev1").unwrap());
+    assert!(ledger.list().unwrap()[0].watch.breaker_failover_used);
+
+    // Trip breaker a 2nd time with NO completed turn in lineage b1 -> 2nd non-owner failover is REFUSED!
     for _ in 0..3 {
-        let _ = ledger.record_breaker_failure(&task.id, "b2", None).unwrap();
+        let _ = ledger
+            .record_breaker_failure(&task.id, "b2b", None)
+            .unwrap();
     }
     let err = ledger
-        .reseat_failover(&["b2".into()], "b3", false, true, false, &|_| false)
+        .reseat_failover(&["b2b".into()], "b3", false, true, false, &|_| false)
         .unwrap_err();
     assert!(err.starts_with("start_breaker_open:"), "{err}");
 
-    // Owner reset clears breaker_failover_used too.
+    // Owner reset clears breaker_failover_used and breaker_failover_root too.
     assert!(ledger.reset_breaker(&task.id).unwrap());
     let t2 = ledger.list().unwrap().remove(0);
     assert!(!t2.watch.breaker_open);
     assert!(!t2.watch.breaker_failover_used);
+    assert_eq!(t2.watch.breaker_failover_root, None);
+
+    // Confirm a real completed turn in the tripped lineage DOES clear breaker_failover_used once closed.
+    for _ in 0..3 {
+        let _ = ledger
+            .record_breaker_failure(&task.id, "b2b", None)
+            .unwrap();
+    }
+    assert!(
+        ledger
+            .reseat_failover(&["b2b".into()], "b4", false, true, false, &|_| false)
+            .unwrap()
+    );
+    assert!(ledger.list().unwrap()[0].watch.breaker_failover_used);
+    assert!(ledger.record_breaker_turn("b4").unwrap());
+    let t3 = ledger.list().unwrap().remove(0);
+    assert!(!t3.watch.breaker_failover_used);
+    assert_eq!(t3.watch.breaker_failover_root, None);
 
     // Fill SEATS_KEPT with all live seats -> reseat_failover refuses rather than evicting a live seat!
     ledger

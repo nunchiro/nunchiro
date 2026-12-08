@@ -494,9 +494,12 @@ pub struct Watch {
     pub breaker: u8,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub breaker_open: bool,
-    /// True once one non-owner account failover reset an open breaker; cleared by a completed turn or owner reset (§2.3).
+    /// True once one non-owner account failover reset an open breaker; cleared by a completed turn in the tripped lineage or owner reset (§2.3).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub breaker_failover_used: bool,
+    /// Lineage root whose open breaker consumed the one permitted non-owner failover reset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub breaker_failover_root: Option<String>,
     /// Per-lineage (`follows` root) consecutive failed starts or crashes without a completed turn (K7).
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub breaker_roots: std::collections::BTreeMap<String, u8>,
@@ -512,6 +515,7 @@ impl Watch {
             && self.breaker == 0
             && !self.breaker_open
             && !self.breaker_failover_used
+            && self.breaker_failover_root.is_none()
             && self.breaker_roots.is_empty()
             && self.breaker_seen.is_empty()
     }

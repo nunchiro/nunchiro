@@ -297,9 +297,16 @@ impl Sessions {
         for id in turned {
             let _ = ledger.record_breaker_turn(&id);
         }
+        let now = queue::now_ms();
         for id in crashed {
             if let Ok((matched, opened)) = ledger.record_breaker_seat_crash_matched(&id) {
-                if matched {
+                let stale_unseated = !matched
+                    && self
+                        .entries
+                        .get(&id)
+                        .and_then(|e| e.meta.started_at)
+                        .is_some_and(|at| now.saturating_sub(at) >= 60_000);
+                if matched || stale_unseated {
                     self.breaker_crash_seen.insert(id.clone());
                 }
                 if let Some(task) = opened {

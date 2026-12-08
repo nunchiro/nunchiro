@@ -1118,7 +1118,8 @@ impl Ledger {
                         changed = true;
                     }
                 }
-                if reset_breaker && breaker::reset_by_failover(task, is_owner)? {
+                let root = breaker::seat_lineage_root(task, next);
+                if reset_breaker && breaker::reset_by_failover(task, &root, is_owner)? {
                     changed = true;
                     breaker_reset = true;
                 }

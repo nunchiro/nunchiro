@@ -21280,8 +21280,15 @@
           "minimum": 0,
           "type": "integer"
         },
+        "breaker_failover_root": {
+          "description": "Lineage root whose open breaker consumed the one permitted non-owner failover reset.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "breaker_failover_used": {
-          "description": "True once one non-owner account failover reset an open breaker; cleared by a completed turn or owner reset (§2.3).",
+          "description": "True once one non-owner account failover reset an open breaker; cleared by a completed turn in the tripped lineage or owner reset (§2.3).",
           "type": "boolean"
         },
         "breaker_open": {

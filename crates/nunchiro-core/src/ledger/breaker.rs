@@ -89,13 +89,25 @@ pub fn record_failure(task: &mut Task, root: &str, seen_id: Option<&str>) -> (bo
 }
 
 /// Resets `root`'s consecutive failure streak on a completed turn, unless the breaker is already
-/// open (an open breaker requires owner reset or `agent failover` to another account).
+/// open (an open breaker requires owner reset or `agent failover` to another account). Only a
+/// completed turn in the tripped lineage clears `breaker_failover_used`.
 pub fn record_completed_turn(task: &mut Task, root: &str) -> bool {
     if task.watch.breaker_open {
         return false;
     }
     let removed = task.watch.breaker_roots.remove(root).is_some();
-    let cleared_failover = std::mem::take(&mut task.watch.breaker_failover_used);
+    let same_lineage = task
+        .watch
+        .breaker_failover_root
+        .as_deref()
+        .is_none_or(|r| r == root);
+    let cleared_failover = if same_lineage && task.watch.breaker_failover_used {
+        task.watch.breaker_failover_used = false;
+        task.watch.breaker_failover_root = None;
+        true
+    } else {
+        false
+    };
     let max = task
         .watch
         .breaker_roots
@@ -110,15 +122,16 @@ pub fn record_completed_turn(task: &mut Task, root: &str) -> bool {
     false
 }
 
-/// Explicitly resets the breaker (owner action, also clearing any open `breaker-*` ask).
-pub fn reset(task: &mut Task) -> bool {
+fn reset_inner(task: &mut Task, clear_failover_used: bool) -> bool {
     let has_breaker_ask = task
         .ask
         .as_ref()
         .is_some_and(|a| a.id.starts_with("breaker-"));
+    let clears_used = clear_failover_used
+        && (task.watch.breaker_failover_used || task.watch.breaker_failover_root.is_some());
     if task.watch.breaker == 0
         && !task.watch.breaker_open
-        && !task.watch.breaker_failover_used
+        && !clears_used
         && task.watch.breaker_roots.is_empty()
         && task.watch.breaker_seen.is_empty()
         && !has_breaker_ask
@@ -127,7 +140,10 @@ pub fn reset(task: &mut Task) -> bool {
     }
     task.watch.breaker = 0;
     task.watch.breaker_open = false;
-    task.watch.breaker_failover_used = false;
+    if clear_failover_used {
+        task.watch.breaker_failover_used = false;
+        task.watch.breaker_failover_root = None;
+    }
     task.watch.breaker_roots.clear();
     task.watch.breaker_seen.clear();
     if has_breaker_ask {
@@ -137,9 +153,14 @@ pub fn reset(task: &mut Task) -> bool {
     true
 }
 
+/// Explicitly resets the breaker (owner action, also clearing any open `breaker-*` ask).
+pub fn reset(task: &mut Task) -> bool {
+    reset_inner(task, true)
+}
+
 /// Resets the breaker on account failover (§2.3: at most ONE non-owner failover reset per open
-/// breaker until a completed turn or explicit owner reset clears `breaker_failover_used`).
-pub fn reset_by_failover(task: &mut Task, is_owner: bool) -> Result<bool, String> {
+/// breaker until a completed turn in the tripped lineage or explicit owner reset clears it).
+pub fn reset_by_failover(task: &mut Task, root: &str, is_owner: bool) -> Result<bool, String> {
     if is_owner {
         return Ok(reset(task));
     }
@@ -147,11 +168,20 @@ pub fn reset_by_failover(task: &mut Task, is_owner: bool) -> Result<bool, String
         if task.watch.breaker_failover_used {
             return Err(open_refusal(&task.id));
         }
-        let changed = reset(task);
+        let tripped_root = task
+            .watch
+            .breaker_roots
+            .iter()
+            .max_by_key(|(_, c)| *c)
+            .map(|(r, _)| r.clone())
+            .unwrap_or_else(|| root.to_string());
+        let changed = reset_inner(task, false);
         task.watch.breaker_failover_used = true;
+        task.watch.breaker_failover_root = Some(tripped_root);
         return Ok(changed);
     }
-    Ok(reset(task))
+    // Non-owner failover while the breaker is closed never clears `breaker_failover_used`.
+    Ok(reset_inner(task, false))
 }
 
 impl Ledger {

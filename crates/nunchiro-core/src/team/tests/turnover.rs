@@ -426,6 +426,25 @@ pub(super) fn plain_coordinator(
     name_coordinator(home, proj, &id);
     id
 }
+/// Links a `plain_session` worker (whose first turn already ended) to `parent` and drains the resulting
+/// `wake_parents` turn so the background `ticking` loop cannot make `parent` busy mid-assertion.
+fn attach_settled_worker(
+    reg: &std::sync::Mutex<crate::sessions::Sessions>,
+    worker: &str,
+    parent: &str,
+) {
+    let before = {
+        let mut s = reg.lock().unwrap();
+        let seq = s.queue.attention(parent).completion_seq;
+        s.seat_parent(worker, parent).unwrap();
+        let _ = s.tick();
+        seq
+    };
+    until("the worker's initial wake settled on its parent", || {
+        let s = reg.lock().unwrap();
+        s.queue.attention(parent).completion_seq > before && s.seat_idle(parent)
+    });
+}
 pub(super) fn name_coordinator(home: &Path, proj: &Path, id: &str) {
     let ledger = crate::ledger::Ledger::open(home);
     ledger
@@ -617,7 +636,7 @@ fn a_full_context_hands_the_coordinator_over_with_its_work() {
     ticking(&reg, || {
         let old = plain_coordinator(&reg, &home, &proj);
         let worker = plain_session(&reg, &proj, "Builder · check");
-        reg.lock().unwrap().seat_parent(&worker, &old).unwrap();
+        attach_settled_worker(&reg, &worker, &old);
         let places = [proj.clone()];
         let pick = |fill: (u64, u64)| {
             turnover::context_due(
@@ -760,7 +779,7 @@ fn a_named_coordinator_session_hands_its_role_tasks_and_workers_over() {
     ticking(&reg, || {
         let old = plain_coordinator(&reg, &home, &proj);
         let worker = plain_session(&reg, &proj, "Builder · check");
-        reg.lock().unwrap().seat_parent(&worker, &old).unwrap();
+        attach_settled_worker(&reg, &worker, &old);
         assert_eq!(work_of(&reg, &home, &proj).0, old);
         let note = format!("{}: the 100 ms check is next\n", open.id);
         let fresh = turn_over(

@@ -1,0 +1,3 @@
+{
+  "{} must be \"{}\" or \"{}\"": "guard: Settings > Browser sends only \"sealed\" or \"built-in\" for browser.agent_default; only a hand-written request trips this validation"
+}

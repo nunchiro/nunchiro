@@ -1798,9 +1798,10 @@ fn main() {
             browser::browser_take, // ticket 997 L7
             browser::browser_popup_clear,
             browser::browser_forget,
-            browser::browser_profiles, // ticket 264
+            browser::browser_profiles,
             browser::browser_profile_clear,
             browser::browser_profile_remove,
+            browser::browser_close_legacy_agent_views,
             browser::browser_signed_in,
             browser::browser_annotate,   // V2.5-22
             browser::keys::browser_keys, // ticket 535

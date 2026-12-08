@@ -4,6 +4,7 @@
 //! handler, and `view::allowed` guards every navigation (threat model A5, A8, A9).
 mod agent; // V2.5-20 (WP2)
 mod annotate; // V2.5-22 (WP4)
+mod constructors;
 pub mod control; // V2.5-21 (WP3)
 pub mod keys; // ticket 535
 #[cfg(debug_assertions)]
@@ -19,10 +20,10 @@ pub use control::test_hook;
 #[cfg(debug_assertions)]
 pub use selftest::run as selftest;
 use tauri::{
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect, WebviewUrl,
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect,
     webview::{
         NewWindowFeatures, NewWindowResponse, PageLoadEvent, PageLoadPayload, PermissionKind,
-        PermissionResponse, WebviewBuilder,
+        PermissionResponse,
     },
 };
 pub use view::note_core_port;
@@ -347,8 +348,7 @@ pub fn show(
     let id = space.to_string();
     let wv = agent::with_profile(rules, picked, |profile| {
         // The URL bar follows the page: one "browser-moved" event per page load.
-        let mut builder = WebviewBuilder::new(view::label(space), WebviewUrl::External(start))
-            .data_store_identifier(view::store_id(profile))
+        let mut builder = constructors::OwnerView::builder(&view::label(space), start, profile)
             .devtools(view::inspectable())
             .on_navigation(|u| view::allowed(u).is_ok())
             .on_new_window(popup(app, space, true))
@@ -397,13 +397,16 @@ pub fn forget(app: &AppHandle, space: &str) -> Result<(), String> {
     }
     control::unwatch(space); // also when only agent tabs were open (closed above); 998 L5 round 2
     agent::retire(space); // 998 L10 round 2: its job worker ends too
+    if let Some(id) = agent::take_sealed_store(space) {
+        let _ = remove_store_by_id(app, id);
+        constructors::unrecord_sealed_store(id);
+    }
     Ok(())
 }
 
 /// Deletes a profile's data store. Blocking (retries with sleeps, waits on the main thread): off the main thread, and never
 /// under `profiles_lock`. WebKit refuses a store a view still uses; a store that was never created is already gone.
-fn remove_store(app: &AppHandle, profile: &str) -> Result<(), String> {
-    let id = view::store_id(profile);
+pub(super) fn remove_store_by_id(app: &AppHandle, id: [u8; 16]) -> Result<(), String> {
     let stores = tauri::async_runtime::block_on(app.fetch_data_store_identifiers())
         .map_err(|e| e.to_string())?;
     if !stores.contains(&id) {
@@ -418,6 +421,10 @@ fn remove_store(app: &AppHandle, profile: &str) -> Result<(), String> {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     Err(format!("The browser data was not removed: {last}"))
+}
+
+fn remove_store(app: &AppHandle, profile: &str) -> Result<(), String> {
+    remove_store_by_id(app, view::store_id(profile))
 }
 
 /// Empties one profile's store, for every space on it. Open views stay and reload signed out. Blocking.
@@ -523,6 +530,31 @@ pub async fn browser_profile_remove(
     tauri::async_runtime::spawn_blocking(move || profile_remove(&app, &profile))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// Closes open legacy-shared agent views after the owner switches `browser.agent_default` to `"sealed"`.
+/// Never closes owner views (`you` / `you:<id>`), never touches bound named-profile views, and never clears owner cookies.
+#[tauri::command]
+pub async fn browser_close_legacy_agent_views(
+    app: AppHandle,
+    webview: tauri::Webview,
+) -> Result<usize, String> {
+    main_window_only(&webview)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let profiles = view::Profiles::read()?;
+        if profiles.agent_default != view::AgentDefault::Sealed {
+            return Ok(0);
+        }
+        let mut closed = 0;
+        for space in agent::legacy_shared_spaces() {
+            if forget(&app, &space).is_ok() {
+                closed += 1;
+            }
+        }
+        Ok(closed)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Ticket 264 (A3): the site this space's current page is signed in to, for the chip. Off the main thread: the cookie read
@@ -1296,3 +1328,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod seal_tests;

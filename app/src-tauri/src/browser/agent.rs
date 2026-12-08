@@ -19,10 +19,9 @@ use std::{
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tauri::{
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, webview::WebviewBuilder,
-};
+use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager};
 
+use super::constructors::{self, SpaceStore};
 use super::{control, view};
 // Ticket 1162: two parts with their own job moved out; each child says its own in one `//!` line.
 mod settle;
@@ -171,6 +170,8 @@ struct Space {
     asked: Option<Option<String>>,
     /// Ticket 264: the profile its views use, until Forget or a first open that failed; every later tab uses the same store.
     profile: Option<String>,
+    /// Active store binding for an agent space (sealed random store, bound named profile, or legacy shared built-in store).
+    store: Option<SpaceStore>,
     /// Ticket 264 (A13): this page already asked for the camera or microphone once.
     prompted: bool,
     /// Ticket 328 part 2: the owner took over this tab (1-based) and the agent has not heard yet; its next answer says so.
@@ -304,22 +305,63 @@ pub(super) fn with_profile<T>(
         space,
         picked,
         view::Profiles::read,
-        |rows| {
-            let patch = json!({"features": {"browser.space_profiles": rows}});
-            crate::core_call(json!({"op": "quit_settings", "patch": patch}))
-                .map(|_| ())
-                .ok_or_else(|| "The browser profile could not be saved".to_string())
-        },
-        || {
-            let list = crate::core_call(json!({"op": "list"}))?;
-            let ids = list["sessions"].as_array()?.iter();
-            Some(
-                ids.filter_map(|s| Some(s["id"].as_str()?.to_string()))
-                    .collect(),
-            )
-        },
+        constructors::save_picks,
+        constructors::known_sessions,
         build,
     )
+}
+
+/// Resolves an agent space's store (`Sealed`, `Bound`, or `LegacyShared`), locking it on first view and rolling back on error.
+fn with_agent_store<T>(
+    space: &str,
+    picked: Option<&str>,
+    build: impl FnOnce(&SpaceStore, view::AgentDefault) -> Result<T, String>,
+) -> Result<T, String> {
+    let (store, agent_default, took) = {
+        let _held = profiles_lock();
+        match with_space(space, |s| s.store.clone()) {
+            Some(SpaceStore::LegacyShared) => {
+                let p = view::Profiles::read()?;
+                if p.agent_default != view::AgentDefault::BuiltIn {
+                    return Err(
+                        "agent browsers are sealed; reopen this space to use a sealed browser"
+                            .into(),
+                    );
+                }
+                (SpaceStore::LegacyShared, p.agent_default, None)
+            }
+            Some(st) => (st, view::AgentDefault::Sealed, None),
+            None => {
+                let alloc = constructors::allocate_agent_store(space, picked)?;
+                with_space(space, |s| {
+                    s.profile = alloc.saved.clone();
+                    s.store = Some(alloc.store.clone());
+                });
+                (alloc.store.clone(), alloc.agent_default, Some(alloc))
+            }
+        }
+    };
+    let built = build(&store, agent_default);
+    if built.is_err()
+        && let Some(alloc) = took
+    {
+        let _held = profiles_lock();
+        with_space(space, |s| {
+            s.profile = None;
+            s.store = None;
+        });
+        constructors::rollback_agent_store(space, alloc);
+    }
+    built
+}
+
+pub(super) fn live_sealed_stores() -> Vec<[u8; 16]> {
+    SPACES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .filter_map(|(_, s)| s.store.as_ref().and_then(SpaceStore::sealed_id))
+        .collect()
 }
 
 fn on_profile<T>(
@@ -396,8 +438,24 @@ pub(super) fn views_on(app: &AppHandle, profile: &str) -> Vec<(String, tauri::We
         .collect()
 }
 
+pub(super) fn legacy_shared_spaces() -> Vec<String> {
+    SPACES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .filter(|(space, s)| {
+            super::rules_of(space) != YOU && matches!(s.store, Some(SpaceStore::LegacyShared))
+        })
+        .map(|(space, _)| space.clone())
+        .collect()
+}
+
+pub(super) fn take_sealed_store(space: &str) -> Option<[u8; 16]> {
+    with_space(space, |s| s.store.take().and_then(|st| st.sealed_id()))
+}
+
 /// Tab 1 is WP1's view for the space (the one the side pane shows); tab n > 1 gets its own label.
-fn tab_label(space: &str, n: usize) -> String {
+pub(super) fn tab_label(space: &str, n: usize) -> String {
     if n == 1 {
         view::label(space)
     } else {
@@ -530,6 +588,8 @@ fn due(all: &mut [(String, Space)], now: Instant) -> (Vec<String>, Option<Instan
 
 /// Starts the poll thread and the throttle thread. They live as long as the app; a core that is down is retried every 2 s.
 pub fn start(app: AppHandle) {
+    let clean = app.clone();
+    thread::spawn(move || constructors::cleanup_sealed_stores_blocking(&clean));
     let idle = app.clone();
     thread::spawn(move || throttle(idle));
     thread::spawn(move || {
@@ -707,7 +767,7 @@ pub(super) fn start_page(
 }
 
 /// A3: no job runs in the owner's own store, whatever the frame says.
-fn refuse_you(space: &str) -> Result<(), String> {
+pub(super) fn refuse_you(space: &str) -> Result<(), String> {
     // Ticket 328: the owner's later tabs (`you:<id>`, mod.rs `rules_of`) are his store too.
     if space == YOU || space.is_empty() || space.starts_with("you:") {
         return Err("browser verbs never run in the owner's own browser".into());
@@ -715,10 +775,21 @@ fn refuse_you(space: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn refuse_stale_legacy(app: &AppHandle, space: &str) -> Result<(), String> {
+    if peek(space, |s| matches!(s.store, Some(SpaceStore::LegacyShared))).unwrap_or(false)
+        && view::Profiles::read().is_ok_and(|p| p.agent_default == view::AgentDefault::Sealed)
+    {
+        let _ = super::forget(app, space);
+        return Err(
+            "agent browsers are now sealed; run `nunchiro browser open <url>` to open a sealed browser".into(),
+        );
+    }
+    Ok(())
+}
+
 fn handle(app: &AppHandle, turn: &control::Turn, verb: Verb) -> Result<Value, String> {
     let space = turn.space.as_str();
-    refuse_you(space)?;
-    // WP3: while the owner has the browser every verb is refused, and one sent before his Hand back is dropped, never replayed.
+    refuse_you(space).and_then(|()| refuse_stale_legacy(app, space))?;
     control::gate(turn)?;
     moved_gate(space, &verb)?;
     match verb {
@@ -1151,6 +1222,9 @@ fn take_tabs(space: &str) -> Vec<String> {
         s.popup = None;
         s.asked = None;
         s.profile = None;
+        if !matches!(s.store, Some(SpaceStore::Sealed(_))) {
+            s.store = None;
+        }
         s.prompted = false;
         s.moved = None;
         s.seen = None;
@@ -1259,9 +1333,8 @@ pub(super) fn create(
     // Ticket 255: user agent and viewport of the settings apply to the new page; site permissions are denied (A13).
     // No page zoom: `mac::Input::at` posts at CSS px, page zoom 1.
     let prefs = view::Prefs::read();
-    let wv = with_profile(space, picked, |profile| {
-        let mut builder = WebviewBuilder::new(label, WebviewUrl::External(url))
-            .data_store_identifier(view::store_id(profile))
+    let wv = with_agent_store(space, picked, |store, agent_default| {
+        let mut builder = constructors::build_agent_view(label, url, store, agent_default)?
             .devtools(view::inspectable())
             .on_navigation(|u| view::allowed(u).is_ok())
             .on_new_window(super::popup(app, space, label == view::label(space)))

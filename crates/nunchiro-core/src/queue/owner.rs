@@ -209,6 +209,8 @@ pub enum OwnerAsk {
         options: Vec<String>,
         by: String,
     },
+    /// One-time migration card for existing installs whose agent spaces default to the shared built-in store.
+    SealAgentBrowser,
 }
 impl OwnerAsk {
     /// Whether this kind's yes may come from outside its card (the answer strip, a tree row, a key), where one cut
@@ -223,6 +225,7 @@ impl OwnerAsk {
             self,
             OwnerAsk::PermissionAnswers { .. }
                 | OwnerAsk::LeadAccounts
+                | OwnerAsk::SealAgentBrowser
                 | OwnerAsk::Tidy { .. }
                 | OwnerAsk::CodexReset { .. }
                 | OwnerAsk::Approval { .. }
@@ -382,6 +385,7 @@ fn owner_text_more(ask: &OwnerAsk) -> String {
         OwnerAsk::ItemAsk {
             task, title, text, ..
         } => format!("Task {task} ({title}): {text}"),
+        OwnerAsk::SealAgentBrowser => "Agent browsers share your logins today. Seal them?".into(),
         _ => unreachable!("owner_text says the other kinds"),
     }
 }
@@ -410,6 +414,7 @@ pub(super) const OWNER_KINDS: &[&str] = &[
     "playbook",
     "goal_end",
     "item_ask",
+    "seal_agent_browser",
     // "budget": retired (Q6). Pending budget cards are retired on load and reported once in the Digest.
 ];
 
@@ -427,7 +432,8 @@ fn same_owner_ask(i: &Decision, ask: &OwnerAsk, session: &str) -> bool {
             Some(OwnerAsk::PermissionAnswers { project }),
             OwnerAsk::PermissionAnswers { project: p },
         ) => project == p,
-        (Some(OwnerAsk::LeadAccounts), OwnerAsk::LeadAccounts) => true,
+        (Some(OwnerAsk::LeadAccounts), OwnerAsk::LeadAccounts)
+        | (Some(OwnerAsk::SealAgentBrowser), OwnerAsk::SealAgentBrowser) => true,
         (Some(OwnerAsk::Setup { path, .. }), OwnerAsk::Setup { path: p, .. }) => path == p,
         (Some(OwnerAsk::CodexReset { folder, .. }), OwnerAsk::CodexReset { folder: f, .. }) => {
             i.session_id == session && folder == f

@@ -5,7 +5,7 @@ scripted steps, and checks what the pages reported. Usage: browser-selftest.py <
 Proves (on throwaway profiles and NUNCHIRO_HOME-scoped stores): spaces_on_default_profile_share_cookies,
 profiles_do_not_share_cookies, space_forget_keeps_shared_profile_data, a profile clear reaching every space;
 agent_view_has_no_ipc; agent_view_never_receives_window_token, agent_view_token_absent_everywhere, main_window_still_boots;
-plus non-persistent store checks: sealed_space_tabs_share_cookies, sealed_spaces_share_no_cookies,
+plus sealed agent store checks: sealed_space_tabs_share_cookies, sealed_spaces_share_no_cookies,
 sealed_view_never_reads_owner_cookie, sealed_store_is_gone_after_restart.
 A second fixture listens on :80 (dual-stack wildcard, loopback clients only; `tauri.localhost` resolves to ::1 and 127.0.0.1),
 and the agent view is sent to `http://tauri.localhost/` typed, by 302 (three spellings) and by page script."""

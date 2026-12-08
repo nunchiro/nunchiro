@@ -35,6 +35,7 @@ export type OwnerAsk =
   | { type: 'approval'; subject: 'widget' | 'source'; name: string; level: 'read' | 'act'; hash: string }
   | { type: 'permission_answers'; project: string }
   | { type: 'lead_accounts' } // owner 2026-11-25: "Leads may use any of my accounts", asked by a session
+  | { type: 'seal_agent_browser' }
   // Ticket 259: a new worktree's repo setup script (`orca.yaml`) waits for approval in the setup sheet.
   | { type: 'setup'; path: string; hash: string }
   // Needs 225: an agent's ask to use one Codex reset ticket; `folder` null is "Your own". Allow or Deny, window only.

@@ -7747,6 +7747,19 @@
             "by"
           ],
           "type": "object"
+        },
+        {
+          "description": "One-time migration card for existing installs whose agent spaces default to the shared built-in store.",
+          "properties": {
+            "type": {
+              "const": "seal_agent_browser",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
         }
       ]
     },

@@ -41,55 +41,11 @@ impl Sessions {
         {
             return reply(&self.settings);
         }
-        // Ticket 250: every feature key and value is checked before anything is written.
-        for (k, v) in patch.features.iter().flatten() {
-            if !feature_key(k) {
-                return Err(format!(
-                    "invalid feature key {k:?}: expected dotted lowercase, like terminal.scrollback_lines"
-                ));
-            }
-            let size = serde_json::to_vec(v).map_err(|e| e.to_string())?.len();
-            if size > FEATURE_VALUE_MAX {
-                return Err(format!(
-                    "feature {k} is {size} bytes; a value may be at most {FEATURE_VALUE_MAX} bytes"
-                ));
-            }
-            // Ticket 992: a level's model and effort are what a session start would take.
-            if k == crate::team::LEVELS_KEY && !v.is_null() {
-                crate::team::check_levels(v, |kind, m, e| self.check_stored_model(kind, m, e))?;
-            }
-            if k == crate::team::WORKERS_KEY && !v.is_null() {
-                crate::team::check_workers(v)?; // ticket 1055
-            }
-            if k == crate::team::MEMORY_KEY && !v.is_null() {
-                crate::team::check_memory_settings(v)?;
-            }
-            // ORCH-2 K7: the depth fence. This save is the owner's alone: `check_agent` refuses it to a session (also its
-            // CLI), the browser roles and the remote list never forward this key.
-            if k == crate::caps::DEPTH_KEY {
-                crate::caps::check_depth(v)?;
-            }
-            if k == crate::home_lock::MODE_KEY {
-                crate::home_lock::check(v)?; // ticket 1002 lane 1
-            }
-            if k == crate::home_lock::CONNECTORS_OFF_KEY {
-                crate::home_lock::check_connectors_off(v)?;
-            }
-            // Ticket 456: an item that can run commands goes on only once the owner has read them.
-            if k == crate::extensions::ENABLED_KEY {
-                crate::extensions::check_enabled(
-                    &crate::extensions::enabled(self.settings.feature(k)),
-                    v,
-                    patch.extensions_confirmed.as_deref().unwrap_or_default(),
-                )?;
-            }
-            // Ticket 253: a shared path outside its project is refused here (and skipped at create).
-            if k == crate::worktree_shared::FEATURE && !v.is_null() {
-                crate::worktree_shared::check(v)?;
-            }
-        }
+        self.check_feature_patch(&patch)?;
         let path = self.home.join("settings.json");
+        let creating = !path.exists();
         let mut file = settings_file(&path)?;
+        self.seed_new_install_agent_default(&mut file, creating);
         let mut next = self.settings.clone();
         if let Some(v) = patch.lifetime {
             next.session_lifetime = v;
@@ -233,9 +189,122 @@ impl Sessions {
         }
         reply(&self.settings)
     }
-    fn after_settings_saved(&self, keep_awake_changed: bool) -> Result<(), String> {
+    fn check_feature_patch(&self, patch: &LifetimePatch) -> Result<(), String> {
+        // Ticket 250: every feature key and value is checked before anything is written.
+        for (k, v) in patch.features.iter().flatten() {
+            if !feature_key(k) {
+                return Err(format!(
+                    "invalid feature key {k:?}: expected dotted lowercase, like terminal.scrollback_lines"
+                ));
+            }
+            let size = serde_json::to_vec(v).map_err(|e| e.to_string())?.len();
+            if size > FEATURE_VALUE_MAX {
+                return Err(format!(
+                    "feature {k} is {size} bytes; a value may be at most {FEATURE_VALUE_MAX} bytes"
+                ));
+            }
+            // Ticket 992: a level's model and effort are what a session start would take.
+            if k == crate::team::LEVELS_KEY && !v.is_null() {
+                crate::team::check_levels(v, |kind, m, e| self.check_stored_model(kind, m, e))?;
+            }
+            if k == crate::team::WORKERS_KEY && !v.is_null() {
+                crate::team::check_workers(v)?; // ticket 1055
+            }
+            if k == crate::team::MEMORY_KEY && !v.is_null() {
+                crate::team::check_memory_settings(v)?;
+            }
+            // ORCH-2 K7: the depth fence. This save is the owner's alone: `check_agent` refuses it to a session (also its
+            // CLI), the browser roles and the remote list never forward this key.
+            if k == crate::caps::DEPTH_KEY {
+                crate::caps::check_depth(v)?;
+            }
+            if k == crate::home_lock::MODE_KEY {
+                crate::home_lock::check(v)?; // ticket 1002 lane 1
+            }
+            if k == crate::home_lock::CONNECTORS_OFF_KEY {
+                crate::home_lock::check_connectors_off(v)?;
+            }
+            if k == crate::browser::AGENT_DEFAULT_KEY {
+                crate::browser::check_agent_default(v)?;
+            }
+            // Ticket 456: an item that can run commands goes on only once the owner has read them.
+            if k == crate::extensions::ENABLED_KEY {
+                crate::extensions::check_enabled(
+                    &crate::extensions::enabled(self.settings.feature(k)),
+                    v,
+                    patch.extensions_confirmed.as_deref().unwrap_or_default(),
+                )?;
+            }
+            // Ticket 253: a shared path outside its project is refused here (and skipped at create).
+            if k == crate::worktree_shared::FEATURE && !v.is_null() {
+                crate::worktree_shared::check(v)?;
+            }
+        }
+        Ok(())
+    }
+    fn seed_new_install_agent_default(&self, file: &mut serde_json::Value, creating: bool) {
+        if !creating {
+            return;
+        }
+        let Some(val) = self
+            .settings
+            .features
+            .get(crate::browser::AGENT_DEFAULT_KEY)
+        else {
+            return;
+        };
+        let features = match file.get_mut("features") {
+            Some(serde_json::Value::Object(m)) => m,
+            _ => {
+                file["features"] = serde_json::json!({});
+                file["features"].as_object_mut().unwrap()
+            }
+        };
+        features
+            .entry(crate::browser::AGENT_DEFAULT_KEY.to_string())
+            .or_insert_with(|| val.clone());
+    }
+    pub(super) fn seal_agent_browser_answer(
+        &mut self,
+        id: &str,
+        answer: &queue::Answer,
+    ) -> Result<Option<Reply>, String> {
+        let Some(item) = self.queue.owner_decision(id) else {
+            return Ok(None);
+        };
+        if !matches!(item.owner, Some(queue::OwnerAsk::SealAgentBrowser)) {
+            return Ok(None);
+        }
+        let value = match answer {
+            queue::Answer::AllowOnce => crate::browser::AGENT_DEFAULT_SEALED,
+            queue::Answer::Deny | queue::Answer::DenyWith { .. } => {
+                crate::browser::AGENT_DEFAULT_BUILT_IN
+            }
+            _ => return Err("an owner item takes allow_once or deny".into()),
+        };
+        let features = [(
+            crate::browser::AGENT_DEFAULT_KEY.to_string(),
+            serde_json::Value::String(value.into()),
+        )];
+        self.quit_settings(LifetimePatch {
+            features: Some(features.into()),
+            ..Default::default()
+        })?;
+        self.queue.answer_owner(|i| i.id == id)?;
+        Ok(Some(Reply::Ack))
+    }
+    fn after_settings_saved(&mut self, keep_awake_changed: bool) -> Result<(), String> {
         if keep_awake_changed {
             crate::keep_awake::wake();
+        }
+        if self
+            .settings
+            .features
+            .contains_key(crate::browser::AGENT_DEFAULT_KEY)
+        {
+            let _ = self
+                .queue
+                .answer_owner(|i| matches!(i.owner, Some(queue::OwnerAsk::SealAgentBrowser)));
         }
         // Search past conversations turned off: its index goes once that is stored.
         if !crate::chat::recall::on(

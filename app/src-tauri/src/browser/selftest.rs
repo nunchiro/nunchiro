@@ -1,9 +1,9 @@
 //! Debug-only live WKWebView selftest driven by `scripts/browser-selftest.py`.
-use tauri::{
-    AppHandle, LogicalPosition, LogicalSize, Manager, WebviewUrl, webview::WebviewBuilder,
-};
+use tauri::{AppHandle, Manager};
 
-use super::{agent, back, forget, go, profile_clear, reload, remove_store, show, view};
+use super::{
+    agent, back, constructors, forget, go, profile_clear, reload, remove_store, show, view,
+};
 
 const RECT: (f64, f64, f64, f64) = (0.0, 0.0, 400.0, 300.0);
 
@@ -17,30 +17,8 @@ fn step(r: Result<(), String>, what: &str) {
     }
 }
 
-/// Opens a child webview configured with wry `incognito(true)` to verify non-persistent store isolation.
-fn open_incognito(app: &AppHandle, label: &str, url: &str) -> Result<tauri::Webview, String> {
-    let window = app.get_window("main").ok_or("The main window is gone")?;
-    let start = view::normalize(url)?;
-    let builder = WebviewBuilder::new(label, WebviewUrl::External(start))
-        .incognito(true)
-        .devtools(view::inspectable())
-        .on_navigation(|u| view::allowed(u).is_ok());
-    window
-        .add_child(
-            builder,
-            LogicalPosition::new(RECT.0, RECT.1),
-            LogicalSize::new(RECT.2, RECT.3),
-        )
-        .map_err(|e| e.to_string())
-}
-
-fn navigate(wv: &tauri::Webview, url: &str) -> Result<(), String> {
-    wv.navigate(view::normalize(url)?)
-        .map_err(|e| e.to_string())
-}
-
 /// Debug builds only: `NUNCHIRO_BROWSER_SELFTEST=<fixture base>` runs the isolation, IPC, forget and
-/// non-persistent store checks of `scripts/browser-selftest.py` against real WKWebViews.
+/// sealed-default store checks of `scripts/browser-selftest.py` against real WKWebViews.
 pub fn run(app: AppHandle) {
     let Ok(base) = std::env::var("NUNCHIRO_BROWSER_SELFTEST") else {
         return;
@@ -54,7 +32,7 @@ pub fn run(app: AppHandle) {
         if phase == "restart" {
             run_restart(&app, &base);
         } else if run_profiles(&app, &base) {
-            run_incognito_probe(&app, &base);
+            run_sealed_probe(&app, &base);
         }
         eprintln!("selftest done");
     });
@@ -152,11 +130,20 @@ fn run_nav_and_origin(app: &AppHandle, base: &str) {
     }
 }
 
-fn run_incognito_probe(app: &AppHandle, base: &str) {
+fn run_sealed_probe(app: &AppHandle, base: &str) {
     if std::env::var("NUNCHIRO_HOME").is_err() {
-        eprintln!(
-            "selftest incognito: NUNCHIRO_HOME must be set before touching the built-in store"
-        );
+        eprintln!("selftest sealed: NUNCHIRO_HOME must be set before touching the built-in store");
+        return;
+    }
+    let patch = serde_json::json!({"features": {
+        "browser.agent_default": "sealed",
+        "browser.profiles": {"default": view::BUILT_IN, "list": []},
+    }});
+    crate::core_call(serde_json::json!({"op": "quit_settings", "patch": patch}));
+    if !view::Profiles::read()
+        .is_ok_and(|p| p.agent_default == view::AgentDefault::Sealed && p.default == view::BUILT_IN)
+    {
+        eprintln!("selftest sealed: sealed default was not stored");
         return;
     }
     step(remove_store(app, view::BUILT_IN), "clean you");
@@ -171,46 +158,47 @@ fn run_incognito_probe(app: &AppHandle, base: &str) {
         "probe you",
     );
     wait(1500);
-    let s1 = match open_incognito(app, "st-incog-s1-1", &format!("{base}/probe?tag=S1_0")) {
-        Ok(v) => v,
-        Err(e) => {
-            eprintln!("selftest open S1: {e}");
-            return;
-        }
-    };
+    step(
+        show(app, "S1", &format!("{base}/probe?tag=S1_0"), RECT, None),
+        "show S1",
+    );
     wait(1500);
-    step(navigate(&s1, &format!("{base}/set?v=sealed-one")), "set S1");
+    step(go(app, "S1", &format!("{base}/set?v=sealed-one")), "set S1");
     wait(1500);
-    step(navigate(&s1, &format!("{base}/probe?tag=S1_1")), "probe S1");
+    step(go(app, "S1", &format!("{base}/probe?tag=S1_1")), "probe S1");
     wait(1500);
-    let s1_t2 = open_incognito(app, "st-incog-s1-2", &format!("{base}/probe?tag=S1_T2"));
+    let s1_t2 = view::normalize(&format!("{base}/probe?tag=S1_T2"))
+        .and_then(|u| agent::create(app, "S1", &agent::tab_label("S1", 2), u, None));
     wait(1500);
-    let s2 = open_incognito(app, "st-incog-s2-1", &format!("{base}/probe?tag=S2_0"));
+    step(
+        show(app, "S2", &format!("{base}/probe?tag=S2_0"), RECT, None),
+        "show S2",
+    );
     wait(1500);
-    step(agent::close_view(&s1), "close S1");
     if let Ok(v) = s1_t2 {
         step(agent::close_view(&v), "close S1 tab 2");
+    } else if let Err(e) = s1_t2 {
+        eprintln!("selftest open S1 tab 2: {e}");
     }
-    if let Ok(v) = s2 {
-        step(agent::close_view(&v), "close S2");
-    }
+    step(forget(app, "S1"), "forget S1");
+    step(forget(app, "S2"), "forget S2");
     wait(500);
-    if let Ok(s1_again) =
-        open_incognito(app, "st-incog-s1-1", &format!("{base}/probe?tag=S1_CLOSE"))
-    {
-        wait(1500);
-        step(
-            navigate(&s1_again, &format!("{base}/set?v=sealed-pre")),
-            "set S1 pre",
-        );
-        wait(1500);
-        step(
-            navigate(&s1_again, &format!("{base}/probe?tag=S1_PRE")),
-            "probe S1 pre",
-        );
-        wait(1500);
-        step(agent::close_view(&s1_again), "close S1 pre");
-    }
+    step(
+        show(app, "S1", &format!("{base}/probe?tag=S1_CLOSE"), RECT, None),
+        "reopen S1",
+    );
+    wait(1500);
+    step(
+        go(app, "S1", &format!("{base}/set?v=sealed-pre")),
+        "set S1 pre",
+    );
+    wait(1500);
+    step(
+        go(app, "S1", &format!("{base}/probe?tag=S1_PRE")),
+        "probe S1 pre",
+    );
+    wait(1500);
+    // Leave S1 open across app exit so restart verifies orphaned sealed-store cleanup.
     step(forget(app, agent::YOU), "forget you");
 }
 
@@ -219,14 +207,19 @@ fn run_restart(app: &AppHandle, base: &str) {
         eprintln!("selftest restart: NUNCHIRO_HOME must be set");
         return;
     }
-    if let Ok(s1) = open_incognito(
-        app,
-        "st-incog-s1-1",
-        &format!("{base}/probe?tag=S1_RESTART"),
-    ) {
-        wait(1500);
-        step(agent::close_view(&s1), "close S1 restart");
-    }
+    constructors::cleanup_sealed_stores_blocking(app);
+    step(
+        show(
+            app,
+            "S1",
+            &format!("{base}/probe?tag=S1_RESTART"),
+            RECT,
+            None,
+        ),
+        "show S1 restart",
+    );
+    wait(1500);
+    step(forget(app, "S1"), "forget S1 restart");
     step(
         show(
             app,

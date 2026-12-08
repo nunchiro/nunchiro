@@ -22,7 +22,7 @@ pub fn note_core_port(port: u16) {
     }
 }
 
-fn digest16(text: &str) -> [u8; 16] {
+pub(super) fn digest16(text: &str) -> [u8; 16] {
     let digest = Sha256::digest(text.as_bytes());
     let mut id = [0u8; 16];
     id.copy_from_slice(&digest[..16]);
@@ -31,6 +31,21 @@ fn digest16(text: &str) -> [u8; 16] {
 
 /// The profile every space uses until the user adds another; it cannot be removed, and an unknown id falls back to it.
 pub const BUILT_IN: &str = "default";
+
+/// Default isolation mode for agent browser spaces that do not pick a named profile (`browser.agent_default`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentDefault {
+    Sealed,
+    BuiltIn,
+}
+
+/// Which store constructor an agent space resolves to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ViewKind {
+    Sealed,
+    Bound(String),
+    LegacyShared,
+}
 
 /// 16-byte WKWebsiteDataStore identifier (macOS 14+), one per profile (A7). The built-in profile keeps the identifier the
 /// "you" store always had, so the logins already in that store survive; other ids hash under a prefix no space ever used.
@@ -280,6 +295,8 @@ fn profile_id(id: &str) -> bool {
 pub struct Profiles {
     /// The id a space without a pick uses; always one of `list`.
     pub default: String,
+    /// Whether unpicked agent spaces default to sealed or legacy shared built-in (`browser.agent_default`).
+    pub agent_default: AgentDefault,
     /// (id, name), the built-in profile first; an empty name shows as the window's word for the built-in profile.
     pub list: Vec<(String, String)>,
     picks: Vec<(String, String)>,
@@ -312,6 +329,13 @@ impl Profiles {
             .filter(|d| list.iter().any(|(id, _)| id == d))
             .unwrap_or(BUILT_IN)
             .to_string();
+        // Absent key (existing install before answering migration card) or explicit "built-in" stays BuiltIn;
+        // "sealed" and any invalid/tampered value fail closed to Sealed.
+        let agent_default = match f.get("browser.agent_default") {
+            None | Some(serde_json::Value::Null) => AgentDefault::BuiltIn,
+            Some(v) if v.as_str() == Some("built-in") => AgentDefault::BuiltIn,
+            _ => AgentDefault::Sealed,
+        };
         let picks = f["browser.space_profiles"]
             .as_array()
             .into_iter()
@@ -320,6 +344,7 @@ impl Profiles {
             .collect();
         Profiles {
             default,
+            agent_default,
             list,
             picks,
         }
@@ -347,6 +372,19 @@ impl Profiles {
                 .find(|(id, _)| id == p)
                 .map(|(id, _)| id.as_str())
                 .ok_or_else(|| PROFILE_GONE.to_string()),
+        }
+    }
+
+    /// Resolves an agent space into its explicit view kind: named profiles stay bound, removed profiles still error,
+    /// and the built-in default resolves to `Sealed` unless `browser.agent_default` is `"built-in"`.
+    pub fn resolve_agent(&self, picked: Option<&str>) -> Result<ViewKind, String> {
+        let profile = self.resolve(picked)?;
+        if profile != BUILT_IN {
+            return Ok(ViewKind::Bound(profile.to_string()));
+        }
+        match self.agent_default {
+            AgentDefault::Sealed => Ok(ViewKind::Sealed),
+            AgentDefault::BuiltIn => Ok(ViewKind::LegacyShared),
         }
     }
 

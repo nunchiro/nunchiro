@@ -9,8 +9,8 @@ Rust (cargo-nextest filter expression):
     a/tests.rs, a/tests/*.rs or a/b_tests.rs (a::tests::b::*, a::b_tests::*), not under a::b.
   - every integration test file (crates/*/tests/*.rs, `binary(<stem>)`) that names a changed module or its top-level
     module (the path as `a::b`, or in a `use` list after the crate name) or a `pub` item the diff's lines or hunk
-    headers touch. For the CLI crate, which has no library, the files that pass the module's name as a quoted
-    command word.
+    headers touch. For the CLI crate, which has no library, the test files that pass the module's name as a quoted
+    command word: its own, and the core crate's that run the CLI (`cli::path()`).
   - a changed integration test file: that binary. A changed file under a tests/ folder or any other file a Rust file
     names (its file name inside crates/, its path outside): the binaries and modules whose text names it.
   - a core change under src/api (requests and replies, which cross the socket): every CLI integration test.
@@ -18,8 +18,8 @@ Rust (cargo-nextest filter expression):
     .cargo/, scripts/nextest.toml, scripts/test.sh, a crate's build.rs, src/lib.rs or src/main.rs, a test helper
     module that more than 10 test files declare (counted, not listed) and what it declares, and a module or item that
     more than a third of the integration test files name (the text match cannot tell them apart).
-Window code: scripts/web-only.sh and scripts/docs-only.sh exit 0 means no Rust tests; the specs whose name or imports
-match a changed web/src folder (and the changed specs) are printed with the core-set entries among them, run with --web.
+Window code: scripts/web-only.sh and scripts/docs-only.sh exit 0 means no Rust tests; the specs whose name, imports, or
+quoted labels match a changed web/src folder or nearby i18n key (and the changed specs) are printed with the core-set entries among them, run with --web.
 scripts/check-app.sh --needed says when the app crate check applies; printed, run with --app.
 Scenario tests: the tests/scenario/test_*.py that name a changed path or file name (or import a changed helper).
 Blind spots: printed with every choice (BLIND below).
@@ -36,8 +36,12 @@ ITEM = re.compile(r"\bpub\s+(?:(?:async|const|unsafe|extern\s+\"C\")\s+)*(?:fn|s
 MOD_DECL = re.compile(r'(?:#\[path\s*=\s*"([^"]+)"\]\s*)?(?:pub(?:\([a-z]+\))?\s+)?mod\s+([a-z_0-9]+)\s*;')
 BLIND = ("not chosen: a test that reaches a changed module only through another module (no call graph); items a macro "
          "makes; behaviour that crosses the socket beyond src/api (a core change that breaks a CLI test in the other "
-         "crate); window specs that reach a changed file through another one; a Rust test that walks a folder (no "
-         "file name to match, e.g. web/src/widgets). The merge queue runs everything.")
+         "crate); window specs that reach a changed file through another one unless they hold a label the change sits "
+         "next to; a Rust test that walks a folder (no file name to match, e.g. web/src/widgets). The merge queue runs "
+         "everything.")
+LABEL_USE = re.compile(r"""\bt\(\s*['"]([\w.-]+)['"]""")
+LABEL_TEXT = re.compile(r"""^\s*['"]([\w.-]+)['"]\s*:\s*(['"])(.+?)\2\s*,?\s*$""")
+COMMON = 15  # a label more specs than this hold cannot tell them apart
 
 
 def git(*args, cwd=None):
@@ -145,9 +149,9 @@ def choose_rust(files, diffs, tree, say):
             mod = "::".join(segs)
             units.add((crate, segs[0]))
             why.append(f"{crate} {segs[0]}::: unit tests of {f} (module {mod})")
-            if crate == "nunchiro":  # the CLI crate has no library: its tests run the command
+            if crate == "nunchiro":  # the CLI crate has no library: its tests (and core CLI tests) run the command
                 for t in tree.naming(r'"%s"' % re.escape(segs[-1])):
-                    if t.startswith("crates/nunchiro/"):
+                    if t.startswith("crates/nunchiro/") or "cli::path()" in tree.text[t]:
                         binaries.add(stem(t))
                         why.append(f"binary({stem(t)}): runs the `{segs[-1]}` command ({f})")
                 continue
@@ -197,7 +201,46 @@ def choose_rust(files, diffs, tree, say):
     return " | ".join(f"({t})" if "&" in t else t for t in terms) or "none"
 
 
-def choose_web(files):
+def hunk_lines(diff):
+    """{path: changed lines and their context lines} of a unified diff."""
+    out, cur = {}, None
+    for line in diff.splitlines():
+        m = re.match(r"diff --git a/(.*) b/(.*)", line)
+        if m:
+            cur = m.group(2)
+            out[cur] = []
+        elif cur and line[:1] in "+- " and not line.startswith(("+++", "---")):
+            out[cur].append(line[1:])
+    return out
+
+
+def labels(files, diff, text, say):
+    """Specs that hold, as a quoted string, the English text of an i18n key on or next to a changed window line."""
+    english = {}
+    for p in sorted(Path("web/src/i18n/areas").glob("*.ts")) if Path("web/src/i18n/areas").is_dir() else []:
+        for line in p.read_text(errors="replace").splitlines():
+            m = LABEL_TEXT.match(line)
+            if m:
+                # First language wins (`en` comes first in every area file; never let later locales overwrite English).
+                english.setdefault(m.group(1), m.group(3))
+    near = hunk_lines(diff)
+    chosen = set()
+    for f in files:
+        if not f.startswith("web/src/"):
+            continue
+        for key in sorted({k for line in near.get(f, []) for k in LABEL_USE.findall(line)}):
+            label = english.get(key, "")
+            if len(label) < 6:
+                continue
+            hits = [s for s, t in text.items() if f"'{label}'" in t or f'"{label}"' in t]
+            if len(hits) > COMMON:
+                say(f"  label {label!r} ({key}): held by {len(hits)} specs, too common to choose by")
+                continue
+            chosen.update(hits)
+    return chosen
+
+
+def choose_web(files, diff="", say=print):
     specs = set()
     tests = sorted(Path("web/tests").glob("*.spec.ts")) if Path("web/tests").is_dir() else []
     text = {str(s): s.read_text(errors="replace") for s in tests}
@@ -215,6 +258,7 @@ def choose_web(files):
             for s, t in text.items():
                 if os.path.basename(f) in t or Path(f).stem in t:
                     specs.add(s)
+    specs |= labels(files, diff, text, say)
     core = []
     if specs and Path("web/tests/core-set.txt").is_file():
         for line in Path("web/tests/core-set.txt").read_text().splitlines():
@@ -299,7 +343,7 @@ def main():
     else:
         rust = choose_rust(files, file_diffs(diff), Tree(), say)
     print(f"nextest: {rust}")
-    specs, core = choose_web(files)
+    specs, core = choose_web(files, diff)
     print("web: " + (" ".join(specs) or "none"))
     for c in core:
         print(f"  core set: {c}")

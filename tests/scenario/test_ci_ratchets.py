@@ -730,6 +730,27 @@ class Wired(unittest.TestCase):
             self.assertTrue(self.gate({name: result for name in self.GATE_NEEDS if name.startswith("runner-")
                                        or name[-2:] in ("-2", "-3")}), result)
 
+    def test_only_the_macbook_rust_job_stops_at_its_first_failure(self):
+        import tomllib
+        mac = self.steps(self.job("rust-build"))[-2]
+        hosted = self.steps(self.job("rust-test"))[-1]
+        self.assertIn("\n          NEXTEST_PROFILE: mac", mac)
+        self.assertNotIn("NEXTEST_PROFILE", hosted)
+        conf = tomllib.loads((ROOT / "scripts/nextest.toml").read_text())
+        self.assertIs(conf["profile"]["mac"]["fail-fast"], True)
+        self.assertIs(conf["profile"]["default"]["fail-fast"], False)
+        self.assertEqual(conf["profile"]["mac"]["retries"], 0)
+        self.assertIn({"filter": "package(nunchiro-core) & binary(flow_control)", "test-group": "flow-control"},
+                      conf["profile"]["mac"]["overrides"])
+
+    def test_a_red_playwright_step_still_runs_cli_docs_and_the_scenario_suite(self):
+        steps = self.steps(self.job("web"))
+        for cmd in ("run: scripts/check-cli-docs.sh", "run: scripts/scenario-tests.sh"):
+            step = next(s for s in steps if s.startswith(cmd))
+            self.assertIn("\n        if: ${{ !cancelled() && steps.pw.outcome == 'success' }}", step, cmd)
+        done = next(s for s in steps if s.startswith("name: mac-done"))
+        self.assertNotIn("cancelled", done)
+
 
 class Ratchets(unittest.TestCase):
     def setUp(self):
@@ -849,6 +870,52 @@ class Ratchets(unittest.TestCase):
         self.put("web/src/-b.css", "b { color: #abc; }\n")
         self.commit("dash file")
         self.assertEqual(self.check()[0], 1)
+
+    def test_raw_literals_counts_every_kind_crlf_and_dash_file(self):
+        # Every counter kind (hex, col, fs, fsem, fsrem, rad, sh), CRLF line endings, selector '{', safe shadows,
+        # tokens.css skip, and a dash-prefixed filename all produce exact expected counts.
+        corpus = Path(tempfile.mkdtemp(prefix="raw-lit-corpus-"))
+        self.addCleanup(shutil.rmtree, corpus)
+        (corpus / "tokens.css").write_text(".t { color: #fff; font-size: 14px; }\n")
+        (corpus / "-b.css").write_text(".dash { color: #abc; }\n")
+        (corpus / "sample.css").write_bytes(
+            b"#skip-selector { \r\n"
+            b"  color: #123; background: #11223344;\r\n"
+            b"  border-color: rgba(1, 2, 3, 0.5); fill: HSL(10, 20%, 30%);\r\n"
+            b"  font-size: 0px; font-size: 13px; font-size: 1.2em; font-size: 0.9rem; font-size: 100%;\r\n"
+            b"  border-radius: 0px; border-top-left-radius: 4px;\r\n"
+            b"  box-shadow: none;\r\n"
+            b"  box-shadow: var(--elev-low);\r\n"
+            b"  box-shadow: 0 2px 4px rgba(0,0,0,0.2);\r\n"
+            b"}\r\n"
+        )
+        (corpus / "code.tsx").write_text(
+            "const s = { fontSize: 12, fontSize2: '1.5rem', borderRadius: 6, boxShadow: 'none' };\n"
+            "el.style.boxShadow = '0 1px 2px #000';\n"
+        )
+        # Lone-CR must not split lines (grep splits on LF only); symlinks and dangling symlinks are skipped like `find -type f`.
+        (corpus / "lonecr.css").write_bytes(b"a { color: #fff {\rfoo\nx { box-shadow: none\ry: 1 }\n")
+        os.symlink(corpus / "-b.css", corpus / "link.css")
+        os.symlink(corpus / "does-not-exist.css", corpus / "dangling.css")
+        r = subprocess.run(["sh", str(ROOT / "scripts/raw-literals.sh"), str(corpus)],
+                           capture_output=True, text=True, check=True)
+        got = [line for line in r.stdout.splitlines() if line]
+        self.assertEqual(got, [
+            "hex -b.css 1",
+            "hex code.tsx 1",
+            "fs code.tsx 1",
+            "rad code.tsx 1",
+            "sh code.tsx 2",
+            "hex lonecr.css 1",
+            "sh lonecr.css 1",
+            "hex sample.css 2",
+            "col sample.css 3",
+            "fs sample.css 1",
+            "fsem sample.css 1",
+            "fsrem sample.css 1",
+            "rad sample.css 1",
+            "sh sample.css 1",
+        ])
 
     def test_the_first_landing_runs_the_checkout_s_copy(self):
         # main before this gate has no ratchets.py at HEAD^: the step falls back to the checkout's copy

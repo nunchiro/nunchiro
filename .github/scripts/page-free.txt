@@ -9,3 +9,4 @@ i18n-remaining-catalogue.spec.ts
 i18n-chat-catalogue.spec.ts
 i18n-key-sets.spec.ts
 errors-core-reasons.spec.ts
+semantic-controls.spec.ts

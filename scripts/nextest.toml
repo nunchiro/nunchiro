@@ -14,6 +14,13 @@ path = "junit.xml"
 retries = 0
 fail-fast = false
 
+# The MacBook's merge-queue job (ci.yml `rust-mac`, NEXTEST_PROFILE=mac): its result only chooses where the Rust slot
+# runs, and any failure there runs the whole slot again on hosted runners, which list every failing test. So it stops
+# at its first failure (running tests finish) and hands over minutes sooner. Never used by a hosted job.
+[profile.mac]
+retries = 0
+fail-fast = true
+
 # nextest runs every test in its own process, so flow_control.rs's in-binary lock cannot keep its cores apart: each
 # pushes about 10 MB through a debug core, and side by side they starve each other's readers until the core drops a
 # window that stopped reading for its write timeout. One at a time, in both profiles.
@@ -25,5 +32,9 @@ filter = 'package(nunchiro-core) & binary(flow_control)'
 test-group = 'flow-control'
 
 [[profile.trial.overrides]]
+filter = 'package(nunchiro-core) & binary(flow_control)'
+test-group = 'flow-control'
+
+[[profile.mac.overrides]]
 filter = 'package(nunchiro-core) & binary(flow_control)'
 test-group = 'flow-control'

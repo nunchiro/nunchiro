@@ -11,19 +11,52 @@
 # function assembled from parts (`${fn}(...)`) is not seen; upgrade to a CSS/TS parse if either starts to matter.
 set -u
 src=${1:-$(cd "$(dirname "$0")/.." && pwd)/web/src}
-cd "$src" || exit 2
-find . -type f \( -name '*.css' -o -name '*.ts' -o -name '*.tsx' \) ! -path ./tokens.css | sed 's|^\./||' | LC_ALL=C sort | while read -r f; do
-  # a hex value follows ':', '(', ',', a space or a quote; a rule line ending in '{' is a selector, not a value
-  hex=$(grep -vE '\{[[:space:]]*$' -- "$f" | grep -oE "[:(,\` '\"]#([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b" | wc -l)
-  col=$(grep -oiE "(^|[^a-zA-Z0-9_-])(rgba?|hsla?)\(" -- "$f" | wc -l)
-  # a zero is no literal worth a token: only a non-zero px value (a bare number in TS) counts
-  # the unit of each font-size literal: CSS `font-size: 13px`, TS `fontSize: 12`, `fontSize: '1rem'` or `fontSize = '13px'`; a bare TS number is px
-  units=$(grep -oE "(font-size[[:space:]]*:|fontSize['\"]?[[:space:]]*[:=])[[:space:]]*['\"]?[0-9.]*[1-9][0-9.]*[a-z%]*" -- "$f" | sed -E 's/.*[0-9.]([a-z%]*)$/\1/; s/^$/px/')
-  fs=$(printf '%s' "$units" | grep -cx 'px')
-  fsem=$(printf '%s' "$units" | grep -cx 'em')
-  fsrem=$(printf '%s' "$units" | grep -cx 'rem')
-  rad=$(grep -oE "(border(-[a-z]+)*-radius[[:space:]]*:[^;}]*[1-9][0-9.]*px|borderRadius['\"]?[[:space:]]*[:=][[:space:]]*['\"]?[1-9])" -- "$f" | wc -l)
-  sh=$(grep -E "(box-shadow|boxShadow)['\"]?[[:space:]]*[:=]" -- "$f" | grep -vE "(box-shadow|boxShadow)['\"]?[[:space:]]*[:=][[:space:]]*['\"]?(none|var\(--[a-z-]+\))['\"]?[;,]?[[:space:]]*$" | wc -l)
-  for k in hex col fs fsem fsrem rad sh; do eval "n=\$((\$$k + 0))"; [ "$n" -gt 0 ] && echo "$k $f $n"; done
-done
-exit 0
+[ -d "$src" ] || exit 2
+exec python3 -I - "$src" <<'PY'
+import os, re, sys
+
+root = sys.argv[1]
+SP = r"[ \t\r\f\v]"
+HEX_SKIP = re.compile(r"\{" + SP + r"*$")
+HEX = re.compile(r"[:(,` '\"]#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b")
+COL = re.compile(r"(?:^|[^a-zA-Z0-9_-])(?:rgba?|hsla?)\(", re.IGNORECASE)
+FS = re.compile(r"(?:font-size" + SP + r"*:|fontSize['\"]?" + SP + r"*[:=])" + SP + r"*['\"]?[0-9.]*[1-9][0-9.]*([a-z%]*)")
+RAD = re.compile(r"(?:border(?:-[a-z]+)*-radius" + SP + r"*:[^;}]*[1-9][0-9.]*px|borderRadius['\"]?" + SP + r"*[:=]" + SP + r"*['\"]?[1-9])")
+SH_LINE = re.compile(r"(?:box-shadow|boxShadow)['\"]?" + SP + r"*[:=]")
+SH_OK = re.compile(r"(?:box-shadow|boxShadow)['\"]?" + SP + r"*[:=]" + SP + r"*['\"]?(?:none|var\(--[a-z-]+\))['\"]?[;,]?" + SP + r"*$")
+
+paths = []
+for dirpath, _, filenames in os.walk(root):
+    for fn in filenames:
+        if fn.endswith((".css", ".ts", ".tsx")):
+            full = os.path.join(dirpath, fn)
+            if os.path.islink(full) or not os.path.isfile(full):
+                continue
+            rel = os.path.relpath(full, root).replace(os.sep, "/")
+            if rel != "tokens.css":
+                paths.append(rel)
+paths.sort(key=os.fsencode)
+
+for rel in paths:
+    with open(os.path.join(root, rel), "r", encoding="utf-8", errors="surrogateescape", newline="") as fh:
+        # Match grep's line model: split on LF only (preserving CR on CRLF and lone-CR lines for SP matching).
+        lines = fh.read().split("\n")
+    hex_n = col_n = fs_n = fsem_n = fsrem_n = rad_n = sh_n = 0
+    for line in lines:
+        if not HEX_SKIP.search(line):
+            hex_n += len(HEX.findall(line))
+        col_n += len(COL.findall(line))
+        for unit in FS.findall(line):
+            if unit in ("", "px"):
+                fs_n += 1
+            elif unit == "em":
+                fsem_n += 1
+            elif unit == "rem":
+                fsrem_n += 1
+        rad_n += len(RAD.findall(line))
+        if SH_LINE.search(line) and not SH_OK.search(line):
+            sh_n += 1
+    for k, n in (("hex", hex_n), ("col", col_n), ("fs", fs_n), ("fsem", fsem_n), ("fsrem", fsrem_n), ("rad", rad_n), ("sh", sh_n)):
+        if n > 0:
+            print(f"{k} {rel} {n}")
+PY

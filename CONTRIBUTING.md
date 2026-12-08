@@ -18,7 +18,7 @@ review time is the limit: a small pull request with a clear reason gets in faste
   also need `scripts/check-app.sh`. From inside a Nunchiro session, run each check as `sh scripts/test.sh <command>`
   (for example `sh scripts/test.sh cargo nextest run --workspace`): a session's own `NUNCHIRO_` variables point at the
   real home, and the runner clears them and runs the check outside the session's process tree.
-- **Tests a change can break:** before you open or update a pull request, run `sh scripts/changed-tests.sh` (base
+- **Tests a change can break:** before you open or update a pull request, run `sh scripts/pre-pr.sh` (add `--web` when changing `web/src`) or `sh scripts/changed-tests.sh` (base
   `origin/main`; `--print` shows the choice without running). It lists what changed, which Rust tests, window specs and
   scenario tests it chose and why, runs them, and says what share of the Rust set it ran; the merge queue runs the rest.
   It runs the whole Rust set itself, and says so, when the change touches what every test depends on (Cargo files, the
@@ -43,11 +43,12 @@ review time is the limit: a small pull request with a clear reason gets in faste
   hooks manager; if you use one, chain `.githooks/pre-push` or set `core.hooksPath` locally). Setting `core.hooksPath`
   replaces default `.git/hooks/*` for this clone; in a linked worktree, plain `git config` writes the shared
   `.git/config`, and because `.githooks` is a relative path, each worktree runs its own checkout's hooks. You can also
-  run `git config core.hooksPath .githooks` manually. Before each push, `.githooks/pre-push` runs the CI ratchets
-  against the newest main (they only warn), and scans the commits being pushed for personal data (a personal path such
-  as `/Users/<name>`, a personal email address) and, when gitleaks is installed, for secrets; a hit or a failed
-  gitleaks run blocks the push, because a pushed commit is public at once. `scripts/check-personal-data.sh` explains
-  its rules; `git push --no-verify` skips the hook and CI scans the same.
+  run `git config core.hooksPath .githooks` manually. Before each push, `.githooks/pre-push` scans the commits being
+  pushed for personal data (a personal path such as `/Users/<name>`, a personal email address) and, when gitleaks is
+  installed, for secrets; a hit or a failed gitleaks run blocks the push, because a pushed commit is public at once.
+  Set `git config nunchiro.prePushRatchets true` to also run the advisory CI ratchets on push (otherwise `scripts/pre-pr.sh`
+  and CI's `lint` job run them). `scripts/check-personal-data.sh` explains its rules; `git push --no-verify` skips the
+  hook and CI scans the same.
 
 ## What happens next
 

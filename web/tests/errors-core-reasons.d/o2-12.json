@@ -1,0 +1,3 @@
+{
+  "a role cannot run a plain shell": "guard: a dispatch or request-shape guard: the window sends only fixed values, ids and ops it knows, so it does not trip"
+}

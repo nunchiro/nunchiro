@@ -25,6 +25,14 @@ Build a fast, local-first macOS workspace for running coding agents in parallel 
 - [ ] In-app signed update feed check and one-click restart install
 - [ ] Full localization coverage across all shipped locales (`en`, `ko`, `ja`, `zh-Hans`, `zh-Hant`, `es-419`, `fr`, `pt`)
 - [ ] Final pre-release polish and optional keybinding export/import
+- [ ] Sealed agent browser by default: agent browser spaces no longer start with your own logins (a one-time choice on existing installs, with a switch back)
 
-### M4: Mobile Companion (Later)
-- [ ] QR-paired remote gateway and native iOS companion app
+### M4: Mobile Companion (Later; phone web app first)
+- [ ] Phone web app over Tailscale HTTPS: watch and answer from a paired phone, per-device permissions, saved pages with a follow-up prompt, and opt-in alerts that carry no private content
+- [ ] Native iOS companion app, only if the web app proves not enough (access without Tailscale, unreliable alerts, or a need for native iOS features)
+
+### M5: Everyday-Life Bots and Mac App Control (Later)
+- [ ] Safety kernel for personal data: a bot that reads your mail or calendar cannot browse the open web, each bot can have its own browser profile, approval cards show exactly what will happen, and a payment ends with your own hand by default (a dedicated card with a limit set by its issuer is an advanced opt-in)
+- [ ] Bot templates with a one-card install, a bot designer, custom bot portraits, routines that skip a run when nothing changed, and saved pages for daily briefings
+- [ ] Calendar, Reminders, Notes and Shortcuts through a separate background helper that holds its own macOS permissions
+- [ ] Mac app control through a closed set of accessibility actions: an app allowlist, time-limited leases, a global stop key, and a live view of what the bot does

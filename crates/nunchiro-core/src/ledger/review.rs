@@ -482,6 +482,7 @@ fn record_review_seat(
             follows: None,
             briefed_by: Some(BriefBy::Core),
             keep_open: false,
+            caps: None,
         });
         t.updated = now;
         Ok(true)

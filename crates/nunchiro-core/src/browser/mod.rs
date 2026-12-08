@@ -5,7 +5,7 @@
 //! here opens a listener (A5) or touches grants (C2); there is no `eval` verb (owner answer Q1).
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, VecDeque},
     path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex, OnceLock},
     time::{Duration, Instant},
@@ -224,6 +224,45 @@ pub fn finish(home: &Path, id: u64, result: Result<serde_json::Value, String>) {
     b.wake.notify_all();
 }
 
+/// Checks whether a seat's `Reach` allows browser verbs when `life.reach` is `"on"`.
+pub fn check_reach(reach_enabled: bool, reach: crate::caps::Reach) -> Result<(), String> {
+    if reach_enabled && reach.web == crate::caps::WebReach::None {
+        return Err(crate::caps::Refusal::ReachDenied.to_string());
+    }
+    Ok(())
+}
+
+/// Reads `settings.json` `features` from `home`, failing closed to an empty map if missing or unreadable.
+fn settings_features(home: &Path) -> BTreeMap<String, serde_json::Value> {
+    crate::store::read_settings(&home.join("settings.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .and_then(|v| v.get("features").cloned())
+        .and_then(|f| serde_json::from_value(f).ok())
+        .unwrap_or_default()
+}
+
+/// Enforces `Reach` for a session's browser request when `life.reach` is `"on"`.
+fn check_space_reach(home: &Path, space: &str) -> Result<(), String> {
+    let features = settings_features(home);
+    if !crate::caps::reach_enabled(&features) {
+        return Ok(());
+    }
+    let reach = crate::store::load_all(home)
+        .ok()
+        .and_then(|(rows, ..)| rows.into_iter().find(|s| s.id == space))
+        .and_then(|s| s.reach)
+        .or_else(|| {
+            let ledger = crate::ledger::Ledger::open(home);
+            let task = ledger.of_seat(space)?;
+            let seat = task.seats.iter().find(|s| s.session == space)?;
+            let place = ledger.place(&task.place);
+            Some(crate::caps::of_seat_with_features(seat, &place, &features).reach)
+        })
+        .unwrap_or_default();
+    check_reach(true, reach)
+}
+
 fn is_browser(request: &Request) -> bool {
     matches!(
         request,
@@ -252,6 +291,7 @@ pub(crate) fn serve(
                 .into(),
         ),
         Request::Browser { verb } => caller().and_then(|space| {
+            check_space_reach(home, &space)?;
             run(home, &space, verb.clone(), VERB_WAIT).map(|result| Reply::Browser { result })
         }),
         Request::BrowserNext | Request::BrowserDone { .. } if !owner => {

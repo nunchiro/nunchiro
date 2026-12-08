@@ -1072,6 +1072,7 @@ fn start_hand_seat(
         follows: None,
         briefed_by: Some(BriefBy::Owner),
         keep_open: false,
+        caps: None,
     };
     Ok(HandTarget {
         new_lead: None,

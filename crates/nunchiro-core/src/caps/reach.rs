@@ -1,0 +1,364 @@
+//! Reach lattice for seat capabilities: private personal data, browser store isolation, and Mac app hands.
+use super::Refusal;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+
+/// Window-only `settings.json` `features` flag enabling Reach derivation and enforcement (`"off"` | `"on"`).
+pub const REACH_KEY: &str = "life.reach";
+
+const BUILT_IN_PROFILE: &str = "default";
+const OWNER_PROFILE: &str = "you";
+const PROFILE_ID_MAX: usize = 32;
+
+/// Fixed-size deterministic key for an owner-defined browser profile id (SHA-256 prefix), keeping `Reach` and `Caps`
+/// `Copy`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct ProfileKey(pub [u8; 8]);
+
+impl ProfileKey {
+    /// Deterministic 8-byte key derived from the SHA-256 digest of `id`.
+    pub fn from_id(id: &str) -> Self {
+        let digest = Sha256::digest(id.as_bytes());
+        let mut out = [0u8; 8];
+        out.copy_from_slice(&digest[..8]);
+        Self(out)
+    }
+}
+
+/// Which browser store a seat may use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub enum WebReach {
+    #[default]
+    None,
+    Sealed,
+    Named(ProfileKey),
+}
+
+/// Observable reach of a seat across private data, browser web stores, and allowlisted Mac apps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Reach {
+    pub private: bool,
+    pub web: WebReach,
+    pub hands: bool,
+}
+
+impl Reach {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Place-level and per-bot owner rules governing what `Reach` a seat may hold (R4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ReachCeiling {
+    /// True when the seat runs in Home (`Team::home()`).
+    pub is_home: bool,
+    /// Explicit owner project rule permitting `private` outside Home.
+    pub allow_private: bool,
+    /// Explicit owner project rule permitting `WebReach::Named(_)` outside Home.
+    pub allow_named_web: bool,
+    /// Explicit per-bot owner rule permitting `hands`.
+    pub allow_hands: bool,
+}
+
+impl ReachCeiling {
+    pub fn home() -> Self {
+        Self {
+            is_home: true,
+            ..Self::default()
+        }
+    }
+
+    pub fn may_private(&self) -> bool {
+        self.is_home || self.allow_private
+    }
+
+    pub fn may_named_web(&self) -> bool {
+        self.is_home || self.allow_named_web
+    }
+
+    pub fn may_hands(&self) -> bool {
+        self.allow_hands
+    }
+}
+
+/// What a start asks for in the Reach lattice. `Some(...)` is an explicit request; `None` is derived.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ReachAsk {
+    pub private: Option<bool>,
+    pub web: Option<WebReach>,
+    pub hands: Option<bool>,
+    pub binding: Option<ProfileKey>,
+    pub owner_mcp: Option<bool>,
+}
+
+impl ReachAsk {
+    /// An explicit request for an exact `Reach` value (used for in-session checks and explicit start requests).
+    pub fn exact(reach: Reach) -> Self {
+        Self {
+            private: Some(reach.private),
+            web: Some(reach.web),
+            hands: Some(reach.hands),
+            binding: None,
+            owner_mcp: Some(reach.private),
+        }
+    }
+}
+
+/// Partial order on `WebReach`: `None` is below everything; non-`None` requires exact equality.
+pub fn web_le(child: WebReach, parent: WebReach) -> bool {
+    child == WebReach::None || child == parent
+}
+
+/// Partial order on `Reach` (R2): component-wise monotonicity.
+pub fn reach_le(child: Reach, parent: Reach) -> bool {
+    (!child.private || parent.private)
+        && (!child.hands || parent.hands)
+        && web_le(child.web, parent.web)
+}
+
+/// True only when `life.reach` is explicitly `"on"`. Absent, `"off"`, or any other value reads as off.
+pub fn reach_enabled(features: &BTreeMap<String, Value>) -> bool {
+    features.get(REACH_KEY).and_then(Value::as_str) == Some("on")
+}
+
+/// Settings save check for `life.reach`: `null` (default `"off"`), `"off"`, or `"on"`. Refused fail-closed otherwise.
+pub(crate) fn check_reach_flag(value: &Value) -> Result<(), String> {
+    match value {
+        Value::Null => Ok(()),
+        Value::String(s) if matches!(s.as_str(), "off" | "on") => Ok(()),
+        _ => Err(format!("{REACH_KEY}: expected \"off\" or \"on\"")),
+    }
+}
+
+fn valid_named_profile_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= PROFILE_ID_MAX
+        && id != BUILT_IN_PROFILE
+        && id != OWNER_PROFILE
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// Resolves a seat's named browser profile binding from `settings.json` `features`, if any.
+pub fn seat_profile_binding(
+    features: &BTreeMap<String, Value>,
+    session_id: Option<&str>,
+    bot_id: Option<&str>,
+) -> Option<ProfileKey> {
+    let profiles = features.get("browser.profiles")?;
+    let known: Vec<&str> = profiles
+        .get("list")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row.get("id").and_then(Value::as_str))
+        .filter(|id| valid_named_profile_id(id))
+        .collect();
+    if known.is_empty() {
+        return None;
+    }
+    let is_known = |id: &str| valid_named_profile_id(id) && known.contains(&id);
+
+    if let Some(sid) = session_id
+        && let Some(pick) = features
+            .get("browser.space_profiles")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .rev()
+            .find_map(|row| {
+                let arr = row.as_array()?;
+                (arr.first()?.as_str()? == sid)
+                    .then(|| arr.get(1)?.as_str())
+                    .flatten()
+            })
+        && is_known(pick)
+    {
+        return Some(ProfileKey::from_id(pick));
+    }
+
+    if let Some(bid) = bot_id
+        && let Some(bound) = features
+            .get("browser.bot_profiles")
+            .and_then(Value::as_object)
+            .and_then(|map| map.get(bid))
+            .and_then(|entry| {
+                entry
+                    .as_str()
+                    .or_else(|| entry.get("profile").and_then(Value::as_str))
+                    .or_else(|| entry.get("profile_id").and_then(Value::as_str))
+            })
+        && is_known(bound)
+    {
+        return Some(ProfileKey::from_id(bound));
+    }
+
+    profiles
+        .get("default")
+        .and_then(Value::as_str)
+        .filter(|id| is_known(id))
+        .map(ProfileKey::from_id)
+}
+
+/// Monotonic Reach clamp enforcing R1–R4 and the legal default.
+pub fn clamp_reach(
+    parent: Option<Reach>,
+    ceiling: ReachCeiling,
+    ask: &ReachAsk,
+) -> Result<Reach, Refusal> {
+    // R3 (No Laundering): a private parent never spawns a Sealed open-web child, even when child.private == false.
+    if parent.is_some_and(|p| p.private) && ask.web == Some(WebReach::Sealed) {
+        return Err(Refusal::ReachConflict {
+            reason: "a private parent cannot start a sealed open-web child".into(),
+        });
+    }
+    // R1 (No Lethal Trifecta): explicit private + Sealed is always refused with `reach_conflict`.
+    if ask.private == Some(true) && ask.web == Some(WebReach::Sealed) {
+        return Err(Refusal::ReachConflict {
+            reason: "private reach conflicts with sealed open-web reach; bind a named browser profile or start a separate research seat".into(),
+        });
+    }
+    let private = resolve_private(parent, ceiling, ask)?;
+    let hands = resolve_hands(parent, ceiling, ask)?;
+    let web = resolve_web(parent, ceiling, ask, private)?;
+    Ok(Reach {
+        private,
+        web,
+        hands,
+    })
+}
+
+fn resolve_private(
+    parent: Option<Reach>,
+    ceiling: ReachCeiling,
+    ask: &ReachAsk,
+) -> Result<bool, Refusal> {
+    let place_private = ceiling.may_private();
+    match ask.private {
+        Some(true) => {
+            if parent.is_some_and(|p| !p.private) {
+                return Err(Refusal::Escalation {
+                    ceiling: "no private reach".into(),
+                    next: "no private reach".into(),
+                });
+            }
+            if !place_private {
+                return Err(Refusal::Escalation {
+                    ceiling: "no private reach in this place".into(),
+                    next: "run in Home or add an owner project rule".into(),
+                });
+            }
+            Ok(true)
+        }
+        Some(false) => Ok(false),
+        None => {
+            let owner_mcp = ask.owner_mcp.unwrap_or(false);
+            let parent_allows = parent.is_none_or(|p| p.private);
+            Ok(owner_mcp && place_private && parent_allows)
+        }
+    }
+}
+
+fn resolve_hands(
+    parent: Option<Reach>,
+    ceiling: ReachCeiling,
+    ask: &ReachAsk,
+) -> Result<bool, Refusal> {
+    match ask.hands {
+        Some(true) => {
+            if parent.is_some_and(|p| !p.hands) {
+                return Err(Refusal::Escalation {
+                    ceiling: "no hands reach".into(),
+                    next: "no hands reach".into(),
+                });
+            }
+            if !ceiling.may_hands() {
+                return Err(Refusal::Escalation {
+                    ceiling: "no hands rule for this bot".into(),
+                    next: "no hands reach".into(),
+                });
+            }
+            Ok(true)
+        }
+        Some(false) | None => Ok(false),
+    }
+}
+
+fn resolve_web(
+    parent: Option<Reach>,
+    ceiling: ReachCeiling,
+    ask: &ReachAsk,
+    private: bool,
+) -> Result<WebReach, Refusal> {
+    let may_named = ceiling.may_named_web();
+    if let Some(requested) = ask.web {
+        // R1 also catches derived private + explicit Sealed.
+        if private && requested == WebReach::Sealed {
+            return Err(Refusal::ReachConflict {
+                reason: "private reach conflicts with sealed open-web reach; bind a named browser profile or start a separate research seat".into(),
+            });
+        }
+        // R2: child web must be None or equal to parent's web.
+        if let Some(p) = parent
+            && !web_le(requested, p.web)
+        {
+            return Err(Refusal::Escalation {
+                ceiling: format!("web reach {}", web_name(p.web)),
+                next: format!("web reach {}", web_name(p.web)),
+            });
+        }
+        // R4: Named(p) requires Home or an explicit owner project rule.
+        if matches!(requested, WebReach::Named(_)) && !may_named {
+            return Err(Refusal::Escalation {
+                ceiling: "no named browser profile in this place".into(),
+                next: "run in Home or add an owner project rule".into(),
+            });
+        }
+        return Ok(requested);
+    }
+
+    // Legal default derivation (no start is bricked).
+    Ok(match parent {
+        Some(p) => match ask.binding {
+            Some(k) if web_le(WebReach::Named(k), p.web) && may_named => WebReach::Named(k),
+            Some(_) => WebReach::None,
+            None => match p.web {
+                WebReach::None => WebReach::None,
+                WebReach::Sealed if private || p.private => WebReach::None,
+                WebReach::Sealed => WebReach::Sealed,
+                WebReach::Named(k) if may_named => WebReach::Named(k),
+                WebReach::Named(_) => WebReach::None,
+            },
+        },
+        None => match ask.binding {
+            Some(k) if may_named => WebReach::Named(k),
+            Some(_) => WebReach::None,
+            None if private => WebReach::None,
+            None => WebReach::Sealed,
+        },
+    })
+}
+
+pub(crate) fn reach_summary(reach: Reach) -> String {
+    format!(
+        "reach(private={}, web={}, hands={})",
+        reach.private,
+        web_name(reach.web),
+        reach.hands
+    )
+}
+
+fn web_name(web: WebReach) -> &'static str {
+    match web {
+        WebReach::None => "none",
+        WebReach::Sealed => "sealed",
+        WebReach::Named(_) => "named",
+    }
+}

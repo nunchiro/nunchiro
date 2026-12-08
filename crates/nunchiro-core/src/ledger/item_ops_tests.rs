@@ -271,6 +271,7 @@ fn may_verdict_enforces_all_k5_invariants() {
         follows: follows.map(Into::into),
         briefed_by,
         keep_open: false,
+        caps: None,
     };
 
     let (mut task, _) = Ledger::open(&home)
@@ -380,6 +381,7 @@ fn item_ops_end_to_end_redaction_idempotency_stale_ask_custody_and_profile() {
                 follows: None,
                 briefed_by: Some(BriefBy::Owner),
                 keep_open: false,
+                caps: None,
             });
             t.seats.push(Seat {
                 session: s2.clone(),
@@ -395,6 +397,7 @@ fn item_ops_end_to_end_redaction_idempotency_stale_ask_custody_and_profile() {
                 follows: Some(s1.clone()),
                 briefed_by: Some(BriefBy::Owner),
                 keep_open: true,
+                caps: None,
             });
             Ok(true)
         })

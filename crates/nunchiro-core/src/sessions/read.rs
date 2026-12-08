@@ -247,6 +247,10 @@ impl Sessions {
         }
         Some(args)
     }
+    /// True when `life.reach` is explicitly set to `"on"` in settings features.
+    pub(crate) fn reach_enabled(&self) -> bool {
+        crate::caps::reach_enabled(&self.settings.features)
+    }
     /// The Home seat mode in Settings, as the owner set it (the most a seat of it may get).
     pub(crate) fn home_mode(&self) -> crate::home_lock::Mode {
         crate::home_lock::mode(self.settings.features.get(crate::home_lock::MODE_KEY))

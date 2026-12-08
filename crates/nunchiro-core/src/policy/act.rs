@@ -710,6 +710,7 @@ fn start_follows_locked(
         follows: Some(spec.p.old.clone()),
         briefed_by: Some(crate::ledger::BriefBy::Core),
         keep_open: false,
+        caps: None,
     };
     if let Err(e) = commit_follows_seat_with_live(ledger, &task.id, seat, &|id| {
         id != session.id && sessions.seat_now(id).live

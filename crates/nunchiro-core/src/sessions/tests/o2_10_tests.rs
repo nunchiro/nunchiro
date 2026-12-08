@@ -233,6 +233,7 @@ fn o2_10_failover_serve_refuses_unauthorized_account_and_raises_needs_you_when_n
                 follows: None,
                 briefed_by: None,
                 keep_open: false,
+                caps: None,
             });
             Ok(true)
         })
@@ -349,6 +350,7 @@ fn o2_10_breaker_crash_sync_opens_card_and_owner_resume_resets_it() {
         follows: follows.map(String::from),
         briefed_by: None,
         keep_open: false,
+        caps: None,
     };
     ledger
         .change_task_with_wakes(&task.id, |t, _| {

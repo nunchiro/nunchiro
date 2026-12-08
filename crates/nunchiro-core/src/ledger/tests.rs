@@ -940,6 +940,7 @@ fn a_task_with_no_package_prints_as_before() {
             follows: None,
             briefed_by: None,
             keep_open: false,
+            caps: None,
         }],
         told: vec![],
         review: Some(Review {
@@ -1876,6 +1877,7 @@ fn a_bot_never_reviews_its_own_task() {
         follows: None,
         briefed_by: None,
         keep_open: false,
+        caps: None,
     };
     let home = std::env::temp_dir().join(format!(
         "nunchiro-ownwork-{}",

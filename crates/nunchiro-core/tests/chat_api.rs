@@ -70,6 +70,7 @@ mod no_transcript {
             home_lock: false,
             no_mcp: false,
             read_only: false,
+            reach: None,
             home_mode: None,
             permission_mode: None,
             starting: false,

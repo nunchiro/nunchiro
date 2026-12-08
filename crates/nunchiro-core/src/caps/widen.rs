@@ -3,7 +3,7 @@
 //! (`agent_permission::capped_args`): a settings file or an allow list can set Claude's mode, a profile or a config
 //! override can set Codex's, and a mode flag above the resolved permission would start the agent above it.
 use super::bypass::{unquote, value};
-use super::rank;
+use super::{Reach, WebReach, rank};
 use crate::agent_permission::{CODEX_PERMISSION_KEYS, names_codex_key};
 use crate::api::{AgentKind, PermissionChoice};
 
@@ -23,6 +23,15 @@ const CLAUDE_WIDENING: [&str; 13] = [
     "--mcp-config",
     "--inherit-permission-mode",
     "--permission-prompts",
+];
+
+/// Claude flags that load external MCP servers, plugins, or settings capable of introducing private connectors.
+const CLAUDE_REACH_WIDENING: [&str; 5] = [
+    "--mcp-config",
+    "--settings",
+    "--setting-sources",
+    "--plugin-dir",
+    "--plugin-url",
 ];
 
 /// Codex long flags that pick a profile, override approvals/sandbox (dropping the core's ceiling args), or alter
@@ -54,6 +63,47 @@ pub fn names_widening(
             _ => args[i].clone(),
         })
     })
+}
+
+/// Checks caller arguments that could widen a seat's Reach (for example loading MCP servers or external settings into
+/// a non-private or sealed-web seat), regardless of permission level.
+pub fn names_reach_widening(kind: AgentKind, reach: Reach, args: &[String]) -> Option<String> {
+    if reach.private && reach.web != WebReach::Sealed {
+        return None;
+    }
+    (0..args.len()).find_map(|i| {
+        let took_next = reach_widens_at(kind, args, i)?;
+        Some(match args.get(i + 1) {
+            Some(next) if took_next => format!("{} {next}", args[i]),
+            _ => args[i].clone(),
+        })
+    })
+}
+
+fn reach_widens_at(kind: AgentKind, args: &[String], i: usize) -> Option<bool> {
+    let t = unquote(&args[i]);
+    let next = args.get(i + 1).map(|n| unquote(n));
+    let low = t.to_ascii_lowercase();
+    let flag = low.split('=').next().unwrap_or(&low);
+    match kind {
+        AgentKind::Claude => CLAUDE_REACH_WIDENING.contains(&flag).then_some(false),
+        AgentKind::Codex => {
+            if flag == "--profile" || (!low.starts_with("--") && low.starts_with("-p")) {
+                return Some(false);
+            }
+            if t.starts_with("-C") {
+                return None;
+            }
+            value(t, next, "--config", Some("-c")).and_then(|(v, took_next)| {
+                let key = unquote(v)
+                    .split_once('=')
+                    .map(|(k, _)| k.trim().trim_matches(['"', '\'']).to_ascii_lowercase())
+                    .unwrap_or_default();
+                (key.starts_with("mcp_servers") || key == "profile").then_some(took_next)
+            })
+        }
+        AgentKind::Acp | AgentKind::Shell => None,
+    }
 }
 
 /// Whether the argument at `i` widens, and whether it took the next word as its value.

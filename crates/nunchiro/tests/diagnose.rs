@@ -826,6 +826,7 @@ fn diagnose_features_drop_numbers() {
             "orch.seatbelt",
             "orch.close_guard",
             "orch.items",
+            "life.reach",
         ],
         "add a known id below when one ships"
     );

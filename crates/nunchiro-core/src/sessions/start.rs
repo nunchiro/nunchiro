@@ -195,6 +195,13 @@ impl Sessions {
         Ok(())
     }
     pub fn start(&mut self, launch: &Launch) -> Result<Session, String> {
+        self.start_with_parent(launch, None)
+    }
+    pub(super) fn start_with_parent(
+        &mut self,
+        launch: &Launch,
+        parent: Option<&str>,
+    ) -> Result<Session, String> {
         // Ticket 1122 B: a start served after the Stop (the window's, in the stop's wake) spawned a holder the stopped
         // core never stops; it outlived the core and wrote into the data folder.
         if self.stopped() {
@@ -226,11 +233,13 @@ impl Sessions {
                 "a Home seat starts only Claude sessions (they carry its lock)".into()
             });
         }
+        let reach = self.derive_start_reach(launch, parent)?;
         if launch.start.kind == AgentKind::Acp {
             // MF-2: an ACP resume takes its seats back too, so one writer per task holds across it as for Claude.
             self.resume_gate(&launch.start, &launch.project)?;
             let mut session = self.spawn_acp(launch)?; // V2-4a
             session.read_only |= self.record_launch_flags(&session.id, launch);
+            self.record_start_reach(&mut session, reach);
             return Ok(session);
         }
         if self.entries.values().filter(|e| e.pty.is_some()).count() >= 32 {
@@ -268,6 +277,7 @@ impl Sessions {
             launch.readonly_sandbox.as_ref(),
         )?;
         session.read_only |= self.record_launch_flags(&session.id, launch);
+        self.record_start_reach(&mut session, reach);
         if let Some(entry) = self.entries.get_mut(&session.id) {
             if let Some(Ok(key)) = &launch.checkout_key {
                 entry.checkout_key = Some(key.clone());
@@ -292,6 +302,85 @@ impl Sessions {
             return Ok(self.snapshot_session(&meta));
         }
         Ok(session)
+    }
+    /// Derives and clamps `Reach` on the start path when `life.reach` is `"on"`.
+    pub(crate) fn derive_start_reach(
+        &self,
+        launch: &Launch,
+        parent: Option<&str>,
+    ) -> Result<Option<crate::caps::Reach>, String> {
+        if !self.reach_enabled() || launch.start.kind == AgentKind::Shell {
+            return Ok(None);
+        }
+        let in_home = launch.home_lock || crate::home_lock::in_home(&self.home, &launch.cwd);
+        let reach_ceiling = if in_home {
+            crate::caps::ReachCeiling::home()
+        } else {
+            crate::caps::ReachCeiling::default()
+        };
+        let owner_mcp =
+            !launch.no_mcp && !launch.permission.iter().any(|a| a == "--strict-mcp-config");
+        let side = side_parent(&launch.start);
+        let parent_entry = parent
+            .or(side.as_deref())
+            .and_then(|id| self.entries.get(id))
+            .or_else(|| {
+                self.prior_runs(&launch.start, &launch.project)
+                    .into_iter()
+                    .find_map(|id| self.entries.get(&id).filter(|e| e.meta.reach.is_some()))
+            });
+        let parent_caps = match parent_entry {
+            Some(entry) => crate::caps::Caps {
+                depth: 1,
+                owner_mcp: !entry.meta.no_mcp,
+                reach: entry.meta.reach.unwrap_or_default(),
+                ..crate::caps::Caps::owner()
+            },
+            None => crate::caps::Caps::owner(),
+        };
+        let binding =
+            crate::caps::seat_profile_binding(&self.settings.features, Some(&launch.id), None);
+        let ask = crate::caps::CapsAsk {
+            owner_mcp: (!owner_mcp).then_some(false),
+            reach: Some(crate::caps::ReachAsk {
+                private: None,
+                web: None,
+                hands: Some(false),
+                binding,
+                owner_mcp: None,
+            }),
+            reach_ceiling,
+            ..crate::caps::CapsAsk::new(launch.start.kind)
+        };
+        let place = crate::ledger::Ledger::open(&self.home).place(&launch.project);
+        let caps = crate::caps::clamp(
+            &parent_caps,
+            &place,
+            &crate::caps::Limits { depth: 6 },
+            &ask,
+        )?;
+        if !launch.owner
+            && !launch.owner_terminal
+            && let Some(flag) =
+                crate::caps::names_reach_widening(launch.start.kind, caps.reach, &launch.start.args)
+        {
+            return Err(crate::caps::Refusal::Widening {
+                flag,
+                ceiling: crate::caps::reach_summary(caps.reach),
+            }
+            .to_string());
+        }
+        Ok(Some(caps.reach))
+    }
+    fn record_start_reach(&mut self, session: &mut Session, reach: Option<crate::caps::Reach>) {
+        let Some(reach) = reach else { return };
+        session.reach = Some(reach);
+        if let Some(entry) = self.entries.get_mut(&session.id) {
+            entry.meta.reach = Some(reach);
+            if let Err(e) = self.save() {
+                eprintln!("start {}: reach not saved: {e}", session.id);
+            }
+        }
     }
     fn reset_owner_breaker(&mut self, cwd: &Path) {
         let ledger = crate::ledger::Ledger::open(&self.home);

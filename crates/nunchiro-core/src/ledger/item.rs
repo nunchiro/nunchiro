@@ -715,6 +715,9 @@ pub struct Seat {
     /// Opt-out of auto-close when the seat was started with `--keep-open` (§2.4, §3.7).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub keep_open: bool,
+    /// Recorded capabilities for this seat; absent on older seats, and older `Caps` without `reach` default cleanly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caps: Option<crate::caps::Caps>,
 }
 
 /// What the user said to a seat directly, in the user's words (masked and cut by the caller).

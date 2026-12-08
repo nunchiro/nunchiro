@@ -243,6 +243,7 @@ impl Sessions {
             no_history: false,
             account_tab: false,
             home_lock: false, // ticket 1002: a failed start and an ACP session are never locked
+            reach: None,
             no_mcp: false,
             read_only: false, // a failed start runs nothing
             home_mode: None,
@@ -439,6 +440,7 @@ impl Sessions {
             no_history: false,
             account_tab: false,
             home_lock: false, // ticket 1002: a failed start and an ACP session are never locked
+            reach: None,
             no_mcp: false,
             read_only: launch.read_only, // R2-MF-2: kept across a core restart
             home_mode: None,

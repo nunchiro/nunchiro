@@ -1,6 +1,8 @@
 //! K3 step 5, inside a session: a mode change passes the same ceiling as the start (`sessions/model_mode.rs` for
 //! Claude's cycle, `acp/client.rs` for an ACP mode option), so a child cannot widen itself after it starts.
-use super::{Refusal, ceiling, meet, name, rank, resolve};
+use super::{
+    Reach, ReachAsk, ReachCeiling, Refusal, ceiling, clamp_reach, meet, name, rank, resolve,
+};
 use crate::api::PermissionChoice;
 
 fn above(ceiling: PermissionChoice) -> Refusal {
@@ -100,4 +102,13 @@ pub fn ran_choice(ran_mode: Option<&str>) -> PermissionChoice {
         Some("bypass permissions" | "full-access") => FullAccess,
         _ => Ask,
     }
+}
+
+/// In-session reach change check: passes through the same Reach clamp so a seat can never widen its reach in-session.
+pub fn check_reach_change(
+    current: Reach,
+    requested: Reach,
+    ceiling: ReachCeiling,
+) -> Result<Reach, Refusal> {
+    clamp_reach(Some(current), ceiling, &ReachAsk::exact(requested))
 }

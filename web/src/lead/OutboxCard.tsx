@@ -10,8 +10,9 @@ import type { Key } from '../i18n';
 import type { Answer } from '../queue/answer';
 import { age } from '../tree';
 import type { OnAnswer, T } from '../tree/DecisionLine';
-import type { Decision, OutboxEffect, OutboxLine } from '../types';
+import type { Decision } from '../types';
 import { Avatar, hue } from './LeadHead';
+import { formatMoney, HELPER_OPS, helperTitle, isBodyLine, reversibleLabel, shouldSuppressApproveKey } from './outboxModel';
 import '../notes/notes.css';
 import './lead.css';
 import './outbox.css';
@@ -21,8 +22,6 @@ const UNDO_MS = 10_000; // outbox.rs UNDO_MS
 // Shown in this order; the core refuses any other key (outbox.rs `check`). Bodies go in the text block.
 const FIELDS = ['from', 'to', 'cc', 'bcc', 'replyTo', 'subject', 'summary', 'startTime', 'endTime', 'timeZone', 'location', 'calendarId', 'replyThreadId'];
 const BODIES = ['body', 'description'];
-const HELPER_OPS = new Set(['calendar_create', 'calendar_move', 'reminder_add', 'reminder_complete', 'shortcut_run']);
-const BODY_LABELS = new Set(['Body', 'Description', 'Notes', 'Input']);
 const opOf = (tool: string) => tool.split('__').pop() ?? tool;
 const list = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
 type File = { path: string; text?: string; target?: string; draft?: boolean };
@@ -30,24 +29,6 @@ type File = { path: string; text?: string; target?: string; draft?: boolean };
 // read it, the program's too (it must be text). Files the program opens by itself are not on it, and the card says so.
 // No Open by hand.
 const files = (v: unknown): File[] => (Array.isArray(v) ? v.filter((f): f is File => typeof f?.path === 'string' && typeof f.text === 'string') : []);
-
-const helperTitle = (op: string, a: Record<string, unknown>, t: T): string => {
-  if (op === 'calendar_create') return t('outbox.card.titleEvent', { subject: plain(String(a.summary ?? '')) });
-  if (op === 'calendar_move') return t('outbox.card.titleCalendarMove', { subject: plain(String(a.summary ?? a.eventId ?? '')) });
-  if (op === 'reminder_add') return t('outbox.card.titleReminderAdd', { title: plain(String(a.title ?? '')) });
-  if (op === 'reminder_complete') return t('outbox.card.titleReminderComplete', { title: plain(String(a.title ?? a.reminderId ?? '')) });
-  return t('outbox.card.titleShortcutRun', { name: plain(String(a.name ?? '')) });
-};
-
-const formatMoney = ([minor, currency]: [number, string]): string => `${(minor / 100).toFixed(2)} ${plain(currency)}`;
-
-const reversibleLabel = (effect: OutboxEffect, t: T): { text: string; warn: boolean } => {
-  if (effect.reversible === 'Yes') return { text: t('outbox.effect.reversibleYes'), warn: false };
-  if (effect.reversible === 'No') return { text: t('outbox.effect.reversibleNo'), warn: true };
-  return { text: t('outbox.effect.reversibleUndo', { n: effect.reversible.Undo }), warn: false };
-};
-
-const isBodyLine = (line: OutboxLine) => line.value.includes('\n') || BODY_LABELS.has(line.label);
 
 export function OutboxCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer; t: T }) {
   const ask = d.owner?.type === 'outward' ? d.owner : null;
@@ -220,7 +201,17 @@ export function OutboxCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer
           </>
         ) : (
           <>
-            <button type="button" className="b y" data-act="send-outbox" aria-label={`${t(actionKey)} · ${title}`} disabled={busy} onClick={() => void send({ type: 'allow_once' })}>
+            <button
+              type="button"
+              className="b y"
+              data-act="send-outbox"
+              aria-label={`${t(actionKey)} · ${title}`}
+              disabled={busy}
+              onKeyDown={(e) => {
+                if (shouldSuppressApproveKey(ask.effect, e.key)) e.preventDefault();
+              }}
+              onClick={() => void send({ type: 'allow_once' })}
+            >
               {t(actionKey)}
             </button>
             {!command && !helper && (

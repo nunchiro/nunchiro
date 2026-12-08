@@ -7,13 +7,12 @@
   "effect is not pending": "internal: durable effect state machine runs inside core dispatch and recovery; no window request calls it directly",
   "effect permit expired": "internal: durable effect state machine runs inside core dispatch and recovery; no window request calls it directly",
   "effect is not in its undo window": "internal: durable effect state machine runs inside core dispatch and recovery; no window request calls it directly",
-  "effect undo window has closed": "internal: durable effect state machine runs inside core dispatch and recovery; no window request calls it directly",
   "effect is no longer live": "internal: durable effect state machine runs inside core dispatch and recovery; no window request calls it directly",
   "effect is not ready for dispatch": "internal: durable effect state machine runs inside core dispatch and recovery; no window request calls it directly",
   "effect permit expired before dispatch": "internal: durable effect state machine runs inside core dispatch and recovery; no window request calls it directly",
   "effect binding hash mismatch": "internal: durable effect state machine runs inside core dispatch and recovery; no window request calls it directly",
   "effect epoch mismatch": "internal: durable effect state machine runs inside core dispatch and recovery; no window request calls it directly",
-  "resource is blocked by an unreconciled unknown effect": "internal: durable effect state machine runs inside core dispatch and recovery; no window request calls it directly",
+  "resource is blocked by an in-flight or unreconciled effect": "internal: durable effect state machine runs inside core dispatch and recovery; no window request calls it directly",
   "effect is not an unreconciled unknown record": "internal: durable effect state machine runs inside core dispatch and recovery; no window request calls it directly",
   "effect is not executing": "internal: durable effect state machine runs inside core dispatch and recovery; no window request calls it directly",
   "effect record not found": "internal: durable effect state machine runs inside core dispatch and recovery; no window request calls it directly",
@@ -23,5 +22,7 @@
   "`{}` must not be empty": "agent: Outbox card validation runs when staging an outward call from a seat; no window request calls it directly",
   "`{}` must be a 64-character lowercase SHA-256 hex digest": "agent: Outbox card validation runs when staging an outward call from a seat; no window request calls it directly",
   "{} is not an Outbox helper call": "agent: Outbox card validation runs when staging an outward call from a seat; no window request calls it directly",
-  "a helper card has no Open by hand: Approve runs it, Discard drops it": "guard: OutboxCard hides the Open by hand button on helper cards, so a window answer never sends choose 1"
+  "a helper card has no Open by hand: Approve runs it, Discard drops it": "guard: OutboxCard hides the Open by hand button on helper cards, so a window answer never sends choose 1",
+  "this Outbox card has expired: nothing was approved": "guard: Outbox cards expire on the 1 s core tick before the window shows them; this fail-closed check catches sleep/wake races",
+  "this card's display fields do not match its call: nothing was approved": "guard: the core populates display lines and effect from checked arguments at stage time; this rejects tampered persisted cards"
 }

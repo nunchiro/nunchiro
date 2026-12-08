@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 pub const EFFECTS_VERSION: u64 = 1;
 pub const EFFECTS_FILE: &str = "outbox-effects.json";
+pub const MAX_TERMINAL_RECORDS: usize = 512;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EffectState {
@@ -66,7 +67,7 @@ pub struct EffectStore {
 }
 
 impl EffectStore {
-    pub fn open(home: &Path) -> Result<Self, String> {
+    fn open(home: &Path) -> Result<Self, String> {
         let path = home.join(EFFECTS_FILE);
         let bytes = match crate::store::read_regular(&path) {
             Ok(bytes) => bytes,
@@ -118,10 +119,12 @@ impl EffectStore {
                 | EffectState::Unknown { .. } => {}
             }
         }
-        if now_ms > store.last_wall_ms {
+        if store.last_wall_ms != now_ms {
             store.last_wall_ms = now_ms;
+            changed = true;
         }
         if changed {
+            store.prune_terminal();
             store.save()?;
         }
         Ok(store)
@@ -196,12 +199,9 @@ impl EffectStore {
     pub fn undo(&mut self, id: &str, now_ms: u64) -> Result<(), String> {
         self.check_clock(now_ms)?;
         let idx = self.index_of(id)?;
-        let EffectState::UndoWindow { undo_until, .. } = self.records[idx].state else {
+        let EffectState::UndoWindow { .. } = self.records[idx].state else {
             return Err("effect is not in its undo window".into());
         };
-        if now_ms >= undo_until {
-            return Err("effect undo window has closed".into());
-        }
         let prev_records = self.records.clone();
         let prev_wall = self.last_wall_ms;
         self.records[idx].state = EffectState::Refused {
@@ -311,24 +311,24 @@ impl EffectStore {
         }
         let resource = self.records[idx].resource.clone();
         if self.resource_blocked(&resource) {
-            return Err("resource is blocked by an unreconciled unknown effect".into());
+            return Err("resource is blocked by an in-flight or unreconciled effect".into());
         }
+        let permit = DispatchPermit {
+            id: self.records[idx].id.clone(),
+            resource,
+            op: self.records[idx].op.clone(),
+            args_hash: self.records[idx].args_hash.clone(),
+            binding_hash: self.records[idx].binding_hash.clone(),
+            epoch: self.records[idx].epoch,
+            started_at: now_ms,
+        };
         let prev_records = self.records.clone();
         let prev_wall = self.last_wall_ms;
         self.records[idx].state = EffectState::Executing { started_at: now_ms };
         self.last_wall_ms = now_ms;
         // Persist Executing before returning DispatchPermit; never dispatch if disk write fails.
         self.save_or_rollback(prev_records, prev_wall)?;
-        let rec = &self.records[idx];
-        Ok(DispatchPermit {
-            id: rec.id.clone(),
-            resource: rec.resource.clone(),
-            op: rec.op.clone(),
-            args_hash: rec.args_hash.clone(),
-            binding_hash: rec.binding_hash.clone(),
-            epoch: rec.epoch,
-            started_at: now_ms,
-        })
+        Ok(permit)
     }
 
     pub fn finish_applied(&mut self, id: &str, now_ms: u64) -> Result<(), String> {
@@ -379,20 +379,18 @@ impl EffectStore {
         outcome: ReconcileOutcome,
         now_ms: u64,
     ) -> Result<(), String> {
+        let idx = self.index_of(id)?;
+        if !matches!(self.records[idx].state, EffectState::Unknown { .. })
+            || self.records[idx].reconciled
+        {
+            return Err("effect is not an unreconciled unknown record".into());
+        }
         let prev_records = self.records.clone();
         let prev_wall = self.last_wall_ms;
         if now_ms < self.last_wall_ms {
             self.expire_live_on_clock_back(now_ms);
         } else {
             self.last_wall_ms = now_ms;
-        }
-        let idx = self.index_of(id)?;
-        if !matches!(self.records[idx].state, EffectState::Unknown { .. })
-            || self.records[idx].reconciled
-        {
-            self.records = prev_records;
-            self.last_wall_ms = prev_wall;
-            return Err("effect is not an unreconciled unknown record".into());
         }
         self.records[idx].reconciled = true;
         self.records[idx].state = match outcome {
@@ -418,8 +416,8 @@ impl EffectStore {
     pub fn resource_blocked(&self, resource: &str) -> bool {
         self.records.iter().any(|r| {
             r.resource == resource
-                && matches!(r.state, EffectState::Unknown { .. })
-                && !r.reconciled
+                && (matches!(r.state, EffectState::Executing { .. })
+                    || (matches!(r.state, EffectState::Unknown { .. }) && !r.reconciled))
         })
     }
 
@@ -428,18 +426,16 @@ impl EffectStore {
     }
 
     fn finish_executing(&mut self, id: &str, now_ms: u64, next: EffectState) -> Result<(), String> {
+        let idx = self.index_of(id)?;
+        if !matches!(self.records[idx].state, EffectState::Executing { .. }) {
+            return Err("effect is not executing".into());
+        }
         let prev_records = self.records.clone();
         let prev_wall = self.last_wall_ms;
         if now_ms < self.last_wall_ms {
             self.expire_live_on_clock_back(now_ms);
         } else {
             self.last_wall_ms = now_ms;
-        }
-        let idx = self.index_of(id)?;
-        if !matches!(self.records[idx].state, EffectState::Executing { .. }) {
-            self.records = prev_records;
-            self.last_wall_ms = prev_wall;
-            return Err("effect is not executing".into());
         }
         self.records[idx].state = next;
         self.records[idx].reconciled = false;
@@ -484,13 +480,41 @@ impl EffectStore {
         expired
     }
 
+    fn prune_terminal(&mut self) {
+        let mut terminal: Vec<(u64, usize)> =
+            self.records
+                .iter()
+                .enumerate()
+                .filter_map(|(idx, r)| match r.state {
+                    EffectState::Applied { finished_at }
+                    | EffectState::Refused { finished_at, .. } => Some((finished_at, idx)),
+                    _ => None,
+                })
+                .collect();
+        if terminal.len() <= MAX_TERMINAL_RECORDS {
+            return;
+        }
+        let drop_count = terminal.len() - MAX_TERMINAL_RECORDS;
+        terminal.sort_unstable();
+        let mut drop_flags = vec![false; self.records.len()];
+        for &(_, idx) in &terminal[..drop_count] {
+            drop_flags[idx] = true;
+        }
+        let mut i = 0;
+        self.records.retain(|_| {
+            let keep = !drop_flags[i];
+            i += 1;
+            keep
+        });
+    }
+
     fn save(&self) -> Result<(), String> {
         let disk = Disk {
             version: EFFECTS_VERSION,
             last_wall_ms: self.last_wall_ms,
             records: self.records.clone(),
         };
-        let bytes = serde_json::to_vec_pretty(&disk).map_err(|e| e.to_string())?;
+        let bytes = serde_json::to_vec(&disk).map_err(|e| e.to_string())?;
         crate::store::write_capped(&self.path, &bytes, crate::store::READ_MAX)
     }
 
@@ -499,6 +523,7 @@ impl EffectStore {
         prev_records: Vec<EffectRecord>,
         prev_wall: u64,
     ) -> Result<(), String> {
+        self.prune_terminal();
         if let Err(e) = self.save() {
             self.records = prev_records;
             self.last_wall_ms = prev_wall;
@@ -1020,6 +1045,337 @@ mod tests {
                 reason: "reconciled_refused".into(),
             }
         );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn effect_fsm_late_undo_before_tick_succeeds() {
+        let home = temp_home("late-undo");
+        let t0 = 15_000_000;
+        let mut store = EffectStore::open(&home).unwrap();
+        store
+            .stage(
+                "eff-late".into(),
+                "calendar:work".into(),
+                "calendar_create".into(),
+                "args-late".into(),
+                "bind-late".into(),
+                1,
+                t0,
+            )
+            .unwrap();
+        store.approve("eff-late", t0 + 10).unwrap();
+        // Undo arrives after undo_until, before tick() advances the record to Ready.
+        let t_late = t0 + 10 + UNDO_MS + 5_000;
+        store.undo("eff-late", t_late).unwrap();
+        assert_eq!(
+            store.get("eff-late").unwrap().state,
+            EffectState::Refused {
+                finished_at: t_late,
+                reason: "undone".into(),
+            }
+        );
+        // Subsequent tick must not turn it into Ready, and reload preserves Refused.
+        store.tick(t_late + 1_000).unwrap();
+        let reloaded = EffectStore::open(&home).unwrap();
+        assert_eq!(
+            reloaded.get("eff-late").unwrap().state,
+            EffectState::Refused {
+                finished_at: t_late,
+                reason: "undone".into(),
+            }
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn effect_fsm_missing_id_does_not_mutate_memory_or_disk() {
+        let home = temp_home("missing-id");
+        let t0 = 20_000_000;
+        let mut store = EffectStore::open(&home).unwrap();
+        store
+            .stage(
+                "live-1".into(),
+                "calendar:work".into(),
+                "calendar_create".into(),
+                "args-1".into(),
+                "bind-1".into(),
+                1,
+                t0,
+            )
+            .unwrap();
+        let disk_before = std::fs::read(home.join(EFFECTS_FILE)).unwrap();
+        let mem_before = store.records().to_vec();
+
+        // Missing ID with forward and backward timestamps must not mutate in-memory or disk state.
+        assert!(
+            store
+                .reconcile_unknown("missing", ReconcileOutcome::Applied, t0 + 5_000)
+                .is_err()
+        );
+        assert!(
+            store
+                .reconcile_unknown("missing", ReconcileOutcome::Refused, t0 - 5_000)
+                .is_err()
+        );
+        assert!(store.finish_applied("missing", t0 + 5_000).is_err());
+        assert!(store.finish_refused("missing", t0 - 5_000, "err").is_err());
+        assert!(
+            store
+                .finish_unknown("missing", t0 - 5_000, "timeout")
+                .is_err()
+        );
+
+        assert_eq!(store.last_wall_ms(), t0);
+        assert_eq!(store.records(), mem_before.as_slice());
+        assert_eq!(std::fs::read(home.join(EFFECTS_FILE)).unwrap(), disk_before);
+        let reloaded = EffectStore::open(&home).unwrap();
+        assert_eq!(reloaded.last_wall_ms(), t0);
+        assert_eq!(reloaded.records(), mem_before.as_slice());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn effect_fsm_prunes_oldest_terminal_records_and_uses_compact_json() {
+        let home = temp_home("prune");
+        let mut now = 30_000_000u64;
+        let mut store = EffectStore::open(&home).unwrap();
+
+        // Keep one record in each non-terminal state (different resources).
+        store
+            .stage(
+                "keep-unknown".into(),
+                "calendar:unk".into(),
+                "calendar_create".into(),
+                "a".into(),
+                "b".into(),
+                1,
+                now,
+            )
+            .unwrap();
+        now += 1;
+        store.approve("keep-unknown", now).unwrap();
+        now += UNDO_MS;
+        store.tick(now).unwrap();
+        now += 1;
+        store
+            .claim_for_dispatch("keep-unknown", "b", 1, now)
+            .unwrap();
+        now += 1;
+        store
+            .finish_unknown("keep-unknown", now, "timeout")
+            .unwrap();
+
+        now += 1;
+        store
+            .stage(
+                "keep-exec".into(),
+                "calendar:exec".into(),
+                "calendar_create".into(),
+                "a".into(),
+                "b".into(),
+                1,
+                now,
+            )
+            .unwrap();
+        now += 1;
+        store.approve("keep-exec", now).unwrap();
+        now += UNDO_MS;
+        store.tick(now).unwrap();
+        now += 1;
+        store.claim_for_dispatch("keep-exec", "b", 1, now).unwrap();
+
+        now += 1;
+        store
+            .stage(
+                "keep-ready".into(),
+                "calendar:ready".into(),
+                "calendar_create".into(),
+                "a".into(),
+                "b".into(),
+                1,
+                now,
+            )
+            .unwrap();
+        now += 1;
+        store.approve("keep-ready", now).unwrap();
+        now += UNDO_MS;
+        store.tick(now).unwrap();
+
+        now += 1;
+        store
+            .stage(
+                "keep-undo".into(),
+                "calendar:undo".into(),
+                "calendar_create".into(),
+                "a".into(),
+                "b".into(),
+                1,
+                now,
+            )
+            .unwrap();
+        now += 1;
+        store.approve("keep-undo", now).unwrap();
+
+        now += 1;
+        store
+            .stage(
+                "keep-pending".into(),
+                "calendar:pending".into(),
+                "calendar_create".into(),
+                "a".into(),
+                "b".into(),
+                1,
+                now,
+            )
+            .unwrap();
+
+        // Create MAX_TERMINAL_RECORDS + 20 terminal records.
+        let total_terminal = MAX_TERMINAL_RECORDS + 20;
+        for i in 0..total_terminal {
+            now += 1;
+            let id = format!("term-{i:04}");
+            store
+                .stage(
+                    id.clone(),
+                    "reminders:bulk".into(),
+                    "reminder_add".into(),
+                    "a".into(),
+                    "b".into(),
+                    1,
+                    now,
+                )
+                .unwrap();
+            now += 1;
+            store.refuse(&id, now, "bulk").unwrap();
+        }
+
+        let reloaded = EffectStore::open(&home).unwrap();
+        let terminal_count = reloaded
+            .records()
+            .iter()
+            .filter(|r| {
+                matches!(
+                    r.state,
+                    EffectState::Applied { .. } | EffectState::Refused { .. }
+                )
+            })
+            .count();
+        assert_eq!(terminal_count, MAX_TERMINAL_RECORDS);
+        // Oldest 20 terminal records were dropped; newest kept.
+        assert!(reloaded.get("term-0000").is_none());
+        assert!(reloaded.get("term-0019").is_none());
+        assert!(reloaded.get("term-0020").is_some());
+        assert!(
+            reloaded
+                .get(&format!("term-{:04}", total_terminal - 1))
+                .is_some()
+        );
+        // All live and Unknown records remain intact.
+        for id in [
+            "keep-unknown",
+            "keep-exec",
+            "keep-ready",
+            "keep-undo",
+            "keep-pending",
+        ] {
+            assert!(reloaded.get(id).is_some(), "{id} must never be pruned");
+        }
+        // Compact JSON stays well below store::READ_MAX and has no pretty-print newlines.
+        let raw = std::fs::read(home.join(EFFECTS_FILE)).unwrap();
+        assert!(!raw.contains(&b'\n'), "effect store must be compact JSON");
+        assert!((raw.len() as u64) < crate::store::READ_MAX / 2);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn effect_fsm_restart_with_backward_clock_resets_wall_and_allows_new_stage() {
+        let home = temp_home("restart-clock-back");
+        let t0 = 50_000_000;
+        let mut store = EffectStore::open(&home).unwrap();
+        store
+            .stage(
+                "pre-restart".into(),
+                "calendar:work".into(),
+                "calendar_create".into(),
+                "a1".into(),
+                "b1".into(),
+                1,
+                t0,
+            )
+            .unwrap();
+        assert_eq!(store.last_wall_ms(), t0);
+
+        // Clock jumped backward across restart.
+        let t_boot = t0 - 120_000;
+        let mut recovered = EffectStore::recover_after_restart(&home, t_boot).unwrap();
+        assert_eq!(recovered.last_wall_ms(), t_boot);
+        assert_eq!(
+            recovered.get("pre-restart").unwrap().state,
+            EffectState::Refused {
+                finished_at: t_boot,
+                reason: "restarted".into(),
+            }
+        );
+        // First post-restart stage succeeds without spurious backward-clock failure.
+        recovered
+            .stage(
+                "post-restart".into(),
+                "calendar:work".into(),
+                "calendar_create".into(),
+                "a2".into(),
+                "b2".into(),
+                2,
+                t_boot + 10,
+            )
+            .unwrap();
+        assert!(matches!(
+            recovered.get("post-restart").unwrap().state,
+            EffectState::Pending { .. }
+        ));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn effect_fsm_executing_blocks_concurrent_dispatch_on_same_resource() {
+        let home = temp_home("serial-resource");
+        let t0 = 60_000_000;
+        let mut store = EffectStore::open(&home).unwrap();
+        for (id, res, t) in [
+            ("e1", "calendar:work", t0),
+            ("e2", "calendar:work", t0 + 20),
+            ("e3", "reminders:home", t0 + 40),
+        ] {
+            store
+                .stage(
+                    id.into(),
+                    res.into(),
+                    "calendar_create".into(),
+                    "a".into(),
+                    "b".into(),
+                    1,
+                    t,
+                )
+                .unwrap();
+            store.approve(id, t + 10).unwrap();
+        }
+        let t_ready = t0 + 50 + UNDO_MS;
+        store.tick(t_ready).unwrap();
+
+        store.claim_for_dispatch("e1", "b", 1, t_ready + 1).unwrap();
+        assert!(store.resource_blocked("calendar:work"));
+        assert!(!store.resource_blocked("reminders:home"));
+        // Concurrent dispatch on the same resource is refused while e1 is Executing.
+        assert!(store.claim_for_dispatch("e2", "b", 1, t_ready + 2).is_err());
+        // Different resource is not blocked.
+        store.claim_for_dispatch("e3", "b", 1, t_ready + 3).unwrap();
+        store.finish_applied("e3", t_ready + 4).unwrap();
+
+        // Finishing e1 unblocks calendar:work so e2 can dispatch.
+        store.finish_applied("e1", t_ready + 5).unwrap();
+        assert!(!store.resource_blocked("calendar:work"));
+        let p2 = store.claim_for_dispatch("e2", "b", 1, t_ready + 6).unwrap();
+        assert_eq!(p2.id, "e2");
         let _ = std::fs::remove_dir_all(&home);
     }
 }

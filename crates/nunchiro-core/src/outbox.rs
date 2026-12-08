@@ -744,16 +744,16 @@ fn check_command(args: &Value) -> Result<Shown, String> {
             .transpose()
             .map(Option::unwrap_or_default)
     };
-    for key in ["from", "replyTo"] {
-        list(key)?;
-    }
+    let from = list("from")?;
+    let reply_to = list("replyTo")?;
+    let mut headers = Vec::new();
     for h in map
         .get("headers")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
     {
-        one_line("headers", h, 1000)?;
+        headers.push(one_line("headers", h, 1000)?);
     }
     let subject_line = map
         .get("subject")
@@ -780,17 +780,34 @@ fn check_command(args: &Value) -> Result<Shown, String> {
             "a command card reaches at most {RECIPIENTS_MAX} recipients"
         ));
     }
-    populate_command_meta(&mut shown, line, words[0], subject_line.as_deref())?;
+    populate_command_meta(
+        &mut shown,
+        &CommandMeta {
+            line,
+            program: words[0],
+            from: &from,
+            reply_to: &reply_to,
+            subject: subject_line.as_deref(),
+            headers: &headers,
+        },
+    )?;
     Ok(shown)
 }
 
-fn populate_command_meta(
-    shown: &mut Shown,
-    line: &str,
-    program: &str,
-    subject_line: Option<&str>,
-) -> Result<(), String> {
-    shown.lines.push(Line::new("Command", line)?);
+struct CommandMeta<'a> {
+    line: &'a str,
+    program: &'a str,
+    from: &'a [String],
+    reply_to: &'a [String],
+    subject: Option<&'a str>,
+    headers: &'a [String],
+}
+
+fn populate_command_meta(shown: &mut Shown, meta: &CommandMeta<'_>) -> Result<(), String> {
+    shown.lines.push(Line::new("Command", meta.line)?);
+    if !meta.from.is_empty() {
+        shown.lines.push(Line::new("From", meta.from.join(", "))?);
+    }
     if !shown.to.is_empty() {
         shown.lines.push(Line::new("To", shown.to.join(", "))?);
     }
@@ -800,14 +817,24 @@ fn populate_command_meta(
     if !shown.bcc.is_empty() {
         shown.lines.push(Line::new("Bcc", shown.bcc.join(", "))?);
     }
-    if let Some(subj) = subject_line {
+    if !meta.reply_to.is_empty() {
+        shown
+            .lines
+            .push(Line::new("Reply-To", meta.reply_to.join(", "))?);
+    }
+    if let Some(subj) = meta.subject {
         shown.lines.push(Line::new("Subject", subj)?);
+    }
+    if !meta.headers.is_empty() {
+        shown
+            .lines
+            .push(Line::body("Headers", meta.headers.join("\n"))?);
     }
     if !shown.body.is_empty() {
         shown.lines.push(Line::body("Files", &shown.body)?);
     }
     shown.effect = Effect {
-        target: format!("command:{program}"),
+        target: format!("command:{}", meta.program),
         reversible: Reversible::No,
         money: None,
     };
@@ -1394,5 +1421,37 @@ mod tests {
         ] {
             assert!(check(tool, &bad).is_err(), "{tool} {bad} passed");
         }
+    }
+
+    #[test]
+    fn command_lines_include_from_reply_to_and_headers() {
+        let shown = check(
+            COMMAND,
+            &json!({
+                "command": "/usr/local/bin/send-mail /tmp/draft.eml",
+                "from": ["sender@example.com"],
+                "to": ["alice@example.com"],
+                "replyTo": ["replies@example.com"],
+                "subject": "Quarterly note",
+                "headers": ["X-Priority: 1", "List-Id: updates"]
+            }),
+        )
+        .unwrap();
+        let find = |label: &str| {
+            shown
+                .lines
+                .iter()
+                .find(|l| l.label == label)
+                .map(|l| l.value.as_str())
+        };
+        assert_eq!(
+            find("Command"),
+            Some("/usr/local/bin/send-mail /tmp/draft.eml")
+        );
+        assert_eq!(find("From"), Some("sender@example.com"));
+        assert_eq!(find("To"), Some("alice@example.com"));
+        assert_eq!(find("Reply-To"), Some("replies@example.com"));
+        assert_eq!(find("Subject"), Some("Quarterly note"));
+        assert_eq!(find("Headers"), Some("X-Priority: 1\nList-Id: updates"));
     }
 }

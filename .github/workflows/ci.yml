@@ -119,6 +119,12 @@ jobs:
       # The one scenario test that reads the docs scripts/docs-only.sh lets skip the web job (every exported *.md), so it
       # runs here on every run too.
       - run: python3 -B -m unittest tests/scenario/test_export_links.py
+      # Core-free scenario tests that catch guidance, CI-gate, message, and test-selection regressions on Linux in seconds.
+      - run: python3 -B -m unittest tests/scenario/test_check_guidance.py
+      - run: python3 -B -m unittest tests/scenario/test_changed_tests.py
+      - run: python3 -B -m unittest tests/scenario/test_ci_ratchets.py
+      - run: python3 -B -m unittest tests/scenario/test_ci_build_caps.py
+      - run: python3 -B -m unittest tests/scenario/test_check_messages_tr3.py
       # The ratchets of scripts/ (dead clicks, no-op clicks, overlaps, raw literals, file sizes): no baseline grows and no
       # count rises above its baseline or the base commit's own. HEAD^ is the base: a pull request's checkout is its merge
       # commit (first parent: the base branch), and a main tip is one squash merge on the tip before it. The base's copy
@@ -141,6 +147,7 @@ jobs:
       # suite: this Linux image has ShellCheck, the macOS image of the `web` job has none (the test skipped there).
       - run: shellcheck --shell=sh scripts/build-release.sh scripts/supply-chain.sh
       - run: shellcheck --shell=sh scripts/check-personal-data.sh .githooks/pre-push
+      - run: shellcheck --shell=sh scripts/pre-pr.sh
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1, version from packageManager
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -258,6 +265,7 @@ jobs:
         if: runner.environment == 'self-hosted'
         env:
           NUNCHIRO_STAMPED_CORE: ${{ github.workspace }}/core-swap-stamped/nunchiro
+          NEXTEST_PROFILE: mac # scripts/nextest.toml [profile.mac]: stop at the first failure
         run: |
           [ -z "${NUNCHIRO_HOME:-}${NUNCHIRO_TOKEN:-}${NUNCHIRO_SESSION:-}${NUNCHIRO_MACHINE:-}" ]
           export GIT_CONFIG_GLOBAL="$RUNNER_TEMP/gitconfig"
@@ -560,9 +568,11 @@ jobs:
           CARGO_BUILD_JOBS: ${{ (runner.environment == 'self-hosted' || runner.arch == 'X64') && '4' || '3' }}
           NUNCHIRO_RUSTC_SLOTS: ${{ runner.environment == 'self-hosted' && '4' || '0' }}
       - run: scripts/check-cli-docs.sh
+        if: ${{ !cancelled() }} # a red Playwright step must not hide these failures (one run lists all)
         env:
           NUNCHIRO_BIN: target/debug/nunchiro
       - run: scripts/scenario-tests.sh
+        if: ${{ !cancelled() }}
         env:
           SCENARIO_JOBS: ${{ runner.environment == 'self-hosted' && '4' || '3' }}
       - name: mac-done # the watcher (.github/scripts/mac-watch.sh) reads this step's name: do not rename

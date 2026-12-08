@@ -362,6 +362,7 @@ class PrePushHook(Fixture):
     def test_ratchets_run_against_the_github_remote_when_there_is_one(self):
         # the public repository is `github` where a clone names it; origin may be a private mirror
         self.git(self.work, "remote", "add", "github", self.remote)
+        self.git(self.work, "config", "nunchiro.prePushRatchets", "true")
         os.makedirs(os.path.join(self.work, ".github", "scripts"))
         with open(os.path.join(self.work, ".github", "scripts", "ratchets.py"), "w") as f:
             f.write("import sys\nopen('ratchets.arg', 'w').write(sys.argv[1])\nsys.exit(1)\n")
@@ -371,6 +372,17 @@ class PrePushHook(Fixture):
         self.assertIn("ratchets would fail", r.stderr)
         with open(os.path.join(self.work, "ratchets.arg")) as f:
             self.assertEqual(f.read(), "github/main")
+
+    def test_ratchets_are_off_by_default_and_fetch_nothing(self):
+        self.git(self.work, "remote", "add", "github", os.path.join(self.dir, "missing.git"))
+        os.makedirs(os.path.join(self.work, ".github", "scripts"))
+        with open(os.path.join(self.work, ".github", "scripts", "ratchets.py"), "w") as f:
+            f.write("open('ratchets.arg', 'w').write('ran')\n")
+        self.commit(self.work, "a.md", "clean\n")
+        r = self.push()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("ratchets", r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.work, "ratchets.arg")))
 
 
 class HookSetupTest(unittest.TestCase):

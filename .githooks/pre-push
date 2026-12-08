@@ -6,8 +6,10 @@
 #     gitleaks is installed, a secret in them (gitleaks with .gitleaks.toml, the rules CI uses, or its default rules
 #     where a branch lacks that file; --redact never prints the value). An installed gitleaks that fails blocks too, as
 #     the commits were not scanned. Without gitleaks the hook says so and goes on: CI still scans.
-#   Advises only: the CI ratchets against the newest main. They read the working tree against the main tip while CI
-#     judges the merge commit, so a branch behind main or uncommitted edits can differ, and a fetch can fail offline.
+#   Advises only, and only when asked (git config nunchiro.prePushRatchets true): the CI ratchets against the newest
+#     main. Off by default: CI's lint job and scripts/pre-pr.sh run them. They read the working tree against the main
+#     tip while CI judges the merge commit, so a branch behind main or uncommitted edits can differ, and a fetch can
+#     fail offline.
 # `git push --no-verify` skips the hook; CI runs the same scans, so it only moves the failure to the pull request.
 # Enabled automatically by `pnpm install` (package.json prepare) and `scripts/setup-worktree.sh` when unset;
 # manually: `git config core.hooksPath .githooks`.
@@ -23,7 +25,7 @@ if git remote get-url github >/dev/null 2>&1; then
 elif [ -n "$remote" ] && git remote get-url "$remote" >/dev/null 2>&1; then
   base=$remote
 fi
-if [ -f .github/scripts/ratchets.py ]; then
+if [ "$(git config --bool nunchiro.prePushRatchets 2>/dev/null)" = true ] && [ -f .github/scripts/ratchets.py ]; then
   if ! git fetch "$base" main; then
     echo "pre-push: no fetch, ratchets skipped" >&2
   else

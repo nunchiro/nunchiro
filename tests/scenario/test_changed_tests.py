@@ -315,6 +315,37 @@ class Fixture(unittest.TestCase):
         self.assertIn("pnpm exec playwright test", calls)
         self.assertNotIn("home=/owner", calls)
 
+    def on_main(self, files):
+        self.git("checkout", "-q", "main")
+        for path, text in files.items():
+            self.put(path, text)
+        self.git("commit", "-qm", "more base")
+        self.git("checkout", "-q", "pr")
+        self.git("merge", "-q", "--ff-only", "main")
+
+    def test_a_window_change_chooses_the_specs_that_assert_a_label_next_to_it(self):
+        self.on_main({
+            "web/src/i18n/areas/page.ts": (
+                "export const en = {\n  'page.card.rows': 'Worktrees',\n  'page.save': 'Save',\n};\n"
+                "export const pt = {\n  'page.card.rows': 'Arvores',\n  'page.save': 'Salvar',\n};\n"
+            ),
+            "web/src/features/page.tsx": "<Sec title={t('page.card.rows')}>\n  <A />\n</Sec>\n",
+            "web/tests/rows.spec.ts": "getByRole('region', { name: 'Worktrees' });\n",
+            "web/tests/save.spec.ts": "getByRole('button', { name: 'Save' });\n",
+        })
+        self.change("web/src/features/page.tsx", "<B />\n")
+        web = [l for l in self.choose().splitlines() if l.startswith("web: ")][0]
+        self.assertIn("rows.spec.ts", web)
+        self.assertNotIn("save.spec.ts", web)
+        self.assertNotIn("other.spec.ts", web)
+
+    def test_a_cli_module_chooses_the_core_tests_that_run_its_command_through_the_cli(self):
+        self.on_main({f"{CORE}/tests/cli_run.rs": '#[test]\nfn t() { let _ = home::cli::path(); run(&["agent"]); }\n'})
+        self.change("crates/nunchiro/src/agent.rs")
+        out = self.choose()
+        self.assertIn("binary(cli_run)", expression(out))
+        self.assertNotIn("binary(other)", expression(out))
+
 
 # The merge-queue runs that failed on Rust tests (the proof set, 13 runs): the files of the pull request whose change
 # the failure follows ("C/" is crates/nunchiro-core/; the two longest lists keep every src file and drop some window and

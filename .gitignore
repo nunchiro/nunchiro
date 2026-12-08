@@ -1,4 +1,5 @@
 .scratch/
+docs/internal/
 node_modules/
 target/
 dist/

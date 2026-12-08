@@ -19,8 +19,8 @@ mod own;
 mod widen;
 pub use bypass::{names_bypass, strip_bypass};
 pub use mode::{
-    check_acp_mode_option, check_claude_mode_switch, is_acp_mode_config_id, ran_choice,
-    session_ceiling,
+    acp_mode_choice, best_acp_mode_value, check_acp_mode_option, check_claude_mode_switch,
+    is_acp_mode_config_id, ran_choice, ran_mode_label, session_ceiling,
 };
 pub use own::resolve_own;
 pub use widen::names_widening;

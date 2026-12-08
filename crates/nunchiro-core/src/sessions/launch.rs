@@ -643,7 +643,7 @@ impl Launch {
         Ok(())
     }
     /// The machine's access when it is below Full access: then the cap applies.
-    fn capped(&self) -> Option<crate::machines::MachineAccess> {
+    pub(super) fn capped(&self) -> Option<crate::machines::MachineAccess> {
         self.machine
             .filter(|a| *a != crate::machines::MachineAccess::FullAccess)
     }

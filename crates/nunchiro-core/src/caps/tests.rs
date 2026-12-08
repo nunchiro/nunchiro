@@ -739,6 +739,48 @@ fn a_session_ceiling_meets_read_only_and_the_parent() {
     }
 }
 
+#[test]
+fn acp_mode_choice_and_best_value_respect_ceiling() {
+    assert_eq!(acp_mode_choice("default"), Some(Ask));
+    assert_eq!(acp_mode_choice("auto_edit"), Some(AcceptEdits));
+    assert_eq!(acp_mode_choice("auto-edit"), Some(AcceptEdits));
+    assert_eq!(acp_mode_choice("auto"), Some(Auto));
+    assert_eq!(acp_mode_choice("yolo"), Some(FullAccess));
+    assert_eq!(acp_mode_choice("mystery_mode"), None);
+
+    let options = ["default", "auto_edit", "yolo", "mystery_mode"];
+    assert_eq!(best_acp_mode_value(Ask, options), Some(("default", Ask)));
+    assert_eq!(
+        best_acp_mode_value(AcceptEdits, options),
+        Some(("auto_edit", AcceptEdits))
+    );
+    assert_eq!(
+        best_acp_mode_value(Auto, options),
+        Some(("auto_edit", AcceptEdits))
+    );
+    assert_eq!(
+        best_acp_mode_value(FullAccess, options),
+        Some(("yolo", FullAccess))
+    );
+    assert_eq!(best_acp_mode_value(Own, options), Some(("default", Ask)));
+    // Unknown-only options are never auto-selected even at FullAccess.
+    assert_eq!(best_acp_mode_value(FullAccess, ["mystery_mode"]), None);
+
+    // Every ran_mode_label round-trips through ran_choice.
+    for choice in [Ask, AcceptEdits, Auto, FullAccess] {
+        assert_eq!(ran_choice(Some(ran_mode_label(choice))), choice);
+    }
+    assert_eq!(ran_choice(Some(ran_mode_label(Own))), Ask);
+    // K3 non-escalation on auto_edit vs yolo.
+    assert_eq!(
+        check_acp_mode_option(AcceptEdits, "auto_edit"),
+        Ok(AcceptEdits)
+    );
+    assert!(check_acp_mode_option(AcceptEdits, "yolo").is_err());
+    assert!(check_acp_mode_option(Ask, "auto_edit").is_err());
+    assert_eq!(check_acp_mode_option(FullAccess, "yolo"), Ok(FullAccess));
+}
+
 /// Carbon re-audit HIGH-2: remaining Claude and Codex CLI permission-widening flags are refused below full access.
 #[test]
 fn remaining_claude_and_codex_widening_flags_are_refused() {

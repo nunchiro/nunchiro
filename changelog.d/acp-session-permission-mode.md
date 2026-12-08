@@ -1,0 +1,1 @@
+- Apply the owner's configured permission mode to ACP agent sessions (such as Antigravity) on startup within the session's K3 capability ceiling, while keeping read-only and non-owner sessions clamped at Ask.

@@ -352,6 +352,26 @@ impl Sessions {
             }
         })
     }
+    fn acp_permission_ceiling(
+        &self,
+        launch: &Launch,
+        name: &str,
+        owner: bool,
+    ) -> crate::api::PermissionChoice {
+        if launch.read_only || !owner {
+            return crate::api::PermissionChoice::Ask;
+        }
+        let stored = self
+            .settings
+            .features
+            .get(crate::agent_permission::FEATURE_KEY);
+        let choice = crate::agent_permission::stored_choice(stored, name);
+        let choice = match launch.capped() {
+            Some(access) => crate::agent_permission::capped_choice(access, choice),
+            None => choice,
+        };
+        crate::caps::resolve(choice, None)
+    }
     pub(super) fn spawn_acp(&mut self, launch: &Launch) -> Result<Session, String> {
         if launch.origin.is_some() {
             return Err("a token session runs only Claude".into()); // ticket 573
@@ -372,6 +392,7 @@ impl Sessions {
         }
         let proof = crate::approval::check_agent(&self.home, name)?;
         let prior = self.acp_prior(launch, name)?;
+        let permission_ceiling = self.acp_permission_ceiling(launch, name, owner);
         let acp = crate::acp::Acp::spawn_with_readonly(
             &proof,
             &launch.cwd,
@@ -379,6 +400,7 @@ impl Sessions {
             start.resume.clone(),
             launch.read_only,
             launch.readonly_sandbox.as_ref(),
+            permission_ceiling,
         )?;
         let id = launch.id.clone();
         match prior.first() {

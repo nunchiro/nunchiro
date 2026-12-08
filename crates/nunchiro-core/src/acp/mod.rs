@@ -579,6 +579,13 @@ const CARD_MAX: usize = 4096;
 /// Round 2: what the agent reads when its outward command does not fit a card.
 const TOO_LONG: &str = "This command is too long to show the user whole, so the user was not asked and it did not run. Shorten it.";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SettingKind {
+    Model,
+    Effort,
+    Mode,
+}
+
 /// The registry's side of one ACP session.
 pub(crate) struct Acp {
     client: Client,
@@ -589,11 +596,15 @@ pub(crate) struct Acp {
     models: Option<ModelOption>,
     /// Ticket 994: its thinking level option (`thought_level`), likewise.
     efforts: Option<ModelOption>,
-    /// The `session/set_config_option` in flight: whether it sets the thinking level (else the model), and the value.
-    setting: Option<(bool, String)>,
+    /// Its session permission mode option (`mode`), when the agent advertises one.
+    modes: Option<ModelOption>,
+    /// The `session/set_config_option` in flight and its requested value.
+    setting: Option<(SettingKind, String)>,
     /// Ticket 994: the model and thinking level still to set (a seat's level slot, or a pick of both): one request at
     /// a time, each once the agent has listed its options. A prompt waits for it (`ready`).
     want: Option<(Option<String>, Option<String>)>,
+    /// Initial owner-configured permission ceiling to apply once `modes` is reported on handshake.
+    want_mode: Option<crate::api::PermissionChoice>,
     /// The agent's session id once the handshake finished.
     session: Option<String>,
     /// By queue item id.
@@ -623,7 +634,13 @@ impl Acp {
         resume: Option<String>,
         read_only: bool,
         readonly_sandbox: Option<&crate::sandbox::ReadOnlyCheckout>,
+        permission_ceiling: crate::api::PermissionChoice,
     ) -> Result<Self, String> {
+        let permission_ceiling = if read_only {
+            crate::api::PermissionChoice::Ask
+        } else {
+            crate::caps::resolve(permission_ceiling, None)
+        };
         let entry = proof.entry();
         let user = std::env::var_os("HOME").map(PathBuf::from);
         if user
@@ -667,13 +684,17 @@ impl Acp {
                 resume,
                 read_only,
                 readonly_sandbox,
+                permission_ceiling,
             )?,
             home: home.to_path_buf(),
             agent: entry.name.clone(),
             models: None,
             efforts: None,
+            modes: None,
             setting: None,
             want: None,
+            want_mode: (permission_ceiling != crate::api::PermissionChoice::Ask)
+                .then_some(permission_ceiling),
             session: None,
             asks: BTreeMap::new(),
             feed: Default::default(),
@@ -695,10 +716,14 @@ impl Acp {
     pub fn terminal_pids(&self) -> Vec<u32> {
         self.client.terminal_pids()
     }
-    /// A prompt can go now: the handshake finished, no turn is in flight, and a seat's model is set (ticket 994: its
-    /// first prompt must not run on the agent's default).
+    /// A prompt can go now: the handshake finished, no turn is in flight, and any initial model, thinking level, or
+    /// permission mode has finished applying (`ready`).
     pub fn ready(&self) -> bool {
-        self.session.is_some() && !self.prompting && self.want.is_none()
+        self.session.is_some()
+            && !self.prompting
+            && self.setting.is_none()
+            && self.want.is_none()
+            && self.want_mode.is_none()
     }
     /// V2-CF4: the children this agent announced (`subagent_update`), read-only.
     pub fn kids(&self) -> &crate::chat::kids::Kids {
@@ -774,25 +799,7 @@ impl Acp {
                     queue.activity(&id, queue::now_ms())?;
                     self.update(meta, &update);
                 }
-                Event::ConfigSet(answer) => {
-                    let set = self.setting.take();
-                    let effort = set.as_ref().is_some_and(|(effort, _)| *effort);
-                    match answer {
-                        Ok(config) if config.is_array() => self.config(meta, &config),
-                        Ok(_) => match set {
-                            Some((true, value)) => meta.effort = Some(value),
-                            Some((false, value)) => meta.model = Some(value),
-                            None => {}
-                        },
-                        Err(error) => {
-                            let what = if effort { "Thinking level" } else { "Model" };
-                            self.flush();
-                            self.push(json!({"kind":"message","role":"assistant",
-                                "text":format!("{what} change failed: {error}")}));
-                        }
-                    }
-                    self.apply_want(meta);
-                }
+                Event::ConfigSet(answer) => self.on_config_set(meta, answer),
                 Event::TurnEnd(end) => {
                     self.flush();
                     self.prompting = false;
@@ -825,6 +832,34 @@ impl Acp {
         let over = self.exited.is_some_and(|since| drain_over(since, quiet));
         Ok(Ok(!over))
     }
+    fn on_config_set(&mut self, meta: &mut Session, answer: Result<Value, String>) {
+        let set = self.setting.take();
+        match answer {
+            Ok(config) if config.is_array() => self.config(meta, &config),
+            Ok(_) => match set {
+                Some((SettingKind::Effort, value)) => meta.effort = Some(value),
+                Some((SettingKind::Model, value)) => meta.model = Some(value),
+                Some((SettingKind::Mode, value)) => {
+                    if let Some(choice) = crate::caps::acp_mode_choice(&value) {
+                        meta.ran_mode = Some(crate::caps::ran_mode_label(choice).to_string());
+                    }
+                }
+                None => {}
+            },
+            Err(error) => {
+                let what = match set.as_ref().map(|(k, _)| *k) {
+                    Some(SettingKind::Effort) => "Thinking level",
+                    Some(SettingKind::Mode) => "Permission mode",
+                    _ => "Model",
+                };
+                self.flush();
+                self.push(json!({"kind":"message","role":"assistant",
+                    "text":format!("{what} change failed: {error}")}));
+            }
+        }
+        self.apply_want(meta);
+    }
+
     fn handle_ask(
         &mut self,
         id: &str,
@@ -1013,11 +1048,12 @@ impl Acp {
         }
     }
 
-    /// The session's model and effort, and the model list when `options` holds the agent's config options.
+    /// The session's model, effort, and mode, and the option lists when `options` holds the agent's config options.
     fn config(&mut self, meta: &mut Session, options: &Value) {
         config_options(meta, options);
         if options.is_array() {
             (self.models, self.efforts) = remember_options(&self.home, &self.agent, options);
+            self.modes = select_option(options, "mode");
         }
     }
 
@@ -1049,7 +1085,11 @@ impl Acp {
         effort: Option<String>,
     ) -> Result<(), String> {
         self.session.as_ref().ok_or("agent is starting")?;
-        if self.prompting || !self.asks.is_empty() || self.setting.is_some() || self.want.is_some()
+        if self.prompting
+            || !self.asks.is_empty()
+            || self.setting.is_some()
+            || self.want.is_some()
+            || self.want_mode.is_some()
         {
             return Err("switch when the agent is idle".into());
         }
@@ -1076,32 +1116,60 @@ impl Acp {
             return;
         };
         while self.setting.is_none() {
-            let Some((model, effort)) = self.want.as_mut() else {
-                return;
-            };
-            let Some((effort, value)) = model
-                .take()
-                .map(|m| (false, m))
-                .or_else(|| effort.take().map(|e| (true, e)))
-            else {
+            if let Some((model, effort)) = self.want.as_mut() {
+                if let Some((kind, value)) = model
+                    .take()
+                    .map(|m| (SettingKind::Model, m))
+                    .or_else(|| effort.take().map(|e| (SettingKind::Effort, e)))
+                {
+                    let is_effort = kind == SettingKind::Effort;
+                    let now = if is_effort { &meta.effort } else { &meta.model };
+                    if now.as_deref() == Some(value.as_str()) {
+                        continue;
+                    }
+                    let sent = self
+                        .listed(is_effort, &value)
+                        .map(|o| o.id.clone())
+                        .and_then(|option| {
+                            self.client.set_config_option(&session, &option, &value)
+                        });
+                    match sent {
+                        Ok(()) => self.setting = Some((kind, value)),
+                        Err(error) => {
+                            let what = if is_effort { "thinking level" } else { "model" };
+                            self.flush();
+                            self.push(json!({"kind":"message","role":"assistant",
+                                "text":format!("The {what} {value} was not set ({error}); this agent runs on its own choice.")}));
+                        }
+                    }
+                    continue;
+                }
                 self.want = None;
+            }
+            let Some(ceiling) = self.want_mode.take() else {
                 return;
             };
-            let now = if effort { &meta.effort } else { &meta.model };
-            if now.as_deref() == Some(value.as_str()) {
-                continue;
+            let Some(modes) = self.modes.as_ref() else {
+                return;
+            };
+            let Some((value, choice)) = crate::caps::best_acp_mode_value(
+                ceiling,
+                modes.models.iter().map(|m| m.value.as_str()),
+            ) else {
+                return;
+            };
+            let label = crate::caps::ran_mode_label(choice);
+            if meta.ran_mode.as_deref() == Some(label) {
+                return;
             }
-            let sent = self
-                .listed(effort, &value)
-                .map(|o| o.id.clone())
-                .and_then(|option| self.client.set_config_option(&session, &option, &value));
-            match sent {
-                Ok(()) => self.setting = Some((effort, value)),
+            let option_id = modes.id.clone();
+            let value = value.to_string();
+            match self.client.set_config_option(&session, &option_id, &value) {
+                Ok(()) => self.setting = Some((SettingKind::Mode, value)),
                 Err(error) => {
-                    let what = if effort { "thinking level" } else { "model" };
                     self.flush();
                     self.push(json!({"kind":"message","role":"assistant",
-                        "text":format!("The {what} {value} was not set ({error}); this agent runs on its own choice.")}));
+                        "text":format!("The permission mode {value} was not set ({error}); this agent runs on its own choice.")}));
                 }
             }
         }
@@ -1362,7 +1430,7 @@ fn select_option(options: &Value, category: &str) -> Option<ModelOption> {
     })
 }
 
-/// Model and effort from the Session Config Options (categories `model` and `thought_level`).
+/// Model, effort, and mode from the Session Config Options (`model`, `thought_level`, `mode`).
 fn config_options(meta: &mut Session, options: &Value) {
     for o in options.as_array().into_iter().flatten() {
         let value = o["currentValue"]
@@ -1371,11 +1439,18 @@ fn config_options(meta: &mut Session, options: &Value) {
         match o["category"].as_str() {
             Some("model") => meta.model = value,
             Some("thought_level") => meta.effort = value,
+            Some("mode") => {
+                if let Some(choice) = value.as_deref().and_then(crate::caps::acp_mode_choice) {
+                    meta.ran_mode = Some(crate::caps::ran_mode_label(choice).to_string());
+                }
+            }
             _ => {}
         }
     }
 }
 
+#[cfg(test)]
+mod mode_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

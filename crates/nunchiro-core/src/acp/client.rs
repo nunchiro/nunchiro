@@ -76,6 +76,8 @@ pub struct Client {
     /// answers cannot lock the choice.
     setting: Arc<AtomicU64>,
     terminals: Arc<Terminals>,
+    /// K3 ceiling for `session/set_config_option` mode changes on this ACP session (`Ask` whenever `read_only`).
+    permission_ceiling: crate::api::PermissionChoice,
 }
 
 /// Per name, whether `allowed_env` would pass a usable value. An empty value counts as unset; the value is never returned.
@@ -131,7 +133,13 @@ impl Client {
         resume: Option<String>,
         read_only: bool,
         readonly_sandbox: Option<&crate::sandbox::ReadOnlyCheckout>,
+        permission_ceiling: crate::api::PermissionChoice,
     ) -> Result<Self, String> {
+        let permission_ceiling = if read_only {
+            crate::api::PermissionChoice::Ask
+        } else {
+            crate::caps::resolve(permission_ceiling, None)
+        };
         let readonly_policy = match readonly_sandbox {
             Some(spec) if crate::sandbox::seatbelt_available() => {
                 Some(crate::sandbox::readonly_checkout_policy(spec)?)
@@ -214,6 +222,7 @@ impl Client {
             prompting,
             setting,
             terminals,
+            permission_ceiling,
         })
     }
     pub fn pid(&self) -> u32 {
@@ -265,10 +274,9 @@ impl Client {
         config: &str,
         value: &str,
     ) -> Result<(), String> {
-        // ORCH-2 K3 step 5: the core starts an ACP agent with no permission flag (`caps` claims only Ask for it), so
-        // no mode option above Ask goes out from here.
+        // ORCH-2 K3 step 5: enforce this session's clamped permission ceiling (`Ask` when read-only or non-owner).
         if crate::caps::is_acp_mode_config_id(config) {
-            crate::caps::check_acp_mode_option(crate::api::PermissionChoice::Ask, value)?;
+            crate::caps::check_acp_mode_option(self.permission_ceiling, value)?;
         }
         let id = self.next;
         self.next += 1;

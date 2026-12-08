@@ -14,18 +14,28 @@ type W = {
   __folder: string;
   __ready: string | null;
   __auto: boolean;
+  __autoErr: string | null;
+  __autoDefer: boolean;
+  __resolveAuto?: () => void;
   __details: Release | null;
   __TAURI_INTERNALS__: unknown;
 };
 
-const shell = (app: Page, folder: string, ready: string | null, opts: { auto?: boolean; details?: Release | null } = {}) =>
+const shell = (
+  app: Page,
+  folder: string,
+  ready: string | null,
+  opts: { auto?: boolean; autoErr?: string | null; autoDefer?: boolean; details?: Release | null } = {},
+) =>
   app.addInitScript(
-    ({ folder, ready, auto, details }) => {
+    ({ folder, ready, auto, autoErr, autoDefer, details }) => {
       const w = window as unknown as W;
       w.__calls = [];
       w.__folder = folder;
       w.__ready = ready;
       w.__auto = auto;
+      w.__autoErr = autoErr;
+      w.__autoDefer = autoDefer;
       w.__details = details;
       w.__TAURI_INTERNALS__ = {
         invoke: (cmd: string, args: Record<string, unknown>) => {
@@ -35,7 +45,19 @@ const shell = (app: Page, folder: string, ready: string | null, opts: { auto?: b
             return Promise.resolve(w.__folder);
           }
           if (cmd === 'update_auto_check') {
-            if (typeof args?.enabled === 'boolean') w.__auto = args.enabled;
+            if (w.__autoErr) return Promise.reject(w.__autoErr);
+            if (typeof args?.enabled === 'boolean') {
+              const next = args.enabled;
+              if (w.__autoDefer) {
+                return new Promise<boolean>((resolve) => {
+                  w.__resolveAuto = () => {
+                    w.__auto = next;
+                    resolve(w.__auto);
+                  };
+                });
+              }
+              w.__auto = next;
+            }
             return Promise.resolve(w.__auto);
           }
           if (cmd === 'rc_update_check') return Promise.resolve(w.__ready);
@@ -47,7 +69,14 @@ const shell = (app: Page, folder: string, ready: string | null, opts: { auto?: b
         metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main', windowLabel: 'main' } },
       };
     },
-    { folder, ready, auto: opts.auto ?? true, details: opts.details ?? null },
+    {
+      folder,
+      ready,
+      auto: opts.auto ?? true,
+      autoErr: opts.autoErr ?? null,
+      autoDefer: opts.autoDefer ?? false,
+      details: opts.details ?? null,
+    },
   );
 
 const SELF = { rcUpdates: true };
@@ -128,6 +157,30 @@ test('about_auto_update_switch_toggles_and_manual_check_runs_when_off', async ({
     .poll(async () => (await calls(app)).some((c) => c.cmd === 'rc_update_check' && c.args?.manual === true))
     .toBe(true);
   await expect(row(app).locator('.sds').first()).toHaveText('No newer build');
+});
+
+test('about_auto_update_fails_closed_on_mount_error', async ({ app }) => {
+  await shell(app, BUILDS, null, { autoErr: 'refused: update-auto-check is a link or not a file' });
+  await openWindow(app, SELF);
+  await openAbout(app);
+  const toggle = autoRow(app).getByRole('switch', { name: 'Automatic update checks' });
+  await expect(toggle).not.toBeChecked();
+  await expect(row(app)).toContainText('Update check failed:');
+});
+
+test('about_auto_update_guards_concurrent_toggles', async ({ app }) => {
+  await shell(app, BUILDS, null, { auto: true, autoDefer: true });
+  await openWindow(app, SELF);
+  await openAbout(app);
+  const toggle = autoRow(app).getByRole('switch', { name: 'Automatic update checks' });
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(toggle).toBeDisabled();
+  await expect.poll(() => app.evaluate(() => typeof (window as unknown as W).__resolveAuto)).toBe('function');
+  await app.evaluate(() => (window as unknown as W).__resolveAuto?.());
+  await expect(toggle).toBeEnabled();
+  await expect(toggle).not.toBeChecked();
+  expect((await calls(app)).filter((c) => c.cmd === 'update_auto_check' && typeof c.args?.enabled === 'boolean')).toHaveLength(1);
 });
 
 test('about_verified_update_shows_plain_text_notes_and_release_link_before_install', async ({ app }) => {

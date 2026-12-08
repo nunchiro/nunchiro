@@ -106,6 +106,7 @@ function Updates({ t }: { t: T }) {
   const [found, setFound] = useState<string | null>(null);
   const [details, setDetails] = useState<ReleaseInfo | null>(null);
   const [auto, setAuto] = useState<boolean | null>(null);
+  const [autoBusy, setAutoBusy] = useState(false);
   const [folder, setFolder] = useState<string | null>(null); // null until the shell answers
   const [draft, setDraft] = useState('');
   const install = useInstall();
@@ -137,7 +138,10 @@ function Updates({ t }: { t: T }) {
       else unlisten = off;
     });
     void updateSource().then((f) => !gone && (setFolder(f), setDraft(f)), (e) => !gone && setError(rawError(e)));
-    void autoCheck().then((enabled) => !gone && setAuto(enabled), () => !gone && setAuto(true));
+    void autoCheck().then(
+      (enabled) => !gone && setAuto(enabled),
+      (e) => !gone && (setAuto(false), setError(rawError(e))),
+    );
     void checkForUpdate().then(
       (v) => {
         if (gone) return;
@@ -159,11 +163,16 @@ function Updates({ t }: { t: T }) {
     );
   };
   const toggleAuto = (next: boolean) => {
+    if (auto === null || autoBusy) return;
+    const prev = auto;
     setAuto(next);
-    void autoCheck(next).then(
-      (saved) => (setAuto(saved), setError('')),
-      (e) => (setAuto(!next), setError(rawError(e))),
-    );
+    setAutoBusy(true);
+    void autoCheck(next)
+      .then(
+        (saved) => (setAuto(saved), setError('')),
+        (e) => (setAuto(prev), setError(rawError(e))),
+      )
+      .finally(() => setAutoBusy(false));
   };
   const release = found && details && details.version === found ? details : null;
   const notes = release?.notes ?? null;
@@ -256,7 +265,7 @@ function Updates({ t }: { t: T }) {
           setting="autoUpdateCheck"
           label={t('about.updates.auto')}
           desc={t('about.updates.autoDesc')}
-          control={<Switch checked={auto ?? true} disabled={auto === null} label={t('about.updates.auto')} setting="autoUpdateCheck" onChange={toggleAuto} />}
+          control={<Switch checked={auto === true} disabled={auto === null || autoBusy} label={t('about.updates.auto')} setting="autoUpdateCheck" onChange={toggleAuto} />}
         />
       )}
     </>

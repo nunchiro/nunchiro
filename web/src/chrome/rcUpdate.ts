@@ -24,9 +24,9 @@ export const checkForUpdate = () => call<string | null>('rc_update_check', { man
 /** Metadata (sanitized plain-text notes and verified release URL) for the ready release, or null. */
 export const releaseDetails = () => call<ReleaseInfo | null>('rc_update_details');
 
-/** Reads or updates the automatic update check setting; defaults to true when the shell has no stored preference. */
+/** Reads or updates the automatic update check setting; fails closed if the shell returns a non-boolean value. */
 export const autoCheck = (enabled?: boolean) =>
-  call<boolean | null>('update_auto_check', { enabled: enabled ?? null }).then((v) => (typeof v === 'boolean' ? v : true));
+  call<boolean | null>('update_auto_check', { enabled: enabled ?? null }).then((v) => v === true);
 
 /** The update folder now set; a string sets it first (empty turns the folder off). */
 export const updateSource = (folder?: string) => call<string>('update_source', { folder: folder ?? null });

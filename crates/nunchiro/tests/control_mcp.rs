@@ -1591,18 +1591,33 @@ fn a_child_stays_a_token_session_after_its_parent_resumes() {
     still_limited(&h, &session_credential(&h, &b2), &theirs, "b-resumed");
 }
 
-// Round 6 (review r5 MUST 1): the stored origin has no depth limit. A chain of 20 starts, each made with the last
-// session's own credential, ends in a session whose credential is still the token's.
+// Round 6 (review r5 MUST 1) + ORCH-2 O2-10 K7: every descendant up to the global `orch.depth` fence (default 3)
+// keeps the token's stored origin and limits, and starting past `orch.depth` is refused with `depth_limit`.
 #[test]
 fn a_token_session_chain_of_twenty_stays_limited() {
     let h = Harness::new();
     let theirs = h.agent(&h.owner_token(), "theirs");
     let token = h.token("supervised");
     let mut last = h.agent(&token, "s1");
-    for n in 2..=20 {
+    for n in 2..=3 {
         last = h.agent(&session_credential(&h, &last), &format!("s{n}"));
     }
     let credential = session_credential(&h, &last);
+    assert!(
+        h.refused(
+            &credential,
+            &[
+                "agent",
+                "start",
+                "s4",
+                "--kind",
+                "claude",
+                "--project",
+                h.project.to_str().unwrap(),
+            ]
+        )
+        .contains("depth_limit:")
+    );
     assert!(
         h.refused(&credential, &["agent", "send", &theirs, "hello"])
             .contains("sessions it started")

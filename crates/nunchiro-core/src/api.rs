@@ -75,7 +75,7 @@ pub const KNOWN_FEATURES: &[&str] = &[
     "env.names",
     "env.strip_secrets", // ticket 1008: sessions/seat_env.rs (names only)
     "env.keep_secrets",
-    "orch.kernel", // ORCH-2 O2-10: liveness live watch (default "live"; "shadow" rolls back to advance.rs; "off" disables)
+    "orch.kernel", // ORCH-2 O2-10: "live" (default: liveness + policy), "shadow" (rollback: advance.rs + shadow log), "off" (disables watch & policy pass)
     "orch.seatbelt", // ORCH-2 O2-08: sandbox/readonly.rs ("on" wraps read-only seats in macOS Seatbelt; default "off")
     "orch.close_guard", // ORCH-2 O2-08: ledger/close.rs ("enforce" refuses agent close with open work; default "warn")
     "orch.items", // ORCH-2 O2-07: observed items + Source::Item board cards ("off" restores pre-O2-07; default "on")

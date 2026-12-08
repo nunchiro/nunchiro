@@ -660,6 +660,7 @@ impl Sessions {
         launch: &Launch,
         in_task: Option<&(crate::ledger::Task, PathBuf)>,
         handoff_caller: Option<&str>,
+        replacing: Option<&str>,
     ) -> Result<(), String> {
         let candidate = match &launch.checkout_key {
             Some(Ok(k)) => k,
@@ -674,7 +675,12 @@ impl Sessions {
                 ));
             }
         };
-        let prior = self.prior_runs(&launch.start, &launch.project);
+        let mut prior = self.prior_runs(&launch.start, &launch.project);
+        if let Some(old) = replacing
+            && !prior.iter().any(|p| p == old)
+        {
+            prior.push(old.to_string());
+        }
         let seat_keys = self.live_writer_keys(&prior);
         // O2-07 worktree handoff: when the lead in the parent checkout created an observed auto-item
         // and starts the first worker in that worktree, skip only the lead's seat-ownership check
@@ -724,7 +730,7 @@ impl Sessions {
                 && task.seats[0].writes
         });
         if !read_only && launch.start.kind != AgentKind::Shell {
-            self.check_launch_checkout(&all, launch, in_task, handoff.then_some(caller))?;
+            self.check_launch_checkout(&all, launch, in_task, handoff.then_some(caller), None)?;
         }
         let Some((task, cwd)) = in_task else {
             return Ok(read_only);
@@ -765,47 +771,38 @@ impl Sessions {
         depth
     }
 
-    /// ORCH-2 K7 (§2.3): enforces `orch.depth` (owner-only 1..=6, default 3) before starting a child seat.
+    /// True when `id` is a core-briefed read-only review seat (`!writes && briefed_by == Core`).
+    pub(crate) fn is_core_review_seat(&self, id: &str) -> bool {
+        self.launched_read_only(id)
+            && crate::ledger::Ledger::open(&self.home)
+                .of_seat(id)
+                .is_some_and(|t| {
+                    t.seats.iter().any(|s| {
+                        s.session == id
+                            && !s.writes
+                            && s.briefed_by == Some(crate::ledger::BriefBy::Core)
+                    })
+                })
+    }
+
+    /// ORCH-2 K7 (§2.3): enforces `orch.depth` (owner-only 1..=6, default 3) before starting a child seat,
+    /// and prevents core-briefed read-only review seats from restarting depth to spawn child agents.
     pub(crate) fn check_depth(&self, caller_id: &str) -> Result<(), String> {
         let limit = crate::caps::Limits::from_features(&self.settings.features).depth;
-        if self.session_depth(caller_id) >= limit {
+        if self.session_depth(caller_id) >= limit || self.is_core_review_seat(caller_id) {
             return Err(crate::caps::Refusal::Depth { limit }.to_string());
         }
         Ok(())
     }
 
-    /// `remote`: this request came forwarded from another machine (ticket 32: per request, never remembered).
-    pub(crate) fn start_granted(
-        &mut self,
+    /// Validates that `launch`'s account is permitted for `caller` and returns the account label to audit
+    /// when only `lead_any` admitted the start.
+    fn check_start_account(
+        &self,
         caller: &crate::grants::Caller,
         launch: &Launch,
         remote: bool,
-    ) -> Result<Session, String> {
-        // ORCH-2 K7 TOCTOU re-check under lock: enforce global `orch.depth` before starting any child agent.
-        if launch.start.resume.is_none() && launch.start.kind != AgentKind::Shell {
-            self.check_depth(&caller.id)?;
-        }
-        // v1a-16: re-read the store on every start; a yes is never cached. v1a-23: remote callers only.
-        let worktree = launch.project != caller.project;
-        if worktree && remote && !self.created_worktree(caller, &launch.project)? {
-            return Err("outside session grants".into());
-        }
-        // Ticket 990: a worktree start now arrives as `folder` (its project is the main checkout). The caller's own
-        // folder stays allowed, as it was when the worktree was the project (a worker starting its reviewer).
-        if remote
-            && let Some(folder) = &launch.folder
-            && self
-                .entries
-                .get(&caller.id)
-                .is_none_or(|e| &e.meta.cwd != folder)
-            && !self.created_worktree(caller, folder)?
-        {
-            return Err("outside session grants".into());
-        }
-        // ACCOUNTPICK: the prepared launch (a resume included) runs on the caller's account; shells use none.
-        // Ticket 1120: or the account the user set for the caller's place. Ticket 1126: or the owner's default, read
-        // again here, so a launch prepared before the owner changed it is refused rather than started on the old one.
-        // An explicit "Your own" default admits no label (None) for a caller on another account.
+    ) -> Result<Option<String>, String> {
         let default = self.default_account(launch.start.kind, remote);
         if !matches!(launch.start.kind, AgentKind::Shell | AgentKind::Acp)
             && launch.account != self.caller_account(caller, remote)
@@ -816,22 +813,69 @@ impl Sessions {
         {
             return Err("a session can start sessions only on its own account".into());
         }
-        // Owner 2026-11-25: a start that only "Leads may use any of my accounts" admits says so in the room.
-        let lead_line = (launch.account.is_some()
+        Ok((launch.account.is_some()
             && !matches!(launch.start.kind, AgentKind::Shell | AgentKind::Acp)
             && launch.account != self.caller_account(caller, remote)
             && launch.account != self.place_account(caller, remote)
             && default.as_ref() != Some(&launch.account))
         .then(|| launch.account.clone())
-        .flatten();
-        // Ticket 990 slice g: among the seats in a task's worktrees, one writer per task. A resume continues a seat
-        // (`start` moves it, `Ledger::resume_free`); a shell is no seat.
+        .flatten())
+    }
+
+    /// Enforces `breaker_open` and `SAFETY_LIMIT` on resumed starts (`start.resume.is_some()`).
+    fn check_resumed_task_gate(
+        &self,
+        ledger: &crate::ledger::Ledger,
+        launch: &Launch,
+    ) -> Result<(), String> {
+        if launch.start.resume.is_none() || launch.start.kind == AgentKind::Shell {
+            return Ok(());
+        }
+        let prior = self.prior_runs(&launch.start, &launch.project);
+        let task = ledger.of_worktree(&launch.cwd).or_else(|| {
+            prior
+                .iter()
+                .find_map(|id| ledger.of_seat(id).filter(|t| t.closed.is_none()))
+        });
+        let Some(task) = task else {
+            return Ok(());
+        };
+        if task.watch.breaker_open {
+            return Err(crate::ledger::breaker::open_refusal(&task.id));
+        }
+        let all = ledger.list()?;
+        let live = |s: &str| !prior.iter().any(|p| p == s) && self.seat_now(s).live;
+        crate::ledger::under_limit(&all, &task.place, &live, &|l: &str| self.seat_of(l))
+    }
+
+    /// `remote`: this request came forwarded from another machine (ticket 32: per request, never remembered).
+    pub(crate) fn start_granted(
+        &mut self,
+        caller: &crate::grants::Caller,
+        launch: &Launch,
+        remote: bool,
+    ) -> Result<Session, String> {
+        // ORCH-2 K7 TOCTOU re-check under lock: enforce global `orch.depth` on all non-shell starts (including resume).
+        if launch.start.kind != AgentKind::Shell {
+            self.check_depth(&caller.id)?;
+        }
+        let worktree = launch.project != caller.project;
+        if worktree && remote && !self.created_worktree(caller, &launch.project)? {
+            return Err("outside session grants".into());
+        }
+        if remote
+            && let Some(folder) = &launch.folder
+            && self
+                .entries
+                .get(&caller.id)
+                .is_none_or(|e| &e.meta.cwd != folder)
+            && !self.created_worktree(caller, folder)?
+        {
+            return Err("outside session grants".into());
+        }
+        let lead_line = self.check_start_account(caller, launch, remote)?;
         let ledger = crate::ledger::Ledger::open(&self.home);
-        // After one Codex look: only a session that works for the task's own lead is its seat. Any session may start
-        // one in any folder; one from another place gets no seat there (no review, no notes of that project).
         let lead = self.team_lead_of(&caller.id);
-        // One writer per task and the safety limit hold for every agent start in a task's worktree, whoever's side
-        // starts it; only the task's own lead's side gets a seat there.
         let in_task = (launch.start.kind != AgentKind::Shell && launch.start.resume.is_none())
             .then(|| launch.cwd.clone())
             .and_then(|cwd| Some((ledger.of_worktree(&cwd)?, cwd)));
@@ -839,7 +883,6 @@ impl Sessions {
             .as_ref()
             .filter(|(t, _)| lead.is_some() && t.lead == lead)
             .map(|(_, cwd)| cwd.clone());
-        // A goal run's gate (waiting for Start or past its stop time) holds for every agent start.
         if launch.start.kind != AgentKind::Shell {
             let in_task = ledger.of_worktree(&launch.cwd).map(|t| t.place);
             let project =
@@ -849,6 +892,7 @@ impl Sessions {
                 crate::ledger::goal::seat_gate(&ledger.place(&place), queue::now_ms())?;
             }
         }
+        self.check_resumed_task_gate(&ledger, launch)?;
         let read_only = self.task_start_gate(&ledger, launch, in_task.as_ref(), &caller.id)?;
         // Codex security look P2: the line is the audit of the start, so it is written first and a refused write
         // (a full room) refuses the start.

@@ -130,7 +130,7 @@ fn breaker_completed_turn_resets_closed_streak_and_failover_resets_open_breaker(
 
     // Same-account reseat (reset_breaker = false) keeps breaker_open = true!
     ledger
-        .reseat_failover(&["a3".into()], "a4", false, false)
+        .reseat_failover(&["a3".into()], "a4", false, false, false, &|_| false)
         .unwrap();
     let after_same = ledger.list().unwrap().remove(0);
     assert!(after_same.watch.breaker_open);
@@ -148,9 +148,11 @@ fn breaker_completed_turn_resets_closed_streak_and_failover_resets_open_breaker(
     assert_eq!(collapsed[0].attempts, 4);
 
     // Different-account failover reseat (reset_breaker = true) resets breaker = 0, breaker_open = false!
-    ledger
-        .reseat_failover(&["a4".into()], "a5", false, true)
-        .unwrap();
+    assert!(
+        ledger
+            .reseat_failover(&["a4".into()], "a5", false, true, false, &|_| false)
+            .unwrap()
+    );
     let after_acct = ledger.list().unwrap().remove(0);
     assert_eq!(after_acct.watch.breaker, 0);
     assert!(!after_acct.watch.breaker_open);
@@ -184,4 +186,71 @@ fn breaker_ignores_policy_and_invariant_refusals() {
     assert!(!is_breaker_launch_failure("outside session grants"));
     assert!(is_breaker_launch_failure("spawn failed: binary exited 1"));
     assert!(is_breaker_launch_failure("PTY startup failed"));
+}
+
+#[test]
+fn breaker_u_mf_9_single_failover_cap_and_seats_kept_never_evicts_live_seat() {
+    let home = scratch("umf9");
+    let proj = home.join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    let ledger = Ledger::open(&home);
+    let (task, _) = ledger
+        .make(&proj, None, "Single failover cap", &[], false, 1)
+        .unwrap();
+    ledger
+        .change_task_with_wakes(&task.id, |t, _| {
+            t.seats.push(seat("b1", None, 10));
+            Ok(true)
+        })
+        .unwrap();
+
+    // Trip breaker -> open.
+    for _ in 0..3 {
+        let _ = ledger.record_breaker_failure(&task.id, "b1", None).unwrap();
+    }
+    assert!(ledger.list().unwrap()[0].watch.breaker_open);
+
+    // 1st non-owner account failover resets breaker and marks breaker_failover_used = true.
+    assert!(
+        ledger
+            .reseat_failover(&["b1".into()], "b2", false, true, false, &|_| false)
+            .unwrap()
+    );
+    let t1 = ledger.list().unwrap().remove(0);
+    assert!(!t1.watch.breaker_open);
+    assert!(t1.watch.breaker_failover_used);
+
+    // Trip breaker a 2nd time with NO completed turn in between -> 2nd non-owner failover is REFUSED!
+    for _ in 0..3 {
+        let _ = ledger.record_breaker_failure(&task.id, "b2", None).unwrap();
+    }
+    let err = ledger
+        .reseat_failover(&["b2".into()], "b3", false, true, false, &|_| false)
+        .unwrap_err();
+    assert!(err.starts_with("start_breaker_open:"), "{err}");
+
+    // Owner reset clears breaker_failover_used too.
+    assert!(ledger.reset_breaker(&task.id).unwrap());
+    let t2 = ledger.list().unwrap().remove(0);
+    assert!(!t2.watch.breaker_open);
+    assert!(!t2.watch.breaker_failover_used);
+
+    // Fill SEATS_KEPT with all live seats -> reseat_failover refuses rather than evicting a live seat!
+    ledger
+        .change_task_with_wakes(&task.id, |t, _| {
+            t.seats.clear();
+            for i in 0..crate::ledger::SEATS_KEPT {
+                t.seats
+                    .push(seat(&format!("live-{i}"), None, (i + 1) as u64));
+            }
+            Ok(true)
+        })
+        .unwrap();
+    let cap_err = ledger
+        .reseat_failover(&["live-0".into()], "live-new", false, false, true, &|_| {
+            true
+        })
+        .unwrap_err();
+    assert!(cap_err.contains("already has"), "{cap_err}");
+    let _ = fs::remove_dir_all(&home);
 }

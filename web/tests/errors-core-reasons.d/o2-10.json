@@ -11,5 +11,7 @@
   "failover_account_denied: account is not permitted (allowed: caller's own, place account, or place failover list)": "agent: only a session caller invoking nunchiro agent failover hits this K2/K3 allowlist guard; the window never sends AgentFailover",
   "seat folder is gone; cannot fail over": "cli: only nunchiro agent failover or policy failover invokes AgentFailover; the window never sends this op",
   "seat changed before failover could commit; retry": "cli: only nunchiro agent failover or policy failover invokes AgentFailover; the window never sends this op",
-  "agent failover requires socket dispatch": "guard: Sessions::handle fallback when AgentFailover bypasses server socket dispatch; no window request sends it"
+  "agent failover requires socket dispatch": "guard: Sessions::handle fallback when AgentFailover bypasses server socket dispatch; no window request sends it",
+  "caller session is no longer running": "agent: only a session caller invoking nunchiro agent failover hits the lock-#2/#3 liveness recheck; the window never sends AgentFailover",
+  "this session's launch arguments are not on record; cannot fail over": "cli: only nunchiro agent failover or policy failover invokes AgentFailover when a session lacks recorded launch arguments; the window never sends this op"
 }

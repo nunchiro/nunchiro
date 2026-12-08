@@ -286,7 +286,7 @@ impl Sessions {
             }
             let failed = entry.meta.state == SessionState::Failed
                 || (entry.agent_ended && entry.meta.problem.is_some());
-            if failed && seq == 0 && self.breaker_crash_seen.insert(id.clone()) {
+            if failed && seq == 0 && !self.breaker_crash_seen.contains(id) {
                 crashed.push(id.clone());
             }
         }
@@ -298,8 +298,13 @@ impl Sessions {
             let _ = ledger.record_breaker_turn(&id);
         }
         for id in crashed {
-            if let Ok(Some(task)) = ledger.record_breaker_seat_crash(&id) {
-                self.raise_breaker_card(&ledger, &task, &id);
+            if let Ok((matched, opened)) = ledger.record_breaker_seat_crash_matched(&id) {
+                if matched {
+                    self.breaker_crash_seen.insert(id.clone());
+                }
+                if let Some(task) = opened {
+                    self.raise_breaker_card(&ledger, &task, &id);
+                }
             }
         }
     }

@@ -11068,6 +11068,7 @@ mod lock_followups_tests; // S-m1, Q9 en-b-J7-2, ticket 1002
 mod mac_tests; // the Mac's line for heavy work
 mod memory_tests;
 mod o2_08_r2_tests; // Carbon audit MF-2, MF-4: K4 counts every live writer, read-only kept
+mod o2_10_r1_tests; // ORCH-2 O2-10 R1: regression tests for U-MF-1..U-MF-11
 mod o2_10_tests; // ORCH-2 O2-10: live switch, 3-strike breaker, depth fence, agent failover
 mod own_review_tests; // a builder's own review child is its own work
 mod proc_id_tests; // ORCH-2 O2-05: the store keeps the agent's ProcId

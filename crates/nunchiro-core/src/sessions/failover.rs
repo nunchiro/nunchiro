@@ -5,7 +5,7 @@
 //! account switch in the same checkout for Codex) or switches the model in place (`--model <m>`).
 //! Strictly enforces K2/K3 account allowlist (caller's own, place account, or owner-only `Place.failover`),
 //! preserves K4 one-writer, checkout key, `no_mcp`, `read_only`, `home_lock`, and `follows` lineage via
-//! `Ledger::reseat_failover`, and resets the 3-strike start breaker when switching to another account.
+//! `Ledger::reseat_failover`, and resets the 3-strike start breaker once per open event on account switch.
 use super::*;
 use crate::ledger::{CustodyHolder, Ledger, Task};
 use std::sync::Mutex;
@@ -20,6 +20,7 @@ enum Authority<'a> {
 
 /// Pure K2/K3 allowlist check (§2.6): a non-owner caller may fail over ONLY to
 /// (1) the caller's own account, (2) the place account (`Place.account`), or (3) `Place.failover`.
+/// An empty label (`""`, meaning `"Your own"`) is permitted only when `caller_account.is_none()`.
 pub(crate) fn account_permitted(
     requested: &str,
     caller_account: Option<&str>,
@@ -35,16 +36,49 @@ pub(crate) fn account_permitted(
         || place_failover.iter().any(|a| a == req)
 }
 
-/// Picks the first registered account from `Place.failover` that differs from `current_account`.
+/// Collects account labels already tried in `seat_id`'s `follows` lineage on `task`.
+pub(crate) fn lineage_accounts(sessions: &Sessions, task: &Task, seat_id: &str) -> Vec<String> {
+    let root = crate::ledger::breaker::seat_lineage_root(task, seat_id);
+    let mut out = vec![];
+    for seat in &task.seats {
+        if crate::ledger::breaker::seat_lineage_root(task, &seat.session) != root {
+            continue;
+        }
+        if let Some(acct) = sessions
+            .entries
+            .get(&seat.session)
+            .and_then(|e| e.meta.account.as_deref())
+            && !out.iter().any(|a| a == acct)
+        {
+            out.push(acct.to_string());
+        }
+    }
+    out
+}
+
+/// Advances cyclically past `current_account`'s index in `Place.failover` (`(pos + 1)..len` then
+/// `0..pos`), skipping accounts already tried in the task's `follows` lineage.
 pub(crate) fn next_failover_account(
     home: &Path,
     agent: crate::accounts::Agent,
     current_account: Option<&str>,
     place_failover: &[String],
+    tried: &[String],
 ) -> Option<String> {
-    place_failover.iter().find_map(|label| {
+    let pos = current_account.and_then(|cur| place_failover.iter().position(|l| l.trim() == cur));
+    let ordered: Vec<&String> = match pos {
+        Some(i) => place_failover[i + 1..]
+            .iter()
+            .chain(&place_failover[..i])
+            .collect(),
+        None => place_failover.iter().collect(),
+    };
+    ordered.into_iter().find_map(|label| {
         let trimmed = label.trim();
-        if trimmed.is_empty() || current_account == Some(trimmed) {
+        if trimmed.is_empty()
+            || current_account == Some(trimmed)
+            || tried.iter().any(|t| t == trimmed)
+        {
             return None;
         }
         crate::accounts::folder_by_label(home, agent, trimmed)
@@ -53,7 +87,7 @@ pub(crate) fn next_failover_account(
     })
 }
 
-/// Socket/HTTP dispatcher for off-lock `SwitchModel` (owner) and `AgentFailover` requests.
+/// Socket dispatcher for off-lock `SwitchModel` (owner) and `AgentFailover` requests.
 pub(crate) fn dispatch(
     registry: &Mutex<Sessions>,
     caller: Option<&crate::grants::Caller>,
@@ -67,7 +101,7 @@ pub(crate) fn dispatch(
     }
 }
 
-/// Socket/HTTP entry point for `Request::AgentFailover`, run with no registry lock held.
+/// Socket entry point for `Request::AgentFailover`, run with no registry lock held.
 pub(crate) fn serve(
     registry: &Mutex<Sessions>,
     caller: Option<&crate::grants::Caller>,
@@ -112,6 +146,7 @@ struct Plan {
     start_commit: Option<crate::diff::Base>,
     prior_account: Option<String>,
     prior_project: PathBuf,
+    carried_args: Vec<String>,
     launch: Option<Launch>,
 }
 
@@ -123,22 +158,64 @@ fn run(
     model: Option<String>,
 ) -> Response {
     match build_plan(registry, &auth, id, account, model)? {
-        PlanResult::ModelOnly { id, model } => super::switch_hooks::switch_model(
-            registry,
-            Request::SwitchModel {
-                id,
-                model: Some(model),
-                effort: None,
-                fast: None,
-                ultracode: None,
-            },
-        ),
+        PlanResult::ModelOnly { id, model } => {
+            let check_id = id.clone();
+            super::switch_hooks::switch_model_checked(
+                registry,
+                Request::SwitchModel {
+                    id,
+                    model: Some(model),
+                    effort: None,
+                    fast: None,
+                    ultracode: None,
+                },
+                |sessions| recheck_model_only(sessions, &auth, &check_id),
+            )
+        }
         PlanResult::Account(mut plan) => {
             let launch = plan.launch.take().ok_or("failover launch missing")?;
             let mut prepared = launch.prepare()?;
+            if prepared.start.kind == AgentKind::Codex && prepared.ran_mode.is_none() {
+                let stated = [&prepared.permission[..], &prepared.start.args[..]].concat();
+                prepared.ran_mode =
+                    crate::agent_permission::codex_mode(PermissionChoice::Ask, &stated)
+                        .map(String::from);
+            }
             commit_failover(registry, &auth, &plan, &mut prepared)
         }
     }
+}
+
+fn recheck_model_only(
+    sessions: &mut Sessions,
+    auth: &Authority<'_>,
+    id: &str,
+) -> Result<(), String> {
+    sessions.refresh()?;
+    recheck_caller_live(sessions, auth)?;
+    let meta = sessions.entry(id)?.meta.clone();
+    let ledger = Ledger::open(&sessions.home);
+    let task = ledger.of_seat(id).filter(|t| t.closed.is_none());
+    let place_path = task
+        .as_ref()
+        .map_or_else(|| meta.project.clone(), |t| t.place.clone());
+    check_caller(sessions, auth, &meta, task.as_ref(), &place_path)
+}
+
+fn recheck_caller_live(sessions: &Sessions, auth: &Authority<'_>) -> Result<(), String> {
+    if let Authority::Session(caller) = auth {
+        if sessions.token_of(caller).is_some() {
+            return Err("operation not granted".into());
+        }
+        if !sessions
+            .entries
+            .get(&caller.id)
+            .is_some_and(|e| sessions.agent_running(e))
+        {
+            return Err("caller session is no longer running".into());
+        }
+    }
+    Ok(())
 }
 
 enum PlanResult {
@@ -159,7 +236,7 @@ fn build_plan(
     sessions.refresh()?;
     let entry = sessions.entry(id)?;
     let meta = entry.meta.clone();
-    let entry_args = entry.args.clone();
+    let entry_args = entry.args.clone().or_else(|| entry.launch.clone());
     let keep_open = sessions.grants.keep_open.contains(id);
     if meta.machine.is_some() {
         return Err("failover runs on the session's own machine".into());
@@ -175,7 +252,6 @@ fn build_plan(
     if let Some(m) = &model {
         validate_model(&sessions, meta.kind, m)?;
     }
-    // Model-only in-place failover: no account requested, model requested.
     if account.is_none()
         && let Some(m) = model
     {
@@ -186,26 +262,16 @@ fn build_plan(
     }
     let agent = crate::accounts::agent_of(meta.kind)
         .ok_or("account failover is supported for Claude and Codex sessions")?;
-    let target_account = match account {
-        Some(raw) => {
-            let trimmed = raw.trim().to_string();
-            check_account_authority(&sessions, auth, &trimmed, &place)?;
-            trimmed
-        }
-        None => match next_failover_account(&home, agent, meta.account.as_deref(), &place.failover)
-        {
-            Some(next) => next,
-            None => {
-                if let Some(t) = task.as_ref() {
-                    raise_no_account(&mut sessions, &ledger, t, &meta.label);
-                }
-                return Err(
-                    "failover_no_account: no permitted failover account is available; add failover accounts as owner or pass --model <m>"
-                        .into(),
-                );
-            }
-        },
-    };
+    let target_account = resolve_target_account(
+        &mut sessions,
+        &ledger,
+        auth,
+        &meta,
+        task.as_ref(),
+        &place,
+        agent,
+        account,
+    )?;
     let switched = is_different_account(meta.account.as_deref(), &target_account);
     if !switched {
         if let Some(m) = model {
@@ -216,11 +282,20 @@ fn build_plan(
         }
         return Err("failover_same_account: seat is already on that account".into());
     }
+    if !matches!(auth, Authority::Owner)
+        && let Some(t) = task
+            .as_ref()
+            .filter(|t| t.watch.breaker_open && t.watch.breaker_failover_used)
+    {
+        return Err(crate::ledger::breaker::open_refusal(&t.id));
+    }
     let read_only = sessions.launched_read_only(id) || ledger.seats_read_only(&[id.to_string()]);
-    let launch = build_failover_launch(
+    let (launch, carried_args) = build_failover_launch(
         &sessions,
+        auth,
         &meta,
         entry_args.as_deref(),
+        agent,
         &target_account,
         model,
         read_only,
@@ -243,8 +318,52 @@ fn build_plan(
         start_commit: meta.start_commit.clone(),
         prior_account: meta.account.clone(),
         prior_project: meta.project.clone(),
+        carried_args,
         launch: Some(launch),
     })))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_target_account(
+    sessions: &mut Sessions,
+    ledger: &Ledger,
+    auth: &Authority<'_>,
+    meta: &Session,
+    task: Option<&Task>,
+    place: &crate::ledger::Place,
+    agent: crate::accounts::Agent,
+    account: Option<String>,
+) -> Result<String, String> {
+    match account {
+        Some(raw) => {
+            let trimmed = raw.trim().to_string();
+            check_account_authority(sessions, auth, &trimmed, place)?;
+            Ok(trimmed)
+        }
+        None => {
+            let tried = task
+                .map(|t| lineage_accounts(sessions, t, &meta.id))
+                .unwrap_or_default();
+            match next_failover_account(
+                &sessions.home,
+                agent,
+                meta.account.as_deref(),
+                &place.failover,
+                &tried,
+            ) {
+                Some(next) => Ok(next),
+                None => {
+                    if let Some(t) = task {
+                        raise_no_account(sessions, ledger, t, &meta.label);
+                    }
+                    Err(
+                        "failover_no_account: no permitted failover account is available; add failover accounts as owner or pass --model <m>"
+                            .into(),
+                    )
+                }
+            }
+        }
+    }
 }
 
 fn is_different_account(current: Option<&str>, requested: &str) -> bool {
@@ -282,24 +401,42 @@ fn check_caller(
             Ok(())
         }
         Authority::Session(caller) => {
+            if sessions.token_of(caller).is_some() {
+                return Err("operation not granted".into());
+            }
             if meta.home_lock && !sessions.locked(&caller.id) {
                 return Err("operation not granted".into());
             }
-            let is_lead_self = sessions
-                .session_place(&caller.id)
-                .is_ok_and(|p| p == place_path)
-                && (sessions.entries.get(&caller.id).is_some_and(|e| {
-                    e.meta.teammate.is_some()
-                        && sessions.team_lead_of(&caller.id) == e.meta.teammate
-                }) || Ledger::open(&sessions.home)
-                    .coordinator(place_path)
-                    .as_deref()
-                    == Some(caller.id.as_str()));
-            if caller.id != meta.id && !sessions.started_by(meta, &caller.id) && !is_lead_self {
+            // Never allow non-self failover of the place coordinator.
+            if caller.id != meta.id && sessions.not_the_coordinator(&meta.id).is_err() {
                 return Err("outside session grants".into());
             }
-            if task.is_some_and(|t| t.custody.holder == CustodyHolder::Owner) {
+            let self_or_child = caller.id == meta.id || sessions.started_by(meta, &caller.id);
+            let Some(t) = task else {
+                // Unseated personal/owner tabs: only Owner, self, or direct starter.
+                return self_or_child
+                    .then_some(())
+                    .ok_or_else(|| "outside session grants".into());
+            };
+            if t.custody.holder == CustodyHolder::Owner {
                 return Err("owner holds custody of this task".into());
+            }
+            let same_place = sessions
+                .session_place(&caller.id)
+                .is_ok_and(|p| p == place_path);
+            let is_task_lead = same_place
+                && (t.lead.is_some()
+                    && sessions.entries.get(&caller.id).is_some_and(|e| {
+                        e.meta.teammate.is_some()
+                            && e.meta.teammate == t.lead
+                            && sessions.team_lead_of(&caller.id) == t.lead
+                    })
+                    || Ledger::open(&sessions.home)
+                        .coordinator(place_path)
+                        .as_deref()
+                        == Some(caller.id.as_str()));
+            if !self_or_child && !is_task_lead {
+                return Err("outside session grants".into());
             }
             Ok(())
         }
@@ -323,6 +460,18 @@ fn check_account_authority(
         }
         Authority::Session(caller) => {
             let remote = sessions.grants.remote.contains(&caller.id);
+            if requested.is_empty() {
+                let own_unlabeled = !remote
+                    && sessions.token_of(caller).is_none()
+                    && sessions
+                        .entries
+                        .get(&caller.id)
+                        .is_some_and(|e| e.meta.account.is_none());
+                return own_unlabeled.then_some(()).ok_or_else(|| {
+                    "failover_account_denied: account is not permitted (allowed: caller's own, place account, or place failover list)"
+                        .into()
+                });
+            }
             let caller_acct = sessions.caller_account(caller, remote);
             let place_acct = (!remote).then(|| place.account.clone()).flatten();
             let failover_list: &[String] = if remote { &[] } else { &place.failover };
@@ -343,15 +492,43 @@ fn check_account_authority(
     }
 }
 
+/// Drops old `no_mcp_args` flags so `Launch::prepare`'s `settle_no_mcp` recomputes them for the target account.
+fn strip_old_no_mcp(kind: AgentKind, perm: &mut Vec<String>) {
+    match kind {
+        AgentKind::Claude => perm.retain(|a| a != "--strict-mcp-config"),
+        AgentKind::Codex => {
+            let mut kept = Vec::with_capacity(perm.len());
+            let mut i = 0;
+            while i < perm.len() {
+                if matches!(perm[i].as_str(), "-c" | "--config")
+                    && perm.get(i + 1).is_some_and(|v| {
+                        v.starts_with("mcp_servers.") && v.ends_with(".enabled=false")
+                    })
+                {
+                    i += 2;
+                    continue;
+                }
+                kept.push(perm[i].clone());
+                i += 1;
+            }
+            *perm = kept;
+        }
+        _ => {}
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn build_failover_launch(
     sessions: &Sessions,
+    auth: &Authority<'_>,
     meta: &Session,
     entry_args: Option<&[String]>,
+    agent: crate::accounts::Agent,
     target_account: &str,
     model: Option<String>,
     read_only: bool,
     keep_open: bool,
-) -> Result<Launch, String> {
+) -> Result<(Launch, Vec<String>), String> {
     let cwd = if meta.cwd.is_dir() {
         meta.cwd.clone()
     } else {
@@ -369,23 +546,55 @@ fn build_failover_launch(
     } else {
         None
     };
-    let mut args = entry_args.map(|a| a.to_vec()).unwrap_or_default();
-    crate::caps::strip_bypass(&mut args, PermissionChoice::Ask);
-    if read_only && !args.iter().any(|a| a == READ_ONLY_ARG) {
-        args.push(READ_ONLY_ARG.into());
+    let carried = match meta.kind {
+        AgentKind::Claude => {
+            let raw = entry_args
+                .ok_or("this session's launch arguments are not on record; cannot fail over")?;
+            super::claude_modes::carried_claude_args(raw.to_vec())?
+        }
+        AgentKind::Codex => super::launch::carried_codex_args(entry_args)?,
+        _ => vec![],
+    };
+    let target_acct = if target_account.is_empty() {
+        None
+    } else {
+        Some(crate::accounts::folder_by_label(
+            &sessions.home,
+            agent,
+            target_account,
+        )?)
+    };
+    let (clean_args, permission, ran_mode, bypass_disabled) = if meta.home_lock {
+        // Home seat lock recomputes its locked permission in `Launch::prepare`.
+        (carried, vec![], meta.ran_mode.clone(), false)
+    } else {
+        let rl = restore_failover_permission(
+            sessions,
+            auth,
+            meta,
+            carried,
+            target_acct.as_ref(),
+            &cwd,
+            read_only,
+        )?;
+        (rl.args, rl.permission, rl.ran_mode, rl.bypass_disabled)
+    };
+    let mut start_args = clean_args.clone();
+    if read_only && !start_args.iter().any(|a| a == READ_ONLY_ARG) {
+        start_args.push(READ_ONLY_ARG.into());
     }
-    if keep_open && !args.iter().any(|a| a == KEEP_OPEN_ARG) {
-        args.push(KEEP_OPEN_ARG.into());
+    if keep_open && !start_args.iter().any(|a| a == KEEP_OPEN_ARG) {
+        start_args.push(KEEP_OPEN_ARG.into());
     }
-    if meta.no_mcp && !args.iter().any(|a| a == NO_MCP_ARG) {
-        args.push(NO_MCP_ARG.into());
+    if meta.no_mcp && !start_args.iter().any(|a| a == NO_MCP_ARG) {
+        start_args.push(NO_MCP_ARG.into());
     }
     let start = StartSession {
         kind: meta.kind,
         project: meta.project.clone(),
         worktree: false,
         label: meta.label.clone(),
-        args,
+        args: start_args,
         model: model.or_else(|| meta.model.clone()),
         effort: meta.effort.clone(),
         resume,
@@ -398,13 +607,69 @@ fn build_failover_launch(
     launch.home_lock = meta.home_lock;
     launch.without_hooks = meta.without_hooks;
     launch.origin = meta.token_origin.clone();
-    launch.ran_mode = meta.ran_mode.clone();
+    launch.permission = permission;
+    launch.ran_mode = ran_mode;
+    launch.bypass_disabled = bypass_disabled;
     launch.start_commit = meta.start_commit.clone();
     if meta.kind == AgentKind::Claude {
         launch.resume_config = Some(meta.config_dir.clone());
     }
     launch.resume_cwd = Some(cwd);
-    Ok(launch)
+    Ok((launch, clean_args))
+}
+
+fn restore_failover_permission(
+    sessions: &Sessions,
+    auth: &Authority<'_>,
+    meta: &Session,
+    carried: Vec<String>,
+    target_acct: Option<&(PathBuf, String)>,
+    cwd: &Path,
+    read_only: bool,
+) -> Result<super::claude_modes::RestartLaunch, String> {
+    let mut rl = sessions.restart_permission(&meta.id, carried, vec![], target_acct, cwd)?;
+    strip_old_no_mcp(meta.kind, &mut rl.permission);
+    let is_owner = matches!(auth, Authority::Owner);
+    if !is_owner {
+        crate::caps::strip_bypass(&mut rl.args, PermissionChoice::Ask);
+        crate::caps::strip_bypass(&mut rl.permission, PermissionChoice::Ask);
+    }
+    if meta.kind == AgentKind::Claude {
+        if read_only {
+            rl.permission.retain(|a| {
+                a != "--permission-mode"
+                    && !a.starts_with("--permission-mode=")
+                    && a != "acceptEdits"
+                    && a != "manual"
+                    && a != "plan"
+            });
+            rl.permission
+                .extend(["--permission-mode".into(), "plan".into()]);
+            rl.ran_mode = Some("plan".into());
+        } else {
+            let has_mode = rl
+                .permission
+                .iter()
+                .any(|a| a == "--permission-mode" || a.starts_with("--permission-mode="));
+            if !has_mode {
+                rl.permission
+                    .extend(["--permission-mode".into(), "manual".into()]);
+                rl.ran_mode = Some("manual".into());
+            }
+        }
+    } else if meta.kind == AgentKind::Codex {
+        if read_only
+            && !crate::caps::launched_read_only(AgentKind::Codex, &rl.args)
+            && !crate::caps::launched_read_only(AgentKind::Codex, &rl.permission)
+        {
+            rl.permission
+                .extend(["--sandbox".into(), "read-only".into()]);
+        }
+        let stated = [&rl.permission[..], &rl.args[..]].concat();
+        rl.permission
+            .extend(crate::agent_permission::internal_codex_mode(&stated));
+    }
+    Ok(rl)
 }
 
 /// TOCTOU re-check + atomic stop-old / start-new / reseat under `registry.lock()` -> `ledger::CHANGE`.
@@ -421,6 +686,7 @@ fn commit_failover(
         return Err("core is stopping; nothing starts".into());
     }
     sessions.refresh()?;
+    recheck_caller_live(&sessions, auth)?;
     let meta = sessions.entry(&plan.old_id)?.meta.clone();
     if meta.account != plan.prior_account || meta.project != plan.prior_project {
         return Err("seat changed before failover could commit; retry".into());
@@ -436,9 +702,21 @@ fn commit_failover(
     let place = ledger.place(&place_path);
     check_caller(&sessions, auth, &meta, task, &place_path)?;
     check_account_authority(&sessions, auth, &plan.target_account, &place)?;
+    let is_owner = matches!(auth, Authority::Owner);
+    if !is_owner
+        && let Some(t) = task.filter(|t| t.watch.breaker_open && t.watch.breaker_failover_used)
+    {
+        return Err(crate::ledger::breaker::open_refusal(&t.id));
+    }
     if !plan.read_only {
         let in_task = task.map(|t| (t.clone(), prepared.cwd.clone()));
-        sessions.check_launch_checkout(&all, prepared, in_task.as_ref(), Some(&plan.old_id))?;
+        sessions.check_launch_checkout(
+            &all,
+            prepared,
+            in_task.as_ref(),
+            None,
+            Some(&plan.old_id),
+        )?;
     }
     if let Some(t) = task {
         let live_other = |s: &str| s != plan.old_id && sessions.seat_now(s).live;
@@ -449,28 +727,115 @@ fn commit_failover(
     }
     // Check everything `start` validates before stopping the running seat.
     sessions.start_checks(prepared)?;
-    stop_prior_seat(&mut sessions, &plan.old_id)?;
+    stop_prior_seat(&mut sessions, &plan.old_id, is_owner)?;
     let mut session = sessions.start(prepared)?;
     prepared.committed = true;
     restore_failover_meta(&mut sessions, &mut session, plan);
-    if let Err(e) = ledger.reseat_failover(
+    let breaker_reset = match ledger.reseat_failover(
         std::slice::from_ref(&plan.old_id),
         &session.id,
         plan.read_only,
         plan.switched_account,
+        is_owner,
+        &|s| s != plan.old_id && sessions.seat_now(s).live,
     ) {
-        let _ = sessions.close(&session.id, false, false);
-        return Err(e);
-    }
+        Ok(reset) => reset,
+        Err(e) => {
+            let _ = sessions.close(&session.id, false, false);
+            return Err(e);
+        }
+    };
     if let Some(t) = task {
+        if breaker_reset {
+            let _ = sessions.retire_item_ask(&t.id);
+        }
+        if plan.switched_account {
+            send_continuation_line(&mut sessions, &session, t, &plan.target_account);
+        }
         crate::events::tasks(&t.place);
     }
     Ok(Reply::Started { session })
 }
 
-fn stop_prior_seat(sessions: &mut Sessions, old_id: &str) -> Result<(), String> {
+fn send_continuation_line(
+    sessions: &mut Sessions,
+    session: &Session,
+    task: &Task,
+    target_account: &str,
+) {
+    let acct = if target_account.is_empty() {
+        "default"
+    } else {
+        target_account
+    };
+    let line = if session.kind == AgentKind::Codex {
+        format!(
+            "Continued on account {acct} for task {}: run `nunchiro task show {}` and continue the work.",
+            task.id, task.id
+        )
+    } else {
+        format!(
+            "Continued on account {acct} for task {}: resume your work from where you left off.",
+            task.id
+        )
+    };
+    let _ = sessions.core_line(&session.id, line);
+}
+
+#[cfg(test)]
+pub(super) fn stop_prior_seat_for_test(
+    sessions: &mut Sessions,
+    old_id: &str,
+    owner: bool,
+) -> Result<(), String> {
+    stop_prior_seat(sessions, old_id, owner)
+}
+
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_failover_launch_for_test(
+    sessions: &Sessions,
+    is_owner: bool,
+    caller: Option<&crate::grants::Caller>,
+    meta: &Session,
+    entry_args: Option<&[String]>,
+    agent: crate::accounts::Agent,
+    target_account: &str,
+    read_only: bool,
+) -> Result<(Launch, Vec<String>), String> {
+    let auth = if is_owner {
+        Authority::Owner
+    } else {
+        Authority::Session(caller.expect("non-owner test caller"))
+    };
+    build_failover_launch(
+        sessions,
+        &auth,
+        meta,
+        entry_args,
+        agent,
+        target_account,
+        None,
+        read_only,
+        false,
+    )
+}
+
+fn stop_prior_seat(sessions: &mut Sessions, old_id: &str, owner: bool) -> Result<(), String> {
     let entry = sessions.entry(old_id)?;
     if entry.meta.state == SessionState::Running {
+        if let Some(stale) = entry.stale.as_ref() {
+            if !stop_stale(stale, owner) {
+                return Err("session holder did not answer; the agent still runs".into());
+            }
+            let group_alive = i32::try_from(stale.pid)
+                .ok()
+                .and_then(crate::holder::local::group_live);
+            if group_alive != Some(false) {
+                return Err("session holder did not answer; the agent still runs".into());
+            }
+            entry.stale = None;
+        }
         if let Some(pty) = entry.pty.as_mut() {
             let pid = pty.pid();
             let started = pty.agent_started();
@@ -479,11 +844,19 @@ fn stop_prior_seat(sessions: &mut Sessions, old_id: &str) -> Result<(), String> 
         if let Some(acp) = entry.acp.as_mut() {
             acp.stop();
         }
+        if let Some(token) = entry.token.take() {
+            crate::logs::unregister(&token);
+        }
         entry.pty = None;
         entry.acp = None;
+        entry.token_hash = None;
         entry.meta.pid = None;
-        entry.meta.state = SessionState::Exited;
+        entry.meta.holder_status = None;
+        entry.meta.state = resumable(&entry.meta);
+        cancel_queue(&mut entry.meta);
+        cap_log(&mut entry.meta.send_log);
         sessions.queue.close(old_id, false)?;
+        remove_hooks(&sessions.home, old_id)?;
         sessions.save()?;
     }
     Ok(())
@@ -507,6 +880,8 @@ fn restore_failover_meta(sessions: &mut Sessions, session: &mut Session, plan: &
         if let Some(commit) = &plan.start_commit {
             entry.meta.start_commit = Some(commit.clone());
         }
+        entry.args = Some(plan.carried_args.clone());
+        entry.launch = Some(plan.carried_args.clone());
     }
     session.teammate = plan.teammate.clone();
     let _ = sessions.save();

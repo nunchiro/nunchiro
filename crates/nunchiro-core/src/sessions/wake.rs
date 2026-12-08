@@ -271,76 +271,87 @@ impl Sessions {
             ));
         }
         for (child, parent, project, key, text) in due {
-            let caller = crate::grants::Caller {
-                id: child.clone(),
-                project,
-            };
-            // Agent parents only: a shell would run the worker's text as a command. `send` itself refuses a parent
-            // that is not running.
-            let deliverable = self.entries.get(&parent).is_some_and(|p| {
-                matches!(
-                    p.meta.kind,
-                    AgentKind::Claude | AgentKind::Codex | AgentKind::Acp
-                ) && self.grants.owns(&caller, &p.meta)
-            });
-            // A parent whose input box was edited by hand takes no line (`send_line` queues it): the room says so
-            // at once, so the user sees why the lead does not move.
-            let waits = self.box_edited(&parent) && !self.entries[&parent].observer.clear_box;
-            // The core types this line for the worker: the room keeps it as the core's (ticket 990).
-            let retry = deliverable
-                && match self.send_line(&child, &parent, text.clone()) {
-                    Ok(reply) => {
-                        let row = match &reply {
-                            Reply::Delivery { send } => Some(send.id.clone()),
-                            _ => None,
-                        };
-                        if let Reply::Delivery { send } = reply
-                            && send.status == "queued"
-                        {
-                            // Ticket 1056: one queued wake line per worker; the newer one replaces the older.
-                            let older: Vec<String> = self.entries[&parent]
-                                .meta
-                                .send_queue
-                                .iter()
-                                .filter(|s| {
-                                    s.sender == child
-                                        && s.status == "queued"
-                                        && self.wake_rows.contains(&s.id)
-                                })
-                                .map(|s| s.id.clone())
-                                .collect();
-                            for old in older {
-                                if let Err(e) = self.finish_send(&parent, &old, "canceled") {
-                                    eprintln!("older wake line {old} not dropped: {e}");
-                                }
+            self.deliver_parent_wake(child, parent, project, key, text);
+        }
+    }
+
+    fn deliver_parent_wake(
+        &mut self,
+        child: String,
+        parent: String,
+        project: PathBuf,
+        key: (Reached, u64),
+        text: String,
+    ) {
+        let caller = crate::grants::Caller {
+            id: child.clone(),
+            project,
+        };
+        // Agent parents only: a shell would run the worker's text as a command. `send` itself refuses a parent
+        // that is not running.
+        let deliverable = self.entries.get(&parent).is_some_and(|p| {
+            matches!(
+                p.meta.kind,
+                AgentKind::Claude | AgentKind::Codex | AgentKind::Acp
+            ) && self.grants.owns(&caller, &p.meta)
+        });
+        // A parent whose input box was edited by hand takes no line (`send_line` queues it): the room says so
+        // at once, so the user sees why the lead does not move.
+        let waits = self.box_edited(&parent) && !self.entries[&parent].observer.clear_box;
+        // The core types this line for the worker: the room keeps it as the core's (ticket 990).
+        let retry = deliverable
+            && match self.send_line(&child, &parent, text.clone()) {
+                Ok(reply) => {
+                    let row = match &reply {
+                        Reply::Delivery { send } => Some(send.id.clone()),
+                        _ => None,
+                    };
+                    if let Reply::Delivery { send } = reply
+                        && send.status == "queued"
+                    {
+                        // Ticket 1056: one queued wake line per worker; the newer one replaces the older.
+                        let older: Vec<String> = self.entries[&parent]
+                            .meta
+                            .send_queue
+                            .iter()
+                            .filter(|s| {
+                                s.sender == child
+                                    && s.status == "queued"
+                                    && self.wake_rows.contains(&s.id)
+                            })
+                            .map(|s| s.id.clone())
+                            .collect();
+                        for old in older {
+                            if let Err(e) = self.finish_send(&parent, &old, "canceled") {
+                                eprintln!("older wake line {old} not dropped: {e}");
                             }
-                            self.wake_rows.insert(send.id);
                         }
-                        let said = if waits {
-                            format!(
-                                "{text} (waits: the input box of {} was edited by hand; it goes in after the next \
-                                 message sent there)",
-                                one_line(&self.entries[&parent].meta.label)
-                            )
-                        } else {
-                            text
-                        };
-                        self.typed(&child, &parent, &said, crate::room::By::Core, row);
-                        false
+                        self.wake_rows.insert(send.id);
                     }
-                    Err(e) => e == "agent_blocked" || e == "screen not current, try again",
-                };
-            if !retry {
-                if key.0 == Reached::Done {
-                    let prev = self.breaker_turn_seen.get(&child).copied().unwrap_or(0);
-                    if key.1 > prev {
-                        self.breaker_turn_seen.insert(child.clone(), key.1);
-                        let _ = crate::ledger::Ledger::open(&self.home).record_breaker_turn(&child);
-                    }
+                    let said = if waits {
+                        format!(
+                            "{text} (waits: the input box of {} was edited by hand; it goes in after the next \
+                             message sent there)",
+                            one_line(&self.entries[&parent].meta.label)
+                        )
+                    } else {
+                        text
+                    };
+                    self.typed(&child, &parent, &said, crate::room::By::Core, row);
+                    false
                 }
-                self.check_in(&child, key.0);
-                self.wakes.entry(child).or_default().insert(key);
+                Err(e) => e == "agent_blocked" || e == "screen not current, try again",
+            };
+        if !retry {
+            if key.0 == Reached::Done {
+                let prev = self.breaker_turn_seen.get(&child).copied().unwrap_or(0);
+                if key.1 > prev {
+                    self.breaker_turn_seen.insert(child.clone(), key.1);
+                    let _ = crate::ledger::Ledger::open(&self.home).record_breaker_turn(&child);
+                }
             }
+            self.check_in(&child, key.0);
+            self.wakes.entry(child).or_default().insert(key);
         }
     }
     /// Ticket 1056: a queued wake line no longer worth telling: its worker was closed, or the task it sits on is closed.

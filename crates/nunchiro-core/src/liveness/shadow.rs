@@ -234,12 +234,15 @@ fn look<'a>(
     out
 }
 
-/// One shadow pass (the auto-advance thread, after `advance::pass`).
-pub(crate) fn pass(registry: &Mutex<crate::sessions::Sessions>, home: &Path, now: u64) {
-    // The owner's switch first: off, not even the ledger is read.
-    match registry.lock() {
-        Ok(sessions) if on(sessions.feature::<String>(FEATURE).as_deref()) => {}
-        _ => return,
+/// One shadow pass (the auto-advance thread, after `advance::pass`) with the single mode read for this tick.
+pub(crate) fn pass_in_mode(
+    registry: &Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    kernel: Mode,
+    now: u64,
+) {
+    if kernel != Mode::Shadow {
+        return;
     }
     let ledger = Ledger::open(home);
     let Ok(all) = ledger.list() else {

@@ -1099,6 +1099,9 @@ pub(crate) fn serve(
         "attach" => {
             decides("staff")?;
             let task = named(&ask.id)?;
+            if who.session.is_some() && task.watch.breaker_open {
+                return Err(breaker::open_refusal(&task.id));
+            }
             let path = ask.path.as_deref().ok_or("requires --path")?;
             let path = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
             // Only a worktree this core manages for the task's own project.
@@ -1129,6 +1132,9 @@ pub(crate) fn serve(
         "assign" => {
             decides("staff")?;
             let task = named(&ask.id)?;
+            if who.session.is_some() && task.watch.breaker_open {
+                return Err(breaker::open_refusal(&task.id));
+            }
             goal::seat_gate(&ledger.place(&task.place), now)?;
             let session = ask.session.as_deref().ok_or("requires a session id")?;
             let (label, cwd) = lock()?.seat_place(session, &task.place)?;
@@ -1198,9 +1204,9 @@ pub(crate) fn serve(
             // Look v9 B N-S3-6: the level `staff` opened the seat at, so its rows show the bars and what it runs.
             lock()?.seated(session, ask.level)?;
             let _ = kept_kind(&ledger, &mut *lock()?, session, seated)?;
-            // K7 (§2.3): owner explicit seat assignment resets an open start breaker on the task.
-            if who.session.is_none() {
-                let _ = ledger.reset_breaker(&task.id);
+            // K7 (§2.3): owner explicit seat assignment resets an open start breaker and retires its card.
+            if who.session.is_none() && ledger.reset_breaker(&task.id).unwrap_or(false) {
+                let _ = lock().map(|mut s| s.retire_item_ask(&task.id));
             }
             vec![super::item_ops::stamp_seat_meta(
                 &ledger,
@@ -1553,6 +1559,14 @@ fn wake_lead_on_pass<G: std::ops::DerefMut<Target = crate::sessions::Sessions>>(
         return;
     }
     if let Ok(mut sessions) = lock() {
+        let mode = crate::liveness::shadow::mode(
+            sessions
+                .feature::<String>(crate::liveness::shadow::FEATURE)
+                .as_deref(),
+        );
+        if mode != crate::liveness::shadow::Mode::Live {
+            return;
+        }
         let lead_seat = task
             .lead
             .as_deref()

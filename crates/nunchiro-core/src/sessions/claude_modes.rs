@@ -178,7 +178,7 @@ pub(super) fn launched_ultracode(start: &StartSession) -> bool {
 /// Fable re-review SHOULD a: the launch arguments a Claude restart repeats. A positional (a first prompt) would be
 /// submitted again on every restart, so it refuses, as `carried_codex_args` does; flags repeat as they are. Values are
 /// told from positionals by Claude's own flags (2.1.329 `--help`): one value, or a list up to the next flag.
-fn carried_claude_args(args: Vec<String>) -> Result<Vec<String>, String> {
+pub(super) fn carried_claude_args(args: Vec<String>) -> Result<Vec<String>, String> {
     const ONE: &[&str] = &[
         "--permission-mode",
         "--append-system-prompt",
@@ -380,12 +380,12 @@ fn restart_mode(ran: Option<&str>) -> Option<Vec<String>> {
 }
 
 /// A restart's launch parts (`restart_permission`).
-struct RestartLaunch {
-    args: Vec<String>,
-    approved: Vec<String>,
-    permission: Vec<String>,
-    ran_mode: Option<String>,
-    bypass_disabled: bool,
+pub(super) struct RestartLaunch {
+    pub(super) args: Vec<String>,
+    pub(super) approved: Vec<String>,
+    pub(super) permission: Vec<String>,
+    pub(super) ran_mode: Option<String>,
+    pub(super) bypass_disabled: bool,
 }
 
 impl Sessions {
@@ -623,7 +623,7 @@ impl Sessions {
     /// What a restart starts with: Codex keeps its arguments and what its permission added (ticket 362; it has no live
     /// mode). Claude (round 5, fail closed): its arguments and the approved ones without any permission flag, and one
     /// `--permission-mode` for the mode it is in now; refused, before anything stops, when that mode is not known.
-    fn restart_permission(
+    pub(super) fn restart_permission(
         &self,
         id: &str,
         args: Vec<String>,

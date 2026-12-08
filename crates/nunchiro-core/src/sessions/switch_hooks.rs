@@ -11,6 +11,16 @@ pub(super) type Key = (PathBuf, PathBuf, Option<PathBuf>);
 /// command the restart will start (`restart_resumed`'s account, approved command and folder, read the same way). A no
 /// or no answer refuses the switch before the running agent is touched; `spawn` starts only the Codex that said yes.
 pub(crate) fn switch_model(registry: &std::sync::Mutex<Sessions>, request: Request) -> Response {
+    switch_model_checked(registry, request, |_| Ok(()))
+}
+
+/// Runs `switch_model` with an extra under-lock TOCTOU check immediately before `sessions.handle` (used by
+/// `failover.rs` `ModelOnly` to re-verify caller authority, liveness, and task custody under lock #3).
+pub(crate) fn switch_model_checked(
+    registry: &std::sync::Mutex<Sessions>,
+    request: Request,
+    check: impl FnOnce(&mut Sessions) -> Result<(), String>,
+) -> Response {
     let lock = || registry.lock().map_err(|_| "session registry unavailable");
     let row = match &request {
         Request::SwitchModel { id, .. } => {
@@ -61,6 +71,7 @@ pub(crate) fn switch_model(registry: &std::sync::Mutex<Sessions>, request: Reque
         }
     }
     let mut sessions = lock()?;
+    check(&mut sessions)?;
     sessions.switch_hooks = read;
     let reply = sessions.handle(request);
     sessions.switch_hooks = None;

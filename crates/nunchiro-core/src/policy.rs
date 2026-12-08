@@ -16,6 +16,8 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 mod act; // the six actions, as `policy:<place>`
+#[cfg(test)]
+pub(crate) use act::{SeatNow, closable};
 pub mod fence; // U7: outside text enters a prompt fenced, as information
 pub mod gate; // U2 settle gate, U3 tool-permission deny
 pub mod run; // the core's pass over the places a policy drives
@@ -203,6 +205,27 @@ pub fn rules(place: &Place) -> Vec<Rule> {
         return place.policy.clone();
     }
     bundle(Profile::of(place))
+}
+
+/// Phase 2 (O2-10) live policy rows: preserves pre-O2-11 `classic` behavior for fresh places
+/// (`profile: None`, `auto: true`, `way` in `team`/`strict` or `review_paths` set) while Phase 3 (O2-11)
+/// flips new places to `interactive` by default.
+pub fn live_rules(place: &Place) -> Vec<Rule> {
+    if !place.auto {
+        return vec![];
+    }
+    if !place.policy.is_empty() {
+        return place.policy.clone();
+    }
+    match place.profile.as_deref() {
+        Some(_) => bundle(Profile::of(place)),
+        None if matches!(place.way.as_str(), "team" | "strict")
+            || !place.review_paths.is_empty() =>
+        {
+            bundle(Profile::Classic)
+        }
+        None => vec![],
+    }
 }
 
 /// Whether the policy pass (`run.rs`) acts at this place in live mode (O2-10 switch): every place with active rules,

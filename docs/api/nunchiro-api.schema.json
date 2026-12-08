@@ -21280,6 +21280,10 @@
           "minimum": 0,
           "type": "integer"
         },
+        "breaker_failover_used": {
+          "description": "True once one non-owner account failover reset an open breaker; cleared by a completed turn or owner reset (§2.3).",
+          "type": "boolean"
+        },
         "breaker_open": {
           "type": "boolean"
         },

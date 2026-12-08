@@ -95,6 +95,7 @@ pub fn record_completed_turn(task: &mut Task, root: &str) -> bool {
         return false;
     }
     let removed = task.watch.breaker_roots.remove(root).is_some();
+    let cleared_failover = std::mem::take(&mut task.watch.breaker_failover_used);
     let max = task
         .watch
         .breaker_roots
@@ -102,28 +103,55 @@ pub fn record_completed_turn(task: &mut Task, root: &str) -> bool {
         .copied()
         .max()
         .unwrap_or(0);
-    if removed || task.watch.breaker != max {
+    if removed || cleared_failover || task.watch.breaker != max {
         task.watch.breaker = max;
         return true;
     }
     false
 }
 
-/// Explicitly resets the breaker (owner action or `agent failover` to another account).
+/// Explicitly resets the breaker (owner action, also clearing any open `breaker-*` ask).
 pub fn reset(task: &mut Task) -> bool {
+    let has_breaker_ask = task
+        .ask
+        .as_ref()
+        .is_some_and(|a| a.id.starts_with("breaker-"));
     if task.watch.breaker == 0
         && !task.watch.breaker_open
+        && !task.watch.breaker_failover_used
         && task.watch.breaker_roots.is_empty()
         && task.watch.breaker_seen.is_empty()
+        && !has_breaker_ask
     {
         return false;
     }
     task.watch.breaker = 0;
     task.watch.breaker_open = false;
+    task.watch.breaker_failover_used = false;
     task.watch.breaker_roots.clear();
     task.watch.breaker_seen.clear();
+    if has_breaker_ask {
+        task.ask = None;
+    }
     task.bump_seq();
     true
+}
+
+/// Resets the breaker on account failover (§2.3: at most ONE non-owner failover reset per open
+/// breaker until a completed turn or explicit owner reset clears `breaker_failover_used`).
+pub fn reset_by_failover(task: &mut Task, is_owner: bool) -> Result<bool, String> {
+    if is_owner {
+        return Ok(reset(task));
+    }
+    if task.watch.breaker_open {
+        if task.watch.breaker_failover_used {
+            return Err(open_refusal(&task.id));
+        }
+        let changed = reset(task);
+        task.watch.breaker_failover_used = true;
+        return Ok(changed);
+    }
+    Ok(reset(task))
 }
 
 impl Ledger {
@@ -149,11 +177,22 @@ impl Ledger {
     }
 
     /// Records a crash/failed exit (with no completed turn) for `seat_id` on its open task, if any.
-    pub fn record_breaker_seat_crash(&self, seat_id: &str) -> Result<Option<Task>, String> {
+    /// Returns `(matched_open_task, just_opened_task)` so callers only mark `seat_id` seen when
+    /// it actually matched an open task (preventing fast startup crashes before `assign` from being dropped).
+    pub fn record_breaker_seat_crash_matched(
+        &self,
+        seat_id: &str,
+    ) -> Result<(bool, Option<Task>), String> {
         let Some(task) = self.of_seat(seat_id).filter(|t| t.closed.is_none()) else {
-            return Ok(None);
+            return Ok((false, None));
         };
-        self.record_breaker_failure(&task.id, seat_id, Some(seat_id))
+        let opened = self.record_breaker_failure(&task.id, seat_id, Some(seat_id))?;
+        Ok((true, opened))
+    }
+
+    /// Records a crash/failed exit (with no completed turn) for `seat_id` on its open task, if any.
+    pub fn record_breaker_seat_crash(&self, seat_id: &str) -> Result<Option<Task>, String> {
+        Ok(self.record_breaker_seat_crash_matched(seat_id)?.1)
     }
 
     /// Resets `seat_id`'s lineage streak after a completed turn (fast-path: zero writes when clean).
@@ -161,7 +200,8 @@ impl Ledger {
         let Some(task) = self.of_seat(seat_id).filter(|t| t.closed.is_none()) else {
             return Ok(false);
         };
-        if task.watch.breaker == 0 || task.watch.breaker_open {
+        if (task.watch.breaker == 0 && !task.watch.breaker_failover_used) || task.watch.breaker_open
+        {
             return Ok(false);
         }
         let mut changed = false;

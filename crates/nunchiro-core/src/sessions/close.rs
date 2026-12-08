@@ -616,6 +616,8 @@ impl Sessions {
             }
         }
         self.entries.retain(|id, _| !gone.contains(id));
+        self.breaker_turn_seen.retain(|id, _| !gone.contains(id));
+        self.breaker_crash_seen.retain(|id| !gone.contains(id));
         // A failed queue save is retried at the next `open`, which drops every state no row owns.
         if let Err(e) = self.queue.retain_sessions(|id| !gone.contains(id)) {
             eprintln!("queue state of dropped sessions not dropped: {e}");

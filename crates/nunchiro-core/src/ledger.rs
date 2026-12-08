@@ -1041,7 +1041,9 @@ impl Ledger {
         next: &str,
         read_only: bool,
         reset_breaker: bool,
-    ) -> Result<(), String> {
+        is_owner: bool,
+        live: &dyn Fn(&str) -> bool,
+    ) -> Result<bool, String> {
         if prior.is_empty()
             || self.list()?.iter().all(|t| {
                 t.seats
@@ -1049,11 +1051,12 @@ impl Ledger {
                     .all(|s| !prior.contains(&s.session) && s.session != next)
             })
         {
-            return Ok(());
+            return Ok(false);
         }
         let now = crate::queue::now_ms();
         self.change(|s| {
             let mut changed = false;
+            let mut breaker_reset = false;
             for task in &mut s.tasks {
                 let matched_next = task.seats.iter().any(|seat| seat.session == next);
                 let prev = task
@@ -1083,15 +1086,26 @@ impl Ledger {
                     moved.follows = Some(prev.session.clone());
                     moved.at = now.max(prev.at.saturating_add(1));
                     if task.seats.len() >= SEATS_KEPT {
-                        if let Some(evict) = task
+                        let Some(evict) = task
                             .seats
                             .iter()
-                            .position(|seat| !prior.contains(&seat.session) && seat.session != next)
-                        {
-                            task.seats.remove(evict);
-                        } else {
-                            task.seats.remove(0);
-                        }
+                            .position(|seat| {
+                                !live(&seat.session)
+                                    && !prior.contains(&seat.session)
+                                    && seat.session != next
+                            })
+                            .or_else(|| {
+                                task.seats
+                                    .iter()
+                                    .position(|seat| !live(&seat.session) && seat.session != next)
+                            })
+                        else {
+                            return Err(format!(
+                                "task {} already has {} running seats",
+                                task.id, SEATS_KEPT
+                            ));
+                        };
+                        task.seats.remove(evict);
                     }
                     task.seats.push(moved);
                     task.updated = now;
@@ -1104,11 +1118,12 @@ impl Ledger {
                         changed = true;
                     }
                 }
-                if reset_breaker && breaker::reset(task) {
+                if reset_breaker && breaker::reset_by_failover(task, is_owner)? {
                     changed = true;
+                    breaker_reset = true;
                 }
             }
-            Ok(((), changed))
+            Ok((breaker_reset, changed))
         })
     }
 

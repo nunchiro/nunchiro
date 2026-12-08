@@ -271,6 +271,8 @@ fn close_seats(registry: &Registry, task: &Task) -> Result<Did, String> {
                 || sessions.not_the_coordinator(&seat.session).is_err(),
             lead: lead.as_deref() == id,
             children: sessions.has_live_child(&seat.session),
+            // Never auto-close a writer while the item is still open / worktree unmerged (T3 / UO2 / UO4).
+            writer_open: seat.writes && task.closed.is_none(),
         };
         if !closable(&now) {
             continue;
@@ -294,11 +296,18 @@ pub(crate) struct SeatNow {
     pub coordinator: bool,
     pub lead: bool,
     pub children: bool,
+    pub writer_open: bool,
 }
 
 /// T3, pure: a seat closes only when it rests and nothing keeps it.
 pub(crate) fn closable(s: &SeatNow) -> bool {
-    s.resting && !s.keep_open && !s.dirty && !s.coordinator && !s.lead && !s.children
+    s.resting
+        && !s.keep_open
+        && !s.dirty
+        && !s.coordinator
+        && !s.lead
+        && !s.children
+        && !s.writer_open
 }
 
 /// A writer's tree has tracked changes, or git did not say (fail closed, T3).
@@ -319,14 +328,15 @@ fn failover(
         return Ok(Did::Skipped("the writer does not run".into()));
     };
     let place = crate::ledger::Ledger::open(home).place(&task.place);
-    let (kind, current_account) = {
+    let (kind, current_account, tried) = {
         let mut sessions = registry
             .lock()
             .map_err(|_| "session registry unavailable".to_string())?;
         let Ok(meta) = sessions.session_of(&w.session) else {
             return Ok(Did::Skipped("the writer does not run".into()));
         };
-        (meta.kind, meta.account)
+        let tried = crate::sessions::failover::lineage_accounts(&sessions, task, &w.session);
+        (meta.kind, meta.account, tried)
     };
     let Some(agent) = crate::accounts::agent_of(kind) else {
         raise(
@@ -346,6 +356,7 @@ fn failover(
         agent,
         current_account.as_deref(),
         &place.failover,
+        &tried,
     ) else {
         raise(
             registry,
@@ -657,10 +668,14 @@ fn start_follows_locked(
     if cur.watch.breaker_open {
         return Err(crate::ledger::breaker::open_refusal(&cur.id));
     }
+    if let Some(lead) = spec.lead {
+        sessions.check_depth(lead)?;
+    }
     sessions.check_launch_checkout(
         &all,
         prepared,
         Some(&(cur.clone(), prepared.cwd.clone())),
+        None,
         None,
     )?;
     let live = |s: &str| sessions.seat_now(s).live;

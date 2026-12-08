@@ -80,6 +80,7 @@ fn never(request: &Request) -> bool {
             | Request::BotMemory { .. } // a bot's seat writes its memory, never a token
             | Request::OutboxStage { .. } // ticket 1002: a token never stages or spends an outward action
             | Request::OutboxSpend { .. }
+            | Request::AgentFailover { .. } // ORCH-2 K2/K3: outside tokens never invoke agent failover
     )
 }
 pub(crate) fn is_token(caller: &crate::grants::Caller) -> bool {

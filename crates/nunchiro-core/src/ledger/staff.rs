@@ -438,6 +438,9 @@ fn seat_gates(
     folder: Option<&Path>,
     by: Option<&str>,
 ) -> Result<(), String> {
+    if by.is_some() && task.watch.breaker_open {
+        return Err(breaker::open_refusal(&task.id));
+    }
     let all = ledger.list()?;
     // K4 (§3.4): compute checkout keys outside both the registry and ledger locks.
     // MF-2: an unreadable checkout refuses a writer (`checkout_unresolved`) but in Home, a plain folder by design.

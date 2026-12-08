@@ -4,7 +4,7 @@
 //! per open item with seats, executes A1 (to next actor), A2 (to parent), A3 (one Digest line), deadlock A1 citing
 //! cycle message IDs, and `Held(Unknown)` > 5 min Digest notes, persisting `task.watch.episode` and `task.watch.alerts`
 //! atomically so restarts never reset the 3-alert cap.
-use super::shadow::{FEATURE, Mode, mode, watched};
+use super::shadow::{Mode, watched};
 use super::*;
 use crate::ledger::{CustodyHolder, ItemEvent, Ledger, Task};
 use std::collections::{BTreeMap, BTreeSet};
@@ -73,18 +73,21 @@ impl Memory {
 
 static MEMORY: Mutex<Memory> = Mutex::new(Memory::new());
 
-/// One live watch pass (called by `advance::spawn` when `orch.kernel == Mode::Live`).
-pub(crate) fn pass(registry: &Mutex<crate::sessions::Sessions>, home: &Path, now: u64) {
-    let active = registry
-        .lock()
-        .is_ok_and(|s| mode(s.feature::<String>(FEATURE).as_deref()) == Mode::Live);
-    if !active {
+/// One live watch pass (called by `advance::spawn` with the single mode read for this tick).
+pub(crate) fn pass_in_mode(
+    registry: &Mutex<crate::sessions::Sessions>,
+    home: &Path,
+    kernel: Mode,
+    now: u64,
+) {
+    if kernel != Mode::Live {
         return;
     }
     let ledger = Ledger::open(home);
     let Ok(all) = ledger.list() else {
         return;
     };
+    clear_legacy_stalled(&ledger, &all);
     let tasks = watched(all, &|p| ledger.place(p));
     let mut mem = MEMORY.lock().unwrap_or_else(|e| e.into_inner());
     if tasks.is_empty() {
@@ -111,6 +114,18 @@ pub(crate) fn pass(registry: &Mutex<crate::sessions::Sessions>, home: &Path, now
     drop(mem);
     for act in planned {
         execute(registry, home, &ledger, &facts, &leads, act, now);
+    }
+}
+
+/// Clears stale legacy `advance.stalled` markers left from prior shadow/pre-switch runs.
+fn clear_legacy_stalled(ledger: &Ledger, all: &[Task]) {
+    for t in all
+        .iter()
+        .filter(|t| t.closed.is_none() && !t.advance.stalled.is_empty())
+    {
+        let mut adv = t.advance.clone();
+        adv.stalled.clear();
+        let _ = ledger.set_advance(&t.id, adv);
     }
 }
 
@@ -245,6 +260,7 @@ enum LiveAction {
         task: Task,
         alert: Alert,
         episode: Episode,
+        prev_episode: Option<Episode>,
         quiet_min: u64,
     },
     /// A2 had no parent seat (root): persist the incremented alert counter so restarts respect the 3-line cap.
@@ -301,6 +317,7 @@ fn plan_live(
                         task: (*task).clone(),
                         alert: a,
                         episode: ep.clone(),
+                        prev_episode: was.clone(),
                         quiet_min,
                     });
                 } else if advanced {
@@ -386,9 +403,25 @@ fn alert_prompt(task: &Task, alert: &Alert, actor_name: &str, quiet_min: u64) ->
         .take(9)
         .collect();
     if alert.line == 2 {
+        let clean_actor: String = actor_name
+            .split(['\n', '\r'])
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .filter(|c| !c.is_control() && !crate::board::rights::hidden(*c))
+            .collect::<String>()
+            .trim()
+            .chars()
+            .take(120)
+            .collect();
+        let clean_actor = if clean_actor.is_empty() {
+            "the seat"
+        } else {
+            &clean_actor
+        };
         return format!(
             "Task {} ({}) is still quiet {} min after A1 on {}. Check status or step in.",
-            task.id, alert.status, quiet_min, actor_name
+            task.id, alert.status, quiet_min, clean_actor
         );
     }
     match alert.status {
@@ -459,9 +492,20 @@ fn execute(
             task,
             alert,
             episode,
+            prev_episode,
             quiet_min,
         } => execute_alert(
-            registry, home, ledger, facts, leads, &task, &alert, &episode, quiet_min, now,
+            registry,
+            home,
+            ledger,
+            facts,
+            leads,
+            &task,
+            &alert,
+            &episode,
+            prev_episode.as_ref(),
+            quiet_min,
+            now,
         ),
     }
 }
@@ -476,6 +520,7 @@ fn execute_alert(
     task: &Task,
     alert: &Alert,
     episode: &Episode,
+    prev_episode: Option<&Episode>,
     quiet_min: u64,
     now: u64,
 ) {
@@ -520,7 +565,7 @@ fn execute_alert(
                 target_name
             };
             let prompt = alert_prompt(task, alert, &subject_name, quiet_min);
-            let sent = deliver_under_lock(registry, ledger, task, target, &was, prompt, now);
+            let sent = deliver_under_lock(registry, ledger, task, target, facts, prompt, now);
             let room_base = if alert.line == 1 {
                 format!("core nudged {subject_name} (quiet {quiet_min} min)")
             } else {
@@ -535,14 +580,11 @@ fn execute_alert(
                     write_room_note(home, &task.place, room_to, &room_base, Some(target));
                 }
                 Err(e) if e.starts_with("skipped") => {
-                    MEMORY
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .episodes
-                        .remove(&task.id);
+                    rollback_episode(&task.id, prev_episode);
                     eprintln!("liveness: task {}: {e}", task.id);
                 }
                 Err(e) => {
+                    rollback_episode(&task.id, prev_episode);
                     eprintln!("liveness: task {}: {e}", task.id);
                     let room_to = lead_seat.as_deref().unwrap_or(target.as_str());
                     let body = format!("core could not act ({room_base}): {e}");
@@ -553,13 +595,25 @@ fn execute_alert(
     }
 }
 
+fn rollback_episode(task_id: &str, prev: Option<&Episode>) {
+    let mut mem = MEMORY.lock().unwrap_or_else(|e| e.into_inner());
+    match prev {
+        Some(ep) => {
+            mem.episodes.insert(task_id.to_string(), ep.clone());
+        }
+        None => {
+            mem.episodes.remove(task_id);
+        }
+    }
+}
+
 /// TOCTOU gate under `registry.lock()` -> `ledger::CHANGE` right before typing an alert line.
 fn deliver_under_lock(
     registry: &Mutex<crate::sessions::Sessions>,
     ledger: &Ledger,
     task: &Task,
     target: &str,
-    was: &LiveSeat,
+    facts: &BTreeMap<String, LiveSeat>,
     prompt: String,
     now: u64,
 ) -> Result<(), String> {
@@ -574,11 +628,14 @@ fn deliver_under_lock(
     if cur.closed.is_some()
         || cur.custody.holder == CustodyHolder::Owner
         || cur.ask.is_some()
+        || cur.wait.is_some()
         || cur.watch.breaker_open
+        || cur.seq != task.seq
         || !ledger.place(&cur.place).auto
     {
         return Err("skipped: item state changed before alert".into());
     }
+    let was = facts.get(target).cloned().unwrap_or_default();
     let live_now = sessions.live_seat_facts(target);
     let st = state(&live_now.to_seat_facts(false), now);
     if !live_now.live
@@ -587,6 +644,18 @@ fn deliver_under_lock(
         || live_now.last != was.last
     {
         return Err("skipped: seat moved or held before alert".into());
+    }
+    // Recheck sibling seats: if any seat on the item started moving since off-lock planning, skip.
+    for seat in &cur.seats {
+        if seat.session == target {
+            continue;
+        }
+        let sib_now = sessions.live_seat_facts(&seat.session);
+        let sib_st = state(&sib_now.to_seat_facts(false), now);
+        let sib_was_last = facts.get(&seat.session).map(|f| f.last);
+        if sib_st.moving() || sib_was_last.is_some_and(|prev| sib_now.last != prev) {
+            return Err("skipped: seat moved or held before alert".into());
+        }
     }
     sessions.core_line(target, prompt)
 }

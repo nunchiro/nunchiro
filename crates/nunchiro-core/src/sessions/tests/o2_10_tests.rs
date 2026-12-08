@@ -169,7 +169,8 @@ fn o2_10_failover_account_allowlist_and_next_account_selection() {
             &home,
             crate::accounts::Agent::Claude,
             Some("official"),
-            &list
+            &list,
+            &[],
         ),
         Some("second".into())
     );
@@ -178,7 +179,8 @@ fn o2_10_failover_account_allowlist_and_next_account_selection() {
             &home,
             crate::accounts::Agent::Claude,
             Some("second"),
-            &list
+            &list,
+            &[],
         ),
         Some("official".into())
     );
@@ -188,7 +190,8 @@ fn o2_10_failover_account_allowlist_and_next_account_selection() {
             &home,
             crate::accounts::Agent::Claude,
             Some("official"),
-            &["official".into()]
+            &["official".into()],
+            &[],
         ),
         None
     );

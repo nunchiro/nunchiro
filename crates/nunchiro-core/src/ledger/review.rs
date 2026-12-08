@@ -362,8 +362,18 @@ fn launch_review_seat(
             .lock()
             .map_err(|_| "session registry unavailable".to_string())?;
         let caller = review_caller(&mut sessions, task, spec.caller.as_deref());
+        if let Some(c) = caller.as_ref()
+            && sessions.is_core_review_seat(&c.id)
+        {
+            sessions.check_depth(&c.id)?;
+        }
+        if spec.caller.is_some()
+            && let Some(parent) = review_parent(&sessions, task)
+        {
+            sessions.check_depth(&parent)?;
+        }
         sessions
-            .launch_as(caller.as_ref(), start, false)?
+            .launch_as_review(caller.as_ref(), start, false)?
             .with_folder(spec.folder.clone())
     };
     let mut prepared = launch.prepare()?;
@@ -379,21 +389,17 @@ fn launch_review_seat(
         if spec.caller.is_some() && cur.watch.breaker_open {
             return Err(crate::ledger::breaker::open_refusal(&cur.id));
         }
+        let coord = review_parent(&sessions, cur);
+        if spec.caller.is_some()
+            && let Some(parent) = &coord
+        {
+            sessions.check_depth(parent)?;
+        }
         let live = |s: &str| sessions.seat_now(s).live;
         crate::ledger::under_limit(&all, &task.place, &live, &|l: &str| sessions.seat_of(l))?;
         let session = sessions.start(&prepared)?;
         prepared.committed = true;
         let _ = sessions.seated(&session.id, spec.level);
-        let writers: Vec<&str> = task
-            .seats
-            .iter()
-            .filter(|s| s.writes)
-            .map(|s| s.session.as_str())
-            .collect();
-        let coord = sessions
-            .coordinator_key(&task.place)
-            .and_then(|k| sessions.seat_of(&k))
-            .filter(|cid| !writers.contains(&cid.as_str()));
         if let Some(parent) = &coord {
             sessions.set_core_parent(&session.id, parent);
         }
@@ -417,6 +423,21 @@ fn launch_review_seat(
         let _ = sessions.core_line(&session.id, spec.brief);
     }
     Ok(session)
+}
+
+/// Parent seat for a core-briefed reviewer: the place coordinator (or task lead), excluding any writer on the task.
+fn review_parent(sessions: &crate::sessions::Sessions, task: &Task) -> Option<String> {
+    let writers: Vec<&str> = task
+        .seats
+        .iter()
+        .filter(|s| s.writes)
+        .map(|s| s.session.as_str())
+        .collect();
+    sessions
+        .coordinator_key(&task.place)
+        .and_then(|k| sessions.seat_of(&k))
+        .or_else(|| task.lead.as_deref().and_then(|l| sessions.seat_of(l)))
+        .filter(|cid| !writers.contains(&cid.as_str()))
 }
 
 /// SF-9: who a reviewer starts for, so its start carries that session's token origin, Home lock and design hold

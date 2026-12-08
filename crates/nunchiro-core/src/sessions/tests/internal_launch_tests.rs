@@ -449,7 +449,7 @@ const SITES: &[(&str, &str, Site)] = &[
     ),
     (
         "ledger/review.rs",
-        r#".launch_as(caller.as_ref(), start, false)?"#,
+        r#".launch_as_review(caller.as_ref(), start, false)?"#,
         In(READ_ONLY_SEAT),
     ),
     (
@@ -647,6 +647,7 @@ fn every_start_site_is_listed() {
                         || record
                         || [
                             "launch_as(",
+                            "launch_as_review(",
                             ".launch(",
                             "scheduled_launch(",
                             "launch_account(",

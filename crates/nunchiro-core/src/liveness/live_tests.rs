@@ -253,3 +253,94 @@ fn liveness_persisted_watch_survives_restart_and_enforces_three_line_cap() {
     );
     let _ = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn liveness_u_mf_11_a2_sanitizes_name_toctou_checks_seq_wait_and_rolls_back_episode() {
+    let home = scratch("umf11");
+    let proj = home.join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    let ledger = Ledger::open(&home);
+    let (mut task, _) = ledger
+        .make(&proj, Some("lead"), "TOCTOU item", &[], false, 1)
+        .unwrap();
+    task = ledger
+        .change_task_with_wakes(&task.id, |t, _| {
+            t.seats.push(crate::ledger::Seat {
+                session: "w1".into(),
+                name: "Evil\nName\r\x1b[31m\u{202e}Injected".into(),
+                role: "builder".into(),
+                writes: true,
+                briefed: true,
+                worktree: None,
+                at: 1,
+                bot: None,
+                family: None,
+                kind: None,
+                follows: None,
+                briefed_by: None,
+                keep_open: false,
+            });
+            Ok(true)
+        })
+        .unwrap();
+    let a2 = Alert {
+        item: task.id.clone(),
+        line: 2,
+        to: To::Seat("L".into()),
+        key: format!("{}:r1:writing", task.id),
+        status: "writing",
+        cites: vec![],
+    };
+    let prompt = alert_prompt(&task, &a2, "Evil\nSecondLine\r\x1b[31m", 10);
+    assert!(
+        !prompt.contains('\n') && !prompt.contains('\r') && !prompt.contains("SecondLine"),
+        "A2 prompt must sanitize actor_name to one clean line: {prompt:?}"
+    );
+
+    // deliver_under_lock skips when cur.seq != task.seq or cur.wait.is_some().
+    let core = crate::sessions::Sessions::open(&home).unwrap();
+    let registry = Mutex::new(core);
+    let mut stale_task = task.clone();
+    stale_task.seq = task.seq + 5;
+    let facts = BTreeMap::from([("w1".into(), resting("Builder", 0))]);
+    let err_seq = deliver_under_lock(
+        &registry,
+        &ledger,
+        &stale_task,
+        "w1",
+        &facts,
+        "hi".into(),
+        100,
+    )
+    .unwrap_err();
+    assert!(err_seq.starts_with("skipped:"), "{err_seq}");
+
+    // Non-skipped error rolls back MEMORY.episodes to prev_episode.
+    let prev = Episode {
+        key: a2.key.clone(),
+        since: 0,
+        lines: 1,
+        last: 20 * M,
+    };
+    let next = Episode {
+        key: a2.key.clone(),
+        since: 0,
+        lines: 2,
+        last: 30 * M,
+    };
+    {
+        let mut mem = MEMORY.lock().unwrap_or_else(|e| e.into_inner());
+        mem.episodes.insert(task.id.clone(), next.clone());
+    }
+    rollback_episode(&task.id, Some(&prev));
+    {
+        let mem = MEMORY.lock().unwrap_or_else(|e| e.into_inner());
+        assert_eq!(mem.episodes.get(&task.id), Some(&prev));
+    }
+    rollback_episode(&task.id, None);
+    {
+        let mem = MEMORY.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(!mem.episodes.contains_key(&task.id));
+    }
+    let _ = fs::remove_dir_all(&home);
+}

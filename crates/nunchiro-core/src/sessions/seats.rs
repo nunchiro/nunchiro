@@ -602,7 +602,7 @@ impl Sessions {
                 .meta
                 .send_queue
                 .iter()
-                .filter(|r| r.status == "queued")
+                .filter(|r| r.status == "queued" && !self.core_rows.contains(&r.id))
                 .min_by_key(|r| r.at)
                 .map(|r| (r.id.clone(), r.at)),
         }

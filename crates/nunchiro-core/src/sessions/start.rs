@@ -92,12 +92,34 @@ impl Sessions {
     pub(crate) fn launch_as(
         &self,
         caller: Option<&crate::grants::Caller>,
-        mut start: StartSession,
+        start: StartSession,
         remote: bool,
     ) -> Result<Launch, String> {
+        self.launch_as_inner(caller, start, remote, true)
+    }
+
+    /// `task review` launch: carries caller token origin, Home lock, design hold, and account rules while
+    /// delegating depth enforcement to the reviewer's parent (`coord`/lead) rather than a max-depth writer (§2.2).
+    pub(crate) fn launch_as_review(
+        &self,
+        caller: Option<&crate::grants::Caller>,
+        start: StartSession,
+        remote: bool,
+    ) -> Result<Launch, String> {
+        self.launch_as_inner(caller, start, remote, false)
+    }
+
+    fn launch_as_inner(
+        &self,
+        caller: Option<&crate::grants::Caller>,
+        mut start: StartSession,
+        remote: bool,
+        check_caller_depth: bool,
+    ) -> Result<Launch, String> {
         if let Some(caller) = caller {
-            // ORCH-2 K7 (§2.3): depth fence (orch.depth, 1..=6, default 3) blocks runaway spawn trees early.
-            if start.resume.is_none() && start.kind != AgentKind::Shell {
+            // ORCH-2 K7 (§2.3): depth fence (orch.depth, 1..=6, default 3) blocks runaway spawn trees
+            // including resumed starts (`start.resume.is_some()`).
+            if check_caller_depth && start.kind != AgentKind::Shell {
                 self.check_depth(&caller.id)?;
             }
             // Design first (project_notes.rs): no seat of the place starts until the user approves a direction.
@@ -258,13 +280,7 @@ impl Sessions {
         }
         // ORCH-2 K7 (§2.3): an owner start in a task's worktree resets an open start breaker on that task.
         if (launch.owner || launch.owner_terminal) && launch.start.kind != AgentKind::Shell {
-            let ledger = crate::ledger::Ledger::open(&self.home);
-            if let Some(task) = ledger
-                .of_worktree(&launch.cwd)
-                .filter(|t| t.watch.breaker_open || t.watch.breaker > 0)
-            {
-                let _ = ledger.reset_breaker(&task.id);
-            }
+            self.reset_owner_breaker(&launch.cwd);
         }
         // Look 11-17 v3 P5: a resume knows its mode before Claude draws its footer.
         self.entry(&session.id)?.meta.ran_mode = launch.ran_mode.clone(); // Ticket 991 (B6 chip): Codex draws no footer to read it from again, so it is stored now.
@@ -276,6 +292,15 @@ impl Sessions {
             return Ok(self.snapshot_session(&meta));
         }
         Ok(session)
+    }
+    fn reset_owner_breaker(&mut self, cwd: &Path) {
+        let ledger = crate::ledger::Ledger::open(&self.home);
+        if let Some(task) = ledger.of_worktree(cwd).filter(|t| {
+            t.watch.breaker_open || t.watch.breaker > 0 || t.watch.breaker_failover_used
+        }) && ledger.reset_breaker(&task.id).unwrap_or(false)
+        {
+            let _ = self.retire_item_ask(&task.id);
+        }
     }
     pub(super) fn record_launch_flags(&mut self, id: &str, launch: &Launch) -> bool {
         let ro = launch.read_only

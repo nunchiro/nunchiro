@@ -83,6 +83,7 @@ pub(crate) fn request_target(request: &Request) -> Option<&str> {
         | Request::AgentKeys { id, .. }
         | Request::AgentRead { id, .. }
         | Request::AgentGet { id }
+        | Request::AgentFailover { id, .. }
         | Request::CancelSend { id, .. }
         | Request::Read { id, .. }
         | Request::SendText { id, .. }

@@ -542,20 +542,20 @@ pub(crate) fn spawn(
                     // ORCH-2 O2-10 (Phase 2 switch): liveness.rs runs live; advance.rs Part A, heartbeat and Resend
                     // are off, and policy drives classic places too.
                     crate::liveness::shadow::Mode::Live => {
-                        crate::liveness::live::pass(&registry, &home, now);
+                        crate::liveness::live::pass_in_mode(&registry, &home, kernel, now);
                     }
                     // Phase 2 rollback: orch.kernel = "shadow" re-enables advance.rs beside shadow logging.
                     crate::liveness::shadow::Mode::Shadow => {
                         if let Err(e) = pass(&registry, &home, &mut beats, now) {
                             eprintln!("auto-advance: {e}");
                         }
-                        crate::liveness::shadow::pass(&registry, &home, now);
+                        crate::liveness::shadow::pass_in_mode(&registry, &home, kernel, now);
                     }
-                    // orch.kernel = "off": liveness watch disabled.
+                    // orch.kernel = "off": liveness watch and policy pass disabled.
                     crate::liveness::shadow::Mode::Off => {}
                 }
-                // ORCH-2 O2-09 / O2-10: policy pass (drives classic too in live mode; unattended/custom in shadow).
-                crate::policy::run::pass(&registry, &home, now);
+                // ORCH-2 O2-09 / O2-10: policy pass using the same mode read for this tick.
+                crate::policy::run::pass_in_mode(&registry, &home, kernel, now);
                 // Not part of auto-advance: a lead hears what a landing freed in every place (typed into its box where
                 // auto-advance is on, in the room elsewhere).
                 release(&registry, &home);

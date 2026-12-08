@@ -3163,6 +3163,7 @@ fn permission_answers_on_from_session_waits_for_owner() {
     let c = h.start();
     let token = h.token(c["id"].as_str().unwrap());
     let project = h.home.to_str().unwrap();
+    let before = h.settings_file();
     for _ in 0..2 {
         let r = h.cli(
             Some(&token),
@@ -3174,7 +3175,7 @@ fn permission_answers_on_from_session_waits_for_owner() {
                 .contains("waiting for the owner in the Nunchiro window")
         );
     }
-    assert_eq!(h.settings_file(), Value::Null, "settings.json changed");
+    assert_eq!(h.settings_file(), before, "settings.json changed");
     let items = h.owner_items();
     assert_eq!(items.len(), 1, "{items:?}");
     assert_eq!(items[0]["owner"]["type"], "permission_answers");
@@ -3221,7 +3222,7 @@ fn owner_click_turns_permission_answers_on() {
 #[test]
 fn permission_answers_off_from_session_applies() {
     let h = Harness::configured(Some(
-        r#"{"permission_answers":{"PROJECT":true},"stale_after_ms":1200000}"#,
+        r#"{"permission_answers":{"PROJECT":true},"stale_after_ms":1200000,"features":{"browser.agent_default":"sealed"}}"#,
     ));
     let c = h.start();
     let token = h.token(c["id"].as_str().unwrap());

@@ -34,7 +34,7 @@ test('panel_1_2_place_section: the Team view head has a gear, no pill; it opens 
   await expect(sec).toContainText('A Builder builds each task; a fresh Reviewer checks it before the merge.');
   await expect(sec).toContainText('One per task. A second writing seat on the same task is refused. Scouts and reviewers are not limited; they are told to only read (Claude loses its edit tools; the rest is their instruction).');
   await expect(sec).toContainText('A stalled seat gets one nudge; if it stays stalled, you get asked.');
-  await expect(sec).toContainText('Seats ask you before each edit and command.');
+  await expect(sec).toContainText('Seats run in auto mode, never full access. Outward actions still ask you.');
   await expect(app.locator('.settings')).toContainText('Teammates 1 · nunchiro Build + review'); // the page summary
   await sec.getByRole('radio', { name: 'Strict' }).click();
   await expect.poll(() => place(core, project).way).toBe('strict');

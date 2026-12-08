@@ -22,7 +22,7 @@ import { openInEditor } from '../files/open';
 import { PLAIN } from '../plainText';
 
 const WAYS = ['solo', 'team', 'strict'] as const;
-const SEATS = ['ask', 'edits'] as const;
+const SEATS = ['ask', 'edits', 'auto'] as const;
 const BUDGETS = ['100', '150', '300', '0'] as const; // ledger.rs TURN_BUDGETS, 0 none
 const CONTEXT_AT = ['70', '80', '90', '0'] as const; // team/turnover.rs CONTEXT_HANDOVERS, percent, 0 off
 /** The section's field key: the palette's settings.team.place and the deep link's target. */
@@ -165,8 +165,8 @@ export function PlaceSection({ core, t, projects, sessions, onSummary }: { core:
       <Row label={t('lead.auto.group')} desc={t('lead.place.autoNote')} reset={reset(t('lead.auto.group'), place?.auto === false, 'auto', 'on')} control={<Switch checked={place?.auto !== false} label={t('lead.auto.group')} disabled={!place} onChange={(on) => set('auto', on ? 'on' : 'off')} />} />
       <Row
         label={t('lead.seats.group')}
-        desc={place && t(place.seats === 'edits' ? 'lead.place.seatsEdits' : 'lead.place.seatsAsk')}
-        reset={reset(t('lead.seats.group'), place?.seats !== 'ask', 'grant', 'ask')}
+        desc={place && t(place.seats === 'auto' ? 'lead.place.seatsAuto' : place.seats === 'edits' ? 'lead.place.seatsEdits' : 'lead.place.seatsAsk')}
+        reset={reset(t('lead.seats.group'), place?.seats !== 'auto', 'grant', 'auto')}
         control={<Seg name="place-seats" value={place?.seats ?? null} label={t('lead.seats.group')} onChange={(v) => set('grant', v)} options={SEATS.map((s) => [s, t(`lead.seats.${s}Short`)])} />}
       />
       {labels.length > 0 && (

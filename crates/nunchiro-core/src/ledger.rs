@@ -160,7 +160,10 @@ impl Ledger {
             // marked too, and the next write keeps it.
             let seen = stored.tasks.iter().map(|t| &t.place).chain(&stored.hosted);
             for place in seen.cloned().collect::<Vec<_>>() {
-                stored.places.entry(place).or_default();
+                stored.places.entry(place).or_insert_with(|| Place {
+                    seats: "ask".into(),
+                    ..Place::default()
+                });
             }
             coordinate::mark_classic(&mut stored.places);
             stored.classic_migrated = true;
@@ -477,7 +480,7 @@ impl Ledger {
         if way.is_some_and(|w| !["solo", "team", "strict"].contains(&w)) {
             return Err("the way of working is solo, team or strict".into());
         }
-        // ORCH-2 decision 1: `auto` is a value now; the default stays `ask` until Phase 3.
+        // ORCH-2 decision 1 (Phase 3): `auto` is the default for new places; existing places keep their stored value.
         if seats.is_some_and(|s| !["ask", "edits", "auto"].contains(&s)) {
             return Err(
                 "seats ask before each edit (ask), edit without asking (edits) or run in auto mode (auto)".into(),

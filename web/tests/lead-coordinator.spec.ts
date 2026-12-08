@@ -113,7 +113,7 @@ test('playbook_card_review_all: a long value or more than six changes hide nothi
   await card.locator('[data-act="review-rules"]').click();
   const full = card.locator('[data-full-changes]');
   await expect(full).toContainText(judge);
-  await expect(full).toContainText('seats: "ask" → "edits"');
+  await expect(full).toContainText('seats: "auto" → "edits"');
   await card.locator('[data-act="apply-rules"]').click();
   await expect.poll(() => place(core, project).judge).toBe(judge);
   expect(place(core, project).seats).toBe('edits');

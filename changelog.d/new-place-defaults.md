@@ -1,0 +1,2 @@
+- New places now default to `auto` seat permissions (safe auto mode, never full access, with outward actions still asking you) and the `interactive` orchestration profile (no background policies until you choose `unattended` or `classic`). Existing places keep their saved seat permissions and `classic` profile.
+- Settings > Team > How this place works now offers `Auto` alongside `Ask first` and `Edit files` for what seats may do.

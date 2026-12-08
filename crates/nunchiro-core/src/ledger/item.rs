@@ -761,8 +761,9 @@ pub struct Place {
     /// The way of working: `solo` (build only), `team` (build, then a fresh review), `strict` (team plus a security
     /// review). The guide's `levels.md`.
     pub way: String,
-    /// What a seat that writes may do without asking: `ask` (every edit and command asks the user) or `edits` (it
-    /// edits files in its worktree without asking; commands still ask).
+    /// What a seat that writes may do without asking: `ask` (every edit and command asks the user), `edits` (it
+    /// edits files in its worktree without asking; commands still ask), or `auto` (default for new places; safe
+    /// auto mode, never full access).
     pub seats: String,
     /// Ticket 1081: the core nudges stalled seats, raises their card and wakes the lead (advance.rs). Off: it does nothing.
     /// Left out while on, so a place reads as before the setting (tests/ledger.rs).

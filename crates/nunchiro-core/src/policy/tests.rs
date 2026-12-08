@@ -1288,3 +1288,41 @@ fn policy_verdict_complete_reviewer_does_not_block_next_review_round() {
     task.seats.push(reviewer("r2"));
     assert!(act::reviewer_active(&task, |id| id == "r1" || id == "r2"));
 }
+
+/// O2-11 (Phase 3 default flip): an existing pre-M2 `ledger.json` place with `"seats": "ask"` and `"way": "team"`
+/// (and no `classic_migrated`) keeps `seats == "ask"` and migrates to `profile == Some("classic")` with `live_rules`
+/// equal to the `classic` bundle (and an unstored task-only pre-M2 place does too), while a brand-new place defaults
+/// to `seats == "auto"` and `profile == None` (`live_rules` empty).
+#[test]
+fn o2_11_pre_m2_place_keeps_ask_and_classic_while_new_place_defaults_to_auto_and_interactive() {
+    let h = home("o2-11-compat");
+    let pre_m2 = r#"{
+  "version": 1,
+  "next": 2,
+  "tasks": [
+    {"id": "t1", "place": "/legacy-implicit", "title": "Legacy task", "created": 1, "updated": 1}
+  ],
+  "places": {
+    "/legacy-explicit": {"way": "team", "seats": "ask"}
+  }
+}"#;
+    std::fs::write(h.join("ledger.json"), pre_m2).unwrap();
+    let ledger = crate::ledger::Ledger::open(&h);
+
+    let explicit = ledger.place(Path::new("/legacy-explicit"));
+    assert_eq!(explicit.seats, "ask");
+    assert_eq!(explicit.profile.as_deref(), Some("classic"));
+    assert_eq!(live_rules(&explicit), bundle(Profile::Classic));
+
+    let implicit = ledger.place(Path::new("/legacy-implicit"));
+    assert_eq!(implicit.seats, "ask");
+    assert_eq!(implicit.profile.as_deref(), Some("classic"));
+    assert_eq!(live_rules(&implicit), bundle(Profile::Classic));
+
+    let brand_new = ledger.place(Path::new("/brand-new"));
+    assert_eq!(brand_new.seats, "auto");
+    assert_eq!(brand_new.profile, None);
+    assert!(live_rules(&brand_new).is_empty());
+
+    let _ = std::fs::remove_dir_all(h);
+}

@@ -1007,7 +1007,7 @@ Owner-only. Takes workspace custody of the item (`custody.holder = owner`) and w
 Owner-only. Hands workspace custody back to a live seat, teammate, or `new` (which starts a fresh writing Builder seat in the item's place/worktree using the Builder role's default kind), preserving links, history, and status and waking the receiver with the item's links.
 
 ### `nunchiro task profile interactive|unattended|classic --project DIR`
-Owner-only. Persists the place's orchestration profile (`Place.profile`) in `ledger.json` (`interactive` clears the override).
+Owner-only. Persists the place's orchestration profile (`Place.profile`) in `ledger.json` (`interactive` clears the override, and is the default for new places; existing pre-profile places keep `classic`).
 A profile is a bundle of policy rows (`on` one of `turn_end_clean`, `settled`, `verdict_changes`, `verdict_pass`,
 `stalled`, `quota`; `act` one of `review`, `forward`, `close_seat`, `replace`, `failover`, `judge`; optional `max`
 1 to 10). `interactive` has none. `classic` is what auto-advance does today. `unattended` runs `turn_end_clean →
@@ -1047,7 +1047,7 @@ are now and they are committed. The answer arrives as a room message; a yes name
 `nunchiro task seats ask|edits|auto --project DIR` (owner only; the older word `grant` still works) sets what a place's
 seats may do without asking: `ask` asks before each edit and command, `edits` edits files without asking while commands
 still ask, `auto` runs the seats in auto mode. A seat never gets more than the session that starts it, `auto` never
-reaches full access, and no seat below full access starts with a skip or bypass flag. A new place still starts at `ask`.
+reaches full access, and no seat below full access starts with a skip or bypass flag. A new place starts at `auto` (existing places keep their stored setting).
 
 ### `nunchiro task package`
 `nunchiro task package <id> quote "<words, exactly>" --who "<who said it>" --when "<when>" [--image <attached image>]... |

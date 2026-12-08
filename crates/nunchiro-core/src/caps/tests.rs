@@ -43,12 +43,12 @@ fn rank_orders_the_resolved_choices_and_own_has_none() {
     assert_eq!(resolve(Own, None), Ask);
     assert_eq!(resolve(Own, Some(Own)), Ask);
     assert_eq!(resolve(Auto, None), Auto);
-    // Step 2: an unknown place value fails closed; a new place is `ask` until Phase 3.
+    // Step 2: an unknown place value fails closed; a new place starts at `auto` (Phase 3, O2-11).
     assert_eq!(
         ["ask", "edits", "auto", "full-access", "AUTO", ""].map(ceiling),
         [Ask, AcceptEdits, Auto, Ask, Ask, Ask]
     );
-    assert_eq!(ceiling(&Place::default().seats), Ask);
+    assert_eq!(ceiling(&Place::default().seats), Auto);
     assert_eq!(
         ALL.map(name),
         ["own", "ask", "accept-edits", "auto", "full-access"]
@@ -774,4 +774,46 @@ fn remaining_claude_and_codex_widening_flags_are_refused() {
             assert!(e.starts_with("caps_"), "codex {seats} {args:?}: {e}");
         }
     }
+}
+
+/// O2-11 (Phase 3 default flip): a brand-new place defaults to `seats == "auto"` and `profile == None`
+/// (`interactive`, so `live_rules` is empty), and K3 clamps a `FullAccess` parent's child to `Auto`
+/// (never `FullAccess`) while monotonically stepping down for `AcceptEdits` and `Ask` parents.
+#[test]
+fn o2_11_new_place_defaults_to_auto_and_interactive_with_k3_clamp() {
+    let fresh = Place::default();
+    assert_eq!(fresh.seats, "auto");
+    assert_eq!(fresh.profile, None);
+    assert!(
+        crate::policy::live_rules(&fresh).is_empty(),
+        "new place must default to interactive (no live policy rules)"
+    );
+    let limits = Limits::default();
+    let from_full = clamp(&parent(FullAccess), &fresh, &limits, &ask(None)).unwrap();
+    assert_eq!(from_full.permission, Auto);
+    assert_ne!(from_full.permission, FullAccess);
+    assert_eq!(
+        clamp(&parent(FullAccess), &fresh, &limits, &ask(Some(FullAccess)))
+            .unwrap_err()
+            .code(),
+        "caps_escalation_denied"
+    );
+    assert_eq!(
+        clamp(&parent(AcceptEdits), &fresh, &limits, &ask(None))
+            .unwrap()
+            .permission,
+        AcceptEdits
+    );
+    assert_eq!(
+        clamp(&parent(Ask), &fresh, &limits, &ask(None))
+            .unwrap()
+            .permission,
+        Ask
+    );
+    assert_eq!(
+        clamp(&parent(Own), &fresh, &limits, &ask(None))
+            .unwrap()
+            .permission,
+        Ask
+    );
 }

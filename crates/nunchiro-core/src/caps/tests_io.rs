@@ -349,14 +349,18 @@ fn staffed_seat_args_keep_ask_and_edits_and_add_auto() {
     }
 }
 
-/// Decision 1: `auto` is a value of a place now, and a new place still starts at `ask` (the flip is Phase 3).
+/// Decision 1 (Phase 3, O2-11): a new place starts at `auto` and accepts `ask`, `edits`, and `auto` (never `full-access`).
 #[test]
-fn a_place_takes_auto_and_still_starts_at_ask() {
-    assert_eq!(Place::default().seats, "ask");
+fn a_place_takes_auto_and_starts_at_auto() {
+    assert_eq!(Place::default().seats, "auto");
     let home = scratch("place");
     let l = Ledger::open(&home);
     let p = home.join("p");
-    assert_eq!(l.place(&p).seats, "ask", "an unknown place");
+    assert_eq!(l.place(&p).seats, "auto", "an unknown place");
+    assert_eq!(
+        l.set_place(&p, None, Some("ask"), None).unwrap().seats,
+        "ask"
+    );
     assert_eq!(
         l.set_place(&p, None, Some("auto"), None).unwrap().seats,
         "auto"

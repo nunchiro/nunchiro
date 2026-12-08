@@ -102,6 +102,7 @@ impl Sessions {
             account: last.and_then(|m| m.account).filter(|_| !acp),
         };
         let mut launch = self.launch(start).owner_start();
+        launch.no_mcp |= meta.no_mcp;
         // The same folder or worktree as the session handed off from.
         launch.resume_cwd = Some(meta.cwd.clone()).filter(|c| c.is_dir());
         Ok((conversation, Err(Box::new(launch))))

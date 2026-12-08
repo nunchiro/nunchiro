@@ -313,7 +313,8 @@ impl Sessions {
     }
     fn inferred_parent_reach(meta: &Session) -> Option<crate::caps::Reach> {
         if meta.kind == AgentKind::Shell {
-            return None;
+            // Only reached when a parented Shell's ancestor is gone or cyclic: fail closed.
+            return meta.parent.as_ref().map(|_| crate::caps::Reach::default());
         }
         Some(meta.reach.unwrap_or(crate::caps::Reach {
             private: !meta.no_mcp,
@@ -321,33 +322,50 @@ impl Sessions {
             hands: false,
         }))
     }
+    /// Resolves a lineage id to its governing non-Shell ancestor. An owner-opened Shell tab
+    /// (`parent == None`) is excluded, while an agent-spawned Shell walks up `meta.parent` (and
+    /// fails closed on a missing or cyclic ancestor so a Shell hop can never escape Reach).
+    fn resolve_lineage_meta(&self, id: &str) -> Option<&Session> {
+        let mut cur = self.entry_meta(id)?;
+        let mut seen = Vec::new();
+        while cur.kind == AgentKind::Shell {
+            let parent_id = cur.parent.as_deref()?;
+            if seen.contains(&cur.id.as_str()) || seen.len() >= 16 {
+                return Some(cur);
+            }
+            seen.push(cur.id.as_str());
+            let Some(next) = self.entry_meta(parent_id) else {
+                return Some(cur);
+            };
+            cur = next;
+        }
+        Some(cur)
+    }
     fn lineage_metas(&self, launch: &Launch, parent: Option<&str>) -> Vec<&Session> {
         let mut metas = Vec::new();
-        let side = side_parent(&launch.start);
-        if let Some(meta) = parent
-            .or(side.as_deref())
-            .and_then(|id| self.entry_meta(id))
-            .filter(|m| m.kind != AgentKind::Shell)
-        {
-            metas.push(meta);
-        }
-        for id in self.prior_runs(&launch.start, &launch.project) {
-            if let Some(meta) = self.entry_meta(&id)
-                && meta.kind != AgentKind::Shell
-                && !metas.iter().any(|m| m.id == meta.id)
+        let mut push_id = |id: &str| {
+            if let Some(meta) = self.resolve_lineage_meta(id)
+                && !metas.iter().any(|m: &&Session| m.id == meta.id)
             {
                 metas.push(meta);
             }
+        };
+        if let Some(id) = parent {
+            push_id(id);
+        }
+        if let Some(side) = side_parent(&launch.start) {
+            push_id(&side);
+        }
+        for id in self.prior_runs(&launch.start, &launch.project) {
+            push_id(&id);
         }
         if let Some(resume) = launch.start.resume.as_ref()
             && let Some(c) = self.closing.as_ref()
-            && c.entry.meta.kind != AgentKind::Shell
             && c.entry.meta.kind == launch.start.kind
             && c.entry.meta.agent_session_id.as_ref() == Some(resume)
             && c.entry.meta.project == launch.project
-            && !metas.iter().any(|m| m.id == c.entry.meta.id)
         {
-            metas.push(&c.entry.meta);
+            push_id(&c.entry.meta.id);
         }
         metas
     }

@@ -462,3 +462,79 @@ fn pre_flag_project_and_shell_parents_do_not_brick_starts() {
         }
     );
 }
+
+/// An agent-spawned Shell child (`parent = Some(seat_a)`) inherits its ancestor's Reach ceiling
+/// and cannot escape it by spawning a Claude child; a parented Shell whose ancestor vanished also
+/// fails closed.
+#[test]
+fn agent_spawned_shell_cannot_escape_reach_ceiling() {
+    let home = scratch("shell-escape");
+    let proj = scratch("shell-escape-proj");
+    let mut core = crate::sessions::Sessions::open(&home).unwrap();
+    enable_reach(&mut core);
+
+    let seat_a = crate::sessions::tests_seed_meta(
+        "seat-a-open",
+        AgentKind::Claude,
+        &proj,
+        false,
+        true,
+        Some(Reach {
+            private: false,
+            web: WebReach::Sealed,
+            hands: false,
+        }),
+    );
+    core.insert_test_entry(seat_a);
+
+    let mut shell_s = crate::sessions::tests_seed_meta(
+        "shell-child-of-a",
+        AgentKind::Shell,
+        &proj,
+        false,
+        false,
+        None,
+    );
+    shell_s.parent = Some("seat-a-open".into());
+    core.insert_test_entry(shell_s);
+
+    // Claude child started from Shell S with owner_mcp=true MUST be refused (R2 escalation via Shell).
+    let mut escalating = core.launch(mk_start(&proj, AgentKind::Claude));
+    escalating.cwd = proj.clone();
+    let err = core
+        .derive_start_reach(&escalating, Some("shell-child-of-a"))
+        .unwrap_err();
+    assert!(err.starts_with("caps_escalation_denied:"), "{err}");
+
+    // Two-hop Shell -> Shell -> Claude also inherits seat_a's ceiling.
+    let mut shell_s2 = crate::sessions::tests_seed_meta(
+        "shell-grandchild",
+        AgentKind::Shell,
+        &proj,
+        false,
+        false,
+        None,
+    );
+    shell_s2.parent = Some("shell-child-of-a".into());
+    core.insert_test_entry(shell_s2);
+    let err2 = core
+        .derive_start_reach(&escalating, Some("shell-grandchild"))
+        .unwrap_err();
+    assert!(err2.starts_with("caps_escalation_denied:"), "{err2}");
+
+    // A parented Shell whose ancestor is no longer in memory fails closed too.
+    let mut orphan_shell = crate::sessions::tests_seed_meta(
+        "shell-orphan",
+        AgentKind::Shell,
+        &proj,
+        false,
+        false,
+        None,
+    );
+    orphan_shell.parent = Some("closed-ancestor".into());
+    core.insert_test_entry(orphan_shell);
+    let err3 = core
+        .derive_start_reach(&escalating, Some("shell-orphan"))
+        .unwrap_err();
+    assert!(err3.starts_with("caps_escalation_denied:"), "{err3}");
+}

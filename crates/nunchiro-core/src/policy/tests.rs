@@ -1250,3 +1250,41 @@ fn policy_r2_mf1_commit_follows_seat_enforces_custody_closed_one_writer_and_seat
     assert!(!saved.seats.iter().any(|s| s.session == "old-0"));
     let _ = std::fs::remove_dir_all(h);
 }
+
+#[test]
+fn policy_verdict_complete_reviewer_does_not_block_next_review_round() {
+    let mut task = task_at("/p");
+    let reviewer = |id: &str| crate::ledger::Seat {
+        session: id.into(),
+        name: id.into(),
+        role: "reviewer".into(),
+        writes: false,
+        briefed: true,
+        worktree: None,
+        at: 10,
+        bot: None,
+        family: None,
+        kind: None,
+        follows: None,
+        briefed_by: Some(crate::ledger::BriefBy::Core),
+        keep_open: false,
+    };
+    task.seats.push(reviewer("r1"));
+    // Un-verdicted live reviewer blocks starting another reviewer.
+    assert!(act::reviewer_active(&task, |id| id == "r1"));
+    // Once r1 records a changes verdict, resting r1 must not block starting round-2 reviewer r2.
+    task.review = Some(crate::ledger::Review {
+        revision: "rev1".into(),
+        pass: false,
+        note: "fix it".into(),
+        by: "r1".into(),
+        name: "Reviewer".into(),
+        at: 20,
+        lead: false,
+    });
+    task.fixers.push("r1".into());
+    assert!(!act::reviewer_active(&task, |id| id == "r1"));
+    // A newly started round-2 reviewer r2 without a verdict yet DOES block duplicate starts.
+    task.seats.push(reviewer("r2"));
+    assert!(act::reviewer_active(&task, |id| id == "r1" || id == "r2"));
+}

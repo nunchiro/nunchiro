@@ -256,12 +256,10 @@ fn tokenize_statements(command: &str) -> Option<(Vec<Vec<Vec<String>>>, bool)> {
 
 const SHELL_RESERVED: &[&str] = &[
     "if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac",
-    "select", "repeat", "coproc",
+    "select", "repeat", "coproc", "alias",
 ];
 
-const SAFE_PIPE_SINKS: &[&str] = &[
-    "head", "tail", "wc", "sort", "uniq", "cut", "tr", "nl", "cat",
-];
+const SAFE_PIPE_SINKS: &[&str] = &["head", "tail", "wc", "uniq", "cut", "tr", "nl", "cat"];
 
 fn git_grep_runs_pager(arg: &str) -> bool {
     arg.starts_with("--op") || (arg.starts_with('-') && !arg.starts_with("--") && arg.contains('O'))
@@ -972,6 +970,7 @@ mod tests {
             "git grep -iO\"npm publish; true\" workspace Cargo.toml",
             "git grep --op='npm publish' x",
             "echo x | rg -r 'npm publish' x | sh",
+            "echo x | rg -r 'npm publish' x | sort -S 1K --compress-program=sh",
             "echo x | rg -r create x | xargs gh release",
             "git log -1 --format='create v1' | xargs gh release",
             "gh pr create --dry-run --title x --body 'npm publish' | sh",

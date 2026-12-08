@@ -125,6 +125,11 @@ jobs:
       - run: python3 -B -m unittest tests/scenario/test_ci_ratchets.py
       - run: python3 -B -m unittest tests/scenario/test_ci_build_caps.py
       - run: python3 -B -m unittest tests/scenario/test_check_messages_tr3.py
+      - run: python3 -B -m unittest tests/scenario/test_check_messages.py
+      - run: python3 -B -m unittest tests/scenario/test_docs_only.py
+      - run: python3 -B -m unittest tests/scenario/test_web_only.py
+      - run: python3 -B -m unittest tests/scenario/test_ci_mac_runner.py
+      - run: python3 -B -m unittest tests/scenario/test_ci_no_runner.py
       # The ratchets of scripts/ (dead clicks, no-op clicks, overlaps, raw literals, file sizes): no baseline grows and no
       # count rises above its baseline or the base commit's own. HEAD^ is the base: a pull request's checkout is its merge
       # commit (first parent: the base branch), and a main tip is one squash merge on the tip before it. The base's copy

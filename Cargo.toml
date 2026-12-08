@@ -12,3 +12,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 portable-pty = "0.9"
 libc = "0.2"
+
+# Debug builds keep file:line in panics and backtraces for our crates, and only symbol names for dependencies. Full
+# DWARF filled 23-58 GB per lane target folder and is read by no test or tool here.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0

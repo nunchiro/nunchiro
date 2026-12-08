@@ -178,7 +178,17 @@ fn say(registry: &Registry, home: &Path, task: &Task, line: &str) {
     }
 }
 
-/// U5: `task review`, unless a verdict exists at this revision or a reviewer seat still runs.
+/// True when a live read-only reviewer seat has not yet recorded its verdict for a prior round.
+pub(super) fn reviewer_active(task: &Task, live: impl Fn(&str) -> bool) -> bool {
+    task.seats.iter().any(|s| {
+        !s.writes
+            && !task.review.as_ref().is_some_and(|r| r.by == s.session)
+            && !task.fixers.iter().any(|id| id == &s.session)
+            && live(&s.session)
+    })
+}
+
+/// U5: `task review`, unless a verdict exists at this revision or an un-verdicted reviewer seat still runs.
 fn review(registry: &Registry, task: &Task, rev: Option<&str>) -> Result<Did, String> {
     if task.watch.breaker_open {
         return Ok(Did::Skipped("start breaker is open".into()));
@@ -190,9 +200,7 @@ fn review(registry: &Registry, task: &Task, rev: Option<&str>) -> Result<Did, St
         let sessions = registry
             .lock()
             .map_err(|_| "session registry unavailable")?;
-        task.seats
-            .iter()
-            .any(|s| !s.writes && sessions.seat_facts(&s.session).live)
+        reviewer_active(task, |id| sessions.seat_facts(id).live)
     };
     if reviewing {
         return Ok(Did::Skipped("a reviewer seat still runs".into()));

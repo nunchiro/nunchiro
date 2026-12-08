@@ -629,7 +629,10 @@ mod tests {
             );
         }
         let settings = std::fs::read_to_string(home.join("settings.json")).unwrap_or_default();
-        assert!(!settings.contains("browser."), "{settings}");
+        assert!(
+            !settings.contains("browser.profiles") && !settings.contains("browser.space_profiles"),
+            "{settings}"
+        );
         drop(core);
         let _ = std::fs::remove_dir_all(home);
     }

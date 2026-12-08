@@ -398,8 +398,11 @@ pub fn forget(app: &AppHandle, space: &str) -> Result<(), String> {
     control::unwatch(space); // also when only agent tabs were open (closed above); 998 L5 round 2
     agent::retire(space); // 998 L10 round 2: its job worker ends too
     if let Some(id) = agent::take_sealed_store(space) {
-        let _ = remove_store_by_id(app, id);
-        constructors::unrecord_sealed_store(id);
+        let _ = constructors::remove_and_unrecord_sealed(
+            id,
+            |id| remove_store_by_id(app, id),
+            constructors::unrecord_sealed_store,
+        );
     }
     Ok(())
 }

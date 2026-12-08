@@ -48,6 +48,57 @@ fn unpicked_agent_space_is_sealed_on_new_install() {
 }
 
 #[test]
+fn fresh_install_keeps_sealed_after_crash_before_save() {
+    let home = temp_home("new-install-sigkill");
+    let mut core = crate::sessions::Sessions::open(&home).unwrap();
+    assert_eq!(read_features(&mut core)["browser.agent_default"], "sealed");
+    // Simulate serve_locked writing core.token and being killed (SIGKILL) before any save() or quit_settings write.
+    std::fs::write(home.join("core.token"), "ephemeral-token").unwrap();
+    drop(core);
+
+    let mut reopened = crate::sessions::Sessions::open(&home).unwrap();
+    assert_eq!(
+        read_features(&mut reopened)["browser.agent_default"],
+        "sealed"
+    );
+    assert!(
+        reopened
+            .queue
+            .owner_items()
+            .iter()
+            .all(|i| !i.text.contains("Agent browsers share your logins")),
+        "fresh install must never downgrade to built-in or raise migration card after restart"
+    );
+    drop(reopened);
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
+fn fresh_install_keeps_sealed_after_non_quit_settings_write() {
+    let home = temp_home("new-install-pr-live");
+    let mut core = crate::sessions::Sessions::open(&home).unwrap();
+    assert_eq!(read_features(&mut core)["browser.agent_default"], "sealed");
+    // Non-quit_settings write (pr_live) writes settings.json before any save() or quit_settings patch.
+    core.pr_live(Some(true), None, None).unwrap();
+    drop(core);
+
+    let mut reopened = crate::sessions::Sessions::open(&home).unwrap();
+    assert_eq!(
+        read_features(&mut reopened)["browser.agent_default"],
+        "sealed"
+    );
+    assert!(
+        reopened
+            .queue
+            .owner_items()
+            .iter()
+            .all(|i| !i.text.contains("Agent browsers share your logins"))
+    );
+    drop(reopened);
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
 fn existing_install_keeps_built_in_until_card_is_answered() {
     let home = temp_home("existing-yes");
     std::fs::write(home.join("settings.json"), r#"{"keep_awake":true}"#).unwrap();

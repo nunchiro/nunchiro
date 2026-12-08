@@ -5,8 +5,8 @@
 //! - `BoundAgentView`: agent spaces with an explicit named profile, refusing the built-in/owner store.
 //! - `legacy_shared_view`: the one rollback path that mounts the owner's store for an agent when `browser.agent_default` is `"built-in"`.
 use std::{
-    fs,
-    io::Read,
+    fs::{self, OpenOptions},
+    io::{Read, Write},
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -17,7 +17,9 @@ use tauri::{AppHandle, WebviewUrl, webview::WebviewBuilder};
 use super::view::{self, AgentDefault, BUILT_IN, Profiles, ViewKind};
 
 const SEALED_STORES_FILE: &str = "browser-sealed-stores.json";
-const SEALED_STORES_MAX: usize = 256;
+pub(super) const SEALED_STORES_MAX: usize = 256;
+const SEALED_FILE_MAX: u64 = 64 * 1024;
+const SETTINGS_FILE_MAX: u64 = 4 * 1024 * 1024;
 static SEALED_FILE_LOCK: Mutex<()> = Mutex::new(());
 
 /// The active store binding of an open agent browser space.
@@ -63,16 +65,14 @@ pub struct AllocatedStore {
     pub saved: Option<String>,
 }
 
-/// Allocates the store binding for an agent space's first view, persisting any profile pick and recording sealed stores.
+/// Allocates the store binding for an agent space's first view, persisting any profile pick.
+/// Sealed store IDs are recorded to disk by the caller *after* marking the store live in `SPACES`,
+/// so startup cleanup can never observe a freshly allocated store as non-live.
 pub fn allocate_agent_store(space: &str, picked: Option<&str>) -> Result<AllocatedStore, String> {
     let profiles = Profiles::read()?;
     let before = profiles.pick_of(space).map(str::to_string);
     let (store, saved) = match profiles.resolve_agent(picked.or(before.as_deref()))? {
-        ViewKind::Sealed => {
-            let id = sealed_store_id()?;
-            record_sealed_store(id);
-            (SpaceStore::Sealed(id), None)
-        }
+        ViewKind::Sealed => (SpaceStore::Sealed(sealed_store_id()?), None),
         ViewKind::Bound(p) => {
             if before.as_deref() != Some(p.as_str()) {
                 save_picks(profiles.picks_with(space, &p, known_sessions)?)?;
@@ -214,7 +214,7 @@ pub fn build_agent_view(
     }
 }
 
-fn hex_encode(id: [u8; 16]) -> String {
+pub(super) fn hex_encode(id: [u8; 16]) -> String {
     id.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -233,15 +233,49 @@ fn sealed_file_path() -> Option<PathBuf> {
     crate::home().ok().map(|h| h.join(SEALED_STORES_FILE))
 }
 
-fn read_ids(path: &Path) -> Vec<[u8; 16]> {
-    let Ok(bytes) = fs::read(path) else {
+fn open_regular(path: &Path) -> std::io::Result<fs::File> {
+    let not_regular =
+        || std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a regular file");
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = match opts.open(path) {
+        #[cfg(unix)]
+        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => return Err(not_regular()),
+        res => res?,
+    };
+    if !file.metadata()?.is_file() {
+        return Err(not_regular());
+    }
+    Ok(file)
+}
+
+fn read_regular_capped(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
+    let file = open_regular(path)?;
+    let mut bytes = Vec::new();
+    file.take(max + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > max {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "file exceeds read limit",
+        ));
+    }
+    Ok(bytes)
+}
+
+pub(super) fn read_ids(path: &Path) -> Vec<[u8; 16]> {
+    let Ok(bytes) = read_regular_capped(path, SEALED_FILE_MAX) else {
         return Vec::new();
     };
     let Ok(list) = serde_json::from_slice::<Vec<String>>(&bytes) else {
         return Vec::new();
     };
     let mut out = Vec::new();
-    for s in list.into_iter().take(SEALED_STORES_MAX) {
+    for s in list {
         if let Some(id) = hex_decode(&s)
             && refuse_you_store(id).is_ok()
             && !out.contains(&id)
@@ -249,10 +283,13 @@ fn read_ids(path: &Path) -> Vec<[u8; 16]> {
             out.push(id);
         }
     }
+    if out.len() > SEALED_STORES_MAX {
+        out.drain(..out.len() - SEALED_STORES_MAX);
+    }
     out
 }
 
-fn write_ids(path: &Path, ids: &[[u8; 16]]) {
+pub(super) fn write_ids(path: &Path, ids: &[[u8; 16]]) {
     if ids.is_empty() {
         let _ = fs::remove_file(path);
         return;
@@ -260,22 +297,35 @@ fn write_ids(path: &Path, ids: &[[u8; 16]]) {
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    let hexes: Vec<String> = ids
-        .iter()
-        .take(SEALED_STORES_MAX)
-        .map(|id| hex_encode(*id))
-        .collect();
+    // Retain the newest IDs when at capacity so newly created sealed stores are never silently dropped.
+    let start = ids.len().saturating_sub(SEALED_STORES_MAX);
+    let hexes: Vec<String> = ids[start..].iter().map(|id| hex_encode(*id)).collect();
     let Ok(bytes) = serde_json::to_vec(&hexes) else {
         return;
     };
-    let tmp = path.with_extension("json.tmp");
-    if fs::write(&tmp, bytes).is_ok() {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
-        }
-        let _ = fs::rename(&tmp, path);
+    let Ok(nonce) = sealed_store_id() else {
+        return;
+    };
+    let tmp = path.with_file_name(format!(
+        "{SEALED_STORES_FILE}.{}.{}.tmp",
+        std::process::id(),
+        hex_encode(nonce)
+    ));
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    let wrote = opts.open(&tmp).and_then(|mut file| {
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp, path)
+    });
+    if wrote.is_err() {
+        let _ = fs::remove_file(&tmp);
     }
 }
 
@@ -309,23 +359,48 @@ pub fn unrecord_sealed_store(id: [u8; 16]) {
     }
 }
 
+/// Removes a sealed store and unrecords it *only* if WebKit removal succeeded, so failures retry next startup.
+pub(super) fn remove_and_unrecord_sealed(
+    id: [u8; 16],
+    remove: impl FnOnce([u8; 16]) -> Result<(), String>,
+    unrecord: impl FnOnce([u8; 16]),
+) -> Result<(), String> {
+    remove(id)?;
+    unrecord(id);
+    Ok(())
+}
+
 /// Known profile store identifiers from core settings (or `settings.json` on disk if core is not ready yet),
-/// so a tampered `browser-sealed-stores.json` can never delete a user profile's store.
-fn protected_profile_stores() -> Vec<[u8; 16]> {
-    let profiles = Profiles::read().ok().or_else(|| {
-        let path = crate::home().ok()?.join("settings.json");
-        let bytes = fs::read(path).ok()?;
-        let val: Value = serde_json::from_slice(&bytes).ok()?;
-        Some(Profiles::from_features(&val["features"]))
-    });
-    profiles
-        .map(|p| {
-            p.list
-                .iter()
-                .map(|(id, _)| view::store_id(id))
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default()
+/// failing closed whenever neither source can be read/parsed so startup cleanup never deletes a named profile store.
+pub(super) fn protected_profile_stores_from(
+    core: Result<Profiles, String>,
+    settings_path: &Path,
+) -> Result<Vec<[u8; 16]>, String> {
+    let profiles = match core {
+        Ok(p) => p,
+        Err(_) => match read_regular_capped(settings_path, SETTINGS_FILE_MAX) {
+            Ok(bytes) => {
+                let val: Value = serde_json::from_slice(&bytes)
+                    .map_err(|e| format!("invalid settings.json: {e}"))?;
+                if !val.is_object() {
+                    return Err("settings.json is not a JSON object".into());
+                }
+                Profiles::from_features(&val["features"])
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e.to_string()),
+        },
+    };
+    Ok(profiles
+        .list
+        .iter()
+        .map(|(id, _)| view::store_id(id))
+        .collect())
+}
+
+fn protected_profile_stores() -> Result<Vec<[u8; 16]>, String> {
+    let path = crate::home()?.join("settings.json");
+    protected_profile_stores_from(Profiles::read(), &path)
 }
 
 /// Removes any orphaned sealed stores recorded by an earlier app process before crash or exit.
@@ -340,7 +415,11 @@ pub fn cleanup_sealed_stores_blocking(app: &AppHandle) {
     if candidates.is_empty() {
         return;
     }
-    let protected = protected_profile_stores();
+    let Ok(protected) = protected_profile_stores() else {
+        return;
+    };
+    // `live_sealed_stores()` is read *after* `candidates`: `with_agent_store` always marks a new store live
+    // in `SPACES` before calling `record_sealed_store`, so a live store in this process is never swept.
     let live = super::agent::live_sealed_stores();
     let mut removed = Vec::new();
     for id in candidates {

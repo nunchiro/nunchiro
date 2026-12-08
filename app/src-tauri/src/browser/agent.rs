@@ -26,8 +26,10 @@ use super::{control, view};
 // Ticket 1162: two parts with their own job moved out; each child says its own in one `//!` line.
 mod settle;
 mod shot;
+mod store;
 mod workers;
 use settle::*;
+pub(super) use store::*;
 use workers::*;
 
 const SCRIPT: &str = include_str!("snapshot.js");
@@ -172,6 +174,12 @@ struct Space {
     profile: Option<String>,
     /// Active store binding for an agent space (sealed random store, bound named profile, or legacy shared built-in store).
     store: Option<SpaceStore>,
+    /// Monotonic generation bumped on store allocation, reset, or rollback to guard concurrent view builds.
+    store_gen: u64,
+    /// Number of active/in-flight views holding `store`.
+    holders: usize,
+    /// Allocation pending first successful view build, rolled back if all in-flight builds fail or are cancelled.
+    pending_alloc: Option<constructors::AllocatedStore>,
     /// Ticket 264 (A13): this page already asked for the camera or microphone once.
     prompted: bool,
     /// Ticket 328 part 2: the owner took over this tab (1-based) and the agent has not heard yet; its next answer says so.
@@ -311,50 +319,6 @@ pub(super) fn with_profile<T>(
     )
 }
 
-/// Resolves an agent space's store (`Sealed`, `Bound`, or `LegacyShared`), locking it on first view and rolling back on error.
-fn with_agent_store<T>(
-    space: &str,
-    picked: Option<&str>,
-    build: impl FnOnce(&SpaceStore, view::AgentDefault) -> Result<T, String>,
-) -> Result<T, String> {
-    let (store, agent_default, took) = {
-        let _held = profiles_lock();
-        match with_space(space, |s| s.store.clone()) {
-            Some(SpaceStore::LegacyShared) => {
-                let p = view::Profiles::read()?;
-                if p.agent_default != view::AgentDefault::BuiltIn {
-                    return Err(
-                        "agent browsers are sealed; reopen this space to use a sealed browser"
-                            .into(),
-                    );
-                }
-                (SpaceStore::LegacyShared, p.agent_default, None)
-            }
-            Some(st) => (st, view::AgentDefault::Sealed, None),
-            None => {
-                let alloc = constructors::allocate_agent_store(space, picked)?;
-                with_space(space, |s| {
-                    s.profile = alloc.saved.clone();
-                    s.store = Some(alloc.store.clone());
-                });
-                (alloc.store.clone(), alloc.agent_default, Some(alloc))
-            }
-        }
-    };
-    let built = build(&store, agent_default);
-    if built.is_err()
-        && let Some(alloc) = took
-    {
-        let _held = profiles_lock();
-        with_space(space, |s| {
-            s.profile = None;
-            s.store = None;
-        });
-        constructors::rollback_agent_store(space, alloc);
-    }
-    built
-}
-
 pub(super) fn live_sealed_stores() -> Vec<[u8; 16]> {
     SPACES
         .lock()
@@ -451,7 +415,13 @@ pub(super) fn legacy_shared_spaces() -> Vec<String> {
 }
 
 pub(super) fn take_sealed_store(space: &str) -> Option<[u8; 16]> {
-    with_space(space, |s| s.store.take().and_then(|st| st.sealed_id()))
+    let _held = profiles_lock();
+    with_space(space, |s| {
+        s.store_gen = s.store_gen.wrapping_add(1);
+        s.holders = 0;
+        s.pending_alloc = None;
+        s.store.take().and_then(|st| st.sealed_id())
+    })
 }
 
 /// Tab 1 is WP1's view for the space (the one the side pane shows); tab n > 1 gets its own label.
@@ -776,9 +746,8 @@ pub(super) fn refuse_you(space: &str) -> Result<(), String> {
 }
 
 fn refuse_stale_legacy(app: &AppHandle, space: &str) -> Result<(), String> {
-    if peek(space, |s| matches!(s.store, Some(SpaceStore::LegacyShared))).unwrap_or(false)
-        && view::Profiles::read().is_ok_and(|p| p.agent_default == view::AgentDefault::Sealed)
-    {
+    let st = peek(space, |s| s.store.clone()).flatten();
+    if is_stale_legacy(st.as_ref(), view::Profiles::read().map(|p| p.agent_default)) {
         let _ = super::forget(app, space);
         return Err(
             "agent browsers are now sealed; run `nunchiro browser open <url>` to open a sealed browser".into(),
@@ -1216,12 +1185,16 @@ pub(super) fn clear_offer(space: &str) {
 }
 
 /// Forget closed the views: the space starts over, so the agent's next `open` is tab 1 again, the view the pane shows.
-fn take_tabs(space: &str) -> Vec<String> {
+pub(super) fn take_tabs(space: &str) -> Vec<String> {
+    let _held = profiles_lock();
     with_space(space, |s| {
         s.current = 0;
         s.popup = None;
         s.asked = None;
         s.profile = None;
+        s.store_gen = s.store_gen.wrapping_add(1);
+        s.holders = 0;
+        s.pending_alloc = None;
         if !matches!(s.store, Some(SpaceStore::Sealed(_))) {
             s.store = None;
         }
@@ -1282,17 +1255,18 @@ fn open(app: &AppHandle, turn: &control::Turn, url: &str) -> Result<Value, Strin
     // Q9 fr-J12-1: a view the owner opened first already shows a complete page; settle waits for the next one.
     let (wv, before, late) = match app.get_webview(&label) {
         Some(wv) => {
+            refuse_stale_legacy(app, space)?;
             let before = key(&wv, false);
             let late = unknown(go(&wv, turn, start))?;
+            add_tab(space, label);
             (wv, before, late)
         }
         None => (
-            create(app, space, &label, start, None)?,
+            create_in(app, space, &label, start, None, true)?,
             Before(None, Instant::now()),
             None,
         ),
     };
-    add_tab(space, label);
     let failed = settle(&wv, before, true);
     done(
         turn,
@@ -1327,44 +1301,63 @@ pub(super) fn create(
     url: tauri::Url,
     picked: Option<&str>,
 ) -> Result<tauri::Webview, String> {
+    create_in(app, space, label, url, picked, false)
+}
+
+fn create_in(
+    app: &AppHandle,
+    space: &str,
+    label: &str,
+    url: tauri::Url,
+    picked: Option<&str>,
+    register_tab: bool,
+) -> Result<tauri::Webview, String> {
     let window = app
         .get_window("main")
         .ok_or("Open the Nunchiro window first")?;
     // Ticket 255: user agent and viewport of the settings apply to the new page; site permissions are denied (A13).
     // No page zoom: `mac::Input::at` posts at CSS px, page zoom 1.
     let prefs = view::Prefs::read();
-    let wv = with_agent_store(space, picked, |store, agent_default| {
-        let mut builder = constructors::build_agent_view(label, url, store, agent_default)?
-            .devtools(view::inspectable())
-            .on_navigation(|u| view::allowed(u).is_ok())
-            .on_new_window(super::popup(app, space, label == view::label(space)))
-            .on_permission_request(super::permit(app, space));
-        if let Some(ua) = prefs.user_agent {
-            builder = builder.user_agent(ua);
-        }
-        // The side pane's URL bar follows tab 1, as for a view the owner opened; every tab's new page may ask again (A13).
-        let (handle, id, pane) = (app.clone(), space.to_string(), label == view::label(space));
-        builder = builder.on_page_load(move |wv, p| {
-            if pane {
-                super::moved(&handle, &id, &p);
-            } else {
-                if p.event() == tauri::webview::PageLoadEvent::Started {
-                    clear_prompt(&id);
-                }
-                // Ticket 328 part 2: the pane may show this tab; its address bar follows it as tab 1's does.
-                let _ = handle.emit_to(
+    let wv = with_agent_store(
+        space,
+        picked,
+        register_tab.then_some(label),
+        |store, agent_default| {
+            let mut builder = constructors::build_agent_view(label, url, store, agent_default)?
+                .devtools(view::inspectable())
+                .on_navigation(|u| view::allowed(u).is_ok())
+                .on_new_window(super::popup(app, space, label == view::label(space)))
+                .on_permission_request(super::permit(app, space));
+            if let Some(ua) = prefs.user_agent {
+                builder = builder.user_agent(ua);
+            }
+            // The side pane's URL bar follows tab 1, as for a view the owner opened; every tab's new page may ask again (A13).
+            let (handle, id, pane) = (app.clone(), space.to_string(), label == view::label(space));
+            builder = builder.on_page_load(move |wv, p| {
+                if pane {
+                    super::moved(&handle, &id, &p);
+                } else {
+                    if p.event() == tauri::webview::PageLoadEvent::Started {
+                        clear_prompt(&id);
+                    }
+                    // Ticket 328 part 2: the pane may show this tab; its address bar follows it as tab 1's does.
+                    let _ = handle.emit_to(
                     "main",
                     "browser-moved",
                     json!({"space": id, "tab": tab_index(&id, wv.label()), "url": p.url().as_str(),
                         "finished": p.event() == tauri::webview::PageLoadEvent::Finished}),
                 );
-            }
-        });
-        let ((x, y), (w, h)) = (PARKED, prefs.viewport);
-        window
-            .add_child(builder, LogicalPosition::new(x, y), LogicalSize::new(w, h))
-            .map_err(|e| e.to_string())
-    })?;
+                }
+            });
+            let ((x, y), (w, h)) = (PARKED, prefs.viewport);
+            window
+                .add_child(builder, LogicalPosition::new(x, y), LogicalSize::new(w, h))
+                .map_err(|e| e.to_string())
+        },
+        |wv, _| {
+            let _ = close_view(&wv);
+        },
+    )?;
     // A1: in its frame before anything places it, so the page never lays out at a slot's size.
     if super::scaled(space) {
         let _ = wv.with_webview(|pv| unsafe { mac::frame_in(pv.inner().cast()) });

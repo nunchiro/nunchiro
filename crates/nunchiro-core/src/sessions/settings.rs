@@ -290,7 +290,6 @@ impl Sessions {
             features: Some(features.into()),
             ..Default::default()
         })?;
-        self.queue.answer_owner(|i| i.id == id)?;
         Ok(Some(Reply::Ack))
     }
     fn after_settings_saved(&mut self, keep_awake_changed: bool) -> Result<(), String> {
@@ -302,9 +301,8 @@ impl Sessions {
             .features
             .contains_key(crate::browser::AGENT_DEFAULT_KEY)
         {
-            let _ = self
-                .queue
-                .answer_owner(|i| matches!(i.owner, Some(queue::OwnerAsk::SealAgentBrowser)));
+            self.queue
+                .answer_owner(|i| matches!(i.owner, Some(queue::OwnerAsk::SealAgentBrowser)))?;
         }
         // Search past conversations turned off: its index goes once that is stored.
         if !crate::chat::recall::on(

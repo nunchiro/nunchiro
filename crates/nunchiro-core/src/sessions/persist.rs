@@ -429,6 +429,7 @@ impl Sessions {
                 key.into(),
                 serde_json::Value::String(crate::browser::AGENT_DEFAULT_SEALED.into()),
             );
+            self.persist_new_install_agent_default();
             return;
         }
         if let Err(e) = self
@@ -441,6 +442,9 @@ impl Sessions {
     fn persist_new_install_agent_default(&self) {
         let path = self.home.join("settings.json");
         if path.exists() {
+            return;
+        }
+        if !self.home.exists() && store::private_dir(&self.home).is_err() {
             return;
         }
         let Some(val) = self

@@ -38,7 +38,7 @@ const LINE: CSSProperties = { display: 'flex', flexWrap: 'wrap', alignItems: 'ce
 
 function Profiles({ t }: { t: T }) {
   const [stored, setStored, readError] = useCoreFeature<Stored>('browser.profiles', {});
-  const [agentDefault, setAgentDefault, agentDefaultError] = useCoreFeature<string>('browser.agent_default', 'built-in');
+  const [agentDefault, setAgentDefault, agentDefaultError, , agentDefaultRead] = useCoreFeature<string>('browser.agent_default', 'built-in');
   const [live, setLive] = useState<Record<string, number>>({});
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState('');
@@ -127,7 +127,7 @@ function Profiles({ t }: { t: T }) {
             />
           }
         />
-        {!isSealed && (
+        {agentDefaultRead && !isSealed && (
           <p className="conflict" role="alert" data-field="agent-browser-shared">
             {t('bprofiles.agentDefaultWarning')}
           </p>

@@ -1,0 +1,305 @@
+use super::*;
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+struct TempDirGuard(PathBuf);
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn auto_allow_option_permits_large_untruncated_and_blocks_fit_truncated() {
+    let opts = vec![
+        json!({"kind": "allow_once", "optionId": "opt-allow"}),
+        json!({"kind": "reject_once", "optionId": "opt-deny"}),
+    ];
+    let body = format!(
+        "python3 - <<'PY'\n# {}\nprint('ok')\nPY",
+        "a".repeat(20_000)
+    );
+    let mut clean_large = json!({
+        "toolCall": {
+            "title": body,
+            "rawInput": {"CommandLine": body}
+        }
+    });
+    assert!(client::fit(&mut clean_large));
+    assert!(clean_large.get("truncated").is_none());
+    assert_eq!(
+        auto_allow_option("session/request_permission", &clean_large, &opts),
+        Some("opt-allow")
+    );
+
+    // Pass-1 fit truncation (> 64 KB) hides npm publish after 16 KB, even if caller spoofed truncated: false.
+    let hidden_pass1 = format!(
+        "python3 - <<'PY'\n# {}\nPY\nnpm publish",
+        "b".repeat(40_000)
+    );
+    let mut pass1 = json!({
+        "truncated": false,
+        "toolCall": {
+            "title": hidden_pass1,
+            "rawInput": {"CommandLine": hidden_pass1}
+        }
+    });
+    assert!(client::fit(&mut pass1));
+    assert_eq!(pass1["truncated"], true);
+    assert_eq!(
+        auto_allow_option("session/request_permission", &pass1, &opts),
+        None
+    );
+
+    // Pass-2 fit truncation cuts strings to <= 1,024 chars (< CARD_MAX).
+    let hidden_pass2 = format!("echo {}\nnpm publish", "c".repeat(14_000));
+    let mut pass2 = json!({
+        "toolCall": {
+            "title": hidden_pass2,
+            "rawInput": {
+                "CommandLine": hidden_pass2,
+                "a": "d".repeat(14_000),
+                "b": "e".repeat(14_000),
+                "c": "f".repeat(14_000),
+                "d": "g".repeat(14_000),
+            }
+        }
+    });
+    assert!(client::fit(&mut pass2));
+    assert_eq!(pass2["truncated"], true);
+    assert!(pass2["toolCall"]["title"].as_str().unwrap().chars().count() <= 1024);
+    assert_eq!(
+        auto_allow_option("session/request_permission", &pass2, &opts),
+        None
+    );
+}
+
+#[test]
+fn auto_allow_blocks_structured_raw_input_shapes_and_invisible_titles() {
+    let opts = vec![
+        json!({"kind": "allow_once", "optionId": "opt-allow"}),
+        json!({"kind": "reject_once", "optionId": "opt-deny"}),
+    ];
+    for bad in [
+        // Array-valued command / argv
+        json!({"toolCall": {"title": "Run shell", "rawInput": {"command": ["bash", "-lc", "npm publish"]}}}),
+        json!({"toolCall": {"title": "Run shell", "rawInput": {"argv": ["cargo", "publish"]}}}),
+        // cmd / program + args
+        json!({"toolCall": {"title": "Run npm", "rawInput": {"cmd": "npm", "args": ["publish"]}}}),
+        json!({"toolCall": {"title": "Run gh", "rawInput": {"program": "gh", "args": ["release", "create", "v1"]}}}),
+        // Nested wrapper and script key
+        json!({"toolCall": {"title": "Run tool", "rawInput": {"arguments": {"command": "npm publish"}}}}),
+        json!({"toolCall": {"title": "Run script", "rawInput": {"script": "npm publish"}}}),
+        // Non-string elements in args fail closed
+        json!({"toolCall": {"title": "Run tool", "rawInput": {"command": "gh", "args": ["api", "repos/me/x", "-F", {"private": false}]}}}),
+        json!({"toolCall": {"title": "Run tool", "rawInput": {"command": "sh", "args": ["-c", ["npm", "publish"]]}}}),
+        // Invisible / control-only titles fail closed
+        json!({"toolCall": {"title": "\u{200b}", "rawInput": {}}}),
+        json!({"toolCall": {"title": "\x07", "rawInput": {}}}),
+    ] {
+        assert_eq!(
+            auto_allow_option("session/request_permission", &bad, &opts),
+            None,
+            "must fail closed for {bad}"
+        );
+    }
+}
+
+#[test]
+fn permission_card_text_uses_exact_dedup_and_single_line_formatting() {
+    let same = json!({
+        "toolCall": {
+            "title": "echo hi",
+            "rawInput": {"CommandLine": "echo hi"}
+        }
+    });
+    assert_eq!(permission_card_text(&same), "Allow: echo hi");
+
+    // Substring dedup must NEVER drop a live command when title wraps it (e.g. dry-run or grep).
+    let dry_run_title = json!({
+        "toolCall": {
+            "title": "npm publish --dry-run",
+            "rawInput": {"CommandLine": "npm publish"}
+        }
+    });
+    assert_eq!(
+        permission_card_text(&dry_run_title),
+        "Allow: npm publish --dry-run — npm publish"
+    );
+
+    // Multi-line commands are flattened onto one line so docked cards never hide earlier lines.
+    let multiline = json!({
+        "toolCall": {
+            "title": "Run command",
+            "rawInput": {"CommandLine": "npm publish\necho ok"}
+        }
+    });
+    let text = permission_card_text(&multiline);
+    assert!(
+        !text.contains('\n'),
+        "card text must be single-line: {text}"
+    );
+    assert!(text.contains("npm publish"), "{text}");
+    assert!(text.contains("echo ok"), "{text}");
+
+    // command + args does not emit bare `command` redundantly.
+    let paired = json!({
+        "toolCall": {
+            "title": "Run command",
+            "rawInput": {"command": "npm", "args": ["publish"]}
+        }
+    });
+    assert_eq!(
+        permission_card_text(&paired),
+        "Allow: Run command — npm publish"
+    );
+}
+
+#[test]
+fn oversized_or_truncated_asks_including_elicitations_are_refused_and_20kb_auto_allows() {
+    let dir = TempDirGuard(std::env::temp_dir().join(format!(
+        "nunchiro-acp-refuse-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    )));
+    let home = dir.0.join("home");
+    let project = dir.0.join("project");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&project).unwrap();
+    let log = dir.0.join("replies.jsonl");
+    let agent = dir.0.join("fake_acp.py");
+    let script = r#"#!/usr/bin/env python3
+import json, sys
+log_path = sys.argv[1]
+sid = "s-test-1"
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+def ask(rid, title, cmd):
+    send({"jsonrpc": "2.0", "id": rid, "method": "session/request_permission", "params": {
+        "sessionId": sid,
+        "toolCall": {"title": title, "rawInput": {"CommandLine": cmd}},
+        "options": [
+            {"optionId": "allow-1", "name": "Allow", "kind": "allow_once"},
+            {"optionId": "deny-1", "name": "Deny", "kind": "reject_once"},
+        ],
+    }})
+for line in sys.stdin:
+    msg = json.loads(line)
+    m = msg.get("method")
+    if m == "initialize":
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": {"protocolVersion": 1, "agentCapabilities": {}}})
+    elif m == "session/new":
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": {"sessionId": sid}})
+        clean20k = "python3 - <<'PY'\n# " + ("a" * 20000) + "\nprint('ok')\nPY"
+        ask("r-clean20k", clean20k, clean20k)
+        outward5k = "echo " + ("x" * 5000) + "; npm publish"
+        ask("r-outward5k", outward5k, outward5k)
+        huge = "echo " + ("y" * 40000) + "; npm publish"
+        ask("r-truncated", huge, huge)
+        send({"jsonrpc": "2.0", "id": "r-elicit-long", "method": "elicitation/create", "params": {
+            "sessionId": sid,
+            "message": "m" * 4100,
+            "url": "https://example.invalid/oauth",
+        }})
+        ask("r-hidden", "npm publish --dry-run", "npm publish")
+    elif msg.get("id") in ("r-clean20k", "r-outward5k", "r-truncated", "r-elicit-long", "r-hidden"):
+        with open(log_path, "a") as f:
+            f.write(json.dumps(msg) + "\n")
+"#;
+    fs::write(&agent, script).unwrap();
+    let mut perms = fs::metadata(&agent).unwrap().permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&agent, perms).unwrap();
+    fs::write(
+        home.join("agents.toml"),
+        format!(
+            "[[agent]]\nname = \"fake_acp\"\ndisplay = \"Fake ACP\"\ncommand = \"/usr/bin/python3\"\nargs = [{:?}, {:?}]\n",
+            agent.display().to_string(),
+            log.display().to_string()
+        ),
+    )
+    .unwrap();
+    let view = crate::approval::agent_status(&home, "fake_acp").unwrap();
+    crate::approval::grant_agent(&home, "fake_acp", &view.hash).unwrap();
+
+    let mut core = crate::sessions::Sessions::open(&home).unwrap();
+    core.handle(crate::api::Request::PermissionAnswers {
+        project: project.clone(),
+        on: true,
+    })
+    .unwrap();
+    let start = crate::api::StartSession {
+        kind: crate::api::AgentKind::Acp,
+        project: project.clone(),
+        worktree: false,
+        label: "Fake".into(),
+        args: vec!["fake_acp".into()],
+        model: None,
+        effort: None,
+        resume: None,
+        account: None,
+    };
+    let launch = core.launch(start).owner_start().prepare().unwrap();
+    let sess = core.start(&launch).unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut replies: BTreeMap<String, Value> = BTreeMap::new();
+    let mut queued = Vec::new();
+    while Instant::now() < deadline {
+        if let Ok(crate::api::Reply::Snapshot { sessions, .. }) =
+            core.handle(crate::api::Request::List)
+        {
+            queued = sessions
+                .into_iter()
+                .find(|s| s.id == sess.id)
+                .map(|s| s.pending)
+                .unwrap_or_default();
+        }
+        if let Ok(text) = fs::read_to_string(&log) {
+            for line in text.lines() {
+                if let Ok(v) = serde_json::from_str::<Value>(line)
+                    && let Some(id) = v["id"].as_str()
+                {
+                    replies.insert(id.to_string(), v);
+                }
+            }
+        }
+        if replies.len() >= 4 && !queued.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = core.close(&sess.id, true, true);
+
+    assert_eq!(
+        replies
+            .get("r-clean20k")
+            .and_then(|v| v["result"]["outcome"]["optionId"].as_str()),
+        Some("allow-1"),
+        "clean 20 KB heredoc must auto-allow: {replies:?}"
+    );
+    for refused_id in ["r-outward5k", "r-truncated", "r-elicit-long"] {
+        let msg = replies
+            .get(refused_id)
+            .and_then(|v| v["error"]["message"].as_str());
+        assert_eq!(
+            msg,
+            Some(TOO_LONG),
+            "{refused_id} must be refused TOO_LONG: {replies:?}"
+        );
+    }
+    assert_eq!(
+        queued.len(),
+        1,
+        "only r-hidden should be queued: {queued:?}"
+    );
+    assert_eq!(queued[0].text, "Allow: npm publish --dry-run — npm publish");
+}

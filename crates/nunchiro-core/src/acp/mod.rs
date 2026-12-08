@@ -869,16 +869,13 @@ impl Acp {
             }
             return;
         }
-        // Round 2 (Codex look) + ACP follow-up: the owner never allows what the card does not show.
-        // A terminal or permission ask that was truncated by `client::fit` or exceeds `CARD_MAX`
-        // (including its scanned raw command) is refused immediately, never queued as a cut card.
-        let refuse_long = (terminal.is_some() || method == "session/request_permission")
-            && (is_truncated(&params) || text.chars().count() > CARD_MAX);
-        if refuse_long {
+        // Never ask the owner to approve a truncated or cut card: any ask that was truncated by
+        // `client::fit` or exceeds `CARD_MAX` (including scanned raw commands or elicitation URLs)
+        // is refused immediately.
+        if is_truncated(&params) || text.chars().count() > CARD_MAX {
             let _ = self.client.refuse(&rpc, TOO_LONG);
             return;
         }
-        let text: String = text.chars().take(CARD_MAX).collect();
         match queue.acp_ask_with(id, kind, text, marks) {
             Ok(item) => {
                 self.asks.insert(
@@ -1237,49 +1234,131 @@ fn ask_marks(method: &str, params: &Value) -> (Option<String>, Option<String>) {
     (None, Some(kind.name().to_string()))
 }
 
+/// Returns true when the reader marked `params` truncated (or carried a non-false `truncated` value).
 fn is_truncated(params: &Value) -> bool {
     params
         .get("truncated")
         .is_some_and(|v| v != &Value::Bool(false))
 }
 
-fn raw_commands(raw: &Value) -> Vec<String> {
-    let mut out = Vec::new();
-    if let Some(cmd) = raw.as_str() {
-        out.push(cmd.to_string());
-    }
-    if let Some(map) = raw.as_object() {
-        for key in ["CommandLine", "command", "cmd"] {
-            if let Some(cmd) = map.get(key).and_then(Value::as_str) {
-                out.push(cmd.to_string());
-            }
-        }
-        if let Some(cmd) = map.get("command").and_then(Value::as_str)
-            && let Some(args) = map.get("args").and_then(Value::as_array)
-        {
-            let mut full = cmd.to_string();
-            for a in args.iter().filter_map(Value::as_str) {
-                full.push(' ');
-                full.push_str(a);
-            }
-            out.push(full);
-        }
-    }
-    out
+fn has_visible_text(s: &str) -> bool {
+    s.chars()
+        .any(|c| crate::delivery::shown(c) && !c.is_whitespace())
 }
 
-/// Card text for `session/request_permission`: shows the title plus any scanned raw command that
-/// differs from the title, so a short title never hides an outward or oversized command.
+fn flatten_card_segment(s: &str) -> String {
+    s.replace("\r\n", "; ")
+        .replace(['\r', '\n'], "; ")
+        .replace(" · ", " / ")
+}
+
+fn join_arg_values(arr: &[Value], bad_shape: &mut bool) -> String {
+    let mut parts = Vec::with_capacity(arr.len());
+    for item in arr {
+        match item.as_str() {
+            Some(s) => parts.push(s.to_string()),
+            None => {
+                *bad_shape = true;
+                parts.push(item.to_string());
+            }
+        }
+    }
+    parts.join(" ")
+}
+
+fn collect_raw_commands(v: &Value, depth: usize, out: &mut Vec<String>, bad_shape: &mut bool) {
+    if depth == 0 {
+        *bad_shape = true;
+        return;
+    }
+    match v {
+        Value::String(s) => out.push(s.clone()),
+        Value::Array(arr) => {
+            for item in arr {
+                collect_raw_commands(item, depth - 1, out, bad_shape);
+            }
+        }
+        Value::Object(map) => {
+            let args_joined = match map.get("args") {
+                None | Some(Value::Null) => None,
+                Some(Value::Array(arr)) => Some(join_arg_values(arr, bad_shape)),
+                Some(other) => {
+                    *bad_shape = true;
+                    Some(other.to_string())
+                }
+            };
+            let mut paired_args = false;
+            const CMD_KEYS: &[&str] = &[
+                "CommandLine",
+                "command",
+                "cmd",
+                "script",
+                "argv",
+                "program",
+                "executable",
+            ];
+            for key in CMD_KEYS {
+                let Some(val) = map.get(*key).filter(|v| !v.is_null()) else {
+                    continue;
+                };
+                let base = match val {
+                    Value::String(s) => s.clone(),
+                    Value::Array(arr) => join_arg_values(arr, bad_shape),
+                    other => {
+                        *bad_shape = true;
+                        other.to_string()
+                    }
+                };
+                let takes_args = matches!(*key, "command" | "cmd" | "program" | "executable");
+                if takes_args && let Some(args) = args_joined.as_deref().filter(|a| !a.is_empty()) {
+                    out.push(format!("{base} {args}"));
+                    paired_args = true;
+                } else {
+                    out.push(base);
+                }
+            }
+            if !paired_args && let Some(args) = args_joined.filter(|a| !a.is_empty()) {
+                out.push(args);
+            }
+            for (k, child) in map {
+                if k == "args" || CMD_KEYS.contains(&k.as_str()) {
+                    continue;
+                }
+                if child.is_object() || child.is_array() {
+                    collect_raw_commands(child, depth - 1, out, bad_shape);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Extracts candidate command strings from `rawInput` (including nested wrappers and argv arrays).
+/// The boolean is true when a command or `args` field holds an unexpected non-string shape or exceeds
+/// nesting depth, so `is_outward_permission` fails closed.
+fn extract_raw_commands(raw: &Value) -> (Vec<String>, bool) {
+    let mut out = Vec::new();
+    let mut bad_shape = false;
+    collect_raw_commands(raw, 8, &mut out, &mut bad_shape);
+    (out, bad_shape)
+}
+
+/// Single-line card text for `session/request_permission`: shows the title plus any distinct scanned
+/// raw command (exact trimmed dedup only, never substring), flattened onto one line so docked cards
+/// never drop earlier lines.
 fn permission_card_text(params: &Value) -> String {
     let call = &params["toolCall"];
-    let title = call["title"].as_str().unwrap_or("A tool call");
+    let title = flatten_card_segment(call["title"].as_str().unwrap_or("A tool call"));
     let mut text = format!("Allow: {title}");
-    let mut shown = vec![title.to_string()];
-    for cmd in raw_commands(&call["rawInput"]) {
-        if cmd.trim().is_empty() || shown.iter().any(|s| s == &cmd || s.contains(&cmd)) {
+    let mut shown = vec![title];
+    let (cmds, _) = extract_raw_commands(&call["rawInput"]);
+    for raw_cmd in cmds {
+        let cmd = flatten_card_segment(&raw_cmd);
+        let trimmed = cmd.trim();
+        if trimmed.is_empty() || shown.iter().any(|s| s.trim() == trimmed) {
             continue;
         }
-        text.push('\n');
+        text.push_str(" — ");
         text.push_str(&cmd);
         shown.push(cmd);
     }
@@ -1291,7 +1370,7 @@ fn is_outward_permission(params: &Value) -> bool {
         return true;
     }
     let call = &params["toolCall"];
-    let Some(title) = call["title"].as_str().filter(|t| !t.trim().is_empty()) else {
+    let Some(title) = call["title"].as_str().filter(|t| has_visible_text(t)) else {
         return true;
     };
     let bash_outward = |cmd: &str| {
@@ -1314,7 +1393,8 @@ fn is_outward_permission(params: &Value) -> bool {
             }
         }
     }
-    raw_commands(raw).iter().any(|cmd| bash_outward(cmd))
+    let (cmds, bad_shape) = extract_raw_commands(raw);
+    bad_shape || cmds.iter().any(|cmd| bash_outward(cmd))
 }
 
 /// Returns the `allow_once` optionId when an ACP ask is eligible for safe non-outward auto-allow.
@@ -1396,6 +1476,9 @@ fn config_options(meta: &mut Session, options: &Value) {
         }
     }
 }
+
+#[cfg(test)]
+mod auto_allow_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1700,76 +1783,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn auto_allow_option_permits_large_untruncated_and_blocks_fit_truncated() {
-        let opts = vec![
-            json!({"kind": "allow_once", "optionId": "opt-allow"}),
-            json!({"kind": "reject_once", "optionId": "opt-deny"}),
-        ];
-        // Clean 20 KB heredoc (title + CommandLine ~40 KB <= QUEUED_MAX) fits untrimmed and auto-allows.
-        let body = format!(
-            "python3 - <<'PY'\n# {}\nprint('ok')\nPY",
-            "a".repeat(20_000)
-        );
-        let mut clean_large = json!({
-            "toolCall": {
-                "title": body,
-                "rawInput": {"CommandLine": body}
-            }
-        });
-        assert!(client::fit(&mut clean_large));
-        assert!(clean_large.get("truncated").is_none());
-        assert_eq!(
-            auto_allow_option("session/request_permission", &clean_large, &opts),
-            Some("opt-allow")
-        );
-
-        // Pass-1 fit truncation: 40 KB title + 40 KB CommandLine (> 64 KB) hides npm publish after 16 KB.
-        let hidden_pass1 = format!(
-            "python3 - <<'PY'\n# {}\nPY\nnpm publish",
-            "b".repeat(40_000)
-        );
-        let mut pass1 = json!({
-            "toolCall": {
-                "title": hidden_pass1,
-                "rawInput": {"CommandLine": hidden_pass1}
-            }
-        });
-        assert!(client::fit(&mut pass1));
-        assert_eq!(pass1["truncated"], true);
-        assert_eq!(
-            auto_allow_option("session/request_permission", &pass1, &opts),
-            None,
-            "Pass-1 fit-truncated payload must fail closed"
-        );
-
-        // Pass-2 fit truncation: 6x 14 KB strings push fit() into Pass 2 (1,024-char strings < CARD_MAX).
-        let hidden_pass2 = format!("echo {}\nnpm publish", "c".repeat(14_000));
-        let mut pass2 = json!({
-            "toolCall": {
-                "title": hidden_pass2,
-                "rawInput": {
-                    "CommandLine": hidden_pass2,
-                    "a": "d".repeat(14_000),
-                    "b": "e".repeat(14_000),
-                    "c": "f".repeat(14_000),
-                    "d": "g".repeat(14_000),
-                }
-            }
-        });
-        assert!(client::fit(&mut pass2));
-        assert_eq!(pass2["truncated"], true);
-        assert!(
-            pass2["toolCall"]["title"].as_str().unwrap().chars().count() <= 1024,
-            "expected Pass-2 truncation to <= 1024 chars"
-        );
-        assert_eq!(
-            auto_allow_option("session/request_permission", &pass2, &opts),
-            None,
-            "Pass-2 fit-truncated payload (< CARD_MAX) must still fail closed"
-        );
-    }
-
     /// U3 (K1): an elicitation keeps the elicitation mark; an outward permission or terminal command keeps its
     /// outward kind on the stored item; a local permission keeps none.
     #[test]
@@ -1809,173 +1822,5 @@ mod tests {
             ask_marks("session/request_permission", &local),
             (None, None)
         );
-    }
-
-    #[test]
-    fn permission_card_text_includes_hidden_raw_command_without_duplication() {
-        let same = json!({
-            "toolCall": {
-                "title": "echo hi",
-                "rawInput": {"CommandLine": "echo hi"}
-            }
-        });
-        assert_eq!(permission_card_text(&same), "Allow: echo hi");
-
-        let hidden = json!({
-            "toolCall": {
-                "title": "Run command",
-                "rawInput": {"CommandLine": "npm publish"}
-            }
-        });
-        let text = permission_card_text(&hidden);
-        assert!(text.contains("Run command"), "{text}");
-        assert!(text.contains("npm publish"), "{text}");
-    }
-
-    #[test]
-    fn oversized_or_truncated_permission_ask_is_refused_and_clean_20kb_auto_allows() {
-        use std::fs;
-        use std::os::unix::fs::PermissionsExt;
-
-        let dir = std::env::temp_dir().join(format!(
-            "nunchiro-acp-refuse-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let home = dir.join("home");
-        let project = dir.join("project");
-        fs::create_dir_all(&home).unwrap();
-        fs::create_dir_all(&project).unwrap();
-        let log = dir.join("replies.jsonl");
-        let agent = dir.join("fake_acp.py");
-        let script = r#"#!/usr/bin/env python3
-import json, sys
-log_path = sys.argv[1]
-sid = "s-test-1"
-def send(obj):
-    sys.stdout.write(json.dumps(obj) + "\n")
-    sys.stdout.flush()
-def ask(rid, title, cmd):
-    send({"jsonrpc": "2.0", "id": rid, "method": "session/request_permission", "params": {
-        "sessionId": sid,
-        "toolCall": {"title": title, "rawInput": {"CommandLine": cmd}},
-        "options": [
-            {"optionId": "allow-1", "name": "Allow", "kind": "allow_once"},
-            {"optionId": "deny-1", "name": "Deny", "kind": "reject_once"},
-        ],
-    }})
-for line in sys.stdin:
-    msg = json.loads(line)
-    m = msg.get("method")
-    if m == "initialize":
-        send({"jsonrpc": "2.0", "id": msg["id"], "result": {"protocolVersion": 1, "agentCapabilities": {}}})
-    elif m == "session/new":
-        send({"jsonrpc": "2.0", "id": msg["id"], "result": {"sessionId": sid}})
-        clean20k = "python3 - <<'PY'\n# " + ("a" * 20000) + "\nprint('ok')\nPY"
-        ask("r-clean20k", clean20k, clean20k)
-        outward5k = "echo " + ("x" * 5000) + "; npm publish"
-        ask("r-outward5k", outward5k, outward5k)
-        huge = "echo " + ("y" * 40000) + "; npm publish"
-        ask("r-truncated", huge, huge)
-        ask("r-hidden", "Run command", "npm publish")
-    elif msg.get("id") in ("r-clean20k", "r-outward5k", "r-truncated", "r-hidden"):
-        with open(log_path, "a") as f:
-            f.write(json.dumps(msg) + "\n")
-"#;
-        fs::write(&agent, script).unwrap();
-        let mut perms = fs::metadata(&agent).unwrap().permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&agent, perms).unwrap();
-        fs::write(
-            home.join("agents.toml"),
-            format!(
-                "[[agent]]\nname = \"fake_acp\"\ndisplay = \"Fake ACP\"\ncommand = \"/usr/bin/python3\"\nargs = [{:?}, {:?}]\n",
-                agent.display().to_string(),
-                log.display().to_string()
-            ),
-        )
-        .unwrap();
-        let view = crate::approval::agent_status(&home, "fake_acp").unwrap();
-        crate::approval::grant_agent(&home, "fake_acp", &view.hash).unwrap();
-
-        let mut core = crate::sessions::Sessions::open(&home).unwrap();
-        core.handle(crate::api::Request::PermissionAnswers {
-            project: project.clone(),
-            on: true,
-        })
-        .unwrap();
-        let start = crate::api::StartSession {
-            kind: crate::api::AgentKind::Acp,
-            project: project.clone(),
-            worktree: false,
-            label: "Fake".into(),
-            args: vec!["fake_acp".into()],
-            model: None,
-            effort: None,
-            resume: None,
-            account: None,
-        };
-        let launch = core.launch(start).owner_start().prepare().unwrap();
-        let sess = core.start(&launch).unwrap();
-
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let mut replies: BTreeMap<String, Value> = BTreeMap::new();
-        let mut queued = Vec::new();
-        while Instant::now() < deadline {
-            if let Ok(crate::api::Reply::Snapshot { sessions, .. }) =
-                core.handle(crate::api::Request::List)
-            {
-                queued = sessions
-                    .into_iter()
-                    .find(|s| s.id == sess.id)
-                    .map(|s| s.pending)
-                    .unwrap_or_default();
-            }
-            if let Ok(text) = fs::read_to_string(&log) {
-                for line in text.lines() {
-                    if let Ok(v) = serde_json::from_str::<Value>(line)
-                        && let Some(id) = v["id"].as_str()
-                    {
-                        replies.insert(id.to_string(), v);
-                    }
-                }
-            }
-            if replies.len() >= 3 && !queued.is_empty() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert_eq!(
-            replies
-                .get("r-clean20k")
-                .and_then(|v| v["result"]["outcome"]["optionId"].as_str()),
-            Some("allow-1"),
-            "clean 20 KB heredoc must auto-allow: {replies:?}"
-        );
-        for refused_id in ["r-outward5k", "r-truncated"] {
-            let msg = replies
-                .get(refused_id)
-                .and_then(|v| v["error"]["message"].as_str());
-            assert_eq!(
-                msg,
-                Some(TOO_LONG),
-                "{refused_id} must be refused TOO_LONG: {replies:?}"
-            );
-        }
-        assert_eq!(
-            queued.len(),
-            1,
-            "only r-hidden should be queued: {queued:?}"
-        );
-        assert!(
-            queued[0].text.contains("npm publish"),
-            "hidden rawInput command must be visible on card: {}",
-            queued[0].text
-        );
-        core.close(&sess.id, true, true).unwrap();
-        let _ = fs::remove_dir_all(&dir);
     }
 }

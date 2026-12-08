@@ -514,7 +514,7 @@ impl Reader {
             "session/request_permission" | "elicitation/create" => {
                 let mut params = params;
                 if !fit(&mut params) {
-                    // Still shown and answerable (reject only: no option survives).
+                    // Marked truncated; handle_ask refuses truncated asks rather than queueing a cut card.
                     params = json!({"message": "The agent sent a request too large to show",
                         "toolCall": {"title": "a request too large to show"}, "options": [], "truncated": true});
                 }

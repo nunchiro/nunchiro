@@ -1,1 +1,1 @@
-- Fail closed in ACP permission auto-allow on reader-truncated requests (`params.truncated`) instead of rejecting all untruncated local commands over 4,096 characters, and refuse oversized or truncated non-auto-allowed permission asks with `TOO_LONG` instead of queueing cut cards.
+- Allow long local ACP shell commands that fit without truncation to auto-allow after scanning the full command, fail closed when a large request is truncated, and refuse oversized or truncated approval requests immediately instead of showing a cut card.

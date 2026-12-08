@@ -851,13 +851,10 @@ impl Acp {
                 .unwrap_or("The agent asks for input");
             (queue::Kind::Permission, format!("{message}{url}"), None)
         } else {
-            let title = params["toolCall"]["title"]
-                .as_str()
-                .unwrap_or("A tool call");
             let options = params["options"].as_array().cloned().unwrap_or_default();
             (
                 queue::Kind::Permission,
-                format!("Allow: {title}"),
+                permission_card_text(&params),
                 Some(options),
             )
         };
@@ -872,15 +869,13 @@ impl Acp {
             }
             return;
         }
-        // Round 2 (Codex look): the owner never allows what the card does not show. A cut card of
-        // `echo <4100 characters>; npm publish` hid the publish that Allow then ran, so a terminal
-        // request that does not fit is refused, never cut. (Another request's text is the agent's own
-        // title of a tool it runs itself; the client runs nothing for it.)
-        if terminal.is_some() && text.chars().count() > CARD_MAX {
+        // Never ask the owner to approve a truncated or cut card: any ask that was truncated by
+        // `client::fit` or exceeds `CARD_MAX` (including scanned raw commands or elicitation URLs)
+        // is refused immediately.
+        if is_truncated(&params) || text.chars().count() > CARD_MAX {
             let _ = self.client.refuse(&rpc, TOO_LONG);
             return;
         }
-        let text: String = text.chars().take(CARD_MAX).collect();
         match queue.acp_ask_with(id, kind, text, marks) {
             Ok(item) => {
                 self.asks.insert(
@@ -1239,16 +1234,147 @@ fn ask_marks(method: &str, params: &Value) -> (Option<String>, Option<String>) {
     (None, Some(kind.name().to_string()))
 }
 
-fn is_outward_permission(params: &Value) -> bool {
+/// Returns true when the reader marked `params` truncated (or carried a non-false `truncated` value).
+fn is_truncated(params: &Value) -> bool {
+    params
+        .get("truncated")
+        .is_some_and(|v| v != &Value::Bool(false))
+}
+
+fn has_visible_text(s: &str) -> bool {
+    s.chars()
+        .any(|c| crate::delivery::shown(c) && !c.is_whitespace())
+}
+
+fn flatten_card_segment(s: &str) -> String {
+    s.replace("\r\n", "; ")
+        .replace(['\r', '\n'], "; ")
+        .replace('\u{00B7}', "/")
+}
+
+fn join_arg_values(arr: &[Value], bad_shape: &mut bool) -> String {
+    let mut parts = Vec::with_capacity(arr.len());
+    for item in arr {
+        match item.as_str() {
+            Some(s) => parts.push(s.to_string()),
+            None => {
+                *bad_shape = true;
+                parts.push(item.to_string());
+            }
+        }
+    }
+    parts.join(" ")
+}
+
+fn collect_raw_commands(v: &Value, depth: usize, out: &mut Vec<String>, bad_shape: &mut bool) {
+    if depth == 0 {
+        *bad_shape = true;
+        return;
+    }
+    match v {
+        Value::String(s) => out.push(s.clone()),
+        Value::Array(arr) => {
+            for item in arr {
+                collect_raw_commands(item, depth - 1, out, bad_shape);
+            }
+        }
+        Value::Object(map) => {
+            let args_joined = match map.get("args") {
+                None | Some(Value::Null) => None,
+                Some(Value::Array(arr)) => Some(join_arg_values(arr, bad_shape)),
+                Some(other) => {
+                    *bad_shape = true;
+                    Some(other.to_string())
+                }
+            };
+            let mut paired_args = false;
+            const CMD_KEYS: &[&str] = &[
+                "CommandLine",
+                "command",
+                "cmd",
+                "script",
+                "argv",
+                "program",
+                "executable",
+            ];
+            for key in CMD_KEYS {
+                let Some(val) = map.get(*key).filter(|v| !v.is_null()) else {
+                    continue;
+                };
+                let base = match val {
+                    Value::String(s) => s.clone(),
+                    Value::Array(arr) => join_arg_values(arr, bad_shape),
+                    other => {
+                        *bad_shape = true;
+                        other.to_string()
+                    }
+                };
+                let takes_args = matches!(*key, "command" | "cmd" | "program" | "executable");
+                if takes_args && let Some(args) = args_joined.as_deref().filter(|a| !a.is_empty()) {
+                    out.push(format!("{base} {args}"));
+                    paired_args = true;
+                } else {
+                    out.push(base);
+                }
+            }
+            if !paired_args && let Some(args) = args_joined.filter(|a| !a.is_empty()) {
+                out.push(args);
+            }
+            for (k, child) in map {
+                if k == "args" || CMD_KEYS.contains(&k.as_str()) {
+                    continue;
+                }
+                if child.is_object() || child.is_array() {
+                    collect_raw_commands(child, depth - 1, out, bad_shape);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Extracts candidate command strings from `rawInput` (including nested wrappers and argv arrays).
+/// The boolean is true when a command or `args` field holds an unexpected non-string shape or exceeds
+/// nesting depth, so `is_outward_permission` fails closed.
+fn extract_raw_commands(raw: &Value) -> (Vec<String>, bool) {
+    let mut out = Vec::new();
+    let mut bad_shape = false;
+    collect_raw_commands(raw, 8, &mut out, &mut bad_shape);
+    (out, bad_shape)
+}
+
+/// Single-line card text for `session/request_permission`: shows the title plus any distinct scanned
+/// raw command (exact trimmed dedup only, never substring), flattened onto one line so docked cards
+/// never drop earlier lines.
+fn permission_card_text(params: &Value) -> String {
     let call = &params["toolCall"];
-    let Some(title) = call["title"].as_str().filter(|t| !t.trim().is_empty()) else {
-        return true;
-    };
-    if title.chars().count() > CARD_MAX {
+    let title = flatten_card_segment(call["title"].as_str().unwrap_or("A tool call"));
+    let mut text = format!("Allow: {title}");
+    let mut shown = vec![title];
+    let (cmds, _) = extract_raw_commands(&call["rawInput"]);
+    for raw_cmd in cmds {
+        let cmd = flatten_card_segment(&raw_cmd);
+        let trimmed = cmd.trim();
+        if trimmed.is_empty() || shown.iter().any(|s| s.trim() == trimmed) {
+            continue;
+        }
+        text.push_str(" — ");
+        text.push_str(&cmd);
+        shown.push(cmd);
+    }
+    text
+}
+
+fn is_outward_permission(params: &Value) -> bool {
+    if is_truncated(params) {
         return true;
     }
+    let call = &params["toolCall"];
+    let Some(title) = call["title"].as_str().filter(|t| has_visible_text(t)) else {
+        return true;
+    };
     let bash_outward = |cmd: &str| {
-        cmd.chars().count() > CARD_MAX
+        cmd.len() > client::QUEUED_MAX
             || crate::outward::kind("Bash", &json!({"command": cmd})).is_some()
     };
     if bash_outward(title) || crate::outward::kind(title, &Value::Null).is_some() {
@@ -1267,33 +1393,8 @@ fn is_outward_permission(params: &Value) -> bool {
             }
         }
     }
-    if let Some(cmd) = raw.as_str()
-        && bash_outward(cmd)
-    {
-        return true;
-    }
-    if let Some(map) = raw.as_object() {
-        for key in ["CommandLine", "command", "cmd"] {
-            if let Some(cmd) = map.get(key).and_then(Value::as_str)
-                && bash_outward(cmd)
-            {
-                return true;
-            }
-        }
-        if let Some(cmd) = map.get("command").and_then(Value::as_str)
-            && let Some(args) = map.get("args").and_then(Value::as_array)
-        {
-            let mut full = cmd.to_string();
-            for a in args.iter().filter_map(Value::as_str) {
-                full.push(' ');
-                full.push_str(a);
-            }
-            if bash_outward(&full) {
-                return true;
-            }
-        }
-    }
-    false
+    let (cmds, bad_shape) = extract_raw_commands(raw);
+    bad_shape || cmds.iter().any(|cmd| bash_outward(cmd))
 }
 
 /// Returns the `allow_once` optionId when an ACP ask is eligible for safe non-outward auto-allow.
@@ -1375,6 +1476,9 @@ fn config_options(meta: &mut Session, options: &Value) {
         }
     }
 }
+
+#[cfg(test)]
+mod auto_allow_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1661,7 +1765,9 @@ mod tests {
             json!({"toolCall": {"title": "Send mail", "toolName": "send_message"}}),
             json!({"toolCall": {"title": "mcp__claude_ai_Gmail__send_message"}}),
             json!({"toolCall": {"title": ""}}),
-            json!({"toolCall": {"title": "x".repeat(CARD_MAX + 1)}}),
+            json!({"truncated": true, "toolCall": {"title": "echo hi"}}),
+            json!({"truncated": "yes", "toolCall": {"title": "echo hi"}}),
+            json!({"toolCall": {"title": "x".repeat(client::QUEUED_MAX + 1)}}),
         ] {
             assert_eq!(
                 auto_allow_option("session/request_permission", &bad, &opts),

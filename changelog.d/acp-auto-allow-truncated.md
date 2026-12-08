@@ -1,0 +1,1 @@
+- Allow long local ACP shell commands that fit without truncation to auto-allow after scanning the full command, fail closed when a large request is truncated, and refuse oversized or truncated approval requests immediately instead of showing a cut card.

@@ -392,3 +392,73 @@ fn of_seat_clamps_stored_caps_on_read() {
     assert!(!got.owner_mcp);
     assert_eq!(got.reach.web, WebReach::None);
 }
+
+/// Pre-flag project parents (`reach: None, no_mcp: false`) and Shell tab parents never brick
+/// child starts, resumes, model switches, or failovers when `life.reach` is turned `"on"`.
+#[test]
+fn pre_flag_project_and_shell_parents_do_not_brick_starts() {
+    let home = scratch("preflag-proj");
+    let proj = scratch("preflag-proj-dir");
+    let mut core = crate::sessions::Sessions::open(&home).unwrap();
+    enable_reach(&mut core);
+
+    let mut proj_parent = crate::sessions::tests_seed_meta(
+        "proj-preflag",
+        AgentKind::Claude,
+        &proj,
+        false,
+        false,
+        None,
+    );
+    proj_parent.agent_session_id = Some("conv-preflag".into());
+    core.insert_test_entry(proj_parent);
+
+    let mut child = core.launch(mk_start(&proj, AgentKind::Claude));
+    child.cwd = proj.clone();
+    let child_reach = core
+        .derive_start_reach(&child, Some("proj-preflag"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        child_reach,
+        Reach {
+            private: true,
+            web: WebReach::None,
+            hands: false,
+        }
+    );
+
+    let mut resume_start = mk_start(&proj, AgentKind::Claude);
+    resume_start.resume = Some("conv-preflag".into());
+    let mut resume_launch = core.launch(resume_start);
+    resume_launch.set_test_project(proj.clone());
+    resume_launch.cwd = proj.clone();
+    let resume_reach = core
+        .derive_start_reach(&resume_launch, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        resume_reach,
+        Reach {
+            private: true,
+            web: WebReach::None,
+            hands: false,
+        }
+    );
+
+    let shell_parent =
+        crate::sessions::tests_seed_meta("shell-tab", AgentKind::Shell, &proj, false, false, None);
+    core.insert_test_entry(shell_parent);
+    let shell_child = core
+        .derive_start_reach(&child, Some("shell-tab"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        shell_child,
+        Reach {
+            private: true,
+            web: WebReach::None,
+            hands: false,
+        }
+    );
+}

@@ -727,6 +727,7 @@ fn commit_failover(
     }
     // Check everything `start` validates before stopping the running seat.
     sessions.start_checks(prepared)?;
+    sessions.derive_start_reach(prepared, Some(&plan.old_id))?;
     stop_prior_seat(&mut sessions, &plan.old_id, is_owner)?;
     let mut session = sessions.start_with_parent(prepared, Some(&plan.old_id))?;
     prepared.committed = true;

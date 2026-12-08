@@ -312,13 +312,14 @@ impl Sessions {
         })
     }
     fn inferred_parent_reach(meta: &Session) -> Option<crate::caps::Reach> {
-        meta.reach.or_else(|| {
-            meta.home_lock.then_some(crate::caps::Reach {
-                private: !meta.no_mcp,
-                web: crate::caps::WebReach::None,
-                hands: false,
-            })
-        })
+        if meta.kind == AgentKind::Shell {
+            return None;
+        }
+        Some(meta.reach.unwrap_or(crate::caps::Reach {
+            private: !meta.no_mcp,
+            web: crate::caps::WebReach::None,
+            hands: false,
+        }))
     }
     fn lineage_metas(&self, launch: &Launch, parent: Option<&str>) -> Vec<&Session> {
         let mut metas = Vec::new();
@@ -326,11 +327,13 @@ impl Sessions {
         if let Some(meta) = parent
             .or(side.as_deref())
             .and_then(|id| self.entry_meta(id))
+            .filter(|m| m.kind != AgentKind::Shell)
         {
             metas.push(meta);
         }
         for id in self.prior_runs(&launch.start, &launch.project) {
             if let Some(meta) = self.entry_meta(&id)
+                && meta.kind != AgentKind::Shell
                 && !metas.iter().any(|m| m.id == meta.id)
             {
                 metas.push(meta);
@@ -338,6 +341,7 @@ impl Sessions {
         }
         if let Some(resume) = launch.start.resume.as_ref()
             && let Some(c) = self.closing.as_ref()
+            && c.entry.meta.kind != AgentKind::Shell
             && c.entry.meta.kind == launch.start.kind
             && c.entry.meta.agent_session_id.as_ref() == Some(resume)
             && c.entry.meta.project == launch.project

@@ -75,10 +75,10 @@ impl Sessions {
                     resume: Some(resume),
                     account: None, // a resume keeps the account it ran on
                 };
-                return Ok((
-                    conversation,
-                    Err(Box::new(self.launch(start).owner_start())),
-                ));
+                let mut launch = self.launch(start).owner_start();
+                launch.no_mcp |= meta.no_mcp;
+                launch.no_mcp |= meta.no_mcp;
+                return Ok((conversation, Err(Box::new(launch))));
             }
         }
         let last = self

@@ -61,6 +61,7 @@ pub(crate) fn reason(agent: &str) -> String {
 }
 
 /// The agent a pick's reason names as not trusted in the seat's folder (`reason`); `None` for any other reason.
+#[cfg(test)]
 pub(crate) fn agent(why: &str) -> Option<&str> {
     why.split_once(NOT_TRUSTED)?.0.strip_prefix("Same family: ")
 }
@@ -75,6 +76,7 @@ pub(crate) fn digest(title: &str, agent: &str) -> (String, String) {
 
 /// The room line for a pick with that reason (`None` for any other): the review runs on `same`, why, that nothing
 /// waits, and how the owner trusts the other agent here. It names no task, so a place hears it once (`said`).
+#[cfg(test)]
 pub(crate) fn line(same: AgentKind, why: &str) -> Option<String> {
     let agent = agent(why)?;
     Some(format!(
@@ -86,6 +88,7 @@ pub(crate) fn line(same: AgentKind, why: &str) -> Option<String> {
 
 /// `line` is such a line and the room of `place` already holds it from the core (a team line; an agent's message with
 /// the same words is not it): said once per place, not per task. A room that cannot be read says it again.
+#[cfg(test)]
 pub(crate) fn said(home: &Path, place: &Path, line: &str) -> bool {
     use crate::room::{By, Kind};
     line.contains(NOT_TRUSTED)
@@ -227,7 +230,7 @@ mod tests {
             )
             .unwrap();
         assert!(!said(&home, &place, &said_line), "an agent's message");
-        let note = crate::advance::team_note(&said_line, None);
+        let note = crate::room::advance_note(&said_line, None);
         crate::room::Log::open(&home, &place)
             .team("lead", said_line.clone(), note)
             .unwrap();

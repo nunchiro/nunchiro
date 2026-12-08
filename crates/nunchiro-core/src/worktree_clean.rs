@@ -505,8 +505,34 @@ pub(crate) fn default_base(project: &Path) -> (String, Option<String>) {
     .is_ok();
     (tracking, (!fresh).then_some(branch))
 }
-/// What the New worktree dialog names as the default base (`origin/main`), read locally; `None` means HEAD.
-pub(crate) fn default_name(project: &Path) -> Option<String> {
+/// Returns `(branch, None)` when the user-configured project default branch exists locally (`refs/heads/<branch>`).
+pub(crate) fn configured_base(project: &Path, branch: &str) -> Option<(String, Option<String>)> {
+    let branch = branch.trim();
+    if branch.is_empty() || branch.starts_with('-') {
+        return None;
+    }
+    let full = ["refs/heads/", branch].concat();
+    crate::process::git_read(
+        project,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "--end-of-options",
+            &full,
+        ],
+        GIT,
+    )
+    .ok()
+    .map(|_| (branch.to_string(), None))
+}
+
+/// What the New worktree dialog names as the default base: the user-configured project default branch if set,
+/// else `origin/<default>` read locally; `None` means HEAD.
+pub(crate) fn default_name_for(project: &Path, configured: Option<&str>) -> Option<String> {
+    if let Some(branch) = configured.map(str::trim).filter(|b| !b.is_empty()) {
+        return Some(branch.to_string());
+    }
     crate::auto_pull::origin_default(project)
         .ok()
         .map(|b| ["origin/", &b].concat())

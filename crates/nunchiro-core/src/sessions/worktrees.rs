@@ -1045,14 +1045,30 @@ impl WorktreePlan {
             }
             _ => return Err("create requires --branch".into()),
         };
-        // The default base is fetched only for a branch that does not exist yet.
-        let base = (self.operation == "create"
+        // The default base is resolved only for a branch that does not exist yet: honor a project's configured
+        // `Place.default_branch` first (locally, no network), else fetch origin's default branch for owner requests.
+        let need_default_base = self.operation == "create"
             && pr.is_none()
             && self.base.is_empty()
-            && self.creator.is_none()
             && !branch.starts_with('-')
-            && !Self::branch_exists(project, &branch))
-        .then(|| crate::worktree_clean::default_base(project));
+            && !Self::branch_exists(project, &branch);
+        let base = if need_default_base {
+            let configured = crate::ledger::Ledger::open(&self.home)
+                .place(project)
+                .default_branch;
+            if let Some(b) = configured
+                .as_deref()
+                .and_then(|b| crate::worktree_clean::configured_base(project, b))
+            {
+                Some(b)
+            } else if self.creator.is_none() {
+                Some(crate::worktree_clean::default_base(project))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         Ok((pr, branch, label, base))
     }
     /// Ticket 991 (Q7 point 1, as Orca names a new worktree's branch from the first message): each title names the

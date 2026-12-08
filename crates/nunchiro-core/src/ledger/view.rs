@@ -220,16 +220,15 @@ pub(crate) fn views(
     home: &Path,
     tasks: Vec<Task>,
 ) -> Result<Vec<View>, String> {
-    // Ticket 1081: an open task's done report, newer than its last review, read with no lock held.
+    // An open task's recorded done signal, newer than its last review.
     let reported: Vec<bool> = tasks
         .iter()
         .map(|t| {
-            let since = t.review.as_ref().map_or(0, |r| r.at + 1);
+            let since = t.review.as_ref().map_or(0, |r| r.at);
             t.closed.is_none()
-                && t.worktrees.iter().any(|w| {
-                    crate::sessions::report_status(w, since)
-                        .is_some_and(|s| crate::sessions::says_done(&s))
-                })
+                && t.signal
+                    .as_ref()
+                    .is_some_and(|s| s.outcome == SignalOutcome::Done && s.at > since)
         })
         .collect();
     // Git and the rooms' logs first, with no lock held; a closed task's files are not read. A revision that cannot

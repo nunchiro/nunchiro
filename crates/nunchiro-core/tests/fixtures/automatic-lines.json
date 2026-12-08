@@ -6,7 +6,7 @@
     },
     {
       "kind": "wake",
-      "text": "worker Builder · ticket 1070 done; report says: \"STATUS: done 'quoted'\""
+      "text": "worker Builder · ticket 1070 done; signal: \"done: 'quoted'\""
     },
     {
       "kind": "wake",
@@ -14,7 +14,7 @@
     },
     {
       "kind": "wake",
-      "text": "worker Builder · ticket 1070 blocked (question); report says: \"STATUS: done 'quoted'\""
+      "text": "worker Builder · ticket 1070 blocked (question); signal: \"done: 'quoted'\""
     },
     {
       "kind": "wake",
@@ -22,7 +22,7 @@
     },
     {
       "kind": "wake",
-      "text": "worker Builder · ticket 1070 blocked (permission); report says: \"STATUS: done 'quoted'\""
+      "text": "worker Builder · ticket 1070 blocked (permission); signal: \"done: 'quoted'\""
     },
     {
       "kind": "wake",
@@ -30,7 +30,15 @@
     },
     {
       "kind": "wake",
-      "text": "worker Builder · ticket 1070 waits for your answer to its question in the room; report says: \"STATUS: done 'quoted'\""
+      "text": "worker Builder · ticket 1070 waits for your answer to its question in the room; signal: \"done: 'quoted'\""
+    },
+    {
+      "kind": "wake",
+      "text": "worker w1 reached its usage limit (quota held)"
+    },
+    {
+      "kind": "wake",
+      "text": "worker Builder · ticket 1070 reached its usage limit (quota held); signal: \"done: 'quoted'\""
     },
     {
       "kind": "wake",
@@ -38,7 +46,7 @@
     },
     {
       "kind": "wake",
-      "text": "worker Builder · ticket 1070 failed; report says: \"STATUS: done 'quoted'\""
+      "text": "worker Builder · ticket 1070 failed; signal: \"done: 'quoted'\""
     },
     {
       "kind": "wake",
@@ -46,11 +54,7 @@
     },
     {
       "kind": "wake",
-      "text": "worker Builder · ticket 1070 exited; report says: \"STATUS: done 'quoted'\""
-    },
-    {
-      "kind": "wake",
-      "text": "worker w1 ended a turn; REPORT.md has no status line (expected \"STATUS: done\" or \"STATUS: blocked\" first), found: \"## 'Summary'\""
+      "text": "worker Builder · ticket 1070 exited; signal: \"done: 'quoted'\""
     },
     {
       "kind": "notice",
@@ -59,54 +63,6 @@
     {
       "kind": "notice",
       "text": "2 new messages: run nunchiro agent check"
-    },
-    {
-      "kind": "heartbeat",
-      "text": "Team: 1 report waits for review."
-    },
-    {
-      "kind": "heartbeat",
-      "text": "Team: 2 reports wait for review."
-    },
-    {
-      "kind": "heartbeat",
-      "text": "Team: 1 approved waits to merge."
-    },
-    {
-      "kind": "heartbeat",
-      "text": "Team: 2 approved wait to merge."
-    },
-    {
-      "kind": "heartbeat",
-      "text": "Team: 1 seat stalled."
-    },
-    {
-      "kind": "heartbeat",
-      "text": "Team: 2 seats stalled."
-    },
-    {
-      "kind": "heartbeat",
-      "text": "Team: 2 approved wait to merge, 1 seat stalled."
-    },
-    {
-      "kind": "heartbeat",
-      "text": "Team: 1 report waits for review, 1 approved waits to merge, 1 seat stalled."
-    },
-    {
-      "kind": "heartbeat",
-      "text": "Team: 2 reports wait for review, 2 approved wait to merge, 2 seats stalled."
-    },
-    {
-      "kind": "nudge",
-      "text": "Lead: you have been quiet for 15 minutes with the task open; finish it or say what blocks you."
-    },
-    {
-      "kind": "stall",
-      "text": "Stalled: Builder · Add a pow (x) (0a1b2c3d): quiet for 25 min, still after one nudge. If `nunchiro task show t2` still lists it as stalled, replace it now without asking the user: nunchiro session close 0a1b2c3d, then nunchiro task staff t2 builder with its brief. Ask the user instead only if your brief or the user says so, or it is a teammate you did not open."
-    },
-    {
-      "kind": "forward",
-      "text": "Review round 1 of 3 asked for changes at 012345678 fedcba987: two MUSTs. See sessions.rs. Reviewer · tax sends you the full findings as a room message (agent send): read them with `nunchiro agent check`, fix them, commit, and write REPORT.md again."
     },
     {
       "kind": "release",

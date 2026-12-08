@@ -502,7 +502,7 @@ pub(crate) fn serve(
                 }
             }
             if merged {
-                crate::advance::release(registry, &home);
+                super::after::release(registry, &home);
             }
             let tasks = tasks
                 .into_iter()
@@ -1012,12 +1012,13 @@ pub(crate) fn serve(
             crate::events::tasks(place);
             if let Some(lead) = who.lead.as_ref() {
                 let body = if op == "way" {
-                    format!(
-                        "The user set the way of working here to {} (`nunchiro skill get orchestration --file levels.md`).",
-                        now_is.way
-                    )
+                    format!("The user set the merge gate here to {}.", now_is.way)
                 } else if op == "auto" {
-                    crate::advance::auto_line(now_is.auto)
+                    if now_is.auto {
+                        "The user turned orchestration watch and policies on here.".to_string()
+                    } else {
+                        "The user turned orchestration watch and policies off here.".to_string()
+                    }
                 } else if op == "merge-ask" {
                     if now_is.ask_merge {
                         "The user wants a merge card again before task work merges here: `nunchiro task ask-merge <id>` asks them.".to_string()
@@ -1482,7 +1483,7 @@ fn close_task_op(
     if let Ok(mut s) = registry.lock() {
         let _ = s.retire_merge_card(&closed.id);
     }
-    crate::advance::release(registry, home);
+    super::after::release(registry, home);
     crate::events::tasks(&closed.place);
     let mut out = views(registry, home, vec![closed])?;
     if !blockers.is_empty()

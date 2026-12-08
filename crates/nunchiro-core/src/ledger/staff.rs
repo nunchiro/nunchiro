@@ -262,23 +262,6 @@ impl Ledger {
     }
 }
 
-/// The Reviewer the core starts for `task` when the place's "Reviewer from another model family" is on: its agent (a
-/// family other than the task's writer's, Claude or Codex, that is signed in and already trusts the folder the seat
-/// starts in, else the writer's own), the writer's family for a fallback when that start fails, and why. The writer is
-/// the latest writing seat, by the agent it started as (`Seat::kind`, else the live session's). `None` when the switch
-/// is off.
-pub(crate) fn reviewer_kind(
-    registry: &std::sync::Mutex<crate::sessions::Sessions>,
-    home: &Path,
-    task: &Task,
-) -> Option<(crate::api::AgentKind, crate::api::AgentKind, String)> {
-    let place = Ledger::open(home).place(&task.place);
-    if !place.reviewer_family {
-        return None;
-    }
-    Some(reviewer_kind_prefer_other(registry, home, task))
-}
-
 /// Selects a cross-family Reviewer for `task` regardless of `Place.reviewer_family` (M2 §2.2
 /// `task review` default preference with start pre-flight and smooth same-family fallback).
 pub(crate) fn reviewer_kind_prefer_other(
@@ -467,16 +450,6 @@ fn seat_gates(
         }
     }
     under_limit(&all, &task.place, &live, &|l: &str| sessions.seat_of(l))?;
-    if !role.writes && role.kind == crate::api::AgentKind::Codex {
-        let name = crate::roles::seat_name(&role.name, &task.title);
-        staffed(
-            &task.id,
-            &name,
-            crate::caps::read_only_args(role.kind),
-            crate::queue::now_ms(),
-            by,
-        );
-    }
     Ok(())
 }
 

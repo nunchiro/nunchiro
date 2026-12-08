@@ -29,7 +29,6 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
-pub(crate) use wake::{report_status, says_done}; // ticket 1081: advance.rs and the task views read a seat's report
 // Ticket 1143: the registry split by responsibility; each child says its own in one `//!` line.
 mod account_use;
 mod agent_calls;
@@ -447,9 +446,6 @@ pub struct Sessions {
     /// The owner's Start on a trigger's card: its id, the trigger, the run and the subject; the schedule timer starts
     /// them off this lock (`schedule::fire`). The card stays until the start ran.
     pub(crate) trigger_starts: Vec<(String, String, crate::schedule::Run, Option<String>)>,
-    /// Ticket 1004: the check-ins that wait for the judge, at most one per task (`check_in_due`); the server's loop
-    /// has them judged off this lock (`start_judge`: git is read there).
-    pub(crate) check_ins: Vec<crate::ledger::CheckIn>,
     // V1A-74 follow-up: scrollback writes taken under the registry lock, done by `drain_scrollback` after it.
     writes: Writes,
     // Ticket 372: session -> the reset (epoch second) of the limit the owner armed one resume at. In memory only: a core

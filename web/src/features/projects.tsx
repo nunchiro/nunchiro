@@ -257,6 +257,91 @@ function DefaultMachineRow({ core, t, project }: { core: CoreClient; t: T; proje
   );
 }
 
+function DefaultBaseBranchRow({ core, t, project }: { core: CoreClient; t: T; project: string }) {
+  const [value, setValue] = useState<string>('');
+  const [branches, setBranches] = useState<string[]>([]);
+  const [autoBase, setAutoBase] = useState<string>('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let live = true;
+    void core
+      .request({ op: 'task', operation: 'list', project, all: true })
+      .then((r) => {
+        if (!live) return;
+        const db = (r as { place?: { default_branch?: string | null } }).place?.default_branch ?? '';
+        setValue(db);
+      })
+      .catch(() => {});
+    void core
+      .worktree({ operation: 'branches', project })
+      .then((r) => {
+        if (!live) return;
+        const reply = r as { branches?: { name: string; remote?: boolean }[]; default_base?: string | null };
+        const local = (reply.branches ?? []).filter((b) => !b.remote).map((b) => b.name);
+        setBranches(local);
+        setAutoBase(reply.default_base ?? '');
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [core, project]);
+
+  const save = async (next: string) => {
+    const prev = value;
+    setValue(next);
+    setBusy(true);
+    setError('');
+    try {
+      const r = (await core.request({
+        op: 'task',
+        operation: 'default-branch',
+        project,
+        text: next,
+      })) as { place?: { default_branch?: string | null } };
+      setValue(r.place?.default_branch ?? next);
+    } catch (e) {
+      setValue(prev);
+      setError(plainError(t, e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const autoLabel =
+    !value && autoBase
+      ? t('projectsPage.defaultBranchAutoWith', { base: autoBase })
+      : t('projectsPage.defaultBranchAuto');
+
+  return (
+    <Row
+      setting="projects.defaultBranch"
+      label={t('projectsPage.defaultBranch')}
+      desc={t('projectsPage.defaultBranchDesc')}
+      reset={<Reset t={t} label={t('projectsPage.defaultBranch')} show={value !== ''} run={() => void save('')} />}
+      extra={<ErrorLine t={t} error={error} className="err" />}
+      control={
+        <Select
+          label={t('projectsPage.defaultBranch')}
+          value={value}
+          disabled={busy}
+          onChange={(v) => void save(v)}
+        >
+          <option value="">{autoLabel}</option>
+          {branches.map((b) => (
+            <option key={b} value={b}>
+              {b}
+            </option>
+          ))}
+          {value && !branches.includes(value) && <option value={value}>{value}</option>}
+        </Select>
+      }
+    />
+  );
+}
+
 function Name({ t, value, folderName, save }: { t: T; value: string; folderName: string; save: (name: string) => Promise<string | null> }) {
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -412,6 +497,7 @@ function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageCon
         {CLIS.every(([kind]) => off.includes(kind)) && <Row label={t('projectsPage.noAgents')} />}
       </Sec>
       <Sec id="h-pj-worktrees" title={t('projectsPage.card.worktrees')}>
+        <DefaultBaseBranchRow key={`b:${project}`} core={core} t={t} project={project} />
         <SetupScripts key={`s:${project}`} t={t} project={project} />
         <SharedFiles key={`f:${project}`} t={t} project={project} />
       </Sec>

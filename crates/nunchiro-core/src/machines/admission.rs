@@ -128,6 +128,7 @@ impl<'a> SlotGuard<'a> {
     }
 
     /// Disarm and release the reservation using an already-held `&mut Sessions`.
+    #[cfg(test)]
     pub(crate) fn cancel(&mut self, sessions: &mut Sessions) {
         if self.armed {
             self.armed = false;

@@ -5,7 +5,9 @@ import type { Key } from '../../i18n';
 import { Chip } from '../accounts/providers';
 import { Icon } from '../../icons/Icon';
 import { StrokeIcon } from '../shell/NavIcon';
-import { Seg } from '../shell/Row';
+import { Seg, Switch } from '../shell/Row';
+import { useFeatureSetting } from '../useFeatureSetting';
+import { ALERT_MACHINES, alertsOn } from '../../features/small-rows-values';
 import { ErrorDetails } from '../../errors';
 import { copyText } from '../../terminal/clipboard';
 import { MachineFolders, plainPath } from './MachineFolders';
@@ -203,6 +205,15 @@ export function MachineRow({ m, t, busy, isOpen, toggle, old, offer, projects, s
   const [folder, setFolder] = useState('');
   const [folderBad, setFolderBad] = useState(false);
   const [asking, setAsking] = useState(false); // Full access asks once, in the row
+  const [alertMap, setAlertMap] = useFeatureSetting(ALERT_MACHINES);
+  const alertsMuted = !alertsOn(alertMap, m.machine);
+  const toggleMuteAlerts = (muted: boolean) => {
+    if (muted) {
+      setAlertMap({ ...alertMap, [m.machine]: false });
+    } else {
+      setAlertMap(Object.fromEntries(Object.entries(alertMap).filter(([k]) => k !== m.machine)));
+    }
+  };
   const c = m.channel;
   const state = c?.state ?? 'unknown';
   const unknown = t('machines.unknown');
@@ -249,6 +260,17 @@ export function MachineRow({ m, t, busy, isOpen, toggle, old, offer, projects, s
         {folderBad && <span role="alert">{t('machines.newFolderBad', { alias: m.machine })}</span>}
       </form>}
       <MachineMetaEditor t={t} idPrefix={m.machine} roleNote={m.role_note} maxWorkers={m.max_workers} busy={busy} onSave={(patch) => acts.setMeta(m.machine, patch)} />
+      <div className="machine-mute-row" data-machine-mute={m.machine}>
+        <div className="machine-mute-copy">
+          <span className="machine-mute-label">{t('machines.muteAlerts')}</span>
+          <span className="machine-mute-desc">{t('machines.muteAlertsDesc')}</span>
+        </div>
+        <Switch
+          label={t('machines.muteAlertsFor', { alias: m.machine })}
+          checked={alertsMuted}
+          onChange={toggleMuteAlerts}
+        />
+      </div>
       <div className="machine-access-row"><Seg name={`access-${m.machine}`} label={t('machinesAccess.accessOf', { alias: m.machine })} value={asking ? 'full-access' : access} onChange={pick} options={ACCESS.map((a): [Access, string] => [a, t(`machinesAccess.level.${a}`)])} /></div>
       {asking && <div className="machine-confirm" role="group" aria-label={t('machinesAccess.level.full-access')}><p>{t('machinesAccess.fullAsk')}</p><button className="machine-btn danger" disabled={busy} onClick={() => { setAsking(false); void acts.set(m.machine, { access: 'full-access' }); }}>{t('machinesAccess.fullYes')}</button> <button className="machine-btn" onClick={() => setAsking(false)}>{t('machines.cancel')}</button></div>}
       <MachineFolders t={t} alias={m.machine} projects={projects} value={m.projects ?? {}} busy={busy} onSave={(projects) => acts.set(m.machine, { projects })} />

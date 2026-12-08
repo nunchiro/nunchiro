@@ -44,27 +44,20 @@ impl Sessions {
             note,
         );
     }
-    /// Whether `id`, assigned to `task` under `label`, is a read-only seat: the flag its start recorded when it already
-    /// sits there; else its launch (`launched_read_only`), or the core's staffing of a Codex role with the args it
-    /// started with (`ledger::take_staffed`). Never by its name alone.
+    /// Whether `id`, assigned to `task`, is a read-only seat: the flag its start recorded when it already sits there;
+    /// else its launch (`launched_read_only`). Never by its name alone.
     pub(crate) fn seat_read_only(
         &self,
         task: &crate::ledger::Task,
         id: &str,
-        label: &str,
-        now: u64,
-        by: Option<&str>,
+        _label: &str,
+        _now: u64,
+        _by: Option<&str>,
     ) -> bool {
         if let Some(seat) = task.seats.iter().find(|s| s.session == id) {
             return !seat.writes;
         }
-        let Some(e) = self.entries.get(id) else {
-            return false;
-        };
-        let staffed = e.args.as_deref().is_some_and(|args| {
-            crate::ledger::take_staffed(&task.id, label, e.meta.kind, args, now, by)
-        });
-        staffed || self.launched_read_only(id)
+        self.launched_read_only(id)
     }
     /// MF-2 (K4): the checkout key of every live agent that writes, but `except` (the session being seated, or the runs
     /// a resume continues). A writer whose key was never read counts by its folder, compared as a path. No `git` here.
@@ -473,21 +466,6 @@ impl Sessions {
         let meta = self.entry(id)?.meta.clone();
         Ok(self.snapshot_session(&meta))
     }
-    /// Ticket 1081 (security look 4): a seat the core started that nothing went into since: no text or key ever reached
-    /// its input box, nothing composed, queued or on its way, no turn and no question. Only such a seat is closed when
-    /// its first prompt was not typed.
-    pub(crate) fn seat_untouched(&self, id: &str) -> bool {
-        let a = self.queue.attention(id);
-        !a.working
-            && !a.waiting
-            && !self.touched.contains_key(id)
-            && !self.composed.contains_key(id)
-            && !self.delivery_inflight.contains_key(id)
-            && self
-                .entries
-                .get(id)
-                .is_some_and(|e| e.meta.send_queue.is_empty() && !e.input.pending())
-    }
     /// Ticket 990: the teammate a lead may open: the caller is the live seat of its place's lead, and `name` is another
     /// teammate of that place. Gives the teammate's id.
     pub(crate) fn lead_may_open(
@@ -556,13 +534,13 @@ impl Sessions {
         }
         None
     }
-    /// Ticket 1081: what advance.rs reads of a seat's session; a session the registry does not hold is not live.
-    pub(crate) fn seat_facts(&self, id: &str) -> crate::advance::Facts {
+    /// What the orchestration watch and policies read of a seat's session; a session the registry does not hold is not live.
+    pub(crate) fn seat_facts(&self, id: &str) -> crate::liveness::Facts {
         let Some(e) = self.entries.get(id) else {
             return Default::default();
         };
         let s = self.snapshot_session(&e.meta);
-        crate::advance::Facts {
+        crate::liveness::Facts {
             live: e.agent_live(),
             working: s.attention.working,
             waits: s.attention.asking
@@ -695,27 +673,6 @@ impl Sessions {
             }
         }
         Ok(())
-    }
-    /// Ticket 1081: the stalled row `row` of `id` goes through the delivery tick's own pass once more (fresh reads,
-    /// then the tick's checks on the original row: its sender's liveness and token, ownership, its local or remote
-    /// stamp). Nothing new is typed for another sender (security look: a re-sent copy skipped those checks). False when
-    /// the checks canceled the row.
-    pub(crate) fn resend_queued(&mut self, id: &str, row: &str) -> Result<bool, String> {
-        let status = |s: &Self| {
-            s.entries.get(id).and_then(|e| {
-                e.meta
-                    .send_queue
-                    .iter()
-                    .chain(&e.meta.send_log)
-                    .find(|s| s.id == row)
-                    .map(|s| s.status.clone())
-            })
-        };
-        if status(self).as_deref() != Some("queued") {
-            return Ok(true);
-        }
-        self.flush_delivery()?;
-        Ok(status(self).as_deref() != Some("canceled"))
     }
     /// Ticket 990 slice g: what the registry knows about a session now, for a task's state word.
     /// A seat recorded on a ledger task: the level `task staff` opened it at, when it named one.
@@ -883,107 +840,6 @@ impl Sessions {
             )
         })
     }
-    /// Ticket 1004: a check-in's answer (`ledger::CheckIn::stalled`), on the task's card: raised once per stall,
-    /// taken away when the task moved again.
-    pub(crate) fn stall_card(&mut self, c: &crate::ledger::CheckIn, stalled: bool) {
-        let task = &c.task;
-        let done = if stalled {
-            let ask = queue::OwnerAsk::Stall {
-                task: task.id.clone(),
-                title: task.title.clone(),
-                place: task.place.clone(),
-                seat: c.name.clone(),
-                error: c.error.clone(),
-            };
-            self.queue.ask_owner(&c.session, ask).map(|_| ())
-        } else {
-            self.queue.answer_owner(
-                |i| matches!(&i.owner, Some(queue::OwnerAsk::Stall { task: t, .. }) if *t == task.id),
-            )
-        };
-        if let Err(e) = done {
-            eprintln!("task {}: stall card not changed: {e}", task.id);
-        }
-    }
-    /// Ticket 1004: a check-in waits for the judge. One per task: a newer one takes the place of one not judged yet,
-    /// so what waits is bounded by the open tasks however many turns end while the judge is busy (they count as one).
-    /// SF-A: when a newer non-writer check-in coalesces over a pending writer check-in for the same task, preserve
-    /// the pending writer's shim fields `(session, cwd, since)` so its `REPORT.md` is still shimmed off-lock.
-    pub(crate) fn check_in_due(&mut self, mut c: crate::ledger::CheckIn) {
-        let mut prior_shim = None;
-        self.check_ins.retain(|o| {
-            if o.task.id == c.task.id {
-                if prior_shim.is_none() {
-                    prior_shim = o.pending_writer_shim();
-                }
-                false
-            } else {
-                true
-            }
-        });
-        // MF-7: the writer's own newer turn (or its failure) must not drop the earlier turn's unread `REPORT.md`. With
-        // no shim of its own the check-in carries the prior one; the same writer in the same checkout reads from the
-        // earlier turn's start, or a report written in turn 1 is older than turn 2's `since` and is skipped.
-        match (c.pending_writer_shim(), prior_shim) {
-            (None, prior) => c.writer_shim = prior,
-            (Some((session, cwd, _)), Some((p_session, p_cwd, p_since)))
-                if session == p_session && cwd == p_cwd =>
-            {
-                c.since = c.since.min(p_since);
-                if let Some(shim) = &mut c.writer_shim {
-                    shim.2 = shim.2.min(p_since);
-                }
-            }
-            _ => {}
-        }
-        self.check_ins.push(c);
-    }
-    /// Ticket 1004: the server's loop after a tick. One judge at a time (`busy`), on its own thread: it takes what
-    /// waits, judges each check-in with no lock held (git) and sets its card under the lock, until nothing waits.
-    /// While it runs, a tick starts no other: one thread, one worktree read at a time.
-    pub(crate) fn start_judge(
-        registry: &std::sync::Arc<std::sync::Mutex<Sessions>>,
-        home: &Path,
-        busy: &std::sync::Arc<std::sync::atomic::AtomicBool>,
-    ) {
-        use std::sync::atomic::Ordering::SeqCst;
-        Self::usage_tick(registry, home); // the budgets' Codex share with the window closed, every few minutes
-        let waits = registry.lock().is_ok_and(|s| !s.check_ins.is_empty());
-        if !waits || busy.swap(true, SeqCst) {
-            return;
-        }
-        let (registry, home, running) = (registry.clone(), home.to_path_buf(), busy.clone());
-        let spawned = std::thread::Builder::new().spawn(move || {
-            // Cleared on the way out even if a judge panics, so a later tick starts one again.
-            struct Done(std::sync::Arc<std::sync::atomic::AtomicBool>);
-            impl Drop for Done {
-                fn drop(&mut self) {
-                    self.0.store(false, SeqCst);
-                }
-            }
-            let _done = Done(running);
-            loop {
-                let due = match registry.lock() {
-                    Ok(mut sessions) => std::mem::take(&mut sessions.check_ins),
-                    Err(_) => return,
-                };
-                if due.is_empty() {
-                    return;
-                }
-                for c in due {
-                    if let Some(stalled) = c.stalled(&home)
-                        && let Ok(mut sessions) = registry.lock()
-                    {
-                        sessions.stall_card(&c, stalled);
-                    }
-                }
-            }
-        });
-        if let Err(e) = spawned {
-            eprintln!("check-ins: no thread ({e}); trying at the next tick");
-            busy.store(false, SeqCst);
-        }
-    }
     /// The lessons on the task's open merge card, as the user sees them; `None` with no card.
     pub(crate) fn merge_lessons(&self, task: &str) -> Option<Vec<crate::ledger::Lesson>> {
         self.queue
@@ -1012,10 +868,9 @@ impl Sessions {
         let mut head = String::new();
         if let Some(role) = crate::roles::Roles::open(&self.home).get(&seat.role) {
             head += &format!("You sit on a task as {}. {}\n", role.name, role.job);
-            // Auto-advance starts the review from this line alone (`wake::status_of`).
             if role.writes {
-                head += "When you end, write REPORT.md in your worktree; its first line is exactly `STATUS: done`, \
-                         or `STATUS: blocked: <why>` when you cannot finish.\n";
+                head += "When you finish, commit your work cleanly or record an outcome with \
+                         `nunchiro task settle --outcome done|failed|blocked`.\n";
             }
         }
         head += &format!("Task {}: {}\n", task.id, task.title);

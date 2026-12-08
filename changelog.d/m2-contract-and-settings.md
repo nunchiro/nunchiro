@@ -1,0 +1,5 @@
+- Removed legacy auto-advance, heartbeat, automatic resend, and `REPORT.md` status-parsing shims now that the live item watch, policies, and explicit task signals replace them. Existing ledgers and boards stay loadable without migration steps.
+- Seat presets in `roles.json` now seed `Builder` and `Reviewer` once as removable presets, allow non-shell agent kinds beyond Claude and Codex, and drop the retired role-proposal stub.
+- Trimmed the default orchestration guide to a concise autonomy-first workflow while moving legacy level, brief, and report templates to `nunchiro skill get classic`.
+- Settings > Projects (in a project scope) now lets you choose or reset the default base branch for new worktrees, honored automatically when creating worktrees without `--base`.
+- Settings > Environments now includes a "Mute alerts from this environment" toggle on each remote environment row, synchronized with Settings > Notifications.

@@ -438,7 +438,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
         .unwrap();
     assert!(
         first.starts_with("You sit on a task as Builder.")
-            && first.contains("its first line is exactly `STATUS: done`")
+            && first.contains("nunchiro task settle --outcome done|failed|blocked")
             && first.contains("Notes the user accepted earlier")
             && first.contains("- Answer in Korean. (about the user)"),
         "the notes come with the first prompt: {first}"
@@ -500,7 +500,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
             .iter()
             .map(|r| r["name"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["Builder", "Reviewer", "Scout"]
+        ["Builder", "Reviewer"]
     );
     let staff = task(
         &lead,
@@ -683,7 +683,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     assert!(
         proposed["Err"]
             .as_str()
-            .is_some_and(|e| e.contains("retired")),
+            .is_some_and(|e| e.contains("unknown role operation")),
         "{proposed}"
     );
     let role_cards = raw(&home, owner, json!({"op":"snapshot"}))["Ok"]["owner_decisions"]
@@ -703,7 +703,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     );
     assert!(saved["Err"].is_null(), "{saved}");
     let roles = raw(&home, owner, json!({"op":"role","operation":"list"}));
-    assert_eq!(roles["Ok"]["roles"].as_array().unwrap().len(), 4, "{roles}");
+    assert_eq!(roles["Ok"]["roles"].as_array().unwrap().len(), 3, "{roles}");
     // Lead structure m5 F3: the Digest. Only the user moves a kind between a card and the Digest; a lead is refused
     // (and reads no Digest: only the user and the Home lead do). The user's switch holds.
     for ask in [

@@ -21,6 +21,10 @@ declare module '../index' {
     'projects.iconBad': true;
     'projectsPage.defaultMachine': true;
     'projectsPage.defaultMachineDesc': true;
+    'projectsPage.defaultBranch': true;
+    'projectsPage.defaultBranchDesc': true;
+    'projectsPage.defaultBranchAuto': true;
+    'projectsPage.defaultBranchAutoWith': true;
   }
 }
 
@@ -45,6 +49,10 @@ export const en = {
   'projects.iconBad': 'The icon must be a PNG, JPEG or SVG image of at most 256 KiB.',
   'projectsPage.defaultMachine': 'Default machine',
   'projectsPage.defaultMachineDesc': 'Where new workers for this project start when no machine is named.',
+  'projectsPage.defaultBranch': 'Default base branch',
+  'projectsPage.defaultBranchDesc': 'Branch new worktrees start from when no base is named.',
+  'projectsPage.defaultBranchAuto': 'Automatic (repository default)',
+  'projectsPage.defaultBranchAutoWith': 'Automatic ({base})',
 };
 
 export const ko = {
@@ -68,6 +76,10 @@ export const ko = {
   'projects.iconBad': '아이콘은 256 KiB 이하의 PNG, JPEG 또는 SVG 이미지여야 합니다.',
   'projectsPage.defaultMachine': '기본 머신',
   'projectsPage.defaultMachineDesc': '머신을 따로 지정하지 않을 때 이 프로젝트의 새 워커가 시작되는 위치입니다.',
+  'projectsPage.defaultBranch': '기본 기준 브랜치',
+  'projectsPage.defaultBranchDesc': '기준 브랜치를 지정하지 않을 때 새 워크트리가 시작되는 브랜치입니다.',
+  'projectsPage.defaultBranchAuto': '자동 (저장소 기본 브랜치)',
+  'projectsPage.defaultBranchAutoWith': '자동 ({base})',
 };
 
 export const ja = {
@@ -91,6 +103,10 @@ export const ja = {
   'projects.iconBad': 'アイコンは 256 KiB 以下の PNG、JPEG、SVG 画像にしてください。',
   'projectsPage.defaultMachine': '既定のマシン',
   'projectsPage.defaultMachineDesc': 'マシンを指定しないときに、このプロジェクトの新しいワーカーが起動する先です。',
+  'projectsPage.defaultBranch': '既定のベースブランチ',
+  'projectsPage.defaultBranchDesc': 'ベースを指定しないときに新しいワークツリーが分岐するブランチです。',
+  'projectsPage.defaultBranchAuto': '自動（リポジトリの既定）',
+  'projectsPage.defaultBranchAutoWith': '自動（{base}）',
 };
 
 export const zhHans = {
@@ -114,6 +130,10 @@ export const zhHans = {
   'projects.iconBad': '图标必须是不超过 256 KiB 的 PNG、JPEG 或 SVG 图片。',
   'projectsPage.defaultMachine': '默认设备',
   'projectsPage.defaultMachineDesc': '未指定设备时，此项目的新工作进程默认启动的位置。',
+  'projectsPage.defaultBranch': '默认基准分支',
+  'projectsPage.defaultBranchDesc': '未指定基准时，新工作树默认基于此分支创建。',
+  'projectsPage.defaultBranchAuto': '自动（仓库默认）',
+  'projectsPage.defaultBranchAutoWith': '自动（{base}）',
 };
 
 export const zhHant = {
@@ -137,6 +157,10 @@ export const zhHant = {
   'projects.iconBad': '圖示必須是不超過 256 KiB 的 PNG、JPEG 或 SVG 圖片。',
   'projectsPage.defaultMachine': '預設裝置',
   'projectsPage.defaultMachineDesc': '未指定裝置時，此專案的新工作程序預設啟動的位置。',
+  'projectsPage.defaultBranch': '預設基準分支',
+  'projectsPage.defaultBranchDesc': '未指定基準時，新工作樹預設基於此分支建立。',
+  'projectsPage.defaultBranchAuto': '自動（儲存庫預設）',
+  'projectsPage.defaultBranchAutoWith': '自動（{base}）',
 };
 
 export const es = {
@@ -160,6 +184,10 @@ export const es = {
   'projects.iconBad': 'El icono debe ser una imagen PNG, JPEG o SVG de 256 KiB como máximo.',
   'projectsPage.defaultMachine': 'Equipo predeterminado',
   'projectsPage.defaultMachineDesc': 'Dónde se inician los nuevos trabajadores de este proyecto si no se indica otro equipo.',
+  'projectsPage.defaultBranch': 'Rama base predeterminada',
+  'projectsPage.defaultBranchDesc': 'Rama desde la que parten los nuevos árboles de trabajo cuando no se indica una base.',
+  'projectsPage.defaultBranchAuto': 'Automática (predeterminada del repositorio)',
+  'projectsPage.defaultBranchAutoWith': 'Automática ({base})',
 };
 
 export const fr = {
@@ -183,6 +211,10 @@ export const fr = {
   'projects.iconBad': 'L’icône doit être une image PNG, JPEG ou SVG de 256 Kio au plus.',
   'projectsPage.defaultMachine': 'Machine par défaut',
   'projectsPage.defaultMachineDesc': 'Où démarrent les nouveaux workers de ce projet lorsqu’aucune machine n’est précisée.',
+  'projectsPage.defaultBranch': 'Branche de base par défaut',
+  'projectsPage.defaultBranchDesc': 'Branche à partir de laquelle partent les nouveaux arbres de travail lorsqu’aucune base n’est précisée.',
+  'projectsPage.defaultBranchAuto': 'Automatique (branche par défaut du dépôt)',
+  'projectsPage.defaultBranchAutoWith': 'Automatique ({base})',
 };
 
 export const pt = {
@@ -206,4 +238,8 @@ export const pt = {
   'projects.iconBad': 'O ícone deve ser uma imagem PNG, JPEG ou SVG de no máximo 256 KiB.',
   'projectsPage.defaultMachine': 'Máquina padrão',
   'projectsPage.defaultMachineDesc': 'Onde novos workers deste projeto iniciam quando nenhuma máquina é informada.',
+  'projectsPage.defaultBranch': 'Branch base padrão',
+  'projectsPage.defaultBranchDesc': 'Branch a partir do qual novas árvores de trabalho iniciam quando nenhuma base é informada.',
+  'projectsPage.defaultBranchAuto': 'Automático (padrão do repositório)',
+  'projectsPage.defaultBranchAutoWith': 'Automático ({base})',
 };

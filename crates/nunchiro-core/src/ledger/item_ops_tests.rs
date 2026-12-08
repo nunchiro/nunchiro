@@ -3,8 +3,7 @@
 //! `settle`/`wait`/`ask`/`link`/`learn`, and the `REPORT.md` `STATUS: done|failed|blocked` shim.
 
 use super::item_ops::{
-    ItemParams, may_verdict, parse_link, parse_outcome, parse_ref_link, parse_report_signal,
-    parse_wait_on,
+    ItemParams, may_verdict, parse_link, parse_outcome, parse_ref_link, parse_wait_on,
 };
 use super::redact::REDACTED;
 use super::review::{compose_review_brief, load_review_instructions, review_level_floor};
@@ -163,24 +162,6 @@ fn parsers_validate_outcome_wait_link_ref_and_report_status() {
         parse_ref_link("https://example.com/issue/1").unwrap(),
         Link::Url { .. }
     ));
-
-    assert_eq!(
-        parse_report_signal("STATUS: done"),
-        Some((SignalOutcome::Done, String::new()))
-    );
-    assert_eq!(
-        parse_report_signal("STATUS: DONE - all tests green"),
-        Some((SignalOutcome::Done, "all tests green".into()))
-    );
-    assert_eq!(
-        parse_report_signal("STATUS: blocked: waiting on schema"),
-        Some((SignalOutcome::Blocked, "waiting on schema".into()))
-    );
-    assert_eq!(
-        parse_report_signal("STATUS: failed compile error"),
-        Some((SignalOutcome::Failed, "compile error".into()))
-    );
-    assert_eq!(parse_report_signal("STATUS: unknown"), None);
 }
 
 #[test]
@@ -779,136 +760,6 @@ fn item_ops_end_to_end_redaction_idempotency_stale_ask_custody_and_profile() {
 
     let _ = std::fs::write(home.join("stop"), "");
     let _ = reg.lock().unwrap().handle(Request::Stop);
-    let _ = std::fs::remove_dir_all(&home);
-}
-
-#[test]
-fn report_md_shim_records_redacted_signal_while_preserving_wake() {
-    let home = scratch("report-shim");
-    let proj = home.join("proj");
-    let wt = home.join("w1");
-    std::fs::create_dir_all(&proj).unwrap();
-    std::fs::create_dir_all(&wt).unwrap();
-    let mut core = Sessions::open(&home).unwrap();
-    let parent = start_shell(&mut core, &home, &proj, "coord");
-    let child = start_shell(&mut core, &home, &wt, "builder-1");
-    core.set_core_parent(&child, &parent);
-    // Seat child on an open task.
-    let ledger = Ledger::open(&home);
-    let (task, _) = ledger
-        .make(&proj, None, "Report shim test", &[], false, 1)
-        .unwrap();
-    ledger
-        .seat_with_write(
-            &task.id,
-            &child,
-            "Builder · shim",
-            None,
-            2,
-            &|_| true,
-            true,
-            None,
-        )
-        .unwrap();
-
-    // Turn 1: worker writes REPORT.md with STATUS: done + secret in note.
-    let secret = fake_key();
-    core.queue.acp_turn(&child, true).unwrap();
-    std::fs::write(
-        wt.join("REPORT.md"),
-        format!("STATUS: done with {secret}\nROUND: 1\n"),
-    )
-    .unwrap();
-    core.queue.acp_turn(&child, false).unwrap();
-    core.wake_parents();
-
-    // Off-lock check: wake_parents() must NOT write Signal under the registry lock;
-    // the queued CheckIn runs shim_report_signal inside CheckIn::stalled (judge thread).
-    let before_judge = ledger
-        .list()
-        .unwrap()
-        .into_iter()
-        .find(|t| t.id == task.id)
-        .unwrap();
-    assert!(
-        before_judge.signal.is_none(),
-        "REPORT.md shim must run off the registry lock in CheckIn::stalled"
-    );
-    for c in std::mem::take(&mut core.check_ins) {
-        let _ = c.stalled(&home);
-    }
-
-    let updated = ledger
-        .list()
-        .unwrap()
-        .into_iter()
-        .find(|t| t.id == task.id)
-        .unwrap();
-    let sig = updated
-        .signal
-        .as_ref()
-        .expect("shim must record Signal on item");
-    assert_eq!(sig.by, child);
-    assert_eq!(sig.outcome, SignalOutcome::Done);
-    assert!(sig.note.contains(REDACTED) && !sig.note.contains(&secret));
-
-    // Read-only reviewer ending a turn in the same worktree with REPORT.md must NOT overwrite Signal.
-    let reviewer = start_shell(&mut core, &home, &wt, "reviewer-1");
-    core.set_core_parent(&reviewer, &parent);
-    ledger
-        .seat_with_write(
-            &task.id,
-            &reviewer,
-            "Reviewer · shim",
-            None,
-            3,
-            &|_| true,
-            false,
-            None,
-        )
-        .unwrap();
-    core.queue.acp_turn(&reviewer, true).unwrap();
-    std::fs::write(wt.join("REPORT.md"), "STATUS: failed - writer file\n").unwrap();
-    core.queue.acp_turn(&reviewer, false).unwrap();
-    core.wake_parents();
-    for c in std::mem::take(&mut core.check_ins) {
-        let _ = c.stalled(&home);
-    }
-    let after_reviewer = ledger
-        .list()
-        .unwrap()
-        .into_iter()
-        .find(|t| t.id == task.id)
-        .unwrap();
-    let sig_after_rev = after_reviewer.signal.as_ref().unwrap();
-    assert_eq!(
-        sig_after_rev.by, child,
-        "read-only reviewer must never overwrite writer Signal from REPORT.md"
-    );
-    assert_eq!(sig_after_rev.outcome, SignalOutcome::Done);
-
-    // Turn 2: writer writes STATUS: blocked.
-    core.queue.acp_turn(&child, true).unwrap();
-    std::fs::write(wt.join("REPORT.md"), "STATUS: blocked - missing fixture\n").unwrap();
-    core.queue.acp_turn(&child, false).unwrap();
-    core.wake_parents();
-    for c in std::mem::take(&mut core.check_ins) {
-        let _ = c.stalled(&home);
-    }
-
-    let updated2 = ledger
-        .list()
-        .unwrap()
-        .into_iter()
-        .find(|t| t.id == task.id)
-        .unwrap();
-    let sig2 = updated2.signal.as_ref().unwrap();
-    assert_eq!(sig2.by, child);
-    assert_eq!(sig2.outcome, SignalOutcome::Blocked);
-    assert_eq!(sig2.note, "missing fixture");
-
-    let _ = std::fs::write(home.join("stop"), "");
-    let _ = core.handle(Request::Stop);
     let _ = std::fs::remove_dir_all(&home);
 }
 

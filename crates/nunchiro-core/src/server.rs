@@ -162,7 +162,6 @@ fn run_tick(
     sessions: &Arc<Mutex<Sessions>>,
     fast: &Mutex<FastWindow>,
     draining: &Arc<AtomicBool>,
-    judging: &Arc<AtomicBool>,
 ) -> Result<Option<Duration>, String> {
     #[cfg(test)]
     cadence::tick_counts(home).fetch_add(1, Ordering::SeqCst);
@@ -203,10 +202,7 @@ fn run_tick(
             draining.store(false, Ordering::SeqCst);
         }
     }
-    // Ticket 1004: a seat's turn ended (a check-in): whether its task moved is read from git, so off the
-    // registry lock and off this loop, as the scrollback above. One judge thread at a time; what waits for
-    // it is one check-in per task.
-    Sessions::start_judge(sessions, home, judging);
+    Sessions::usage_tick(sessions, home);
     Ok(deadline)
 }
 fn serve_locked(home: &Path) -> Result<(), String> {
@@ -306,9 +302,10 @@ fn serve_locked(home: &Path) -> Result<(), String> {
     // V2-CF5: the keep-awake task; it holds nothing while its setting is off.
     let keep_awake = crate::keep_awake::spawn_ticker(sessions.clone(), stopping.clone())
         .map_err(|e| e.to_string())?;
-    // Ticket 1081: team auto-advance, a pass about every 30 s on its own thread (git and files read off the lock).
-    let _advance = crate::advance::spawn(sessions.clone(), home.to_path_buf(), stopping.clone())
-        .map_err(|e| e.to_string())?;
+    // ORCH-2: background orchestration watch, policy runner, and task dependency release loop.
+    let _watch =
+        crate::liveness::live::spawn(sessions.clone(), home.to_path_buf(), stopping.clone())
+            .map_err(|e| e.to_string())?;
     // V2.5-11: scheduled runs; it sees `stopping` before each start.
     let _schedule =
         crate::schedule::spawn(sessions.clone(), stopping.clone()).map_err(|e| e.to_string())?;
@@ -321,7 +318,6 @@ fn serve_locked(home: &Path) -> Result<(), String> {
         crate::pressure::spawn(sessions.clone(), stopping.clone()).map_err(|e| e.to_string())?;
     let active = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let draining = Arc::new(AtomicBool::new(false)); // V1A-74 follow-up
-    let judging = Arc::new(AtomicBool::new(false)); // ticket 1004: a check-in judge runs
     let mut last_tick = std::time::Instant::now();
     // S9 r3 & L6-3: the tick runs every TICK for ACTIVE after a mutating core request and as `FastWindow` says after
     // agent output or a holder's end, else sleeps until `next_deadline` (capped at `IDLE_TICK`). Output and holder
@@ -360,7 +356,7 @@ fn serve_locked(home: &Path) -> Result<(), String> {
             }
         };
         if last_tick.elapsed() >= period {
-            next_deadline = run_tick(home, &sessions, &fast, &draining, &judging)?;
+            next_deadline = run_tick(home, &sessions, &fast, &draining)?;
             last_tick = std::time::Instant::now();
         }
         match listener.accept() {

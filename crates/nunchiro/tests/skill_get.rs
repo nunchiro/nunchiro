@@ -21,14 +21,11 @@ fn home(tag: &str) -> PathBuf {
     fs::create_dir_all(dir.join("skills/orchestration")).unwrap();
     dir
 }
+fn classic_guides() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("guides/classic")
+}
 fn get(home: &Path, args: &[&str]) -> Output {
-    git_env::scrubbed(bin())
-        .args(["skill", "get", "orchestration"])
-        .args(args)
-        .env("NUNCHIRO_HOME", home)
-        .env_remove("NUNCHIRO_TOKEN")
-        .output()
-        .unwrap()
+    get_skill(home, "orchestration", args)
 }
 fn ok(out: Output) -> String {
     assert!(
@@ -49,24 +46,37 @@ fn refused(out: Output) -> String {
 fn builtin(name: &str) -> String {
     fs::read_to_string(guides().join(name)).unwrap()
 }
+fn classic_builtin(name: &str) -> String {
+    fs::read_to_string(classic_guides().join(name)).unwrap()
+}
 
 #[test]
 fn skill_get_builtin() {
     let h = home("builtin");
     assert_eq!(ok(get(&h, &[])), builtin("guide.md"));
-    assert_eq!(ok(get(&h, &["--file", "levels.md"])), builtin("levels.md"));
+    assert_eq!(ok(get(&h, &["--file", "review.md"])), builtin("review.md"));
+    // Legacy templates moved to the optional `classic` pack.
+    assert!(refused(get(&h, &["--file", "levels.md"])).contains("unknown file"));
+    assert_eq!(
+        ok(get_skill(&h, "classic", &["--file", "levels.md"])),
+        classic_builtin("levels.md")
+    );
+    assert_eq!(
+        ok(get_skill(&h, "classic", &["--file", "brief-template.md"])),
+        classic_builtin("brief-template.md")
+    );
+    assert_eq!(
+        ok(get_skill(&h, "classic", &["--file", "report-template.md"])),
+        classic_builtin("report-template.md")
+    );
     fs::remove_dir_all(h).unwrap();
 }
 
 #[test]
 fn skill_get_override_shadows() {
     let h = home("shadow");
-    fs::write(
-        h.join("skills/orchestration/brief-template.md"),
-        "my brief\n",
-    )
-    .unwrap();
-    assert_eq!(ok(get(&h, &["--file", "brief-template.md"])), "my brief\n");
+    fs::write(h.join("skills/orchestration/review.md"), "my review\n").unwrap();
+    assert_eq!(ok(get(&h, &["--file", "review.md"])), "my review\n");
     assert_eq!(
         ok(get(&h, &[])),
         builtin("guide.md"),
@@ -80,18 +90,18 @@ fn skill_get_full() {
     let h = home("full");
     fs::write(h.join("skills/orchestration/review.md"), "my review\n").unwrap();
     let full = ok(get(&h, &["--full"]));
-    for name in [
-        "guide.md",
-        "brief-template.md",
-        "report-template.md",
-        "levels.md",
-    ] {
+    assert!(full.contains(&format!("<!-- file: guide.md -->\n{}", builtin("guide.md"))));
+    assert!(full.contains("<!-- file: review.md -->\nmy review\n"));
+    assert!(!full.contains("brief-template.md"));
+    assert!(!full.contains("report-template.md"));
+    assert!(!full.contains("levels.md"));
+    let classic_full = ok(get_skill(&h, "classic", &["--full"]));
+    for name in ["levels.md", "brief-template.md", "report-template.md"] {
         assert!(
-            full.contains(&format!("<!-- file: {name} -->\n{}", builtin(name))),
+            classic_full.contains(&format!("<!-- file: {name} -->\n{}", classic_builtin(name))),
             "{name}"
         );
     }
-    assert!(full.contains("<!-- file: review.md -->\nmy review\n"));
     fs::remove_dir_all(h).unwrap();
 }
 

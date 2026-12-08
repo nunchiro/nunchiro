@@ -37,7 +37,21 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     let base = match base {
         Some(base) => base,
         None if operation == "create" => {
-            let base = default_base(project.as_deref());
+            let dir = project.clone().or_else(|| std::env::current_dir().ok());
+            let configured = dir
+                .as_deref()
+                .and_then(|p| {
+                    std::fs::canonicalize(p)
+                        .ok()
+                        .or_else(|| Some(p.to_path_buf()))
+                })
+                .and_then(|p| {
+                    nunchiro_core::ledger::Ledger::open(home)
+                        .place(&p)
+                        .default_branch
+                })
+                .filter(|b| !b.is_empty());
+            let base = configured.unwrap_or_else(|| default_base(project.as_deref()));
             eprintln!("base for a new branch: {base}");
             base
         }

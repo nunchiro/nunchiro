@@ -207,7 +207,7 @@ fn a_lead_fills_the_package_the_seat_gets_it_in_full_and_it_outlives_done_and_a_
     let bare = ok(cli(&home, &lead, &["show", "t1"]));
     assert_eq!(
         bare,
-        "Way of working here: team (levels.md). Seats here run in auto mode (never full access); outward actions ask the user. Auto-advance: on. One writer per task.\nt1 [idle] Package card\n"
+        "Merge gate here: team. Seats here run in auto mode (never full access); outward actions ask the user. Watch/policies: on. One writer per task.\nt1 [idle] Package card\n"
     );
     let created = raw(
         &home,

@@ -4,7 +4,6 @@ mod account_near; // ticket 1126: the card at 98% of the week, the optional auto
 mod account_signin; // ticket 178 finding 20
 pub mod accounts; // v2-2a
 pub mod acp; // V2-4a
-mod advance; // ticket 1081: team auto-advance
 mod agent_canary; // ticket 1100: new agent versions checked against the screen readers
 pub mod agent_models; // ticket 1100: Codex's own model list
 mod agent_permission; // ticket 362

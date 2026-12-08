@@ -506,40 +506,6 @@ fn r3_mf1_unseated_readonly_resume_restores_claude_and_refuses_writable_codex() 
     let _ = fs::remove_dir_all(home);
 }
 
-/// R3-MF-2: `seat_read_only` consumes the `STAFFED` note even when the planned reader is already
-/// `launched_read_only`, so a later hand-started writable Codex with the same label cannot steal it.
-#[test]
-fn r3_mf2_seat_read_only_consumes_staffed_note_before_short_circuit() {
-    let home = scratch("r3mf2");
-    let repo = repo_in(&home);
-    let mut core = Sessions::open(&home).unwrap();
-    let ledger = crate::ledger::Ledger::open(&home);
-    let (task, _) = ledger.make(&repo, None, "Review", &[], false, 1).unwrap();
-    let lead = cat_as(&mut core, &repo, AgentKind::Claude);
-    let now = queue::now_ms();
-    let label = "Codex reviewer · Review";
-    crate::ledger::staffed(&task.id, label, vec![], now, Some(&lead));
-
-    let r1 = cat_as(&mut core, &repo, AgentKind::Codex);
-    {
-        let e = core.entries.get_mut(&r1).unwrap();
-        e.read_only = true;
-        e.meta.read_only = true;
-        e.args = Some(vec![]);
-    }
-    assert!(core.seat_read_only(&task, &r1, label, now, Some(&lead)));
-
-    let w2 = cat_as(&mut core, &repo, AgentKind::Codex);
-    core.entries.get_mut(&w2).unwrap().args = Some(vec![]);
-    assert!(
-        !core.seat_read_only(&task, &w2, label, now, Some(&lead)),
-        "R3-MF-2: leftover STAFFED note turned writable Codex w2 read-only"
-    );
-    let _ = core.handle(Request::Stop);
-    drop(core);
-    let _ = fs::remove_dir_all(home);
-}
-
 /// R3-SF-1: writer-gate `live` closures treat a prior seat as live while its ACP resume is loading.
 #[test]
 fn r3_sf1_writer_gates_treat_acp_loading_prior_as_live() {

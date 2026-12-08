@@ -9,9 +9,25 @@
 //! `orch.kernel` defaults to `"live"` (`live.rs`); `"shadow"` rolls back to `advance.rs` + `shadow.rs` logging;
 //! `"off"` disables the liveness watch.
 use serde::Serialize;
+use std::path::PathBuf;
 
 pub mod live;
 pub mod shadow;
+
+/// What the registry knows about one seat's session now (`Sessions::seat_facts`).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Facts {
+    pub live: bool,
+    pub working: bool,
+    /// It waits for someone (a question or permission card, `agent ask --wait`): not stalled.
+    pub waits: bool,
+    /// Its last activity and its last start or prompt (ms).
+    pub last: u64,
+    pub since: u64,
+    /// Its oldest queued send row: id and time.
+    pub queued: Option<(String, u64)>,
+    pub cwd: PathBuf,
+}
 
 const MIN: u64 = 60_000;
 /// A seat marked working with no activity this long is `Quiet`: its liveness is not proven (as `advance.rs`).

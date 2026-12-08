@@ -18,5 +18,5 @@
 ## Stop and report
 Stop with `STATUS: blocked` when you need a file outside Own, when a check fails for a reason outside this lane, or when
 a choice belongs to the user. Do not edit shared status files. Otherwise commit your work on this branch. Either way write
-`REPORT.md` in the worktree root from the report template (`nunchiro skill get orchestration --file report-template.md`),
+`REPORT.md` in the worktree root from the report template (`nunchiro skill get classic --file report-template.md`),
 and end your turn.

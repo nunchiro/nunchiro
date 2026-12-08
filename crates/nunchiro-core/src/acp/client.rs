@@ -943,7 +943,7 @@ impl Terminals {
 
 /// Cuts `v` in place to QUEUED_MAX before it is queued: long strings, arrays and objects are shortened (a second, tighter
 /// pass when the first is not enough) and a cut object is marked `truncated`. False when it still does not fit.
-fn fit(v: &mut Value) -> bool {
+pub(super) fn fit(v: &mut Value) -> bool {
     fn shrink(v: &mut Value, string: usize, items: usize, depth: usize) -> bool {
         match v {
             Value::String(s) if s.len() > string => {

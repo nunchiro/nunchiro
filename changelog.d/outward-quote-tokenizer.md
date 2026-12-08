@@ -1,0 +1,1 @@
+- Make the outward Bash command tokenizer quote-aware for `#`, `$`, and backticks, and apply multi-word publish checks per statement (`\n`, `;`, `&&`) while keeping pipes grouped and falling back to whole-text scanning on ambiguous shell syntax.

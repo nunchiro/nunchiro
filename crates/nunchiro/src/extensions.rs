@@ -274,7 +274,7 @@ fn mcp_line(s: &nunchiro_core::extensions::McpServer) -> String {
     )
 }
 
-/// `mcp`, `mcp add <name> [--project <dir>] -- <command>...` or `mcp remove <name>`; a relative project is from here.
+/// `mcp`, `mcp add <name> [--project <dir> | --home-only] -- <command>...` or `mcp remove <name>`; a relative project is from here.
 fn mcp_request(words: &[&str]) -> Result<Request, String> {
     let (name, project, home_only, command) = match words {
         [] => return Ok(Request::ExtensionsList),

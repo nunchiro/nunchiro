@@ -480,11 +480,12 @@ function ExtensionsPage({ core, t, commands, closeSettings, current, focus, proj
   const noCommand = tried && !argv?.length;
   const mcpProblem = commandProblem || (noName || noCommand ? t('settings.extensions.mcpNeed') : '');
 
-  // A server for one project reaches only that project's sessions: Restart only when the open session is in it.
+  // A scoped server reaches only matching sessions: Restart only when the open session matches its scope.
   const addedServer = list?.own.find((s) => s.name === added);
   const addedFor = addedServer?.project;
   const addedHomeOnly = !!addedServer?.home_only;
-  const restartable = live && !addedHomeOnly && (!addedFor || live.project === addedFor);
+  const restartable = live && (addedHomeOnly ? Boolean(live.home_lock) : !addedFor || live.project === addedFor);
+  const newProject = addedHomeOnly ? (live?.home_lock ? live.project : undefined) : (addedFor ?? live?.project);
   // Owner 11-25 Q3: under the server just added, before the empty field (mockup T10).
   const addedLine = (
     <div className="srow ext-added">
@@ -503,7 +504,7 @@ function ExtensionsPage({ core, t, commands, closeSettings, current, focus, proj
         )}
         {restartable && notIdle && <Why id="why-restart" reason={t('firstUse.mcp.working', { name: sessionName(live) })} />}
         {restartable && !notIdle && resumes && <span className="ext-keeps">{t('firstUse.mcp.keeps')}</span>}
-        <button type="button" className={restartable ? 'btn' : 'btn p'} data-go="new" onClick={() => (flushSync(closeSettings), askNew(addedFor ?? live?.project))}>
+        <button type="button" className={restartable ? 'btn' : 'btn p'} data-go="new" onClick={() => (flushSync(closeSettings), askNew(newProject))}>
           {t('firstUse.mcp.new')}
         </button>
       </div>

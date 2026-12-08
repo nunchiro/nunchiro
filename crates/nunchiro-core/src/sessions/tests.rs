@@ -8438,11 +8438,19 @@ fn ext_settings(on: Option<&[&str]>) -> Settings {
     s
 }
 fn flag_strings(home: &Path, s: &Settings, kind: AgentKind) -> Vec<String> {
-    extension_flags(home, s, kind, false, Path::new("/p"))
-        .unwrap()
-        .into_iter()
-        .map(|o| o.into_string().unwrap())
-        .collect()
+    extension_flags(
+        home,
+        s,
+        kind,
+        false,
+        false,
+        Path::new("/p"),
+        Path::new("/p"),
+    )
+    .unwrap()
+    .into_iter()
+    .map(|o| o.into_string().unwrap())
+    .collect()
 }
 
 /// A plugin's approved skill reaches a Claude start, and never a locked Home seat (its hooks-free lock keeps the
@@ -8457,16 +8465,33 @@ fn a_plugin_skill_reaches_an_unlocked_claude_start_only() {
     );
     let s = ext_settings(None);
     let dirs = |locked: bool| {
-        extension_flags(&home, &s, AgentKind::Claude, locked, Path::new("/p"))
-            .unwrap()
-            .into_iter()
-            .map(|o| o.into_string().unwrap())
-            .filter(|f| f.contains("/plugin-skills/sk-"))
-            .count()
+        extension_flags(
+            &home,
+            &s,
+            AgentKind::Claude,
+            locked,
+            false,
+            Path::new("/p"),
+            Path::new("/p"),
+        )
+        .unwrap()
+        .into_iter()
+        .map(|o| o.into_string().unwrap())
+        .filter(|f| f.contains("/plugin-skills/sk-"))
+        .count()
     };
     assert_eq!(dirs(false), 1);
     assert_eq!(dirs(true), 0);
-    let codex = extension_flags(&home, &s, AgentKind::Codex, false, Path::new("/p")).unwrap();
+    let codex = extension_flags(
+        &home,
+        &s,
+        AgentKind::Codex,
+        false,
+        false,
+        Path::new("/p"),
+        Path::new("/p"),
+    )
+    .unwrap();
     assert!(
         !codex
             .iter()

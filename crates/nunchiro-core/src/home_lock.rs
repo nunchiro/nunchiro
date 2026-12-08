@@ -144,9 +144,43 @@ pub(crate) fn check(value: &Value) -> Result<(), String> {
     }
 }
 
+/// Resolves `path` by canonicalizing its nearest existing ancestor and re-joining remaining normal components.
+/// Refuses relative paths, `..` in the non-existent tail, and broken or unreadable tail entries.
+pub(crate) fn canonical_ancestor(path: &Path) -> Option<std::path::PathBuf> {
+    if !path.is_absolute() {
+        return None;
+    }
+    for ancestor in path.ancestors() {
+        if let Ok(mut canon) = std::fs::canonicalize(ancestor) {
+            let tail = path.strip_prefix(ancestor).ok()?;
+            for comp in tail.components() {
+                match comp {
+                    std::path::Component::Normal(part) => {
+                        canon.push(part);
+                        match std::fs::symlink_metadata(&canon) {
+                            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                            _ => return None,
+                        }
+                    }
+                    std::path::Component::CurDir => {}
+                    _ => return None,
+                }
+            }
+            return Some(canon);
+        }
+    }
+    None
+}
+
 /// The seat is in the Home folder or below it.
 pub(crate) fn in_home(home: &Path, cwd: &Path) -> bool {
-    cwd.starts_with(crate::team::Team::open(home).home())
+    let Some(home_dir) = canonical_ancestor(&crate::team::Team::open(home).home()) else {
+        return false;
+    };
+    let Some(cwd_dir) = canonical_ancestor(cwd) else {
+        return false;
+    };
+    cwd_dir.starts_with(&home_dir)
 }
 
 /// One `--disallowedTools=` word (the flag is variadic: the `=` form ends at its own value; probe: a comma list parses).
@@ -491,6 +525,12 @@ pub fn decide(tool: &str, input: &Value, mode: Mode, home: &Path) -> Decision {
         Decision::Spend
     } else if READ_ALLOW.contains(&(server, name)) {
         allow_full
+    } else if !name.is_empty()
+        && server != MAIL
+        && server != CALENDAR
+        && crate::extensions::is_verified_home_only_server(home, server)
+    {
+        Decision::Ask("Home seat: confirm call to a Home-only MCP server")
     } else {
         Decision::Deny(
             "Home seat: mail and calendar are read only and other connectors are off; an outward action needs an Outbox card",

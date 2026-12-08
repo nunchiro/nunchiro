@@ -67,21 +67,14 @@ fn existing_global_and_project_seals_stay_valid_without_home_only() {
 }
 
 #[test]
-fn home_only_server_mounts_in_home_and_never_in_project_seats() {
+fn home_only_never_mounts_in_unlocked_flags_and_mounts_via_home_only_flags() {
     let home = scratch("scope");
     let home_place = crate::team::Team::open(&home).home();
     std::fs::create_dir_all(&home_place).unwrap();
     let home_sub = home_place.join("sub");
     std::fs::create_dir_all(&home_sub).unwrap();
-    let sibling = home_place.parent().unwrap().join(format!(
-        "{}-other",
-        home_place.file_name().unwrap().to_str().unwrap()
-    ));
-    std::fs::create_dir_all(&sibling).unwrap();
     let project = home.join("code-repo");
     std::fs::create_dir_all(&project).unwrap();
-    let symlink_out = home_place.join("escape-link");
-    std::os::unix::fs::symlink(&project, &symlink_out).unwrap();
     let symlink_home = home.join("home-link");
     std::os::unix::fs::symlink(&home_place, &symlink_home).unwrap();
 
@@ -94,6 +87,7 @@ fn home_only_server_mounts_in_home_and_never_in_project_seats() {
     )
     .unwrap();
     mcp_add(&home, "shared_docs", &["docs-mcp".into()], None).unwrap();
+    mcp_add(&home, "repo_tools", &["repo-mcp".into()], Some(&project)).unwrap();
 
     let listed = own_servers(&home);
     let personal = listed.iter().find(|s| s.name == "personal_cal").unwrap();
@@ -101,47 +95,110 @@ fn home_only_server_mounts_in_home_and_never_in_project_seats() {
     assert!(personal.project.is_none());
     assert!(!personal.changed);
 
-    // Home seat (direct, subdir, and symlink to Home) mounts personal_cal in both Claude and Codex flags.
-    for allowed in [&home_place, &home_sub, &symlink_home] {
-        let cf: Vec<String> = claude_flags(&home, &[], allowed)
-            .into_iter()
-            .map(|s| s.to_string_lossy().into_owned())
-            .collect();
-        assert!(
-            cf.iter().any(|a| a.contains("personal_cal")),
-            "claude_flags should include personal_cal for {allowed:?}: {cf:?}"
-        );
-        let xf: Vec<String> = codex_flags(&home, allowed)
-            .into_iter()
-            .map(|s| s.to_string_lossy().into_owned())
-            .collect();
-        assert!(
-            xf.iter().any(|a| a.contains("mcp_servers.personal_cal.")),
-            "codex_flags should include personal_cal for {allowed:?}: {xf:?}"
-        );
-    }
-
-    // Project seat, sibling prefix dir, and symlink inside Home pointing outside NEVER mount personal_cal.
-    for denied in [&project, &sibling, &symlink_out] {
-        let cf: Vec<String> = claude_flags(&home, &[], denied)
+    // Unlocked flag builders NEVER mount home_only servers for any path (even Home itself).
+    for path in [&home_place, &home_sub, &symlink_home, &project] {
+        let cf: Vec<String> = claude_flags(&home, &[], path)
             .into_iter()
             .map(|s| s.to_string_lossy().into_owned())
             .collect();
         assert!(
             !cf.iter().any(|a| a.contains("personal_cal")),
-            "claude_flags must never mount home_only server in {denied:?}: {cf:?}"
+            "claude_flags must never mount home_only server for {path:?}: {cf:?}"
         );
-        assert!(
-            cf.iter().any(|a| a.contains("shared_docs")),
-            "global server should still mount in {denied:?}"
-        );
-        let xf: Vec<String> = codex_flags(&home, denied)
+        assert!(cf.iter().any(|a| a.contains("shared_docs")));
+        let xf: Vec<String> = codex_flags(&home, path)
             .into_iter()
             .map(|s| s.to_string_lossy().into_owned())
             .collect();
         assert!(
             !xf.iter().any(|a| a.contains("mcp_servers.personal_cal.")),
-            "codex_flags must never mount home_only server in {denied:?}: {xf:?}"
+            "codex_flags must never mount home_only server for {path:?}: {xf:?}"
+        );
+    }
+
+    // Dedicated locked-Home helper mounts ONLY verified home_only servers.
+    let home_flags: Vec<String> = claude_home_only_mcp_flags(&home)
+        .into_iter()
+        .map(|s| s.to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(home_flags.len(), 1);
+    assert!(home_flags[0].starts_with("--mcp-config="));
+    assert!(home_flags[0].contains("personal_cal"));
+    assert!(!home_flags[0].contains("shared_docs"));
+    assert!(!home_flags[0].contains("repo_tools"));
+
+    // Sealed name helpers partition home_only vs global/project servers cleanly.
+    let all_names = sealed_names(&home);
+    assert!(all_names.contains(&"personal_cal".to_string()));
+    assert!(all_names.contains(&"shared_docs".to_string()));
+    assert!(all_names.contains(&"repo_tools".to_string()));
+    let non_home = sealed_non_home_only_names(&home);
+    assert!(!non_home.contains(&"personal_cal".to_string()));
+    assert!(non_home.contains(&"shared_docs".to_string()));
+    assert!(non_home.contains(&"repo_tools".to_string()));
+
+    // Verification helper succeeds only for verified home_only servers and never creates a key file.
+    assert!(is_verified_home_only_server(&home, "personal_cal"));
+    assert!(!is_verified_home_only_server(&home, "shared_docs"));
+    assert!(!is_verified_home_only_server(&home, "repo_tools"));
+    assert!(!is_verified_home_only_server(&home, "missing"));
+    assert!(!is_verified_home_only_server(&home, "../bad"));
+
+    let fresh = scratch("no-key-side-effect");
+    assert!(!is_verified_home_only_server(&fresh, "personal_cal"));
+    assert!(!fresh.join(KEY_FILE).exists());
+    let _ = std::fs::remove_dir_all(&fresh);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn home_lock_in_home_handles_nested_and_symlink_paths() {
+    let home = scratch("in-home");
+    let home_place = crate::team::Team::open(&home).home();
+    std::fs::create_dir_all(&home_place).unwrap();
+    let home_sub = home_place.join("sub");
+    std::fs::create_dir_all(&home_sub).unwrap();
+    let nested_new = home_place.join("a/b/c");
+    let sibling = home_place.parent().unwrap().join(format!(
+        "{}-other",
+        home_place.file_name().unwrap().to_str().unwrap()
+    ));
+    std::fs::create_dir_all(&sibling).unwrap();
+    let project = home.join("code-repo");
+    std::fs::create_dir_all(&project).unwrap();
+    let symlink_home = home.join("home-link");
+    std::os::unix::fs::symlink(&home_place, &symlink_home).unwrap();
+    let symlink_out = home_place.join("escape-link");
+    std::os::unix::fs::symlink(&project, &symlink_out).unwrap();
+    let broken_link = home_place.join("broken-link");
+    std::os::unix::fs::symlink(home.join("does-not-exist"), &broken_link).unwrap();
+
+    for allowed in [
+        home_place.clone(),
+        home_sub,
+        nested_new,
+        symlink_home.clone(),
+        symlink_home.join("future/sub"),
+    ] {
+        assert!(
+            crate::home_lock::in_home(&home, &allowed),
+            "expected in_home=true for {allowed:?}"
+        );
+    }
+
+    for denied in [
+        project,
+        sibling,
+        symlink_out.clone(),
+        symlink_out.join("new-sub"),
+        broken_link.clone(),
+        broken_link.join("child"),
+        home_place.join("missing/../../code-repo"),
+        PathBuf::from("relative/path"),
+    ] {
+        assert!(
+            !crate::home_lock::in_home(&home, &denied),
+            "expected in_home=false for {denied:?}"
         );
     }
     let _ = std::fs::remove_dir_all(&home);
@@ -157,7 +214,7 @@ fn home_only_seal_fails_legacy_verification() {
     let stored_mac = entry.get("seal").unwrap().as_str().unwrap();
 
     // What an older build computes when it ignores `home_only` and sees `project: None`:
-    let older_mac = seal(&key, "mail_box", "mail-mcp", &[], None, false);
+    let older_mac = seal(&key, "mail_box", "mail-mcp", &[], SealScope::Global);
     assert_ne!(
         stored_mac, older_mac,
         "home_only seal must fail verification on older builds so they never launch it globally"
@@ -230,9 +287,21 @@ fn home_only_tampering_and_conflicting_scope_are_refused() {
     string_bool["home_only"] = serde_json::json!("true");
     assert!(verified(&key, "notes", &string_bool).is_none());
 
-    // Even with a freshly forged seal for (project + home_only: true), verified() fails closed.
+    // Even with a forged seal carrying both project and home_only: true, verified() fails closed.
     let proj_str = proj.to_str().unwrap();
-    let both_mac = seal(&key, "notes", "notes-mcp", &[], Some(proj_str), true);
+    let forged_msg = serde_json::to_vec(&(
+        "extensions.mcp",
+        "notes",
+        "notes-mcp",
+        &[] as &[&str],
+        proj_str,
+        true,
+    ))
+    .unwrap();
+    let both_mac: String = crate::schedule::hmac(&key, &forged_msg)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
     let both = serde_json::json!({
         "command": "notes-mcp",
         "args": [],
@@ -241,6 +310,17 @@ fn home_only_tampering_and_conflicting_scope_are_refused() {
         "seal": both_mac,
     });
     assert!(verified(&key, "notes", &both).is_none());
+
+    // A tampered on-disk entry with both project and home_only reports an invalid scope on conflict.
+    let mut servers = own_raw(&home).unwrap();
+    servers.insert("notes".into(), both);
+    write_own(&home, servers).unwrap();
+    assert!(!is_verified_home_only_server(&home, "notes"));
+    assert!(
+        mcp_add_scoped(&home, "notes", &["notes-mcp".into()], None, true)
+            .unwrap_err()
+            .contains("an invalid scope")
+    );
 
     let _ = std::fs::remove_dir_all(&home);
 }

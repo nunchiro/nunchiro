@@ -277,10 +277,10 @@ for line in sys.stdin:
     let launch = core.launch(start).owner_start().prepare().unwrap();
     let sess = core.start(&launch).unwrap();
 
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let started = Instant::now();
     let mut replies: BTreeMap<String, Value> = BTreeMap::new();
     let mut queued = Vec::new();
-    while Instant::now() < deadline {
+    while started.elapsed() < Duration::from_secs(10) {
         if let Ok(crate::api::Reply::Snapshot { sessions, .. }) =
             core.handle(crate::api::Request::List)
         {

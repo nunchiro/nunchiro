@@ -1,21 +1,35 @@
 #!/usr/bin/env bash
-# Rerun one nunchiro-core test binary under CPU load and count failures per test.
+# Rerun one test binary under CPU load and count failures per test.
 # A pull request that repairs a flaky test pastes this script's counts from before and after the fix, with the same
 # runs, burners and threads (CONTRIBUTING.md). The fix is the cause, never a longer time limit, a retry or a looser
 # threshold. CI does not run this script.
 #
 #   scripts/load-flake.sh <test-binary> [runs=20] [burners=CPU count] [threads=4] [-- test filters...]
+#   <test-binary>: a nunchiro-core test file, <package>:<test file>, or <package>:lib for that package's unit tests.
 #   e.g. scripts/load-flake.sh pr_live 20 10 4 -- created_on_an_older_page pr_branch_found_pr
+#        scripts/load-flake.sh nunchiro:machine_transport 20 10 4
+#        scripts/load-flake.sh nunchiro-core:lib 20 10 4 -- team::tests::turnover
 #
 # Load is `yes > /dev/null` per burner, stopped by recorded PID on exit (never pkill). burners=0 runs without load.
 # The binary runs whole (or with the filters) at `threads` test threads, as the gate does, so the tests compete.
 set -u
 bin=$1; runs=${2:-20}; burners=${3:-$(sysctl -n hw.ncpu)}; threads=${4:-4}
+case $bin in *:*) pkg=${bin%%:*}; name=${bin#*:} ;; *) pkg=nunchiro-core; name=$bin ;; esac
+kind=--test; [ "$name" = lib ] && kind=--lib && name=
 shift $(( $# < 4 ? $# : 4 )); [ "${1:-}" = -- ] && shift
 cd "$(dirname "$0")/.." || exit 1
 cargo build -q -p nunchiro || exit 1
-exe=$(cargo test -q -p nunchiro-core --test "$bin" --no-run --message-format=json 2>/dev/null |
-  sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -1)
+# Only test artifacts (`profile.test == true`): package nunchiro also prints its plain `nunchiro` binary.
+exe=$(cargo test -q -p "$pkg" "$kind" ${name:+"$name"} --no-run --message-format=json 2>/dev/null |
+  python3 -B -c '
+import json, sys
+exe = ""
+for line in sys.stdin:
+    m = json.loads(line)
+    if m.get("reason") == "compiler-artifact" and m.get("profile", {}).get("test") is True and m.get("executable"):
+        exe = m["executable"]
+print(exe)
+')
 [ -x "$exe" ] || { echo "no test binary for $bin" >&2; exit 1; }
 pids=()
 # ${pids[@]+...}: macOS bash 3.2 under `set -u` calls an empty array unbound.

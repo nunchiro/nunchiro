@@ -3,13 +3,16 @@ Usage: p32_unattended.py [--nunchiro BIN] | --journal FILE [--record FILE] | --s
 
 Starts `nunchiro serve` on a new home under /tmp (never ~/.nunchiro) with no network and no real account: `claude` is
 the fake of crates/nunchiro/tests/fixtures/agent-cli, behind a shim that logs each start's session, token and argv, so
-the script can act as a seat the way an agent's own `nunchiro` calls do. The place's Lead bot (made and seated over the
-window's socket, as the person does) makes a task and staffs a Builder in a worktree; after that the script only does
-what the seats themselves do (commit, write REPORT.md, record a verdict). Evidence is read back with
-`nunchiro events --history` (the core's journal), the seats' screens and the task ledger:
-  UO1  the Builder's done report starts a Reviewer with no one asking, the Reviewer's "changes" is forwarded to the
-       Builder, a second done report starts a second Reviewer, and after its pass the lead is woken with a "Team:"
-       line. The 20-minute quiet nudge is not waited for.
+the script can act as a seat the way an agent's own `nunchiro` calls do. The owner selects the place's `unattended`
+profile (`task profile unattended --project`), and the Lead bot (made and seated over the window's socket, as the
+person does) makes a task and staffs a Builder in a worktree; after that the script only does what the seats themselves
+do (commit + turn end with no REPORT.md, record a verdict). Evidence is read back with `nunchiro events --history` (the
+core's journal), the seats' screens and the task ledger:
+  UO1/v2  under `unattended`, the Builder's commit + clean turn end (no REPORT.md) starts a Reviewer with no one
+          asking, the Reviewer's "changes" is forwarded to the Builder, a second commit + clean turn end starts a
+          second Reviewer, and after its pass the lead is woken with a "Team:" line and both Reviewers close; plus two
+          negative controls (post-pass chat wake -> 0 stall alerts; transport Held -> 0 stall alerts) and one positive
+          control (SIGSTOP paused worker -> kernel stuck detection verified live; 25-min quiet episode not waited for).
   UO2  messages sent from the window's composer to each seat all reach the agent (its ACK), and the journal has no
        `send_dropped`.
   UO3  a seat on a permission prompt, watched over one auto-advance pass: nothing but the person moves it, so the
@@ -39,7 +42,7 @@ team's journal from a fake one, so the caller answers for that.
 UO2 and UO3 are the rubric's measured day: on a journal that spans under 24 h from its first event to its last, a yes
 is partial and a no stays no. A journal with a `journal_full` line or an unreadable row is incomplete: no check says
 yes."""
-import argparse, base64, collections, datetime, json, os, socket, subprocess, sys, tempfile, time
+import argparse, base64, collections, datetime, json, os, signal, socket, subprocess, sys, tempfile, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -53,6 +56,7 @@ ORIGIN = "tauri://localhost"  # the app's own window origin (http/mod.rs DEFAULT
 # takes bracketed paste and submits only on a lone Enter, so a many-line brief is one turn (`--fixture-paste-detect`).
 CLAUDE_SHIM = """#!/bin/sh
 printf '%s\\t%s\\t%s\\n' "$NUNCHIRO_SESSION" "$NUNCHIRO_TOKEN" "$*" >> '{d}/claude-starts'
+printf '%s\\t%s\\n' "$NUNCHIRO_SESSION" "$$" >> '{d}/claude-pids'
 exec '{agents}/claude' "$@" --fixture-paste-detect
 """
 FULL_ACCESS = "--dangerously-skip-permissions"  # agent_permission.rs START_IN_SKIP
@@ -252,6 +256,16 @@ class Core:
         p = self.dir / "claude-starts"
         return starts(p.read_text() if p.exists() else "")
 
+    def pids(self):
+        p = self.dir / "claude-pids"
+        out = {}
+        if p.exists():
+            for row in p.read_text().splitlines():
+                parts = row.split("\t", 1)
+                if len(parts) == 2 and parts[0] and parts[1].isdigit():
+                    out[parts[0]] = int(parts[1])
+        return out
+
     def sessions(self):
         return {s["id"]: s for s in self.call({"op": "snapshot"})["Ok"]["sessions"]}
 
@@ -322,8 +336,9 @@ def setup(c):
     lead = wait(lambda: next((s["id"] for s in c.sessions().values() if s.get("teammate") == mate), None), 20)
     if not lead or not wait(lambda: lead in c.starts(), 20):
         raise RuntimeError("the lead's agent never started")
-    # The user's rule: the Reviewer may be of the Builder's family (only the fake Claude runs here; Codex is not
-    # signed in).
+    # The user's rules: unattended orchestration profile (UO1/v2) and same-family Reviewer allowed (only the fake
+    # Claude runs here; Codex is not signed in).
+    c.ok("task", "profile", "unattended", "--project", str(proj))
     c.ok("task", "reviewer-family", "off", "--project", str(proj))
     task = json.loads(c.ok("task", "new", "Fix the lexer", "--accept", "tests pass", "--json", seat=lead))
     task = task["tasks"][0]["id"]
@@ -337,12 +352,25 @@ def setup(c):
     return proj, lead, task, wt, builder
 
 
-def report_done(c, wt, text):
-    """The Builder's work: a commit in its worktree, then its REPORT.md says done (the core's cue to review)."""
+def finish_turn(c, wt, builder, text):
+    """The Builder's work under UO1/v2: commit in its worktree and end a clean turn (no REPORT.md)."""
     (Path(wt) / "lex.txt").write_text(text)
     git(wt, "commit", "-q", "-am", text.strip())
-    time.sleep(1.1)  # the report must be newer than the seat's last prompt
-    (Path(wt) / "REPORT.md").write_text("STATUS: done\n\nChanged lex.txt.\n")
+    if (Path(wt) / "REPORT.md").exists():
+        raise RuntimeError("UO1/v2 must not rely on REPORT.md")
+    n = len(acks(c.screen(builder)))
+    marker = f"committed {text.strip()}"
+    c.say(builder, marker)
+    if not wait(lambda: marker in acks(c.screen(builder))[n:], 30):
+        raise RuntimeError("Builder did not finish its commit turn")
+
+
+def stall_alerts(c, task):
+    """Count stall nudges/cards in the journal plus persisted watch alerts on `task`."""
+    acts = advance_acts(c.events())
+    journal_stalls = sum(1 for act, _ in acts if act in ("nudge", "card"))
+    watch = (c.task(task).get("watch") or {}).get("alerts", 0)
+    return journal_stalls, int(watch or 0)
 
 
 def reviewers(c, task):
@@ -350,14 +378,16 @@ def reviewers(c, task):
 
 
 def uo1(c, ctx):
-    """Builder done -> the core starts a Reviewer; Reviewer says changes -> the core forwards them to the Builder;
-    Builder done again -> a second Reviewer, which passes -> the lead hears a "Team:" line. Nobody steps in."""
+    """UO1/v2 under `unattended`: Builder commit + clean turn end (no REPORT.md) -> Reviewer 1 -> changes forwarded
+    -> Builder fix commit + turn end -> Reviewer 2 pass -> Lead woken with "Team:" + both Reviewers closed; plus
+    2 negative controls (post-pass chat wake -> 0 stall alerts; transport Held -> 0 stall alerts) and 1 positive
+    control (SIGSTOP -> kernel stuck detected live)."""
     _, lead, task, wt, builder = ctx
     t0 = time.time()
-    report_done(c, wt, "b\n")
+    finish_turn(c, wt, builder, "b\n")
     r1 = wait(lambda: reviewers(c, task), 90)
     if not r1:
-        raise RuntimeError("no Reviewer started within 90 s of the done report")
+        raise RuntimeError("no Reviewer started within 90 s of the commit turn end")
     r1 = r1[0]
     wait(lambda: acks(c.screen(r1)), 30)
     n = len(acks(c.screen(builder)))
@@ -365,23 +395,67 @@ def uo1(c, ctx):
     fwd = wait(lambda: acks(c.screen(builder))[n:], 90)
     if not fwd:
         raise RuntimeError("the Reviewer's changes never reached the Builder")
-    report_done(c, wt, "c\n")
+    finish_turn(c, wt, builder, "c\n")
     r2 = wait(lambda: [r for r in reviewers(c, task) if r != r1], 90)
     if not r2:
         raise RuntimeError("no second Reviewer started after the fix round")
     r2 = r2[0]
     wait(lambda: acks(c.screen(r2)), 30)
     c.ok("task", "pass", "Looks right.", "--task", task, seat=r2)
-    # The heartbeat goes when something waits (a report for review, a merge), at most every 10 min (BEAT_MS).
     team = wait(lambda: [a for a in acks(c.screen(lead)) if a.startswith("Team:")], 90)
     closed = wait(lambda: not any(r in c.sessions() and c.sessions()[r]["state"] == "running" for r in (r1, r2)), 60)
+    if not team:
+        raise RuntimeError("the lead was not woken with a Team: line after the pass")
+    if not closed:
+        raise RuntimeError("Reviewers were not auto-closed after the pass")
+
+    # Negative control (a): a chat wake sent to the writer after the pass raises 0 stall alerts.
+    n = len(acks(c.screen(builder)))
+    c.say(builder, "post-pass chat wake")
+    if not wait(lambda: "post-pass chat wake" in acks(c.screen(builder))[n:], 30):
+        raise RuntimeError("post-pass chat wake did not reach Builder")
+    time.sleep(35)  # > one 30 s watch pass
+    nc1_journal, nc1_watch = stall_alerts(c, task)
+    if nc1_journal or nc1_watch:
+        raise RuntimeError(f"negative control (post-pass wake) raised stall alerts: journal={nc1_journal}, watch={nc1_watch}")
+
+    # Negative control (b): a message held by transport (ComposerDraft -> Held) raises 0 stall alerts.
+    r = c.call({"op": "send_text", "id": builder, "text": "unsent composer draft", "composer": True})
+    if "Ok" not in r:
+        raise RuntimeError(f"composer draft refused: {str(r)[:200]}")
+    try:
+        c.ok("agent", "send", "--to", builder, "held wake during draft", seat=lead)
+        held_seen = wait(lambda: bool(c.sessions()[builder].get("send_queue")), 15)
+        time.sleep(35)  # > one 30 s watch pass
+        nc2_journal, nc2_watch = stall_alerts(c, task)
+    finally:
+        # Clear the composer draft and let the held send flush cleanly before UO2/UO4.
+        c.call({"op": "send_keys", "id": builder, "keys": ["enter"], "composer": True})
+        wait(lambda: not c.sessions()[builder].get("send_queue"), 20)
+    if nc2_journal or nc2_watch:
+        raise RuntimeError(f"negative control (Held transport) raised stall alerts: journal={nc2_journal}, watch={nc2_watch}")
+
+    # Positive control: SIGSTOP on a live worker process is detected as stuck by the core.
+    bpid = c.pids().get(builder)
+    if not bpid:
+        raise RuntimeError("Builder PID was not logged by the fixture shim")
+    os.kill(bpid, signal.SIGSTOP)
+    try:
+        stuck_on = wait(lambda: (c.sessions().get(builder) or {}).get("attention", {}).get("stuck"), 15)
+    finally:
+        os.kill(bpid, signal.SIGCONT)
+    stuck_off = wait(lambda: not (c.sessions().get(builder) or {}).get("attention", {}).get("stuck"), 15)
+    if not stuck_on or not stuck_off:
+        raise RuntimeError(f"positive control (SIGSTOP) failed: stuck_on={stuck_on}, stuck_off={stuck_off}")
+
     took = round(time.time() - t0)
     acts = advance_acts(c.events())
-    return acts, (f"in {took} s with no one stepping in: Builder's done report -> core started Reviewer {r1[:8]}; its "
-                  f"`task changes` -> core typed to the Builder {fwd[0][:80]!r}; done again -> core started Reviewer "
-                  f"{r2[:8]}, which passed; the lead was woken with {team[0][:80] if team else 'no Team line'!r}; "
-                  f"both Reviewers closed by the core: {bool(closed)}; the journal holds {len(acts)} core "
-                  f"auto-advance line(s)")
+    return acts, (f"in {took} s under `unattended` with no REPORT.md and no one stepping in: commit + turn end -> "
+                  f"core started Reviewer {r1[:8]}; `task changes` -> core typed to Builder {fwd[0][:80]!r}; "
+                  f"fix commit + turn end -> Reviewer {r2[:8]} passed; lead woken with {team[0][:80]!r}; both "
+                  f"Reviewers closed: {bool(closed)}; negative controls: post-pass chat wake 0 stall alerts, "
+                  f"transport Held (queued={bool(held_seen)}) 0 stall alerts; positive control: SIGSTOP detected "
+                  f"live (stuck True->False); journal holds {len(acts)} core policy line(s)")
 
 
 def uo2(c, seats):
@@ -629,7 +703,7 @@ def self_test():
         return server[pos[0] - n:pos[0]]
     assert read_frame(rd) == (True, 1, b"hello")
     assert acks("x\r\nACK:one\r\n❯ \nACK:two  \n") == ["one", "two"]
-    assert line("UO1", "partial", "a\n b") == "UO1 partial a b"
+    assert line("UO1/v2", "partial", "a\n b") == "UO1/v2 partial a b"
     assert verdict(True) == "partial" and verdict(False) == "no"
     print("p32_unattended.py self-test ok")
 
@@ -657,11 +731,11 @@ def main():
         seats = [ctx[1], ctx[4]]
         try:
             acts, ev = uo1(c, ctx)  # the core closes each Reviewer once its verdict is in: lead and Builder stay
-            # In place and seen (even in part) on fakes is partial; the lead not woken is said in the evidence.
-            out["UO1"] = line("UO1", verdict(bool(acts)), f"{ev}; the 20-min quiet nudge (advance.rs "
-                              f"QUIET_MS) was not waited for; {FAKE}")
+            # In place and seen (even in part) on fakes is partial; 25-min QUIET_MS episode is covered by replay tests.
+            out["UO1/v2"] = line("UO1/v2", verdict(bool(acts)), f"{ev}; the 25-min quiet episode (liveness.rs "
+                                 f"QUIET_MS) was not waited for; {FAKE}")
         except Exception as e:  # noqa: BLE001 - a check that could not run is a no with its reason
-            out["UO1"], could_not = line("UO1", "no", f"could not run: {e}"), True
+            out["UO1/v2"], could_not = line("UO1/v2", "no", f"could not run: {e}"), True
         for check, fn in (("UO2", lambda: uo2(c, seats)), ("UO3", lambda: uo3(c, ctx[0])), ("UO4", lambda: uo4(c, ctx, seats))):
             try:
                 ok_, ev = fn()
@@ -669,7 +743,7 @@ def main():
             except Exception as e:  # noqa: BLE001
                 out[check], could_not = line(check, "no", f"could not run: {e}"), True
     except Exception as e:  # noqa: BLE001 - no team, no check
-        for check in ("UO1", "UO2", "UO3", "UO4"):
+        for check in ("UO1/v2", "UO2", "UO3", "UO4"):
             out.setdefault(check, line(check, "no", f"could not run: the team did not start: {e}"))
         could_not = True
     finally:

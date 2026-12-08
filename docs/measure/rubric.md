@@ -547,8 +547,9 @@ prompt, briefs, AGENTS.md).
 
 ### p32 Unattended operation (added 2026-11-25 by the owner)
 How far a user's agent team runs without the person stepping in.
-- UO1 Stalled and finished seats move on alone: nudges, Reviewer starts, review changes forwarded, the lead woken.
-  pass: in place and seen working; partial: in place, not seen; fail: none.
+- UO1 Finished and stalled work moves on alone under the owner's unattended profile: a finished change gets an
+  independent verdict, requested changes reach its writer, the coordinator is woken, a stalled seat is alerted.
+  pass: in place and seen working (`UO1/v2`); partial: in place, not seen (or fake agents only); fail: none.
 - UO2 Typed messages reach the agent: no dropped Enter, no stuck composer. pass: none on a measured day; partial: a few
   that the core resends itself; fail: the person had to step in.
 - UO3 Permission waits do not stop a team: no wait over 10 min on a measured day. pass: measured over a day; partial:
@@ -765,6 +766,13 @@ Where v2 differs from the audit's proposal, and why:
   the p01 count dropped the source that was shown only against a fake; each names the real evidence it lacks
   (parts.json). Not re-judged by this ruling: a verdict that rests on reading the code with no run. No anchor, weight
   or target changed.
+
+- Owner decision 2026-12-07 (method): `p32 UO1` moves from `UO1/legacy` (`REPORT.md` + `classic` auto-advance) to
+  `UO1/v2` under the owner's explicit `unattended` profile (`task profile unattended --project`) with derived
+  commit + turn-end completion (`turn_end_clean`), two negative controls (post-pass chat wake to the writer raises
+  0 stall alerts; a transport `Held` message raises 0 stall alerts) and one positive control (a `SIGSTOP`-paused
+  worker is detected as stuck/stalled and alerts once). Historical 118 s evidence keeps the label `UO1/legacy`;
+  `UO1/legacy` and `UO1/v2` are never mixed in one figure.
 
 Not changed in v2 (the audit's lower-priority list, outside the approval of 2026-11-26): the weight of the default
 permission in Security, the time-to-restore anchor, three runs per skill trial, and the samples the judge picks in

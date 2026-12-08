@@ -1795,10 +1795,10 @@ fn acp_sign_in_reports_handshake_error_instead_of_missing_method() {
 #[test]
 fn acp_sign_in_counts_timeout_from_initialize_answer() {
     let link = format!("stderr-link:{GOOGLE}");
-    let core = Core::with_env("agy-slow", &[("NUNCHIRO_SIGNIN_TIMEOUT_MS", "800")]);
+    let core = Core::with_env("agy-slow", &[("NUNCHIRO_SIGNIN_TIMEOUT_MS", "1500")]);
     let (_, state) = google_sign_in(
         &core,
-        &["methods:google", &link, "slow-start:1", "hold"],
+        &["methods:google", &link, "slow-start:2", "hold"],
         ended,
     );
     assert_eq!(state["reason"], "timed_out", "{state}");

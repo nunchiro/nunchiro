@@ -1316,6 +1316,14 @@ mod compatibility_tests {
                 cap: None,
                 start: Box::new(Request::List),
             },
+            Request::Remote {
+                machine: "other".into(),
+                request: Box::new(start.clone()),
+            },
+            Request::MachineSettings {
+                machine: String::new(),
+                inner: Box::new(start),
+            },
         ] {
             assert_eq!(ssh_limit(&req), quick, "{req:?}");
         }

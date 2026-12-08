@@ -1,0 +1,2 @@
+- Remote agent starts, model switches, and remote `serve restart` now wait for the operation's full reply window over SSH instead of cutting off at 6 seconds and leaving work unreported on the other Mac.
+- ACP sign-in now skips redundant version and session probes during its pre-check and reports the actual handshake error if initialization fails.

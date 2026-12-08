@@ -25,7 +25,10 @@ exe=$(cargo test -q -p "$pkg" "$kind" ${name:+"$name"} --no-run --message-format
 import json, sys
 exe = ""
 for line in sys.stdin:
-    m = json.loads(line)
+    try:
+        m = json.loads(line)
+    except ValueError:
+        continue
     if m.get("reason") == "compiler-artifact" and m.get("profile", {}).get("test") is True and m.get("executable"):
         exe = m["executable"]
 print(exe)

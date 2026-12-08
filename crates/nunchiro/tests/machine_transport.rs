@@ -1044,13 +1044,18 @@ fn owner_remote_serve_restart_leaves_local_core_running() {
     );
 }
 
-fn slow_codex_wrapper(dir: &std::path::Path, marker: Option<&std::path::Path>) -> String {
+struct TempDir(PathBuf);
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn slow_codex_wrapper(dir: &std::path::Path, marker: &std::path::Path) -> String {
     use std::os::unix::fs::PermissionsExt;
-    let mark = marker
-        .map(|m| format!("touch '{}'; ", m.display()))
-        .unwrap_or_default();
     let script = format!(
-        "#!/bin/sh\nif [ \"$1\" = app-server ]; then {mark}sleep 7; fi\nexec '{}/tests/fixtures/agent-cli/codex' \"$@\"\n",
+        "#!/bin/sh\nif [ \"$1\" = app-server ]; then touch '{}'; sleep 7; fi\nexec '{}/tests/fixtures/agent-cli/codex' \"$@\"\n",
+        marker.display(),
         env!("CARGO_MANIFEST_DIR")
     );
     let wrapper = dir.join("codex");
@@ -1066,14 +1071,27 @@ fn slow_codex_wrapper(dir: &std::path::Path, marker: Option<&std::path::Path>) -
 
 #[test]
 fn a_remote_codex_start_past_six_seconds_is_answered_and_leaves_one_seat() {
-    let dir = home::short("slow-codex");
-    let path = slow_codex_wrapper(&dir, None);
-    let p = Pair::remote_env(&[("PATH", &path)]);
-    let reply = p.call(
-        None,
-        json!({"op":"start","session":{"kind":"codex","project":p.project,"label":"codex"}}),
+    use std::os::unix::fs::PermissionsExt;
+    let p = Pair::new();
+    let fake_ssh =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/scenario/fake-ssh");
+    // Delay the SSH reply past 6 s *after* fake-ssh finishes the remote start, without touching any
+    // remote product deadline: a 6 s transport kills this relay and leaves an unreported seat behind.
+    let shim = format!(
+        "#!/bin/sh\nif [ \"${{7:-}} ${{8:-}}\" = '-o ControlMaster=yes' ]; then exec '{0}' \"$@\"; fi\nreq=$(cat)\nout=$(printf '%s' \"$req\" | '{0}' \"$@\")\nrc=$?\ncase \"$req\" in *'\"op\":\"start\"'*) sleep 7 ;; esac\nprintf '%s' \"$out\"\nexit \"$rc\"\n",
+        fake_ssh.display()
     );
-    let _ = fs::remove_dir_all(&dir);
+    let ssh = p.local.home.join("ssh");
+    fs::write(&ssh, shim).unwrap();
+    fs::set_permissions(&ssh, fs::Permissions::from_mode(0o700)).unwrap();
+    let req: nunchiro_core::api::Request = serde_json::from_value(json!({
+        "op": "remote",
+        "machine": "other",
+        "request": {"op": "start", "session": {"kind": "codex", "project": p.project, "label": "codex"}}
+    }))
+    .unwrap();
+    let reply =
+        nunchiro_core::server::call(&p.local.home, req).map(|r| serde_json::to_value(r).unwrap());
     let session = reply.unwrap_or_else(|e| panic!("codex: {e}"))["session"].clone();
     assert_eq!(session["machine"], "other");
     let rows = p.remote.call(None, json!({"op":"list"})).unwrap();
@@ -1092,9 +1110,10 @@ fn a_remote_codex_start_past_six_seconds_is_answered_and_leaves_one_seat() {
 
 #[test]
 fn a_remote_restart_that_waits_out_an_in_flight_request_is_answered() {
-    let dir = home::short("slow-restart");
-    let marker = dir.join("in-flight");
-    let path = slow_codex_wrapper(&dir, Some(&marker));
+    // Declared before `p` so `p` drops first (stopping both cores) and `dir` is removed even on panic.
+    let dir = TempDir(home::short("slow-restart"));
+    let marker = dir.0.join("in-flight");
+    let path = slow_codex_wrapper(&dir.0, &marker);
     let p = Pair::remote_env(&[("PATH", &path)]);
     let before = fs::read(p.local.home.join("core.token")).unwrap();
     let remote_home = p.remote.home.clone();
@@ -1119,7 +1138,6 @@ fn a_remote_restart_that_waits_out_an_in_flight_request_is_answered() {
     });
     let out = p.local.cli(&["--machine", "other", "serve", "restart"]);
     let started = busy.join().unwrap();
-    let _ = fs::remove_dir_all(&dir);
     assert!(
         out.status.success(),
         "{}",

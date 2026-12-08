@@ -411,7 +411,7 @@ pub(crate) fn sign_in(
     let view = approved(home, name)?;
     antigravity_runtime::verify_command(home, &view.entry.command)?;
     let check = check_when_free(home, &view.entry)?;
-    if let Some(error) = check.error {
+    if let Some(error) = check.error.filter(|e| !e.is_empty()) {
         return Err(error);
     }
     let Some(chosen) = check.auth_methods.iter().find(|m| m.id == method) else {

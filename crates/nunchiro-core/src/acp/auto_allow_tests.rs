@@ -157,6 +157,33 @@ fn permission_card_text_uses_exact_dedup_and_single_line_formatting() {
         permission_card_text(&paired),
         "Allow: Run command — npm publish"
     );
+
+    // Middle-dot separators (repeated or at join boundaries) never survive flattening.
+    let repeated_dot = json!({
+        "toolCall": {
+            "title": "rm -rf ./data · · ls",
+            "rawInput": {"CommandLine": "rm -rf ./data · · ls"}
+        }
+    });
+    let repeated_text = permission_card_text(&repeated_dot);
+    assert!(
+        !repeated_text.contains(" · "),
+        "separator survived flattening: {repeated_text}"
+    );
+    assert!(repeated_text.contains("rm -rf ./data"), "{repeated_text}");
+
+    let leading_dot = json!({
+        "toolCall": {
+            "title": "npm publish",
+            "rawInput": {"CommandLine": "· echo ok"}
+        }
+    });
+    let leading_text = permission_card_text(&leading_dot);
+    assert!(
+        !leading_text.contains(" · "),
+        "join-boundary separator survived flattening: {leading_text}"
+    );
+    assert!(leading_text.contains("npm publish"), "{leading_text}");
 }
 
 #[test]

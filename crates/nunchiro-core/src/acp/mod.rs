@@ -1249,7 +1249,7 @@ fn has_visible_text(s: &str) -> bool {
 fn flatten_card_segment(s: &str) -> String {
     s.replace("\r\n", "; ")
         .replace(['\r', '\n'], "; ")
-        .replace(" · ", " / ")
+        .replace('\u{00B7}', "/")
 }
 
 fn join_arg_values(arr: &[Value], bad_shape: &mut bool) -> String {

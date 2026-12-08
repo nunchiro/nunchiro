@@ -104,6 +104,15 @@ fn normalize_text(raw: &str) -> String {
         .to_ascii_lowercase()
 }
 
+/// Normalizes `raw` without folding `\` + newline so words split across a comment or here-doc
+/// line break (such as `x\\\r\nrelease create`) cannot glue onto the preceding token.
+fn normalize_text_keep_breaks(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| !matches!(c, '\'' | '"' | '\\'))
+        .collect::<String>()
+        .to_ascii_lowercase()
+}
+
 fn has_word(norm: &str, needle: &str) -> bool {
     norm.split(|c: char| !c.is_ascii_alphanumeric())
         .any(|w| w == needle)
@@ -121,39 +130,54 @@ fn multi_word_publishes(norm: &str) -> bool {
         || ((has("repo") || has("repos")) && (has("create") || has("edit")) && has("public"))
 }
 
+fn single_word_publishes(norm: &str, command: &str) -> bool {
+    let compact: String = norm.split_whitespace().collect();
+    (norm.contains("publish") && !dry_run(command))
+        || has_word(norm, "visibility")
+        || compact.contains("private=false")
+        || compact.contains("private:false")
+}
+
 /// The command may publish: its text, read without quotes, backslashes and line continuations (`np""m pub''lish`),
 /// lower case (a Mac's file names ignore case), holds `publish` anywhere (a packager, `npx npm@10`, any
 /// other publisher), `release create`, a gist created or made public, a repository created or edited with
 /// `public` in any spelling (`--public=true`), a visibility change, or `private=false`. Only a plain
 /// `<packager> publish --dry-run` is let through (`dry_run`).
 fn publishes(command: &str) -> bool {
-    let cleaned = quiet_statements(command);
-    let full_norm = match &cleaned {
-        Some(stmts) => normalize_text(&stmts.join(" ; ")),
-        None => normalize_text(command),
-    };
-    let compact: String = full_norm.split_whitespace().collect();
-    (full_norm.contains("publish") && !dry_run(command))
-        || has_word(&full_norm, "visibility")
-        || compact.contains("private=false")
-        || compact.contains("private:false")
-        || match &cleaned {
-            Some(stmts) => stmts
-                .iter()
-                .any(|s| multi_word_publishes(&normalize_text(s))),
-            None => multi_word_publishes(&full_norm),
+    match quiet_statements(command) {
+        Some((stmts, per_statement)) => {
+            let joined = stmts.join(" ; ");
+            let full_norm = normalize_text(&joined);
+            single_word_publishes(&full_norm, command)
+                || if per_statement {
+                    stmts
+                        .iter()
+                        .any(|s| multi_word_publishes(&normalize_text(s)))
+                } else {
+                    multi_word_publishes(&full_norm)
+                }
         }
+        None => {
+            let folded = normalize_text(command);
+            let kept = normalize_text_keep_breaks(command);
+            single_word_publishes(&folded, command)
+                || single_word_publishes(&kept, command)
+                || multi_word_publishes(&folded)
+                || multi_word_publishes(&kept)
+        }
+    }
 }
 
-/// Tokenizes `command` into statements (split only on unquoted newline, `;`, and `&&`) of simple commands
-/// (split on unquoted `|`, `||`, `<`, `>` so pipes stay inside one statement). Returns `None` (scan the whole raw
-/// text) on here-documents (`<<`), unclosed quotes, `$`/backticks outside single quotes, unquoted `#` at word
-/// start, or unquoted `(){}`, `|&`, or single `&`.
-fn tokenize_statements(command: &str) -> Option<Vec<Vec<Vec<String>>>> {
-    if command.contains("<<") {
+/// Tokenizes `command` into statements (split only on unquoted `\n`, `;`, and `&&`) of simple commands
+/// (split on unquoted `|` / `||`). Returns `None` (scan the whole raw text) on `\r`, here-documents (`<<`),
+/// unquoted redirections (`<`, `>`), unclosed quotes, `$`/backticks outside single quotes, unquoted `#` at
+/// word start, non-space/tab unquoted whitespace, or unquoted `(){}`, `|&`, or single `&`.
+fn tokenize_statements(command: &str) -> Option<(Vec<Vec<Vec<String>>>, bool)> {
+    if command.contains('\r') || command.contains("<<") {
         return None;
     }
     let mut statements: Vec<Vec<Vec<String>>> = vec![vec![vec![]]];
+    let mut has_pipe = false;
     let (mut word, mut in_word, mut quote) = (String::new(), false, None);
     let mut chars = command.chars().peekable();
     let flush = |word: &mut String, in_word: &mut bool, stmts: &mut [Vec<Vec<String>>]| {
@@ -174,13 +198,10 @@ fn tokenize_statements(command: &str) -> Option<Vec<Vec<Vec<String>>>> {
             (Some('"'), '$' | '`') => return None,
             (Some('"'), '\\') => match chars.next()? {
                 '\n' => {}
-                '\r' if chars.peek() == Some(&'\n') => {
-                    chars.next();
-                }
                 n => word.push(n),
             },
             (Some(_), c) => word.push(c),
-            (None, '$' | '`' | '(' | ')' | '{' | '}') => return None,
+            (None, '$' | '`' | '(' | ')' | '{' | '}' | '<' | '>') => return None,
             (None, '#') if !in_word => return None,
             (None, '\'' | '"') => {
                 quote = Some(c);
@@ -188,9 +209,6 @@ fn tokenize_statements(command: &str) -> Option<Vec<Vec<Vec<String>>>> {
             }
             (None, '\\') => match chars.next()? {
                 '\n' => {}
-                '\r' if chars.peek() == Some(&'\n') => {
-                    chars.next();
-                }
                 n => {
                     word.push(n);
                     in_word = true;
@@ -215,16 +233,14 @@ fn tokenize_statements(command: &str) -> Option<Vec<Vec<Vec<String>>>> {
                 if chars.peek() == Some(&'|') {
                     chars.next();
                 }
+                has_pipe = true;
                 flush(&mut word, &mut in_word, &mut statements);
                 statements.last_mut()?.push(vec![]);
             }
-            (None, '<' | '>') => {
-                flush(&mut word, &mut in_word, &mut statements);
-                statements.last_mut()?.push(vec![]);
-            }
-            (None, c) if c.is_whitespace() => {
+            (None, ' ' | '\t') => {
                 flush(&mut word, &mut in_word, &mut statements);
             }
+            (None, c) if c.is_whitespace() => return None,
             (None, c) => {
                 word.push(c);
                 in_word = true;
@@ -235,31 +251,51 @@ fn tokenize_statements(command: &str) -> Option<Vec<Vec<Vec<String>>>> {
         return None;
     }
     flush(&mut word, &mut in_word, &mut statements);
-    Some(statements)
+    Some((statements, has_pipe))
 }
 
-/// Round 3 + quote-aware follow-up: returns cleaned statements with read-only searches (`grep`, `egrep`, `fgrep`,
-/// `rg`, `git grep`, `git log`) and known message-text flags (`git commit -m/--message`,
-/// `gh pr create --title/--body`) removed while keeping pipes inside their statement. Returns `None` when the
-/// command shape is unclear or a search can execute a program (`rg --pre`, `git grep -O`).
-fn quiet_statements(command: &str) -> Option<Vec<String>> {
-    let statements = tokenize_statements(command)?;
+const SHELL_RESERVED: &[&str] = &[
+    "if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac",
+    "select", "repeat", "coproc",
+];
+
+const SAFE_PIPE_SINKS: &[&str] = &[
+    "head", "tail", "wc", "sort", "uniq", "cut", "tr", "nl", "cat",
+];
+
+fn git_grep_runs_pager(arg: &str) -> bool {
+    arg.starts_with("--op") || (arg.starts_with('-') && !arg.starts_with("--") && arg.contains('O'))
+}
+
+/// Returns cleaned statements with read-only searches (`grep`, `egrep`, `fgrep`, `rg`, `git grep`, `git log`)
+/// and known message-text flags (`git commit -m/--message`, `gh pr create --title/--body`) removed, along with
+/// whether multi-word rules may run per statement (`false` when any pipe or shell reserved word is present).
+/// Returns `None` when the command shape is unclear, a search can execute a program (`rg --pre`, `git grep -O`),
+/// or a quieted command feeds a pipeline whose downstream stage is not a known read-only sink.
+fn quiet_statements(command: &str) -> Option<(Vec<String>, bool)> {
+    let (statements, has_pipe) = tokenize_statements(command)?;
+    let mut has_reserved = false;
     let mut out_stmts = Vec::with_capacity(statements.len());
     for stmt in statements {
+        let non_empty: Vec<&Vec<String>> = stmt.iter().filter(|seg| !seg.is_empty()).collect();
         let mut kept = Vec::new();
-        for seg in stmt {
-            if seg.is_empty() {
-                continue;
-            }
+        for (idx, seg) in non_empty.iter().enumerate() {
             let w: Vec<&str> = seg.iter().map(String::as_str).collect();
+            if w.first().is_some_and(|head| SHELL_RESERVED.contains(head)) {
+                has_reserved = true;
+            }
+            let downstream_safe = non_empty[idx + 1..].iter().all(|next| {
+                next.first()
+                    .is_some_and(|head| SAFE_PIPE_SINKS.contains(&head.as_str()))
+            });
             let search = matches!(w.first(), Some(&("grep" | "egrep" | "fgrep" | "rg")))
                 || matches!(w.get(..2), Some(["git", "grep" | "log"]));
             if search {
                 let runs = |x: &&str| {
                     (w[0] == "rg" && x.starts_with("--pre"))
-                        || (w[0] == "git" && (x.starts_with("-O") || x.starts_with("--open")))
+                        || (w[0] == "git" && w.get(1) == Some(&"grep") && git_grep_runs_pager(x))
                 };
-                if w.iter().any(runs) {
+                if w.iter().any(runs) || !downstream_safe {
                     return None;
                 }
                 continue;
@@ -269,6 +305,9 @@ fn quiet_statements(command: &str) -> Option<Vec<String>> {
                 Some(["gh", "pr", "create"]) => &["-t", "--title", "-b", "--body"],
                 _ => &[],
             };
+            if !flags.is_empty() && !downstream_safe {
+                return None;
+            }
             let mut out = vec![];
             let mut skip = false;
             for x in &w {
@@ -289,7 +328,7 @@ fn quiet_statements(command: &str) -> Option<Vec<String>> {
         }
         out_stmts.push(kept.join(" | "));
     }
-    Some(out_stmts)
+    Some((out_stmts, !has_pipe && !has_reserved))
 }
 
 /// Codex 1: `--dry-run` counts only as the publisher's own argument, so only in one plain simple command (no quote,
@@ -893,7 +932,7 @@ mod tests {
     }
 
     #[test]
-    fn t1130_quote_aware_quiet_and_per_statement_matching() {
+    fn quote_aware_quiet_and_per_statement_matching() {
         // Non-outward PR creation with `#` in quotes, backticks in single quotes, and check script in a prior statement.
         for ok in [
             r#"gh pr create --title "feat(updater): release notes" --body "Fixes #12""#,
@@ -909,12 +948,34 @@ mod tests {
         for bad in [
             "echo create | xargs gh release",
             "rg foo; echo create | xargs gh release",
+            "echo create |\nxargs gh release",
+            "echo public |\nxargs gh repo create me/x --",
+            "echo create | if true; then xargs gh release; fi",
+            "if true; then echo create; fi | xargs gh release",
+            "if true; then echo repo; echo create owner/x --public; fi | xargs gh",
+            "while true; do echo create; break; done | xargs gh release",
+            "echo create | for i in 1; do xargs gh release; done",
             "{ echo create; } | xargs gh release",
             "echo create |& xargs gh release",
             "echo create & gh release",
             "sh -c 'gh release create v1'",
             "bash -c 'npm publish'",
             "echo ok; gh release create v1",
+            "grep x /dev/null \\\r\nnpm publish",
+            "rg foo \\\r\ngh release create v1",
+            "sed 1d <<EOF | xargs gh\nx\\\r\nrelease create v1\nEOF",
+            "a=(gh #x\\\nrelease create v1); \"${a[@]}\"",
+            "cat <\\\n<EOF >/dev/null\n; git commit -m '\nEOF\nnpm publish\n# '",
+            "npm >rg publish",
+            "gh >rg release create v1",
+            "gh >grep repo edit owner/repo --visibility public",
+            "git grep -iO\"npm publish; true\" workspace Cargo.toml",
+            "git grep --op='npm publish' x",
+            "echo x | rg -r 'npm publish' x | sh",
+            "echo x | rg -r create x | xargs gh release",
+            "git log -1 --format='create v1' | xargs gh release",
+            "gh pr create --dry-run --title x --body 'npm publish' | sh",
+            "git commit -m\u{00a0} npm publish",
             "gh pr create --title \"ok\" --body \"Run `npm publish`\"",
             "gh pr create --title \"ok\" --body \"$(npm publish)\"",
             "gh pr create --title \"ok\" # npm publish",

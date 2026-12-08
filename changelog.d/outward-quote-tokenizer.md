@@ -1,1 +1,1 @@
-- Make the outward Bash command tokenizer quote-aware for `#`, `$`, and backticks, and apply multi-word publish checks per statement (`\n`, `;`, `&&`) while keeping pipes grouped and falling back to whole-text scanning on ambiguous shell syntax.
+- `gh pr create` and `git commit` no longer ask for publish approval when a quoted title or body contains `#`, single-quoted backticks, or words such as "release notes" alongside a separate step.

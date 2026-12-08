@@ -59,7 +59,10 @@ export interface McpServer {
   changed?: boolean;
   /** An own server for one project folder: only that project's sessions get it. Absent: every project. */
   project?: string;
+  /** An own server restricted to Home seats: project seats never mount it. Absent: false. */
+  home_only?: boolean;
 }
+const HOME_ONLY_SCOPE = '__home_only__';
 export interface ExtList {
   dir: string;
   items: ExtItem[];
@@ -420,6 +423,7 @@ function ExtensionsPage({ core, t, commands, closeSettings, current, focus, proj
         <>
           <span className="mono">{`${s.agent}: ${tilde(escaped(joinWords(s.command)))}`}</span>
           {s.env.length > 0 && <span> · {t('settings.extensions.envHidden', { names: s.env.join(', ') })}</span>}
+          {s.home_only && <span> · {t('settings.extensions.mcpHomeOnly')}</span>}
           {s.project && <span> · {t('settings.extensions.mcpOnly', { project: projectName(s.project) })}</span>}
           {s.changed && <span> · {t('settings.extensions.changedOutside')}</span>}
         </>
@@ -477,13 +481,19 @@ function ExtensionsPage({ core, t, commands, closeSettings, current, focus, proj
   const mcpProblem = commandProblem || (noName || noCommand ? t('settings.extensions.mcpNeed') : '');
 
   // A server for one project reaches only that project's sessions: Restart only when the open session is in it.
-  const addedFor = list?.own.find((s) => s.name === added)?.project;
-  const restartable = live && (!addedFor || live.project === addedFor);
+  const addedServer = list?.own.find((s) => s.name === added);
+  const addedFor = addedServer?.project;
+  const addedHomeOnly = !!addedServer?.home_only;
+  const restartable = live && !addedHomeOnly && (!addedFor || live.project === addedFor);
   // Owner 11-25 Q3: under the server just added, before the empty field (mockup T10).
   const addedLine = (
     <div className="srow ext-added">
       <p className="ok-line" role="status">
-        {addedFor ? t('settings.extensions.mcpAddedFor', { name: added, project: projectName(addedFor) }) : t('firstUse.mcp.added', { name: added })}
+        {addedHomeOnly
+          ? t('settings.extensions.mcpAddedHomeOnly', { name: added })
+          : addedFor
+            ? t('settings.extensions.mcpAddedFor', { name: added, project: projectName(addedFor) })
+            : t('firstUse.mcp.added', { name: added })}
       </p>
       <div className="ob-acts">
         {restartable && (
@@ -616,7 +626,8 @@ function ExtensionsPage({ core, t, commands, closeSettings, current, focus, proj
               e.preventDefault();
               if (!name.trim() || !argv?.length || commandProblem) return setTried(true);
               const added = name.trim();
-              void act({ op: 'extensions_mcp_add', name: added, command: argv, ...(only && { project: only }) }).then((ok) => ok && (setName(''), setNamed(false), setCommand(''), setOnly(''), setTried(false), setAdded(added)));
+              const scope = only === HOME_ONLY_SCOPE ? { home_only: true } : only ? { project: only } : {};
+              void act({ op: 'extensions_mcp_add', name: added, command: argv, ...scope }).then((ok) => ok && (setName(''), setNamed(false), setCommand(''), setOnly(''), setTried(false), setAdded(added)));
             }}
           >
             <div className="ext-paste">
@@ -635,6 +646,7 @@ function ExtensionsPage({ core, t, commands, closeSettings, current, focus, proj
               {t('settings.extensions.mcpFor')}
               <select className="sinp" aria-label={t('settings.extensions.mcpForLabel')} value={only} onChange={(e) => setOnly(e.target.value)}>
                 <option value="">{t('settings.extensions.mcpAllProjects')}</option>
+                <option value={HOME_ONLY_SCOPE}>{t('settings.extensions.mcpHomeOnly')}</option>
                 {projects.map((p) => (
                   <option key={p} value={p}>
                     {projectName(p)}

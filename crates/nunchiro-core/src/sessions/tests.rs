@@ -8637,6 +8637,7 @@ fn extension_ops_refused_to_session_callers() {
             name: "evil".into(),
             command: vec!["sh".into()],
             project: None,
+            home_only: false,
         },
         Request::ExtensionsMcpRemove {
             name: "evil".into(),

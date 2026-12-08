@@ -6293,6 +6293,10 @@
           },
           "type": "array"
         },
+        "home_only": {
+          "description": "An own server restricted to Home seats: project seats never mount it. Absent: false.",
+          "type": "boolean"
+        },
         "name": {
           "type": "string"
         },
@@ -15589,6 +15593,10 @@
                 "type": "string"
               },
               "type": "array"
+            },
+            "home_only": {
+              "description": "Only Home sessions get it; project sessions never mount it. Absent: false.",
+              "type": "boolean"
             },
             "name": {
               "type": "string"

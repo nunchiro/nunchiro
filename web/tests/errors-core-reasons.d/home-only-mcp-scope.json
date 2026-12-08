@@ -1,0 +1,3 @@
+{
+  "a server cannot be both home-only and for one project": "guard: extensions::mcp_add_scoped refuses combining home_only with a project folder; the UI scope picker is mutually exclusive"
+}

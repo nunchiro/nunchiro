@@ -1000,6 +1000,7 @@ fn variadic_launch_flags_never_swallow_the_prompt() {
             name: "files".into(),
             command: vec!["files-mcp".into()],
             project: None,
+            home_only: false,
         },
     )
     .unwrap();

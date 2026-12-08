@@ -612,13 +612,20 @@ fn remote_claude_and_codex_start_prompt_wait_and_read_through_cli() {
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
-        let out = p
-            .call(
-                Some(&token),
-                json!({"op":"agent_read","id":id,"source":"screen","lines":50}),
-            )
-            .unwrap();
-        assert!(out["text"].as_str().unwrap().contains("ACK:hello"));
+        // Stop arrives over `core.sock` independently of PTY bytes flushing through the holder, so wait for screen flush.
+        home::wait_for(
+            "remote screen flushed ACK:hello",
+            Duration::from_secs(5),
+            || {
+                p.call(
+                    Some(&token),
+                    json!({"op":"agent_read","id":id,"source":"screen","lines":50}),
+                )
+                .ok()
+                .and_then(|out| out["text"].as_str().map(|text| text.contains("ACK:hello")))
+                .unwrap_or(false)
+            },
+        );
         assert!(p.call(Some(&token), json!({"op":"close","id":id})).is_ok());
     }
 }
@@ -1035,6 +1042,114 @@ fn owner_remote_serve_restart_leaves_local_core_running() {
         p.call(Some(&token), json!({"op":"remote_service","restart":true}))
             .is_err()
     );
+}
+
+struct TempDir(PathBuf);
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn slow_codex_wrapper(dir: &std::path::Path, marker: &std::path::Path) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = app-server ]; then touch '{}'; sleep 7; fi\nexec '{}/tests/fixtures/agent-cli/codex' \"$@\"\n",
+        marker.display(),
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let wrapper = dir.join("codex");
+    fs::write(&wrapper, script).unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+    format!(
+        "{}:{}/tests/fixtures/agent-cli:{}",
+        dir.display(),
+        env!("CARGO_MANIFEST_DIR"),
+        std::env::var("PATH").unwrap()
+    )
+}
+
+#[test]
+fn a_remote_codex_start_past_six_seconds_is_answered_and_leaves_one_seat() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = Pair::new();
+    let fake_ssh =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/scenario/fake-ssh");
+    // Delay the SSH reply past 6 s *after* fake-ssh finishes the remote start, without touching any
+    // remote product deadline: a 6 s transport kills this relay and leaves an unreported seat behind.
+    let shim = format!(
+        "#!/bin/sh\nif [ \"${{7:-}} ${{8:-}}\" = '-o ControlMaster=yes' ]; then exec '{0}' \"$@\"; fi\nreq=$(cat)\nout=$(printf '%s' \"$req\" | '{0}' \"$@\")\nrc=$?\ncase \"$req\" in *'\"op\":\"start\"'*) sleep 7 ;; esac\nprintf '%s' \"$out\"\nexit \"$rc\"\n",
+        fake_ssh.display()
+    );
+    let ssh = p.local.home.join("ssh");
+    fs::write(&ssh, shim).unwrap();
+    fs::set_permissions(&ssh, fs::Permissions::from_mode(0o700)).unwrap();
+    let req: nunchiro_core::api::Request = serde_json::from_value(json!({
+        "op": "remote",
+        "machine": "other",
+        "request": {"op": "start", "session": {"kind": "codex", "project": p.project, "label": "codex"}}
+    }))
+    .unwrap();
+    let reply =
+        nunchiro_core::server::call(&p.local.home, req).map(|r| serde_json::to_value(r).unwrap());
+    let session = reply.unwrap_or_else(|e| panic!("codex: {e}"))["session"].clone();
+    assert_eq!(session["machine"], "other");
+    let rows = p.remote.call(None, json!({"op":"list"})).unwrap();
+    let codex: Vec<_> = rows["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["kind"] == "codex")
+        .collect();
+    assert_eq!(codex.len(), 1, "{rows}");
+    assert_eq!(codex[0]["id"], session["id"]);
+    p.remote
+        .call(None, json!({"op":"close","id":session["id"]}))
+        .unwrap();
+}
+
+#[test]
+fn a_remote_restart_that_waits_out_an_in_flight_request_is_answered() {
+    // Declared before `p` so `p` drops first (stopping both cores) and `dir` is removed even on panic.
+    let dir = TempDir(home::short("slow-restart"));
+    let marker = dir.0.join("in-flight");
+    let path = slow_codex_wrapper(&dir.0, &marker);
+    let p = Pair::remote_env(&[("PATH", &path)]);
+    let before = fs::read(p.local.home.join("core.token")).unwrap();
+    let remote_home = p.remote.home.clone();
+    let project = p.project.clone();
+    let busy = thread::spawn(move || {
+        use std::io::{BufRead, BufReader, Write};
+        let owner = fs::read_to_string(remote_home.join("core.token")).unwrap();
+        let mut s = std::os::unix::net::UnixStream::connect(remote_home.join("core.sock")).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        writeln!(
+            s,
+            "{}",
+            json!({"token":owner,"request":{"op":"start","session":{"kind":"codex","project":project,"label":"busy"}}})
+        )
+        .unwrap();
+        let mut line = String::new();
+        BufReader::new(s).read_line(&mut line).unwrap();
+        serde_json::from_str::<Result<Value, String>>(&line).unwrap()
+    });
+    home::wait_for("remote start in flight", Duration::from_secs(10), || {
+        marker.exists()
+    });
+    let out = p.local.cli(&["--machine", "other", "serve", "restart"]);
+    let started = busy.join().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(fs::read(p.local.home.join("core.token")).unwrap(), before);
+    assert!(p.local.cli(&["snapshot", "--json"]).status.success());
+    if let Ok(reply) = started {
+        let _ = p
+            .remote
+            .call(None, json!({"op":"close","id":reply["session"]["id"]}));
+    }
 }
 
 #[test]

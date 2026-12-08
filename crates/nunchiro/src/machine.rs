@@ -112,7 +112,7 @@ fn relay(home: &Path) -> Result<(), String> {
         Some(Ok(path)) => Some(path),
         None => None,
     };
-    let response = super::call_once(home, request); // the caller retries (ticket 305)
+    let response = super::call_once(home, request); // the caller gives up at `machines::ssh_limit` (ticket 305)
     if response.is_err()
         && let Some(path) = claim
     {

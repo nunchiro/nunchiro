@@ -213,9 +213,33 @@ fn remember(home: &Path, alias: &str) -> Result<(), String> {
 pub fn transport(home: &Path, alias: &str, request: Request) -> Response {
     send(home, alias, request, None)
 }
+/// The bound on one SSH request. A start, model switch, or restart on the other Mac has product bounds far past 6 s
+/// (`server::wait::reply_wait`: `--version`, the Codex start check and the holder's hello for a start; the old core's
+/// wind-down and the next one's startup for a restart). Killing the transport mid-way leaves that work done there while
+/// this Mac reports a failure, and a second try makes a second seat. Those requests get their own bound, less the time
+/// this core needs to answer its own caller, who waits the same `reply_wait`. Every other request keeps 6 s, so a dead
+/// link never holds a snapshot, a status or a read.
+fn ssh_limit(request: &Request) -> Duration {
+    const QUICK: Duration = Duration::from_secs(6);
+    const ANSWER: Duration = Duration::from_secs(5);
+    match request {
+        Request::MachineStart { start, .. }
+        | Request::Admit { start, .. }
+        | Request::StartAnyway { start } => ssh_limit(start),
+        Request::Forwarded { request, .. } => ssh_limit(request),
+        Request::Start { .. }
+        | Request::SwitchModel { .. }
+        | Request::RemoteService { restart: true } => crate::server::wait::reply_wait(request)
+            .saturating_sub(ANSWER)
+            .max(QUICK),
+        _ => QUICK,
+    }
+}
+
 // V2-12m-a: with `master`, the request rides that alias' ControlMaster instead of opening its own connection.
 fn send(home: &Path, alias: &str, request: Request, master: Option<&Path>) -> Response {
     valid_alias(alias)?;
+    let limit = ssh_limit(&request);
     let path = home.join(format!("remote-{}.tmp", store::new_id()?));
     // A private stdin file avoids putting prompts or delegation metadata in SSH's argv.
     let result = (|| {
@@ -240,8 +264,8 @@ fn send(home: &Path, alias: &str, request: Request, master: Option<&Path>) -> Re
             .env_remove("NUNCHIRO_TOKEN")
             .env_remove("NUNCHIRO_MACHINE")
             .stdin(Stdio::from(file));
-        let output = transport::output(command, Duration::from_secs(6))
-            .map_err(|e| format!("machine {alias}: SSH {e}"))?;
+        let output =
+            transport::output(command, limit).map_err(|e| format!("machine {alias}: SSH {e}"))?;
         if !output.status.success() {
             return Err(format!(
                 "machine {alias}: SSH {}: {}",
@@ -1208,5 +1232,100 @@ mod compatibility_tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn ssh_limit_extends_only_starts_switches_and_restarts() {
+        let start: Request = serde_json::from_value(serde_json::json!({
+            "op": "start",
+            "session": { "kind": "codex", "project": "/tmp/p" }
+        }))
+        .unwrap();
+        let wrapped_owner = Request::Admit {
+            cap: None,
+            start: Box::new(Request::MachineStart {
+                access: MachineAccess::ApprovalRequired,
+                start: Box::new(start.clone()),
+            }),
+        };
+        let wrapped_start_anyway = Request::Admit {
+            cap: Some(2),
+            start: Box::new(Request::MachineStart {
+                access: MachineAccess::FullAccess,
+                start: Box::new(Request::StartAnyway {
+                    start: Box::new(start.clone()),
+                }),
+            }),
+        };
+        let wrapped_agent = Request::Admit {
+            cap: None,
+            start: Box::new(Request::Forwarded {
+                caller: Caller {
+                    id: "c1".into(),
+                    project: PathBuf::from("/tmp/p"),
+                    permission_answers: false,
+                },
+                request: Box::new(start.clone()),
+            }),
+        };
+        let switch = Request::SwitchModel {
+            id: "s1".into(),
+            model: Some("sonnet".into()),
+            effort: None,
+            ultracode: None,
+            fast: None,
+        };
+        assert_eq!(ssh_limit(&start), Duration::from_secs(115));
+        assert_eq!(ssh_limit(&wrapped_owner), Duration::from_secs(115));
+        assert_eq!(ssh_limit(&wrapped_start_anyway), Duration::from_secs(115));
+        assert_eq!(ssh_limit(&wrapped_agent), Duration::from_secs(115));
+        assert_eq!(ssh_limit(&switch), Duration::from_secs(115));
+        assert_eq!(
+            ssh_limit(&Request::RemoteService { restart: true }),
+            Duration::from_secs(55)
+        );
+        // Every non-start, non-switch, non-restart request stays at 6 s.
+        let quick = Duration::from_secs(6);
+        for req in [
+            Request::List,
+            Request::Snapshot,
+            Request::RemoteService { restart: false },
+            Request::MachineStatus {
+                label: None,
+                retry: false,
+            },
+            Request::Close { id: "s1".into() },
+            Request::Read {
+                id: "s1".into(),
+                after: 0,
+            },
+            Request::AgentGet { id: "s1".into() },
+            Request::TeamOpen {
+                name: "w1".into(),
+                level: None,
+            },
+            Request::Forwarded {
+                caller: Caller {
+                    id: "c1".into(),
+                    project: PathBuf::from("/tmp/p"),
+                    permission_answers: false,
+                },
+                request: Box::new(Request::List),
+            },
+            Request::Admit {
+                cap: None,
+                start: Box::new(Request::List),
+            },
+            Request::Remote {
+                machine: "other".into(),
+                request: Box::new(start.clone()),
+            },
+            Request::MachineSettings {
+                machine: String::new(),
+                inner: Box::new(start),
+            },
+        ] {
+            assert_eq!(ssh_limit(&req), quick, "{req:?}");
+        }
     }
 }

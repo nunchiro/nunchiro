@@ -187,6 +187,15 @@ fn refuse(error: String) -> Check {
 
 /// `Err` only for "a check is running"; every other outcome is a `Check`.
 pub(crate) fn check(home: &Path, entry: &Entry) -> Result<Check, String> {
+    check_with(home, entry, true)
+}
+
+/// Sign-in only needs the `initialize` response's `auth_methods`: skip `--version` and `session/new`.
+pub(super) fn check_auth_methods(home: &Path, entry: &Entry) -> Result<Check, String> {
+    check_with(home, entry, false)
+}
+
+fn check_with(home: &Path, entry: &Entry, full: bool) -> Result<Check, String> {
     let _running = Running::take()?;
     let env_set = super::client::env_set(&entry.env);
     let refuse = |error| Check {
@@ -212,9 +221,11 @@ pub(crate) fn check(home: &Path, entry: &Entry) -> Result<Check, String> {
     };
     let result = folder(home).and_then(|folder| {
         // Both runs of the typed command are confined alike: the entry's allowed env names only, in the empty folder.
-        out.version = version(&path, entry, &folder.0);
+        if full {
+            out.version = version(&path, entry, &folder.0);
+        }
         let extra = super::antigravity::env(home, entry, &path, None)?;
-        handshake(entry, &path, &folder, extra, &mut out)
+        handshake(entry, &path, &folder, extra, full, &mut out)
     });
     if entry.name == super::antigravity::NAME {
         super::antigravity::offered(&mut out.auth_methods);
@@ -357,6 +368,7 @@ fn handshake(
     path: &Path,
     folder: &Folder,
     extra_env: Vec<(String, String)>,
+    open_session: bool,
     out: &mut Check,
 ) -> Result<(), String> {
     let cap = if super::antigravity::is_runtime(path) {
@@ -410,6 +422,9 @@ fn handshake(
                 out.capabilities = capabilities(&message["result"]["agentCapabilities"]);
                 out.auth_methods = auth_methods(&message["result"]["authMethods"]);
                 out.can_logout = can_logout(&message["result"]["agentCapabilities"]);
+                if !open_session {
+                    return Ok(());
+                }
                 stage = "session/new";
                 agent.send(json!({"jsonrpc":"2.0","id":OPEN,"method":"session/new",
                     "params":{"cwd":folder.0.display().to_string(),"mcpServers":[]}}))?;

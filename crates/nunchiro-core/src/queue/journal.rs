@@ -84,9 +84,23 @@ impl Event {
         Ok(())
     }
 }
+
+/// Ensures `home` exists as a real non-symlink directory without running `chmod` on an already
+/// existing directory, so hooks running inside a Seatbelt profile where `<home>` is read-only
+/// can still write into `<home>/hook-journal`.
+fn ensure_home_dir(home: &Path) -> Result<(), String> {
+    match fs::symlink_metadata(home) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            Err(format!("{} must not be a symlink", home.display()))
+        }
+        Ok(meta) if meta.is_dir() => Ok(()),
+        _ => store::private_dir(home),
+    }
+}
+
 pub fn write(home: &Path, event: &Event) -> Result<PathBuf, String> {
     event.validate()?;
-    store::private_dir(home)?;
+    ensure_home_dir(home)?;
     let dir = home.join("hook-journal");
     store::private_dir(&dir)?;
     let lock = fs::OpenOptions::new()

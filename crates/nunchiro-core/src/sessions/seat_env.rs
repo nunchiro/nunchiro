@@ -1,19 +1,6 @@
 //! S-m1 (Fable review 11-20, ticket 1002): the environment a PTY session starts with.
 use super::*;
-
-/// What a locked seat keeps of the core's own environment (`LC_*` too); PATH, TERM and Nunchiro's own are set after.
-/// The agents' config folders stay, so a seat on "Your own" uses the folder the core reads its transcripts from.
-const SEAT_KEEP: &[&str] = &[
-    "PATH",
-    "HOME",
-    "USER",
-    "LOGNAME",
-    "SHELL",
-    "TMPDIR",
-    "LANG",
-    "CLAUDE_CONFIG_DIR",
-    "CODEX_HOME",
-];
+use crate::sandbox::daily::SEAT_KEEP;
 
 impl Sessions {
     /// Ticket 260: an unlocked session gets the login shell's variables under the stored settings, on top of the

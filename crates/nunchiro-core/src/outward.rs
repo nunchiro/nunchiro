@@ -8,6 +8,10 @@
 //! upgrade to an OS-level guard if an agent is ever seen hiding one.
 use serde_json::Value;
 
+#[cfg(test)]
+#[path = "outward_home_tests.rs"]
+mod outward_home_tests;
+
 /// The claude.ai Gmail connector as the CLI names its tools (`mcp__claude_ai_Gmail__*`).
 pub const MAIL: &str = "claude_ai_Gmail";
 /// The claude.ai Google Calendar connector.
@@ -76,6 +80,281 @@ pub fn kind(tool: &str, input: &Value) -> Option<Kind> {
     }
     let command = input.get("command").and_then(Value::as_str);
     (tool == "Bash" && command.is_some_and(publishes)).then_some(Kind::Publish)
+}
+
+/// Same as `kind`, plus macOS Home-seat desktop-launch / automation ask words
+/// (`osascript`, `shortcuts run`, and `open -a`).
+pub fn kind_in_home(tool: &str, input: &Value) -> Option<Kind> {
+    if let Some(found) = kind(tool, input) {
+        return Some(found);
+    }
+    let command = input.get("command").and_then(Value::as_str);
+    (tool == "Bash" && command.is_some_and(publishes_in_home)).then_some(Kind::Publish)
+}
+
+/// Outward shell-command check for Home seats: includes every `publishes` word plus
+/// `osascript`, `shortcuts run`, and `open -a`.
+pub fn publishes_in_home(command: &str) -> bool {
+    publishes(command) || home_ask_words(command)
+}
+
+/// Detects `osascript`, `shortcuts run`, and `open -a` for Home seats.
+/// Clean tokenized statements avoid false positives in quoted strings, searches, and commit/PR
+/// messages while unwrapping env/sudo/xargs/shell-c wrappers; pipes, reserved words, subshells,
+/// comments, heredocs, and malformed shapes fail closed on normalized text.
+fn home_ask_words(command: &str) -> bool {
+    home_ask_words_depth(command, 0)
+}
+
+fn home_ask_words_depth(command: &str, depth: usize) -> bool {
+    if depth > 4 {
+        return true;
+    }
+    match quiet_tokenized(command) {
+        Some((stmts, per_statement)) => {
+            if stmts
+                .iter()
+                .flatten()
+                .any(|seg| segment_has_home_ask(seg, depth))
+            {
+                return true;
+            }
+            let stmt_texts: Vec<String> = stmts
+                .iter()
+                .map(|segs| {
+                    segs.iter()
+                        .map(|w| w.join(" "))
+                        .collect::<Vec<_>>()
+                        .join(" | ")
+                })
+                .collect();
+            if per_statement {
+                stmt_texts
+                    .iter()
+                    .any(|s| fallback_home_ask(&normalize_text(s)))
+            } else {
+                fallback_home_ask(&normalize_text(&stmt_texts.join(" ; ")))
+            }
+        }
+        None => {
+            fallback_home_ask(&normalize_text(command))
+                || fallback_home_ask(&normalize_text_keep_breaks(command))
+        }
+    }
+}
+
+fn fallback_home_ask(norm: &str) -> bool {
+    let tokens: Vec<&str> = norm
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .filter(|w| !w.is_empty())
+        .collect();
+    if tokens.contains(&"osascript") {
+        return true;
+    }
+    if tokens.contains(&"shortcuts") && tokens.contains(&"run") {
+        return true;
+    }
+    if tokens.contains(&"open") && fallback_open_has_app(norm) {
+        return true;
+    }
+    false
+}
+
+fn fallback_open_has_app(norm: &str) -> bool {
+    let words: Vec<&str> = norm.split_whitespace().collect();
+    for (i, w) in words.iter().enumerate() {
+        let has_open = w
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .any(|t| t == "open");
+        if !has_open {
+            continue;
+        }
+        for arg in &words[i + 1..] {
+            let trimmed = arg.trim_matches(|c: char| matches!(c, ',' | ')' | ']' | '}' | ';'));
+            if trimmed == "--" {
+                break;
+            }
+            if is_open_app_flag(trimmed) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn is_env_assignment(word: &str) -> bool {
+    let Some((key, _)) = word.split_once('=') else {
+        return false;
+    };
+    let mut chars = key.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn is_open_app_flag(arg: &str) -> bool {
+    arg == "-a"
+        || arg == "--application"
+        || arg.starts_with("--application=")
+        || (arg.starts_with('-') && !arg.starts_with("--") && arg[1..].contains('a'))
+}
+
+fn open_args_has_app(args: &[String]) -> bool {
+    for arg in args {
+        if arg == "--" {
+            break;
+        }
+        if is_open_app_flag(arg) {
+            return true;
+        }
+    }
+    false
+}
+
+fn skip_env_wrapper(words: &[String], idx: &mut usize, depth: usize) -> bool {
+    *idx += 1;
+    while *idx < words.len() {
+        let a = words[*idx].as_str();
+        if a == "--" {
+            *idx += 1;
+            break;
+        }
+        if a == "-S" || a == "--split-string" {
+            if let Some(s) = words.get(*idx + 1)
+                && home_ask_words_depth(s, depth + 1)
+            {
+                return true;
+            }
+            *idx += 2;
+            continue;
+        }
+        if let Some(s) = a
+            .strip_prefix("--split-string=")
+            .or_else(|| a.strip_prefix("-S"))
+        {
+            if !s.is_empty() && home_ask_words_depth(s, depth + 1) {
+                return true;
+            }
+            *idx += 1;
+            continue;
+        }
+        if matches!(a, "-u" | "-C" | "-P" | "--unset" | "--chdir") {
+            *idx += 2;
+            continue;
+        }
+        if a.starts_with('-') || is_env_assignment(a) {
+            *idx += 1;
+            continue;
+        }
+        break;
+    }
+    false
+}
+
+fn skip_exec_wrapper(base: &str, words: &[String], idx: &mut usize) {
+    *idx += 1;
+    while *idx < words.len() {
+        let a = words[*idx].as_str();
+        if a == "--" {
+            *idx += 1;
+            break;
+        }
+        if matches!(
+            (base, a),
+            ("exec", "-a")
+                | ("nice", "-n")
+                | (
+                    "sudo",
+                    "-u" | "-g" | "-C" | "-p" | "-h" | "-r" | "-t" | "-T"
+                )
+                | ("caffeinate", "-t" | "-w")
+                | ("arch", "-arch" | "-e")
+                | (
+                    "xargs",
+                    "-n" | "-L" | "-P" | "-I" | "-J" | "-s" | "-E" | "-a" | "-d" | "-R"
+                )
+        ) {
+            *idx += 2;
+            continue;
+        }
+        if a.starts_with('-') || (base == "sudo" && is_env_assignment(a)) {
+            *idx += 1;
+            continue;
+        }
+        break;
+    }
+}
+
+fn shell_c_has_home_ask(rest: &[String], depth: usize) -> bool {
+    for (i, arg) in rest.iter().enumerate() {
+        if arg == "--" {
+            break;
+        }
+        let is_c = arg == "-c"
+            || arg == "--command"
+            || (arg.starts_with('-') && !arg.starts_with("--") && arg[1..].contains('c'));
+        if is_c {
+            if let Some(script) = rest.get(i + 1)
+                && home_ask_words_depth(script, depth + 1)
+            {
+                return true;
+            }
+            if rest.len() > i + 2 && home_ask_words_depth(&rest[i + 1..].join(" "), depth + 1) {
+                return true;
+            }
+            break;
+        }
+    }
+    false
+}
+
+fn segment_has_home_ask(words: &[String], depth: usize) -> bool {
+    if depth > 4 {
+        return true;
+    }
+    let mut idx = 0;
+    while idx < words.len() {
+        let w = words[idx].as_str();
+        if is_env_assignment(w) {
+            idx += 1;
+            continue;
+        }
+        let base = w.rsplit('/').next().unwrap_or(w).to_ascii_lowercase();
+        match base.as_str() {
+            "env" => {
+                if skip_env_wrapper(words, &mut idx, depth) {
+                    return true;
+                }
+            }
+            "command" | "nohup" | "time" | "builtin" => {
+                idx += 1;
+                while idx < words.len() && words[idx].starts_with('-') {
+                    let stop = words[idx] == "--";
+                    idx += 1;
+                    if stop {
+                        break;
+                    }
+                }
+            }
+            "exec" | "nice" | "sudo" | "caffeinate" | "arch" | "xargs" => {
+                skip_exec_wrapper(base.as_str(), words, &mut idx)
+            }
+            "osascript" => return true,
+            "shortcuts" => {
+                return words[idx + 1..]
+                    .iter()
+                    .any(|a| a.eq_ignore_ascii_case("run"));
+            }
+            "open" => return open_args_has_app(&words[idx + 1..]),
+            "eval" => return home_ask_words_depth(&words[idx + 1..].join(" "), depth + 1),
+            "sh" | "bash" | "zsh" | "dash" | "ksh" => {
+                return shell_c_has_home_ask(&words[idx + 1..], depth);
+            }
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// A tool name's words, lower case: `chat_postMessage` is chat, post, message.
@@ -271,6 +550,20 @@ fn git_grep_runs_pager(arg: &str) -> bool {
 /// Returns `None` when the command shape is unclear, a search can execute a program (`rg --pre`, `git grep -O`),
 /// or a quieted command feeds a pipeline whose downstream stage is not a known read-only sink.
 fn quiet_statements(command: &str) -> Option<(Vec<String>, bool)> {
+    let (stmts, per_statement) = quiet_tokenized(command)?;
+    let out = stmts
+        .into_iter()
+        .map(|segs| {
+            segs.into_iter()
+                .map(|words| words.join(" "))
+                .collect::<Vec<_>>()
+                .join(" | ")
+        })
+        .collect();
+    Some((out, per_statement))
+}
+
+fn quiet_tokenized(command: &str) -> Option<(Vec<Vec<Vec<String>>>, bool)> {
     let (statements, has_pipe) = tokenize_statements(command)?;
     let mut has_reserved = false;
     let mut out_stmts = Vec::with_capacity(statements.len());
@@ -321,12 +614,12 @@ fn quiet_statements(command: &str) -> Option<(Vec<String>, bool)> {
                 {
                     continue;
                 } else {
-                    out.push(*x);
+                    out.push((*x).to_string());
                 }
             }
-            kept.push(out.join(" "));
+            kept.push(out);
         }
-        out_stmts.push(kept.join(" | "));
+        out_stmts.push(kept);
     }
     Some((out_stmts, !has_pipe && !has_reserved))
 }
@@ -995,6 +1288,43 @@ mod tests {
                 Some(Kind::Publish),
                 "must remain blocked as Publish: {bad}"
             );
+        }
+    }
+
+    #[test]
+    fn home_ask_words_catch_osascript_shortcuts_run_and_open_app() {
+        for cmd in [
+            "osascript -e 'display dialog \"hi\"'",
+            "/usr/bin/osascript -e 'tell app \"Mail\" to quit'",
+            "env osascript script.scpt",
+            "osa\"\"script -e '1'",
+            "echo ok && shortcuts run \"Send Report\"",
+            "/usr/bin/shortcuts run Daily",
+            "open -a Mail",
+            "open -g -a Notes",
+            "open -ga Safari https://example.com",
+            "/usr/bin/open -a \"Calendar\"",
+            "FOO=1 env open --application Finder",
+        ] {
+            assert!(publishes_in_home(cmd), "expected Home ask for: {cmd}");
+            assert_eq!(
+                kind_in_home("Bash", &serde_json::json!({"command": cmd})),
+                Some(Kind::Publish),
+                "expected Kind::Publish in Home for: {cmd}"
+            );
+            assert!(
+                !publishes(cmd),
+                "project-seat publishes should stay quiet for: {cmd}"
+            );
+        }
+        for safe in [
+            "open notes.txt",
+            "open -- -a",
+            "shortcuts list",
+            "ls -la",
+            "echo osascript_not_a_word",
+        ] {
+            assert!(!publishes_in_home(safe), "unexpected Home ask for: {safe}");
         }
     }
 }

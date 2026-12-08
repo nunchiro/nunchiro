@@ -1295,9 +1295,9 @@ pub fn claude_home_only_mcp_flags(home: &Path) -> Vec<OsString> {
 
 /// Codex: each sealed own server for `project` as `-c mcp_servers.<name>.command=…` and `.args=[…]`.
 /// shortcut: custom plugin folders do not reach Codex (it has no plugin folder flag); upgrade when Codex gets one.
-pub fn codex_flags(home: &Path, project: &Path) -> Vec<OsString> {
+fn codex_mcp_flags(servers: Vec<(String, String, Vec<String>)>) -> Vec<OsString> {
     let mut out = vec![];
-    for (name, command, args) in sealed_for(home, project) {
+    for (name, command, args) in servers {
         out.push("-c".into());
         out.push(
             format!(
@@ -1316,6 +1316,23 @@ pub fn codex_flags(home: &Path, project: &Path) -> Vec<OsString> {
         );
     }
     out
+}
+
+pub fn codex_flags(home: &Path, project: &Path) -> Vec<OsString> {
+    codex_mcp_flags(sealed_for(home, project))
+}
+
+/// Codex `-c mcp_servers.*` flags containing only verified `home_only` own servers.
+pub fn codex_home_only_mcp_flags(home: &Path) -> Vec<OsString> {
+    codex_mcp_flags(sealed_home_only(home))
+}
+
+/// Verified `home_only` own server names (used to keep Home-scoped servers enabled when disabling user Codex MCPs).
+pub fn sealed_home_only_names(home: &Path) -> std::collections::BTreeSet<String> {
+    sealed_home_only(home)
+        .into_iter()
+        .map(|(name, _, _)| name)
+        .collect()
 }
 
 /// Ticket 456: a stored `extensions.enabled` change may add the shipped skill freely; any other id it adds (a custom

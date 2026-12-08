@@ -166,6 +166,7 @@ struct Entry {
     checkout_key: Option<crate::ledger::CheckoutKey>,
     /// MF-4: the read-only Seatbelt spec this run started under, so a model switch restarts it under the same one.
     readonly_sandbox: Option<crate::sandbox::ReadOnlyCheckout>,
+    daily_sandbox: Option<crate::sandbox::DailyLock>,
     /// W35 round 5: what this run was started with, a resume's own too (none with `--env`), for a fast restart; kept
     /// in `store::Live`, never on the row.
     launch: Option<Vec<String>>,

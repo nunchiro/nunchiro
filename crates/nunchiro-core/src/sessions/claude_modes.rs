@@ -692,6 +692,7 @@ impl Sessions {
             launch.cwd.clone(),
             meta.project.clone(),
             meta.config_dir.clone(),
+            launch.home_lock || crate::home_lock::in_home(&self.home, &launch.cwd),
         );
         let (clear, asked) = (self.switch_hooks.take())
             .filter(|(k, ..)| *k == read)
@@ -745,12 +746,31 @@ impl Sessions {
             ));
         }
         let RestartLaunch {
-            args,
-            approved: approved_args,
-            permission,
+            mut args,
+            approved: mut approved_args,
+            mut permission,
             ran_mode,
             bypass_disabled,
         } = self.restart_permission(id, args, approved_args, account.as_ref(), &cwd)?;
+        let home_lock = meta.home_lock || crate::home_lock::in_home(&self.home, &cwd);
+        if meta.kind == AgentKind::Codex && home_lock {
+            super::launch::strip_codex_bypass_args(&mut args);
+            super::launch::strip_codex_bypass_args(&mut approved_args);
+            super::launch::strip_codex_bypass_args(&mut permission);
+        }
+        let daily_sandbox = if home_lock && matches!(meta.kind, AgentKind::Codex | AgentKind::Acp) {
+            let granted =
+                super::launch::load_granted_folders(&self.home, &[id.to_string()], &meta.folders);
+            let mut spec = self.entry(id)?.daily_sandbox.clone();
+            if let Some(ref mut s) = spec {
+                s.granted_folders = granted;
+                s.account_dir = account.as_ref().map(|(folder, _)| folder.clone());
+                let _ = crate::sandbox::daily::daily_lock_policy(s)?;
+            }
+            spec
+        } else {
+            self.entry(id)?.daily_sandbox.clone()
+        };
         let mut launch = Launch {
             env: Default::default(), // never stored (ticket 573): a start with --env has no launch record and is refused
             origin: meta.token_origin.clone(), // a switch keeps it (and `spawn` refuses it)
@@ -785,7 +805,7 @@ impl Sessions {
             owner: false,
             owner_terminal: false,
             machine: None,
-            home_lock: meta.home_lock, // refused above for Claude, never set on Codex: `start` refuses it
+            home_lock,
             home_mode: None,
             no_mcp: meta.no_mcp, // Codex keeps its flags in `permission`; Claude's are added back above
             // MF-4: the switch restarts the run as it ran: read-only, in its Seatbelt spec, under its checkout key.
@@ -809,6 +829,9 @@ impl Sessions {
             checkout_key: self.entry(id)?.checkout_key.clone().map(Ok),
             worktree_keys: BTreeMap::new(),
             readonly_sandbox: self.entry(id)?.readonly_sandbox.clone(),
+            daily_sandbox,
+            grant_source_ids: vec![id.to_string()],
+            inherited_folders: meta.folders.clone(),
             ultracode: None,
             // v1b-11 merge: the same conversation keeps its start commit (spawn prefers the prior's too).
             start_commit: meta.start_commit.clone(),
@@ -820,6 +843,16 @@ impl Sessions {
         // Fable re-review SHOULD b: everything `start` refuses is checked before the agent stops.
         self.start_checks(&launch)?;
         self.derive_start_reach(&launch, Some(id))?;
+        self.finish_restart(id, name, launch, modes)
+    }
+
+    fn finish_restart(
+        &mut self,
+        id: &str,
+        name: &str,
+        mut launch: Launch,
+        modes: Option<Modes>,
+    ) -> Response {
         let entry = self.entry(id)?;
         if let Some(pty) = entry.pty.as_mut() {
             let pid = pty.pid();
@@ -838,13 +871,19 @@ impl Sessions {
         self.start_modes = None;
         launch.committed = result.is_ok(); // a failed start leaves no settings file behind
         if let Ok(session) = &result {
-            self.entry(&session.id)?.args = Some(args); // known: this restart chose them
+            self.entry(&session.id)?.args = Some(launch.start.args.clone()); // known: this restart chose them
         }
         let result_text = match &result {
             Ok(s) => format!("restarted as {}", s.id),
             Err(e) => format!("failed: {e}"),
         };
-        switch_log(id, Some(meta.kind), &model, &effort, &result_text);
+        switch_log(
+            id,
+            Some(launch.start.kind),
+            &launch.start.model,
+            &launch.start.effort,
+            &result_text,
+        );
         result
             .map(|session| Reply::Started { session })
             .map_err(|e| {
@@ -857,6 +896,13 @@ impl Sessions {
 /// under the registry lock; a reattached read-only run has none kept, so it restarts from Resume (which reads it off
 /// the lock) rather than without its sandbox. The home-under-checkout case has no spec by design (`prepare_checkout_keys`).
 fn sandbox_kept(launch: &Launch, name: &str) -> Result<(), String> {
+    if launch.home_lock && matches!(launch.start.kind, AgentKind::Codex | AgentKind::Acp) {
+        crate::sandbox::daily::require_daily_seatbelt()?;
+        if launch.daily_sandbox.is_none() {
+            return Err("the Home seat lock is missing from this start".into());
+        }
+        return Ok(());
+    }
     let canon = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     if launch.read_only
         && launch.readonly_sandbox.is_none()

@@ -38,6 +38,7 @@ impl Sessions {
         let read_only = prior_runs.iter().any(|id| self.launched_read_only(id))
             || (!prior_runs.is_empty()
                 && crate::ledger::Ledger::open(&self.home).seats_read_only(&prior_runs));
+        let inherited_folders = prior.map(|e| e.meta.folders.clone()).unwrap_or_default();
         Launch {
             home: self.home.clone(),
             settings: self.settings.clone(),
@@ -56,6 +57,9 @@ impl Sessions {
             checkout_key: None,
             worktree_keys: BTreeMap::new(),
             readonly_sandbox: None,
+            daily_sandbox: None,
+            grant_source_ids: prior_runs,
+            inherited_folders,
             ultracode: None,
             // v1a-09: a resumed conversation lives in the folder it ran in (a worktree), not the project's.
             folder: None,
@@ -222,15 +226,17 @@ impl Sessions {
         // Ticket 1002 lane 1: a Home seat, or a session a locked one started, runs only as a Claude start with the lock
         // `prepare` built; a path that skipped it is refused here, under the lock that starts.
         let claude = launch.start.kind == AgentKind::Claude;
-        if (launch.home_lock || (claude && crate::home_lock::in_home(&self.home, &launch.cwd)))
-            && !(claude
-                && launch.home_mode.is_some()
-                && crate::home_lock::locked(&launch.permission))
-        {
-            return Err(if claude {
+        let codex_or_acp = matches!(launch.start.kind, AgentKind::Codex | AgentKind::Acp);
+        let in_home = crate::home_lock::in_home(&self.home, &launch.cwd);
+        let has_lock =
+            (claude && launch.home_mode.is_some() && crate::home_lock::locked(&launch.permission))
+                || (codex_or_acp && launch.daily_sandbox.is_some());
+        if (launch.home_lock || ((claude || codex_or_acp) && in_home)) && !has_lock {
+            return Err(if claude || codex_or_acp {
                 "the Home seat lock is missing from this start".into()
             } else {
-                "a Home seat starts only Claude sessions (they carry its lock)".into()
+                "a Home seat starts only Claude, Codex, or ACP sessions (they carry its lock)"
+                    .into()
             });
         }
         let reach = self.derive_start_reach(launch, parent)?;
@@ -275,6 +281,7 @@ impl Sessions {
             launch.ultracode,
             launch.codex_asked.as_ref(),
             launch.readonly_sandbox.as_ref(),
+            launch.daily_sandbox.as_ref(),
         )?;
         session.read_only |= self.record_launch_flags(&session.id, launch);
         self.record_start_reach(&mut session, reach);
@@ -283,6 +290,7 @@ impl Sessions {
                 entry.checkout_key = Some(key.clone());
             }
             entry.readonly_sandbox = launch.readonly_sandbox.clone();
+            entry.daily_sandbox = launch.daily_sandbox.clone();
         }
         self.entry(&session.id)?.version_probe = launch.version_probe.take(); // V1A-89
         if launch.start.resume.is_some() {
@@ -614,7 +622,8 @@ pub(crate) fn probe_folder(path: &Path) -> std::io::Result<()> {
 impl Sessions {
     pub(crate) fn insert_test_entry(&mut self, meta: Session) {
         let id = meta.id.clone();
-        self.entries.insert(id, super::persist::loaded_entry(meta));
+        self.entries
+            .insert(id, super::persist::loaded_entry(&self.home, meta));
     }
 }
 

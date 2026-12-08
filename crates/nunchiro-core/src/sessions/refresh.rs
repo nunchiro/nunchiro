@@ -171,6 +171,7 @@ impl Sessions {
                     &entry.meta.id,
                     state == SessionState::Failed,
                 );
+                crate::sandbox::daily::remove_daily_profile(&self.home, &entry.meta.id);
                 changed = true;
                 continue;
             }
@@ -234,6 +235,7 @@ impl Sessions {
                 &entry.meta.id,
                 state == SessionState::Failed,
             );
+            crate::sandbox::daily::remove_daily_profile(&self.home, &entry.meta.id);
             changed = true;
         }
         for (id, bytes) in saves {
@@ -485,6 +487,9 @@ impl Sessions {
                     eprintln!("session {id}: ledger seat not moved: {e}");
                 }
                 for old in prior {
+                    if let Err(e) = remove_hooks(&self.home, &old) {
+                        eprintln!("old hook cleanup failed: {e}");
+                    }
                     self.entries.remove(&old);
                 }
                 changed = true;

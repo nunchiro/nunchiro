@@ -33,19 +33,23 @@ thread_local! {
 pub(crate) fn no_mcp_args(kind: AgentKind, config_dir: Option<&Path>) -> Vec<String> {
     match kind {
         AgentKind::Claude => vec!["--strict-mcp-config".into()],
-        AgentKind::Codex => {
-            #[cfg(test)]
-            let home = CODEX_HOME_IN_TEST.with_borrow(Clone::clone);
-            #[cfg(not(test))]
-            let home = None;
-            let home = home.or_else(|| crate::accounts::config_home(kind, config_dir));
-            codex_servers(home.as_deref())
-                .into_iter()
-                .flat_map(|name| ["-c".into(), format!("mcp_servers.{name}.enabled=false")])
-                .collect()
-        }
+        AgentKind::Codex => codex_user_mcp_names(config_dir)
+            .into_iter()
+            .flat_map(|name| ["-c".into(), format!("mcp_servers.{name}.enabled=false")])
+            .collect(),
         AgentKind::Shell | AgentKind::Acp => vec![],
     }
+}
+
+/// Returns MCP server names declared in the Codex `config.toml` that this seat reads
+/// (`config_dir` if set, else `$CODEX_HOME` or `~/.codex`).
+pub(crate) fn codex_user_mcp_names(config_dir: Option<&Path>) -> Vec<String> {
+    #[cfg(test)]
+    let home = CODEX_HOME_IN_TEST.with_borrow(Clone::clone);
+    #[cfg(not(test))]
+    let home = None;
+    let home = home.or_else(|| crate::accounts::config_home(AgentKind::Codex, config_dir));
+    codex_servers(home.as_deref())
 }
 
 /// An internal Codex start that states no permission (a seat the core staffs) asks as Claude's manual does: the Ask

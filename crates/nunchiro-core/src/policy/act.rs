@@ -83,7 +83,7 @@ fn act(
         Action::Forward => forward(registry, task, writer, rev),
         Action::CloseSeat => close_seats(registry, task),
         Action::Replace => replace(registry, home, task, writer),
-        Action::Failover => Ok(failover(registry, task, writer)),
+        Action::Failover => failover(registry, home, task, writer),
         Action::Judge => item_op(registry, task, "prove", String::new()).map(Did::Done),
     }
 }
@@ -180,6 +180,9 @@ fn say(registry: &Registry, home: &Path, task: &Task, line: &str) {
 
 /// U5: `task review`, unless a verdict exists at this revision or a reviewer seat still runs.
 fn review(registry: &Registry, task: &Task, rev: Option<&str>) -> Result<Did, String> {
+    if task.watch.breaker_open {
+        return Ok(Did::Skipped("start breaker is open".into()));
+    }
     if rev.is_some_and(|r| task.review.as_ref().is_some_and(|v| v.revision == r)) {
         return Ok(Did::Skipped("a verdict exists at this revision".into()));
     }
@@ -268,6 +271,8 @@ fn close_seats(registry: &Registry, task: &Task) -> Result<Did, String> {
                 || sessions.not_the_coordinator(&seat.session).is_err(),
             lead: lead.as_deref() == id,
             children: sessions.has_live_child(&seat.session),
+            // Never auto-close a writer while the item is still open / worktree unmerged (T3 / UO2 / UO4).
+            writer_open: seat.writes && task.closed.is_none(),
         };
         if !closable(&now) {
             continue;
@@ -291,11 +296,18 @@ pub(crate) struct SeatNow {
     pub coordinator: bool,
     pub lead: bool,
     pub children: bool,
+    pub writer_open: bool,
 }
 
 /// T3, pure: a seat closes only when it rests and nothing keeps it.
 pub(crate) fn closable(s: &SeatNow) -> bool {
-    s.resting && !s.keep_open && !s.dirty && !s.coordinator && !s.lead && !s.children
+    s.resting
+        && !s.keep_open
+        && !s.dirty
+        && !s.coordinator
+        && !s.lead
+        && !s.children
+        && !s.writer_open
 }
 
 /// A writer's tree has tracked changes, or git did not say (fail closed, T3).
@@ -303,17 +315,72 @@ pub(crate) fn tree_dirty(cwd: &Path) -> bool {
     gate::tree_state_bounded(cwd, super::run::GIT_WAIT).is_none_or(|(dirty, _)| dirty)
 }
 
-/// Quota: `agent failover` comes with the switch; until then the owner decides, with the reason.
-fn failover(registry: &Registry, task: &Task, writer: Option<&WriterView>) -> Did {
-    let name = writer.map_or("the writer", |w| w.name.as_str());
-    raise(
-        registry,
-        task,
-        &format!(
-            "{name} reached its usage limit; move it to another account or wait for the reset"
-        ),
-    );
-    Did::Done("the owner decides the failover".into())
+/// Quota (§2.6, §4.2): pick the next permitted account from owner-only `Place.failover` (skipping the writer's
+/// current exhausted account) and invoke the core failover path; if none is available, escalate to `needs_you`
+/// without retrying in a loop (`Did::Skipped` spends the episode).
+fn failover(
+    registry: &Registry,
+    home: &Path,
+    task: &Task,
+    writer: Option<&WriterView>,
+) -> Result<Did, String> {
+    let Some(w) = writer.filter(|w| w.live) else {
+        return Ok(Did::Skipped("the writer does not run".into()));
+    };
+    let place = crate::ledger::Ledger::open(home).place(&task.place);
+    let (kind, current_account, tried) = {
+        let mut sessions = registry
+            .lock()
+            .map_err(|_| "session registry unavailable".to_string())?;
+        let Ok(meta) = sessions.session_of(&w.session) else {
+            return Ok(Did::Skipped("the writer does not run".into()));
+        };
+        let tried = crate::sessions::failover::lineage_accounts(&sessions, task, &w.session);
+        (meta.kind, meta.account, tried)
+    };
+    let Some(agent) = crate::accounts::agent_of(kind) else {
+        raise(
+            registry,
+            task,
+            &format!(
+                "{} reached its usage limit; account failover is not supported for this agent",
+                w.name
+            ),
+        );
+        return Ok(Did::Skipped(
+            "account failover unsupported for this agent; raised for the owner".into(),
+        ));
+    };
+    let Some(next_account) = crate::sessions::failover::next_failover_account(
+        home,
+        agent,
+        current_account.as_deref(),
+        &place.failover,
+        &tried,
+    ) else {
+        raise(
+            registry,
+            task,
+            &format!(
+                "{} reached its usage limit and no permitted failover account is available; move it to another account or wait for the reset",
+                w.name
+            ),
+        );
+        return Ok(Did::Skipped(
+            "no permitted failover account available; raised for the owner".into(),
+        ));
+    };
+    match crate::sessions::failover::run_policy(registry, &task.place, &w.session, &next_account) {
+        Ok(crate::api::Reply::Started { session }) => Ok(Did::Done(format!(
+            "failed over {} to account {next_account} as {}",
+            w.name, session.id
+        ))),
+        Ok(_) => Ok(Did::Done(format!(
+            "failed over {} to account {next_account}",
+            w.name
+        ))),
+        Err(e) => Err(e),
+    }
 }
 
 /// U6 step 1: `agent stop` of the stalled writer, its identity kept on the item for the proof (`Task.replacing`).
@@ -323,6 +390,9 @@ fn replace(
     task: &Task,
     writer: Option<&WriterView>,
 ) -> Result<Did, String> {
+    if task.watch.breaker_open {
+        return Ok(Did::Skipped("start breaker is open".into()));
+    }
     let Some(w) = writer.filter(|w| w.live) else {
         return Ok(Did::Skipped("the writer does not run".into()));
     };
@@ -445,14 +515,25 @@ pub(crate) fn replace_follow_ups(registry: &Registry, home: &Path, now: u64) {
             FollowUp::Wait => continue,
             FollowUp::Drop(why) if why.is_empty() => continue,
             FollowUp::Drop(why) => why,
-            FollowUp::Start => match start_follows(registry, home, &task, &p) {
-                Ok(id) => format!("{} replaced {} (follows it)", id, p.name),
-                Err(e) => {
-                    let why = format!("the replacement of {} did not start: {e}", p.name);
+            FollowUp::Start => {
+                if task.watch.breaker_open {
+                    let why = crate::ledger::breaker::open_refusal(&task.id);
                     raise(registry, &task, &why);
                     why
+                } else {
+                    match start_follows(registry, home, &task, &p) {
+                        Ok(id) => format!("{} replaced {} (follows it)", id, p.name),
+                        Err(e) => {
+                            if crate::ledger::breaker::is_breaker_launch_failure(&e) {
+                                let _ = ledger.record_breaker_failure(&task.id, &p.old, None);
+                            }
+                            let why = format!("the replacement of {} did not start: {e}", p.name);
+                            raise(registry, &task, &why);
+                            why
+                        }
+                    }
                 }
-            },
+            }
             FollowUp::Escalate(why) => {
                 raise(registry, &task, &why);
                 why
@@ -584,10 +665,17 @@ fn start_follows_locked(
                 && t.custody.holder != crate::ledger::CustodyHolder::Owner
         })
         .ok_or_else(|| format!("no open task {}", task.id))?;
+    if cur.watch.breaker_open {
+        return Err(crate::ledger::breaker::open_refusal(&cur.id));
+    }
+    if let Some(lead) = spec.lead {
+        sessions.check_depth(lead)?;
+    }
     sessions.check_launch_checkout(
         &all,
         prepared,
         Some(&(cur.clone(), prepared.cwd.clone())),
+        None,
         None,
     )?;
     let live = |s: &str| sessions.seat_now(s).live;

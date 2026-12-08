@@ -528,13 +528,34 @@ pub(crate) fn spawn(
                     continue;
                 }
                 last = now;
-                if let Err(e) = pass(&registry, &home, &mut beats, now) {
-                    eprintln!("auto-advance: {e}");
+                let kernel = registry
+                    .lock()
+                    .ok()
+                    .map(|s| {
+                        crate::liveness::shadow::mode(
+                            s.feature::<String>(crate::liveness::shadow::FEATURE)
+                                .as_deref(),
+                        )
+                    })
+                    .unwrap_or(crate::liveness::shadow::Mode::Live);
+                match kernel {
+                    // ORCH-2 O2-10 (Phase 2 switch): liveness.rs runs live; advance.rs Part A, heartbeat and Resend
+                    // are off, and policy drives classic places too.
+                    crate::liveness::shadow::Mode::Live => {
+                        crate::liveness::live::pass_in_mode(&registry, &home, kernel, now);
+                    }
+                    // Phase 2 rollback: orch.kernel = "shadow" re-enables advance.rs beside shadow logging.
+                    crate::liveness::shadow::Mode::Shadow => {
+                        if let Err(e) = pass(&registry, &home, &mut beats, now) {
+                            eprintln!("auto-advance: {e}");
+                        }
+                        crate::liveness::shadow::pass_in_mode(&registry, &home, kernel, now);
+                    }
+                    // orch.kernel = "off": liveness watch and policy pass disabled.
+                    crate::liveness::shadow::Mode::Off => {}
                 }
-                // ORCH-2 O2-05 (Phase 0b): the item watch beside this pass, journalling `would_alert` only.
-                crate::liveness::shadow::pass(&registry, &home, now);
-                // ORCH-2 O2-09: the places a policy drives (unattended, or the owner's own rows), and U3.
-                crate::policy::run::pass(&registry, &home, now);
+                // ORCH-2 O2-09 / O2-10: policy pass using the same mode read for this tick.
+                crate::policy::run::pass_in_mode(&registry, &home, kernel, now);
                 // Not part of auto-advance: a lead hears what a landing freed in every place (typed into its box where
                 // auto-advance is on, in the room elsewhere).
                 release(&registry, &home);
@@ -550,12 +571,12 @@ fn watched(ledger: &Ledger) -> Result<Vec<Task>, String> {
         .filter(|t| t.closed.is_none() && t.lead.is_some())
         .collect();
     let places: BTreeSet<PathBuf> = tasks.iter().map(|t| t.place.clone()).collect();
-    // A place a policy drives (`policy::drives`) is the policy pass's, never this module's too.
+    // In shadow rollback mode, a place policy drives in shadow (`unattended` or custom rows) is policy's alone.
     let auto: BTreeSet<PathBuf> = places
         .into_iter()
         .filter(|p| {
             let rules = ledger.place(p);
-            rules.auto && !crate::policy::drives(&rules)
+            rules.auto && !crate::policy::drives_in_shadow(&rules)
         })
         .collect();
     Ok(tasks

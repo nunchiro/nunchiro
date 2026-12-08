@@ -421,6 +421,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
 /// `agent reply --help` failed with "unknown option --help", so it took its own working reply for a failure too and
 /// answered by typing into the worker's terminal instead).
 pub const USAGE: &str = "nunchiro agent start <name> --kind claude|codex --project <dir> [--worktree] [--item <id>|new:\"<outcome>\"] [--read-only] [--preset <name>] [--follows <session>] [--keep-open] [--prompt \"<text>\"] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]
+nunchiro agent failover <seat> [--account <label>] [--model <m>]
 nunchiro agent prompt <agent> <text> [--wait] [--until done|idle|blocked]... [--timeout <ms>]
 nunchiro agent send <agent> <text> [--wait] [--until ...] [--timeout <ms>]   (types the text into the agent's terminal)
 nunchiro agent wait <agent> --until working|done|idle|blocked|failed|exited [--timeout <ms>]
@@ -491,6 +492,7 @@ fn verb(home: &Path, args: &[String]) -> Result<(), String> {
             "usage: agent start <name> --kind claude|codex --project <dir> [options]; \"{name}\" is an option, not a name"
         )),
         ["start", name, tail @ ..] => start_agent(home, name, tail),
+        ["failover", name, tail @ ..] => failover_agent(home, name, tail),
         ["get", name, "--json"] => output(&resolve(home, name)?),
         // V2.5-30: the core decides who "mine" is (the token's or the peer-checked session); no option names it.
         ["list", flags @ ..] => {
@@ -847,6 +849,52 @@ fn start_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
+fn failover_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
+    if name.starts_with('-') {
+        return Err(format!(
+            "usage: agent failover <seat> [--account <label>] [--model <m>]; \"{name}\" is an option, not a seat"
+        ));
+    }
+    let (mut account, mut model) = (None, None);
+    let mut i = 0;
+    while i < tail.len() {
+        let flag = tail[i];
+        i += 1;
+        let val = *tail
+            .get(i)
+            .ok_or_else(|| format!("missing value for {flag}"))?;
+        match flag {
+            "--account" => account = Some(val.to_string()),
+            "--model" => model = Some(val.to_string()),
+            _ => return Err(format!("unknown failover option {flag}")),
+        }
+        i += 1;
+    }
+    let call_failover = |id: String| {
+        super::call(
+            home,
+            Request::AgentFailover {
+                id,
+                account: account.clone(),
+                model: model.clone(),
+            },
+        )
+    };
+    let reply = if can_direct_id(name) {
+        match call_failover(name.into()) {
+            Err(e) if e == "session not found" => call_failover(resolve(home, name)?.id)?,
+            other => other?,
+        }
+    } else {
+        call_failover(resolve(home, name)?.id)?
+    };
+    println!(
+        "{}",
+        serde_json::to_string(&reply).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
 fn resolve_start_item(
     home: &Path,
     spec: Option<&str>,
@@ -998,6 +1046,26 @@ mod tests {
         assert_eq!(
             ended(&flagged).as_deref(),
             Some("agent_ended: s1 is Resumable, not running")
+        );
+    }
+
+    #[test]
+    fn failover_agent_rejects_option_as_seat_and_unknown_flag() {
+        let home = Path::new("/tmp/ns-o210-cli-unused");
+        assert!(
+            failover_agent(home, "--account", &[])
+                .unwrap_err()
+                .contains("is an option, not a seat")
+        );
+        assert!(
+            failover_agent(home, "w1", &["--bogus", "x"])
+                .unwrap_err()
+                .contains("unknown failover option")
+        );
+        assert!(
+            failover_agent(home, "w1", &["--account"])
+                .unwrap_err()
+                .contains("missing value for --account")
         );
     }
 }

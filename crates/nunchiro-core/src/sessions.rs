@@ -38,6 +38,7 @@ mod close;
 mod codex_config;
 mod deliver;
 mod digest; // lead structure m5 F3: the Digest's inputs and switches
+pub(crate) mod failover; // ORCH-2 §2.6: agent failover (account carry / model switch)
 mod folders; // the Assistant's folders, given in the owner's message
 mod handoff;
 mod home;
@@ -63,24 +64,13 @@ mod spawn;
 mod start;
 mod unattended; // ORCH-2 U3 and the policy pass's registry reads
 mod worktrees;
-pub(crate) use answer::*;
-use close::*;
-use codex_config::*;
-pub(crate) use deliver::*;
-pub(crate) use launch::*;
-pub(crate) use machines::*;
-pub(crate) use model_mode::*;
-pub(crate) use observe::*;
-use persist::*;
-use program::*;
-pub(crate) use read::*;
-use refresh::*;
-use screen::*;
-use send::*;
-use settings::*;
-pub(crate) use spawn::*;
-pub(crate) use start::*;
-pub(crate) use worktrees::*;
+pub(crate) use {
+    answer::*, deliver::*, launch::*, machines::*, model_mode::*, observe::*, read::*, spawn::*,
+    start::*, worktrees::*,
+};
+use {
+    close::*, codex_config::*, persist::*, program::*, refresh::*, screen::*, send::*, settings::*,
+};
 
 #[derive(Clone, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
@@ -289,6 +279,9 @@ pub struct Sessions {
     delivery_inflight: BTreeMap<String, u64>,
     // Ticket 159: per worker, the (state, turn) wakes already sent or dropped (in memory, like `grants`).
     wakes: BTreeMap<String, std::collections::BTreeSet<(wake::Reached, u64)>>,
+    /// ORCH-2 K7: breaker turn/crash dedup maps (zero steady-state ledger reads).
+    breaker_turn_seen: BTreeMap<String, u64>,
+    breaker_crash_seen: std::collections::BTreeSet<String>,
     room: room::State, // ticket 571
     // v1a-15: per session, the submit send whose pasted text is written and whose Enter a later tick writes.
     pending_enter: BTreeMap<String, PendingEnter>,
@@ -713,6 +706,7 @@ impl Sessions {
                 })
             }
             Request::AgentRead { id, source, lines } => self.agent_read(&id, &source, lines),
+            Request::AgentFailover { .. } => Err("agent failover requires socket dispatch".into()),
             Request::CancelSend { id, send } => {
                 let row = self
                     .entry(&id)?

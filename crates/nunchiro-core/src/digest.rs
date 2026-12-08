@@ -250,6 +250,31 @@ fn task_lines(t: &Task, since: u64, counts: &mut Counts, lines: &mut Vec<Line>) 
         let (text, detail) = crate::folder_trust::digest(&t.title, agent);
         lines.push(line(*at, "reviews", text, Some(detail)));
     }
+    // ORCH-2 §2.5 (O2-10): A3 stall escalation and Held(Unknown) > 5 min write Digest lines, never owner cards.
+    for ev in t.history.iter().filter(|h| h.at >= since) {
+        match ev.kind.as_str() {
+            "watch_digest" => {
+                counts.wrong += 1;
+                let mut l = line(
+                    ev.at,
+                    "stalls",
+                    format!("Task {} needs attention: {}", t.id, t.title),
+                    Some(ev.note.clone()),
+                );
+                l.wrong = true;
+                lines.push(l);
+            }
+            "hold_digest" => {
+                lines.push(line(
+                    ev.at,
+                    "notes",
+                    format!("Delivery held on task {}: {}", t.id, t.title),
+                    Some(ev.note.clone()),
+                ));
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The page for what happened since `since` (unix ms). Pure, so it is tested with no core.

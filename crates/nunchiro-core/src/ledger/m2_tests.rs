@@ -272,6 +272,7 @@ fn populated_m2_stored() -> Stored {
         alerts: 1,
         breaker: 2,
         breaker_open: false,
+        ..Watch::default()
     };
     task.column = Some("review".into());
     task.pin = Some(Pin {

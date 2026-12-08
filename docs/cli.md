@@ -336,6 +336,9 @@ starts again. When the first start failed, a retry starts again. `session start`
 already follows one keeps it. A seat still running (or of unknown state) is refused, so a retry never hides a live
 worker from `task done`.
 
+### `nunchiro agent failover <seat> [--account <label>] [--model <m>]`
+Continues `<seat>`'s conversation on another permitted account (Claude conversation carry or Codex account switch in the same checkout) or switches its model in place (`--model <m>`). Inside a session, allowed accounts are restricted to the caller's own account, the place account, or the owner's `failover` list on the place; any other account is refused, and when no permitted failover account is available the item is marked for the owner. Switching to another account preserves the seat's lineage (`follows`) and resets an open 3-strike start breaker on the item.
+
 ### `nunchiro agent prompt <agent> <text> [--wait] [--until done|idle|blocked]... [--timeout <ms>]`
 Sends `<text>` and presses Enter. Without `--wait` it returns the delivery. With `--wait` it returns the agent's
 state once any `--until` state is reached (default `done`; `idle` also matches `done`; default timeout 300000 ms).

@@ -254,6 +254,15 @@ impl Sessions {
         if let Err(error) = &tree {
             eprintln!("{error}");
         }
+        let breaker_turn_seen: BTreeMap<String, u64> = entries
+            .keys()
+            .map(|id| (id.clone(), queue.attention(id).completion_seq))
+            .collect();
+        let breaker_crash_seen: std::collections::BTreeSet<String> = entries
+            .values()
+            .filter(|e| e.meta.state == SessionState::Failed || e.meta.problem.is_some())
+            .map(|e| e.meta.id.clone())
+            .collect();
         let mut sessions = Self {
             // v1a-06
             remote: crate::machines::State::default(),
@@ -275,6 +284,8 @@ impl Sessions {
             check_ins: vec![],
             delivery_inflight: BTreeMap::new(),
             wakes: BTreeMap::new(),
+            breaker_turn_seen,
+            breaker_crash_seen,
             room: room::State::default(),
             folder_grants: BTreeMap::new(),
             pending_enter: BTreeMap::new(),                // v1a-15

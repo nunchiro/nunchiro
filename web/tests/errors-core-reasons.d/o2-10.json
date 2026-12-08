@@ -1,0 +1,17 @@
+{
+  "skipped: item state changed before alert": "internal: a liveness live-watch TOCTOU recheck logged to the core log only; no window request calls it",
+  "skipped: seat moved or held before alert": "internal: a liveness live-watch TOCTOU recheck logged to the core log only; no window request calls it",
+  "failover launch missing": "internal: impossible invariant guard inside sessions/failover.rs after build_plan returns Account; never returned to the window",
+  "failover runs on the session's own machine": "cli: only nunchiro agent failover or policy failover invokes AgentFailover; the window never sends this op",
+  "account failover is supported for Claude and Codex sessions": "cli: only nunchiro agent failover or policy failover invokes AgentFailover; the window never sends this op",
+  "failover_no_account: no permitted failover account is available; add failover accounts as owner or pass --model <m>": "cli: only nunchiro agent failover or policy failover invokes AgentFailover; the window never sends this op",
+  "failover_same_account: seat is already on that account": "cli: only nunchiro agent failover or policy failover invokes AgentFailover; the window never sends this op",
+  "owner holds custody of this task": "agent: only a session or policy caller invoking AgentFailover hits the owner-custody guard; the owner is never refused",
+  "failover_account_denied: account is not in place failover list": "agent: only the policy failover path hits this K2/K3 account allowlist guard; the window never sends AgentFailover",
+  "failover_account_denied: account is not permitted (allowed: caller's own, place account, or place failover list)": "agent: only a session caller invoking nunchiro agent failover hits this K2/K3 allowlist guard; the window never sends AgentFailover",
+  "seat folder is gone; cannot fail over": "cli: only nunchiro agent failover or policy failover invokes AgentFailover; the window never sends this op",
+  "seat changed before failover could commit; retry": "cli: only nunchiro agent failover or policy failover invokes AgentFailover; the window never sends this op",
+  "agent failover requires socket dispatch": "guard: Sessions::handle fallback when AgentFailover bypasses server socket dispatch; no window request sends it",
+  "caller session is no longer running": "agent: only a session caller invoking nunchiro agent failover hits the lock-#2/#3 liveness recheck; the window never sends AgentFailover",
+  "this session's launch arguments are not on record; cannot fail over": "cli: only nunchiro agent failover or policy failover invokes AgentFailover when a session lacks recorded launch arguments; the window never sends this op"
+}

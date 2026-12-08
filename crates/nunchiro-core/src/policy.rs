@@ -16,6 +16,8 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 mod act; // the six actions, as `policy:<place>`
+#[cfg(test)]
+pub(crate) use act::{SeatNow, closable};
 pub mod fence; // U7: outside text enters a prompt fenced, as information
 pub mod gate; // U2 settle gate, U3 tool-permission deny
 pub mod run; // the core's pass over the places a policy drives
@@ -205,10 +207,36 @@ pub fn rules(place: &Place) -> Vec<Rule> {
     bundle(Profile::of(place))
 }
 
-/// Whether the policy pass (`run.rs`) acts at this place in this phase. `classic` is today's auto-advance as data:
-/// `advance.rs` still runs it until the switch, so the pass leaves a classic place with its bundle alone. The owner's
-/// own rows, or the unattended profile, are the pass's; `advance.rs` then leaves the place alone.
+/// Phase 2 (O2-10) live policy rows: preserves pre-O2-11 `classic` behavior for fresh places
+/// (`profile: None`, `auto: true`, `way` in `team`/`strict` or `review_paths` set) while Phase 3 (O2-11)
+/// flips new places to `interactive` by default.
+pub fn live_rules(place: &Place) -> Vec<Rule> {
+    if !place.auto {
+        return vec![];
+    }
+    if !place.policy.is_empty() {
+        return place.policy.clone();
+    }
+    match place.profile.as_deref() {
+        Some(_) => bundle(Profile::of(place)),
+        None if matches!(place.way.as_str(), "team" | "strict")
+            || !place.review_paths.is_empty() =>
+        {
+            bundle(Profile::Classic)
+        }
+        None => vec![],
+    }
+}
+
+/// Whether the policy pass (`run.rs`) acts at this place in live mode (O2-10 switch): every place with active rules,
+/// including `classic` (which replaces `advance.rs` Part B), `unattended`, and explicit `[[policy]]` rows.
 pub fn drives(place: &Place) -> bool {
+    !rules(place).is_empty()
+}
+
+/// Whether the policy pass acts at this place under `orch.kernel = "shadow"` rollback (leaving `classic` with its
+/// bundle to `advance.rs`), and whether U2's dirty-tree settle gate applies (not legacy `REPORT.md` `classic` places).
+pub fn drives_in_shadow(place: &Place) -> bool {
     !rules(place).is_empty()
         && (Profile::of(place) == Profile::Unattended || !place.policy.is_empty())
 }

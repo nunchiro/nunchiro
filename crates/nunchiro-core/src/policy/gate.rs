@@ -98,9 +98,8 @@ pub(crate) fn on_stop(
     })?;
     let writes = task.seats.iter().any(|s| s.session == me && s.writes);
     let place = ledger.place(&task.place);
-    // SF-1: a place `advance.rs` still runs (`classic` with its bundle) is not the gate's: its writer ends its turn
-    // with REPORT.md, and no clean turn end would follow a block.
-    if !super::drives(&place) {
+    // SF-1: a `classic` place with its bundle uses REPORT.md, not U2's dirty-tree Stop block.
+    if !super::drives_in_shadow(&place) {
         return None;
     }
     let rules = super::rules(&place);

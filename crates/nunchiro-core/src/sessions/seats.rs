@@ -580,6 +580,33 @@ impl Sessions {
             cwd: e.meta.cwd.clone(),
         }
     }
+    /// ORCH-2 §2.4, §2.5 (O2-10): exact live seat facts for `liveness::live`, including direct hold cause and quota.
+    pub(crate) fn live_seat_facts(&self, id: &str) -> crate::liveness::live::LiveSeat {
+        let Some(e) = self.entries.get(id) else {
+            return Default::default();
+        };
+        let s = self.snapshot_session(&e.meta);
+        let dialog = s.pending.iter().any(|p| p.kind == queue::Kind::Dialog);
+        crate::liveness::live::LiveSeat {
+            name: e.meta.label.clone(),
+            live: e.agent_live(),
+            working: s.attention.working,
+            waits: s.attention.asking
+                || s.attention.mac_wait.is_some()
+                || crate::delivery::blocked(&s.pending),
+            dialog,
+            composer_draft: self.box_edited(id),
+            quota: self.quota_until(id).is_some(),
+            last: s.attention.last_activity,
+            queued: e
+                .meta
+                .send_queue
+                .iter()
+                .filter(|r| r.status == "queued" && !self.core_rows.contains(&r.id))
+                .min_by_key(|r| r.at)
+                .map(|r| (r.id.clone(), r.at)),
+        }
+    }
     /// Ticket 1081 (security look 2): the one check an auto-advance line passes, before it is written now and again
     /// before its queued row is written. The line is the core's, sent under no seat's or token's identity, so it goes
     /// only to a live session that is a seat (or the lead's seat, a Lead bot's or the coordinator session) of an open task, in a place that still exists with

@@ -681,14 +681,25 @@ fn op_resume(
 ) -> crate::api::Response {
     let task = resolve_item(ledger, who, &ask.id, false)?;
     require_open_participant(&task, who, "resume it")?;
+    let is_owner = who.session.is_none();
+    let mut breaker_cleared = false;
     let updated = ledger.change_task_with_wakes(&task.id, |t, _| {
-        if t.wait.take().is_none() {
+        let mut changed = t.wait.take().is_some();
+        // K7 (§2.3): owner explicit resume also resets an open start breaker and clears its ask.
+        if is_owner && super::breaker::reset(t) {
+            changed = true;
+            breaker_cleared = true;
+        }
+        if !changed {
             return Ok(false);
         }
         t.updated = now;
         t.bump_seq();
         Ok(true)
     })?;
+    if breaker_cleared && let Ok(mut sessions) = registry.lock() {
+        let _ = sessions.retire_item_ask(&updated.id);
+    }
     reply_task(registry, home, updated)
 }
 
@@ -757,6 +768,9 @@ fn op_answer(
             ));
         }
         let open = t.ask.take().unwrap();
+        if open.id.starts_with("breaker-") {
+            super::breaker::reset(t);
+        }
         t.updated = now;
         t.bump_seq();
         if let Some(to) = answer_wake_to(&open.by, lead.as_ref()) {
@@ -1157,6 +1171,9 @@ pub(crate) fn answer_item_ask(
             && open.id == ask_id
         {
             let open = t.ask.take().unwrap();
+            if open.id.starts_with("breaker-") {
+                super::breaker::reset(t);
+            }
             t.updated = now;
             t.bump_seq();
             if let Some(to) = answer_wake_to(&open.by, lead.as_ref()) {

@@ -1337,9 +1337,11 @@ fn connection(
             drop(sessions);
             return crate::sessions::locate::serve(registry, from, to);
         }
-        if caller.is_none() && matches!(env.request, Request::SwitchModel { .. }) {
+        if matches!(env.request, Request::AgentFailover { .. })
+            || (caller.is_none() && matches!(env.request, Request::SwitchModel { .. }))
+        {
             drop(sessions);
-            return crate::sessions::switch_model(registry, env.request); // Q9 en-b-J7-2
+            return crate::sessions::failover::dispatch(registry, caller.as_ref(), env.request);
         }
         if let Request::ForgetMachine { alias } = env.request {
             drop(sessions);

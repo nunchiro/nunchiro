@@ -12,6 +12,7 @@ use package::Packages;
 use std::path::{Path, PathBuf};
 // Ticket 1162: the request side and the staffing moved out; each child says its own in one `//!` line.
 mod after;
+pub mod breaker;
 mod checkout; // which branch a project's checkout is on, and whether it is the default one
 pub mod close;
 mod coordinate;
@@ -1001,7 +1002,7 @@ impl Ledger {
         })
     }
 
-    /// A resumed run has a new session id: the seat follows it.
+    /// A resumed run has a new session id: the seat follows it in place (recording `follows` on the seat).
     /// The resumed run `next` takes the seats of `prior`; a resume not launched read-only makes its seat a writer.
     pub fn reseat(&self, prior: &[String], next: &str, read_only: bool) -> Result<(), String> {
         if prior.is_empty()
@@ -1015,7 +1016,10 @@ impl Ledger {
         self.change(|s| {
             for seat in s.tasks.iter_mut().flat_map(|t| t.seats.iter_mut()) {
                 if prior.contains(&seat.session) {
-                    seat.session = next.into();
+                    let old = std::mem::replace(&mut seat.session, next.into());
+                    if seat.follows.is_none() && old != next {
+                        seat.follows = Some(old);
+                    }
                     seat.writes |= !read_only;
                 }
             }
@@ -1025,6 +1029,102 @@ impl Ledger {
                 }
             }
             Ok(((), true))
+        })
+    }
+
+    /// Atomically moves the failover seat lineage from `prior` to `next` (recording `follows: Some(old_seat_id)` so
+    /// `links::workers` keeps one collapsed worker lineage), and when `reset_breaker` is true (failover to another
+    /// account, §2.3), resets `task.watch.breaker` and `breaker_open`.
+    pub fn reseat_failover(
+        &self,
+        prior: &[String],
+        next: &str,
+        read_only: bool,
+        reset_breaker: bool,
+        is_owner: bool,
+        live: &dyn Fn(&str) -> bool,
+    ) -> Result<bool, String> {
+        if prior.is_empty()
+            || self.list()?.iter().all(|t| {
+                t.seats
+                    .iter()
+                    .all(|s| !prior.contains(&s.session) && s.session != next)
+            })
+        {
+            return Ok(false);
+        }
+        let now = crate::queue::now_ms();
+        self.change(|s| {
+            let mut changed = false;
+            let mut breaker_reset = false;
+            for task in &mut s.tasks {
+                let matched_next = task.seats.iter().any(|seat| seat.session == next);
+                let prev = task
+                    .seats
+                    .iter()
+                    .rev()
+                    .find(|seat| prior.contains(&seat.session))
+                    .cloned();
+                if !matched_next && prev.is_none() {
+                    continue;
+                }
+                if let Some(existing) = task.seats.iter_mut().find(|seat| seat.session == next) {
+                    if existing.follows.is_none()
+                        && let Some(p) = prev.as_ref().filter(|p| p.session != next)
+                    {
+                        existing.follows = Some(p.session.clone());
+                        changed = true;
+                    }
+                    if !read_only && !existing.writes {
+                        existing.writes = true;
+                        changed = true;
+                    }
+                } else if let Some(prev) = prev {
+                    let mut moved = prev.clone();
+                    moved.session = next.into();
+                    moved.writes |= !read_only;
+                    moved.follows = Some(prev.session.clone());
+                    moved.at = now.max(prev.at.saturating_add(1));
+                    if task.seats.len() >= SEATS_KEPT {
+                        let Some(evict) = task
+                            .seats
+                            .iter()
+                            .position(|seat| {
+                                !live(&seat.session)
+                                    && !prior.contains(&seat.session)
+                                    && seat.session != next
+                            })
+                            .or_else(|| {
+                                task.seats
+                                    .iter()
+                                    .position(|seat| !live(&seat.session) && seat.session != next)
+                            })
+                        else {
+                            return Err(format!(
+                                "task {} already has {} running seats",
+                                task.id, SEATS_KEPT
+                            ));
+                        };
+                        task.seats.remove(evict);
+                    }
+                    task.seats.push(moved);
+                    task.updated = now;
+                    task.bump_seq();
+                    changed = true;
+                }
+                for told in &mut task.told {
+                    if prior.contains(&told.session) {
+                        told.session = next.into();
+                        changed = true;
+                    }
+                }
+                let root = breaker::seat_lineage_root(task, next);
+                if reset_breaker && breaker::reset_by_failover(task, &root, is_owner)? {
+                    changed = true;
+                    breaker_reset = true;
+                }
+            }
+            Ok((breaker_reset, changed))
         })
     }
 

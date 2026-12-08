@@ -268,7 +268,92 @@ impl Sessions {
             self.unsaved
                 .store(true, std::sync::atomic::Ordering::SeqCst);
         }
+        self.sync_breaker();
         Ok(())
+    }
+
+    /// ORCH-2 K7 (O2-10): reports newly crashed zero-turn seats and newly completed turns to the 3-strike start
+    /// breaker. Only touches the ledger on actual state transitions (zero I/O in steady state).
+    pub(crate) fn sync_breaker(&mut self) {
+        let mut crashed = vec![];
+        let mut turned = vec![];
+        for (id, entry) in &self.entries {
+            let seq = self.queue.attention(id).completion_seq;
+            let seen_seq = self.breaker_turn_seen.get(id).copied().unwrap_or(0);
+            if seq > seen_seq {
+                self.breaker_turn_seen.insert(id.clone(), seq);
+                turned.push(id.clone());
+            }
+            let failed = entry.meta.state == SessionState::Failed
+                || (entry.agent_ended && entry.meta.problem.is_some());
+            if failed && seq == 0 && !self.breaker_crash_seen.contains(id) {
+                crashed.push(id.clone());
+            }
+        }
+        if crashed.is_empty() && turned.is_empty() {
+            return;
+        }
+        let ledger = crate::ledger::Ledger::open(&self.home);
+        for id in turned {
+            let _ = ledger.record_breaker_turn(&id);
+        }
+        let now = queue::now_ms();
+        for id in crashed {
+            if let Ok((matched, opened)) = ledger.record_breaker_seat_crash_matched(&id) {
+                let stale_unseated = !matched
+                    && self
+                        .entries
+                        .get(&id)
+                        .and_then(|e| e.meta.started_at)
+                        .is_some_and(|at| now.saturating_sub(at) >= 60_000);
+                if matched || stale_unseated {
+                    self.breaker_crash_seen.insert(id.clone());
+                }
+                if let Some(task) = opened {
+                    self.raise_breaker_card(&ledger, &task, &id);
+                }
+            }
+        }
+    }
+
+    fn raise_breaker_card(
+        &mut self,
+        ledger: &crate::ledger::Ledger,
+        task: &crate::ledger::Task,
+        seat_id: &str,
+    ) {
+        if task.ask.is_some() {
+            return;
+        }
+        let now = queue::now_ms();
+        let Ok(ask_id) = store::new_id() else {
+            return;
+        };
+        let text = format!(
+            "Start breaker open on task {} after {} consecutive start failures without a completed turn. \
+             Reset as owner (`nunchiro task resume {}`) or run `nunchiro agent failover {} --account <label>`.",
+            task.id,
+            crate::ledger::breaker::BREAKER_STRIKES,
+            task.id,
+            seat_id
+        );
+        let Ok(item_ask) =
+            crate::ledger::Ask::new(format!("breaker-{ask_id}"), &text, vec![], "core", now)
+        else {
+            return;
+        };
+        if let Ok(updated) = ledger.change_task_with_wakes(&task.id, |t, _| {
+            if t.ask.is_some() || t.closed.is_some() {
+                return Ok(false);
+            }
+            t.set_ask(item_ask.clone())?;
+            t.updated = now;
+            Ok(true)
+        }) && let Some(saved) = &updated.ask
+        {
+            let _ = self.ask_item("core", &updated, saved);
+            crate::events::tasks(&updated.place);
+        }
     }
 }
 /// V2-1b: the state a session takes when its run ended without an exit of its own (a stop, a holder that died).

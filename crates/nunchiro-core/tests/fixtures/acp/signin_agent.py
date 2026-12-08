@@ -13,10 +13,11 @@ Usage: signin_agent.py STATE [mode ...]. STATE exists: signed in. `STATE.log` ge
   callback        `authenticate` listens on 127.0.0.1 and hands out Google's link for that port both ways; a GET with
                   state `st4te` finishes it (`STATE.get` gets every request line); with `refuse-get` every GET is a 500
   env             `STATE.env` gets this run's variables, one `NAME=value` a line
+  slow-start:SEC  sleep SEC seconds before writing `STATE.pid` or reading stdin
+  close-before-init exit without answering `initialize`
 Methods google, apikey and term-login are Antigravity's `oauth-personal`, `gemini-api-key` and `terminal-login`.
 A run whose arguments hold `login` is the terminal method: it signs in and exits.
 """
-import http.server
 import json
 import os
 import shlex
@@ -38,6 +39,9 @@ METHODS = {
 }
 GOOGLE = ("https://accounts.google.com/o/oauth2/v2/auth?response_type=code&client_id=c&redirect_uri="
           "http%3A%2F%2F127.0.0.1%3A{}%2F&scope=openid&state=st4te&code_challenge=x&code_challenge_method=S256")
+for m in MODES:
+    if m.startswith("slow-start:"):
+        time.sleep(float(m[len("slow-start:"):]))
 with open(STATE + ".argv", "w") as argv:
     argv.write(" ".join(sys.argv[2:]))
 with open(STATE + ".pid", "w") as pid:
@@ -83,6 +87,8 @@ def stderr_link(url):
 
 
 def listen(rid):
+    import http.server
+
     class Redirect(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             with open(STATE + ".get", "a") as got:
@@ -113,6 +119,8 @@ for line in sys.stdin:
         else:
             send({"id": pending, "error": {"code": -32000, "message": "the link was declined"}})
     elif method == "initialize":
+        if "close-before-init" in MODES:
+            os._exit(0)
         listed = (mode("methods:") or "").split(",")
         caps = {"auth": {"logout": {}}} if "logout" in MODES else {}
         send({"id": rid, "result": {"protocolVersion": 1, "agentCapabilities": caps,

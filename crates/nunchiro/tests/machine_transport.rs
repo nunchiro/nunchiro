@@ -1037,6 +1037,97 @@ fn owner_remote_serve_restart_leaves_local_core_running() {
     );
 }
 
+fn slow_codex_wrapper(dir: &std::path::Path, marker: Option<&std::path::Path>) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let mark = marker
+        .map(|m| format!("touch '{}'; ", m.display()))
+        .unwrap_or_default();
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = app-server ]; then {mark}sleep 7; fi\nexec '{}/tests/fixtures/agent-cli/codex' \"$@\"\n",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let wrapper = dir.join("codex");
+    fs::write(&wrapper, script).unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+    format!(
+        "{}:{}/tests/fixtures/agent-cli:{}",
+        dir.display(),
+        env!("CARGO_MANIFEST_DIR"),
+        std::env::var("PATH").unwrap()
+    )
+}
+
+#[test]
+fn a_remote_codex_start_past_six_seconds_is_answered_and_leaves_one_seat() {
+    let dir = home::short("slow-codex");
+    let path = slow_codex_wrapper(&dir, None);
+    let p = Pair::remote_env(&[("PATH", &path)]);
+    let reply = p.call(
+        None,
+        json!({"op":"start","session":{"kind":"codex","project":p.project,"label":"codex"}}),
+    );
+    let _ = fs::remove_dir_all(&dir);
+    let session = reply.unwrap_or_else(|e| panic!("codex: {e}"))["session"].clone();
+    assert_eq!(session["machine"], "other");
+    let rows = p.remote.call(None, json!({"op":"list"})).unwrap();
+    let codex: Vec<_> = rows["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["kind"] == "codex")
+        .collect();
+    assert_eq!(codex.len(), 1, "{rows}");
+    assert_eq!(codex[0]["id"], session["id"]);
+    p.remote
+        .call(None, json!({"op":"close","id":session["id"]}))
+        .unwrap();
+}
+
+#[test]
+fn a_remote_restart_that_waits_out_an_in_flight_request_is_answered() {
+    let dir = home::short("slow-restart");
+    let marker = dir.join("in-flight");
+    let path = slow_codex_wrapper(&dir, Some(&marker));
+    let p = Pair::remote_env(&[("PATH", &path)]);
+    let before = fs::read(p.local.home.join("core.token")).unwrap();
+    let remote_home = p.remote.home.clone();
+    let project = p.project.clone();
+    let busy = thread::spawn(move || {
+        use std::io::{BufRead, BufReader, Write};
+        let owner = fs::read_to_string(remote_home.join("core.token")).unwrap();
+        let mut s =
+            std::os::unix::net::UnixStream::connect(remote_home.join("core.sock")).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        writeln!(
+            s,
+            "{}",
+            json!({"token":owner,"request":{"op":"start","session":{"kind":"codex","project":project,"label":"busy"}}})
+        )
+        .unwrap();
+        let mut line = String::new();
+        BufReader::new(s).read_line(&mut line).unwrap();
+        serde_json::from_str::<Result<Value, String>>(&line).unwrap()
+    });
+    home::wait_for("remote start in flight", Duration::from_secs(10), || {
+        marker.exists()
+    });
+    let out = p.local.cli(&["--machine", "other", "serve", "restart"]);
+    let started = busy.join().unwrap();
+    let _ = fs::remove_dir_all(&dir);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(fs::read(p.local.home.join("core.token")).unwrap(), before);
+    assert!(p.local.cli(&["snapshot", "--json"]).status.success());
+    if let Ok(reply) = started {
+        let _ = p
+            .remote
+            .call(None, json!({"op":"close","id":reply["session"]["id"]}));
+    }
+}
+
 #[test]
 fn local_permission_policy_controls_remote_answers_in_both_directions() {
     for local_enabled in [false, true] {

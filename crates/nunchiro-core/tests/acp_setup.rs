@@ -1777,6 +1777,37 @@ fn cancel_and_timeout_remove_the_helper_and_the_agent_group() {
 }
 
 #[test]
+fn acp_sign_in_reports_handshake_error_instead_of_missing_method() {
+    let core = Core::new("signin-err", "");
+    approved_signin(&core, "sg", &["methods:google", "close-before-init"]);
+    let err = core.err(json!({
+        "op": "acp_agent_sign_in",
+        "name": "sg",
+        "method": "oauth-personal",
+        "project": core.project,
+    }));
+    assert!(
+        err.contains("closed its output before answering initialize"),
+        "{err}"
+    );
+}
+
+#[test]
+fn acp_sign_in_counts_timeout_from_initialize_answer() {
+    let link = format!("stderr-link:{GOOGLE}");
+    let core = Core::with_env("agy-slow", &[("NUNCHIRO_SIGNIN_TIMEOUT_MS", "800")]);
+    let (_, state) = google_sign_in(
+        &core,
+        &["methods:google", &link, "slow-start:1", "hold"],
+        ended,
+    );
+    assert_eq!(state["reason"], "timed_out", "{state}");
+    assert_eq!(state["link"], GOOGLE, "{state}");
+    wait_gone(pid_of(&core, AGY), "the agent outlived the timeout");
+    assert_eq!(check_folders_left(&core), 0);
+}
+
+#[test]
 fn other_agents_keep_the_generic_link_gate_and_offer_no_paste() {
     let core = Core::new("agy-other", "");
     let modes = [

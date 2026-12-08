@@ -411,6 +411,9 @@ pub(crate) fn sign_in(
     let view = approved(home, name)?;
     antigravity_runtime::verify_command(home, &view.entry.command)?;
     let check = check_when_free(home, &view.entry)?;
+    if let Some(error) = check.error {
+        return Err(error);
+    }
     let Some(chosen) = check.auth_methods.iter().find(|m| m.id == method) else {
         return Err("the agent no longer reports this sign-in method".into());
     };
@@ -429,7 +432,7 @@ pub(crate) fn sign_in(
 fn check_when_free(home: &Path, entry: &Entry) -> Result<probe::Check, String> {
     let until = Instant::now() + CHECK_SLOT_WAIT;
     loop {
-        match probe::check(home, entry) {
+        match probe::check_auth_methods(home, entry) {
             Err(_) if Instant::now() < until => thread::sleep(POLL),
             result => return result,
         }
@@ -630,7 +633,10 @@ fn converse(
     if run.send(probe::initialize(hello)).is_err() {
         return failed(Reason::StartFailed);
     }
-    let deadline = Instant::now() + account_signin::wait("NUNCHIRO_SIGNIN_TIMEOUT_MS", SIGN_IN_CAP);
+    // The whole attempt stays within SIGN_IN_CAP from now. The user's wait (NUNCHIRO_SIGNIN_TIMEOUT_MS, at most the
+    // cap) counts from the agent's answer to `initialize`: a slow agent start is not the user's time.
+    let cap = Instant::now() + SIGN_IN_CAP;
+    let mut deadline = cap;
     let mut stage = STAGE_INITIALIZE;
     let mut bad_link = false;
     loop {
@@ -674,6 +680,10 @@ fn converse(
                     return failed(Reason::StartFailed);
                 }
                 set_waiting(key);
+                deadline = cap.min(
+                    Instant::now()
+                        + account_signin::wait("NUNCHIRO_SIGNIN_TIMEOUT_MS", SIGN_IN_CAP),
+                );
                 let ask = json!({"jsonrpc":"2.0","id":STAGE_AUTHENTICATE,"method":"authenticate",
                     "params":{"methodId":method}});
                 if run.send(ask).is_err() {

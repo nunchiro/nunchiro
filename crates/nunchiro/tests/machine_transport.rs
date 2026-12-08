@@ -612,13 +612,20 @@ fn remote_claude_and_codex_start_prompt_wait_and_read_through_cli() {
             "{}",
             String::from_utf8_lossy(&out.stderr)
         );
-        let out = p
-            .call(
-                Some(&token),
-                json!({"op":"agent_read","id":id,"source":"screen","lines":50}),
-            )
-            .unwrap();
-        assert!(out["text"].as_str().unwrap().contains("ACK:hello"));
+        // Stop arrives over `core.sock` independently of PTY bytes flushing through the holder, so wait for screen flush.
+        home::wait_for(
+            "remote screen flushed ACK:hello",
+            Duration::from_secs(5),
+            || {
+                p.call(
+                    Some(&token),
+                    json!({"op":"agent_read","id":id,"source":"screen","lines":50}),
+                )
+                .ok()
+                .and_then(|out| out["text"].as_str().map(|text| text.contains("ACK:hello")))
+                .unwrap_or(false)
+            },
+        );
         assert!(p.call(Some(&token), json!({"op":"close","id":id})).is_ok());
     }
 }
@@ -1095,8 +1102,7 @@ fn a_remote_restart_that_waits_out_an_in_flight_request_is_answered() {
     let busy = thread::spawn(move || {
         use std::io::{BufRead, BufReader, Write};
         let owner = fs::read_to_string(remote_home.join("core.token")).unwrap();
-        let mut s =
-            std::os::unix::net::UnixStream::connect(remote_home.join("core.sock")).unwrap();
+        let mut s = std::os::unix::net::UnixStream::connect(remote_home.join("core.sock")).unwrap();
         s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
         writeln!(
             s,

@@ -2605,13 +2605,32 @@ fn coordinator_creates_worktree_and_starts_worker_there() {
     );
     let id = worker["session"]["id"].as_str().unwrap();
     h.await_ready(&token, id);
-    for args in [
-        vec![
+    let prompt = h.cli(
+        Some(&token),
+        &[
             "agent", "prompt", "worker", "hello", "--wait", "--until", "done",
         ],
-        vec![
-            "agent", "read", "worker", "--lines", "20", "--source", "screen",
-        ],
+    );
+    assert!(
+        prompt.status.success(),
+        "{}",
+        String::from_utf8_lossy(&prompt.stderr)
+    );
+    // Stop arrives over `core.sock` independently of PTY bytes flushing through the holder, so wait for screen flush.
+    home::wait_for(
+        "worker screen flushed ACK:hello",
+        Duration::from_secs(5),
+        || {
+            let r = h.cli(
+                Some(&token),
+                &[
+                    "agent", "read", "worker", "--lines", "20", "--source", "screen",
+                ],
+            );
+            r.status.success() && String::from_utf8_lossy(&r.stdout).contains("ACK:hello")
+        },
+    );
+    for args in [
         vec!["agent", "get", "worker", "--json"],
         vec![
             "agent",
@@ -2630,9 +2649,6 @@ fn coordinator_creates_worktree_and_starts_worker_there() {
             "{args:?}: {}",
             String::from_utf8_lossy(&r.stderr)
         );
-        if args[1] == "read" {
-            assert!(String::from_utf8_lossy(&r.stdout).contains("ACK:hello"));
-        }
     }
 }
 

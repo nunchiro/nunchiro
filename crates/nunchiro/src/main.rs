@@ -880,7 +880,7 @@ pub(crate) fn call(home: &Path, request: Request) -> Response {
     }
 }
 /// One attempt, never a wait or a core start: the stop confirmation (it must not start a core) and the SSH relay
-/// (its caller gives up after 6 s and retries, so a relay still waiting would run the request twice).
+/// (its caller gives up at `machines::ssh_limit` for that request, so a relay still waiting would run the request twice).
 pub(crate) fn call_once(home: &Path, request: Request) -> Response {
     server::call(home, request)
 }

@@ -31,7 +31,7 @@ mod reply;
 mod start_record;
 pub(crate) use cadence::FastWindow;
 use peer::{peer_gone, started_ms};
-mod wait;
+pub(crate) mod wait;
 mod worktree_op;
 use start_record::record_start;
 pub(crate) use worktree_op::{record_started_worktree, started_reply, worktree};

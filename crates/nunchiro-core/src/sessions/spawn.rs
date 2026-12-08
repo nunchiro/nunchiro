@@ -97,17 +97,27 @@ impl Sessions {
     }
     fn codex_ext_flags(
         &self,
+        locked: bool,
+        no_mcp: bool,
         project: &Path,
         cwd: &Path,
+        config_dir: Option<&Path>,
     ) -> Result<Vec<std::ffi::OsString>, String> {
-        extension_flags(
+        let connectors_off = no_mcp
+            || self
+                .settings
+                .features
+                .get(crate::home_lock::CONNECTORS_OFF_KEY)
+                .is_some_and(|v| !v.is_null() && v != &serde_json::Value::Bool(false));
+        extension_flags_for(
             &self.home,
             &self.settings,
             AgentKind::Codex,
-            false,
-            false,
+            locked,
+            connectors_off,
             project,
             cwd,
+            config_dir,
         )
     }
     #[allow(clippy::too_many_arguments)]
@@ -139,6 +149,7 @@ impl Sessions {
         ultracode: Option<bool>, // ticket 1018: as Claude's settings start it
         codex_asked: Option<&crate::outward::CodexAsk>, // ticket 1150: Codex said it runs the outward hook
         readonly_sandbox: Option<&crate::sandbox::ReadOnlyCheckout>, // ORCH-2 Amendment 1 (§1.4)
+        daily_sandbox: Option<&crate::sandbox::DailyLock>,
     ) -> Result<Session, String> {
         let agent;
         let program = match start.kind {
@@ -220,12 +231,13 @@ impl Sessions {
         // w10 item 13: see the Shell arm below.
         let wait_size =
             start.kind == AgentKind::Shell && start.args.is_empty() && self.window_size.is_none();
+        let is_home_locked = home_mode.is_some() || daily_sandbox.is_some();
         let mut cmd = seat_command(
             &self.settings,
             &self.home,
             if wait_size { "/bin/sh" } else { program },
             start.kind,
-            home_mode.is_some(),
+            is_home_locked,
             by_owner,
             config,
             env,
@@ -234,16 +246,8 @@ impl Sessions {
         // Ticket 1150 round 2: a Codex starts only as the Codex that was asked, off this lock, whether it runs the
         // outward hook (`Launch::ask_codex`, a model switch's `switch_hooks`), and said yes: the same program, folder,
         // environment and hook. Read here, before the session's own identity is added to the command.
-        let codex_hook = match start.kind {
-            AgentKind::Codex => {
-                let ask = codex_ask(&cmd, program, cwd)?;
-                if codex_asked != Some(&ask) {
-                    return Err("this Codex start changed after Codex was asked whether it runs Nunchiro's outward-action check, or it was never asked; start it again".into());
-                }
-                Some(ask.command)
-            }
-            _ => None,
-        };
+        let codex_hook =
+            verify_codex_hook(start.kind, &cmd, program, cwd, is_home_locked, codex_asked)?;
         let token = session_token()?;
         cmd.env("NUNCHIRO_SESSION", id);
         cmd.env("NUNCHIRO_TOKEN", &token);
@@ -342,11 +346,21 @@ impl Sessions {
                 // `agent send`, a script's) runs a machine-wide `brew upgrade` under every running worker. No seat
                 // shows it; the person updates Codex outside Nunchiro (Orca does the same for its automated starts).
                 cmd.args(["-c", "check_for_update_on_startup=false"]);
+                if daily_sandbox.is_some() {
+                    cmd.args(["-c", r#"approval_policy="on-request""#]);
+                }
                 cmd.args(permission); // ticket 362: global options, so before `resume`
                 cmd.args(approved); // ticket 358: the same
+                cmd.args(codex_daily_sandbox_args(daily_sandbox));
                 // V2.5-31: Codex has no plugin folder; the pointer to the guide rides on this launch only (a global option, so before `resume`).
                 // Ticket 276: so do Nunchiro's own MCP servers.
-                cmd.args(self.codex_ext_flags(project, cwd)?);
+                cmd.args(self.codex_ext_flags(
+                    is_home_locked,
+                    no_mcp,
+                    project,
+                    cwd,
+                    config_dir.as_deref(),
+                )?);
                 if let Some(resume) = &start.resume {
                     cmd.args(["resume", resume]);
                 }
@@ -551,21 +565,10 @@ impl Sessions {
         }
         // Ticket 286 (needs 207, herdr's pane): an agent that quits leaves a shell in its folder on the same PTY leader
         // and group. A side chat ends with its parent and a missing binary must fail the start, so neither is wrapped.
-        if start.kind != AgentKind::Shell
-            && !start.args.iter().any(|arg| arg == SIDE_CHAT_ARG)
-            && resolved(program).is_some()
-        {
-            let marker = ended_marker(&self.home, id);
-            cmd.get_argv_mut().splice(
-                0..0,
-                ["/bin/sh", "-c", AGENT_WRAPPER, "nunchiro-agent"]
-                    .map(std::ffi::OsString::from)
-                    .into_iter()
-                    .chain([marker.into_os_string()]),
-            );
-        }
-        apply_readonly_sandbox(
+        wrap_agent_marker(&mut cmd, &self.home, id, start.kind, &start.args, program);
+        apply_seat_sandboxes(
             readonly_sandbox,
+            daily_sandbox,
             &self.home,
             id,
             artifacts.as_ref(),
@@ -692,7 +695,7 @@ impl Sessions {
             without_hooks: (without_hooks || self.settings.disable_hook_injection)
                 && start.kind != AgentKind::Shell,
             no_mcp,
-            home_lock: home_mode.is_some(), // ticket 1002
+            home_lock: is_home_locked, // ticket 1002
             reach: None,
             home_mode: home_mode.map(|m| crate::home_lock::name(m).to_string()),
             start_receipt: None,
@@ -736,7 +739,9 @@ impl Sessions {
                 })
                 .take(64)
                 .collect(),
-            folders: vec![], // a new run starts with no folder grant (Claude's `/add-dir` holds for one run)
+            folders: daily_sandbox
+                .map(|s| s.granted_folders.clone())
+                .unwrap_or_default(), // Claude starts empty; Seatbelt Home seats carry inherited grants
             level: prior_ids.iter().find_map(|id| self.entries[id].meta.level),
             // Ticket 993: a resumed run of a scheduled run is still that run until the user speaks to it.
             schedule: prior_ids
@@ -759,6 +764,7 @@ impl Sessions {
         if let Err(e) = self.reseat_resumed(&prior_ids, id, start) {
             eprintln!("ledger seat not moved: {e}");
         }
+        super::launch::persist_daily_grants(&self.home, id, &meta.folders);
         // The resumed run keeps the outside-read mark of the runs it continues, whatever row ids are later dropped.
         if let Some(source) = crate::team::outside(&self.home, &meta.resumed_from)
             && let Err(e) = crate::team::mark_outside(&self.home, id, source)
@@ -809,6 +815,7 @@ impl Sessions {
                 read_only: meta.read_only,
                 checkout_key: None,
                 readonly_sandbox: None, // `start` sets it from the launch
+                daily_sandbox: None,
                 launch: env.is_empty().then(|| start.args.clone()),
                 permission: permission.to_vec(),
                 bypass_disabled,
@@ -973,6 +980,9 @@ pub(super) fn seat_command(
     if kind != AgentKind::Shell || !by_owner {
         Sessions::strip_secret_env(settings, &mut cmd, kind);
     }
+    if locked {
+        crate::sandbox::daily::strip_dev_env_builder(&mut cmd);
+    }
     // Keep user config locations and credentials; clear the launching session's identity and messaging channel.
     for (key, _) in std::env::vars_os().filter(|(key, _)| is_parent_session_env(key)) {
         cmd.env_remove(key);
@@ -1013,12 +1023,32 @@ pub(super) fn seat_command(
 /// that program, in that folder and environment, with the outward hook every Codex session gets. `|| exit 2`: Codex
 /// has no `onFailure`, and a hook that cannot run (this binary replaced by an update, a crash) lets the tool run;
 /// exit 2 is the one failure Codex treats as a refusal (probe 2026-11-26).
+fn verify_codex_hook(
+    kind: AgentKind,
+    cmd: &CommandBuilder,
+    program: &str,
+    cwd: &Path,
+    home_lock: bool,
+    codex_asked: Option<&crate::outward::CodexAsk>,
+) -> Result<Option<String>, String> {
+    if kind != AgentKind::Codex {
+        return Ok(None);
+    }
+    let ask = codex_ask(cmd, program, cwd, home_lock)?;
+    if codex_asked != Some(&ask) {
+        return Err("this Codex start changed after Codex was asked whether it runs Nunchiro's outward-action check, or it was never asked; start it again".into());
+    }
+    Ok(Some(ask.command))
+}
+
 pub(super) fn codex_ask(
     cmd: &CommandBuilder,
     program: &str,
     cwd: &Path,
+    home_lock: bool,
 ) -> Result<crate::outward::CodexAsk, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let lock = if home_lock { " --home-lock" } else { "" };
     Ok(crate::outward::CodexAsk {
         program: program.into(),
         cwd: cwd.into(),
@@ -1027,7 +1057,7 @@ pub(super) fn codex_ask(
             .map(|(k, v)| (k.into(), v.into()))
             .collect(),
         command: format!(
-            "{} hook outward --codex || exit 2",
+            "{} hook outward --codex{lock} || exit 2",
             shell_quote(&exe.to_string_lossy())
         ),
     })
@@ -1158,6 +1188,29 @@ pub(super) fn extension_flags(
     project: &Path,
     cwd: &Path,
 ) -> Result<Vec<std::ffi::OsString>, String> {
+    extension_flags_for(
+        home,
+        settings,
+        kind,
+        locked,
+        connectors_off,
+        project,
+        cwd,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn extension_flags_for(
+    home: &Path,
+    settings: &Settings,
+    kind: AgentKind,
+    locked: bool,
+    connectors_off: bool,
+    project: &Path,
+    cwd: &Path,
+    config_dir: Option<&Path>,
+) -> Result<Vec<std::ffi::OsString>, String> {
     let on = crate::extensions::enabled(settings.feature(crate::extensions::ENABLED_KEY));
     let default_on = crate::extensions::default_on(&on);
     let mut out: Vec<std::ffi::OsString> = vec![];
@@ -1181,7 +1234,25 @@ pub(super) fn extension_flags(
                 out.push("-c".into());
                 out.push(skill::CODEX_INSTRUCTION.into());
             }
-            out.extend(crate::extensions::codex_flags(home, project));
+            if locked {
+                let mount_home = !connectors_off && crate::home_lock::in_home(home, cwd);
+                let allowed_home = if mount_home {
+                    crate::extensions::sealed_home_only_names(home)
+                } else {
+                    std::collections::BTreeSet::new()
+                };
+                for name in crate::agent_permission::codex_user_mcp_names(config_dir) {
+                    if !allowed_home.contains(&name) {
+                        out.push("-c".into());
+                        out.push(format!("mcp_servers.{name}.enabled=false").into());
+                    }
+                }
+                if mount_home {
+                    out.extend(crate::extensions::codex_home_only_mcp_flags(home));
+                }
+            } else {
+                out.extend(crate::extensions::codex_flags(home, project));
+            }
         }
         AgentKind::Shell | AgentKind::Acp => {}
     }
@@ -1239,6 +1310,44 @@ pub(super) fn session_token() -> Result<String, String> {
     Ok(token)
 }
 
+fn wrap_agent_marker(
+    cmd: &mut portable_pty::CommandBuilder,
+    home: &Path,
+    id: &str,
+    kind: AgentKind,
+    args: &[String],
+    program: &str,
+) {
+    if kind != AgentKind::Shell
+        && !args.iter().any(|arg| arg == SIDE_CHAT_ARG)
+        && resolved(program).is_some()
+    {
+        let marker = ended_marker(home, id);
+        cmd.get_argv_mut().splice(
+            0..0,
+            ["/bin/sh", "-c", AGENT_WRAPPER, "nunchiro-agent"]
+                .map(std::ffi::OsString::from)
+                .into_iter()
+                .chain([marker.into_os_string()]),
+        );
+    }
+}
+
+fn apply_seat_sandboxes(
+    readonly_sandbox: Option<&crate::sandbox::ReadOnlyCheckout>,
+    daily_sandbox: Option<&crate::sandbox::DailyLock>,
+    home: &Path,
+    id: &str,
+    artifacts: Option<&(Option<String>, PathBuf)>,
+    cmd: &mut portable_pty::CommandBuilder,
+) -> Result<(), String> {
+    if daily_sandbox.is_some() {
+        apply_daily_sandbox(daily_sandbox, home, id, artifacts, cmd)
+    } else {
+        apply_readonly_sandbox(readonly_sandbox, home, id, artifacts, cmd)
+    }
+}
+
 fn apply_readonly_sandbox(
     readonly_sandbox: Option<&crate::sandbox::ReadOnlyCheckout>,
     home: &Path,
@@ -1254,6 +1363,40 @@ fn apply_readonly_sandbox(
             artifacts.map(|(_, folder)| folder.as_path()),
         );
         let _ = crate::sandbox::wrap_readonly_argv(&spec, cmd.get_argv_mut())?;
+    }
+    Ok(())
+}
+
+/// Outer Daily Lock Seatbelt enforces write confinement for Home Codex seats; disable Codex's
+/// inner Seatbelt sandbox so nested `sandbox_init` never fails while approvals stay enforced.
+pub(super) fn codex_daily_sandbox_args(
+    daily_sandbox: Option<&crate::sandbox::DailyLock>,
+) -> Vec<&'static str> {
+    if daily_sandbox.is_some() {
+        vec!["-c", r#"sandbox_mode="danger-full-access""#]
+    } else {
+        Vec::new()
+    }
+}
+
+pub(super) fn apply_daily_sandbox(
+    daily_sandbox: Option<&crate::sandbox::DailyLock>,
+    home: &Path,
+    id: &str,
+    artifacts: Option<&(Option<String>, PathBuf)>,
+    cmd: &mut portable_pty::CommandBuilder,
+) -> Result<(), String> {
+    if let Some(spec) = daily_sandbox {
+        let spec = spec.for_run(home, id, artifacts.map(|(_, folder)| folder.as_path()));
+        if let Some(tmp) = spec.effective_temp_dir() {
+            cmd.env("TMPDIR", tmp);
+        }
+        if let Some((state, cache)) = spec.effective_state_dirs() {
+            cmd.env("XDG_STATE_HOME", state);
+            cmd.env("XDG_CACHE_HOME", cache);
+        }
+        let profile = crate::sandbox::daily::profile_path(home, id);
+        crate::sandbox::daily::wrap_daily_argv(&spec, &profile, cmd.get_argv_mut())?;
     }
     Ok(())
 }

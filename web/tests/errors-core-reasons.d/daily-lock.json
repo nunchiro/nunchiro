@@ -1,0 +1,12 @@
+{
+  "a Home seat starts only Claude, Codex, or ACP sessions (they carry its lock)": "agent: a start carrying the seat lock comes from the chief of staff's seat",
+  "daily sandbox {} must be an absolute path": "internal: daily sandbox path invariant checked before Seatbelt profile generation",
+  "daily sandbox {} must not contain '..' traversal": "internal: daily sandbox traversal invariant checked before Seatbelt profile generation",
+  "daily workspace must not equal or contain nunchiro home": "internal: daily workspace boundary invariant checked before Seatbelt profile generation",
+  "daily sandbox granted folder {} cannot target nunchiro home or root": "internal: daily sandbox granted-folder boundary invariant checked before Seatbelt profile generation",
+  "daily sandbox agent config dir {} cannot equal or contain nunchiro home": "internal: daily sandbox agent-config-dir boundary invariant checked before Seatbelt profile generation",
+  "daily sandbox {} {} cannot equal or contain nunchiro home": "internal: daily sandbox config-dir boundary invariant checked before Seatbelt profile generation",
+  "daily sandbox account dir {} must be under nunchiro accounts or providers": "internal: daily sandbox account-dir boundary invariant checked before Seatbelt profile generation",
+  "Home seats for Codex and ACP require macOS Seatbelt confinement, which is unavailable on this host": "internal: fail-closed check when macOS Seatbelt is unavailable for a locked Home seat",
+  "the Home seat lock is missing from this start": "internal: fail-closed invariant ensuring a Home seat start never runs without its prepared DailyLock spec"
+}

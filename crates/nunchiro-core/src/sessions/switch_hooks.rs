@@ -2,8 +2,9 @@
 //! off the registry lock, as a plain Codex start's is in `Launch::prepare`: a hung mount must not hold the lock.
 use super::*;
 
-/// The folders the check read: the start folder (the row's cwd, else its project), the project, the account folder.
-pub(super) type Key = (PathBuf, PathBuf, Option<PathBuf>);
+/// The folders and Home-lock state the check read: the start folder (the row's cwd, else its project),
+/// the project, the account folder, and whether the restart runs under the Home lock.
+pub(super) type Key = (PathBuf, PathBuf, Option<PathBuf>, bool);
 
 /// The owner's `SwitchModel` (socket and HTTP): a Codex row's check first, then `handle` under the lock, which uses the
 /// answer only when the restart starts in exactly those folders (otherwise `spawn` reads it again, as before).
@@ -34,15 +35,20 @@ pub(crate) fn switch_model_checked(
                         e.meta.config_dir.clone(),
                         sessions.settings.clone(),
                         sessions.home.clone(),
+                        e.meta.home_lock,
                     )
                 })
         }
         _ => None,
     };
     let mut read = None;
-    if let Some((cwd, project, config, settings, home)) = row {
+    if let Some((cwd, project, config, settings, home, home_lock)) = row {
         // The switch's resume rule: the folder it ran in, else the project's.
         let cwd = if cwd.is_dir() { cwd } else { project.clone() };
+        let locked = home_lock || crate::home_lock::in_home(&home, &cwd);
+        if locked {
+            crate::sandbox::daily::require_daily_seatbelt()?;
+        }
         let clear = codex_hooks_exclusive(&cwd, &project, config.as_deref());
         // What cannot be read here (an account or a command gone) is `restart_resumed`'s to refuse, in its own words.
         let agent = crate::accounts::Agent::Codex;
@@ -59,15 +65,15 @@ pub(crate) fn switch_model_checked(
                 &home,
                 &program,
                 kind,
-                false,
+                locked,
                 false,
                 account.as_ref(),
                 &env,
                 &cwd,
             );
-            let ask = codex_ask(&cmd, &program, &cwd)?;
+            let ask = codex_ask(&cmd, &program, &cwd, locked)?;
             ask.runs_hook()?;
-            read = Some(((cwd, project, config), clear, ask));
+            read = Some(((cwd, project, config, locked), clear, ask));
         }
     }
     let mut sessions = lock()?;

@@ -120,7 +120,7 @@ export const GROUPS: Record<string, string[]> = {
     '{} is not a script widget', '{} is not a web widget', 'shell sessions have no agent transcript',
     '{} runs read-only under Seatbelt, kept by no earlier start of this core: resume it from the session to switch', // sessions/claude_modes.rs: a model switch of a reattached read-only seat (O2-08 MF-4)
     'this worktree has no setup script to approve', 'setup scripts are off for this project', 'not a worktree Nunchiro made', // ticket 259
-    "the chief of staff's seat is not handed off in v1", "Home seats are Claude in v1 (the chief of staff's lock is for Claude seats)", // ticket 1002 (Home chief of staff, Outbox), worktree sharing; nightly 11-21
+    "the chief of staff's seat is not handed off in v1", // ticket 1002 (Home chief of staff, Outbox), worktree sharing; nightly 11-21
     "ultracode is Claude's only", "fast mode is Claude's only", "only Claude and Codex restart", "this session keeps the settings it started with", // sessions/claude_modes.rs (fast mode, ultracode, restart); nightly 11-21
     'your own prompt does not wait for you', 'only a message with words can be attached', 'only one line of words goes back into the box', // sessions/deliver.rs knock, sessions/home.rs ⌘Z put back
     "only a plugin part has a trial run", // approval/mod.rs: Trial run

@@ -462,6 +462,14 @@ pub fn decide(tool: &str, input: &Value, mode: Mode, home: &Path) -> Decision {
     };
     let Some(rest) = tool.strip_prefix("mcp__") else {
         return match tool {
+            "Bash"
+                if input
+                    .get("command")
+                    .and_then(Value::as_str)
+                    .is_some_and(crate::outward::publishes_in_home) =>
+            {
+                Decision::Ask(crate::outward::Kind::Publish.reason())
+            }
             "Bash" if mode == Mode::FullShell => Decision::Allow(FULL),
             "Bash"
                 if input
@@ -778,9 +786,10 @@ mod tests {
         ] {
             assert!(matches!(b(line, Mode::Full), Decision::Ask(_)), "{line}");
         }
+        assert!(matches!(b("ls -la", Mode::FullShell), Decision::Allow(_)));
         assert!(matches!(
             b("osascript -e x", Mode::FullShell),
-            Decision::Allow(_)
+            Decision::Ask(_)
         ));
         assert_eq!(
             (named("full-access-shell"), named("bogus")),
@@ -1050,5 +1059,25 @@ mod tests {
         assert_eq!(pin_cli("ls -la", &exe), None);
         assert_eq!(pin_cli("nunchiro task list; rm -rf x", &exe), None);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn home_ask_words_ask_even_in_full_shell_mode() {
+        let base = std::env::temp_dir().join(format!(
+            "nunchiro-hl-ask-{}",
+            crate::store::new_id().unwrap()
+        ));
+        for cmd in [
+            "osascript -e '1'",
+            "shortcuts run SendMail",
+            "open -a Mail",
+            "open -g -a Notes",
+        ] {
+            let decision = decide("Bash", &json!({"command": cmd}), Mode::FullShell, &base);
+            assert!(
+                matches!(decision, Decision::Ask(_)),
+                "expected Ask in FullShell for {cmd}, got {decision:?}"
+            );
+        }
     }
 }

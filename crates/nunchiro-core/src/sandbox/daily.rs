@@ -1,0 +1,515 @@
+//! Cross-runtime Daily Lock: macOS Seatbelt write confinement, secret read denial, developer
+//! environment stripping, and fail-closed enforcement for Home/Daily seats (Codex, ACP, and
+//! shared helpers for Claude).
+//!
+//! Denies `file-write*` everywhere outside:
+//! 1. `<home>/daily-workspace/` (created on demand with `0o700`, omitted when read-only)
+//! 2. Owner-granted folders (`folder_grant::Grants::granted`, omitted when read-only)
+//! 3. An isolated per-runtime state directory `<home>/daily-agent-state/<runtime>`
+//! 4. Narrow core-owned runtime paths (`hook-journal`, per-run `agent-ended-<id>`, `artifacts/<id>`,
+//!    and a scoped temp dir under `daily-workspace/.tmp` or `daily-tmp/<id>`)
+//! 5. Narrow Codex runtime state (`sessions/`, `log/`, `tmp/`, `shell_snapshots/`, `history.jsonl`,
+//!    `models_cache.json`) inside the seat's own Codex config dir while keeping `config.toml` and
+//!    `hooks.json` read-only
+//!
+//! `<home>/core.sock` permits Unix-socket connect only (never unlink, create, or bind).
+//! `<home>` itself (including `settings.json`, `extensions.json`, `extensions.key`, `grants.json`,
+//! `bots.json`, `providers/`, `accounts/`, `folders/`, and `team/`) is NEVER writable, and core
+//! secrets, other accounts/providers, and user credential stores are denied for reading.
+use crate::api::AgentKind;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ffi::OsString,
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+#[path = "daily_policy.rs"]
+mod policy;
+pub use policy::daily_lock_policy;
+use policy::{reject_symlink_path, validate_path};
+
+/// Subdirectory under `<home>` where Daily/Home seats have a writable workspace.
+pub const DAILY_WORKSPACE_DIR: &str = "daily-workspace";
+
+/// Subdirectory under `<home>` where Daily/Home seats keep isolated per-runtime state.
+pub const DAILY_AGENT_STATE_DIR: &str = "daily-agent-state";
+
+/// Subdirectory under `<home>` for per-run temp dirs when a Home seat runs read-only.
+const DAILY_TMP_DIR: &str = "daily-tmp";
+
+/// Directory under `<home>` where immutable per-session Seatbelt `.sb` profiles are stored.
+pub(super) const PROFILES_DIR: &str = "sandbox-profiles";
+
+/// Error returned when Seatbelt confinement is unavailable for a Daily/Home seat (fail-closed).
+pub const SEATBELT_UNAVAILABLE_ERR: &str = "Home seats for Codex and ACP require macOS Seatbelt confinement, which is unavailable on this host";
+
+/// Allowlist of host environment variables kept for locked Home/Daily seats (`LC_*` prefix also kept).
+pub const SEAT_KEEP: &[&str] = &[
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "TMPDIR",
+    "LANG",
+    "CLAUDE_CONFIG_DIR",
+    "CODEX_HOME",
+];
+
+/// Exact developer credential variable names always stripped from Daily/Home seat environments.
+const STRIPPED_DEV_ENV: &[&str] = &["SSH_AUTH_SOCK", "GH_TOKEN", "GITHUB_TOKEN", "NPM_TOKEN"];
+
+/// Protected core files directly under `<home>` explicitly denied for writes in every Daily Lock profile.
+pub(super) const PROTECTED_HOME_FILES: &[&str] = &[
+    "settings.json",
+    "approvals.json",
+    "extensions.json",
+    "extensions.key",
+    "schedule.key",
+    "grants.json",
+    "bots.json",
+    "sessions.json",
+    "schedules.json",
+    "core.token",
+    "tokens.json",
+    "accounts.json",
+    "accounts.toml",
+    "queue.json",
+];
+
+/// Sensitive core files directly under `<home>` explicitly denied for reads in every Daily Lock profile.
+pub(super) const SECRET_HOME_FILES: &[&str] = &[
+    "core.token",
+    "tokens.json",
+    "extensions.key",
+    "schedule.key",
+    "accounts.json",
+    "accounts.toml",
+    "queue.json",
+    "sessions.json",
+];
+
+/// User credential directories under `$HOME` denied for reads (mirroring `judge::SECRETS`).
+pub(super) const USER_SECRET_DIRS: &[&str] = &[
+    ".ssh",
+    ".aws",
+    ".gnupg",
+    ".config/gh",
+    ".docker",
+    ".kube",
+    "Library/Keychains",
+];
+
+/// User credential files under `$HOME` denied for reads (mirroring `judge::SECRETS` plus `.npmrc`).
+pub(super) const USER_SECRET_FILES: &[&str] = &[
+    ".cargo/credentials.toml",
+    ".cargo/credentials",
+    ".netrc",
+    ".git-credentials",
+    ".npmrc",
+];
+
+/// Returns `<home>/daily-workspace`.
+pub fn daily_workspace(home: &Path) -> PathBuf {
+    home.join(DAILY_WORKSPACE_DIR)
+}
+
+/// Returns the isolated per-runtime state directory under `<home>/daily-agent-state`.
+pub fn daily_agent_state_dir(
+    home: &Path,
+    kind: AgentKind,
+    acp_agent: Option<&str>,
+) -> Option<PathBuf> {
+    let base = home.join(DAILY_AGENT_STATE_DIR);
+    match kind {
+        AgentKind::Codex => Some(base.join("codex")),
+        AgentKind::Claude => Some(base.join("claude")),
+        AgentKind::Acp => Some(base.join(format!("acp-{}", sanitize_agent_slug(acp_agent)))),
+        AgentKind::Shell => None,
+    }
+}
+
+fn sanitize_agent_slug(name: Option<&str>) -> String {
+    let raw = name.unwrap_or("").trim();
+    let slug: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let trimmed = slug.trim_matches('-');
+    if trimmed.is_empty() {
+        "agent".into()
+    } else {
+        trimmed.chars().take(64).collect()
+    }
+}
+
+/// Returns the per-session Seatbelt profile path `<home>/sandbox-profiles/daily-<id>.sb`.
+pub fn profile_path(home: &Path, id: &str) -> PathBuf {
+    home.join(PROFILES_DIR).join(format!("daily-{id}.sb"))
+}
+
+/// Removes a session's Daily Lock profile file and any per-run daily temp directory if present.
+pub fn remove_daily_profile(home: &Path, id: &str) {
+    let _ = fs::remove_file(profile_path(home, id));
+    let tmp = home.join(DAILY_TMP_DIR).join(id);
+    if tmp.exists() {
+        let _ = fs::remove_dir_all(tmp);
+    }
+}
+
+/// Removes orphaned `daily-<id>.sb` profiles and `daily-tmp/<id>` directories whose session id
+/// is not in `live_ids`. Safe to run at core startup.
+pub fn sweep_daily_profiles(home: &Path, live_ids: &BTreeSet<String>) {
+    if let Ok(entries) = fs::read_dir(home.join(PROFILES_DIR)) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(s) = name.to_str() else { continue };
+            if let Some(id) = s.strip_prefix("daily-").and_then(|r| r.strip_suffix(".sb"))
+                && !live_ids.contains(id)
+            {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+    if let Ok(entries) = fs::read_dir(home.join(DAILY_TMP_DIR)) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(s) = name.to_str() else { continue };
+            if !live_ids.contains(s) {
+                let _ = fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+}
+
+/// Returns true if `key` is a sensitive developer environment variable that must be stripped
+/// from Daily/Home seat child environments.
+pub fn is_stripped_dev_env(key: &str) -> bool {
+    let upper = key.to_ascii_uppercase();
+    upper.starts_with("AWS_") || STRIPPED_DEV_ENV.contains(&upper.as_str())
+}
+
+/// Strips sensitive developer environment variables from a `(key, value)` list (used for ACP seats).
+pub fn strip_dev_env(env: &mut Vec<(String, String)>) {
+    env.retain(|(k, _)| !is_stripped_dev_env(k));
+}
+
+/// Strips sensitive developer environment variables from an env map.
+pub fn strip_dev_env_map(env: &mut BTreeMap<String, String>) {
+    env.retain(|k, _| !is_stripped_dev_env(k));
+}
+
+/// Removes sensitive developer environment variables from a `portable_pty::CommandBuilder`.
+pub fn strip_dev_env_builder(cmd: &mut portable_pty::CommandBuilder) {
+    let keys: Vec<OsString> = cmd
+        .iter_full_env_as_str()
+        .map(|(k, _)| k)
+        .filter(|k| is_stripped_dev_env(k))
+        .map(OsString::from)
+        .collect();
+    for key in keys {
+        cmd.env_remove(key);
+    }
+    for key in STRIPPED_DEV_ENV {
+        cmd.env_remove(key);
+    }
+    for (key, _) in std::env::vars_os() {
+        if is_stripped_dev_env(&key.to_string_lossy()) {
+            cmd.env_remove(key);
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static SEATBELT_OVERRIDE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Test-only RAII guard to override Seatbelt availability on the current thread.
+#[cfg(test)]
+pub struct SeatbeltOverrideGuard(Option<bool>);
+
+#[cfg(test)]
+impl Drop for SeatbeltOverrideGuard {
+    fn drop(&mut self) {
+        SEATBELT_OVERRIDE.with(|cell| cell.set(self.0));
+    }
+}
+
+/// Overrides `daily_seatbelt_available()` on the current thread for fail-closed tests.
+#[cfg(test)]
+pub fn override_seatbelt_available(available: bool) -> SeatbeltOverrideGuard {
+    let prev = SEATBELT_OVERRIDE.with(|cell| cell.replace(Some(available)));
+    SeatbeltOverrideGuard(prev)
+}
+
+/// Returns whether macOS Seatbelt is available for Daily Lock enforcement.
+pub fn daily_seatbelt_available() -> bool {
+    #[cfg(test)]
+    if let Some(v) = SEATBELT_OVERRIDE.with(std::cell::Cell::get) {
+        return v;
+    }
+    super::seatbelt_available()
+}
+
+/// Pure fail-closed availability check (directly testable without touching host binaries).
+pub fn check_daily_seatbelt(seatbelt_ok: bool) -> Result<(), String> {
+    if seatbelt_ok {
+        Ok(())
+    } else {
+        Err("Home seats for Codex and ACP require macOS Seatbelt confinement, which is unavailable on this host".into())
+    }
+}
+
+/// Verifies Seatbelt is available on this host; returns `Err` fail-closed otherwise.
+pub fn require_daily_seatbelt() -> Result<(), String> {
+    check_daily_seatbelt(daily_seatbelt_available())
+}
+
+/// Configuration for the Daily Lock macOS Seatbelt profile for a Home seat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DailyLock {
+    /// Nunchiro home directory (`~/.nunchiro`). Never writable as a whole.
+    pub nunchiro_home: PathBuf,
+    /// Host user home (`$HOME`), used to deny reads/writes on global credential and config dirs.
+    pub user_home: Option<PathBuf>,
+    /// Runtime kind running under this lock (controls read-only access to `~/.codex` / `~/.claude`).
+    pub agent_kind: AgentKind,
+    /// This seat's own account or provider directory under `<home>/accounts` or `<home>/providers`.
+    pub account_dir: Option<PathBuf>,
+    /// Daily workspace directory (`<home>/daily-workspace`). Writable unless `read_only`.
+    pub workspace: PathBuf,
+    /// Owner-granted folders for this seat (`folder_grant::Grants::granted`).
+    pub granted_folders: Vec<PathBuf>,
+    /// Isolated per-runtime agent state directories under `<home>/daily-agent-state/`.
+    pub agent_config_dirs: Vec<PathBuf>,
+    /// Optional literal config files, never widening to `$HOME` or `<home>`.
+    pub agent_config_files: Vec<PathBuf>,
+    /// Core Unix socket path (`<home>/core.sock`), allowed for Unix-socket connect only.
+    pub core_sock: PathBuf,
+    /// Narrow core-owned directories inside `<home>` required by hooks/artifacts (e.g. `hook-journal`).
+    pub home_writable_dirs: Vec<PathBuf>,
+    /// Narrow core-owned literal files inside `<home>` required by wrapper (e.g. `agent-ended-<id>`).
+    pub home_writable_files: Vec<PathBuf>,
+    /// Scoped temporary directories allowed for runtime scratch files (never `/tmp` globally).
+    pub temp_dirs: Vec<PathBuf>,
+    /// When true, omits `workspace`, `granted_folders`, and workspace `temp_dirs` from writable subpaths.
+    pub read_only: bool,
+}
+
+impl DailyLock {
+    /// Builds a `DailyLock` for a Home seat running `kind` (and optional ACP agent name).
+    pub fn for_home(
+        home: &Path,
+        kind: AgentKind,
+        acp_agent: Option<&str>,
+        account_dir: Option<&Path>,
+        granted_folders: Vec<PathBuf>,
+    ) -> Self {
+        let workspace = daily_workspace(home);
+        let user_home = std::env::var_os("HOME").map(PathBuf::from);
+        let agent_config_dirs = daily_agent_state_dir(home, kind, acp_agent)
+            .into_iter()
+            .collect();
+        let temp_dirs = vec![workspace.join(".tmp")];
+        Self {
+            nunchiro_home: home.to_path_buf(),
+            user_home,
+            agent_kind: kind,
+            account_dir: account_dir.map(Path::to_path_buf),
+            workspace,
+            granted_folders,
+            agent_config_dirs,
+            agent_config_files: Vec::new(),
+            core_sock: home.join("core.sock"),
+            home_writable_dirs: vec![home.join("hook-journal")],
+            home_writable_files: Vec::new(),
+            temp_dirs,
+            read_only: false,
+        }
+    }
+
+    /// Returns a per-run copy naming this run's ended marker, artifacts folder, and read-only temp dir.
+    pub fn for_run(&self, home: &Path, id: &str, artifacts: Option<&Path>) -> Self {
+        let mut spec = self.clone();
+        let artifacts_root = home.join("artifacts");
+        spec.home_writable_dirs
+            .retain(|p| !p.starts_with(&artifacts_root));
+        spec.home_writable_dirs
+            .push(artifacts.map_or_else(|| artifacts_root.join(id), Path::to_path_buf));
+        spec.home_writable_files.retain(|p| {
+            !p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("agent-ended-"))
+        });
+        spec.home_writable_files
+            .push(home.join(format!("agent-ended-{id}")));
+        let tmp_root = home.join(DAILY_TMP_DIR);
+        spec.temp_dirs.retain(|p| !p.starts_with(&tmp_root));
+        if spec.read_only {
+            spec.temp_dirs.push(tmp_root.join(id));
+        }
+        spec
+    }
+
+    /// Returns the writable temp directory that should be exported as `TMPDIR` for this seat.
+    pub fn effective_temp_dir(&self) -> Option<&Path> {
+        if self.read_only {
+            self.temp_dirs
+                .iter()
+                .find(|p| !p.starts_with(&self.workspace))
+                .map(PathBuf::as_path)
+        } else {
+            self.temp_dirs.first().map(PathBuf::as_path)
+        }
+    }
+
+    /// Returns `(XDG_STATE_HOME, XDG_CACHE_HOME)` subdirectories under this seat's isolated
+    /// `daily-agent-state/<runtime>` directory.
+    pub fn effective_state_dirs(&self) -> Option<(PathBuf, PathBuf)> {
+        let base = self.agent_config_dirs.first()?;
+        Some((base.join("state"), base.join("cache")))
+    }
+
+    /// Ensures core-owned writable directories inside `<home>` exist with `0o700` and are not symlinks.
+    pub fn ensure_workspace(&self) -> Result<(), String> {
+        validate_path(&self.workspace, "daily workspace")?;
+        reject_symlink_path(
+            &self.workspace,
+            Some(&self.nunchiro_home),
+            "daily workspace",
+        )?;
+        crate::store::private_dir(&self.workspace)?;
+        for dir in &self.home_writable_dirs {
+            if dir.starts_with(&self.nunchiro_home) {
+                validate_path(dir, "home writable dir")?;
+                reject_symlink_path(dir, Some(&self.nunchiro_home), "home writable dir")?;
+                ensure_private_chain(&self.nunchiro_home, dir)?;
+            }
+        }
+        for dir in &self.agent_config_dirs {
+            if dir.starts_with(&self.nunchiro_home) {
+                validate_path(dir, "agent config dir")?;
+                reject_symlink_path(dir, Some(&self.nunchiro_home), "agent config dir")?;
+                ensure_private_chain(&self.nunchiro_home, dir)?;
+                for sub in ["state", "cache"] {
+                    let child = dir.join(sub);
+                    reject_symlink_path(&child, Some(&self.nunchiro_home), "agent config dir")?;
+                    ensure_private_chain(&self.nunchiro_home, &child)?;
+                }
+            }
+        }
+        for tmp in &self.temp_dirs {
+            if self.read_only && tmp.starts_with(&self.workspace) {
+                continue;
+            }
+            if tmp.starts_with(&self.nunchiro_home) {
+                validate_path(tmp, "daily temp dir")?;
+                reject_symlink_path(tmp, Some(&self.nunchiro_home), "daily temp dir")?;
+                ensure_private_chain(&self.nunchiro_home, tmp)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn ensure_private_chain(home: &Path, target: &Path) -> Result<(), String> {
+    let Ok(rel) = target.strip_prefix(home) else {
+        return crate::store::private_dir(target);
+    };
+    let mut cur = home.to_path_buf();
+    for comp in rel.components() {
+        cur.push(comp);
+        crate::store::private_dir(&cur)?;
+    }
+    Ok(())
+}
+
+/// Writes `policy` atomically to `path` with private permissions (`0o700` dir, `0o600` file).
+pub fn write_profile_file(path: &Path, policy: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        crate::store::private_dir(parent)?;
+    }
+    crate::store::atomic_write(path, policy.as_bytes())
+}
+
+/// Writes a Daily Lock profile to `<home>/sandbox-profiles/daily-<id>.sb` and returns its path.
+pub fn write_daily_profile(home: &Path, id: &str, policy: &str) -> Result<PathBuf, String> {
+    let path = profile_path(home, id);
+    write_profile_file(&path, policy)?;
+    Ok(path)
+}
+
+/// Fail-closed wrapper for PTY argv vectors.
+pub fn wrap_daily_argv(
+    spec: &DailyLock,
+    profile_path: &Path,
+    argv: &mut Vec<OsString>,
+) -> Result<(), String> {
+    require_daily_seatbelt()?;
+    #[cfg(target_os = "macos")]
+    {
+        spec.ensure_workspace()?;
+        let policy = daily_lock_policy(spec)?;
+        write_profile_file(profile_path, &policy)?;
+        argv.splice(
+            0..0,
+            [
+                OsString::from(super::readonly::SANDBOX_EXEC),
+                OsString::from("-f"),
+                profile_path.as_os_str().to_os_string(),
+                OsString::from("--"),
+            ],
+        );
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (spec, profile_path, argv);
+        Err(SEATBELT_UNAVAILABLE_ERR.into())
+    }
+}
+
+/// Fail-closed wrapper for `std::process::Command`.
+pub fn wrap_daily_command(
+    spec: &DailyLock,
+    profile_path: &Path,
+    program: &str,
+    args: &[String],
+) -> Result<Command, String> {
+    require_daily_seatbelt()?;
+    #[cfg(target_os = "macos")]
+    {
+        spec.ensure_workspace()?;
+        let policy = daily_lock_policy(spec)?;
+        write_profile_file(profile_path, &policy)?;
+        let mut cmd = crate::process::command(super::readonly::SANDBOX_EXEC);
+        cmd.arg("-f")
+            .arg(profile_path)
+            .arg("--")
+            .arg(program)
+            .args(args);
+        Ok(cmd)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (spec, profile_path, program, args);
+        Err(SEATBELT_UNAVAILABLE_ERR.into())
+    }
+}
+
+#[cfg(test)]
+#[path = "daily_tests.rs"]
+mod tests;
+
+#[cfg(test)]
+#[path = "daily_live_tests.rs"]
+mod live_tests;

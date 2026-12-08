@@ -375,7 +375,10 @@ pub fn home_lock(home: &Path, args: &[String]) -> ! {
 /// owner's card (`codex_card`) and a payload it cannot read is refused. Ticket 1151: an outward call the card would
 /// not show whole (`shown_whole`) is refused for Claude too, not asked; a call that is not outward is not looked at.
 pub fn outward(home: &Path, args: &[String]) -> ! {
-    use nunchiro_core::{home_lock::hook_output, outward::kind};
+    use nunchiro_core::{
+        home_lock::hook_output,
+        outward::{kind, kind_in_home},
+    };
     let locked = args.iter().any(|a| a == "--home-lock");
     let codex = args.iter().any(|a| a == "--codex");
     let mut payload = vec![];
@@ -397,11 +400,15 @@ pub fn outward(home: &Path, args: &[String]) -> ! {
             "ask",
             "Nunchiro could not read this tool call, so it asks",
         )),
-        Some((tool, v)) => kind(
-            tool,
-            v.get("tool_input").unwrap_or(&serde_json::Value::Null),
-        )
-        .filter(|k| !(locked && k.mcp()))
+        Some((tool, v)) => {
+            let input = v.get("tool_input").unwrap_or(&serde_json::Value::Null);
+            if locked {
+                kind_in_home(tool, input)
+            } else {
+                kind(tool, input)
+            }
+        }
+        .filter(|k| !(locked && !codex && k.mcp()))
         .and_then(|k| match codex {
             true => codex_card(home, v, k),
             false if shown_whole(v) => Some(hook_output("ask", k.reason())),

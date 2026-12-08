@@ -44,6 +44,34 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.obx .obx-effect {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 2px;
+  color: var(--muted);
+  font-size: var(--fs-11);
+}
+.obx .obx-rev {
+  padding: 0 5px;
+  border-radius: var(--r-4);
+  background: var(--panel);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.obx .obx-rev-no {
+  background: var(--you-bg);
+  color: var(--you);
+  font-weight: 700;
+}
+.obx .obx-target,
+.obx .obx-money {
+  overflow-wrap: anywhere;
+}
+.obx .obx-money {
+  font-weight: 700;
+}
 .obx .obx-why {
   margin: 2px 0 0;
   color: var(--muted);

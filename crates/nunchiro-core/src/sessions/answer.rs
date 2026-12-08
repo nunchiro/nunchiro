@@ -807,9 +807,11 @@ impl Sessions {
                         );
                         Ok(Reply::Ack)
                     }
-                    queue::Answer::Choose { index: 1 } if shown.kind == "command" => Err(
-                        "a command card has no Open by hand: Send runs it, Discard drops it".into(),
-                    ),
+                    queue::Answer::Choose { index: 1 }
+                        if matches!(shown.kind, "command" | "helper") =>
+                    {
+                        outbox_no_hand(shown.kind)
+                    }
                     queue::Answer::Choose { index: 1 } => {
                         let target = match shown.kind {
                             "event" => {
@@ -1244,3 +1246,10 @@ pub(super) fn merge_yes_line(task: &str, title: &str, revision: &str) -> String 
 }
 pub(super) const NOT_ON_SCREEN: &str = "decision is no longer on screen";
 pub(super) const SCREEN_REDRAWING: &str = "decision is redrawing after a resize; answer again"; // ticket 396
+fn outbox_no_hand(kind: &str) -> Result<Reply, String> {
+    if kind == "command" {
+        Err("a command card has no Open by hand: Send runs it, Discard drops it".into())
+    } else {
+        Err("a helper card has no Open by hand: Approve runs it, Discard drops it".into())
+    }
+}

@@ -1,9 +1,92 @@
-//! Ticket 1002 lane 2: the Outbox card's rules. The Home lead stages one outward tool call (the exact tool name and
-//! arguments it will make, the tool named with its server: a mail `send_message`, a calendar `create_event`) as an owner card
-//! (`queue::OwnerAsk::Outward`). Only arguments the card shows are accepted, so what the user approves is the whole
-//! call. A yes (after a 10 s undo) lets that one call through once, within 10 minutes (`Request::OutboxSpend`); the
-//! card's second button opens a new message (`mailto`) or event (`.ics`) from the same arguments instead.
-use serde_json::Value;
+//! Outbox card rules: one outward tool call staged as an owner card (`queue::OwnerAsk::Outward`).
+//! Only arguments the card shows are accepted, so what the owner approves is the whole call.
+//! A yes (after a 10 s undo) lets that one call through once, within 10 minutes (`Request::OutboxSpend`);
+//! mail and event cards also offer opening a draft by hand (`mailto` / `.ics`).
+pub mod effect;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+/// Exact helper operations accepted directly by name without an MCP server prefix.
+pub const HELPER_OPS: [&str; 5] = [
+    "calendar_create",
+    "calendar_move",
+    "reminder_add",
+    "reminder_complete",
+    "shortcut_run",
+];
+
+/// Whether `tool` is one of the exact helper operations.
+pub fn is_helper_op(tool: &str) -> bool {
+    HELPER_OPS.contains(&tool)
+}
+
+/// One structured display line on an Exact card, validated against control and hidden/bidi characters.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Line {
+    pub label: String,
+    pub value: String,
+}
+
+impl Line {
+    pub fn new(label: impl Into<String>, value: impl Into<String>) -> Result<Self, String> {
+        let label = label.into();
+        let value = value.into();
+        if label.trim().is_empty()
+            || label
+                .chars()
+                .any(|c| c.is_control() || crate::board::rights::hidden(c))
+        {
+            return Err("card line label has invalid characters".into());
+        }
+        if value
+            .chars()
+            .any(|c| c.is_control() || crate::board::rights::hidden(c))
+        {
+            return Err("card line value has control or hidden characters".into());
+        }
+        Ok(Self { label, value })
+    }
+
+    pub fn body(label: impl Into<String>, value: impl Into<String>) -> Result<Self, String> {
+        let label = label.into();
+        let value = value.into();
+        if label.trim().is_empty()
+            || label
+                .chars()
+                .any(|c| c.is_control() || crate::board::rights::hidden(c))
+        {
+            return Err("card line label has invalid characters".into());
+        }
+        if value.chars().any(|c| {
+            (c.is_control() && !matches!(c, '\n' | '\t' | '\r')) || crate::board::rights::hidden(c)
+        }) {
+            return Err("card line value has control or hidden characters".into());
+        }
+        Ok(Self { label, value })
+    }
+}
+
+/// Whether an outward call can be reversed, undone briefly before sending, or not undone.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub enum Reversible {
+    Yes,
+    Undo(u64),
+    #[default]
+    No,
+}
+
+/// Structured effect metadata shown on an Exact card.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Effect {
+    pub target: String,
+    pub reversible: Reversible,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub money: Option<(i64, String)>,
+}
 
 /// The most body characters a card takes: percent-encoded, a longer mailto URL may be cut by its handler without a word.
 /// Refused at stage time, never cut.
@@ -26,9 +109,9 @@ pub const DOMAINS_MAX: usize = 64;
 /// What a card's call does, read from its arguments: who it reaches and what it says.
 #[derive(Debug, Default, PartialEq)]
 pub struct Shown {
-    /// "mail" or "event".
+    /// "mail", "event", "command", or "helper".
     pub kind: &'static str,
-    /// The tool's own name after its server prefix (`send_message`, `create_event`).
+    /// The tool's own name after its server prefix (`send_message`, `create_event`, or helper op).
     pub op: String,
     /// The recipients (to, then cc and bcc), lowercased.
     pub to: Vec<String>,
@@ -39,6 +122,10 @@ pub struct Shown {
     /// An event's `startTime` and `endTime`, as given.
     pub start: String,
     pub end: String,
+    /// Structured display lines shown on the card.
+    pub lines: Vec<Line>,
+    /// Target, reversibility and optional verified monetary amount.
+    pub effect: Effect,
 }
 impl Shown {
     pub fn recipients(&self) -> impl Iterator<Item = &String> {
@@ -64,6 +151,28 @@ fn one_line(key: &str, v: &Value, max: usize) -> Result<String, String> {
         return Err(format!("`{key}` is longer than {max} characters"));
     }
     Ok(s.to_string())
+}
+
+fn non_empty_one_line(key: &str, v: &Value, max: usize) -> Result<String, String> {
+    let s = one_line(key, v, max)?;
+    if s.trim().is_empty() {
+        return Err(format!("`{key}` must not be empty"));
+    }
+    Ok(s)
+}
+
+fn sha256_hex(key: &str, v: &Value) -> Result<String, String> {
+    let s = one_line(key, v, 64)?;
+    if s.len() != 64
+        || !s
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(format!(
+            "`{key}` must be a 64-character lowercase SHA-256 hex digest"
+        ));
+    }
+    Ok(s)
 }
 
 /// A body: newlines and tabs allowed, no other control or hidden character, at most `BODY_MAX` characters.
@@ -100,13 +209,43 @@ fn addresses(key: &str, v: &Value) -> Result<Vec<String>, String> {
         .collect()
 }
 
-/// Checks a staged call: the tool is one the Outbox knows, named in full with its server; every argument is one the
-/// card shows (an allow list: anything else is refused, so no recipient or content can ride in unseen); each value is
-/// well formed. Returns what the card shows.
+fn reject_unknown_keys(map: &Map<String, Value>, op: &str, allowed: &[&str]) -> Result<(), String> {
+    if let Some(key) = map.keys().find(|k| !allowed.contains(&k.as_str())) {
+        return Err(format!(
+            "`{key}` is not shown on an Outbox card, so it cannot be staged (allowed for {op}: {})",
+            allowed.join(", ")
+        ));
+    }
+    Ok(())
+}
+
+fn need_key<'a>(map: &'a Map<String, Value>, op: &str, key: &str) -> Result<&'a Value, String> {
+    map.get(key).ok_or_else(|| format!("{op} needs `{key}`"))
+}
+
+fn checked_time_pair(map: &Map<String, Value>, op: &str) -> Result<(String, String), String> {
+    let start = one_line("startTime", need_key(map, op, "startTime")?, 40)?;
+    let end = one_line("endTime", need_key(map, op, "endTime")?, 40)?;
+    if event_time(&end)? <= event_time(&start)? {
+        return Err("the event ends before it starts".into());
+    }
+    Ok((start, end))
+}
+
+/// Checks a staged call: the tool is one the Outbox knows (command, exact helper op, or full MCP tool name);
+/// every argument is one the card shows (an allowlist: anything else is refused); each value is well formed.
+/// Returns what the card shows, including structured `lines` and `effect`.
 pub fn check(tool: &str, args: &Value) -> Result<Shown, String> {
     if tool == COMMAND {
         return check_command(args);
     }
+    if is_helper_op(tool) {
+        return check_helper(tool, args);
+    }
+    check_mcp(tool, args)
+}
+
+fn check_mcp(tool: &str, args: &Value) -> Result<Shown, String> {
     // The full name with its server (`mcp__<server>__<tool>`): the hash and the hook's gate are about that exact tool.
     let server = tool
         .strip_prefix("mcp__")
@@ -127,7 +266,7 @@ pub fn check(tool: &str, args: &Value) -> Result<Shown, String> {
         .ok_or("the arguments must be one JSON object")?;
     let op = op(tool).to_string();
     // Only calls whose whole effect is in their arguments: a reply or forward takes a message id, and Gmail then picks
-    // recipients and content the card never showed (check M7a). A reply is a send_message with its replyThreadId.
+    // recipients and content the card never showed. A reply is a send_message with its replyThreadId.
     let (kind, allowed): (&'static str, &[&str]) = match op.as_str() {
         "send_message" => (
             "mail",
@@ -151,18 +290,13 @@ pub fn check(tool: &str, args: &Value) -> Result<Shown, String> {
             ));
         }
     };
+    reject_unknown_keys(map, &op, allowed)?;
     let mut shown = Shown {
         kind,
         op: op.clone(),
         ..Shown::default()
     };
     for (key, v) in map {
-        if !allowed.contains(&key.as_str()) {
-            return Err(format!(
-                "`{key}` is not shown on an Outbox card, so it cannot be staged (allowed for {op}: {})",
-                allowed.join(", ")
-            ));
-        }
         match key.as_str() {
             "to" => shown.to = addresses(key, v)?,
             "cc" => shown.cc = addresses(key, v)?,
@@ -190,30 +324,314 @@ pub fn check(tool: &str, args: &Value) -> Result<Shown, String> {
             }
         }
     }
-    let need = |key: &str| {
-        map.contains_key(key)
-            .then_some(())
-            .ok_or_else(|| format!("{op} needs `{key}`"))
-    };
     if kind == "mail" {
-        need("subject")?;
+        need_key(map, &op, "subject")?;
         if shown.to.is_empty() {
             return Err(format!("{op} needs `to`"));
         }
+        if shown.recipients().count() > RECIPIENTS_MAX {
+            return Err(format!(
+                "an Outbox card reaches at most {RECIPIENTS_MAX} recipients"
+            ));
+        }
+        populate_mail_meta(&mut shown, map)?;
     } else {
-        need("summary")?;
-        need("startTime")?;
-        need("endTime")?;
+        need_key(map, &op, "summary")?;
+        need_key(map, &op, "startTime")?;
+        need_key(map, &op, "endTime")?;
         if event_time(&shown.end)? <= event_time(&shown.start)? {
             return Err("the event ends before it starts".into());
         }
-    }
-    if shown.recipients().count() > RECIPIENTS_MAX {
-        return Err(format!(
-            "an Outbox card reaches at most {RECIPIENTS_MAX} recipients"
-        ));
+        populate_event_meta(&mut shown, map)?;
     }
     Ok(shown)
+}
+
+fn populate_mail_meta(shown: &mut Shown, map: &Map<String, Value>) -> Result<(), String> {
+    shown.lines.push(Line::new("To", shown.to.join(", "))?);
+    if !shown.cc.is_empty() {
+        shown.lines.push(Line::new("Cc", shown.cc.join(", "))?);
+    }
+    if !shown.bcc.is_empty() {
+        shown.lines.push(Line::new("Bcc", shown.bcc.join(", "))?);
+    }
+    shown.lines.push(Line::new("Subject", &shown.subject)?);
+    if let Some(thread) = map.get("replyThreadId").and_then(Value::as_str) {
+        shown.lines.push(Line::new("In thread", thread)?);
+    }
+    if !shown.body.is_empty() {
+        shown.lines.push(Line::body("Body", &shown.body)?);
+    }
+    shown.effect = Effect {
+        target: format!("mail:{}", shown.to.join(",")),
+        reversible: Reversible::Undo(UNDO_MS / 1000),
+        money: None,
+    };
+    Ok(())
+}
+
+fn populate_event_meta(shown: &mut Shown, map: &Map<String, Value>) -> Result<(), String> {
+    shown.lines.push(Line::new("Summary", &shown.subject)?);
+    shown.lines.push(Line::new("Starts", &shown.start)?);
+    shown.lines.push(Line::new("Ends", &shown.end)?);
+    if let Some(loc) = map.get("location").and_then(Value::as_str) {
+        shown.lines.push(Line::new("Location", loc)?);
+    }
+    if let Some(tz) = map.get("timeZone").and_then(Value::as_str) {
+        shown.lines.push(Line::new("Time zone", tz)?);
+    }
+    if map.contains_key("calendarId") {
+        shown.lines.push(Line::new("Calendar", "primary")?);
+    }
+    if !shown.body.is_empty() {
+        shown.lines.push(Line::body("Description", &shown.body)?);
+    }
+    shown.effect = Effect {
+        target: "calendar:primary".into(),
+        reversible: Reversible::Yes,
+        money: None,
+    };
+    Ok(())
+}
+
+fn check_helper(op: &str, args: &Value) -> Result<Shown, String> {
+    let map = args
+        .as_object()
+        .ok_or("the arguments must be one JSON object")?;
+    match op {
+        "calendar_create" => check_calendar_create(map),
+        "calendar_move" => check_calendar_move(map),
+        "reminder_add" => check_reminder_add(map),
+        "reminder_complete" => check_reminder_complete(map),
+        "shortcut_run" => check_shortcut_run(map),
+        _ => Err(format!("{op} is not an Outbox helper call")),
+    }
+}
+
+fn check_calendar_create(map: &Map<String, Value>) -> Result<Shown, String> {
+    const ALLOWED: [&str; 6] = [
+        "summary",
+        "startTime",
+        "endTime",
+        "description",
+        "location",
+        "calendar",
+    ];
+    reject_unknown_keys(map, "calendar_create", &ALLOWED)?;
+    let summary = non_empty_one_line(
+        "summary",
+        need_key(map, "calendar_create", "summary")?,
+        SUBJECT_MAX,
+    )?;
+    let (start, end) = checked_time_pair(map, "calendar_create")?;
+    let description = map
+        .get("description")
+        .map(|v| body_text("description", v))
+        .transpose()?
+        .unwrap_or_default();
+    let location = map
+        .get("location")
+        .map(|v| one_line("location", v, SUBJECT_MAX))
+        .transpose()?;
+    let calendar = map
+        .get("calendar")
+        .map(|v| non_empty_one_line("calendar", v, SUBJECT_MAX))
+        .transpose()?;
+    let mut lines = vec![
+        Line::new("Summary", &summary)?,
+        Line::new("Starts", &start)?,
+        Line::new("Ends", &end)?,
+    ];
+    if let Some(loc) = &location {
+        lines.push(Line::new("Location", loc)?);
+    }
+    if let Some(cal) = &calendar {
+        lines.push(Line::new("Calendar", cal)?);
+    }
+    if !description.is_empty() {
+        lines.push(Line::body("Description", &description)?);
+    }
+    Ok(Shown {
+        kind: "helper",
+        op: "calendar_create".into(),
+        subject: summary,
+        body: description,
+        start,
+        end,
+        lines,
+        effect: Effect {
+            target: format!("calendar:{}", calendar.as_deref().unwrap_or("default")),
+            reversible: Reversible::Yes,
+            money: None,
+        },
+        ..Shown::default()
+    })
+}
+
+fn check_calendar_move(map: &Map<String, Value>) -> Result<Shown, String> {
+    const ALLOWED: [&str; 4] = ["event_id", "startTime", "endTime", "calendar"];
+    reject_unknown_keys(map, "calendar_move", &ALLOWED)?;
+    let event_id = non_empty_one_line(
+        "event_id",
+        need_key(map, "calendar_move", "event_id")?,
+        SUBJECT_MAX,
+    )?;
+    let (start, end) = checked_time_pair(map, "calendar_move")?;
+    let calendar = map
+        .get("calendar")
+        .map(|v| non_empty_one_line("calendar", v, SUBJECT_MAX))
+        .transpose()?;
+    let mut lines = vec![
+        Line::new("Event", &event_id)?,
+        Line::new("Starts", &start)?,
+        Line::new("Ends", &end)?,
+    ];
+    if let Some(cal) = &calendar {
+        lines.push(Line::new("Calendar", cal)?);
+    }
+    Ok(Shown {
+        kind: "helper",
+        op: "calendar_move".into(),
+        subject: event_id.clone(),
+        start,
+        end,
+        lines,
+        effect: Effect {
+            target: format!(
+                "calendar:{}:{event_id}",
+                calendar.as_deref().unwrap_or("default")
+            ),
+            reversible: Reversible::Yes,
+            money: None,
+        },
+        ..Shown::default()
+    })
+}
+
+fn check_reminder_add(map: &Map<String, Value>) -> Result<Shown, String> {
+    const ALLOWED: [&str; 4] = ["title", "due", "notes", "list"];
+    reject_unknown_keys(map, "reminder_add", &ALLOWED)?;
+    let title = non_empty_one_line(
+        "title",
+        need_key(map, "reminder_add", "title")?,
+        SUBJECT_MAX,
+    )?;
+    let due = match map.get("due") {
+        Some(v) => {
+            let at = one_line("due", v, 40)?;
+            event_time(&at)?;
+            Some(at)
+        }
+        None => None,
+    };
+    let notes = map
+        .get("notes")
+        .map(|v| body_text("notes", v))
+        .transpose()?
+        .unwrap_or_default();
+    let list = map
+        .get("list")
+        .map(|v| non_empty_one_line("list", v, SUBJECT_MAX))
+        .transpose()?;
+    let mut lines = vec![Line::new("Title", &title)?];
+    if let Some(d) = &due {
+        lines.push(Line::new("Due", d)?);
+    }
+    if let Some(l) = &list {
+        lines.push(Line::new("List", l)?);
+    }
+    if !notes.is_empty() {
+        lines.push(Line::body("Notes", &notes)?);
+    }
+    Ok(Shown {
+        kind: "helper",
+        op: "reminder_add".into(),
+        subject: title,
+        body: notes,
+        start: due.unwrap_or_default(),
+        lines,
+        effect: Effect {
+            target: format!("reminders:{}", list.as_deref().unwrap_or("default")),
+            reversible: Reversible::Yes,
+            money: None,
+        },
+        ..Shown::default()
+    })
+}
+
+fn check_reminder_complete(map: &Map<String, Value>) -> Result<Shown, String> {
+    const ALLOWED: [&str; 3] = ["reminder_id", "title", "list"];
+    reject_unknown_keys(map, "reminder_complete", &ALLOWED)?;
+    let reminder_id = non_empty_one_line(
+        "reminder_id",
+        need_key(map, "reminder_complete", "reminder_id")?,
+        SUBJECT_MAX,
+    )?;
+    let title = map
+        .get("title")
+        .map(|v| one_line("title", v, SUBJECT_MAX))
+        .transpose()?;
+    let list = map
+        .get("list")
+        .map(|v| non_empty_one_line("list", v, SUBJECT_MAX))
+        .transpose()?;
+    let mut lines = vec![Line::new("Reminder", &reminder_id)?];
+    if let Some(t) = &title {
+        lines.push(Line::new("Title", t)?);
+    }
+    if let Some(l) = &list {
+        lines.push(Line::new("List", l)?);
+    }
+    Ok(Shown {
+        kind: "helper",
+        op: "reminder_complete".into(),
+        subject: title.unwrap_or_else(|| reminder_id.clone()),
+        lines,
+        effect: Effect {
+            target: format!(
+                "reminders:{}:{reminder_id}",
+                list.as_deref().unwrap_or("default")
+            ),
+            reversible: Reversible::Yes,
+            money: None,
+        },
+        ..Shown::default()
+    })
+}
+
+fn check_shortcut_run(map: &Map<String, Value>) -> Result<Shown, String> {
+    const ALLOWED: [&str; 3] = ["name", "content_sha256", "input"];
+    reject_unknown_keys(map, "shortcut_run", &ALLOWED)?;
+    let name = non_empty_one_line("name", need_key(map, "shortcut_run", "name")?, SUBJECT_MAX)?;
+    let sha = sha256_hex(
+        "content_sha256",
+        need_key(map, "shortcut_run", "content_sha256")?,
+    )?;
+    let input = map
+        .get("input")
+        .map(|v| body_text("input", v))
+        .transpose()?
+        .unwrap_or_default();
+    let mut lines = vec![
+        Line::new("Shortcut", &name)?,
+        Line::new("Content SHA-256", &sha)?,
+    ];
+    if !input.is_empty() {
+        lines.push(Line::body("Input", &input)?);
+    }
+    Ok(Shown {
+        kind: "helper",
+        op: "shortcut_run".into(),
+        subject: name.clone(),
+        body: input,
+        lines,
+        effect: Effect {
+            target: format!("shortcut:{name}"),
+            reversible: Reversible::No,
+            money: None,
+        },
+        ..Shown::default()
+    })
 }
 
 /// A command card's tool: the seat runs its line with Claude's Bash tool, once, after the owner's yes.
@@ -299,7 +717,7 @@ fn check_command(args: &Value) -> Result<Shown, String> {
         .get("command")
         .and_then(Value::as_str)
         .ok_or("a command card needs `command`")?;
-    command_words(line)?;
+    let words = command_words(line)?;
     let files = map
         .get("files")
         .map(|f| f.as_array().cloned().unwrap_or_default());
@@ -337,16 +755,17 @@ fn check_command(args: &Value) -> Result<Shown, String> {
     {
         one_line("headers", h, 1000)?;
     }
-    if let Some(subject) = map.get("subject") {
-        one_line("subject", subject, SUBJECT_MAX)?;
-    }
+    let subject_line = map
+        .get("subject")
+        .map(|s| one_line("subject", s, SUBJECT_MAX))
+        .transpose()?;
     let body = files
         .iter()
         .flatten()
         .filter_map(|f| Some(format!("{}\n{}", f["path"].as_str()?, f["text"].as_str()?)))
         .collect::<Vec<_>>()
         .join("\n\n");
-    let shown = Shown {
+    let mut shown = Shown {
         kind: "command",
         op: "command".into(),
         to: list("to")?,
@@ -361,7 +780,38 @@ fn check_command(args: &Value) -> Result<Shown, String> {
             "a command card reaches at most {RECIPIENTS_MAX} recipients"
         ));
     }
+    populate_command_meta(&mut shown, line, words[0], subject_line.as_deref())?;
     Ok(shown)
+}
+
+fn populate_command_meta(
+    shown: &mut Shown,
+    line: &str,
+    program: &str,
+    subject_line: Option<&str>,
+) -> Result<(), String> {
+    shown.lines.push(Line::new("Command", line)?);
+    if !shown.to.is_empty() {
+        shown.lines.push(Line::new("To", shown.to.join(", "))?);
+    }
+    if !shown.cc.is_empty() {
+        shown.lines.push(Line::new("Cc", shown.cc.join(", "))?);
+    }
+    if !shown.bcc.is_empty() {
+        shown.lines.push(Line::new("Bcc", shown.bcc.join(", "))?);
+    }
+    if let Some(subj) = subject_line {
+        shown.lines.push(Line::new("Subject", subj)?);
+    }
+    if !shown.body.is_empty() {
+        shown.lines.push(Line::body("Files", &shown.body)?);
+    }
+    shown.effect = Effect {
+        target: format!("command:{program}"),
+        reversible: Reversible::No,
+        money: None,
+    };
+    Ok(())
 }
 
 pub fn address(to: &str) -> Result<String, String> {
@@ -520,6 +970,14 @@ pub fn words(s: &Shown) -> String {
     match s.kind {
         "event" => format!("the new event \"{}\"", s.subject),
         "command" => format!("the command `{}`", s.subject),
+        "helper" => match s.op.as_str() {
+            "calendar_create" => format!("the new event \"{}\"", s.subject),
+            "calendar_move" => format!("moving event \"{}\"", s.subject),
+            "reminder_add" => format!("the new reminder \"{}\"", s.subject),
+            "reminder_complete" => format!("completing reminder \"{}\"", s.subject),
+            "shortcut_run" => format!("the shortcut \"{}\"", s.subject),
+            _ => format!("the {} \"{}\"", s.op.replace('_', " "), s.subject),
+        },
         _ => format!(
             "the {} to {} (\"{}\")",
             s.op.replace('_', " "),
@@ -723,5 +1181,218 @@ mod tests {
         let f = ics("id2", &s, 0).unwrap();
         assert!(f.contains("DESCRIPTION:x\\nRRULE:FREQ=DAILY\r\n"), "{f}");
         assert!(!f.contains("\rRRULE"), "{f}");
+    }
+
+    #[test]
+    fn exact_card_keeps_24h() {
+        assert_eq!(EXPIRE_MS, 24 * 60 * 60 * 1000);
+        assert_eq!(UNDO_MS, 10_000);
+        assert_eq!(SPEND_MS, 10 * 60 * 1000);
+    }
+
+    #[test]
+    fn money_line_only_from_call_arguments() {
+        let mail = check(
+            SEND,
+            &json!({"to":["a@b.co"],"subject":"Invoice $500 USD","body":"Please pay $500.00 today."}),
+        )
+        .unwrap();
+        assert_eq!(mail.effect.money, None);
+        assert!(!mail.lines.is_empty());
+
+        let ev = check(
+            "calendar_create",
+            &json!({
+                "summary": "Dinner $120",
+                "startTime": "2026-12-10T18:00:00",
+                "endTime": "2026-12-10T19:00:00",
+                "description": "Budget $120"
+            }),
+        )
+        .unwrap();
+        assert_eq!(ev.effect.money, None);
+        assert!(!ev.lines.is_empty());
+
+        // Unverified money/amount/limit fields are refused as unknown arguments.
+        for bad in [
+            json!({"to":["a@b.co"],"subject":"s","money":[5000,"USD"]}),
+            json!({"to":["a@b.co"],"subject":"s","amount":5000}),
+            json!({"to":["a@b.co"],"subject":"s","limit":1000}),
+        ] {
+            assert!(check(SEND, &bad).is_err(), "{bad} passed");
+        }
+        assert!(
+            check(
+                "calendar_create",
+                &json!({
+                    "summary": "Dinner",
+                    "startTime": "2026-12-10T18:00:00",
+                    "endTime": "2026-12-10T19:00:00",
+                    "money": [12000, "USD"]
+                })
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn unknown_argument_is_still_refused() {
+        let sha = "a".repeat(64);
+        for (tool, bad) in [
+            (
+                "calendar_create",
+                json!({"summary":"Standup","startTime":"2026-12-10T09:00:00","endTime":"2026-12-10T09:30:00","attendees":["x@b.co"]}),
+            ),
+            (
+                "calendar_move",
+                json!({"event_id":"ev-1","startTime":"2026-12-10T10:00:00","endTime":"2026-12-10T10:30:00","notify":true}),
+            ),
+            ("reminder_add", json!({"title":"Pay rent","priority":1})),
+            (
+                "reminder_complete",
+                json!({"reminder_id":"rem-1","delete":true}),
+            ),
+            (
+                "shortcut_run",
+                json!({"name":"Daily","content_sha256":sha,"env":{"A":"1"}}),
+            ),
+        ] {
+            assert!(check(tool, &bad).is_err(), "{tool} {bad} passed");
+        }
+    }
+
+    #[test]
+    fn hidden_and_bidi_chars_rejected_in_exact_ops() {
+        let sha = "b".repeat(64);
+        assert!(Line::new("Label\u{202E}", "ok").is_err());
+        assert!(Line::new("Label", "bad\u{200B}text").is_err());
+        assert!(Line::new("Label", "line1\nline2").is_err());
+        assert!(Line::body("Body", "line1\nline2\tok").is_ok());
+        assert!(Line::body("Body", "bad\u{202E}rtl").is_err());
+        assert!(Line::body("Body", "bad\x07bell").is_err());
+
+        for (tool, bad) in [
+            (
+                "calendar_create",
+                json!({"summary":"Lunch\u{202E}","startTime":"2026-12-10T12:00:00","endTime":"2026-12-10T13:00:00"}),
+            ),
+            (
+                "calendar_move",
+                json!({"event_id":"ev\u{200B}1","startTime":"2026-12-10T12:00:00","endTime":"2026-12-10T13:00:00"}),
+            ),
+            (
+                "reminder_add",
+                json!({"title":"Call","notes":"note\u{2066}hidden"}),
+            ),
+            (
+                "reminder_complete",
+                json!({"reminder_id":"rem-1","title":"bad\u{FEFF}bom"}),
+            ),
+            (
+                "shortcut_run",
+                json!({"name":"Run\u{202D}","content_sha256":sha}),
+            ),
+            (
+                "shortcut_run",
+                json!({"name":"Run","content_sha256":sha,"input":"ok\u{200F}hidden"}),
+            ),
+        ] {
+            assert!(check(tool, &bad).is_err(), "{tool} {bad} passed");
+        }
+    }
+
+    #[test]
+    fn helper_ops_validate_times_and_shortcut_sha256() {
+        let sha = "0123456789abcdef".repeat(4);
+
+        let c = check(
+            "calendar_create",
+            &json!({
+                "summary": "Review",
+                "startTime": "2026-12-10T09:00:00",
+                "endTime": "2026-12-10T10:00:00",
+                "location": "Room A",
+                "calendar": "Work"
+            }),
+        )
+        .unwrap();
+        assert_eq!(c.op, "calendar_create");
+        assert_eq!(c.effect.reversible, Reversible::Yes);
+        assert_eq!(c.effect.target, "calendar:Work");
+        assert_eq!(words(&c), "the new event \"Review\"");
+
+        let m = check(
+            "calendar_move",
+            &json!({
+                "event_id": "ev-42",
+                "startTime": "2026-12-10T11:00:00",
+                "endTime": "2026-12-10T12:00:00",
+                "calendar": "Work"
+            }),
+        )
+        .unwrap();
+        assert_eq!(m.op, "calendar_move");
+        assert_eq!(m.effect.reversible, Reversible::Yes);
+        assert_eq!(m.effect.target, "calendar:Work:ev-42");
+
+        let ra = check(
+            "reminder_add",
+            &json!({"title": "Buy milk", "due": "2026-12-10T18:00:00", "notes": "2%", "list": "Home"}),
+        )
+        .unwrap();
+        assert_eq!(ra.op, "reminder_add");
+        assert_eq!(ra.effect.reversible, Reversible::Yes);
+
+        let rc = check(
+            "reminder_complete",
+            &json!({"reminder_id": "rem-7", "title": "Buy milk", "list": "Home"}),
+        )
+        .unwrap();
+        assert_eq!(rc.op, "reminder_complete");
+        assert_eq!(rc.effect.reversible, Reversible::Yes);
+
+        let sr = check(
+            "shortcut_run",
+            &json!({"name": "Morning Brief", "content_sha256": sha, "input": "hello\nworld"}),
+        )
+        .unwrap();
+        assert_eq!(sr.op, "shortcut_run");
+        assert_eq!(sr.effect.reversible, Reversible::No);
+        assert_eq!(sr.effect.target, "shortcut:Morning Brief");
+
+        // Invalid times and invalid shortcut sha256 are refused.
+        for (tool, bad) in [
+            (
+                "calendar_create",
+                json!({"summary":"Bad","startTime":"2026-12-10T10:00:00","endTime":"2026-12-10T09:00:00"}),
+            ),
+            (
+                "calendar_move",
+                json!({"event_id":"ev-1","startTime":"2026-12-10T10:00:00","endTime":"2026-12-10T10:00:00"}),
+            ),
+            (
+                "reminder_add",
+                json!({"title":"Bad due","due":"2026-02-30T10:00:00"}),
+            ),
+            ("reminder_complete", json!({"title":"Missing id"})),
+            (
+                "shortcut_run",
+                json!({"name":"Bad","content_sha256":"too-short"}),
+            ),
+            (
+                "shortcut_run",
+                json!({"name":"Bad","content_sha256":"Z".repeat(64)}),
+            ),
+            (
+                "shortcut_run",
+                json!({"name":"Bad","content_sha256":"A".repeat(64)}),
+            ),
+            (
+                "shortcut_run",
+                json!({"name":"","content_sha256":"a".repeat(64)}),
+            ),
+        ] {
+            assert!(check(tool, &bad).is_err(), "{tool} {bad} passed");
+        }
     }
 }

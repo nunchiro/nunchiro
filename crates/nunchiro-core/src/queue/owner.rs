@@ -105,6 +105,10 @@ pub enum OwnerAsk {
         hash: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         yes_at: Option<u64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        lines: Vec<crate::outbox::Line>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effect: Option<crate::outbox::Effect>,
     },
     /// Ticket 1003: a card about one open loop (`loops::Row`). `change` "add": the Home lead (`from`) heard a promise
     /// or a waiting-for item, and a yes keeps `row` (nothing is stored before it). "close": the lead says `row` is done

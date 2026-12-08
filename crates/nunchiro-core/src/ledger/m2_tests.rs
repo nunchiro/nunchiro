@@ -308,6 +308,7 @@ fn populated_m2_stored() -> Stored {
             at: 29,
         }],
         classic_migrated: true,
+        defaults_v3_migrated: true,
     }
 }
 

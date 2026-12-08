@@ -688,7 +688,9 @@ fn policy_classic_migration_marks_only_auto_team_or_strict_places_without_a_prof
     let mut raw: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
     assert_eq!(raw["classic_migrated"], true);
+    assert_eq!(raw["defaults_v3_migrated"], true);
     raw.as_object_mut().unwrap().remove("classic_migrated");
+    raw.as_object_mut().unwrap().remove("defaults_v3_migrated");
     let old = serde_json::to_vec_pretty(&raw).unwrap();
     std::fs::write(&file, &old).unwrap();
     assert_eq!(profile("/team").as_deref(), Some("classic"));
@@ -703,6 +705,7 @@ fn policy_classic_migration_marks_only_auto_team_or_strict_places_without_a_prof
     assert_eq!(profile("/strict").as_deref(), Some("classic"));
     let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
     assert_eq!(raw["classic_migrated"], true);
+    assert_eq!(raw["defaults_v3_migrated"], true);
     // No project file is written: the places here are not even folders.
     assert!(!PathBuf::from("/team/.nunchiro/playbook.toml").exists());
     let _ = std::fs::remove_dir_all(h);
@@ -1076,6 +1079,7 @@ fn policy_sf5_classic_migration_covers_places_known_only_by_their_tasks() {
         serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
     let raw = raw.as_object_mut().unwrap();
     raw.remove("classic_migrated");
+    raw.remove("defaults_v3_migrated");
     raw.remove("places");
     std::fs::write(&file, serde_json::to_vec_pretty(raw).unwrap()).unwrap();
     assert_eq!(
@@ -1325,4 +1329,154 @@ fn o2_11_pre_m2_place_keeps_ask_and_classic_while_new_place_defaults_to_auto_and
     assert!(live_rules(&brand_new).is_empty());
 
     let _ = std::fs::remove_dir_all(h);
+}
+
+/// MUST-FIX 1 Case (a): a Phase 2 ledger (`classic_migrated: true`, no `defaults_v3_migrated`) with
+/// task-only (`/p`) and hosted-only (`/h`) places absent from `places` must preserve `seats == "ask"`
+/// and migrate to `profile == Some("classic")` (`live_rules` == `classic` bundle), while a brand-new
+/// place still defaults to `seats == "auto"` and `interactive`.
+#[test]
+fn o2_11_phase2_ledger_task_and_hosted_only_places_keep_ask_and_classic() {
+    let h = home("o2-11-phase2-case-a");
+    let phase2 = r#"{
+  "version": 1,
+  "next": 2,
+  "tasks": [
+    {"id": "t1", "place": "/p", "title": "Phase 2 task", "created": 1, "updated": 1}
+  ],
+  "hosted": ["/h"],
+  "classic_migrated": true
+}"#;
+    std::fs::write(h.join("ledger.json"), phase2).unwrap();
+    let ledger = crate::ledger::Ledger::open(&h);
+
+    for existing in ["/p", "/h"] {
+        let p = ledger.place(Path::new(existing));
+        assert_eq!(p.seats, "ask", "{existing} must keep ask");
+        assert_eq!(
+            p.profile.as_deref(),
+            Some("classic"),
+            "{existing} must migrate to classic"
+        );
+        assert_eq!(live_rules(&p), bundle(Profile::Classic), "{existing}");
+    }
+
+    let fresh = ledger.place(Path::new("/brand-new"));
+    assert_eq!(fresh.seats, "auto");
+    assert_eq!(fresh.profile, None);
+    assert!(live_rules(&fresh).is_empty());
+
+    let _ = std::fs::remove_dir_all(h);
+}
+
+/// MUST-FIX 1 Case (b): a Phase 2 ledger (`classic_migrated: true`, no `defaults_v3_migrated`) with
+/// stored places (`profile: None`) whose `way` is `team`/`strict` or `review_paths` is non-empty
+/// must migrate to `profile == Some("classic")` (`live_rules` == `classic` bundle). Once written
+/// (`defaults_v3_migrated: true`), an owner explicitly setting `interactive` (`profile: None`) stays
+/// `interactive` and is never re-migrated, while a brand-new place defaults to `auto` + `interactive`.
+#[test]
+fn o2_11_phase2_ledger_stored_places_migrate_to_classic_and_stay_interactive_once_cleared() {
+    let h = home("o2-11-phase2-case-b");
+    let phase2 = r#"{
+  "version": 1,
+  "next": 1,
+  "tasks": [],
+  "places": {
+    "/q": {"way": "team", "seats": "ask"},
+    "/r": {"way": "solo", "seats": "ask", "review_paths": ["src/"]},
+    "/solo": {"way": "solo", "seats": "ask"},
+    "/off": {"way": "team", "seats": "ask", "auto": false}
+  },
+  "classic_migrated": true
+}"#;
+    let file = h.join("ledger.json");
+    std::fs::write(&file, phase2).unwrap();
+    let ledger = crate::ledger::Ledger::open(&h);
+
+    let q = ledger.place(Path::new("/q"));
+    assert_eq!(q.seats, "ask");
+    assert_eq!(q.profile.as_deref(), Some("classic"));
+    assert_eq!(live_rules(&q), bundle(Profile::Classic));
+
+    let r = ledger.place(Path::new("/r"));
+    assert_eq!(r.seats, "ask");
+    assert_eq!(r.profile.as_deref(), Some("classic"));
+    assert_eq!(live_rules(&r), bundle(Profile::Classic));
+
+    let solo = ledger.place(Path::new("/solo"));
+    assert_eq!(solo.seats, "ask");
+    assert_eq!(solo.profile, None);
+    assert!(live_rules(&solo).is_empty());
+
+    let off = ledger.place(Path::new("/off"));
+    assert_eq!(off.seats, "ask");
+    assert_eq!(off.profile, None);
+    assert!(live_rules(&off).is_empty());
+
+    // Owner explicitly sets /q back to interactive (`profile: None`): persisted with defaults_v3_migrated.
+    ledger
+        .set_rule(Path::new("/q"), |p| {
+            p.profile = None;
+            Ok(())
+        })
+        .unwrap();
+    let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(raw["classic_migrated"], true);
+    assert_eq!(raw["defaults_v3_migrated"], true);
+
+    // Re-reading never re-migrates /q back to classic; /r remains classic; brand-new defaults to auto + interactive.
+    let q_after = ledger.place(Path::new("/q"));
+    assert_eq!(q_after.seats, "ask");
+    assert_eq!(q_after.profile, None);
+    assert!(live_rules(&q_after).is_empty());
+
+    let r_after = ledger.place(Path::new("/r"));
+    assert_eq!(r_after.profile.as_deref(), Some("classic"));
+    assert_eq!(live_rules(&r_after), bundle(Profile::Classic));
+
+    let fresh = ledger.place(Path::new("/fresh"));
+    assert_eq!(fresh.seats, "auto");
+    assert_eq!(fresh.profile, None);
+    assert!(live_rules(&fresh).is_empty());
+
+    let _ = std::fs::remove_dir_all(h);
+}
+
+#[test]
+fn policy_settled_pass_and_transport_held_writer_never_trigger_stalled() {
+    let now = 10 * 3_600_000;
+    let mut task = task_at("/p");
+    task.review = Some(crate::ledger::Review {
+        revision: "abc".into(),
+        pass: true,
+        note: "looks good".into(),
+        by: "r1".into(),
+        name: "Reviewer".into(),
+        at: now - 2 * crate::liveness::STALL_MS,
+        lead: false,
+    });
+    // Passed review at current revision with no explicit `task settle` signal: writer must never read stalled.
+    let resting_after_pass = WriterView {
+        last: now - crate::liveness::STALL_MS - 1_000,
+        since: now - crate::liveness::STALL_MS - 1_000,
+        ..writer(now)
+    };
+    assert_eq!(
+        item_facts(&task, Some(&resting_after_pass), Some("abc"), now).stalled,
+        None
+    );
+
+    // Unsettled task whose writer has a transport hold (e.g. ComposerDraft): must never read stalled.
+    let open_task = task_at("/p");
+    let held_writer = WriterView {
+        dirty: true,
+        held: true,
+        last: now - crate::liveness::STALL_MS - 1_000,
+        since: now - crate::liveness::STALL_MS - 1_000,
+        ..writer(now)
+    };
+    assert_eq!(
+        item_facts(&open_task, Some(&held_writer), Some("abc"), now).stalled,
+        None
+    );
 }

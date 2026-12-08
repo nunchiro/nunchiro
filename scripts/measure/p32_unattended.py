@@ -11,8 +11,9 @@ core's journal), the seats' screens and the task ledger:
   UO1/v2  under `unattended`, the Builder's commit + clean turn end (no REPORT.md) starts a Reviewer with no one
           asking, the Reviewer's "changes" is forwarded to the Builder, a second commit + clean turn end starts a
           second Reviewer, and after its pass the lead is woken with a "Team:" line and both Reviewers close; plus two
-          negative controls (post-pass chat wake -> 0 stall alerts; transport Held -> 0 stall alerts) and one positive
-          control (SIGSTOP paused worker -> kernel stuck detection verified live; 25-min quiet episode not waited for).
+          negative controls (transport Held -> 0 stall alerts; post-pass chat wake to writer -> 0 writer stall alerts)
+          and one positive control (SIGSTOP paused worker -> kernel stuck detection + real liveness alert episode
+          verified live under accelerated debug timers quiet=5s, stall=5s, tick=2s).
   UO2  messages sent from the window's composer to each seat all reach the agent (its ACK), and the journal has no
        `send_dropped`.
   UO3  a seat on a permission prompt, watched over one auto-advance pass: nothing but the person moves it, so the
@@ -213,7 +214,9 @@ class Core:
         self.env = clean_env({"NUNCHIRO_HOME": str(self.home), "HOME": str(self.user), "SHELL": "/bin/sh",
                               "PATH": f"{self.bin_dir}:{FAKE_AGENTS}:/usr/bin:/bin",
                               "CLAUDE_CONFIG_DIR": str(self.dir / "claude-data"), "CODEX_HOME": str(self.dir / "codex"),
-                              "NUNCHIRO_STARTUP_QUIET_MS": "300", "NUNCHIRO_SHELL_SIZE_WAIT_MS": "0"})
+                              "NUNCHIRO_STARTUP_QUIET_MS": "300", "NUNCHIRO_SHELL_SIZE_WAIT_MS": "0",
+                              "NUNCHIRO_ADVANCE_EVERY_MS": "2000", "NUNCHIRO_LIVENESS_QUIET_MS": "5000",
+                              "NUNCHIRO_LIVENESS_STALL_MS": "5000"})
         for k in ("NUNCHIRO_TOKEN", "NUNCHIRO_SESSION"):
             self.env.pop(k, None)
         self.log = open(self.dir / "core.log", "wb")
@@ -380,9 +383,9 @@ def reviewers(c, task):
 def uo1(c, ctx):
     """UO1/v2 under `unattended`: Builder commit + clean turn end (no REPORT.md) -> Reviewer 1 -> changes forwarded
     -> Builder fix commit + turn end -> Reviewer 2 pass -> Lead woken with "Team:" + both Reviewers closed; plus
-    2 negative controls (post-pass chat wake -> 0 stall alerts; transport Held -> 0 stall alerts) and 1 positive
-    control (SIGSTOP -> kernel stuck detected live)."""
-    _, lead, task, wt, builder = ctx
+    2 negative controls (transport Held -> 0 stall alerts; post-pass chat wake -> 0 writer stall alerts) and 1
+    positive control (SIGSTOP -> kernel stuck + real liveness alert episode verified live)."""
+    proj, lead, task, wt, builder = ctx
     t0 = time.time()
     finish_turn(c, wt, builder, "b\n")
     r1 = wait(lambda: reviewers(c, task), 90)
@@ -409,53 +412,117 @@ def uo1(c, ctx):
     if not closed:
         raise RuntimeError("Reviewers were not auto-closed after the pass")
 
-    # Negative control (a): a chat wake sent to the writer after the pass raises 0 stall alerts.
-    n = len(acks(c.screen(builder)))
-    c.say(builder, "post-pass chat wake")
-    if not wait(lambda: "post-pass chat wake" in acks(c.screen(builder))[n:], 30):
-        raise RuntimeError("post-pass chat wake did not reach Builder")
-    time.sleep(35)  # > one 30 s watch pass
-    nc1_journal, nc1_watch = stall_alerts(c, task)
-    if nc1_journal or nc1_watch:
-        raise RuntimeError(f"negative control (post-pass wake) raised stall alerts: journal={nc1_journal}, watch={nc1_watch}")
-
-    # Negative control (b): a message held by transport (ComposerDraft -> Held) raises 0 stall alerts.
+    # Negative control (b): a message held by transport (ComposerDraft -> Held) raises 0 stall alerts
+    # across > 2x STALL_MS (12 s > 2 * 5 s, multiple 2 s ticks).
     r = c.call({"op": "send_text", "id": builder, "text": "unsent composer draft", "composer": True})
     if "Ok" not in r:
         raise RuntimeError(f"composer draft refused: {str(r)[:200]}")
     try:
         c.ok("agent", "send", "--to", builder, "held wake during draft", seat=lead)
         held_seen = wait(lambda: bool(c.sessions()[builder].get("send_queue")), 15)
-        time.sleep(35)  # > one 30 s watch pass
+        if not held_seen:
+            raise RuntimeError("negative control (Held transport): room message was not queued behind composer draft")
+        time.sleep(12)  # > 2x STALL_MS (5 s) + multiple 2 s ticks
         nc2_journal, nc2_watch = stall_alerts(c, task)
+        nc2_ep = (c.task(task).get("watch") or {}).get("episode") or ""
     finally:
-        # Clear the composer draft and let the held send flush cleanly before UO2/UO4.
+        # Clear the composer draft and prove the held send flushes cleanly before NC(a)/UO2/UO4.
         c.call({"op": "send_keys", "id": builder, "keys": ["enter"], "composer": True})
-        wait(lambda: not c.sessions()[builder].get("send_queue"), 20)
-    if nc2_journal or nc2_watch:
-        raise RuntimeError(f"negative control (Held transport) raised stall alerts: journal={nc2_journal}, watch={nc2_watch}")
+        flushed = wait(lambda: not c.sessions()[builder].get("send_queue"), 20)
+    if not flushed:
+        raise RuntimeError("negative control (Held transport): send_queue did not flush cleanly after clearing draft")
+    if nc2_journal or nc2_watch or nc2_ep:
+        raise RuntimeError(
+            f"negative control (Held transport) raised stall alerts: journal={nc2_journal}, "
+            f"watch={nc2_watch}, ep={nc2_ep!r}"
+        )
 
-    # Positive control: SIGSTOP on a live worker process is detected as stuck by the core.
-    bpid = c.pids().get(builder)
-    if not bpid:
-        raise RuntimeError("Builder PID was not logged by the fixture shim")
-    os.kill(bpid, signal.SIGSTOP)
+    # Negative control (a): a post-pass chat wake sent to the writer raises 0 stall alerts on the writer
+    # (and never replaces the writer) across > 2x STALL_MS (12 s > 2 * 5 s). On an open unmerged passed
+    # item, only the coordinator's `:passed` merge reminder may fire (liveness_replay_t195).
+    n = len(acks(c.screen(builder)))
+    c.say(builder, "post-pass chat wake")
+    if not wait(lambda: "post-pass chat wake" in acks(c.screen(builder))[n:], 30):
+        raise RuntimeError("post-pass chat wake did not reach Builder")
+    after_wake_n = len(acks(c.screen(builder)))
+    time.sleep(12)  # > 2x STALL_MS (5 s) + multiple 2 s ticks
+    nc1_writer_nudges = [a for a in advance_acts(c.events()) if a[0] in ("nudge", "card") and a[1] == builder]
+    nc1_builder_nudge_acks = [a for a in acks(c.screen(builder))[after_wake_n:] if "quiet for" in a]
+    t1_now = c.task(task)
+    t1_ep = (t1_now.get("watch") or {}).get("episode") or ""
+    if nc1_writer_nudges or nc1_builder_nudge_acks or t1_ep.endswith(":writing"):
+        raise RuntimeError(
+            f"negative control (post-pass wake) alerted writer: nudges={nc1_writer_nudges}, "
+            f"acks={nc1_builder_nudge_acks}, ep={t1_ep!r}"
+        )
+    if (c.sessions().get(builder) or {}).get("state") != "running" or t1_now.get("replacing"):
+        raise RuntimeError("negative control (post-pass wake): passed writer was stopped or replaced")
+
+    # Positive control (c): SIGSTOP on a live working Builder seat on a separate open task `t2` triggers
+    # both kernel stuck detection (`attention.stuck == True`) and a real liveness.rs alert episode.
+    wts2 = json.loads(c.ok("worktree", "create", "--project", str(proj), "--branch", "fix-stall", "--no-focus"))
+    wt2 = next(w["path"] for w in wts2["worktrees"] if w["branch"] == "fix-stall")
+    t2 = json.loads(c.ok("task", "new", "Stall positive control", "--json", seat=lead))["tasks"][0]["id"]
+    c.ok("task", "attach", t2, "--path", wt2, seat=lead)
+    b2 = json.loads(c.ok("session", "start", "--kind", "claude", "--project", wt2, "--label", "Builder · stall",
+                         "--", "--fixture-busy"))["session"]["id"]
+    b2_pid = None
     try:
-        stuck_on = wait(lambda: (c.sessions().get(builder) or {}).get("attention", {}).get("stuck"), 15)
+        if not wait(lambda: b2 in c.pids() and (c.sessions().get(b2) or {}).get("attention", {}).get("working"), 20):
+            raise RuntimeError("positive control (SIGSTOP): working Builder seat did not start")
+        b2_pid = c.pids()[b2]
+        c.ok("task", "assign", t2, b2, seat=lead)
+        # Wait one 2 s tick so liveness::live seeds t2's episode (`ep.since`), then refresh b2's terminal
+        # activity while it stays `working == True` so `b2.last > ep.since` and liveness emits A1 on the
+        # exact same tick before policy::run's `replace`.
+        time.sleep(2.5)
+        prev_last = (c.sessions().get(b2) or {}).get("attention", {}).get("last_activity", 0)
+        c.call({"op": "send_text", "id": b2, "text": "\x1b[200~working\x1b[201~", "composer": False})
+        wait(lambda: (c.sessions().get(b2) or {}).get("attention", {}).get("last_activity", 0) > prev_last, 5)
+        os.kill(b2_pid, signal.SIGSTOP)
+        stuck_on = wait(lambda: (c.sessions().get(b2) or {}).get("attention", {}).get("stuck"), 15)
+        if not stuck_on:
+            raise RuntimeError("positive control (SIGSTOP): attention.stuck never became True")
+        watch2 = wait(
+            lambda: ((c.task(t2).get("watch") or {})
+                     if ((c.task(t2).get("watch") or {}).get("alerts", 0) >= 1
+                         and (c.task(t2).get("watch") or {}).get("episode"))
+                     else None),
+            25,
+        )
+        if not watch2:
+            raise RuntimeError(
+                f"positive control (SIGSTOP): no liveness watch alert episode within 25 s: {c.task(t2).get('watch')}"
+            )
+        t2_alerts = int(watch2.get("alerts") or 0)
+        t2_ep = watch2.get("episode") or ""
+        b2_nudges = [a for a in advance_acts(c.events()) if a == ("nudge", b2)]
+        if t2_alerts != 1 or not t2_ep.startswith(f"{t2}:") or not b2_nudges:
+            raise RuntimeError(
+                f"positive control (SIGSTOP): expected 1 alert episode + journal nudge, "
+                f"got alerts={t2_alerts}, ep={t2_ep!r}, nudges={b2_nudges}"
+            )
     finally:
-        os.kill(bpid, signal.SIGCONT)
-    stuck_off = wait(lambda: not (c.sessions().get(builder) or {}).get("attention", {}).get("stuck"), 15)
-    if not stuck_on or not stuck_off:
-        raise RuntimeError(f"positive control (SIGSTOP) failed: stuck_on={stuck_on}, stuck_off={stuck_off}")
+        if b2_pid:
+            try:
+                os.kill(b2_pid, signal.SIGCONT)
+            except ProcessLookupError:
+                pass
+        t2_seats = {b2} | {s["session"] for s in c.task(t2).get("seats", [])}
+        for sid in t2_seats:
+            c.run("session", "close", sid)
+        c.run("task", "drop", t2, seat=lead)
 
     took = round(time.time() - t0)
     acts = advance_acts(c.events())
-    return acts, (f"in {took} s under `unattended` with no REPORT.md and no one stepping in: commit + turn end -> "
-                  f"core started Reviewer {r1[:8]}; `task changes` -> core typed to Builder {fwd[0][:80]!r}; "
-                  f"fix commit + turn end -> Reviewer {r2[:8]} passed; lead woken with {team[0][:80]!r}; both "
-                  f"Reviewers closed: {bool(closed)}; negative controls: post-pass chat wake 0 stall alerts, "
-                  f"transport Held (queued={bool(held_seen)}) 0 stall alerts; positive control: SIGSTOP detected "
-                  f"live (stuck True->False); journal holds {len(acts)} core policy line(s)")
+    return acts, (f"in {took} s under `unattended` (debug timers quiet=5s, stall=5s, tick=2s) with no REPORT.md and "
+                  f"no one stepping in: commit + turn end -> core started Reviewer {r1[:8]}; `task changes` -> core "
+                  f"typed to Builder {fwd[0][:80]!r}; fix commit + turn end -> Reviewer {r2[:8]} passed; lead woken "
+                  f"with {team[0][:80]!r}; both Reviewers closed: {bool(closed)}; negative controls (12 s each): "
+                  f"transport Held (queued={bool(held_seen)}, flushed={bool(flushed)}) 0 stall alerts, post-pass "
+                  f"chat wake 0 writer stall alerts; positive control: SIGSTOP on {t2}/{b2[:8]} detected live "
+                  f"(stuck=True, watch episode={t2_ep!r}, alerts={t2_alerts}, journal nudges={len(b2_nudges)}); "
+                  f"journal holds {len(acts)} core policy/watch line(s)")
 
 
 def uo2(c, seats):
@@ -491,7 +558,7 @@ def uo3(c, proj):
                      30)
         if not asked:
             raise RuntimeError("the seat never reached its permission prompt")
-        time.sleep(40)  # more than one auto-advance pass (advance.rs EVERY_MS, 30 s)
+        time.sleep(10)  # multiple 2 s auto-advance passes (NUNCHIRO_ADVANCE_EVERY_MS=2000; still < 10 min WAIT_BOUND_MS)
         events = c.events()
         held = permission_waits(events, int(time.time() * 1000)).get(s, 0)
         moved = [e.get("state") for e in events if e.get("session") == s and e["at"] > asked[0]]
@@ -731,9 +798,8 @@ def main():
         seats = [ctx[1], ctx[4]]
         try:
             acts, ev = uo1(c, ctx)  # the core closes each Reviewer once its verdict is in: lead and Builder stay
-            # In place and seen (even in part) on fakes is partial; 25-min QUIET_MS episode is covered by replay tests.
-            out["UO1/v2"] = line("UO1/v2", verdict(bool(acts)), f"{ev}; the 25-min quiet episode (liveness.rs "
-                                 f"QUIET_MS) was not waited for; {FAKE}")
+            # In place and seen on fakes is partial (rubric rule 6).
+            out["UO1/v2"] = line("UO1/v2", verdict(bool(acts)), f"{ev}; {FAKE}")
         except Exception as e:  # noqa: BLE001 - a check that could not run is a no with its reason
             out["UO1/v2"], could_not = line("UO1/v2", "no", f"could not run: {e}"), True
         for check, fn in (("UO2", lambda: uo2(c, seats)), ("UO3", lambda: uo3(c, ctx[0])), ("UO4", lambda: uo4(c, ctx, seats))):

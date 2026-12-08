@@ -100,6 +100,8 @@ pub(crate) struct WriterView {
     pub working: bool,
     /// It waits for someone (a card, `agent ask --wait`): its turn has not ended.
     pub waits: bool,
+    /// A queued message is held by transport (draft in box, prompt/dialog, busy): transport state, never a stall (§2.5).
+    pub held: bool,
     pub last: u64,
     pub since: u64,
     pub cwd: PathBuf,
@@ -158,9 +160,10 @@ pub(crate) fn item_facts(
         });
     let quiet = now.saturating_sub(w.last.max(w.since));
     let stalled = w.live
-        && signal_now.is_none()
-        && ((w.working && now.saturating_sub(w.last) >= crate::liveness::QUIET_MS)
-            || (w.turn_ended() && !clean && quiet >= crate::liveness::STALL_MS));
+        && !settles
+        && !w.held
+        && ((w.working && now.saturating_sub(w.last) >= crate::liveness::quiet_ms())
+            || (w.turn_ended() && !clean && quiet >= crate::liveness::stall_ms()));
     ItemFacts {
         turn_end_clean: clean.then(|| format!("{}@{}", w.session, w.head.as_deref().unwrap_or(""))),
         settled,
@@ -207,6 +210,10 @@ pub(crate) fn moved(dir: &Path, place: &Path, start: Option<&str>) -> bool {
 fn writer_of(sessions: &crate::sessions::Sessions, task: &Task) -> Option<WriterView> {
     let seat = task.seats.iter().rev().find(|s| s.writes)?;
     let f = sessions.seat_facts(&seat.session);
+    let held = sessions
+        .live_seat_facts(&seat.session)
+        .hold_cause()
+        .is_some();
     Some(WriterView {
         session: seat.session.clone(),
         name: seat.name.clone(),
@@ -214,6 +221,7 @@ fn writer_of(sessions: &crate::sessions::Sessions, task: &Task) -> Option<Writer
         live: f.live,
         working: f.working,
         waits: f.waits,
+        held,
         last: f.last,
         since: f.since,
         cwd: f.cwd,

@@ -876,6 +876,10 @@ pub(super) struct Stored {
     /// profile) is never marked again. A file with none of them has nothing to mark and is written without it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) classic_migrated: bool,
+    /// ORCH-2 Phase 3 (O2-11): existing places from Phase 2 ledgers (`classic_migrated: true`) were seeded with
+    /// `seats: "ask"` and `classic` once before the new-place default flip (`seats: "auto"`, `interactive`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) defaults_v3_migrated: bool,
 }
 
 /// A task as a reader gets it: the record, and what the core worked out now.

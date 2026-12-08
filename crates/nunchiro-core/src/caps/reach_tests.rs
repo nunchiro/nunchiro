@@ -242,9 +242,9 @@ fn project_seat_has_no_private_reach() {
     let project_ceiling = ReachCeiling::default();
     let k = ProfileKey::from_id("work");
 
-    // Derived project seat (even if owner_mcp is true) has private = false, hands = false, web = Sealed.
+    // Derived project seat without owner MCP has private = false, hands = false, web = Sealed.
     let derived = CapsAsk {
-        owner_mcp: Some(true),
+        owner_mcp: Some(false),
         reach: Some(ReachAsk::default()),
         reach_ceiling: project_ceiling,
         ..CapsAsk::new(AgentKind::Claude)
@@ -253,6 +253,18 @@ fn project_seat_has_no_private_reach() {
     assert!(!got.reach.private);
     assert!(!got.reach.hands);
     assert_eq!(got.reach.web, WebReach::Sealed);
+
+    // Truthful derivation: a project seat with live owner MCP stays private with web = None (never Sealed).
+    let with_mcp = CapsAsk {
+        owner_mcp: Some(true),
+        reach: Some(ReachAsk::default()),
+        reach_ceiling: project_ceiling,
+        ..CapsAsk::new(AgentKind::Claude)
+    };
+    let got_mcp = clamp(&Caps::owner(), &auto_place(), &Limits::default(), &with_mcp).unwrap();
+    assert!(got_mcp.reach.private);
+    assert!(!got_mcp.reach.hands);
+    assert_eq!(got_mcp.reach.web, WebReach::None);
 
     // Explicit asks for private, Named(k), or hands in a project place without rules are refused.
     for (label, reach_ask) in [
@@ -487,8 +499,14 @@ fn start_path_derivation_and_browser_serve_enforce_reach() {
     })
     .unwrap();
 
-    // Project seat without binding derives private=false, web=Sealed, hands=false.
-    let proj_reach = core.derive_start_reach(&launch, None).unwrap().unwrap();
+    // Project seat with no_mcp derives private=false, web=Sealed, hands=false.
+    let mut no_mcp_launch = core.launch(mk_start(&proj));
+    no_mcp_launch.cwd = proj.clone();
+    no_mcp_launch.set_test_no_mcp(true);
+    let proj_reach = core
+        .derive_start_reach(&no_mcp_launch, None)
+        .unwrap()
+        .unwrap();
     assert_eq!(
         proj_reach,
         Reach {
@@ -498,8 +516,20 @@ fn start_path_derivation_and_browser_serve_enforce_reach() {
         }
     );
 
+    // Project seat that still mounts owner MCP truthfully derives private=true, web=None (never Sealed).
+    let proj_mcp_reach = core.derive_start_reach(&launch, None).unwrap().unwrap();
+    assert_eq!(
+        proj_mcp_reach,
+        Reach {
+            private: true,
+            web: WebReach::None,
+            hands: false,
+        }
+    );
+
     // Home seat without binding derives private=true, web=None, hands=false (legal default).
     let mut home_launch = core.launch(mk_start(&home_dir));
+    home_launch.set_test_id("home-seat-1");
     home_launch.cwd = home_dir.clone();
     let home_reach = core
         .derive_start_reach(&home_launch, None)
@@ -520,13 +550,40 @@ fn start_path_derivation_and_browser_serve_enforce_reach() {
         .unwrap_err();
     assert!(err.starts_with("reach_denied:"), "{err}");
 
-    // With a Named profile default in Home, derivation yields WebReach::Named(k).
+    // Global browser.profiles.default does NOT grant Named web to a private Home seat.
     core.handle(Request::QuitSettings {
         patch: LifetimePatch {
             features: Some(
                 [(
                     "browser.profiles".to_string(),
                     json!({"default": "errand", "list": [{"id": "errand", "name": "Errand"}]}),
+                )]
+                .into(),
+            ),
+            ..Default::default()
+        },
+    })
+    .unwrap();
+    let unbound_home = core
+        .derive_start_reach(&home_launch, None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        unbound_home,
+        Reach {
+            private: true,
+            web: WebReach::None,
+            hands: false,
+        }
+    );
+
+    // Explicit space binding grants WebReach::Named(k) to the private Home seat.
+    core.handle(Request::QuitSettings {
+        patch: LifetimePatch {
+            features: Some(
+                [(
+                    "browser.space_profiles".to_string(),
+                    json!([["home-seat-1", "errand"]]),
                 )]
                 .into(),
             ),

@@ -689,7 +689,7 @@ fn start_follows_locked(
     let live = |s: &str| sessions.seat_now(s).live;
     crate::ledger::one_writer(cur, &live)?;
     crate::ledger::under_limit(&all, &cur.place, &live, &|l: &str| sessions.seat_of(l))?;
-    let session = sessions.start(prepared)?;
+    let session = sessions.start_with_parent(prepared, spec.lead.or(Some(spec.p.old.as_str())))?;
     prepared.committed = true;
     let _ = sessions.seated(&session.id, spec.level);
     if let Some(parent) = spec.lead {

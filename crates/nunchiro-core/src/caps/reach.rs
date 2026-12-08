@@ -11,6 +11,8 @@ pub const REACH_KEY: &str = "life.reach";
 const BUILT_IN_PROFILE: &str = "default";
 const OWNER_PROFILE: &str = "you";
 const PROFILE_ID_MAX: usize = 32;
+/// Matches the app's `PROFILES_MAX - 1` (1 built-in + 15 named profiles).
+const NAMED_PROFILES_MAX: usize = 15;
 
 /// Fixed-size deterministic key for an owner-defined browser profile id (SHA-256 prefix), keeping `Reach` and `Caps`
 /// `Copy`.
@@ -122,6 +124,28 @@ pub fn reach_le(child: Reach, parent: Reach) -> bool {
         && web_le(child.web, parent.web)
 }
 
+/// Conservative greatest lower bound across parent and prior-run `Reach` records.
+/// Preserves component-wise monotonicity (`meet <= r` for every `r`) and no-laundering
+/// (if any input was `private`, `web` can never remain `WebReach::Sealed`).
+pub fn meet_parent_reach(reaches: impl IntoIterator<Item = Reach>) -> Option<Reach> {
+    let mut iter = reaches.into_iter();
+    let first = iter.next()?;
+    let mut any_private = first.private;
+    let mut acc = first;
+    for r in iter {
+        any_private |= r.private;
+        acc.private &= r.private;
+        acc.hands &= r.hands;
+        if acc.web != r.web {
+            acc.web = WebReach::None;
+        }
+    }
+    if any_private && acc.web == WebReach::Sealed {
+        acc.web = WebReach::None;
+    }
+    Some(acc)
+}
+
 /// True only when `life.reach` is explicitly `"on"`. Absent, `"off"`, or any other value reads as off.
 pub fn reach_enabled(features: &BTreeMap<String, Value>) -> bool {
     features.get(REACH_KEY).and_then(Value::as_str) == Some("on")
@@ -147,20 +171,34 @@ fn valid_named_profile_id(id: &str) -> bool {
 }
 
 /// Resolves a seat's named browser profile binding from `settings.json` `features`, if any.
+/// Matches the app's profile list cap (15 named profiles, deduplicated) and first-row precedence for
+/// `browser.space_profiles`. An explicit space or bot row never falls through to `browser.profiles.default` when it
+/// names `"default"`, `""`, or a deleted profile, and a `private` seat never falls back to global `default`.
 pub fn seat_profile_binding(
     features: &BTreeMap<String, Value>,
     session_id: Option<&str>,
     bot_id: Option<&str>,
+    is_private: bool,
 ) -> Option<ProfileKey> {
     let profiles = features.get("browser.profiles")?;
-    let known: Vec<&str> = profiles
+    let mut known: Vec<&str> = Vec::new();
+    for row in profiles
         .get("list")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-        .filter_map(|row| row.get("id").and_then(Value::as_str))
-        .filter(|id| valid_named_profile_id(id))
-        .collect();
+    {
+        let Some(id) = row.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        if !valid_named_profile_id(id) || known.contains(&id) {
+            continue;
+        }
+        if known.len() >= NAMED_PROFILES_MAX {
+            break;
+        }
+        known.push(id);
+    }
     if known.is_empty() {
         return None;
     }
@@ -172,32 +210,31 @@ pub fn seat_profile_binding(
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
-            .rev()
             .find_map(|row| {
                 let arr = row.as_array()?;
                 (arr.first()?.as_str()? == sid)
                     .then(|| arr.get(1)?.as_str())
                     .flatten()
             })
-        && is_known(pick)
     {
-        return Some(ProfileKey::from_id(pick));
+        return is_known(pick).then(|| ProfileKey::from_id(pick));
     }
 
     if let Some(bid) = bot_id
-        && let Some(bound) = features
+        && let Some(entry) = features
             .get("browser.bot_profiles")
             .and_then(Value::as_object)
             .and_then(|map| map.get(bid))
-            .and_then(|entry| {
-                entry
-                    .as_str()
-                    .or_else(|| entry.get("profile").and_then(Value::as_str))
-                    .or_else(|| entry.get("profile_id").and_then(Value::as_str))
-            })
-        && is_known(bound)
     {
-        return Some(ProfileKey::from_id(bound));
+        let bound = entry
+            .as_str()
+            .or_else(|| entry.get("profile").and_then(Value::as_str))
+            .or_else(|| entry.get("profile_id").and_then(Value::as_str));
+        return bound.filter(|id| is_known(id)).map(ProfileKey::from_id);
+    }
+
+    if is_private {
+        return None;
     }
 
     profiles
@@ -260,8 +297,16 @@ fn resolve_private(
         Some(false) => Ok(false),
         None => {
             let owner_mcp = ask.owner_mcp.unwrap_or(false);
-            let parent_allows = parent.is_none_or(|p| p.private);
-            Ok(owner_mcp && place_private && parent_allows)
+            if owner_mcp && parent.is_some_and(|p| !p.private) {
+                return Err(Refusal::Escalation {
+                    ceiling: "no private reach".into(),
+                    next: "no MCP servers of the owner's".into(),
+                });
+            }
+            // Truthful capability derivation: if owner MCP servers are actually mounted on this
+            // launch, never silently relabel the seat `private = false` (which would permit
+            // `WebReach::Sealed` and violate R1). Legal default yields `web = None` instead.
+            Ok(owner_mcp)
         }
     }
 }

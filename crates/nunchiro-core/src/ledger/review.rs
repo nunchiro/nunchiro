@@ -397,7 +397,7 @@ fn launch_review_seat(
         }
         let live = |s: &str| sessions.seat_now(s).live;
         crate::ledger::under_limit(&all, &task.place, &live, &|l: &str| sessions.seat_of(l))?;
-        let session = sessions.start(&prepared)?;
+        let session = sessions.start_with_parent(&prepared, coord.as_deref())?;
         prepared.committed = true;
         let _ = sessions.seated(&session.id, spec.level);
         if let Some(parent) = &coord {

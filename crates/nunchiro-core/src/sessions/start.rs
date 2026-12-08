@@ -197,7 +197,7 @@ impl Sessions {
     pub fn start(&mut self, launch: &Launch) -> Result<Session, String> {
         self.start_with_parent(launch, None)
     }
-    pub(super) fn start_with_parent(
+    pub(crate) fn start_with_parent(
         &mut self,
         launch: &Launch,
         parent: Option<&str>,
@@ -303,6 +303,70 @@ impl Sessions {
         }
         Ok(session)
     }
+    fn entry_meta(&self, id: &str) -> Option<&Session> {
+        self.entries.get(id).map(|e| &e.meta).or_else(|| {
+            self.closing
+                .as_ref()
+                .filter(|c| c.entry.meta.id == id)
+                .map(|c| &c.entry.meta)
+        })
+    }
+    fn inferred_parent_reach(meta: &Session) -> Option<crate::caps::Reach> {
+        meta.reach.or_else(|| {
+            meta.home_lock.then_some(crate::caps::Reach {
+                private: !meta.no_mcp,
+                web: crate::caps::WebReach::None,
+                hands: false,
+            })
+        })
+    }
+    fn lineage_metas(&self, launch: &Launch, parent: Option<&str>) -> Vec<&Session> {
+        let mut metas = Vec::new();
+        let side = side_parent(&launch.start);
+        if let Some(meta) = parent
+            .or(side.as_deref())
+            .and_then(|id| self.entry_meta(id))
+        {
+            metas.push(meta);
+        }
+        for id in self.prior_runs(&launch.start, &launch.project) {
+            if let Some(meta) = self.entry_meta(&id)
+                && !metas.iter().any(|m| m.id == meta.id)
+            {
+                metas.push(meta);
+            }
+        }
+        if let Some(resume) = launch.start.resume.as_ref()
+            && let Some(c) = self.closing.as_ref()
+            && c.entry.meta.kind == launch.start.kind
+            && c.entry.meta.agent_session_id.as_ref() == Some(resume)
+            && c.entry.meta.project == launch.project
+            && !metas.iter().any(|m| m.id == c.entry.meta.id)
+        {
+            metas.push(&c.entry.meta);
+        }
+        metas
+    }
+    /// Authoritative in-memory Reach check for browser verbs on `id` when `life.reach` is `"on"`.
+    pub(crate) fn check_browser_reach(&self, id: &str) -> Result<(), String> {
+        if !self.reach_enabled() {
+            return Ok(());
+        }
+        let reach = self
+            .entry_meta(id)
+            .and_then(|m| m.reach)
+            .or_else(|| {
+                let ledger = crate::ledger::Ledger::open(&self.home);
+                let task = ledger.of_seat(id)?;
+                let seat = task.seats.iter().find(|s| s.session == id)?;
+                let place = ledger.place(&task.place);
+                Some(
+                    crate::caps::of_seat_with_features(seat, &place, &self.settings.features).reach,
+                )
+            })
+            .unwrap_or_default();
+        crate::browser::check_reach(true, reach)
+    }
     /// Derives and clamps `Reach` on the start path when `life.reach` is `"on"`.
     pub(crate) fn derive_start_reach(
         &self,
@@ -320,34 +384,43 @@ impl Sessions {
         };
         let owner_mcp =
             !launch.no_mcp && !launch.permission.iter().any(|a| a == "--strict-mcp-config");
-        let side = side_parent(&launch.start);
-        let parent_entry = parent
-            .or(side.as_deref())
-            .and_then(|id| self.entries.get(id))
-            .or_else(|| {
-                self.prior_runs(&launch.start, &launch.project)
-                    .into_iter()
-                    .find_map(|id| self.entries.get(&id).filter(|e| e.meta.reach.is_some()))
-            });
-        let parent_caps = match parent_entry {
-            Some(entry) => crate::caps::Caps {
+        let lineage = self.lineage_metas(launch, parent);
+        let parent_reach = crate::caps::meet_parent_reach(
+            lineage
+                .iter()
+                .filter_map(|m| Self::inferred_parent_reach(m)),
+        );
+        let parent_owner_mcp =
+            lineage.iter().all(|m| !m.no_mcp) && parent_reach.is_none_or(|r| r.private);
+        let parent_caps = match parent_reach {
+            Some(reach) => crate::caps::Caps {
                 depth: 1,
-                owner_mcp: !entry.meta.no_mcp,
-                reach: entry.meta.reach.unwrap_or_default(),
+                owner_mcp: parent_owner_mcp,
+                reach,
+                ..crate::caps::Caps::owner()
+            },
+            None if !lineage.is_empty() => crate::caps::Caps {
+                depth: 1,
+                owner_mcp: parent_owner_mcp,
+                reach: crate::caps::Reach::default(),
                 ..crate::caps::Caps::owner()
             },
             None => crate::caps::Caps::owner(),
         };
-        let binding =
-            crate::caps::seat_profile_binding(&self.settings.features, Some(&launch.id), None);
+        let binding = crate::caps::seat_profile_binding(
+            &self.settings.features,
+            Some(&launch.id),
+            None,
+            owner_mcp,
+        );
         let ask = crate::caps::CapsAsk {
-            owner_mcp: (!owner_mcp).then_some(false),
+            owner_mcp: Some(owner_mcp),
             reach: Some(crate::caps::ReachAsk {
                 private: None,
                 web: None,
                 hands: Some(false),
                 binding,
-                owner_mcp: None,
+                owner_mcp: Some(owner_mcp),
             }),
             reach_ceiling,
             ..crate::caps::CapsAsk::new(launch.start.kind)
@@ -513,4 +586,53 @@ pub(super) fn escape_line(s: &str) -> String {
 }
 pub(crate) fn probe_folder(path: &Path) -> std::io::Result<()> {
     fs::read_dir(path)?.next().transpose().map(|_| ())
+}
+
+#[cfg(test)]
+impl Sessions {
+    pub(crate) fn insert_test_entry(&mut self, meta: Session) {
+        let id = meta.id.clone();
+        self.entries.insert(id, super::persist::loaded_entry(meta));
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn tests_seed_meta(
+    id: &str,
+    kind: AgentKind,
+    dir: &Path,
+    home_lock: bool,
+    no_mcp: bool,
+    reach: Option<crate::caps::Reach>,
+) -> Session {
+    serde_json::from_value(serde_json::json!({
+        "id": id,
+        "kind": kind,
+        "project": dir,
+        "cwd": dir,
+        "label": id,
+        "state": "running",
+        "started_at": 1,
+        "untested": false,
+        "home_lock": home_lock,
+        "no_mcp": no_mcp,
+        "reach": reach,
+    }))
+    .unwrap()
+}
+
+#[cfg(test)]
+impl Launch {
+    pub(crate) fn set_test_no_mcp(&mut self, v: bool) {
+        self.no_mcp = v;
+    }
+    pub(crate) fn set_test_home_lock(&mut self, v: bool) {
+        self.home_lock = v;
+    }
+    pub(crate) fn set_test_project(&mut self, p: PathBuf) {
+        self.project = p;
+    }
+    pub(crate) fn set_test_id(&mut self, id: &str) {
+        self.id = id.into();
+    }
 }

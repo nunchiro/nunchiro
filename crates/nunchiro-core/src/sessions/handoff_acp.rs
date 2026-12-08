@@ -49,7 +49,7 @@ pub(crate) fn handoff_send(
         (Ok(id), _) => id,
         // The prepared launch must be the one decided now (a new session, or a resume of the same conversation).
         (Err(now), Some(mut launch)) if same_start(&now.start, &launch.start) => {
-            let session = match sessions.start(&launch) {
+            let session = match sessions.start_with_parent(&launch, Some(from)) {
                 Ok(session) => session,
                 // V2-4b: an ACP agent that cannot start leaves a failed row with its card (none for an entry that
                 // is not approved or changed: the window opens the setup sheet).
@@ -119,7 +119,7 @@ pub(crate) fn problem_fix(
     if stopping.is_some_and(|s| s.load(std::sync::atomic::Ordering::SeqCst)) {
         return Err("core is stopping".into());
     }
-    let session = sessions.start(&launch)?;
+    let session = sessions.start_with_parent(&launch, Some(id))?;
     launch.committed = true;
     // The new session runs either way: a failed close of the old row is logged, not returned. V2-6d: the core's own
     // close of a replaced row, so it closes at once (no Undo, and the user's pending close keeps its window).

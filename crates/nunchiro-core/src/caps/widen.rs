@@ -3,7 +3,7 @@
 //! (`agent_permission::capped_args`): a settings file or an allow list can set Claude's mode, a profile or a config
 //! override can set Codex's, and a mode flag above the resolved permission would start the agent above it.
 use super::bypass::{unquote, value};
-use super::{Reach, WebReach, rank};
+use super::{Reach, rank};
 use crate::agent_permission::{CODEX_PERMISSION_KEYS, names_codex_key};
 use crate::api::{AgentKind, PermissionChoice};
 
@@ -25,13 +25,16 @@ const CLAUDE_WIDENING: [&str; 13] = [
     "--permission-prompts",
 ];
 
-/// Claude flags that load external MCP servers, plugins, or settings capable of introducing private connectors.
-const CLAUDE_REACH_WIDENING: [&str; 5] = [
+/// Claude flags that load external MCP servers, plugins, agents, browser integrations, or settings capable of widening Reach.
+const CLAUDE_REACH_WIDENING: [&str; 8] = [
     "--mcp-config",
     "--settings",
     "--setting-sources",
     "--plugin-dir",
     "--plugin-url",
+    "--chrome",
+    "--agents",
+    "--agent",
 ];
 
 /// Codex long flags that pick a profile, override approvals/sandbox (dropping the core's ceiling args), or alter
@@ -65,12 +68,9 @@ pub fn names_widening(
     })
 }
 
-/// Checks caller arguments that could widen a seat's Reach (for example loading MCP servers or external settings into
-/// a non-private or sealed-web seat), regardless of permission level.
-pub fn names_reach_widening(kind: AgentKind, reach: Reach, args: &[String]) -> Option<String> {
-    if reach.private && reach.web != WebReach::Sealed {
-        return None;
-    }
+/// Checks caller arguments that could widen a seat's Reach (for example loading external MCP servers, plugins,
+/// agents, browser integrations, or config overrides), regardless of permission level or `reach.private`.
+pub fn names_reach_widening(kind: AgentKind, _reach: Reach, args: &[String]) -> Option<String> {
     (0..args.len()).find_map(|i| {
         let took_next = reach_widens_at(kind, args, i)?;
         Some(match args.get(i + 1) {
@@ -95,11 +95,7 @@ fn reach_widens_at(kind: AgentKind, args: &[String], i: usize) -> Option<bool> {
                 return None;
             }
             value(t, next, "--config", Some("-c")).and_then(|(v, took_next)| {
-                let key = unquote(v)
-                    .split_once('=')
-                    .map(|(k, _)| k.trim().trim_matches(['"', '\'']).to_ascii_lowercase())
-                    .unwrap_or_default();
-                (key.starts_with("mcp_servers") || key == "profile").then_some(took_next)
+                names_codex_key(unquote(v), &["mcp_servers", "profile"]).then_some(took_next)
             })
         }
         AgentKind::Acp | AgentKind::Shell => None,

@@ -833,7 +833,7 @@ impl Sessions {
         self.save()?;
         launch.version_probe.set(version_probe);
         self.start_modes = modes;
-        let result = self.start(&launch);
+        let result = self.start_with_parent(&launch, Some(id));
         self.start_modes = None;
         launch.committed = result.is_ok(); // a failed start leaves no settings file behind
         if let Ok(session) = &result {

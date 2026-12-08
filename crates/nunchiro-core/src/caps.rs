@@ -26,8 +26,8 @@ pub use mode::{
 };
 pub use own::resolve_own;
 pub use reach::{
-    ProfileKey, REACH_KEY, Reach, ReachAsk, ReachCeiling, WebReach, clamp_reach, reach_enabled,
-    reach_le, seat_profile_binding, web_le,
+    ProfileKey, REACH_KEY, Reach, ReachAsk, ReachCeiling, WebReach, clamp_reach, meet_parent_reach,
+    reach_enabled, reach_le, seat_profile_binding, web_le,
 };
 pub(crate) use reach::{check_reach_flag, reach_summary};
 pub use widen::{names_reach_widening, names_widening};
@@ -440,8 +440,34 @@ pub fn staffed(kind: AgentKind, writes: bool, place: &crate::ledger::Place) -> C
 /// Its lineage is not recorded yet, so it reads as a child of the owner's root; its permission as its place's ceiling
 /// (`Ask` for a reader); its owner MCP servers as off.
 pub fn of_seat(seat: &crate::ledger::Seat, place: &crate::ledger::Place) -> Caps {
-    seat.caps
-        .unwrap_or_else(|| staffed(seat.kind.unwrap_or(AgentKind::Claude), seat.writes, place))
+    let kind = seat.kind.unwrap_or(AgentKind::Claude);
+    let place_caps = staffed(kind, seat.writes, place);
+    match seat.caps {
+        Some(stored) => {
+            let permission = step_down(
+                kind,
+                meet(stored.permission, place_caps.permission),
+                ClaudeLimits::default(),
+            );
+            let reach = if stored.reach.private && stored.reach.web == WebReach::Sealed {
+                Reach {
+                    web: WebReach::None,
+                    ..stored.reach
+                }
+            } else {
+                stored.reach
+            };
+            Caps {
+                write: stored.write && place_caps.write,
+                permission,
+                depth: stored.depth.max(1),
+                spawn: stored.spawn && place_caps.spawn,
+                owner_mcp: stored.owner_mcp && place_caps.owner_mcp,
+                reach,
+            }
+        }
+        None => place_caps,
+    }
 }
 
 /// Capabilities of a recorded seat honoring the `life.reach` feature flag: when off, `reach` reads as `Reach::default()`.
@@ -545,6 +571,8 @@ fn sandbox_config(v: &str) -> Option<&str> {
     }
 }
 
+#[cfg(test)]
+mod reach_lineage_tests;
 #[cfg(test)]
 mod reach_tests;
 #[cfg(test)]

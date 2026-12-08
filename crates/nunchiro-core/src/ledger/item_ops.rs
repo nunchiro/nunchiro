@@ -1052,7 +1052,8 @@ fn start_hand_seat(
         let mut sessions = registry
             .lock()
             .map_err(|_| "session registry unavailable".to_string())?;
-        let session = sessions.start(&prepared)?;
+        let parent = task.lead.as_deref().and_then(|l| sessions.seat_of(l));
+        let session = sessions.start_with_parent(&prepared, parent.as_deref())?;
         prepared.committed = true;
         let _ = sessions.seated(&session.id, level);
         let known = sessions.seat_bot(&session.id);

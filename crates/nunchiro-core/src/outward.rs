@@ -259,7 +259,7 @@ const SHELL_RESERVED: &[&str] = &[
     "select", "repeat", "coproc", "alias",
 ];
 
-const SAFE_PIPE_SINKS: &[&str] = &["head", "tail", "wc", "uniq", "cut", "tr", "nl", "cat"];
+const SAFE_PIPE_SINKS: &[&str] = &["head", "tail", "wc", "cut", "tr", "nl", "cat"];
 
 fn git_grep_runs_pager(arg: &str) -> bool {
     arg.starts_with("--op") || (arg.starts_with('-') && !arg.starts_with("--") && arg.contains('O'))
@@ -279,7 +279,9 @@ fn quiet_statements(command: &str) -> Option<(Vec<String>, bool)> {
         let mut kept = Vec::new();
         for (idx, seg) in non_empty.iter().enumerate() {
             let w: Vec<&str> = seg.iter().map(String::as_str).collect();
-            if w.first().is_some_and(|head| SHELL_RESERVED.contains(head)) {
+            if w.first().is_some_and(|head| SHELL_RESERVED.contains(head))
+                || w.iter().any(|x| has_word(&x.to_ascii_lowercase(), "alias"))
+            {
                 has_reserved = true;
             }
             let downstream_safe = non_empty[idx + 1..].iter().all(|next| {
@@ -971,6 +973,9 @@ mod tests {
             "git grep --op='npm publish' x",
             "echo x | rg -r 'npm publish' x | sh",
             "echo x | rg -r 'npm publish' x | sort -S 1K --compress-program=sh",
+            "alias g='gh release'; g create v1",
+            "gh alias set r release; gh r create v1",
+            "git config alias.r '!gh release'; git r create v1",
             "echo x | rg -r create x | xargs gh release",
             "git log -1 --format='create v1' | xargs gh release",
             "gh pr create --dry-run --title x --body 'npm publish' | sh",

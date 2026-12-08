@@ -78,6 +78,9 @@ declare module '../index' {
     'machines.maxWorkersInvalid': true;
     'machines.workersCap': true;
     'machines.workersActive': true;
+    'machines.muteAlerts': true;
+    'machines.muteAlertsDesc': true;
+    'machines.muteAlertsFor': true;
   }
 }
 export const en = {
@@ -157,6 +160,9 @@ export const en = {
   'machines.maxWorkersInvalid': 'Enter a whole number from 1 to 64, or leave blank.',
   'machines.workersCap': '{running}/{cap} workers',
   'machines.workersActive': '{running} active',
+  'machines.muteAlerts': 'Mute alerts from this environment',
+  'machines.muteAlertsDesc': 'Silence notifications and sounds for sessions running here.',
+  'machines.muteAlertsFor': 'Mute alerts from {alias}',
 };
 export const ko = {
   'machines.v25.summary.one': '머신 {n}대 · 연결됨 {up} · 연결 불가 {down}',
@@ -234,6 +240,9 @@ export const ko = {
   'machines.maxWorkersInvalid': '1에서 64 사이의 정수를 입력하거나 비워 두세요.',
   'machines.workersCap': '워커 {running}/{cap}',
   'machines.workersActive': '실행 중 {running}',
+  'machines.muteAlerts': '이 환경의 알림 음소거',
+  'machines.muteAlertsDesc': '여기에서 실행되는 세션의 알림과 소리를 끕니다.',
+  'machines.muteAlertsFor': '{alias}의 알림 음소거',
 };
 export const ja = {
   'machines.v25.summary.one': 'マシン {n} 台 · 接続済み {up} · 到達不可 {down}',
@@ -311,6 +320,9 @@ export const ja = {
   'machines.maxWorkersInvalid': '1〜64 の整数を入力するか空欄にしてください。',
   'machines.workersCap': 'ワーカー {running}/{cap}',
   'machines.workersActive': '稼働中 {running}',
+  'machines.muteAlerts': 'この環境からの通知をミュート',
+  'machines.muteAlertsDesc': 'ここで実行中のセッションの通知と音を止めます。',
+  'machines.muteAlertsFor': '{alias} からの通知をミュート',
 };
 export const zhHans = {
   'machines.v25.summary.one': '{n} 台机器 · 已连接 {up} · 无法连接 {down}',
@@ -388,6 +400,9 @@ export const zhHans = {
   'machines.maxWorkersInvalid': '请输入 1 到 64 之间的整数，或留空。',
   'machines.workersCap': '{running}/{cap} 工作进程',
   'machines.workersActive': '{running} 运行中',
+  'machines.muteAlerts': '静音此环境的提醒',
+  'machines.muteAlertsDesc': '静音在此处运行的会话的通知和提示音。',
+  'machines.muteAlertsFor': '静音来自 {alias} 的提醒',
 };
 export const zhHant = {
   'machines.v25.summary.one': '{n} 台機器 · 已連線 {up} · 無法連線 {down}',
@@ -465,6 +480,9 @@ export const zhHant = {
   'machines.maxWorkersInvalid': '請輸入 1 到 64 之間的整數，或留空。',
   'machines.workersCap': '{running}/{cap} 工作程序',
   'machines.workersActive': '{running} 執行中',
+  'machines.muteAlerts': '靜音此環境的提醒',
+  'machines.muteAlertsDesc': '靜音在此處執行的工作階段的通知與提示音。',
+  'machines.muteAlertsFor': '靜音來自 {alias} 的提醒',
 };
 export const es = {
   'machines.v25.summary.one': '{n} máquina · {up} conectadas · {down} inaccesibles',
@@ -542,6 +560,9 @@ export const es = {
   'machines.maxWorkersInvalid': 'Introduce un entero de 1 a 64 o déjalo vacío.',
   'machines.workersCap': '{running}/{cap} trabajadores',
   'machines.workersActive': '{running} activos',
+  'machines.muteAlerts': 'Silenciar alertas de este entorno',
+  'machines.muteAlertsDesc': 'Silencia notificaciones y sonidos de las sesiones que se ejecutan aquí.',
+  'machines.muteAlertsFor': 'Silenciar alertas de {alias}',
 };
 export const fr = {
   'machines.v25.summary.one': '{n} machine · {up} connectées · {down} injoignables',
@@ -619,6 +640,9 @@ export const fr = {
   'machines.maxWorkersInvalid': 'Entrez un entier de 1 à 64 ou laissez vide.',
   'machines.workersCap': '{running}/{cap} workers',
   'machines.workersActive': '{running} actifs',
+  'machines.muteAlerts': 'Couper les alertes de cet environnement',
+  'machines.muteAlertsDesc': 'Coupe les notifications et les sons des sessions exécutées ici.',
+  'machines.muteAlertsFor': 'Couper les alertes de {alias}',
 };
 export const pt = {
   'machines.v25.summary.one': '{n} máquina · conectadas: {up} · inacessíveis: {down}',
@@ -696,5 +720,8 @@ export const pt = {
   'machines.maxWorkersInvalid': 'Digite um número inteiro de 1 a 64 ou deixe em branco.',
   'machines.workersCap': '{running}/{cap} workers',
   'machines.workersActive': '{running} ativos',
+  'machines.muteAlerts': 'Silenciar alertas deste ambiente',
+  'machines.muteAlertsDesc': 'Silencia notificações e sons das sessões executadas aqui.',
+  'machines.muteAlertsFor': 'Silenciar alertas de {alias}',
 };
 export { zhHans as 'zh-Hans', zhHant as 'zh-Hant' };

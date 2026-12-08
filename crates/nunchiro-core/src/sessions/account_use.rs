@@ -133,7 +133,7 @@ impl Sessions {
                 mate.name
             )
         };
-        let note = crate::advance::team_note(&line, None);
+        let note = crate::room::advance_note(&line, None);
         crate::room::Log::open(&self.home, &place)
             .team(&lead, line, note)
             .map(|_| ())

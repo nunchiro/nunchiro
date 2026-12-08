@@ -192,3 +192,95 @@ fn no_origin_keeps_head() {
     );
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn worktree_clean_configured_base_fetches_origin_when_local_branch_is_stale() {
+    use crate::worktree_clean::{configured_base, default_name_for};
+
+    let root = root("wtc-configured-base");
+    git(&root, &["init", "-q", "--bare", "-b", "main", "origin.git"]);
+    git(&root, &["clone", "-q", "origin.git", "writer"]);
+    let writer = root.join("writer");
+    git(&writer, &["commit", "-q", "--allow-empty", "-m", "first"]);
+    git(&writer, &["push", "-q", "origin", "HEAD:main"]);
+    let first_sha = git(&writer, &["rev-parse", "HEAD"]);
+
+    git(&root, &["clone", "-q", "origin.git", "project"]);
+    let project = std::fs::canonicalize(root.join("project")).unwrap();
+    assert_eq!(git(&project, &["rev-parse", "refs/heads/main"]), first_sha);
+
+    // Advance origin/main via writer while project's local main stays behind.
+    git(&writer, &["commit", "-q", "--allow-empty", "-m", "newer"]);
+    git(&writer, &["push", "-q", "origin", "HEAD:main"]);
+    let newer_sha = git(&writer, &["rev-parse", "HEAD"]);
+    assert_ne!(first_sha, newer_sha);
+
+    // default_name_for prefers origin/<branch> when the tracking ref exists.
+    assert_eq!(
+        default_name_for(&project, Some("main")),
+        Some("origin/main".into())
+    );
+
+    // configured_base fetches origin/main and returns the tracking ref at newer_sha, not stale local main.
+    let (base_ref, base_stale) = configured_base(&project, "main").expect("configured base");
+    assert_eq!(base_ref, "refs/remotes/origin/main");
+    assert_eq!(base_stale, None);
+    assert_eq!(git(&project, &["rev-parse", &base_ref]), newer_sha);
+    assert_eq!(
+        git(&project, &["rev-parse", "refs/heads/main"]),
+        first_sha,
+        "local main stays untouched"
+    );
+
+    // End-to-end: with Place.default_branch = "main", creating a worktree with empty base uses newer origin/main.
+    let data_home = root.join("home");
+    std::fs::create_dir_all(&data_home).unwrap();
+    crate::ledger::Ledger::open(&data_home)
+        .set_rule(&project, |p| {
+            p.default_branch = Some("main".into());
+            Ok(())
+        })
+        .unwrap();
+    let core = Sessions::open(&data_home)
+        .unwrap()
+        .with_user_home(&data_home);
+    let made = create(&core, &project, "", Some("feat-fresh"), "").unwrap();
+    let wt = made.iter().find(|w| w.branch == "feat-fresh").unwrap();
+    assert_eq!(git(&wt.path, &["rev-parse", "HEAD"]), newer_sha);
+    assert_eq!(stale(wt), None);
+
+    // Local-only branch (absent on origin): falls back to local refs/heads/<branch>.
+    git(&project, &["branch", "local-only", "refs/heads/main"]);
+    assert_eq!(
+        default_name_for(&project, Some("local-only")),
+        Some("local-only".into())
+    );
+    let (local_ref, local_stale) = configured_base(&project, "local-only").expect("local fallback");
+    assert_eq!(local_ref, "refs/heads/local-only");
+    assert_eq!(local_stale, None);
+    assert_eq!(git(&project, &["rev-parse", &local_ref]), first_sha);
+
+    // Offline: fetch fails, tracking ref still returned with stale flag.
+    git(
+        &project,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            root.join("gone.git").to_str().unwrap(),
+        ],
+    );
+    let (off_ref, off_stale) = configured_base(&project, "main").expect("offline tracking");
+    assert_eq!(off_ref, "refs/remotes/origin/main");
+    assert_eq!(off_stale.as_deref(), Some("main"));
+    assert_eq!(git(&project, &["rev-parse", &off_ref]), newer_sha);
+
+    // Deleted configured branch: configured_base returns None and default_name_for falls back to origin/main.
+    assert_eq!(configured_base(&project, "deleted-branch"), None);
+    assert_eq!(
+        default_name_for(&project, Some("deleted-branch")),
+        Some("origin/main".into())
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}

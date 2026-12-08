@@ -1735,10 +1735,15 @@ without asking, in every mode.
 
 ### `nunchiro skill get orchestration [--file <name>] [--full]`
 Prints the orchestration guide compiled into this binary: `guide.md` by default, one file with `--file`
-(`guide.md`, `brief-template.md`, `report-template.md`, `review.md`, `levels.md`; any other name is refused), or every
-file with `--full`, each after a `<!-- file: <name> -->` line. A file of the same name in
-`$NUNCHIRO_HOME/skills/orchestration/` (default `~/.nunchiro/skills/orchestration/`) replaces the built-in one; a link
-there or a file over 256 KiB is refused, never followed or cut. Updates never write that folder. Needs no core.
+(`guide.md`, `review.md`; any other name is refused), or every file with `--full`, each after a
+`<!-- file: <name> -->` line. A file of the same name in `$NUNCHIRO_HOME/skills/orchestration/` (default
+`~/.nunchiro/skills/orchestration/`) replaces the built-in one; a link there or a file over 256 KiB is refused, never
+followed or cut. Updates never write that folder. Needs no core.
+
+### `nunchiro skill get classic [--file <name>] [--full]`
+Prints the optional legacy classic orchestration templates compiled into this binary: `levels.md` by default, or
+`brief-template.md` and `report-template.md` via `--file` or `--full`. A file of the same name in
+`$NUNCHIRO_HOME/skills/classic/` replaces the built-in one under the same size and symlink checks. Needs no core.
 
 While Settings > Orchestration is on (default), Claude sessions get the `orchestration` stub in the `--plugin-dir`
 plugin and Codex sessions get one `-c developer_instructions=...` line pointing at this command; nothing is written

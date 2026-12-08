@@ -9,7 +9,73 @@ use super::*;
 use crate::ledger::{CustodyHolder, ItemEvent, Ledger, Task};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+const EVERY_MS: u64 = 30_000;
+
+/// Effective poll interval of `liveness::live::spawn` (`EVERY_MS` in release; overridable via
+/// `NUNCHIRO_ADVANCE_EVERY_MS` >= 500 ms in debug builds).
+fn every_ms() -> u64 {
+    #[cfg(debug_assertions)]
+    {
+        std::env::var("NUNCHIRO_ADVANCE_EVERY_MS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .map(|ms| ms.max(500))
+            .unwrap_or(EVERY_MS)
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        EVERY_MS
+    }
+}
+
+/// The core's background orchestration watch loop: runs `liveness` (`live` or `shadow`), `policy::run`, and
+/// `ledger::after::release`, and starts the bots' night tidy thread beside it. Ends with the core.
+pub(crate) fn spawn(
+    registry: Arc<Mutex<crate::sessions::Sessions>>,
+    home: PathBuf,
+    stopping: Arc<AtomicBool>,
+) -> std::io::Result<std::thread::JoinHandle<()>> {
+    crate::team::tidy_spawn(registry.clone(), home.clone(), stopping.clone())?;
+    std::thread::Builder::new()
+        .name("orch-watch".into())
+        .spawn(move || {
+            let mut last = 0;
+            let every = every_ms();
+            let sleep_ms = every.min(1_000);
+            while !stopping.load(Ordering::SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
+                let now = crate::queue::now_ms();
+                if now.saturating_sub(last) < every {
+                    continue;
+                }
+                last = now;
+                let kernel = registry
+                    .lock()
+                    .ok()
+                    .map(|s| {
+                        crate::liveness::shadow::mode(
+                            s.feature::<String>(crate::liveness::shadow::FEATURE)
+                                .as_deref(),
+                        )
+                    })
+                    .unwrap_or(Mode::Live);
+                match kernel {
+                    Mode::Live => {
+                        pass_in_mode(&registry, &home, kernel, now);
+                    }
+                    Mode::Shadow => {
+                        crate::liveness::shadow::pass_in_mode(&registry, &home, kernel, now);
+                    }
+                    Mode::Off => {}
+                }
+                crate::policy::run::pass_in_mode(&registry, &home, kernel, now);
+                crate::ledger::after::release(&registry, &home);
+            }
+        })
+}
 
 /// Exact registry facts for one seat in live mode (direct observation of hold cause and quota state).
 #[derive(Debug, Clone, Default)]
@@ -117,15 +183,13 @@ pub(crate) fn pass_in_mode(
     }
 }
 
-/// Clears stale legacy `advance.stalled` markers left from prior shadow/pre-switch runs.
+/// Clears stale legacy `advance.stalled` markers left from pre-M2 runs.
 fn clear_legacy_stalled(ledger: &Ledger, all: &[Task]) {
     for t in all
         .iter()
         .filter(|t| t.closed.is_none() && !t.advance.stalled.is_empty())
     {
-        let mut adv = t.advance.clone();
-        adv.stalled.clear();
-        let _ = ledger.set_advance(&t.id, adv);
+        let _ = ledger.clear_legacy_stalled(&t.id);
     }
 }
 
@@ -695,7 +759,7 @@ fn write_room_note(home: &Path, place: &Path, to: &str, body: &str, seat: Option
     if let Err(e) = crate::room::Log::open(home, place).team(
         to,
         body.to_string(),
-        crate::advance::team_note(body, seat),
+        crate::room::advance_note(body, seat),
     ) {
         eprintln!("liveness: room line not written: {e}");
     }

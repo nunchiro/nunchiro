@@ -20,9 +20,13 @@ pub(crate) fn worktree(
     let mut plan = sessions.worktree_plan(caller.as_ref(), request)?;
     // V2.5-61 B8: a read of refs only, with no store, lock or reservation.
     if let Some(project) = plan.branches_project() {
+        let home = sessions.home().to_path_buf();
         drop(sessions);
         let (branches, branches_dropped, branches_truncated) =
             crate::worktree_clean::branches(project)?;
+        let configured = crate::ledger::Ledger::open(&home)
+            .place(project)
+            .default_branch;
         return Ok(Reply::Worktrees {
             worktrees: vec![],
             loss: None,
@@ -30,7 +34,7 @@ pub(crate) fn worktree(
             branches,
             branches_dropped,
             branches_truncated,
-            default_base: crate::worktree_clean::default_name(project),
+            default_base: crate::worktree_clean::default_name_for(project, configured.as_deref()),
         });
     }
     // Ticket 259: the owner's cleanup script runs (visible, waited for) before a remove that goes ahead: at once when

@@ -7,23 +7,23 @@
 use std::{fs, io::Read, path::Path};
 
 const MAX_BYTES: u64 = 256 * 1024;
-const ORCHESTRATION: [(&str, &str); 5] = [
+const ORCHESTRATION: [(&str, &str); 2] = [
     ("guide.md", include_str!("../guides/orchestration/guide.md")),
-    (
-        "brief-template.md",
-        include_str!("../guides/orchestration/brief-template.md"),
-    ),
-    (
-        "report-template.md",
-        include_str!("../guides/orchestration/report-template.md"),
-    ),
     (
         "review.md",
         include_str!("../guides/orchestration/review.md"),
     ),
+];
+/// Optional legacy templates moved out of the default orchestration set in M2 Phase 4.
+const CLASSIC: [(&str, &str); 3] = [
+    ("levels.md", include_str!("../guides/classic/levels.md")),
     (
-        "levels.md",
-        include_str!("../guides/orchestration/levels.md"),
+        "brief-template.md",
+        include_str!("../guides/classic/brief-template.md"),
+    ),
+    (
+        "report-template.md",
+        include_str!("../guides/classic/report-template.md"),
     ),
 ];
 /// The nunchiro skill's reference files (plugin/skills/nunchiro/SKILL.md, "More, on demand"); the first is the default.
@@ -48,20 +48,22 @@ pub(crate) fn run(skills: &Path, args: &[String]) -> Result<(), String> {
 
 fn get(skills: &Path, args: &[String]) -> Result<String, String> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let usage = "usage: nunchiro skill get orchestration|nunchiro|team [--file NAME] [--full]";
+    let usage =
+        "usage: nunchiro skill get orchestration|classic|nunchiro|team [--file NAME] [--full]";
     let (name, rest) = match args.as_slice() {
         ["get", name, rest @ ..] => (*name, rest),
         _ => return Err(usage.into()),
     };
     let files = match name {
         "orchestration" => &ORCHESTRATION[..],
+        "classic" => &CLASSIC[..],
         "nunchiro" => &NUNCHIRO[..],
         "team" => &TEAM[..],
         _ => return Err(format!("unknown skill: {name}")),
     };
-    // Only `orchestration` holds templates the user edits. A seat follows the others as its brief, so a file another
-    // session could plant never replaces them.
-    let dir = (name == "orchestration").then(|| skills.join(name));
+    // Only `orchestration` and `classic` hold guides/templates the user edits. A seat follows the others as its brief,
+    // so a file another session could plant never replaces them.
+    let dir = matches!(name, "orchestration" | "classic").then(|| skills.join(name));
     let dir = dir.as_deref();
     match rest {
         [] => file(dir, files, files[0].0),

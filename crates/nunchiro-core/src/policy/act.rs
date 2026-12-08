@@ -172,7 +172,7 @@ fn say(registry: &Registry, home: &Path, task: &Task, line: &str) {
     let Some(lead) = lead_key(registry, task) else {
         return;
     };
-    let note = crate::advance::team_note(line, None);
+    let note = crate::room::advance_note(line, None);
     if let Err(e) = crate::room::Log::open(home, &task.place).team(&lead, line.to_string(), note) {
         eprintln!("policy: room line not written: {e}");
     }

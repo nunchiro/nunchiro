@@ -197,60 +197,21 @@ pub(crate) fn refusal_due(key: &str, now: u64) -> bool {
     true
 }
 
-/// The Codex seats the core staffed from a role that does not write (`staff_plan`): task, seat name, the planned
-/// args, when. Its start counts as read-only by the role (`take_staffed`): a Codex launch cannot say so
-/// (`caps::read_only_args`). One note per task and name; a hand start of the same name with no staffing is a writer.
-/// `by`: the session that planned it (a lead's `task staff`, or the lead the core staffs for); none for the user's own.
-/// A start takes it only from that session, held by this core; the user's own note is taken only by the user's assign
-/// (`take_staffed`).
-type Note = (String, String, Vec<String>, u64, Option<String>);
-static STAFFED: std::sync::Mutex<Vec<Note>> = std::sync::Mutex::new(Vec::new());
-const STAFFED_MS: u64 = 10 * 60_000;
-pub(crate) fn staffed(task: &str, label: &str, args: Vec<String>, now: u64, by: Option<&str>) {
-    if let Ok(mut all) = STAFFED.lock() {
-        all.retain(|s| now.saturating_sub(s.3) < STAFFED_MS && !(s.0 == task && s.1 == label));
-        all.push((task.into(), label.into(), args, now, by.map(Into::into)));
-    }
-}
-/// The core staffed this Codex seat in the last ten minutes, with exactly these args: taken once, by its start or its
-/// assign, from `by`, which must be the session that planned it. `None` is only the user's own assign (no session);
-/// a start always names its caller, and a caller the core does not hold never gets here (`start_takes_note`). Any
-/// other kind, args or session never takes it.
-pub(crate) fn take_staffed(
-    task: &str,
-    label: &str,
-    kind: crate::api::AgentKind,
-    args: &[String],
-    now: u64,
-    by: Option<&str>,
-) -> bool {
-    let Ok(mut all) = STAFFED.lock() else {
-        return false;
-    };
-    all.retain(|s| now.saturating_sub(s.3) < STAFFED_MS);
-    // The plan's args carry `NO_MCP_ARG` and, for a reader, `READ_ONLY_ARG` (MF-4); a prepared start's no longer do
-    // (`Launch::prepare` takes both out).
-    let args: Vec<&String> = args
-        .iter()
-        .filter(|a| *a != crate::api::NO_MCP_ARG && *a != crate::api::READ_ONLY_ARG)
-        .collect();
-    let planned = |s: &Note| {
-        s.0 == task
-            && s.1 == label
-            && s.2.iter().collect::<Vec<_>>() == args
-            && (by.is_none() || s.4.as_deref() == by)
-    };
-    match all
-        .iter()
-        .position(planned)
-        .filter(|_| kind == crate::api::AgentKind::Codex)
-    {
-        Some(at) => {
-            all.remove(at);
-            true
-        }
-        None => false,
-    }
+/// The live seats of `place` against the safety limit (`ledger::SAFETY_LIMIT`): the seats of every task
+/// there, open or closed, and the tasks' leads, each once.
+pub(crate) fn live_seats(
+    all: &[Task],
+    place: &Path,
+    live: &dyn Fn(&str) -> bool,
+    lead_seat: &dyn Fn(&str) -> Option<String>,
+) -> usize {
+    let here = || all.iter().filter(|t| t.place == place);
+    here()
+        .flat_map(|t| t.seats.iter().map(|s| s.session.clone()))
+        .chain(here().filter_map(|t| lead_seat(t.lead.as_deref()?)))
+        .filter(|s| live(s))
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
 }
 
 /// A one-writer refusal (`one_writer`), however it reached the caller.
@@ -259,10 +220,6 @@ pub(crate) fn writer_refusal(e: &str) -> bool {
 }
 const ONE_WRITER: &str = "One writer per task.";
 
-/// The safety limit's refusal (`under_limit`), however it reached the caller.
-pub(crate) fn at_limit(e: &str) -> bool {
-    e.contains(LIMIT_WORDS)
-}
 const LIMIT_WORDS: &str = "live task seats, its safety limit against runaway loops";
 
 /// The hidden safety limit (`SAFETY_LIMIT`): refused while `place` already has that many live task seats (its tasks'
@@ -273,7 +230,7 @@ pub(crate) fn under_limit(
     live: &dyn Fn(&str) -> bool,
     lead_seat: &dyn Fn(&str) -> Option<String>,
 ) -> Result<(), String> {
-    if crate::advance::live_seats(all, place, live, lead_seat) >= SAFETY_LIMIT {
+    if live_seats(all, place, live, lead_seat) >= SAFETY_LIMIT {
         return Err(format!(
             "Refused: this place already has {SAFETY_LIMIT} {LIMIT_WORDS}. Wait for a seat to end, or close one you \
              no longer need."

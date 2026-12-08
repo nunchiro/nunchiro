@@ -68,8 +68,8 @@ for path in guides:
                 if not re.search(re.escape(flag) + r"(?![a-z0-9-])", docs):
                     problems.append(f"{rel}: nunchiro {cmd} {flag} is not in docs/cli.md")
 
-surface = ["AGENTS.md", "crates/nunchiro/guides/orchestration/brief-template.md",
-           "crates/nunchiro/guides/orchestration/report-template.md"]
+surface = ["AGENTS.md", "crates/nunchiro/guides/classic/brief-template.md",
+           "crates/nunchiro/guides/classic/report-template.md"]
 for rel in surface:
     path = os.path.join(root, rel)
     if not os.path.isfile(path):

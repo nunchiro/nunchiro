@@ -596,7 +596,8 @@ impl Sessions {
             );
         }
     }
-    /// One delivery pass on freshly read state, as a tick runs it (tests drive it directly; ticket 1081's resend).
+    /// One delivery pass on freshly read state, as a tick runs it (tests drive it directly).
+    #[cfg(test)]
     pub(super) fn flush_delivery(&mut self) -> Result<(), String> {
         self.refresh()?;
         self.observe()?;

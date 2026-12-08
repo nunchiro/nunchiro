@@ -17,7 +17,7 @@ pub(super) struct Disk {
     pub config_error: Option<String>,
     #[serde(default)]
     pub seen: BTreeMap<String, u64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub manual: Vec<Manual>,
     #[serde(default)]
     pub held: BTreeMap<String, Held>,

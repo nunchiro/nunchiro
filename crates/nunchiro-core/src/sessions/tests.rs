@@ -11050,7 +11050,6 @@ fn approved_arguments_reach_owner_starts_only() {
 }
 
 // Ticket 1002 lane 1: the Home seat lock's tests (kept apart: this file passed the publish scan's 1 MiB line).
-mod advance_start_tests; // ticket 1081 part B security round
 mod agent_turn_tests; // VC1 part A: the canary's own turn
 mod budget_tests; // a goal run's and a day's budget
 mod caps_mode_tests; // ORCH-2 K3 step 5 inside a session: a mode change meets the ceiling
@@ -11073,7 +11072,6 @@ mod o2_10_tests; // ORCH-2 O2-10: live switch, 3-strike breaker, depth fence, ag
 mod own_review_tests; // a builder's own review child is its own work
 mod proc_id_tests; // ORCH-2 O2-05: the store keeps the agent's ProcId
 mod shown_tests; // a screen that reads as a dialog outside the agent's own prompt region
-mod staff_note_tests; // a staffing note is taken only by its planner's own start // a bot's memory marks
 mod start_dialog_report_tests; // a terminal report never answers a dialog
 // Ticket 39: a core that starts stopping after the first decision (set by the hook) refuses the hand-off under
 // the lock, before it starts a target or writes any text, both when the target would be reused and when it
@@ -11694,7 +11692,7 @@ fn a_resend_cancels_a_stuck_row_of_a_revoked_token_sender() {
     // A token session whose token is gone (no tokens file): the tick refuses its rows.
     core.entry(&sender).unwrap().meta.token_origin = Some("token-revoked".into());
     let row = stuck(&mut core, &sender, &target);
-    let _ = core.resend_queued(&target, &row.id);
+    let _ = core.flush_delivery();
     assert_eq!(status_of(&core, &target, &row.id), "canceled");
     assert_eq!(
         sent_count(&core, &target),
@@ -11708,7 +11706,7 @@ fn a_resend_does_not_deliver_a_stuck_row_of_a_closed_sender() {
     let (mut core, home, target, sender) = two_shells("resend1081closed");
     let row = stuck(&mut core, &sender, &target);
     core.handle(Request::Close { id: sender.clone() }).unwrap();
-    let _ = core.resend_queued(&target, &row.id);
+    let _ = core.flush_delivery();
     assert_eq!(status_of(&core, &target, &row.id), "canceled");
     assert_eq!(
         sent_count(&core, &target),
@@ -11724,7 +11722,7 @@ fn a_resend_delivers_a_valid_stuck_row_once_with_its_sender_and_stamp() {
     assert_eq!(row.remote, Some(false));
     // A peer forwarding under the same id later must not restamp the row.
     core.grants.remote.insert(sender.clone());
-    let _ = core.resend_queued(&target, &row.id);
+    let _ = core.flush_delivery();
     let meta = &core.entries[&target].meta;
     let rows: Vec<_> = meta
         .send_queue
@@ -11835,7 +11833,7 @@ fn automatic_1085() -> [(&'static str, String); 3] {
     [
         ("worker-1085", "worker w1 done".to_string()),
         ("", crate::room::notice(3)), // the seat itself sends its notice (room.rs)
-        (CORE, crate::advance::beat_line(0, 2, 1).unwrap()),
+        (CORE, crate::ledger::after::landed_line("a", &["b"], &[])),
     ]
 }
 /// A Claude seat with bracketed paste on, its box showing `shown`; the automatic line pasted, its Enter pending.

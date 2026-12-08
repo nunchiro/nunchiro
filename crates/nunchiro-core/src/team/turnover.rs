@@ -485,7 +485,7 @@ pub(crate) fn context_not_done(home: &Path, place: &Path, seat: &str, why: &str,
             "A fresh session started, but the context handover did not finish ({why}); Nunchiro tries it again in 10 minutes if the context is still full."
         ),
     };
-    let note = crate::advance::team_note(&line, Some(seat));
+    let note = crate::room::advance_note(&line, Some(seat));
     if let Err(e) = crate::room::Log::open(home, place).team(seat, line, note) {
         eprintln!("coordinator turnover: room line not written: {e}");
     }
@@ -547,7 +547,7 @@ fn watch_context(
         let line = format!(
             "The coordinator's context is at {pct}%: Nunchiro asks it for its handoff note, and a fresh session takes over once the note passes its check."
         );
-        let note = crate::advance::team_note(&line, Some(&seat));
+        let note = crate::room::advance_note(&line, Some(&seat));
         if let Err(e) = crate::room::Log::open(home, &place).team(&seat, line, note) {
             eprintln!("coordinator turnover: room line not written: {e}");
         }

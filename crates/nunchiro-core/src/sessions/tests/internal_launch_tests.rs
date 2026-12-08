@@ -412,11 +412,6 @@ const SITES: &[(&str, &str, Site)] = &[
         ACP,
     ),
     (
-        "advance.rs",
-        r#"let launch = match sessions.launch_as(Some(&caller), session, false) {"#,
-        In(READ_ONLY_SEAT),
-    ),
-    (
         "agent_canary/turn.rs",
         r#"let launch = lock(registry)?.launch_as(None, start, false)?;"#,
         In(CanaryTurn),

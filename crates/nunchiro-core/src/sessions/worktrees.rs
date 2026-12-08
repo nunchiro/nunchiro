@@ -684,21 +684,8 @@ impl WorktreePlan {
                 let mut add: Vec<String> = vec!["worktree".into(), "add".into()];
                 let mut stale_base = None;
                 if !exists {
-                    // Ticket 374: the PR's commit; else the owner's empty base is origin's default branch (fetched
-                    // first), and a typed one (HEAD included) is used as it is. A session token never fetches: its
-                    // empty base is refused as before (security r2).
-                    let base = match &pr {
-                        Some((_, commit)) => commit.clone(),
-                        None if self.base.is_empty() && self.creator.is_none() => {
-                            // Fetched before the lock for a branch that did not exist then.
-                            let (base, stale) = early_base.ok_or(
-                                "the branch changed while the worktree was made; try again",
-                            )?;
-                            stale_base = stale;
-                            base
-                        }
-                        None => self.base.clone(),
-                    };
+                    let (base, stale) = self.create_base(&pr, early_base)?;
+                    stale_base = stale;
                     let base = Self::git(
                         project,
                         &[
@@ -1045,15 +1032,53 @@ impl WorktreePlan {
             }
             _ => return Err("create requires --branch".into()),
         };
-        // The default base is fetched only for a branch that does not exist yet.
-        let base = (self.operation == "create"
+        // The default base is resolved only for a branch that does not exist yet: for owner requests, honor
+        // `Place.default_branch` first (fetching `origin/<branch>` when present), else fetch origin's default branch.
+        // For session callers (ticket 374 security r2), never run a network fetch: honor `Place.default_branch` locally
+        // only, else leave empty so an empty base stays refused.
+        let need_default_base = self.operation == "create"
             && pr.is_none()
             && self.base.is_empty()
-            && self.creator.is_none()
             && !branch.starts_with('-')
-            && !Self::branch_exists(project, &branch))
-        .then(|| crate::worktree_clean::default_base(project));
+            && !Self::branch_exists(project, &branch);
+        let base = if need_default_base {
+            let configured = crate::ledger::Ledger::open(&self.home)
+                .place(project)
+                .default_branch;
+            if self.creator.is_none() {
+                Some(
+                    configured
+                        .as_deref()
+                        .and_then(|b| crate::worktree_clean::configured_base(project, b))
+                        .unwrap_or_else(|| crate::worktree_clean::default_base(project)),
+                )
+            } else {
+                configured
+                    .as_deref()
+                    .and_then(|b| crate::worktree_clean::configured_base_local(project, b))
+                    .map(|b| (b, None))
+            }
+        } else {
+            None
+        };
         Ok((pr, branch, label, base))
+    }
+    /// Ticket 374: the PR's commit; else the owner's empty base is the configured or origin default branch (fetched
+    /// first), and a typed one (`HEAD` included) is used as it is. A session token never fetches: it uses a locally
+    /// resolved `Place.default_branch` when configured, else its empty base stays refused as before (security r2).
+    fn create_base(
+        &self,
+        pr: &Option<(String, String)>,
+        early_base: Option<(String, Option<String>)>,
+    ) -> Result<(String, Option<String>), String> {
+        match (pr, early_base) {
+            (Some((_, commit)), _) => Ok((commit.clone(), None)),
+            (None, Some((base, stale))) if self.base.is_empty() => Ok((base, stale)),
+            (None, None) if self.base.is_empty() && self.creator.is_none() => {
+                Err("the branch changed while the worktree was made; try again".into())
+            }
+            _ => Ok((self.base.clone(), None)),
+        }
     }
     /// Ticket 991 (Q7 point 1, as Orca names a new worktree's branch from the first message): each title names the
     /// generated branch of the worktree its session runs in, once: the mark goes whatever the checks say, so a later

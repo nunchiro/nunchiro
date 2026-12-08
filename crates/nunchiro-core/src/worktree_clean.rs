@@ -505,8 +505,71 @@ pub(crate) fn default_base(project: &Path) -> (String, Option<String>) {
     .is_ok();
     (tracking, (!fresh).then_some(branch))
 }
-/// What the New worktree dialog names as the default base (`origin/main`), read locally; `None` means HEAD.
-pub(crate) fn default_name(project: &Path) -> Option<String> {
+/// Resolves the user-configured project default branch: fetches `origin <branch>` into `refs/remotes/origin/<branch>`
+/// (as `default_base` does) when `origin` has the branch or a tracking ref already exists locally (returning the stale
+/// branch name if offline); falls back to local `refs/heads/<branch>` only when `origin` has no such branch (or there
+/// is no `origin` remote).
+pub(crate) fn configured_base(project: &Path, branch: &str) -> Option<(String, Option<String>)> {
+    let branch = branch.trim();
+    if branch.is_empty()
+        || branch.starts_with('-')
+        || read(project, &["check-ref-format", "--branch", branch]).is_err()
+    {
+        return None;
+    }
+    let tracking = ["refs/remotes/origin/", branch].concat();
+    let has_origin = read(project, &["config", "--get", "remote.origin.url"]).is_ok();
+    if has_origin {
+        let fresh = fetch(
+            project,
+            "origin",
+            &["+refs/heads/", branch, ":", &tracking].concat(),
+            &[],
+        )
+        .is_ok();
+        if fresh || commit(project, &tracking).is_some() {
+            return Some((tracking, (!fresh).then(|| branch.to_string())));
+        }
+    } else if commit(project, &tracking).is_some() {
+        return Some((tracking, Some(branch.to_string())));
+    }
+    let local = ["refs/heads/", branch].concat();
+    commit(project, &local).map(|_| (local, None))
+}
+
+/// Local-only resolution of `Place.default_branch` (no network fetch), for session callers (ticket 374 security r2).
+pub(crate) fn configured_base_local(project: &Path, branch: &str) -> Option<String> {
+    let branch = branch.trim();
+    if branch.is_empty()
+        || branch.starts_with('-')
+        || read(project, &["check-ref-format", "--branch", branch]).is_err()
+    {
+        return None;
+    }
+    let tracking = ["refs/remotes/origin/", branch].concat();
+    if commit(project, &tracking).is_some() {
+        return Some(tracking);
+    }
+    let local = ["refs/heads/", branch].concat();
+    commit(project, &local).map(|_| local)
+}
+
+/// What the New worktree dialog names as the default base: `origin/<branch>` when the user-configured project default
+/// branch has a tracking ref, `<branch>` when local-only, else `origin/<default>` read locally; `None` means HEAD.
+pub(crate) fn default_name_for(project: &Path, configured: Option<&str>) -> Option<String> {
+    if let Some(branch) = configured
+        .map(str::trim)
+        .filter(|b| !b.is_empty() && !b.starts_with('-'))
+    {
+        let tracking = ["refs/remotes/origin/", branch].concat();
+        if commit(project, &tracking).is_some() {
+            return Some(["origin/", branch].concat());
+        }
+        let local = ["refs/heads/", branch].concat();
+        if commit(project, &local).is_some() {
+            return Some(branch.to_string());
+        }
+    }
     crate::auto_pull::origin_default(project)
         .ok()
         .map(|b| ["origin/", &b].concat())

@@ -644,13 +644,6 @@ impl Sessions {
             Err(e) => eprintln!("ledger observed worktree item not recorded: {e}"),
         }
     }
-    /// A start takes a staffing note (`take_staffed`) only from a session this core holds, the one that planned it: a
-    /// caller the core does not hold (the user, an outside token, a session relayed from another Mac) never takes one.
-    pub(super) fn start_takes_note(&self, task: &str, launch: &Launch, caller: &str) -> bool {
-        let (label, kind, args) = (&launch.start.label, launch.start.kind, &launch.start.args);
-        self.entries.contains_key(caller)
-            && crate::ledger::take_staffed(task, label, kind, args, queue::now_ms(), Some(caller))
-    }
     /// K4 (§3.4): checks per-checkout writer exclusivity using precomputed off-lock checkout keys.
     /// MF-2: a checkout whose key cannot be read refuses the writer (`checkout_unresolved`), but in Home and for a Home
     /// seat (a plain folder by design); a resume is checked without the runs it continues.
@@ -707,8 +700,8 @@ impl Sessions {
         res
     }
     /// An agent start in a task's worktree (`in_task`), whoever's side starts it: one writer per task and per physical
-    /// checkout (K4), plus the hidden safety limit. A seat is read-only only when its launch is (`caps::read_only_args`),
-    /// or when the core staffed it from a role that does not write (`take_staffed`): never by its name alone.
+    /// checkout (K4), plus the hidden safety limit. A seat is read-only only when its launch is (`launch.read_only` or
+    /// `caps::launched_read_only`): never by its name alone.
     fn task_start_gate(
         &mut self,
         ledger: &crate::ledger::Ledger,
@@ -716,11 +709,7 @@ impl Sessions {
         in_task: Option<&(crate::ledger::Task, PathBuf)>,
         caller: &str,
     ) -> Result<bool, String> {
-        // The staffing note is taken first, always: a staffed reader is read-only by its launch too (MF-4), and a note
-        // it left would make a later hand start of the same name read-only (K4, K5).
-        let staffed = in_task.is_some_and(|(t, _)| self.start_takes_note(&t.id, launch, caller));
-        let read_only = staffed
-            || launch.read_only
+        let read_only = launch.read_only
             || crate::caps::launched_read_only(launch.start.kind, &launch.start.args);
         let all = ledger.list()?;
         let handoff = in_task.is_some_and(|(task, _)| {

@@ -135,6 +135,19 @@ pub struct TeamNote {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seat: Option<String>,
 }
+
+/// `line` rides in `name`: the window draws an `"advance"` team note as that line (`lead.note.advance`),
+/// keeping the journal shape used by `p30 DV9` and `p32`.
+pub(crate) fn advance_note(line: &str, seat: Option<&str>) -> TeamNote {
+    TeamNote {
+        what: "advance".into(),
+        worktree: None,
+        name: Some(line.into()),
+        branch: None,
+        merged: None,
+        seat: seat.map(Into::into),
+    }
+}
 impl Message {
     fn talk(&self) -> bool {
         matches!(self.kind, Kind::Message | Kind::Ask | Kind::Reply)

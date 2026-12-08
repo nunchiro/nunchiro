@@ -1,11 +1,6 @@
-//! Ticket 990 slice i: roles (concept approved by the owner on 2026-11-16 night). A role is the user's: a name, what it
-//! does, and the agent and model it runs with. It is the same in every project, has no memory of its own (what it
-//! learned is a note with the role's scope) and no permissions of its own (the project grants those). A seat is one
-//! session of a role on one task, named "<Role> · <task>".
-//!
-//! Nothing to register: Builder and Reviewer exist with no setup. A lead proposes a new role on a card
-//! (`OwnerAsk::Role`); only the user's yes adds it. One file, `<home>/roles.json`, written only once a role differs
-//! from the defaults.
+//! Ticket 990 slice i / ORCH-2 §5.4: seat presets (roles). A preset is the user's: a name, what it does,
+//! and the agent/model it runs with. `Builder` and `Reviewer` are seeded once into `<home>/roles.json` as
+//! removable presets. A seat is one session of a preset on one task, named "<Role> · <task>".
 use crate::api::AgentKind;
 use crate::store;
 use serde::{Deserialize, Serialize};
@@ -45,8 +40,8 @@ pub struct Roles {
     file: PathBuf,
 }
 
-/// The roles every user has with no setup.
-pub fn defaults() -> Vec<Role> {
+/// Initial presets seeded once into `roles.json` when the file does not exist yet (both are removable).
+fn seed_presets() -> Vec<Role> {
     vec![
         Role {
             name: "Builder".into(),
@@ -70,17 +65,6 @@ pub fn defaults() -> Vec<Role> {
             effort: None,
             writes: false,
         },
-        Role {
-            name: "Scout".into(),
-            job: "Read what the task needs before anyone builds it: the code it touches, its callers and tests, and \
-                  what could break. Do not edit files. Report what you found to your lead with `nunchiro agent \
-                  send \"<findings>\"`."
-                .into(),
-            kind: AgentKind::Claude,
-            model: None,
-            effort: None,
-            writes: false,
-        },
     ]
 }
 
@@ -90,8 +74,8 @@ fn line(text: &str, max: usize) -> String {
     flat.chars().take(max).collect()
 }
 
-/// A role as it may be stored: one-line name with no seat separator, a job, and Claude or Codex (a role's job is typed
-/// into its session, so a shell is never a role).
+/// A role as it may be stored: one-line name with no seat separator, a job, and any agent kind (a role's job is
+/// typed into its session, so a plain shell is never a role).
 pub fn checked(role: Role) -> Result<Role, String> {
     let name = line(&role.name, NAME_MAX);
     if name.is_empty() || name.contains('·') {
@@ -101,10 +85,12 @@ pub fn checked(role: Role) -> Result<Role, String> {
     if job.is_empty() {
         return Err("a role needs what it does, in a line or two".into());
     }
-    if !matches!(role.kind, AgentKind::Claude | AgentKind::Codex) {
-        return Err("a role runs Claude or Codex".into());
+    if role.kind == AgentKind::Shell {
+        return Err("a role cannot run a plain shell".into());
     }
-    crate::sessions::check_model(role.kind, role.model.as_deref(), role.effort.as_deref())?;
+    if matches!(role.kind, AgentKind::Claude | AgentKind::Codex) {
+        crate::sessions::check_model(role.kind, role.model.as_deref(), role.effort.as_deref())?;
+    }
     Ok(Role { name, job, ..role })
 }
 
@@ -115,11 +101,26 @@ impl Roles {
         }
     }
 
-    /// The user's roles; the defaults until the file exists.
+    /// The user's seat presets. On first access when `roles.json` does not exist yet, seeds `Builder` and `Reviewer`
+    /// once into `roles.json` as removable presets.
     pub fn list(&self) -> Result<Vec<Role>, String> {
+        if self.file.exists() {
+            return self.list_unlocked(false);
+        }
+        let _one = CHANGE.lock().map_err(|_| "roles unavailable".to_string())?;
+        self.list_unlocked(true)
+    }
+
+    fn list_unlocked(&self, may_seed: bool) -> Result<Vec<Role>, String> {
         let bytes = match store::read_regular(&self.file) {
             Ok(b) => b,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(defaults()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let presets = seed_presets();
+                if may_seed && self.file.parent().is_some_and(|p| p.exists()) {
+                    let _ = self.write(&presets);
+                }
+                return Ok(presets);
+            }
             Err(e) => return Err(e.to_string()),
         };
         let stored: Stored =
@@ -148,16 +149,12 @@ impl Roles {
             }
             _ => role,
         };
-        let mut all: Vec<Role> = stored
+        let all: Vec<Role> = stored
             .roles
             .into_iter()
             .map(current)
             .map(checked)
             .collect::<Result<_, _>>()?;
-        // A file from before the Scout lists it too (read here, nothing written): a refusal that names one works for all.
-        if !all.iter().any(|r| r.name.eq_ignore_ascii_case("scout")) {
-            all.extend(defaults().into_iter().filter(|r| r.name == "Scout"));
-        }
         Ok(all)
     }
 
@@ -173,7 +170,7 @@ impl Roles {
     pub fn save(&self, role: Role) -> Result<Vec<Role>, String> {
         let role = checked(role)?;
         let _one = CHANGE.lock().map_err(|_| "roles unavailable".to_string())?;
-        let mut all = self.list()?;
+        let mut all = self.list_unlocked(false)?;
         let at = all
             .iter()
             .position(|r| r.name.to_lowercase() == role.name.to_lowercase());
@@ -188,14 +185,11 @@ impl Roles {
         Ok(all)
     }
 
-    /// Removes a role. Builder, Reviewer and Scout stay: the default way of working needs them.
+    /// Removes a preset by name (all seeded and custom presets are removable).
     pub fn remove(&self, name: &str) -> Result<Vec<Role>, String> {
         let name = name.trim().to_lowercase();
-        if ["builder", "reviewer", "scout"].contains(&name.as_str()) {
-            return Err("Builder, Reviewer and Scout stay; change their model instead".into());
-        }
         let _one = CHANGE.lock().map_err(|_| "roles unavailable".to_string())?;
-        let mut all = self.list()?;
+        let mut all = self.list_unlocked(false)?;
         let before = all.len();
         all.retain(|r| r.name.to_lowercase() != name);
         if all.len() == before {
@@ -272,10 +266,6 @@ pub(crate) fn serve(
             roles.remove(name.as_deref().ok_or("name the role")?)?;
         }
         "save" | "remove" => return Err("only the user changes roles".into()),
-        // m5 F2: a seat is a Builder or a Reviewer, so a new role has no place to stand; the user's roles stay as labels.
-        "propose" => {
-            return Err("role proposals are retired: a role is a label on a Builder or Reviewer seat, which only the user adds in Settings; if one would help, say so to the user".into());
-        }
         _ => return Err("unknown role operation".into()),
     }
     Ok(crate::api::Reply::Roles {
@@ -297,7 +287,7 @@ mod tests {
     }
 
     #[test]
-    fn two_roles_with_no_setup_and_a_new_one_is_the_users() {
+    fn builder_and_reviewer_seeded_once_and_all_presets_removable() {
         let home = home("list");
         let roles = Roles::open(&home);
         assert_eq!(
@@ -307,9 +297,12 @@ mod tests {
                 .iter()
                 .map(|r| (r.name.as_str(), r.writes))
                 .collect::<Vec<_>>(),
-            [("Builder", true), ("Reviewer", false), ("Scout", false)]
+            [("Builder", true), ("Reviewer", false)]
         );
-        assert!(!home.join("roles.json").exists(), "a read writes nothing");
+        assert!(
+            home.join("roles.json").exists(),
+            "first list seeds Builder and Reviewer once into roles.json"
+        );
         // A seat's name says its role; an unknown word before the dot, or any other name, says none (`t97`).
         assert_eq!(
             of(&home, "Reviewer · tax"),
@@ -338,18 +331,19 @@ mod tests {
             "Builder · Create w2.txt containing the word the…"
         );
 
-        let new = Role {
+        // Non-Claude/Codex agent kinds (ACP) are allowed; plain Shell is still refused.
+        let acp_role = Role {
             name: " Frontend   reviewer ".into(),
             job: "Review web/ for style\nand accessibility.".into(),
-            kind: AgentKind::Claude,
+            kind: AgentKind::Acp,
             model: None,
             effort: None,
             writes: false,
         };
-        let all = roles.save(new.clone()).unwrap();
-        assert_eq!(all.len(), 4);
+        let all = roles.save(acp_role.clone()).unwrap();
+        assert_eq!(all.len(), 3);
         assert_eq!(
-            (all[3].name.as_str(), all[3].job.as_str()),
+            (all[2].name.as_str(), all[2].job.as_str()),
             (
                 "Frontend reviewer",
                 "Review web/ for style and accessibility."
@@ -360,48 +354,37 @@ mod tests {
             Some(("frontend reviewer".into(), false))
         );
         // The same name again replaces; a shell, a name with the seat separator, and an empty job are refused.
-        assert_eq!(roles.save(new.clone()).unwrap().len(), 4);
+        assert_eq!(roles.save(acp_role.clone()).unwrap().len(), 3);
         for bad in [
             Role {
                 kind: AgentKind::Shell,
-                ..new.clone()
+                ..acp_role.clone()
             },
             Role {
                 name: "A · B".into(),
-                ..new.clone()
+                ..acp_role.clone()
             },
             Role {
                 job: "  ".into(),
-                ..new.clone()
+                ..acp_role.clone()
             },
         ] {
             assert!(roles.save(bad).is_err());
         }
-        assert!(roles.remove("reviewer").is_err());
-        assert_eq!(roles.remove("FRONTEND REVIEWER").unwrap().len(), 3);
-        assert!(roles.get("frontend reviewer").is_none());
-    }
-
-    /// A roles.json from before the Scout lists it too, read-time only: the file is not written.
-    #[test]
-    fn a_file_from_before_the_scout_lists_it() {
-        let home = home("scout");
-        let old = serde_json::json!({"version": 1, "roles": &defaults()[..2]}).to_string();
-        std::fs::write(home.join("roles.json"), &old).unwrap();
-        let roles = Roles::open(&home);
-        assert_eq!(roles.get("scout").map(|r| r.writes), Some(false));
-        assert_eq!(
-            std::fs::read_to_string(home.join("roles.json")).unwrap(),
-            old
-        );
-        assert!(roles.remove("scout").is_err());
+        // All presets including Builder and Reviewer are removable and are not re-seeded once roles.json exists.
+        assert_eq!(roles.remove("FRONTEND REVIEWER").unwrap().len(), 2);
+        assert_eq!(roles.remove("reviewer").unwrap().len(), 1);
+        assert!(roles.get("reviewer").is_none());
+        assert_eq!(roles.list().unwrap().len(), 1);
+        assert_eq!(roles.remove("builder").unwrap().len(), 0);
+        assert!(roles.list().unwrap().is_empty());
     }
 
     /// Q9 pin-J24-1: a stored role whose model a newer build retired still lists, gets and saves.
     #[test]
     fn a_retired_model_falls_back_to_the_default() {
         let home = home("retired");
-        let mut all = defaults();
+        let mut all = seed_presets();
         all[1].model = Some("retired-model".into());
         all[1].effort = Some("high".into());
         std::fs::write(
@@ -419,7 +402,6 @@ mod tests {
             of(&home, "Reviewer · tax"),
             Some(("reviewer".into(), false))
         );
-        assert!(roles.remove("builder").is_err());
-        assert_eq!(roles.save(defaults()[0].clone()).unwrap().len(), 3);
+        assert_eq!(roles.save(seed_presets()[0].clone()).unwrap().len(), 2);
     }
 }

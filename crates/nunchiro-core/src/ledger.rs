@@ -11,11 +11,12 @@ pub mod package;
 use package::Packages;
 use std::path::{Path, PathBuf};
 // Ticket 1162: the request side and the staffing moved out; each child says its own in one `//!` line.
-mod after;
+pub(crate) mod after;
 pub mod breaker;
 mod checkout; // which branch a project's checkout is on, and whether it is the default one
 pub mod close;
 mod coordinate;
+mod defaults;
 pub mod goal;
 mod item;
 pub mod item_ops;
@@ -26,8 +27,6 @@ pub(crate) mod record;
 pub mod redact;
 mod remotes; // what a project's git remotes mean for the no-card route into main
 pub mod review;
-pub(crate) use ops::under;
-mod defaults;
 mod staff; // a place's defaults and their serde helpers
 pub use defaults::{SAFETY_LIMIT, TURN_BUDGETS};
 mod view;
@@ -37,13 +36,13 @@ pub(crate) use ops::*;
 use staff::known_account;
 pub use writers::{CheckoutKey, checkout_conflicts, checkout_key};
 pub(crate) use writers::{
-    at_limit, check_checkout_conflict, one_writer, open_worktree_keys, refusal_due, staffed,
-    take_staffed, under_limit, writer_refusal,
+    check_checkout_conflict, one_writer, open_worktree_keys, refusal_due, under_limit,
+    writer_refusal,
 };
 mod lines;
 use after::check_after;
+pub(crate) use after::not_started;
 pub use after::{AFTER_MAX, blockers, waiters};
-pub(crate) use after::{not_started, quoted};
 pub use close::{
     Facts as CloseFacts, OpenWork, UnmergedWorktree, blocker_summary, format_owner_confirm,
     format_refusal, next_command, note_prs_reopened, open_work,
@@ -55,12 +54,9 @@ pub use item::{
     STALL_QUIET, STALL_SAME, Seat, Signal, SignalOutcome, Stall, Stalled, Task, Told, View,
     WAIT_NOTE_MAX, Wait, WaitOn, Watch,
 };
-pub(crate) use item_ops::{
-    DeriveFacts, answer_item_ask, derive_item_status, enrich_views, shim_report_signal,
-};
+pub(crate) use item_ops::{DeriveFacts, answer_item_ask, derive_item_status, enrich_views};
 pub use item_ops::{
-    ItemParams, may_verdict, parse_link, parse_outcome, parse_ref_link, parse_report_signal,
-    parse_wait_on,
+    ItemParams, may_verdict, parse_link, parse_outcome, parse_ref_link, parse_wait_on,
 };
 pub use lines::lines;
 pub use links::{LINKS_MAX, MAX_FOLLOWS_HOPS, Worker, WorkerState, workers};
@@ -71,7 +67,7 @@ pub use review::{
     BUILTIN_REVIEW_MD, compose_review_brief, load_review_instructions, review_level_floor,
 };
 pub use staff::seat_up;
-pub(crate) use staff::{reviewer_kind, reviewer_kind_prefer_other, seat_args, staff_plan};
+pub(crate) use staff::{reviewer_kind_prefer_other, seat_args, staff_plan};
 pub use view::{DigestRow, FailedRun, SeatNow, view};
 pub(crate) use view::{digest, views, working_now};
 
@@ -1232,67 +1228,19 @@ impl Ledger {
         })
     }
 
-    /// Ticket 1004: one check-in of open task `id`. `revision` is its worktrees' now (`revision_of`, read outside
-    /// every lock); `None` (no worktree, or one that cannot be read) is never counted quiet.
-    /// shortcut: a task with no worktree stalls on a repeated error only (the core sees none of its progress), and
-    /// work kept in untracked files reads as quiet (`revision` leaves them out); a stall mark of its own when either bites.
-    /// `Some(true)`: it just stalled (`STALL_QUIET`, `STALL_SAME`): its card is raised. `Some(false)`: it moved
-    /// again: the card goes. `updated` is left alone: a check-in is no progress.
-    pub fn check_in(
-        &self,
-        id: &str,
-        revision: Option<&str>,
-        error: Option<&str>,
-    ) -> Result<Option<bool>, String> {
-        self.change(|s| {
-            let Some(t) = s
-                .tasks
-                .iter_mut()
-                .find(|t| t.id == id && t.closed.is_none())
-            else {
-                return Ok((None, false));
-            };
-            let was = t.stall.clone().unwrap_or_default();
-            let mark = revision
-                .map(|r| format!("{} {r}", t.updated))
-                .unwrap_or_default();
-            let quiet = if !mark.is_empty() && mark == was.mark {
-                was.quiet + 1
-            } else {
-                0
-            };
-            let same = match error {
-                Some(e) if e == was.error => was.same + 1,
-                Some(_) => 1,
-                None => 0,
-            };
-            let now = Stall {
-                mark,
-                quiet,
-                error: error.unwrap_or_default().into(),
-                same,
-                card: quiet >= STALL_QUIET || same >= STALL_SAME,
-            };
-            let turned = (now.card != was.card).then_some(now.card);
-            let changed = now != was;
-            t.stall = Some(now);
-            Ok((turned, changed))
-        })
-    }
-
-    /// Ticket 1081: advance.rs's record of open task `id`; `updated` is left alone (no progress of the task).
-    pub fn set_advance(&self, id: &str, advance: Advance) -> Result<(), String> {
+    /// One-time cleanup of stale legacy `advance.stalled` markers left in pre-M2 ledgers.
+    pub(crate) fn clear_legacy_stalled(&self, id: &str) -> Result<(), String> {
         self.change(|s| {
             match s
                 .tasks
                 .iter_mut()
-                .find(|t| t.id == id && t.closed.is_none())
+                .find(|t| t.id == id && t.closed.is_none() && !t.advance.stalled.is_empty())
             {
-                Some(t) if t.advance != advance => {
-                    t.advance = advance;
+                Some(t) => {
+                    t.advance.stalled.clear();
                     Ok(((), true))
                 }
-                _ => Ok(((), false)),
+                None => Ok(((), false)),
             }
         })
     }
@@ -1432,59 +1380,6 @@ pub fn revision_of(task: &Task) -> Option<String> {
         .map(|w| revision(w))
         .collect::<Option<Vec<_>>>()
         .map(|all| all.join(" "))
-}
-
-/// Ticket 1004: a check-in as the registry saw it, under its lock: which seat's turn ended, on which task.
-pub(crate) struct CheckIn {
-    pub task: Task,
-    /// The seat's session and its name.
-    pub session: String,
-    pub name: String,
-    /// A failed seat's cause.
-    pub error: Option<String>,
-    /// Working directory, turn-start timestamp, and writer flag for off-lock `REPORT.md` shim (§5.1).
-    pub cwd: Option<PathBuf>,
-    pub since: u64,
-    pub writes: bool,
-    /// Pending writer shim `(session, cwd, since)` preserved when a newer non-writer check-in
-    /// coalesces for the same task (PR #495 SF-A).
-    pub writer_shim: Option<(String, PathBuf, u64)>,
-}
-impl CheckIn {
-    /// Returns the pending writer's `(session, cwd, since)` for off-lock `REPORT.md` shimming.
-    pub(crate) fn pending_writer_shim(&self) -> Option<(String, PathBuf, u64)> {
-        if self.error.is_none()
-            && self.writes
-            && let Some(cwd) = &self.cwd
-        {
-            return Some((self.session.clone(), cwd.clone(), self.since));
-        }
-        self.writer_shim.clone()
-    }
-
-    /// Reads git and writes the ledger, so with no registry lock held. `Ledger::check_in`'s answer.
-    pub(crate) fn stalled(&self, home: &Path) -> Option<bool> {
-        let revision = (!self.task.worktrees.is_empty())
-            .then(|| revision_of(&self.task))
-            .flatten();
-        if let Some((shim_session, shim_cwd, shim_since)) = self.pending_writer_shim() {
-            shim_report_signal(
-                home,
-                &self.task,
-                &shim_session,
-                &shim_cwd,
-                shim_since,
-                revision.as_deref(),
-                crate::queue::now_ms(),
-            );
-        }
-        Ledger::open(home)
-            .check_in(&self.task.id, revision.as_deref(), self.error.as_deref())
-            .unwrap_or_else(|e| {
-                eprintln!("task {}: check-in not recorded: {e}", self.task.id);
-                None
-            })
-    }
 }
 
 /// Additive M2 fields for atomic task creation (`task new --parent --ref --request --after`).

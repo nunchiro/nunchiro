@@ -10,7 +10,6 @@
 //! verdict), and `settled` (a `Signal` or a verdict at the revision; a clean turn end with `STATUS: done` in
 //! REPORT.md does not count yet, `O2-06` adds that shim).
 use super::*;
-use crate::advance::Facts;
 use crate::ledger::{CustodyHolder, Ledger, Place, Task};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

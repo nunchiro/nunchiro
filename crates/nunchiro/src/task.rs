@@ -429,7 +429,7 @@ pub(crate) fn format_tasks_reply(
             .map_or(String::new(), |p| format!(" Profile: {p}."));
         let _ = writeln!(
             out,
-            "Way of working here: {} (levels.md). Seats here {seats}. Auto-advance: {auto}. One writer per task.{account}{default_machine}{profile}",
+            "Merge gate here: {}. Seats here {seats}. Watch/policies: {auto}. One writer per task.{account}{default_machine}{profile}",
             place.way
         );
     }
@@ -457,7 +457,7 @@ mod tests {
         let place = nunchiro_core::ledger::Place::default();
         let out = format_tasks_reply(&[], Some(&place), false, false, false);
         assert!(
-            out.starts_with("Way of working here: "),
+            out.starts_with("Merge gate here: "),
             "expected place summary line, got: {out:?}"
         );
         assert!(
@@ -470,7 +470,7 @@ mod tests {
     fn list_reply_still_prints_no_open_task_when_empty() {
         let place = nunchiro_core::ledger::Place::default();
         let out = format_tasks_reply(&[], Some(&place), true, false, false);
-        assert!(out.starts_with("Way of working here: "), "{out:?}");
+        assert!(out.starts_with("Merge gate here: "), "{out:?}");
         assert!(out.ends_with("No open task.\n"), "{out:?}");
 
         let all_places = format_tasks_reply(&[], None, true, true, false);

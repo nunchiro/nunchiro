@@ -49,8 +49,8 @@ class CheckGuidance(unittest.TestCase):
             "scripts/run.sh": "",
             "plugin/skills/fake/SKILL.md": SKILL,
             "crates/nunchiro/guides/orchestration/guide.md": "Run `nunchiro task list`.\n",
-            "crates/nunchiro/guides/orchestration/brief-template.md": BRIEF,
-            "crates/nunchiro/guides/orchestration/report-template.md": "STATUS: done\n",
+            "crates/nunchiro/guides/classic/brief-template.md": BRIEF,
+            "crates/nunchiro/guides/classic/report-template.md": "STATUS: done\n",
             "AGENTS.md": AGENTS,
         }
         for rel, text in files.items():
@@ -98,7 +98,7 @@ class CheckGuidance(unittest.TestCase):
         # Ticket 1135: the public export has no AGENTS.md; the templates ship and stay required.
         os.remove(os.path.join(self.root, "AGENTS.md"))
         self.assertEqual(self.run_check().returncode, 0)
-        os.remove(os.path.join(self.root, "crates/nunchiro/guides/orchestration/report-template.md"))
+        os.remove(os.path.join(self.root, "crates/nunchiro/guides/classic/report-template.md"))
         r = self.run_check()
         self.assertEqual(r.returncode, 1)
         self.assertIn("report-template.md: missing", r.stderr)
@@ -110,7 +110,7 @@ class CheckGuidance(unittest.TestCase):
         self.assertIn("AGENTS.md: path .agents/gone.toml does not exist", r.stderr)
 
     def test_missing_link_target_in_brief_template_fails(self):
-        self.put("crates/nunchiro/guides/orchestration/brief-template.md", BRIEF + "See [rules](docs/rules.md).\n")
+        self.put("crates/nunchiro/guides/classic/brief-template.md", BRIEF + "See [rules](docs/rules.md).\n")
         r = self.run_check()
         self.assertEqual(r.returncode, 1)
         self.assertIn("brief-template.md: path docs/rules.md does not exist", r.stderr)

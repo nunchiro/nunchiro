@@ -15,7 +15,7 @@ const say = (text: string): ChatEvent => ({ schema_version: 1, cursor: ++cursor,
 const shape = (...texts: string[]) => buildRows(texts.map(say)).map((r) => (r.kind === 'wakes' ? `wakes:${r.n}:${r.team}` : r.kind === 'user' ? `user:${r.text}` : r.kind));
 
 test('1085: every automatic line form the core types folds into the quiet row, alone or glued before the owner words', () => {
-  expect(new Set(FORMS.map((f) => f.kind))).toEqual(new Set(['wake', 'notice', 'heartbeat', 'nudge', 'stall', 'forward', 'release']));
+  expect(new Set(FORMS.map((f) => f.kind))).toEqual(new Set(['wake', 'notice', 'release']));
   for (const { kind, text } of FORMS) {
     const row = `wakes:1:${TEAM.has(kind) ? 1 : 0}`;
     expect(shape(text), text).toEqual([row]);

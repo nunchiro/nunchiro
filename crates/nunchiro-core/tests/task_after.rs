@@ -106,7 +106,7 @@ fn a_task_waits_for_others_and_a_wrong_order_is_refused() {
     );
     // The first line of the list is the place's line, as before.
     let list = ok(&["list"]);
-    assert!(list.starts_with("Way of working here: "), "{list}");
+    assert!(list.starts_with("Merge gate here: "), "{list}");
     let json: Value = serde_json::from_str(&ok(&["show", "t2", "--json"])).unwrap();
     assert_eq!(json["tasks"][0]["after"], json!(["t1"]), "{json}");
 

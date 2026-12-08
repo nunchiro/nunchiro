@@ -29,14 +29,17 @@ paths = []
 for dirpath, _, filenames in os.walk(root):
     for fn in filenames:
         if fn.endswith((".css", ".ts", ".tsx")):
-            rel = os.path.relpath(os.path.join(dirpath, fn), root).replace(os.sep, "/")
+            full = os.path.join(dirpath, fn)
+            if os.path.islink(full) or not os.path.isfile(full):
+                continue
+            rel = os.path.relpath(full, root).replace(os.sep, "/")
             if rel != "tokens.css":
                 paths.append(rel)
-paths.sort(key=lambda s: s.encode("utf-8"))
+paths.sort(key=os.fsencode)
 
 for rel in paths:
-    with open(os.path.join(root, rel), "r", encoding="utf-8", errors="surrogateescape") as fh:
-        # Match grep's line model: split on LF only (preserving CR on CRLF lines for SP matching).
+    with open(os.path.join(root, rel), "r", encoding="utf-8", errors="surrogateescape", newline="") as fh:
+        # Match grep's line model: split on LF only (preserving CR on CRLF and lone-CR lines for SP matching).
         lines = fh.read().split("\n")
     hex_n = col_n = fs_n = fsem_n = fsrem_n = rad_n = sh_n = 0
     for line in lines:

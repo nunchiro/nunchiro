@@ -747,7 +747,7 @@ class Wired(unittest.TestCase):
         steps = self.steps(self.job("web"))
         for cmd in ("run: scripts/check-cli-docs.sh", "run: scripts/scenario-tests.sh"):
             step = next(s for s in steps if s.startswith(cmd))
-            self.assertIn("\n        if: ${{ !cancelled() }}", step, cmd)
+            self.assertIn("\n        if: ${{ !cancelled() && steps.pw.outcome == 'success' }}", step, cmd)
         done = next(s for s in steps if s.startswith("name: mac-done"))
         self.assertNotIn("cancelled", done)
 
@@ -893,6 +893,10 @@ class Ratchets(unittest.TestCase):
             "const s = { fontSize: 12, fontSize2: '1.5rem', borderRadius: 6, boxShadow: 'none' };\n"
             "el.style.boxShadow = '0 1px 2px #000';\n"
         )
+        # Lone-CR must not split lines (grep splits on LF only); symlinks and dangling symlinks are skipped like `find -type f`.
+        (corpus / "lonecr.css").write_bytes(b"a { color: #fff {\rfoo\nx { box-shadow: none\ry: 1 }\n")
+        os.symlink(corpus / "-b.css", corpus / "link.css")
+        os.symlink(corpus / "does-not-exist.css", corpus / "dangling.css")
         r = subprocess.run(["sh", str(ROOT / "scripts/raw-literals.sh"), str(corpus)],
                            capture_output=True, text=True, check=True)
         got = [line for line in r.stdout.splitlines() if line]
@@ -902,6 +906,8 @@ class Ratchets(unittest.TestCase):
             "fs code.tsx 1",
             "rad code.tsx 1",
             "sh code.tsx 2",
+            "hex lonecr.css 1",
+            "sh lonecr.css 1",
             "hex sample.css 2",
             "col sample.css 3",
             "fs sample.css 1",

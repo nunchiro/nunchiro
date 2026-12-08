@@ -147,7 +147,7 @@ jobs:
       # suite: this Linux image has ShellCheck, the macOS image of the `web` job has none (the test skipped there).
       - run: shellcheck --shell=sh scripts/build-release.sh scripts/supply-chain.sh
       - run: shellcheck --shell=sh scripts/check-personal-data.sh .githooks/pre-push
-      - run: shellcheck --shell=sh scripts/pre-pr.sh
+      - run: shellcheck --shell=sh scripts/pre-pr.sh scripts/raw-literals.sh
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1, version from packageManager
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -568,11 +568,11 @@ jobs:
           CARGO_BUILD_JOBS: ${{ (runner.environment == 'self-hosted' || runner.arch == 'X64') && '4' || '3' }}
           NUNCHIRO_RUSTC_SLOTS: ${{ runner.environment == 'self-hosted' && '4' || '0' }}
       - run: scripts/check-cli-docs.sh
-        if: ${{ !cancelled() }} # a red Playwright step must not hide these failures (one run lists all)
+        if: ${{ !cancelled() && steps.pw.outcome == 'success' }} # a red Playwright step must not hide these failures (only after checkout/setup)
         env:
           NUNCHIRO_BIN: target/debug/nunchiro
       - run: scripts/scenario-tests.sh
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.pw.outcome == 'success' }}
         env:
           SCENARIO_JOBS: ${{ runner.environment == 'self-hosted' && '4' || '3' }}
       - name: mac-done # the watcher (.github/scripts/mac-watch.sh) reads this step's name: do not rename

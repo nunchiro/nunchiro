@@ -931,7 +931,7 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
     );
     assert_eq!(
         set["Ok"]["place"],
-        json!({"way":"strict","seats":"ask"}),
+        json!({"way":"strict","seats":"auto"}),
         "{set}"
     );
     let staff = task(
@@ -939,6 +939,19 @@ fn one_job_with_a_correction_a_second_writer_a_review_an_edit_and_a_restart() {
         json!({"operation":"staff","id":docs,"text":"builder"}),
     );
     // Outside Home each seat names its mode and carries the core's own no-MCP directive (the launch takes it out).
+    assert_eq!(
+        staff["Ok"]["session"]["args"],
+        json!(["--permission-mode", "auto", NO_MCP_ARG]),
+        "{staff}"
+    );
+    task(
+        owner,
+        json!({"operation":"grant","text":"ask","project":proj}),
+    );
+    let staff = task(
+        &lead,
+        json!({"operation":"staff","id":docs,"text":"builder"}),
+    );
     assert_eq!(
         staff["Ok"]["session"]["args"],
         json!(["--permission-mode", "manual", NO_MCP_ARG]),

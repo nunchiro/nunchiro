@@ -1062,18 +1062,28 @@ fn o2_10_u_mf_9_breaker_gates_card_sync_and_unseated_crash_retry() {
     let _ = fs::remove_dir_all(&home);
 }
 
-/// U-MF-10: Fresh Phase 2 default place (`profile: None, auto: true, way: "team"`) drives `classic`
-/// in `Mode::Live`; `CloseSeat` keeps resting `Builder` alive on open task; `Mode::Off` skips policy pass.
+/// U-MF-10 (updated for Phase 3, O2-11): Fresh default place (`profile: None`) defaults to `interactive`
+/// (`live_rules` empty) in `Mode::Live`, while explicit `classic` drives the `classic` bundle;
+/// `CloseSeat` keeps resting `Builder` alive on open task; `Mode::Off` skips policy pass.
 #[test]
 fn o2_10_u_mf_10_phase2_classic_default_keeps_open_builder_and_honors_mode_off() {
     let default_place = crate::ledger::Place::default();
     assert_eq!(default_place.profile, None);
+    assert_eq!(default_place.seats, "auto");
     assert!(default_place.auto);
     assert_eq!(default_place.way, "team");
+    assert!(
+        crate::policy::live_rules(&default_place).is_empty(),
+        "fresh Phase 3 default place must default to interactive in Mode::Live"
+    );
+    let classic_place = crate::ledger::Place {
+        profile: Some("classic".into()),
+        ..default_place
+    };
     assert_eq!(
-        crate::policy::live_rules(&default_place),
+        crate::policy::live_rules(&classic_place),
         crate::policy::bundle(crate::policy::Profile::Classic),
-        "fresh Phase 2 default place must drive classic in Mode::Live"
+        "explicit classic place must still drive classic in Mode::Live"
     );
 
     // CloseSeat closes resting Reviewer (`writer_open: false`) but keeps resting Builder on open task (`writer_open: true`).

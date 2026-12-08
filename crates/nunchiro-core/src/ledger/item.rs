@@ -761,8 +761,9 @@ pub struct Place {
     /// The way of working: `solo` (build only), `team` (build, then a fresh review), `strict` (team plus a security
     /// review). The guide's `levels.md`.
     pub way: String,
-    /// What a seat that writes may do without asking: `ask` (every edit and command asks the user) or `edits` (it
-    /// edits files in its worktree without asking; commands still ask).
+    /// What a seat that writes may do without asking: `ask` (every edit and command asks the user), `edits` (it
+    /// edits files in its worktree without asking; commands still ask), or `auto` (default for new places; safe
+    /// auto mode, never full access).
     pub seats: String,
     /// Ticket 1081: the core nudges stalled seats, raises their card and wakes the lead (advance.rs). Off: it does nothing.
     /// Left out while on, so a place reads as before the setting (tests/ledger.rs).
@@ -875,6 +876,10 @@ pub(super) struct Stored {
     /// profile) is never marked again. A file with none of them has nothing to mark and is written without it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) classic_migrated: bool,
+    /// ORCH-2 Phase 3 (O2-11): existing places from Phase 2 ledgers (`classic_migrated: true`) were seeded with
+    /// `seats: "ask"` and `classic` once before the new-place default flip (`seats: "auto"`, `interactive`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) defaults_v3_migrated: bool,
 }
 
 /// A task as a reader gets it: the record, and what the core worked out now.

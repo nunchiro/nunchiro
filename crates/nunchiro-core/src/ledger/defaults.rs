@@ -36,7 +36,7 @@ impl Default for Place {
     fn default() -> Self {
         Self {
             way: "team".into(),
-            seats: "ask".into(),
+            seats: "auto".into(),
             auto: true,
             account: None,
             ask_merge: false,

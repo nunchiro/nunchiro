@@ -16,6 +16,22 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 const EVERY_MS: u64 = 30_000;
+
+/// Effective poll interval of `advance::spawn` (`EVERY_MS` in release; overridable via `NUNCHIRO_ADVANCE_EVERY_MS` >= 500 ms in debug builds).
+fn every_ms() -> u64 {
+    #[cfg(debug_assertions)]
+    {
+        std::env::var("NUNCHIRO_ADVANCE_EVERY_MS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .map(|ms| ms.max(500))
+            .unwrap_or(EVERY_MS)
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        EVERY_MS
+    }
+}
 const MIN: u64 = 60_000;
 /// A queued row older than this is a stalled seat (rule 1a).
 const QUEUED_MS: u64 = 5 * MIN;
@@ -521,10 +537,12 @@ pub(crate) fn spawn(
         .spawn(move || {
             let mut beats = BTreeMap::new();
             let mut last = 0;
+            let every = every_ms();
+            let sleep_ms = every.min(1_000);
             while !stopping.load(Ordering::SeqCst) {
-                std::thread::sleep(std::time::Duration::from_secs(1));
+                std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
                 let now = crate::queue::now_ms();
-                if now.saturating_sub(last) < EVERY_MS {
+                if now.saturating_sub(last) < every {
                     continue;
                 }
                 last = now;

@@ -31,7 +31,7 @@ nunchiro task learn \"<a lesson in one line>\" [--cites <file>] [--task <id>]\n\
 nunchiro task ask-merge <id> (asks the user on a card; needs a passed review of the committed files)\n\
 nunchiro task done <id> [--receipt \"<sha> · <command> · <result>\"] | drop <id> [--receipt \"<sha> · <command> · <result>\"]\n\
 nunchiro task package <id> quote \"<words, exactly>\" --who \"<who said it>\" --when \"<when>\" [--image <attached image>]... | unquote <n> | background \"<your text>\" | see \"<what the user will see>\" | shown <n> | approve <n> | link <path or URL> --kind mockup|doc|code|url [--approved] | unlink <n> (the lead or the user: the task's work package; a quote is never edited, only removed and added)\n\
-nunchiro task seats ask|edits|auto --project DIR (the user's choice for a place: what its seats may do without asking; auto never reaches full access; new places start at ask)\n\
+nunchiro task seats ask|edits|auto --project DIR (the user's choice for a place: what its seats may do without asking; auto never reaches full access; new places start at auto)\n\
 nunchiro task auto on|off --project DIR (the user's choice for a place: the core nudges stalled seats, wakes the lead, starts Reviewers)\n\
 nunchiro task account <label>|own --project DIR (the user's choice for a place: the agent account its seats start on, staffed and auto-started alike; own is the lead's own)\n\
 nunchiro task merge-ask on|off --project DIR (the user's choice for a place: a merge card before task work merges into the coordinator's working branch; off by default; the default branch follows main-ask)\n\

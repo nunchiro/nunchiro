@@ -207,25 +207,11 @@ pub fn rules(place: &Place) -> Vec<Rule> {
     bundle(Profile::of(place))
 }
 
-/// Phase 2 (O2-10) live policy rows: preserves pre-O2-11 `classic` behavior for fresh places
-/// (`profile: None`, `auto: true`, `way` in `team`/`strict` or `review_paths` set) while Phase 3 (O2-11)
-/// flips new places to `interactive` by default.
+/// Phase 3 (O2-11) live policy rows: delegates directly to `rules(place)`, so new places (`profile: None`)
+/// default to `interactive` (`vec![]`) while migrated pre-M2 places (`profile: Some("classic")`), `unattended`,
+/// and explicit `[[policy]]` places keep their rules.
 pub fn live_rules(place: &Place) -> Vec<Rule> {
-    if !place.auto {
-        return vec![];
-    }
-    if !place.policy.is_empty() {
-        return place.policy.clone();
-    }
-    match place.profile.as_deref() {
-        Some(_) => bundle(Profile::of(place)),
-        None if matches!(place.way.as_str(), "team" | "strict")
-            || !place.review_paths.is_empty() =>
-        {
-            bundle(Profile::Classic)
-        }
-        None => vec![],
-    }
+    rules(place)
 }
 
 /// Whether the policy pass (`run.rs`) acts at this place in live mode (O2-10 switch): every place with active rules,

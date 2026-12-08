@@ -282,13 +282,16 @@ fn grant(t: &mut Task, revision: &str) {
     }
 }
 
-/// ORCH-2 §4.3, §5.3 (Phase 2): each place of a ledger file from before profiles with auto-advance on, `way` team or
-/// strict and no profile reads `classic`, in the ledger only (no project file). `auto = false` stays without a
-/// profile: no policy. `Ledger::read` runs it once per file, before the file has `classic_migrated`; the next write
-/// stores both, with no write of its own at startup.
+/// ORCH-2 §4.3, §5.3 (Phase 2 / Phase 3): each place of a pre-Phase-3 ledger file with auto-advance on, `way` team or
+/// strict (or non-empty `review_paths`) and no profile reads `classic`, in the ledger only (no project file).
+/// `auto = false` stays without a profile: no policy. `Ledger::read` runs it once per file, before the file has both
+/// `classic_migrated` and `defaults_v3_migrated`; the next write stores both, with no write of its own at startup.
 pub(super) fn mark_classic(places: &mut std::collections::BTreeMap<PathBuf, Place>) {
     for p in places.values_mut() {
-        if p.auto && p.profile.is_none() && matches!(p.way.as_str(), "team" | "strict") {
+        if p.auto
+            && p.profile.is_none()
+            && (matches!(p.way.as_str(), "team" | "strict") || !p.review_paths.is_empty())
+        {
             p.profile = Some("classic".into());
         }
     }

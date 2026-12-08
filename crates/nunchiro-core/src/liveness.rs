@@ -20,6 +20,51 @@ pub const QUIET_MS: u64 = 25 * MIN;
 pub const STALL_MS: u64 = 20 * MIN;
 /// A1 to A2, and A2 to A3.
 pub const STEP_MS: u64 = 10 * MIN;
+
+#[cfg(debug_assertions)]
+fn debug_threshold_ms(var: &str, default: u64) -> u64 {
+    std::env::var(var)
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .map(|ms| ms.max(1_000))
+        .unwrap_or(default)
+}
+
+/// Effective quiet threshold for a working seat (`QUIET_MS` in release; overridable via `NUNCHIRO_LIVENESS_QUIET_MS` >= 1000 ms in debug builds).
+pub fn quiet_ms() -> u64 {
+    #[cfg(debug_assertions)]
+    {
+        debug_threshold_ms("NUNCHIRO_LIVENESS_QUIET_MS", QUIET_MS)
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        QUIET_MS
+    }
+}
+
+/// Effective stall threshold for A1 (`STALL_MS` in release; overridable via `NUNCHIRO_LIVENESS_STALL_MS` >= 1000 ms in debug builds).
+pub fn stall_ms() -> u64 {
+    #[cfg(debug_assertions)]
+    {
+        debug_threshold_ms("NUNCHIRO_LIVENESS_STALL_MS", STALL_MS)
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        STALL_MS
+    }
+}
+
+/// Effective step threshold between A1->A2 and A2->A3 (`STEP_MS` in release; overridable via `NUNCHIRO_LIVENESS_STEP_MS` >= 1000 ms in debug builds).
+pub fn step_ms() -> u64 {
+    #[cfg(debug_assertions)]
+    {
+        debug_threshold_ms("NUNCHIRO_LIVENESS_STEP_MS", STEP_MS)
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        STEP_MS
+    }
+}
 /// A `Held(Unknown)` row this old writes its one Digest line.
 pub const HOLD_DIGEST_MS: u64 = 5 * MIN;
 /// The most lines one episode gets.
@@ -106,7 +151,7 @@ pub fn state(f: &SeatFacts, now: u64) -> SeatState {
     }
     if f.working {
         // A seat that never moved has no quiet to count yet.
-        return if f.last != 0 && now.saturating_sub(f.last) >= QUIET_MS {
+        return if f.last != 0 && now.saturating_sub(f.last) >= quiet_ms() {
             Quiet
         } else {
             Working
@@ -402,8 +447,8 @@ pub fn watch(
     // Quiet counts from the episode's start (A1) or its last line (A2, A3), or from later activity: work after a line
     // that left the facts as they were earns the full wait again.
     let (from, wait) = match ep.lines {
-        0 => (ep.since, STALL_MS),
-        _ => (ep.last, STEP_MS),
+        0 => (ep.since, stall_ms()),
+        _ => (ep.last, step_ms()),
     };
     let quiet_since = relevant.iter().map(|s| s.last).fold(from, u64::max);
     if now.saturating_sub(quiet_since) < wait {

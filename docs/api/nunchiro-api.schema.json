@@ -8268,7 +8268,7 @@
           "type": "boolean"
         },
         "seats": {
-          "description": "What a seat that writes may do without asking: `ask` (every edit and command asks the user) or `edits` (it\nedits files in its worktree without asking; commands still ask).",
+          "description": "What a seat that writes may do without asking: `ask` (every edit and command asks the user), `edits` (it\nedits files in its worktree without asking; commands still ask), or `auto` (default for new places; safe\nauto mode, never full access).",
           "type": "string"
         },
         "small_fixes": {

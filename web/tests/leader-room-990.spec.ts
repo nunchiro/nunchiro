@@ -96,7 +96,7 @@ test('lead_header_team_chip (990 c5, owner 11-17): a lead\'s seat wears a Lead t
   await app.locator('.settings .place-sec').getByRole('radio', { name: 'Strict' }).click();
   await app.keyboard.press('Escape');
   await expect(card.locator('[data-way-line]')).toContainText('Reviewers and a security review check each task');
-  expect(owner(core, { op: 'task', operation: 'list', project }).Ok.place).toEqual({ way: 'strict', seats: 'ask' });
+  expect(owner(core, { op: 'task', operation: 'list', project }).Ok.place).toEqual({ way: 'strict', seats: 'auto' });
   made(core, await tokenOf(core, seat), project, 'ssh-retry');
   await expect(chip).toHaveAccessibleName('1 task');
   await expect(team.locator('[data-way-card]')).toHaveCount(0);

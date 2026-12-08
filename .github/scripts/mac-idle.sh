@@ -5,7 +5,7 @@
 # The run's token cannot list the runners (that needs administration rights), so this reads what it can list: the jobs
 # of this repository's open merge-queue runs (this run first, at most 10 runs). Not free when
 #   - a job with that label is running or still waiting for a runner there. One MacBook Rust job at a time: the queue
-#     builds up to 3 entries at once, and the second and third then run on GitHub. A job that has waited for hours also
+#     builds up to 2 entries at once, and the second then runs on GitHub. A job that has waited for hours also
 #     counts: the MacBook is away, and the next runs do not wait for it. It clears them when it is back.
 #   - a runner known to carry that label (it took a job with it) is running another MacBook job.
 #   - a read fails or cannot be understood.

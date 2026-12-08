@@ -1449,6 +1449,8 @@ fn stamped_build() -> PathBuf {
             "4", // the brief's job limit: this build is not under the outer cargo's -j
         ])
         .env("CARGO_TARGET_DIR", &target) // not --target-dir <path>: gen-gate-paths takes literal arguments only
+        // A second build of every crate only for its stamp: no debug info at all (the swap test never reads it).
+        .env("CARGO_PROFILE_DEV_DEBUG", "0")
         .env("NUNCHIRO_BUILD", "2")
         .current_dir(&root)
         .output()

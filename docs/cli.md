@@ -1250,6 +1250,12 @@ Lists shipped pure-data starter templates with category, reach ceiling, and part
 ### `nunchiro bot install <key-or-dir> [--project <dir>] [--json]`
 Validates a starter template or folder and stages one approval card in Decisions.
 
+### `nunchiro bot import <dir> [--project <dir>] [--json]`
+Reads only `<dir>/SOUL.md` (plain text, at most 16 KiB, no symlinks), lists every other entry in the folder as dropped without opening files, and stages an inert approval card in Decisions (`seat = "none"`, zero reach). Confirming an imported card requires explicit review confirmation on the Mac card.
+
+### `nunchiro bot export <bot> <out-dir> [--with-memory]`
+Writes a bot's declarative `bot.toml` and `SOUL.md` into a new or empty `<out-dir>` without overwriting files or following symlinks. Memory is excluded by default; `--with-memory` exports `MEMORY.md` and `memory/*.md` and is only allowed from the owner's own shell on this Mac.
+
 ### `nunchiro bot offer "<name>" --job "<one sentence>" --why "<what you counted>"`
 For a bot's own session (the seat of a teammate, a lead included): when the same kind of work keeps coming back and
 no teammate's job covers it, the bot offers the user a new bot for it. `--why` says what it counted ("3 of the last 5

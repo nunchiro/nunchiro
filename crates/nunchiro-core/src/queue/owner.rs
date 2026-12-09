@@ -268,6 +268,10 @@ pub enum OwnerAsk {
         staged_by_label: Option<String>,
         #[serde(default)]
         details: crate::templates::InstallDetails,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        imported: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        dropped: Vec<String>,
     },
 }
 impl OwnerAsk {
@@ -454,8 +458,17 @@ fn owner_text_more(ask: &OwnerAsk) -> String {
                 format!("Apply proposed diff to skill {name}?")
             }
         }
-        OwnerAsk::Install { name, job, .. } => {
-            format!("Install template {name} ({job})?")
+        OwnerAsk::Install {
+            name,
+            job,
+            imported,
+            ..
+        } => {
+            if *imported {
+                format!("Import bot {name} from SOUL.md ({job})?")
+            } else {
+                format!("Install template {name} ({job})?")
+            }
         }
         _ => unreachable!("owner_text says the other kinds"),
     }
@@ -596,9 +609,9 @@ fn same_install_ask(a: &OwnerAsk, b: &OwnerAsk) -> bool {
     matches!(
         (a, b),
         (
-            OwnerAsk::Install { key, place, staged_by_owner, source_dir, .. },
-            OwnerAsk::Install { key: k, place: p, staged_by_owner: o, source_dir: d, .. },
-        ) if place == p && key == k && staged_by_owner == o && source_dir == d
+            OwnerAsk::Install { key, place, staged_by_owner, source_dir, imported, .. },
+            OwnerAsk::Install { key: k, place: p, staged_by_owner: o, source_dir: d, imported: imp, .. },
+        ) if place == p && key == k && staged_by_owner == o && source_dir == d && imported == imp
     )
 }
 

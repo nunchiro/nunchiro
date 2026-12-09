@@ -43,6 +43,14 @@ function partKindLabel(t: T, kind: InstallPart['kind']): string {
   }
 }
 
+function droppedCountLabel(dropped: string[]): string {
+  const last = dropped[dropped.length - 1] ?? '';
+  const more = /^and (\d+)(\+)? more$/.exec(last);
+  if (more) return `${dropped.length - 1 + Number(more[1])}${more[2] ?? ''}`;
+  if (last === 'and more') return `${dropped.length - 1}+`;
+  return String(dropped.length);
+}
+
 export function InstallCard({
   d,
   core,
@@ -62,6 +70,7 @@ export function InstallCard({
   const [checked, setChecked] = useState<Record<string, boolean>>(() =>
     Object.fromEntries((ask?.parts ?? []).map((p) => [p.id, p.checked])),
   );
+  const [reviewedAll, setReviewedAll] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
 
@@ -80,13 +89,18 @@ export function InstallCard({
 
   if (!ask) return null;
 
-  const title = t('templates.card.title', { name: plain(ask.name) });
+  const isImport = Boolean(ask.imported);
+  const dropped = ask.dropped ?? [];
+  const title = t(isImport ? 'templates.card.importTitle' : 'templates.card.title', {
+    name: plain(ask.name),
+  });
   const placeName = home && ask.place === home ? t('templates.placeHome') : basename(ask.place);
   const seat = ask.details?.seat ?? 'none';
   const toggle = (id: string) => setChecked((prev) => ({ ...prev, [id]: !prev[id] }));
+  const canApprove = !busy && selectedIds.length > 0 && (!isImport || reviewedAll);
 
   const approve = async () => {
-    if (busy || selectedIds.length === 0) return;
+    if (!canApprove) return;
     setErr('');
     setBusy(true);
     try {
@@ -95,6 +109,7 @@ export function InstallCard({
         item: d.id,
         parts: selectedIds,
         confirmed: true,
+        ...(isImport ? { review_all: true } : {}),
       });
       void refreshTeam();
       onAnswered();
@@ -116,6 +131,13 @@ export function InstallCard({
     }
   };
 
+  const quietHint =
+    selectedIds.length === 0
+      ? t('templates.card.pickOne')
+      : isImport && !reviewedAll
+        ? t('templates.import.needReview')
+        : t('templates.card.quiet');
+
   return (
     <div
       className="deccard hosted mcard rcard tpl-install-card"
@@ -127,7 +149,11 @@ export function InstallCard({
       <div className="mc-head">
         <b>{title}</b>
         <span className="tpl-badge">{t(`templates.group.${ask.group}`)}</span>
-        {ask.source_dir ? (
+        {isImport ? (
+          <span className="tpl-badge tpl-origin-warn" data-install-origin="import">
+            {t('templates.origin.import', { dir: plain(ask.source_dir ?? '') })}
+          </span>
+        ) : ask.source_dir ? (
           <span className="tpl-badge tpl-origin-warn" data-install-origin="folder">
             {t('templates.origin.folder', { dir: plain(ask.source_dir) })}
           </span>
@@ -149,7 +175,7 @@ export function InstallCard({
             t('templates.hash', { hash: ask.hash.slice(0, 12) }),
           ]
             .filter(Boolean)
-            .join(' · ')}
+            .join(' \u00b7 ')}
         </p>
         <div className="tpl-chips">
           {seat === 'chief' && (
@@ -169,6 +195,21 @@ export function InstallCard({
           ))}
         </div>
       </div>
+
+      {isImport && dropped.length > 0 && (
+        <div className="tpl-dropped" data-install-dropped>
+          <span className="tpl-label">
+            {t('templates.import.dropped', { count: droppedCountLabel(dropped) })}
+          </span>
+          <ul className="tpl-dropped-list">
+            {dropped.map((entry) => (
+              <li key={entry}>
+                <code>{plain(entry)}</code>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <div className="tpl-parts" role="group" aria-label={t('templates.parts')}>
         {actionableParts.map((part) => (
@@ -209,7 +250,24 @@ export function InstallCard({
         ))}
       </div>
 
-      <InstallDetailsView details={ask.details} t={t} />
+      <InstallDetailsView details={ask.details} t={t} defaultOpen={isImport} />
+
+      {isImport && (
+        <label className="tpl-part tpl-review-all" data-install-review-all>
+          <input
+            type="checkbox"
+            checked={reviewedAll}
+            disabled={busy}
+            onChange={() => setReviewedAll((v) => !v)}
+          />
+          <span className="tpl-part-body">
+            <span className="tpl-part-top">
+              <b>{t('templates.import.reviewAll')}</b>
+            </span>
+            <span className="tpl-part-detail">{t('templates.import.reviewAllHint')}</span>
+          </span>
+        </label>
+      )}
 
       <ErrorLine t={t} error={err} className="dc-hint err" />
       <div className="dc-btns mc-btns">
@@ -217,7 +275,7 @@ export function InstallCard({
           type="button"
           className="b y"
           data-act="install"
-          disabled={busy || selectedIds.length === 0}
+          disabled={!canApprove}
           onClick={() => void approve()}
         >
           {t('templates.card.install')}
@@ -225,9 +283,7 @@ export function InstallCard({
         <button type="button" className="b" data-act="not-now" disabled={busy} onClick={() => void refuse()}>
           {t('templates.card.notNow')}
         </button>
-        <span className="mc-quiet">
-          {selectedIds.length === 0 ? t('templates.card.pickOne') : t('templates.card.quiet')}
-        </span>
+        <span className="mc-quiet">{quietHint}</span>
       </div>
     </div>
   );

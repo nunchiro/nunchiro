@@ -228,6 +228,26 @@
   max-height: 180px;
   overflow: auto;
 }
+.tpl-dropped {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+  margin: var(--sp-8) 0;
+  padding: var(--sp-8) var(--sp-10);
+  border: 1px solid var(--warn);
+  border-radius: var(--r-8);
+}
+.tpl-dropped-list {
+  margin: 0;
+  padding-left: 18px;
+  max-height: 120px;
+  overflow: auto;
+  font-size: var(--fs-11);
+  line-height: 1.45;
+}
+.tpl-review-all {
+  margin: var(--sp-8) 0;
+}
 .tpl-install-card .tpl-parts,
 .tpl-install-card .tpl-inspect {
   margin: var(--sp-8) 0;

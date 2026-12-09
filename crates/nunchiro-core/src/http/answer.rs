@@ -255,7 +255,9 @@ pub(super) fn answer(
             request if crate::pages::dispatch::is_page(&request) => {
                 crate::pages::dispatch::run(registry, home, None, request)
             }
-            request @ (Request::BotTemplates | Request::BotTemplateInstall { .. }) => {
+            request @ (Request::BotTemplates
+            | Request::BotTemplateInstall { .. }
+            | Request::BotExport { .. }) => {
                 crate::templates::dispatch::dispatch_off_lock(registry, None, request)
             }
             request => {

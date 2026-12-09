@@ -234,6 +234,7 @@ fn team_guide_is_served_as_built_in() {
     let h = home("team");
     fs::create_dir_all(h.join("skills/team")).unwrap();
     fs::write(h.join("skills/team/home.md"), "PLANTED\n").unwrap();
+    fs::write(h.join("skills/team/designer.md"), "PLANTED\n").unwrap();
     let team = |args: &[&str]| {
         let out = git_env::scrubbed(bin())
             .args(["skill", "get", "team"])
@@ -246,7 +247,7 @@ fn team_guide_is_served_as_built_in() {
     };
     let built = |f: &str| fs::read_to_string(guides().join("../team").join(f)).unwrap();
     assert_eq!(team(&[]), built("member.md"));
-    for f in ["member.md", "lead.md", "home.md"] {
+    for f in ["member.md", "lead.md", "home.md", "designer.md"] {
         assert_eq!(team(&["--file", f]), built(f), "{f}");
     }
     assert!(!team(&["--full"]).contains("PLANTED"));

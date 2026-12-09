@@ -653,6 +653,7 @@ fn browser_role_allowlist_table() {
         "PageGet",
         "PagePut",
         "PageAsk",
+        "BotExport",
         "WindowAuth",
         "FirstRun",
         "PrLive",

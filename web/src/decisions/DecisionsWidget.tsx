@@ -25,6 +25,7 @@ import { ScheduleCard } from '../schedule/ScheduleCard';
 import { ProposalCard } from '../lead/ProposalCard';
 import { DigestCards } from '../digest/DigestView';
 import { PermissionSheet } from '../approval/PermissionSheet';
+import { SkillDiffCard } from './SkillDiffCard';
 
 /** A jump from a decision row: the session to show first, and a number that changes with each jump. */
 export interface Ask {
@@ -319,6 +320,7 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
   const stalls = owner.filter((d) => d.owner?.type === 'stall'); // ticket 1004
   const tidies = owner.filter((d) => d.owner?.type === 'tidy'); // ticket 1005
   const nights = owner.filter((d) => d.owner?.type === 'night_tidy');
+  const skillDiffs = owner.filter((d) => d.owner?.type === 'skill_diff');
   const resets = owner.filter((d) => d.owner?.type === 'codex_reset');
   const sealBrowser = owner.filter((d) => d.owner?.type === 'seal_agent_browser');
   const merges = owner.filter((d) => d.owner?.type === 'merge');
@@ -387,6 +389,9 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
           ))}
           {tidies.map((d) => (
             <TidyCard key={d.id} d={d} onAnswer={onAnswer} t={t} />
+          ))}
+          {skillDiffs.map((d) => (
+            <SkillDiffCard key={d.id} d={d} onAnswer={onAnswer} t={t} />
           ))}
           {nights.map((d) => (
             <NightTidyCard key={d.id} d={d} core={core} onAnswer={onAnswer} t={t} />

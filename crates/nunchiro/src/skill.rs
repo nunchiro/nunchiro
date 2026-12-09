@@ -1,12 +1,13 @@
-//! V2.5-31 (needs 145): `nunchiro skill get <name> [--file <f>] [--full]` prints a guide compiled into this binary:
-//! `orchestration`, `nunchiro` (the files the short nunchiro skill sends an agent to when a task needs them) or `team`
-//! (the files a teammate's short brief sends it to).
+//! `nunchiro skill`: reads built-in/overridden guides (`get`), proposes validated `SKILL.md` diffs (`propose`),
+//! and restores saved skill backups (`undo`, owner-only).
 //! `team` and `nunchiro` are built in only: no file replaces them. For `orchestration`, a file of the same name in
-//! `<home>/skills/orchestration/` replaces the built-in one. That folder is the user's: this command only reads it, and
+//! `<home>/skills/orchestration/` replaces the built-in one. That folder is the user's: `get` only reads it, and
 //! only the listed names, never through a link, and never more than `MAX_BYTES`.
-use std::{fs, io::Read, path::Path};
+use nunchiro_core::api::{Reply, Request};
+use std::{fs, io::Read, os::unix::fs::OpenOptionsExt, path::Path};
 
 const MAX_BYTES: u64 = 256 * 1024;
+const MAX_PROPOSAL_BYTES: u64 = 64 * 1024;
 const ORCHESTRATION: [(&str, &str); 2] = [
     ("guide.md", include_str!("../guides/orchestration/guide.md")),
     (
@@ -41,15 +42,114 @@ const TEAM: [(&str, &str); 3] = [
     ("home.md", include_str!("../guides/team/home.md")),
 ];
 
-pub(crate) fn run(skills: &Path, args: &[String]) -> Result<(), String> {
-    print!("{}", get(skills, args)?);
+pub(crate) fn run(home: &Path, args: &[String]) -> Result<(), String> {
+    match args.first().map(String::as_str) {
+        Some("list") => list(home, &args[1..]),
+        Some("get") => {
+            print!("{}", get(home, args)?);
+            Ok(())
+        }
+        Some("propose") => propose(home, &args[1..]),
+        Some("undo") => undo(home, &args[1..]),
+        _ => Err("usage: nunchiro skill list|get|propose|undo ...".into()),
+    }
+}
+
+fn list(home: &Path, args: &[String]) -> Result<(), String> {
+    if !args.is_empty() {
+        return Err("usage: nunchiro skill list".into());
+    }
+    for builtin in ["orchestration", "classic", "nunchiro", "team"] {
+        println!("{builtin}");
+    }
+    for (name, h8) in nunchiro_core::team::skills::active_stamps(home) {
+        println!("{name}\tmanaged\t{h8}");
+    }
     Ok(())
 }
 
-fn get(skills: &Path, args: &[String]) -> Result<String, String> {
+fn propose(home: &Path, args: &[String]) -> Result<(), String> {
+    let usage = "usage: nunchiro skill propose <name> --file <SKILL.md> [--item <id>]";
+    let (mut name, mut file_path, mut item) = (None, None, None);
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--file" => file_path = Some(it.next().ok_or(usage)?.clone()),
+            "--item" => item = Some(it.next().ok_or(usage)?.clone()),
+            s if !s.starts_with("--") && name.is_none() => name = Some(s.to_string()),
+            _ => return Err(usage.into()),
+        }
+    }
+    let (Some(name), Some(file_path)) = (name, file_path) else {
+        return Err(usage.into());
+    };
+    let path = Path::new(&file_path);
+    let file = match fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+    {
+        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => {
+            return Err(format!(
+                "{file_path}: not a regular file (links are refused)"
+            ));
+        }
+        res => res.map_err(|e| format!("{file_path}: {e}"))?,
+    };
+    let meta = file.metadata().map_err(|e| format!("{file_path}: {e}"))?;
+    if !meta.is_file() {
+        return Err(format!(
+            "{file_path}: not a regular file (links are refused)"
+        ));
+    }
+    let mut content = String::new();
+    file.take(MAX_PROPOSAL_BYTES + 1)
+        .read_to_string(&mut content)
+        .map_err(|e| format!("{file_path}: {e}"))?;
+    if content.len() as u64 > MAX_PROPOSAL_BYTES {
+        return Err(format!("skill {name}: SKILL.md is over 64 KB"));
+    }
+    super::ensure_core(home)?;
+    match super::call(
+        home,
+        Request::SkillPropose {
+            name,
+            content,
+            item,
+        },
+    )? {
+        Reply::Text { text } => println!("{text}"),
+        reply => println!(
+            "{}",
+            serde_json::to_string(&reply).map_err(|e| e.to_string())?
+        ),
+    }
+    Ok(())
+}
+
+fn undo(home: &Path, args: &[String]) -> Result<(), String> {
+    let usage = "usage: nunchiro skill undo <name>";
+    let [name] = args else {
+        return Err(usage.into());
+    };
+    if name.starts_with('-') {
+        return Err(usage.into());
+    }
+    super::ensure_core(home)?;
+    match super::call(home, Request::SkillUndo { name: name.clone() })? {
+        Reply::Text { text } => println!("{text}"),
+        reply => println!(
+            "{}",
+            serde_json::to_string(&reply).map_err(|e| e.to_string())?
+        ),
+    }
+    Ok(())
+}
+
+fn get(home: &Path, args: &[String]) -> Result<String, String> {
+    let skills = home.join("skills");
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let usage =
-        "usage: nunchiro skill get orchestration|classic|nunchiro|team [--file NAME] [--full]";
+    let usage = "usage: nunchiro skill get <name> [--file NAME] [--full]";
     let (name, rest) = match args.as_slice() {
         ["get", name, rest @ ..] => (*name, rest),
         _ => return Err(usage.into()),
@@ -59,7 +159,17 @@ fn get(skills: &Path, args: &[String]) -> Result<String, String> {
         "classic" => &CLASSIC[..],
         "nunchiro" => &NUNCHIRO[..],
         "team" => &TEAM[..],
-        _ => return Err(format!("unknown skill: {name}")),
+        _ => {
+            if !rest.is_empty() {
+                return Err(usage.into());
+            }
+            if nunchiro_core::team::skills::check_name(name).is_ok()
+                && let Some(text) = nunchiro_core::team::skills::read_live(home, name)?
+            {
+                return Ok(text);
+            }
+            return Err(format!("unknown skill: {name}"));
+        }
     };
     // Only `orchestration` and `classic` hold guides/templates the user edits. A seat follows the others as its brief,
     // so a file another session could plant never replaces them.

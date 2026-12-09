@@ -80,6 +80,7 @@ pub const KNOWN_FEATURES: &[&str] = &[
     "orch.close_guard", // ORCH-2 O2-08: ledger/close.rs ("enforce" refuses agent close with open work; default "warn")
     "orch.items", // ORCH-2 O2-07: observed items + Source::Item board cards ("off" restores pre-O2-07; default "on")
     "life.reach", // caps/reach.rs ("on" derives and enforces seat Reach; default "off")
+    "skills.night", // team/skills.rs: opt-in night skill drafting from clean lessons only (default false)
 ];
 
 // v1a-09: the settings the window edits; absent fields stay as they are.
@@ -1663,6 +1664,20 @@ pub enum Request {
         github: Option<crate::schedule::triggers::Github>,
         kind: AgentKind,
         task: String,
+    },
+    /// Proposes a change (or new managed skill) to `<home>/skills/<name>/SKILL.md` (`nunchiro skill propose`).
+    /// Validates frontmatter, size, diff size (<= 60 lines), secrets, and total always-loaded frontmatter (< 4000 B).
+    /// Writes nothing to the live skill; enqueues an `OwnerAsk::SkillDiff` card for the owner's yes. Reply: `Text`.
+    SkillPropose {
+        name: String,
+        content: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        item: Option<String>,
+    },
+    /// Restores the latest saved backup of `<home>/skills/<name>/SKILL.md` (`nunchiro skill undo`).
+    /// Owner-only: refused to sessions, outside tokens, remote forwarding, and paired browsers. Reply: `Text`.
+    SkillUndo {
+        name: String,
     },
     /// A bot's seat offers the user a new bot for work it saw come back (`nunchiro bot offer`): `why` is what it
     /// counted. Nothing is made: the user gets a card (`queue::OwnerAsk::Bot`) and only its yes makes the bot, in the

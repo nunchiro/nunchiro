@@ -1755,6 +1755,25 @@ Prints the optional legacy classic orchestration templates compiled into this bi
 `brief-template.md` and `report-template.md` via `--file` or `--full`. A file of the same name in
 `$NUNCHIRO_HOME/skills/classic/` replaces the built-in one under the same size and symlink checks. Needs no core.
 
+### `nunchiro skill propose <name> --file <SKILL.md> [--item <id>]`
+Proposes a new or updated managed skill at `$NUNCHIRO_HOME/skills/<name>/SKILL.md`. Validates the skill slug,
+YAML frontmatter (`name` and `description` only; refuses `hooks`, `allowed-tools`, `mcp`, `tools`, hidden/bidi
+characters, control characters, and command substitution), secret-free content, at most 60 changed lines against
+the current `SKILL.md`, and total always-loaded skill metadata strictly under 4,000 bytes. Writes nothing to the
+live skill before approval: stages the proposed bytes and raises a Skill Diff card in Decisions for the owner's yes.
+Applying uses compare-and-swap on the live file's SHA-256 hash and saves a 30-day rollback backup before replacing
+the live skill.
+
+### `nunchiro skill list`
+Lists built-in skills (`orchestration`, `classic`, `nunchiro`, `team`) and active managed skills under
+`$NUNCHIRO_HOME/skills/<name>/SKILL.md` with their 8-character content hash. Any active managed skill can be read
+with `nunchiro skill get <name>` (built-in names are never shadowed). Needs no core.
+
+### `nunchiro skill undo <name>`
+Restores the latest saved backup of `$NUNCHIRO_HOME/skills/<name>/SKILL.md` (or removes a newly created skill whose
+prior state was absent) after verifying no secrets are present. Owner-only: refused to sessions, outside tokens,
+remote forwarding, and paired browsers.
+
 While Settings > Orchestration is on (default), Claude sessions get the `orchestration` stub in the `--plugin-dir`
 plugin and Codex sessions get one `-c developer_instructions=...` line pointing at this command; nothing is written
 under `~/.claude` or `~/.codex`. Off: new sessions get neither. Nunchiro sets no worker or depth limits; each agent

@@ -97,6 +97,10 @@ pub struct Ledger {
     file: PathBuf,
 }
 
+fn trimmed_opt(s: Option<&str>) -> Option<&str> {
+    s.map(str::trim).filter(|s| !s.is_empty())
+}
+
 fn line(text: &str, max: usize) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     // The ledger is read by every session of the place: a secret typed into a title or a review note is masked, as in notes.
@@ -546,16 +550,8 @@ impl Ledger {
         item: Option<NewItem<'_>>,
         now: u64,
     ) -> Result<(Task, bool), String> {
-        let req_id = item
-            .as_ref()
-            .and_then(|i| i.request_id)
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        let parent = item
-            .as_ref()
-            .and_then(|i| i.parent)
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
+        let req_id = trimmed_opt(item.as_ref().and_then(|i| i.request_id));
+        let parent = trimmed_opt(item.as_ref().and_then(|i| i.parent));
         let ref_link = item.as_ref().and_then(|i| i.ref_link.clone());
         let after = item.as_ref().map_or(&[][..], |i| i.after);
         let orderer = item.as_ref().map_or("", |i| i.orderer);
@@ -624,7 +620,7 @@ impl Ledger {
                     return Err(format!("the ledger holds at most {OPEN_MAX} open tasks"));
                 }
                 let id = format!("t{}", s.next);
-                let task = build_new_task(
+                let mut task = build_new_task(
                     id.clone(),
                     place,
                     lead,
@@ -638,12 +634,21 @@ impl Ledger {
                     orderer,
                     now,
                 )?;
+                self.stamp_skills(&mut task);
                 s.next += 1;
                 s.tasks.push(task);
                 Ok(((id, true), true))
             },
             |s, (id, created)| Ok((task_by_id(s, &id)?, created)),
         )
+    }
+
+    fn stamp_skills(&self, task: &mut Task) {
+        if task.skills.is_empty()
+            && let Some(home) = self.file.parent()
+        {
+            task.skills = crate::team::skills::active_stamps(home);
+        }
     }
 
     /// Sets what open task `id` waits for (`check_after`); `by` is who, kept on the task. Empty clears it.
@@ -820,6 +825,7 @@ impl Ledger {
                     at: now,
                     how: how.into(),
                 });
+                self.stamp_skills(t);
             }
             Ok((t.closed.as_ref().map(|_| t.id.clone()), true))
         })
@@ -985,6 +991,7 @@ impl Ledger {
                     keep_open: false,
                     caps: None,
                 });
+                self.stamp_skills(t);
                 t.staff_receipt = None;
                 t.updated = now;
                 Ok(((), true))
@@ -1495,6 +1502,7 @@ fn build_new_task(
         ever_code: false,
         policy: vec![],
         replacing: None,
+        skills: vec![],
     };
     if let Some(link) = ref_link {
         let _ = task.add_link(link)?;

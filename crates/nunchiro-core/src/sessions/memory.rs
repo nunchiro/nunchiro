@@ -206,46 +206,60 @@ impl Sessions {
 /// Each rule has a twin that matches any case, as `folder_permissions`. A character of the home's path that the rule
 /// syntax could read as a pattern is matched by `?`, so the rules still cover the files (and at most a look-alike path
 /// beside them), never drop.
-pub(super) fn deny_memory(settings: &mut serde_json::Map<String, serde_json::Value>, home: &Path) {
-    let path: String = home
-        .to_string_lossy()
-        .chars()
-        .map(|c| match c {
-            '\u{FFFD}' => '*', // a path that is not UTF-8: the bytes it stands for
-            c if "*?[]{}()\\!".contains(c) || c.is_control() => '?',
-            c => c,
-        })
-        .collect();
+pub(crate) fn deny_memory(settings: &mut serde_json::Map<String, serde_json::Value>, home: &Path) {
     let team = crate::team::Team::open(home);
-    let souls = team
+    let souls: Vec<String> = team
         .list()
         .unwrap_or_default()
         .into_iter()
         .filter(|t| store::valid_id(&t.id) && team.first(&t.id).is_none())
-        .map(|t| format!("team/{}/SOUL.md", t.id));
-    let rules: Vec<serde_json::Value> = [
+        .map(|t| format!("team/{}/SOUL.md", t.id))
+        .collect();
+    let edit_paths: Vec<String> = [
         "team/*/MEMORY.md",
         "team/*/memory/**",
         "team/USER.md",
         "memory-state/**",
         crate::chat::recall::RULE,
         "plugin-skills/**",
+        "skills/**",
+        "skill-state/**",
     ]
     .map(String::from)
     .into_iter()
     .chain(souls)
     .flat_map(|p| [any_case(&p), p])
-    .map(|p| format!("Edit(/{path}/{p})"))
-    // The search index is read only through `nunchiro memory search`, which passes an outside mark on to the reader.
-    .chain(
-        [
-            any_case(crate::chat::recall::RULE),
-            crate::chat::recall::RULE.into(),
-        ]
-        .map(|p| format!("Read(/{path}/{p})")),
-    )
-    .map(serde_json::Value::String)
     .collect();
+    let read_paths = [
+        any_case(crate::chat::recall::RULE),
+        crate::chat::recall::RULE.into(),
+    ];
+    let mut seen = std::collections::BTreeSet::new();
+    let mut rules: Vec<serde_json::Value> = vec![];
+    for spelling in crate::sessions::tokens::home_spellings(home) {
+        let path: String = spelling
+            .to_string_lossy()
+            .chars()
+            .map(|c| match c {
+                '\u{FFFD}' => '*', // a path that is not UTF-8: the bytes it stands for
+                c if "*?[]{}()\\!".contains(c) || c.is_control() => '?',
+                c => c,
+            })
+            .collect();
+        for p in &edit_paths {
+            let rule = format!("Edit(/{path}/{p})");
+            if seen.insert(rule.clone()) {
+                rules.push(serde_json::Value::String(rule));
+            }
+        }
+        // The search index is read only through `nunchiro memory search`, which passes an outside mark on to the reader.
+        for p in &read_paths {
+            let rule = format!("Read(/{path}/{p})");
+            if seen.insert(rule.clone()) {
+                rules.push(serde_json::Value::String(rule));
+            }
+        }
+    }
     let permissions = settings
         .entry("permissions")
         .or_insert_with(|| serde_json::json!({}));

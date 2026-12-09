@@ -1149,6 +1149,23 @@ fn folder_permissions(folder: &Path) -> Option<serde_json::Value> {
 /// `locked` (ticket 1002, owner R2): a Home seat lock gets the shipped skill and (when connectors are not off and `cwd`
 /// is in Home) verified `home_only` own MCP servers only: no custom plugin folder (its hooks could rewrite a call after
 /// the lock hashed it), no global/project own MCP server and no plugin skill.
+#[cfg(test)]
+pub(crate) fn claude_extension_flags_for_test(
+    home: &Path,
+    locked: bool,
+    project: &Path,
+    cwd: &Path,
+) -> Result<Vec<std::ffi::OsString>, String> {
+    extension_flags(
+        home,
+        &Settings::default(),
+        AgentKind::Claude,
+        locked,
+        false,
+        project,
+        cwd,
+    )
+}
 pub(super) fn extension_flags(
     home: &Path,
     settings: &Settings,
@@ -1174,6 +1191,7 @@ pub(super) fn extension_flags(
             } else {
                 out.extend(crate::extensions::claude_flags(home, &on, project));
                 out.extend(crate::plugins::skills::claude_skill_flags(home));
+                out.extend(crate::team::skills::claude_skill_flags(home));
             }
         }
         AgentKind::Codex => {

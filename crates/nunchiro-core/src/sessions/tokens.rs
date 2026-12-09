@@ -75,6 +75,8 @@ fn never(request: &Request) -> bool {
             | Request::ScheduleList // ticket 993: a lead's seat reads and proposes these, never a token
             | Request::SchedulePropose { .. }
             | Request::ScheduleChange { .. }
+            | Request::SkillPropose { .. } // managed skills are proposed locally, never by a token
+            | Request::SkillUndo { .. } // restoring a skill backup is owner-only
             | Request::BotOffer { .. } // a bot's seat offers a bot, never a token
             | Request::BotFaceSet { .. } | Request::BotFaceClear { .. } | Request::BotFaceUpload { .. } | Request::BotFaceGet { .. } | Request::BotFacePropose { .. }
             | Request::TriggerPropose { .. } // a lead's seat proposes a trigger, never a token
@@ -412,19 +414,32 @@ fn plain(path: &Path) -> PathBuf {
         _ => path,
     }
 }
-/// `Read` and `Edit` denies for every spelling of the data folder: as configured, canonical, and (macOS) each of those
-/// under the data volume.
-fn deny_rules(home: &Path) -> Result<Vec<String>, String> {
+/// Every spelling of the data folder: as configured, canonical, and (macOS) each of those under `/System/Volumes/Data`.
+pub(super) fn home_spellings(home: &Path) -> Vec<PathBuf> {
     let mut dirs = vec![home.to_path_buf()];
-    dirs.extend(fs::canonicalize(home).ok());
+    if let Ok(canon) = fs::canonicalize(home)
+        && !dirs.contains(&canon)
+    {
+        dirs.push(canon);
+    }
     if cfg!(target_os = "macos") {
         let data: Vec<_> = dirs
             .iter()
             .filter(|d| !d.starts_with(DATA_VOLUME))
             .map(|d| Path::new(DATA_VOLUME).join(d.strip_prefix("/").unwrap_or(d)))
             .collect();
-        dirs.extend(data);
+        for d in data {
+            if !dirs.contains(&d) {
+                dirs.push(d);
+            }
+        }
     }
+    dirs
+}
+/// `Read` and `Edit` denies for every spelling of the data folder: as configured, canonical, and (macOS) each of those
+/// under the data volume.
+fn deny_rules(home: &Path) -> Result<Vec<String>, String> {
+    let dirs = home_spellings(home);
     let mut rules = vec![];
     for dir in dirs {
         let dir = dir

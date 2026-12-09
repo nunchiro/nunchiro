@@ -231,6 +231,24 @@ pub enum OwnerAsk {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         extra: Option<String>,
     },
+    /// A proposed diff (or measured-regression revert) for a managed skill's `SKILL.md` (`team/skills.rs`).
+    /// Nothing is written to the live skill until the owner approves on this card; apply enforces CAS on `base`.
+    SkillDiff {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<String>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        next: String,
+        hunks: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        item: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        outside: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        revert: bool,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        staged: String,
+    },
 }
 impl OwnerAsk {
     /// Whether this kind's yes may come from outside its card (the answer strip, a tree row, a key), where one cut
@@ -409,6 +427,13 @@ fn owner_text_more(ask: &OwnerAsk) -> String {
             task, title, text, ..
         } => format!("Task {task} ({title}): {text}"),
         OwnerAsk::SealAgentBrowser => "Agent browsers share your logins today. Seal them?".into(),
+        OwnerAsk::SkillDiff { name, revert, .. } => {
+            if *revert {
+                format!("Revert skill {name} to its saved backup?")
+            } else {
+                format!("Apply proposed diff to skill {name}?")
+            }
+        }
         _ => unreachable!("owner_text says the other kinds"),
     }
 }
@@ -439,6 +464,7 @@ pub(super) const OWNER_KINDS: &[&str] = &[
     "item_ask",
     "seal_agent_browser",
     "face_offer",
+    "skill_diff",
     // "budget": retired (Q6). Pending budget cards are retired on load and reported once in the Digest.
 ];
 
@@ -531,6 +557,12 @@ fn same_owner_ask(i: &Decision, ask: &OwnerAsk, session: &str) -> bool {
         (Some(OwnerAsk::SessionClose { target, .. }), OwnerAsk::SessionClose { target: t, .. }) => {
             target == t
         }
+        (
+            Some(OwnerAsk::SkillDiff { name, revert, .. }),
+            OwnerAsk::SkillDiff {
+                name: n, revert: r, ..
+            },
+        ) => name == n && revert == r,
         _ => false,
     }
 }

@@ -76,7 +76,6 @@ pub(super) fn install(home: &Path, orchestration: bool) -> Result<PathBuf, Strin
 
 /// What a Claude session always loads: the nunchiro skill (its file) and the other skills' name and description (their
 /// frontmatter; a body loads only when used).
-#[cfg(test)]
 pub(crate) fn claude_always_loaded() -> usize {
     let mut sum = 0;
     for (rel, body) in FILES.iter().filter(|(rel, _)| rel.ends_with("SKILL.md")) {
@@ -85,7 +84,6 @@ pub(crate) fn claude_always_loaded() -> usize {
         } else {
             body[..body[3..].find("\n---").expect("frontmatter") + 7].len()
         };
-        eprintln!("{loaded:>6} B  {rel}");
         sum += loaded;
     }
     sum

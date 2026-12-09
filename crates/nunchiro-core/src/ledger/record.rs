@@ -43,6 +43,11 @@ impl Ledger {
                 at: now,
                 how: how.into(),
             });
+            if t.skills.is_empty()
+                && let Some(home) = self.file.parent()
+            {
+                t.skills = crate::team::skills::active_stamps(home);
+            }
             t.kind = t.kind.take().or(kind.clone());
             t.updated = now;
             t.redact_text();
@@ -65,6 +70,26 @@ impl Ledger {
                 s.tasks.retain(|t| t.id != id);
             }
             Ok((closed, true))
+        })
+    }
+
+    /// Stamps `(skill, hash8)` onto task `id` for managed-skill track record accounting.
+    pub fn stamp_skill(&self, id: &str, skill: &str, hash8: &str) -> Result<(), String> {
+        self.change(|s| {
+            let t = s
+                .tasks
+                .iter_mut()
+                .find(|t| t.id == id)
+                .ok_or_else(|| format!("no task {id}"))?;
+            let pair = (skill.to_string(), hash8.to_string());
+            if t.skills.iter().any(|p| p == &pair)
+                && t.skills.iter().filter(|(s, _)| s == skill).count() == 1
+            {
+                return Ok(((), false));
+            }
+            t.skills.retain(|(s, _)| s != skill);
+            t.skills.push(pair);
+            Ok(((), true))
         })
     }
 

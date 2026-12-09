@@ -503,6 +503,7 @@ pub(crate) fn serve(
             }
             if merged {
                 super::after::release(registry, &home);
+                crate::team::skills::check_all_regressions_off_lock(registry, &home);
             }
             let tasks = tasks
                 .into_iter()
@@ -1480,6 +1481,7 @@ fn close_task_op(
     if let Ok(mut s) = registry.lock() {
         let _ = s.retire_merge_card(&closed.id);
     }
+    crate::team::skills::check_all_regressions_off_lock(registry, home);
     super::after::release(registry, home);
     crate::events::tasks(&closed.place);
     let mut out = views(registry, home, vec![closed])?;

@@ -91,3 +91,48 @@ fn a_running_session_survives_the_core_swap() {
     core.stop().unwrap();
     fs::remove_dir_all(&home).unwrap();
 }
+
+#[test]
+fn liveness_probe_disconnect_logs_no_refusal() {
+    let home = std::env::temp_dir().join(format!("ns-probe-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&home);
+    fs::create_dir_all(&home).unwrap();
+    let home = fs::canonicalize(home).unwrap();
+    let mut core = Sessions::open(&home).unwrap();
+    let mut launch = core
+        .launch(StartSession {
+            account: None,
+            kind: AgentKind::Shell,
+            project: home.clone(),
+            worktree: false,
+            label: "probe".into(),
+            args: ["/bin/sh", "-c", "printf 'ready\\n'; exec /bin/cat"]
+                .map(String::from)
+                .to_vec(),
+            model: None,
+            effort: None,
+            resume: None,
+        })
+        .prepare()
+        .unwrap();
+    let started = core.start(&launch).unwrap();
+    launch.committed = true;
+    wait("agent ready", || {
+        output(&mut core, &started.id).contains("ready")
+    });
+    let sockets = super::sockets(&home);
+    assert_eq!(sockets.len(), 1);
+    for _ in 0..5 {
+        let s = std::os::unix::net::UnixStream::connect(&sockets[0]).unwrap();
+        drop(s);
+    }
+    std::thread::sleep(Duration::from_millis(150));
+    let log = fs::read_to_string(home.join(format!("logs/sessions/{}.log", started.id)))
+        .unwrap_or_default();
+    core.stop().unwrap();
+    let _ = fs::remove_dir_all(&home);
+    assert!(
+        !log.contains("refused a connection"),
+        "liveness probes must not spam refused-connection errors:\n{log}"
+    );
+}

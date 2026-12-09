@@ -519,6 +519,16 @@ impl Screen {
     pub(crate) fn unsettled(&self, kind: AgentKind, settle: std::time::Duration) -> bool {
         self.changed.elapsed() < settle && self.shows_dialog(kind)
     }
+    /// Pins the screen's last-change timestamp ahead of now so settle-time tests do not race with wall-clock load.
+    #[cfg(test)]
+    pub(crate) fn pin_unsettled_for_test(&mut self) {
+        self.changed = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    }
+    /// Sets the screen's last-change timestamp directly for deterministic settle-time tests.
+    #[cfg(test)]
+    pub(crate) fn set_changed_for_test(&mut self, at: std::time::Instant) {
+        self.changed = at;
+    }
     /// What `text` (the rows a dialog may be in) reads as; `shown` is the whole conversation: the input box and a
     /// start dialog are read from it. `live`: a trust question counts only as the live screen (`live_start`).
     fn read(&self, kind: AgentKind, shown: &str, text: &str, live: bool) -> Option<Detection> {

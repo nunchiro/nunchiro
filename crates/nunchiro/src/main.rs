@@ -1207,9 +1207,17 @@ fn ensure_core_via(home: &Path, start: Option<&Start>, here: bool) -> Result<(),
         .stderr(Stdio::piped());
     // Detach the core from the invoking terminal without a second daemon binary. Ticket 1154: and from the caller.
     let (core, startup) = spawn_detached(&mut cmd)?;
+    wait_for_core_startup(home, core, startup)
+}
+fn wait_for_core_startup(
+    home: &Path,
+    core: Detached,
+    startup: Option<std::process::ChildStderr>,
+) -> Result<(), String> {
+    let sock = home.join("core.sock");
     let until = Instant::now() + Duration::from_secs(5);
     while Instant::now() < until {
-        if std::os::unix::net::UnixStream::connect(home.join("core.sock")).is_ok() {
+        if std::os::unix::net::UnixStream::connect(&sock).is_ok() {
             // Closed now (as `startup` goes): the core's later mirror writes fail (EPIPE) instead of filling a pipe
             // nobody reads.
             return Ok(());
@@ -1220,6 +1228,20 @@ fn ensure_core_via(home: &Path, start: Option<&Start>, here: bool) -> Result<(),
                 use std::io::Read;
                 let _ = err.take(4096).read_to_end(&mut reason);
             }
+            let text = String::from_utf8_lossy(&reason);
+            // Concurrent callers can both pass the pre-spawn lock check once a stopping core exits and frees
+            // `core.lock`. The loser exits with "core already running" before the winner binds `core.sock`; wait for
+            // the winner's socket within the remaining startup deadline instead of failing the caller.
+            if text.contains("core already running") {
+                let left = until.saturating_duration_since(Instant::now());
+                let connected = || std::os::unix::net::UnixStream::connect(&sock).is_ok();
+                if connected()
+                    || std::fs::File::open(home.join("core.lock"))
+                        .is_ok_and(|lock| wait_out_lock(|| lock.try_lock(), connected, left))
+                {
+                    return Ok(());
+                }
+            }
             // A core that refused before opening its logs (a too-long socket path) leaves no core.log to see.
             let hint = if home.join("logs/core.log").exists() {
                 "; see logs/core.log"
@@ -1228,7 +1250,7 @@ fn ensure_core_via(home: &Path, start: Option<&Start>, here: bool) -> Result<(),
             };
             return Err(format!(
                 "core startup failed: {}{hint}",
-                nunchiro_core::logs::excerpt(String::from_utf8_lossy(&reason).trim())
+                nunchiro_core::logs::excerpt(text.trim())
             ));
         }
         thread::sleep(Duration::from_millis(20));

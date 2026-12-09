@@ -1,9 +1,10 @@
 // Web widgets in the window (ticket v1b-22): the entry in the 04 sandbox under its per-widget CSP, the postMessage
-// bridge (exactly `context` and `act`), and the one-line header confirm before any send. A real core per test with its
+// bridge (exactly `context`, `act` and `data`), and the one-line header confirm before any send. A real core per test with its
 // own NUNCHIRO_HOME; the frame is served by the browser stand-in for the app's scheme (fixtures/web-widgets/host.ts),
 // which asks the core's `widget_page` on every load. "The core request log" here is every request that reaches the
 // core: the window's WebSocket frames plus the stand-in's owner-socket calls. Nothing reaching a local service or the
 // core port is checked with 04's canary listeners.
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Frame, Page } from '@playwright/test';
@@ -55,6 +56,14 @@ function webWidget(core: Core, name: string, html: string, network: string[] = [
   return dir;
 }
 const bridgePage = () => fs.readFileSync(path.join(HERE, 'bridge.html'), 'utf8');
+/** A built-in page's data file as the core's pages store keeps it; returns the file's sha256 (the reply's data_hash). */
+function pageData(core: Core, id: string, data: unknown) {
+  const dir = path.join(core.home, 'pages', id);
+  fs.mkdirSync(dir, { recursive: true });
+  const bytes = JSON.stringify(data, null, 2);
+  fs.writeFileSync(path.join(dir, 'data.json'), bytes);
+  return createHash('sha256').update(bytes).digest('hex');
+}
 const allow = (core: Core, name: string, level: 'read' | 'act') => core.run(['widget', 'allow', name, `--${level}`]);
 async function enable(core: Core) {
   const file = path.join(core.home, 'settings.json');
@@ -218,15 +227,16 @@ test.describe('web widgets', () => {
   });
 
   test('web widget: no bridge call answers a decision or changes settings', async ({ app, core }) => {
-    // The bridge is exactly two methods, and the host's whole core surface is widget_page and widget_act.
-    expect([...METHODS]).toEqual(['context', 'act']);
+    // The bridge is exactly three methods, and the host's whole core surface is widget_page, widget_act and the
+    // read-only widget_page_data.
+    expect([...METHODS]).toEqual(['context', 'act', 'data']);
     const dir = path.join(REPO, 'web/src/webwidgets');
     const ops = new Set<string>();
     for (const file of fs.readdirSync(dir)) for (const part of fs.readFileSync(path.join(dir, file), 'utf8').split("op: '").slice(1)) ops.add(part.split("'")[0]);
-    expect([...ops].sort()).toEqual(['widget_act', 'widget_page']);
+    expect([...ops].sort()).toEqual(['widget_act', 'widget_page', 'widget_page_data']);
     for (const op of ops) expect(NEVER).not.toContain(op);
     for (const m of ['answer', 'layout', 'approval_grant', 'settings', 'quit_settings', 'chat_page', 'send_keys'])
-      expect(parse({ nunchiro: 1, id: 1, method: m, params: {} })).toEqual({ id: 1, error: 'unknown method; the bridge has context and act' });
+      expect(parse({ nunchiro: 1, id: 1, method: m, params: {} })).toEqual({ id: 1, error: 'unknown method; the bridge has context, act and data' });
     // A page posting forged answer/layout/approval_grant messages (bridge-shaped, core-shaped and window-shaped).
     await enable(core);
     const t = target(core);
@@ -244,7 +254,7 @@ test.describe('web widgets', () => {
       w.post({ nunchiro: 1, id: 99, method: 'act', params: { text: 'x', session: 'target', answer: '1' } });
       return ids;
     });
-    for (const id of forged) expect((await replyTo(f, id)).error).toBe('unknown method; the bridge has context and act');
+    for (const id of forged) expect((await replyTo(f, id)).error).toBe('unknown method; the bridge has context, act and data');
     expect((await replyTo(f, 99)).error).toMatch(/^act takes/);
     await app.waitForTimeout(1000);
     // Only the window's own background requests follow (list poll, queue stream, Board rail count poll, terminal resize, the
@@ -255,6 +265,38 @@ test.describe('web widgets', () => {
     for (const op of box.ops()) expect(NEVER).not.toContain(op);
     expect(t.received()).toBe('');
     await expect(confirmLine(app, 'w')).toHaveAttribute('data-confirm', 'idle');
+  });
+
+  test('web widget: data reads the bound page, takes no params and never reloads the frame', async ({ app, core }) => {
+    await enable(core);
+    const dir = webWidget(core, 'w', bridgePage());
+    fs.appendFileSync(path.join(dir, 'widget.toml'), 'page = "today"\n');
+    const one = { summary: '리뷰 today', items: [{ key: 'a', title: 'one' }] };
+    const first = pageData(core, 'today', one);
+    allow(core, 'w', 'read');
+    await open(app, core, 'w');
+    const f = await frameOf(app, 'w');
+    const served = box.host.served.length;
+    await f.evaluate(() => ((window as unknown as { marker: number }).marker = 7));
+    let id = await call(f, 'data');
+    expect((await replyTo(f, id)).ok).toEqual({ page: 'today', data_hash: first, data: one });
+    // Any params are refused in the window; the core is not asked.
+    for (const params of [{}, { page: 'other' }, null, 'today']) {
+      id = await call(f, 'data', params);
+      expect((await replyTo(f, id)).error).toBe('data takes no params');
+    }
+    expect(box.window.filter((r) => r.op === 'widget_page_data')).toHaveLength(1);
+    // The page's data changes: the next call reads it, in the same frame (no reload, no new serve).
+    const two = { items: [{ key: 'b', title: 'two', ref: 'https://example.com/x' }] };
+    const second = pageData(core, 'today', two);
+    await app.waitForTimeout(1100);
+    id = await call(f, 'data');
+    expect((await replyTo(f, id)).ok).toEqual({ page: 'today', data_hash: second, data: two });
+    expect(await f.evaluate(() => (window as unknown as { marker?: number }).marker)).toBe(7);
+    expect(box.host.served.length).toBe(served);
+    // The window names the widget it framed and nothing else.
+    const asks = box.window.filter((r) => r.op === 'widget_page_data');
+    expect(asks).toEqual([{ op: 'widget_page_data', name: 'w' }, { op: 'widget_page_data', name: 'w' }]);
   });
 });
 

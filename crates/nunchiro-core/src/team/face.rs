@@ -8,11 +8,11 @@ use crate::store;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, DirBuilder, OpenOptions},
     io::{Read, Write},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::{Command, Stdio},
     sync::OnceLock,
     time::{Duration, Instant},
@@ -241,7 +241,6 @@ impl Drop for TempDir {
     }
 }
 
-#[cfg(target_os = "macos")]
 const SANDBOX_SECRETS: [&str; 14] = [
     ".cargo/credentials.toml",
     ".cargo/credentials",
@@ -445,18 +444,98 @@ pub fn sanitize_bytes(home: &Path, bytes: &[u8]) -> Result<(Vec<u8>, String), St
     Ok((clean, sha))
 }
 
-/// Reads a local regular image file (refusing URLs and oversize inputs) and sanitizes it.
-pub fn sanitize_file(home: &Path, raw_path: &str) -> Result<(Vec<u8>, String), String> {
+/// Verifies `resolved` lies inside `allowed_roots` and outside Nunchiro home and credential dirs.
+fn check_path_allowed(
+    home: &Path,
+    resolved: &Path,
+    allowed_roots: &[PathBuf],
+) -> Result<(), String> {
+    let canon_roots: Vec<PathBuf> = allowed_roots
+        .iter()
+        .filter_map(|r| fs::canonicalize(r).ok())
+        .collect();
+    if !canon_roots
+        .iter()
+        .any(|root| resolved.starts_with(root) && resolved != root)
+    {
+        return Err("portrait file could not be read".into());
+    }
+    let canon_home = fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+    let canon_team_home = fs::canonicalize(super::Team::open(home).home()).ok();
+    let in_allowed_team_home = canon_team_home.as_ref().is_some_and(|th| {
+        canon_roots.iter().any(|r| r == th) && resolved.starts_with(th) && resolved != th
+    });
+    if resolved.starts_with(&canon_home) && !in_allowed_team_home {
+        return Err("portrait file could not be read".into());
+    }
+    if let Some(user_home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) {
+        let user = PathBuf::from(user_home);
+        let canon_user = fs::canonicalize(&user).unwrap_or(user);
+        for rel in SANDBOX_SECRETS {
+            let secret = canon_user.join(rel);
+            let secret_canon = fs::canonicalize(&secret).ok();
+            let hits_secret = resolved.starts_with(&secret)
+                || secret_canon
+                    .as_ref()
+                    .is_some_and(|s| resolved.starts_with(s));
+            if hits_secret && !(rel == ".nunchiro" && in_allowed_team_home) {
+                return Err("portrait file could not be read".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Canonicalizes `raw_path`'s parent, joins its normal leaf, and enforces workspace confinement.
+fn resolve_safe_file(
+    home: &Path,
+    raw_path: &str,
+    allowed_roots: Option<&[PathBuf]>,
+) -> Result<PathBuf, String> {
     reject_url(raw_path)?;
     let path = Path::new(raw_path.trim());
-    let meta = fs::metadata(path).map_err(|_| "portrait file could not be read".to_string())?;
-    if !meta.is_file() {
-        return Err("portrait path must be a regular file".into());
+    if allowed_roots.is_some() && !path.is_absolute() {
+        return Err("portrait file could not be read".into());
+    }
+    let Some(Component::Normal(leaf)) = path.components().next_back() else {
+        return Err("portrait file could not be read".into());
+    };
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        Some(_) if allowed_roots.is_none() => Path::new("."),
+        _ => return Err("portrait file could not be read".into()),
+    };
+    let canon_parent =
+        fs::canonicalize(parent).map_err(|_| "portrait file could not be read".to_string())?;
+    let resolved = canon_parent.join(leaf);
+    if let Some(roots) = allowed_roots {
+        check_path_allowed(home, &resolved, roots)?;
+    }
+    Ok(resolved)
+}
+
+/// Reads a local regular image file (refusing URLs, symlinks, FIFOs, paths outside `allowed_roots`,
+/// and oversize inputs) and sanitizes it.
+pub fn sanitize_file(
+    home: &Path,
+    raw_path: &str,
+    allowed_roots: Option<&[PathBuf]>,
+) -> Result<(Vec<u8>, String), String> {
+    let resolved = resolve_safe_file(home, raw_path, allowed_roots)?;
+    let f = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(&resolved)
+        .map_err(|_| "portrait file could not be read".to_string())?;
+    let meta = f
+        .metadata()
+        .map_err(|_| "portrait file could not be read".to_string())?;
+    if !meta.file_type().is_file() {
+        return Err("portrait file could not be read".into());
     }
     if meta.len() > MAX_INPUT_BYTES {
         return Err("portrait file exceeds 10 MiB".into());
     }
-    let f = fs::File::open(path).map_err(|_| "portrait file could not be read".to_string())?;
     let mut bytes = Vec::new();
     f.take(MAX_INPUT_BYTES + 1)
         .read_to_end(&mut bytes)
@@ -694,6 +773,23 @@ pub fn discard_staged(home: &Path, stage_id: &str) {
     }
 }
 
+/// Sweeps staged portrait files not referenced by any live `FaceOffer` card.
+pub(crate) fn sweep_orphan_stages(home: &Path, live_stages: &BTreeSet<String>) {
+    let Ok(entries) = fs::read_dir(home.join("team").join(STAGE_DIR)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let keep = name
+            .to_str()
+            .and_then(|s| s.strip_suffix(".png"))
+            .is_some_and(|id| live_stages.contains(id));
+        if !keep {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// Direct owner set from file path, base64 image bytes, or closed drawn words.
 pub fn owner_set(
     home: &Path,
@@ -707,7 +803,7 @@ pub fn owner_set(
     match (file, image_b64, accent, extra) {
         (Some(path), None, None, None) => {
             ensure_bot_exists(home, id)?;
-            let (png, sha) = sanitize_file(home, path)?;
+            let (png, sha) = sanitize_file(home, path, None)?;
             set_image(home, id, &png, &sha, FaceSource::Upload, at)
         }
         (None, Some(b64), None, None) => {

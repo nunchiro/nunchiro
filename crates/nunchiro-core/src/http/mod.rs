@@ -45,7 +45,6 @@ mod widget_kinds; // v1b-28
 pub use widget_kinds::WIDGET_KINDS;
 // Ticket 1162: two parts with their own job moved out; each child says its own in one `//!` line.
 mod answer;
-pub(crate) mod face;
 pub(crate) use answer::start_like_window;
 mod deadline;
 mod echo;
@@ -508,7 +507,7 @@ fn dispatch_session_context(
 // tungstenite's handshake callback fixes the large `ErrorResponse` error type; it cannot be boxed.
 #[allow(clippy::result_large_err)]
 fn connection(
-    mut stream: TcpStream,
+    stream: TcpStream,
     gate: &Arc<Gate>,
     registry: &Arc<Mutex<Sessions>>, // v2-7: search jobs hold a clone
     stopping: &Arc<AtomicBool>,
@@ -519,12 +518,6 @@ fn connection(
     let done = || read.store(true, Ordering::SeqCst);
     // v1a-13: the pending list holds a clone of this socket until the next accept, so close it explicitly.
     let closer = stream.try_clone();
-    if let Some(res) = face::try_serve_window(&mut stream, gate.port, &gate.origins, home, &done) {
-        if let Ok(closer) = closer {
-            let _ = closer.shutdown(std::net::Shutdown::Both);
-        }
-        return res;
-    }
     let check = |q: &Handshake, r| {
         let ok = gate.check(q, r);
         slot.set(ok.is_ok());

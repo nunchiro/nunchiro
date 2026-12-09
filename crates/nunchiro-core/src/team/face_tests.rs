@@ -1,4 +1,4 @@
-//! Tests for per-bot sidecar portraits (`team/face.rs`, `http/face.rs`, `sessions/face.rs`).
+//! Tests for per-bot sidecar portraits (`team/face.rs`, `sessions/face.rs`).
 use super::*;
 use crate::{
     api::{AgentKind, Reply, Request},
@@ -285,12 +285,14 @@ fn agent_face_needs_owner_yes() {
     let home = test_home("owner-yes");
     let bot_id = add_bot(&home, "Designer");
     let registry = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
+    let ws = Team::open(&home).home();
+    fs::create_dir_all(&ws).unwrap();
     let (caller, _launch) = registry
         .lock()
         .unwrap()
-        .seed_face_test_seat(&bot_id, Team::open(&home).home());
+        .seed_face_test_seat(&bot_id, ws.clone());
 
-    let src_file = home.join("concept.png");
+    let src_file = ws.join("concept.png");
     fs::write(&src_file, make_png(20, 20, &[])).unwrap();
     let src_str = src_file.to_string_lossy().into_owned();
 
@@ -399,7 +401,7 @@ fn no_url_is_fetched() {
         "javascript:alert(1)",
         "custom+scheme://host/file.png",
     ] {
-        let err = sanitize_file(&home, url).unwrap_err();
+        let err = sanitize_file(&home, url, None).unwrap_err();
         assert!(
             err.contains("URL"),
             "expected URL refusal for {url}, got: {err}"
@@ -534,8 +536,10 @@ fn session_cannot_call_bot_face_set_directly() {
 }
 
 #[test]
-fn http_face_route_serves_verified_png_and_refuses_bad_hash_or_traversal() {
-    let home = test_home("http-face");
+fn window_http_does_not_serve_face_route_and_ws_rpc_serves_verified_png() {
+    use tungstenite::client::IntoClientRequest;
+
+    let home = test_home("no-http-face");
     let bot_id = add_bot(&home, "Portrait");
     let (png, sha) = sanitize_bytes(&home, &make_png(16, 16, &[])).unwrap();
     set_image(
@@ -547,56 +551,97 @@ fn http_face_route_serves_verified_png_and_refuses_bad_hash_or_traversal() {
         1_700_000_000,
     )
     .unwrap();
-    let stage_id = stage_image(&home, &png, &sha).unwrap();
-
     let sessions = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
+    let stage_id = stage_image(&home, &png, &sha).unwrap();
     let stopping = Arc::new(AtomicBool::new(false));
-    let (port, _token) = crate::http::spawn(&home, sessions, stopping.clone()).unwrap();
+    let (port, token) = crate::http::spawn(&home, sessions, stopping.clone()).unwrap();
 
-    let get = |path: &str| -> (String, Vec<u8>) {
+    // Unauthenticated GET /face/... on the window HTTP server must NOT return 200 OK.
+    let get = |path: &str| -> String {
         let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
         let req =
             format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
         s.write_all(req.as_bytes()).unwrap();
         let mut resp = Vec::new();
-        s.read_to_end(&mut resp).unwrap();
-        let split = resp.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
-        (
-            String::from_utf8_lossy(&resp[..split]).into_owned(),
-            resp[split + 4..].to_vec(),
-        )
+        let _ = s.read_to_end(&mut resp);
+        String::from_utf8_lossy(&resp).into_owned()
+    };
+    let sha16 = &sha[..16];
+    let bot_resp = get(&format!("/face/{bot_id}-{sha16}.png"));
+    assert!(
+        !bot_resp.starts_with("HTTP/1.1 200"),
+        "window HTTP must not serve unauthenticated /face/: {bot_resp}"
+    );
+    let offer_resp = get(&format!("/face/offer-{stage_id}-{sha16}.png"));
+    assert!(
+        !offer_resp.starts_with("HTTP/1.1 200"),
+        "window HTTP must not serve unauthenticated /face/offer: {offer_resp}"
+    );
+
+    // Authenticated WS RPC `bot_face_get` serves both committed bot and staged offer PNGs.
+    let mut req = format!("ws://127.0.0.1:{port}/ws")
+        .into_client_request()
+        .unwrap();
+    req.headers_mut().insert(
+        "Sec-WebSocket-Protocol",
+        format!("nunchiro.v1, nunchiro.token.{token}")
+            .parse()
+            .unwrap(),
+    );
+    req.headers_mut()
+        .insert("Origin", "tauri://localhost".parse().unwrap());
+    let (mut ws, _) = tungstenite::connect(req).unwrap();
+
+    let call_ws = |ws: &mut tungstenite::WebSocket<_>,
+                   id: u64,
+                   request: serde_json::Value|
+     -> serde_json::Value {
+        let frame = serde_json::json!({ "id": id, "request": request });
+        ws.send(tungstenite::Message::Text(frame.to_string().into()))
+            .unwrap();
+        loop {
+            if let tungstenite::Message::Text(txt) = ws.read().unwrap() {
+                let v: serde_json::Value = serde_json::from_str(&txt).unwrap();
+                if v.get("id").and_then(|x| x.as_u64()) == Some(id) {
+                    return v["response"].clone();
+                }
+            }
+        }
     };
 
-    let sha16 = &sha[..16];
-    let (head, body) = get(&format!("/face/{bot_id}-{sha16}.png"));
-    assert!(head.starts_with("HTTP/1.1 200 OK"), "head: {head}");
-    assert!(
-        head.to_ascii_lowercase()
-            .contains("content-type: image/png")
+    let got_bot = call_ws(
+        &mut ws,
+        1,
+        serde_json::json!({ "op": "bot_face_get", "id": bot_id, "sha16": sha16 }),
+    );
+    assert_eq!(
+        crate::images::decode(got_bot["Ok"]["png_b64"].as_str().unwrap()).unwrap(),
+        png
+    );
+    let got_offer = call_ws(
+        &mut ws,
+        2,
+        serde_json::json!({ "op": "bot_face_get", "stage": stage_id, "sha16": sha16 }),
+    );
+    assert_eq!(
+        crate::images::decode(got_offer["Ok"]["png_b64"].as_str().unwrap()).unwrap(),
+        png
+    );
+    let bad_hash = call_ws(
+        &mut ws,
+        3,
+        serde_json::json!({ "op": "bot_face_get", "id": bot_id, "sha16": "0000000000000000" }),
     );
     assert!(
-        head.to_ascii_lowercase()
-            .contains("x-content-type-options: nosniff")
+        bad_hash.get("Err").is_some(),
+        "wrong hash must error: {bad_hash}"
     );
-    assert_eq!(body, png);
-
-    // Staged offer preview works too.
-    let (offer_head, offer_body) = get(&format!("/face/offer-{stage_id}-{sha16}.png"));
-    assert!(
-        offer_head.starts_with("HTTP/1.1 200 OK"),
-        "head: {offer_head}"
+    let trav = call_ws(
+        &mut ws,
+        4,
+        serde_json::json!({ "op": "bot_face_get", "id": format!("../{bot_id}"), "sha16": sha16 }),
     );
-    assert_eq!(offer_body, png);
-
-    // Wrong hash -> 404.
-    let (bad_head, _) = get(&format!("/face/{bot_id}-0000000000000000.png"));
-    assert!(bad_head.starts_with("HTTP/1.1 404"), "head: {bad_head}");
-
-    // Path traversal -> 404.
-    let (trav_head, _) = get(&format!("/face/..%2f{bot_id}-{sha16}.png"));
-    assert!(trav_head.starts_with("HTTP/1.1 404"), "head: {trav_head}");
-    let (trav2_head, _) = get(&format!("/face/../{bot_id}-{sha16}.png"));
-    assert!(trav2_head.starts_with("HTTP/1.1 404"), "head: {trav2_head}");
+    assert!(trav.get("Err").is_some(), "traversal must error: {trav}");
 
     stopping.store(true, Ordering::SeqCst);
     let _ = fs::remove_dir_all(&home);
@@ -920,87 +965,19 @@ fn removing_bot_cleans_portrait_and_refuses_reads() {
 }
 
 #[test]
-fn http_face_refuses_bad_host_and_origin_with_403_and_delays_read_done() {
-    let home = test_home("http-403-readdone");
-    let bot_id = add_bot(&home, "Gate");
-    let (png, sha) = sanitize_bytes(&home, &make_png(16, 16, &[])).unwrap();
-    set_image(&home, &bot_id, &png, &sha, FaceSource::Upload, 1).unwrap();
-    let sha16 = &sha[..16];
-
-    let sessions = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
-    let stopping = Arc::new(AtomicBool::new(false));
-    let (port, _) = crate::http::spawn(&home, sessions, stopping.clone()).unwrap();
-
-    let send_raw = |raw: &str| -> String {
-        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        s.write_all(raw.as_bytes()).unwrap();
-        let mut resp = Vec::new();
-        s.read_to_end(&mut resp).unwrap();
-        String::from_utf8_lossy(&resp).into_owned()
-    };
-
-    // Bad Host -> 403
-    let bad_host = send_raw(&format!(
-        "GET /face/{bot_id}-{sha16}.png HTTP/1.1\r\nHost: evil.example:1234\r\nConnection: close\r\n\r\n"
-    ));
-    assert!(bad_host.starts_with("HTTP/1.1 403"), "got: {bad_host}");
-
-    // Bad Origin -> 403
-    let bad_origin = send_raw(&format!(
-        "GET /face/{bot_id}-{sha16}.png HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: https://evil.example\r\nConnection: close\r\n\r\n"
-    ));
-    assert!(bad_origin.starts_with("HTTP/1.1 403"), "got: {bad_origin}");
-
-    // read_done() must NOT fire after just 10 bytes ("GET /face/"), only after complete head!
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let lport = listener.local_addr().unwrap().port();
-    let mut client = TcpStream::connect(("127.0.0.1", lport)).unwrap();
-    let (mut server, _) = listener.accept().unwrap();
-    let done_flag = Arc::new(AtomicBool::new(false));
-    let done_clone = done_flag.clone();
-    let home_clone = home.clone();
-    let origins = vec!["tauri://localhost".to_string()];
-    let handle = std::thread::spawn(move || {
-        crate::http::face::try_serve_window(&mut server, lport, &origins, &home_clone, &|| {
-            done_clone.store(true, Ordering::SeqCst);
-        })
-    });
-    // Send only 10 bytes, hold connection open.
-    client.write_all(b"GET /face/").unwrap();
-    client.flush().unwrap();
-    std::thread::sleep(Duration::from_millis(120));
-    assert!(
-        !done_flag.load(Ordering::SeqCst),
-        "read_done must NOT be called before the complete HTTP head arrives"
-    );
-    // Now finish the request head.
-    let rest = format!(
-        "{bot_id}-{sha16}.png HTTP/1.1\r\nHost: 127.0.0.1:{lport}\r\nConnection: close\r\n\r\n"
-    );
-    client.write_all(rest.as_bytes()).unwrap();
-    client.flush().unwrap();
-    let mut out = Vec::new();
-    client.read_to_end(&mut out).unwrap();
-    handle.join().unwrap().unwrap().unwrap();
-    assert!(done_flag.load(Ordering::SeqCst));
-    assert!(String::from_utf8_lossy(&out).starts_with("HTTP/1.1 200 OK"));
-
-    stopping.store(true, Ordering::SeqCst);
-    let _ = fs::remove_dir_all(&home);
-}
-
-#[test]
 fn face_offer_replacement_discards_old_stage_and_drawn_yes_commits() {
     let home = test_home("replace-drawn");
     let bot_id = add_bot(&home, "Artist");
     let registry = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
+    let ws = Team::open(&home).home();
+    fs::create_dir_all(&ws).unwrap();
     let (caller, _launch) = registry
         .lock()
         .unwrap()
-        .seed_face_test_seat(&bot_id, Team::open(&home).home());
+        .seed_face_test_seat(&bot_id, ws.clone());
 
-    let src1 = home.join("v1.png");
-    let src2 = home.join("v2.png");
+    let src1 = ws.join("v1.png");
+    let src2 = ws.join("v2.png");
     fs::write(&src1, make_png(16, 16, &[])).unwrap();
     fs::write(&src2, make_png(24, 24, &[])).unwrap();
 
@@ -1103,5 +1080,250 @@ fn face_offer_replacement_discards_old_stage_and_drawn_yes_commits() {
     assert_eq!(all.get(&bot_id), read(&home, &bot_id).as_ref());
 
     let _ = registry.lock().unwrap().handle(Request::Stop);
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn propose_file_refuses_symlink_fifo_outside_workspace_and_home() {
+    let home = test_home("propose-hard");
+    let workspace = test_home("propose-ws");
+    let outside = test_home("propose-out");
+
+    // Project bot seated in `workspace`.
+    let team = Team::open(&home);
+    let bot_id = team
+        .save(
+            None,
+            Teammate {
+                id: String::new(),
+                name: "Scoped".into(),
+                job: "Tests workspace confinement.".into(),
+                kind: AgentKind::Claude,
+                model: None,
+                effort: None,
+                project: Some(workspace.clone()),
+                lead: false,
+                level: None,
+                level_max: None,
+                next_level: None,
+                agent: None,
+            },
+        )
+        .unwrap()
+        .into_iter()
+        .find(|t| t.name == "Scoped")
+        .unwrap()
+        .id;
+
+    let registry = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
+    let (caller, _launch) = registry
+        .lock()
+        .unwrap()
+        .seed_face_test_seat(&bot_id, workspace.clone());
+
+    let valid_png = make_png(16, 16, &[]);
+    let outside_png = outside.join("outside.png");
+    fs::write(&outside_png, &valid_png).unwrap();
+    let home_png = home.join("inside-home.png");
+    fs::write(&home_png, &valid_png).unwrap();
+    let symlink_png = workspace.join("link.png");
+    std::os::unix::fs::symlink(&outside_png, &symlink_png).unwrap();
+    let fifo_path = workspace.join("pipe.png");
+    let c_fifo = std::ffi::CString::new(fifo_path.to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+    let missing_outside = outside.join("does-not-exist.png");
+
+    let run_propose = |path: &Path| -> Result<(), String> {
+        let reg = registry.clone();
+        let caller = caller.clone();
+        let bot_id = bot_id.clone();
+        let p = path.to_string_lossy().into_owned();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let res = Sessions::propose_face_off_lock(&reg, &caller, &bot_id, Some(&p), None, None)
+                .map(|_| ());
+            let _ = tx.send(res);
+        });
+        rx.recv_timeout(Duration::from_secs(2))
+            .expect("propose_face_off_lock hung (likely blocked on FIFO)")
+    };
+
+    let err_outside = run_propose(&outside_png).unwrap_err();
+    let err_missing = run_propose(&missing_outside).unwrap_err();
+    let err_home = run_propose(&home_png).unwrap_err();
+    let err_symlink = run_propose(&symlink_png).unwrap_err();
+    let err_fifo = run_propose(&fifo_path).unwrap_err();
+
+    // Normalized error leaks neither file existence nor type outside/inside the workspace.
+    assert_eq!(err_outside, "portrait file could not be read");
+    assert_eq!(err_missing, err_outside);
+    assert_eq!(err_home, err_outside);
+    assert_eq!(err_symlink, err_outside);
+    assert_eq!(err_fifo, err_outside);
+
+    // A regular PNG inside the caller's workspace still succeeds.
+    let ok_png = workspace.join("ok.png");
+    fs::write(&ok_png, &valid_png).unwrap();
+    run_propose(&ok_png).unwrap();
+
+    let _ = registry.lock().unwrap().handle(Request::Stop);
+    let _ = fs::remove_dir_all(&workspace);
+    let _ = fs::remove_dir_all(&outside);
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn commit_face_propose_matches_bot_by_id_only() {
+    let home = test_home("id-only");
+    let ws = Team::open(&home).home();
+    fs::create_dir_all(&ws).unwrap();
+    let bot_a = add_bot(&home, "Alpha");
+    let bot_c = add_bot(&home, "Caller");
+    let registry = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
+    let (caller, _launch) = registry
+        .lock()
+        .unwrap()
+        .seed_face_test_seat(&bot_c, ws.clone());
+
+    let src = ws.join("a.png");
+    fs::write(&src, make_png(16, 16, &[])).unwrap();
+    let prep = registry
+        .lock()
+        .unwrap()
+        .prepare_face_propose(&caller, &bot_a, Some(&src.to_string_lossy()), None, None)
+        .unwrap();
+    let staged = crate::sessions::face::sanitize_and_stage(prep).unwrap();
+
+    // Remove bot_a and create a brand-new bot whose NAME equals bot_a's old id!
+    Team::open(&home).remove(&bot_a).unwrap();
+    let _impostor = add_bot(&home, &bot_a);
+
+    let err = registry
+        .lock()
+        .unwrap()
+        .commit_face_propose(&caller, staged)
+        .unwrap_err();
+    assert_eq!(err, "no bot with that id");
+    assert!(
+        registry
+            .lock()
+            .unwrap()
+            .queue
+            .owner_items()
+            .iter()
+            .all(|d| !matches!(d.owner, Some(OwnerAsk::FaceOffer { .. }))),
+        "no FaceOffer may be raised for an impostor matched by name"
+    );
+
+    let _ = registry.lock().unwrap().handle(Request::Stop);
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn team_remove_retires_pending_face_offer_and_discards_staged() {
+    let home = test_home("remove-retire");
+    let ws = Team::open(&home).home();
+    fs::create_dir_all(&ws).unwrap();
+    let bot_id = add_bot(&home, "Leaving");
+    let registry = Arc::new(Mutex::new(Sessions::open(&home).unwrap()));
+    let (caller, _launch) = registry
+        .lock()
+        .unwrap()
+        .seed_face_test_seat(&bot_id, ws.clone());
+
+    let src = ws.join("p.png");
+    fs::write(&src, make_png(16, 16, &[])).unwrap();
+    Sessions::propose_face_off_lock(
+        &registry,
+        &caller,
+        &bot_id,
+        Some(&src.to_string_lossy()),
+        None,
+        None,
+    )
+    .unwrap();
+
+    let stage_id = registry
+        .lock()
+        .unwrap()
+        .queue
+        .owner_items()
+        .into_iter()
+        .find_map(|d| match d.owner {
+            Some(OwnerAsk::FaceOffer { bot, stage, .. }) if bot == bot_id => stage,
+            _ => None,
+        })
+        .expect("pending FaceOffer");
+    assert!(stage_path(&home, &stage_id).unwrap().is_file());
+
+    crate::team::window(
+        &registry,
+        &home,
+        crate::team::Op::TeamRemove { id: bot_id.clone() },
+    )
+    .unwrap();
+
+    assert!(
+        registry
+            .lock()
+            .unwrap()
+            .queue
+            .owner_items()
+            .iter()
+            .all(|d| !matches!(&d.owner, Some(OwnerAsk::FaceOffer { bot, .. }) if bot == &bot_id)),
+        "TeamRemove must retire pending FaceOffer cards for the removed bot"
+    );
+    assert!(
+        !stage_path(&home, &stage_id).unwrap().exists(),
+        "TeamRemove must discard staged portrait PNGs for the removed bot"
+    );
+
+    let _ = registry.lock().unwrap().handle(Request::Stop);
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn sessions_open_sweeps_orphan_face_stage_files_keeping_live_offers() {
+    let home = test_home("sweep-stage");
+    let ws = Team::open(&home).home();
+    fs::create_dir_all(&ws).unwrap();
+    let bot_id = add_bot(&home, "Keeper");
+    let (png, sha) = sanitize_bytes(&home, &make_png(16, 16, &[])).unwrap();
+    let (orphan_id, live_id) = {
+        let mut sessions = Sessions::open(&home).unwrap();
+        let orphan_id = stage_image(&home, &png, &sha).unwrap();
+        let live_id = stage_image(&home, &png, &sha).unwrap();
+        sessions
+            .queue
+            .ask_owner(
+                "owner",
+                OwnerAsk::FaceOffer {
+                    bot: bot_id.clone(),
+                    bot_name: "Keeper".into(),
+                    from: "Keeper".into(),
+                    place: ws.clone(),
+                    stage: Some(live_id.clone()),
+                    sha256: Some(sha.clone()),
+                    accent: None,
+                    extra: None,
+                },
+            )
+            .unwrap();
+        (orphan_id, live_id)
+    };
+    let orphan_path = stage_path(&home, &orphan_id).unwrap();
+    assert!(orphan_path.is_file());
+    assert!(stage_path(&home, &live_id).unwrap().is_file());
+
+    let _reopened = Sessions::open(&home).unwrap();
+    assert!(
+        !orphan_path.exists(),
+        "startup must sweep unreferenced .face-stage/*.png files"
+    );
+    assert!(
+        stage_path(&home, &live_id).unwrap().is_file(),
+        "startup must keep .face-stage/*.png files referenced by a live FaceOffer"
+    );
+
     let _ = fs::remove_dir_all(&home);
 }

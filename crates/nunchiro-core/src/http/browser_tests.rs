@@ -1412,7 +1412,7 @@ fn browser_role_refuses_setup_ops() {
 }
 
 #[test]
-fn browser_face_requires_device_token_and_refuses_offers() {
+fn browser_face_uses_authenticated_ws_and_refuses_http_route() {
     use crate::team::{Team, Teammate, face};
 
     let c = core("face-auth");
@@ -1456,44 +1456,33 @@ fn browser_face_requires_device_token_and_refuses_offers() {
     let token = c.pair(addr, "Phone");
     let bot_path = format!("/face/{bot_id}-{sha16}.png");
     let offer_path = format!("/face/offer-{stage}-{sha16}.png");
+    let bearer = format!("Authorization: Bearer {token}");
 
-    // Unauthenticated HTTP GET -> 401
-    let (st, _, _) = get(addr, &host, &bot_path, &[]);
-    assert!(st.contains("401"), "unauthed /face/ must be 401: {st}");
+    // Plain HTTP GET /face/... is no longer served on the browser listener (404 with or without auth).
+    for (path, extra) in [
+        (bot_path.as_str(), &[][..]),
+        (bot_path.as_str(), &[bearer.as_str()][..]),
+        (offer_path.as_str(), &[][..]),
+        (offer_path.as_str(), &[bearer.as_str()][..]),
+    ] {
+        let (st, _, _) = get(addr, &host, path, extra);
+        assert!(
+            st.contains("404"),
+            "/face/ must be 404 on browser HTTP: {path} -> {st}"
+        );
+    }
 
-    // Wrong token -> 401
-    let (st, _, _) = get(addr, &host, &bot_path, &["Authorization: Bearer nope"]);
-    assert!(st.contains("401"), "wrong token /face/ must be 401: {st}");
-
-    // Valid paired device token -> 200 OK with exact PNG bytes
-    let bearer = format!("Bearer {token}");
-    let mut s = TcpStream::connect(addr).unwrap();
-    let req = format!(
-        "GET {bot_path} HTTP/1.1\r\nHost: {host}\r\nAuthorization: {bearer}\r\nConnection: close\r\n\r\n"
-    );
-    s.write_all(req.as_bytes()).unwrap();
-    let mut resp = Vec::new();
-    s.read_to_end(&mut resp).unwrap();
-    let split = resp.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
-    let head = String::from_utf8_lossy(&resp[..split]);
-    assert!(head.starts_with("HTTP/1.1 200 OK"), "head: {head}");
-    assert!(
-        head.to_ascii_lowercase()
-            .contains("content-type: image/png")
-    );
-    assert_eq!(&resp[split + 4..], png.as_slice());
-
-    // Staged FaceOffer route is NEVER served on the remote listener (404 even when authed).
-    let (st, _, _) = get(
-        addr,
-        &host,
-        &offer_path,
-        &[&format!("Authorization: {bearer}")],
-    );
-    assert!(
-        st.contains("404"),
-        "offer route must be 404 on remote listener: {st}"
-    );
+    // Nor is GET /face/... served on the window listener.
+    let win_addr: SocketAddr = format!("127.0.0.1:{}", c.window_port).parse().unwrap();
+    let win_host = win_addr.to_string();
+    for path in [&bot_path, &offer_path] {
+        let (st, _, body) = get(win_addr, &win_host, path, &[]);
+        assert!(
+            !st.contains("200"),
+            "/face/ must not be served on window HTTP: {path} -> {st}"
+        );
+        assert!(!body.contains("IHDR"));
+    }
 
     // Over paired browser WebSocket: BotFaceGet for bot portrait is allowed,
     // BotFaceGet for staged offer is refused, and BotFaceUpload is refused.

@@ -7,6 +7,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import type { Locator, Page } from '@playwright/test';
 import { type Core, expect, nunchiro, openWindow, test } from './fixtures';
+import { execFileSync } from 'node:child_process';
 import { mates, openSeat, repo, tokenClaude, tokenOf } from './leader-990';
 import { openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
@@ -138,16 +139,38 @@ test('bot_portrait_upload_over_1mb_and_reset: chunked upload renders via data UR
 });
 
 test('bot_portrait_offer_card: preview renders via WS data URI and Use portrait commits it', async ({ app, core }) => {
-  await office(app, core);
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nunchiro-offer-e2e-'));
   try {
+    // Seat Ori in a real project directory outside core.home so workspace confinement holds end-to-end.
+    const rawProject = path.join(tmp, 'project');
+    fs.mkdirSync(rawProject, { recursive: true });
+    const project = fs.realpathSync(rawProject);
+    execFileSync('git', ['-C', project, 'init', '-q', '-b', 'main']);
+    execFileSync('git', ['-C', project, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'init']);
+    tokenClaude(core);
+    mates(core, [
+      { id: 'bot-dalsu', name: 'Dalsu', job: 'Splits goals into tasks, staffs and reviews them.', project, lead: true },
+      { id: 'bot-ori', name: 'Ori', job: "Reviews every lead's work before it lands.", project },
+    ]);
+    await openWindow(app, {}, core);
+
     const bigPng = makeLargePng(700, 700);
     expect(bigPng.length).toBeGreaterThan(1024 * 1024);
-    const pngPath = path.join(tmp, 'proposal.png');
+    const outsidePath = path.join(tmp, 'outside.png');
+    fs.writeFileSync(outsidePath, bigPng);
+    const homePath = path.join(core.home, 'inside-home.png');
+    fs.writeFileSync(homePath, bigPng);
+    const pngPath = path.join(project, 'proposal.png');
     fs.writeFileSync(pngPath, bigPng);
 
     const ori = await openSeat(app, core, 'Ori');
     const token = await tokenOf(core, ori);
+    expect(() => nunchiro({ ...core.env, NUNCHIRO_TOKEN: token }, ['bot', 'face', 'propose', outsidePath])).toThrow(
+      /portrait file could not be read/,
+    );
+    expect(() => nunchiro({ ...core.env, NUNCHIRO_TOKEN: token }, ['bot', 'face', 'propose', homePath])).toThrow(
+      /portrait file could not be read/,
+    );
     const out = nunchiro({ ...core.env, NUNCHIRO_TOKEN: token }, ['bot', 'face', 'propose', pngPath]);
     expect(out).toContain('The owner is asked on a card');
 

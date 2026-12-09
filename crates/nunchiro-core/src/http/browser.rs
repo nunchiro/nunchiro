@@ -1066,34 +1066,12 @@ fn connection(
             };
             json(&mut stream, "200 OK", value);
         }
-        ("GET", p) => serve_get(&mut stream, b, head.header("authorization"), p),
+        ("GET", p) => serve_get(&mut stream, p),
         _ => text(&mut stream, "404 Not Found", "not found"),
     }
 }
 
-fn serve_get(stream: &mut TcpStream, b: &Browser, auth: Option<&str>, path: &str) {
-    if path.starts_with("/face/") {
-        let token = auth.and_then(|v| v.strip_prefix("Bearer ")).map(str::trim);
-        let authed = token
-            .filter(|t| !t.is_empty())
-            .and_then(|t| lock(&b.devices).check(t, crate::queue::now_ms()))
-            .is_some();
-        if !authed {
-            text(stream, "401 Unauthorized", "missing or wrong token");
-            return;
-        }
-        match super::face::resolve_bot(&b.home, path) {
-            Some(bytes) => respond(
-                stream,
-                "200 OK",
-                "image/png",
-                &bytes,
-                &[("Cache-Control", "private, max-age=31536000, immutable")],
-            ),
-            None => text(stream, "404 Not Found", "not found"),
-        }
-        return;
-    }
+fn serve_get(stream: &mut TcpStream, path: &str) {
     match asset(path) {
         Some((ctype, bytes)) => respond(stream, "200 OK", ctype, &bytes, &[]),
         None if ASSETS.is_empty() && path == "/" => text(

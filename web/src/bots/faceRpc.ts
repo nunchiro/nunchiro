@@ -1,7 +1,8 @@
 // Authenticated WebSocket RPC helpers for bot portrait sidecars:
 // - `useFaceDataUrl`: loads verified 256x256 PNGs as `data:image/png;base64,...` via `bot_face_get`
 //   (compatible with both the Mac Tauri webview under `img-src 'self' data:` and paired browsers),
-//   with an in-memory LRU cache keyed by `(kind, id, sha16)` and in-flight deduplication.
+//   with an in-memory LRU cache keyed by `(kind, id, sha16)`, in-flight deduplication, and a
+//   2-slot concurrency cap so opening a large roster never saturates background WS jobs.
 // - `uploadBotFace`: enforces the 10 MiB limit client-side before reading and uploads in 192 KiB
 //   pieces (`bot_face_upload`, 256 KiB base64 per frame) to stay well under the 1 MiB WS cap.
 import { useEffect, useState } from 'react';
@@ -11,9 +12,31 @@ import { askCore, useTeamNow } from '../lead/lead';
 export const MAX_FACE_BYTES = 10 * 1024 * 1024;
 const FACE_PIECE_BYTES = 192 * 1024;
 const MAX_CACHE_ENTRIES = 128;
+const MAX_FACE_GET_CONCURRENCY = 2;
 
 const cache = new Map<string, string>();
 const inflight = new Map<string, Promise<string | null>>();
+let faceGetActive = 0;
+const faceGetQueue: Array<() => void> = [];
+
+function acquireFaceGetSlot(): Promise<void> {
+  if (faceGetActive < MAX_FACE_GET_CONCURRENCY) {
+    faceGetActive += 1;
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    faceGetQueue.push(() => {
+      faceGetActive += 1;
+      resolve();
+    });
+  });
+}
+
+function releaseFaceGetSlot() {
+  faceGetActive = Math.max(0, faceGetActive - 1);
+  const next = faceGetQueue.shift();
+  if (next) next();
+}
 
 function encodeBase64(bytes: Uint8Array): string {
   let s = '';
@@ -40,17 +63,21 @@ function fetchFaceDataUrl(kind: 'bot' | 'offer', id: string, sha16: string): Pro
   const pending = inflight.get(key);
   if (pending) return pending;
   const req = kind === 'offer' ? { op: 'bot_face_get', stage: id, sha16 } : { op: 'bot_face_get', id, sha16 };
-  const p = askCore<{ png_b64: string }>(req)
-    .then((res) => {
+  const p = (async () => {
+    await acquireFaceGetSlot();
+    try {
+      const res = await askCore<{ png_b64: string }>(req);
       if (!res?.png_b64) return null;
       const url = `data:image/png;base64,${res.png_b64}`;
       cacheSet(key, url);
       return url;
-    })
-    .catch(() => null)
-    .finally(() => {
+    } catch {
+      return null;
+    } finally {
+      releaseFaceGetSlot();
       inflight.delete(key);
-    });
+    }
+  })();
   inflight.set(key, p);
   return p;
 }

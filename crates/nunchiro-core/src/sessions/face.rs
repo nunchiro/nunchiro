@@ -5,12 +5,14 @@
 //! lock to sanitize and stage, then re-acquire the lock and re-validate before raising `FaceOffer`.
 use super::*;
 use crate::team::face;
+use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 /// Validated inputs captured under the registry lock before running `sips` off-lock.
 pub(crate) struct PreparedFaceProposal {
     home: PathBuf,
     target_id: String,
+    allowed_roots: Vec<PathBuf>,
     file: Option<String>,
     drawn: Option<(String, String)>,
 }
@@ -28,7 +30,7 @@ pub(crate) struct StagedFaceProposal {
 pub(crate) fn sanitize_and_stage(prep: PreparedFaceProposal) -> Result<StagedFaceProposal, String> {
     let (stage, sha256) = match prep.file.as_deref() {
         Some(path) => {
-            let (png, sha) = face::sanitize_file(&prep.home, path)?;
+            let (png, sha) = face::sanitize_file(&prep.home, path, Some(&prep.allowed_roots))?;
             let stage_id = face::stage_image(&prep.home, &png, &sha)?;
             (Some(stage_id), Some(sha))
         }
@@ -116,6 +118,7 @@ impl Sessions {
         &self,
         caller: &crate::grants::Caller,
         bot: &str,
+        by_id_only: bool,
     ) -> Result<(crate::team::Teammate, crate::team::Teammate, PathBuf), String> {
         let team = crate::team::Team::open(&self.home);
         let list = team.list()?;
@@ -126,8 +129,13 @@ impl Sessions {
             .filter(|id| self.seat_of(id).as_deref() == Some(caller.id.as_str()))
             .and_then(|id| list.iter().find(|t| t.id == id).cloned())
             .ok_or("only a bot's seat may propose a portrait")?;
-        let target = if bot.trim().is_empty() {
+        let target = if bot.trim().is_empty() && !by_id_only {
             from.clone()
+        } else if by_id_only {
+            list.iter()
+                .find(|t| t.id == bot)
+                .cloned()
+                .ok_or("no bot with that id")?
         } else {
             list.iter()
                 .find(|t| t.id == bot || t.name.eq_ignore_ascii_case(bot))
@@ -136,6 +144,31 @@ impl Sessions {
         };
         let place = target.project.clone().unwrap_or_else(|| team.home());
         Ok((from, target, place))
+    }
+
+    /// Workspace roots a calling bot seat may read a proposed portrait file from.
+    fn caller_allowed_roots(
+        &self,
+        caller: &crate::grants::Caller,
+        from: &crate::team::Teammate,
+    ) -> Vec<PathBuf> {
+        let mut roots = Vec::new();
+        let mut push = |p: PathBuf| {
+            if !p.as_os_str().is_empty() && !roots.contains(&p) {
+                roots.push(p);
+            }
+        };
+        if let Some(proj) = &from.project {
+            push(proj.clone());
+        } else {
+            push(crate::team::Team::open(&self.home).home());
+        }
+        if let Some(entry) = self.entries.get(&caller.id) {
+            push(entry.meta.cwd.clone());
+            push(entry.meta.project.clone());
+        }
+        push(caller.project.clone());
+        roots
     }
 
     /// Phase 1 (under registry lock): verifies the caller is a live bot seat, the target bot
@@ -148,7 +181,7 @@ impl Sessions {
         accent: Option<&str>,
         extra: Option<&str>,
     ) -> Result<PreparedFaceProposal, String> {
-        let (_from, target, _place) = self.resolve_face_proposal_actors(caller, bot)?;
+        let (from, target, _place) = self.resolve_face_proposal_actors(caller, bot, false)?;
         let (file, drawn) = match (file, accent, extra) {
             (Some(path), None, None) => {
                 face::reject_url(path)?;
@@ -164,17 +197,19 @@ impl Sessions {
                 );
             }
         };
+        let allowed_roots = self.caller_allowed_roots(caller, &from);
         Ok(PreparedFaceProposal {
             home: self.home.clone(),
             target_id: target.id,
+            allowed_roots,
             file,
             drawn,
         })
     }
 
     /// Phase 3 (re-acquired registry lock): re-validates that the caller is still a live bot seat
-    /// and the target bot still exists, raises `OwnerAsk::FaceOffer`, and cleans up replaced or
-    /// rolled-back staged images.
+    /// and the target bot still exists by id, raises `OwnerAsk::FaceOffer`, and cleans up replaced
+    /// or rolled-back staged images.
     pub(crate) fn commit_face_propose(
         &mut self,
         caller: &crate::grants::Caller,
@@ -186,7 +221,7 @@ impl Sessions {
             }
         };
         let (from, target, place) =
-            match self.resolve_face_proposal_actors(caller, &staged.target_id) {
+            match self.resolve_face_proposal_actors(caller, &staged.target_id, true) {
                 Ok(v) => v,
                 Err(e) => {
                     discard(staged.stage.as_deref());
@@ -253,6 +288,46 @@ impl Sessions {
             .lock()
             .map_err(|_| "session registry unavailable".to_string())?;
         sessions.commit_face_propose(caller, staged)
+    }
+
+    /// Retires pending `OwnerAsk::FaceOffer` cards for `bot_id` and discards their staged PNGs.
+    pub(crate) fn retire_face_offers(&mut self, bot_id: &str) {
+        let stages: Vec<String> = self
+            .queue
+            .owner_items()
+            .into_iter()
+            .filter_map(|d| match d.owner {
+                Some(queue::OwnerAsk::FaceOffer { bot, stage, .. }) if bot == bot_id => stage,
+                _ => None,
+            })
+            .collect();
+        let has_offer = self.queue.owner_items().iter().any(
+            |d| matches!(&d.owner, Some(queue::OwnerAsk::FaceOffer { bot, .. }) if bot == bot_id),
+        );
+        if has_offer
+            && let Err(e) = self.queue.answer_owner(|d| {
+                matches!(&d.owner, Some(queue::OwnerAsk::FaceOffer { bot, .. }) if bot == bot_id)
+            })
+        {
+            eprintln!("teammate {bot_id} removed: portrait offer card not retired: {e}");
+        }
+        for stage_id in stages {
+            face::discard_staged(&self.home, &stage_id);
+        }
+    }
+
+    /// Sweeps orphaned `team/.face-stage/*.png` files not referenced by any live `FaceOffer` card.
+    pub(super) fn sweep_orphan_face_stages(&self) {
+        let live: BTreeSet<String> = self
+            .queue
+            .owner_items()
+            .into_iter()
+            .filter_map(|d| match d.owner {
+                Some(queue::OwnerAsk::FaceOffer { stage, .. }) => stage,
+                _ => None,
+            })
+            .collect();
+        face::sweep_orphan_stages(&self.home, &live);
     }
 
     /// Handles owner Yes / No on `OwnerAsk::FaceOffer`.

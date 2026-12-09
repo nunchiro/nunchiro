@@ -367,7 +367,7 @@ fn window_start(
 }
 
 /// The requests the frame loop hands to a job: a plugin request (the catalogue and an install fetch,
-/// `plugins_online.rs`) and the PR view's `gh` runs.
+/// `plugins_online.rs`), the PR view's `gh` runs, and bot portrait operations (sanitization and I/O).
 pub(super) fn off_loop(request: &Request) -> bool {
     matches!(
         request,
@@ -376,6 +376,10 @@ pub(super) fn off_loop(request: &Request) -> bool {
             | Request::PrList { .. }
             | Request::PrMerge { .. }
             | Request::PrBranch { .. }
+            | Request::BotFaceSet { .. }
+            | Request::BotFaceUpload(_)
+            | Request::BotFaceGet(_)
+            | Request::BotFaceClear { .. }
     )
 }
 pub(super) fn job(
@@ -391,6 +395,10 @@ pub(super) fn job(
                 .map_err(|_| "session registry unavailable")?;
             crate::plugins::handle(&home, sessions, request)
         }
+        Request::BotFaceSet { .. }
+        | Request::BotFaceUpload(_)
+        | Request::BotFaceGet(_)
+        | Request::BotFaceClear { .. } => crate::team::face::handle_request(&home, request),
         _ => crate::pr::answer(&registry, request),
     }
 }

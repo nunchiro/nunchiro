@@ -65,7 +65,7 @@ export function BotsView({ core, t, sessions, first, open, onNew }: Props) {
     const lost = !document.activeElement || document.activeElement === document.body;
     if (from && !page && shown === from && lost) (root.current?.querySelector<HTMLElement>('.bot-row') ?? root.current?.querySelector<HTMLElement>('[data-bots-new]'))?.focus();
   }, [page, shown]);
-  if (bot) return <BotPage root={root} core={core} t={t} bot={bot} sidecar={team.faces?.[bot.id]} record={team.records?.[bot.id]} mate={mates.get(bot.id)} eyes={eyes.get(bot.id)!} table={table} line={modelLine(t, table, bot, mates.get(bot.id))} back={() => setShown(null)} chat={() => chat(bot.id)} memory={first === bot.id + MEMORY_TAB} />;
+  if (bot) return <BotPage key={bot.id} root={root} core={core} t={t} bot={bot} sidecar={team.faces?.[bot.id]} record={team.records?.[bot.id]} mate={mates.get(bot.id)} eyes={eyes.get(bot.id)!} table={table} line={modelLine(t, table, bot, mates.get(bot.id))} back={() => setShown(null)} chat={() => chat(bot.id)} memory={first === bot.id + MEMORY_TAB} />;
   const n = (e: Eyes) => bots.filter((b) => eyes.get(b.id) === e).length;
   const groups: [string, string, string, Bot[]][] = [
     ['seat', t('bots.group.seat'), t('bots.group.seatNote'), bots.filter((b) => b.seat.kind !== 'none')],
@@ -159,25 +159,33 @@ function BotPage({ root, core, t, bot, sidecar, record, mate, eyes, table, line,
   const schedules = (useScheduleList() ?? []).filter((s) => s.run.teammate === bot.id);
   const [tab, setTab] = useState<'profile' | 'memory'>(memory ? 'memory' : 'profile');
   const [faceErr, setFaceErr] = useState('');
+  const [faceBusy, setFaceBusy] = useState(false);
   const faceInput = useRef<HTMLInputElement>(null);
   const pinned = line !== t('bots.model.follows', { agent: agentWord(bot) });
   const uploadFace = async (file: File | undefined) => {
-    if (!file) return;
+    if (!file || faceBusy) return;
     setFaceErr('');
+    setFaceBusy(true);
     try {
       await uploadBotFace(core, bot.id, file);
       await refreshTeam(core);
     } catch (e) {
       setFaceErr(rawError(e));
+    } finally {
+      setFaceBusy(false);
     }
   };
   const clearFace = async () => {
+    if (faceBusy) return;
     setFaceErr('');
+    setFaceBusy(true);
     try {
       await core.request({ op: 'bot_face_clear', id: bot.id });
       await refreshTeam(core);
     } catch (e) {
       setFaceErr(rawError(e));
+    } finally {
+      setFaceBusy(false);
     }
   };
   return (
@@ -191,11 +199,11 @@ function BotPage({ root, core, t, bot, sidecar, record, mate, eyes, table, line,
             <Face t={t} face={bot.face} name={bot.name} eyes={eyes} size={56} botId={bot.id} sidecar={sidecar} />
             <input ref={faceInput} type="file" hidden accept="image/png,image/jpeg,image/webp,image/heic,image/heif" aria-label={t('bots.face.upload')} onChange={(e) => (void uploadFace(e.target.files?.[0]), (e.target.value = ''))} />
             <div className="bot-face-acts">
-              <button type="button" className="btn" data-bot-face-upload onClick={() => faceInput.current?.click()}>
+              <button type="button" className="btn" data-bot-face-upload disabled={faceBusy} aria-busy={faceBusy || undefined} onClick={() => faceInput.current?.click()}>
                 {t('bots.face.upload')}
               </button>
               {sidecar && (
-                <button type="button" className="btn" data-bot-face-reset onClick={() => void clearFace()}>
+                <button type="button" className="btn" data-bot-face-reset disabled={faceBusy} aria-busy={faceBusy || undefined} onClick={() => void clearFace()}>
                   {t('bots.face.reset')}
                 </button>
               )}

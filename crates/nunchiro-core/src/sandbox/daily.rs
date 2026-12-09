@@ -8,9 +8,9 @@
 //! 3. An isolated per-runtime state directory `<home>/daily-agent-state/<runtime>`
 //! 4. Narrow core-owned runtime paths (`hook-journal`, per-run `agent-ended-<id>`, `artifacts/<id>`,
 //!    and a scoped temp dir under `daily-workspace/.tmp` or `daily-tmp/<id>`)
-//! 5. Narrow Codex runtime state (`sessions/`, `log/`, `tmp/`, `shell_snapshots/`, `history.jsonl`,
-//!    `models_cache.json`) inside the seat's own Codex config dir while keeping `config.toml` and
-//!    `hooks.json` read-only
+//! 5. Narrow Codex runtime state (`sessions/`, `log/`, `history.jsonl`, `models_cache.json`)
+//!    inside the seat's own Codex config dir while keeping `config.toml`, `hooks.json`,
+//!    `auth.json`, `tmp/`, and `shell_snapshots/` read-only
 //!
 //! `<home>/core.sock` permits Unix-socket connect only (never unlink, create, or bind).
 //! `<home>` itself (including `settings.json`, `extensions.json`, `extensions.key`, `grants.json`,

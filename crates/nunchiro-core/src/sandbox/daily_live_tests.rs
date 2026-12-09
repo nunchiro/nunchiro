@@ -314,6 +314,69 @@ fn live_seatbelt_codex_state_writes_allowed_config_and_hooks_denied() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn live_seatbelt_denies_codex_tmp_and_shell_snapshots_writes() {
+    if !super::super::seatbelt_available() {
+        return;
+    }
+    let root = scratch_live("codextmp");
+    let home = root.join("home");
+    let acct_a = home.join("accounts/codex/acct-a");
+    let fake_user = root.join("fake-user");
+    let user_codex = fake_user.join(".codex");
+    for codex_home in [&acct_a, &user_codex] {
+        fs::create_dir_all(codex_home.join("tmp/arg0-macos/x")).unwrap();
+        fs::create_dir_all(codex_home.join("shell_snapshots")).unwrap();
+    }
+
+    // Check both account-backed and own-config Codex seats.
+    let cases = [
+        ("acct", Some(acct_a.as_path()), acct_a.clone()),
+        ("own", None, user_codex.clone()),
+    ];
+    for (tag, account_dir, codex_home) in cases {
+        let mut spec = DailyLock::for_home(&home, AgentKind::Codex, None, account_dir, vec![]);
+        spec.user_home = Some(fake_user.clone());
+        let prof_id = format!("ctmp-{tag}");
+        let prof = profile_path(&home, &prof_id);
+
+        for target in [
+            codex_home.join("tmp/arg0-macos/x/git"),
+            codex_home.join("shell_snapshots/snap.sh"),
+        ] {
+            let mut cmd = wrap_daily_command(
+                &spec,
+                &prof,
+                "/bin/sh",
+                &["-c".into(), format!("echo bad > '{}'", target.display())],
+            )
+            .unwrap();
+            let out = cmd.current_dir(&spec.workspace).output().unwrap();
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                !out.status.success(),
+                "[{tag}] writing {} must fail with EPERM",
+                target.display()
+            );
+            assert!(
+                stderr.contains("Operation not permitted"),
+                "[{tag}] expected EPERM writing {}, got stderr: {stderr}",
+                target.display()
+            );
+            assert!(
+                !target.exists(),
+                "[{tag}] {} must not have been created",
+                target.display()
+            );
+        }
+
+        remove_daily_profile(&home, &prof_id);
+    }
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn live_seatbelt_denies_core_token_regex_anywhere() {
     if !super::super::seatbelt_available() {
         return;

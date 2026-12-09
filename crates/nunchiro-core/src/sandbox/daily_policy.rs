@@ -13,8 +13,8 @@ use std::{
 };
 
 /// Codex runtime state subdirectories allowed for writes inside the seat's own Codex home
-/// while keeping `config.toml`, `hooks.json`, and `auth.json` read-only.
-const CODEX_WRITABLE_STATE_DIRS: &[&str] = &["sessions", "log", "tmp", "shell_snapshots"];
+/// while keeping `config.toml`, `hooks.json`, `auth.json`, `tmp/`, and `shell_snapshots/` read-only.
+const CODEX_WRITABLE_STATE_DIRS: &[&str] = &["sessions", "log"];
 
 /// Codex runtime state files allowed for writes inside the seat's own Codex home.
 const CODEX_WRITABLE_STATE_FILES: &[&str] = &["history.jsonl", "models_cache.json"];
@@ -380,9 +380,10 @@ fn render_tail_denies(
     Ok(out)
 }
 
-/// Narrowly re-allows Codex runtime state writes (`sessions/`, `log/`, `tmp/`, `shell_snapshots/`,
-/// `history.jsonl`, `models_cache.json`) inside this seat's own Codex config directory after the
-/// broad config/account write denies, keeping `config.toml`, `hooks.json`, and `auth.json` read-only.
+/// Narrowly re-allows Codex runtime state writes (`sessions/`, `log/`, `history.jsonl`,
+/// `models_cache.json`) inside this seat's own Codex config directory after the broad
+/// config/account write denies, keeping `config.toml`, `hooks.json`, `auth.json`, `tmp/`,
+/// and `shell_snapshots/` read-only.
 fn render_codex_state_allows(
     spec: &DailyLock,
     user_homes: &BTreeSet<PathBuf>,

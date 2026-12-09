@@ -958,9 +958,10 @@ fn project_edit_diffs(params: &mut Value) {
     };
     for entry in content.iter_mut().filter(|c| c["type"] == "diff") {
         let bytes = |key: &str| entry[key].as_str().map_or(0, str::len);
-        let projected = json!({"type": "diff", "path": entry["path"].clone(),
-            "oldBytes": bytes("oldText"), "newBytes": bytes("newText")});
-        *entry = projected;
+        let (old, new) = (bytes("oldText"), bytes("newText"));
+        // Moved, not cloned: a path can be as long as the agent's line limit.
+        let path = entry.get_mut("path").map_or(Value::Null, Value::take);
+        *entry = json!({"type": "diff", "path": path, "oldBytes": old, "newBytes": new});
     }
 }
 

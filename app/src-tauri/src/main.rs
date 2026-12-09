@@ -1813,7 +1813,9 @@ fn main() {
             cli_install::cli_status,
             cli_install::cli_install,
             rc_update::rc_update_check, // G2: refused unless this build updates itself
+            rc_update::rc_update_details,
             rc_update::rc_update_install,
+            rc_update::update_auto_check,
             rc_update::update_source,      // ticket 1082
             window_chrome::window_buttons, // v25f-title-hidden
             startup_drawn,                 // ticket 549

@@ -6,15 +6,27 @@ import { useEffect, useState } from 'react';
 import { defineSetting, useFeatureSetting } from '../settings/useFeatureSetting';
 import { rawError } from '../errors';
 
+export type ReleaseInfo = { version: string; notes: string | null; url: string | null };
+
 export const rcUpdates = () => window.__NUNCHIRO__?.rcUpdates === true;
 
-async function call<R>(command: 'rc_update_check' | 'rc_update_install' | 'update_source', args?: Record<string, unknown>): Promise<R> {
+async function call<R>(
+  command: 'rc_update_check' | 'rc_update_details' | 'rc_update_install' | 'update_source' | 'update_auto_check',
+  args?: Record<string, unknown>,
+): Promise<R> {
   const { invoke } = await import('@tauri-apps/api/core');
   return invoke<R>(command, args);
 }
 
-/** The version or commit ready to install, or null. Rejects on a failure, which the shell has already logged. */
-export const checkForUpdate = () => call<string | null>('rc_update_check');
+/** The version or commit ready to install, or null. Automatic checks respect the daily cadence and off-switch. */
+export const checkForUpdate = () => call<string | null>('rc_update_check', { manual: false });
+
+/** Metadata (sanitized plain-text notes and verified release URL) for the ready release, or null. */
+export const releaseDetails = () => call<ReleaseInfo | null>('rc_update_details');
+
+/** Reads or updates the automatic update check setting; fails closed if the shell returns a non-boolean value. */
+export const autoCheck = (enabled?: boolean) =>
+  call<boolean | null>('update_auto_check', { enabled: enabled ?? null }).then((v) => v === true);
 
 /** The update folder now set; a string sets it first (empty turns the folder off). */
 export const updateSource = (folder?: string) => call<string>('update_source', { folder: folder ?? null });
@@ -24,9 +36,10 @@ const message = (e: unknown) => (rawError(e));
 // The window's update item, set by useRcUpdate: a version a check the user started found shows even if Later hid it.
 let showAgain: (version: string) => void = () => {};
 
-/** A check the user started: the newer version, or null. A found version shows in the status bar again; a failure rejects
- *  with the shell's error text, for the caller to show. */
-export const checkNow = () => checkForUpdate().then((v) => (v && showAgain(v), v), (e) => Promise.reject(message(e)));
+/** A check the user started: bypasses the daily cadence and off-switch. A found version shows in the status bar again;
+ *  a failure rejects with the shell's error text, for the caller to show. */
+export const checkNow = () =>
+  call<string | null>('rc_update_check', { manual: true }).then((v) => (v && showAgain(v), v), (e) => Promise.reject(message(e)));
 
 // Sessions working now, kept by the status bar, for the one question before an install.
 let working = 0;

@@ -7,6 +7,10 @@ declare module '../index' {
     'about.versionOf': true;
     'about.unknown': true;
     'about.updates.off': true;
+    'about.updates.auto': true;
+    'about.updates.autoDesc': true;
+    'about.updates.notes': true;
+    'about.updates.releaseLink': true;
     'about.copy': true;
     'about.copyLabel': true;
     'about.copied': true;
@@ -77,6 +81,10 @@ export const en = {
   'about.updates': 'Updates',
   'about.updates.desc': 'Check for a new build.',
   'about.updates.check': 'Check now',
+  'about.updates.auto': 'Automatic update checks',
+  'about.updates.autoDesc': 'Check GitHub Releases at most once a day. Turn off to check only when you click Check now.',
+  'about.updates.notes': 'Release notes',
+  'about.updates.releaseLink': 'View release on GitHub',
   // English only until the pre-release pass (owner 11-21).
   'about.updates.off': 'This build does not update itself: only the installed Nunchiro.app does. A test build keeps its own home and never updates.',
   'about.licences.row': 'Open source licences',
@@ -123,6 +131,10 @@ export const ko = {
   'about.updates': '업데이트',
   'about.updates.desc': '새 빌드를 확인합니다.',
   'about.updates.check': '지금 확인',
+  'about.updates.auto': '자동 업데이트 확인',
+  'about.updates.autoDesc': '하루에 최대 한 번 GitHub Releases를 확인합니다. 끄면 지금 확인을 눌렀을 때만 확인합니다.',
+  'about.updates.notes': '릴리스 노트',
+  'about.updates.releaseLink': 'GitHub에서 릴리스 보기',
   'about.licences.row': '오픈소스 라이선스',
   'about.licences.desc': 'Nunchiro에 가져온 코드와 데이터의 고지 {n}개.',
   'about.licences.view': '라이선스 보기',
@@ -168,6 +180,10 @@ export const ja = {
   'about.updates': 'アップデート',
   'about.updates.desc': '新しいビルドを確認します。',
   'about.updates.check': '今すぐ確認',
+  'about.updates.auto': '自動アップデート確認',
+  'about.updates.autoDesc': 'GitHub Releases を 1 日 1 回まで確認します。オフにすると、「今すぐ確認」をクリックしたときだけ確認します。',
+  'about.updates.notes': 'リリースノート',
+  'about.updates.releaseLink': 'GitHub でリリースを見る',
   'about.licences.row': 'オープンソースライセンス',
   'about.licences.desc': "Nunchiro に取り込んだコードとデータのライセンス表記 {n} 件。",
   'about.licences.view': 'ライセンスを表示',
@@ -213,6 +229,10 @@ export const zhHans = {
   'about.updates': '更新',
   'about.updates.desc': '检查新版本。',
   'about.updates.check': '立即检查',
+  'about.updates.auto': '自动检查更新',
+  'about.updates.autoDesc': '每天最多检查一次 GitHub Releases。关闭后仅在点击“立即检查”时检查。',
+  'about.updates.notes': '发行说明',
+  'about.updates.releaseLink': '在 GitHub 上查看版本',
   'about.licences.row': '开源许可证',
   'about.licences.desc': '引入 Nunchiro 的代码和数据的 {n} 条声明。',
   'about.licences.view': '查看许可证',
@@ -258,6 +278,10 @@ export const zhHant = {
   'about.updates': '更新',
   'about.updates.desc': '檢查新版本。',
   'about.updates.check': '立即檢查',
+  'about.updates.auto': '自動檢查更新',
+  'about.updates.autoDesc': '每天最多檢查一次 GitHub Releases。關閉後僅在點擊「立即檢查」時檢查。',
+  'about.updates.notes': '版本資訊',
+  'about.updates.releaseLink': '在 GitHub 上檢視版本',
   'about.licences.row': '開源授權',
   'about.licences.desc': '引入 Nunchiro 的程式碼與資料的 {n} 則聲明。',
   'about.licences.view': '檢視授權',
@@ -303,6 +327,10 @@ export const es = {
   'about.updates': 'Actualizaciones',
   'about.updates.desc': 'Busca una nueva compilación.',
   'about.updates.check': 'Buscar ahora',
+  'about.updates.auto': 'Búsqueda automática de actualizaciones',
+  'about.updates.autoDesc': 'Busca en GitHub Releases como máximo una vez al día. Desactívala para buscar solo al pulsar Buscar ahora.',
+  'about.updates.notes': 'Notas de la versión',
+  'about.updates.releaseLink': 'Ver versión en GitHub',
   'about.licences.row': 'Licencias de código abierto',
   'about.licences.desc': '{n} avisos de código y datos adaptados en Nunchiro.',
   'about.licences.view': 'Ver licencias',
@@ -348,6 +376,10 @@ export const fr = {
   'about.updates': 'Mises à jour',
   'about.updates.desc': 'Recherche une nouvelle version.',
   'about.updates.check': 'Vérifier',
+  'about.updates.auto': 'Vérification automatique des mises à jour',
+  'about.updates.autoDesc': 'Vérifie GitHub Releases au plus une fois par jour. Désactivez pour vérifier seulement en cliquant sur Vérifier.',
+  'about.updates.notes': 'Notes de version',
+  'about.updates.releaseLink': 'Voir la version sur GitHub',
   'about.licences.row': 'Licences open source',
   'about.licences.desc': '{n} mentions pour le code et les données adaptés dans Nunchiro.',
   'about.licences.view': 'Voir les licences',
@@ -393,6 +425,10 @@ export const pt = {
   'about.updates': 'Atualizações',
   'about.updates.desc': 'Procura uma nova build.',
   'about.updates.check': 'Verificar agora',
+  'about.updates.auto': 'Verificação automática de atualizações',
+  'about.updates.autoDesc': 'Verifica o GitHub Releases no máximo uma vez por dia. Desative para verificar só quando clicar em Verificar agora.',
+  'about.updates.notes': 'Notas da versão',
+  'about.updates.releaseLink': 'Ver versão no GitHub',
   'about.licences.row': 'Licenças de código aberto',
   'about.licences.desc': '{n} avisos de código e dados adaptados no Nunchiro.',
   'about.licences.view': 'Ver licenças',

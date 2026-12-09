@@ -9,17 +9,26 @@ import { PLAIN } from '../plainText';
 import { useEffect, useMemo, useState } from 'react';
 import type { PageContext } from './registry';
 import { registerSettingsPage } from './registry';
-import { Row, Sec, tilde, Why } from '../settings/shell/Row';
+import { Row, Sec, Switch, tilde, Why } from '../settings/shell/Row';
 import { PageSummary } from '../settings/shell/PageActions';
 import { ErrorDetails, plainError, rawError } from '../errors';
 import { copyText } from '../terminal/clipboard';
 import { inApp } from '../settings/lifetime/tauri';
 import { reveal } from '../files/open';
-import { checkForUpdate, checkNow, rcUpdates, updateSource, useInstall } from '../chrome/rcUpdate';
+import { openExternal } from '../sandbox/link';
+import { autoCheck, checkForUpdate, checkNow, rcUpdates, releaseDetails, type ReleaseInfo, updateSource, useInstall } from '../chrome/rcUpdate';
 
 type T = PageContext['t'];
 type Info = { app: string; core: string | null; macos: string | null; resources?: string | null };
 type Cli = { state: 'not_installed' | 'installed' | 'stale' | 'old_copy' | 'conflict'; link: string; target: string | null; current: string | null; path_hint: string | null };
+
+const RELEASE_TAG_PREFIX = 'https://github.com/nunchiro/nunchiro/releases/tag/v';
+function safeReleaseUrl(raw: string | null | undefined): string | null {
+  if (typeof raw !== 'string' || !raw.startsWith(RELEASE_TAG_PREFIX)) return null;
+  const tag = raw.slice(RELEASE_TAG_PREFIX.length);
+  if (!tag || !/^[0-9A-Za-z.-]+$/.test(tag) || tag.includes('..')) return null;
+  return raw;
+}
 
 /** The app shell's About commands; none outside the app. */
 async function call<R>(cmd: 'about_info' | 'cli_status' | 'cli_install'): Promise<R | null> {
@@ -88,30 +97,86 @@ function Version({ t }: { t: T }) {
   );
 }
 
-/** The update row (ticket 1082): the update folder, a check (the palette's "Check for updates" too), and a new build with
- *  Install and restart. Look v35 c S3-2: a build that does not update itself (the isolated test build, a dev build) shows
- *  the row with the button off and the reason, rather than no row. */
+/** The update controls: update folder, automatic check switch, sanitized release notes and link, manual check,
+ *  and Install and restart. Builds that do not update themselves show the row with the check button off and the reason. */
 function Updates({ t }: { t: T }) {
   const on = rcUpdates();
   const [none, setNone] = useState(false);
   const [error, setError] = useState('');
   const [found, setFound] = useState<string | null>(null);
+  const [details, setDetails] = useState<ReleaseInfo | null>(null);
+  const [auto, setAuto] = useState<boolean | null>(null);
+  const [autoBusy, setAutoBusy] = useState(false);
   const [folder, setFolder] = useState<string | null>(null); // null until the shell answers
   const [draft, setDraft] = useState('');
   const install = useInstall();
-  const check = () => void checkNow().then((v) => (setFound(v), setNone(!v), setError('')), setError);
+  const loadDetails = (v: string | null) => {
+    if (!v) return setDetails(null);
+    void releaseDetails().then(setDetails, () => setDetails(null));
+  };
+  const check = () =>
+    void checkNow().then(
+      (v) => {
+        setFound(v);
+        setNone(!v);
+        setError('');
+        loadDetails(v);
+      },
+      setError,
+    );
   useEffect(() => {
     if (!on) return;
-    void updateSource().then((f) => (setFolder(f), setDraft(f)), (e) => setError(rawError(e)));
-    void checkForUpdate().then(setFound, () => {});
+    let gone = false;
+    let unlisten: (() => void) | undefined;
+    void import('@tauri-apps/api/event').then(async ({ listen }) => {
+      const off = await listen<string>('rc-update', (e) => {
+        if (gone) return;
+        setFound(e.payload);
+        void releaseDetails().then((d) => !gone && setDetails(d), () => !gone && setDetails(null));
+      });
+      if (gone) off();
+      else unlisten = off;
+    });
+    void updateSource().then((f) => !gone && (setFolder(f), setDraft(f)), (e) => !gone && setError(rawError(e)));
+    void autoCheck().then(
+      (enabled) => !gone && setAuto(enabled),
+      (e) => !gone && (setAuto(false), setError(rawError(e))),
+    );
+    void checkForUpdate().then(
+      (v) => {
+        if (gone) return;
+        setFound(v);
+        if (v) void releaseDetails().then((d) => !gone && setDetails(d), () => !gone && setDetails(null));
+      },
+      () => {},
+    );
+    return () => {
+      gone = true;
+      unlisten?.();
+    };
   }, [on]);
   const save = () => {
     if (folder === null || draft.trim() === folder) return;
     void updateSource(draft).then(
-      (f) => (setFolder(f), setDraft(f), setFound(null), setNone(false), setError(''), f && check()),
+      (f) => (setFolder(f), setDraft(f), setFound(null), setDetails(null), setNone(false), setError(''), f && check()),
       (e) => setError(rawError(e)),
     );
   };
+  const toggleAuto = (next: boolean) => {
+    if (auto === null || autoBusy) return;
+    const prev = auto;
+    setAuto(next);
+    setAutoBusy(true);
+    void autoCheck(next)
+      .then(
+        (saved) => (setAuto(saved), setError('')),
+        (e) => (setAuto(prev), setError(rawError(e))),
+      )
+      .finally(() => setAutoBusy(false));
+  };
+  const release = found && details && details.version === found ? details : null;
+  const notes = release?.notes ?? null;
+  const releaseUrl = safeReleaseUrl(release?.url);
   const failed = install.error ? t('selfUpdate.failed', { error: plainError(t, install.error) }) : error && t('rc.update.checkFailed', { error: plainError(t, error) });
   const desc = failed ? (
     <>
@@ -130,41 +195,80 @@ function Updates({ t }: { t: T }) {
     t('about.updates.desc')
   );
   return (
-    <Row
-      setting="updates"
-      top={on}
-      label={t('about.updates')}
-      desc={desc}
-      why={!on && <Why id="why-updates" reason={t('about.updates.off')} />}
-      extra={
-        on && (
-          <label className="sds" style={{ display: 'grid', gap: 'var(--sp-4)' }}>
-            {t('selfUpdate.folderDesc')}
-            <input {...PLAIN} className="sinp mono" aria-label={t('selfUpdate.folder')} spellCheck={false} value={draft} disabled={folder === null} onChange={(e) => setDraft(e.target.value)} onBlur={save} onKeyDown={(e) => e.key === 'Enter' && save()} />
-          </label>
-        )
-      }
-      control={
-        found && install.ask ? (
-          <>
-            <button className="btn" onClick={() => install.install(true)}>
-              {t('selfUpdate.yes')}
+    <>
+      <Row
+        setting="updates"
+        top={on}
+        label={t('about.updates')}
+        desc={desc}
+        why={!on && <Why id="why-updates" reason={t('about.updates.off')} />}
+        extra={
+          on && (
+            <div style={{ display: 'grid', gap: 'var(--sp-8)' }}>
+              {(notes || releaseUrl) && (
+                <div className="sds" data-update-release style={{ display: 'grid', gap: 'var(--sp-4)' }}>
+                  {notes && (
+                    <>
+                      <strong>{t('about.updates.notes')}</strong>
+                      <div data-update-notes style={{ whiteSpace: 'pre-wrap' }}>
+                        {notes}
+                      </div>
+                    </>
+                  )}
+                  {releaseUrl && (
+                    <div>
+                      <a
+                        href={releaseUrl}
+                        data-update-link
+                        onClick={(e) => {
+                          e.preventDefault();
+                          void openExternal(releaseUrl);
+                        }}
+                      >
+                        {t('about.updates.releaseLink')}
+                      </a>
+                    </div>
+                  )}
+                </div>
+              )}
+              <label className="sds" style={{ display: 'grid', gap: 'var(--sp-4)' }}>
+                {t('selfUpdate.folderDesc')}
+                <input {...PLAIN} className="sinp mono" aria-label={t('selfUpdate.folder')} spellCheck={false} value={draft} disabled={folder === null} onChange={(e) => setDraft(e.target.value)} onBlur={save} onKeyDown={(e) => e.key === 'Enter' && save()} />
+              </label>
+            </div>
+          )
+        }
+        control={
+          found && install.ask ? (
+            <>
+              <button className="btn" onClick={() => install.install(true)}>
+                {t('selfUpdate.yes')}
+              </button>
+              <button className="btn" onClick={install.notNow}>
+                {t('rc.update.later')}
+              </button>
+            </>
+          ) : found ? (
+            <button className="btn" disabled={install.installing} aria-busy={install.installing || undefined} onClick={() => install.install()}>
+              {t('selfUpdate.install')}
             </button>
-            <button className="btn" onClick={install.notNow}>
-              {t('rc.update.later')}
+          ) : (
+            <button className="btn" disabled={!on} aria-describedby={on ? undefined : 'why-updates'} onClick={check}>
+              {t('about.updates.check')}
             </button>
-          </>
-        ) : found ? (
-          <button className="btn" disabled={install.installing} aria-busy={install.installing || undefined} onClick={() => install.install()}>
-            {t('selfUpdate.install')}
-          </button>
-        ) : (
-          <button className="btn" disabled={!on} aria-describedby={on ? undefined : 'why-updates'} onClick={check}>
-            {t('about.updates.check')}
-          </button>
-        )
-      }
-    />
+          )
+        }
+      />
+      {on && (
+        <Row
+          sub
+          setting="autoUpdateCheck"
+          label={t('about.updates.auto')}
+          desc={t('about.updates.autoDesc')}
+          control={<Switch checked={auto === true} disabled={auto === null || autoBusy} label={t('about.updates.auto')} setting="autoUpdateCheck" onChange={toggleAuto} />}
+        />
+      )}
+    </>
   );
 }
 

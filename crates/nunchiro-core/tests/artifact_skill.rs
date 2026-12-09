@@ -195,9 +195,58 @@ fn claude_settings(argv: &[String]) -> Value {
 /// (code.claude.com/docs/en/permissions, "Additional directories grant file access, not configuration": `.claude/`
 /// skills, commands, agents and settings; `CLAUDE.md`, `CLAUDE.local.md`), at any depth and in any letter case, since
 /// macOS folders are case-insensitive.
+fn home_spellings(home: &Path) -> Vec<PathBuf> {
+    let mut spellings = vec![home.to_path_buf()];
+    if let Ok(canon) = fs::canonicalize(home)
+        && !spellings.contains(&canon)
+    {
+        spellings.push(canon);
+    }
+    if cfg!(target_os = "macos") {
+        let data_vol = Path::new("/System/Volumes/Data");
+        let data: Vec<_> = spellings
+            .iter()
+            .filter(|d| !d.starts_with(data_vol))
+            .map(|d| data_vol.join(d.strip_prefix("/").unwrap_or(d)))
+            .collect();
+        for d in data {
+            if !spellings.contains(&d) {
+                spellings.push(d);
+            }
+        }
+    }
+    spellings
+}
+
 fn permissions(folder: &Path) -> Value {
     let f = folder.display();
-    let deny: Vec<String> = [
+    let spellings = home_spellings(folder.parent().unwrap().parent().unwrap());
+    let edit_paths = [
+        "[tT][eE][aA][mM]/*/[mM][eE][mM][oO][rR][yY].[mM][dD]",
+        "team/*/MEMORY.md",
+        "[tT][eE][aA][mM]/*/[mM][eE][mM][oO][rR][yY]/**",
+        "team/*/memory/**",
+        "[tT][eE][aA][mM]/[uU][sS][eE][rR].[mM][dD]",
+        "team/USER.md",
+        "[mM][eE][mM][oO][rR][yY]-[sS][tT][aA][tT][eE]/**",
+        "memory-state/**",
+        // The search index of past conversations (read only through `nunchiro memory search`).
+        "[mM][eE][mM][oO][rR][yY]-[sS][eE][aA][rR][cC][hH]/**",
+        "memory-search/**",
+        // The plugin skills copy the core builds for new sessions.
+        "[pP][lL][uU][gG][iI][nN]-[sS][kK][iI][lL][lL][sS]/**",
+        "plugin-skills/**",
+        // Managed skills and staging state: modified only via owner-approved SkillDiff cards.
+        "[sS][kK][iI][lL][lL][sS]/**",
+        "skills/**",
+        "[sS][kK][iI][lL][lL]-[sS][tT][aA][tT][eE]/**",
+        "skill-state/**",
+    ];
+    let read_paths = [
+        "[mM][eE][mM][oO][rR][yY]-[sS][eE][aA][rR][cC][hH]/**",
+        "memory-search/**",
+    ];
+    let mut deny: Vec<String> = [
         "**/.claude/**",
         "**/.[cC][lL][aA][uU][dD][eE]/**",
         "**/CLAUDE.md",
@@ -207,48 +256,25 @@ fn permissions(folder: &Path) -> Value {
     ]
     .iter()
     .map(|p| format!("Edit(/{f}/{p})"))
-    // Every Claude seat is also denied the files only the core writes: the bots' memory (`<home>/artifacts/<id>`), each
-    // rule beside its any-case twin, and the plugin skills copy.
-    .chain(
-        [
-            "[tT][eE][aA][mM]/*/[mM][eE][mM][oO][rR][yY].[mM][dD]",
-            "team/*/MEMORY.md",
-            "[tT][eE][aA][mM]/*/[mM][eE][mM][oO][rR][yY]/**",
-            "team/*/memory/**",
-            "[tT][eE][aA][mM]/[uU][sS][eE][rR].[mM][dD]",
-            "team/USER.md",
-            "[mM][eE][mM][oO][rR][yY]-[sS][tT][aA][tT][eE]/**",
-            "memory-state/**",
-            // The search index of past conversations (read only through `nunchiro memory search`).
-            "[mM][eE][mM][oO][rR][yY]-[sS][eE][aA][rR][cC][hH]/**",
-            "memory-search/**",
-            // The plugin skills copy the core builds for new sessions.
-            "[pP][lL][uU][gG][iI][nN]-[sS][kK][iI][lL][lL][sS]/**",
-            "plugin-skills/**",
-        ]
-        .iter()
-        .map(|p| {
-            format!(
-                "Edit(/{}/{p})",
-                folder.parent().unwrap().parent().unwrap().display()
-            )
-        }),
-    )
-    // The search index is not read either: a seat reaches it only through `nunchiro memory search`.
-    .chain(
-        [
-            "[mM][eE][mM][oO][rR][yY]-[sS][eE][aA][rR][cC][hH]/**",
-            "memory-search/**",
-        ]
-        .iter()
-        .map(|p| {
-            format!(
-                "Read(/{}/{p})",
-                folder.parent().unwrap().parent().unwrap().display()
-            )
-        }),
-    )
     .collect();
+    // Every Claude seat is also denied the files only the core writes across every home spelling,
+    // each rule beside its any-case twin.
+    let mut seen = std::collections::BTreeSet::new();
+    for sp in spellings {
+        for p in edit_paths {
+            let rule = format!("Edit(/{}/{p})", sp.display());
+            if seen.insert(rule.clone()) {
+                deny.push(rule);
+            }
+        }
+        // The search index is not read either: a seat reaches it only through `nunchiro memory search`.
+        for p in read_paths {
+            let rule = format!("Read(/{}/{p})", sp.display());
+            if seen.insert(rule.clone()) {
+                deny.push(rule);
+            }
+        }
+    }
     json!({"allow": [format!("Edit(/{f}/**)")], "deny": deny})
 }
 
@@ -844,25 +870,25 @@ fn no_never_matches_warning_at_start() {
     let core = Core::new("nowarn", None, None);
     let (s, argv, _) = core.start(AgentKind::Claude, None, &[]);
     let permissions = claude_settings(&argv)["permissions"].clone();
-    // Under the home: the session's folder, and the bots' memory files every Claude seat is denied.
-    let folder = core
-        .folder(&s.id)
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .display()
-        .to_string();
+    // Under the home: the session's folder, and the core-owned files every Claude seat is denied across every home spelling.
+    let spellings: Vec<String> =
+        home_spellings(core.folder(&s.id).parent().unwrap().parent().unwrap())
+            .into_iter()
+            .map(|p| p.display().to_string())
+            .collect();
     for key in ["allow", "deny"] {
         let rules = permissions[key].as_array().unwrap();
         assert!(!rules.is_empty(), "{key}");
         for rule in rules {
             let rule = rule.as_str().unwrap();
             // Edit rules, and the deny of reading the search index of past conversations.
-            assert!(
+            let ok = spellings.iter().any(|folder| {
                 rule.starts_with(&format!("Edit(/{folder}/"))
-                    || key == "deny" && rule.starts_with(&format!("Read(/{folder}/")),
-                "{key} rule {rule} is not an Edit rule under //{folder}"
+                    || key == "deny" && rule.starts_with(&format!("Read(/{folder}/"))
+            });
+            assert!(
+                ok,
+                "{key} rule {rule} is not an Edit/Read rule under any home spelling {spellings:?}"
             );
         }
     }

@@ -22,6 +22,13 @@ const LINES_MAX: usize = 2 * INDEX_LINES;
 /// The running tidy's process group, so a stopping core ends it (cleared just before the reap: never a reused PID).
 static RUNNING: Mutex<Option<u32>> = Mutex::new(None);
 
+/// Registers or clears the child process group owned by night tidy or night skill drafting so shutdown kills it.
+pub(crate) fn set_running(pid: Option<u32>) {
+    if let Ok(mut r) = RUNNING.lock() {
+        *r = pid;
+    }
+}
+
 /// A tidy's new index for one bot, waiting for the owner's look.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -406,6 +413,7 @@ pub(crate) fn run(
 
 /// A bot a night's tidy is for: its id, its name, and whether it talked since the last tidy.
 type Due = (String, String, bool);
+type Plan = (Settings, Vec<Due>, Vec<Due>, bool);
 
 /// The bots a night's tidy is for: night tidy on for it, and it talked since the last one (one of its seats was active)
 /// or something waits for the owner's look.
@@ -413,11 +421,16 @@ fn plan(
     registry: &Mutex<crate::sessions::Sessions>,
     home: &Path,
     now_ms: u64,
-) -> Result<Option<(Settings, Vec<Due>)>, String> {
+) -> Result<Option<Plan>, String> {
     let sessions = registry
         .lock()
         .map_err(|_| "session registry unavailable")?;
     let settings: Settings = sessions.feature(MEMORY_KEY).unwrap_or_default();
+    let skills_night = crate::team::skills::night_enabled(
+        sessions
+            .feature::<serde_json::Value>(crate::team::skills::NIGHT_KEY)
+            .as_ref(),
+    );
     let Some(mut runs) = read_runs(home) else {
         drop(sessions);
         write_runs(
@@ -433,19 +446,23 @@ fn plan(
         return Ok(None);
     }
     let team = Team::open(home);
-    let bots: Vec<Due> = team
+    let all_bots: Vec<Due> = team
         .list()?
         .into_iter()
-        .filter(|t| settings.tidies(&t.id))
         .map(|t| {
             let talked = sessions.teammate_active_since(&t.id, runs.last_ms);
             (t.id, t.name, talked)
         })
         .collect();
+    let bots: Vec<Due> = all_bots
+        .iter()
+        .filter(|(id, _, _)| settings.tidies(id))
+        .cloned()
+        .collect();
     drop(sessions);
     runs.last_ms = now_ms;
     write_runs(home, &runs)?;
-    Ok(Some((settings, bots)))
+    Ok(Some((settings, bots, all_bots, skills_night)))
 }
 
 /// One night's pass: each bot's tidy off the lock, then the card. A stopping core ends it between bots.
@@ -456,7 +473,7 @@ pub(crate) fn night(
     bin: Option<&Path>,
     stopping: &AtomicBool,
 ) -> Result<(), String> {
-    let Some((settings, bots)) = plan(registry, home, now_ms)? else {
+    let Some((settings, bots, all_bots, skills_night)) = plan(registry, home, now_ms)? else {
         return Ok(());
     };
     let team = Team::open(home);
@@ -503,6 +520,20 @@ pub(crate) fn night(
         })
         .map(|(id, _, _)| id.clone())
         .collect();
+    if skills_night
+        && let Some(bin) = bin
+        && let Err(e) = crate::team::skills::night_draft(
+            registry,
+            home,
+            &team,
+            &all_bots,
+            bin,
+            &settings.model,
+            stopping,
+        )
+    {
+        eprintln!("night skill draft did not run: {e}");
+    }
     if waiting.is_empty() {
         return Ok(());
     }

@@ -45,7 +45,7 @@ mod home;
 mod launch;
 mod mac; // the Mac's line for heavy work
 mod machines;
-mod memory;
+pub(crate) mod memory;
 use send::retire_send;
 mod model_mode;
 mod observe;
@@ -1178,6 +1178,9 @@ impl Sessions {
             }
             Request::BotMemory { .. } => Err(memory::OWNER.into()),
             // An offer is a bot's ask for the owner's card; the owner needs none.
+            Request::SkillPropose { .. } | Request::SkillUndo { .. } => {
+                crate::team::skills::handle_owner(self, request)
+            }
             Request::BotOffer { .. } => {
                 Err("a bot is offered from a bot's session; the user makes one in the Bots view".into())
             }
@@ -1319,7 +1322,9 @@ impl Sessions {
             return Ok(());
         }
         self.finish_close(close_clock()); // V2-6d
-        self.expire_outbox(queue::now_ms()); // ticket 1002 lane 2
+        let tick_now = queue::now_ms();
+        self.expire_outbox(tick_now); // ticket 1002 lane 2
+        crate::team::skills::expire_cards(self, tick_now);
         self.loops_overdue(queue::now_ms()); // ticket 1003
         self.goal_stops(queue::now_ms()); // a goal run's stop time
         // w10 item 12: a start question the core answers is read again each second, output or not.

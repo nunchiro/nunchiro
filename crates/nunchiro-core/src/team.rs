@@ -1728,6 +1728,7 @@ mod chief;
 pub(crate) mod guide;
 mod memory;
 mod quote;
+pub mod skills;
 pub mod track;
 use quote::{quote, quote_cut, quote_text};
 pub mod turnover;

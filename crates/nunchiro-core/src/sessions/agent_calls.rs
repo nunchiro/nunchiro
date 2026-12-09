@@ -226,12 +226,12 @@ impl Sessions {
             | Request::ExitIfIdle { .. }
             | Request::ExitBlockers { .. } // ticket 1130 A-D3: the owner's update asks
             // Ticket 573: tokens are the owner's to make (the server refuses them first).
-            | Request::TokenCreate { .. }
-            | Request::TokenList
-            | Request::TokenRevoke { .. } => Err("operation not granted".into()),
-            // Needs 225: a session asks for its own session's account only, and never from another machine.
-            Request::CodexResetUse { account, .. }
-                if account.is_some() || self.grants.remote.contains(&caller.id) =>
+            | Request::TokenCreate { .. } | Request::TokenList | Request::TokenRevoke { .. }
+            | Request::SkillUndo { .. } => Err("operation not granted".into()),
+            // Needs 225 & managed skills: remote sessions never propose skills or use Codex resets; resets are own-account only.
+            Request::SkillPropose { .. } | Request::CodexResetUse { .. }
+                if matches!(request, Request::CodexResetUse { account: Some(_), .. })
+                    || self.grants.remote.contains(&caller.id) =>
             {
                 Err("operation not granted".into())
             }
@@ -1007,6 +1007,11 @@ impl Sessions {
         crate::machines::list_cached(self, Some(&caller.project))
     }
 
+    fn schedule_list_for(&self, caller: &crate::grants::Caller) -> Result<Reply, String> {
+        let place = self.schedule_reach(caller)?;
+        self.schedules_in(place.as_deref())
+            .map(|schedules| Reply::Schedules { schedules })
+    }
     pub(crate) fn handle_agent(
         &mut self,
         caller: &crate::grants::Caller,
@@ -1072,12 +1077,7 @@ impl Sessions {
                 return result;
             }
             // Ticket 993: only what the caller may read (`check_agent` refused every session that is no lead's seat).
-            Request::ScheduleList => {
-                let place = self.schedule_reach(caller)?;
-                return self
-                    .schedules_in(place.as_deref())
-                    .map(|schedules| Reply::Schedules { schedules });
-            }
+            Request::ScheduleList => return self.schedule_list_for(caller),
             Request::SchedulePropose {
                 who,
                 when,
@@ -1086,6 +1086,9 @@ impl Sessions {
             } => return self.schedule_propose(caller, who, when, task.clone(), *level),
             Request::ScheduleChange { id, change } => {
                 return self.schedule_change(caller, id, change);
+            }
+            Request::SkillPropose { .. } => {
+                return crate::team::skills::propose_from_agent(self, caller, &request);
             }
             _ if self.is_bot_seat_call(&request) => {
                 return self.handle_bot_seat_call(caller, &request);

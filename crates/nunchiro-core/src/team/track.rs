@@ -27,6 +27,44 @@ pub struct Row {
     pub dropped: u32,
     /// Fewer than `SAMPLE_MIN` tasks.
     pub small: bool,
+    /// Optional `(skill, hash8)` stamp when every task in this row ran under the same managed skill.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill: Option<(String, String)>,
+}
+
+/// One closed task's first-pass outcome stamped with `(skill, hash8)`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct SkillRun {
+    pub task: String,
+    pub skill: String,
+    pub hash8: String,
+    pub passed: bool,
+    pub closed_at: u64,
+}
+
+/// Closed tasks stamped with `skill`, ordered chronologically by close timestamp.
+pub fn skill_runs(tasks: &[Task], skill: &str) -> Vec<SkillRun> {
+    let mut out: Vec<SkillRun> = tasks
+        .iter()
+        .filter_map(|t| {
+            let closed = t.closed.as_ref()?;
+            if closed.how != "merged" {
+                return None;
+            }
+            let (_, h8) = t.skills.iter().find(|(s, _)| s == skill)?;
+            let passed = t.fixes == 0 && t.review.as_ref().is_some_and(|v| v.pass);
+            Some(SkillRun {
+                task: t.id.clone(),
+                skill: skill.into(),
+                hash8: h8.clone(),
+                passed,
+                closed_at: closed.at,
+            })
+        })
+        .collect();
+    out.sort_by_key(|r| (r.closed_at, r.task.clone()));
+    out
 }
 
 /// What one bot's work came to.

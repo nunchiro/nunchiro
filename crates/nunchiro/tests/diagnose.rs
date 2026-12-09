@@ -827,6 +827,7 @@ fn diagnose_features_drop_numbers() {
             "orch.close_guard",
             "orch.items",
             "life.reach",
+            "skills.night",
         ],
         "add a known id below when one ships"
     );

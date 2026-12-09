@@ -177,6 +177,11 @@ fn a_claude_seat_may_not_edit_the_memory_files_or_a_settled_soul() {
         // The approved plugin skills copy the core builds for new Claude sessions.
         format!("Edit(/{h}/plugin-skills/**)"),
         format!("Edit(/{h}/[pP][lL][uU][gG][iI][nN]-[sS][kK][iI][lL][lL][sS]/**)"),
+        // Managed skills and staging state: modified only via owner-approved SkillDiff cards.
+        format!("Edit(/{h}/skills/**)"),
+        format!("Edit(/{h}/[sS][kK][iI][lL][lL][sS]/**)"),
+        format!("Edit(/{h}/skill-state/**)"),
+        format!("Edit(/{h}/[sS][kK][iI][lL][lL]-[sS][tT][aA][tT][eE]/**)"),
         // A bot with no first chat: its SOUL is the owner's to edit, on the Bots page.
         format!("Edit(/{h}/team/{bot}/SOUL.md)"),
     ] {

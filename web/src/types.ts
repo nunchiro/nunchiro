@@ -78,7 +78,9 @@ export type OwnerAsk =
   // Ticket 1003: a card about one open loop (crates/nunchiro-core/src/loops.rs `Row`). `add`: the Home lead (`from`) asks
   // to keep `row` (nothing is kept before allow_once). `close`: it says the row is done (`why`). `overdue`: the core's own
   // card for a row past its due date; allow_once closes the row, deny keeps it open and dismisses the card.
-  | { type: 'loop'; change: 'add' | 'close' | 'overdue'; row: OpenLoop; from?: string; why?: string };
+  | { type: 'loop'; change: 'add' | 'close' | 'overdue'; row: OpenLoop; from?: string; why?: string }
+  // Managed skill diff proposal or measured-regression revert card (`team/skills.rs`).
+  | { type: 'skill_diff'; name: string; base?: string; next?: string; hunks: string[]; item?: string; outside?: boolean; revert?: boolean; staged?: string };
 
 /** Structured display line on an Outbox card (crates/nunchiro-core/src/outbox.rs `Line`). */
 export interface OutboxLine {

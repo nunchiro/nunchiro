@@ -585,14 +585,7 @@ pub(super) fn apply_close_step3(
             ReceiptBy::Seat,
         ));
     }
-    t.closed = Some(Closed {
-        at: req.now,
-        how: req.how.into(),
-    });
-    t.kind = t.kind.take().or_else(|| facts_in.kind.clone());
-    t.updated = req.now;
-    t.redact_text();
-    t.bump_seq();
+    finalize_closed_task(t, file, req, facts_in);
     let closed = t.clone();
     if let Some(to) = &facts_in.wake_to {
         stored.owed.push(OwedWake {
@@ -607,6 +600,27 @@ pub(super) fn apply_close_step3(
     }
     prune_unused_auto_drop(stored, file, &closed, req.how);
     Ok((closed, blockers, true))
+}
+
+fn finalize_closed_task(
+    t: &mut Task,
+    file: &Path,
+    req: &CloseRequest<'_>,
+    facts_in: &CloseStep2Facts,
+) {
+    t.closed = Some(Closed {
+        at: req.now,
+        how: req.how.into(),
+    });
+    if t.skills.is_empty()
+        && let Some(home) = file.parent()
+    {
+        t.skills = crate::team::skills::active_stamps(home);
+    }
+    t.kind = t.kind.take().or_else(|| facts_in.kind.clone());
+    t.updated = req.now;
+    t.redact_text();
+    t.bump_seq();
 }
 
 fn apply_pr_updates(t: &mut Task, pr_states: &BTreeMap<(String, u32), PrSeen>, now: u64) {

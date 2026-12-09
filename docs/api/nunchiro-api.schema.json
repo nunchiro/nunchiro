@@ -5579,6 +5579,23 @@
           ],
           "description": "Latest explicit outcome signal recorded by a seat (`task settle`; §3.1)."
         },
+        "skills": {
+          "description": "Managed skills active during this task's runs as `(skill_name, hash8)`.",
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "type": "array"
+          },
+          "type": "array"
+        },
         "staff_receipt": {
           "type": [
             "string",
@@ -8006,6 +8023,54 @@
             "bot_name",
             "from",
             "place"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A proposed diff (or measured-regression revert) for a managed skill's `SKILL.md` (`team/skills.rs`).\nNothing is written to the live skill until the owner approves on this card; apply enforces CAS on `base`.",
+          "properties": {
+            "base": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "hunks": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "item": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "next": {
+              "type": "string"
+            },
+            "outside": {
+              "type": "boolean"
+            },
+            "revert": {
+              "type": "boolean"
+            },
+            "staged": {
+              "type": "string"
+            },
+            "type": {
+              "const": "skill_diff",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "name",
+            "hunks"
           ],
           "type": "object"
         }
@@ -17244,6 +17309,52 @@
           "x-stability": "window"
         },
         {
+          "description": "Proposes a change (or new managed skill) to `<home>/skills/<name>/SKILL.md` (`nunchiro skill propose`).\nValidates frontmatter, size, diff size (<= 60 lines), secrets, and total always-loaded frontmatter (< 4000 B).\nWrites nothing to the live skill; enqueues an `OwnerAsk::SkillDiff` card for the owner's yes. Reply: `Text`.",
+          "properties": {
+            "content": {
+              "type": "string"
+            },
+            "item": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "op": {
+              "const": "skill_propose",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "name",
+            "content"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "Restores the latest saved backup of `<home>/skills/<name>/SKILL.md` (`nunchiro skill undo`).\nOwner-only: refused to sessions, outside tokens, remote forwarding, and paired browsers. Reply: `Text`.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "op": {
+              "const": "skill_undo",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "name"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
           "description": "A bot's seat offers the user a new bot for work it saw come back (`nunchiro bot offer`): `why` is what it\ncounted. Nothing is made: the user gets a card (`queue::OwnerAsk::Bot`) and only its yes makes the bot, in the\noffering bot's place. Refused to every caller that is no bot's seat.",
           "properties": {
             "job": {
@@ -18608,6 +18719,23 @@
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "skill": {
+          "description": "Optional `(skill, hash8)` stamp when every task in this row ran under the same managed skill.",
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "small": {
           "description": "Fewer than `SAMPLE_MIN` tasks.",

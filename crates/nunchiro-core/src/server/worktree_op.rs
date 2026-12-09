@@ -340,6 +340,7 @@ fn update_ledger_for_worktree(
                             .lock()
                             .map_err(|_| "session registry unavailable")?
                             .retire_merge_card(&id)?;
+                        crate::team::skills::check_all_regressions_off_lock(registry, &home);
                     }
                     Ok(w.project.clone())
                 }),

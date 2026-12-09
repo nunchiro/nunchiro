@@ -641,8 +641,8 @@ pub(crate) fn remote_from_owner(
             | Request::ScheduleRunNow { .. } // ticket 993
             | Request::SchedulePause { .. }
             | Request::SchedulePrecheck { .. } // ORCH-2 U4
-            | Request::SchedulePropose { .. }
-            | Request::ScheduleChange { .. }
+            | Request::SchedulePropose { .. } | Request::ScheduleChange { .. } // schedules stay local
+            | Request::SkillPropose { .. } | Request::SkillUndo { .. } // managed skills stay local
             | Request::BotOffer { .. } | Request::BotFaceSet { .. } | Request::BotFaceClear { .. } | Request::BotFaceUpload { .. } | Request::BotFaceGet { .. } | Request::BotFacePropose { .. } | Request::TriggerPropose { .. } // made on this Mac
             | Request::BotMemory { .. } // a bot's memory is this Mac's
             | Request::OutboxStage { .. } | Request::OutboxSpend { .. } // the Outbox is this Mac's

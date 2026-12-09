@@ -1,4 +1,4 @@
-/* V2-8e (DECISIONW): the Decisions widget body. Values from the approved mockup (frame-ko-d.html `.dw .dwi .dwh`). */
+/* Owner decisions queue widget body. */
 .dw {
   display: flex;
   flex-direction: column;
@@ -9,6 +9,46 @@
 .dw .dw-empty,
 .dw .dw-count {
   margin: 0;
-  color: var(--muted); /* ticket 1041: the R8 alias --g6 is --muted (inventory N142) */
+  color: var(--muted);
   font-size: var(--fs-12);
+}
+.sd-banner {
+  margin: 0 0 6px;
+  padding: 6px 8px;
+  border-radius: var(--r-6);
+  font-size: var(--fs-12);
+  font-weight: 500;
+}
+.sd-revert {
+  background: var(--stale-bg);
+  color: var(--stale);
+}
+.sd-outside {
+  background: var(--diff-del);
+  color: var(--bad-text);
+}
+.sd-diff {
+  margin: 6px 0;
+  padding: 8px;
+  border-radius: var(--r-6);
+  background: var(--tint-1);
+  font-family: var(--font-code);
+  font-size: var(--fs-12);
+  line-height: 1.4;
+  overflow-x: auto;
+  max-height: 260px;
+}
+.sd-line {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sd-hunk {
+  color: var(--muted);
+}
+.sd-add {
+  background: var(--diff-add);
+}
+.sd-del {
+  background: var(--diff-del);
 }

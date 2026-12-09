@@ -2155,7 +2155,8 @@ fn an_empty_patch_only_reads() {
     use std::os::unix::fs::MetadataExt;
     let home = scratch("liferead");
     let mut core = Sessions::open(&home).unwrap();
-    // No file: reading must not create one.
+    // Fresh install seeds browser.agent_default; remove the file to check that an empty patch creates nothing.
+    let _ = fs::remove_file(home.join("settings.json"));
     assert_eq!(
         settings(&mut core, LifetimePatch::default()).lifetime,
         Lifetime::KeepRunning
@@ -2199,6 +2200,7 @@ fn history_settings_refuse_unknown_keys_and_persist_before_deleting() {
     assert!(read.keep_history && !read.mask_history);
     crate::scrollback::save(&home, "s1", b"x", false).unwrap();
     // A refused write turns nothing off and deletes nothing.
+    let _ = fs::remove_file(home.join("settings.json"));
     fs::create_dir(home.join("settings.json")).unwrap();
     let off = LifetimePatch {
         keep_history: Some(false),
@@ -2220,6 +2222,7 @@ fn a_failed_settings_write_changes_nothing() {
     let home = scratch("lifefail");
     let mut core = Sessions::open(&home).unwrap();
     // A directory where the file goes makes the atomic rename fail.
+    let _ = fs::remove_file(home.join("settings.json"));
     fs::create_dir(home.join("settings.json")).unwrap();
     let err = core.handle(Request::QuitSettings {
         patch: LifetimePatch {
@@ -8438,11 +8441,19 @@ fn ext_settings(on: Option<&[&str]>) -> Settings {
     s
 }
 fn flag_strings(home: &Path, s: &Settings, kind: AgentKind) -> Vec<String> {
-    extension_flags(home, s, kind, false, Path::new("/p"))
-        .unwrap()
-        .into_iter()
-        .map(|o| o.into_string().unwrap())
-        .collect()
+    extension_flags(
+        home,
+        s,
+        kind,
+        false,
+        false,
+        Path::new("/p"),
+        Path::new("/p"),
+    )
+    .unwrap()
+    .into_iter()
+    .map(|o| o.into_string().unwrap())
+    .collect()
 }
 
 /// A plugin's approved skill reaches a Claude start, and never a locked Home seat (its hooks-free lock keeps the
@@ -8457,16 +8468,33 @@ fn a_plugin_skill_reaches_an_unlocked_claude_start_only() {
     );
     let s = ext_settings(None);
     let dirs = |locked: bool| {
-        extension_flags(&home, &s, AgentKind::Claude, locked, Path::new("/p"))
-            .unwrap()
-            .into_iter()
-            .map(|o| o.into_string().unwrap())
-            .filter(|f| f.contains("/plugin-skills/sk-"))
-            .count()
+        extension_flags(
+            &home,
+            &s,
+            AgentKind::Claude,
+            locked,
+            false,
+            Path::new("/p"),
+            Path::new("/p"),
+        )
+        .unwrap()
+        .into_iter()
+        .map(|o| o.into_string().unwrap())
+        .filter(|f| f.contains("/plugin-skills/sk-"))
+        .count()
     };
     assert_eq!(dirs(false), 1);
     assert_eq!(dirs(true), 0);
-    let codex = extension_flags(&home, &s, AgentKind::Codex, false, Path::new("/p")).unwrap();
+    let codex = extension_flags(
+        &home,
+        &s,
+        AgentKind::Codex,
+        false,
+        false,
+        Path::new("/p"),
+        Path::new("/p"),
+    )
+    .unwrap();
     assert!(
         !codex
             .iter()
@@ -8637,6 +8665,7 @@ fn extension_ops_refused_to_session_callers() {
             name: "evil".into(),
             command: vec!["sh".into()],
             project: None,
+            home_only: false,
         },
         Request::ExtensionsMcpRemove {
             name: "evil".into(),
@@ -8727,9 +8756,11 @@ fn any_working_reads_only() {
 fn keep_awake_setting_defaults_off_and_persists() {
     let home = scratch("cf5-setting");
     let mut core = Sessions::open(&home).unwrap();
+    let before = fs::read(home.join("settings.json")).unwrap();
     assert!(!settings(&mut core, LifetimePatch::default()).keep_awake);
-    assert!(
-        !home.join("settings.json").exists(),
+    assert_eq!(
+        fs::read(home.join("settings.json")).unwrap(),
+        before,
         "a read writes nothing"
     );
     let set = settings(

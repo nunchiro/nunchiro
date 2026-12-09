@@ -100,6 +100,9 @@ pub struct McpServer {
     /// An own server added for one project: only sessions of that project folder get it. Absent: every project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
+    /// An own server restricted to Home seats: project seats never mount it. Absent: false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub home_only: bool,
 }
 
 /// Who sent an extensions request; only the owner's window may.
@@ -314,6 +317,7 @@ fn from_json(agent: &str, servers: Option<&serde_json::Value>) -> Vec<McpServer>
                 env,
                 changed: false,
                 project: None,
+                home_only: false,
             }
         })
         .collect()
@@ -368,6 +372,7 @@ pub fn agent_servers(user_home: &Path) -> (Vec<McpServer>, Vec<TooLarge>) {
                 env,
                 changed: false,
                 project: None,
+                home_only: false,
             });
         }
     }
@@ -420,6 +425,10 @@ pub fn own_servers(home: &Path) -> Vec<McpServer> {
         s.project = raw
             .get(&s.name)
             .and_then(|v| v.get("project")?.as_str().map(String::from));
+        s.home_only = raw
+            .get(&s.name)
+            .and_then(|v| v.get("home_only")?.as_bool())
+            .unwrap_or(false);
         s.changed = key
             .as_deref()
             .zip(raw.get(&s.name))
@@ -429,13 +438,21 @@ pub fn own_servers(home: &Path) -> Vec<McpServer> {
     out
 }
 
-/// The seal over one own server; name, command, args and project all count, so a copied or edited entry fails.
-/// A global entry's seal is the older build's, unchanged, so that build still starts it; a one-project entry's adds the
-/// project, so that build's check fails it and never starts it everywhere.
-fn seal(key: &[u8], name: &str, command: &str, args: &[String], project: Option<&str>) -> String {
-    let msg = match project {
-        None => serde_json::to_vec(&("extensions.mcp", name, command, args)),
-        Some(p) => serde_json::to_vec(&("extensions.mcp", name, command, args, p)),
+#[derive(Clone, Copy)]
+enum SealScope<'a> {
+    Global,
+    Project(&'a str),
+    HomeOnly,
+}
+
+/// The seal over one own server; name, command, args and scope all count, so a copied or edited entry fails.
+/// A global or one-project entry's seal matches earlier builds unchanged, so those seals stay valid; a `home_only`
+/// entry seals a distinct boolean tag so an older build fails its check and never starts it everywhere.
+fn seal(key: &[u8], name: &str, command: &str, args: &[String], scope: SealScope<'_>) -> String {
+    let msg = match scope {
+        SealScope::Global => serde_json::to_vec(&("extensions.mcp", name, command, args)),
+        SealScope::Project(p) => serde_json::to_vec(&("extensions.mcp", name, command, args, p)),
+        SealScope::HomeOnly => serde_json::to_vec(&("extensions.mcp", name, command, args, true)),
     }
     .unwrap_or_default();
     crate::schedule::hmac(key, &msg)
@@ -443,7 +460,8 @@ fn seal(key: &[u8], name: &str, command: &str, args: &[String], project: Option<
         .map(|b| format!("{b:02x}"))
         .collect()
 }
-/// `(command, args, project)` when the entry's seal verifies. A `project` that is there but not text fails.
+/// `(command, args, project, home_only)` when the entry's seal verifies.
+/// A `project` that is not text, a `home_only` that is not a bool, or both set together fails closed.
 fn verified(key: &[u8], name: &str, v: &serde_json::Value) -> Option<Own> {
     let command = v.get("command")?.as_str()?.to_string();
     let args = v
@@ -456,12 +474,21 @@ fn verified(key: &[u8], name: &str, v: &serde_json::Value) -> Option<Own> {
         None => None,
         Some(p) => Some(p.as_str()?.to_string()),
     };
+    let home_only = match v.get("home_only") {
+        None => false,
+        Some(b) => b.as_bool()?,
+    };
+    let scope = match (project.as_deref(), home_only) {
+        (Some(_), true) => return None,
+        (Some(p), false) => SealScope::Project(p),
+        (None, true) => SealScope::HomeOnly,
+        (None, false) => SealScope::Global,
+    };
     let mac = v.get("seal")?.as_str()?;
-    (valid_name(name)
-        && crate::schedule::same(mac, &seal(key, name, &command, &args, project.as_deref())))
-    .then_some((command, args, project))
+    (valid_name(name) && crate::schedule::same(mac, &seal(key, name, &command, &args, scope)))
+        .then_some((command, args, project, home_only))
 }
-type Own = (String, Vec<String>, Option<String>);
+type Own = (String, Vec<String>, Option<String>, bool);
 /// The own servers a launch may pass: sealed by `mcp_add` and unchanged since.
 /// Same-user limit (security review MUST 1, accepted; docs/areas/settings.md): the key is a 0600 file in the same
 /// user's data folder (as `schedule.key`), and every agent runs as that user, so an agent can read or replace the key,
@@ -478,18 +505,62 @@ fn sealed(home: &Path) -> Vec<(String, Own)> {
         .filter_map(|(name, v)| verified(&key, &name, &v).map(|own| (name, own)))
         .collect()
 }
-/// The sealed own servers a session of `project` (its project folder, also for a worktree session) gets.
+
+/// The sealed own servers an unlocked session of `project` (including worktrees) gets.
+/// `home_only` servers are always skipped here so no unlocked seat can ever mount them.
 fn sealed_for(home: &Path, project: &Path) -> Vec<(String, String, Vec<String>)> {
     sealed(home)
         .into_iter()
-        .filter(|(_, (_, _, p))| p.as_deref().is_none_or(|p| Path::new(p) == project))
-        .map(|(name, (c, a, _))| (name, c, a))
+        .filter(|(_, (_, _, p, home_only))| {
+            !*home_only && p.as_deref().is_none_or(|p| Path::new(p) == project)
+        })
+        .map(|(name, (c, a, _, _))| (name, c, a))
         .collect()
 }
 
-/// Ticket 1002 lane 1: the names of the sealed own servers a launch passes (`claude_flags`).
+/// The verified `home_only` own servers; mounted only in locked Claude Home seats.
+fn sealed_home_only(home: &Path) -> Vec<(String, String, Vec<String>)> {
+    sealed(home)
+        .into_iter()
+        .filter(|(_, (_, _, p, home_only))| *home_only && p.is_none())
+        .map(|(name, (c, a, _, _))| (name, c, a))
+        .collect()
+}
+
+/// All verified sealed own server names.
 pub(crate) fn sealed_names(home: &Path) -> Vec<String> {
     sealed(home).into_iter().map(|(name, _)| name).collect()
+}
+
+/// Verified own server names that are not `home_only` (global and per-project servers).
+pub(crate) fn sealed_non_home_only_names(home: &Path) -> Vec<String> {
+    sealed(home)
+        .into_iter()
+        .filter(|(_, (_, _, _, home_only))| !*home_only)
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// Whether `server` is a verified `home_only` own server (fail closed; never creates a key file).
+pub fn is_verified_home_only_server(home: &Path, server: &str) -> bool {
+    if !valid_name(server) {
+        return false;
+    }
+    let Ok(raw) = own_raw(home) else {
+        return false;
+    };
+    let Some(entry) = raw.get(server) else {
+        return false;
+    };
+    let key_path = home.join(KEY_FILE);
+    if !std::fs::symlink_metadata(&key_path).is_ok_and(|m| m.is_file()) {
+        return false;
+    }
+    let Ok(key) = crate::schedule::key(&key_path) else {
+        return false;
+    };
+    verified(&key, server, entry)
+        .is_some_and(|(_, _, project, home_only)| home_only && project.is_none())
 }
 
 fn write_own(
@@ -517,6 +588,20 @@ pub fn mcp_add(
     command: &[String],
     project: Option<&Path>,
 ) -> Result<(), String> {
+    mcp_add_scoped(home, name, command, project, false)
+}
+
+/// Adds an own server scoped to `project`, to Home seats alone (`home_only`), or to every project (neither).
+pub fn mcp_add_scoped(
+    home: &Path,
+    name: &str,
+    command: &[String],
+    project: Option<&Path>,
+    home_only: bool,
+) -> Result<(), String> {
+    if home_only && project.is_some() {
+        return Err("a server cannot be both home-only and for one project".into());
+    }
     if !valid_name(name) {
         return Err("server name: letters, digits, - and _ only".into());
     }
@@ -544,23 +629,42 @@ pub fn mcp_add(
     if servers.len() >= MAX_ITEMS && !servers.contains_key(name) {
         return Err("too many servers".into());
     }
-    // One name is one server: added again for the same projects it is replaced, for other projects it is refused.
-    if let Some(was) = servers
-        .get(name)
-        .map(|v| v.get("project").and_then(|p| p.as_str()))
-        && was != project
-    {
-        return Err(format!(
-            "a server named {name} is already added for {}; remove it first or pick another name",
-            was.unwrap_or("all projects")
-        ));
+    // One name is one server: added again with the same scope it is replaced, with another scope it is refused.
+    if let Some(existing) = servers.get(name) {
+        let was_project = existing.get("project").and_then(|p| p.as_str());
+        let was_home = existing
+            .get("home_only")
+            .and_then(|b| b.as_bool())
+            .unwrap_or(false);
+        let malformed = existing.get("project").is_some_and(|p| !p.is_string())
+            || existing.get("home_only").is_some_and(|b| !b.is_boolean())
+            || (was_project.is_some() && was_home);
+        if malformed || was_project != project || was_home != home_only {
+            let scope = match (malformed, was_home, was_project) {
+                (true, _, _) => "an invalid scope",
+                (false, true, _) => "Home only",
+                (false, false, Some(p)) => p,
+                (false, false, None) => "all projects",
+            };
+            return Err(format!(
+                "a server named {name} is already added for {scope}; remove it first or pick another name"
+            ));
+        }
     }
     let key = crate::schedule::key(&home.join(KEY_FILE))?;
     let args = command[1..].to_vec();
-    let mac = seal(&key, name, &command[0], &args, project);
+    let scope = match (project, home_only) {
+        (Some(p), false) => SealScope::Project(p),
+        (None, true) => SealScope::HomeOnly,
+        _ => SealScope::Global,
+    };
+    let mac = seal(&key, name, &command[0], &args, scope);
     let mut entry = serde_json::json!({ "command": command[0], "args": args, "seal": mac });
     if let Some(p) = project {
         entry["project"] = p.into();
+    }
+    if home_only {
+        entry["home_only"] = true.into();
     }
     servers.insert(name.into(), entry);
     write_own(home, servers)
@@ -1111,7 +1215,8 @@ pub fn handle(
             name,
             command,
             project,
-        } => mcp_add(home, &name, &command, project.as_deref())?,
+            home_only,
+        } => mcp_add_scoped(home, &name, &command, project.as_deref(), home_only)?,
         Request::ExtensionsMcpRemove { name } => mcp_remove(home, &name)?,
         Request::ExtensionsSkillNew {
             name,
@@ -1155,7 +1260,15 @@ pub fn claude_flags(home: &Path, enabled: &[String], project: &Path) -> Vec<OsSt
         out.push("--plugin-dir".into());
         out.push(dir(home).join(&name).into_os_string());
     }
-    let servers: serde_json::Map<String, serde_json::Value> = sealed_for(home, project)
+    if let Some(flag) = claude_mcp_config_flag(sealed_for(home, project)) {
+        out.push(flag);
+    }
+    out
+}
+
+/// Formats verified own servers as a single inline `--mcp-config={...}` argument (the `=` form ends at its own value).
+fn claude_mcp_config_flag(servers: Vec<(String, String, Vec<String>)>) -> Option<OsString> {
+    let map: serde_json::Map<String, serde_json::Value> = servers
         .into_iter()
         .map(|(name, command, args)| {
             (
@@ -1164,18 +1277,20 @@ pub fn claude_flags(home: &Path, enabled: &[String], project: &Path) -> Vec<OsSt
             )
         })
         .collect();
-    // `--mcp-config` takes several values (`<configs...>`); the one-word `=` form ends at its own value, so the
-    // user's prompt after it is never read as a config (checked on claude 2.1.x: `--mcp-config=/x p` reads only /x).
-    if !servers.is_empty() {
-        out.push(
-            format!(
-                "--mcp-config={}",
-                serde_json::json!({ "mcpServers": servers })
-            )
-            .into(),
-        );
+    if map.is_empty() {
+        return None;
     }
-    out
+    Some(OsString::from(format!(
+        "--mcp-config={}",
+        serde_json::json!({ "mcpServers": map })
+    )))
+}
+
+/// Inline `--mcp-config` containing only verified `home_only` own servers, or empty when none exist.
+pub fn claude_home_only_mcp_flags(home: &Path) -> Vec<OsString> {
+    claude_mcp_config_flag(sealed_home_only(home))
+        .into_iter()
+        .collect()
 }
 
 /// Codex: each sealed own server for `project` as `-c mcp_servers.<name>.command=…` and `.args=[…]`.
@@ -1231,5 +1346,7 @@ pub fn default_on(enabled: &[String]) -> bool {
     enabled.iter().any(|e| e == DEFAULT_ID)
 }
 
+#[cfg(test)]
+mod home_only_tests;
 #[cfg(test)]
 mod tests;

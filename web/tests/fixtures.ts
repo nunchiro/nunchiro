@@ -158,7 +158,7 @@ export class Core {
     fs.writeFileSync(path.join(this.home, 'bin/claude'), FAKE_CLAUDE, { mode: 0o700 });
     // Ticket 1002: the Home lead's brief presets count as added, so a spec's schedule list holds only its own; a spec
     // of the presets removes the key before the core starts.
-    fs.writeFileSync(path.join(this.home, 'settings.json'), JSON.stringify({ worktrees_dir: path.join(this.home, 'wt'), features: { 'home.brief_presets': true } }));
+    fs.writeFileSync(path.join(this.home, 'settings.json'), JSON.stringify({ worktrees_dir: path.join(this.home, 'wt'), features: { 'home.brief_presets': true, 'browser.agent_default': 'sealed' } }));
     fs.mkdirSync(path.join(this.home, 'sentinel-home'));
     const env: NodeJS.ProcessEnv = {};
     for (const [k, v] of Object.entries(process.env)) if (!/^(HERDR_|CLAUDE|CODEX_|AI_AGENT|ANTHROPIC_|NUNCHIRO_|EDITOR$|VISUAL$|ZDOTDIR$)/.test(k)) env[k] = v;

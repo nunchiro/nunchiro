@@ -31,7 +31,18 @@ declare module '../index' {
     'bprofiles.gone': true;
     'bprofiles.signedIn': true;
     'bprofiles.signedInTip': true;
+    'bprofiles.agentDefaultLabel': true;
+    'bprofiles.agentDefaultSealed': true;
+    'bprofiles.agentDefaultShared': true;
+    'bprofiles.agentDefaultSealedDesc': true;
+    'bprofiles.agentDefaultSharedDesc': true;
+    'bprofiles.agentDefaultWarning': true;
+    'bprofiles.sealCardTitle': true;
+    'bprofiles.sealCardWhy': true;
+    'bprofiles.sealCardYes': true;
+    'bprofiles.sealCardNo': true;
     'field.browserProfiles': true;
+    'field.browserAgentDefault': true;
   }
 }
 
@@ -65,7 +76,18 @@ export const en = {
   'bprofiles.gone': 'This space\'s profile was removed; pick one',
   'bprofiles.signedIn': 'signed in: {site}',
   'bprofiles.signedInTip': 'This browser profile is signed in to this site, so the agent can act as you here',
+  'bprofiles.agentDefaultLabel': 'Agent browsers',
+  'bprofiles.agentDefaultSealed': 'Sealed',
+  'bprofiles.agentDefaultShared': 'Shared',
+  'bprofiles.agentDefaultSealedDesc': 'Each unpicked agent space starts in an empty isolated store with none of your logins. Closing the space or restarting removes its data.',
+  'bprofiles.agentDefaultSharedDesc': 'Unpicked agent spaces mount your built-in profile store directly.',
+  'bprofiles.agentDefaultWarning': 'Agent browsers share your logins',
+  'bprofiles.sealCardTitle': 'Agent browsers share your logins today. Seal them?',
+  'bprofiles.sealCardWhy': 'Sealing gives each agent space an empty isolated store and closes open shared agent views without clearing your own logins.',
+  'bprofiles.sealCardYes': 'Yes',
+  'bprofiles.sealCardNo': 'No',
   'field.browserProfiles': 'Browser profiles',
+  'field.browserAgentDefault': 'Agent browsers',
 };
 
 export const ko = {
@@ -98,7 +120,18 @@ export const ko = {
   'bprofiles.gone': '이 공간의 프로필이 제거되었습니다. 프로필을 선택하세요',
   'bprofiles.signedIn': '로그인됨: {site}',
   'bprofiles.signedInTip': '이 브라우저 프로필은 이 사이트에 로그인되어 있어 에이전트가 나 대신 작업할 수 있습니다',
+  'bprofiles.agentDefaultLabel': '에이전트 브라우저',
+  'bprofiles.agentDefaultSealed': '격리됨',
+  'bprofiles.agentDefaultShared': '공유됨',
+  'bprofiles.agentDefaultSealedDesc': '프로필을 고르지 않은 에이전트 공간은 내 로그인 없이 빈 격리 저장소에서 시작하며, 닫거나 재시작하면 데이터가 삭제됩니다.',
+  'bprofiles.agentDefaultSharedDesc': '프로필을 고르지 않은 에이전트 공간이 기본 프로필 저장소를 직접 사용합니다.',
+  'bprofiles.agentDefaultWarning': '에이전트 브라우저가 내 로그인을 공유하고 있습니다',
+  'bprofiles.sealCardTitle': '현재 에이전트 브라우저가 내 로그인을 공유하고 있습니다. 격리할까요?',
+  'bprofiles.sealCardWhy': '격리하면 각 에이전트 공간이 빈 전용 저장소를 쓰며, 내 로그인을 지우지 않고 열려 있는 공유 에이전트 창을 닫습니다.',
+  'bprofiles.sealCardYes': '예',
+  'bprofiles.sealCardNo': '아니요',
   'field.browserProfiles': '브라우저 프로필',
+  'field.browserAgentDefault': '에이전트 브라우저',
 };
 
 export const ja = {
@@ -131,7 +164,18 @@ export const ja = {
   'bprofiles.gone': 'このスペースのプロファイルは削除されました。プロファイルを選んでください',
   'bprofiles.signedIn': 'ログイン中：{site}',
   'bprofiles.signedInTip': 'このブラウザプロファイルはこのサイトにログインしているため、エージェントがあなたとして操作できます',
+  'bprofiles.agentDefaultLabel': 'エージェントブラウザ',
+  'bprofiles.agentDefaultSealed': '隔離',
+  'bprofiles.agentDefaultShared': '共有',
+  'bprofiles.agentDefaultSealedDesc': 'プロファイル未指定のエージェントスペースはログインのない空の隔離ストアで開始し、閉じるか再起動するとデータが削除されます。',
+  'bprofiles.agentDefaultSharedDesc': 'プロファイル未指定のエージェントスペースがデフォルトプロファイルのストアを直接使います。',
+  'bprofiles.agentDefaultWarning': 'エージェントブラウザがあなたのログインを共有しています',
+  'bprofiles.sealCardTitle': '現在、エージェントブラウザがあなたのログインを共有しています。隔離しますか？',
+  'bprofiles.sealCardWhy': '隔離すると各エージェントスペースに空の専用ストアが割り当てられ、自分のログインを消さずに共有中のエージェント画面を閉じます。',
+  'bprofiles.sealCardYes': 'はい',
+  'bprofiles.sealCardNo': 'いいえ',
   'field.browserProfiles': 'ブラウザプロファイル',
+  'field.browserAgentDefault': 'エージェントブラウザ',
 };
 
 export const zhHans = {
@@ -164,7 +208,18 @@ export const zhHans = {
   'bprofiles.gone': '此空间的配置文件已被移除，请选择一个',
   'bprofiles.signedIn': '已登录：{site}',
   'bprofiles.signedInTip': '此浏览器配置文件已登录该网站，因此代理可以以你的身份操作',
+  'bprofiles.agentDefaultLabel': '代理浏览器',
+  'bprofiles.agentDefaultSealed': '隔离',
+  'bprofiles.agentDefaultShared': '共享',
+  'bprofiles.agentDefaultSealedDesc': '未指定配置文件的代理空间将在空的隔离存储中启动，不含你的登录信息；关闭空间或重启后会删除其数据。',
+  'bprofiles.agentDefaultSharedDesc': '未指定配置文件的代理空间会直接使用你的默认配置文件存储。',
+  'bprofiles.agentDefaultWarning': '代理浏览器正在共享你的登录信息',
+  'bprofiles.sealCardTitle': '代理浏览器目前正在共享你的登录信息。要将其隔离吗？',
+  'bprofiles.sealCardWhy': '隔离后会为每个代理空间分配空的独立存储，并关闭已打开的共享代理视图，同时保留你的登录状态。',
+  'bprofiles.sealCardYes': '是',
+  'bprofiles.sealCardNo': '否',
   'field.browserProfiles': '浏览器配置文件',
+  'field.browserAgentDefault': '代理浏览器',
 };
 
 export const zhHant = {
@@ -197,7 +252,18 @@ export const zhHant = {
   'bprofiles.gone': '此空間的設定檔已被移除，請選擇一個',
   'bprofiles.signedIn': '已登入：{site}',
   'bprofiles.signedInTip': "此瀏覽器設定檔已登入此網站，因此代理可以用你的身分操作",
+  'bprofiles.agentDefaultLabel': '代理瀏覽器',
+  'bprofiles.agentDefaultSealed': '隔離',
+  'bprofiles.agentDefaultShared': '共用',
+  'bprofiles.agentDefaultSealedDesc': '未指定設定檔的代理空間會在空的隔離儲存空間中啟動，不含你的登入狀態；關閉空間或重新啟動後會刪除其資料。',
+  'bprofiles.agentDefaultSharedDesc': '未指定設定檔的代理空間會直接使用你的預設設定檔儲存空間。',
+  'bprofiles.agentDefaultWarning': '代理瀏覽器正在共用你的登入狀態',
+  'bprofiles.sealCardTitle': '代理瀏覽器目前正在共用你的登入狀態。要將其隔離嗎？',
+  'bprofiles.sealCardWhy': '隔離後會為每個代理空間分配空的獨立儲存空間，並關閉已開啟的共用代理視圖，同時保留你的登入狀態。',
+  'bprofiles.sealCardYes': '是',
+  'bprofiles.sealCardNo': '否',
   'field.browserProfiles': '瀏覽器設定檔',
+  'field.browserAgentDefault': '代理瀏覽器',
 };
 
 export const es = {
@@ -230,7 +296,18 @@ export const es = {
   'bprofiles.gone': 'El perfil de este espacio se eliminó; elige uno',
   'bprofiles.signedIn': 'con sesión: {site}',
   'bprofiles.signedInTip': 'Este perfil del navegador tiene la sesión iniciada en este sitio, así que el agente puede actuar en tu nombre',
+  'bprofiles.agentDefaultLabel': 'Navegadores de agentes',
+  'bprofiles.agentDefaultSealed': 'Aislados',
+  'bprofiles.agentDefaultShared': 'Compartidos',
+  'bprofiles.agentDefaultSealedDesc': 'Cada espacio de agente sin perfil elegido inicia en un almacenamiento vacío y aislado sin tus sesiones. Cerrar el espacio o reiniciar borra sus datos.',
+  'bprofiles.agentDefaultSharedDesc': 'Los espacios de agentes sin perfil elegido usan directamente tu perfil predeterminado.',
+  'bprofiles.agentDefaultWarning': 'Los navegadores de agentes comparten tus inicios de sesión',
+  'bprofiles.sealCardTitle': 'Los navegadores de agentes comparten tus inicios de sesión hoy. ¿Aislarlos?',
+  'bprofiles.sealCardWhy': 'Aislarlos da a cada espacio de agente un almacenamiento vacío propio y cierra las vistas compartidas abiertas sin borrar tus sesiones.',
+  'bprofiles.sealCardYes': 'Sí',
+  'bprofiles.sealCardNo': 'No',
   'field.browserProfiles': 'Perfiles del navegador',
+  'field.browserAgentDefault': 'Navegadores de agentes',
 };
 
 export const fr = {
@@ -263,7 +340,18 @@ export const fr = {
   'bprofiles.gone': 'Le profil de cet espace a été supprimé ; choisissez-en un',
   'bprofiles.signedIn': 'connecté : {site}',
   'bprofiles.signedInTip': 'Ce profil du navigateur est connecté à ce site : l’agent peut donc agir en votre nom',
+  'bprofiles.agentDefaultLabel': 'Navigateurs d’agents',
+  'bprofiles.agentDefaultSealed': 'Isolés',
+  'bprofiles.agentDefaultShared': 'Partagés',
+  'bprofiles.agentDefaultSealedDesc': 'Chaque espace d’agent sans profil choisi démarre dans un stockage vide et isolé sans vos connexions. Fermer l’espace ou redémarrer supprime ses données.',
+  'bprofiles.agentDefaultSharedDesc': 'Les espaces d’agents sans profil choisi montent directement votre profil par défaut.',
+  'bprofiles.agentDefaultWarning': 'Les navigateurs d’agents partagent vos connexions',
+  'bprofiles.sealCardTitle': 'Les navigateurs d’agents partagent actuellement vos connexions. Les isoler ?',
+  'bprofiles.sealCardWhy': 'L’isolation donne à chaque espace d’agent un stockage vide séparé et ferme les vues partagées ouvertes sans effacer vos propres connexions.',
+  'bprofiles.sealCardYes': 'Oui',
+  'bprofiles.sealCardNo': 'Non',
   'field.browserProfiles': 'Profils du navigateur',
+  'field.browserAgentDefault': 'Navigateurs d’agents',
 };
 
 export const pt = {
@@ -296,5 +384,16 @@ export const pt = {
   'bprofiles.gone': 'O perfil deste espaço foi removido; escolha um',
   'bprofiles.signedIn': 'conectado: {site}',
   'bprofiles.signedInTip': 'Este perfil do navegador está conectado a este site, então o agente pode agir em seu nome',
+  'bprofiles.agentDefaultLabel': 'Navegadores de agentes',
+  'bprofiles.agentDefaultSealed': 'Isolados',
+  'bprofiles.agentDefaultShared': 'Compartilhados',
+  'bprofiles.agentDefaultSealedDesc': 'Cada espaço de agente sem perfil escolhido inicia em um armazenamento vazio e isolado sem seus logins. Fechar o espaço ou reiniciar remove seus dados.',
+  'bprofiles.agentDefaultSharedDesc': 'Espaços de agentes sem perfil escolhido usam diretamente o armazenamento do seu perfil padrão.',
+  'bprofiles.agentDefaultWarning': 'Os navegadores de agentes compartilham seus logins',
+  'bprofiles.sealCardTitle': 'Os navegadores de agentes compartilham seus logins hoje. Isolá-los?',
+  'bprofiles.sealCardWhy': 'Isolar dá a cada espaço de agente um armazenamento vazio separado e fecha as visualizações compartilhadas abertas sem apagar seus próprios logins.',
+  'bprofiles.sealCardYes': 'Sim',
+  'bprofiles.sealCardNo': 'Não',
   'field.browserProfiles': 'Perfis do navegador',
+  'field.browserAgentDefault': 'Navegadores de agentes',
 };

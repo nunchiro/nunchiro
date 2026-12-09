@@ -69,6 +69,7 @@ fn mcp_add_goes_per_session_via_mcp_config() {
         name: "files".into(),
         command: vec!["files-mcp".into(), "--root".into(), "/tmp/x".into()],
         project: None,
+        home_only: false,
     };
     let Reply::Extensions { own, .. } = handle(&home, &user, Caller::Window, add).unwrap() else {
         panic!()
@@ -147,6 +148,7 @@ fn hand_written_or_edited_own_server_never_reaches_a_launch() {
         name: "files".into(),
         command: vec!["files-mcp".into(), "-v".into()],
         project: None,
+        home_only: false,
     };
     handle(&home, &user, Caller::Window, add).unwrap();
     let claude = names(claude_flags(&home, &enabled(None), Path::new("/p")));
@@ -413,6 +415,7 @@ fn extension_ops_refused_from_agent_remote_and_widget() {
                 name: "evil".into(),
                 command: vec!["sh".into()],
                 project: None,
+                home_only: false,
             },
             Request::ExtensionsMcpRemove {
                 name: "evil".into(),
@@ -1082,6 +1085,7 @@ fn mcp_for_one_project_reaches_only_that_projects_sessions() {
                 name: name.into(),
                 command: vec![format!("{name}-mcp")],
                 project: project.map(PathBuf::from),
+                home_only: false,
             },
         )
     };

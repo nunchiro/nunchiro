@@ -1798,9 +1798,10 @@ fn main() {
             browser::browser_take, // ticket 997 L7
             browser::browser_popup_clear,
             browser::browser_forget,
-            browser::browser_profiles, // ticket 264
+            browser::browser_profiles,
             browser::browser_profile_clear,
             browser::browser_profile_remove,
+            browser::browser_close_legacy_agent_views,
             browser::browser_signed_in,
             browser::browser_annotate,   // V2.5-22
             browser::keys::browser_keys, // ticket 535
@@ -1813,7 +1814,9 @@ fn main() {
             cli_install::cli_status,
             cli_install::cli_install,
             rc_update::rc_update_check, // G2: refused unless this build updates itself
+            rc_update::rc_update_details,
             rc_update::rc_update_install,
+            rc_update::update_auto_check,
             rc_update::update_source,      // ticket 1082
             window_chrome::window_buttons, // v25f-title-hidden
             startup_drawn,                 // ticket 549

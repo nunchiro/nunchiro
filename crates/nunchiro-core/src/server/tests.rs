@@ -385,6 +385,8 @@ fn window_answer_on_outbox_card_is_refused_even_for_verified_relay() {
                 new_domains: vec!["b.co".into()],
                 from: "Chief".into(),
                 yes_at: None,
+                lines: vec![],
+                effect: None,
             },
         )
         .unwrap();

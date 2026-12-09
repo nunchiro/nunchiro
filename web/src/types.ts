@@ -35,6 +35,7 @@ export type OwnerAsk =
   | { type: 'approval'; subject: 'widget' | 'source'; name: string; level: 'read' | 'act'; hash: string }
   | { type: 'permission_answers'; project: string }
   | { type: 'lead_accounts' } // owner 2026-11-25: "Leads may use any of my accounts", asked by a session
+  | { type: 'seal_agent_browser' }
   // Ticket 259: a new worktree's repo setup script (`orca.yaml`) waits for approval in the setup sheet.
   | { type: 'setup'; path: string; hash: string }
   // Needs 225: an agent's ask to use one Codex reset ticket; `folder` null is "Your own". Allow or Deny, window only.
@@ -71,11 +72,27 @@ export type OwnerAsk =
   | { type: 'schedule'; change: 'add' | 'pause' | 'resume' | 'remove' | 'failed' | 'trigger'; id?: string; reason?: string; run: { kind: string; project: string; label: string; task?: string; teammate?: string; level?: 'light' | 'standard' | 'deep' }; when: { at: string; daily: boolean; days?: number[] }; place: string; line: string }
   // Ticket 1002 lane 2: the Home lead (`from`) stages one outward tool call (`tool`, every `args` key shown on the card).
   // allow_once starts its 10 s undo (`yes_at`, ms); deny then is Undo, before it Discard; choose 1 opens it by hand.
-  | { type: 'outward'; tool: string; args: Record<string, unknown>; source?: string; new_domains?: string[]; from: string; hash: string; yes_at?: number }
+  | { type: 'outward'; tool: string; args: Record<string, unknown>; source?: string; new_domains?: string[]; from: string; hash: string; yes_at?: number; lines?: OutboxLine[]; effect?: OutboxEffect }
   // Ticket 1003: a card about one open loop (crates/nunchiro-core/src/loops.rs `Row`). `add`: the Home lead (`from`) asks
   // to keep `row` (nothing is kept before allow_once). `close`: it says the row is done (`why`). `overdue`: the core's own
   // card for a row past its due date; allow_once closes the row, deny keeps it open and dismisses the card.
   | { type: 'loop'; change: 'add' | 'close' | 'overdue'; row: OpenLoop; from?: string; why?: string };
+
+/** Structured display line on an Outbox card (crates/nunchiro-core/src/outbox.rs `Line`). */
+export interface OutboxLine {
+  label: string;
+  value: string;
+}
+
+/** Reversibility metadata on an Outbox card (crates/nunchiro-core/src/outbox.rs `Reversible`). */
+export type OutboxReversible = 'Yes' | 'No' | { Undo: number };
+
+/** Structured effect metadata on an Outbox card (crates/nunchiro-core/src/outbox.rs `Effect`). */
+export interface OutboxEffect {
+  target: string;
+  reversible: OutboxReversible;
+  money?: [number, string];
+}
 
 /** crates/nunchiro-core/src/loops.rs `Row`: a promise the user made or something the user waits for; `due` is YYYY-MM-DD. */
 export interface OpenLoop {
@@ -164,6 +181,8 @@ export interface Session {
   without_hooks?: boolean;
   /** Ticket 322: a login or logout tab the core itself started for an account; filed on Settings > Accounts, not in the tree. */
   account_tab?: boolean;
+  /** Runs with the Home seat lock (api.rs `home_lock`); absent when not locked. */
+  home_lock?: boolean;
   /** v1b-11: the folder's state when the session started (api.rs `start_commit`, diff/mod.rs `Base`); absent on old rows.
    *  Look 1117 v7 (S2-3): `not_git` is a folder under no repository: it has no checkout, so no "main" is shown for it. */
   start_commit?: { kind: 'commit' | 'no_commits' | 'not_git' };

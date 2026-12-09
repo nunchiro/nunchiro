@@ -43,7 +43,7 @@ pub mod login_path; // ticket 575
 pub mod logs; // v2-13a
 pub mod loops; // ticket 1003
 mod opener; // ticket 800
-mod outbox; // ticket 1002 lane 2
+pub mod outbox; // ticket 1002 lane 2
 pub mod proc_id; // ORCH-2 O2-05: process identity and the Destroyed proof
 pub mod process; // V2-1b r3: `setsid` for the CLI restart helper
 mod user_env; // ticket 260

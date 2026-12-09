@@ -10,6 +10,8 @@ import { bindCore } from './artifacts/host'; // v1b-06
 import { select, setDock, useDock } from './artifacts/store'; // v1b-06; `dock` is the request "open Preview" (AGENTVIEW: the session's pane)
 import { useAutoOpen } from './pane/auto';
 import { show as paneShow, usePane } from './pane/store';
+import { invoke } from './pane/browser/control/bridge';
+import { inApp } from './pane/browser/view/bridge';
 import { Overlay as SplitOverlay } from './split/Overlay';
 import { add as addSplit, CHOOSER } from './split/store';
 import { useBoardSeen } from './board/seen'; // v1b-16
@@ -409,7 +411,21 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   useEffect(() => void (copyId && current?.id !== copyId && (fromSink(), setCopyId(null))), [copyId, current?.id]);
   const { onAction, onDetails, jump, setJump, back, showDecisions } = useDecisionJump({ open, active, tabs, setActive, sessions }); // V2-8e
   // V2-8e: every answer from a decision row, its peek or the card: one per item (answerOnce); an Outbox card's Undo is its second.
-  const onAnswer: OnAnswer = useCallback((d, a, confirmed) => answerOnce(d.id, () => core.answer(d.id, withNote(d.id, a), confirmed), d.owner?.type === 'outward'), [core]);
+  const onAnswer: OnAnswer = useCallback(
+    (d, a, confirmed) =>
+      answerOnce(
+        d.id,
+        () =>
+          core.answer(d.id, withNote(d.id, a), confirmed).then((r) => {
+            if (d.owner?.type === 'seal_agent_browser' && a.type === 'allow_once' && inApp()) {
+              void invoke('browser_close_legacy_agent_views', {}).catch(() => {});
+            }
+            return r;
+          }),
+        d.owner?.type === 'outward',
+      ),
+    [core],
+  );
   const front = current && !composerHidden && !isViewTab(active) && count(layout, 'composer') > 0 && (hasTranscript(current) || agentState(current) !== 'running' || termComposer[current.id]) ? current.id : null;
   const deciding = withoutFront(sessions, front); // ticket 1030: the front session answers on a card above its composer; Decisions drops its ordinary requests, the tree keeps its mark
   const pastePath = useCallback((p: string) => {

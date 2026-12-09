@@ -136,11 +136,8 @@ impl Sessions {
                 .get(id)
                 .is_some_and(|e| e.meta.state != SessionState::Closed)
         };
-        let mut settings: Settings = match store::read_settings(&home.join("settings.json")) {
-            Ok(b) => serde_json::from_slice(&b).map_err(|e| format!("invalid settings: {e}"))?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Settings::default(),
-            Err(e) => return Err(e.to_string()),
-        };
+        let (mut settings, existing_install) =
+            load_settings_and_detect_install(home, !entries.is_empty())?;
         settings.user_home = worktree_user_home(home, std::env::var_os("HOME").map(PathBuf::from));
         // v1a-74: with history off no scrollback file stays, a set-aside sessions.json's included.
         if settings.history().is_none() {
@@ -406,10 +403,10 @@ impl Sessions {
                 tree.prune(&known);
             }
         }
-        sessions.post_open_cleanup();
+        sessions.post_open_cleanup(existing_install);
         Ok(sessions)
     }
-    fn post_open_cleanup(&mut self) {
+    fn post_open_cleanup(&mut self, existing_install: bool) {
         if let Err(e) = crate::ledger::Ledger::open(&self.home).retire_budget_caps(queue::now_ms())
         {
             eprintln!("ledger budget retirement failed: {e}");
@@ -417,6 +414,52 @@ impl Sessions {
         self.end_pre_lock_home_seats();
         self.close_canary_turns();
         self.drop_orphan_asides(); // a closed session's words that never came home
+        self.init_agent_browser_default(existing_install);
+    }
+    fn init_agent_browser_default(&mut self, existing_install: bool) {
+        let key = crate::browser::AGENT_DEFAULT_KEY;
+        if self.settings.features.contains_key(key) {
+            let _ = self
+                .queue
+                .answer_owner(|i| matches!(i.owner, Some(queue::OwnerAsk::SealAgentBrowser)));
+            return;
+        }
+        if !existing_install {
+            self.settings.features.insert(
+                key.into(),
+                serde_json::Value::String(crate::browser::AGENT_DEFAULT_SEALED.into()),
+            );
+            self.persist_new_install_agent_default();
+            return;
+        }
+        if let Err(e) = self
+            .queue
+            .ask_owner("owner", queue::OwnerAsk::SealAgentBrowser)
+        {
+            eprintln!("seal agent browser card not queued: {e}");
+        }
+    }
+    fn persist_new_install_agent_default(&self) {
+        let path = self.home.join("settings.json");
+        if path.exists() {
+            return;
+        }
+        if !self.home.exists() && store::private_dir(&self.home).is_err() {
+            return;
+        }
+        let Some(val) = self
+            .settings
+            .features
+            .get(crate::browser::AGENT_DEFAULT_KEY)
+        else {
+            return;
+        };
+        let file = serde_json::json!({
+            "features": { crate::browser::AGENT_DEFAULT_KEY: val }
+        });
+        if let Ok(bytes) = serde_json::to_vec_pretty(&file) {
+            let _ = store::write_capped(&path, &bytes, store::SETTINGS_READ_MAX);
+        }
     }
     pub(super) fn save(&self) -> Result<(), String> {
         self.changed();
@@ -488,6 +531,7 @@ impl Sessions {
             .chain(&pending)
             .collect();
         store::save_rows(&self.home, &rows, &live, &self.token_conversations)?;
+        self.persist_new_install_agent_default();
         // Ticket 1073: the conversations of the rows (and of the one in its close window) are Nunchiro's; logged, not
         // fatal: a lost write only lets History call that conversation "started in a terminal" after its close.
         if let Ok(mut ran) = self.ran.lock()
@@ -562,6 +606,33 @@ impl Sessions {
             }
         }
     }
+}
+
+fn load_settings_and_detect_install(
+    home: &Path,
+    has_entries: bool,
+) -> Result<(Settings, bool), String> {
+    let (settings, settings_existed) = match store::read_settings(&home.join("settings.json")) {
+        Ok(b) => (
+            serde_json::from_slice(&b).map_err(|e| format!("invalid settings: {e}"))?,
+            true,
+        ),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Settings::default(), false),
+        Err(e) => return Err(e.to_string()),
+    };
+    let existing = settings_existed
+        || has_entries
+        || [
+            "sessions.json",
+            "queue.json",
+            "tree.toml",
+            "core.token",
+            "approvals.json",
+            "schedules.json",
+        ]
+        .iter()
+        .any(|name| home.join(name).exists());
+    Ok((settings, existing))
 }
 
 pub(super) fn loaded_entry(meta: Session) -> Entry {

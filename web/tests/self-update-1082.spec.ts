@@ -8,15 +8,35 @@ import { goPage } from './settings-nav';
 const BUILDS = ['', 'Users', 'me', 'builds'].join('/');
 
 type Call = { cmd: string; args?: Record<string, unknown> };
-type W = { __calls: Call[]; __folder: string; __ready: string | null; __TAURI_INTERNALS__: unknown };
+type Release = { version: string; notes: string | null; url: string | null };
+type W = {
+  __calls: Call[];
+  __folder: string;
+  __ready: string | null;
+  __auto: boolean;
+  __autoErr: string | null;
+  __autoDefer: boolean;
+  __resolveAuto?: () => void;
+  __details: Release | null;
+  __TAURI_INTERNALS__: unknown;
+};
 
-const shell = (app: Page, folder: string, ready: string | null) =>
+const shell = (
+  app: Page,
+  folder: string,
+  ready: string | null,
+  opts: { auto?: boolean; autoErr?: string | null; autoDefer?: boolean; details?: Release | null } = {},
+) =>
   app.addInitScript(
-    ({ folder, ready }) => {
+    ({ folder, ready, auto, autoErr, autoDefer, details }) => {
       const w = window as unknown as W;
       w.__calls = [];
       w.__folder = folder;
       w.__ready = ready;
+      w.__auto = auto;
+      w.__autoErr = autoErr;
+      w.__autoDefer = autoDefer;
+      w.__details = details;
       w.__TAURI_INTERNALS__ = {
         invoke: (cmd: string, args: Record<string, unknown>) => {
           w.__calls.push({ cmd, args });
@@ -24,7 +44,24 @@ const shell = (app: Page, folder: string, ready: string | null) =>
             if (typeof args?.folder === 'string') w.__folder = args.folder.trim();
             return Promise.resolve(w.__folder);
           }
+          if (cmd === 'update_auto_check') {
+            if (w.__autoErr) return Promise.reject(w.__autoErr);
+            if (typeof args?.enabled === 'boolean') {
+              const next = args.enabled;
+              if (w.__autoDefer) {
+                return new Promise<boolean>((resolve) => {
+                  w.__resolveAuto = () => {
+                    w.__auto = next;
+                    resolve(w.__auto);
+                  };
+                });
+              }
+              w.__auto = next;
+            }
+            return Promise.resolve(w.__auto);
+          }
           if (cmd === 'rc_update_check') return Promise.resolve(w.__ready);
+          if (cmd === 'rc_update_details') return Promise.resolve(w.__details);
           if (cmd === 'rc_update_install') return Promise.reject('refused: the sha256 of nunchiro does not match the stamp');
           return Promise.resolve(null);
         },
@@ -32,12 +69,20 @@ const shell = (app: Page, folder: string, ready: string | null) =>
         metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main', windowLabel: 'main' } },
       };
     },
-    { folder, ready },
+    {
+      folder,
+      ready,
+      auto: opts.auto ?? true,
+      autoErr: opts.autoErr ?? null,
+      autoDefer: opts.autoDefer ?? false,
+      details: opts.details ?? null,
+    },
   );
 
 const SELF = { rcUpdates: true };
 const calls = (app: Page) => app.evaluate(() => (window as unknown as W).__calls);
 const row = (app: Page) => app.locator('[data-row="updates"]');
+const autoRow = (app: Page) => app.locator('[data-row="autoUpdateCheck"]');
 const item = (app: Page) => app.locator('footer.status .rcupdate');
 async function openAbout(app: Page) {
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
@@ -86,6 +131,84 @@ test('self_update_isolated_test_build_shows_no_folder_and_no_item', async ({ app
   await expect(item(app)).toHaveCount(0);
   await openAbout(app);
   await expect(row(app).getByRole('textbox', { name: 'Update folder' })).toHaveCount(0);
+  await expect(autoRow(app)).toHaveCount(0);
   await expect(row(app).getByRole('button', { name: 'Check now' })).toBeDisabled();
-  expect((await calls(app)).filter((c) => c.cmd === 'update_source' || c.cmd.startsWith('rc_update'))).toEqual([]);
+  expect((await calls(app)).filter((c) => c.cmd === 'update_source' || c.cmd === 'update_auto_check' || c.cmd.startsWith('rc_update'))).toEqual([]);
+});
+
+test('about_auto_update_switch_toggles_and_manual_check_runs_when_off', async ({ app }) => {
+  await shell(app, BUILDS, null, { auto: true });
+  await openWindow(app, SELF);
+  await openAbout(app);
+  const toggle = autoRow(app).getByRole('switch', { name: 'Automatic update checks' });
+  await expect(toggle).toBeChecked();
+  // Initial checks pass manual: false so the shell respects the off-switch and daily cadence.
+  await expect
+    .poll(async () => (await calls(app)).filter((c) => c.cmd === 'rc_update_check').every((c) => c.args?.manual === false))
+    .toBe(true);
+  await toggle.click();
+  await expect(toggle).not.toBeChecked();
+  await expect
+    .poll(async () => (await calls(app)).find((c) => c.cmd === 'update_auto_check' && c.args?.enabled === false))
+    .toBeTruthy();
+  // Explicit Check now passes manual: true even while automatic checks are off.
+  await row(app).getByRole('button', { name: 'Check now' }).click();
+  await expect
+    .poll(async () => (await calls(app)).some((c) => c.cmd === 'rc_update_check' && c.args?.manual === true))
+    .toBe(true);
+  await expect(row(app).locator('.sds').first()).toHaveText('No newer build');
+});
+
+test('about_auto_update_fails_closed_on_mount_error', async ({ app }) => {
+  await shell(app, BUILDS, null, { autoErr: 'refused: update-auto-check is a link or not a file' });
+  await openWindow(app, SELF);
+  await openAbout(app);
+  const toggle = autoRow(app).getByRole('switch', { name: 'Automatic update checks' });
+  await expect(toggle).not.toBeChecked();
+  await expect(row(app)).toContainText('Update check failed:');
+});
+
+test('about_auto_update_guards_concurrent_toggles', async ({ app }) => {
+  await shell(app, BUILDS, null, { auto: true, autoDefer: true });
+  await openWindow(app, SELF);
+  await openAbout(app);
+  const toggle = autoRow(app).getByRole('switch', { name: 'Automatic update checks' });
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(toggle).toBeDisabled();
+  await expect.poll(() => app.evaluate(() => typeof (window as unknown as W).__resolveAuto)).toBe('function');
+  await app.evaluate(() => (window as unknown as W).__resolveAuto?.());
+  await expect(toggle).toBeEnabled();
+  await expect(toggle).not.toBeChecked();
+  expect((await calls(app)).filter((c) => c.cmd === 'update_auto_check' && typeof c.args?.enabled === 'boolean')).toHaveLength(1);
+});
+
+test('about_verified_update_shows_plain_text_notes_and_release_link_before_install', async ({ app }) => {
+  const url = 'https://github.com/nunchiro/nunchiro/releases/tag/v0.2.0';
+  const notes = 'Fixes updater controls.\n<img src=x onerror=alert(1)>';
+  await shell(app, BUILDS, '0.2.0', { details: { version: '0.2.0', notes, url } });
+  await openWindow(app, SELF);
+  await openAbout(app);
+  await expect(row(app).locator('.sds').first()).toHaveText('New build 0.2.0 ready');
+  const notesEl = row(app).locator('[data-update-notes]');
+  await expect(notesEl).toHaveText(notes);
+  await expect(notesEl.locator('img')).toHaveCount(0);
+  const link = row(app).locator('[data-update-link]');
+  await expect(link).toHaveAttribute('href', url);
+  await link.click();
+  await expect
+    .poll(async () => (await calls(app)).some((c) => c.cmd === 'plugin:opener|open_url' && c.args?.url === url))
+    .toBe(true);
+  // Showing release notes never installs without an explicit click.
+  expect((await calls(app)).filter((c) => c.cmd === 'rc_update_install')).toEqual([]);
+});
+
+test('about_verified_update_hides_untrusted_release_link', async ({ app }) => {
+  await shell(app, BUILDS, '0.2.0', {
+    details: { version: '0.2.0', notes: 'Safe notes', url: 'https://evil.example/releases/tag/v0.2.0' },
+  });
+  await openWindow(app, SELF);
+  await openAbout(app);
+  await expect(row(app).locator('[data-update-notes]')).toHaveText('Safe notes');
+  await expect(row(app).locator('[data-update-link]')).toHaveCount(0);
 });

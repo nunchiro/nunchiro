@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
-"""V2.5-19 live check of the browser view in real WKWebViews (a headless test cannot make one). Serves a fixture on
+"""Live check of the browser view in real WKWebViews (a headless test cannot make one). Serves a fixture on
 127.0.0.1, starts the debug app with NUNCHIRO_BROWSER_SELFTEST=<fixture> under an isolated NUNCHIRO_HOME, waits for the app's
 scripted steps, and checks what the pages reported. Usage: browser-selftest.py <nunchiro-app> <nunchiro-cli>
-Proves (ticket 264, on throwaway profiles, never the built-in one): spaces_on_default_profile_share_cookies,
-profiles_do_not_share_cookies, space_forget_keeps_shared_profile_data, a profile clear reaching every space; agent_view_has_no_ipc;
-V2.5-41 (threat model A18): agent_view_never_receives_window_token, agent_view_token_absent_everywhere,
-main_window_still_boots. A second fixture listens on :80 (dual-stack wildcard, loopback clients only; `tauri.localhost`
-resolves to ::1 and 127.0.0.1), and the agent view is sent to `http://tauri.localhost/` typed, by 302 (three spellings) and by page script.
-Does not prove: the "you" store (the main window is a different webview), inspector absence (unit test only), the dev-load
-origin (unit test only)."""
+Proves (on throwaway profiles and NUNCHIRO_HOME-scoped stores): spaces_on_default_profile_share_cookies,
+profiles_do_not_share_cookies, space_forget_keeps_shared_profile_data, a profile clear reaching every space;
+agent_view_has_no_ipc; agent_view_never_receives_window_token, agent_view_token_absent_everywhere, main_window_still_boots;
+plus sealed agent store checks: sealed_space_tabs_share_cookies, sealed_spaces_share_no_cookies,
+sealed_view_never_reads_owner_cookie, sealed_store_is_gone_after_restart.
+A second fixture listens on :80 (dual-stack wildcard, loopback clients only; `tauri.localhost` resolves to ::1 and 127.0.0.1),
+and the agent view is sent to `http://tauri.localhost/` typed, by 302 (three spellings) and by page script."""
 import json, os, shutil, socket, subprocess, sys, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
 
 PROBE = """<!doctype html><title>probe</title><script>
 const tag = new URLSearchParams(location.search).get('tag');
@@ -21,7 +22,7 @@ addEventListener('message', (e) => seen.messages.push({origin: e.origin, data: S
   const r = {tag, cookie: document.cookie, tauri: typeof window.__TAURI__, internals: typeof window.__TAURI_INTERNALS__, ipc: 'none', nav: (performance.getEntriesByType('navigation')[0] || {}).type};
   try { if (window.__TAURI_INTERNALS__) { await window.__TAURI_INTERNALS__.invoke('browser_hide', {space: 'A'}); r.ipc = 'allowed'; } } catch (e) { r.ipc = 'refused'; r.err = String(e); }
   try { await window.__TAURI_INTERNALS__.invoke('plugin:event|listen', {event: 'browser-moved', target: {kind: 'Any'}, handler: 0}); r.listen = 'allowed'; } catch (e) { r.listen = 'refused'; }
-  // T probes (A18) wait for the page-load handler, which runs after load, then report every place a token could sit.
+  // T probes wait for the page-load handler, which runs after load, then report every place a token could sit.
   if (tag.startsWith('T')) {
     await new Promise((ok) => setTimeout(ok, 2000));
     r.origin = location.origin;
@@ -60,8 +61,10 @@ def handler(name):
             if not self.loopback():
                 return
             self.record()
-            tag = self.path.partition("tag=")[2]
-            if self.path.startswith("/away") and tag in AWAY:
+            parsed = urlsplit(self.path)
+            qs = parse_qs(parsed.query)
+            tag = (qs.get("tag") or [""])[0]
+            if parsed.path == "/away" and tag in AWAY:
                 how, to = AWAY[tag]
                 if how == "302":
                     self.send_response(302)
@@ -70,11 +73,12 @@ def handler(name):
                     return
                 body = f"<!doctype html><title>away</title><script>location.href = {json.dumps(to)};</script>"
             else:
-                body = PROBE if self.path.startswith("/probe") else "<title>set</title>cookie set"
+                body = PROBE if parsed.path == "/probe" else "<title>set</title>cookie set"
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
-            if self.path.startswith("/set"):
-                self.send_header("Set-Cookie", "k=secret; Max-Age=3600; Path=/")
+            if parsed.path == "/set":
+                val = (qs.get("v") or ["secret"])[0]
+                self.send_header("Set-Cookie", f"k={val}; Max-Age=3600; Path=/")
             self.end_headers()
             self.wfile.write(body.encode())
 
@@ -126,16 +130,7 @@ def window_token(home):
     return reply["Ok"]["token"], reply["Ok"]["port"]
 
 
-def main():
-    app, cli = sys.argv[1:3]
-    srv = serve(ThreadingHTTPServer, ("127.0.0.1", 0), "fixture")
-    try:
-        own = [serve(Server6, ("::", 80), "port80")]
-    except OSError as e:
-        print(f"BLOCKED loopback :80 is not free ({e}); see `lsof -nP -iTCP:80 -sTCP:LISTEN`")
-        sys.exit(2)
-    home = tempfile.mkdtemp(prefix="ns-bv-", dir=os.environ.get("TMPDIR", "/tmp"))
-    env = {**os.environ, "NUNCHIRO_HOME": home, "NUNCHIRO_LOGIN_PATH": "off", "NUNCHIRO_BIN": cli, "NUNCHIRO_BROWSER_SELFTEST": f"http://127.0.0.1:{srv.server_port}"}
+def run_app(app, cli, env, check_boot=False):
     p = subprocess.Popen([app], env=env, stderr=subprocess.PIPE, text=True)
     print("app pid", p.pid)
     done = threading.Event()
@@ -146,18 +141,23 @@ def main():
             log.append(line.rstrip())
             if "selftest done" in line:
                 done.set()
+
     threading.Thread(target=pump, daemon=True).start()
+    token, booted = "", False
     try:
         ok = done.wait(180)
-        # The app starts the core only on the main window's boot, so no core means no token and no boot.
-        try:
-            token, port = window_token(home)
-        except (OSError, ValueError, KeyError) as e:
-            print("no window token from the core:", e)
-            token, port = "", 0
-        # The main window's web UI opens its WebSocket to the window port only after it read the boot script.
-        lsof = subprocess.run(["lsof", "-nP", f"-iTCP@127.0.0.1:{port}", "-sTCP:ESTABLISHED"], capture_output=True, text=True).stdout
-        booted = bool(port) and f"->127.0.0.1:{port}" in lsof
+        if check_boot:
+            try:
+                token, port = window_token(env["NUNCHIRO_HOME"])
+            except (OSError, ValueError, KeyError) as e:
+                print("no window token from the core:", e)
+                token, port = "", 0
+            lsof = subprocess.run(
+                ["lsof", "-nP", f"-iTCP@127.0.0.1:{port}", "-sTCP:ESTABLISHED"],
+                capture_output=True,
+                text=True,
+            ).stdout
+            booted = bool(port) and f"->127.0.0.1:{port}" in lsof
     finally:
         p.terminate()
         try:
@@ -165,6 +165,34 @@ def main():
         except subprocess.TimeoutExpired:
             p.kill()
         subprocess.run([cli, "serve", "stop", "--yes"], env=env, capture_output=True)
+        sock = os.path.join(env["NUNCHIRO_HOME"], "core.sock")
+        for _ in range(50):
+            if not os.path.exists(sock):
+                break
+            time.sleep(0.2)
+    return ok, log, token, booted
+
+
+def main():
+    app, cli = sys.argv[1:3]
+    srv = serve(ThreadingHTTPServer, ("127.0.0.1", 0), "fixture")
+    try:
+        own = [serve(Server6, ("::", 80), "port80")]
+    except OSError as e:
+        print(f"BLOCKED loopback :80 is not free ({e}); see `lsof -nP -iTCP:80 -sTCP:LISTEN`")
+        sys.exit(2)
+    home = tempfile.mkdtemp(prefix="ns-bv-", dir=os.environ.get("TMPDIR", "/tmp"))
+    base_env = {
+        **os.environ,
+        "NUNCHIRO_HOME": home,
+        "NUNCHIRO_LOGIN_PATH": "off",
+        "NUNCHIRO_BIN": cli,
+        "NUNCHIRO_BROWSER_SELFTEST": f"http://127.0.0.1:{srv.server_port}",
+    }
+    ok1, log1, token, booted = run_app(app, cli, base_env, check_boot=True)
+    ok2, log2, _, _ = run_app(app, cli, {**base_env, "NUNCHIRO_BROWSER_SELFTEST_PHASE": "restart"})
+    ok = ok1 and ok2
+    log = log1 + log2
     for s in [srv, *own]:
         s.shutdown()
     # The profile clear reloads every open view on st-a (A, B, N, T) near the end, and those reloads report again with an
@@ -177,7 +205,7 @@ def main():
     n = [(t, "back" if k in ("back_forward", "bfcache") else k) for t, k in n]
     t_own = [r for r in reports if r["tag"].startswith("T") and r["fixture"] == "port80"]
     # Each way out was really taken: the fixture served every `/away` step (else the refusal check passes vacuously).
-    left = {q[2].partition("tag=")[2] for q in requests if q[0] == "fixture" and q[2].startswith("/away")}
+    left = {urlsplit(q[2]).query.partition("tag=")[2] for q in requests if q[0] == "fixture" and q[2].startswith("/away")}
     seen = json.dumps(reports) + json.dumps(requests) + "\n".join(log)
     checks = {
         "nav_controls: load, go, back, reload": n == [("N1", "navigate"), ("N2", "navigate"), ("N1", "back"), ("N1", "reload")],
@@ -193,6 +221,11 @@ def main():
         "agent_view_never_receives_window_token (no T probe saw __NUNCHIRO__ or the boot event)": "T0" in by and all(r.get("nunchiro") == "undefined" and r.get("boot_event") is False for r in reports if r["tag"].startswith("T")),
         "agent_view_token_absent_everywhere (DOM, storage, IndexedDB, cookies, messages, IPC reply, fixture headers and bodies, app log)": len(token) >= 16 and token not in seen,
         "main_window_still_boots (window WebSocket open to the core)": booted,
+        "owner_cookie_sentinel_persists_across_restart (YOU1, YOU_RESTART)": by.get("YOU1", {}).get("cookie") == "k=owner-sentinel" and by.get("YOU_RESTART", {}).get("cookie") == "k=owner-sentinel",
+        "sealed_view_never_reads_owner_cookie (S1_0, S2_0, S1_RESTART)": by.get("S1_0", {}).get("cookie") == "" and by.get("S2_0", {}).get("cookie") == "" and by.get("S1_RESTART", {}).get("cookie") == "",
+        "sealed_space_tabs_share_cookies (S1_1, S1_T2)": by.get("S1_1", {}).get("cookie") == "k=sealed-one" and by.get("S1_T2", {}).get("cookie") == "k=sealed-one",
+        "sealed_spaces_share_no_cookies (S1_1, S2_0)": by.get("S1_1", {}).get("cookie") == "k=sealed-one" and by.get("S2_0", {}).get("cookie") == "",
+        "sealed_store_is_gone_after_restart (S1_CLOSE, S1_PRE, S1_RESTART)": by.get("S1_CLOSE", {}).get("cookie") == "" and by.get("S1_PRE", {}).get("cookie") == "k=sealed-pre" and by.get("S1_RESTART", {}).get("cookie") == "",
     }
     for k, v in checks.items():
         print("PASS" if v else "FAIL", k)

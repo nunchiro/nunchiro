@@ -1348,6 +1348,9 @@ pub enum Request {
         /// Only sessions of this project folder get it; absent (an older window or CLI too), every project.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         project: Option<PathBuf>,
+        /// Only Home sessions get it; project sessions never mount it. Absent: false.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        home_only: bool,
     },
     ExtensionsMcpRemove {
         name: String,

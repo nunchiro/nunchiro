@@ -594,6 +594,7 @@ mod tests {
             "[studio.local]:2222 ssh-ed25519 OLD\n"
         );
         // Cancel case: a trusted Test of a new alias writes its own file only; the saved pin and settings stay.
+        let before_settings = std::fs::read_to_string(h.join("settings.json")).ok();
         let blob = "AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
         let want = "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU";
         let scanned = format!("studio2.local ssh-ed25519 {blob}\n");
@@ -606,7 +607,10 @@ mod tests {
             std::fs::read_to_string(&pin).unwrap(),
             "[studio.local]:2222 ssh-ed25519 OLD\n"
         );
-        assert!(!h.join("settings.json").exists());
+        assert_eq!(
+            std::fs::read_to_string(h.join("settings.json")).ok(),
+            before_settings
+        );
         let _ = std::fs::remove_dir_all(&h);
     }
     /// Codex round 4: two Tests of one unsaved alias overlap. The first commits and its machine is added; the

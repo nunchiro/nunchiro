@@ -168,7 +168,12 @@ fn upgrade_retires_pending_budget_cards_and_cap_stop_without_auto_resume() {
     fs::write(&sched_path, serde_json::to_vec_pretty(&sdisk).unwrap()).unwrap();
 
     let mut initial = Sessions::open(&home).unwrap();
-    let retired = initial.queue.owner_items();
+    let retired: Vec<_> = initial
+        .queue
+        .owner_items()
+        .into_iter()
+        .filter(|i| !matches!(i.owner, Some(queue::OwnerAsk::SealAgentBrowser)))
+        .collect();
     assert_eq!(
         retired.len(),
         1,

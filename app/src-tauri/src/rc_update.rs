@@ -22,6 +22,14 @@
 //! Plugin use follows monocode `src-tauri/src/lib.rs` and `src/app/model/updater.ts` and vibe-kanban
 //! `crates/tauri-app/src/main.rs`; the quiet check, then a restart the user chooses, follows Orca `src/main/updater.ts`.
 //! Behaviour only, no code lifted.
+#[path = "rc_update_controls.rs"]
+mod controls;
+
+use controls::{
+    AUTO_CHECK, FeedPaths, LAST_CHECK, ReleaseInfo, check_endpoints, is_local_archive,
+    is_strictly_newer, now_epoch_secs, read_auto_check, read_floor_strict, record_last_check,
+    release_info, version_allowed, write_auto_check,
+};
 use std::{
     fs,
     io::{self, Read, Write},
@@ -90,15 +98,34 @@ struct Updates {
     feed: Option<Feed>,
     /// Held through a check or an install, so the two never overlap.
     ready: Mutex<Option<Ready>>,
+    /// Verified release metadata mirrored from `ready` for lock-free UI reads without network calls.
+    details: std::sync::Mutex<Option<ReleaseInfo>>,
     /// The failure last written to core.log: one line per failure, not one per check.
     logged: std::sync::Mutex<Option<String>>,
 }
 
 struct Feed {
     port: u16,
-    endpoints: Vec<String>,
-    /// The version floor file (`FLOOR`).
-    floor: PathBuf,
+    /// Remote feed endpoints gated by auto-check and the 24h daily cadence.
+    remote_endpoints: Vec<String>,
+    /// Local loopback feed serving `<core home>/update`, always checked locally.
+    local_endpoint: Option<String>,
+    /// Files stored in the core home for floor, auto-check preference, and last remote check timestamp.
+    paths: FeedPaths,
+    #[cfg(test)]
+    test_remote_archive_port: Option<u16>,
+}
+
+impl Feed {
+    fn trusts_archive(&self, url: &Url) -> bool {
+        #[cfg(test)]
+        if let Some(p) = self.test_remote_archive_port
+            && is_local_archive(url, p)
+        {
+            return true;
+        }
+        trusted_archive(url, self.port)
+    }
 }
 
 /// A build whose signature has passed; these exact bytes are the ones installed.
@@ -152,16 +179,24 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, identifier: &str) -> tauri::Result<
     };
     let feed = if build == Build::Release {
         app.plugin(tauri_plugin_updater::Builder::new().build())?;
-        // `dir` is `<core home>/update`, so this is the floor file in the core home
-        let floor = dir.with_file_name(FLOOR);
-        if let Err(e) = raise_floor(&floor, &app.package_info().version) {
+        // `dir` is `<core home>/update`, so these files live in the core home
+        let paths = FeedPaths {
+            floor: dir.with_file_name(FLOOR),
+            auto_check: dir.with_file_name(AUTO_CHECK),
+            last_check: dir.with_file_name(LAST_CHECK),
+        };
+        if let Err(e) = raise_floor(&paths.floor, &app.package_info().version) {
             log_line(&format!("update floor: {e}"));
         }
         let port = serve(dir)?;
+        let all = endpoints(port);
         Some(Feed {
             port,
-            endpoints: endpoints(port),
-            floor,
+            remote_endpoints: vec![all[0].clone()],
+            local_endpoint: Some(all[1].clone()),
+            paths,
+            #[cfg(test)]
+            test_remote_archive_port: None,
         })
     } else {
         None
@@ -177,13 +212,14 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, identifier: &str) -> tauri::Result<
         cli: crate::own_cli(),
         feed,
         ready: Mutex::new(None),
+        details: std::sync::Mutex::new(None),
         logged: std::sync::Mutex::new(None),
     });
     ACTIVE.store(true, Ordering::Relaxed);
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         loop {
-            let _ = check(&app).await;
+            let _ = check(&app, false).await;
             tokio::time::sleep(EVERY).await;
         }
     });
@@ -191,9 +227,9 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, identifier: &str) -> tauri::Result<
 }
 
 /// The version or commit that is ready to install, if any. A failure is logged here and reaches the caller only as an `Err`.
-async fn check<R: Runtime>(app: &AppHandle<R>) -> Result<Option<String>, String> {
+async fn check<R: Runtime>(app: &AppHandle<R>, manual: bool) -> Result<Option<String>, String> {
     let updates = app.state::<Updates>();
-    let found = find(app, &updates).await;
+    let found = find(app, &updates, manual).await;
     match &found {
         Ok(version) => {
             *lock(&updates.logged) = None;
@@ -330,73 +366,181 @@ async fn local(updates: &Updates) -> Result<Option<String>, String> {
     }
 }
 
-async fn find<R: Runtime>(app: &AppHandle<R>, updates: &Updates) -> Result<Option<String>, String> {
-    let mut ready = updates.ready.lock().await;
-    if let Some(commit) = local(updates).await? {
-        return Ok(Some(commit));
-    }
-    let held = |r: &Option<Ready>| r.as_ref().map(|r| r.update.version.clone());
-    let Some(feed) = &updates.feed else {
-        return Ok(None);
-    };
-    let failed = |e: tauri_plugin_updater::Error| format!("update check failed: {e}");
-    let feeds = feed
-        .endpoints
-        .iter()
+fn parse_endpoints(urls: &[String]) -> Result<Vec<Url>, String> {
+    urls.iter()
         .map(|e| e.parse())
         .collect::<Result<Vec<Url>, _>>()
-        .map_err(|e| format!("bad endpoint: {e}"))?;
-    let floor = floor(&feed.floor);
+        .map_err(|e| format!("bad endpoint: {e}"))
+}
+
+/// Returns the held release version only if it still satisfies `version_allowed`; otherwise clears both `ready` and
+/// `details` (preserving lock order `ready` then `details`) and returns `None`.
+fn held_allowed(
+    ready: &mut Option<Ready>,
+    details: &std::sync::Mutex<Option<ReleaseInfo>>,
+    running: &semver::Version,
+    floor_file: &Path,
+) -> Option<String> {
+    if let Some(r) = ready.as_ref() {
+        if version_allowed(&r.update.version, running, floor_file) {
+            return Some(r.update.version.clone());
+        }
+        *ready = None;
+    }
+    *lock(details) = None;
+    None
+}
+
+fn offer_allowed(
+    update: &Update,
+    feed: &Feed,
+    running: &semver::Version,
+    manual: bool,
+) -> Result<bool, String> {
+    if !manual
+        && !is_local_archive(&update.download_url, feed.port)
+        && !read_auto_check(&feed.paths.auto_check)?
+    {
+        return Ok(false);
+    }
+    Ok(version_allowed(&update.version, running, &feed.paths.floor))
+}
+
+async fn query_feed<R: Runtime>(
+    app: &AppHandle<R>,
+    updates: &Updates,
+    feeds: Vec<Url>,
+    floor_val: Option<semver::Version>,
+) -> tauri_plugin_updater::Result<Option<Update>> {
     // shortcut: no proxy, because the loopback feed must never go through one; a user behind a proxy gets no update
     // from GitHub. Upgrade when one asks.
-    let checked = app
-        .updater_builder()
-        .endpoints(feeds)
-        .map_err(failed)?
+    app.updater_builder()
+        .endpoints(feeds)?
         // The plugin's own rule (newer than this app), and never older than the floor.
         .version_comparator(move |current, remote| {
-            remote.version > current && floor.as_ref().is_none_or(|f| remote.version >= *f)
+            remote.version > current && floor_val.as_ref().is_none_or(|f| remote.version >= *f)
         })
         .executable_path(&updates.exe)
         .no_proxy()
         .timeout(Duration::from_secs(60))
-        .build()
-        .map_err(failed)?
+        .build()?
         .check()
-        .await;
+        .await
+}
+
+async fn find<R: Runtime>(
+    app: &AppHandle<R>,
+    updates: &Updates,
+    manual: bool,
+) -> Result<Option<String>, String> {
+    let mut ready = updates.ready.lock().await;
+    find_locked(app, updates, &mut ready, manual, now_epoch_secs()).await
+}
+
+#[cfg(test)]
+async fn find_at<R: Runtime>(
+    app: &AppHandle<R>,
+    updates: &Updates,
+    manual: bool,
+    now: u64,
+) -> Result<Option<String>, String> {
+    let mut ready = updates.ready.lock().await;
+    find_locked(app, updates, &mut ready, manual, now).await
+}
+
+async fn find_locked<R: Runtime>(
+    app: &AppHandle<R>,
+    updates: &Updates,
+    ready: &mut Option<Ready>,
+    manual: bool,
+    now: u64,
+) -> Result<Option<String>, String> {
+    if let Some(commit) = local(updates).await? {
+        return Ok(Some(commit));
+    }
+    let Some(feed) = &updates.feed else {
+        return Ok(None);
+    };
+    let running = app.package_info().version.clone();
+    let _ = held_allowed(ready, &updates.details, &running, &feed.paths.floor);
+    let Ok(floor_val) = read_floor_strict(&feed.paths.floor) else {
+        return Ok(None);
+    };
+    let plan = check_endpoints(
+        &feed.remote_endpoints,
+        feed.local_endpoint.as_deref(),
+        &feed.paths,
+        manual,
+        now,
+    )?;
+    if plan.urls.is_empty() {
+        return Ok(held_allowed(
+            ready,
+            &updates.details,
+            &running,
+            &feed.paths.floor,
+        ));
+    }
+    let failed = |e: tauri_plugin_updater::Error| format!("update check failed: {e}");
+    let checked = query_feed(app, updates, parse_endpoints(&plan.urls)?, floor_val).await;
+    if plan.checked_remote && checked.is_ok() {
+        record_last_check(&feed.paths.last_check, now)?;
+    }
     let mut update = match checked {
         Ok(Some(update)) => update,
         // Every feed answered and none holds a manifest: nothing is published where this build can read it (the
         // private-repository period with an empty local feed). An unreachable feed is another error, and is logged.
-        Ok(None) | Err(tauri_plugin_updater::Error::ReleaseNotFound) => return Ok(held(&ready)),
+        Ok(None) | Err(tauri_plugin_updater::Error::ReleaseNotFound) => {
+            return Ok(held_allowed(
+                ready,
+                &updates.details,
+                &running,
+                &feed.paths.floor,
+            ));
+        }
         Err(e) => return Err(failed(e)),
     };
-    if ready
-        .as_ref()
-        .is_some_and(|r| r.update.version == update.version)
-    {
-        return Ok(held(&ready));
+    // Re-read auto-check preference and floor after the network await before downloading an archive.
+    if !offer_allowed(&update, feed, &running, manual)? {
+        return Ok(held_allowed(
+            ready,
+            &updates.details,
+            &running,
+            &feed.paths.floor,
+        ));
     }
-    if !trusted_archive(&update.download_url, feed.port) {
+    if let Some(held_ver) = held_allowed(ready, &updates.details, &running, &feed.paths.floor)
+        && !is_strictly_newer(&update.version, &held_ver)
+    {
+        return Ok(Some(held_ver));
+    }
+    if !feed.trusts_archive(&update.download_url) {
         return Err(format!("refused: archive at {}", update.download_url));
     }
     // The whole archive has to arrive within this, over the network for a release.
     update.timeout = Some(Duration::from_secs(10 * 60));
     let bytes = update.download(|_, _| {}, || {}).await.map_err(failed)?;
+    // Re-read auto-check preference and floor after the download await before offering the verified archive.
+    if !offer_allowed(&update, feed, &running, manual)? {
+        return Ok(held_allowed(
+            ready,
+            &updates.details,
+            &running,
+            &feed.paths.floor,
+        ));
+    }
+    let info = release_info(&update);
+    *lock(&updates.details) = Some(info);
     *ready = Some(Ready { update, bytes });
-    Ok(held(&ready))
+    Ok(ready.as_ref().map(|r| r.update.version.clone()))
 }
 
 /// The insecure-transport option is on for the whole plugin; this and the endpoints above are what limit it. An archive
 /// comes from this process (the local feed) or from the official GitHub releases. The signature is what proves the
 /// bytes either way.
 fn trusted_archive(url: &Url, port: u16) -> bool {
-    let local = url.scheme() == "http"
-        && url.host_str() == Some("127.0.0.1")
-        && url.port() == Some(port)
-        && url.path() == format!("/{ARCHIVE}");
     // `Url` has already resolved any `..`, so the prefix is the real folder.
-    local || url.as_str().starts_with(&format!("{RELEASES}/download/"))
+    is_local_archive(url, port) || url.as_str().starts_with(&format!("{RELEASES}/download/"))
 }
 
 fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -491,14 +635,48 @@ fn ready_for<'a>(
         .ok_or_else(|| "updates are off in this build".to_string())
 }
 
-/// Also the page's first read: a build already verified answers at once.
+/// Also the page's first read: a build already verified answers at once. When `manual` is false (default), respects
+/// the automatic update check preference and daily cadence.
 #[tauri::command]
 pub async fn rc_update_check(
     app: AppHandle,
     webview: tauri::Webview,
+    manual: Option<bool>,
 ) -> Result<Option<String>, String> {
     ready_for(&app, &webview)?;
-    check(&app).await
+    check(&app, manual.unwrap_or(false)).await
+}
+
+/// Returns metadata (version, plain-text release notes, and release page URL) for a verified release waiting to
+/// install, without making any network request.
+#[tauri::command]
+pub fn rc_update_details(
+    app: AppHandle,
+    webview: tauri::Webview,
+) -> Result<Option<ReleaseInfo>, String> {
+    let updates = ready_for(&app, &webview)?;
+    let info = lock(&updates.details).clone();
+    let allowed = info.as_ref().is_some_and(|d| {
+        updates.feed.as_ref().is_none_or(|f| {
+            version_allowed(&d.version, &app.package_info().version, &f.paths.floor)
+        })
+    });
+    Ok(if allowed { info } else { None })
+}
+
+/// Reads or updates the automatic update check preference stored in core home (default on).
+#[tauri::command]
+pub fn update_auto_check(
+    app: AppHandle,
+    webview: tauri::Webview,
+    enabled: Option<bool>,
+) -> Result<bool, String> {
+    ready_for(&app, &webview)?;
+    let file = crate::home()?.join(AUTO_CHECK);
+    match enabled {
+        Some(val) => write_auto_check(&file, val),
+        None => read_auto_check(&file),
+    }
 }
 
 /// Ticket 1082: the update folder (Settings > About). `Some` sets it (empty turns updates off); the answer is the folder now set.
@@ -581,14 +759,30 @@ fn claim_own(exe: &Path, home: &Path, claims: &Path) -> Result<bool, String> {
 #[tauri::command]
 pub async fn rc_update_install(app: AppHandle, webview: tauri::Webview) -> Result<(), String> {
     let updates = ready_for(&app, &webview)?;
-    let ready = updates.ready.lock().await;
+    let mut ready = updates.ready.lock().await;
     let waiting = show_waiting(&app);
     let result = match local(&updates).await {
         Ok(Some(_)) => update_cli("install", None).await.map(drop),
         Err(e) => Err(e),
         Ok(None) => match ready.as_ref() {
             None => Err("no verified update is ready".to_string()),
-            Some(r) => feed_install(&r.bytes).await,
+            Some(r) => {
+                // Re-check floor after acquiring the lock and awaiting `local` before installing.
+                let allowed = updates.feed.as_ref().is_none_or(|f| {
+                    version_allowed(
+                        &r.update.version,
+                        &app.package_info().version,
+                        &f.paths.floor,
+                    )
+                });
+                if !allowed {
+                    *ready = None;
+                    *lock(&updates.details) = None;
+                    Err("refused: update is older than the installed version floor".to_string())
+                } else {
+                    feed_install(&r.bytes).await
+                }
+            }
         },
     };
     drop(waiting);
@@ -614,9 +808,13 @@ async fn feed_install(bytes: &[u8]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use controls::{
+        DAILY_SECS, MAX_NOTES_CHARS, record_last_check, release_url, remote_check_due,
+        sanitize_notes,
+    };
     use std::path::Path;
 
-    fn scratch(name: &str) -> PathBuf {
+    pub(super) fn scratch(name: &str) -> PathBuf {
         let dir =
             std::env::temp_dir().join(format!("nunchiro-app-1082-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -1046,8 +1244,9 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
-    fn feed(name: &str) -> PathBuf {
+    pub(super) fn feed(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("rc-update-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -1083,7 +1282,7 @@ mod tests {
 
     /// Ticket 1107: a minisign key pair made for this test run; its private half never leaves the process. Legacy "Ed"
     /// mode, which the plugin accepts; `tauri signer` prehashes, which changes only the bytes the signature covers.
-    struct Signer {
+    pub(super) struct Signer {
         key: ring::signature::Ed25519KeyPair,
         id: [u8; 8],
     }
@@ -1094,7 +1293,7 @@ mod tests {
     }
 
     impl Signer {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             use ring::rand::SecureRandom as _;
             let rng = ring::rand::SystemRandom::new();
             let pkcs8 = ring::signature::Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
@@ -1105,7 +1304,7 @@ mod tests {
         }
 
         /// The public key as the updater config takes it: base64 of minisign's two-line key file.
-        fn pubkey(&self) -> String {
+        pub(super) fn pubkey(&self) -> String {
             use ring::signature::KeyPair as _;
             let key = [b"Ed".as_slice(), &self.id, self.key.public_key().as_ref()].concat();
             b64(format!(
@@ -1115,7 +1314,7 @@ mod tests {
         }
 
         /// What `tauri signer sign --app-version <version>` puts in latest.json for `data`.
-        fn sign(&self, data: &[u8], version: &str) -> String {
+        pub(super) fn sign(&self, data: &[u8], version: &str) -> String {
             let sig = self.key.sign(data);
             let trusted = format!("timestamp:1795244176\tfile:{ARCHIVE}\tversion:{version}");
             let global = self.key.sign(&[sig.as_ref(), trusted.as_bytes()].concat());
@@ -1128,7 +1327,7 @@ mod tests {
         }
     }
 
-    const ARCHIVE_BYTES: &[u8] = b"nunchiro test archive";
+    pub(super) const ARCHIVE_BYTES: &[u8] = b"nunchiro test archive";
 
     /// One fixture feed: `latest.json` announces `version` with `signature`, the archive holds `archive`, the stored
     /// floor is `floor`. `url`: the manifest is served as written by a plain server, so its archive address stays.
@@ -1207,13 +1406,20 @@ mod tests {
             cli: None,
             feed: Some(Feed {
                 port,
-                endpoints: vec![format!("http://127.0.0.1:{endpoint}/{MANIFEST}")],
-                floor,
+                remote_endpoints: vec![format!("http://127.0.0.1:{endpoint}/{MANIFEST}")],
+                local_endpoint: None,
+                paths: FeedPaths {
+                    floor,
+                    auto_check: dir.join(AUTO_CHECK),
+                    last_check: dir.join(LAST_CHECK),
+                },
+                test_remote_archive_port: None,
             }),
             ready: Mutex::new(None),
+            details: std::sync::Mutex::new(None),
             logged: std::sync::Mutex::new(None),
         };
-        let found = tauri::async_runtime::block_on(find(app.handle(), &updates));
+        let found = tauri::async_runtime::block_on(find_at(app.handle(), &updates, true, 1));
         // What "Update ready" would install is exactly what was verified, or nothing.
         let ready = tauri::async_runtime::block_on(updates.ready.lock());
         assert_eq!(
@@ -1336,6 +1542,376 @@ mod tests {
         assert_eq!(floor(&file), None);
         raise_floor(&file, &v("0.3.0")).unwrap();
         assert_eq!(floor(&file), Some(v("0.3.0")));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Serves `body` on every HTTP request and increments `hits` each time a request arrives.
+    pub(super) fn counting_server(
+        body: String,
+    ) -> (u16, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = hits.clone();
+        thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let _ = stream.read(&mut [0; 2048]);
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        (port, hits)
+    }
+
+    /// Builds a mock app, local archive server, and counting fake remote feed server for updater controls tests.
+    pub(super) fn remote_harness(
+        name: &str,
+        key: &Signer,
+        version: &str,
+        notes: Option<&str>,
+        with_local_endpoint: bool,
+    ) -> (
+        PathBuf,
+        tauri::App<tauri::test::MockRuntime>,
+        Updates,
+        std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    ) {
+        let dir = feed(name);
+        fs::write(dir.join(ARCHIVE), ARCHIVE_BYTES).unwrap();
+        let local_port = serve(dir.clone()).unwrap();
+        let sig = key.sign(ARCHIVE_BYTES, version);
+        let archive_url = format!("http://127.0.0.1:{local_port}/{ARCHIVE}");
+        let platform = serde_json::json!({ "signature": sig, "url": archive_url });
+        let mut manifest = serde_json::json!({
+            "version": version,
+            "platforms": { "darwin-aarch64": platform, "darwin-x86_64": platform },
+        });
+        if let Some(n) = notes {
+            manifest["notes"] = serde_json::json!(n);
+        }
+        let (remote_port, hits) = counting_server(manifest.to_string());
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.config_mut().plugins.0.insert(
+            "updater".into(),
+            serde_json::json!({
+                "pubkey": key.pubkey(),
+                "endpoints": [],
+                "dangerousInsecureTransportProtocol": true,
+                "requireSignedVersion": true,
+            }),
+        );
+        let app = tauri::test::mock_builder()
+            .plugin(tauri_plugin_updater::Builder::new().build())
+            .build(context)
+            .unwrap();
+        let remote_url = format!("http://127.0.0.1:{remote_port}/{MANIFEST}");
+        let local_url = format!("http://127.0.0.1:{local_port}/{MANIFEST}");
+        let updates = Updates {
+            exe: "/Applications/Nunchiro.app/Contents/MacOS/nunchiro-app".into(),
+            cli: None,
+            feed: Some(Feed {
+                port: local_port,
+                remote_endpoints: vec![remote_url],
+                local_endpoint: with_local_endpoint.then_some(local_url),
+                paths: FeedPaths {
+                    floor: dir.join(FLOOR),
+                    auto_check: dir.join(AUTO_CHECK),
+                    last_check: dir.join(LAST_CHECK),
+                },
+                test_remote_archive_port: None,
+            }),
+            ready: Mutex::new(None),
+            details: std::sync::Mutex::new(None),
+            logged: std::sync::Mutex::new(None),
+        };
+        (dir, app, updates, hits)
+    }
+
+    #[test]
+    fn update_check_off_sends_nothing() {
+        let key = Signer::new();
+        let (dir, app, updates, hits) =
+            remote_harness("off-sends-nothing", &key, "99.0.0", None, false);
+        let flag = dir.join(AUTO_CHECK);
+        assert!(
+            read_auto_check(&flag).unwrap(),
+            "missing flag defaults to on"
+        );
+        assert!(!write_auto_check(&flag, false).unwrap());
+        assert!(!read_auto_check(&flag).unwrap());
+        let res =
+            tauri::async_runtime::block_on(find_at(app.handle(), &updates, false, 1_700_000_000));
+        assert_eq!(res, Ok(None));
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        // Corrupt preference file fails closed (no outbound request).
+        fs::write(&flag, "corrupt-value\n").unwrap();
+        assert!(!read_auto_check(&flag).unwrap());
+        let res =
+            tauri::async_runtime::block_on(find_at(app.handle(), &updates, false, 1_700_000_100));
+        assert_eq!(res, Ok(None));
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        // Local feed folder still works when remote auto-check is off.
+        let (local_dir, local_app, local_updates, remote_hits) =
+            remote_harness("off-keeps-local", &key, "99.0.0", Some("Local build"), true);
+        write_auto_check(&local_dir.join(AUTO_CHECK), false).unwrap();
+        let sig = key.sign(ARCHIVE_BYTES, "99.1.0");
+        let platform = serde_json::json!({ "signature": sig, "url": "http://127.0.0.1:0/x" });
+        let local_manifest = serde_json::json!({
+            "version": "99.1.0",
+            "platforms": { "darwin-aarch64": platform, "darwin-x86_64": platform },
+        });
+        fs::write(local_dir.join(MANIFEST), local_manifest.to_string()).unwrap();
+        let found = tauri::async_runtime::block_on(find_at(
+            local_app.handle(),
+            &local_updates,
+            false,
+            1_700_000_000,
+        ));
+        assert_eq!(found, Ok(Some("99.1.0".into())));
+        assert_eq!(remote_hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(local_dir).unwrap();
+    }
+
+    #[test]
+    fn update_auto_check_respects_daily_cadence() {
+        let key = Signer::new();
+        let (dir, app, updates, hits) =
+            remote_harness("daily-cadence", &key, "99.0.0", None, false);
+        let t0 = 1_700_000_000u64;
+        // First background check hits once and records timestamp.
+        let first = tauri::async_runtime::block_on(find_at(app.handle(), &updates, false, t0));
+        assert_eq!(first, Ok(Some("99.0.0".into())));
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(
+            read_small(&dir.join(LAST_CHECK)).unwrap().trim(),
+            t0.to_string()
+        );
+
+        // Second background check within 24h sends zero HTTP requests and keeps cached version.
+        let second =
+            tauri::async_runtime::block_on(find_at(app.handle(), &updates, false, t0 + 3600));
+        assert_eq!(second, Ok(Some("99.0.0".into())));
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        // Even with cache empty, a background check within 24h sends zero HTTP requests.
+        *tauri::async_runtime::block_on(updates.ready.lock()) = None;
+        let third = tauri::async_runtime::block_on(find_at(
+            app.handle(),
+            &updates,
+            false,
+            t0 + DAILY_SECS - 1,
+        ));
+        assert_eq!(third, Ok(None));
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        // After 24h, background check hits again.
+        let fourth =
+            tauri::async_runtime::block_on(find_at(app.handle(), &updates, false, t0 + DAILY_SECS));
+        assert_eq!(fourth, Ok(Some("99.0.0".into())));
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2);
+
+        // Backward clock jump (stored timestamp in the future): clamps to `now` and skips this tick.
+        let future_ts = t0 + DAILY_SECS + 50_000;
+        save(&dir.join(LAST_CHECK), format!("{future_ts}\n").as_bytes()).unwrap();
+        let jumped_now = t0 + DAILY_SECS + 100;
+        let jumped =
+            tauri::async_runtime::block_on(find_at(app.handle(), &updates, false, jumped_now));
+        assert_eq!(jumped, Ok(Some("99.0.0".into())));
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert_eq!(
+            read_small(&dir.join(LAST_CHECK)).unwrap().trim(),
+            jumped_now.to_string()
+        );
+        // Once 24h elapses from the clamped timestamp, checks resume normally.
+        let resumed = tauri::async_runtime::block_on(find_at(
+            app.handle(),
+            &updates,
+            false,
+            jumped_now + DAILY_SECS,
+        ));
+        assert_eq!(resumed, Ok(Some("99.0.0".into())));
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 3);
+
+        // Corrupt timestamp file repairs to `now` and skips background check fail-safely.
+        fs::write(dir.join(LAST_CHECK), "not-an-epoch\n").unwrap();
+        let corrupt_now = jumped_now + DAILY_SECS + 10;
+        let _ = tauri::async_runtime::block_on(find_at(app.handle(), &updates, false, corrupt_now));
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 3);
+        assert_eq!(
+            read_small(&dir.join(LAST_CHECK)).unwrap().trim(),
+            corrupt_now.to_string()
+        );
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn update_manual_check_bypasses_daily_cadence() {
+        let key = Signer::new();
+        let (dir, app, updates, hits) =
+            remote_harness("manual-bypasses", &key, "99.0.0", None, false);
+        let t0 = 1_700_000_000u64;
+        write_auto_check(&dir.join(AUTO_CHECK), false).unwrap();
+        record_last_check(&dir.join(LAST_CHECK), t0).unwrap();
+
+        // Background check does nothing when auto-check is off and within 24h.
+        let bg = tauri::async_runtime::block_on(find_at(app.handle(), &updates, false, t0 + 10));
+        assert_eq!(bg, Ok(None));
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        // Explicit manual check hits immediately even with auto-check off and within 24h.
+        let manual1 =
+            tauri::async_runtime::block_on(find_at(app.handle(), &updates, true, t0 + 10));
+        assert_eq!(manual1, Ok(Some("99.0.0".into())));
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(
+            read_small(&dir.join(LAST_CHECK)).unwrap().trim(),
+            (t0 + 10).to_string()
+        );
+
+        // A second manual check 5s later still hits immediately and updates timestamp.
+        let manual2 =
+            tauri::async_runtime::block_on(find_at(app.handle(), &updates, true, t0 + 15));
+        assert_eq!(manual2, Ok(Some("99.0.0".into())));
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert_eq!(
+            read_small(&dir.join(LAST_CHECK)).unwrap().trim(),
+            (t0 + 15).to_string()
+        );
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn update_downgrade_fails_closed() {
+        let key = Signer::new();
+        // Below or equal to running version (0.1.0), validly signed for its own version.
+        for old in ["0.0.9", "0.1.0", "0.1.0-pre.1"] {
+            let (dir, app, updates, _) = remote_harness("downgrade-old", &key, old, None, false);
+            let res = tauri::async_runtime::block_on(find_at(
+                app.handle(),
+                &updates,
+                true,
+                1_700_000_000,
+            ));
+            assert_eq!(res, Ok(None), "{old}");
+            assert!(lock(&updates.details).is_none(), "{old}");
+            fs::remove_dir_all(dir).unwrap();
+        }
+        // Above running version, but below stored floor.
+        let (dir, app, updates, _) = remote_harness("downgrade-floor", &key, "99.0.0", None, false);
+        fs::write(dir.join(FLOOR), "100.0.0\n").unwrap();
+        let res =
+            tauri::async_runtime::block_on(find_at(app.handle(), &updates, true, 1_700_000_000));
+        assert_eq!(res, Ok(None));
+        assert!(lock(&updates.details).is_none());
+        // Direct floor guard re-check fails closed when floor rises after initial check.
+        let running = semver::Version::parse("0.1.0").unwrap();
+        assert!(!version_allowed("99.0.0", &running, &dir.join(FLOOR)));
+        assert!(version_allowed("100.0.0", &running, &dir.join(FLOOR)));
+        assert!(!version_allowed("not-semver", &running, &dir.join(FLOOR)));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn update_feed_exposes_version_and_notes() {
+        let key = Signer::new();
+        let raw_notes = "Fixes updater crash\r\n\u{202E}bidi\x07\nAdds daily check toggle";
+        let (dir, app, updates, _) =
+            remote_harness("feed-notes", &key, "99.2.0", Some(raw_notes), false);
+        let res =
+            tauri::async_runtime::block_on(find_at(app.handle(), &updates, true, 1_700_000_000));
+        assert_eq!(res, Ok(Some("99.2.0".into())));
+        let info = lock(&updates.details)
+            .clone()
+            .expect("release info populated");
+        assert_eq!(info.version, "99.2.0");
+        assert_eq!(
+            info.notes.as_deref(),
+            Some("Fixes updater crash\nbidi\nAdds daily check toggle")
+        );
+        assert_eq!(
+            info.url.as_deref(),
+            Some("https://github.com/nunchiro/nunchiro/releases/tag/v99.2.0")
+        );
+
+        // Input variants: empty/whitespace, oversized UTF-8 multi-byte characters, release URL validation.
+        assert_eq!(sanitize_notes(None), None);
+        assert_eq!(sanitize_notes(Some("   \r\n\t  ")), None);
+        let long_ko = "가".repeat(MAX_NOTES_CHARS + 25);
+        let trimmed = sanitize_notes(Some(&long_ko)).unwrap();
+        assert_eq!(trimmed.chars().count(), MAX_NOTES_CHARS);
+        assert!(trimmed.ends_with('…'));
+        assert_eq!(
+            release_url("1.2.3-rc.1").as_deref(),
+            Some("https://github.com/nunchiro/nunchiro/releases/tag/v1.2.3-rc.1")
+        );
+        for bad in [
+            "",
+            "abc123def",
+            "1.0.0/../../evil",
+            "1.0.0+build.1",
+            "https://evil.example",
+        ] {
+            assert_eq!(release_url(bad), None, "{bad}");
+        }
+
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn update_auto_check_rejects_symlink_storage() {
+        let key = Signer::new();
+        let (dir, app, updates, hits) = remote_harness("symlink-pref", &key, "99.0.0", None, false);
+        let target = dir.join("outside");
+        fs::write(&target, "keep").unwrap();
+
+        // Symlink at update-auto-check: read, write, and background check all refuse without hitting remote.
+        let flag = dir.join(AUTO_CHECK);
+        std::os::unix::fs::symlink(&target, &flag).unwrap();
+        assert!(read_auto_check(&flag).unwrap_err().contains("is a link"));
+        assert!(
+            write_auto_check(&flag, false)
+                .unwrap_err()
+                .contains("is a link")
+        );
+        assert_eq!(fs::read_to_string(&target).unwrap(), "keep");
+        let bg =
+            tauri::async_runtime::block_on(find_at(app.handle(), &updates, false, 1_700_000_000));
+        assert!(bg.unwrap_err().contains("is a link"));
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+        fs::remove_file(&flag).unwrap();
+
+        // Symlink at update-last-check: due check, write, background check, and manual check all refuse.
+        let stamp = dir.join(LAST_CHECK);
+        std::os::unix::fs::symlink(&target, &stamp).unwrap();
+        assert!(
+            remote_check_due(&stamp, 1_700_000_000)
+                .unwrap_err()
+                .contains("is a link")
+        );
+        assert!(
+            record_last_check(&stamp, 1_700_000_000)
+                .unwrap_err()
+                .contains("is a link")
+        );
+        assert_eq!(fs::read_to_string(&target).unwrap(), "keep");
+        let bg2 =
+            tauri::async_runtime::block_on(find_at(app.handle(), &updates, false, 1_700_000_000));
+        assert!(bg2.unwrap_err().contains("is a link"));
+        let manual =
+            tauri::async_runtime::block_on(find_at(app.handle(), &updates, true, 1_700_000_000));
+        assert!(manual.unwrap_err().contains("is a link"));
+        assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
+
         fs::remove_dir_all(dir).unwrap();
     }
 }

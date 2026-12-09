@@ -56,6 +56,8 @@ impl Sessions {
                 from,
                 hash: crate::approval::outward_call_hash(tool, args),
                 yes_at: None,
+                lines: shown.lines.clone(),
+                effect: Some(shown.effect.clone()),
             },
         )?;
         Ok(Reply::Text {
@@ -395,7 +397,7 @@ impl Sessions {
             return;
         };
         let name = match shown.kind {
-            "event" => shown.subject.clone(),
+            "event" | "helper" => shown.subject.clone(),
             _ => shown.to.join(", "),
         };
         self.team_note(

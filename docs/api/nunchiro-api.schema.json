@@ -3512,6 +3512,39 @@
       ],
       "type": "object"
     },
+    "Effect": {
+      "description": "Structured effect metadata shown on an Exact card.",
+      "properties": {
+        "money": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "format": "int64",
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "reversible": {
+          "$ref": "#/$defs/Reversible"
+        },
+        "target": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "target",
+        "reversible"
+      ],
+      "type": "object"
+    },
     "Envelope": {
       "properties": {
         "request": {
@@ -5894,6 +5927,22 @@
       ],
       "type": "object"
     },
+    "Line": {
+      "description": "One structured display line on an Exact card, validated against control and hidden/bidi characters.",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "value"
+      ],
+      "type": "object"
+    },
     "LinkStatus": {
       "description": "Why a link in the user's own default folder was or was not read.",
       "oneOf": [
@@ -6347,6 +6396,10 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "home_only": {
+          "description": "An own server restricted to Home seats: project seats never mount it. Absent: false.",
+          "type": "boolean"
         },
         "name": {
           "type": "string"
@@ -7397,11 +7450,27 @@
           "description": "Ticket 1002 lane 2: the Home lead stages one outward tool call (`nunchiro outbox stage`): `tool` is the exact\ntool name and `args` the exact arguments it will call with, every one of them shown on the card\n(`outbox::check`). `hash` is `approval::outward_call_hash(tool, args)`. A yes sets `yes_at`; 10 s later, not\nundone, the card leaves the owner list as approved to spend once (`Queue::outbox_spend`). The card's second\nbutton opens a new message or event from the same arguments instead. `source` is the lead's own word for what it\nanswers; `new_domains` the recipient domains the user never said yes to; `from` the Home lead's name. Unanswered\nfor 24 h, the card expires as No.",
           "properties": {
             "args": true,
+            "effect": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Effect"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "from": {
               "type": "string"
             },
             "hash": {
               "type": "string"
+            },
+            "lines": {
+              "items": {
+                "$ref": "#/$defs/Line"
+              },
+              "type": "array"
             },
             "new_domains": {
               "items": {
@@ -7800,6 +7869,19 @@
             "ask_id",
             "text",
             "by"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One-time migration card for existing installs whose agent spaces default to the shared built-in store.",
+          "properties": {
+            "type": {
+              "const": "seal_agent_browser",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
           ],
           "type": "object"
         }
@@ -15677,6 +15759,10 @@
               },
               "type": "array"
             },
+            "home_only": {
+              "description": "Only Home sessions get it; project sessions never mount it. Absent: false.",
+              "type": "boolean"
+            },
             "name": {
               "type": "string"
             },
@@ -17941,6 +18027,32 @@
           },
           "required": [
             "Err"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Reversible": {
+      "description": "Whether an outward call can be reversed, undone briefly before sending, or not undone.",
+      "oneOf": [
+        {
+          "enum": [
+            "Yes",
+            "No"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "Undo": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "Undo"
           ],
           "type": "object"
         }

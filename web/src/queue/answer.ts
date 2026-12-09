@@ -105,6 +105,9 @@ export function plan(d: Decision, session: Session | undefined, t: T): Plan {
     // Needs 225: Allow spends one Codex reset ticket through the owner's codex; Deny spends nothing.
     if (d.owner?.type === 'codex_reset')
       return { acts: [{ label: t('own.ans.allow'), answer: { type: 'allow_once' }, code: 'KeyY' }, { ...dismiss, label: t('own.ans.deny') }], terminal: [] };
+    // Core-generated one-time migration card for existing installs: Yes seals agent browsers, No keeps built-in.
+    if (d.owner?.type === 'seal_agent_browser')
+      return { acts: [{ label: t('bprofiles.sealCardYes'), answer: { type: 'allow_once' }, code: 'KeyY' }, { ...dismiss, label: t('bprofiles.sealCardNo') }], terminal: [] };
     // The core's own two asks for a setting, which have no card: its fixed sentence, with no text an agent wrote (verified
     // yes names the project folder the core resolved). Their yes stays here.
     if (d.owner?.type === 'permission_answers' || d.owner?.type === 'lead_accounts')

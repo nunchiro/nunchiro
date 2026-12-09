@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 const FILE: &str = "triggers.json";
-const MAX_TRIGGERS: usize = 50;
+pub(crate) const MAX_TRIGGERS: usize = 50;
 /// Starts an hour, per trigger.
 pub const PER_HOUR: usize = 4;
 const HOUR_MS: u64 = 3_600_000;
@@ -371,6 +371,13 @@ pub(crate) fn check_new(
     }
     Ok(())
 }
+pub(crate) fn remove_by_name(home: &Path, name: &str) -> Result<(), String> {
+    let _w = WRITE.lock().map_err(|_| "triggers unavailable")?;
+    let mut all = load(home)?;
+    all.retain(|t| t.name != name);
+    save(home, all)
+}
+
 /// Adds a trigger after `check_new`. The caller holds no registry lock (`known` is read before).
 pub(crate) fn add(
     home: &Path,

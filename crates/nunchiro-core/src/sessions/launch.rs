@@ -129,6 +129,7 @@ pub struct Launch {
     pub(super) worktree_keys: BTreeMap<PathBuf, crate::ledger::CheckoutKey>,
     /// ORCH-2 Amendment 1 (§1.4): bounded macOS Seatbelt read-only checkout spec for read-only seats.
     pub(crate) readonly_sandbox: Option<crate::sandbox::ReadOnlyCheckout>,
+    pub(crate) teammate: Option<String>,
 }
 pub(super) fn managed_start_folder(
     home: &Path,
@@ -183,6 +184,14 @@ impl Launch {
     /// Round 3: a sign-in tab keeps no saved scrollback, whatever the Terminal History setting says.
     pub(crate) fn without_history(mut self) -> Self {
         self.no_history = true;
+        self
+    }
+    pub(crate) fn with_teammate(mut self, id: &str) -> Self {
+        self.teammate = Some(id.into());
+        self
+    }
+    pub(crate) fn without_owner_mcp(mut self) -> Self {
+        self.no_mcp = true;
         self
     }
     pub(crate) fn with_folder(mut self, folder: Option<PathBuf>) -> Self {

@@ -1,0 +1,24 @@
+[bot]
+key = "morning-chief"
+group = "daily"
+name = "Morning"
+job = "Tells you what changed since yesterday across tasks, schedules, mail, and calendar."
+description = "Daily Home chief with a diff-aware weekday morning brief and brief-style skill."
+seat = "chief"
+level = "standard"
+soul = "soul.md"
+reach = { private = true, web = "none", hands = false }
+
+[[routine]]
+label = "Morning brief"
+when = "weekdays 07:30"
+mode = "alongside"
+inputs = ["digest", "loops", "outbox", "calendar:today", "reminders:due"]
+page = "brief"
+task = "Write today's morning brief. Report only what is new or changed since yesterday."
+
+[[skill]]
+name = "brief-style"
+
+[needs]
+bridges = ["calendar_read", "reminders_read"]

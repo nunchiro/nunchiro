@@ -1,0 +1,17 @@
+[bot]
+key = "nightly-audit"
+group = "coding"
+name = "Nightly Audit"
+job = "Runs a quiet read-only audit of recent commits for regressions, security gaps, and drift."
+description = "Scheduled read-only code audit that skips quiet days with a git log precheck."
+seat = "none"
+level = "standard"
+soul = "soul.md"
+reach = { private = false, web = "none", hands = false }
+
+[[routine]]
+label = "Nightly commit audit"
+when = "daily 02:00"
+mode = "alongside"
+precheck = "test -n \"$(git log --since=yesterday --oneline -n 1)\""
+task = "Audit commits from the last 24 hours in read-only mode. Report only concrete bugs, security issues, or test gaps with file and line references."

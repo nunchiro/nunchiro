@@ -1,0 +1,141 @@
+// Declarative bot template gallery, InstallSheet preview, and one-card owner InstallCard approval.
+import fs from 'node:fs';
+import path from 'node:path';
+import type { Page } from '@playwright/test';
+import { type Core, expect, nunchiro, openWindow, test } from './fixtures';
+import { repo, tokenClaude } from './leader-990';
+import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
+
+type StoredBot = { id: string; name: string; job: string };
+type StoredSchedule = { id: string; paused?: boolean; run: { label: string; teammate?: string; task?: string } };
+
+function readBots(core: Core): StoredBot[] {
+  const file = path.join(core.home, 'team', 'bots.json');
+  if (!fs.existsSync(file)) return [];
+  return (JSON.parse(fs.readFileSync(file, 'utf8')).bots ?? []) as StoredBot[];
+}
+
+function readSchedules(core: Core): StoredSchedule[] {
+  const file = path.join(core.home, 'schedules.json');
+  if (!fs.existsSync(file)) return [];
+  const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+  return (Array.isArray(parsed) ? parsed : (parsed.schedules ?? [])) as StoredSchedule[];
+}
+
+async function openBots(app: Page) {
+  await openSettings(app);
+  await goPage(app, 'team');
+  await app.locator('.settings [data-open-bots]').click();
+  await expect(app.locator('[data-bots]')).toBeVisible();
+}
+
+test('bot_templates_gallery_stage_refuse_and_approve: pure-data gallery stages one card, writes nothing until yes, and installs routines paused', async ({ app, core }) => {
+  tokenClaude(core);
+  repo(core, 'nunchiro');
+  await openWindow(app, {}, core);
+
+  // CLI lists the 8 shipped templates cleanly as JSON.
+  const cliList = JSON.parse(nunchiro(core.env, ['bot', 'templates', '--json'])) as { key: string; group: string }[];
+  expect(cliList.map((t) => t.key)).toEqual([
+    'bot-designer',
+    'pr-watcher',
+    'nightly-audit',
+    'release-notes',
+    'morning-chief',
+    'receipts-clerk',
+    'errand-runner',
+    'researcher',
+  ]);
+
+  // Open Bots -> Templates gallery.
+  await openBots(app);
+  await app.locator('[data-bots] [data-bots-templates]').click();
+  const gallery = app.locator('[data-templates-gallery]');
+  await expect(gallery).toBeVisible();
+  await expect(gallery.locator('[data-template-card]')).toHaveCount(8);
+
+  // Category filter narrows the gallery cleanly.
+  await gallery.locator('[data-template-group="daily"]').click();
+  await expect(gallery.locator('[data-template-card]')).toHaveCount(3);
+  await gallery.locator('[data-template-group="all"]').click();
+  await expect(gallery.locator('[data-template-card]')).toHaveCount(8);
+
+  // Pick morning-chief -> InstallSheet shows origin, seat, consent details, bot + skill checked, routine unchecked.
+  await gallery.locator('[data-template-pick="morning-chief"]').click();
+  const sheet = gallery.locator('[data-template-sheet="morning-chief"]');
+  await expect(sheet).toBeVisible();
+  await expect(sheet.locator('[data-install-origin="builtin"]')).toBeVisible();
+  await expect(sheet.locator('[data-install-seat="chief"]')).toBeVisible();
+  await expect(sheet.locator('[data-install-details]')).toBeVisible();
+  await expect(sheet.locator('[data-part="bot"] input[type="checkbox"]')).toBeChecked();
+  await expect(sheet.locator('[data-part="skill:brief-style"] input[type="checkbox"]')).toBeChecked();
+  const sheetRoutine = sheet.locator('[data-part="routine:0"]');
+  await expect(sheetRoutine.locator('input[type="checkbox"]')).not.toBeChecked();
+  await expect(sheetRoutine.locator('.tpl-off-badge')).toBeVisible();
+
+  // Stage card in Decisions -> zero writes before owner approval.
+  await sheet.locator('[data-template-stage]').click();
+  await expect(gallery).toHaveCount(0);
+  expect(readBots(core)).toHaveLength(0);
+  expect(readSchedules(core)).toHaveLength(0);
+  expect(fs.existsSync(path.join(core.home, 'skills', 'brief-style', 'SKILL.md'))).toBe(false);
+
+  // Close Bots overlay and open Decisions.
+  await app.keyboard.press('Escape');
+  const icon = app.locator('#icon-decisions');
+  await expect(icon.locator('.wdot')).toBeVisible();
+  await icon.click();
+
+  const card = app.locator('.dw [data-install-card="morning-chief"]');
+  await expect(card).toBeVisible();
+  await expect(card.locator('[data-install-origin="builtin"]')).toBeVisible();
+  await expect(card.locator('[data-install-seat="chief"]')).toBeVisible();
+  await card.locator('[data-install-details] summary').click();
+  await expect(card.locator('[data-install-detail="soul"]')).toContainText('crisp morning briefing');
+  await expect(card.locator('[data-part="bot"] input[type="checkbox"]')).toBeChecked();
+  await expect(card.locator('[data-part="skill:brief-style"] input[type="checkbox"]')).toBeChecked();
+  await expect(card.locator('[data-part="routine:0"] input[type="checkbox"]')).not.toBeChecked();
+
+  // Refusing ("Not now") removes the card and writes nothing.
+  await card.locator('[data-act="not-now"]').click();
+  await expect(card).toHaveCount(0);
+  expect(readBots(core)).toHaveLength(0);
+  expect(readSchedules(core)).toHaveLength(0);
+  expect(fs.existsSync(path.join(core.home, 'skills', 'brief-style', 'SKILL.md'))).toBe(false);
+
+  // Stage again via CLI `nunchiro bot install morning-chief --json`, opt into routine on the card, and approve.
+  const staged = JSON.parse(nunchiro(core.env, ['bot', 'install', 'morning-chief', '--json'])) as {
+    item: string;
+    installed: boolean;
+  };
+  expect(staged.installed).toBe(false);
+  expect(readBots(core)).toHaveLength(0);
+
+  await expect(card).toBeVisible();
+  await card.locator('[data-part="routine:0"] input[type="checkbox"]').check();
+  await expect(card.locator('[data-part="routine:0"] input[type="checkbox"]')).toBeChecked();
+  await card.locator('[data-act="install"]').click();
+  await expect(card).toHaveCount(0);
+
+  // Verify bot, SOUL.md, reach.json, bot-scoped skill (not global), and paused routine are written cleanly.
+  await expect.poll(() => readBots(core).length).toBe(1);
+  const bot = readBots(core)[0]!;
+  expect(bot.name).toBe('Morning');
+  expect(fs.readFileSync(path.join(core.home, 'team', bot.id, 'SOUL.md'), 'utf8')).toContain('crisp morning briefing');
+  const reach = JSON.parse(fs.readFileSync(path.join(core.home, 'team', bot.id, 'reach.json'), 'utf8')) as {
+    v: number;
+    private: boolean;
+  };
+  expect(reach.v).toBe(1);
+  expect(reach.private).toBe(true);
+  expect(fs.readFileSync(path.join(core.home, 'team', bot.id, 'skills', 'brief-style', 'SKILL.md'), 'utf8')).toContain('brief-style');
+  expect(fs.existsSync(path.join(core.home, 'skills', 'brief-style', 'SKILL.md'))).toBe(false);
+
+  const schedules = readSchedules(core);
+  expect(schedules).toHaveLength(1);
+  expect(schedules[0]!.paused).toBe(true);
+  expect(schedules[0]!.run.teammate).toBe(bot.id);
+  expect(schedules[0]!.run.label).toBe('Morning');
+  expect(schedules[0]!.run.task).toContain('morning brief');
+});

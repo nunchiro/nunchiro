@@ -643,7 +643,7 @@ pub(crate) fn remote_from_owner(
             | Request::SchedulePrecheck { .. } // ORCH-2 U4
             | Request::SchedulePropose { .. } | Request::ScheduleChange { .. } // schedules stay local
             | Request::SkillPropose { .. } | Request::SkillUndo { .. } // managed skills stay local
-            | Request::BotOffer { .. } | Request::BotFaceSet { .. } | Request::BotFaceClear { .. } | Request::BotFaceUpload { .. } | Request::BotFaceGet { .. } | Request::BotFacePropose { .. } | Request::TriggerPropose { .. } // made on this Mac
+            | Request::BotOffer { .. } | Request::BotFaceSet { .. } | Request::BotFaceClear { .. } | Request::BotFaceUpload { .. } | Request::BotFaceGet { .. } | Request::BotFacePropose { .. } | Request::BotTemplates | Request::BotTemplateInstall { .. } | Request::TriggerPropose { .. } // made on this Mac
             | Request::BotMemory { .. } // a bot's memory is this Mac's
             | Request::OutboxStage { .. } | Request::OutboxSpend { .. } // the Outbox is this Mac's
             | Request::LibsResolve { .. } // v2-10c
@@ -1640,7 +1640,14 @@ fn connection(
             cadence::note_post_request(fast, post_holds, reply.is_ok());
             return reply;
         }
-        let mut sessions = match Sessions::run_off_lock_io(sessions, home, env.request) {
+        let mut sessions = match crate::templates::dispatch::try_off_lock(
+            sessions,
+            home,
+            registry,
+            stopping,
+            caller.as_ref(),
+            env.request,
+        ) {
             Ok(reply) => return reply,
             Err((s, req)) => {
                 env.request = req;
@@ -1655,16 +1662,11 @@ fn connection(
         // Ticket 396: an owner answer in a resize's redraw gap waits for the redraw, the registry released between tries.
         if caller.is_none() && matches!(env.request, Request::Answer { .. }) {
             drop(sessions);
-            let reply = Sessions::past_busy_worktree(registry, |sessions| {
-                if stopping.load(Ordering::SeqCst) {
-                    return Err("core is stopping".into());
-                }
-                sessions.handle(env.request.clone())
-            })
-            .map(|(_, reply)| reply);
-            // Home view change 4: a goal card's Send wakes the project's lead, its seat opened off the lock.
-            crate::team::wake_goals(registry);
-            return reply;
+            return crate::templates::dispatch::answer_owner_off_lock(
+                registry,
+                stopping,
+                env.request,
+            );
         }
         let hook_event = match &env.request {
             Request::Hook { event, payload, .. } if event == "PermissionRequest" => {

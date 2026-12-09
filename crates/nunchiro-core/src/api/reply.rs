@@ -625,6 +625,18 @@ pub enum Reply {
     BotFacePng {
         png_b64: String,
     },
+    /// Shipped declarative starter templates (`Request::BotTemplates`).
+    BotTemplates {
+        templates: Vec<crate::templates::TemplateInfo>,
+    },
+    /// Result of staging or applying a declarative template install card (`Request::BotTemplateInstall`).
+    BotTemplateInstall {
+        item: String,
+        hash: String,
+        installed: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bot_id: Option<String>,
+    },
     /// Ticket 990 slice i: the user's roles.
     Roles {
         roles: Vec<crate::roles::Role>,
@@ -835,4 +847,11 @@ pub struct BreakdownRow {
     pub label: String,
     pub tokens: u64,
     pub pct: f64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Envelope {
+    pub token: String,
+    pub request: super::Request,
 }

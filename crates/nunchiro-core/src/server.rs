@@ -582,8 +582,7 @@ pub(crate) fn remote_from_owner(
             | Request::WidgetList // v1b-19
             | Request::WidgetRun { .. } // v1b-19
             | Request::WidgetAct { .. } // v1b-20
-            | Request::WidgetPage { .. } // v1b-22
-            | Request::WidgetPageData { .. }
+            | Request::WidgetPage { .. } | Request::WidgetPageData { .. } // v1b-22
             | Request::Plugin { .. } // this Mac's plugins, the owner's alone
             | Request::ImagePut { .. } // v1b-05
             | Request::AccountList // v2-2a

@@ -96,11 +96,11 @@ fn approved(home: &Path, enabled: bool, name: &str) -> Result<approval::Proof, S
 /// writes nothing, and any fault (no page, bad or oversized data, a link on the path) is an error, never part data.
 pub fn data(home: &Path, enabled: bool, name: &str) -> Result<(String, String, PageData), String> {
     let proof = approved(home, enabled, name)?;
-    let id = proof.manifest().page.clone().ok_or_else(|| {
-        format!(
+    let Some(id) = proof.manifest().page.clone() else {
+        return Err(format!(
             "{name} names no page; add page = \"<page id>\" to its widget.toml and approve it again"
-        )
-    })?;
+        ));
+    };
     let bytes = crate::pages::store::read_data(home, &id)?;
     let value: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|e| format!("parse page {id} data: {e}"))?;

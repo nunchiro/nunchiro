@@ -138,16 +138,7 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
         }
         crate::widgets::act::fields(&act.template)?;
     }
-    if let Some(id) = &raw.page {
-        if raw.kind != "web" {
-            return Err("page is only for web widgets".into());
-        }
-        crate::pages::validate::check_page_id(id)?;
-    }
-    // v1b-33
-    if !raw.read.is_empty() && raw.kind != "script" {
-        return Err("read is only for script widgets".into());
-    }
+    kind_fields(&raw.kind, &raw.read, raw.page.as_deref())?;
     if raw.read.len() > MAX_READ {
         return Err(format!("read lists at most {MAX_READ} paths"));
     }
@@ -179,6 +170,20 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
         permissions,
         network: raw.network,
     })
+}
+
+/// Fields only one kind of widget may have: `read` (v1b-33) for a script, `page` (a page id) for a web widget.
+fn kind_fields(kind: &str, read: &[String], page: Option<&str>) -> Result<(), String> {
+    if !read.is_empty() && kind != "script" {
+        return Err("read is only for script widgets".into());
+    }
+    if let Some(id) = page {
+        if kind != "web" {
+            return Err("page is only for web widgets".into());
+        }
+        crate::pages::validate::check_page_id(id)?;
+    }
+    Ok(())
 }
 
 /// v1b-31 (S4): the first character the sheet would not draw: anything outside the shared `delivery::shown`

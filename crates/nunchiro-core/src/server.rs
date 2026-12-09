@@ -1017,7 +1017,7 @@ fn connection(
             };
         }
         // V2.5-20: browser verbs wait for the app off the registry lock; the space is the session the token resolves to.
-        if let Some(reply) = crate::browser::serve(home, owner, &env.request, || {
+        if let Some(reply) = crate::browser::serve_checked(home, owner, &env.request, || {
             let sessions = sessions
                 .lock()
                 .map_err(|_| "session registry unavailable")?;
@@ -1029,7 +1029,10 @@ fn connection(
             // Ticket 573: a browser space is a session's; no token has one, nor a token session (round 5).
             match sessions.token_of(&caller) {
                 Some(_) => Err("operation not granted".into()),
-                None => Ok(caller.id),
+                None => {
+                    sessions.check_browser_reach(&caller.id)?;
+                    Ok(caller.id)
+                }
             }
         }) {
             return reply;

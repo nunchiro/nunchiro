@@ -1906,6 +1906,50 @@
       ],
       "type": "object"
     },
+    "Caps": {
+      "properties": {
+        "depth": {
+          "description": "0: started by the owner; a child is its parent's plus one.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "owner_mcp": {
+          "description": "The owner's MCP servers are reachable (today only in Home: `NO_MCP_ARG` outside it).",
+          "type": "boolean"
+        },
+        "permission": {
+          "$ref": "#/$defs/PermissionChoice",
+          "description": "Resolved: never `Own` once `clamp` has run."
+        },
+        "reach": {
+          "$ref": "#/$defs/Reach",
+          "default": {
+            "hands": false,
+            "private": false,
+            "web": "None"
+          },
+          "description": "What personal data, browser store, and Mac apps this seat may reach."
+        },
+        "spawn": {
+          "description": "Forced false at `Limits.depth`.",
+          "type": "boolean"
+        },
+        "write": {
+          "description": "False: a read-only seat.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "write",
+        "permission",
+        "depth",
+        "spawn",
+        "owner_mcp"
+      ],
+      "type": "object"
+    },
     "Case": {
       "enum": [
         "not_installed",
@@ -5046,6 +5090,17 @@
             }
           ],
           "description": "Who authored this seat's brief; absent on pre-M2 seats (strictly read as briefed by a session; §2.1, §5.3)."
+        },
+        "caps": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Caps"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Recorded capabilities for this seat; absent on older seats, and older `Caps` without `reach` default cleanly."
         },
         "family": {
           "type": [
@@ -8788,6 +8843,18 @@
       ],
       "type": "object"
     },
+    "ProfileKey": {
+      "description": "Fixed-size deterministic key for an owner-defined browser profile id (SHA-256 prefix), keeping `Reach` and `Caps`\n`Copy`.",
+      "items": {
+        "format": "uint8",
+        "maximum": 255,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "maxItems": 8,
+      "minItems": 8,
+      "type": "array"
+    },
     "Progress": {
       "properties": {
         "at": {
@@ -9118,6 +9185,26 @@
         "text",
         "by",
         "at"
+      ],
+      "type": "object"
+    },
+    "Reach": {
+      "description": "Observable reach of a seat across private data, browser web stores, and allowlisted Mac apps.",
+      "properties": {
+        "hands": {
+          "type": "boolean"
+        },
+        "private": {
+          "type": "boolean"
+        },
+        "web": {
+          "$ref": "#/$defs/WebReach"
+        }
+      },
+      "required": [
+        "private",
+        "web",
+        "hands"
       ],
       "type": "object"
     },
@@ -18832,6 +18919,17 @@
             "null"
           ]
         },
+        "reach": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Reach"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Derived capabilities reach when `life.reach` is `\"on\"`; absent when off or on older rows."
+        },
         "read_only": {
           "description": "R2-MF-2: the run started read-only, so a core restart, resume or model switch keeps it read-only. Set by the\ncore at spawn, never taken from a request. Omitted when false (an older row reads as a writer).",
           "type": "boolean"
@@ -21465,6 +21563,30 @@
         "context"
       ],
       "type": "object"
+    },
+    "WebReach": {
+      "description": "Which browser store a seat may use.",
+      "oneOf": [
+        {
+          "enum": [
+            "None",
+            "Sealed"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "Named": {
+              "$ref": "#/$defs/ProfileKey"
+            }
+          },
+          "required": [
+            "Named"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "When": {
       "additionalProperties": false,

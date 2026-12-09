@@ -25,6 +25,7 @@ fn seat(id: &str, follows: Option<&str>, at: u64) -> Seat {
         follows: follows.map(String::from),
         briefed_by: None,
         keep_open: false,
+        caps: None,
     }
 }
 

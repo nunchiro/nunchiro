@@ -983,6 +983,7 @@ impl Ledger {
                     follows: None,
                     briefed_by: None,
                     keep_open: false,
+                    caps: None,
                 });
                 t.staff_receipt = None;
                 t.updated = now;

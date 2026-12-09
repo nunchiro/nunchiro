@@ -1309,7 +1309,7 @@ pub(crate) fn open_seat(
     }
     let started = match &opener {
         Opener::Lead(caller) => sessions.start_granted(caller, &launch, false),
-        _ => sessions.start(&launch),
+        _ => sessions.start_with_parent(&launch, parent.as_deref().or(old.as_deref())),
     };
     let session = started.map_err(|e| if undo { undo_kept(e) } else { e })?;
     launch.committed = true;

@@ -79,6 +79,7 @@ pub const KNOWN_FEATURES: &[&str] = &[
     "orch.seatbelt", // ORCH-2 O2-08: sandbox/readonly.rs ("on" wraps read-only seats in macOS Seatbelt; default "off")
     "orch.close_guard", // ORCH-2 O2-08: ledger/close.rs ("enforce" refuses agent close with open work; default "warn")
     "orch.items", // ORCH-2 O2-07: observed items + Source::Item board cards ("off" restores pre-O2-07; default "on")
+    "life.reach", // caps/reach.rs ("on" derives and enforces seat Reach; default "off")
 ];
 
 // v1a-09: the settings the window edits; absent fields stay as they are.
@@ -294,6 +295,9 @@ pub struct Session {
     /// core at spawn, never taken from a request. Omitted when false (an older row reads as a writer).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub read_only: bool,
+    /// Derived capabilities reach when `life.reach` is `"on"`; absent when off or on older rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reach: Option<crate::caps::Reach>,
     // CHAT-PERMCHIP: Claude's permission mode as its footer shows it; set per snapshot, omitted when unknown.
     // Ticket 991 (B6 chip): for Codex, the mode it was started in (`ran_mode`: own, ask, auto, full-access).
     #[serde(default, skip_serializing_if = "Option::is_none")]

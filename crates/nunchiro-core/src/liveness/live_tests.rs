@@ -216,6 +216,7 @@ fn liveness_persisted_watch_survives_restart_and_enforces_three_line_cap() {
         follows: None,
         briefed_by: None,
         keep_open: false,
+        caps: None,
     });
     let mut fresh_mem = Memory::default();
     for m in 50..=120 {
@@ -279,6 +280,7 @@ fn liveness_u_mf_11_a2_sanitizes_name_toctou_checks_seq_wait_and_rolls_back_epis
                 follows: None,
                 briefed_by: None,
                 keep_open: false,
+                caps: None,
             });
             Ok(true)
         })

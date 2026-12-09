@@ -218,6 +218,9 @@ impl Sessions {
             if k == crate::caps::DEPTH_KEY {
                 crate::caps::check_depth(v)?;
             }
+            if k == crate::caps::REACH_KEY {
+                crate::caps::check_reach_flag(v)?;
+            }
             if k == crate::home_lock::MODE_KEY {
                 crate::home_lock::check(v)?; // ticket 1002 lane 1
             }

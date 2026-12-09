@@ -525,7 +525,7 @@ const SITES: &[(&str, &str, Site)] = &[
     ),
     (
         "sessions/handoff.rs",
-        r#"Err(Box::new(self.launch(start).owner_start())),"#,
+        r#"let mut launch = self.launch(start).owner_start();"#,
         HANDOFF,
     ),
     (

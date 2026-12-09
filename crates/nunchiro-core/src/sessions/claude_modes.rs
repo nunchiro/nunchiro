@@ -819,6 +819,7 @@ impl Sessions {
         }
         // Fable re-review SHOULD b: everything `start` refuses is checked before the agent stops.
         self.start_checks(&launch)?;
+        self.derive_start_reach(&launch, Some(id))?;
         let entry = self.entry(id)?;
         if let Some(pty) = entry.pty.as_mut() {
             let pid = pty.pid();
@@ -833,7 +834,7 @@ impl Sessions {
         self.save()?;
         launch.version_probe.set(version_probe);
         self.start_modes = modes;
-        let result = self.start(&launch);
+        let result = self.start_with_parent(&launch, Some(id));
         self.start_modes = None;
         launch.committed = result.is_ok(); // a failed start leaves no settings file behind
         if let Ok(session) = &result {

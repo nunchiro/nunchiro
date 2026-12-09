@@ -10,20 +10,27 @@
 //! (step 1) and `mode` holds an in-session mode change to the same ceiling.
 use crate::agent_permission::ClaudeLimits;
 use crate::api::{AgentKind, PermissionChoice};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
 mod bypass;
 mod mode;
 mod own;
+mod reach;
 mod widen;
 pub use bypass::{names_bypass, strip_bypass};
 pub use mode::{
-    check_acp_mode_option, check_claude_mode_switch, is_acp_mode_config_id, ran_choice,
-    session_ceiling,
+    check_acp_mode_option, check_claude_mode_switch, check_reach_change, is_acp_mode_config_id,
+    ran_choice, session_ceiling,
 };
 pub use own::resolve_own;
-pub use widen::names_widening;
+pub use reach::{
+    ProfileKey, REACH_KEY, Reach, ReachAsk, ReachCeiling, WebReach, clamp_reach, meet_parent_reach,
+    reach_enabled, reach_le, seat_profile_binding, web_le,
+};
+pub(crate) use reach::{check_reach_flag, reach_summary};
+pub use widen::{names_reach_widening, names_widening};
 
 /// The `settings.json` `features` key of the depth fence. Only the owner's settings write reaches it
 /// (`Sessions::quit_settings`); no session, remote caller or browser role does.
@@ -31,7 +38,8 @@ pub(crate) const DEPTH_KEY: &str = "orch.depth";
 pub const DEPTH_DEFAULT: u8 = 3;
 const DEPTH_RANGE: std::ops::RangeInclusive<u8> = 1..=6;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct Caps {
     /// False: a read-only seat.
     pub write: bool,
@@ -43,6 +51,9 @@ pub struct Caps {
     pub spawn: bool,
     /// The owner's MCP servers are reachable (today only in Home: `NO_MCP_ARG` outside it).
     pub owner_mcp: bool,
+    /// What personal data, browser store, and Mac apps this seat may reach.
+    #[serde(default)]
+    pub reach: Reach,
 }
 
 impl Caps {
@@ -54,6 +65,7 @@ impl Caps {
             depth: 0,
             spawn: true,
             owner_mcp: true,
+            reach: Reach::default(),
         }
     }
 }
@@ -76,6 +88,10 @@ pub struct CapsAsk {
     pub args: Vec<String>,
     /// What Claude's own settings turn off (step 6).
     pub(crate) claude: ClaudeLimits,
+    /// Reach request/derivation when `life.reach` is on; None leaves `reach` as `Reach::default()`.
+    pub reach: Option<ReachAsk>,
+    /// Place and per-bot rules governing Reach (R4).
+    pub reach_ceiling: ReachCeiling,
 }
 
 impl CapsAsk {
@@ -90,6 +106,8 @@ impl CapsAsk {
             parent_own: None,
             args: vec![],
             claude: ClaudeLimits::default(),
+            reach: None,
+            reach_ceiling: ReachCeiling::default(),
         }
     }
 }
@@ -158,6 +176,10 @@ pub enum Refusal {
     Bypass { flag: String, ceiling: String },
     /// A caller's flag that sets the permission some other way above the ceiling (`names_widening`).
     Widening { flag: String, ceiling: String },
+    /// Private reach conflicts with sealed open-web reach, or a private parent requested a sealed child.
+    ReachConflict { reason: String },
+    /// A browser verb was called on a seat whose derived reach has no web access.
+    ReachDenied,
 }
 
 impl Refusal {
@@ -168,6 +190,8 @@ impl Refusal {
             }
             Refusal::Depth { .. } => "depth_limit",
             Refusal::Bypass { .. } => "caps_bypass_denied",
+            Refusal::ReachConflict { .. } => "reach_conflict",
+            Refusal::ReachDenied => "reach_denied",
         }
     }
 }
@@ -194,6 +218,11 @@ impl std::fmt::Display for Refusal {
             Refusal::Widening { flag, ceiling } => write!(
                 f,
                 "{code}: {flag} sets its own permission and your ceiling is {ceiling}; start it without that flag, with --permission {ceiling}"
+            ),
+            Refusal::ReachConflict { reason } => write!(f, "{code}: {reason}"),
+            Refusal::ReachDenied => write!(
+                f,
+                "{code}: this seat has no web reach; bind a named browser profile or start a separate research seat"
             ),
         }
     }
@@ -350,12 +379,30 @@ pub fn clamp(
             ceiling: name(permission).into(),
         });
     }
+    let owner_mcp = ask.owner_mcp.unwrap_or(parent.owner_mcp) && parent.owner_mcp;
+    let reach = match ask.reach {
+        Some(mut reach_ask) => {
+            let parent_reach =
+                (parent.depth > 0 || !parent.reach.is_default()).then_some(parent.reach);
+            reach_ask.owner_mcp = reach_ask.owner_mcp.or(Some(owner_mcp));
+            let clamped = reach::clamp_reach(parent_reach, ask.reach_ceiling, &reach_ask)?;
+            if let Some(flag) = widen::names_reach_widening(ask.kind, clamped, &ask.args) {
+                return Err(Refusal::Widening {
+                    flag,
+                    ceiling: reach::reach_summary(clamped),
+                });
+            }
+            clamped
+        }
+        None => Reach::default(),
+    };
     Ok(Caps {
         write: ask.write.unwrap_or(parent.write) && parent.write,
         permission,
         depth,
         spawn: ask.spawn.unwrap_or(true) && depth < limit,
-        owner_mcp: ask.owner_mcp.unwrap_or(parent.owner_mcp) && parent.owner_mcp,
+        owner_mcp,
+        reach,
     })
 }
 
@@ -385,6 +432,7 @@ pub fn staffed(kind: AgentKind, writes: bool, place: &crate::ledger::Place) -> C
         depth: 1,
         spawn: false,
         owner_mcp: false,
+        reach: Reach::default(),
     })
 }
 
@@ -392,7 +440,47 @@ pub fn staffed(kind: AgentKind, writes: bool, place: &crate::ledger::Place) -> C
 /// Its lineage is not recorded yet, so it reads as a child of the owner's root; its permission as its place's ceiling
 /// (`Ask` for a reader); its owner MCP servers as off.
 pub fn of_seat(seat: &crate::ledger::Seat, place: &crate::ledger::Place) -> Caps {
-    staffed(seat.kind.unwrap_or(AgentKind::Claude), seat.writes, place)
+    let kind = seat.kind.unwrap_or(AgentKind::Claude);
+    let place_caps = staffed(kind, seat.writes, place);
+    match seat.caps {
+        Some(stored) => {
+            let permission = step_down(
+                kind,
+                meet(stored.permission, place_caps.permission),
+                ClaudeLimits::default(),
+            );
+            let reach = if stored.reach.private && stored.reach.web == WebReach::Sealed {
+                Reach {
+                    web: WebReach::None,
+                    ..stored.reach
+                }
+            } else {
+                stored.reach
+            };
+            Caps {
+                write: stored.write && place_caps.write,
+                permission,
+                depth: stored.depth.max(1),
+                spawn: stored.spawn && place_caps.spawn,
+                owner_mcp: stored.owner_mcp && place_caps.owner_mcp,
+                reach,
+            }
+        }
+        None => place_caps,
+    }
+}
+
+/// Capabilities of a recorded seat honoring the `life.reach` feature flag: when off, `reach` reads as `Reach::default()`.
+pub fn of_seat_with_features(
+    seat: &crate::ledger::Seat,
+    place: &crate::ledger::Place,
+    features: &BTreeMap<String, Value>,
+) -> Caps {
+    let mut caps = of_seat(seat, place);
+    if !reach_enabled(features) {
+        caps.reach = Reach::default();
+    }
+    caps
 }
 
 /// The launch args `task staff` gives a role that does not write: Claude without its edit tools, first, so a launch
@@ -483,6 +571,10 @@ fn sandbox_config(v: &str) -> Option<&str> {
     }
 }
 
+#[cfg(test)]
+mod reach_lineage_tests;
+#[cfg(test)]
+mod reach_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

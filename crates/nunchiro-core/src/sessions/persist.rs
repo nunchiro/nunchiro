@@ -635,7 +635,7 @@ fn load_settings_and_detect_install(
     Ok((settings, existing))
 }
 
-fn loaded_entry(meta: Session) -> Entry {
+pub(super) fn loaded_entry(meta: Session) -> Entry {
     let read_only = meta.read_only; // R2-MF-2: a reattached or resumed run stays read-only
     Entry {
         meta,

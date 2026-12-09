@@ -888,7 +888,7 @@ impl Sessions {
         if let Some(account) = &lead_line {
             self.lead_any_line(caller, launch, account)?;
         }
-        let mut child = self.start(launch)?;
+        let mut child = self.start_with_parent(launch, Some(&caller.id))?;
         if let Some(cwd) = &seat_in {
             let seated = self.seat_child(&ledger, cwd, &child, read_only);
             match seated {

@@ -1193,6 +1193,7 @@ fn policy_r2_mf1_commit_follows_seat_enforces_custody_closed_one_writer_and_seat
         follows: Some("w0".into()),
         briefed_by: Some(crate::ledger::BriefBy::Core),
         keep_open: false,
+        caps: None,
     };
     // 1. Live concurrent writer refuses commit via one_writer.
     ledger
@@ -1274,6 +1275,7 @@ fn policy_verdict_complete_reviewer_does_not_block_next_review_round() {
         follows: None,
         briefed_by: Some(crate::ledger::BriefBy::Core),
         keep_open: false,
+        caps: None,
     };
     task.seats.push(reviewer("r1"));
     // Un-verdicted live reviewer blocks starting another reviewer.

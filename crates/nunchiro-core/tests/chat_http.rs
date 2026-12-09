@@ -577,6 +577,7 @@ fn chat_recovery_keeps_distinct_journal_stop_texts_without_turn_ids() {
             home_lock: false,
             no_mcp: false,
             read_only: false,
+            reach: None,
             home_mode: None,
             permission_mode: None,
             starting: false,

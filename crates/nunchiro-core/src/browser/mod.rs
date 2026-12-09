@@ -5,7 +5,7 @@
 //! here opens a listener (A5) or touches grants (C2); there is no `eval` verb (owner answer Q1).
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, VecDeque},
     path::{Path, PathBuf},
     sync::{Arc, Condvar, Mutex, OnceLock},
     time::{Duration, Instant},
@@ -238,6 +238,62 @@ pub fn finish(home: &Path, id: u64, result: Result<serde_json::Value, String>) {
     b.wake.notify_all();
 }
 
+/// Checks whether a seat's `Reach` allows browser verbs when `life.reach` is `"on"`.
+pub fn check_reach(reach_enabled: bool, reach: crate::caps::Reach) -> Result<(), String> {
+    if reach_enabled && reach.web == crate::caps::WebReach::None {
+        return Err(crate::caps::Refusal::ReachDenied.to_string());
+    }
+    Ok(())
+}
+
+/// Reads `settings.json` `features` from `home` for standalone callers. Returns `Ok(None)` only when
+/// `settings.json` does not exist; any read, symlink, size-cap, or JSON parse failure returns `Err` so
+/// enforcement fails closed rather than silently turning off.
+fn settings_features(home: &Path) -> Result<Option<BTreeMap<String, serde_json::Value>>, String> {
+    let path = home.join("settings.json");
+    match std::fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(crate::caps::Refusal::ReachDenied.to_string()),
+        Ok(meta) if meta.file_type().is_symlink() => {
+            return Err(crate::caps::Refusal::ReachDenied.to_string());
+        }
+        Ok(_) => {}
+    }
+    let bytes = crate::store::read_settings(&path)
+        .map_err(|_| crate::caps::Refusal::ReachDenied.to_string())?;
+    let val: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|_| crate::caps::Refusal::ReachDenied.to_string())?;
+    let Some(features) = val.get("features") else {
+        return Ok(Some(BTreeMap::new()));
+    };
+    serde_json::from_value(features.clone())
+        .map(Some)
+        .map_err(|_| crate::caps::Refusal::ReachDenied.to_string())
+}
+
+/// Enforces `Reach` from disk for standalone `browser::serve` callers when `life.reach` is `"on"`.
+fn check_space_reach(home: &Path, space: &str) -> Result<(), String> {
+    let Some(features) = settings_features(home)? else {
+        return Ok(());
+    };
+    if !crate::caps::reach_enabled(&features) {
+        return Ok(());
+    }
+    let reach = crate::store::load_all(home)
+        .ok()
+        .and_then(|(rows, ..)| rows.into_iter().find(|s| s.id == space))
+        .and_then(|s| s.reach)
+        .or_else(|| {
+            let ledger = crate::ledger::Ledger::open(home);
+            let task = ledger.of_seat(space)?;
+            let seat = task.seats.iter().find(|s| s.session == space)?;
+            let place = ledger.place(&task.place);
+            Some(crate::caps::of_seat_with_features(seat, &place, &features).reach)
+        })
+        .unwrap_or_default();
+    check_reach(true, reach)
+}
+
 fn is_browser(request: &Request) -> bool {
     matches!(
         request,
@@ -245,13 +301,34 @@ fn is_browser(request: &Request) -> bool {
     )
 }
 
-/// The owner socket's browser requests, answered off the registry lock. `owner` is already false for a peer inside a
-/// session (`server::connection`), so a session's own copy of the owner token is that session's caller. `caller`
-/// resolves a session token to its session id.
+/// The owner socket's browser requests, answered off the registry lock. `caller` resolves a session token to
+/// its session id and already enforces authoritative in-memory `Sessions::check_browser_reach`.
+pub(crate) fn serve_checked(
+    home: &Path,
+    owner: bool,
+    request: &Request,
+    caller: impl FnOnce() -> Result<String, String>,
+) -> Option<Response> {
+    serve_inner(home, owner, request, false, caller)
+}
+
+/// Standalone browser request handler (used when no locked `Sessions` registry performed the Reach check):
+/// checks `settings.json` fail-closed on disk before dispatching a verb.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn serve(
     home: &Path,
     owner: bool,
     request: &Request,
+    caller: impl FnOnce() -> Result<String, String>,
+) -> Option<Response> {
+    serve_inner(home, owner, request, true, caller)
+}
+
+fn serve_inner(
+    home: &Path,
+    owner: bool,
+    request: &Request,
+    check_disk_reach: bool,
     caller: impl FnOnce() -> Result<String, String>,
 ) -> Option<Response> {
     Some(match request {
@@ -266,6 +343,9 @@ pub(crate) fn serve(
                 .into(),
         ),
         Request::Browser { verb } => caller().and_then(|space| {
+            if check_disk_reach {
+                check_space_reach(home, &space)?;
+            }
             run(home, &space, verb.clone(), VERB_WAIT).map(|result| Reply::Browser { result })
         }),
         Request::BrowserNext | Request::BrowserDone { .. } if !owner => {

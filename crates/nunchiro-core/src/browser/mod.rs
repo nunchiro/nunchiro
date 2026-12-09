@@ -666,8 +666,9 @@ mod tests {
         }
         let bridge = include_str!("../../../../web/src/webwidgets/bridge.ts");
         assert!(
-            bridge.contains("METHODS = ['context', 'act']") && !bridge.contains("browser_profile"),
-            "the widget bridge stays two methods"
+            bridge.contains("METHODS = ['context', 'act', 'data'] as const")
+                && !bridge.contains("browser_profile"),
+            "the widget bridge has exactly context, act and data, and no profile message"
         );
         // The app's half: every profile command is behind the main-window check.
         let app = include_str!("../../../../app/src-tauri/src/browser/mod.rs");

@@ -4,7 +4,8 @@
 //! holds a publisher word in any spelling the text matcher cannot rule out. One extra card is fine; a missed send is
 //! not. `git push` and `gh pr create` are the normal work of a project session and stay out.
 //! shortcut: a text matcher, so a command built at run time (`$'\x70ublish'`, a variable, an alias, a script that
-//! publishes) passes; upgrade to an OS-level guard if an agent is ever seen hiding one.
+//! publishes, or an argument assembled through a file such as `printf create >f; xargs -a f gh release`) passes;
+//! upgrade to an OS-level guard if an agent is ever seen hiding one.
 use serde_json::Value;
 
 /// The claude.ai Gmail connector as the CLI names its tools (`mcp__claude_ai_Gmail__*`).
@@ -94,73 +95,152 @@ fn words(name: &str) -> Vec<String> {
     out
 }
 
-/// The command may publish: its text, read without quotes, backslashes and line continuations (`np""m pub''lish`), lower case (a Mac's file names ignore case), holds `publish` anywhere (a packager, `npx npm@10`, any
-/// other publisher), `release create`, a gist created or made public, a repository created or edited with
-/// `public` in any spelling (`--public=true`), a visibility change, or `private=false`. Only a plain
-/// `<packager> publish --dry-run` is let through (`dry_run`).
-fn publishes(command: &str) -> bool {
-    let text: String = quiet_removed(command)
-        .unwrap_or_else(|| command.to_string())
-        .replace("\\\r\n", "")
+fn normalize_text(raw: &str) -> String {
+    raw.replace("\\\r\n", "")
         .replace("\\\n", "")
         .chars()
         .filter(|c| !matches!(c, '\'' | '"' | '\\'))
         .collect::<String>()
-        .to_ascii_lowercase();
-    let w: Vec<&str> = text
+        .to_ascii_lowercase()
+}
+
+/// Normalizes `raw` without folding `\` + newline so words split across a comment or here-doc
+/// line break (such as `x\\\r\nrelease create`) cannot glue onto the preceding token.
+fn normalize_text_keep_breaks(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| !matches!(c, '\'' | '"' | '\\'))
+        .collect::<String>()
+        .to_ascii_lowercase()
+}
+
+fn has_word(norm: &str, needle: &str) -> bool {
+    norm.split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|w| w == needle)
+}
+
+fn multi_word_publishes(norm: &str) -> bool {
+    let w: Vec<&str> = norm
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|w| !w.is_empty())
         .collect();
     let has = |x: &str| w.contains(&x);
-    let compact: String = text.split_whitespace().collect();
-    (text.contains("publish") && !dry_run(command))
-        || (has("release") && has("create"))
+    (has("release") && has("create"))
         || (has("releases") && has("api"))
         || ((has("gist") || has("gists")) && (has("create") || has("public")))
         || ((has("repo") || has("repos")) && (has("create") || has("edit")) && has("public"))
-        || has("visibility")
+}
+
+fn single_word_publishes(norm: &str, command: &str) -> bool {
+    let compact: String = norm.split_whitespace().collect();
+    (norm.contains("publish") && !dry_run(command))
+        || has_word(norm, "visibility")
         || compact.contains("private=false")
         || compact.contains("private:false")
 }
 
-/// Round 3: the command with its read-only searches (`grep`, `egrep`, `fgrep`, `rg`, `git grep`, `git log`) and its
-/// message text (`git commit -m/--message`, `gh pr create --title/--body`) left out, as one word list per simple
-/// command; `None` (scan the whole text) when nothing is left out or the shape is unclear: an expansion (`$`, a
-/// backtick), an unclosed quote, or a search that can run a program (`rg --pre`, `git grep -O`). Every other simple
-/// command, after any `;`, `|`, `&`, line break or bracket, is kept and scanned.
-fn quiet_removed(command: &str) -> Option<String> {
-    // `#` and here-documents change what Bash runs in ways this tokenizer does not model (a comment ends at the
-    // newline, its quotes and backslashes mean nothing; Codex round-3 look): scan the whole text instead.
-    if command.contains(['$', '`', '#']) || command.contains("<<") {
+/// The command may publish: its text, read without quotes, backslashes and line continuations (`np""m pub''lish`),
+/// lower case (a Mac's file names ignore case), holds `publish` anywhere (a packager, `npx npm@10`, any
+/// other publisher), `release create`, a gist created or made public, a repository created or edited with
+/// `public` in any spelling (`--public=true`), a visibility change, or `private=false`. Only a plain
+/// `<packager> publish --dry-run` is let through (`dry_run`).
+fn publishes(command: &str) -> bool {
+    match quiet_statements(command) {
+        Some((stmts, per_statement)) => {
+            let joined = stmts.join(" ; ");
+            let full_norm = normalize_text(&joined);
+            single_word_publishes(&full_norm, command)
+                || if per_statement {
+                    stmts
+                        .iter()
+                        .any(|s| multi_word_publishes(&normalize_text(s)))
+                } else {
+                    multi_word_publishes(&full_norm)
+                }
+        }
+        None => {
+            let folded = normalize_text(command);
+            let kept = normalize_text_keep_breaks(command);
+            single_word_publishes(&folded, command)
+                || single_word_publishes(&kept, command)
+                || multi_word_publishes(&folded)
+                || multi_word_publishes(&kept)
+        }
+    }
+}
+
+/// Tokenizes `command` into statements (split only on unquoted `\n`, `;`, and `&&`) of simple commands
+/// (split on unquoted `|` / `||`). Returns `None` (scan the whole raw text) on `\r`, here-documents (`<<`),
+/// unquoted redirections (`<`, `>`), unclosed quotes, `$`/backticks outside single quotes, unquoted `#` at
+/// word start, non-space/tab unquoted whitespace, or unquoted `(){}`, `|&`, or single `&`.
+fn tokenize_statements(command: &str) -> Option<(Vec<Vec<Vec<String>>>, bool)> {
+    if command.contains('\r') || command.contains("<<") {
         return None;
     }
-    let mut segments: Vec<Vec<String>> = vec![vec![]];
+    let mut statements: Vec<Vec<Vec<String>>> = vec![vec![vec![]]];
+    let mut has_pipe = false;
     let (mut word, mut in_word, mut quote) = (String::new(), false, None);
-    let mut chars = command.chars();
+    let mut chars = command.chars().peekable();
+    let flush = |word: &mut String, in_word: &mut bool, stmts: &mut [Vec<Vec<String>>]| {
+        if *in_word {
+            stmts
+                .last_mut()
+                .and_then(|s| s.last_mut())
+                .expect("non-empty statements")
+                .push(std::mem::take(word));
+            *in_word = false;
+        }
+    };
     while let Some(c) = chars.next() {
         match (quote, c) {
-            (Some(q), c) if c == q => quote = None,
-            (Some('"'), '\\') => word.extend(chars.next()),
+            (Some('\''), '\'') => quote = None,
+            (Some('\''), c) => word.push(c),
+            (Some('"'), '"') => quote = None,
+            (Some('"'), '$' | '`') => return None,
+            (Some('"'), '\\') => match chars.next()? {
+                '\n' => {}
+                n => word.push(n),
+            },
             (Some(_), c) => word.push(c),
+            (None, '$' | '`' | '(' | ')' | '{' | '}' | '<' | '>') => return None,
+            (None, '#') if !in_word => return None,
             (None, '\'' | '"') => {
                 quote = Some(c);
                 in_word = true;
             }
-            (None, '\\') => {
-                if let Some(n) = chars.next().filter(|n| *n != '\n') {
+            (None, '\\') => match chars.next()? {
+                '\n' => {}
+                n => {
                     word.push(n);
                     in_word = true;
                 }
+            },
+            (None, ';' | '\n') => {
+                flush(&mut word, &mut in_word, &mut statements);
+                statements.push(vec![vec![]]);
             }
-            (None, c) if c.is_whitespace() || ";|&()<>{}\n".contains(c) => {
-                if in_word {
-                    segments.last_mut()?.push(std::mem::take(&mut word));
-                    in_word = false;
+            (None, '&') => {
+                if chars.peek() != Some(&'&') {
+                    return None;
                 }
-                if c != ' ' && c != '\t' {
-                    segments.push(vec![]);
-                }
+                chars.next();
+                flush(&mut word, &mut in_word, &mut statements);
+                statements.push(vec![vec![]]);
             }
+            (None, '|') => {
+                if chars.peek() == Some(&'&') {
+                    return None;
+                }
+                if chars.peek() == Some(&'|') {
+                    chars.next();
+                }
+                has_pipe = true;
+                flush(&mut word, &mut in_word, &mut statements);
+                statements.last_mut()?.push(vec![]);
+            }
+            (None, ' ' | '\t') => {
+                flush(&mut word, &mut in_word, &mut statements);
+            }
+            (None, c) if c.is_whitespace() => return None,
             (None, c) => {
                 word.push(c);
                 in_word = true;
@@ -170,50 +250,85 @@ fn quiet_removed(command: &str) -> Option<String> {
     if quote.is_some() {
         return None;
     }
-    if in_word {
-        segments.last_mut()?.push(word);
-    }
-    let mut quieted = false;
-    let mut kept = vec![];
-    for seg in segments {
-        let w: Vec<&str> = seg.iter().map(String::as_str).collect();
-        let search = matches!(w.first(), Some(&("grep" | "egrep" | "fgrep" | "rg")))
-            || matches!(w.get(..2), Some(["git", "grep" | "log"]));
-        if search {
-            let runs = |x: &&str| {
-                (w[0] == "rg" && x.starts_with("--pre"))
-                    || (w[0] == "git" && (x.starts_with("-O") || x.starts_with("--open")))
+    flush(&mut word, &mut in_word, &mut statements);
+    Some((statements, has_pipe))
+}
+
+const SHELL_RESERVED: &[&str] = &[
+    "if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac",
+    "select", "repeat", "coproc", "alias",
+];
+
+const SAFE_PIPE_SINKS: &[&str] = &["head", "tail", "wc", "cut", "tr", "nl", "cat"];
+
+fn git_grep_runs_pager(arg: &str) -> bool {
+    arg.starts_with("--op") || (arg.starts_with('-') && !arg.starts_with("--") && arg.contains('O'))
+}
+
+/// Returns cleaned statements with read-only searches (`grep`, `egrep`, `fgrep`, `rg`, `git grep`, `git log`)
+/// and known message-text flags (`git commit -m/--message`, `gh pr create --title/--body`) removed, along with
+/// whether multi-word rules may run per statement (`false` when any pipe or shell reserved word is present).
+/// Returns `None` when the command shape is unclear, a search can execute a program (`rg --pre`, `git grep -O`),
+/// or a quieted command feeds a pipeline whose downstream stage is not a known read-only sink.
+fn quiet_statements(command: &str) -> Option<(Vec<String>, bool)> {
+    let (statements, has_pipe) = tokenize_statements(command)?;
+    let mut has_reserved = false;
+    let mut out_stmts = Vec::with_capacity(statements.len());
+    for stmt in statements {
+        let non_empty: Vec<&Vec<String>> = stmt.iter().filter(|seg| !seg.is_empty()).collect();
+        let mut kept = Vec::new();
+        for (idx, seg) in non_empty.iter().enumerate() {
+            let w: Vec<&str> = seg.iter().map(String::as_str).collect();
+            if w.first().is_some_and(|head| SHELL_RESERVED.contains(head))
+                || w.iter().any(|x| has_word(&x.to_ascii_lowercase(), "alias"))
+            {
+                has_reserved = true;
+            }
+            let downstream_safe = non_empty[idx + 1..].iter().all(|next| {
+                next.first()
+                    .is_some_and(|head| SAFE_PIPE_SINKS.contains(&head.as_str()))
+            });
+            let search = matches!(w.first(), Some(&("grep" | "egrep" | "fgrep" | "rg")))
+                || matches!(w.get(..2), Some(["git", "grep" | "log"]));
+            if search {
+                let runs = |x: &&str| {
+                    (w[0] == "rg" && x.starts_with("--pre"))
+                        || (w[0] == "git" && w.get(1) == Some(&"grep") && git_grep_runs_pager(x))
+                };
+                if w.iter().any(runs) || !downstream_safe {
+                    return None;
+                }
+                continue;
+            }
+            let flags: &[&str] = match w.get(..3) {
+                Some(["git", "commit", ..]) => &["-m", "-am", "--message"],
+                Some(["gh", "pr", "create"]) => &["-t", "--title", "-b", "--body"],
+                _ => &[],
             };
-            if w.iter().any(runs) {
+            if !flags.is_empty() && !downstream_safe {
                 return None;
             }
-            quieted = true;
-            continue;
-        }
-        let flags: &[&str] = match w.get(..3) {
-            Some(["git", "commit", ..]) => &["-m", "-am", "--message"],
-            Some(["gh", "pr", "create"]) => &["-t", "--title", "-b", "--body"],
-            _ => &[],
-        };
-        let mut out = vec![];
-        let mut skip = false;
-        for x in &w {
-            if std::mem::take(&mut skip) {
-                quieted = true;
-            } else if flags.contains(x) {
-                skip = true;
-            } else if flags
-                .iter()
-                .any(|f| f.starts_with("--") && x.starts_with(&format!("{f}=")))
-            {
-                quieted = true;
-            } else {
-                out.push(*x);
+            let mut out = vec![];
+            let mut skip = false;
+            for x in &w {
+                if std::mem::take(&mut skip) {
+                    continue;
+                } else if flags.contains(x) {
+                    skip = true;
+                } else if flags
+                    .iter()
+                    .any(|f| f.starts_with("--") && x.starts_with(&format!("{f}=")))
+                {
+                    continue;
+                } else {
+                    out.push(*x);
+                }
             }
+            kept.push(out.join(" "));
         }
-        kept.push(out.join(" "));
+        out_stmts.push(kept.join(" | "));
     }
-    quieted.then(|| kept.join(" ; "))
+    Some((out_stmts, !has_pipe && !has_reserved))
 }
 
 /// Codex 1: `--dry-run` counts only as the publisher's own argument, so only in one plain simple command (no quote,
@@ -814,5 +929,72 @@ mod tests {
             "the asked Codex still runs"
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn quote_aware_quiet_and_per_statement_matching() {
+        // Non-outward PR creation with `#` in quotes, backticks in single quotes, and check script in a prior statement.
+        for ok in [
+            r#"gh pr create --title "feat(updater): release notes" --body "Fixes #12""#,
+            "gh pr create --title 'feat(updater): release notes' --body 'Run `cargo test` for #12'",
+            "git commit -m \"docs: update release notes (#12)\"",
+            "git push -u github feat/x\nsh scripts/check-messages.sh --title \"feat(updater): release notes\" body.md\ngh pr create --title \"feat(updater): release notes\" --body-file body.md",
+            "git push -u github feat/x && sh scripts/check-messages.sh --title 'release notes' && gh pr create --title 'release notes' --body 'Fixes #12'",
+        ] {
+            assert_eq!(bash(ok), None, "false positive on safe command: {ok}");
+        }
+
+        // Adversarial bypass shapes MUST still be flagged as Kind::Publish.
+        for bad in [
+            "echo create | xargs gh release",
+            "rg foo; echo create | xargs gh release",
+            "echo create |\nxargs gh release",
+            "echo public |\nxargs gh repo create me/x --",
+            "echo create | if true; then xargs gh release; fi",
+            "if true; then echo create; fi | xargs gh release",
+            "if true; then echo repo; echo create owner/x --public; fi | xargs gh",
+            "while true; do echo create; break; done | xargs gh release",
+            "echo create | for i in 1; do xargs gh release; done",
+            "{ echo create; } | xargs gh release",
+            "echo create |& xargs gh release",
+            "echo create & gh release",
+            "sh -c 'gh release create v1'",
+            "bash -c 'npm publish'",
+            "echo ok; gh release create v1",
+            "grep x /dev/null \\\r\nnpm publish",
+            "rg foo \\\r\ngh release create v1",
+            "sed 1d <<EOF | xargs gh\nx\\\r\nrelease create v1\nEOF",
+            "a=(gh #x\\\nrelease create v1); \"${a[@]}\"",
+            "cat <\\\n<EOF >/dev/null\n; git commit -m '\nEOF\nnpm publish\n# '",
+            "npm >rg publish",
+            "gh >rg release create v1",
+            "gh >grep repo edit owner/repo --visibility public",
+            "git grep -iO\"npm publish; true\" workspace Cargo.toml",
+            "git grep --op='npm publish' x",
+            "echo x | rg -r 'npm publish' x | sh",
+            "echo x | rg -r 'npm publish' x | sort -S 1K --compress-program=sh",
+            "alias g='gh release'; g create v1",
+            "gh alias set r release; gh r create v1",
+            "git config alias.r '!gh release'; git r create v1",
+            "echo x | rg -r create x | xargs gh release",
+            "git log -1 --format='create v1' | xargs gh release",
+            "gh pr create --dry-run --title x --body 'npm publish' | sh",
+            "git commit -m\u{00a0} npm publish",
+            "gh pr create --title \"ok\" --body \"Run `npm publish`\"",
+            "gh pr create --title \"ok\" --body \"$(npm publish)\"",
+            "gh pr create --title \"ok\" # npm publish",
+            "gh pr create --title \"ok\" # gh release create v1",
+            "cat <<'EOF'\nnpm publish\nEOF",
+            "echo $'\\x70ublish' && gh release create v1",
+            "python3 -c 'import os,sys; os.system(sys.argv[2])' --title 'npm publish'",
+            "sh scripts/check-messages.sh --title 'gh release create v1'",
+            "gh pr create --title \"ok\" --body \"#12\" && gh release create v1",
+        ] {
+            assert_eq!(
+                bash(bad),
+                Some(Kind::Publish),
+                "must remain blocked as Publish: {bad}"
+            );
+        }
     }
 }

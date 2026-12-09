@@ -126,7 +126,7 @@ export const ko = {
   'bprofiles.agentDefaultSealedDesc': '프로필을 고르지 않은 에이전트 공간은 내 로그인 없이 빈 격리 저장소에서 시작하며, 닫거나 재시작하면 데이터가 삭제됩니다.',
   'bprofiles.agentDefaultSharedDesc': '프로필을 고르지 않은 에이전트 공간이 기본 프로필 저장소를 직접 사용합니다.',
   'bprofiles.agentDefaultWarning': '에이전트 브라우저가 내 로그인을 공유하고 있습니다',
-  'bprofiles.sealCardTitle': '현재 에이전트 브라우저가 내 로그인을 공유하고 있습니다. 격리할까요?',
+  'bprofiles.sealCardTitle': '현재 에이전트 브라우저가 내 로그인을 공유하고 있습니다. 격리하시겠습니까?',
   'bprofiles.sealCardWhy': '격리하면 각 에이전트 공간이 빈 전용 저장소를 쓰며, 내 로그인을 지우지 않고 열려 있는 공유 에이전트 창을 닫습니다.',
   'bprofiles.sealCardYes': '예',
   'bprofiles.sealCardNo': '아니요',

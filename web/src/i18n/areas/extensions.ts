@@ -131,10 +131,10 @@ export const ko = {
   'settings.extensions.mcpFor': '대상',
   'settings.extensions.mcpForLabel': '서버를 받을 세션',
   'settings.extensions.mcpAllProjects': '모든 프로젝트',
-  'settings.extensions.mcpHomeOnly': '홈 전용',
+  'settings.extensions.mcpHomeOnly': 'Home 전용',
   'settings.extensions.mcpOnly': '{project}만',
   'settings.extensions.mcpAddedFor': '{name}을(를) 추가했습니다. 이제부터 {project}에서 시작하는 세션이 받습니다.',
-  'settings.extensions.mcpAddedHomeOnly': '{name}을(를) 추가했습니다. 이제부터 홈에서 시작하는 세션만 받습니다.',
+  'settings.extensions.mcpAddedHomeOnly': '{name}을(를) 추가했습니다. 이제부터 Home에서 시작하는 세션만 받습니다.',
 };
 export const ja = {
   'settings.page.extensions': 'スキル・フック',
@@ -404,5 +404,5 @@ export const pt = {
   'settings.extensions.mcpHomeOnly': 'Somente Início',
   'settings.extensions.mcpOnly': 'só {project}',
   'settings.extensions.mcpAddedFor': '{name} adicionado. As sessões em {project} iniciadas a partir de agora o recebem.',
-  'settings.extensions.mcpAddedHomeOnly': '{name} adicionado. Somente as sessões em Início iniciadas a partir de agora o recebem.',
+  'settings.extensions.mcpAddedHomeOnly': '{name} adicionado. Somente as sessões no Início iniciadas a partir de agora o recebem.',
 };

@@ -208,7 +208,7 @@ export const zhHant = {
   'providersPage.upToDate': '已是最新',
   'providersPage.updateAvailable': '有可用更新 · {version}',
   'providersPage.update': '更新',
-  'providersPage.limitResets': '限額重設',
+  'providersPage.limitResets': '限額重置',
   'providersPage.signIn': '登入',
   'providersPage.try': '試用',
   'providersPage.setDefault': '設為預設',

@@ -32,6 +32,19 @@ for (const [tag, want] of [
   });
 }
 
+for (const [tag, want] of [
+  ['en-US', 'en'], ['ko-KR', 'ko'], ['ja-JP', 'ja'],
+  ['es-419', 'es'], ['es-MX', 'es'], ['es-ES', 'es'],
+  ['fr-FR', 'fr'], ['fr-CA', 'fr'],
+  ['pt-BR', 'pt'], ['pt-PT', 'pt'],
+  ['de-DE', 'en'],
+]) {
+  test(`regional_tag_resolution: ${tag} → ${want}`, () => {
+    expect(resolveLanguage('system', tag)).toBe(want);
+    expect(resolveLanguage('system', tag.toUpperCase())).toBe(want);
+  });
+}
+
 test('translated_messages: arguments stay data and a partial catalogue still falls back', () => {
   expect(makeT('ko', 'en')('composer.label', { name: 'Claude' })).toBe('Claude에게 메시지 보내기');
   expect(makeT('ja', 'en')('composer.send')).toBe('送信');
@@ -57,12 +70,12 @@ test('permission_refusal_wording: commands that spawn children are refused', () 
   expect(makeT('zh-Hant', 'en')('approval.spawnAfter')).toBe('建立子處理程序的指令將被拒絕。') // Q5 11-20: Microsoft zh-TW 處理程序 for process;
 });
 
-// Ticket 500: Chinese UI text uses full-width punctuation; Japanese keeps the catalogue's ASCII ':' and '()' but not '?'/'!'.
-// Only punctuation touching CJK text (or parentheses around it) counts, so commands, paths and {x} lists stay ASCII.
-test('cjk_punctuation: no ASCII comma, colon, semicolon, question mark or parentheses beside Chinese; no ASCII ?/! after Japanese', () => {
+// Ticket 500 & docs/i18n-terms.md: Chinese UI text uses full-width punctuation; Japanese UI text uses full-width colons and
+// no ASCII ?/! beside Japanese characters. Commands, paths and {x} lists stay ASCII.
+test('cjk_punctuation: no ASCII comma, colon, semicolon, question mark or parentheses beside Chinese; no ASCII :/?/! after Japanese', () => {
   const cjk = '[\\u3040-\\u30ff\\u3400-\\u9fff\\uff00-\\uffef]';
   const zh = new RegExp(`${cjk}[,;?!]|[,;] ?${cjk}|${cjk}:|:${cjk}|\\((?=[^)]*${cjk})[^)]*\\)`);
-  const ja = new RegExp(`${cjk}[?!]`);
+  const ja = new RegExp(`${cjk}[:?!]`);
   const bad: string[] = [];
   for (const [id, re] of [['zh-Hans', zh], ['zh-Hant', zh], ['ja', ja]] as const) {
     for (const [key, text] of Object.entries(TABLES[id] ?? {})) {

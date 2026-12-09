@@ -40,7 +40,7 @@ export const ja = {
   "board.detail.tab.history": "履歴",
   "board.hist.empty": "まだ履歴がありません",
   "board.rename.label": "カードタイトルを変更",
-  "board.rename.hint": "クリックしてタイトルを変更 (⇧⌘R)",
+  "board.rename.hint": "クリックしてタイトルを変更（⇧⌘R）",
   "board.shortcuts.hint": "⌘[ / ⌘] 移動 · ⌘↩ 完了 · ⇧⌘R 名前変更",
   "board.shortcuts.hintMove": "⌘[ / ⌘] 移動 · ⌘↩ 完了",
 };
@@ -51,7 +51,7 @@ export const zhHans = {
   "board.detail.tab.history": "历史",
   "board.hist.empty": "暂无历史记录",
   "board.rename.label": "重命名卡片标题",
-  "board.rename.hint": "点击重命名标题（⇧⌘R）",
+  "board.rename.hint": "点击重命名标题 (⇧⌘R)",
   "board.shortcuts.hint": "⌘[ / ⌘] 移动 · ⌘↩ 完成 · ⇧⌘R 重命名",
   "board.shortcuts.hintMove": "⌘[ / ⌘] 移动 · ⌘↩ 完成",
 };

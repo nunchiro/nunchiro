@@ -1,0 +1,1 @@
+- Align recent Board, Bots, Browser profiles, Extensions, Machines, Projects, Providers, and Settings translations with the UI terminology guide across Korean, Japanese, Simplified Chinese, Traditional Chinese, Spanish, French, and Portuguese, and expand automated glossary and regional tag checks.

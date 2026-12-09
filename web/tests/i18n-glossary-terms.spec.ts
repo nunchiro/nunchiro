@@ -69,14 +69,24 @@ const OLD_TERMS: OldTerm[] = [
       'providers.groupAgents': 'the English heading is "Agent programs"; zh-Hans says 代理程序',
     },
   },
+  { lang: 'zh-Hant', term: '重設 outside palette.kw.* (Reset is 重置)', re: /重設/u, keys: /^(?!palette\.kw\.)/ },
+  { lang: 'zh-Hant', term: '進程 (Process is 處理程序/工作程序)', re: /進程/u },
+  { lang: 'zh-Hant', term: '憑據 (Receipt is 佐證)', re: /憑據/u },
+  {
+    lang: 'ko', term: '주세요 in UI requests (requests end in …하세요)', re: /주세요/u,
+    kept: {
+      'settings.appearance.sampleAsk': 'example of what the user types to an agent',
+    },
+  },
   { lang: 'ja', term: 'フォルダ without ー (フォルダー)', re: /フォルダ(?!ー)/u },
   { lang: 'ja', term: 'ウインドウ (ウィンドウ)', re: /ウインドウ/u },
   {
-    lang: 'es', term: 'quotes other than “ ” («», ASCII ", ‘’)', re: /[«»"‘]/u,
+    lang: 'es', term: 'quotes other than “ ” («», ASCII ", ‘ ’)', re: /[«»"‘]/u,
     kept: { 'settings.err.folderDots': 'quotes the literal path token ".." as English does' },
   },
   { lang: 'es', term: 'Acceso for Log in (iniciar sesión)', re: /^Acceso$/u },
   { lang: 'pt', term: 'Iniciar ao entrar for Start at login (login is the noun)', re: /ao entrar/iu },
+  { lang: 'pt', term: 'em/de Início without article (no Início, do Início)', re: /\b(?:em|de) Início\b/u },
   {
     lang: 'es', term: 'clave for a keyboard key (tecla)', re: /(?<![\p{L}])claves?(?![\p{L}])/iu,
     kept: { ...DATA_KEYS },
@@ -96,12 +106,14 @@ const OLD_TERMS: OldTerm[] = [
   { lang: 'fr', term: 'clé de type (Kind key is touche de type)', re: /clés? de type/iu },
   { lang: 'fr', term: 'clé for a keyboard key (touche)', re: /(?<![\p{L}])clés?(?![\p{L}])/iu, kept: DATA_KEYS },
   { lang: 'fr', term: 'arbre for the Tree (arborescence; arbre de travail is the worktree)', re: /(?<![\p{L}])[aA]rbres?(?![\p{L}])(?! de travail)/u },
+  { lang: 'fr', term: 'untranslated English worker(s) (exécutant/exécutants)', re: /(?<![\p{L}])workers?(?![\p{L}])/iu },
   // Q6 C8: one word for "stale" (a session or card with no output or move for a while): ko 멈춤, es estancada.
   { lang: 'ko', term: '오래된/오래됨 for stale (멈춤)', re: /오래/u, keys: STALE_KEYS },
   { lang: 'es', term: 'parada/desactualizado for stale (estancada)', re: /parad|desactualiz|sin actualizar/iu, keys: STALE_KEYS },
   { lang: 'pt', term: 'Conecte-se for Log in (Entrar)', re: /Conecte-se/u },
   { lang: 'pt', term: 'chave for a keyboard key (tecla)', re: /(?<![\p{L}])chaves?(?![\p{L}])/iu, kept: DATA_KEYS },
   { lang: 'pt', term: 'chave de tipo (Kind key is tecla de tipo)', re: /chaves? de tipo/iu },
+  { lang: 'pt', term: 'untranslated English worker(s) (executor/executores)', re: /(?<![\p{L}])workers?(?![\p{L}])/iu },
   {
     lang: 'pt', term: 'Ajustes for Nunchiro settings (Configurações; Ajustes do Sistema is macOS)', re: /[aA]justes(?! do Sistema)/u,
     kept: {

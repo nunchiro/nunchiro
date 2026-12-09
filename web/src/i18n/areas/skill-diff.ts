@@ -63,7 +63,7 @@ export const ja = {
   'skillDiff.revertTitle': 'スキルを戻す · {name}',
   'skillDiff.revertBanner': 'このスキルを元に戻しますか？前回の更新後、初回通過率が低下しました。',
   'skillDiff.outsideWarning': '外部コンテンツを読み取ったセッションからの提案です。すべての行を慎重に確認してください。',
-  'skillDiff.item': '関連ワークアイテム: {item}',
+  'skillDiff.item': '関連ワークアイテム：{item}',
   'skillDiff.diffLabel': '提案された SKILL.md の差分',
   'skillDiff.approve': '承認',
   'skillDiff.revertApprove': 'スキルを戻す',

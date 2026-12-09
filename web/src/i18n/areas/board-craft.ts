@@ -24,7 +24,7 @@ export const ko = {
   "board.col.unfold": "{column} 펼치기",
 };
 export const ja = {
-  "board.chips.more": "さらに{n}件を表示: {list}",
+  "board.chips.more": "さらに {n} 件を表示：{list}",
   "board.chips.less": "折りたたむ",
   "board.chips.sep": "、",
   "board.col.fold": "{column}を折りたたむ",

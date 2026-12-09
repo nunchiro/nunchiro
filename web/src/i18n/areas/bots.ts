@@ -787,7 +787,7 @@ export const zhHant = {
   'bots.offer.quiet': '在你按下「建立」之前不會建立任何東西。',
   'bots.offer.in': '在 {project} 中',
   'bots.face.upload': '頭像',
-  'bots.face.reset': '重設',
+  'bots.face.reset': '重置',
   'bots.faceOffer.title': '{from} 為 {bot} 提議了一個頭像',
   'bots.faceOffer.image': '自訂頭像圖片（256x256 PNG，已移除中繼資料）',
   'bots.faceOffer.drawn': '繪製樣式（{accent}，{extra}）',

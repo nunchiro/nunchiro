@@ -71,6 +71,7 @@ mod no_transcript {
             no_mcp: false,
             read_only: false,
             reach: None,
+            browser_epoch: None,
             home_mode: None,
             permission_mode: None,
             starting: false,

@@ -5,7 +5,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-/// Window-only `settings.json` `features` flag enabling Reach derivation and enforcement (`"off"` | `"on"`).
+/// Window-only `settings.json` `features` flag controlling Reach derivation and enforcement (`"on"` by default; `"off"` rolls back).
 pub const REACH_KEY: &str = "life.reach";
 
 const BUILT_IN_PROFILE: &str = "default";
@@ -146,12 +146,12 @@ pub fn meet_parent_reach(reaches: impl IntoIterator<Item = Reach>) -> Option<Rea
     Some(acc)
 }
 
-/// True only when `life.reach` is explicitly `"on"`. Absent, `"off"`, or any other value reads as off.
+/// True by default (`life.reach` absent, `null`, `"on"`, or damaged). Only an explicit `"off"` rolls back to off.
 pub fn reach_enabled(features: &BTreeMap<String, Value>) -> bool {
-    features.get(REACH_KEY).and_then(Value::as_str) == Some("on")
+    features.get(REACH_KEY).and_then(Value::as_str) != Some("off")
 }
 
-/// Settings save check for `life.reach`: `null` (default `"off"`), `"off"`, or `"on"`. Refused fail-closed otherwise.
+/// Settings save check for `life.reach`: `null` (default `"on"`), `"off"`, or `"on"`. Refused fail-closed otherwise.
 pub(crate) fn check_reach_flag(value: &Value) -> Result<(), String> {
     match value {
         Value::Null => Ok(()),
@@ -174,6 +174,7 @@ fn valid_named_profile_id(id: &str) -> bool {
 /// Matches the app's profile list cap (15 named profiles, deduplicated) and first-row precedence for
 /// `browser.space_profiles`. An explicit space or bot row never falls through to `browser.profiles.default` when it
 /// names `"default"`, `""`, or a deleted profile, and a `private` seat never falls back to global `default`.
+/// Bot bindings in `browser.bot_profiles` are honored only while `browser.agent_default` is `"sealed"` and `epoch > 0`.
 pub fn seat_profile_binding(
     features: &BTreeMap<String, Value>,
     session_id: Option<&str>,
@@ -221,16 +222,13 @@ pub fn seat_profile_binding(
     }
 
     if let Some(bid) = bot_id
-        && let Some(entry) = features
-            .get("browser.bot_profiles")
+        && features
+            .get(crate::browser::BOT_PROFILES_KEY)
             .and_then(Value::as_object)
-            .and_then(|map| map.get(bid))
+            .is_some_and(|map| map.contains_key(bid))
     {
-        let bound = entry
-            .as_str()
-            .or_else(|| entry.get("profile").and_then(Value::as_str))
-            .or_else(|| entry.get("profile_id").and_then(Value::as_str));
-        return bound.filter(|id| is_known(id)).map(ProfileKey::from_id);
+        return crate::browser::active_bot_profile_ref(features, bid)
+            .map(|r| ProfileKey::from_id(&r.id));
     }
 
     if is_private {

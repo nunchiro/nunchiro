@@ -14,7 +14,10 @@ use std::{
 use serde_json::{Value, json};
 use tauri::{AppHandle, WebviewUrl, webview::WebviewBuilder};
 
-use super::view::{self, AgentDefault, BUILT_IN, Profiles, ViewKind};
+use super::view::{
+    self, AgentDefault, BUILT_IN, OWNER_PROFILE, PROFILE_REVOKED_PREFIX, ProfileRef, Profiles,
+    ViewKind,
+};
 
 const SEALED_STORES_FILE: &str = "browser-sealed-stores.json";
 pub(super) const SEALED_STORES_MAX: usize = 256;
@@ -22,11 +25,28 @@ const SEALED_FILE_MAX: u64 = 64 * 1024;
 const SETTINGS_FILE_MAX: u64 = 4 * 1024 * 1024;
 static SEALED_FILE_LOCK: Mutex<()> = Mutex::new(());
 
+/// Active named-profile metadata held on a `SpaceStore::Bound` space.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BoundProfile {
+    pub id: String,
+    /// `Some(epoch)` for a Named Bot Profile binding; `None` for a legacy owner space-picked profile.
+    pub epoch: Option<u64>,
+    /// Normalized host allowlist (`browser.profiles.list[].hosts`).
+    pub hosts: Vec<String>,
+}
+
+impl BoundProfile {
+    /// Bot-bound profiles fail closed when `hosts` is empty; legacy space-picked profiles keep open behavior when empty.
+    pub fn strict_empty(&self) -> bool {
+        self.epoch.is_some()
+    }
+}
+
 /// The active store binding of an open agent browser space.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SpaceStore {
     Sealed([u8; 16]),
-    Bound(String),
+    Bound(BoundProfile),
     LegacyShared,
 }
 
@@ -35,6 +55,21 @@ impl SpaceStore {
         match self {
             Self::Sealed(id) => Some(*id),
             _ => None,
+        }
+    }
+
+    pub fn bound_profile(&self) -> Option<&BoundProfile> {
+        match self {
+            Self::Bound(bp) => Some(bp),
+            _ => None,
+        }
+    }
+
+    pub fn profile_id(&self) -> Option<&str> {
+        match self {
+            Self::Bound(bp) => Some(&bp.id),
+            Self::LegacyShared => Some(BUILT_IN),
+            Self::Sealed(_) => None,
         }
     }
 }
@@ -65,11 +100,38 @@ pub struct AllocatedStore {
     pub saved: Option<String>,
 }
 
-/// Allocates the store binding for an agent space's first view, persisting any profile pick.
-/// Sealed store IDs are recorded to disk by the caller *after* marking the store live in `SPACES`,
-/// so startup cleanup can never observe a freshly allocated store as non-live.
-pub fn allocate_agent_store(space: &str, picked: Option<&str>) -> Result<AllocatedStore, String> {
+/// Allocates the store binding for an agent space's first view, honoring an authoritative bot `ProfileRef`
+/// when provided (refusing built-in/owner stores, inactive epochs, and `browser.agent_default == "built-in"`).
+pub fn allocate_agent_store_for(
+    space: &str,
+    picked: Option<&str>,
+    job_profile: Option<&ProfileRef>,
+) -> Result<AllocatedStore, String> {
     let profiles = Profiles::read()?;
+    if let Some(pref) = job_profile {
+        if profiles.agent_default != AgentDefault::Sealed {
+            return Err(format!(
+                "{PROFILE_REVOKED_PREFIX} bot browser profile bindings are refused while browser.agent_default is \"built-in\""
+            ));
+        }
+        if !profiles.is_binding_active(pref) {
+            return Err(format!(
+                "{PROFILE_REVOKED_PREFIX} browser profile binding for {:?} (epoch {}) is no longer active",
+                pref.id, pref.epoch
+            ));
+        }
+        let _ = bound_store_id(&pref.id)?;
+        return Ok(AllocatedStore {
+            store: SpaceStore::Bound(BoundProfile {
+                id: pref.id.clone(),
+                epoch: Some(pref.epoch),
+                hosts: pref.hosts.clone(),
+            }),
+            agent_default: profiles.agent_default,
+            before: None,
+            saved: None,
+        });
+    }
     let before = profiles.pick_of(space).map(str::to_string);
     let (store, saved) = match profiles.resolve_agent(picked.or(before.as_deref()))? {
         ViewKind::Sealed => (SpaceStore::Sealed(sealed_store_id()?), None),
@@ -77,7 +139,15 @@ pub fn allocate_agent_store(space: &str, picked: Option<&str>) -> Result<Allocat
             if before.as_deref() != Some(p.as_str()) {
                 save_picks(profiles.picks_with(space, &p, known_sessions)?)?;
             }
-            (SpaceStore::Bound(p.clone()), Some(p))
+            let hosts = profiles.hosts_of(&p).to_vec();
+            (
+                SpaceStore::Bound(BoundProfile {
+                    id: p.clone(),
+                    epoch: None,
+                    hosts,
+                }),
+                Some(p),
+            )
         }
         ViewKind::LegacyShared => {
             if before.as_deref() != Some(BUILT_IN) {
@@ -142,10 +212,10 @@ pub fn sealed_store_id() -> Result<[u8; 16], String> {
     Err("could not allocate a non-owner sealed browser store identifier".into())
 }
 
-/// Resolves a named agent profile's store identifier, refusing the built-in profile and the owner's store by equality.
+/// Resolves a named agent profile's store identifier, refusing the built-in/owner profile and the owner's store by equality.
 pub fn bound_store_id(profile: &str) -> Result<[u8; 16], String> {
-    if profile == BUILT_IN {
-        return Err("bound agent views cannot use the built-in profile".into());
+    if profile == BUILT_IN || profile == OWNER_PROFILE {
+        return Err("bound agent views cannot use the built-in or owner profile".into());
     }
     refuse_you_store(view::store_id(profile))
 }
@@ -186,6 +256,18 @@ impl BoundAgentView {
         let id = bound_store_id(profile)?;
         Ok(WebviewBuilder::new(label, WebviewUrl::External(url)).data_store_identifier(id))
     }
+
+    /// Constructs a bound agent view after enforcing the profile's `hosts` allowlist on the initial URL.
+    pub fn builder_with_hosts(
+        label: &str,
+        url: tauri::Url,
+        profile: &str,
+        hosts: &[String],
+        strict_empty: bool,
+    ) -> Result<WebviewBuilder<tauri::Wry>, String> {
+        view::check_host_allowlist(&url, profile, hosts, strict_empty)?;
+        Self::builder(label, url, profile)
+    }
 }
 
 /// The single rollback path that mounts the owner's built-in store for an agent space when `browser.agent_default` is `"built-in"`.
@@ -209,7 +291,9 @@ pub fn build_agent_view(
 ) -> Result<WebviewBuilder<tauri::Wry>, String> {
     match store {
         SpaceStore::Sealed(id) => SealedAgentView::builder(label, url, *id),
-        SpaceStore::Bound(profile) => BoundAgentView::builder(label, url, profile),
+        SpaceStore::Bound(bp) => {
+            BoundAgentView::builder_with_hosts(label, url, &bp.id, &bp.hosts, bp.strict_empty())
+        }
         SpaceStore::LegacyShared => legacy_shared_view(label, url, agent_default),
     }
 }

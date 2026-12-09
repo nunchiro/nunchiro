@@ -1257,6 +1257,7 @@ pub(crate) fn open_seat(
             Opener::Schedule(..) => sessions.scheduled_launch(mate.project.as_deref(), &start)?,
             Opener::Lead(caller) => sessions.launch_as(Some(caller), start.clone(), false)?,
         }
+        .for_teammate(mate.id.clone())
     };
     // A session starts now (an open seat that took the task returned above): a plugin's check, off the lock, before
     // anything is prepared.

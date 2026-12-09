@@ -1023,18 +1023,7 @@ fn connection(
                 .lock()
                 .map_err(|_| "session registry unavailable")?;
             let caller = sessions.agent_caller(&env.token)?;
-            // Ticket 1002 lane 1 (Fable check M4): the chief of staff has no browser in v1 (the owner's logins).
-            if sessions.locked(&caller.id) {
-                return Err("the chief of staff's seat has no browser in v1".into());
-            }
-            // Ticket 573: a browser space is a session's; no token has one, nor a token session (round 5).
-            match sessions.token_of(&caller) {
-                Some(_) => Err("operation not granted".into()),
-                None => {
-                    sessions.check_browser_reach(&caller.id)?;
-                    Ok(caller.id)
-                }
-            }
+            sessions.authorize_browser_caller(&caller)
         }) {
             return reply;
         }

@@ -129,6 +129,8 @@ pub struct Launch {
     pub(super) worktree_keys: BTreeMap<PathBuf, crate::ledger::CheckoutKey>,
     /// ORCH-2 Amendment 1 (§1.4): bounded macOS Seatbelt read-only checkout spec for read-only seats.
     pub(crate) readonly_sandbox: Option<crate::sandbox::ReadOnlyCheckout>,
+    /// Teammate (bot) id when this launch opens or resumes a bot seat, used to resolve Named Bot Profile bindings.
+    pub(crate) teammate: Option<String>,
 }
 pub(super) fn managed_start_folder(
     home: &Path,
@@ -187,6 +189,10 @@ impl Launch {
     }
     pub(crate) fn with_folder(mut self, folder: Option<PathBuf>) -> Self {
         self.folder = folder;
+        self
+    }
+    pub(crate) fn for_teammate(mut self, teammate: impl Into<String>) -> Self {
+        self.teammate = Some(teammate.into());
         self
     }
     /// Ticket 573: `agent start --env`, checked here so every caller (socket, window, forwarded) gets one rule.

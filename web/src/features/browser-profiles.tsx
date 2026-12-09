@@ -1,12 +1,13 @@
 // Ticket 264 (needs 198, G05): Settings › In-app browser › Profiles. A profile is a cookie jar that spaces share (ego lite);
 // the store is the core's `browser.profiles` feature, checked again by the app on every read (view.rs `Profiles`).
-// Add, rename and set default are that feature. Clear and remove touch WebKit's store, so they are commands of this window
-// only (browser/mod.rs), and each waits for the click on its sheet.
+// Add, rename, allowed hosts, bot bindings and set default are core features. Clear and remove touch WebKit's store,
+// so they are commands of this window only (browser/mod.rs), and each waits for the click on its sheet.
 // The list and "Add profile" follow T3 Code (IntegrationsSettings.tsx:1358, AuthorizedClientsSettings.tsx:938, MIT License,
 // Copyright (c) 2026 T3 Tools Inc.) and Orca (BrowserSessionCookiesSection.tsx:82, MIT License, Copyright (c) 2026 Lovecast
 // Inc.): the list pattern and wording only; the rows are this app's row kit (final.html builders).
 import { PLAIN } from '../plainText';
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
+import type { CoreClient } from '../api';
 import type { T } from '../i18n';
 import { Icon } from '../icons/Icon';
 import { StopAsk } from '../NewSession';
@@ -16,29 +17,50 @@ import { inApp } from '../pane/browser/view/bridge';
 import { Row, Sec, Seg, Why } from '../settings/shell/Row';
 import { useCoreFeature } from '../settings/useFeatureSetting';
 import { PAGE, SECTIONS } from './browser-prefs';
+import {
+  BUILT_IN,
+  BotProfileBindings,
+  ProfileHostsEditor,
+  cleanBotBindings,
+  cleanHosts,
+  type BotBindingsMap,
+  type Profile,
+} from './browser-profile-hosts';
 import { registerSettingsSection } from './registry';
 
-const BUILT_IN = 'default';
 const ID = /^[a-z0-9-]{1,32}$/;
 const NAME_MAX = 40;
 const PROFILES_MAX = 16;
 
-type Profile = { id: string; name: string };
 type Stored = { default?: string; list?: Profile[] };
 type Asked = { kind: 'clear' | 'remove'; profile: Profile };
 
-/** The built-in profile first, then the stored rows the app would accept. */
+/** The built-in profile first, then the stored rows the app would accept (preserving `hosts`). */
 const rowsOf = (s: Stored): Profile[] => {
-  const list = (Array.isArray(s.list) ? s.list : []).filter((p) => !!p && ID.test(String(p.id)) && typeof p.name === 'string');
+  const list = (Array.isArray(s.list) ? s.list : [])
+    .filter((p) => !!p && ID.test(String(p.id)) && typeof p.name === 'string')
+    .map((p): Profile => {
+      const hosts = p.id === BUILT_IN ? [] : cleanHosts(p.hosts);
+      return hosts.length ? { id: p.id, name: p.name, hosts } : { id: p.id, name: p.name };
+    });
   return [list.find((p) => p.id === BUILT_IN) ?? { id: BUILT_IN, name: '' }, ...list.filter((p) => p.id !== BUILT_IN)];
 };
+
+const serializeList = (list: Profile[]): Profile[] =>
+  list
+    .filter((p) => p.id !== BUILT_IN || p.name)
+    .map((p) => {
+      const hosts = p.id === BUILT_IN ? [] : cleanHosts(p.hosts);
+      return hosts.length ? { id: p.id, name: p.name, hosts } : { id: p.id, name: p.name };
+    });
 
 // shortcut: layout only, inline (no colour or size), as browser-prefs.tsx; a stylesheet when this page has its own.
 const LINE: CSSProperties = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 };
 
-function Profiles({ t }: { t: T }) {
+function Profiles({ core, t }: { core: CoreClient; t: T }) {
   const [stored, setStored, readError] = useCoreFeature<Stored>('browser.profiles', {});
   const [agentDefault, setAgentDefault, agentDefaultError, , agentDefaultRead] = useCoreFeature<string>('browser.agent_default', 'built-in');
+  const [rawBotProfiles, setRawBotProfiles, botProfilesError] = useCoreFeature<BotBindingsMap>('browser.bot_profiles', {});
   const [live, setLive] = useState<Record<string, number>>({});
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState('');
@@ -53,6 +75,8 @@ function Profiles({ t }: { t: T }) {
   const rows = rowsOf(stored);
   const current = rows.some((p) => p.id === stored.default) ? stored.default! : BUILT_IN;
   const isSealed = agentDefault === 'sealed';
+  const botBindings = cleanBotBindings(rawBotProfiles);
+  const boundProfileIds = new Set(Object.values(botBindings).map((b) => b.profile_id));
   const nameOf = (p: Profile) => p.name || t('bprofiles.builtIn');
   const full = rows.length >= PROFILES_MAX;
 
@@ -64,17 +88,25 @@ function Profiles({ t }: { t: T }) {
   };
   useEffect(refresh, [app]);
 
+  const syncBindings = () => {
+    if (!app) return;
+    void invoke('browser_sync_profile_bindings', {}).then(refresh, (x) => setError(rawError(x)));
+  };
+
   const setAgentMode = (mode: string) => {
     setError('');
     setDone('');
     void setAgentDefault(mode).then((ok) => {
-      if (ok && mode === 'sealed' && app) {
-        void invoke('browser_close_legacy_agent_views', {}).then(refresh, (x) => setError(rawError(x)));
+      if (!ok || !app) return;
+      if (mode === 'sealed') {
+        void invoke('browser_close_legacy_agent_views', {}).then(syncBindings, (x) => setError(rawError(x)));
+      } else {
+        syncBindings();
       }
     });
   };
 
-  const write = (list: Profile[], fallback = current) => setStored({ default: fallback, list: list.filter((p) => p.id !== BUILT_IN || p.name) });
+  const write = (list: Profile[], fallback = current) => setStored({ default: fallback, list: serializeList(list) });
   // The typed name goes only once the core took it: a refused write keeps it, with the error under the list.
   const add = (e: FormEvent) => {
     e.preventDefault();
@@ -87,6 +119,25 @@ function Profiles({ t }: { t: T }) {
     if (!name || name === p.name) return setRenaming(null);
     void write(rows.map((x) => (x.id === p.id ? { ...x, name } : x))).then((ok) => ok && setRenaming(null));
   };
+  const saveHosts = async (p: Profile, hosts: string[]) => {
+    setError('');
+    setDone('');
+    const ok = await write(rows.map((x) => (x.id === p.id ? { ...x, hosts } : x)));
+    if (ok) syncBindings();
+    return ok;
+  };
+  const changeBotBinding = async (botId: string, profileId: string | null) => {
+    setError('');
+    setDone('');
+    const next: BotBindingsMap = {};
+    for (const [k, v] of Object.entries(botBindings)) {
+      if (k !== botId) next[k] = { profile_id: v.profile_id };
+    }
+    if (profileId) next[botId] = { profile_id: profileId };
+    const ok = await setRawBotProfiles(next);
+    if (ok) syncBindings();
+    return ok;
+  };
   /** Runs only from the sheet's confirm button. */
   const confirm = ({ kind, profile }: Asked) => {
     setError('');
@@ -98,7 +149,7 @@ function Profiles({ t }: { t: T }) {
         if (kind === 'remove') {
           const now = latest.current;
           const left = rowsOf(now).filter((p) => p.id !== profile.id);
-          void setStored({ default: left.some((p) => p.id === now.default) ? now.default : BUILT_IN, list: left.filter((p) => p.id !== BUILT_IN || p.name) });
+          void setStored({ default: left.some((p) => p.id === now.default) ? now.default : BUILT_IN, list: serializeList(left) });
         }
         refresh();
       },
@@ -152,17 +203,39 @@ function Profiles({ t }: { t: T }) {
       >
         {rows.map((p) => {
           const open = live[p.id] ?? 0;
-          // Ticket 475: Clear and Remove touch WebKit's store, which only the app has; Remove also waits for open spaces.
+          const bound = p.id !== BUILT_IN && boundProfileIds.has(p.id);
+          // Ticket 475: Clear and Remove touch WebKit's store, which only the app has; Remove and Make default also wait for bound bots.
           const whyId = `why-bprofile-${p.id}`;
-          const why = !app ? t('settingsWhy.needsApp') : open > 0 && p.id !== BUILT_IN ? t('bprofiles.removeBusy') : null;
+          const whyBoundId = `why-bprofile-bound-${p.id}`;
+          const why = !app
+            ? t('settingsWhy.needsApp')
+            : bound
+              ? t('bprofiles.removeBound')
+              : open > 0 && p.id !== BUILT_IN
+                ? t('bprofiles.removeBusy')
+                : null;
+          const makeDefaultWhyId = bound ? (app ? whyId : whyBoundId) : undefined;
           return (
             <Row
               key={p.id}
+              top={p.id !== BUILT_IN}
               setting={`browserProfile-${p.id}`}
               label={nameOf(p)}
               chip={p.id === current ? <span className="chip">{t('bprofiles.defaultChip')}</span> : undefined}
               desc={open ? t(open === 1 ? 'bprofiles.live1' : 'bprofiles.live', { n: open }) : t('bprofiles.idle')}
-              why={why && <Why id={whyId} reason={why} />}
+              why={
+                (why || (!app && bound)) ? (
+                  <>
+                    {why && <Why id={whyId} reason={why} />}
+                    {!app && bound && <Why id={whyBoundId} reason={t('bprofiles.removeBound')} />}
+                  </>
+                ) : undefined
+              }
+              extra={
+                p.id !== BUILT_IN ? (
+                  <ProfileHostsEditor t={t} profile={p} displayName={nameOf(p)} onSaveHosts={(hosts) => saveHosts(p, hosts)} />
+                ) : undefined
+              }
               control={
                 <div style={LINE}>
                   {renaming === p.id ? (
@@ -184,7 +257,14 @@ function Profiles({ t }: { t: T }) {
                     </button>
                   )}
                   {p.id !== current && (
-                    <button type="button" className="btn" aria-label={`${t('bprofiles.makeDefault')}: ${nameOf(p)}`} onClick={() => void write(rows, p.id)}>
+                    <button
+                      type="button"
+                      className="btn"
+                      aria-label={`${t('bprofiles.makeDefault')}: ${nameOf(p)}`}
+                      disabled={bound}
+                      aria-describedby={makeDefaultWhyId}
+                      onClick={() => void write(rows, p.id)}
+                    >
                       {t('bprofiles.makeDefault')}
                     </button>
                   )}
@@ -192,7 +272,7 @@ function Profiles({ t }: { t: T }) {
                     {t('bprofiles.clear')}
                   </button>
                   {p.id !== BUILT_IN && (
-                    <button type="button" className="btn" aria-label={`${t('bprofiles.remove')}: ${nameOf(p)}`} disabled={!app || open > 0} aria-describedby={why ? whyId : undefined} onClick={() => (setError(''), setDone(''), setAsked({ kind: 'remove', profile: p }))}>
+                    <button type="button" className="btn" aria-label={`${t('bprofiles.remove')}: ${nameOf(p)}`} disabled={!app || open > 0 || bound} aria-describedby={why ? whyId : undefined} onClick={() => (setError(''), setDone(''), setAsked({ kind: 'remove', profile: p }))}>
                       {t('bprofiles.remove')}
                     </button>
                   )}
@@ -234,6 +314,16 @@ function Profiles({ t }: { t: T }) {
           />
         )}
       </Sec>
+      <BotProfileBindings
+        core={core}
+        t={t}
+        profiles={rows}
+        bindings={botBindings}
+        isSealed={isSealed}
+        agentDefaultRead={agentDefaultRead}
+        saveError={botProfilesError}
+        onChangeBinding={changeBotBinding}
+      />
     </>
   );
 }
@@ -245,6 +335,7 @@ registerSettingsSection({
   fields: [
     { key: 'browserProfiles', at: '[data-setting="browserProfiles"]' },
     { key: 'browserAgentDefault', at: '[data-setting="browserAgentDefault"]' },
+    { key: 'browserBotProfiles', at: '[data-setting="browserBotProfiles"]' },
   ],
-  render: ({ t }) => <Profiles t={t} />,
+  render: ({ core, t }) => <Profiles core={core} t={t} />,
 });

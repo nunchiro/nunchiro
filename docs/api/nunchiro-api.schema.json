@@ -4988,6 +4988,17 @@
           "minimum": 0,
           "type": "integer"
         },
+        "profile": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProfileRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Authoritative Named Bot Profile binding (`id`, monotonic `epoch`, normalized `hosts`) for bot-bound spaces."
+        },
         "queued": {
           "default": 0,
           "description": "V2.5-21 (WP3): when the agent sent it (microseconds since the Unix epoch). The app drops a job sent before the owner's\nlast Hand back of the space, so a verb queued before or during his takeover never runs on the page he changed.",
@@ -8978,6 +8989,31 @@
       "maxItems": 8,
       "minItems": 8,
       "type": "array"
+    },
+    "ProfileRef": {
+      "description": "Authoritative profile binding carried on browser verb jobs for bound bots.",
+      "properties": {
+        "epoch": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "hosts": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "epoch"
+      ],
+      "type": "object"
     },
     "Progress": {
       "properties": {
@@ -19064,6 +19100,15 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "browser_epoch": {
+          "description": "Monotonic bot browser profile epoch captured when this seat started under a Named Bot Profile binding.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
           ]
         },
         "closed_at": {

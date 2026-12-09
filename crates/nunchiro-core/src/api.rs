@@ -298,6 +298,9 @@ pub struct Session {
     /// Derived capabilities reach when `life.reach` is `"on"`; absent when off or on older rows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reach: Option<crate::caps::Reach>,
+    /// Monotonic bot browser profile epoch captured when this seat started under a Named Bot Profile binding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser_epoch: Option<u64>,
     // CHAT-PERMCHIP: Claude's permission mode as its footer shows it; set per snapshot, omitted when unknown.
     // Ticket 991 (B6 chip): for Codex, the mode it was started in (`ran_mode`: own, ask, auto, full-access).
     #[serde(default, skip_serializing_if = "Option::is_none")]

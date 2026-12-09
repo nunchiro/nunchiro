@@ -65,12 +65,42 @@ fn claude_box() -> Vec<String> {
     ]
 }
 
+/// Reads the buffered frame into the screen and pins `changed` so wall-clock load between `owner_prompt` and
+/// `flush_delivery` cannot expire `SWITCH_SETTLE` prematurely.
+fn observe_unsettled(f: &mut Flood) {
+    f.core.observe().unwrap();
+    f.core
+        .entries
+        .get_mut(&f.id)
+        .unwrap()
+        .observer
+        .screen
+        .pin_unsettled_for_test();
+}
+/// Advances `changed` past `SWITCH_SETTLE` deterministically (falling back to a sleep only if uptime is shorter).
+fn settle_screen(f: &mut Flood) {
+    let past =
+        std::time::Instant::now().checked_sub(SWITCH_SETTLE + std::time::Duration::from_millis(10));
+    match past {
+        Some(at) => f
+            .core
+            .entries
+            .get_mut(&f.id)
+            .unwrap()
+            .observer
+            .screen
+            .set_changed_for_test(at),
+        None => std::thread::sleep(SWITCH_SETTLE),
+    }
+}
+
 /// The eight frames of shown text: the pass that reads the frame types nothing (the screen just changed and reads as
 /// a dialog), no card is filed, and once the screen stood still for the settle time the send goes.
 #[test]
 fn shown_text_delays_a_send_by_the_settle_time_and_files_no_card() {
     for (name, kind, rows) in shown_frames::shown() {
         let mut f = seat(&format!("shown-{name}"), kind, &rows);
+        observe_unsettled(&mut f);
         let send = owner_prompt(&mut f, "next step");
         f.core.flush_delivery().unwrap();
         assert_eq!(
@@ -79,7 +109,7 @@ fn shown_text_delays_a_send_by_the_settle_time_and_files_no_card() {
             "{name}: typed at once"
         );
         assert!(pending_ids(&f).is_empty(), "{name}: a card");
-        std::thread::sleep(SWITCH_SETTLE);
+        settle_screen(&mut f);
         f.core.flush_delivery().unwrap();
         let typed = got(&f);
         assert!(
@@ -107,6 +137,7 @@ fn a_dialog_over_the_old_box_takes_no_send() {
     ]
     .concat();
     let mut f = seat("shown-over-box", AgentKind::Claude, &rows);
+    observe_unsettled(&mut f);
     let send = owner_prompt(&mut f, "next step");
     f.core.flush_delivery().unwrap();
     assert_eq!(send_row(&f, &send).status, "queued");

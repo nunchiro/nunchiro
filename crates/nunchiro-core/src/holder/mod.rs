@@ -442,12 +442,11 @@ fn serve(listener: UnixListener, link: UnixStream, home: &Path, id: &str) {
                 );
                 let spawned = thread::Builder::new().spawn(move || {
                     match admit(&mut stream, &attached) {
-                        Ok(()) => {
-                            if cores.send(stream).is_err() {
-                                attached.store(false, Ordering::SeqCst);
-                            }
+                        Admit::Core if cores.send(stream).is_err() => {
+                            attached.store(false, Ordering::SeqCst);
                         }
-                        Err(e) => note(format!("refused a connection: {e}")),
+                        Admit::Refused(e) => note(format!("refused a connection: {e}")),
+                        Admit::Core | Admit::Probe => {}
                     }
                     slot.fetch_sub(1, Ordering::SeqCst);
                 });
@@ -584,24 +583,46 @@ fn hello(mut link: &UnixStream) -> Result<(), String> {
     }
     link.set_read_timeout(None).map_err(|e| e.to_string())
 }
+enum Admit {
+    Core,
+    /// A peer connected only to check socket liveness (e.g. `serve status`) and closed without speaking.
+    Probe,
+    Refused(String),
+}
+fn peer_gone(e: &std::io::Error) -> bool {
+    matches!(
+        e.kind(),
+        std::io::ErrorKind::InvalidInput
+            | std::io::ErrorKind::NotConnected
+            | std::io::ErrorKind::BrokenPipe
+            | std::io::ErrorKind::ConnectionReset
+    )
+}
 /// V2.5-47: the check could not finish (the process table changed under load), so the peer hears the fixed
 /// `PEER_CHECK_BUSY` and may try again. A definitive refusal (another uid, inside a session) is closed unanswered.
-fn busy(stream: &mut UnixStream, e: std::io::Error) -> Result<(), String> {
+fn busy(stream: &mut UnixStream, e: std::io::Error) -> Admit {
     let _ = write_frame(stream, ERR, PEER_CHECK_BUSY.as_bytes());
     // Open until the peer hangs up (at most the hello's wait): a core checks this holder's pid before it reads, and
     // that check fails on a link already closed.
     let _ = stream.set_read_timeout(Some(PEER_HELLO_WAIT));
     let _ = std::io::Read::read(stream, &mut [0; 1]);
-    Err(format!("peer check failed: {e}"))
+    Admit::Refused(format!("peer check failed: {e}"))
 }
 /// A peer on the socket: the peer check, then the hello both ways. V2-1b: a compatible peer becomes this holder's
-/// core when it has none (`Ok`); while one is attached it is told so and closed, so two cores never share a holder.
-fn admit(stream: &mut UnixStream, attached: &AtomicBool) -> Result<(), String> {
-    stream
-        .set_write_timeout(Some(PEER_HELLO_WAIT))
-        .map_err(|e| e.to_string())?;
+/// core when it has none (`Admit::Core`); while one is attached it is told so and closed, so two cores never share a
+/// holder. A peer that closes before speaking (such as a `serve status` liveness probe) returns `Admit::Probe`
+/// without logging a refusal.
+fn admit(stream: &mut UnixStream, attached: &AtomicBool) -> Admit {
+    if let Err(e) = stream.set_write_timeout(Some(PEER_HELLO_WAIT)) {
+        return if peer_gone(&e) {
+            Admit::Probe
+        } else {
+            Admit::Refused(e.to_string())
+        };
+    }
     let peer = match crate::peer::of(stream) {
         Ok(peer) => peer,
+        Err(e) if peer_gone(&e) => return Admit::Probe,
         Err(e) => return busy(stream, e),
     };
     #[cfg(test)]
@@ -609,7 +630,7 @@ fn admit(stream: &mut UnixStream, attached: &AtomicBool) -> Result<(), String> {
         return busy(stream, e);
     }
     if peer.uid != unsafe { libc::geteuid() } {
-        return Err("another uid".into());
+        return Admit::Refused("another uid".into());
     }
     let leaders = match crate::peer::held_leaders() {
         Ok(leaders) => leaders,
@@ -617,19 +638,27 @@ fn admit(stream: &mut UnixStream, attached: &AtomicBool) -> Result<(), String> {
     };
     match crate::peer::containing(&peer, &leaders) {
         Ok(None) => {}
-        Ok(Some(leader)) => return Err(format!("pid {} is inside session {leader}", peer.pid)),
+        Ok(Some(leader)) => {
+            return Admit::Refused(format!("pid {} is inside session {leader}", peer.pid));
+        }
         Err(e) => return busy(stream, e),
     }
     // V2-1b r3 (S1): a session held from another executable path is not in `leaders`; any holder's descendant is
     // refused, so no agent becomes a core (with WRITE) of a holder that has none.
     match crate::peer::under_holder(&peer) {
         Ok(false) => {}
-        Ok(true) => return Err(format!("pid {} runs under a session holder", peer.pid)),
+        Ok(true) => {
+            return Admit::Refused(format!("pid {} runs under a session holder", peer.pid));
+        }
         Err(e) => return busy(stream, e),
     }
-    stream
-        .write_all(&frame::hello())
-        .map_err(|e| e.to_string())?;
+    if let Err(e) = stream.write_all(&frame::hello()) {
+        return if peer_gone(&e) {
+            Admit::Probe
+        } else {
+            Admit::Refused(e.to_string())
+        };
+    }
     // V2-1a r3: one deadline for the whole hello, so a peer trickling bytes is cut at it.
     let deadline = std::time::Instant::now() + PEER_HELLO_WAIT;
     let mut hello = [0; 12];
@@ -637,26 +666,40 @@ fn admit(stream: &mut UnixStream, attached: &AtomicBool) -> Result<(), String> {
     while got < hello.len() {
         let left = deadline.saturating_duration_since(std::time::Instant::now());
         if left.is_zero() {
-            return Err("peer hello timed out".into());
+            return Admit::Refused("peer hello timed out".into());
         }
-        stream
-            .set_read_timeout(Some(left))
-            .map_err(|e| e.to_string())?;
+        if let Err(e) = stream.set_read_timeout(Some(left)) {
+            return if got == 0 && peer_gone(&e) {
+                Admit::Probe
+            } else {
+                Admit::Refused(e.to_string())
+            };
+        }
         match std::io::Read::read(stream, &mut hello[got..]) {
-            Ok(0) => return Err("peer closed before its hello".into()),
+            Ok(0) if got == 0 => return Admit::Probe,
+            Ok(0) => return Admit::Refused("peer closed before its hello".into()),
             Ok(n) => got += n,
-            Err(e) => return Err(format!("peer hello: {e}")),
+            Err(e) if got == 0 && peer_gone(&e) => return Admit::Probe,
+            Err(e) => return Admit::Refused(format!("peer hello: {e}")),
         }
     }
-    let theirs = frame::read_hello(&mut &hello[..])?;
+    let theirs = match frame::read_hello(&mut &hello[..]) {
+        Ok(v) => v,
+        Err(e) => return Admit::Refused(e),
+    };
     let why = if !frame::compatible(theirs) {
         format!("protocol {} not supported", theirs.0)
     } else if attached
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_ok()
     {
-        stream.set_read_timeout(None).map_err(|e| e.to_string())?;
-        return Ok(());
+        return match stream.set_read_timeout(None) {
+            Ok(()) => Admit::Core,
+            Err(e) => {
+                attached.store(false, Ordering::SeqCst);
+                Admit::Refused(e.to_string())
+            }
+        };
     } else {
         "holder already has its core".to_string()
     };
@@ -665,7 +708,7 @@ fn admit(stream: &mut UnixStream, attached: &AtomicBool) -> Result<(), String> {
     // this close gets a broken pipe in place of the answer, which `attach_retrying` does not retry.
     let _ = stream.set_read_timeout(Some(PEER_HELLO_WAIT));
     let _ = std::io::Read::read(stream, &mut [0; 1]);
-    Err(why)
+    Admit::Refused(why)
 }
 /// Serves one core's requests until its link ends.
 fn own(

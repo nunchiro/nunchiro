@@ -487,3 +487,39 @@ fn held_lock_keeps_waiting_until_the_core_answers() {
     );
     assert!(answered);
 }
+
+#[test]
+fn startup_waits_for_winning_core_when_loser_exits_core_already_running() {
+    let home = std::env::temp_dir().join(format!("ns-race-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let lock_path = home.join("core.lock");
+    let sock_path = home.join("core.sock");
+    let winner_lock = std::fs::File::create(&lock_path).unwrap();
+    winner_lock.try_lock().unwrap();
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let winner_done = done.clone();
+    let winner_sock = sock_path.clone();
+    let winner = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(120));
+        let _listener = std::os::unix::net::UnixListener::bind(&winner_sock).unwrap();
+        while !winner_done.load(std::sync::atomic::Ordering::SeqCst) {
+            thread::sleep(Duration::from_millis(10));
+        }
+        drop(winner_lock);
+    });
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args(["-c", "echo 'nunchiro: core already running' >&2; exit 1"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    let (core, startup) = spawn_detached(&mut cmd).unwrap();
+    let res = wait_for_core_startup(&home, core, startup);
+    done.store(true, std::sync::atomic::Ordering::SeqCst);
+    let _ = winner.join();
+    let _ = std::fs::remove_dir_all(&home);
+    assert!(
+        res.is_ok(),
+        "expected wait_for_core_startup to wait for winner core: {res:?}"
+    );
+}

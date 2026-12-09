@@ -13,6 +13,7 @@ mod machine; // v1a-06
 mod mcp; // ticket 573
 mod memory;
 mod outbox; // ticket 1002 lane 2
+mod page;
 mod plugin;
 mod routine;
 mod skill; // V2.5-31
@@ -172,6 +173,7 @@ fn run() -> Result<(), String> {
         println!("{}", task::USAGE); // ticket 990 slice g
         println!("{}", schedule::USAGE); // ticket 993
         println!("{}", routine::USAGE);
+        println!("{}", page::USAGE);
         println!("{}", outbox::USAGE); // ticket 1002 lane 2
         println!("{}", memory::USAGE);
         println!("{}", update::USAGE); // ticket 1082
@@ -287,6 +289,9 @@ fn run() -> Result<(), String> {
     }
     if args.first().map(String::as_str) == Some("routine") {
         return routine::run(&home, &args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("page") {
+        return page::run(&home, &args[1..]);
     }
     // A bot's seat reads and changes its own memory.
     if args.first().map(String::as_str) == Some("memory") {

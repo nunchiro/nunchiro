@@ -7,7 +7,9 @@ pub use refusal::RefusalCode;
 mod reply;
 pub use reply::{Breakdown, BreakdownRow, OrchestrationPatch, OrchestrationSettings};
 pub use reply::{Envelope, Reply, Response};
-mod worktree; // the worktree list's reply-only types, moved out for the 2,000-line limit
+mod board_task;
+mod worktree; // the worktree list's reply-only types, moved out for the 2,000-line limit // moved out whole for the 2,000-line limit
+pub use board_task::BoardTaskRequest;
 pub use worktree::{BranchRef, Worktree, WorktreeCleaned, WorktreeFacts, WorktreeLoss};
 // The published wire schema, written by a test (docs/api.md).
 #[cfg(test)]
@@ -566,32 +568,6 @@ pub enum RemoveStep {
     Move,
     // Ticket 322: "Your own" only: the agent login in a visible tab.
     Login,
-}
-
-/// V2.5-36 (ticket 184): board task writes, served by `board::handle_task`. Kept out of `Request` so this
-/// lane does not touch the exhaustive dispatch in sessions.rs and http/browser.rs; ticket 183 folds them
-/// in (same `op` tags, so the wire does not change) when it routes and gates them.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
-pub enum BoardTaskRequest {
-    // Sets a manual card's task fields; an omitted field keeps its value, `"receipt": null` clears it.
-    BoardTaskPut {
-        id: String,
-        #[serde(default)]
-        group: Option<String>,
-        #[serde(default, rename = "ref")]
-        reference: Option<String>,
-        #[serde(default, deserialize_with = "crate::board::present")]
-        receipt: Option<Option<crate::board::Receipt>>,
-        #[serde(default)]
-        waits_on: Option<Vec<String>>,
-        #[serde(default)]
-        attachments: Option<Vec<crate::board::Attachment>>,
-    },
-    // Restores a manual card's state before its last change (one step).
-    BoardUndo {
-        id: String,
-    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1752,6 +1728,25 @@ pub enum Request {
         parts: Option<Vec<String>>,
         #[serde(default)]
         confirmed: bool,
+    },
+    /// Built-in pages (`pages.rs`): the list and one page (with the core's own numbers) for the owner and agents.
+    PageList,
+    PageGet {
+        id: String,
+    },
+    /// A bot's seat writes its page (`template`: brief, loops, spend, list, report or fleet; `data`: plain text and
+    /// keyed items, checked by the core). The first put makes the page that bot's; later puts come from that bot or
+    /// the owner. Reply: `Page`.
+    PagePut {
+        id: String,
+        template: crate::pages::PageTemplate,
+        title: String,
+        data: serde_json::Value,
+    },
+    /// The owner's explicit words to the page's bot, sent below a fenced reference to the page. Owner only.
+    PageAsk {
+        id: String,
+        text: String,
     },
     /// A bot's seat reads or changes its own memory (`nunchiro memory`): `operation` is `add` (`text` one fact;
     /// `topic` a topic file; `user` the shared USER.md; `from_user` the user said it), `forget` (`text`: words of the

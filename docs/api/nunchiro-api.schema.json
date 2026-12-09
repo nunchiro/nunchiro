@@ -1868,6 +1868,46 @@
         }
       ]
     },
+    "BriefCounts": {
+      "properties": {
+        "open_loops": {
+          "description": "Open loops (promises and waiting-for) and how many of them are overdue (`loops.json`).",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "overdue_loops": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "routines_due": {
+          "description": "Schedules that are not paused and run in the next 24 hours, and those whose last run failed.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "routines_failed": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "waiting_decisions": {
+          "description": "The owner's cards waiting in Decisions.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "waiting_decisions",
+        "open_loops",
+        "overdue_loops",
+        "routines_due",
+        "routines_failed"
+      ],
+      "type": "object"
+    },
     "BrowserStatus": {
       "description": "Settings > Browser access: what the window shows and changes (window only, `BrowserFrame`).",
       "properties": {
@@ -8400,6 +8440,200 @@
       ],
       "type": "object"
     },
+    "PageChanges": {
+      "properties": {
+        "changed": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "gone": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "new": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "new",
+        "changed",
+        "gone"
+      ],
+      "type": "object"
+    },
+    "PageData": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/PageItem"
+          },
+          "type": "array"
+        },
+        "summary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PageItem": {
+      "additionalProperties": false,
+      "properties": {
+        "amount": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "type": "string"
+        },
+        "needs_you": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "title"
+      ],
+      "type": "object"
+    },
+    "PageLoops": {
+      "properties": {
+        "counts": {
+          "$ref": "#/$defs/Counts"
+        },
+        "loops": {
+          "items": {
+            "$ref": "#/$defs/LoopsRow"
+          },
+          "type": "array"
+        },
+        "today": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "counts",
+        "loops",
+        "today"
+      ],
+      "type": "object"
+    },
+    "PageMeta": {
+      "properties": {
+        "bot": {
+          "type": "string"
+        },
+        "changes": {
+          "$ref": "#/$defs/PageChanges"
+        },
+        "data_hash": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "place": {
+          "type": "string"
+        },
+        "template": {
+          "$ref": "#/$defs/PageTemplate"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updated": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "template",
+        "bot",
+        "place",
+        "updated",
+        "data_hash",
+        "changes"
+      ],
+      "type": "object"
+    },
+    "PageTemplate": {
+      "enum": [
+        "brief",
+        "loops",
+        "spend",
+        "list",
+        "report",
+        "fleet"
+      ],
+      "type": "string"
+    },
+    "PageView": {
+      "description": "A page as the window draws it: the bot's text and items, plus the numbers the core counted itself for the\n`brief` and `loops` templates. Only the owner gets those numbers; an agent reads the page's own data.",
+      "properties": {
+        "brief": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BriefCounts"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "data": {
+          "$ref": "#/$defs/PageData"
+        },
+        "loops": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageLoops"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "meta": {
+          "$ref": "#/$defs/PageMeta"
+        }
+      },
+      "required": [
+        "meta",
+        "data"
+      ],
+      "type": "object"
+    },
     "Panel": {
       "additionalProperties": false,
       "description": "A widget manifest inside the plugin (the fields of `widget.toml`), named so its plugin can hold several.",
@@ -12546,6 +12780,60 @@
             "item",
             "hash",
             "installed"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The stored pages, newest first (`Request::PageList`).",
+          "properties": {
+            "pages": {
+              "items": {
+                "$ref": "#/$defs/PageMeta"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "pages",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "pages"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One page with the core's own numbers for its template (`Request::PageGet`, `Request::PagePut`).",
+          "properties": {
+            "page": {
+              "$ref": "#/$defs/PageView"
+            },
+            "type": {
+              "const": "page",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "page"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The owner's ask reached the page's bot in this seat (`Request::PageAsk`).",
+          "properties": {
+            "session": {
+              "type": "string"
+            },
+            "type": {
+              "const": "page_asked",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "session"
           ],
           "type": "object"
         },
@@ -17959,6 +18247,87 @@
           },
           "required": [
             "op"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "Built-in pages (`pages.rs`): the list and one page (with the core's own numbers) for the owner and agents.",
+          "properties": {
+            "op": {
+              "const": "page_list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "page_get",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "id"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "A bot's seat writes its page (`template`: brief, loops, spend, list, report or fleet; `data`: plain text and\nkeyed items, checked by the core). The first put makes the page that bot's; later puts come from that bot or\nthe owner. Reply: `Page`.",
+          "properties": {
+            "data": true,
+            "id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "page_put",
+              "type": "string"
+            },
+            "template": {
+              "$ref": "#/$defs/PageTemplate"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "id",
+            "template",
+            "title",
+            "data"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "The owner's explicit words to the page's bot, sent below a fenced reference to the page. Owner only.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "page_ask",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "id",
+            "text"
           ],
           "type": "object",
           "x-stability": "window"

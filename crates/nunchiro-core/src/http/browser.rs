@@ -750,6 +750,7 @@ pub(crate) fn request_allowed(request: &Request) -> bool {
         | SkillPropose { .. } | SkillUndo { .. } // managed skills stay local, owner-only undo
         | BotOffer { .. } | BotFaceSet { .. } | BotFaceClear { .. } | BotFaceUpload { .. } | BotFaceGet { .. } | BotFacePropose { .. } // Mac window or bot seat only
         | TriggerPropose { .. } | BotMemory { .. } // a lead/bot seat only
+        | PageList | PageGet { .. } | PagePut { .. } | PageAsk { .. } // the Mac window and bot seats only
         | OutboxStage { .. } | OutboxSpend { .. } | BotTemplates | BotTemplateInstall { .. }
         | SessionTidy { .. } => false, // ticket 1113: local lead CLI only
         AgentFailover { .. } | FolderOffer { .. } | FolderRemove { .. } | MacRunNow { .. } | GitCommit { .. } | CommitDraft { .. } | MachineSet { .. } | MachineMetaSet { .. } | MachineList | MachineStart { .. } | Admit { .. } | MachineSettings { .. } | WindowAnswer { .. } => false, // the app's window only; machine_start/window_answer: this core's

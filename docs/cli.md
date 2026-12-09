@@ -1332,6 +1332,34 @@ entry. Refused to agents, leads, session tokens, remote forwarding, and browser 
 Owner-only: removes the alongside configuration and runtime state for a schedule entry so it runs
 as a standard schedule.
 
+## Pages
+
+Built-in pages a bot writes for the user (`<home>/pages/<id>/`): one of six templates (`brief`, `loops`, `spend`,
+`list`, `report`, `fleet`) filled with plain text and keyed items. A page is a view, never an authority: the window
+shows bot text as text only, every number on a `brief` or `loops` page is counted by the core, and every button is the
+existing control (a `card:` item shows the Decisions card itself).
+
+### `nunchiro page list [--json]`
+Lists the stored pages, newest first: id, title, template, the bot that owns it, its place, and what the last put
+changed (new, changed and gone items, by key).
+
+### `nunchiro page show <id> [--json]`
+Shows one page. For the owner, a `brief` page adds the core's counts (waiting decisions, open loops and how many are
+overdue, routines due in the next 24 hours, routines whose last run failed) and a `loops` page adds the open loops.
+An agent reads only the page's own text and items.
+
+### `nunchiro page put <id> --template <t> --title <title> --file <data.json>`
+From a bot's session: writes the page. `<id>` is 1 to 40 lowercase letters, digits or single hyphens. The file is
+`{"summary"?: text, "items": [{"key", "title", "text"?, "amount"?, "ref"?, "needs_you"?}]}`; the core refuses unknown
+fields, data over 256 KiB, more than 500 items, a text over 2,000 characters, control or bidi characters, empty or
+repeated keys, and any `ref` other than `https://` (no credentials), `item:<id>`, `card:<id>` or `loop:<id>`. A
+refused put writes nothing. The first put makes the page the calling bot's; later puts come from that bot or the owner.
+A session that is no bot's seat, a token and the paired browser are refused. The previous data is kept as
+`prev.json`.
+
+The window's prompt bar on a page sends the owner's typed words to the page's bot (opening its seat when none is
+open), below a fenced `Page <id> at <data hash>` reference. Only the owner sends one.
+
 ## Board
 
 V2.5-35. The task board the window shows, written through the same core requests the window sends. Who may write

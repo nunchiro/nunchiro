@@ -2,6 +2,7 @@
 //!
 //! A page is a view, never an authority. Bots write plain text and keyed items;
 //! core owns counts, links, ownership checks, and delivery of owner asks.
+pub(crate) mod dispatch;
 pub mod store;
 pub mod validate;
 
@@ -103,10 +104,12 @@ pub struct PageData {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct BriefCounts {
+    /// The owner's cards waiting in Decisions.
     pub waiting_decisions: usize,
-    pub open_tasks: usize,
+    /// Open loops (promises and waiting-for) and how many of them are overdue (`loops.json`).
     pub open_loops: usize,
     pub overdue_loops: usize,
+    /// Schedules that are not paused and run in the next 24 hours, and those whose last run failed.
     pub routines_due: usize,
     pub routines_failed: usize,
 }
@@ -117,6 +120,19 @@ pub struct PageLoops {
     pub counts: crate::loops::Counts,
     pub loops: Vec<crate::loops::Row>,
     pub today: String,
+}
+
+/// A page as the window draws it: the bot's text and items, plus the numbers the core counted itself for the
+/// `brief` and `loops` templates. Only the owner gets those numbers; an agent reads the page's own data.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct PageView {
+    pub meta: PageMeta,
+    pub data: PageData,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief: Option<BriefCounts>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loops: Option<PageLoops>,
 }
 
 /// Formats an owner's prompt from a Page with a fenced reference block so the bot sees

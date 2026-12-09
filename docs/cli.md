@@ -1341,12 +1341,13 @@ existing control (a `card:` item shows the Decisions card itself).
 
 ### `nunchiro page list [--json]`
 Lists the stored pages, newest first: id, title, template, the bot that owns it, its place, and what the last put
-changed (new, changed and gone items, by key).
+changed (new, changed and gone items, by key). From a bot's session it lists only that bot's pages; a session that is
+no bot's seat lists none.
 
 ### `nunchiro page show <id> [--json]`
 Shows one page. For the owner, a `brief` page adds the core's counts (waiting decisions, open loops and how many are
 overdue, routines due in the next 24 hours, routines whose last run failed) and a `loops` page adds the open loops.
-An agent reads only the page's own text and items.
+An agent reads only its own bot's pages, and only the page's own text and items.
 
 ### `nunchiro page put <id> --template <t> --title <title> --file <data.json>`
 From a bot's session: writes the page. `<id>` is 1 to 40 lowercase letters, digits or single hyphens. The file is

@@ -80,9 +80,40 @@ fn page_put_only_from_the_pages_bot() {
 
 #[test]
 fn brief_numbers_come_from_core() {
+    use crate::schedule::{Last, Outcome, Run, When};
     let (mut core, launches, [seat, ..]) = family("page-brief");
     bot_seat(&mut core, &seat, "bot-a");
     let home = core.home.clone();
+    // One schedule due in the next 24 hours whose last run failed, and that failure's card: the one owner item.
+    let run = Run {
+        kind: AgentKind::Claude,
+        project: home.clone(),
+        label: "nightly".into(),
+        model: None,
+        effort: None,
+        task: None,
+        teammate: None,
+        level: None,
+    };
+    let when = When {
+        at: "21:00".into(),
+        daily: true,
+        days: vec![],
+    };
+    let known = std::collections::BTreeSet::from([home.to_string_lossy().into_owned()]);
+    let entry = core
+        .schedules
+        .add_on(run, when, None, &known, crate::queue::now_ms(), &|_| 0)
+        .unwrap();
+    let last = Last {
+        session: None,
+        at: 1,
+        result: Some(Outcome::Failed),
+        reason: Some("boom".into()),
+    };
+    core.schedules.record(&entry, last);
+    core.failed_run_card(&entry.id, "boom");
+    core.schedules_changed();
     let registry = Mutex::new(core);
     // The bot's data claims numbers of its own, in every text field it has.
     let fake = json!({
@@ -90,18 +121,20 @@ fn brief_numbers_come_from_core() {
         "items": [{"key": "waiting_decisions", "title": "waiting_decisions", "amount": "999", "text": "999"}]
     });
     put(&registry, Some(&seat), PageTemplate::Brief, fake).unwrap();
-    let expected = registry
-        .lock()
-        .unwrap()
-        .page_brief_counts(crate::queue::now_ms());
     let request = Request::PageGet { id: "today".into() };
-    let shown = page(dispatch::run(&registry, &home, None, request.clone()));
+    let brief = page(dispatch::run(&registry, &home, None, request.clone()))
+        .brief
+        .unwrap();
     assert_eq!(
-        shown.brief,
-        Some(expected),
+        (
+            brief.waiting_decisions,
+            brief.routines_due,
+            brief.routines_failed
+        ),
+        (1, 1, 1),
         "the owner sees the core's counts"
     );
-    assert_eq!(shown.brief.unwrap().waiting_decisions, 0);
+    assert_eq!((brief.open_loops, brief.overdue_loops), (0, 0));
     // A loop the user owes counts, as `task digest` counts it.
     let row = crate::loops::Row {
         id: String::new(),
@@ -122,6 +155,53 @@ fn brief_numbers_come_from_core() {
     // An agent reads the page's own data, never the owner's numbers.
     let read = page(dispatch::run(&registry, &home, Some(&seat), request));
     assert_eq!(read.brief, None);
+    end_family(registry.into_inner().unwrap(), launches);
+}
+
+#[test]
+fn page_reads_are_scoped_to_the_bot() {
+    let (mut core, launches, [seat, other_seat, _, plain]) = family("page-reads");
+    bot_seat(&mut core, &seat, "bot-a");
+    bot_seat(&mut core, &other_seat, "bot-b");
+    let home = core.home.clone();
+    let registry = Mutex::new(core);
+    for (caller, id) in [(&seat, "mine"), (&other_seat, "theirs")] {
+        let data = json!({"items": []});
+        let request = Request::PagePut {
+            id: id.into(),
+            template: PageTemplate::List,
+            title: "Notes".into(),
+            data,
+        };
+        dispatch::run(&registry, &home, Some(caller), request).unwrap();
+    }
+    let list = |caller: Option<&crate::grants::Caller>| match dispatch::run(
+        &registry,
+        &home,
+        caller,
+        Request::PageList,
+    ) {
+        Ok(Reply::Pages { pages }) => {
+            let mut ids: Vec<String> = pages.into_iter().map(|p| p.id).collect();
+            ids.sort();
+            ids
+        }
+        other => panic!("{other:?}"),
+    };
+    let get = |caller: Option<&crate::grants::Caller>, id: &str| {
+        dispatch::run(&registry, &home, caller, Request::PageGet { id: id.into() })
+    };
+    // A bot's seat lists and reads its own bot's pages only; another bot's page reads as absent.
+    assert_eq!(list(Some(&seat)), ["mine"]);
+    assert!(get(Some(&seat), "mine").is_ok());
+    assert_eq!(get(Some(&seat), "theirs").unwrap_err(), "no page theirs");
+    // A seat with no bot gets an empty list and a refusal.
+    assert!(list(Some(&plain)).is_empty());
+    let err = get(Some(&plain), "mine").unwrap_err();
+    assert!(err.contains("no bot's seat"), "{err}");
+    // The owner reads every page.
+    assert_eq!(list(None), ["mine", "theirs"]);
+    assert!(get(None, "theirs").is_ok());
     end_family(registry.into_inner().unwrap(), launches);
 }
 

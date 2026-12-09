@@ -55,9 +55,27 @@ pub(crate) fn run(
     request: Request,
 ) -> Response {
     match request {
-        Request::PageList => super::list_pages(home).map(|pages| Reply::Pages { pages }),
+        Request::PageList => {
+            // A bot's seat lists its own bot's pages only; a session that is no bot's seat has none.
+            let reader = match caller {
+                Some(caller) => match lock(registry)?.page_author(caller) {
+                    Ok((bot, _)) => Some(bot),
+                    Err(_) => return Ok(Reply::Pages { pages: Vec::new() }),
+                },
+                None => None,
+            };
+            let mut pages = super::list_pages(home)?;
+            if let Some(bot) = reader {
+                pages.retain(|p| p.bot == bot);
+            }
+            Ok(Reply::Pages { pages })
+        }
         Request::PageGet { id } => {
-            view(registry, home, &id, caller.is_none()).map(|page| Reply::Page { page })
+            let reader = match caller {
+                Some(caller) => Some(lock(registry)?.page_author(caller)?.0),
+                None => None,
+            };
+            view(registry, home, &id, reader.as_deref()).map(|page| Reply::Page { page })
         }
         Request::PagePut {
             id,
@@ -69,8 +87,9 @@ pub(crate) fn run(
                 Some(caller) => Some(lock(registry)?.page_author(caller)?),
                 None => None,
             };
+            let reader = author.as_ref().map(|(bot, _)| bot.clone());
             let meta = put(home, &id, template, &title, author, &data)?;
-            view(registry, home, &meta.id, caller.is_none()).map(|page| Reply::Page { page })
+            view(registry, home, &meta.id, reader.as_deref()).map(|page| Reply::Page { page })
         }
         Request::PageAsk { .. } if caller.is_some() => {
             Err("a page's ask is the owner's own words: only the owner sends one".into())
@@ -117,21 +136,26 @@ fn put(
 }
 
 /// The page with the core's own numbers for its template, counted now. The bot's data never carries them, and only the
-/// owner gets them: the digest and the open loops are the owner's and the Home lead's.
+/// owner gets them: the digest and the open loops are the owner's and the Home lead's. `reader` is the reading seat's
+/// bot; None is the owner.
 fn view(
     registry: &Mutex<Sessions>,
     home: &Path,
     id: &str,
-    owner: bool,
+    reader: Option<&str>,
 ) -> Result<PageView, String> {
     let (meta, data) = super::get_page(home, id)?;
+    // Another bot's page reads as absent to a bot's seat, so its words and its place stay that bot's.
+    if reader.is_some_and(|bot| bot != meta.bot) {
+        return Err(format!("no page {id}"));
+    }
     let mut page = PageView {
         meta,
         data,
         brief: None,
         loops: None,
     };
-    if !owner {
+    if reader.is_some() {
         return Ok(page);
     }
     let now = crate::queue::now_ms();

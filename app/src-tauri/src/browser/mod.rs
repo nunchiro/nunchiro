@@ -4,8 +4,11 @@
 //! handler, and `view::allowed` guards every navigation (threat model A5, A8, A9).
 mod agent; // V2.5-20 (WP2)
 mod annotate; // V2.5-22 (WP4)
+mod constructors;
 pub mod control; // V2.5-21 (WP3)
 pub mod keys; // ticket 535
+#[cfg(debug_assertions)]
+mod selftest;
 mod view;
 
 pub use agent::start as start_agent;
@@ -14,11 +17,13 @@ pub use annotate::selftest as annotate_selftest;
 pub use control::start as start_control;
 #[cfg(debug_assertions)]
 pub use control::test_hook;
+#[cfg(debug_assertions)]
+pub use selftest::run as selftest;
 use tauri::{
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect, WebviewUrl,
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect,
     webview::{
         NewWindowFeatures, NewWindowResponse, PageLoadEvent, PageLoadPayload, PermissionKind,
-        PermissionResponse, WebviewBuilder,
+        PermissionResponse,
     },
 };
 pub use view::note_core_port;
@@ -343,8 +348,7 @@ pub fn show(
     let id = space.to_string();
     let wv = agent::with_profile(rules, picked, |profile| {
         // The URL bar follows the page: one "browser-moved" event per page load.
-        let mut builder = WebviewBuilder::new(view::label(space), WebviewUrl::External(start))
-            .data_store_identifier(view::store_id(profile))
+        let mut builder = constructors::OwnerView::builder(&view::label(space), start, profile)
             .devtools(view::inspectable())
             .on_navigation(|u| view::allowed(u).is_ok())
             .on_new_window(popup(app, space, true))
@@ -393,13 +397,19 @@ pub fn forget(app: &AppHandle, space: &str) -> Result<(), String> {
     }
     control::unwatch(space); // also when only agent tabs were open (closed above); 998 L5 round 2
     agent::retire(space); // 998 L10 round 2: its job worker ends too
+    if let Some(id) = agent::take_sealed_store(space) {
+        let _ = constructors::remove_and_unrecord_sealed(
+            id,
+            |id| remove_store_by_id(app, id),
+            constructors::unrecord_sealed_store,
+        );
+    }
     Ok(())
 }
 
 /// Deletes a profile's data store. Blocking (retries with sleeps, waits on the main thread): off the main thread, and never
 /// under `profiles_lock`. WebKit refuses a store a view still uses; a store that was never created is already gone.
-fn remove_store(app: &AppHandle, profile: &str) -> Result<(), String> {
-    let id = view::store_id(profile);
+pub(super) fn remove_store_by_id(app: &AppHandle, id: [u8; 16]) -> Result<(), String> {
     let stores = tauri::async_runtime::block_on(app.fetch_data_store_identifiers())
         .map_err(|e| e.to_string())?;
     if !stores.contains(&id) {
@@ -414,6 +424,10 @@ fn remove_store(app: &AppHandle, profile: &str) -> Result<(), String> {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     Err(format!("The browser data was not removed: {last}"))
+}
+
+fn remove_store(app: &AppHandle, profile: &str) -> Result<(), String> {
+    remove_store_by_id(app, view::store_id(profile))
 }
 
 /// Empties one profile's store, for every space on it. Open views stay and reload signed out. Blocking.
@@ -519,6 +533,31 @@ pub async fn browser_profile_remove(
     tauri::async_runtime::spawn_blocking(move || profile_remove(&app, &profile))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// Closes open legacy-shared agent views after the owner switches `browser.agent_default` to `"sealed"`.
+/// Never closes owner views (`you` / `you:<id>`), never touches bound named-profile views, and never clears owner cookies.
+#[tauri::command]
+pub async fn browser_close_legacy_agent_views(
+    app: AppHandle,
+    webview: tauri::Webview,
+) -> Result<usize, String> {
+    main_window_only(&webview)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let profiles = view::Profiles::read()?;
+        if profiles.agent_default != view::AgentDefault::Sealed {
+            return Ok(0);
+        }
+        let mut closed = 0;
+        for space in agent::legacy_shared_spaces() {
+            if forget(&app, &space).is_ok() {
+                closed += 1;
+            }
+        }
+        Ok(closed)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Ticket 264 (A3): the site this space's current page is signed in to, for the chip. Off the main thread: the cookie read
@@ -753,123 +792,6 @@ pub async fn browser_forget(
     tauri::async_runtime::spawn_blocking(move || forget(&app, &space))
         .await
         .map_err(|e| e.to_string())?
-}
-
-/// Debug builds only: `NUNCHIRO_BROWSER_SELFTEST=<fixture base>` runs the isolation, IPC and forget checks of
-/// `scripts/browser-selftest.py` against real WKWebViews, since a headless test cannot create one.
-#[cfg(debug_assertions)]
-pub fn selftest(app: AppHandle) {
-    let Ok(base) = std::env::var("NUNCHIRO_BROWSER_SELFTEST") else {
-        return;
-    };
-    std::thread::spawn(move || {
-        let wait = |ms| std::thread::sleep(std::time::Duration::from_millis(ms));
-        let rect = (0.0, 0.0, 400.0, 300.0);
-        let step = |r: Result<(), String>, what: &str| {
-            if let Err(e) = r {
-                eprintln!("selftest {what}: {e}");
-            }
-        };
-        while app.get_window("main").is_none() {
-            wait(200);
-        }
-        wait(2500);
-        // Ticket 264: throwaway profiles, the first one set as the default. WebKit keeps stores per bundle id, not per
-        // NUNCHIRO_HOME, so this run must never open the built-in profile: that store holds the owner's real logins. If the
-        // isolated core did not take them, stop here.
-        let patch = serde_json::json!({"features": {"browser.profiles": {
-            "default": "st-a", "list": [{"id": "st-a", "name": "A"}, {"id": "st-b", "name": "B"}],
-        }}});
-        crate::core_call(serde_json::json!({"op": "quit_settings", "patch": patch}));
-        if !view::Profiles::read().is_ok_and(|p| p.default == "st-a" && p.known("st-b")) {
-            eprintln!("selftest profiles: the test profiles were not stored");
-            eprintln!("selftest done");
-            return;
-        }
-        for p in ["st-a", "st-b"] {
-            step(remove_store(&app, p), "clean start");
-        }
-        step(
-            show(&app, "A", &format!("{base}/probe?tag=A0"), rect, None),
-            "show A",
-        );
-        wait(1500);
-        step(go(&app, "A", &format!("{base}/set?v=secret")), "set A");
-        wait(1500);
-        step(go(&app, "A", &format!("{base}/probe?tag=A1")), "probe A");
-        wait(1500);
-        // spaces_on_default_profile_share_cookies: B has no pick, so it reads A's cookie (B0).
-        step(
-            show(&app, "B", &format!("{base}/probe?tag=B0"), rect, None),
-            "show B",
-        );
-        wait(1500);
-        // profiles_do_not_share_cookies: C picked the other profile, so it does not (C0).
-        step(
-            show(
-                &app,
-                "C",
-                &format!("{base}/probe?tag=C0"),
-                rect,
-                Some("st-b"),
-            ),
-            "show C",
-        );
-        wait(1500);
-        // space_forget_keeps_shared_profile_data: A's view goes, the profile's cookie stays (A2).
-        step(forget(&app, "A"), "forget A");
-        wait(500);
-        step(
-            show(&app, "A", &format!("{base}/probe?tag=A2"), rect, None),
-            "reopen A",
-        );
-        wait(1500);
-        step(
-            go(&app, "A", "http://127.0.0.1:7788/")
-                .map(|_| eprintln!("selftest: core port NOT refused"))
-                .or(Ok(())),
-            "core port",
-        );
-        // nav_controls: two pages, back to the first, reload it (each load reports once).
-        step(
-            show(&app, "N", &format!("{base}/probe?tag=N1"), rect, None),
-            "show N",
-        );
-        wait(1500);
-        step(go(&app, "N", &format!("{base}/probe?tag=N2")), "go N2");
-        wait(1500);
-        step(back(&app, "N"), "back N");
-        wait(1500);
-        step(reload(&app, "N"), "reload N");
-        wait(1500);
-        // V2.5-41 (A18): the app's own origin never loads in the agent view, typed, by redirect or by page script.
-        step(
-            show(&app, "T", &format!("{base}/probe?tag=T0"), rect, None),
-            "show T",
-        );
-        wait(3000);
-        if go(&app, "T", "http://tauri.localhost/probe?tag=T1").is_ok() {
-            eprintln!("selftest: own origin NOT refused");
-        }
-        wait(3000);
-        for tag in ["T2", "T3", "T4", "T5"] {
-            step(go(&app, "T", &format!("{base}/away?tag={tag}")), "away T");
-            wait(3000);
-        }
-        // A whole-profile clear reaches every space on it (B1); `profile_clear` is what the approval sheet calls.
-        step(profile_clear(&app, "st-a"), "clear profile");
-        wait(1000);
-        step(go(&app, "B", &format!("{base}/probe?tag=B1")), "probe B");
-        wait(1500);
-        for space in ["A", "B", "C", "N", "T"] {
-            step(forget(&app, space), "cleanup");
-        }
-        wait(500);
-        for p in ["st-a", "st-b"] {
-            step(remove_store(&app, p), "cleanup"); // leave no test store behind
-        }
-        eprintln!("selftest done");
-    });
 }
 
 #[cfg(test)]
@@ -1409,3 +1331,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod seal_tests;

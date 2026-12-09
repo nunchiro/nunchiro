@@ -15,6 +15,20 @@ use crate::api::{Reply, Request, Response};
 
 /// The owner's own store in the app; no agent verb ever runs in it.
 pub const YOU: &str = "you";
+/// Feature key storing the default browser isolation mode for agent spaces without a picked profile.
+pub const AGENT_DEFAULT_KEY: &str = "browser.agent_default";
+pub const AGENT_DEFAULT_SEALED: &str = "sealed";
+pub const AGENT_DEFAULT_BUILT_IN: &str = "built-in";
+
+/// Validates `browser.agent_default` values written through owner settings.
+pub fn check_agent_default(value: &serde_json::Value) -> Result<(), String> {
+    match value.as_str() {
+        Some(AGENT_DEFAULT_SEALED | AGENT_DEFAULT_BUILT_IN) => Ok(()),
+        _ => Err(format!(
+            "{AGENT_DEFAULT_KEY} must be \"{AGENT_DEFAULT_SEALED}\" or \"{AGENT_DEFAULT_BUILT_IN}\""
+        )),
+    }
+}
 /// How long one `browser_next` waits for a job before the app polls again.
 pub const POLL: Duration = Duration::from_secs(10);
 /// How long a verb waits for the app's answer; below the CLI's 15 s read timeout.
@@ -565,6 +579,7 @@ mod tests {
             "browser_profiles",
             "browser_profile_clear",
             "browser_profile_remove",
+            "browser_close_legacy_agent_views",
         ] {
             let frame = serde_json::json!({"op": op, "profile": "default"});
             assert!(serde_json::from_value::<Request>(frame).is_err(), "{op}");
@@ -580,6 +595,7 @@ mod tests {
             "browser_profiles",
             "browser_profile_clear",
             "browser_profile_remove",
+            "browser_close_legacy_agent_views",
         ] {
             let body = app
                 .split(&format!("pub async fn {command}("))
@@ -613,7 +629,10 @@ mod tests {
             );
         }
         let settings = std::fs::read_to_string(home.join("settings.json")).unwrap_or_default();
-        assert!(!settings.contains("browser."), "{settings}");
+        assert!(
+            !settings.contains("browser.profiles") && !settings.contains("browser.space_profiles"),
+            "{settings}"
+        );
         drop(core);
         let _ = std::fs::remove_dir_all(home);
     }
@@ -638,3 +657,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod seal_tests;

@@ -224,6 +224,40 @@ function TidyCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer; t: T })
   );
 }
 
+/** One-time migration card for existing installs: Yes seals agent browsers and closes shared agent views; No keeps built-in. */
+function SealAgentBrowserCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer; t: T }) {
+  const [err, setErr] = useState('');
+  const [done, setDone] = useState(false);
+  if (d.owner?.type !== 'seal_agent_browser') return null;
+  const title = t('bprofiles.sealCardTitle');
+  const send = (answer: Answer) => {
+    const p = onAnswer(d, answer);
+    if (!p) return;
+    setDone(true);
+    p.then(
+      () => {},
+      (e: Error) => (setErr(rawError(e)), setDone(false)),
+    );
+  };
+  return (
+    <div className="deccard hosted" role="group" aria-label={title} data-item={d.id} data-seal-agent-browser>
+      <div className="dc-item">
+        <p className="dc-what">{title}</p>
+        <p className="dc-why">{t('bprofiles.sealCardWhy')}</p>
+        <ErrorLine t={t} error={err} className="dc-hint err" />
+        <div className="dc-btns">
+          <button type="button" className="b y" data-act="seal-agent-browser" disabled={done} onClick={() => send({ type: 'allow_once' })}>
+            {t('bprofiles.sealCardYes')}
+          </button>
+          <button type="button" className="b" data-act="keep-shared-browser" disabled={done} onClick={() => send({ type: 'deny' })}>
+            {t('bprofiles.sealCardNo')}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** A repo setup script that waits for approval: a quiet card (no dot, not counted), whose Review opens the setup sheet.
  *  The sheet reads the script from the worktree and approves exactly what it shows. */
 function SetupCard({ d, core, onAnswer, t }: { d: Decision; core: CoreClient; onAnswer: OnAnswer; t: T }) {
@@ -285,6 +319,7 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
   const tidies = owner.filter((d) => d.owner?.type === 'tidy'); // ticket 1005
   const nights = owner.filter((d) => d.owner?.type === 'night_tidy');
   const resets = owner.filter((d) => d.owner?.type === 'codex_reset');
+  const sealBrowser = owner.filter((d) => d.owner?.type === 'seal_agent_browser');
   const merges = owner.filter((d) => d.owner?.type === 'merge');
   const byId = withResumed(new Map(sessions.map((s) => [s.id, s])), sessions); // a merge card filed before its lead's Resume
   const offers = owner.filter((d) => d.owner?.type === 'bot');
@@ -335,6 +370,9 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
           ))}
           {proposals.map((d) => (
             <ProposalCard key={d.id} d={d} sessions={sessions} onAnswer={onAnswer} t={t} />
+          ))}
+          {sealBrowser.map((d) => (
+            <SealAgentBrowserCard key={d.id} d={d} onAnswer={onAnswer} t={t} />
           ))}
           {resets.map((d) => (
             <ResetCard key={d.id} d={d} sessions={sessions} onAnswer={onAnswer} t={t} />

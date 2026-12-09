@@ -2155,7 +2155,8 @@ fn an_empty_patch_only_reads() {
     use std::os::unix::fs::MetadataExt;
     let home = scratch("liferead");
     let mut core = Sessions::open(&home).unwrap();
-    // No file: reading must not create one.
+    // Fresh install seeds browser.agent_default; remove the file to check that an empty patch creates nothing.
+    let _ = fs::remove_file(home.join("settings.json"));
     assert_eq!(
         settings(&mut core, LifetimePatch::default()).lifetime,
         Lifetime::KeepRunning
@@ -2199,6 +2200,7 @@ fn history_settings_refuse_unknown_keys_and_persist_before_deleting() {
     assert!(read.keep_history && !read.mask_history);
     crate::scrollback::save(&home, "s1", b"x", false).unwrap();
     // A refused write turns nothing off and deletes nothing.
+    let _ = fs::remove_file(home.join("settings.json"));
     fs::create_dir(home.join("settings.json")).unwrap();
     let off = LifetimePatch {
         keep_history: Some(false),
@@ -2220,6 +2222,7 @@ fn a_failed_settings_write_changes_nothing() {
     let home = scratch("lifefail");
     let mut core = Sessions::open(&home).unwrap();
     // A directory where the file goes makes the atomic rename fail.
+    let _ = fs::remove_file(home.join("settings.json"));
     fs::create_dir(home.join("settings.json")).unwrap();
     let err = core.handle(Request::QuitSettings {
         patch: LifetimePatch {
@@ -8753,9 +8756,11 @@ fn any_working_reads_only() {
 fn keep_awake_setting_defaults_off_and_persists() {
     let home = scratch("cf5-setting");
     let mut core = Sessions::open(&home).unwrap();
+    let before = fs::read(home.join("settings.json")).unwrap();
     assert!(!settings(&mut core, LifetimePatch::default()).keep_awake);
-    assert!(
-        !home.join("settings.json").exists(),
+    assert_eq!(
+        fs::read(home.join("settings.json")).unwrap(),
+        before,
         "a read writes nothing"
     );
     let set = settings(

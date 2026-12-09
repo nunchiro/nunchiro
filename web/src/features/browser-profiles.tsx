@@ -13,7 +13,7 @@ import { StopAsk } from '../NewSession';
 import { ErrorLine, rawError } from '../errors';
 import { invoke } from '../pane/browser/control/bridge';
 import { inApp } from '../pane/browser/view/bridge';
-import { Row, Sec, Why } from '../settings/shell/Row';
+import { Row, Sec, Seg, Why } from '../settings/shell/Row';
 import { useCoreFeature } from '../settings/useFeatureSetting';
 import { PAGE, SECTIONS } from './browser-prefs';
 import { registerSettingsSection } from './registry';
@@ -38,6 +38,7 @@ const LINE: CSSProperties = { display: 'flex', flexWrap: 'wrap', alignItems: 'ce
 
 function Profiles({ t }: { t: T }) {
   const [stored, setStored, readError] = useCoreFeature<Stored>('browser.profiles', {});
+  const [agentDefault, setAgentDefault, agentDefaultError, , agentDefaultRead] = useCoreFeature<string>('browser.agent_default', 'built-in');
   const [live, setLive] = useState<Record<string, number>>({});
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState('');
@@ -51,6 +52,7 @@ function Profiles({ t }: { t: T }) {
   latest.current = stored;
   const rows = rowsOf(stored);
   const current = rows.some((p) => p.id === stored.default) ? stored.default! : BUILT_IN;
+  const isSealed = agentDefault === 'sealed';
   const nameOf = (p: Profile) => p.name || t('bprofiles.builtIn');
   const full = rows.length >= PROFILES_MAX;
 
@@ -61,6 +63,16 @@ function Profiles({ t }: { t: T }) {
       .catch(() => {});
   };
   useEffect(refresh, [app]);
+
+  const setAgentMode = (mode: string) => {
+    setError('');
+    setDone('');
+    void setAgentDefault(mode).then((ok) => {
+      if (ok && mode === 'sealed' && app) {
+        void invoke('browser_close_legacy_agent_views', {}).then(refresh, (x) => setError(rawError(x)));
+      }
+    });
+  };
 
   const write = (list: Profile[], fallback = current) => setStored({ default: fallback, list: list.filter((p) => p.id !== BUILT_IN || p.name) });
   // The typed name goes only once the core took it: a refused write keeps it, with the error under the list.
@@ -95,106 +107,134 @@ function Profiles({ t }: { t: T }) {
   };
 
   return (
-    <Sec
-      id="h-bprofiles"
-      title={t('bprofiles.title')}
-      lede={
-        <>
-          {t('bprofiles.lede')}
-          {full && <Why id="why-bprofiles-max" reason={t('settingsWhy.profilesMax', { n: PROFILES_MAX })} />}
-        </>
-      }
-      action={
-        <button type="button" className="btn withicon" data-setting="browserProfiles" aria-expanded={adding} disabled={full} aria-describedby={full ? 'why-bprofiles-max' : undefined} onClick={() => setAdding(!adding)}>
-          <Icon name="plus" size={14} />
-          {t('bprofiles.add')}
-        </button>
-      }
-    >
-      {rows.map((p) => {
-        const open = live[p.id] ?? 0;
-        // Ticket 475: Clear and Remove touch WebKit's store, which only the app has; Remove also waits for open spaces.
-        const whyId = `why-bprofile-${p.id}`;
-        const why = !app ? t('settingsWhy.needsApp') : open > 0 && p.id !== BUILT_IN ? t('bprofiles.removeBusy') : null;
-        return (
+    <>
+      <Sec id="h-agent-browser-default" title={t('bprofiles.agentDefaultLabel')}>
+        <Row
+          setting="browserAgentDefault"
+          label={t('bprofiles.agentDefaultLabel')}
+          desc={t(isSealed ? 'bprofiles.agentDefaultSealedDesc' : 'bprofiles.agentDefaultSharedDesc')}
+          control={
+            <Seg
+              name="bprofiles-agent-default"
+              label={t('bprofiles.agentDefaultLabel')}
+              setting="browserAgentDefault"
+              value={isSealed ? 'sealed' : 'built-in'}
+              onChange={setAgentMode}
+              options={[
+                ['sealed', t('bprofiles.agentDefaultSealed')],
+                ['built-in', t('bprofiles.agentDefaultShared')],
+              ]}
+            />
+          }
+        />
+        {agentDefaultRead && !isSealed && (
+          <p className="conflict" role="alert" data-field="agent-browser-shared">
+            {t('bprofiles.agentDefaultWarning')}
+          </p>
+        )}
+        {agentDefaultError && <ErrorLine t={t} error={agentDefaultError} className="sds" />}
+      </Sec>
+      <Sec
+        id="h-bprofiles"
+        title={t('bprofiles.title')}
+        lede={
+          <>
+            {t('bprofiles.lede')}
+            {full && <Why id="why-bprofiles-max" reason={t('settingsWhy.profilesMax', { n: PROFILES_MAX })} />}
+          </>
+        }
+        action={
+          <button type="button" className="btn withicon" data-setting="browserProfiles" aria-expanded={adding} disabled={full} aria-describedby={full ? 'why-bprofiles-max' : undefined} onClick={() => setAdding(!adding)}>
+            <Icon name="plus" size={14} />
+            {t('bprofiles.add')}
+          </button>
+        }
+      >
+        {rows.map((p) => {
+          const open = live[p.id] ?? 0;
+          // Ticket 475: Clear and Remove touch WebKit's store, which only the app has; Remove also waits for open spaces.
+          const whyId = `why-bprofile-${p.id}`;
+          const why = !app ? t('settingsWhy.needsApp') : open > 0 && p.id !== BUILT_IN ? t('bprofiles.removeBusy') : null;
+          return (
+            <Row
+              key={p.id}
+              setting={`browserProfile-${p.id}`}
+              label={nameOf(p)}
+              chip={p.id === current ? <span className="chip">{t('bprofiles.defaultChip')}</span> : undefined}
+              desc={open ? t(open === 1 ? 'bprofiles.live1' : 'bprofiles.live', { n: open }) : t('bprofiles.idle')}
+              why={why && <Why id={whyId} reason={why} />}
+              control={
+                <div style={LINE}>
+                  {renaming === p.id ? (
+                    <input {...PLAIN}
+                      className="sinp"
+                      autoFocus
+                      aria-label={t('bprofiles.renameLabel', { name: nameOf(p) })}
+                      defaultValue={p.name}
+                      maxLength={NAME_MAX}
+                      onBlur={(e) => rename(p, e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') rename(p, e.currentTarget.value);
+                        if (e.key === 'Escape') (e.stopPropagation(), setRenaming(null));
+                      }}
+                    />
+                  ) : (
+                    <button type="button" className="btn" aria-label={`${t('bprofiles.rename')}: ${nameOf(p)}`} onClick={() => setRenaming(p.id)}>
+                      {t('bprofiles.rename')}
+                    </button>
+                  )}
+                  {p.id !== current && (
+                    <button type="button" className="btn" aria-label={`${t('bprofiles.makeDefault')}: ${nameOf(p)}`} onClick={() => void write(rows, p.id)}>
+                      {t('bprofiles.makeDefault')}
+                    </button>
+                  )}
+                  <button type="button" className="btn" aria-label={`${t('bprofiles.clear')}: ${nameOf(p)}`} disabled={!app} aria-describedby={!app ? whyId : undefined} onClick={() => (setError(''), setDone(''), setAsked({ kind: 'clear', profile: p }))}>
+                    {t('bprofiles.clear')}
+                  </button>
+                  {p.id !== BUILT_IN && (
+                    <button type="button" className="btn" aria-label={`${t('bprofiles.remove')}: ${nameOf(p)}`} disabled={!app || open > 0} aria-describedby={why ? whyId : undefined} onClick={() => (setError(''), setDone(''), setAsked({ kind: 'remove', profile: p }))}>
+                      {t('bprofiles.remove')}
+                    </button>
+                  )}
+                </div>
+              }
+            />
+          );
+        })}
+        {adding && (
           <Row
-            key={p.id}
-            setting={`browserProfile-${p.id}`}
-            label={nameOf(p)}
-            chip={p.id === current ? <span className="chip">{t('bprofiles.defaultChip')}</span> : undefined}
-            desc={open ? t(open === 1 ? 'bprofiles.live1' : 'bprofiles.live', { n: open }) : t('bprofiles.idle')}
-            why={why && <Why id={whyId} reason={why} />}
+            label={t('bprofiles.nameLabel')}
             control={
-              <div style={LINE}>
-                {renaming === p.id ? (
-                  <input {...PLAIN}
-                    className="sinp"
-                    autoFocus
-                    aria-label={t('bprofiles.renameLabel', { name: nameOf(p) })}
-                    defaultValue={p.name}
-                    maxLength={NAME_MAX}
-                    onBlur={(e) => rename(p, e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') rename(p, e.currentTarget.value);
-                      if (e.key === 'Escape') (e.stopPropagation(), setRenaming(null));
-                    }}
-                  />
-                ) : (
-                  <button type="button" className="btn" aria-label={`${t('bprofiles.rename')}: ${nameOf(p)}`} onClick={() => setRenaming(p.id)}>
-                    {t('bprofiles.rename')}
-                  </button>
-                )}
-                {p.id !== current && (
-                  <button type="button" className="btn" aria-label={`${t('bprofiles.makeDefault')}: ${nameOf(p)}`} onClick={() => void write(rows, p.id)}>
-                    {t('bprofiles.makeDefault')}
-                  </button>
-                )}
-                <button type="button" className="btn" aria-label={`${t('bprofiles.clear')}: ${nameOf(p)}`} disabled={!app} aria-describedby={!app ? whyId : undefined} onClick={() => (setError(''), setDone(''), setAsked({ kind: 'clear', profile: p }))}>
-                  {t('bprofiles.clear')}
+              <form onSubmit={add} style={LINE}>
+                <input {...PLAIN} className="sinp" autoFocus aria-label={t('bprofiles.nameLabel')} value={draft} maxLength={NAME_MAX} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && (e.stopPropagation(), setAdding(false))} />
+                <button type="submit" className="btn" disabled={!draft.trim()} data-idle={!draft.trim() || undefined}>
+                  {t('bprofiles.addConfirm')}
                 </button>
-                {p.id !== BUILT_IN && (
-                  <button type="button" className="btn" aria-label={`${t('bprofiles.remove')}: ${nameOf(p)}`} disabled={!app || open > 0} aria-describedby={why ? whyId : undefined} onClick={() => (setError(''), setDone(''), setAsked({ kind: 'remove', profile: p }))}>
-                    {t('bprofiles.remove')}
-                  </button>
-                )}
-              </div>
+              </form>
             }
           />
-        );
-      })}
-      {adding && (
-        <Row
-          label={t('bprofiles.nameLabel')}
-          control={
-            <form onSubmit={add} style={LINE}>
-              <input {...PLAIN} className="sinp" autoFocus aria-label={t('bprofiles.nameLabel')} value={draft} maxLength={NAME_MAX} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && (e.stopPropagation(), setAdding(false))} />
-              <button type="submit" className="btn" disabled={!draft.trim()} data-idle={!draft.trim() || undefined}>
-                {t('bprofiles.addConfirm')}
-              </button>
-            </form>
-          }
-        />
-      )}
-      {(readError || (error && !asked)) && <ErrorLine t={t} error={readError || error} className="sds" />}
-      {done && (
-        <p className="sds" role="status">
-          {done}
-        </p>
-      )}
-      {asked && (
-        <StopAsk
-          name={nameOf(asked.profile)}
-          error={error}
-          onCancel={() => (setError(''), setAsked(null))}
-          onStop={() => confirm(asked)}
-          words={
-            asked.kind === 'clear'
-              ? { title: t('bprofiles.clearTitle', { name: nameOf(asked.profile) }), text: t('bprofiles.clearText'), cancel: t('bprofiles.keep'), stop: t('bprofiles.clearConfirm') }
-              : { title: t('bprofiles.removeTitle', { name: nameOf(asked.profile) }), text: t('bprofiles.removeText'), cancel: t('bprofiles.keep'), stop: t('bprofiles.removeConfirm') }
-          }
-        />
-      )}
-    </Sec>
+        )}
+        {(readError || (error && !asked)) && <ErrorLine t={t} error={readError || error} className="sds" />}
+        {done && (
+          <p className="sds" role="status">
+            {done}
+          </p>
+        )}
+        {asked && (
+          <StopAsk
+            name={nameOf(asked.profile)}
+            error={error}
+            onCancel={() => (setError(''), setAsked(null))}
+            onStop={() => confirm(asked)}
+            words={
+              asked.kind === 'clear'
+                ? { title: t('bprofiles.clearTitle', { name: nameOf(asked.profile) }), text: t('bprofiles.clearText'), cancel: t('bprofiles.keep'), stop: t('bprofiles.clearConfirm') }
+                : { title: t('bprofiles.removeTitle', { name: nameOf(asked.profile) }), text: t('bprofiles.removeText'), cancel: t('bprofiles.keep'), stop: t('bprofiles.removeConfirm') }
+            }
+          />
+        )}
+      </Sec>
+    </>
   );
 }
 
@@ -202,6 +242,9 @@ registerSettingsSection({
   page: PAGE,
   id: SECTIONS.profiles,
   order: 30,
-  fields: [{ key: 'browserProfiles', at: '[data-setting="browserProfiles"]' }],
+  fields: [
+    { key: 'browserProfiles', at: '[data-setting="browserProfiles"]' },
+    { key: 'browserAgentDefault', at: '[data-setting="browserAgentDefault"]' },
+  ],
   render: ({ t }) => <Profiles t={t} />,
 });

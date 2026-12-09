@@ -1,0 +1,2 @@
+- New installs now open agent browser spaces in a sealed per-space data store by default instead of sharing the owner's built-in browser logins and cookies; closing a space or restarting the app removes its sealed store.
+- Existing installs keep their current shared behavior until you decide via a one-time Decisions card ("Agent browsers share your logins today. Seal them?"), and Settings > In-app browser adds a Sealed / Shared toggle with a warning banner while agent browsers share your logins.

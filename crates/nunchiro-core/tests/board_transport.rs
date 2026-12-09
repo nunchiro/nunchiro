@@ -30,6 +30,11 @@ impl Core {
             json!({"version":1,"sessions":[session]}).to_string(),
         )
         .unwrap();
+        fs::write(
+            home.join("settings.json"),
+            json!({"features":{"browser.agent_default":"sealed"}}).to_string(),
+        )
+        .unwrap();
         Queue::open(&home)
             .unwrap()
             .register("s", AgentKind::Claude, 100)

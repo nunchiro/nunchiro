@@ -149,6 +149,22 @@ const replyTo = async (f: Frame, id: number) => {
   await expect.poll(async () => (await replies(f)).some((r) => r.id === id)).toBe(true);
   return (await replies(f)).find((r) => r.id === id)!;
 };
+/** The window's socket, with the requests whose text contains `__hold` held (web-widget-reload.spec.ts). */
+const holdSockets = (app: Page) =>
+  app.addInitScript(() => {
+    if (window.top !== window) return;
+    const w = window as unknown as { __hold: string; __held: (() => void)[]; __release: () => void };
+    w.__hold = '';
+    w.__held = [];
+    w.__release = () => w.__held.splice(0).forEach((f) => f());
+    const send = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (this: WebSocket, data: Parameters<WebSocket['send']>[0]) {
+      if (w.__hold && typeof data === 'string' && data.includes(w.__hold)) w.__held.push(() => send.call(this, data));
+      else send.call(this, data);
+    };
+  });
+const hold = (app: Page, op: string) => app.evaluate((o) => ((window as unknown as { __hold: string }).__hold = o), op);
+const release = (app: Page) => app.evaluate(() => (window as unknown as { __release: () => void }).__release());
 async function open(app: Page, core: Core, ...names: string[]) {
   await openWindow(app, core.boot(), core);
   await place(app, core, ...names);
@@ -296,7 +312,50 @@ test.describe('web widgets', () => {
     expect(box.host.served.length).toBe(served);
     // The window names the widget it framed and nothing else.
     const asks = box.window.filter((r) => r.op === 'widget_page_data');
-    expect(asks).toEqual([{ op: 'widget_page_data', name: 'w' }, { op: 'widget_page_data', name: 'w' }]);
+    const hash = box.host.served[box.host.served.length - 1].hash;
+    expect(asks).toEqual([{ op: 'widget_page_data', name: 'w', hash }, { op: 'widget_page_data', name: 'w', hash }]);
+  });
+
+  test('web widget: data ignores a spoofed name or page, answers one call at a time, once a second, and refuses a stale frame', async ({ app, core }) => {
+    await holdSockets(app);
+    await enable(core);
+    const dir = webWidget(core, 'w', bridgePage());
+    fs.appendFileSync(path.join(dir, 'widget.toml'), 'page = "today"\n');
+    const today = { items: [{ key: 'a', title: 'today' }] };
+    pageData(core, 'today', today);
+    pageData(core, 'secret', { items: [{ key: 's', title: 'secret' }] });
+    allow(core, 'w', 'read');
+    await open(app, core, 'w');
+    const f = await frameOf(app, 'w');
+    // Bridge-shaped extras naming another widget or page are dropped: the window asks for its own widget.
+    let id = 50;
+    await f.evaluate((i) => (window as unknown as { post: (m: unknown) => void }).post({ nunchiro: 1, id: i, method: 'data', name: 'other', page: 'secret' }), id);
+    expect((await replyTo(f, id)).ok).toMatchObject({ page: 'today', data: today });
+    expect(box.window.filter((r) => r.op === 'widget_page_data').map((r) => r.name)).toEqual(['w']);
+    // A second call within the second.
+    id = await call(f, 'data');
+    expect((await replyTo(f, id)).error).toBe('one data per second');
+    // A call while one is still out.
+    await app.waitForTimeout(1100);
+    await hold(app, 'widget_page_data');
+    const first = await call(f, 'data');
+    id = await call(f, 'data');
+    expect((await replyTo(f, id)).error).toBe('busy');
+    await hold(app, '');
+    await release(app);
+    expect((await replyTo(f, first)).ok).toMatchObject({ page: 'today' });
+    // The owner re-approves the folder with another page while this frame (served for the old approval) is open: the
+    // list poll is held, so the old frame stays, and its data call is refused before any read.
+    await hold(app, 'widget_list');
+    const served = box.host.served.length;
+    fs.writeFileSync(path.join(dir, 'widget.toml'), fs.readFileSync(path.join(dir, 'widget.toml'), 'utf8').replace('page = "today"', 'page = "secret"'));
+    allow(core, 'w', 'read');
+    await app.waitForTimeout(1100);
+    id = await call(f, 'data');
+    expect((await replyTo(f, id)).error).toBe('widget changed');
+    expect(box.host.served.length).toBe(served);
+    await hold(app, '');
+    await release(app);
   });
 });
 

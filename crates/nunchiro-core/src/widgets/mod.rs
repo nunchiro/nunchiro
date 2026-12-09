@@ -622,7 +622,7 @@ pub(crate) fn routed(request: &Request) -> bool {
     )
 }
 
-/// Owner-only dispatch for `widget_list` and `widget_run` (server.rs and http/mod.rs, after their auth
+/// Owner-only dispatch for `widget_list`, `widget_run`, `widget_page` and `widget_page_data` (server.rs and http/mod.rs, after their auth
 /// checks). Session data is read under the registry lock; listing and running happen after it is released.
 pub(crate) fn handle(
     home: &Path,
@@ -650,10 +650,10 @@ pub(crate) fn handle(
             drop(sessions);
             web::page(home, enabled, &name, context(&all)).map(|page| Reply::WidgetPage { page })
         }
-        Request::WidgetPageData { name } => {
+        Request::WidgetPageData { name, hash } => {
             let enabled = sessions.web_widgets();
             drop(sessions);
-            let (page, data_hash, data) = web::data(home, enabled, &name)?;
+            let (page, data_hash, data) = web::data(home, enabled, &name, &hash)?;
             Ok(Reply::WidgetPageData {
                 page,
                 data_hash,

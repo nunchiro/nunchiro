@@ -17279,6 +17279,10 @@
         {
           "description": "The web widget bridge's `data`: the one page its approved manifest names (`page = \"<id>\"`), read only. Owner\nonly, refused as `widget_page` is.",
           "properties": {
+            "hash": {
+              "description": "The approval hash of the page the frame was served for; another hash is refused before any read.",
+              "type": "string"
+            },
             "name": {
               "type": "string"
             },
@@ -17289,7 +17293,8 @@
           },
           "required": [
             "op",
-            "name"
+            "name",
+            "hash"
           ],
           "type": "object",
           "x-stability": "window"

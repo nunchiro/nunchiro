@@ -1338,6 +1338,8 @@ pub enum Request {
     /// only, refused as `widget_page` is.
     WidgetPageData {
         name: String,
+        /// The approval hash of the page the frame was served for; another hash is refused before any read.
+        hash: String,
     },
     /// Plugins (`plugins.rs`): list, on and off, settings, a command run, remove. Owner and window only.
     Plugin {

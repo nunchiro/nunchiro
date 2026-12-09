@@ -61,7 +61,9 @@ fn open_pages_dir(home: &Path, create: bool) -> Result<Option<File>, String> {
 
 fn read_regular_at(dir: &File, name: &str, max_bytes: u64) -> Result<Option<Vec<u8>>, String> {
     let c = dirfd::c(OsStr::new(name))?;
-    let file = match dirfd::open_at(dir, &c, libc::O_RDONLY, 0) {
+    // O_NONBLOCK: a FIFO under the name opens at once (and is then refused) instead of waiting for a writer.
+    let flags = libc::O_RDONLY | libc::O_NONBLOCK | libc::O_NOCTTY;
+    let file = match dirfd::open_at(dir, &c, flags, 0) {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("read {name}: {e}")),
@@ -69,6 +71,10 @@ fn read_regular_at(dir: &File, name: &str, max_bytes: u64) -> Result<Option<Vec<
     let meta = file.metadata().map_err(|e| format!("stat {name}: {e}"))?;
     if !meta.is_file() {
         return Err(format!("{name} is not a regular file"));
+    }
+    // The store writes each file fresh (a new temp file renamed in), so a second name is never its own.
+    if std::os::unix::fs::MetadataExt::nlink(&meta) != 1 {
+        return Err(format!("{name} must not be a hard link"));
     }
     store::read_capped(file, max_bytes)
         .map(Some)
@@ -254,15 +260,13 @@ pub fn put_page(
         },
     };
 
+    // prev.json is a fresh copy of the bytes already read, and data.json is replaced by one rename, so a reader never
+    // finds the page without data.json and every file keeps one name.
+    if let Some(bytes) = &prev_bytes {
+        atomic_write_at(&page_dir, PREV_FILE, bytes)?;
+    }
     let tmp_data = write_temp_at(&page_dir, &data_bytes)?;
     let data_c = dirfd::c(OsStr::new(DATA_FILE))?;
-    let prev_c = dirfd::c(OsStr::new(PREV_FILE))?;
-    if prev_bytes.is_some()
-        && let Err(e) = rename_at(&page_dir, &data_c, &prev_c)
-    {
-        unlink_at(&page_dir, &tmp_data);
-        return Err(format!("rotate prev.json: {e}"));
-    }
     if let Err(e) = rename_at(&page_dir, &tmp_data, &data_c) {
         unlink_at(&page_dir, &tmp_data);
         return Err(format!("write data.json: {e}"));

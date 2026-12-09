@@ -152,7 +152,7 @@ export function WebWidget({ core, name, session }: { core: ApprovalCore; name: s
         lastData.current = Date.now();
         dataBusy.current = true;
         // A data change is not a page change: the frame stays as it is (same id, no reload).
-        widgetPageData(core, name)
+        widgetPageData(core, name, hash)
           .then(
             (d) => say(call.id, { ok: d }),
             (err: Error) => say(call.id, { error: rawError(err) }),

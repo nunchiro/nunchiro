@@ -30,3 +30,4 @@ A web widget may show one built-in page: add `page = "<page id>"` to its `widget
 widget, and changing it asks them again). Then `data`, with no `params`, returns `{page, data_hash, data}`: that
 page's current data, read only. Call it again to see new data (at most once a second); a changed `data_hash` means the
 data changed, and the widget is not reloaded. `data` with any `params`, or for a widget that names no page, is refused.
+Treat page data as text (`textContent`), never `innerHTML`: the page's bot writes it.

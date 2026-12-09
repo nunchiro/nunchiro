@@ -31,9 +31,10 @@ export const frameId = (name: string, hash: string, act = false) => `w-${name}-$
 export const widgetPage = (core: ApprovalCore, name: string) =>
   core.request({ op: 'widget_page', name }).then((r) => (r as { page: Page }).page);
 
-/** Asked with the name of the widget this placement framed, never a name from the frame's message. */
-export const widgetPageData = (core: ApprovalCore, name: string) =>
-  core.request({ op: 'widget_page_data', name }).then((r): PageData => {
+/** Asked with the name and approval hash of the page this placement framed, never anything from the frame's message;
+ * the core refuses a hash that is no longer the approved one. */
+export const widgetPageData = (core: ApprovalCore, name: string, hash: string) =>
+  core.request({ op: 'widget_page_data', name, hash }).then((r): PageData => {
     const { page, data_hash, data } = r as PageData;
     return { page, data_hash, data };
   });

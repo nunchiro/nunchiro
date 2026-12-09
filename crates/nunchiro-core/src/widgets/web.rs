@@ -94,17 +94,32 @@ fn approved(home: &Path, enabled: bool, name: &str) -> Result<approval::Proof, S
 
 /// The bridge's `data`: the page the approved manifest names, read fresh and validated again on every call. It
 /// writes nothing, and any fault (no page, bad or oversized data, a link on the path) is an error, never part data.
-pub fn data(home: &Path, enabled: bool, name: &str) -> Result<(String, String, PageData), String> {
+pub fn data(
+    home: &Path,
+    enabled: bool,
+    name: &str,
+    hash: &str,
+) -> Result<(String, String, PageData), String> {
     let proof = approved(home, enabled, name)?;
+    // A frame served for an older approval never reads what a newer one binds.
+    if proof.hash() != hash {
+        return Err("widget changed".into());
+    }
     let Some(id) = proof.manifest().page.clone() else {
+        if crate::plugins::split(name).is_some() {
+            return Err(format!(
+                "{name} is a plugin panel, and a plugin panel has no page"
+            ));
+        }
         return Err(format!(
             "{name} names no page; add page = \"<page id>\" to its widget.toml and approve it again"
         ));
     };
     let bytes = crate::pages::store::read_data(home, &id)?;
-    let value: serde_json::Value =
-        serde_json::from_slice(&bytes).map_err(|e| format!("parse page {id} data: {e}"))?;
-    let (data, _) = crate::pages::validate::parse_and_validate(&value)?;
+    // One fixed text for any parse or validation fault: nothing of the file reaches the frame.
+    let invalid = || format!("page {id} data is invalid");
+    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+    let (data, _) = crate::pages::validate::parse_and_validate(&value).map_err(|_| invalid())?;
     Ok((id, crate::pages::store::sha256_hex(&bytes), data))
 }
 

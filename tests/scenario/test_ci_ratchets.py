@@ -162,7 +162,7 @@ class Wired(unittest.TestCase):
             self.assertIn(f"rust-build-{n}", needs[f"rust-test-{n}"])
             self.assertIn(f"partition: ${{{{ fromJSON(needs.{judge}.outputs.parts || '[1]') }}}}\n", self.job(f"rust-test-{n}"))
         self.assertRegex(self.job("rust-test"), r"\n        partition: \[1, 2\](?: #.*)?\n")
-        self.assertIn("--partition count:${{ matrix.partition }}/2\n", self.job("rust-test"))
+        self.assertIn("--partition hash:${{ matrix.partition }}/2\n", self.job("rust-test"))
         # each judge waits for every job it judges, and runs only when one of them was cancelled or abandoned: a job that
         # got no runner reads `abandoned` in `needs` (the gate logs of the runs in REAL_NEEDS), `cancelled` in the REST API
         self.assertEqual(needs["runner-1"], "[lint, changes, rust-build, rust-test, app, web]")
@@ -257,8 +257,12 @@ class Wired(unittest.TestCase):
                                              "        if: runner.environment == 'self-hosted'\n"))
         hosted = "\n".join(l for l in self.steps(self.job("rust-test"))[-1].splitlines() if not l.startswith("  #")) + "\n"
         command = " ".join(hosted.split("run: >-\n", 1)[1].split())
-        self.assertTrue(command.endswith(" --test-threads 4 --partition count:${{ matrix.partition }}/2"))
-        self.assertIn("\n          " + command.replace(" --partition count:${{ matrix.partition }}/2", "") + "\n", mac_tests + "\n")
+        self.assertTrue(command.endswith(" --test-threads 4 --partition hash:${{ matrix.partition }}/2"))
+        expected_mac = command.replace(
+            " --test-threads 4 --partition hash:${{ matrix.partition }}/2",
+            ' --test-threads "${NUNCHIRO_MAC_TEST_THREADS:-num-cpus}"',
+        )
+        self.assertIn("\n          " + expected_mac + "\n", mac_tests + "\n")
         for step in (hosted, mac_tests):
             self.assertIn("NUNCHIRO_STAMPED_CORE: ${{ github.workspace }}/core-swap-stamped/nunchiro\n", step)
         self.assertNotIn("download-artifact", self.job("rust-build"))

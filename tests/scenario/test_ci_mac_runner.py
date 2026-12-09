@@ -186,8 +186,8 @@ class Idle(Scripts):
     """mac-idle.sh: the Rust slot is offered to the MacBook only when the job lists of this repository's open
     merge-queue runs show its one Rust runner free. Otherwise the whole slot runs on GitHub at once."""
 
-    def free(self, *replies, label=RUST):
-        out = self.run_script("mac-idle.sh", label, replies=replies, GH_TOKEN=TOKEN, RUN_ID="7")
+    def free(self, *replies, label=RUST, **extra_env):
+        out = self.run_script("mac-idle.sh", label, replies=replies, GH_TOKEN=TOKEN, RUN_ID="7", **extra_env)
         self.assertEqual(list(out), ["free"])
         return out["free"] == "true"
 
@@ -229,6 +229,16 @@ class Idle(Scripts):
                                                                 {"jobs": [HOSTED]}]):
             self.assertFalse(self.free(*replies), replies)
         self.assertFalse(self.free(runs(), {"jobs": [HOSTED]}, label=""))
+        self.assertFalse((self.dir / "x").exists() or (ROOT / "x").exists())
+
+    def test_multi_slot_runners_scale_with_queue_mac_rust_slots(self):
+        one = {"jobs": [HOSTED, mac_job("mb-1", "in_progress")]}
+        two = {"jobs": [HOSTED, mac_job("mb-1", "in_progress"), mac_job("mini-1", "queued")]}
+        self.assertTrue(self.free(runs(8), {"jobs": [HOSTED]}, one, QUEUE_MAC_RUST_SLOTS="2"))
+        self.assertFalse(self.free(runs(8), {"jobs": [HOSTED]}, two, QUEUE_MAC_RUST_SLOTS="2"))
+        # invalid slot values fail closed
+        for bad in ("0", "-1", "two", "2; touch x"):
+            self.assertFalse(self.free(runs(), {"jobs": [HOSTED]}, QUEUE_MAC_RUST_SLOTS=bad), bad)
         self.assertFalse((self.dir / "x").exists() or (ROOT / "x").exists())
 
     def test_it_reads_at_most_ten_runs(self):

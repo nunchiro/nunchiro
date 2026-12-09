@@ -67,6 +67,8 @@ fn the_guides_hold_what_left_the_brief() {
     let member = include_str!("../../../nunchiro/guides/team/member.md");
     let lead = include_str!("../../../nunchiro/guides/team/lead.md");
     let home = include_str!("../../../nunchiro/guides/team/home.md");
+    let designer = include_str!("../../../nunchiro/guides/team/designer.md");
+    let designer_soul = include_str!("../../../nunchiro/guides/templates/bot-designer/soul.md");
     for (guide, part) in [
         (
             member,
@@ -100,6 +102,15 @@ fn the_guides_hold_what_left_the_brief() {
         (home, &crate::folder_grant::tool_rules()),
         (home, send_rule(false)),
         (home, send_rule(true)),
+        (designer, "question tool"),
+        (designer, "seat = \"none\""),
+        (
+            designer,
+            "{ private = false, web = \"none\", hands = false }",
+        ),
+        (designer, "nunchiro bot face propose"),
+        (designer, "nunchiro bot install"),
+        (designer_soul, "designer.md"),
     ] {
         assert!(guide.contains(part), "{part} missing in:\n{guide}");
     }

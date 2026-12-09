@@ -1,0 +1,10 @@
+[bot]
+key = "bot-designer"
+group = "meta"
+name = "Bot Designer"
+job = "Interviews you with short questions and drafts clean bot templates for review."
+description = "Drafts new pure-data bot templates from a short interview and stages an Install card."
+seat = "none"
+level = "standard"
+soul = "soul.md"
+reach = { private = false, web = "none", hands = false }

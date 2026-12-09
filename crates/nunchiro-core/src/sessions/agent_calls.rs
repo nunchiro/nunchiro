@@ -164,7 +164,7 @@ impl Sessions {
             | Request::OpenInEditor { .. }
             | Request::EditorApps // ticket 375: reads the owner's Applications folders
             | Request::ProjectIconSet { .. } | Request::ProjectIconGet { .. } // icons
-            | Request::BotFaceSet { .. } | Request::BotFaceClear { .. } | Request::BotFaceUpload { .. } | Request::BotFaceGet { .. } // owner portraits
+            | Request::BotFaceSet { .. } | Request::BotFaceClear { .. } | Request::BotFaceUpload { .. } | Request::BotFaceGet { .. } | Request::BotTemplateInstall { item: Some(_), .. } | Request::BotTemplateInstall { confirmed: true, .. } // owner portraits & installs
             | Request::ProjectFolders // ticket 1040: stats the owner's folders
             | Request::ProjectLocate { .. } // ticket 1040: moves a project's stored records
             | Request::FirstRun // v2-5a: agent detection
@@ -302,6 +302,8 @@ impl Sessions {
             "schedule_propose",
             "schedule_change",
             "bot_offer",
+            "bot_templates",
+            "bot_template_install",
             "bot_memory",
             "room_send",
             "room_reply",

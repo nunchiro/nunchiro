@@ -246,19 +246,14 @@ pub(super) fn answer(
             }),
             // Ticket 396: as the owner socket's answer, it waits for a resize redraw off the registry lock.
             request @ Request::Answer { .. } => {
-                let reply = Sessions::past_busy_worktree(registry, |sessions| {
-                    if stopping.load(Ordering::SeqCst) {
-                        return Err("core is stopping".into());
-                    }
-                    sessions.handle(request.clone())
-                })
-                .map(|(_, reply)| reply);
-                crate::team::wake_goals(registry); // Home view change 4, as the owner socket's answer
-                reply
+                crate::templates::dispatch::answer_owner_off_lock(registry, stopping, request)
             }
             // v1b-20: the window holds the owner token; the act locks the registry itself.
             request @ Request::WidgetAct { .. } => {
                 crate::widgets::act::handle(home, registry, None, request)
+            }
+            request @ (Request::BotTemplates | Request::BotTemplateInstall { .. }) => {
+                crate::templates::dispatch::dispatch_off_lock(registry, None, request)
             }
             request => {
                 let sessions = registry

@@ -1,5 +1,7 @@
 // Mirrors crates/nunchiro-core/src/api.rs and queue/mod.rs (serde shapes).
 import type { Key } from './i18n';
+import type { InstallAsk } from './bots/templateTypes';
+export * from './bots/templateTypes';
 export type AgentKind = 'claude' | 'codex' | 'shell' | 'acp';
 export type SessionState = 'running' | 'failed' | 'exited' | 'resumable' | 'closed';
 export type DecisionKind = 'permission' | 'question' | 'dialog' | 'background' | 'stale' | 'board' | 'owner'; // v1a-23: owner
@@ -45,6 +47,7 @@ export type OwnerAsk =
   // A bot offers the user a new bot; `place` is where it was offered.
   | { type: 'bot'; name: string; job: string; why: string; from: string; place: string }
   // A bot proposes a custom portrait (staged image or closed drawn words) for a bot.
+  | InstallAsk
   | { type: 'face_offer'; bot: string; bot_name: string; from: string; place: string; stage?: string; sha256?: string; accent?: string; extra?: string }
   /** A project lead's proposed trigger (the core's `OwnerAsk::Trigger`): only the yes adds it, asking first. */
   | { type: 'trigger'; name: string; on: 'cli' | 'github'; github?: { repo: string; event: string; label?: string }; run: { kind: string; project: string; label: string; task?: string }; line: string; place: string }

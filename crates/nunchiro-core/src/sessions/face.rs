@@ -95,6 +95,8 @@ impl Sessions {
                 | Request::BotFacePropose { .. }
                 | Request::TriggerPropose { .. }
                 | Request::BotMemory { .. }
+                | Request::BotTemplates
+                | Request::BotTemplateInstall { .. }
         )
     }
 
@@ -110,6 +112,9 @@ impl Sessions {
             }
             Request::TriggerPropose { .. } => self.trigger_propose(caller, request),
             Request::BotMemory { .. } => self.memory_op(caller, request),
+            Request::BotTemplates | Request::BotTemplateInstall { .. } => {
+                crate::templates::dispatch::handle_agent(self, caller, request)
+            }
             _ => unreachable!(),
         }
     }

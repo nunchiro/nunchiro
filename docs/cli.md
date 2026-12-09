@@ -1244,6 +1244,12 @@ are lessons the user accepted; only the user keeps, edits and removes them (the 
 `nunchiro role list` prints the user's roles (Builder and Reviewer exist with no setup). A role is a label on a
 Builder or Reviewer seat that only the user adds, in Settings; a lead's proposal of a new role is retired.
 
+### `nunchiro bot templates [--json]`
+Lists shipped pure-data starter templates with category, reach ceiling, and parts.
+
+### `nunchiro bot install <key-or-dir> [--project <dir>] [--json]`
+Validates a starter template or folder and stages one approval card in Decisions.
+
 ### `nunchiro bot offer "<name>" --job "<one sentence>" --why "<what you counted>"`
 For a bot's own session (the seat of a teammate, a lead included): when the same kind of work keeps coming back and
 no teammate's job covers it, the bot offers the user a new bot for it. `--why` says what it counted ("3 of the last 5

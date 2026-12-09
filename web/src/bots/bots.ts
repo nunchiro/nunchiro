@@ -14,7 +14,6 @@ export type FaceSidecar =
 export const FACE_ACCENTS: readonly FaceAccent[] = ['lilac', 'sky', 'mint', 'peach', 'teal', 'slate', 'gold', 'coral'];
 export const FACE_EXTRAS: readonly FaceExtra[] = ['none', 'glasses', 'hat', 'badge', 'headphones', 'visor', 'spark'];
 
-
 export type Bot = {
   id: string;
   name: string;
@@ -87,6 +86,10 @@ export const useFirstChat = (id: string | null | undefined) =>
 const news = new Set<() => void>();
 export const askNewBot = () => news.forEach((f) => f());
 export const onNewBot = (f: () => void) => (news.add(f), () => void news.delete(f));
+// Starter templates gallery modal: opened from Bots view or New bot dialog.
+const galleryAsks = new Set<() => void>();
+export const askTemplates = () => galleryAsks.forEach((f) => f());
+export const onTemplates = (f: () => void) => (galleryAsks.add(f), () => void galleryAsks.delete(f));
 // The same for "Hand to a bot": the worktree whose row asked.
 const hands = new Set<(path: string) => void>();
 export const askHand = (path: string) => hands.forEach((f) => f(path));

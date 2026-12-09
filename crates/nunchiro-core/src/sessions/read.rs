@@ -306,6 +306,7 @@ impl Sessions {
                     | queue::OwnerAsk::GoalEnd { place, .. }
                     | queue::OwnerAsk::Bot { place, .. }
                     | queue::OwnerAsk::FaceOffer { place, .. }
+                    | queue::OwnerAsk::Install { place, .. }
                     | queue::OwnerAsk::Trigger { place, .. }
                     | queue::OwnerAsk::SessionClose { place, .. } // ticket 1113
                     | queue::OwnerAsk::ItemAsk { place, .. },
@@ -617,8 +618,19 @@ impl Sessions {
     pub(crate) fn known_projects(&self) -> std::collections::BTreeSet<String> {
         project_set(&self.entries)
     }
+    pub(crate) fn caller_label(&self, id: &str) -> String {
+        self.entries
+            .get(id)
+            .map(|e| e.meta.label.clone())
+            .unwrap_or_else(|| id.to_string())
+    }
+    pub(crate) fn is_scheduled_session(&self, id: &str) -> bool {
+        self.entries
+            .get(id)
+            .is_some_and(|e| e.meta.schedule.is_some())
+    }
     /// F15: the session projects and the ones added from the tree (`Open in editor`, `Set icon`).
-    pub(super) fn project_roots(&self) -> std::collections::BTreeSet<String> {
+    pub(crate) fn project_roots(&self) -> std::collections::BTreeSet<String> {
         let known = project_set(&self.entries);
         match &self.tree {
             Ok(tree) => tree.known(&known),

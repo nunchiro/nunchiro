@@ -1,0 +1,16 @@
+[bot]
+key = "release-notes"
+group = "coding"
+name = "Release Notes"
+job = "Collects landed changes since the last tag and prepares a draft CHANGELOG.md update."
+description = "Turns merged commits and changelog fragments into clear user-facing release notes."
+seat = "none"
+level = "standard"
+soul = "soul.md"
+reach = { private = false, web = "none", hands = false }
+
+[[routine]]
+label = "Weekly release notes draft"
+when = "weekly friday 16:00"
+mode = "in_chat"
+task = "Read commits and changelog fragments since the last release tag and prepare a concise draft update for CHANGELOG.md."

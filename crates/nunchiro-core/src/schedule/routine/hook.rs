@@ -1,5 +1,6 @@
 //! Integration hooks between `schedule::fire` / `Schedules` and alongside routines.
 
+use super::sidecar::check_state_dir;
 use super::{
     AlongsideStore, CoreFetcher, CoreSnapshot, RoutineMode, RoutineState, TickDecision, commit_run,
     evaluate_tick,
@@ -19,7 +20,7 @@ pub(crate) struct PrepRun {
 /// Evaluates an entry's alongside routine before launching an agent seat.
 ///
 /// - No sidecar or non-alongside entry -> returns `Ok(Some(PrepRun))` unchanged (legacy path).
-/// - Tampered/unreadable sidecar -> fails closed, records `Outcome::Failed`, returns `Err`.
+/// - Tampered/unreadable sidecar or state -> fails closed, records `Outcome::Failed` + card, returns `Err`.
 /// - Stage-1 / Stage-2 skip -> records `Outcome::Skipped` (0 tokens, zero wake), returns `Ok(None)`.
 /// - Stage-2 wake -> appends compact structured diff + stale notice to `entry.run.task` and
 ///   returns `pending_state` to be committed only after `start()` succeeds.
@@ -63,7 +64,14 @@ pub(crate) fn eval_before_start(
     }
     let force = who == crate::pressure::Who::Window;
     let fetcher = CoreFetcher::new(snap);
-    match evaluate_tick(&home, cfg, &fetcher, now_ms, force)? {
+    let decision = match evaluate_tick(&home, cfg, &fetcher, now_ms, force) {
+        Ok(decision) => decision,
+        Err(why) => {
+            record_integrity_failure(registry, entry, now_ms, &why);
+            return Err(why);
+        }
+    };
+    match decision {
         TickDecision::Skip { reason, .. } => {
             record_zero_token_skip(registry, entry, now_ms, &reason);
             Ok(None)
@@ -125,22 +133,38 @@ fn record_integrity_failure(registry: &Mutex<Sessions>, entry: &Entry, now_ms: u
     }
 }
 
-/// Cleans up sidecar config and state when its parent schedule entry is removed.
-pub(crate) fn on_schedule_remove(home: &Path, id: &str) -> Result<(), String> {
-    let mut store = AlongsideStore::load(home).inspect_err(|e| {
-        eprintln!("schedule {id}: alongside routine cleanup failed: {e}");
-    })?;
-    store.remove(id).map(drop).inspect_err(|e| {
-        eprintln!("schedule {id}: alongside routine cleanup failed: {e}");
-    })
+/// Validates sidecar integrity and state directory safety before mutating `schedules.json`.
+pub(crate) fn preflight_schedule_change(home: &Path) -> Result<(), String> {
+    AlongsideStore::load(home)?;
+    check_state_dir(home)
 }
 
-/// Migrates sidecar config and state when a schedule entry is edited in place (`replace`).
-pub(crate) fn on_schedule_replace(home: &Path, old_id: &str, new_id: &str) -> Result<(), String> {
-    let mut store = AlongsideStore::load(home).inspect_err(|e| {
+/// Cleans up sidecar config and state after its parent schedule entry is removed.
+/// Post-commit errors are logged without failing the already-committed schedule removal.
+pub(crate) fn on_schedule_remove(home: &Path, id: &str) {
+    let mut store = match AlongsideStore::load(home) {
+        Ok(store) => store,
+        Err(e) => {
+            eprintln!("schedule {id}: alongside routine cleanup failed: {e}");
+            return;
+        }
+    };
+    if let Err(e) = store.remove(id) {
+        eprintln!("schedule {id}: alongside routine cleanup failed: {e}");
+    }
+}
+
+/// Migrates sidecar config and state after a schedule entry is edited in place (`replace`).
+/// Post-commit errors are logged without failing the already-committed schedule edit.
+pub(crate) fn on_schedule_replace(home: &Path, old_id: &str, new_id: &str) {
+    let mut store = match AlongsideStore::load(home) {
+        Ok(store) => store,
+        Err(e) => {
+            eprintln!("schedule {old_id}->{new_id}: alongside routine rebind failed: {e}");
+            return;
+        }
+    };
+    if let Err(e) = store.rebind(old_id, new_id) {
         eprintln!("schedule {old_id}->{new_id}: alongside routine rebind failed: {e}");
-    })?;
-    store.rebind(old_id, new_id).inspect_err(|e| {
-        eprintln!("schedule {old_id}->{new_id}: alongside routine rebind failed: {e}");
-    })
+    }
 }

@@ -83,8 +83,7 @@ fn bound_payload(value: &Value) -> Value {
     })
 }
 
-/// Normalizes, bounds, and sorts keyed items by `(source, id)` into a deterministic list.
-pub fn normalize_items(items: &[KeyedItem]) -> Vec<KeyedItem> {
+fn normalize_with_dropped(items: &[KeyedItem]) -> (Vec<KeyedItem>, usize) {
     let mut map: BTreeMap<(InputSource, String), Value> = BTreeMap::new();
     for item in items {
         map.insert(
@@ -94,9 +93,11 @@ pub fn normalize_items(items: &[KeyedItem]) -> Vec<KeyedItem> {
     }
     let mut counts: BTreeMap<InputSource, usize> = BTreeMap::new();
     let mut out = Vec::new();
+    let mut dropped = 0usize;
     for ((source, id), payload) in map {
         let count = counts.entry(source).or_insert(0);
         if *count >= MAX_ITEMS_PER_SOURCE {
+            dropped += 1;
             continue;
         }
         *count += 1;
@@ -106,18 +107,30 @@ pub fn normalize_items(items: &[KeyedItem]) -> Vec<KeyedItem> {
             payload,
         });
     }
-    out
+    (out, dropped)
 }
 
-/// Deterministic canonical SHA-256 input hash over sorted normalized keyed items.
-pub fn hash_items(items: &[KeyedItem]) -> String {
-    let normalized = normalize_items(items);
-    let body = serde_json::to_vec(&normalized).unwrap_or_default();
-    let digest = Sha256::new()
+/// Normalizes, bounds, and sorts keyed items by `(source, id)` into a deterministic list.
+pub fn normalize_items(items: &[KeyedItem]) -> Vec<KeyedItem> {
+    normalize_with_dropped(items).0
+}
+
+fn hash_normalized(normalized: &[KeyedItem], dropped: usize) -> String {
+    let body = serde_json::to_vec(normalized).unwrap_or_default();
+    let mut hasher = Sha256::new()
         .chain_update(INPUT_HASH_DOMAIN)
-        .chain_update(&body)
-        .finalize();
-    hex_encode(&digest)
+        .chain_update(&body);
+    if dropped > 0 {
+        hasher.update(b"\0dropped:");
+        hasher.update((dropped as u64).to_le_bytes());
+    }
+    hex_encode(&hasher.finalize())
+}
+
+/// Deterministic canonical SHA-256 input hash over sorted normalized keyed items and dropped count.
+pub fn hash_items(items: &[KeyedItem]) -> String {
+    let (normalized, dropped) = normalize_with_dropped(items);
+    hash_normalized(&normalized, dropped)
 }
 
 /// Computes a Stage-2 keyed diff (`added`, `changed`, `removed`, `stale_sources`).
@@ -215,21 +228,26 @@ pub fn evaluate_tick(
 ) -> Result<TickDecision, String> {
     let mut prev = match load_state(home, &config.entry_id) {
         Ok(state) => state,
+        Err(why) if force => {
+            eprintln!(
+                "alongside routine {}: state load failed on forced run (rebuilding baseline): {}",
+                config.entry_id,
+                sanitize_line(&why, 160)
+            );
+            RoutineState::empty(&config.entry_id)
+        }
         Err(why) => {
             let reason = format!(
-                "state load failed (skipping tick): {}",
+                "alongside routine state load failed: {}",
                 sanitize_line(&why, 160)
             );
             eprintln!("alongside routine {}: {reason}", config.entry_id);
-            return Ok(TickDecision::Skip {
-                input_hash: String::new(),
-                stale_sources: vec![],
-                reason,
-            });
+            return Err(reason);
         }
     };
-    let (merged_items, stale_sources) = fetch_and_merge(&config.inputs, &prev.items, fetcher);
-    let input_hash = hash_items(&merged_items);
+    let (merged_items, stale_sources, dropped_items) =
+        fetch_and_merge(&config.inputs, &prev.items, fetcher);
+    let input_hash = hash_normalized(&merged_items, dropped_items);
     let is_initial = prev.last_completed_at.is_none();
     let force_elapsed = min_force_elapsed(prev.last_completed_at, now_ms, config.min_force_hours);
 
@@ -245,8 +263,21 @@ pub fn evaluate_tick(
     }
 
     // Stage-2 keyed diff over healthy sources; failed sources keep prior items as stale.
-    let diff = diff_keyed_records(&prev.items, &merged_items, &stale_sources);
-    let wake_reason = pick_wake_reason(force, is_initial, !diff.is_empty_delta(), force_elapsed);
+    let mut diff = diff_keyed_records(&prev.items, &merged_items, &stale_sources);
+    diff.dropped_items = dropped_items;
+    let dropped_changed = !is_initial
+        && stale_sources.is_empty()
+        && prev.stale_sources.is_empty()
+        && prev
+            .last_input_hash
+            .as_deref()
+            .is_some_and(|h| h != input_hash);
+    let wake_reason = pick_wake_reason(
+        force,
+        is_initial,
+        !diff.is_empty_delta() || dropped_changed,
+        force_elapsed,
+    );
     let Some(reason) = wake_reason else {
         return Ok(record_skip(
             home,
@@ -333,7 +364,7 @@ fn fetch_and_merge(
     inputs: &[InputSource],
     prev_items: &[KeyedItem],
     fetcher: &dyn SourceFetcher,
-) -> (Vec<KeyedItem>, Vec<StaleSource>) {
+) -> (Vec<KeyedItem>, Vec<StaleSource>, usize) {
     let mut merged = Vec::new();
     let mut stale_sources = Vec::new();
     let mut failed_set = BTreeSet::new();
@@ -360,7 +391,8 @@ fn fetch_and_merge(
             merged.push(item.clone());
         }
     }
-    (normalize_items(&merged), stale_sources)
+    let (normalized, dropped) = normalize_with_dropped(&merged);
+    (normalized, stale_sources, dropped)
 }
 
 fn build_pending_state(
@@ -461,7 +493,7 @@ fn diff_body_lines(diff: &KeyedDiff) -> Vec<String> {
         let id = sanitize_line(&item.id, PROMPT_ID_MAX);
         lines.push(format!("- [{}] {id}", item.source.as_str()));
     }
-    if diff.is_empty_delta() {
+    if diff.is_empty_delta() && diff.dropped_items == 0 {
         lines.push("(no item deltas; forced refresh)".into());
     }
     for stale in &diff.stale_sources {
@@ -469,6 +501,17 @@ fn diff_body_lines(diff: &KeyedDiff) -> Vec<String> {
         lines.push(format!(
             "! stale source [{}]: {why} (prior items preserved; do not treat as removed)",
             stale.source.as_str()
+        ));
+    }
+    if diff.dropped_items > 0 {
+        let word = if diff.dropped_items == 1 {
+            "item"
+        } else {
+            "items"
+        };
+        lines.push(format!(
+            "! {} {word} not tracked (per-source limit reached)",
+            diff.dropped_items
         ));
     }
     lines

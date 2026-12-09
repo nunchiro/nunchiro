@@ -1,6 +1,7 @@
 mod auth;
 mod dst;
 mod engine;
+mod recovery;
 mod sidecar;
 
 use super::routine::{AlongsideConfig, InputSource, KeyedItem, RoutineMode, SourceFetcher};

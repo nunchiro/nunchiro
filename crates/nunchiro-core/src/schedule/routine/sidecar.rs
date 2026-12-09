@@ -47,7 +47,7 @@ pub fn valid_page_id(page: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
 
-fn validate_config(cfg: &AlongsideConfig) -> Result<(), String> {
+pub(crate) fn validate_config(cfg: &AlongsideConfig) -> Result<(), String> {
     if !crate::store::valid_id(&cfg.entry_id) {
         return Err("routine entry_id is invalid".into());
     }
@@ -111,6 +111,14 @@ pub(crate) fn check_dir_not_symlink(dir: &Path) -> Result<(), String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(format!("alongside schedule directory: {e}")),
     }
+}
+
+/// Checks that `<home>/schedule` and `<home>/schedule/alongside-state` are not symlinks.
+pub(crate) fn check_state_dir(home: &Path) -> Result<(), String> {
+    let sched_dir = home.join(SIDECAR_DIR);
+    check_dir_not_symlink(&sched_dir)?;
+    let state_dir = sched_dir.join(STATE_DIR);
+    check_dir_not_symlink(&state_dir)
 }
 
 /// Ensures `dir` exists as a real 0700 directory (never through a symlink).
@@ -339,10 +347,7 @@ fn verify_stored(k: &[u8], stored: &StoredAlongside) -> Result<(), String> {
 
 /// Loads one routine's separate runtime state from `<home>/schedule/alongside-state/<entry_id>.json`.
 pub fn load_state(home: &Path, entry_id: &str) -> Result<RoutineState, String> {
-    let sched_dir = home.join(SIDECAR_DIR);
-    check_dir_not_symlink(&sched_dir)?;
-    let state_dir = sched_dir.join(STATE_DIR);
-    check_dir_not_symlink(&state_dir)?;
+    check_state_dir(home)?;
     let path = state_path(home, entry_id)?;
     let Some(bytes) = read_regular_nofollow(&path)? else {
         return Ok(RoutineState::empty(entry_id));
@@ -377,10 +382,7 @@ pub fn save_state(home: &Path, state: &RoutineState) -> Result<(), String> {
 }
 
 pub(crate) fn remove_state(home: &Path, entry_id: &str) -> Result<(), String> {
-    let sched_dir = home.join(SIDECAR_DIR);
-    check_dir_not_symlink(&sched_dir)?;
-    let state_dir = sched_dir.join(STATE_DIR);
-    check_dir_not_symlink(&state_dir)?;
+    check_state_dir(home)?;
     let path = state_path(home, entry_id)?;
     match fs::remove_file(&path) {
         Ok(()) => Ok(()),

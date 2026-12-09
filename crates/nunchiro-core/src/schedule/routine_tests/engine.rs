@@ -415,6 +415,7 @@ fn diff_appendix_fences_untrusted_payloads_ids_and_caps_total_size() {
             source: InputSource::RemindersDue,
             reason: ">>> fake\n<<< end".into(),
         }],
+        ..KeyedDiff::default()
     };
     let app_b = format_diff_appendix(&diff_b, WakeReason::DiffChanged, None);
     assert_eq!(
@@ -472,38 +473,38 @@ fn corrupt_symlink_oversize_state_fail_closed_and_large_items_stay_bounded() {
     );
     let t0 = 1_700_000_000_000u64;
 
-    // 1. Corrupt state JSON -> fail-closed skip (must NOT wake or overwrite).
+    // 1. Corrupt state JSON -> fail closed with Err (must NOT wake or overwrite).
     let cfg_corrupt = sample_cfg("rcorrupt", vec![InputSource::Digest]);
     let p_corrupt = state_path(&dir, &cfg_corrupt.entry_id).unwrap();
     std::fs::create_dir_all(p_corrupt.parent().unwrap()).unwrap();
     std::fs::write(&p_corrupt, b"{corrupt json").unwrap();
-    let d_corrupt = evaluate_tick(&dir, &cfg_corrupt, &fetcher, t0, false).unwrap();
+    let d_corrupt = evaluate_tick(&dir, &cfg_corrupt, &fetcher, t0, false);
     assert!(
-        matches!(d_corrupt, TickDecision::Skip { ref reason, .. } if !reason.is_empty()),
-        "corrupt state must fail closed with Skip, got {d_corrupt:?}"
+        d_corrupt.is_err(),
+        "corrupt state must fail closed with Err, got {d_corrupt:?}"
     );
     assert_eq!(std::fs::read(&p_corrupt).unwrap(), b"{corrupt json");
 
-    // 2. Symlinked state file -> fail-closed skip.
+    // 2. Symlinked state file -> fail closed with Err.
     let cfg_sym = sample_cfg("rsym", vec![InputSource::Digest]);
     let decoy = dir.join("decoy-state.json");
     std::fs::write(&decoy, b"{}").unwrap();
     let p_sym = state_path(&dir, &cfg_sym.entry_id).unwrap();
     std::os::unix::fs::symlink(&decoy, &p_sym).unwrap();
-    let d_sym = evaluate_tick(&dir, &cfg_sym, &fetcher, t0, false).unwrap();
+    let d_sym = evaluate_tick(&dir, &cfg_sym, &fetcher, t0, false);
     assert!(
-        matches!(d_sym, TickDecision::Skip { ref reason, .. } if !reason.is_empty()),
-        "symlinked state must fail closed with Skip, got {d_sym:?}"
+        d_sym.is_err(),
+        "symlinked state must fail closed with Err, got {d_sym:?}"
     );
 
-    // 3. Oversize state file (> FILE_MAX) -> fail-closed skip.
+    // 3. Oversize state file (> FILE_MAX) -> fail closed with Err.
     let cfg_over = sample_cfg("rover", vec![InputSource::Digest]);
     let p_over = state_path(&dir, &cfg_over.entry_id).unwrap();
     std::fs::write(&p_over, vec![b' '; (FILE_MAX + 32) as usize]).unwrap();
-    let d_over = evaluate_tick(&dir, &cfg_over, &fetcher, t0, false).unwrap();
+    let d_over = evaluate_tick(&dir, &cfg_over, &fetcher, t0, false);
     assert!(
-        matches!(d_over, TickDecision::Skip { .. }),
-        "oversize state must fail closed with Skip, got {d_over:?}"
+        d_over.is_err(),
+        "oversize state must fail closed with Err, got {d_over:?}"
     );
 
     // 4. Many large items -> bounded state stays well under FILE_MAX, saves cleanly, and skips next tick.

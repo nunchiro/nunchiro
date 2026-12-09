@@ -255,6 +255,61 @@ fn routine_set_clears_state_when_inputs_or_mode_change() {
 }
 
 #[test]
+fn routine_set_preserves_old_config_when_state_clear_fails() {
+    let utc = |_: i64| 0;
+    let dir = temp_home("set-clear-before-save");
+    let mut core = Sessions::open(&dir).unwrap();
+    let entry = core
+        .schedules
+        .add(
+            make_run(&dir),
+            "08:30".into(),
+            true,
+            None,
+            &known(&dir),
+            0,
+            &utc,
+        )
+        .unwrap();
+
+    core.handle(Request::Routine {
+        action: Action::Set {
+            entry_id: entry.id.clone(),
+            mode: RoutineMode::Alongside,
+            inputs: vec![InputSource::Digest, InputSource::CalendarToday],
+            page: Some("brief".into()),
+            min_force_hours: Some(24),
+        },
+    })
+    .unwrap();
+
+    let real_state = dir.join("real-state");
+    std::fs::create_dir_all(&real_state).unwrap();
+    let state_dir = dir.join(SIDECAR_DIR).join(STATE_DIR);
+    std::os::unix::fs::symlink(&real_state, &state_dir).unwrap();
+
+    let res = core.handle(Request::Routine {
+        action: Action::Set {
+            entry_id: entry.id.clone(),
+            mode: RoutineMode::Alongside,
+            inputs: vec![InputSource::Digest],
+            page: Some("brief".into()),
+            min_force_hours: Some(24),
+        },
+    });
+    assert!(res.is_err(), "Set must fail when state dir is a symlink");
+
+    let stored = AlongsideStore::load(&dir).unwrap();
+    let cfg = stored.get(&entry.id).unwrap();
+    assert_eq!(
+        cfg.inputs,
+        vec![InputSource::Digest, InputSource::CalendarToday],
+        "failed state clear must leave previous sidecar config intact"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn rebind_validates_new_id_and_replace_remove_report_corrupt_sidecar() {
     let utc = |_: i64| 0;
     let dir = temp_home("rebind-and-hooks");
@@ -281,7 +336,7 @@ fn rebind_validates_new_id_and_replace_remove_report_corrupt_sidecar() {
         "rebind must validate new_id"
     );
 
-    // Corrupt sidecar: schedule replace and remove must return an error, never silently swallow it.
+    // Corrupt sidecar: schedule replace and remove must refuse BEFORE changing schedules.json.
     std::fs::write(sidecar_path(&dir), b"{corrupt").unwrap();
     assert!(
         schedules
@@ -297,9 +352,79 @@ fn rebind_validates_new_id_and_replace_remove_report_corrupt_sidecar() {
             .is_err(),
         "schedule replace must not silently swallow corrupt sidecar"
     );
+    let after_replace = Schedules::load(&dir).list().unwrap();
+    assert_eq!(after_replace.len(), 1);
+    assert_eq!(after_replace[0].id, entry.id);
+    assert_eq!(after_replace[0].at, "08:30");
+
     assert!(
         schedules.remove(&entry.id).is_err(),
         "schedule remove must not silently swallow corrupt sidecar"
+    );
+    let after_remove = Schedules::load(&dir).list().unwrap();
+    assert_eq!(
+        after_remove.len(),
+        1,
+        "failed schedule remove must leave schedules.json untouched"
+    );
+    assert_eq!(after_remove[0].id, entry.id);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn remove_and_replace_refuse_symlinked_state_dir_before_editing_schedules() {
+    let utc = |_: i64| 0;
+    let dir = temp_home("symlink-state-preflight");
+    let mut schedules = Schedules::load(&dir);
+    let entry = schedules
+        .add(
+            make_run(&dir),
+            "08:30".into(),
+            true,
+            None,
+            &known(&dir),
+            0,
+            &utc,
+        )
+        .unwrap();
+    let sched_dir = dir.join(SIDECAR_DIR);
+    std::fs::create_dir_all(&sched_dir).unwrap();
+    let real_state = dir.join("real-state");
+    std::fs::create_dir_all(&real_state).unwrap();
+    let target = real_state.join(format!("{}.json", entry.id));
+    std::fs::write(&target, b"{}").unwrap();
+    std::os::unix::fs::symlink(&real_state, sched_dir.join(STATE_DIR)).unwrap();
+
+    assert!(
+        schedules
+            .add(
+                make_run(&dir),
+                "09:00".into(),
+                true,
+                Some(&entry.id),
+                &known(&dir),
+                0,
+                &utc,
+            )
+            .is_err(),
+        "replace must refuse symlinked state dir before editing schedules.json"
+    );
+    assert_eq!(Schedules::load(&dir).list().unwrap()[0].id, entry.id);
+
+    assert!(
+        schedules.remove(&entry.id).is_err(),
+        "remove must refuse symlinked state dir before editing schedules.json"
+    );
+    let remaining = Schedules::load(&dir).list().unwrap();
+    assert_eq!(
+        remaining.len(),
+        1,
+        "failed remove on symlinked state dir must keep entry in schedules.json"
+    );
+    assert_eq!(remaining[0].id, entry.id);
+    assert!(
+        target.exists(),
+        "target file inside symlinked state dir must not be deleted"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

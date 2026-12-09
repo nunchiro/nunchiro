@@ -17,18 +17,23 @@ pub use engine::{
 pub use fetch::{CoreFetcher, CoreSnapshot, SourceFetcher};
 pub(crate) use hook::{
     commit_after_start, eval_before_start, on_schedule_remove, on_schedule_replace,
+    preflight_schedule_change,
 };
-pub(crate) use sidecar::remove_state;
 pub use sidecar::{
     AlongsideStore, CACHE_DIR, DEFAULT_MIN_FORCE_HOURS, FILE_MAX, MAX_FORCE_HOURS, MAX_ROUTINES,
     SIDECAR_DIR, SIDECAR_FILE, SKIPPED_UNCHANGED, STATE_DIR, load_state, save_state, sidecar_path,
     state_path, valid_page_id,
 };
+pub(crate) use sidecar::{remove_state, validate_config};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::Path;
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
 
 /// Execution mode for a schedule's alongside routine configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -207,6 +212,8 @@ pub struct KeyedDiff {
     pub changed: Vec<ChangedItem>,
     pub removed: Vec<KeyedItem>,
     pub stale_sources: Vec<StaleSource>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub dropped_items: usize,
 }
 
 impl KeyedDiff {
@@ -302,6 +309,7 @@ impl RoutineState {
             stale_sources: self.stale_sources.clone(),
             cached_items: self.items.len(),
             last_diff_counts: self.last_diff_counts,
+            state_error: None,
         }
     }
 }
@@ -329,6 +337,8 @@ pub struct RoutineStateSummary {
     pub cached_items: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_diff_counts: Option<DiffCounts>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_error: Option<String>,
 }
 
 /// Combined spec + status view returned by `Reply::Routines`.
@@ -366,6 +376,20 @@ pub enum TickDecision {
     },
 }
 
+/// Loads one routine's summary, surfacing any state load error in `state_error`.
+pub(crate) fn state_summary(home: &Path, entry_id: &str) -> RoutineStateSummary {
+    match load_state(home, entry_id) {
+        Ok(s) => s.summary(),
+        Err(why) => {
+            let line = why.split_whitespace().collect::<Vec<_>>().join(" ");
+            RoutineStateSummary {
+                state_error: Some(line.chars().take(200).collect()),
+                ..RoutineStateSummary::default()
+            }
+        }
+    }
+}
+
 /// Builds `RoutineView` rows for all configured alongside routines (optionally filtered to `allowed_ids`).
 pub fn views(
     home: &Path,
@@ -376,14 +400,9 @@ pub fn views(
         .list()
         .iter()
         .filter(|cfg| allowed_ids.is_none_or(|ids| ids.contains(&cfg.entry_id)))
-        .map(|cfg| {
-            let state = load_state(home, &cfg.entry_id)
-                .map(|s| s.summary())
-                .unwrap_or_default();
-            RoutineView {
-                config: cfg.clone(),
-                state,
-            }
+        .map(|cfg| RoutineView {
+            config: cfg.clone(),
+            state: state_summary(home, &cfg.entry_id),
         })
         .collect())
 }

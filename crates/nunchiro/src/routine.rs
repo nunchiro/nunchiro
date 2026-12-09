@@ -40,8 +40,14 @@ fn format_view(v: &RoutineView) -> String {
             .join(",");
         format!(" · stale=[{names}]")
     };
+    let state_err = v
+        .state
+        .state_error
+        .as_deref()
+        .map(|e| format!("  error={e}\n"))
+        .unwrap_or_default();
     format!(
-        "{}  mode={} · inputs=[{inputs}]{page}{force}\n  skips={} · wakes={} · cached={}{stale}\n",
+        "{}  mode={} · inputs=[{inputs}]{page}{force}\n  skips={} · wakes={} · cached={}{stale}\n{state_err}",
         v.config.entry_id,
         v.config.mode.as_str(),
         v.state.skipped_runs,

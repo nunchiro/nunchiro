@@ -18978,6 +18978,12 @@
           },
           "type": "array"
         },
+        "state_error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "woken_runs": {
           "default": 0,
           "format": "uint64",

@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::schedule::routine::{
-    Action, AlongsideConfig, AlongsideStore, RoutineView, load_state, remove_state, views,
+    Action, AlongsideConfig, AlongsideStore, RoutineView, remove_state, state_summary,
+    validate_config, views,
 };
 use std::collections::BTreeSet;
 
@@ -31,25 +32,26 @@ impl Sessions {
                 if !exists {
                     return Err("no such schedule".into());
                 }
-                let mut store = AlongsideStore::load(&self.home)?;
-                let prev = store.get(&entry_id).cloned();
-                let saved = store.upsert(AlongsideConfig {
+                let mut cfg = AlongsideConfig {
                     entry_id: entry_id.clone(),
                     mode,
                     inputs,
                     page,
                     min_force_hours,
                     seal: String::new(),
-                })?;
-                if prev
-                    .as_ref()
-                    .is_some_and(|p| p.inputs != saved.inputs || p.mode != saved.mode)
+                };
+                cfg.inputs.sort();
+                cfg.inputs.dedup();
+                validate_config(&cfg)?;
+                let mut store = AlongsideStore::load(&self.home)?;
+                if store
+                    .get(&entry_id)
+                    .is_some_and(|p| p.inputs != cfg.inputs || p.mode != cfg.mode)
                 {
                     remove_state(&self.home, &entry_id)?;
                 }
-                let state = load_state(&self.home, &entry_id)
-                    .map(|s| s.summary())
-                    .unwrap_or_default();
+                let saved = store.upsert(cfg)?;
+                let state = state_summary(&self.home, &entry_id);
                 crate::events::schedules_changed();
                 Ok(Reply::Routines {
                     routines: vec![RoutineView {
@@ -81,9 +83,7 @@ impl Sessions {
             .get(entry_id)
             .cloned()
             .ok_or_else(|| "no alongside routine for this schedule".to_string())?;
-        let state = load_state(&self.home, entry_id)
-            .map(|s| s.summary())
-            .unwrap_or_default();
+        let state = state_summary(&self.home, entry_id);
         Ok(Reply::Routines {
             routines: vec![RoutineView { config: cfg, state }],
         })

@@ -688,7 +688,7 @@ impl Schedules {
         if replace.is_some()
             && let Some(home) = self.path.parent()
         {
-            routine::AlongsideStore::load(home)?;
+            routine::preflight_schedule_change(home)?;
         }
         // `edit` gives it the MAC of what it is now, switch included.
         entry.paused = paused;
@@ -718,7 +718,7 @@ impl Schedules {
         if let Some(old) = replace
             && let Some(home) = self.path.parent()
         {
-            routine::on_schedule_replace(home, old, &saved.id)?;
+            routine::on_schedule_replace(home, old, &saved.id);
         }
         Ok(saved)
     }
@@ -738,6 +738,9 @@ impl Schedules {
         })
     }
     pub fn remove(&mut self, id: &str) -> Result<(), String> {
+        if let Some(home) = self.path.parent() {
+            routine::preflight_schedule_change(home)?;
+        }
         self.edit(|all| {
             let before = all.len();
             all.retain(|e| e.id != id);
@@ -748,7 +751,7 @@ impl Schedules {
         // A run of it that waits for memory goes with it.
         crate::pressure::forget(&waiting_key(id));
         if let Some(home) = self.path.parent() {
-            routine::on_schedule_remove(home, id)?;
+            routine::on_schedule_remove(home, id);
         }
         Ok(())
     }

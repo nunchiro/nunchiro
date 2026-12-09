@@ -72,7 +72,7 @@ fn never(request: &Request) -> bool {
             | Request::Task { .. } // ticket 990 slice g: the ledger is the owner's and its leads'
             | Request::Note { .. } // ticket 990 slice h: the user's notes
             | Request::Role { .. } // ticket 990 slice i: the user's roles
-            | Request::ScheduleList // ticket 993: a lead's seat reads and proposes these, never a token
+            | Request::ScheduleList | Request::Routine { .. }
             | Request::SchedulePropose { .. }
             | Request::ScheduleChange { .. }
             | Request::SkillPropose { .. } // managed skills are proposed locally, never by a token

@@ -54,6 +54,7 @@ mod persist;
 mod program;
 mod read;
 mod refresh;
+mod routines;
 pub(crate) mod schedules; // `shown_as_stored`: one hidden-character check for every agent-written text of an owner card
 mod screen;
 mod seats;
@@ -1162,14 +1163,11 @@ impl Sessions {
                 self.schedules_changed();
                 self.schedules.shown().map(|schedules| Reply::Schedules { schedules })
             }
-            Request::ScheduleRemove { id } => {
-                self.schedules.remove(&id)?;
-                self.schedules_changed();
-                self.schedules.shown().map(|schedules| Reply::Schedules { schedules })
-            }
+            Request::ScheduleRemove { id } => self.schedule_remove(&id),
             // Ticket 993
             Request::SchedulePause { id, paused } => self.schedule_pause(&id, paused),
             Request::SchedulePrecheck { id, command } => self.schedule_precheck(&id, &command), // ORCH-2 U4
+            Request::Routine { action } => self.routine_op(action),
             // The run starts a session off the registry lock (`schedule::run_now`; server.rs, http/mod.rs).
             Request::ScheduleRunNow { .. } => Err("run now runs off the registry lock".into()),
             // A proposal is a lead's ask for the owner's card; the owner needs none.

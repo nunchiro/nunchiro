@@ -948,6 +948,48 @@
       ],
       "type": "object"
     },
+    "AlongsideConfig": {
+      "additionalProperties": false,
+      "description": "Owner-sealed routine specification stored in `<home>/schedule/alongside.json`.",
+      "properties": {
+        "entry_id": {
+          "type": "string"
+        },
+        "inputs": {
+          "items": {
+            "$ref": "#/$defs/InputSource"
+          },
+          "type": "array"
+        },
+        "min_force_hours": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "mode": {
+          "$ref": "#/$defs/RoutineMode",
+          "default": "alongside"
+        },
+        "page": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seal": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "entry_id",
+        "inputs"
+      ],
+      "type": "object"
+    },
     "Answer": {
       "oneOf": [
         {
@@ -3173,6 +3215,39 @@
       ],
       "type": "object"
     },
+    "DiffCounts": {
+      "additionalProperties": false,
+      "description": "Compact summary counts of a Stage-2 keyed diff.",
+      "properties": {
+        "added": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "changed": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "removed": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stale_sources": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "added",
+        "changed",
+        "removed",
+        "stale_sources"
+      ],
+      "type": "object"
+    },
     "DiffScope": {
       "description": "Ticket 374: what a diff request compares with. `Branch` is where HEAD left origin's default branch, from the\nlast fetched origin (no network); behaviour from t3code apps/web/src/components/DiffPanel.tsx:678-700 (MIT).",
       "enum": [
@@ -4615,6 +4690,20 @@
       ],
       "type": "object"
     },
+    "InputSource": {
+      "description": "Closed set of deterministic built-in Stage-1 input sources (never arbitrary shell commands).",
+      "enum": [
+        "digest",
+        "loops",
+        "outbox",
+        "schedule_failures",
+        "prs",
+        "calendar:today",
+        "calendar:tomorrow",
+        "reminders:due"
+      ],
+      "type": "string"
+    },
     "InstallDetails": {
       "description": "Structured consent payload shown verbatim in the expandable \"Inspect details\" section.",
       "properties": {
@@ -5213,6 +5302,18 @@
         "at"
       ],
       "type": "object"
+    },
+    "LastCheckOutcome": {
+      "description": "Outcome recorded on a routine's most recent tick evaluation.",
+      "enum": [
+        "skipped_unchanged",
+        "skipped_with_stale",
+        "woke_initial",
+        "woke_diff",
+        "woke_min_force",
+        "woke_forced"
+      ],
+      "type": "string"
     },
     "LedgerSeat": {
       "description": "One session of a role on this task. Never reused: a second builder after the first ended is a second seat.",
@@ -13110,6 +13211,25 @@
           "type": "object"
         },
         {
+          "properties": {
+            "routines": {
+              "items": {
+                "$ref": "#/$defs/RoutineView"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "routines",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "routines"
+          ],
+          "type": "object"
+        },
+        {
           "description": "392: `import_list` with `projects`: each project's own conversations, newest first; a project with none is empty.",
           "properties": {
             "projects": {
@@ -17453,6 +17573,24 @@
           "x-stability": "window"
         },
         {
+          "description": "Alongside routine configuration (owner-only mutations; lead-scoped read-only status).",
+          "properties": {
+            "action": {
+              "$ref": "#/$defs/RoutineAction"
+            },
+            "op": {
+              "const": "routine",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "action"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
           "description": "Ticket 993: the lead of a place proposes a schedule for a teammate of its place, by name\n(`nunchiro schedule propose`). `when` is `daily HH:MM`, `weekdays HH:MM`, `weekly <day> HH:MM` or\n`once YYYY-MM-DD HH:MM`. Nothing is stored: the user gets a card (`queue::OwnerAsk::Schedule`) and only its\nyes adds the entry. Refused to every other caller and to a session that does a scheduled run.",
           "properties": {
             "level": {
@@ -18950,6 +19088,111 @@
         }
       ]
     },
+    "RoutineAction": {
+      "description": "RPC actions for inspecting and configuring alongside routines.",
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "entry_id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "status",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "entry_id"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "entry_id": {
+              "type": "string"
+            },
+            "inputs": {
+              "items": {
+                "$ref": "#/$defs/InputSource"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "set",
+              "type": "string"
+            },
+            "min_force_hours": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "mode": {
+              "$ref": "#/$defs/RoutineMode",
+              "default": "alongside"
+            },
+            "page": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "entry_id",
+            "inputs"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "entry_id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "clear",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "entry_id"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "RoutineMode": {
+      "description": "Execution mode for a schedule's alongside routine configuration.",
+      "oneOf": [
+        {
+          "const": "standard",
+          "description": "Standard schedule behavior: always wakes the seat when due.",
+          "type": "string"
+        },
+        {
+          "const": "alongside",
+          "description": "Diff-aware alongside mode: Stage-1 0-token input hash skip + Stage-2 keyed diff.",
+          "type": "string"
+        }
+      ]
+    },
     "RoutinePreview": {
       "description": "Full routine details surfaced in the expandable inspect section of InstallSheet and InstallCard.",
       "properties": {
@@ -18973,6 +19216,102 @@
         "label",
         "when",
         "task"
+      ],
+      "type": "object"
+    },
+    "RoutineStateSummary": {
+      "additionalProperties": false,
+      "description": "Compact runtime status summary returned by RPCs.",
+      "properties": {
+        "cached_items": {
+          "default": 0,
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "last_checked_at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "last_completed_at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "last_diff_counts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DiffCounts"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_input_hash": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "last_outcome": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LastCheckOutcome"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "skipped_runs": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stale_sources": {
+          "items": {
+            "$ref": "#/$defs/StaleSource"
+          },
+          "type": "array"
+        },
+        "state_error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "woken_runs": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "RoutineView": {
+      "additionalProperties": false,
+      "description": "Combined spec + status view returned by `Reply::Routines`.",
+      "properties": {
+        "config": {
+          "$ref": "#/$defs/AlongsideConfig"
+        },
+        "state": {
+          "$ref": "#/$defs/RoutineStateSummary"
+        }
+      },
+      "required": [
+        "config",
+        "state"
       ],
       "type": "object"
     },
@@ -20373,6 +20712,23 @@
       "required": [
         "name",
         "running"
+      ],
+      "type": "object"
+    },
+    "StaleSource": {
+      "additionalProperties": false,
+      "description": "Source that failed or timed out on a tick; its prior snapshot items are preserved as stale.",
+      "properties": {
+        "reason": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/InputSource"
+        }
+      },
+      "required": [
+        "source",
+        "reason"
       ],
       "type": "object"
     },

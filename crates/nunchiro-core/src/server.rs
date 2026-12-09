@@ -636,11 +636,11 @@ pub(crate) fn remote_from_owner(
             | Request::CloseUndo { .. } // V2-6d
             | Request::CloseIdle { .. } // ticket 1130: the window's restart for a new MCP server
             | Request::ScheduleList // V2.5-11: a timer that starts agent work stays local
-            | Request::ScheduleAdd { .. }
-            | Request::ScheduleRemove { .. }
+            | Request::ScheduleAdd { .. } | Request::ScheduleRemove { .. }
             | Request::ScheduleRunNow { .. } // ticket 993
             | Request::SchedulePause { .. }
             | Request::SchedulePrecheck { .. } // ORCH-2 U4
+            | Request::Routine { .. }
             | Request::SchedulePropose { .. } | Request::ScheduleChange { .. } // schedules stay local
             | Request::SkillPropose { .. } | Request::SkillUndo { .. } // managed skills stay local
             | Request::BotOffer { .. } | Request::BotFaceSet { .. } | Request::BotFaceClear { .. } | Request::BotFaceUpload { .. } | Request::BotFaceGet { .. } | Request::BotFacePropose { .. } | Request::BotTemplates | Request::BotTemplateInstall { .. } | Request::TriggerPropose { .. } // made on this Mac

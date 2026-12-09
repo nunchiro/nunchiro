@@ -30,7 +30,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub mod dst;
 mod github;
+pub mod routine;
 mod unknown; // ORCH-2 U4: pause_for_unknown
 pub use unknown::{TerminalReceipt, UnknownPause};
 pub mod triggers; // a schedule whose time is an event // GitHub triggers, read with the user's `gh`
@@ -50,6 +52,7 @@ const LABEL_MAX: usize = 80;
 const TASK_MAX: usize = 4000;
 const FILE_MAX: u64 = 1 << 20;
 pub(crate) const MAX_ENTRIES: usize = 100;
+#[cfg(test)]
 const DAY_MS: u64 = 86_400_000;
 /// Ticket 1002: a run missed by more than this (the Mac slept, no core ran) is skipped, not caught up.
 const LATE_MS: u64 = 2 * 3_600_000;
@@ -432,10 +435,7 @@ fn dated_ms(at: &str, offset: &dyn Fn(i64) -> i64) -> Result<Option<i64>, String
     if !(1..=12).contains(&m) || crate::usage::civil_from_days(days) != (y, m, d) {
         return Err(bad());
     }
-    let local = days * DAY_MS as i64 + minute_of_day(time)? as i64 * 60_000;
-    // The offset on that date, not today's: a date past a daylight-saving change still fires at the time picked.
-    let guess = local - offset(local / 1000) * 1000;
-    Ok(Some(local - offset(guess / 1000) * 1000))
+    Ok(Some(dst::dated_wall_ms(days, minute_of_day(time)?, offset)))
 }
 
 /// A stored or requested `at` is well formed for its entry: a date only on a once-schedule.
@@ -458,28 +458,14 @@ fn check_days(days: &[u8], daily: bool) -> Result<(), String> {
         .ok_or_else(|| "only a repeating schedule has days".to_string())
 }
 
-/// The day of the week (0 Sunday) of a local time in ms; 1970-01-01 was a Thursday.
-fn weekday(local_ms: i64) -> u8 {
-    (local_ms.div_euclid(DAY_MS as i64) + 4).rem_euclid(7) as u8
-}
-
-/// Ticket 993: the first `at` after `now_ms` on one of `days` (empty: any day), in the user's local time as `next_at`.
+/// First `at` after `now_ms` on one of `days` (empty: any day), with explicit DST resolution.
 pub fn next_on(
     at: &str,
     days: &[u8],
     now_ms: u64,
     offset: &dyn Fn(i64) -> i64,
 ) -> Result<u64, String> {
-    let mut next = next_at(at, now_ms, offset)?;
-    let offset_ms = offset((now_ms / 1000) as i64) * 1000;
-    // At most six steps: `days` holds a day of the week (`check_days`).
-    for _ in 0..6 {
-        if days.is_empty() || days.contains(&weekday(next as i64 + offset_ms)) {
-            break;
-        }
-        next += DAY_MS;
-    }
-    Ok(next)
+    dst::next_fire_dst(at, days, now_ms, offset).map(|r| r.utc_ms)
 }
 
 /// When a new or resumed entry runs first: its date (refused once it has passed), else its next time of day.
@@ -510,18 +496,9 @@ pub(crate) fn resume_ms(
     first_ms(&e.when(), now_ms, offset).map_err(|e| format!("{e}: change its time or remove it"))
 }
 
-/// The first `at` (local) strictly after `now_ms`; `offset` gives the local offset in seconds at a unix time.
-// shortcut: the offset is taken at `now`, so a fire on a DST-change day lands an hour off once; upgrade with tz rules.
+/// First `at` (local) strictly after `now_ms`, with explicit DST spring-forward and fall-back rules.
 pub fn next_at(at: &str, now_ms: u64, offset: &dyn Fn(i64) -> i64) -> Result<u64, String> {
-    let minute = minute_of_day(at)?;
-    let offset_ms = offset((now_ms / 1000) as i64) * 1000;
-    let local = now_ms as i64 + offset_ms;
-    let midnight = local - local.rem_euclid(DAY_MS as i64);
-    let mut next = (midnight + (minute * 60_000) as i64 - offset_ms) as u64;
-    while next <= now_ms {
-        next += DAY_MS;
-    }
-    Ok(next)
+    dst::next_fire_dst(at, &[], now_ms, offset).map(|r| r.utc_ms)
 }
 
 impl Schedules {
@@ -708,9 +685,14 @@ impl Schedules {
             all.iter().find(|e| e.id == id).map(|e| e.run.clone())
         });
         let mut entry = self.checked(run, when, kept.as_ref(), known, now_ms, offset)?;
+        if replace.is_some()
+            && let Some(home) = self.path.parent()
+        {
+            routine::preflight_schedule_change(home)?;
+        }
         // `edit` gives it the MAC of what it is now, switch included.
         entry.paused = paused;
-        self.edit(|all| {
+        let saved = self.edit(|all| {
             if let Some(old) = replace {
                 let at = all
                     .iter()
@@ -732,7 +714,13 @@ impl Schedules {
             }
             all.push(entry.clone());
             Ok(entry)
-        })
+        })?;
+        if let Some(old) = replace
+            && let Some(home) = self.path.parent()
+        {
+            routine::on_schedule_replace(home, old, &saved.id);
+        }
+        Ok(saved)
     }
     /// Ticket 1040 (Locate): the project's schedules follow it to its new folder switched off (`paused`), so nothing
     /// runs there unattended until the owner turns each on again; `edit` signs them as they are now. An unreadable
@@ -750,6 +738,9 @@ impl Schedules {
         })
     }
     pub fn remove(&mut self, id: &str) -> Result<(), String> {
+        if let Some(home) = self.path.parent() {
+            routine::preflight_schedule_change(home)?;
+        }
         self.edit(|all| {
             let before = all.len();
             all.retain(|e| e.id != id);
@@ -759,6 +750,9 @@ impl Schedules {
         })?;
         // A run of it that waits for memory goes with it.
         crate::pressure::forget(&waiting_key(id));
+        if let Some(home) = self.path.parent() {
+            routine::on_schedule_remove(home, id);
+        }
         Ok(())
     }
     /// Ticket 993: switches an entry off or on. A resumed one runs at its next time from now, never for a time that
@@ -1130,17 +1124,24 @@ fn run_entry(
     {
         return skipped_precheck(registry, entry, now_ms, why);
     }
+    let prep = match routine::eval_before_start(registry, entry, now_ms, who)? {
+        Some(prep) => prep,
+        None => return Err(routine::SKIPPED_UNCHANGED.into()),
+    };
     let result = if stopping.load(Ordering::SeqCst) {
         Err("core is stopping".into())
     } else {
         start(
             registry,
             stopping,
-            entry,
+            &prep.entry,
             who,
             crate::plugins::Asker::Schedule,
         )
     };
+    if result.is_ok() {
+        routine::commit_after_start(&prep);
+    }
     let held = result.as_ref().is_err_and(|e| crate::pressure::is_held(e));
     // A due run that was held waits for memory and runs by itself (`pressure::wait`); its Last run says so.
     let waits = held && who == crate::pressure::Who::Session;
@@ -1602,5 +1603,7 @@ pub(crate) fn spawn(
         })
 }
 
+#[cfg(test)]
+mod routine_tests;
 #[cfg(test)]
 mod tests;

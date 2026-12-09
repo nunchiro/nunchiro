@@ -14,6 +14,7 @@ mod mcp; // ticket 573
 mod memory;
 mod outbox; // ticket 1002 lane 2
 mod plugin;
+mod routine;
 mod skill; // V2.5-31
 mod token; // ticket 573
 mod trigger;
@@ -170,6 +171,7 @@ fn run() -> Result<(), String> {
         println!("{}", bot_face::USAGE);
         println!("{}", task::USAGE); // ticket 990 slice g
         println!("{}", schedule::USAGE); // ticket 993
+        println!("{}", routine::USAGE);
         println!("{}", outbox::USAGE); // ticket 1002 lane 2
         println!("{}", memory::USAGE);
         println!("{}", update::USAGE); // ticket 1082
@@ -282,6 +284,9 @@ fn run() -> Result<(), String> {
     // Ticket 993: schedules, read by the user and a place's lead; a lead's proposal is the user's card.
     if args.first().map(String::as_str) == Some("schedule") {
         return schedule::run(&home, &args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("routine") {
+        return routine::run(&home, &args[1..]);
     }
     // A bot's seat reads and changes its own memory.
     if args.first().map(String::as_str) == Some("memory") {

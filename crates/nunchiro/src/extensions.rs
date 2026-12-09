@@ -8,7 +8,7 @@ use nunchiro_core::{
 };
 use std::path::Path;
 
-const USAGE: &str = "usage: nunchiro extensions list [--json] | show <id> [<path>] | new <name> --about \"<one line>\" [--hook] | on <id> [--yes] | off <id> | mcp | mcp add <name> [--project <dir>] -- <command> [<arg>...] | mcp remove <name>";
+const USAGE: &str = "usage: nunchiro extensions list [--json] | show <id> [<path>] | new <name> --about \"<one line>\" [--hook] | on <id> [--yes] | off <id> | mcp | mcp add <name> [--project <dir> | --home-only] -- <command> [<arg>...] | mcp remove <name>";
 
 /// Nunchiro's own two switches (stored in settings.json, not in the `extensions.enabled` list).
 const HOOKS: &str = "nunchiro-hooks";
@@ -261,25 +261,31 @@ fn mcp_line(s: &nunchiro_core::extensions::McpServer) -> String {
     } else {
         ""
     };
+    let scope = if s.home_only {
+        "Home only"
+    } else {
+        s.project.as_deref().unwrap_or("all projects")
+    };
     format!(
         "{}\t{}\t{}{changed}",
         marked(&s.name, &[]),
-        marked(s.project.as_deref().unwrap_or("all projects"), &[]),
+        marked(scope, &[]),
         marked(&s.command.join(" "), &[])
     )
 }
 
-/// `mcp`, `mcp add <name> [--project <dir>] -- <command>...` or `mcp remove <name>`; a relative project is from here.
+/// `mcp`, `mcp add <name> [--project <dir> | --home-only] -- <command>...` or `mcp remove <name>`; a relative project is from here.
 fn mcp_request(words: &[&str]) -> Result<Request, String> {
-    let (name, project, command) = match words {
+    let (name, project, home_only, command) = match words {
         [] => return Ok(Request::ExtensionsList),
         ["remove", name] => {
             return Ok(Request::ExtensionsMcpRemove {
                 name: name.to_string(),
             });
         }
-        ["add", name, "--", command @ ..] => (name, None, command),
-        ["add", name, "--project", dir, "--", command @ ..] => (name, Some(*dir), command),
+        ["add", name, "--", command @ ..] => (name, None, false, command),
+        ["add", name, "--home-only", "--", command @ ..] => (name, None, true, command),
+        ["add", name, "--project", dir, "--", command @ ..] => (name, Some(*dir), false, command),
         _ => return Err(USAGE.into()),
     };
     if command.is_empty() {
@@ -293,6 +299,7 @@ fn mcp_request(words: &[&str]) -> Result<Request, String> {
         name: name.to_string(),
         command: command.iter().map(|w| w.to_string()).collect(),
         project,
+        home_only,
     })
 }
 
@@ -429,6 +436,7 @@ mod tests {
             env: vec![],
             changed: true,
             project: Some("/w\r\u{1b}[1A".into()),
+            home_only: false,
         };
         let line = mcp_line(&s);
         assert!(
@@ -446,6 +454,11 @@ mod tests {
             ..s
         };
         assert_eq!(mcp_line(&plain), "x\tall projects\tdb-mcp");
+        let home_only = McpServer {
+            home_only: true,
+            ..plain
+        };
+        assert_eq!(mcp_line(&home_only), "x\tHome only\tdb-mcp");
     }
 
     #[test]
@@ -464,6 +477,22 @@ mod tests {
         assert_eq!(
             req(&["add", "db", "--project", d, "--", "db-mcp"]),
             serde_json::json!({"op": "extensions_mcp_add", "name": "db", "command": ["db-mcp"], "project": d})
+        );
+        assert_eq!(
+            req(&["add", "mail", "--home-only", "--", "mail-mcp"]),
+            serde_json::json!({"op": "extensions_mcp_add", "name": "mail", "command": ["mail-mcp"], "home_only": true})
+        );
+        assert!(
+            mcp_request(&[
+                "add",
+                "mail",
+                "--home-only",
+                "--project",
+                d,
+                "--",
+                "mail-mcp"
+            ])
+            .is_err()
         );
         assert_eq!(
             req(&["remove", "db"]),

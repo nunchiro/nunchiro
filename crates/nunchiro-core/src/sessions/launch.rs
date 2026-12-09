@@ -500,30 +500,17 @@ impl Launch {
                 ));
             }
             self.approved_args = approved;
-            let user_home = std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_default();
-            let user = crate::extensions::agent_servers(&user_home)
-                .0
-                .into_iter()
-                .filter(|s| s.agent == "claude")
-                .map(|s| s.name)
-                .chain(crate::extensions::sealed_names(&self.home)) // owner R2: not loaded, denied too
-                .collect();
-            let servers = crate::home_lock::deny_servers(
-                user,
-                crate::extensions::claude_connectors(&user_home),
-            );
-            let stored = self.settings.features.get(crate::home_lock::MODE_KEY);
-            let mode = match side {
-                true => crate::home_lock::Mode::Ask, // its plan mode stays
-                false => crate::home_lock::effective(crate::home_lock::mode(stored), self.owner),
-            };
             let off = self
                 .settings
                 .features
                 .get(crate::home_lock::CONNECTORS_OFF_KEY)
                 .is_some_and(|v| !v.is_null() && v != &serde_json::Value::Bool(false)); // fail closed
+            let servers = home_deny_servers(&self.home, off);
+            let stored = self.settings.features.get(crate::home_lock::MODE_KEY);
+            let mode = match side {
+                true => crate::home_lock::Mode::Ask, // its plan mode stays
+                false => crate::home_lock::effective(crate::home_lock::mode(stored), self.owner),
+            };
             let args = crate::home_lock::args(mode, &servers, off);
             self.permission = if side { args[2..].to_vec() } else { args };
             self.home_mode = Some(mode);
@@ -879,4 +866,25 @@ fn bypasses(key: &str, value: &toml::Value) -> bool {
         toml::Value::Table(table) => table.iter().any(|(k, v)| bypasses(k, v)),
         _ => false,
     }
+}
+
+/// MCP server names denied on a locked Home seat: Claude's own servers, non-mail/calendar connectors, and
+/// non-`home_only` own servers (plus `home_only` own servers when connectors are turned off).
+fn home_deny_servers(home: &Path, connectors_off: bool) -> Vec<String> {
+    let user_home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    let sealed = if connectors_off {
+        crate::extensions::sealed_names(home)
+    } else {
+        crate::extensions::sealed_non_home_only_names(home)
+    };
+    let user = crate::extensions::agent_servers(&user_home)
+        .0
+        .into_iter()
+        .filter(|s| s.agent == "claude")
+        .map(|s| s.name)
+        .chain(sealed)
+        .collect();
+    crate::home_lock::deny_servers(user, crate::extensions::claude_connectors(&user_home))
 }

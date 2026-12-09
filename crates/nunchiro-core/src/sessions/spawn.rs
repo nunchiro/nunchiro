@@ -76,6 +76,40 @@ impl Sessions {
             || ledger.seats_read_only(prior);
         ledger.reseat(prior, id, read_only)
     }
+    fn claude_ext_flags(
+        &self,
+        locked: bool,
+        no_mcp: bool,
+        permission: &[String],
+        project: &Path,
+        cwd: &Path,
+    ) -> Result<Vec<std::ffi::OsString>, String> {
+        let connectors_off = no_mcp || permission.iter().any(|a| a == "--strict-mcp-config");
+        extension_flags(
+            &self.home,
+            &self.settings,
+            AgentKind::Claude,
+            locked,
+            connectors_off,
+            project,
+            cwd,
+        )
+    }
+    fn codex_ext_flags(
+        &self,
+        project: &Path,
+        cwd: &Path,
+    ) -> Result<Vec<std::ffi::OsString>, String> {
+        extension_flags(
+            &self.home,
+            &self.settings,
+            AgentKind::Codex,
+            false,
+            false,
+            project,
+            cwd,
+        )
+    }
     #[allow(clippy::too_many_arguments)]
     pub(super) fn spawn(
         &mut self,
@@ -278,13 +312,13 @@ impl Sessions {
                     cmd.args(["--effort", effort]);
                 }
                 cmd.args(permission); // ticket 362
-                cmd.args(extension_flags(
-                    &self.home,
-                    &self.settings,
-                    AgentKind::Claude,
+                cmd.args(self.claude_ext_flags(
                     home_mode.is_some(),
+                    no_mcp,
+                    permission,
                     project,
-                )?); // ticket 276
+                    cwd,
+                )?);
             }
             AgentKind::Codex => {
                 // Ticket 692 r2 (security): a later `-c` wins in Codex, so an approved or typed argument that names the
@@ -312,13 +346,7 @@ impl Sessions {
                 cmd.args(approved); // ticket 358: the same
                 // V2.5-31: Codex has no plugin folder; the pointer to the guide rides on this launch only (a global option, so before `resume`).
                 // Ticket 276: so do Nunchiro's own MCP servers.
-                cmd.args(extension_flags(
-                    &self.home,
-                    &self.settings,
-                    AgentKind::Codex,
-                    false,
-                    project,
-                )?);
+                cmd.args(self.codex_ext_flags(project, cwd)?);
                 if let Some(resume) = &start.resume {
                     cmd.args(["resume", resume]);
                 }
@@ -1117,14 +1145,17 @@ fn folder_permissions(folder: &Path) -> Option<serde_json::Value> {
 /// skill alone, a custom folder stays off until switched on). Everything points into Nunchiro's own data folder:
 /// nothing here writes the agents' home folders. Ticket 362's `agent_permission::claude_limits` is the one read of them,
 /// of Claude's settings files only, read-only.
-/// `locked` (ticket 1002, owner R2): a Home seat lock gets the shipped skill only: no custom plugin folder (its hooks
-/// could rewrite a call after the lock hashed it), no own MCP server and no plugin skill.
+/// `locked` (ticket 1002, owner R2): a Home seat lock gets the shipped skill and (when connectors are not off and `cwd`
+/// is in Home) verified `home_only` own MCP servers only: no custom plugin folder (its hooks could rewrite a call after
+/// the lock hashed it), no global/project own MCP server and no plugin skill.
 pub(super) fn extension_flags(
     home: &Path,
     settings: &Settings,
     kind: AgentKind,
     locked: bool,
+    connectors_off: bool,
     project: &Path,
+    cwd: &Path,
 ) -> Result<Vec<std::ffi::OsString>, String> {
     let on = crate::extensions::enabled(settings.feature(crate::extensions::ENABLED_KEY));
     let default_on = crate::extensions::default_on(&on);
@@ -1135,7 +1166,11 @@ pub(super) fn extension_flags(
                 out.push("--plugin-dir".into());
                 out.push(skill::install(home, settings.orchestration.enabled)?.into_os_string());
             }
-            if !locked {
+            if locked {
+                if !connectors_off && crate::home_lock::in_home(home, cwd) {
+                    out.extend(crate::extensions::claude_home_only_mcp_flags(home));
+                }
+            } else {
                 out.extend(crate::extensions::claude_flags(home, &on, project));
                 out.extend(crate::plugins::skills::claude_skill_flags(home));
             }

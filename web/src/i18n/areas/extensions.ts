@@ -25,8 +25,10 @@ declare module '../index' {
     'settings.extensions.mcpFor': true;
     'settings.extensions.mcpForLabel': true;
     'settings.extensions.mcpAllProjects': true;
+    'settings.extensions.mcpHomeOnly': true;
     'settings.extensions.mcpOnly': true;
     'settings.extensions.mcpAddedFor': true;
+    'settings.extensions.mcpAddedHomeOnly': true;
     'settings.extensions.widgets': true;
     'settings.extensions.widgetsNote': true;
     'settings.extensions.openLibrary': true;
@@ -68,8 +70,10 @@ export const en = {
   'settings.extensions.mcpFor': 'For',
   'settings.extensions.mcpForLabel': 'Sessions that get the server',
   'settings.extensions.mcpAllProjects': 'All projects',
+  'settings.extensions.mcpHomeOnly': 'Home only',
   'settings.extensions.mcpOnly': 'only {project}',
   'settings.extensions.mcpAddedFor': 'Added {name}. Sessions in {project} started from now on get it.',
+  'settings.extensions.mcpAddedHomeOnly': 'Added {name}. Only Home sessions started from now on get it.',
   'field.extWidgets': 'Widgets',
   'settings.extensions.widgets': 'Widgets',
   'settings.extensions.widgetsNote': 'Approval and the on/off switches stay in the Widget library.',
@@ -127,8 +131,10 @@ export const ko = {
   'settings.extensions.mcpFor': '대상',
   'settings.extensions.mcpForLabel': '서버를 받을 세션',
   'settings.extensions.mcpAllProjects': '모든 프로젝트',
+  'settings.extensions.mcpHomeOnly': '홈 전용',
   'settings.extensions.mcpOnly': '{project}만',
   'settings.extensions.mcpAddedFor': '{name}을(를) 추가했습니다. 이제부터 {project}에서 시작하는 세션이 받습니다.',
+  'settings.extensions.mcpAddedHomeOnly': '{name}을(를) 추가했습니다. 이제부터 홈에서 시작하는 세션만 받습니다.',
 };
 export const ja = {
   'settings.page.extensions': 'スキル・フック',
@@ -170,8 +176,10 @@ export const ja = {
   'settings.extensions.mcpFor': '対象',
   'settings.extensions.mcpForLabel': 'サーバーを受け取るセッション',
   'settings.extensions.mcpAllProjects': 'すべてのプロジェクト',
+  'settings.extensions.mcpHomeOnly': 'ホームのみ',
   'settings.extensions.mcpOnly': '{project} のみ',
   'settings.extensions.mcpAddedFor': '{name} を追加しました。今後 {project} で開始するセッションで使えます。',
+  'settings.extensions.mcpAddedHomeOnly': '{name} を追加しました。今後ホームで開始するセッションのみで使えます。',
 };
 export const zhHans = {
   'settings.page.extensions': '技能与钩子',
@@ -213,8 +221,10 @@ export const zhHans = {
   'settings.extensions.mcpFor': '用于',
   'settings.extensions.mcpForLabel': '获得该服务器的会话',
   'settings.extensions.mcpAllProjects': '所有项目',
+  'settings.extensions.mcpHomeOnly': '仅限主页',
   'settings.extensions.mcpOnly': '仅 {project}',
   'settings.extensions.mcpAddedFor': '已添加 {name}。从现在起在 {project} 中启动的会话会获得它。',
+  'settings.extensions.mcpAddedHomeOnly': '已添加 {name}。从现在起仅在主页中启动的会话会获得它。',
 };
 export const zhHant = {
   'settings.page.extensions': '技能與掛鉤',
@@ -256,8 +266,10 @@ export const zhHant = {
   'settings.extensions.mcpFor': '適用於',
   'settings.extensions.mcpForLabel': '取得此伺服器的工作階段',
   'settings.extensions.mcpAllProjects': '所有專案',
+  'settings.extensions.mcpHomeOnly': '僅限首頁',
   'settings.extensions.mcpOnly': '僅 {project}',
   'settings.extensions.mcpAddedFor': '已新增 {name}。從現在起在 {project} 中啟動的工作階段會取得它。',
+  'settings.extensions.mcpAddedHomeOnly': '已新增 {name}。從現在起僅在首頁中啟動的工作階段會取得它。',
 };
 export const es = {
   'settings.page.extensions': 'Skills y hooks',
@@ -299,8 +311,10 @@ export const es = {
   'settings.extensions.mcpFor': 'Para',
   'settings.extensions.mcpForLabel': 'Sesiones que reciben el servidor',
   'settings.extensions.mcpAllProjects': 'Todos los proyectos',
+  'settings.extensions.mcpHomeOnly': 'Solo en Inicio',
   'settings.extensions.mcpOnly': 'solo {project}',
   'settings.extensions.mcpAddedFor': 'Se añadió {name}. Las sesiones de {project} iniciadas a partir de ahora lo reciben.',
+  'settings.extensions.mcpAddedHomeOnly': 'Se añadió {name}. Solo las sesiones en Inicio iniciadas a partir de ahora lo reciben.',
 };
 export const fr = {
   'settings.page.extensions': 'Skills et hooks',
@@ -342,8 +356,10 @@ export const fr = {
   'settings.extensions.mcpFor': 'Pour',
   'settings.extensions.mcpForLabel': 'Sessions qui reçoivent le serveur',
   'settings.extensions.mcpAllProjects': 'Tous les projets',
+  'settings.extensions.mcpHomeOnly': 'Accueil uniquement',
   'settings.extensions.mcpOnly': 'seulement {project}',
   'settings.extensions.mcpAddedFor': '{name} ajouté. Les sessions de {project} démarrées à partir de maintenant le reçoivent.',
+  'settings.extensions.mcpAddedHomeOnly': '{name} ajouté. Seules les sessions d’Accueil démarrées à partir de maintenant le reçoivent.',
 };
 export const pt = {
   'settings.page.extensions': 'Skills e hooks',
@@ -385,6 +401,8 @@ export const pt = {
   'settings.extensions.mcpFor': 'Para',
   'settings.extensions.mcpForLabel': 'Sessões que recebem o servidor',
   'settings.extensions.mcpAllProjects': 'Todos os projetos',
+  'settings.extensions.mcpHomeOnly': 'Somente Início',
   'settings.extensions.mcpOnly': 'só {project}',
   'settings.extensions.mcpAddedFor': '{name} adicionado. As sessões em {project} iniciadas a partir de agora o recebem.',
+  'settings.extensions.mcpAddedHomeOnly': '{name} adicionado. Somente as sessões em Início iniciadas a partir de agora o recebem.',
 };

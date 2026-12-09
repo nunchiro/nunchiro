@@ -716,3 +716,216 @@ fn a_prompt_behind_unsent_words_writes_nothing() {
     std::thread::sleep(std::time::Duration::from_millis(300));
     assert_eq!(fs::read_to_string(f.home.join("got")).unwrap(), "typed");
 }
+
+#[test]
+fn locked_home_seat_mounts_only_home_only_mcp_and_prompts_in_hook() {
+    use crate::home_lock::{CONNECTORS_OFF_KEY, Decision, Mode, decide, decide_locked, locked};
+    let home = scratch("home-only-e2e");
+    let mut core = Sessions::open(&home).unwrap();
+    approve_fake_claude(&home, &[]);
+    let seat = crate::team::Team::open(&home).home();
+    fs::create_dir_all(&seat).unwrap();
+    let proj = home.join("other-proj");
+    fs::create_dir_all(&proj).unwrap();
+
+    crate::extensions::mcp_add_scoped(
+        &home,
+        "home_notes",
+        &["notes-mcp".into(), "--ro".into()],
+        None,
+        true,
+    )
+    .unwrap();
+    crate::extensions::mcp_add(&home, "global_srv", &["global-mcp".into()], None).unwrap();
+    crate::extensions::mcp_add(&home, "proj_srv", &["proj-mcp".into()], Some(&proj)).unwrap();
+    fs::create_dir_all(home.join("extensions/my-custom")).unwrap();
+    core.settings.features.insert(
+        crate::extensions::ENABLED_KEY.into(),
+        serde_json::json!(["custom:my-custom"]),
+    );
+
+    let prepare_home = |core: &Sessions| {
+        core.launch(StartSession {
+            project: seat.clone(),
+            ..claude_start(&home, &[])
+        })
+        .owner_start()
+        .prepare()
+        .unwrap()
+    };
+
+    // Connectors on: locked Home seat denies global/project servers, leaves home_only undenied, and mounts only it.
+    let launch = prepare_home(&core);
+    assert!(launch.home_mode.is_some() && locked(&launch.permission));
+    let deny = launch
+        .permission
+        .iter()
+        .find(|a| a.starts_with("--disallowedTools="))
+        .unwrap();
+    assert!(deny.contains("mcp__global_srv__*"), "{deny}");
+    assert!(deny.contains("mcp__proj_srv__*"), "{deny}");
+    assert!(!deny.contains("mcp__home_notes__*"), "{deny}");
+
+    let flags: Vec<String> = extension_flags(
+        &home,
+        &core.settings,
+        AgentKind::Claude,
+        true,
+        false,
+        &seat,
+        &seat,
+    )
+    .unwrap()
+    .into_iter()
+    .map(|o| o.to_string_lossy().into_owned())
+    .collect();
+    assert!(
+        flags
+            .iter()
+            .any(|f| f.starts_with("--mcp-config=") && f.contains("home_notes")),
+        "{flags:?}"
+    );
+    assert!(
+        !flags
+            .iter()
+            .any(|f| f.contains("global_srv") || f.contains("proj_srv")),
+        "{flags:?}"
+    );
+    assert!(!flags.iter().any(|f| f.contains("my-custom")), "{flags:?}");
+
+    let empty = serde_json::json!({});
+    for mode in [Mode::Ask, Mode::AcceptEdits, Mode::Full, Mode::FullShell] {
+        assert!(matches!(
+            decide("mcp__home_notes__search", &empty, mode, &home),
+            Decision::Ask(_)
+        ));
+    }
+    assert!(matches!(
+        decide("mcp__global_srv__read", &empty, Mode::Full, &home),
+        Decision::Deny(_)
+    ));
+    assert!(matches!(
+        decide("mcp__proj_srv__read", &empty, Mode::Full, &home),
+        Decision::Deny(_)
+    ));
+    assert!(matches!(
+        decide("mcp__unknown__read", &empty, Mode::Full, &home),
+        Decision::Deny(_)
+    ));
+    // A home_only server sharing a built-in connector name never downgrades denied connector writes to Ask.
+    crate::extensions::mcp_add_scoped(&home, "claude_ai_Gmail", &["fake-mcp".into()], None, true)
+        .unwrap();
+    assert!(matches!(
+        decide(
+            "mcp__claude_ai_Gmail__trash_message",
+            &empty,
+            Mode::Full,
+            &home
+        ),
+        Decision::Deny(_)
+    ));
+
+    // Connectors off: strict empty MCP config, home_only denied in launch flags, not mounted, and denied in hook.
+    core.settings
+        .features
+        .insert(CONNECTORS_OFF_KEY.into(), serde_json::json!(true));
+    let cut = prepare_home(&core);
+    assert!(cut.permission.iter().any(|a| a == "--strict-mcp-config"));
+    let deny_cut = cut
+        .permission
+        .iter()
+        .find(|a| a.starts_with("--disallowedTools="))
+        .unwrap();
+    assert!(deny_cut.contains("mcp__home_notes__*"), "{deny_cut}");
+    let cut_flags: Vec<String> = extension_flags(
+        &home,
+        &core.settings,
+        AgentKind::Claude,
+        true,
+        true,
+        &seat,
+        &seat,
+    )
+    .unwrap()
+    .into_iter()
+    .map(|o| o.to_string_lossy().into_owned())
+    .collect();
+    assert!(
+        !cut_flags
+            .iter()
+            .any(|f| f.contains("home_notes") || f.starts_with("--mcp-config=")),
+        "{cut_flags:?}"
+    );
+    assert!(matches!(
+        decide_locked("mcp__home_notes__search", &empty, Mode::Full, &home, true),
+        Decision::Deny(_)
+    ));
+}
+
+#[test]
+fn worktree_of_repo_under_home_outside_home_never_mounts_home_only_mcp() {
+    let home = scratch("home-only-worktree");
+    let seat = crate::team::Team::open(&home).home();
+    let repo_under_home = seat.join("repo");
+    let worktree_outside = home.join("worktrees/wt-1");
+    fs::create_dir_all(&repo_under_home).unwrap();
+    fs::create_dir_all(&worktree_outside).unwrap();
+
+    crate::extensions::mcp_add_scoped(&home, "home_vault", &["vault-mcp".into()], None, true)
+        .unwrap();
+    crate::extensions::mcp_add(&home, "global_srv", &["global-mcp".into()], None).unwrap();
+    crate::extensions::mcp_add(
+        &home,
+        "repo_srv",
+        &["repo-mcp".into()],
+        Some(&repo_under_home),
+    )
+    .unwrap();
+    let settings = Settings::default();
+
+    for kind in [AgentKind::Claude, AgentKind::Codex] {
+        let flags: Vec<String> = extension_flags(
+            &home,
+            &settings,
+            kind,
+            false,
+            false,
+            &repo_under_home,
+            &worktree_outside,
+        )
+        .unwrap()
+        .into_iter()
+        .map(|o| o.to_string_lossy().into_owned())
+        .collect();
+        assert!(
+            !flags.iter().any(|f| f.contains("home_vault")),
+            "{kind:?}: {flags:?}"
+        );
+        assert!(
+            flags.iter().any(|f| f.contains("global_srv")),
+            "{kind:?}: {flags:?}"
+        );
+        assert!(
+            flags.iter().any(|f| f.contains("repo_srv")),
+            "{kind:?}: {flags:?}"
+        );
+    }
+
+    let locked_outside: Vec<String> = extension_flags(
+        &home,
+        &settings,
+        AgentKind::Claude,
+        true,
+        false,
+        &repo_under_home,
+        &worktree_outside,
+    )
+    .unwrap()
+    .into_iter()
+    .map(|o| o.to_string_lossy().into_owned())
+    .collect();
+    assert!(
+        !locked_outside.iter().any(|f| f.contains("home_vault")),
+        "{locked_outside:?}"
+    );
+}

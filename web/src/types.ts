@@ -180,6 +180,8 @@ export interface Session {
   without_hooks?: boolean;
   /** Ticket 322: a login or logout tab the core itself started for an account; filed on Settings > Accounts, not in the tree. */
   account_tab?: boolean;
+  /** Runs with the Home seat lock (api.rs `home_lock`); absent when not locked. */
+  home_lock?: boolean;
   /** v1b-11: the folder's state when the session started (api.rs `start_commit`, diff/mod.rs `Base`); absent on old rows.
    *  Look 1117 v7 (S2-3): `not_git` is a folder under no repository: it has no checkout, so no "main" is shown for it. */
   start_commit?: { kind: 'commit' | 'no_commits' | 'not_git' };

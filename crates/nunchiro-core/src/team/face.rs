@@ -13,7 +13,7 @@ use std::{
     io::{Read, Write},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Component, Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     sync::OnceLock,
     time::{Duration, Instant},
 };
@@ -277,7 +277,7 @@ fn sbpl_quote(path: &Path) -> Result<String, String> {
 fn darwin_user_temp_dir() -> Option<PathBuf> {
     static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
     DIR.get_or_init(|| {
-        let out = Command::new("/usr/bin/getconf")
+        let out = crate::process::command("/usr/bin/getconf")
             .arg("DARWIN_USER_TEMP_DIR")
             .stdin(Stdio::null())
             .stderr(Stdio::null())
@@ -361,7 +361,7 @@ fn run_sips_sandboxed(
 ) -> Result<(), String> {
     let canon_scratch = fs::canonicalize(scratch).unwrap_or_else(|_| scratch.to_path_buf());
     let profile = sips_profile(home, &canon_scratch)?;
-    let mut cmd = Command::new("/usr/bin/sandbox-exec");
+    let mut cmd = crate::process::command("/usr/bin/sandbox-exec");
     cmd.env_clear()
         .env("TMPDIR", &canon_scratch)
         .arg("-p")

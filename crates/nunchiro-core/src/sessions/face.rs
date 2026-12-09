@@ -80,8 +80,8 @@ pub(crate) fn is_owner_face_op(request: &Request) -> bool {
         request,
         Request::BotFaceSet { .. }
             | Request::BotFaceClear { .. }
-            | Request::BotFaceUpload(_)
-            | Request::BotFaceGet(_)
+            | Request::BotFaceUpload { .. }
+            | Request::BotFaceGet { .. }
     )
 }
 

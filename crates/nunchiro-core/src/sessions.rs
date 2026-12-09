@@ -1181,7 +1181,7 @@ impl Sessions {
             Request::BotOffer { .. } => {
                 Err("a bot is offered from a bot's session; the user makes one in the Bots view".into())
             }
-            Request::BotFaceSet { .. } | Request::BotFaceClear { .. } | Request::BotFaceUpload(_) | Request::BotFaceGet(_) => Err("bot portrait operations run off the registry lock".into()),
+            Request::BotFaceSet { .. } | Request::BotFaceClear { .. } | Request::BotFaceUpload { .. } | Request::BotFaceGet { .. } => Err("bot portrait operations run off the registry lock".into()),
             Request::BotFacePropose { .. } => Err("a bot portrait is proposed from a bot's session; the owner sets one in the Bots view".into()),
             Request::TriggerPropose { .. } => schedules::trigger_from_a_lead(),
             // Ticket 1002 lane 2: the user writes their own mail; a card is the Home lead's ask, spent by its seat.

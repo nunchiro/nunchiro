@@ -1690,9 +1690,22 @@ pub enum Request {
         id: String,
     },
     /// Owner-only chunked portrait upload (<= 10 MiB). Refused to sessions, tokens, and browsers. Reply: `BotFaceUpload`.
-    BotFaceUpload(crate::team::face::UploadPiece),
+    BotFaceUpload {
+        id: String,
+        upload: String,
+        offset: u64,
+        chunk_b64: String,
+        last: bool,
+        sha256: String,
+    },
     /// Reads a verified portrait PNG as base64 (`id` or Mac-only `stage` + `sha16`). Reply: `BotFacePng`.
-    BotFaceGet(crate::team::face::GetQuery),
+    BotFaceGet {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stage: Option<String>,
+        sha16: String,
+    },
     /// A bot's seat proposes a custom portrait (local file or closed drawn words) as an owner card (`FaceOffer`).
     /// Nothing is written to `team/<bot>/face.{png,json}` before owner approval. Reply: `Ack`.
     BotFacePropose {

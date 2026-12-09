@@ -217,16 +217,31 @@ pub(crate) fn handle_request(home: &Path, request: Request) -> Response {
             clear(home, &id)?;
             Ok(Reply::BotFace { id, sidecar: None })
         }
-        Request::BotFaceUpload(piece) => {
+        Request::BotFaceUpload {
+            id,
+            upload,
+            offset,
+            chunk_b64,
+            last,
+            sha256,
+        } => {
+            let piece = UploadPiece {
+                id: id.clone(),
+                upload,
+                offset,
+                chunk_b64,
+                last,
+                sha256,
+            };
             let (received, sidecar) = upload_piece(home, &piece, crate::queue::now_ms())?;
             Ok(Reply::BotFaceUpload {
-                id: piece.id,
+                id,
                 received,
                 sidecar,
             })
         }
-        Request::BotFaceGet(query) => Ok(Reply::BotFacePng {
-            png_b64: get_png_b64(home, &query)?,
+        Request::BotFaceGet { id, stage, sha16 } => Ok(Reply::BotFacePng {
+            png_b64: get_png_b64(home, &GetQuery { id, stage, sha16 })?,
         }),
         _ => Err("not a bot portrait request".into()),
     }

@@ -377,8 +377,8 @@ pub(super) fn off_loop(request: &Request) -> bool {
             | Request::PrMerge { .. }
             | Request::PrBranch { .. }
             | Request::BotFaceSet { .. }
-            | Request::BotFaceUpload(_)
-            | Request::BotFaceGet(_)
+            | Request::BotFaceUpload { .. }
+            | Request::BotFaceGet { .. }
             | Request::BotFaceClear { .. }
     )
 }
@@ -396,8 +396,8 @@ pub(super) fn job(
             crate::plugins::handle(&home, sessions, request)
         }
         Request::BotFaceSet { .. }
-        | Request::BotFaceUpload(_)
-        | Request::BotFaceGet(_)
+        | Request::BotFaceUpload { .. }
+        | Request::BotFaceGet { .. }
         | Request::BotFaceClear { .. } => crate::team::face::handle_request(&home, request),
         _ => crate::pr::answer(&registry, request),
     }

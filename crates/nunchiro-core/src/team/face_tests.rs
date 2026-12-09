@@ -9,6 +9,7 @@ use crate::{
 use std::{
     io::{Read, Write},
     net::TcpStream,
+    process::Command,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -487,14 +488,14 @@ fn session_cannot_call_bot_face_set_directly() {
         sessions
             .handle_agent(
                 &caller,
-                Request::BotFaceUpload(UploadPiece {
+                Request::BotFaceUpload {
                     id: bot_id.clone(),
                     upload: "upload-12345678".into(),
                     offset: 0,
                     chunk_b64: String::new(),
                     last: true,
                     sha256: "0".repeat(64),
-                }),
+                },
             )
             .is_err()
     );
@@ -502,11 +503,11 @@ fn session_cannot_call_bot_face_set_directly() {
         sessions
             .handle_agent(
                 &caller,
-                Request::BotFaceGet(GetQuery {
+                Request::BotFaceGet {
                     id: Some(bot_id.clone()),
                     stage: None,
                     sha16: "0".repeat(16),
-                }),
+                },
             )
             .is_err()
     );

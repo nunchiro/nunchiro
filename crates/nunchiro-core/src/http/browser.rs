@@ -562,7 +562,7 @@ pub(crate) fn request_allowed(request: &Request) -> bool {
         | ChatPage { .. }
         | Answer { .. }
         | SendText { .. } => true,
-        BotFaceGet(q) if q.id.is_some() && q.stage.is_none() => true,
+        BotFaceGet { id, stage, .. } if id.is_some() && stage.is_none() => true,
         // Refused in the first cut; starting sessions is a later ticket that widens this on purpose.
         RemoteService { .. }
         | Remote { .. }
@@ -747,7 +747,7 @@ pub(crate) fn request_allowed(request: &Request) -> bool {
         | ScheduleRunNow { .. } // ticket 993
         | SchedulePause { .. } | SchedulePrecheck { .. } // ORCH-2 U4: the precheck too
         | SchedulePropose { .. } | ScheduleChange { .. }
-        | BotOffer { .. } | BotFaceSet { .. } | BotFaceClear { .. } | BotFaceUpload(_) | BotFaceGet(_) | BotFacePropose { .. } // Mac window or bot seat only
+        | BotOffer { .. } | BotFaceSet { .. } | BotFaceClear { .. } | BotFaceUpload { .. } | BotFaceGet { .. } | BotFacePropose { .. } // Mac window or bot seat only
         | TriggerPropose { .. } | BotMemory { .. } // a lead/bot seat only
         | OutboxStage { .. } | OutboxSpend { .. } // ticket 1002
         | SessionTidy { .. } => false, // ticket 1113: local lead CLI only

@@ -335,7 +335,7 @@ registerSettingsSection({
   fields: [
     { key: 'browserProfiles', at: '[data-setting="browserProfiles"]' },
     { key: 'browserAgentDefault', at: '[data-setting="browserAgentDefault"]' },
-    { key: 'browserBotProfiles', at: '[data-setting="browserBotProfiles"]' },
+    { key: 'browserBotProfiles', at: '#h-bot-profiles' },
   ],
   render: ({ core, t }) => <Profiles core={core} t={t} />,
 });

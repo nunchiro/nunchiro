@@ -6,7 +6,7 @@ pub mod refusal;
 pub use refusal::RefusalCode;
 mod reply;
 pub use reply::{Breakdown, BreakdownRow, OrchestrationPatch, OrchestrationSettings};
-pub use reply::{Reply, Response};
+pub use reply::{Envelope, Reply, Response};
 mod worktree; // the worktree list's reply-only types, moved out for the 2,000-line limit
 pub use worktree::{BranchRef, Worktree, WorktreeCleaned, WorktreeFacts, WorktreeLoss};
 // The published wire schema, written by a test (docs/api.md).
@@ -1737,6 +1737,22 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         extra: Option<String>,
     },
+    /// Lists the shipped declarative starter templates (read-only).
+    BotTemplates,
+    /// Stages a declarative bot template install card (`item: None`) or applies checked parts on an approved card
+    /// (`item: Some(id)`, `confirmed: true`). Mac-only, card-only; sessions may stage cards but never apply them.
+    BotTemplateInstall {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        place: Option<PathBuf>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        item: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parts: Option<Vec<String>>,
+        #[serde(default)]
+        confirmed: bool,
+    },
     /// A bot's seat reads or changes its own memory (`nunchiro memory`): `operation` is `add` (`text` one fact;
     /// `topic` a topic file; `user` the shared USER.md; `from_user` the user said it), `forget` (`text`: words of the
     /// line) or `read` (`topic`, or the index). Nunchiro adds the date and the source; once the seat read outside
@@ -1981,11 +1997,4 @@ pub enum Request {
         #[serde(default)]
         project: Option<PathBuf>,
     },
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct Envelope {
-    pub token: String,
-    pub request: Request,
 }

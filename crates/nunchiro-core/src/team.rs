@@ -558,6 +558,7 @@ impl Team {
         }
         self.write(all.clone())?;
         face::remove_in_team_dir(&self.dir, id);
+        reach::remove_artifacts(&self.dir, id);
         Ok(all)
     }
 
@@ -687,6 +688,12 @@ impl Team {
         let prompt = match loops {
             block if block.is_empty() => prompt,
             block => format!("{prompt}\n\n{block}"),
+        };
+        let bs = bot_skills::quote_brief(&self.dir, &mate.id);
+        let prompt = if bs.is_empty() {
+            prompt
+        } else {
+            format!("{prompt}\n\n{bs}")
         };
         Ok((mate, project, prompt, over))
     }
@@ -1260,6 +1267,7 @@ pub(crate) fn open_seat(
     };
     // A session starts now (an open seat that took the task returned above): a plugin's check, off the lock, before
     // anything is prepared.
+    let launch = reach::apply_to_launch(&home, &mate.id, launch)?;
     if let Some(asker) = asker {
         crate::plugins::check_start(&home, asker, &start)?;
     }
@@ -1715,8 +1723,10 @@ pub fn window(
     }
 }
 
+pub mod bot_skills;
 mod bots;
 pub mod face;
+pub mod reach;
 pub use face::{FaceSidecar, FaceSource};
 mod briefed;
 mod handover;

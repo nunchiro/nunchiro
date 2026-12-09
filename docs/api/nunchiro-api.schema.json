@@ -4704,6 +4704,88 @@
       ],
       "type": "string"
     },
+    "InstallDetails": {
+      "description": "Structured consent payload shown verbatim in the expandable \"Inspect details\" section.",
+      "properties": {
+        "routines": {
+          "items": {
+            "$ref": "#/$defs/RoutinePreview"
+          },
+          "type": "array"
+        },
+        "seat": {
+          "$ref": "#/$defs/SeatHint",
+          "default": "none"
+        },
+        "skills": {
+          "items": {
+            "$ref": "#/$defs/SkillPreview"
+          },
+          "type": "array"
+        },
+        "soul": {
+          "type": "string"
+        },
+        "triggers": {
+          "items": {
+            "$ref": "#/$defs/TriggerPreview"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "InstallPart": {
+      "description": "One selectable row on the owner Install sheet and Install card.",
+      "properties": {
+        "checked": {
+          "description": "Current selection state shown on the Install card.",
+          "type": "boolean"
+        },
+        "default_on": {
+          "description": "Routines and triggers default to false; bot and skills default to true.",
+          "type": "boolean"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/InstallPartKind"
+        },
+        "label": {
+          "type": "string"
+        },
+        "precheck": {
+          "description": "Exact verbatim precheck command for built-in catalog routines, if declared.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "label",
+        "detail",
+        "default_on",
+        "checked"
+      ],
+      "type": "object"
+    },
+    "InstallPartKind": {
+      "enum": [
+        "bot",
+        "routine",
+        "trigger",
+        "skill",
+        "need"
+      ],
+      "type": "string"
+    },
     "Issue": {
       "description": "One row of the Issues tab.",
       "properties": {
@@ -8174,6 +8256,75 @@
             "hunks"
           ],
           "type": "object"
+        },
+        {
+          "description": "Declarative bot template install card: nothing is written before the owner answers Yes on this Mac card.",
+          "properties": {
+            "details": {
+              "$ref": "#/$defs/InstallDetails",
+              "default": {
+                "seat": "none"
+              }
+            },
+            "group": {
+              "$ref": "#/$defs/TemplateGroup"
+            },
+            "hash": {
+              "type": "string"
+            },
+            "job": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "parts": {
+              "items": {
+                "$ref": "#/$defs/InstallPart"
+              },
+              "type": "array"
+            },
+            "place": {
+              "type": "string"
+            },
+            "reach": {
+              "$ref": "#/$defs/Reach"
+            },
+            "source_dir": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "staged_by_label": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "staged_by_owner": {
+              "default": false,
+              "type": "boolean"
+            },
+            "type": {
+              "const": "install",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "key",
+            "name",
+            "job",
+            "group",
+            "place",
+            "hash",
+            "reach"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -9496,6 +9647,24 @@
         "web",
         "hands"
       ],
+      "type": "object"
+    },
+    "ReachSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "hands": {
+          "default": false,
+          "type": "boolean"
+        },
+        "private": {
+          "default": false,
+          "type": "boolean"
+        },
+        "web": {
+          "$ref": "#/$defs/WebSpec",
+          "default": "none"
+        }
+      },
       "type": "object"
     },
     "Receipt": {
@@ -12326,6 +12495,57 @@
           "required": [
             "type",
             "png_b64"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Shipped declarative starter templates (`Request::BotTemplates`).",
+          "properties": {
+            "templates": {
+              "items": {
+                "$ref": "#/$defs/TemplateInfo"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "bot_templates",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "templates"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Result of staging or applying a declarative template install card (`Request::BotTemplateInstall`).",
+          "properties": {
+            "bot_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "hash": {
+              "type": "string"
+            },
+            "installed": {
+              "type": "boolean"
+            },
+            "item": {
+              "type": "string"
+            },
+            "type": {
+              "const": "bot_template_install",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "item",
+            "hash",
+            "installed"
           ],
           "type": "object"
         },
@@ -17685,6 +17905,65 @@
           "x-stability": "window"
         },
         {
+          "description": "Lists the shipped declarative starter templates (read-only).",
+          "properties": {
+            "op": {
+              "const": "bot_templates",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "Stages a declarative bot template install card (`item: None`) or applies checked parts on an approved card\n(`item: Some(id)`, `confirmed: true`). Mac-only, card-only; sessions may stage cards but never apply them.",
+          "properties": {
+            "confirmed": {
+              "default": false,
+              "type": "boolean"
+            },
+            "item": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "bot_template_install",
+              "type": "string"
+            },
+            "parts": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "place": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "target": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
           "description": "A bot's seat reads or changes its own memory (`nunchiro memory`): `operation` is `add` (`text` one fact;\n`topic` a topic file; `user` the shared USER.md; `from_user` the user said it), `forget` (`text`: words of the\nline) or `read` (`topic`, or the index). Nunchiro adds the date and the source; once the seat read outside\ncontent (mail, web, another MCP server) an add waits as a proposal. Refused to every caller that is no bot's\nseat. Reply: `Text`.",
           "properties": {
             "from_user": {
@@ -18914,6 +19193,32 @@
         }
       ]
     },
+    "RoutinePreview": {
+      "description": "Full routine details surfaced in the expandable inspect section of InstallSheet and InstallCard.",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "precheck": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "task": {
+          "type": "string"
+        },
+        "when": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "when",
+        "task"
+      ],
+      "type": "object"
+    },
     "RoutineStateSummary": {
       "additionalProperties": false,
       "description": "Compact runtime status summary returned by RPCs.",
@@ -19351,6 +19656,14 @@
         "status"
       ],
       "type": "object"
+    },
+    "SeatHint": {
+      "enum": [
+        "none",
+        "chief",
+        "lead"
+      ],
+      "type": "string"
     },
     "See": {
       "description": "One thing the owner will see when the work is done.",
@@ -20246,6 +20559,22 @@
       ],
       "type": "object"
     },
+    "SkillPreview": {
+      "description": "Full skill content preview surfaced in the expandable inspect section of InstallSheet and InstallCard.",
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "content"
+      ],
+      "type": "object"
+    },
     "SkillText": {
       "properties": {
         "name": {
@@ -20896,6 +21225,68 @@
       ],
       "type": "object"
     },
+    "TemplateGroup": {
+      "enum": [
+        "meta",
+        "coding",
+        "daily",
+        "research"
+      ],
+      "type": "string"
+    },
+    "TemplateInfo": {
+      "description": "Catalog summary returned to the window gallery and `nunchiro bot templates`.",
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "details": {
+          "$ref": "#/$defs/InstallDetails",
+          "default": {
+            "seat": "none"
+          }
+        },
+        "group": {
+          "$ref": "#/$defs/TemplateGroup"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "job": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "parts": {
+          "items": {
+            "$ref": "#/$defs/InstallPart"
+          },
+          "type": "array"
+        },
+        "reach": {
+          "$ref": "#/$defs/ReachSpec"
+        },
+        "seat": {
+          "$ref": "#/$defs/SeatHint"
+        }
+      },
+      "required": [
+        "key",
+        "group",
+        "name",
+        "job",
+        "description",
+        "seat",
+        "reach",
+        "hash",
+        "parts"
+      ],
+      "type": "object"
+    },
     "Theme": {
       "properties": {
         "colors": {
@@ -21446,6 +21837,55 @@
           "type": "string"
         }
       ]
+    },
+    "TriggerPreview": {
+      "description": "Full trigger details surfaced in the expandable inspect section of InstallSheet and InstallCard.",
+      "properties": {
+        "event": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GithubEvent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "on": {
+          "$ref": "#/$defs/TriggerSourceSpec"
+        },
+        "repo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "task": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "on",
+        "task"
+      ],
+      "type": "object"
+    },
+    "TriggerSourceSpec": {
+      "enum": [
+        "cli",
+        "github"
+      ],
+      "type": "string"
     },
     "Turn": {
       "description": "The three flags are the scorecard's words: a prompt sent, an answer read, the turn's end seen.",
@@ -22445,6 +22885,14 @@
           "type": "object"
         }
       ]
+    },
+    "WebSpec": {
+      "enum": [
+        "none",
+        "sealed",
+        "named"
+      ],
+      "type": "string"
     },
     "When": {
       "additionalProperties": false,

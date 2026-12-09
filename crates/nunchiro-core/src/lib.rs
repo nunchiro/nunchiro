@@ -65,6 +65,7 @@ mod store;
 pub use store::{TOKEN_VERSION as STORE_TOKEN_VERSION, VERSION as STORE_VERSION};
 pub mod project_notes; // lead structure F5
 pub mod team; // owner 2026-11-16: teammates
+pub mod templates;
 pub mod tokens; // ticket 573
 pub mod waiting;
 // v1b-02

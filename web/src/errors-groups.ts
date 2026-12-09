@@ -40,7 +40,7 @@ export const GROUPS: Record<string, string[]> = {
     'that library is not pinned', 'remote decision not found', 'retry needs a listed machine alias', 'unknown clone', 'no such schedule', 'session has no log', 'unknown group {}', 'token not found', 'decision not found',
     'message not found in this room', 'ask not found in this room', 'send not found', 'send is not queued', 'worktree not managed or outside grants', 'worktree not managed',
     "plugin {} has no panel, command or check {}", "plugin {} has no setting {}", "plugin {} has no command {}", "no run of {} to read", "no plugin {}", // plugins.rs: a plugin or part that left since the window read the list
-    "no trigger {}", // schedule/triggers.rs: Pause on a trigger's card after the trigger was removed
+    "no trigger {}", "install card is no longer waiting", // schedule/triggers.rs: Pause on a trigger's card after the trigger was removed
   ],
   'err.h.fileBad': [
     '{}: not a regular file', 'the outward hook could not be written', // events.rs: a journal day file; sessions/spawn.rs: Codex's hooks file has no hook list
@@ -73,7 +73,9 @@ export const GROUPS: Record<string, string[]> = {
     "plugin {}: {}", "missing plugin.toml", "plugin.toml is not UTF-8", "plugin.toml is too large", "plugin.toml id \"{}\" is not its folder's name \"{}\"", "plugin.toml needs a {}", "plugin.toml text has a hidden, control or bidi character", "a plugin has at most {} panels and commands", "two panels or commands are named \"{}\"", "setting key \"{}\" is invalid or repeated", "choice setting {} needs choices", "setting {} default: {}", // plugins.rs, approval/mod.rs: a plugin folder Settings > Plugins lists with its fault
     "a plugin has at most {} shortcuts and {} status items", "shortcut {}: no command \"{}\"", "shortcut \"{}\" is invalid or repeated: use modifiers with Meta among them, then one key, as Meta+Shift+KeyH", "status item \"{}\" is invalid or repeated", "status item {}: its text is 1 to 24 plain characters", "status item {}: no command \"{}\"", // plugins.rs: a plugin's [[keybinding]] and [[status]]
     "skill {}: SKILL.md is over 64 KB", "skill {}: SKILL.md has a hidden or bidi character the review would not show", "skill {}: SKILL.md has a tab or control character; only plain lines and spaces", "skill {}: SKILL.md has a !`command`, which Claude runs when the skill loads; a plugin skill is text only", "skill {}: its SKILL.md name is not the folder's name", "skill {}: SKILL.md frontmatter has \"{}\"; only name and description, since keys such as hooks or allowed-tools run commands", "skill {}: SKILL.md frontmatter needs its name", "skill {}: no {}", "skill {}: SKILL.md is not UTF-8", "skill \"{}\" is invalid or repeated, or past {} skills", // plugins/skills.rs, plugins.rs: a plugin skill the Plugins page cannot approve
-    "a link or a file is in the way at plugins/{}: move it away first", // plugins_online.rs: Browse plugins > Install
+    "a link or a file is in the way at plugins/{}: move it away first", "skill folder is a symlink or file", // plugins_online.rs: Browse plugins > Install
+    "skill folder unreadable: {}", "skill file unreadable: {}", "existing skill file is unsafe or oversized", "existing skill file unreadable: {}", // team/bot_skills.rs: bot-scoped skill I/O
+    "unsupported bot reach version: {}", "bot reach folder is a symlink or file: {}", "bot reach folder unreadable: {}", "bot reach folder unsafe: {}", "bot reach sidecar is a symlink or non-regular file", "bot reach sidecar unreadable: {}", "bot reach sidecar exceeds size limit", "bot reach sidecar invalid: {}", // team/reach.rs: bot reach sidecar I/O
   ],
   'err.h.limit': [
     'this command is too large to ask the user about', // acp/client.rs: an ACP agent's terminal command too large for the ask card
@@ -88,6 +90,7 @@ export const GROUPS: Record<string, string[]> = {
     '{} already has {} running sessions in this project; stop one first', 'too many terminals', 'too many requests wait for this machine', 'pin_full: this room has {} pins; unpin one first',
     '{}: at most {} files and {} folders per project', // ticket 1002 (Home chief of staff, Outbox), worktree sharing; nightly 11-21
     "output over {} characters; nothing put in the message box", // plugins.rs: a plugin command's output for the composer
+    "too many pending template install cards for this place; answer existing cards first", "too many scheduled runs (limit {})", "too many triggers (limit {})", // templates: install caps
   ],
   'err.h.value': [
     "Codex arguments cannot set hooks; Nunchiro's outward-action check runs as a Codex hook. Keep your own hooks in Codex's config", // sessions/spawn.rs
@@ -111,7 +114,7 @@ export const GROUPS: Record<string, string[]> = {
     "fast mode runs on Opus 5.5 or Fable 5.2; pick one of them first", // sessions/claude_modes.rs (fast mode, ultracode, restart); nightly 11-21
     'project: a full folder path', 'a server named {} is already added for {}; remove it first or pick another name', // extensions.rs: an MCP server added for one project
     "not a \"{}\" value", // plugins.rs: a plugin setting's value
-    "the repository is owner/name", "a labeled trigger needs the label", // schedule/triggers.rs: Add trigger, if the core's check is stricter than the form's
+    "the repository is owner/name", "a labeled trigger needs the label", "template reach refused: {}", "routines require the bot part to be checked or already installed", "routines require an installed bot", "skills require the bot part to be checked or already installed", "skills require an installed bot", "template bot.seat chief is only allowed in Home", "connect a GitHub origin remote before installing a GitHub trigger", // schedule/triggers.rs: Add trigger, if the core's check is stricter than the form's
   ],
   'err.h.notFor': [
     'not a repository of a PR an agent created or you watch', 'no project here has this GitLab project as its origin', "no config folder for the agent's own account", 'only Claude and Codex have a command to approve', 'this service has no sign-in command', 'this service has no sign-out command', 'merge is only for a PR an agent made or you pinned', 'a shell session has no model picker', "an ACP agent has no model picker here", "an ACP agent's effort is set in the agent",
@@ -165,7 +168,7 @@ export const GROUPS: Record<string, string[]> = {
     "Codex was not asked whether it runs Nunchiro's outward-action check before this restart; switch again", "this Codex start changed after Codex was asked whether it runs Nunchiro's outward-action check, or it was never asked; start it again", // sessions/claude_modes.rs, sessions/spawn.rs: a Codex start or switch whose hook answer is stale
     "{} has another leader or none now: the goal was not sent", // sessions.rs: the goal card (Home view)
     "task {} is closed; nothing is kept from a closed task", "this task has no merge card: a lesson is kept from its card", "task {} is closed; there is nothing to merge", // ledger.rs, notes.rs, roles.rs, sessions.rs: merge card, role card, Settings > Notes, way menu (ticket 991)
-    'account folder changed during the remove; nothing was removed', 'could not save the library: its stored file was removed meanwhile', 'card changed', 'fork message changed; select it again', 'chat changed while reading', 'transcript identity changed during read', 'the agent command changed since this start was prepared; start it again',
+    'account folder changed during the remove; nothing was removed', 'could not save the library: its stored file was removed meanwhile', 'card changed', 'template changed after this card was shown; stage a new install card', 'git origin remote changed after this card was shown; stage a new install card', 'fork message changed; select it again', 'chat changed while reading', 'transcript identity changed during read', 'the agent command changed since this start was prepared; start it again',
     'the branch changed while the worktree was made; try again', 'the worktree folder is there again; nothing was removed', 'handoff target changed; try again', 'this card offers another fix', 'act grant changed before the send; nothing sent', 'widget changed since the confirm; nothing sent (review {} again)',
     'setup script changed since it was shown; review it again', // ticket 259
     'it is already sending: only Undo answers it now', // ticket 1002 (Home chief of staff, Outbox), worktree sharing; nightly 11-21

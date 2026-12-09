@@ -51,7 +51,7 @@ const KEY: &str = "schedule.key";
 const LABEL_MAX: usize = 80;
 const TASK_MAX: usize = 4000;
 const FILE_MAX: u64 = 1 << 20;
-const MAX_ENTRIES: usize = 100;
+pub(crate) const MAX_ENTRIES: usize = 100;
 #[cfg(test)]
 const DAY_MS: u64 = 86_400_000;
 /// Ticket 1002: a run missed by more than this (the Mac slept, no core ran) is skipped, not caught up.
@@ -670,7 +670,7 @@ impl Schedules {
     }
     /// `add_on`, switched off from the start when `paused` (ticket 1002: the brief presets), in the same one write.
     #[allow(clippy::too_many_arguments)]
-    fn add_as(
+    pub(crate) fn add_as(
         &mut self,
         run: Run,
         when: When,
@@ -984,7 +984,7 @@ pub(crate) fn restore(home: &Path, bytes: &[u8]) -> Result<usize, String> {
 
 /// SF-8: a stored precheck is one command line the owner can read as it runs: not empty, at most `PRECHECK_MAX`
 /// characters, and no character a screen does not show as itself (a control, a bidi override, a hidden one).
-fn check_precheck(command: &str) -> Result<(), String> {
+pub(crate) fn check_precheck(command: &str) -> Result<(), String> {
     if command.is_empty()
         || command.chars().count() > PRECHECK_MAX
         || command

@@ -144,6 +144,9 @@ fn single_word_publishes(norm: &str, command: &str) -> bool {
 /// `public` in any spelling (`--public=true`), a visibility change, or `private=false`. Only a plain
 /// `<packager> publish --dry-run` is let through (`dry_run`).
 fn publishes(command: &str) -> bool {
+    if pure_cat_heredoc_write(command) {
+        return false;
+    }
     match quiet_statements(command) {
         Some((stmts, per_statement)) => {
             let joined = stmts.join(" ; ");
@@ -254,6 +257,60 @@ fn tokenize_statements(command: &str) -> Option<(Vec<Vec<Vec<String>>>, bool)> {
     Some((statements, has_pipe))
 }
 
+/// A strictly single-command, single-quoted `cat` heredoc writing literal text to a plain local file path
+/// (`cat <<'DELIM' > path`, `cat <<'DELIM' >> path`, or with the redirect first) and nothing after `DELIM`.
+/// Single quotes disable shell expansion in the body, so this writes a file like `Write`/`Edit` without running
+/// anything. Any pipe, chaining, command substitution, unquoted delimiter, `/dev/*` or `.git/hooks` target, or
+/// trailing command returns `false` so the caller falls back to full-text scanning (fail closed).
+fn pure_cat_heredoc_write(command: &str) -> bool {
+    if command.contains('\r') {
+        return false;
+    }
+    let Some((header, rest)) = command.split_once('\n') else {
+        return false;
+    };
+    if header.chars().any(|c| "$`;|&(){}#\\\"".contains(c)) {
+        return false;
+    }
+    let tokens: Vec<&str> = header
+        .split([' ', '\t'])
+        .filter(|t| !t.is_empty())
+        .collect();
+    let (heredoc, path) = match tokens.as_slice() {
+        ["cat", h, ">" | ">>", p] | ["cat", ">" | ">>", p, h] => (*h, *p),
+        _ => return false,
+    };
+    let Some(delim) = heredoc
+        .strip_prefix("<<'")
+        .and_then(|s| s.strip_suffix('\''))
+    else {
+        return false;
+    };
+    if delim.is_empty()
+        || !delim
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+    {
+        return false;
+    }
+    let lower_path = path.to_ascii_lowercase();
+    if path.is_empty()
+        || path.starts_with('-')
+        || lower_path.starts_with("/dev/")
+        || lower_path.contains(".git/hooks")
+        || !path
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/._-@+".contains(c))
+    {
+        return false;
+    }
+    let mut lines = rest.lines();
+    let Some(_) = lines.find(|line| *line == delim) else {
+        return false;
+    };
+    lines.all(|line| line.trim().is_empty())
+}
+
 const SHELL_RESERVED: &[&str] = &[
     "if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac",
     "select", "repeat", "coproc", "alias",
@@ -272,23 +329,31 @@ fn git_grep_runs_pager(arg: &str) -> bool {
 /// or a quieted command feeds a pipeline whose downstream stage is not a known read-only sink.
 fn quiet_statements(command: &str) -> Option<(Vec<String>, bool)> {
     let (statements, has_pipe) = tokenize_statements(command)?;
-    let mut has_reserved = false;
+    let has_reserved = statements.iter().flatten().any(|seg| {
+        seg.first()
+            .is_some_and(|head| SHELL_RESERVED.contains(&head.as_str()))
+            || seg
+                .iter()
+                .any(|x| has_word(&x.to_ascii_lowercase(), "alias"))
+    });
     let mut out_stmts = Vec::with_capacity(statements.len());
     for stmt in statements {
+        // A trailing or leading empty pipe segment (e.g. `echo create |\nxargs gh release`) means the pipeline
+        // continues across a newline or is malformed; fail closed to full-text scanning.
+        if stmt.len() > 1 && stmt.iter().any(Vec::is_empty) {
+            return None;
+        }
         let non_empty: Vec<&Vec<String>> = stmt.iter().filter(|seg| !seg.is_empty()).collect();
         let mut kept = Vec::new();
         for (idx, seg) in non_empty.iter().enumerate() {
             let w: Vec<&str> = seg.iter().map(String::as_str).collect();
-            if w.first().is_some_and(|head| SHELL_RESERVED.contains(head))
-                || w.iter().any(|x| has_word(&x.to_ascii_lowercase(), "alias"))
-            {
-                has_reserved = true;
-            }
             let downstream_safe = non_empty[idx + 1..].iter().all(|next| {
                 next.first()
                     .is_some_and(|head| SAFE_PIPE_SINKS.contains(&head.as_str()))
             });
-            let search = matches!(w.first(), Some(&("grep" | "egrep" | "fgrep" | "rg")))
+            let output_only = !has_reserved && matches!(w.first(), Some(&("echo" | "printf")));
+            let search = output_only
+                || matches!(w.first(), Some(&("grep" | "egrep" | "fgrep" | "rg")))
                 || matches!(w.get(..2), Some(["git", "grep" | "log"]));
             if search {
                 let runs = |x: &&str| {
@@ -302,7 +367,9 @@ fn quiet_statements(command: &str) -> Option<(Vec<String>, bool)> {
             }
             let flags: &[&str] = match w.get(..3) {
                 Some(["git", "commit", ..]) => &["-m", "-am", "--message"],
-                Some(["gh", "pr", "create"]) => &["-t", "--title", "-b", "--body"],
+                Some(["gh", "pr", "create" | "edit" | "comment"]) => {
+                    &["-t", "--title", "-b", "--body"]
+                }
                 _ => &[],
             };
             if !flags.is_empty() && !downstream_safe {
@@ -989,6 +1056,47 @@ mod tests {
             "python3 -c 'import os,sys; os.system(sys.argv[2])' --title 'npm publish'",
             "sh scripts/check-messages.sh --title 'gh release create v1'",
             "gh pr create --title \"ok\" --body \"#12\" && gh release create v1",
+        ] {
+            assert_eq!(
+                bash(bad),
+                Some(Kind::Publish),
+                "must remain blocked as Publish: {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn standalone_echo_pr_body_and_single_quoted_cat_heredoc_file_writes() {
+        for ok in [
+            "echo 'check publish status'",
+            "echo \"visibility test\" | head -n 5",
+            "printf '%s\\n' 'release create summary'",
+            "echo '=== check ===' && git status",
+            "gh pr comment 42 --body 'Verified publish guard and visibility check'",
+            "gh pr edit 42 --title 'fix: visibility check' --body 'No npm publish here'",
+            "cat <<'EOF' > /tmp/pr-body.md\nFixes publish and visibility checks\nEOF",
+            "cat <<'EOF' >> docs/notes.md\nMention release create and private=false\nEOF\n",
+            "cat > /tmp/pr-body.md <<'END_BODY'\nnpm publish note\nEND_BODY",
+            "cat >> crates/foo/notes.txt <<'EOF'\nvisibility\nEOF",
+        ] {
+            assert_eq!(bash(ok), None, "false positive on safe command: {ok}");
+        }
+
+        for bad in [
+            "echo 'npm publish' | sh",
+            "echo 'npm publish' > /tmp/run.sh",
+            "echo \"$(npm publish)\"",
+            "printf '%s\\n' 'gh release create v1' | xargs sh -c",
+            "cat <<EOF > /tmp/out.txt\n$(npm publish)\nEOF",
+            "cat <<'EOF' > /tmp/out.sh\nnpm publish\nEOF\nsh /tmp/out.sh",
+            "cat <<'EOF' > /dev/stdout\nnpm publish\nEOF",
+            "cat <<'EOF' > .git/hooks/pre-commit\nnpm publish\nEOF",
+            "cat <<'EOF' > /tmp/a; npm publish\nhello\nEOF",
+            "cat <<'EOF' > /tmp/a | sh\nnpm publish\nEOF",
+            "cat <<'EOF' > -flag\nnpm publish\nEOF",
+            "python3 - <<'PY'\nimport subprocess; subprocess.run(['npm', 'publish'])\nPY",
+            "gh pr comment 42 --body 'ok' && gh release create v1",
+            "gh pr edit 42 --body 'npm publish' | sh",
         ] {
             assert_eq!(
                 bash(bad),

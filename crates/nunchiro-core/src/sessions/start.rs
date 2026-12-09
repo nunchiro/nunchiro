@@ -56,6 +56,7 @@ impl Sessions {
             checkout_key: None,
             worktree_keys: BTreeMap::new(),
             readonly_sandbox: None,
+            teammate: None,
             ultracode: None,
             // v1a-09: a resumed conversation lives in the folder it ran in (a worktree), not the project's.
             folder: None,
@@ -371,7 +372,8 @@ impl Sessions {
     }
     /// Authoritative in-memory Reach check for browser verbs on `id` when `life.reach` is `"on"`.
     pub(crate) fn check_browser_reach(&self, id: &str) -> Result<(), String> {
-        if !self.reach_enabled() {
+        let entry_reach = self.entry_meta(id).and_then(|m| m.reach);
+        if !self.reach_enabled() && entry_reach.is_none() {
             return Ok(());
         }
         let reach = self
@@ -395,7 +397,19 @@ impl Sessions {
         launch: &Launch,
         parent: Option<&str>,
     ) -> Result<Option<crate::caps::Reach>, String> {
-        if !self.reach_enabled() || launch.start.kind == AgentKind::Shell {
+        if launch.start.kind == AgentKind::Shell {
+            return Ok(None);
+        }
+        let lineage = self.lineage_metas(launch, parent);
+        let bot_id = launch
+            .teammate
+            .as_deref()
+            .or_else(|| lineage.iter().find_map(|m| m.teammate.as_deref()));
+        let bot_reach = match bot_id {
+            Some(id) => crate::team::reach::load(&self.home, id)?,
+            None => None,
+        };
+        if !self.reach_enabled() && bot_reach.is_none() {
             return Ok(None);
         }
         let in_home = launch.home_lock || crate::home_lock::in_home(&self.home, &launch.cwd);
@@ -406,11 +420,11 @@ impl Sessions {
         };
         let owner_mcp =
             !launch.no_mcp && !launch.permission.iter().any(|a| a == "--strict-mcp-config");
-        let lineage = self.lineage_metas(launch, parent);
         let parent_reach = crate::caps::meet_parent_reach(
             lineage
                 .iter()
-                .filter_map(|m| Self::inferred_parent_reach(m)),
+                .filter_map(|m| Self::inferred_parent_reach(m))
+                .chain(bot_reach),
         );
         let parent_owner_mcp =
             lineage.iter().all(|m| !m.no_mcp) && parent_reach.is_none_or(|r| r.private);
@@ -432,7 +446,7 @@ impl Sessions {
         let binding = crate::caps::seat_profile_binding(
             &self.settings.features,
             Some(&launch.id),
-            None,
+            bot_id,
             owner_mcp,
         );
         let ask = crate::caps::CapsAsk {

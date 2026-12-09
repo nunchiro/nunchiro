@@ -73,7 +73,6 @@ pub(crate) use {
 use {
     close::*, codex_config::*, persist::*, program::*, refresh::*, screen::*, send::*, settings::*,
 };
-
 #[derive(Clone, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 struct Settings {

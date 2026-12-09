@@ -398,4 +398,67 @@ mod tests {
             .is_none()
         );
     }
+
+    // The bridge's `data` is its own core request: serving a frame never asks for page data, so a data change keeps
+    // the frame id, the approval hash and the served bytes and policy as they were (the frame is not reloaded).
+    #[test]
+    fn data_change_keeps_frame_id_and_hash() {
+        let asked = std::cell::RefCell::new(vec![]);
+        let data = std::cell::Cell::new(1);
+        for act in [false, true] {
+            let mut p = page_json(&["api.example.com"]);
+            p["act"] = json!(act);
+            let call = |req: serde_json::Value| {
+                asked
+                    .borrow_mut()
+                    .push(req["op"].as_str().unwrap_or("").to_string());
+                match req["op"].as_str() {
+                    Some("widget_page") => Some(json!({"type": "widget_page", "page": p.clone()})),
+                    _ => Some(
+                        json!({"type": "widget_page_data", "page": "today", "data_hash": data.get().to_string(), "data": {"items": []}}),
+                    ),
+                }
+            };
+            let frame = format!("{}{}", id("my-w", HASH), if act { ACT } else { "" });
+            let before = page(&frame, &call).unwrap();
+            data.set(data.get() + 1);
+            let after = page(&frame, &call).unwrap();
+            assert_eq!(before.bytes, after.bytes);
+            assert_eq!(
+                (&before.hash, &after.hash),
+                (&HASH.to_string(), &HASH.to_string())
+            );
+            assert_eq!(before.csp, after.csp);
+        }
+        assert!(
+            asked.borrow().iter().all(|op| op == "widget_page"),
+            "{:?}",
+            asked.borrow()
+        );
+    }
+
+    // A widget whose manifest names a page gets the same frame id and the same read and act policies as one that
+    // does not: the binding reaches the core's `data` answer only.
+    #[test]
+    fn widget_csp_unchanged() {
+        let entry = "<!doctype html><script>r()</script><p>w</p>";
+        for act in [false, true] {
+            let mut plain = page_json(&["api.example.com"]);
+            plain["act"] = json!(act);
+            plain["entry"] = json!(entry);
+            let mut bound = plain.clone();
+            bound["page"] = json!("today");
+            let frame = format!("{}{}", id("my-w", HASH), if act { ACT } else { "" });
+            let a = page(&frame, &core(plain)).unwrap();
+            let b = page(&frame, &core(bound)).unwrap();
+            assert_eq!(a.csp, b.csp);
+            let want = csp(&["api.example.com".into()], act.then_some(entry)).unwrap();
+            assert_eq!(b.csp.unwrap(), want);
+        }
+        assert_eq!(id("my-w", HASH), "w-my-w-0123456789abcdef");
+        assert_eq!(
+            csp(&["api.example.com".into()], None).unwrap(),
+            "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' nunchiro-artifact://localhost/lib/; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src data: https://fonts.gstatic.com; img-src data: blob: https://api.example.com; media-src data: blob:; worker-src blob:; connect-src https://api.example.com; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'"
+        );
+    }
 }

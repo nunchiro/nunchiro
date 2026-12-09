@@ -22,6 +22,7 @@ declare module '../index' {
     "approval.showPage": true;
     "approval.showOutput": true;
     "approval.readProjects": true;
+    "approval.readsPage": true;
     "approval.tagDefaultOn": true;
     "approval.actSend": true;
     "approval.actNotRequested": true;
@@ -91,6 +92,7 @@ export const en = {
   "approval.showPage": "Show its page",
   "approval.showOutput": "Show the command’s output (text or JSON) as a table",
   "approval.readProjects": "Project names and the session list with states",
+  "approval.readsPage": "Reads page:",
   "approval.tagDefaultOn": "default · on",
   "approval.actSend": "Send text you set to a session, or start a session",
   "approval.actNotRequested": "Not requested by this widget",
@@ -159,6 +161,7 @@ export const ko = {
   "approval.showPage": "해당 페이지 표시",
   "approval.showOutput": "명령의 출력(텍스트 또는 JSON)을 테이블로 표시",
   "approval.readProjects": "프로젝트 이름 및 상태가 포함된 세션 목록",
+  "approval.readsPage": "읽는 페이지:",
   "approval.tagDefaultOn": "기본 · 켜짐",
   "approval.actSend": "지정한 텍스트를 세션에 보내거나 세션을 시작합니다.",
   "approval.actNotRequested": "이 위젯에서 요청하지 않음",
@@ -227,6 +230,7 @@ export const ja = {
   "approval.showPage": "そのページを表示",
   "approval.showOutput": "コマンドの出力（テキストまたは JSON）を表として表示します",
   "approval.readProjects": "プロジェクト名とセッションのリストと状態",
+  "approval.readsPage": "読み取るページ:",
   "approval.tagDefaultOn": "デフォルト · オン",
   "approval.actSend": "設定したテキストをセッションに送信するか、セッションを開始します",
   "approval.actNotRequested": "このウィジェットではリクエストされていません",
@@ -295,6 +299,7 @@ export const zhHans = {
   "approval.showPage": "显示其页面",
   "approval.showOutput": "以表格形式显示命令的输出（文本或 JSON）",
   "approval.readProjects": "项目名称和带有状态的会话列表",
+  "approval.readsPage": "读取的页面：",
   "approval.tagDefaultOn": "默认 · 开",
   "approval.actSend": "将你设置的文本发送到会话，或启动会话",
   "approval.actNotRequested": "此小组件未请求",
@@ -363,6 +368,7 @@ export const zhHant = {
   "approval.showPage": "顯示其頁面",
   "approval.showOutput": "以表格形式顯示指令的輸出（文字或 JSON）",
   "approval.readProjects": "專案名稱和帶有狀態的工作階段清單",
+  "approval.readsPage": "讀取的頁面：",
   "approval.tagDefaultOn": "預設 · 開啟",
   "approval.actSend": "將你設定的文字傳送到工作階段，或啟動工作階段",
   "approval.actNotRequested": "此小工具未要求",
@@ -431,6 +437,7 @@ export const es = {
   "approval.showPage": "Mostrar su página",
   "approval.showOutput": "Mostrar la salida del comando (texto o JSON) como una tabla",
   "approval.readProjects": "Nombres de proyectos y lista de sesiones con estados",
+  "approval.readsPage": "Lee la página:",
   "approval.tagDefaultOn": "predeterminado · activado",
   "approval.actSend": "Enviar a una sesión el texto que definas, o iniciar una sesión",
   "approval.actNotRequested": "No solicitado por este widget",
@@ -499,6 +506,7 @@ export const fr = {
   "approval.showPage": "Afficher sa page",
   "approval.showOutput": "Afficher le résultat de la commande (texte ou JSON) sous forme de tableau",
   "approval.readProjects": "Noms des projets et liste des sessions avec les états",
+  "approval.readsPage": "Lit la page :",
   "approval.tagDefaultOn": "par défaut · activé",
   "approval.actSend": "Envoyer le texte que vous avez défini à une session ou démarrer une session",
   "approval.actNotRequested": "Non demandé par ce widget",
@@ -567,6 +575,7 @@ export const pt = {
   "approval.showPage": "Mostrar sua página",
   "approval.showOutput": "Mostrar a saída do comando (texto ou JSON) como uma tabela",
   "approval.readProjects": "Nomes de projetos e lista de sessões com estados",
+  "approval.readsPage": "Lê a página:",
   "approval.tagDefaultOn": "padrão · ativado",
   "approval.actSend": "Enviar o texto que você definiu a uma sessão ou iniciar uma sessão",
   "approval.actNotRequested": "Não solicitado por este widget",

@@ -1,6 +1,6 @@
 //! Off-lock filesystem and git helpers for template staging and application.
 use super::super::{
-    Bundle, InstallPart, InstallPartKind, TriggerSourceSpec, TriggerSpec, catalog, validate,
+    Bundle, InstallPart, InstallPartKind, TriggerSourceSpec, TriggerSpec, catalog, import, validate,
 };
 use crate::api::AgentKind;
 use crate::caps::ReachCeiling;
@@ -70,21 +70,12 @@ pub(super) fn lexical_clean(path: &Path) -> PathBuf {
     out
 }
 
-/// Loads either a shipped catalog template or a local template folder off the registry lock.
-/// For session callers, confines the target lexically BEFORE touching filesystem metadata and
-/// returns a uniform error on missing/symlink/outside paths so no existence oracle is exposed.
-pub(super) fn load_target(
+fn resolve_local_dir(
     home: &Path,
     target: &str,
     caller_project: Option<&Path>,
-) -> Result<(Bundle, Option<PathBuf>, bool), String> {
-    let target = target.trim();
-    if target.is_empty() {
-        return Err("template key or folder is required".into());
-    }
-    if let Some(bundle) = catalog::get(target) {
-        return Ok((bundle, None, true));
-    }
+    symlink_err: &str,
+) -> Result<PathBuf, String> {
     let raw_path = Path::new(target);
     if let Some(project) = caller_project {
         let canon_project = fs::canonicalize(project).map_err(|_| OUTSIDE_PROJECT.to_string())?;
@@ -114,18 +105,59 @@ pub(super) fn load_target(
         if !canonical.starts_with(&canon_project) || canonical.starts_with(&canon_home) {
             return Err(OUTSIDE_PROJECT.into());
         }
-        let bundle = Bundle::from_dir(&canonical)?;
-        return Ok((bundle, Some(canonical), false));
+        return Ok(canonical);
     }
     let meta = fs::symlink_metadata(raw_path)
         .map_err(|e| format!("template directory unreadable: {e}"))?;
     if meta.file_type().is_symlink() {
-        return Err("template contains a symlink; only plain data files are allowed".into());
+        return Err(symlink_err.into());
     }
-    let canonical =
-        fs::canonicalize(raw_path).map_err(|e| format!("template directory unreadable: {e}"))?;
+    fs::canonicalize(raw_path).map_err(|e| format!("template directory unreadable: {e}"))
+}
+
+/// Loads either a shipped catalog template or a local template folder off the registry lock.
+/// For session callers, confines the target lexically BEFORE touching filesystem metadata and
+/// returns a uniform error on missing/symlink/outside paths so no existence oracle is exposed.
+pub(super) fn load_target(
+    home: &Path,
+    target: &str,
+    caller_project: Option<&Path>,
+) -> Result<(Bundle, Option<PathBuf>, bool), String> {
+    let target = target.trim();
+    if target.is_empty() {
+        return Err("template key or folder is required".into());
+    }
+    if let Some(bundle) = catalog::get(target) {
+        return Ok((bundle, None, true));
+    }
+    let canonical = resolve_local_dir(
+        home,
+        target,
+        caller_project,
+        "template contains a symlink; only plain data files are allowed",
+    )?;
     let bundle = Bundle::from_dir(&canonical)?;
     Ok((bundle, Some(canonical), false))
+}
+
+/// Loads an inert `SOUL.md`-only import directory off the registry lock.
+pub(super) fn load_import_target(
+    home: &Path,
+    target: &str,
+    caller_project: Option<&Path>,
+) -> Result<(Bundle, PathBuf, Vec<String>), String> {
+    let target = target.trim();
+    if target.is_empty() {
+        return Err("import folder is required".into());
+    }
+    let canonical = resolve_local_dir(
+        home,
+        target,
+        caller_project,
+        "import folder cannot be a symlink",
+    )?;
+    let loaded = import::load_dir(&canonical)?;
+    Ok((loaded.bundle, canonical, loaded.dropped))
 }
 
 pub(super) fn apply_selection(

@@ -419,6 +419,8 @@ fn install_card_is_card_only_mac_only_and_session_cannot_answer() {
             item: Some(staged.item_id.clone()),
             parts: Some(vec!["bot".into()]),
             confirmed: false,
+            import: false,
+            review_all: false,
         })
         .unwrap_err();
     assert!(err.contains("card in Decisions"), "unexpected err: {err}");
@@ -436,6 +438,8 @@ fn install_card_is_card_only_mac_only_and_session_cannot_answer() {
                 item: Some(staged.item_id.clone()),
                 parts: Some(vec!["bot".into()]),
                 confirmed: true,
+                import: false,
+                review_all: false,
             },
         )
         .unwrap_err();
@@ -457,4 +461,77 @@ fn install_card_is_card_only_mac_only_and_session_cannot_answer() {
     );
     assert!(Team::open(&home).list().unwrap().is_empty());
     let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn designer_draft_goes_through_template_check() {
+    let guide_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../nunchiro/guides/team/designer.md");
+    let guide = fs::read_to_string(&guide_path)
+        .unwrap_or_else(|e| panic!("designer guide missing at {}: {e}", guide_path.display()));
+    assert!(guide.contains("nunchiro bot install"));
+
+    let home = scratch_dir("designer-home");
+    let project = scratch_dir("designer-proj");
+    let draft = project.join("draft-bot");
+    let manifest = r#"[bot]
+key = "changelog-helper"
+group = "coding"
+name = "Changelog Helper"
+job = "Summarize merged changes into short release bullet points."
+seat = "none"
+level = "standard"
+soul = "soul.md"
+reach = { private = false, web = "none", hands = false }
+"#;
+    write_bundle_dir(
+        &draft,
+        manifest,
+        "Summarize merged pull requests in three crisp bullets.\n",
+    );
+
+    let bundle = Bundle::from_dir(&draft).unwrap();
+    let checked = check(&bundle, ReachCeiling::default()).unwrap();
+    assert_eq!(checked.manifest.bot.seat, SeatHint::None);
+    assert!(!checked.reach.private);
+    assert_eq!(checked.reach.web, WebReach::None);
+    assert!(!checked.reach.hands);
+
+    let mut sessions = Sessions::open(&home).unwrap();
+    let staged = stage_card(
+        &mut sessions,
+        Some(draft.to_string_lossy().into_owned()),
+        Some(project.clone()),
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(!staged.installed);
+    assert!(Team::open(&home).list().unwrap().is_empty());
+
+    // Adding a hook or script file into the draft folder is refused.
+    fs::create_dir_all(draft.join("hooks")).unwrap();
+    fs::write(draft.join("hooks/pre.sh"), "#!/bin/sh\necho nope\n").unwrap();
+    let err = Bundle::from_dir(&draft).unwrap_err();
+    assert!(err.contains("hook"), "unexpected err: {err}");
+
+    // Requesting wider reach than the project place allows is refused.
+    let wide = project.join("wide-draft");
+    let wide_manifest = manifest.replace(
+        "reach = { private = false, web = \"none\", hands = false }",
+        "reach = { private = true, web = \"named\", hands = false }",
+    );
+    write_bundle_dir(&wide, &wide_manifest, "Keep summaries short.\n");
+    let err = stage_card(
+        &mut sessions,
+        Some(wide.to_string_lossy().into_owned()),
+        Some(project.clone()),
+        None,
+        None,
+    )
+    .unwrap_err();
+    assert!(err.contains("reach refused"), "unexpected err: {err}");
+
+    let _ = fs::remove_dir_all(&home);
+    let _ = fs::remove_dir_all(&project);
 }

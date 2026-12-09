@@ -12,6 +12,7 @@ pub(crate) use io::parse_github_slug;
 
 use super::{
     Bundle, CheckedTemplate, InstallDetails, InstallPart, TriggerSourceSpec, catalog, check_bundle,
+    import,
 };
 use crate::grants::Caller;
 use crate::queue::OwnerAsk;
@@ -30,6 +31,7 @@ pub struct InstallResult {
     pub hash: String,
     pub installed: bool,
     pub bot_id: Option<String>,
+    pub dropped: Vec<String>,
 }
 
 pub(crate) struct CallerSnap {
@@ -44,6 +46,7 @@ pub(crate) struct StagePlan {
     place: Option<PathBuf>,
     selected: Option<Vec<String>>,
     caller: Option<CallerSnap>,
+    import: bool,
 }
 
 pub(crate) struct StagePayload {
@@ -51,6 +54,8 @@ pub(crate) struct StagePayload {
     source_dir: Option<PathBuf>,
     checked: CheckedTemplate,
     caller: Option<CallerSnap>,
+    imported: bool,
+    dropped: Vec<String>,
 }
 
 pub(crate) struct ApplyPlan {
@@ -63,6 +68,7 @@ pub(crate) struct ApplyPlan {
     parts: Vec<InstallPart>,
     details: InstallDetails,
     selected: Option<Vec<String>>,
+    imported: bool,
 }
 
 pub(crate) struct ApplyPayload {
@@ -82,8 +88,15 @@ pub(crate) fn prepare_stage(
     place: Option<PathBuf>,
     selected: Option<Vec<String>>,
     caller: Option<&Caller>,
+    import: bool,
 ) -> Result<StagePlan, String> {
-    let target = target.ok_or_else(|| "template key or folder is required".to_string())?;
+    let target = target.ok_or_else(|| {
+        if import {
+            "import folder is required".to_string()
+        } else {
+            "template key or folder is required".to_string()
+        }
+    })?;
     let caller_snap = match caller {
         Some(c) => {
             if sessions.is_scheduled_session(&c.id) {
@@ -105,6 +118,7 @@ pub(crate) fn prepare_stage(
         place,
         selected,
         caller: caller_snap,
+        import,
     })
 }
 
@@ -112,7 +126,13 @@ pub(crate) fn prepare_stage(
 pub(crate) fn load_stage_off_lock(plan: StagePlan) -> Result<StagePayload, String> {
     let caller_proj = plan.caller.as_ref().map(|c| c.project.as_path());
     let resolved_place = io::resolve_place(&plan.home, plan.place, caller_proj)?;
-    let (bundle, source_dir, is_catalog) = io::load_target(&plan.home, &plan.target, caller_proj)?;
+    let (bundle, source_dir, is_catalog, dropped) = if plan.import {
+        let (b, dir, dropped) = io::load_import_target(&plan.home, &plan.target, caller_proj)?;
+        (b, Some(dir), false, dropped)
+    } else {
+        let (b, dir, is_cat) = io::load_target(&plan.home, &plan.target, caller_proj)?;
+        (b, dir, is_cat, Vec::new())
+    };
     let ceiling = ceiling_for_place(&plan.home, &resolved_place);
     let mut checked = check_bundle(&bundle, ceiling, is_catalog)?;
     pin_detected_github_repo(&resolved_place, &mut checked);
@@ -126,6 +146,8 @@ pub(crate) fn load_stage_off_lock(plan: StagePlan) -> Result<StagePayload, Strin
         source_dir,
         checked,
         caller: plan.caller,
+        imported: plan.import,
+        dropped,
     })
 }
 
@@ -195,6 +217,7 @@ pub(crate) fn commit_stage(
         None => ("owner".to_string(), None),
     };
     let hash = payload.checked.hash.clone();
+    let dropped = payload.dropped.clone();
     let ask = OwnerAsk::Install {
         key: payload.checked.manifest.bot.key,
         name: payload.checked.manifest.bot.name,
@@ -208,6 +231,8 @@ pub(crate) fn commit_stage(
         staged_by_owner,
         staged_by_label,
         details: payload.checked.details,
+        imported: payload.imported,
+        dropped: payload.dropped,
     };
     let item_id = sessions.queue.ask_owner(&asker_id, ask)?;
     Ok(InstallResult {
@@ -215,10 +240,12 @@ pub(crate) fn commit_stage(
         hash,
         installed: false,
         bot_id: None,
+        dropped,
     })
 }
 
 /// Validates a template bundle against the target place ceiling and raises one `OwnerAsk::Install` card.
+#[cfg(test)]
 pub(crate) fn stage_card(
     sessions: &mut Sessions,
     target: Option<String>,
@@ -226,7 +253,19 @@ pub(crate) fn stage_card(
     selected: Option<Vec<String>>,
     caller: Option<&Caller>,
 ) -> Result<InstallResult, String> {
-    let plan = prepare_stage(sessions, target, place, selected, caller)?;
+    stage_card_with_mode(sessions, target, place, selected, caller, false)
+}
+
+/// Validates a template or inert import directory and raises one `OwnerAsk::Install` card.
+pub(crate) fn stage_card_with_mode(
+    sessions: &mut Sessions,
+    target: Option<String>,
+    place: Option<PathBuf>,
+    selected: Option<Vec<String>>,
+    caller: Option<&Caller>,
+    import: bool,
+) -> Result<InstallResult, String> {
+    let plan = prepare_stage(sessions, target, place, selected, caller, import)?;
     let payload = load_stage_off_lock(plan)?;
     commit_stage(sessions, payload)
 }
@@ -236,6 +275,7 @@ pub(crate) fn prepare_apply(
     sessions: &Sessions,
     item_id: &str,
     selected: Option<&[String]>,
+    review_all: bool,
 ) -> Result<ApplyPlan, String> {
     let item = sessions
         .queue
@@ -248,11 +288,18 @@ pub(crate) fn prepare_apply(
         source_dir,
         parts,
         details,
+        imported,
         ..
     }) = item.owner
     else {
         return Err("decision item is not a template install card".into());
     };
+    if imported && !review_all {
+        return Err(
+            "review the imported SOUL.md and dropped files, then confirm review_all on the card in Decisions"
+                .into(),
+        );
+    }
     Ok(ApplyPlan {
         home: sessions.home().to_path_buf(),
         item_id: item_id.to_string(),
@@ -263,6 +310,7 @@ pub(crate) fn prepare_apply(
         parts,
         details,
         selected: selected.map(|s| s.to_vec()),
+        imported,
     })
 }
 
@@ -270,6 +318,7 @@ pub(crate) fn prepare_apply(
 pub(crate) fn load_apply_off_lock(plan: ApplyPlan) -> Result<ApplyPayload, String> {
     let is_catalog = plan.source_dir.is_none();
     let bundle = match &plan.source_dir {
+        Some(dir) if plan.imported => import::load_dir(dir)?.bundle,
         Some(dir) => Bundle::from_dir(dir)?,
         None => {
             catalog::get(&plan.key).ok_or_else(|| format!("unknown template key: {}", plan.key))?
@@ -376,6 +425,7 @@ pub(crate) fn commit_apply(
         hash: payload.checked.hash,
         installed: true,
         bot_id,
+        dropped: Vec::new(),
     })
 }
 
@@ -385,7 +435,17 @@ pub fn apply_card(
     item_id: &str,
     selected: Option<&[String]>,
 ) -> Result<InstallResult, String> {
-    let plan = prepare_apply(sessions, item_id, selected)?;
+    apply_card_with_review(sessions, item_id, selected, false)
+}
+
+/// Applies an approved `OwnerAsk::Install` card, requiring `review_all: true` for imported bots.
+pub(crate) fn apply_card_with_review(
+    sessions: &mut Sessions,
+    item_id: &str,
+    selected: Option<&[String]>,
+    review_all: bool,
+) -> Result<InstallResult, String> {
+    let plan = prepare_apply(sessions, item_id, selected, review_all)?;
     let payload = load_apply_off_lock(plan)?;
     commit_apply(sessions, payload)
 }

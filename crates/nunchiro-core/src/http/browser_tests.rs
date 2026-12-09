@@ -649,6 +649,7 @@ fn browser_role_allowlist_table() {
         "BotFacePropose",
         "BotTemplates",
         "BotTemplateInstall",
+        "BotExport",
         "WindowAuth",
         "FirstRun",
         "PrLive",

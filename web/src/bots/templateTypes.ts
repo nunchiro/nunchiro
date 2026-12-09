@@ -83,4 +83,6 @@ export type InstallAsk = {
   staged_by_owner: boolean;
   staged_by_label?: string;
   details?: InstallDetails;
+  imported?: boolean;
+  dropped?: string[];
 };

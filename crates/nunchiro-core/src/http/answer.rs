@@ -252,7 +252,9 @@ pub(super) fn answer(
             request @ Request::WidgetAct { .. } => {
                 crate::widgets::act::handle(home, registry, None, request)
             }
-            request @ (Request::BotTemplates | Request::BotTemplateInstall { .. }) => {
+            request @ (Request::BotTemplates
+            | Request::BotTemplateInstall { .. }
+            | Request::BotExport { .. }) => {
                 crate::templates::dispatch::dispatch_off_lock(registry, None, request)
             }
             request => {

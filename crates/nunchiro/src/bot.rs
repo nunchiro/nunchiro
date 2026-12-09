@@ -1,4 +1,4 @@
-//! `nunchiro bot`: offer a bot, list starter templates, or stage a declarative template install card.
+//! `nunchiro bot`: offer a bot, list starter templates, stage an install or inert import card, or export a bot.
 use super::{call, ensure_core};
 use nunchiro_core::api::{Reply, Request};
 use std::path::{Path, PathBuf};
@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 pub const USAGE: &str = "\
 nunchiro bot templates [--json]
 nunchiro bot install <key-or-dir> [--project <dir>] [--json]
+nunchiro bot import <dir> [--project <dir>] [--json]
+nunchiro bot export <bot> <out-dir> [--with-memory]
 nunchiro bot offer \"<name>\" --job \"<one sentence>\" --why \"<what you counted>\"";
 
 pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
@@ -15,7 +17,9 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     };
     match verb.as_str() {
         "templates" => run_templates(home, rest, &usage()),
-        "install" => run_install(home, rest, &usage()),
+        "install" => run_install(home, rest, &usage(), false),
+        "import" => run_install(home, rest, &usage(), true),
+        "export" => run_export(home, rest, &usage()),
         "offer" => run_offer(home, rest, &usage()),
         _ => Err(usage()),
     }
@@ -48,13 +52,17 @@ fn run_templates(home: &Path, args: &[String], usage: &str) -> Result<(), String
     Ok(())
 }
 
-fn resolve_cli_target(target: &str) -> String {
+fn resolve_cli_target(target: &str, force_path: bool) -> String {
     let trimmed = target.trim();
-    if trimmed.is_empty() || nunchiro_core::templates::catalog::get(trimmed).is_some() {
+    if trimmed.is_empty() {
+        return target.to_string();
+    }
+    if !force_path && nunchiro_core::templates::catalog::get(trimmed).is_some() {
         return target.to_string();
     }
     let path = Path::new(trimmed);
-    let looks_like_path = path.is_absolute()
+    let looks_like_path = force_path
+        || path.is_absolute()
         || trimmed.starts_with('.')
         || trimmed.contains('/')
         || trimmed.contains(std::path::MAIN_SEPARATOR)
@@ -65,7 +73,7 @@ fn resolve_cli_target(target: &str) -> String {
     target.to_string()
 }
 
-fn run_install(home: &Path, args: &[String], usage: &str) -> Result<(), String> {
+fn run_install(home: &Path, args: &[String], usage: &str, import: bool) -> Result<(), String> {
     let Some((target, rest)) = args.split_first() else {
         return Err(usage.into());
     };
@@ -92,27 +100,96 @@ fn run_install(home: &Path, args: &[String], usage: &str) -> Result<(), String> 
     let reply = call(
         home,
         Request::BotTemplateInstall {
-            target: Some(resolve_cli_target(target)),
+            target: Some(resolve_cli_target(target, import)),
             place,
             item: None,
             parts: None,
             confirmed: false,
+            import,
+            review_all: false,
         },
     )?;
-    let Reply::BotTemplateInstall { item, hash, .. } = reply else {
+    let Reply::BotTemplateInstall {
+        item,
+        hash,
+        dropped,
+        ..
+    } = reply
+    else {
         return Err("unexpected reply to bot install".into());
     };
     if json {
+        if import {
+            println!(
+                "{}",
+                serde_json::json!({
+                    "item": item,
+                    "hash": hash,
+                    "installed": false,
+                    "imported": true,
+                    "dropped": dropped,
+                })
+            );
+        } else {
+            println!(
+                "{}",
+                serde_json::json!({ "item": item, "hash": hash, "installed": false })
+            );
+        }
+    } else if import {
         println!(
-            "{}",
-            serde_json::json!({ "item": item, "hash": hash, "installed": false })
+            "Import card staged ({item}, hash {}). Nothing is written until you review and approve it on the card in Decisions.",
+            &hash[..hash.len().min(12)]
         );
+        if !dropped.is_empty() {
+            println!("Dropped (not read): {}", dropped.join(", "));
+        }
     } else {
         println!(
             "Install card staged ({item}, hash {}). Nothing is written until you approve it on the card in Decisions.",
             &hash[..hash.len().min(12)]
         );
     }
+    Ok(())
+}
+
+fn run_export(home: &Path, args: &[String], usage: &str) -> Result<(), String> {
+    let [bot, out_dir, rest @ ..] = args else {
+        return Err(usage.into());
+    };
+    if bot.starts_with('-') || out_dir.starts_with('-') {
+        return Err(usage.into());
+    }
+    let with_memory = match rest {
+        [] => false,
+        [flag] if flag == "--with-memory" => true,
+        _ => return Err(usage.into()),
+    };
+    let out_path = Path::new(out_dir);
+    let abs_out = std::path::absolute(out_path).unwrap_or_else(|_| out_path.to_path_buf());
+    ensure_core(home)?;
+    let reply = call(
+        home,
+        Request::BotExport {
+            bot: bot.clone(),
+            out_dir: abs_out,
+            with_memory,
+        },
+    )?;
+    let Reply::BotExport {
+        name,
+        out_dir,
+        files,
+        ..
+    } = reply
+    else {
+        return Err("unexpected reply to bot export".into());
+    };
+    println!(
+        "Exported {name} to {} ({}).",
+        out_dir.display(),
+        files.join(", ")
+    );
     Ok(())
 }
 

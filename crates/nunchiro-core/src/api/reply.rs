@@ -636,6 +636,15 @@ pub enum Reply {
         installed: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bot_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        dropped: Vec<String>,
+    },
+    /// Result of exporting a bot (`Request::BotExport`).
+    BotExport {
+        bot_id: String,
+        name: String,
+        out_dir: PathBuf,
+        files: Vec<String>,
     },
     /// Ticket 990 slice i: the user's roles.
     Roles {

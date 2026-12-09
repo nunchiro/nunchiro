@@ -36,10 +36,11 @@ const NUNCHIRO: [(&str, &str); 5] = [
     ("run.md", include_str!("../guides/nunchiro/run.md")),
 ];
 /// What a teammate's short brief sends it to (`team::brief_text`); the first is the default.
-const TEAM: [(&str, &str); 3] = [
+const TEAM: [(&str, &str); 4] = [
     ("member.md", include_str!("../guides/team/member.md")),
     ("lead.md", include_str!("../guides/team/lead.md")),
     ("home.md", include_str!("../guides/team/home.md")),
+    ("designer.md", include_str!("../guides/team/designer.md")),
 ];
 
 pub(crate) fn run(home: &Path, args: &[String]) -> Result<(), String> {

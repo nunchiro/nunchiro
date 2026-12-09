@@ -733,6 +733,7 @@ pub(crate) fn request_allowed(request: &Request) -> bool {
         | WidgetRun { .. }
         | WidgetAct { .. }
         | WidgetPage { .. }
+        | WidgetPageData { .. }
         | Plugin { .. }
         | Trigger { .. }
         | SwitchModel { .. }

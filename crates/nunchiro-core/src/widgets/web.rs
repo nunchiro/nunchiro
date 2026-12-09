@@ -7,6 +7,7 @@ use super::Context;
 use crate::{
     api::AgentKind,
     approval::{self, Level},
+    pages::PageData,
 };
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -78,16 +79,38 @@ pub fn frame_id(name: &str, hash: &str, act: bool) -> String {
     format!("w-{name}-{prefix}{}", if act { "-act" } else { "" })
 }
 
-pub fn page(home: &Path, enabled: bool, name: &str, context: Context) -> Result<Page, String> {
+/// The approval proof of a web widget approved as it is now, while the setting is on.
+fn approved(home: &Path, enabled: bool, name: &str) -> Result<approval::Proof, String> {
     if !enabled {
         return Err(OFF.into());
     }
     crate::plugins::on(home, name)?;
     let proof = approval::check(home, name).map_err(|e| format!("needs approval: {e}"))?;
-    let manifest = proof.manifest();
-    if manifest.kind != "web" {
+    if proof.manifest().kind != "web" {
         return Err(format!("{name} is not a web widget"));
     }
+    Ok(proof)
+}
+
+/// The bridge's `data`: the page the approved manifest names, read fresh and validated again on every call. It
+/// writes nothing, and any fault (no page, bad or oversized data, a link on the path) is an error, never part data.
+pub fn data(home: &Path, enabled: bool, name: &str) -> Result<(String, String, PageData), String> {
+    let proof = approved(home, enabled, name)?;
+    let id = proof.manifest().page.clone().ok_or_else(|| {
+        format!(
+            "{name} names no page; add page = \"<page id>\" to its widget.toml and approve it again"
+        )
+    })?;
+    let bytes = crate::pages::store::read_data(home, &id)?;
+    let value: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|e| format!("parse page {id} data: {e}"))?;
+    let (data, _) = crate::pages::validate::parse_and_validate(&value)?;
+    Ok((id, crate::pages::store::sha256_hex(&bytes), data))
+}
+
+pub fn page(home: &Path, enabled: bool, name: &str, context: Context) -> Result<Page, String> {
+    let proof = approved(home, enabled, name)?;
+    let manifest = proof.manifest();
     // The bytes the approval hashed, never a second read of the folder.
     let file = proof
         .files()

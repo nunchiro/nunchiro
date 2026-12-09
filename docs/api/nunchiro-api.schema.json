@@ -6640,6 +6640,13 @@
           },
           "type": "array"
         },
+        "page": {
+          "description": "A web widget's one built-in page, read by its bridge's `data`; inside the folder, so the approval covers it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "permissions": {
           "items": {
             "$ref": "#/$defs/ApprovalLevel"
@@ -12074,6 +12081,30 @@
         },
         {
           "properties": {
+            "data": {
+              "$ref": "#/$defs/PageData"
+            },
+            "data_hash": {
+              "type": "string"
+            },
+            "page": {
+              "type": "string"
+            },
+            "type": {
+              "const": "widget_page_data",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "page",
+            "data_hash",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
             "triggers": {
               "items": {
                 "$ref": "#/$defs/Trigger"
@@ -17235,6 +17266,24 @@
             },
             "op": {
               "const": "widget_page",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "name"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "The web widget bridge's `data`: the one page its approved manifest names (`page = \"<id>\"`), read only. Owner\nonly, refused as `widget_page` is.",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "op": {
+              "const": "widget_page_data",
               "type": "string"
             }
           },

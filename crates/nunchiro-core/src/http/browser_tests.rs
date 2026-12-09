@@ -614,6 +614,7 @@ fn browser_role_allowlist_table() {
         "Forwarded",
         "WidgetRun",
         "WidgetAct",
+        "WidgetPageData",
         "ApprovalGrant",
         "AgentCommandStatus", // ticket 358
         "AgentCommandCheck",

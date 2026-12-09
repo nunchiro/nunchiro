@@ -583,6 +583,7 @@ pub(crate) fn remote_from_owner(
             | Request::WidgetRun { .. } // v1b-19
             | Request::WidgetAct { .. } // v1b-20
             | Request::WidgetPage { .. } // v1b-22
+            | Request::WidgetPageData { .. }
             | Request::Plugin { .. } // this Mac's plugins, the owner's alone
             | Request::ImagePut { .. } // v1b-05
             | Request::AccountList // v2-2a
@@ -1369,10 +1370,7 @@ fn connection(
             return crate::machines::share::trust(registry, home, &alias, &link);
         }
         // v1b-19: owner only (v1a-23: `check_agent` above refuses these to session callers).
-        if matches!(
-            env.request,
-            Request::WidgetList | Request::WidgetRun { .. } | Request::WidgetPage { .. } // v1b-22
-        ) {
+        if crate::widgets::routed(&env.request) {
             return crate::widgets::handle(home, sessions, env.request);
         }
         // Owner only, like the widget requests (`check_agent` refuses session callers and tokens).

@@ -1334,6 +1334,11 @@ pub enum Request {
     WidgetPage {
         name: String,
     },
+    /// The web widget bridge's `data`: the one page its approved manifest names (`page = "<id>"`), read only. Owner
+    /// only, refused as `widget_page` is.
+    WidgetPageData {
+        name: String,
+    },
     /// Plugins (`plugins.rs`): list, on and off, settings, a command run, remove. Owner and window only.
     Plugin {
         action: crate::plugins::Action,

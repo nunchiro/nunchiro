@@ -29,11 +29,12 @@ pub const MIN_INTERVAL_SECS: u64 = 10;
 /// Extra environment a run gets on top of the runner's list; nothing else is added.
 pub use crate::sandbox::EXTRA_ENV as ENV_KEYS;
 /// Every core request the window makes for widgets (web/src/widgets and the permission sheet).
-pub const WINDOW_REQUESTS: [&str; 10] = [
+pub const WINDOW_REQUESTS: [&str; 11] = [
     "widget_list",
     "widget_run",
     "widget_act",  // v1b-20
     "widget_page", // v1b-22
+    "widget_page_data",
     "approval_status",
     "approval_grant",
     "board_source_status", // v1a-23 r2: the sheet also reviews integration sources
@@ -610,6 +611,17 @@ pub fn scaffold(home: &Path, name: &str, author: Option<&str>) -> Result<PathBuf
     Ok(folder)
 }
 
+/// The requests `handle` serves (the owner socket and the window, after their auth checks).
+pub(crate) fn routed(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::WidgetList
+            | Request::WidgetRun { .. }
+            | Request::WidgetPage { .. }
+            | Request::WidgetPageData { .. }
+    )
+}
+
 /// Owner-only dispatch for `widget_list` and `widget_run` (server.rs and http/mod.rs, after their auth
 /// checks). Session data is read under the registry lock; listing and running happen after it is released.
 pub(crate) fn handle(
@@ -637,6 +649,16 @@ pub(crate) fn handle(
             let enabled = sessions.web_widgets();
             drop(sessions);
             web::page(home, enabled, &name, context(&all)).map(|page| Reply::WidgetPage { page })
+        }
+        Request::WidgetPageData { name } => {
+            let enabled = sessions.web_widgets();
+            drop(sessions);
+            let (page, data_hash, data) = web::data(home, enabled, &name)?;
+            Ok(Reply::WidgetPageData {
+                page,
+                data_hash,
+                data,
+            })
         }
         Request::WidgetRun { name, session } => {
             let Reply::Snapshot { sessions: all, .. } = sessions.handle(Request::Snapshot)? else {

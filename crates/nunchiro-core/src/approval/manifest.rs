@@ -20,6 +20,7 @@ struct Raw {
     act: Option<Act>, // v1b-20
     #[serde(default)]
     read: Vec<String>, // v1b-33
+    page: Option<String>,
 }
 fn read_only() -> Vec<Level> {
     vec![Level::Read]
@@ -45,6 +46,9 @@ pub struct Manifest {
     /// v1b-33: extra folders a script widget may read, as written (`~`, `~/...` or absolute), duplicates dropped.
     #[serde(default)]
     pub read: Vec<String>,
+    /// A web widget's one built-in page, read by its bridge's `data`; inside the folder, so the approval covers it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<String>,
 }
 
 // v1b-20: a script widget's declarative act (`[act]`): a row click renders `template` from that row and sends it
@@ -134,6 +138,12 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
         }
         crate::widgets::act::fields(&act.template)?;
     }
+    if let Some(id) = &raw.page {
+        if raw.kind != "web" {
+            return Err("page is only for web widgets".into());
+        }
+        crate::pages::validate::check_page_id(id)?;
+    }
     // v1b-33
     if !raw.read.is_empty() && raw.kind != "script" {
         return Err("read is only for script widgets".into());
@@ -155,6 +165,7 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
         }
     }
     Ok(Manifest {
+        page: raw.page,
         read,
         act: raw.act, // v1b-20
         kind: raw.kind,

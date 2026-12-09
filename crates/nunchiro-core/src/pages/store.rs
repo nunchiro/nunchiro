@@ -20,7 +20,7 @@ const LIST_MAX_PAGES: usize = 512;
 
 static CHANGE: Mutex<()> = Mutex::new(());
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -155,18 +155,30 @@ pub fn read_meta(home: &Path, id: &str) -> Result<Option<PageMeta>, String> {
         .map_err(|e| format!("parse page {id} metadata: {e}"))
 }
 
-/// Reads both `page.json` and `data.json` for `<id>` without following symlinks.
-pub fn get_page(home: &Path, id: &str) -> Result<(PageMeta, PageData), String> {
+/// Opens `<home>/pages/<id>/` without following a symlink at any step; a missing page is an error.
+fn open_page_dir(home: &Path, id: &str) -> Result<File, String> {
     check_page_id(id)?;
     let Some(pages_dir) = open_pages_dir(home, false)? else {
         return Err(format!("no page {id}"));
     };
     let id_c = dirfd::c(OsStr::new(id))?;
-    let page_dir = match dirfd::dir_at(&pages_dir, &id_c, false) {
-        Ok(f) => f,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(format!("no page {id}")),
-        Err(e) => return Err(format!("open page {id}: {e}")),
-    };
+    match dirfd::dir_at(&pages_dir, &id_c, false) {
+        Ok(f) => Ok(f),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Err(format!("no page {id}")),
+        Err(e) => Err(format!("open page {id}: {e}")),
+    }
+}
+
+/// Reads `<home>/pages/<id>/data.json` alone, capped, without following symlinks. The caller validates it.
+pub fn read_data(home: &Path, id: &str) -> Result<Vec<u8>, String> {
+    let page_dir = open_page_dir(home, id)?;
+    read_regular_at(&page_dir, DATA_FILE, DATA_MAX_BYTES as u64)?
+        .ok_or_else(|| format!("page {id} has no data"))
+}
+
+/// Reads both `page.json` and `data.json` for `<id>` without following symlinks.
+pub fn get_page(home: &Path, id: &str) -> Result<(PageMeta, PageData), String> {
+    let page_dir = open_page_dir(home, id)?;
     let meta_bytes = read_regular_at(&page_dir, META_FILE, META_MAX_BYTES)?
         .ok_or_else(|| format!("no page {id}"))?;
     let data_bytes = read_regular_at(&page_dir, DATA_FILE, DATA_MAX_BYTES as u64)?

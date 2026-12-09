@@ -169,6 +169,7 @@ test('bot_import_install_card_requires_review_all: shows dropped files, full SOU
   const card = app.locator('.dw [data-install-card="imported-writer"]');
   await expect(card).toBeVisible();
   await expect(card.locator('[data-install-dropped]')).toBeVisible();
+  await expect(card.locator('[data-install-dropped] .tpl-label')).toContainText('4');
   await expect(card.locator('[data-install-dropped]')).toContainText('TOOLS.md');
   await expect(card.locator('[data-install-dropped]')).toContainText('.mcp.json');
   await expect(card.locator('[data-install-dropped]')).toContainText('hooks/pre.sh');
@@ -188,4 +189,22 @@ test('bot_import_install_card_requires_review_all: shows dropped files, full SOU
   await expect.poll(() => readBots(core).length).toBe(1);
   const bot = readBots(core)[0]!;
   expect(fs.readFileSync(path.join(core.home, 'team', bot.id, 'SOUL.md'), 'utf8')).toContain('You edit technical drafts cleanly.');
+
+  // Over-cap dropped list reports the real dropped total (70), excluding the "and 6 more" marker.
+  const manyDir = path.join(core.home, 'many-dropped');
+  fs.mkdirSync(manyDir, { recursive: true });
+  fs.writeFileSync(path.join(manyDir, 'SOUL.md'), 'Concise helper.\n');
+  for (let i = 0; i < 70; i += 1) {
+    fs.writeFileSync(path.join(manyDir, `extra-${String(i).padStart(3, '0')}.txt`), 'ignored\n');
+  }
+  const manyStaged = JSON.parse(nunchiro(core.env, ['bot', 'import', manyDir, '--json'])) as {
+    dropped: string[];
+  };
+  expect(manyStaged.dropped).toHaveLength(65);
+  expect(manyStaged.dropped[manyStaged.dropped.length - 1]).toBe('and 6 more');
+
+  const manyCard = app.locator('.dw [data-install-card="many-dropped"]');
+  await expect(manyCard).toBeVisible();
+  await expect(manyCard.locator('[data-install-dropped] .tpl-label')).toContainText('70');
+  await expect(manyCard.locator('[data-install-dropped]')).toContainText('and 6 more');
 });

@@ -43,6 +43,14 @@ function partKindLabel(t: T, kind: InstallPart['kind']): string {
   }
 }
 
+function droppedCountLabel(dropped: string[]): string {
+  const last = dropped[dropped.length - 1] ?? '';
+  const more = /^and (\d+)(\+)? more$/.exec(last);
+  if (more) return `${dropped.length - 1 + Number(more[1])}${more[2] ?? ''}`;
+  if (last === 'and more') return `${dropped.length - 1}+`;
+  return String(dropped.length);
+}
+
 export function InstallCard({
   d,
   core,
@@ -167,7 +175,7 @@ export function InstallCard({
             t('templates.hash', { hash: ask.hash.slice(0, 12) }),
           ]
             .filter(Boolean)
-            .join(' · ')}
+            .join(' \u00b7 ')}
         </p>
         <div className="tpl-chips">
           {seat === 'chief' && (
@@ -191,7 +199,7 @@ export function InstallCard({
       {isImport && dropped.length > 0 && (
         <div className="tpl-dropped" data-install-dropped>
           <span className="tpl-label">
-            {t('templates.import.dropped', { count: String(dropped.length) })}
+            {t('templates.import.dropped', { count: droppedCountLabel(dropped) })}
           </span>
           <ul className="tpl-dropped-list">
             {dropped.map((entry) => (

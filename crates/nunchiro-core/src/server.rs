@@ -25,7 +25,7 @@ mod client;
 #[cfg(test)]
 use client::Until;
 pub(crate) use client::call_with_token;
-pub use client::{call, call_by};
+pub use client::{call, call_by, call_value};
 mod peer;
 mod reply;
 mod start_record;

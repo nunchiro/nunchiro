@@ -556,6 +556,94 @@ fn a_restore_after_the_old_core_exited_and_the_new_one_failed_starts_the_restore
     fs::remove_dir_all(dir).unwrap();
 }
 
+#[test]
+fn sessions_and_live_commit_tolerate_unknown_owner_ask_variant_from_newer_core() {
+    use std::io::{BufRead, Write};
+    let dir = std::env::temp_dir().join(format!("nunchiro-fwd-compat-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("core.token"), "test").unwrap();
+    fs::write(
+        dir.join("core.start.json"),
+        serde_json::json!({"commit": "bbbbbbbbb"}).to_string(),
+    )
+    .unwrap();
+    let payload = format!(
+        "{}\n",
+        serde_json::json!({
+            "Ok": {
+                "type": "snapshot",
+                "sessions": [
+                    {"id": "live-1", "state": "running", "kind": "claude", "future_field": true},
+                    {"id": "closed-1", "state": "closed", "kind": "claude"}
+                ],
+                "owner_decisions": [{
+                    "id": "card-future",
+                    "session_id": "owner",
+                    "scope": "owner",
+                    "kind": "owner",
+                    "text": "Future owner card",
+                    "choices": [],
+                    "sources": ["owner"],
+                    "observed_at": 1,
+                    "actionable": true,
+                    "reconciled": false,
+                    "owner": {"type": "future_unknown_variant_v99", "extra": 42}
+                }]
+            }
+        })
+    );
+    let listener = std::os::unix::net::UnixListener::bind(dir.join("core.sock")).unwrap();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut req = String::new();
+            let _ = std::io::BufReader::new(&stream).read_line(&mut req);
+            let _ = stream.write_all(payload.as_bytes());
+        }
+    });
+    assert_eq!(sessions(&dir).unwrap(), vec!["live-1".to_string()]);
+    assert_eq!(live_commit(&dir).as_deref(), Some("bbbbbbbbb"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sessions_and_live_commit_reject_non_snapshot_and_err_replies() {
+    use std::io::{BufRead, Write};
+    for (tag, payload) in [
+        ("ack", r#"{"Ok":{"type":"ack"}}"#),
+        ("err", r#"{"Err":"core refused"}"#),
+        (
+            "bad_shape",
+            r#"{"Ok":{"type":"snapshot","sessions":"nope"}}"#,
+        ),
+    ] {
+        let dir =
+            std::env::temp_dir().join(format!("nunchiro-fwd-reject-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("core.token"), "test").unwrap();
+        fs::write(
+            dir.join("core.start.json"),
+            serde_json::json!({"commit": "bbbbbbbbb"}).to_string(),
+        )
+        .unwrap();
+        let line = format!("{payload}\n");
+        let listener = std::os::unix::net::UnixListener::bind(dir.join("core.sock")).unwrap();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut req = String::new();
+                let _ = std::io::BufReader::new(&stream).read_line(&mut req);
+                let _ = stream.write_all(line.as_bytes());
+            }
+        });
+        assert!(sessions(&dir).is_err(), "{tag} must fail sessions()");
+        if tag != "bad_shape" {
+            assert_eq!(live_commit(&dir), None, "{tag} must fail live_commit()");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
 /// A stand-in core on `home`'s socket that answers every request with an empty snapshot, for tests that must not
 /// start a real core. Dropped with the test process. It writes the home's `core.token` too: without a session's
 /// NUNCHIRO_TOKEN (the gate) the CLI reads that file before it connects, and with neither the call fails and the

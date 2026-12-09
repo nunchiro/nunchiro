@@ -858,12 +858,23 @@ fn confirm_stop(home: &Path) -> bool {
 /// signal did not run the request (v1a-66, NOT_SERVED): once its socket closes (bounded at 10 s), the next core gets
 /// it. An owner's full stop sticks (NOT_SERVED_QUIT is not retried), and Stop and Exit are never rerun.
 pub(crate) fn call(home: &Path, request: Request) -> Response {
+    call_retrying(home, request, server::call)
+}
+/// Like `call`, returning the raw JSON reply so hot-swap checks tolerate unknown enum variants from a newer core.
+pub(crate) fn call_value(home: &Path, request: Request) -> Result<serde_json::Value, String> {
+    call_retrying(home, request, server::call_value)
+}
+fn call_retrying<T>(
+    home: &Path,
+    request: Request,
+    send: fn(&Path, Request) -> Result<T, String>,
+) -> Result<T, String> {
     let retry = (!matches!(
         request,
         Request::Stop | Request::Exit | Request::ExitIfIdle { .. }
     ))
     .then(|| request.clone());
-    match (server::call(home, request), retry) {
+    match (send(home, request), retry) {
         (Err(e), Some(request)) if e == server::NOT_SERVED => {
             // A remote core's refusal: the local socket stays open, so retry at once.
             let until = Instant::now() + Duration::from_secs(10);
@@ -874,7 +885,7 @@ pub(crate) fn call(home: &Path, request: Request) -> Response {
                 thread::sleep(Duration::from_millis(20));
             }
             ensure_core(home)?;
-            server::call(home, request)
+            send(home, request)
         }
         (reply, _) => reply,
     }
@@ -883,6 +894,10 @@ pub(crate) fn call(home: &Path, request: Request) -> Response {
 /// (its caller gives up at `machines::ssh_limit` for that request, so a relay still waiting would run the request twice).
 pub(crate) fn call_once(home: &Path, request: Request) -> Response {
     server::call(home, request)
+}
+/// Like `call_once`, returning raw JSON so `update` can probe a newer core without failing on unknown reply variants.
+pub(crate) fn call_once_value(home: &Path, request: Request) -> Result<serde_json::Value, String> {
+    server::call_value(home, request)
 }
 fn ensure_core(home: &Path) -> Result<(), String> {
     // V2-2b: from inside a session (an agent on an account carries that account's folder and none of the owner's

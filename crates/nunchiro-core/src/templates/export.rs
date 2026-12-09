@@ -303,7 +303,7 @@ fn export_memory_files(
 
 /// Exports `bot` (`bot.toml` and `SOUL.md`, plus memory when `with_memory` and `caller.is_none()`)
 /// into `out_dir`.
-pub fn export_bot(
+pub(crate) fn export_bot(
     home: &Path,
     bot: &str,
     out_dir: &Path,

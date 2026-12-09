@@ -241,16 +241,19 @@ impl AlongsideStore {
         let mut next = self.entries.clone();
         next.retain(|e| e.entry_id != entry_id);
         let removed = next.len() < before;
+        remove_state(&self.home, entry_id)?;
         if removed {
             let k = self.ensure_key()?;
             self.write_entries(&k, next)?;
         }
-        let _ = remove_state(&self.home, entry_id);
         Ok(removed)
     }
 
     /// Rebinds an alongside config and its state when a schedule entry is edited (`replace`).
     pub fn rebind(&mut self, old_id: &str, new_id: &str) -> Result<(), String> {
+        if !crate::store::valid_id(new_id) {
+            return Err("routine entry_id is invalid".into());
+        }
         let Some(mut cfg) = self.get(old_id).cloned() else {
             return Ok(());
         };
@@ -265,9 +268,13 @@ impl AlongsideStore {
         self.write_entries(&k, next)?;
         if let Some(mut st) = old_state {
             st.entry_id = new_id.into();
-            let _ = save_state(&self.home, &st);
+            if let Err(e) = save_state(&self.home, &st) {
+                eprintln!("alongside routine state rebind save failed: {e}");
+            }
         }
-        let _ = remove_state(&self.home, old_id);
+        if let Err(e) = remove_state(&self.home, old_id) {
+            eprintln!("alongside routine state rebind remove failed: {e}");
+        }
         Ok(())
     }
 
@@ -369,7 +376,11 @@ pub fn save_state(home: &Path, state: &RoutineState) -> Result<(), String> {
     crate::store::atomic_write(&path, &bytes)
 }
 
-fn remove_state(home: &Path, entry_id: &str) -> Result<(), String> {
+pub(crate) fn remove_state(home: &Path, entry_id: &str) -> Result<(), String> {
+    let sched_dir = home.join(SIDECAR_DIR);
+    check_dir_not_symlink(&sched_dir)?;
+    let state_dir = sched_dir.join(STATE_DIR);
+    check_dir_not_symlink(&state_dir)?;
     let path = state_path(home, entry_id)?;
     match fs::remove_file(&path) {
         Ok(()) => Ok(()),

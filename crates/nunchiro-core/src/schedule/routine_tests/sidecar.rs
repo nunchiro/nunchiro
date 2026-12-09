@@ -1,9 +1,11 @@
 use super::super::routine::{
-    AlongsideConfig, AlongsideStore, FILE_MAX, InputSource, KeyedItem, RoutineMode, RoutineState,
-    SIDECAR_DIR, load_state, save_state, sidecar_path,
+    Action, AlongsideConfig, AlongsideStore, FILE_MAX, InputSource, KeyedItem, RoutineMode,
+    RoutineState, SIDECAR_DIR, STATE_DIR, load_state, save_state, sidecar_path,
 };
 use super::super::{FILE, Schedules};
 use super::{known, make_run, sample_cfg, temp_home};
+use crate::api::Request;
+use crate::sessions::Sessions;
 use serde_json::json;
 
 #[test]
@@ -162,5 +164,167 @@ fn runtime_state_updates_never_rewrite_sealed_sidecar_or_legacy_schedules() {
     // Removing the schedule cleans up its alongside config too.
     schedules.remove(&edited.id).unwrap();
     assert!(AlongsideStore::load(&dir).unwrap().list().is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn routine_set_clears_state_when_inputs_or_mode_change() {
+    let utc = |_: i64| 0;
+    let dir = temp_home("set-clears-state");
+    let mut core = Sessions::open(&dir).unwrap();
+    let entry = core
+        .schedules
+        .add(
+            make_run(&dir),
+            "08:30".into(),
+            true,
+            None,
+            &known(&dir),
+            0,
+            &utc,
+        )
+        .unwrap();
+
+    core.handle(Request::Routine {
+        action: Action::Set {
+            entry_id: entry.id.clone(),
+            mode: RoutineMode::Alongside,
+            inputs: vec![InputSource::Digest, InputSource::CalendarToday],
+            page: Some("brief".into()),
+            min_force_hours: Some(24),
+        },
+    })
+    .unwrap();
+
+    let mut state = RoutineState::empty(&entry.id);
+    state.last_completed_at = Some(1000);
+    state.items.push(KeyedItem {
+        id: "ev1".into(),
+        source: InputSource::CalendarToday,
+        payload: json!({"title": "Standup"}),
+    });
+    save_state(&dir, &state).unwrap();
+
+    // Updating only page with same inputs and mode preserves state.
+    core.handle(Request::Routine {
+        action: Action::Set {
+            entry_id: entry.id.clone(),
+            mode: RoutineMode::Alongside,
+            inputs: vec![InputSource::CalendarToday, InputSource::Digest],
+            page: Some("brief_v2".into()),
+            min_force_hours: Some(24),
+        },
+    })
+    .unwrap();
+    assert_eq!(load_state(&dir, &entry.id).unwrap().items.len(), 1);
+
+    // Dropping an input clears stored state so no false removals occur.
+    core.handle(Request::Routine {
+        action: Action::Set {
+            entry_id: entry.id.clone(),
+            mode: RoutineMode::Alongside,
+            inputs: vec![InputSource::Digest],
+            page: Some("brief_v2".into()),
+            min_force_hours: Some(24),
+        },
+    })
+    .unwrap();
+    let after_drop = load_state(&dir, &entry.id).unwrap();
+    assert!(
+        after_drop.items.is_empty(),
+        "changing inputs must clear cached state"
+    );
+
+    // Changing mode also clears stored state.
+    save_state(&dir, &state).unwrap();
+    core.handle(Request::Routine {
+        action: Action::Set {
+            entry_id: entry.id.clone(),
+            mode: RoutineMode::Standard,
+            inputs: vec![InputSource::Digest],
+            page: None,
+            min_force_hours: None,
+        },
+    })
+    .unwrap();
+    assert!(
+        load_state(&dir, &entry.id).unwrap().items.is_empty(),
+        "changing mode must clear cached state"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn rebind_validates_new_id_and_replace_remove_report_corrupt_sidecar() {
+    let utc = |_: i64| 0;
+    let dir = temp_home("rebind-and-hooks");
+    let mut schedules = Schedules::load(&dir);
+    let entry = schedules
+        .add(
+            make_run(&dir),
+            "08:30".into(),
+            true,
+            None,
+            &known(&dir),
+            0,
+            &utc,
+        )
+        .unwrap();
+    let mut store = AlongsideStore::load(&dir).unwrap();
+    store
+        .upsert(sample_cfg(&entry.id, vec![InputSource::Digest]))
+        .unwrap();
+
+    // rebind must reject invalid new_id.
+    assert!(
+        store.rebind(&entry.id, "../escape").is_err(),
+        "rebind must validate new_id"
+    );
+
+    // Corrupt sidecar: schedule replace and remove must return an error, never silently swallow it.
+    std::fs::write(sidecar_path(&dir), b"{corrupt").unwrap();
+    assert!(
+        schedules
+            .add(
+                make_run(&dir),
+                "09:00".into(),
+                true,
+                Some(&entry.id),
+                &known(&dir),
+                0,
+                &utc,
+            )
+            .is_err(),
+        "schedule replace must not silently swallow corrupt sidecar"
+    );
+    assert!(
+        schedules.remove(&entry.id).is_err(),
+        "schedule remove must not silently swallow corrupt sidecar"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn remove_state_refuses_symlinked_state_dir() {
+    let dir = temp_home("remove-state-symlink");
+    let mut store = AlongsideStore::load(&dir).unwrap();
+    store
+        .upsert(sample_cfg("abcd1234", vec![InputSource::Digest]))
+        .unwrap();
+    let real_state = dir.join("real-state");
+    std::fs::create_dir_all(&real_state).unwrap();
+    let target = real_state.join("abcd1234.json");
+    std::fs::write(&target, b"{}").unwrap();
+    let state_dir = dir.join(SIDECAR_DIR).join(STATE_DIR);
+    std::os::unix::fs::symlink(&real_state, &state_dir).unwrap();
+
+    assert!(
+        store.remove("abcd1234").is_err(),
+        "remove must refuse symlinked state dir"
+    );
+    assert!(
+        target.exists(),
+        "target file inside symlinked state dir must not be deleted"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

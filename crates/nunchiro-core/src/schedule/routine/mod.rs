@@ -18,6 +18,7 @@ pub use fetch::{CoreFetcher, CoreSnapshot, SourceFetcher};
 pub(crate) use hook::{
     commit_after_start, eval_before_start, on_schedule_remove, on_schedule_replace,
 };
+pub(crate) use sidecar::remove_state;
 pub use sidecar::{
     AlongsideStore, CACHE_DIR, DEFAULT_MIN_FORCE_HOURS, FILE_MAX, MAX_FORCE_HOURS, MAX_ROUTINES,
     SIDECAR_DIR, SIDECAR_FILE, SKIPPED_UNCHANGED, STATE_DIR, load_state, save_state, sidecar_path,

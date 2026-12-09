@@ -1163,11 +1163,7 @@ impl Sessions {
                 self.schedules_changed();
                 self.schedules.shown().map(|schedules| Reply::Schedules { schedules })
             }
-            Request::ScheduleRemove { id } => {
-                self.schedules.remove(&id)?;
-                self.schedules_changed();
-                self.schedules.shown().map(|schedules| Reply::Schedules { schedules })
-            }
+            Request::ScheduleRemove { id } => self.schedule_remove(&id),
             // Ticket 993
             Request::SchedulePause { id, paused } => self.schedule_pause(&id, paused),
             Request::SchedulePrecheck { id, command } => self.schedule_precheck(&id, &command), // ORCH-2 U4

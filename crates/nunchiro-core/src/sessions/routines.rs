@@ -2,11 +2,19 @@
 
 use super::*;
 use crate::schedule::routine::{
-    Action, AlongsideConfig, AlongsideStore, RoutineView, load_state, views,
+    Action, AlongsideConfig, AlongsideStore, RoutineView, load_state, remove_state, views,
 };
 use std::collections::BTreeSet;
 
 impl Sessions {
+    pub(super) fn schedule_remove(&mut self, id: &str) -> Response {
+        self.schedules.remove(id)?;
+        self.schedules_changed();
+        self.schedules
+            .shown()
+            .map(|schedules| Reply::Schedules { schedules })
+    }
+
     /// Owner-only handler for `Request::Routine`: supports `List`, `Status`, `Set`, and `Clear`.
     pub(super) fn routine_op(&mut self, action: Action) -> Response {
         match action {
@@ -24,6 +32,7 @@ impl Sessions {
                     return Err("no such schedule".into());
                 }
                 let mut store = AlongsideStore::load(&self.home)?;
+                let prev = store.get(&entry_id).cloned();
                 let saved = store.upsert(AlongsideConfig {
                     entry_id: entry_id.clone(),
                     mode,
@@ -32,6 +41,12 @@ impl Sessions {
                     min_force_hours,
                     seal: String::new(),
                 })?;
+                if prev
+                    .as_ref()
+                    .is_some_and(|p| p.inputs != saved.inputs || p.mode != saved.mode)
+                {
+                    remove_state(&self.home, &entry_id)?;
+                }
                 let state = load_state(&self.home, &entry_id)
                     .map(|s| s.summary())
                     .unwrap_or_default();

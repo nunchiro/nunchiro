@@ -2,7 +2,7 @@
 
 use super::{
     AlongsideStore, CoreFetcher, CoreSnapshot, RoutineMode, RoutineState, TickDecision, commit_run,
-    evaluate_tick, sidecar_path,
+    evaluate_tick,
 };
 use crate::schedule::{Entry, Last, Outcome, lock};
 use crate::sessions::Sessions;
@@ -126,21 +126,21 @@ fn record_integrity_failure(registry: &Mutex<Sessions>, entry: &Entry, now_ms: u
 }
 
 /// Cleans up sidecar config and state when its parent schedule entry is removed.
-pub(crate) fn on_schedule_remove(home: &Path, id: &str) {
-    if !sidecar_path(home).exists() {
-        return;
-    }
-    if let Ok(mut store) = AlongsideStore::load(home) {
-        let _ = store.remove(id);
-    }
+pub(crate) fn on_schedule_remove(home: &Path, id: &str) -> Result<(), String> {
+    let mut store = AlongsideStore::load(home).inspect_err(|e| {
+        eprintln!("schedule {id}: alongside routine cleanup failed: {e}");
+    })?;
+    store.remove(id).map(drop).inspect_err(|e| {
+        eprintln!("schedule {id}: alongside routine cleanup failed: {e}");
+    })
 }
 
 /// Migrates sidecar config and state when a schedule entry is edited in place (`replace`).
-pub(crate) fn on_schedule_replace(home: &Path, old_id: &str, new_id: &str) {
-    if !sidecar_path(home).exists() {
-        return;
-    }
-    if let Ok(mut store) = AlongsideStore::load(home) {
-        let _ = store.rebind(old_id, new_id);
-    }
+pub(crate) fn on_schedule_replace(home: &Path, old_id: &str, new_id: &str) -> Result<(), String> {
+    let mut store = AlongsideStore::load(home).inspect_err(|e| {
+        eprintln!("schedule {old_id}->{new_id}: alongside routine rebind failed: {e}");
+    })?;
+    store.rebind(old_id, new_id).inspect_err(|e| {
+        eprintln!("schedule {old_id}->{new_id}: alongside routine rebind failed: {e}");
+    })
 }

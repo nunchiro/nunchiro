@@ -685,6 +685,11 @@ impl Schedules {
             all.iter().find(|e| e.id == id).map(|e| e.run.clone())
         });
         let mut entry = self.checked(run, when, kept.as_ref(), known, now_ms, offset)?;
+        if replace.is_some()
+            && let Some(home) = self.path.parent()
+        {
+            routine::AlongsideStore::load(home)?;
+        }
         // `edit` gives it the MAC of what it is now, switch included.
         entry.paused = paused;
         let saved = self.edit(|all| {
@@ -713,7 +718,7 @@ impl Schedules {
         if let Some(old) = replace
             && let Some(home) = self.path.parent()
         {
-            routine::on_schedule_replace(home, old, &saved.id);
+            routine::on_schedule_replace(home, old, &saved.id)?;
         }
         Ok(saved)
     }
@@ -743,7 +748,7 @@ impl Schedules {
         // A run of it that waits for memory goes with it.
         crate::pressure::forget(&waiting_key(id));
         if let Some(home) = self.path.parent() {
-            routine::on_schedule_remove(home, id);
+            routine::on_schedule_remove(home, id)?;
         }
         Ok(())
     }

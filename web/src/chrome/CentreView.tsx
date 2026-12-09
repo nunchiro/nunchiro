@@ -57,6 +57,8 @@ import { DocIcon, NotesView } from '../projectnotes/NotesView'; // lead structur
 import { SchedulesView } from '../schedule/SchedulesView';
 import { closeHistTab, HIST_TAB, onShowHistTab, useHistAt } from '../history/history'; // ticket 1022
 import { closeDigestTab, DIGEST_TAB, onShowDigestTab, useDigestAt } from '../digest/digest'; // lead structure m5 F3
+import { closePage, onShowPageTab, PAGE_TAB, usePageShown } from '../pages/pages';
+import { PageView } from '../pages/PageView';
 import { DigestView } from '../digest/DigestView';
 import { HistoryView } from '../history/HistoryView';
 import { BROWSER_TAB, closeBrowserTab, onShowBrowserTab, useBrowserTab } from '../pane/browser/view/centreTab'; // ticket 997 L1
@@ -280,6 +282,16 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
     if (wantDigest && digestTab) (setActive(DIGEST_TAB), setWantDigest(false));
     else if (!digestAt.open && !wantDigest && active === DIGEST_TAB) setActive(strip[0] ?? null);
   }, [wantDigest, digestTab, digestAt.open, active, strip, setActive]);
+  // Built-in pages: one page tab at a time, opened from a bot's detail, shown as the notes tab is.
+  const pageFor = usePageShown();
+  const pageTab = !!pageFor && !pin;
+  const pageOpen = pageTab && active === PAGE_TAB;
+  const [wantPage, setWantPage] = useState(false);
+  useEffect(() => onShowPageTab(() => setWantPage(true)), []);
+  useEffect(() => {
+    if (wantPage && pageTab) (setActive(PAGE_TAB), setWantPage(false));
+    else if (!pageFor && !wantPage && active === PAGE_TAB) setActive(strip[0] ?? null);
+  }, [wantPage, pageTab, pageFor, active, strip, setActive]);
   // Ticket 997 L1 (A6): My browser as a centre tab, the first after the session tabs, in whichever project is shown; drawn and
   // shown as the Schedules tab above.
   const [browserAt] = useBrowserTab();
@@ -403,7 +415,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
   };
   // needs 171: arrows move to the neighbour and activate it (wrap), Home/End the first/last. Ticket 571: the project's Room tab is
   // the last stop of the walk.
-  const walk = [...(notesTab ? [NOTES_TAB] : []), ...strip, ...(browserTab ? [BROWSER_TAB] : []), ...(schedTab ? [SCHED_TAB] : []), ...(histTab ? [HIST_TAB] : []), ...(digestTab ? [DIGEST_TAB] : []), ...(roomTab ? [roomTabId(project!)] : [])];
+  const walk = [...(notesTab ? [NOTES_TAB] : []), ...strip, ...(browserTab ? [BROWSER_TAB] : []), ...(schedTab ? [SCHED_TAB] : []), ...(histTab ? [HIST_TAB] : []), ...(digestTab ? [DIGEST_TAB] : []), ...(pageTab ? [PAGE_TAB] : []), ...(roomTab ? [roomTabId(project!)] : [])];
   const walkKey = (e: React.KeyboardEvent, id: string) => {
     if (e.key === 'Enter') return setActive(id);
     const at = walk.indexOf(id);
@@ -621,6 +633,19 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
             </button>
           </div>
         )}
+        {pageTab && (
+          <div className="tabw" role="presentation" data-tip={t('pages.title')} onPointerDown={(e) => grabTab(e, PAGE_TAB)} onClick={() => setActive(PAGE_TAB)}>
+            <div className="stab" role="tab" aria-selected={pageOpen} aria-label={t('pages.title')} data-page-tab data-tab={PAGE_TAB} tabIndex={pageOpen ? 0 : -1} onKeyDown={(e) => e.target === e.currentTarget && walkKey(e, PAGE_TAB)}>
+              <span className="ticon" aria-hidden>
+                <DocIcon size={14} />
+              </span>
+              <span className="tname">{t('pages.title')}</span>
+            </div>
+            <button className="x" aria-label={t('chrome.closeTab', { name: t('pages.title') })} data-tip={t('chrome.closeTip')} data-tip-cmd="tab.close" onClick={(e) => (e.stopPropagation(), closePage())}>
+              <Icon name="x" size={12} />
+            </button>
+          </div>
+        )}
         {roomTab && project && (
           <div className="tabw" role="presentation" data-tip={teamTab ? t('shell.widget.team') : t('room.tab')} onPointerDown={(e) => grabTab(e, roomTabId(project))} onClick={() => setActive(roomTabId(project))}>
             <div
@@ -795,6 +820,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
         {schedOpen && <SchedulesView core={core} t={t} sessions={sessions} open={open} where="tab" />}
         {digestOpen && <DigestView core={core} t={t} home={team.home} openDecisions={() => document.querySelector<HTMLElement>('#icon-decisions')?.click()} />}
         {notesOpen && notesFor && <NotesView t={t} project={notesFor} />}
+        {pageOpen && pageFor && <PageView id={pageFor} host={{ core, t, home: team.home, owner: windowCtx().owner, answer: windowCtx().answer, board: windowCtx().board, sessions }} />}
         {histOpen && <HistoryView core={core} t={t} sessions={sessions} open={open} where="tab" settled={wtc?.settled} places={wtc?.list} projects={windowCtx().projects} />}
         {roomOpen && teamTab && <TeamView core={core} t={t} folder={project} sessions={sessions} open={open} wt={wtc} owner={owner} decide={windowCtx().decide} where="tab" term={(id) => paneTerm(id, true, true)} />}
         {roomOpen && !teamTab && <RoomView core={core} t={t} project={project} sessions={sessions} byId={byId} messages={room.messages} pins={room.pins} names={room.names} delivery={room.delivery} dropped={room.dropped} toggle={room.toggle} refresh={room.refresh} open={open} />}

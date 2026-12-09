@@ -21,6 +21,7 @@ import { uploadBotFace } from './faceRpc';
 import { CoreFeatureClient } from '../settings/useFeatureSetting';
 import { MemoryRows, MemoryTab } from './BotMemory';
 import { familiesLine, sinceLine, TrackCard } from './TrackRecord';
+import { BotPages } from '../pages/BotPages';
 import './bots.css';
 
 const agentWord = (bot: Bot) => (bot.agent === 'claude' ? 'Claude Code' : bot.agent === 'codex' ? 'Codex' : bot.agent.replace(/^acp:/, ''));
@@ -256,6 +257,7 @@ function BotPage({ root, core, t, bot, sidecar, record, mate, eyes, table, line,
                 </div>
               ))}
             </section>
+            <BotPages core={core} t={t} bot={bot.id} />
             {/* Closed until asked for (owner: model handles stay off the default screen). The key reopens it closed per bot. */}
             <details className="bot-card bot-models" data-bot-models key={bot.id}>
               <summary>

@@ -1,0 +1,21 @@
+/* Built-in pages: a centre tab drawn with the book's tokens. */
+.pagev { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.pagev-in { flex: 1; overflow: auto; padding: 20px 24px; display: flex; flex-direction: column; gap: 12px; }
+.page-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.page-head h2 { margin: 0; font-size: 18px; }
+.page-chips { display: inline-flex; gap: 6px; }
+.page-chip { font-style: normal; font-size: 11px; padding: 1px 6px; border-radius: 8px; border: 1px solid var(--line, currentColor); }
+.page-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.page-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.page-item { padding: 8px 10px; border: 1px solid var(--line, transparent); border-radius: 8px; display: flex; flex-direction: column; gap: 4px; }
+.page-item-head { display: flex; gap: 8px; align-items: baseline; }
+.page-item-title { font-weight: 600; overflow-wrap: anywhere; }
+.page-amount { margin-left: auto; font-variant-numeric: tabular-nums; }
+.page-needs { font-style: normal; color: var(--warn, inherit); font-size: 12px; }
+.page-stats { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-end; }
+.page-stat { display: flex; flex-direction: column; }
+.page-stat b { font-size: 22px; font-variant-numeric: tabular-nums; }
+.page-section h3 { margin: 8px 0 4px; font-size: 15px; }
+.page-ask { display: grid; grid-template-columns: 1fr auto; gap: 6px 8px; padding: 10px 24px 14px; border-top: 1px solid var(--line, transparent); }
+.page-ask-in { resize: none; font: inherit; }
+.page-ask .dim { grid-column: 1 / -1; font-size: 12px; }

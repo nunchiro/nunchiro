@@ -230,7 +230,7 @@ export const ja = {
   "approval.showPage": "そのページを表示",
   "approval.showOutput": "コマンドの出力（テキストまたは JSON）を表として表示します",
   "approval.readProjects": "プロジェクト名とセッションのリストと状態",
-  "approval.readsPage": "読み取るページ:",
+  "approval.readsPage": "読み取るページ：",
   "approval.tagDefaultOn": "デフォルト · オン",
   "approval.actSend": "設定したテキストをセッションに送信するか、セッションを開始します",
   "approval.actNotRequested": "このウィジェットではリクエストされていません",

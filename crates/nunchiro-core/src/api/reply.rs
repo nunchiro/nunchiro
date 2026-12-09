@@ -473,6 +473,11 @@ pub enum Reply {
     WidgetPage {
         page: crate::widgets::web::Page,
     },
+    WidgetPageData {
+        page: String,
+        data_hash: String,
+        data: crate::pages::PageData,
+    },
     Triggers {
         triggers: Vec<crate::schedule::triggers::Trigger>,
     },

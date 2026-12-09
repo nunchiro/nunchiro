@@ -265,10 +265,7 @@ pub(super) fn answer(
                     .lock()
                     .map_err(|_| "session registry unavailable")?;
                 // v1b-19: the window holds the owner token; runs happen after the lock is released.
-                if matches!(
-                    request,
-                    Request::WidgetList | Request::WidgetRun { .. } | Request::WidgetPage { .. } // v1b-22
-                ) {
+                if crate::widgets::routed(&request) {
                     return crate::widgets::handle(home, sessions, request);
                 }
                 let (mut sessions, request) =

@@ -1314,8 +1314,9 @@ the approved entry bytes (computed at serve time; no host, `'unsafe-inline'`, `'
 Known limit (as 04's grant): DNS may resolve an approved public name to loopback, which then gets a TLS socket only.
 
 The window's bridge: the frame posts `{nunchiro:1, id, method, params}` and gets `{nunchiro:1, id, ok}` or
-`{nunchiro:1, id, error}`. Methods are exactly `context` (the page's `context`) and `act` (`{text, session:"<label>"}`
-or `{text, start:"claude"|"codex"}`); messages from any other window than the widget's own frame are ignored, and
+`{nunchiro:1, id, error}`. Methods are exactly `context` (the page's `context`), `act` (`{text, session:"<label>"}`
+or `{text, start:"claude"|"codex"}`) and `data` (no `params`; `{page, data_hash, data}` of the page the approval
+binds); messages from any other window than the widget's own frame are ignored, and
 replies carry no token or path. An `act` is refused in the window without the `act` grant (nothing confirmed or sent),
 while another act of that widget is pending ("busy"), within 1 s of the last one, or for text the core's rules below
 refuse (the same rules, `delivery::shown` included, mirrored in `bridge.ts`); otherwise the widget header shows a

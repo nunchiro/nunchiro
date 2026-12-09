@@ -1271,7 +1271,7 @@ impl Sessions {
             Request::WidgetList
             | Request::WidgetRun { .. }
             | Request::WidgetAct { .. } /* v1b-20 */
-            | Request::WidgetPage { .. } /* v1b-22 */
+            | Request::WidgetPage { .. } /* v1b-22 */ | Request::WidgetPageData { .. }
             | Request::Plugin { .. } => {
                 Err("widget requests run outside the registry lock".into())
             }

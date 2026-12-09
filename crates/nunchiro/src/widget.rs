@@ -59,8 +59,13 @@ pub fn run(
     } else {
         m.entry.clone()
     };
+    // A web widget's page is part of what was allowed: its data reaches the widget.
+    let page = m
+        .page
+        .as_ref()
+        .map_or(String::new(), |p| format!("; page: {p}"));
     println!(
-        "allowed {} for {name} ({what}; network: {})",
+        "allowed {} for {name} ({what}; network: {}{page})",
         format!("{level:?}").to_lowercase(),
         if m.network.is_empty() {
             "none".into()

@@ -643,6 +643,7 @@ pub(crate) fn summary(p: &Plugin) -> approval::Manifest {
         network,
         act: None,
         read,
+        page: None,
     }
 }
 

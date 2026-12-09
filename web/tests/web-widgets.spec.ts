@@ -1,9 +1,10 @@
 // Web widgets in the window (ticket v1b-22): the entry in the 04 sandbox under its per-widget CSP, the postMessage
-// bridge (exactly `context` and `act`), and the one-line header confirm before any send. A real core per test with its
+// bridge (exactly `context`, `act` and `data`), and the one-line header confirm before any send. A real core per test with its
 // own NUNCHIRO_HOME; the frame is served by the browser stand-in for the app's scheme (fixtures/web-widgets/host.ts),
 // which asks the core's `widget_page` on every load. "The core request log" here is every request that reaches the
 // core: the window's WebSocket frames plus the stand-in's owner-socket calls. Nothing reaching a local service or the
 // core port is checked with 04's canary listeners.
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Frame, Page } from '@playwright/test';
@@ -55,6 +56,14 @@ function webWidget(core: Core, name: string, html: string, network: string[] = [
   return dir;
 }
 const bridgePage = () => fs.readFileSync(path.join(HERE, 'bridge.html'), 'utf8');
+/** A built-in page's data file as the core's pages store keeps it; returns the file's sha256 (the reply's data_hash). */
+function pageData(core: Core, id: string, data: unknown) {
+  const dir = path.join(core.home, 'pages', id);
+  fs.mkdirSync(dir, { recursive: true });
+  const bytes = JSON.stringify(data, null, 2);
+  fs.writeFileSync(path.join(dir, 'data.json'), bytes);
+  return createHash('sha256').update(bytes).digest('hex');
+}
 const allow = (core: Core, name: string, level: 'read' | 'act') => core.run(['widget', 'allow', name, `--${level}`]);
 async function enable(core: Core) {
   const file = path.join(core.home, 'settings.json');
@@ -140,6 +149,22 @@ const replyTo = async (f: Frame, id: number) => {
   await expect.poll(async () => (await replies(f)).some((r) => r.id === id)).toBe(true);
   return (await replies(f)).find((r) => r.id === id)!;
 };
+/** The window's socket, with the requests whose text contains `__hold` held (web-widget-reload.spec.ts). */
+const holdSockets = (app: Page) =>
+  app.addInitScript(() => {
+    if (window.top !== window) return;
+    const w = window as unknown as { __hold: string; __held: (() => void)[]; __release: () => void };
+    w.__hold = '';
+    w.__held = [];
+    w.__release = () => w.__held.splice(0).forEach((f) => f());
+    const send = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (this: WebSocket, data: Parameters<WebSocket['send']>[0]) {
+      if (w.__hold && typeof data === 'string' && data.includes(w.__hold)) w.__held.push(() => send.call(this, data));
+      else send.call(this, data);
+    };
+  });
+const hold = (app: Page, op: string) => app.evaluate((o) => ((window as unknown as { __hold: string }).__hold = o), op);
+const release = (app: Page) => app.evaluate(() => (window as unknown as { __release: () => void }).__release());
 async function open(app: Page, core: Core, ...names: string[]) {
   await openWindow(app, core.boot(), core);
   await place(app, core, ...names);
@@ -218,15 +243,16 @@ test.describe('web widgets', () => {
   });
 
   test('web widget: no bridge call answers a decision or changes settings', async ({ app, core }) => {
-    // The bridge is exactly two methods, and the host's whole core surface is widget_page and widget_act.
-    expect([...METHODS]).toEqual(['context', 'act']);
+    // The bridge is exactly three methods, and the host's whole core surface is widget_page, widget_act and the
+    // read-only widget_page_data.
+    expect([...METHODS]).toEqual(['context', 'act', 'data']);
     const dir = path.join(REPO, 'web/src/webwidgets');
     const ops = new Set<string>();
     for (const file of fs.readdirSync(dir)) for (const part of fs.readFileSync(path.join(dir, file), 'utf8').split("op: '").slice(1)) ops.add(part.split("'")[0]);
-    expect([...ops].sort()).toEqual(['widget_act', 'widget_page']);
+    expect([...ops].sort()).toEqual(['widget_act', 'widget_page', 'widget_page_data']);
     for (const op of ops) expect(NEVER).not.toContain(op);
     for (const m of ['answer', 'layout', 'approval_grant', 'settings', 'quit_settings', 'chat_page', 'send_keys'])
-      expect(parse({ nunchiro: 1, id: 1, method: m, params: {} })).toEqual({ id: 1, error: 'unknown method; the bridge has context and act' });
+      expect(parse({ nunchiro: 1, id: 1, method: m, params: {} })).toEqual({ id: 1, error: 'unknown method; the bridge has context, act and data' });
     // A page posting forged answer/layout/approval_grant messages (bridge-shaped, core-shaped and window-shaped).
     await enable(core);
     const t = target(core);
@@ -244,7 +270,7 @@ test.describe('web widgets', () => {
       w.post({ nunchiro: 1, id: 99, method: 'act', params: { text: 'x', session: 'target', answer: '1' } });
       return ids;
     });
-    for (const id of forged) expect((await replyTo(f, id)).error).toBe('unknown method; the bridge has context and act');
+    for (const id of forged) expect((await replyTo(f, id)).error).toBe('unknown method; the bridge has context, act and data');
     expect((await replyTo(f, 99)).error).toMatch(/^act takes/);
     await app.waitForTimeout(1000);
     // Only the window's own background requests follow (list poll, queue stream, Board rail count poll, terminal resize, the
@@ -255,6 +281,81 @@ test.describe('web widgets', () => {
     for (const op of box.ops()) expect(NEVER).not.toContain(op);
     expect(t.received()).toBe('');
     await expect(confirmLine(app, 'w')).toHaveAttribute('data-confirm', 'idle');
+  });
+
+  test('web widget: data reads the bound page, takes no params and never reloads the frame', async ({ app, core }) => {
+    await enable(core);
+    const dir = webWidget(core, 'w', bridgePage());
+    fs.appendFileSync(path.join(dir, 'widget.toml'), 'page = "today"\n');
+    const one = { summary: '리뷰 today', items: [{ key: 'a', title: 'one' }] };
+    const first = pageData(core, 'today', one);
+    allow(core, 'w', 'read');
+    await open(app, core, 'w');
+    const f = await frameOf(app, 'w');
+    const served = box.host.served.length;
+    await f.evaluate(() => ((window as unknown as { marker: number }).marker = 7));
+    let id = await call(f, 'data');
+    expect((await replyTo(f, id)).ok).toEqual({ page: 'today', data_hash: first, data: one });
+    // Any params are refused in the window; the core is not asked.
+    for (const params of [{}, { page: 'other' }, null, 'today']) {
+      id = await call(f, 'data', params);
+      expect((await replyTo(f, id)).error).toBe('data takes no params');
+    }
+    expect(box.window.filter((r) => r.op === 'widget_page_data')).toHaveLength(1);
+    // The page's data changes: the next call reads it, in the same frame (no reload, no new serve).
+    const two = { items: [{ key: 'b', title: 'two', ref: 'https://example.com/x' }] };
+    const second = pageData(core, 'today', two);
+    await app.waitForTimeout(1100);
+    id = await call(f, 'data');
+    expect((await replyTo(f, id)).ok).toEqual({ page: 'today', data_hash: second, data: two });
+    expect(await f.evaluate(() => (window as unknown as { marker?: number }).marker)).toBe(7);
+    expect(box.host.served.length).toBe(served);
+    // The window names the widget it framed and nothing else.
+    const asks = box.window.filter((r) => r.op === 'widget_page_data');
+    const hash = box.host.served[box.host.served.length - 1].hash;
+    expect(asks).toEqual([{ op: 'widget_page_data', name: 'w', hash }, { op: 'widget_page_data', name: 'w', hash }]);
+  });
+
+  test('web widget: data ignores a spoofed name or page, answers one call at a time, once a second, and refuses a stale frame', async ({ app, core }) => {
+    await holdSockets(app);
+    await enable(core);
+    const dir = webWidget(core, 'w', bridgePage());
+    fs.appendFileSync(path.join(dir, 'widget.toml'), 'page = "today"\n');
+    const today = { items: [{ key: 'a', title: 'today' }] };
+    pageData(core, 'today', today);
+    pageData(core, 'secret', { items: [{ key: 's', title: 'secret' }] });
+    allow(core, 'w', 'read');
+    await open(app, core, 'w');
+    const f = await frameOf(app, 'w');
+    // Bridge-shaped extras naming another widget or page are dropped: the window asks for its own widget.
+    let id = 50;
+    await f.evaluate((i) => (window as unknown as { post: (m: unknown) => void }).post({ nunchiro: 1, id: i, method: 'data', name: 'other', page: 'secret' }), id);
+    expect((await replyTo(f, id)).ok).toMatchObject({ page: 'today', data: today });
+    expect(box.window.filter((r) => r.op === 'widget_page_data').map((r) => r.name)).toEqual(['w']);
+    // A second call within the second.
+    id = await call(f, 'data');
+    expect((await replyTo(f, id)).error).toBe('one data per second');
+    // A call while one is still out.
+    await app.waitForTimeout(1100);
+    await hold(app, 'widget_page_data');
+    const first = await call(f, 'data');
+    id = await call(f, 'data');
+    expect((await replyTo(f, id)).error).toBe('busy');
+    await hold(app, '');
+    await release(app);
+    expect((await replyTo(f, first)).ok).toMatchObject({ page: 'today' });
+    // The owner re-approves the folder with another page while this frame (served for the old approval) is open: the
+    // list poll is held, so the old frame stays, and its data call is refused before any read.
+    await hold(app, 'widget_list');
+    const served = box.host.served.length;
+    fs.writeFileSync(path.join(dir, 'widget.toml'), fs.readFileSync(path.join(dir, 'widget.toml'), 'utf8').replace('page = "today"', 'page = "secret"'));
+    allow(core, 'w', 'read');
+    await app.waitForTimeout(1100);
+    id = await call(f, 'data');
+    expect((await replyTo(f, id)).error).toBe('widget changed');
+    expect(box.host.served.length).toBe(served);
+    await hold(app, '');
+    await release(app);
   });
 });
 

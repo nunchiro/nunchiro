@@ -246,7 +246,7 @@ fn skill_widgets_section_matches_the_core() {
     )));
     assert!(section.contains("posix_spawn"));
     assert!(!section.contains("NUNCHIRO_TOKEN"));
-    // v1b-22: the web widget paragraph names the setting, the entry and exactly the bridge's two methods.
+    // v1b-22: the web widget paragraph names the setting, the entry and exactly the bridge's three methods.
     for taught in [
         "`web_widgets`",
         "kind = \"web\"",
@@ -254,6 +254,7 @@ fn skill_widgets_section_matches_the_core() {
         "{nunchiro: 1, id, method, params}",
         "`context`",
         "`act`",
+        "`data`",
         "click Send",
     ] {
         assert!(section.contains(taught), "{taught} not taught");

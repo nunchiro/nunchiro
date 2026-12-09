@@ -1,0 +1,1 @@
+- A web widget can show one built-in page: name it with `page = "<page id>"` in `widget.toml`, and the widget's `data` call reads that page's current data, read only.

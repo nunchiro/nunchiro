@@ -260,6 +260,53 @@ fn put_moves_data_to_prev_and_counts_changes() {
     let _ = fs::remove_dir_all(&home);
 }
 
+// A reader during a put never finds the page without data: data.json is replaced by one rename (its old inode is gone
+// at once, never moved to prev.json), and prev.json is a fresh copy of the old bytes, each file with one name.
+#[test]
+fn put_replaces_data_in_one_rename() {
+    use std::os::unix::fs::MetadataExt;
+    let home = temp_home("one-rename");
+    let one = json!({"items": [{"key": "a", "title": "one"}]});
+    let two = json!({"items": [{"key": "b", "title": "two"}]});
+    put_page(
+        &home,
+        "today",
+        PageTemplate::List,
+        "Today",
+        "bot-a",
+        "here",
+        &one,
+        1,
+    )
+    .unwrap();
+    let dir = home.join(PAGES_DIR).join("today");
+    let old = fs::metadata(dir.join("data.json")).unwrap();
+    let old_bytes = fs::read(dir.join("data.json")).unwrap();
+    put_page(
+        &home,
+        "today",
+        PageTemplate::List,
+        "Today",
+        "bot-a",
+        "here",
+        &two,
+        2,
+    )
+    .unwrap();
+    let prev = fs::metadata(dir.join("prev.json")).unwrap();
+    assert_ne!(
+        prev.ino(),
+        old.ino(),
+        "data.json was renamed to prev.json, leaving no data.json for a moment"
+    );
+    assert_eq!(fs::read(dir.join("prev.json")).unwrap(), old_bytes);
+    for file in ["data.json", "prev.json", "page.json"] {
+        assert_eq!(fs::metadata(dir.join(file)).unwrap().nlink(), 1, "{file}");
+    }
+    assert!(store::read_data(&home, "today").is_ok());
+    let _ = fs::remove_dir_all(&home);
+}
+
 #[test]
 fn ids_and_links_cannot_leave_the_pages_folder() {
     use std::os::unix::fs::symlink;

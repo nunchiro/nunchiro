@@ -232,6 +232,8 @@ fn token_callers_cannot_call_template_rpcs() {
                     item: None,
                     parts: None,
                     confirmed: false,
+                    import: false,
+                    review_all: false,
                 }
             )
             .is_err()

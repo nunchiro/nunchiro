@@ -97,6 +97,8 @@ fn run_install(home: &Path, args: &[String], usage: &str) -> Result<(), String> 
             item: None,
             parts: None,
             confirmed: false,
+            import: false,
+            review_all: false,
         },
     )?;
     let Reply::BotTemplateInstall { item, hash, .. } = reply else {

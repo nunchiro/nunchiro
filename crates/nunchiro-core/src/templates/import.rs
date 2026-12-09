@@ -1,0 +1,320 @@
+//! Inert `SOUL.md`-only importer: reads only `<dir>/SOUL.md` via `openat(O_NOFOLLOW | O_NONBLOCK)`
+//! and records every other entry name (never opening non-directories) as dropped.
+use super::{
+    BOT_NAME_MAX, BotSpec, Bundle, KEY_MAX, Manifest, NeedsSpec, ReachSpec, SOUL_MAX, SeatHint,
+    TemplateGroup,
+};
+use crate::board::rights::hidden;
+use crate::team::Level;
+use std::collections::BTreeMap;
+use std::ffi::{CStr, CString};
+use std::fs::File;
+use std::io::{self, Read};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
+
+/// Maximum dropped entry names returned before appending `"and N more"`.
+pub const IMPORT_DROPPED_CAP: usize = 64;
+const IMPORT_MAX_DEPTH: usize = 8;
+const IMPORT_MAX_SCAN: usize = 4096;
+
+/// Result of loading an inert `SOUL.md`-only import folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportedDir {
+    pub bundle: Bundle,
+    pub dropped: Vec<String>,
+}
+
+struct DirStream(*mut libc::DIR);
+
+impl Drop for DirStream {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                libc::closedir(self.0);
+            }
+        }
+    }
+}
+
+fn open_nofollow(parent: Option<&OwnedFd>, name: &CStr, dir_only: bool) -> io::Result<OwnedFd> {
+    let mut flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
+    if dir_only {
+        flags |= libc::O_DIRECTORY;
+    }
+    let fd = unsafe {
+        match parent {
+            Some(dir) => libc::openat(dir.as_raw_fd(), name.as_ptr(), flags),
+            None => libc::open(name.as_ptr(), flags),
+        }
+    };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+fn is_real_dir_at(dir_fd: &OwnedFd, name: &CStr) -> bool {
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    let rc = unsafe {
+        libc::fstatat(
+            dir_fd.as_raw_fd(),
+            name.as_ptr(),
+            &mut st,
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    rc == 0 && (st.st_mode & libc::S_IFMT) == libc::S_IFDIR
+}
+
+fn sanitize_entry_name(raw: &[u8]) -> String {
+    String::from_utf8_lossy(raw)
+        .chars()
+        .map(|c| {
+            if c.is_control() || hidden(c) || !crate::delivery::shown(c) {
+                '?'
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+/// Sanitizes an arbitrary folder or bot name into a valid template `bot.key` (`[a-z0-9-]`, max 40).
+pub(crate) fn sanitize_key(raw: &str) -> String {
+    let mut out = String::new();
+    let mut last_dash = true;
+    for ch in raw.chars() {
+        let lower = ch.to_ascii_lowercase();
+        if lower.is_ascii_lowercase() || lower.is_ascii_digit() {
+            out.push(lower);
+            last_dash = false;
+        } else if !last_dash {
+            out.push('-');
+            last_dash = true;
+        }
+    }
+    while out.ends_with('-') {
+        out.pop();
+    }
+    if out.len() > KEY_MAX {
+        out.truncate(KEY_MAX);
+        while out.ends_with('-') {
+            out.pop();
+        }
+    }
+    if out.is_empty() {
+        "imported-bot".into()
+    } else {
+        out
+    }
+}
+
+fn display_name_from_key(key: &str) -> String {
+    let mut name = String::new();
+    for word in key.split('-').filter(|w| !w.is_empty()) {
+        if !name.is_empty() {
+            name.push(' ');
+        }
+        let mut chars = word.chars();
+        if let Some(first) = chars.next() {
+            name.push(first.to_ascii_uppercase());
+            name.push_str(chars.as_str());
+        }
+    }
+    if name.chars().count() > BOT_NAME_MAX {
+        name = name
+            .chars()
+            .take(BOT_NAME_MAX)
+            .collect::<String>()
+            .trim_end()
+            .to_string();
+    }
+    if name.is_empty() {
+        "Imported Bot".into()
+    } else {
+        name
+    }
+}
+
+fn read_soul_only(root_fd: &OwnedFd) -> Result<Vec<u8>, String> {
+    let csoul = CString::new("SOUL.md").expect("static filename");
+    let fd = match open_nofollow(Some(root_fd), &csoul, false) {
+        Ok(fd) => fd,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return Err("import folder must contain SOUL.md".into());
+        }
+        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => {
+            return Err("SOUL.md cannot be a symlink".into());
+        }
+        Err(e) => return Err(format!("import SOUL.md unreadable: {e}")),
+    };
+    let file = File::from(fd);
+    let meta = file
+        .metadata()
+        .map_err(|e| format!("import SOUL.md unreadable: {e}"))?;
+    if !meta.file_type().is_file() {
+        return Err("SOUL.md must be a plain file".into());
+    }
+    if meta.len() > SOUL_MAX as u64 {
+        return Err("SOUL.md exceeds 16 KiB limit".into());
+    }
+    let mut bytes = Vec::with_capacity((meta.len() as usize).min(SOUL_MAX));
+    file.take((SOUL_MAX + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("import SOUL.md unreadable: {e}"))?;
+    if bytes.len() > SOUL_MAX {
+        return Err("SOUL.md exceeds 16 KiB limit".into());
+    }
+    Ok(bytes)
+}
+
+fn scan_dropped(
+    dir_fd: &OwnedFd,
+    prefix: &str,
+    depth: usize,
+    entries: &mut Vec<String>,
+    seen: &mut usize,
+    overflowed: &mut bool,
+) -> Result<(), String> {
+    let dup_fd = unsafe { libc::fcntl(dir_fd.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
+    if dup_fd < 0 {
+        return Err(format!(
+            "import directory unreadable: {}",
+            io::Error::last_os_error()
+        ));
+    }
+    let raw_dir = unsafe { libc::fdopendir(dup_fd) };
+    if raw_dir.is_null() {
+        let err = io::Error::last_os_error();
+        unsafe {
+            libc::close(dup_fd);
+        }
+        return Err(format!("import directory unreadable: {err}"));
+    }
+    let stream = DirStream(raw_dir);
+    let mut subdirs: Vec<(CString, String)> = Vec::new();
+    loop {
+        let ent = unsafe { libc::readdir(stream.0) };
+        if ent.is_null() {
+            break;
+        }
+        let cname = unsafe { CStr::from_ptr((*ent).d_name.as_ptr()) };
+        let raw = cname.to_bytes();
+        if raw == b"." || raw == b".." {
+            continue;
+        }
+        let d_type = unsafe { (*ent).d_type };
+        let is_dir = match d_type {
+            libc::DT_DIR => true,
+            libc::DT_UNKNOWN => is_real_dir_at(dir_fd, cname),
+            _ => false,
+        };
+        if prefix.is_empty() && !is_dir && raw == b"SOUL.md" {
+            continue;
+        }
+        *seen += 1;
+        if *seen > IMPORT_MAX_SCAN {
+            *overflowed = true;
+            break;
+        }
+        let clean = sanitize_entry_name(raw);
+        let rel = if prefix.is_empty() {
+            clean
+        } else {
+            format!("{prefix}/{clean}")
+        };
+        if is_dir {
+            entries.push(format!("{rel}/"));
+            if depth < IMPORT_MAX_DEPTH {
+                subdirs.push((cname.to_owned(), rel));
+            }
+        } else {
+            entries.push(rel);
+        }
+    }
+    drop(stream);
+    subdirs.sort_by(|a, b| a.1.cmp(&b.1));
+    for (cname, rel) in subdirs {
+        if *overflowed {
+            break;
+        }
+        if let Ok(sub_fd) = open_nofollow(Some(dir_fd), &cname, true) {
+            let _ = scan_dropped(&sub_fd, &rel, depth + 1, entries, seen, overflowed);
+        }
+    }
+    Ok(())
+}
+
+/// Reads `<root>/SOUL.md` ONLY, lists every other entry as dropped (capped at 64 + `"and N more"`),
+/// and constructs an inert in-memory `Bundle` with `seat = "none"`, `level = "standard"`, and zero reach.
+pub fn load_dir(root: &Path) -> Result<ImportedDir, String> {
+    let croot = CString::new(root.as_os_str().as_bytes())
+        .map_err(|_| "import directory unreadable: invalid path".to_string())?;
+    let root_fd = match open_nofollow(None, &croot, false) {
+        Ok(fd) => fd,
+        Err(e) if e.raw_os_error() == Some(libc::ELOOP) => {
+            return Err("import folder cannot be a symlink".into());
+        }
+        Err(e) => return Err(format!("import directory unreadable: {e}")),
+    };
+    let root_file = File::from(root_fd);
+    let meta = root_file
+        .metadata()
+        .map_err(|e| format!("import directory unreadable: {e}"))?;
+    if !meta.is_dir() {
+        return Err("import path is not a directory".into());
+    }
+    let root_fd = OwnedFd::from(root_file);
+    let soul_bytes = read_soul_only(&root_fd)?;
+    let mut dropped = Vec::new();
+    let mut seen = 0usize;
+    let mut overflowed = false;
+    scan_dropped(&root_fd, "", 0, &mut dropped, &mut seen, &mut overflowed)?;
+    dropped.sort();
+    if dropped.len() > IMPORT_DROPPED_CAP {
+        let extra = dropped.len() - IMPORT_DROPPED_CAP;
+        dropped.truncate(IMPORT_DROPPED_CAP);
+        if overflowed {
+            dropped.push(format!("and {extra}+ more"));
+        } else {
+            dropped.push(format!("and {extra} more"));
+        }
+    } else if overflowed {
+        dropped.push("and more".into());
+    }
+
+    let folder_name = root
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("imported-bot");
+    let key = sanitize_key(folder_name);
+    let name = display_name_from_key(&key);
+    let manifest = Manifest {
+        bot: BotSpec {
+            key,
+            group: TemplateGroup::Daily,
+            name,
+            job: "Imported bot (SOUL.md only)".into(),
+            description: String::new(),
+            seat: SeatHint::None,
+            level: Some(Level::Standard),
+            soul: "soul.md".into(),
+            reach: ReachSpec::default(),
+        },
+        routines: Vec::new(),
+        triggers: Vec::new(),
+        skills: Vec::new(),
+        needs: NeedsSpec::default(),
+    };
+    let toml_text =
+        toml::to_string(&manifest).map_err(|e| format!("failed to build import manifest: {e}"))?;
+    let mut files = BTreeMap::new();
+    files.insert("bot.toml".into(), toml_text.into_bytes());
+    files.insert("soul.md".into(), soul_bytes);
+    Ok(ImportedDir {
+        bundle: Bundle { files },
+        dropped,
+    })
+}

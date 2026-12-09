@@ -455,6 +455,8 @@ fn parse_github_slug_validates_repo_and_dispatch_off_lock_runs() {
             item: None,
             parts: None,
             confirmed: false,
+            import: false,
+            review_all: false,
         },
     )
     .unwrap();
@@ -474,6 +476,8 @@ fn parse_github_slug_validates_repo_and_dispatch_off_lock_runs() {
             item: Some(item),
             parts: Some(vec!["bot".into()]),
             confirmed: true,
+            import: false,
+            review_all: false,
         },
     )
     .unwrap();

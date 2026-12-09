@@ -419,6 +419,8 @@ fn install_card_is_card_only_mac_only_and_session_cannot_answer() {
             item: Some(staged.item_id.clone()),
             parts: Some(vec!["bot".into()]),
             confirmed: false,
+            import: false,
+            review_all: false,
         })
         .unwrap_err();
     assert!(err.contains("card in Decisions"), "unexpected err: {err}");
@@ -436,6 +438,8 @@ fn install_card_is_card_only_mac_only_and_session_cannot_answer() {
                 item: Some(staged.item_id.clone()),
                 parts: Some(vec!["bot".into()]),
                 confirmed: true,
+                import: false,
+                review_all: false,
             },
         )
         .unwrap_err();

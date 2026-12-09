@@ -38,6 +38,8 @@ fn browser_role_refuses_bot_templates_and_install_answer() {
                 item: None,
                 parts: None,
                 confirmed: false,
+                import: false,
+                review_all: false,
             })
             .unwrap()
         {

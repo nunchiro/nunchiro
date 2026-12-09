@@ -1230,9 +1230,27 @@ mod tests {
             )
             .unwrap();
 
-        // Create MAX_TERMINAL_RECORDS + 20 terminal records.
+        // Seed MAX_TERMINAL_RECORDS - 2 historical terminal records directly so we avoid 1,000+ redundant
+        // fsyncs, then push the final 22 through real stage()/refuse() transitions to exercise pruning and persistence.
         let total_terminal = MAX_TERMINAL_RECORDS + 20;
-        for i in 0..total_terminal {
+        let seeded = MAX_TERMINAL_RECORDS - 2;
+        for i in 0..seeded {
+            now += 2;
+            store.records.push(EffectRecord {
+                id: format!("term-{i:04}"),
+                resource: "reminders:bulk".into(),
+                op: "reminder_add".into(),
+                args_hash: "a".into(),
+                binding_hash: "b".into(),
+                epoch: 1,
+                state: EffectState::Refused {
+                    finished_at: now,
+                    reason: "bulk".into(),
+                },
+                reconciled: false,
+            });
+        }
+        for i in seeded..total_terminal {
             now += 1;
             let id = format!("term-{i:04}");
             store

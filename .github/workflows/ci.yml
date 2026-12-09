@@ -231,17 +231,31 @@ jobs:
           cache: ${{ runner.arch == 'ARM64' && 'pnpm' || '' }}
       - name: Packages and web/dist (the core embeds it)
         run: scripts/setup-worktree.sh
-      # .cargo/config.toml sets jobs=2 and rustc-slot.py (2 slots) to protect a 16 GB Mac mini running many worktrees at
-      # once. Each hosted runner is a dedicated single-job VM (3 arm64 / 4 Intel CPUs), and the 10-core MacBook safely
-      # runs 4 slots while keeping rustc-slot.py active against any concurrent local build.
+      # .cargo/config.toml sets jobs=2 and rustc-slot.py (2 slots) to protect a shared 16 GB dev machine. Hosted runners
+      # are dedicated VMs (3 arm64 / 4 Intel CPUs). Self-hosted runners default to full CPU parallelism (uncapped on a
+      # dedicated MacBook) while letting a shared machine cap itself via NUNCHIRO_MAC_BUILD_JOBS / NUNCHIRO_MAC_RUSTC_SLOTS
+      # in its runner .env. Outputs (not GITHUB_ENV) keep overrides scoped to the cargo steps.
+      - id: build_caps
+        name: Resolve build parallelism
+        run: |
+          if [ "${RUNNER_ENVIRONMENT:-}" = "self-hosted" ]; then
+            echo "jobs=${NUNCHIRO_MAC_BUILD_JOBS:-$(sysctl -n hw.ncpu)}" >> "$GITHUB_OUTPUT"
+            echo "slots=${NUNCHIRO_MAC_RUSTC_SLOTS:-0}" >> "$GITHUB_OUTPUT"
+          elif [ "${RUNNER_ARCH:-}" = "X64" ]; then
+            echo "jobs=4" >> "$GITHUB_OUTPUT"
+            echo "slots=0" >> "$GITHUB_OUTPUT"
+          else
+            echo "jobs=3" >> "$GITHUB_OUTPUT"
+            echo "slots=0" >> "$GITHUB_OUTPUT"
+          fi
       - run: cargo clippy --workspace --all-targets -- -D warnings
         env:
-          CARGO_BUILD_JOBS: ${{ (runner.environment == 'self-hosted' || runner.arch == 'X64') && '4' || '3' }}
-          NUNCHIRO_RUSTC_SLOTS: ${{ runner.environment == 'self-hosted' && '4' || '0' }}
+          CARGO_BUILD_JOBS: ${{ steps.build_caps.outputs.jobs }}
+          NUNCHIRO_RUSTC_SLOTS: ${{ steps.build_caps.outputs.slots }}
       - run: cargo nextest archive --workspace --config-file scripts/nextest.toml --archive-file nextest-archive.tar.zst
         env:
-          CARGO_BUILD_JOBS: ${{ (runner.environment == 'self-hosted' || runner.arch == 'X64') && '4' || '3' }}
-          NUNCHIRO_RUSTC_SLOTS: ${{ runner.environment == 'self-hosted' && '4' || '0' }}
+          CARGO_BUILD_JOBS: ${{ steps.build_caps.outputs.jobs }}
+          NUNCHIRO_RUSTC_SLOTS: ${{ steps.build_caps.outputs.slots }}
       - run: cargo test --workspace --doc
       # The stamped core that holder.rs core_swap_keeps_sessions_and_the_window installs over the running one: `--workspace`
       # plus one tiny test target (`version`) keeps cargo's resolver=2 feature unification identical to `nextest archive`
@@ -249,8 +263,8 @@ jobs:
       # compiles (~5 s instead of recompiling `nunchiro-core` for 1–3 min).
       - run: NUNCHIRO_BUILD=2 cargo build --locked --workspace --bin nunchiro --test version && mkdir -p core-swap-stamped && cp target/debug/nunchiro core-swap-stamped/
         env:
-          CARGO_BUILD_JOBS: ${{ (runner.environment == 'self-hosted' || runner.arch == 'X64') && '4' || '3' }}
-          NUNCHIRO_RUSTC_SLOTS: ${{ runner.environment == 'self-hosted' && '4' || '0' }}
+          CARGO_BUILD_JOBS: ${{ steps.build_caps.outputs.jobs }}
+          NUNCHIRO_RUSTC_SLOTS: ${{ steps.build_caps.outputs.slots }}
       # Hosted builds only: an archive runs only where it was built (see the top), so the MacBook's stays on the
       # MacBook. An Intel build's archive (`-x64`) does not run on arm64, nor an arm64 one on Intel.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -275,7 +289,7 @@ jobs:
           [ -z "${NUNCHIRO_HOME:-}${NUNCHIRO_TOKEN:-}${NUNCHIRO_SESSION:-}${NUNCHIRO_MACHINE:-}" ]
           export GIT_CONFIG_GLOBAL="$RUNNER_TEMP/gitconfig"
           git config --global user.name ci && git config --global user.email ci@localhost
-          cargo nextest run --archive-file nextest-archive.tar.zst --workspace-remap . --extract-to . --extract-overwrite --config-file scripts/nextest.toml --no-tests fail --test-threads 4
+          cargo nextest run --archive-file nextest-archive.tar.zst --workspace-remap . --extract-to . --extract-overwrite --config-file scripts/nextest.toml --no-tests fail --test-threads "${NUNCHIRO_MAC_TEST_THREADS:-num-cpus}"
       - name: mac-done # the watcher (.github/scripts/mac-watch.sh) reads this step's name: do not rename
         if: runner.environment == 'self-hosted'
         run: 'true'
@@ -332,7 +346,7 @@ jobs:
           NUNCHIRO_STAMPED_CORE: ${{ github.workspace }}/core-swap-stamped/nunchiro
         run: >-
           cargo nextest run --archive-file nextest-archive.tar.zst --workspace-remap . --extract-to . --extract-overwrite
-          --config-file scripts/nextest.toml --no-tests fail --test-threads 4 --partition count:${{ matrix.partition }}/2
+          --config-file scripts/nextest.toml --no-tests fail --test-threads 4 --partition hash:${{ matrix.partition }}/2
 
   # Pull requests and merge-queue runs skip the app check when no app input changed (scripts/check-app.sh APP_INPUTS),
   # the Rust and web jobs when only safe docs changed (scripts/docs-only.sh), and the Rust jobs when only window code
@@ -626,6 +640,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
+          QUEUE_MAC_RUST_SLOTS: ${{ vars.QUEUE_MAC_RUST_SLOTS }}
 
   # The MacBook twins of the Rust slot and of `web`: the same steps on the self-hosted runner, in merge-queue runs only.
   # `rust-mac` is `rust-build`'s list, whose MacBook-only step then runs both test partitions in the same work folder.

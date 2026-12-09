@@ -513,6 +513,9 @@ impl Reader {
         match method {
             "session/request_permission" | "elicitation/create" => {
                 let mut params = params;
+                if method == "session/request_permission" {
+                    project_edit_diffs(&mut params);
+                }
                 if !fit(&mut params) {
                     // Marked truncated; handle_ask refuses truncated asks rather than queueing a cut card.
                     params = json!({"message": "The agent sent a request too large to show",
@@ -938,6 +941,26 @@ impl Terminals {
             }
             list.clear();
         }
+    }
+}
+
+/// A whole-file edit ask holds the file about three times (a diff's `oldText` and `newText`, and `rawInput`), so a
+/// file of about 21 KB pushes the ask past QUEUED_MAX, `fit` cuts it and the ask is refused as too long. Nothing that
+/// shows or judges an ask (card text, outward check, auto-allow) reads the diff text, so before `fit` each
+/// `toolCall.content` entry of type `diff` keeps only its path and byte sizes. Everything else stays exactly as sent,
+/// including `rawInput` and an agent-sent `truncated`, so the gating sees the same input.
+fn project_edit_diffs(params: &mut Value) {
+    let Some(content) = params
+        .pointer_mut("/toolCall/content")
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    for entry in content.iter_mut().filter(|c| c["type"] == "diff") {
+        let bytes = |key: &str| entry[key].as_str().map_or(0, str::len);
+        let projected = json!({"type": "diff", "path": entry["path"].clone(),
+            "oldBytes": bytes("oldText"), "newBytes": bytes("newText")});
+        *entry = projected;
     }
 }
 
@@ -1486,5 +1509,95 @@ mod tests {
             panic!("no update queued");
         };
         assert_eq!(got, small);
+    }
+
+    /// A reader with an open session "s" whose queued events come back on the receiver.
+    fn open_reader() -> (Reader, Receiver<Event>) {
+        let (out, _outgoing) = mpsc::sync_channel(8);
+        let (tell, events) = mpsc::sync_channel(8);
+        let reader = Reader {
+            root: PathBuf::from("/nonexistent"),
+            denied: vec![],
+            out: out.clone(),
+            tell,
+            resume: None,
+            terminals: Arc::new(Terminals {
+                root: PathBuf::from("/nonexistent"),
+                env: vec![],
+                out,
+                list: Mutex::new(BTreeMap::new()),
+                readonly_policy: None,
+            }),
+            prompting: Arc::new(AtomicU64::new(0)),
+            setting: Arc::new(AtomicU64::new(0)),
+            session: Some("s".into()),
+            load: false,
+            initialized: true,
+            opened: true,
+            read_only: false,
+        };
+        (reader, events)
+    }
+
+    /// The params of the permission ask the reader queues for `params`.
+    fn queued_ask(params: Value) -> Value {
+        let (mut reader, events) = open_reader();
+        reader.message(
+            json!({"jsonrpc":"2.0","id":"r","method":"session/request_permission","params":params}),
+        );
+        let Ok(Event::Ask { params, .. }) = events.try_recv() else {
+            panic!("no ask queued");
+        };
+        params
+    }
+
+    /// A whole-file edit ask carries the file about three times (diff old and new text plus rawInput); the diff text
+    /// is reduced to byte sizes before the cap, so a 30 KB file is no longer cut.
+    #[test]
+    fn edit_ask_diff_text_is_projected_before_fit_and_not_truncated() {
+        let old = "old line of the file\n".repeat(1500);
+        let new = "new line of the file\n".repeat(1500);
+        let raw = json!({"file_path": "src/big.txt", "content": new});
+        let got = queued_ask(json!({"sessionId": "s", "toolCall": {
+            "toolCallId": "e1", "title": "Edit src/big.txt", "kind": "edit", "rawInput": raw,
+            "content": [{"type": "diff", "path": "src/big.txt", "oldText": old, "newText": new}]},
+            "options": [{"optionId": "once", "name": "Allow", "kind": "allow_once"}]}));
+        assert!(got.get("truncated").is_none(), "cut: {}", got["truncated"]);
+        assert_eq!(
+            got["toolCall"]["content"][0],
+            json!({"type": "diff", "path": "src/big.txt", "oldBytes": old.len(), "newBytes": new.len()})
+        );
+        assert_eq!(got["toolCall"]["rawInput"], raw);
+    }
+
+    #[test]
+    fn projection_keeps_title_raw_input_names_options_and_agent_truncated() {
+        let text = json!({"type": "content", "content": {"type": "text", "text": "Edited a.txt"}});
+        let options = json!([{"optionId": "once", "name": "Allow", "kind": "allow_once"},
+            {"optionId": "no", "name": "Deny", "kind": "reject_once"}]);
+        let raw = json!({"path": "a.txt", "oldString": "beta", "newString": "BETA"});
+        let got = queued_ask(
+            json!({"sessionId": "s", "truncated": true, "options": options, "toolCall": {
+            "title": "Edit a.txt", "kind": "edit", "name": "edit", "toolName": "edit_file", "rawInput": raw,
+            "content": [text, {"type": "diff", "path": "a.txt", "oldText": null, "newText": "héllo"},
+                {"type": "diff", "path": "b.txt", "newText": ""}]}}),
+        );
+        assert_eq!(got["truncated"], true);
+        assert_eq!(got["options"], options);
+        let call = &got["toolCall"];
+        for (key, want) in [
+            ("title", json!("Edit a.txt")),
+            ("kind", json!("edit")),
+            ("name", json!("edit")),
+            ("toolName", json!("edit_file")),
+            ("rawInput", raw),
+        ] {
+            assert_eq!(call[key], want, "{key}");
+        }
+        assert_eq!(
+            call["content"],
+            json!([text, {"type": "diff", "path": "a.txt", "oldBytes": 0, "newBytes": 6},
+                {"type": "diff", "path": "b.txt", "oldBytes": 0, "newBytes": 0}])
+        );
     }
 }

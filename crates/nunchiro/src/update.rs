@@ -22,7 +22,7 @@
 //! (tauri-plugin-updater); it holds the same two things as the folder, `Nunchiro.app` and its stamp, and is unpacked
 //! inside this transaction, so it gets every check and the rollback above.
 use crate::update_claims::{claimant, private, read_small};
-use crate::{COMMIT, Reply, Request, SessionState, call};
+use crate::{COMMIT, Reply, Request, call};
 use std::{
     collections::BTreeMap,
     fs,
@@ -788,14 +788,14 @@ fn core_commit(home: &Path) -> Option<String> {
 
 /// The commit of the core that answers now, or `None` when no core answers. Codex security look (1107): the record
 /// alone is not a running core; the old core may have exited and the new one failed before it wrote its own record,
-/// leaving the old commit in `core.start.json` with nothing serving. `call_once`: this check never starts a core.
+/// leaving the old commit in `core.start.json` with nothing serving. `call_once_value`: never starts a core and stays
+/// forward-compatible when a newer core emits new `OwnerAsk` or `Snapshot` variants.
 fn live_commit(home: &Path) -> Option<String> {
-    matches!(
-        crate::call_once(home, Request::List),
-        Ok(Reply::Snapshot { .. })
-    )
-    .then(|| core_commit(home))
-    .flatten()
+    crate::call_once_value(home, Request::List)
+        .ok()
+        .is_some_and(|v| v["type"].as_str() == Some("snapshot"))
+        .then(|| core_commit(home))
+        .flatten()
 }
 
 /// After a restore: a core must answer and be the restored build (this CLI's own commit, `running`); `commit` is the
@@ -1164,7 +1164,10 @@ fn replace_core(home: &Path, bundle: &Path, commit: &str, before: &[String]) -> 
                     id: (*id).clone(),
                     after: 0,
                 };
-                !after.contains(id) || call(home, read).is_err()
+                !after.contains(id)
+                    || crate::call_value(home, read)
+                        .ok()
+                        .is_none_or(|v| v["type"].as_str() != Some("output"))
             })
             .collect();
         if lost.is_empty() {
@@ -1181,16 +1184,27 @@ fn replace_core(home: &Path, bundle: &Path, commit: &str, before: &[String]) -> 
     Ok(())
 }
 
-/// The ids of the sessions that run now.
+/// The ids of the sessions that run now. Reads raw JSON so an older CLI verifying a newer core after hot-swap does
+/// not fail deserializing newly added `OwnerAsk` variants or snapshot fields.
 fn sessions(home: &Path) -> Result<Vec<String>, String> {
-    match call(home, Request::List)? {
-        Reply::Snapshot { sessions, .. } => Ok(sessions
-            .into_iter()
-            .filter(|s| s.state == SessionState::Running)
-            .map(|s| s.id)
-            .collect()),
-        other => Err(format!("unexpected reply {other:?}")),
+    let reply = crate::call_value(home, Request::List)?;
+    if reply["type"].as_str() != Some("snapshot") {
+        return Err(format!("unexpected reply {reply}"));
     }
+    let rows = reply["sessions"]
+        .as_array()
+        .ok_or_else(|| format!("unexpected snapshot without sessions array: {reply}"))?;
+    let mut ids = Vec::new();
+    for row in rows {
+        if row["state"].as_str() == Some("running") {
+            let id = row["id"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| format!("running session missing id: {row}"))?;
+            ids.push(id.to_string());
+        }
+    }
+    Ok(ids)
 }
 
 #[cfg(test)]

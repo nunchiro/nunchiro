@@ -11,9 +11,19 @@ use std::{
 pub fn call(home: &Path, request: Request) -> Response {
     call_by(home, request, None)
 }
+/// Like `call`, but returns the raw JSON reply without strict `Reply` enum deserialization, so an older CLI can
+/// inspect a newer core's reply even when that core emits newly added enum variants (e.g. a new `OwnerAsk`).
+pub fn call_value(home: &Path, request: Request) -> Result<serde_json::Value, String> {
+    let line = call_line_by(home, request, None)?;
+    serde_json::from_str(&line).map_err(|e| e.to_string())?
+}
 /// `call` whose whole reply must be in by `until` (ticket 1130 A-D3 round 2): a peer that drips bytes without a newline
 /// renews each 15 s read, so only this bounds the time.
 pub fn call_by(home: &Path, request: Request, until: Option<Instant>) -> Response {
+    let line = call_line_by(home, request, until)?;
+    serde_json::from_str(&line).map_err(|e| e.to_string())?
+}
+fn call_line_by(home: &Path, request: Request, until: Option<Instant>) -> Result<String, String> {
     // Ticket 1023: reading `core.token` here makes no caller the owner. The core judges the connecting process itself
     // (`inside_token`), so a session's child that drops NUNCHIRO_TOKEN is still that session's caller.
     let token = std::env::var("NUNCHIRO_TOKEN")
@@ -28,28 +38,30 @@ pub fn call_by(home: &Path, request: Request, until: Option<Instant>) -> Respons
     } else {
         request
     };
-    call_with_token_by(home, &token, request, until)
+    let stream = UnixStream::connect(home.join("core.sock")).map_err(|e| e.to_string())?;
+    call_line_on(stream, &token, request, until)
 }
 pub(crate) fn call_with_token(home: &Path, token: &str, request: Request) -> Response {
-    call_with_token_by(home, token, request, None)
-}
-fn call_with_token_by(
-    home: &Path,
-    token: &str,
-    request: Request,
-    until: Option<Instant>,
-) -> Response {
     let stream = UnixStream::connect(home.join("core.sock")).map_err(|e| e.to_string())?;
-    call_on(stream, token, request, until)
+    call_on(stream, token, request, None)
 }
 /// One request and its reply over a connected socket (apart from `connect`, so a test can let the core answer and
 /// close before the first call here).
 pub(super) fn call_on(
-    mut stream: UnixStream,
+    stream: UnixStream,
     token: &str,
     request: Request,
     until: Option<Instant>,
 ) -> Response {
+    let line = call_line_on(stream, token, request, until)?;
+    serde_json::from_str(&line).map_err(|e| e.to_string())?
+}
+fn call_line_on(
+    mut stream: UnixStream,
+    token: &str,
+    request: Request,
+    until: Option<Instant>,
+) -> Result<String, String> {
     let wait = reply_wait(&request);
     // macOS answers EINVAL to a socket timeout once the peer has closed: a core that replied and hung up before this
     // caller ran on (`refuse_stopping`, a busy machine). Its answer is still there to read, and a closed peer cannot
@@ -118,7 +130,7 @@ pub(super) fn call_on(
             e.to_string()
         }
     })?;
-    serde_json::from_str(&line).map_err(|e| e.to_string())?
+    Ok(line)
 }
 
 /// A reply stream whose every read waits at most until `until`, so the deadline is the whole reply's, not each read's.

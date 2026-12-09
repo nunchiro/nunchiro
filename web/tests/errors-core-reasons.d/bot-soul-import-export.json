@@ -3,6 +3,7 @@
   "import folder cannot be a symlink": "cli: only `nunchiro bot import <dir>` loads an arbitrary import folder from disk",
   "import folder must contain SOUL.md": "cli: only `nunchiro bot import <dir>` reads an arbitrary import folder from disk",
   "SOUL.md cannot be a symlink": "cli: only `nunchiro bot import <dir>` reads SOUL.md from an arbitrary import folder on disk",
+  "SOUL.md cannot be a hard link": "cli: only `nunchiro bot import <dir>` reads SOUL.md from an arbitrary import folder on disk",
   "import SOUL.md unreadable: {}": "cli: only `nunchiro bot import <dir>` reads SOUL.md from an arbitrary import folder on disk",
   "SOUL.md must be a plain file": "cli: only `nunchiro bot import <dir>` inspects SOUL.md in an arbitrary import folder on disk",
   "SOUL.md exceeds 16 KiB limit": "cli: only `nunchiro bot import <dir>` reads an arbitrary SOUL.md file from disk",

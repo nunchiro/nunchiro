@@ -53,6 +53,14 @@ fn setup_noisy_import_dir(src: &Path) -> PathBuf {
     unreadable
 }
 
+fn dir_is_case_insensitive(dir: &Path) -> bool {
+    let probe = dir.join("case-probe.tmp");
+    fs::write(&probe, b"x").unwrap();
+    let same = dir.join("CASE-PROBE.TMP").exists();
+    let _ = fs::remove_file(&probe);
+    same
+}
+
 fn seed_bot_with_memory(home: &Path, name: &str) -> String {
     let team = Team::open(home);
     let mate = Teammate {
@@ -268,6 +276,17 @@ fn import_refuses_symlink_oversize_and_missing_soul() {
         .unwrap_err();
     assert!(err.contains("symlink"), "unexpected err: {err}");
 
+    let hard_soul = base.join("hard-soul");
+    fs::create_dir_all(&hard_soul).unwrap();
+    fs::hard_link(&outside, hard_soul.join("SOUL.md")).unwrap();
+    let err = sessions
+        .handle(import_request(&hard_soul, None))
+        .unwrap_err();
+    assert!(err.contains("hard link"), "unexpected err: {err}");
+
+    let err = sessions.handle(import_request(&outside, None)).unwrap_err();
+    assert!(err.contains("not a directory"), "unexpected err: {err}");
+
     let real_dir = base.join("real-dir");
     fs::create_dir_all(&real_dir).unwrap();
     fs::write(real_dir.join("SOUL.md"), "real\n").unwrap();
@@ -283,6 +302,37 @@ fn import_refuses_symlink_oversize_and_missing_soul() {
     assert!(err.contains("16 KiB"), "unexpected err: {err}");
 
     assert!(Team::open(&home).list().unwrap().is_empty());
+    let _ = fs::remove_dir_all(&home);
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn import_skips_lowercase_soul_on_case_insensitive_volume() {
+    let home = scratch_dir("import-case-home");
+    let base = scratch_dir("import-case-src");
+    if !dir_is_case_insensitive(&base) {
+        let _ = fs::remove_dir_all(&home);
+        let _ = fs::remove_dir_all(&base);
+        return;
+    }
+    let src = base.join("lower-soul");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("soul.md"), "Lowercase soul text.\n").unwrap();
+    fs::write(src.join("TOOLS.md"), "ignored tools\n").unwrap();
+
+    let mut sessions = Sessions::open(&home).unwrap();
+    let Reply::BotTemplateInstall { item, dropped, .. } =
+        sessions.handle(import_request(&src, None)).unwrap()
+    else {
+        panic!("expected BotTemplateInstall reply");
+    };
+    assert_eq!(dropped, vec!["TOOLS.md"]);
+    let card = sessions.queue.owner_decision(&item).unwrap();
+    let Some(OwnerAsk::Install { details, .. }) = card.owner else {
+        panic!("expected OwnerAsk::Install card");
+    };
+    assert!(details.soul.contains("Lowercase soul text."));
+
     let _ = fs::remove_dir_all(&home);
     let _ = fs::remove_dir_all(&base);
 }

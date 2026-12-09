@@ -1,4 +1,4 @@
-//! Inert `SOUL.md`-only importer: reads only `<dir>/SOUL.md` via `openat(O_NOFOLLOW | O_NONBLOCK)`
+//! Inert `SOUL.md`-only importer: reads only `<dir>/SOUL.md` via `openat(O_NOFOLLOW | O_NONBLOCK | O_NOCTTY)`
 //! and records every other entry name (never opening non-directories) as dropped.
 use super::{
     BOT_NAME_MAX, BotSpec, Bundle, KEY_MAX, Manifest, NeedsSpec, ReachSpec, SOUL_MAX, SeatHint,
@@ -12,6 +12,7 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 /// Maximum dropped entry names returned before appending `"and N more"`.
@@ -39,7 +40,8 @@ impl Drop for DirStream {
 }
 
 fn open_nofollow(parent: Option<&OwnedFd>, name: &CStr, dir_only: bool) -> io::Result<OwnedFd> {
-    let mut flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
+    let mut flags =
+        libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOCTTY;
     if dir_only {
         flags |= libc::O_DIRECTORY;
     }
@@ -55,7 +57,7 @@ fn open_nofollow(parent: Option<&OwnedFd>, name: &CStr, dir_only: bool) -> io::R
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
-fn is_real_dir_at(dir_fd: &OwnedFd, name: &CStr) -> bool {
+fn stat_at(dir_fd: &OwnedFd, name: &CStr) -> Option<libc::stat> {
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
     let rc = unsafe {
         libc::fstatat(
@@ -65,7 +67,12 @@ fn is_real_dir_at(dir_fd: &OwnedFd, name: &CStr) -> bool {
             libc::AT_SYMLINK_NOFOLLOW,
         )
     };
-    rc == 0 && (st.st_mode & libc::S_IFMT) == libc::S_IFDIR
+    (rc == 0).then_some(st)
+}
+
+#[allow(clippy::unnecessary_cast)]
+fn dev_ino(st: &libc::stat) -> (u64, u64) {
+    (st.st_dev as u64, st.st_ino as u64)
 }
 
 fn sanitize_entry_name(raw: &[u8]) -> String {
@@ -138,7 +145,7 @@ fn display_name_from_key(key: &str) -> String {
     }
 }
 
-fn read_soul_only(root_fd: &OwnedFd) -> Result<Vec<u8>, String> {
+fn read_soul_only(root_fd: &OwnedFd) -> Result<(Vec<u8>, (u64, u64)), String> {
     let csoul = CString::new("SOUL.md").expect("static filename");
     let fd = match open_nofollow(Some(root_fd), &csoul, false) {
         Ok(fd) => fd,
@@ -157,9 +164,13 @@ fn read_soul_only(root_fd: &OwnedFd) -> Result<Vec<u8>, String> {
     if !meta.file_type().is_file() {
         return Err("SOUL.md must be a plain file".into());
     }
+    if meta.nlink() != 1 {
+        return Err("SOUL.md cannot be a hard link".into());
+    }
     if meta.len() > SOUL_MAX as u64 {
         return Err("SOUL.md exceeds 16 KiB limit".into());
     }
+    let soul_id = (meta.dev(), meta.ino());
     let mut bytes = Vec::with_capacity((meta.len() as usize).min(SOUL_MAX));
     file.take((SOUL_MAX + 1) as u64)
         .read_to_end(&mut bytes)
@@ -167,13 +178,14 @@ fn read_soul_only(root_fd: &OwnedFd) -> Result<Vec<u8>, String> {
     if bytes.len() > SOUL_MAX {
         return Err("SOUL.md exceeds 16 KiB limit".into());
     }
-    Ok(bytes)
+    Ok((bytes, soul_id))
 }
 
 fn scan_dropped(
     dir_fd: &OwnedFd,
     prefix: &str,
     depth: usize,
+    soul_id: (u64, u64),
     entries: &mut Vec<String>,
     seen: &mut usize,
     overflowed: &mut bool,
@@ -205,13 +217,23 @@ fn scan_dropped(
         if raw == b"." || raw == b".." {
             continue;
         }
+        let mut st_cache: Option<Option<libc::stat>> = None;
         let d_type = unsafe { (*ent).d_type };
         let is_dir = match d_type {
             libc::DT_DIR => true,
-            libc::DT_UNKNOWN => is_real_dir_at(dir_fd, cname),
+            libc::DT_UNKNOWN => st_cache
+                .get_or_insert_with(|| stat_at(dir_fd, cname))
+                .as_ref()
+                .is_some_and(|st| (st.st_mode & libc::S_IFMT) == libc::S_IFDIR),
             _ => false,
         };
-        if prefix.is_empty() && !is_dir && raw == b"SOUL.md" {
+        if prefix.is_empty()
+            && !is_dir
+            && st_cache
+                .get_or_insert_with(|| stat_at(dir_fd, cname))
+                .as_ref()
+                .is_some_and(|st| dev_ino(st) == soul_id)
+        {
             continue;
         }
         *seen += 1;
@@ -241,7 +263,7 @@ fn scan_dropped(
             break;
         }
         if let Ok(sub_fd) = open_nofollow(Some(dir_fd), &cname, true) {
-            let _ = scan_dropped(&sub_fd, &rel, depth + 1, entries, seen, overflowed);
+            let _ = scan_dropped(&sub_fd, &rel, depth + 1, soul_id, entries, seen, overflowed);
         }
     }
     Ok(())
@@ -252,26 +274,29 @@ fn scan_dropped(
 pub fn load_dir(root: &Path) -> Result<ImportedDir, String> {
     let croot = CString::new(root.as_os_str().as_bytes())
         .map_err(|_| "import directory unreadable: invalid path".to_string())?;
-    let root_fd = match open_nofollow(None, &croot, false) {
+    let root_fd = match open_nofollow(None, &croot, true) {
         Ok(fd) => fd,
         Err(e) if e.raw_os_error() == Some(libc::ELOOP) => {
             return Err("import folder cannot be a symlink".into());
         }
+        Err(e) if e.raw_os_error() == Some(libc::ENOTDIR) => {
+            return Err("import path is not a directory".into());
+        }
         Err(e) => return Err(format!("import directory unreadable: {e}")),
     };
-    let root_file = File::from(root_fd);
-    let meta = root_file
-        .metadata()
-        .map_err(|e| format!("import directory unreadable: {e}"))?;
-    if !meta.is_dir() {
-        return Err("import path is not a directory".into());
-    }
-    let root_fd = OwnedFd::from(root_file);
-    let soul_bytes = read_soul_only(&root_fd)?;
+    let (soul_bytes, soul_id) = read_soul_only(&root_fd)?;
     let mut dropped = Vec::new();
     let mut seen = 0usize;
     let mut overflowed = false;
-    scan_dropped(&root_fd, "", 0, &mut dropped, &mut seen, &mut overflowed)?;
+    scan_dropped(
+        &root_fd,
+        "",
+        0,
+        soul_id,
+        &mut dropped,
+        &mut seen,
+        &mut overflowed,
+    )?;
     dropped.sort();
     if dropped.len() > IMPORT_DROPPED_CAP {
         let extra = dropped.len() - IMPORT_DROPPED_CAP;

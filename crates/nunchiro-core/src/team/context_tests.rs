@@ -111,7 +111,12 @@ fn the_guides_hold_what_left_the_brief() {
         (designer, "nunchiro bot face propose"),
         (designer, "nunchiro bot install"),
         (designer_soul, "designer.md"),
+        (designer_soul, "bot.toml and soul.md only"),
     ] {
         assert!(guide.contains(part), "{part} missing in:\n{guide}");
     }
+    assert!(
+        !designer_soul.contains("skills"),
+        "bot-designer soul must stay declarative without skills:\n{designer_soul}"
+    );
 }

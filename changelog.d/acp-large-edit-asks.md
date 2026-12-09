@@ -1,0 +1,1 @@
+- ACP agents can now ask to edit a whole large file: the edit request no longer carries the file's old and new text, so it is not refused as too long. Requests that are still too large are refused as before.

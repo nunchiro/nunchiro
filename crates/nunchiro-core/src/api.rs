@@ -8,7 +8,7 @@ mod reply;
 pub use reply::{Breakdown, BreakdownRow, OrchestrationPatch, OrchestrationSettings};
 pub use reply::{Envelope, Reply, Response};
 mod board_task;
-mod worktree; // the worktree list's reply-only types, moved out for the 2,000-line limit // moved out whole for the 2,000-line limit
+mod worktree; // the worktree list's reply-only types, moved out for the 2,000-line limit
 pub use board_task::BoardTaskRequest;
 pub use worktree::{BranchRef, Worktree, WorktreeCleaned, WorktreeFacts, WorktreeLoss};
 // The published wire schema, written by a test (docs/api.md).

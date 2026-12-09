@@ -261,6 +261,39 @@ fn put_moves_data_to_prev_and_counts_changes() {
 }
 
 #[test]
+fn ids_and_links_cannot_leave_the_pages_folder() {
+    use std::os::unix::fs::symlink;
+    let data = json!({"items": [{"key": "a", "title": "A"}]});
+    let put = |home: &std::path::Path, id: &str| {
+        put_page(home, id, PageTemplate::List, "T", "bot-a", "home", &data, 1)
+    };
+    // An id that names another folder, or is not the safe key shape, is refused and writes nothing.
+    let home = temp_home("escape-ids");
+    for id in ["../x", "a/b", "A"] {
+        assert!(put(&home, id).is_err(), "{id} must be refused");
+    }
+    assert!(!home.join("x").exists());
+    assert!(!home.join(PAGES_DIR).join("a").exists());
+    assert!(!home.join(PAGES_DIR).join("A").exists());
+    // <home>/pages is a link to another folder: the put fails and nothing lands there.
+    let home = temp_home("escape-pages-link");
+    let other = temp_home("escape-pages-target");
+    symlink(&other, home.join(PAGES_DIR)).unwrap();
+    assert!(put(&home, "today").is_err());
+    assert_eq!(fs::read_dir(&other).unwrap().count(), 0);
+    // <home>/pages/<id> is a link to another folder: the same.
+    let home2 = temp_home("escape-id-link");
+    let other2 = temp_home("escape-id-target");
+    fs::create_dir_all(home2.join(PAGES_DIR)).unwrap();
+    symlink(&other2, home2.join(PAGES_DIR).join("today")).unwrap();
+    assert!(put(&home2, "today").is_err());
+    assert_eq!(fs::read_dir(&other2).unwrap().count(), 0);
+    for dir in [home, other, home2, other2] {
+        let _ = fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
 fn page_ask_fences_the_reference() {
     let hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     let msg = format_ask_message("morning-brief", hash, "What changed overnight?");

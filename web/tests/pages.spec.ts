@@ -8,6 +8,7 @@ import { expect, openWindow, test, type Core } from './fixtures';
 import { mates, owner, tokenClaude } from './leader-990';
 import { openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
+import { fakes, pending, PERMISSION, show } from './decision-rows-seed';
 
 type Data = { summary?: string; items: { key: string; title: string; text?: string; amount?: string; ref?: string; needs_you?: boolean }[] };
 
@@ -19,20 +20,23 @@ function seedPage(core: Core, id: string, template: string, title: string, data:
   fs.writeFileSync(path.join(dir, 'data.json'), JSON.stringify(data), { mode: 0o600 });
 }
 
-/** Records the window's page asks and answers them here; every other frame goes to the core. */
+/** Records the window's page asks and answers them here; every other frame goes to the core, and an answer frame is
+ * also kept in `answers`. */
 async function recordAsks(app: Page) {
   const asks: { op: string; id: string; text: string }[] = [];
+  const answers: Record<string, unknown>[] = [];
   await app.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((m) => {
       const msg = typeof m === 'string' ? JSON.parse(m) : null;
+      if (msg?.request?.op === 'answer') answers.push(msg.request);
       if (msg?.request?.op !== 'page_ask') return server.send(m);
       asks.push(msg.request);
       ws.send(JSON.stringify({ id: msg.id, response: { Ok: { type: 'page_asked', session: 'seat-1' } } }));
     });
     server.onMessage((m) => ws.send(m));
   });
-  return asks;
+  return Object.assign(asks, { answers });
 }
 
 async function scene(app: Page, core: Core) {
@@ -63,19 +67,31 @@ test('page_data_with_markup_is_shown_as_text: bot text with markup is a text nod
   const view = await openFromBot(app, 'notes');
   await expect(view.locator('.page-item-title')).toHaveText(markup);
   await expect(view.locator('.page-summary')).toHaveText('<b>bold?</b>');
-  await expect(view.locator('img, b')).toHaveCount(0);
+  await expect(view.locator('img, b, a, script')).toHaveCount(0);
 });
 
-test('page_button_is_the_card_control: a card ref draws the waiting card itself, as Decisions draws it', async ({ app, core }) => {
-  await scene(app, core);
+test('page_button_is_the_card_control: a card ref draws the waiting card itself and answers it as Decisions does', async ({ app, core }) => {
+  // An agent's permission card: it waits in its session, not for the owner, so a page cannot draw it.
+  fakes(core);
+  const agent = core.agent(core.project('repo'), 'asker', 'go-a');
+  show(agent.cwd, 'go-a', PERMISSION('touch out-a'));
+  await expect.poll(() => pending(core).length, { timeout: 15_000 }).toBe(1);
+  const agentCard = pending(core)[0].id;
+  const asks = await scene(app, core);
   const staged = owner(core, { op: 'bot_template_install', target: 'morning-chief' });
   const item = (staged.response?.Ok ?? staged.Ok ?? staged).item as string;
   expect(item).toBeTruthy();
-  seedPage(core, 'asks', 'list', 'Asks', { items: [{ key: 'c', title: 'Install the morning chief?', ref: `card:${item}`, needs_you: true }, { key: 'd', title: 'Old', ref: 'card:gone-1' }] });
+  seedPage(core, 'asks', 'list', 'Asks', { items: [{ key: 'c', title: 'Install the morning chief?', ref: `card:${item}`, needs_you: true }, { key: 'd', title: 'Old', ref: 'card:gone-1' }, { key: 'e', title: 'Agent', ref: `card:${agentCard}` }] });
   const view = await openFromBot(app, 'asks');
   const card = view.locator(`[data-page-card="${item}"]`);
   await expect(card.locator(`.dw [data-item="${item}"]`)).toBeVisible();
-  await expect(view.locator('[data-page-card-gone]')).toHaveCount(1);
+  await expect(view.locator('[data-page-card-gone]')).toHaveCount(2);
+  await expect(view.locator(`[data-page-card="${agentCard}"]`)).toHaveCount(0);
+  // Not now on the page's card goes out as the window's own answer frame, the one Decisions sends for this card.
+  await card.locator('[data-act="not-now"]').click();
+  await expect.poll(() => asks.answers.length).toBe(1);
+  expect(asks.answers[0]).toEqual({ op: 'answer', item, answer: { type: 'deny' }, confirmed: false });
+  await expect(view.locator('[data-page-card-gone]')).toHaveCount(3);
 });
 
 test('prompt_bar_send_is_an_owner_send: typing sends nothing; Enter sends one ask with the typed words only', async ({ app, core }) => {
@@ -84,6 +100,10 @@ test('prompt_bar_send_is_an_owner_send: typing sends nothing; Enter sends one as
   const view = await openFromBot(app, 'morning');
   const bar = view.locator('[data-page-ask] textarea');
   await expect(bar).toHaveValue('');
+  await bar.fill('What changed');
+  await bar.press('Shift+Enter');
+  await app.waitForTimeout(400);
+  expect(asks).toHaveLength(0);
   await bar.fill('What changed overnight?');
   await app.waitForTimeout(400);
   expect(asks).toHaveLength(0);

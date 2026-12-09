@@ -8266,11 +8266,20 @@
                 "seat": "none"
               }
             },
+            "dropped": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "group": {
               "$ref": "#/$defs/TemplateGroup"
             },
             "hash": {
               "type": "string"
+            },
+            "imported": {
+              "type": "boolean"
             },
             "job": {
               "type": "string"
@@ -12527,6 +12536,12 @@
                 "null"
               ]
             },
+            "dropped": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "hash": {
               "type": "string"
             },
@@ -12546,6 +12561,38 @@
             "item",
             "hash",
             "installed"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Result of exporting a bot (`Request::BotExport`).",
+          "properties": {
+            "bot_id": {
+              "type": "string"
+            },
+            "files": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "name": {
+              "type": "string"
+            },
+            "out_dir": {
+              "type": "string"
+            },
+            "type": {
+              "const": "bot_export",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "bot_id",
+            "name",
+            "out_dir",
+            "files"
           ],
           "type": "object"
         },
@@ -17925,6 +17972,10 @@
               "default": false,
               "type": "boolean"
             },
+            "import": {
+              "default": false,
+              "type": "boolean"
+            },
             "item": {
               "type": [
                 "string",
@@ -17950,6 +18001,10 @@
                 "null"
               ]
             },
+            "review_all": {
+              "default": false,
+              "type": "boolean"
+            },
             "target": {
               "type": [
                 "string",
@@ -17959,6 +18014,32 @@
           },
           "required": [
             "op"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "Exports a bot's declarative `bot.toml` and `SOUL.md` (and optionally memory, owner-only) into an empty or new folder.",
+          "properties": {
+            "bot": {
+              "type": "string"
+            },
+            "op": {
+              "const": "bot_export",
+              "type": "string"
+            },
+            "out_dir": {
+              "type": "string"
+            },
+            "with_memory": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "op",
+            "bot",
+            "out_dir"
           ],
           "type": "object",
           "x-stability": "window"

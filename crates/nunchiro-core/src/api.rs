@@ -1605,6 +1605,13 @@ pub enum Request {
         #[serde(default)]
         review_all: bool,
     },
+    /// Exports a bot's declarative `bot.toml` and `SOUL.md` (and optionally memory, owner-only) into an empty or new folder.
+    BotExport {
+        bot: String,
+        out_dir: PathBuf,
+        #[serde(default)]
+        with_memory: bool,
+    },
     /// A bot's seat reads or changes its own memory (`nunchiro memory`): `operation` is `add` (`text` one fact;
     /// `topic` a topic file; `user` the shared USER.md; `from_user` the user said it), `forget` (`text`: words of the
     /// line) or `read` (`topic`, or the index). Nunchiro adds the date and the source; once the seat read outside

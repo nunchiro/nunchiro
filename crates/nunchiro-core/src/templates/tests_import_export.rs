@@ -1,11 +1,11 @@
 use super::tests::scratch_dir;
 use super::*;
-use crate::api::{Reply, Request};
+use crate::api::{AgentKind, Reply, Request};
 use crate::caps::{Reach, WebReach};
 use crate::grants::Caller;
 use crate::queue::{Answer, OwnerAsk};
 use crate::sessions::Sessions;
-use crate::team::{Level, Team};
+use crate::team::{Level, Source, Team, Teammate};
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
@@ -51,6 +51,34 @@ fn setup_noisy_import_dir(src: &Path) -> PathBuf {
     fs::write(&unreadable, "never read\n").unwrap();
     fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).unwrap();
     unreadable
+}
+
+fn seed_bot_with_memory(home: &Path, name: &str) -> String {
+    let team = Team::open(home);
+    let mate = Teammate {
+        id: String::new(),
+        name: name.into(),
+        job: "Summarizes daily notes clearly.".into(),
+        kind: AgentKind::Claude,
+        model: None,
+        effort: None,
+        project: None,
+        lead: false,
+        level: Some(Level::Standard),
+        level_max: None,
+        next_level: None,
+        agent: None,
+    };
+    let mate = team.make(mate, None, None).unwrap();
+    team.soul_save(&mate.id, "You write clear, brief daily notes.\n")
+        .unwrap();
+    let mem = team.bot_memory(&mate.id).unwrap();
+    let now = crate::queue::now_ms();
+    mem.add("Owner prefers bullet lists.", Source::You, None, now)
+        .unwrap();
+    mem.add("Use ISO dates in tables.", Source::You, Some("style"), now)
+        .unwrap();
+    mate.id
 }
 
 #[test]
@@ -255,6 +283,195 @@ fn import_refuses_symlink_oversize_and_missing_soul() {
     assert!(err.contains("16 KiB"), "unexpected err: {err}");
 
     assert!(Team::open(&home).list().unwrap().is_empty());
+    let _ = fs::remove_dir_all(&home);
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn export_leaves_memory_out() {
+    let home = scratch_dir("export-nomem-home");
+    let out_base = scratch_dir("export-nomem-out");
+    let out = out_base.join("note-scribe");
+    let bot_id = seed_bot_with_memory(&home, "Note Scribe");
+    let mut sessions = Sessions::open(&home).unwrap();
+
+    let Reply::BotExport {
+        bot_id: got_id,
+        files,
+        ..
+    } = sessions
+        .handle(Request::BotExport {
+            bot: bot_id.clone(),
+            out_dir: out.clone(),
+            with_memory: false,
+        })
+        .unwrap()
+    else {
+        panic!("expected BotExport reply");
+    };
+    assert_eq!(got_id, bot_id);
+    assert_eq!(files, vec!["SOUL.md", "bot.toml"]);
+    assert!(out.join("bot.toml").is_file());
+    assert!(out.join("SOUL.md").is_file());
+    assert!(!out.join("MEMORY.md").exists());
+    assert!(!out.join("memory").exists());
+
+    let manifest: Manifest =
+        toml::from_str(&fs::read_to_string(out.join("bot.toml")).unwrap()).unwrap();
+    assert_eq!(manifest.bot.name, "Note Scribe");
+    assert_eq!(manifest.bot.soul, "soul.md");
+    assert_eq!(manifest.bot.seat, SeatHint::None);
+    assert!(
+        fs::read_to_string(out.join("SOUL.md"))
+            .unwrap()
+            .contains("brief daily notes")
+    );
+
+    // Round-trip: exported folder re-imports via bot import (SOUL.md only).
+    let home2 = scratch_dir("export-roundtrip-home");
+    let mut sessions2 = Sessions::open(&home2).unwrap();
+    let Reply::BotTemplateInstall { item, dropped, .. } =
+        sessions2.handle(import_request(&out, None)).unwrap()
+    else {
+        panic!("expected BotTemplateInstall reply");
+    };
+    assert_eq!(dropped, vec!["bot.toml"]);
+    let Reply::BotTemplateInstall {
+        installed,
+        bot_id: imported_id,
+        ..
+    } = sessions2.handle(confirm_request(item, true)).unwrap()
+    else {
+        panic!("expected BotTemplateInstall reply");
+    };
+    assert!(installed);
+    let imported_id = imported_id.unwrap();
+    assert!(
+        Team::open(&home2)
+            .soul_text(&imported_id)
+            .unwrap()
+            .contains("brief daily notes")
+    );
+
+    let _ = fs::remove_dir_all(&home);
+    let _ = fs::remove_dir_all(&home2);
+    let _ = fs::remove_dir_all(&out_base);
+}
+
+#[test]
+fn export_with_memory_is_owner_only() {
+    let home = scratch_dir("export-mem-home");
+    let project = scratch_dir("export-mem-proj");
+    let bot_id = seed_bot_with_memory(&home, "Memory Bot");
+    let mut sessions = Sessions::open(&home).unwrap();
+
+    let caller = Caller {
+        id: "agent-1".into(),
+        project: project.clone(),
+    };
+    let agent_mem_dir = project.join("agent-mem");
+    let agent_mem_req = Request::BotExport {
+        bot: bot_id.clone(),
+        out_dir: agent_mem_dir.clone(),
+        with_memory: true,
+    };
+    assert!(sessions.check_agent(&caller, &agent_mem_req).is_err());
+    assert!(
+        crate::templates::dispatch::handle_agent(&mut sessions, &caller, &agent_mem_req).is_err()
+    );
+    assert!(!agent_mem_dir.exists());
+
+    // Agent may export without memory into its project.
+    let agent_ok_dir = project.join("agent-ok");
+    let agent_ok_req = Request::BotExport {
+        bot: bot_id.clone(),
+        out_dir: agent_ok_dir.clone(),
+        with_memory: false,
+    };
+    assert!(sessions.check_agent(&caller, &agent_ok_req).is_ok());
+    crate::templates::dispatch::handle_agent(&mut sessions, &caller, &agent_ok_req).unwrap();
+    assert!(agent_ok_dir.join("SOUL.md").is_file());
+    assert!(!agent_ok_dir.join("MEMORY.md").exists());
+
+    // Owner export with_memory succeeds and writes MEMORY.md + topic files.
+    let owner_mem_dir = project.join("owner-mem");
+    let Reply::BotExport { files, .. } = sessions
+        .handle(Request::BotExport {
+            bot: bot_id,
+            out_dir: owner_mem_dir.clone(),
+            with_memory: true,
+        })
+        .unwrap()
+    else {
+        panic!("expected BotExport reply");
+    };
+    assert!(files.iter().any(|f| f == "MEMORY.md"));
+    assert!(files.iter().any(|f| f == "memory/style.md"));
+    assert!(
+        fs::read_to_string(owner_mem_dir.join("MEMORY.md"))
+            .unwrap()
+            .contains("bullet lists")
+    );
+    assert!(
+        fs::read_to_string(owner_mem_dir.join("memory/style.md"))
+            .unwrap()
+            .contains("ISO dates")
+    );
+
+    let _ = fs::remove_dir_all(&home);
+    let _ = fs::remove_dir_all(&project);
+}
+
+#[test]
+fn export_refuses_non_empty_dir() {
+    let home = scratch_dir("export-nonempty-home");
+    let base = scratch_dir("export-nonempty-out");
+    let bot_id = seed_bot_with_memory(&home, "Clean Bot");
+    let mut sessions = Sessions::open(&home).unwrap();
+
+    let non_empty = base.join("has-file");
+    fs::create_dir_all(&non_empty).unwrap();
+    fs::write(non_empty.join("existing.txt"), "keep me\n").unwrap();
+    let err = sessions
+        .handle(Request::BotExport {
+            bot: bot_id.clone(),
+            out_dir: non_empty.clone(),
+            with_memory: false,
+        })
+        .unwrap_err();
+    assert!(err.contains("empty"), "unexpected err: {err}");
+    assert_eq!(
+        fs::read_to_string(non_empty.join("existing.txt")).unwrap(),
+        "keep me\n"
+    );
+    assert!(!non_empty.join("SOUL.md").exists());
+
+    // Symlinked output directory is refused and target stays untouched.
+    let real_empty = base.join("real-empty");
+    fs::create_dir_all(&real_empty).unwrap();
+    let sym_out = base.join("sym-out");
+    symlink(&real_empty, &sym_out).unwrap();
+    let err = sessions
+        .handle(Request::BotExport {
+            bot: bot_id.clone(),
+            out_dir: sym_out,
+            with_memory: false,
+        })
+        .unwrap_err();
+    assert!(err.contains("symlink"), "unexpected err: {err}");
+    assert!(fs::read_dir(&real_empty).unwrap().next().is_none());
+
+    // Existing empty directory succeeds.
+    sessions
+        .handle(Request::BotExport {
+            bot: bot_id,
+            out_dir: real_empty.clone(),
+            with_memory: false,
+        })
+        .unwrap();
+    assert!(real_empty.join("bot.toml").is_file());
+    assert!(real_empty.join("SOUL.md").is_file());
+
     let _ = fs::remove_dir_all(&home);
     let _ = fs::remove_dir_all(&base);
 }

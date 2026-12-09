@@ -639,6 +639,13 @@ pub enum Reply {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         dropped: Vec<String>,
     },
+    /// Result of exporting a bot (`Request::BotExport`).
+    BotExport {
+        bot_id: String,
+        name: String,
+        out_dir: PathBuf,
+        files: Vec<String>,
+    },
     /// Ticket 990 slice i: the user's roles.
     Roles {
         roles: Vec<crate::roles::Role>,

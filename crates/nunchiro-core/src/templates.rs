@@ -2,6 +2,7 @@
 pub mod apply;
 pub mod catalog;
 pub(crate) mod dispatch;
+pub mod export;
 pub mod import;
 #[cfg(test)]
 mod tests;

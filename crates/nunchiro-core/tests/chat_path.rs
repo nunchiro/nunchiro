@@ -53,6 +53,7 @@ fn chat_codex_cannot_alias_another_rollout_through_a_symlink() {
             no_mcp: false,
             read_only: false,
             reach: None,
+            browser_epoch: None,
             home_mode: None,
             permission_mode: None,
             starting: false,

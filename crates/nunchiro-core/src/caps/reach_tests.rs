@@ -352,12 +352,15 @@ fn project_seat_has_no_private_reach() {
     );
 }
 
-/// Backward compatibility: with `life.reach` off (the default), seats without `reach` read as `Reach::default()` and
+/// Backward compatibility: with `life.reach` off (explicit rollback), seats without `reach` read as `Reach::default()` and
 /// behave identically to today (browser verbs are not blocked by Reach).
 #[test]
 fn old_seat_without_reach_reads_as_today() {
     let empty_features = BTreeMap::new();
-    assert!(!reach_enabled(&empty_features));
+    assert!(reach_enabled(&empty_features));
+    let off_features: BTreeMap<String, serde_json::Value> =
+        [(REACH_KEY.to_string(), json!("off"))].into();
+    assert!(!reach_enabled(&off_features));
 
     let legacy_seat_json = r#"{
         "session": "s-legacy",
@@ -464,6 +467,9 @@ fn start_path_derivation_and_browser_serve_enforce_reach() {
     let proj = scratch("start-proj");
     fs::create_dir_all(crate::team::Team::open(&home).home()).unwrap();
     let home_dir = crate::team::Team::open(&home).home();
+    crate::extensions::mcp_add(&home, "owner-mail", &["/bin/true".into()], None).unwrap();
+    crate::extensions::mcp_add_scoped(&home, "home-mail", &["/bin/true".into()], None, true)
+        .unwrap();
     let mut core = crate::sessions::Sessions::open(&home).unwrap();
 
     let mk_start = |dir: &std::path::Path| StartSession {
@@ -478,7 +484,14 @@ fn start_path_derivation_and_browser_serve_enforce_reach() {
         resume: None,
     };
 
-    // Flag off: start path derives None and browser::serve does not refuse with reach_denied.
+    // Explicit rollback ("off"): start path derives None and browser::serve does not refuse with reach_denied.
+    core.handle(Request::QuitSettings {
+        patch: LifetimePatch {
+            features: Some([(REACH_KEY.to_string(), json!("off"))].into()),
+            ..Default::default()
+        },
+    })
+    .unwrap();
     let mut launch = core.launch(mk_start(&proj));
     launch.cwd = proj.clone();
     assert_eq!(core.derive_start_reach(&launch, None).unwrap(), None);
@@ -605,7 +618,7 @@ fn start_path_derivation_and_browser_serve_enforce_reach() {
     );
 }
 
-/// `life.reach` is a window-only feature flag (`"off"` | `"on"`, default `"off"`): invalid values, session writes,
+/// `life.reach` is a window-only feature flag (`"off"` | `"on"`, default `"on"`): invalid values, session writes,
 /// and remote writes are all refused fail-closed.
 #[test]
 fn life_reach_setting_is_window_only_and_rejects_invalid_values() {
@@ -616,8 +629,8 @@ fn life_reach_setting_is_window_only_and_rejects_invalid_values() {
         ..Default::default()
     };
 
-    // Default is off.
-    assert!(!core.reach_enabled());
+    // Default is on.
+    assert!(core.reach_enabled());
 
     // Invalid values (empty, wrong case, booleans, numbers, objects, arrays, non-ASCII UTF-8, oversized) are rejected.
     let oversized = "x".repeat(5000);
@@ -647,7 +660,7 @@ fn life_reach_setting_is_window_only_and_rejects_invalid_values() {
             "{bad:?}: {err}"
         );
     }
-    assert!(!core.reach_enabled(), "failed saves must not enable flag");
+    assert!(core.reach_enabled(), "failed saves must keep flag enabled");
 
     // Owner save turns it on and off and clears with null.
     core.handle(Request::QuitSettings {
@@ -668,7 +681,7 @@ fn life_reach_setting_is_window_only_and_rejects_invalid_values() {
         patch: patch(serde_json::Value::Null),
     })
     .unwrap();
-    assert!(!core.reach_enabled());
+    assert!(core.reach_enabled());
 
     // Session caller cannot write `life.reach`.
     let session = crate::grants::Caller {
@@ -685,10 +698,10 @@ fn life_reach_setting_is_window_only_and_rejects_invalid_values() {
     // Remote machine settings cannot write `life.reach`.
     assert!(crate::machines::settings::check_quit_patch(&patch(json!("on"))).is_err());
 
-    // Damaged settings map fails closed to off.
+    // Damaged settings map fails closed to on.
     for damaged in [json!(true), json!(1), json!("invalid"), json!({})] {
         let features = [(REACH_KEY.to_string(), damaged)].into();
-        assert!(!reach_enabled(&features));
+        assert!(reach_enabled(&features));
     }
 }
 

@@ -24,10 +24,23 @@ use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager};
 use super::constructors::{self, SpaceStore};
 use super::{control, view};
 // Ticket 1162: two parts with their own job moved out; each child says its own in one `//!` line.
+mod binding;
 mod settle;
 mod shot;
 mod store;
 mod workers;
+#[cfg_attr(not(test), allow(unused_imports))]
+use binding::POPUP_NOTE_MAX;
+#[cfg_attr(not(test), allow(unused_imports))]
+pub(super) use binding::{allow_navigation_for_space, space_view_labels, tabs_violate_hosts};
+pub(super) use binding::{
+    allow_navigation_for_space_checked, clear_offer, clear_popup_note, note_popup,
+    note_popup_refused, offer_popup, sync_bound_views,
+};
+use binding::{
+    check_url_for_verb, refuse_stale_binding, refuse_stale_legacy, verify_all_tabs_allowed,
+    verify_webview_allowed, with_popup_note,
+};
 use settle::*;
 pub(super) use store::*;
 use workers::*;
@@ -158,6 +171,9 @@ struct Job {
     /// When the agent sent it; missing reads as long ago (`control::gate`).
     #[serde(default)]
     queued: u64,
+    /// Authoritative Named Bot Profile binding carried from the core for bot-bound spaces.
+    #[serde(default)]
+    profile: Option<view::ProfileRef>,
 }
 
 /// Tab labels per space, in order; `current` indexes them.
@@ -167,6 +183,8 @@ struct Space {
     current: usize,
     /// Ticket 307: the address a page last asked to open in a new window (any tab, capped); the next verb's answer carries it.
     popup: Option<String>,
+    /// Last off-profile popup refusal message for this space, surfaced on the next verb's answer.
+    popup_refused: Option<String>,
     /// Ticket 307: what the pane's view last asked for, while it is still that page. `Some(None)`: a window that was refused
     /// with nothing to offer. Survives the pane closing; a changed value is the only thing that reaches the window.
     asked: Option<Option<String>>,
@@ -587,6 +605,8 @@ pub fn start(app: AppHandle) {
                 drop(list);
                 if reply.get("Ok").is_none() {
                     thread::sleep(Duration::from_secs(2));
+                } else {
+                    let _ = sync_bound_views(&app);
                 }
                 continue;
             }
@@ -623,14 +643,15 @@ fn answer(app: &AppHandle, frame: &Value) -> (Option<u64>, Result<Value, String>
                 space: job.space,
                 queued: job.queued,
             };
+            let profile = job.profile;
             if refuse_you(&turn.space).is_err() {
-                return handle(app, &turn, job.verb);
+                return handle(app, &turn, profile.as_ref(), job.verb);
             }
             if left() < START_MIN {
                 return Err(OUT_OF_TIME.into());
             }
             wake(app, &turn.space);
-            let r = in_time(|| handle(app, &turn, job.verb));
+            let r = in_time(|| handle(app, &turn, profile.as_ref(), job.verb));
             let acted = !matches!(&r, Err(e) if e.starts_with("USER_IN_CONTROL"));
             with_space(&turn.space, |s| {
                 s.busy = false;
@@ -745,30 +766,28 @@ pub(super) fn refuse_you(space: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn refuse_stale_legacy(app: &AppHandle, space: &str) -> Result<(), String> {
-    let st = peek(space, |s| s.store.clone()).flatten();
-    if is_stale_legacy(st.as_ref(), view::Profiles::read().map(|p| p.agent_default)) {
-        let _ = super::forget(app, space);
-        return Err(
-            "agent browsers are now sealed; run `nunchiro browser open <url>` to open a sealed browser".into(),
-        );
-    }
-    Ok(())
-}
-
-fn handle(app: &AppHandle, turn: &control::Turn, verb: Verb) -> Result<Value, String> {
+fn handle(
+    app: &AppHandle,
+    turn: &control::Turn,
+    job_profile: Option<&view::ProfileRef>,
+    verb: Verb,
+) -> Result<Value, String> {
     let space = turn.space.as_str();
-    refuse_you(space).and_then(|()| refuse_stale_legacy(app, space))?;
+    refuse_you(space)
+        .and_then(|()| refuse_stale_legacy(app, space))
+        .and_then(|()| refuse_stale_binding(app, space, job_profile))?;
     control::gate(turn)?;
     moved_gate(space, &verb)?;
     match verb {
-        Verb::Open { url } => open(app, turn, &url),
+        Verb::Open { url } => open(app, turn, &url, job_profile),
         Verb::Goto { url } => {
+            let target = view::normalize(&url)?;
+            check_url_for_verb(space, job_profile, &target)?;
             let Ok(wv) = current(app, space) else {
-                return open(app, turn, &url);
+                return open(app, turn, &url, job_profile);
             };
             let before = key(&wv, false);
-            let late = unknown(go(&wv, turn, view::normalize(&url)?))?;
+            let late = unknown(go(&wv, turn, target))?;
             let failed = settle(&wv, before, true);
             done(
                 turn,
@@ -779,7 +798,7 @@ fn handle(app: &AppHandle, turn: &control::Turn, verb: Verb) -> Result<Value, St
         Verb::Snapshot { tree, full } => {
             // Before `current` picks the tab: a takeover in between then costs one more refusal, never a stale click.
             let before = with_space(space, |s| s.takeovers);
-            let wv = current(app, space)?;
+            let wv = current_allowed(app, space, job_profile)?;
             let op = if tree { "tree" } else { "snapshot" };
             let next = with_space(space, |s| s.next);
             let mut r = js(&wv, json!({"op": op, "full": full, "next": next}))?;
@@ -787,9 +806,12 @@ fn handle(app: &AppHandle, turn: &control::Turn, verb: Verb) -> Result<Value, St
             place(space, wv.label(), &mut r);
             Ok(r)
         }
-        Verb::Screenshot { full } => shot::verb(app, space, full),
+        Verb::Screenshot { full } => {
+            current_allowed(app, space, job_profile)?;
+            shot::verb(app, space, full)
+        }
         Verb::Click { index } => {
-            let wv = current(app, space)?;
+            let wv = current_allowed(app, space, job_profile)?;
             let p = point(space, &wv, index)?;
             if !p.3
                 && let Some(handed) = sign_in(app, &wv, space, Some(index), false)?
@@ -806,7 +828,7 @@ fn handle(app: &AppHandle, turn: &control::Turn, verb: Verb) -> Result<Value, St
             )
         }
         Verb::Fill { index, text } => {
-            let wv = current(app, space)?;
+            let wv = current_allowed(app, space, job_profile)?;
             let p = point(space, &wv, index)?;
             if !p.3 {
                 return Err(format!("[{index}] {} is not a text field", p.2));
@@ -840,7 +862,7 @@ fn handle(app: &AppHandle, turn: &control::Turn, verb: Verb) -> Result<Value, St
             done(turn, &wv, format!("filled [{index}] {}{check}", p.2))
         }
         Verb::Select { index, option } => {
-            let wv = current(app, space)?;
+            let wv = current_allowed(app, space, job_profile)?;
             let r = on_ref(
                 space,
                 &wv,
@@ -861,7 +883,7 @@ fn handle(app: &AppHandle, turn: &control::Turn, verb: Verb) -> Result<Value, St
             done(turn, &wv, what)
         }
         Verb::Press { key: name } => {
-            let wv = current(app, space)?;
+            let wv = current_allowed(app, space, job_profile)?;
             let k =
                 keys::of(&name).ok_or_else(|| format!("Unknown key {name}: {}", keys::NAMES))?;
             if matches!(k.0, "\r" | " ")
@@ -879,7 +901,7 @@ fn handle(app: &AppHandle, turn: &control::Turn, verb: Verb) -> Result<Value, St
             )
         }
         Verb::Scroll { down } => {
-            let wv = current(app, space)?;
+            let wv = current_allowed(app, space, job_profile)?;
             let late = unknown(js_in(
                 &wv,
                 Some(turn),
@@ -894,16 +916,11 @@ fn handle(app: &AppHandle, turn: &control::Turn, verb: Verb) -> Result<Value, St
                 ),
             )
         }
-        Verb::Tabs {} => Ok(space_tabs(app, space)),
-        Verb::Tab { tab } => {
-            let n = with_space(space, |s| s.tabs.len());
-            if tab == 0 || tab as usize > n {
-                return Err(format!("No tab {tab}: this space has {n}"));
-            }
-            with_space(space, |s| (s.current, s.moved) = (tab as usize - 1, None));
-            let wv = current(app, space)?;
-            done(turn, &wv, format!("switched to tab {tab}"))
+        Verb::Tabs {} => {
+            verify_all_tabs_allowed(app, space, job_profile)?;
+            Ok(space_tabs(app, space))
         }
+        Verb::Tab { tab } => switch_tab(app, turn, job_profile, tab),
         Verb::Handoff { reason } => {
             give_to_owner(app, space, reason.clone());
             #[cfg(debug_assertions)]
@@ -1100,6 +1117,39 @@ fn finish(
     Ok(r)
 }
 
+fn current_allowed(
+    app: &AppHandle,
+    space: &str,
+    job_profile: Option<&view::ProfileRef>,
+) -> Result<tauri::Webview, String> {
+    let wv = current(app, space)?;
+    verify_webview_allowed(space, job_profile, &wv)?;
+    Ok(wv)
+}
+
+fn switch_tab(
+    app: &AppHandle,
+    turn: &control::Turn,
+    job_profile: Option<&view::ProfileRef>,
+    tab: u32,
+) -> Result<Value, String> {
+    let space = turn.space.as_str();
+    let target_label = with_space(space, |s| {
+        let n = s.tabs.len();
+        if tab == 0 || tab as usize > n {
+            Err(format!("No tab {tab}: this space has {n}"))
+        } else {
+            Ok(s.tabs[tab as usize - 1].clone())
+        }
+    })?;
+    let wv = app
+        .get_webview(&target_label)
+        .ok_or_else(|| "No tab is open: start with `nunchiro browser open <url>`".to_string())?;
+    verify_webview_allowed(space, job_profile, &wv)?;
+    with_space(space, |s| (s.current, s.moved) = (tab as usize - 1, None));
+    done(turn, &wv, format!("switched to tab {tab}"))
+}
+
 /// The space's current tab. A space with no tab adopts the side pane's view for the session when the owner opened one.
 fn current(app: &AppHandle, space: &str) -> Result<tauri::Webview, String> {
     let label = with_space(space, |s| {
@@ -1146,50 +1196,13 @@ fn snapshot_seen(space: &str, before: u64) {
     });
 }
 
-/// A page-chosen address is data in the agent's answer: capped when stored, quoted here, and never advice on what to do with it.
-fn with_popup_note(space: &str, what: String) -> String {
-    match with_space(space, |s| s.popup.take()) {
-        Some(url) => format!("{what}; refused a new-window request from the page for: {url:?}"),
-        None => what,
-    }
-}
-
-/// Characters of a page's address an agent's answer may carry.
-const POPUP_NOTE_MAX: usize = 512;
-
-/// Ticket 307: tells the agent about a refused new window, in the answer of its next verb.
-pub(super) fn note_popup(space: &str, url: &str) {
-    with_space(space, |s| {
-        s.popup = Some(url.chars().take(POPUP_NOTE_MAX).collect())
-    });
-}
-
-/// The owner acted: whatever the agent had not heard yet is no longer news for it.
-pub(super) fn clear_popup_note(space: &str) {
-    with_space(space, |s| s.popup = None);
-}
-
-/// Stores what the pane's view asked for; true when that differs from what is stored, the only time the window hears of it
-/// (a `window.open` loop must not reach the main window per call).
-pub(super) fn offer_popup(space: &str, target: Option<String>) -> bool {
-    with_space(space, |s| {
-        let changed = s.asked.as_ref() != Some(&target);
-        s.asked = Some(target);
-        changed
-    })
-}
-
-/// A new page, or the owner dismissed the offer: the next request counts as new, even for the same address.
-pub(super) fn clear_offer(space: &str) {
-    with_space(space, |s| s.asked = None);
-}
-
 /// Forget closed the views: the space starts over, so the agent's next `open` is tab 1 again, the view the pane shows.
 pub(super) fn take_tabs(space: &str) -> Vec<String> {
     let _held = profiles_lock();
     with_space(space, |s| {
         s.current = 0;
         s.popup = None;
+        s.popup_refused = None;
         s.asked = None;
         s.profile = None;
         s.store_gen = s.store_gen.wrapping_add(1);
@@ -1243,9 +1256,15 @@ pub(super) fn stop(wv: &tauri::Webview) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-fn open(app: &AppHandle, turn: &control::Turn, url: &str) -> Result<Value, String> {
+fn open(
+    app: &AppHandle,
+    turn: &control::Turn,
+    url: &str,
+    job_profile: Option<&view::ProfileRef>,
+) -> Result<Value, String> {
     let space = turn.space.as_str();
     let start = start_page(url, None, &view::Prefs::default())?; // an agent's page, never the home page
+    check_url_for_verb(space, job_profile, &start)?;
     view::store_supported()?;
     let n = with_space(space, |s| s.tabs.len()) + 1;
     if n > TABS_MAX {
@@ -1256,13 +1275,14 @@ fn open(app: &AppHandle, turn: &control::Turn, url: &str) -> Result<Value, Strin
     let (wv, before, late) = match app.get_webview(&label) {
         Some(wv) => {
             refuse_stale_legacy(app, space)?;
+            refuse_stale_binding(app, space, job_profile)?;
             let before = key(&wv, false);
             let late = unknown(go(&wv, turn, start))?;
             add_tab(space, label);
             (wv, before, late)
         }
         None => (
-            create_in(app, space, &label, start, None, true)?,
+            create_in(app, space, &label, start, None, job_profile, true)?,
             Before(None, Instant::now()),
             None,
         ),
@@ -1301,7 +1321,7 @@ pub(super) fn create(
     url: tauri::Url,
     picked: Option<&str>,
 ) -> Result<tauri::Webview, String> {
-    create_in(app, space, label, url, picked, false)
+    create_in(app, space, label, url, picked, None, false)
 }
 
 fn create_in(
@@ -1310,6 +1330,7 @@ fn create_in(
     label: &str,
     url: tauri::Url,
     picked: Option<&str>,
+    job_profile: Option<&view::ProfileRef>,
     register_tab: bool,
 ) -> Result<tauri::Webview, String> {
     let window = app
@@ -1318,15 +1339,25 @@ fn create_in(
     // Ticket 255: user agent and viewport of the settings apply to the new page; site permissions are denied (A13).
     // No page zoom: `mac::Input::at` posts at CSS px, page zoom 1.
     let prefs = view::Prefs::read();
-    let wv = with_agent_store(
+    let nav_space = space.to_string();
+    let wv = with_agent_store_for(
         space,
         picked,
+        job_profile,
         register_tab.then_some(label),
         |store, agent_default| {
+            let was_bound = matches!(store, SpaceStore::Bound(_));
             let mut builder = constructors::build_agent_view(label, url, store, agent_default)?
                 .devtools(view::inspectable())
-                .on_navigation(|u| view::allowed(u).is_ok())
-                .on_new_window(super::popup(app, space, label == view::label(space)))
+                .on_navigation(move |u| {
+                    allow_navigation_for_space_checked(&nav_space, u, was_bound).is_ok()
+                })
+                .on_new_window(super::popup_with_bound(
+                    app,
+                    space,
+                    label == view::label(space),
+                    was_bound,
+                ))
                 .on_permission_request(super::permit(app, space));
             if let Some(ua) = prefs.user_agent {
                 builder = builder.user_agent(ua);

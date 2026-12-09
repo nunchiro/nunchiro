@@ -53,6 +53,8 @@ fn start_with_parent_enforces_r3_and_r2_on_session_lineage() {
     let proj = scratch("lineage-proj");
     let home_dir = crate::team::Team::open(&home).home();
     fs::create_dir_all(&home_dir).unwrap();
+    crate::extensions::mcp_add_scoped(&home, "home-mail", &["/bin/true".into()], None, true)
+        .unwrap();
     let mut core = crate::sessions::Sessions::open(&home).unwrap();
     enable_reach(&mut core);
 
@@ -109,6 +111,8 @@ fn pre_flag_home_parent_preserves_private_reach_for_child() {
     let home = scratch("preflag");
     let home_dir = crate::team::Team::open(&home).home();
     fs::create_dir_all(&home_dir).unwrap();
+    crate::extensions::mcp_add_scoped(&home, "home-mail", &["/bin/true".into()], None, true)
+        .unwrap();
     let mut core = crate::sessions::Sessions::open(&home).unwrap();
     enable_reach(&mut core);
 
@@ -248,7 +252,8 @@ fn seat_profile_binding_strict_precedence_cap_and_private_isolation() {
     for i in 1..=16 {
         list.push(json!({"id": format!("p{i}"), "name": format!("P{i}")}));
     }
-    let features: BTreeMap<String, serde_json::Value> = [
+    let mut features: BTreeMap<String, serde_json::Value> = [
+        ("browser.agent_default".into(), json!("sealed")),
         (
             "browser.profiles".into(),
             json!({"default": "p1", "list": list}),
@@ -267,8 +272,8 @@ fn seat_profile_binding_strict_precedence_cap_and_private_isolation() {
         (
             "browser.bot_profiles".into(),
             json!({
-                "bot-gone": "deleted-profile",
-                "bot-ok": "p4",
+                "bot-gone": {"profile_id": "deleted-profile", "epoch": 1},
+                "bot-ok": {"profile_id": "p4", "epoch": 1},
             }),
         ),
     ]
@@ -312,6 +317,15 @@ fn seat_profile_binding_strict_precedence_cap_and_private_isolation() {
     assert_eq!(
         seat_profile_binding(&features, None, None, false),
         Some(ProfileKey::from_id("p1"))
+    );
+    features.insert("browser.agent_default".into(), json!("built-in"));
+    assert_eq!(
+        seat_profile_binding(&features, None, Some("bot-ok"), true),
+        None
+    );
+    assert_eq!(
+        seat_profile_binding(&features, None, Some("bot-ok"), false),
+        None
     );
 }
 
@@ -399,6 +413,7 @@ fn of_seat_clamps_stored_caps_on_read() {
 fn pre_flag_project_and_shell_parents_do_not_brick_starts() {
     let home = scratch("preflag-proj");
     let proj = scratch("preflag-proj-dir");
+    crate::extensions::mcp_add(&home, "owner-mail", &["/bin/true".into()], None).unwrap();
     let mut core = crate::sessions::Sessions::open(&home).unwrap();
     enable_reach(&mut core);
 
@@ -470,6 +485,7 @@ fn pre_flag_project_and_shell_parents_do_not_brick_starts() {
 fn agent_spawned_shell_cannot_escape_reach_ceiling() {
     let home = scratch("shell-escape");
     let proj = scratch("shell-escape-proj");
+    crate::extensions::mcp_add(&home, "owner-mail", &["/bin/true".into()], None).unwrap();
     let mut core = crate::sessions::Sessions::open(&home).unwrap();
     enable_reach(&mut core);
 

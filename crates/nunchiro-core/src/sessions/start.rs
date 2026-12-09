@@ -13,6 +13,7 @@ impl Sessions {
         let start_resume_cwd = prior.map(|e| e.meta.cwd.clone()).filter(|cwd| cwd.is_dir());
         let resume_config = prior.map(|e| e.meta.config_dir.clone()); // v2-2b
         let ran_mode = prior.and_then(|e| e.meta.ran_mode.clone());
+        let teammate = prior.and_then(|e| e.meta.teammate.clone());
         let no_mcp = prior.is_some_and(|e| e.meta.no_mcp); // a resume keeps it, as `home_lock`
         let home_lock = prior
             .into_iter()
@@ -83,6 +84,7 @@ impl Sessions {
             bypass_disabled: false,
             env: BTreeMap::new(),
             origin: None,
+            teammate,
         }
     }
     /// ACCOUNTPICK: a session caller (token or remote) starts sessions on its own session's account only: none given
@@ -234,12 +236,13 @@ impl Sessions {
             });
         }
         let reach = self.derive_start_reach(launch, parent)?;
+        let browser_epoch = self.derive_start_browser_epoch(launch, reach);
         if launch.start.kind == AgentKind::Acp {
             // MF-2: an ACP resume takes its seats back too, so one writer per task holds across it as for Claude.
             self.resume_gate(&launch.start, &launch.project)?;
             let mut session = self.spawn_acp(launch)?; // V2-4a
             session.read_only |= self.record_launch_flags(&session.id, launch);
-            self.record_start_reach(&mut session, reach);
+            self.record_start_reach(&mut session, reach, browser_epoch);
             return Ok(session);
         }
         if self.entries.values().filter(|e| e.pty.is_some()).count() >= 32 {
@@ -275,9 +278,10 @@ impl Sessions {
             launch.ultracode,
             launch.codex_asked.as_ref(),
             launch.readonly_sandbox.as_ref(),
+            launch.teammate.as_deref(),
         )?;
         session.read_only |= self.record_launch_flags(&session.id, launch);
-        self.record_start_reach(&mut session, reach);
+        self.record_start_reach(&mut session, reach, browser_epoch);
         if let Some(entry) = self.entries.get_mut(&session.id) {
             if let Some(Ok(key)) = &launch.checkout_key {
                 entry.checkout_key = Some(key.clone());
@@ -369,13 +373,8 @@ impl Sessions {
         }
         metas
     }
-    /// Authoritative in-memory Reach check for browser verbs on `id` when `life.reach` is `"on"`.
-    pub(crate) fn check_browser_reach(&self, id: &str) -> Result<(), String> {
-        if !self.reach_enabled() {
-            return Ok(());
-        }
-        let reach = self
-            .entry_meta(id)
+    fn effective_browser_reach(&self, id: &str) -> crate::caps::Reach {
+        self.entry_meta(id)
             .and_then(|m| m.reach)
             .or_else(|| {
                 let ledger = crate::ledger::Ledger::open(&self.home);
@@ -386,8 +385,271 @@ impl Sessions {
                     crate::caps::of_seat_with_features(seat, &place, &self.settings.features).reach,
                 )
             })
-            .unwrap_or_default();
-        crate::browser::check_reach(true, reach)
+            .unwrap_or_default()
+    }
+    /// Authoritative in-memory Reach check for browser verbs on `id` when `life.reach` is `"on"`.
+    pub(crate) fn check_browser_reach(&self, id: &str) -> Result<(), String> {
+        if !self.reach_enabled() {
+            return Ok(());
+        }
+        crate::browser::check_reach(true, self.effective_browser_reach(id))
+    }
+    fn has_space_profile_pick(&self, session_id: &str) -> bool {
+        self.settings
+            .features
+            .get("browser.space_profiles")
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+            .any(|row| {
+                row.as_array()
+                    .and_then(|a| a.first())
+                    .and_then(serde_json::Value::as_str)
+                    == Some(session_id)
+            })
+    }
+    fn derive_start_browser_epoch(
+        &self,
+        launch: &Launch,
+        reach: Option<crate::caps::Reach>,
+    ) -> Option<u64> {
+        let crate::caps::WebReach::Named(key) = reach?.web else {
+            return None;
+        };
+        if self.has_space_profile_pick(&launch.id) {
+            return None;
+        }
+        let bot_id = launch.teammate.as_deref()?;
+        let active = crate::browser::active_bot_profile_ref(&self.settings.features, bot_id)?;
+        (crate::caps::ProfileKey::from_id(&active.id) == key).then_some(active.epoch)
+    }
+    /// Authorizes an agent caller for `browser_run`, returning its session id and any active Named Bot Profile.
+    pub(crate) fn authorize_browser_caller(
+        &self,
+        caller: &crate::grants::Caller,
+    ) -> Result<(String, Option<crate::browser::ProfileRef>), String> {
+        // Ticket 573: a browser space is a session's; no token has one, nor a token session (round 5).
+        if self.token_of(caller).is_some() {
+            return Err("operation not granted".into());
+        }
+        // Locked Home seats have no open browser; only a bound Named Bot Profile with an active epoch passes.
+        if self.locked(&caller.id) {
+            if !self.reach_enabled() {
+                return Err("the chief of staff's seat has no browser in v1".into());
+            }
+            return match self.resolve_browser_dispatch(&caller.id) {
+                Ok(Some(profile)) => Ok((caller.id.clone(), Some(profile))),
+                Err(e) if e.starts_with(crate::browser::PROFILE_REVOKED_PREFIX) => Err(e),
+                _ => Err("the chief of staff's seat has no browser in v1".into()),
+            };
+        }
+        let profile = self.resolve_browser_dispatch(&caller.id)?;
+        Ok((caller.id.clone(), profile))
+    }
+
+    /// Authoritative in-memory Reach and Named Bot Profile check for browser verbs on `id`.
+    /// Returns `Ok(Some(ProfileRef))` for a bot-bound seat whose binding and monotonic epoch are still active,
+    /// `Ok(None)` for a non-bound seat permitted by Reach, or `Err(...)` (`reach_denied:` / `profile_revoked:`).
+    pub(crate) fn resolve_browser_dispatch(
+        &self,
+        id: &str,
+    ) -> Result<Option<crate::browser::ProfileRef>, String> {
+        let meta = self.entry_meta(id);
+        let bound_epoch = meta.and_then(|m| m.browser_epoch);
+        let teammate = meta.and_then(|m| m.teammate.as_deref());
+
+        if let Some(expected_epoch) = bound_epoch {
+            let Some(bot_id) = teammate else {
+                return Err(format!(
+                    "{} session lost its bot identity for browser profile binding",
+                    crate::browser::PROFILE_REVOKED_PREFIX
+                ));
+            };
+            let Some(active) =
+                crate::browser::active_bot_profile_ref(&self.settings.features, bot_id)
+            else {
+                return Err(format!(
+                    "{} browser profile binding for this bot was revoked or disabled",
+                    crate::browser::PROFILE_REVOKED_PREFIX
+                ));
+            };
+            if active.epoch != expected_epoch {
+                return Err(format!(
+                    "{} browser profile binding changed (epoch {} != {}); start a new seat to use the updated binding",
+                    crate::browser::PROFILE_REVOKED_PREFIX,
+                    active.epoch,
+                    expected_epoch
+                ));
+            }
+            if let Some(reach) = meta.and_then(|m| m.reach) {
+                match reach.web {
+                    crate::caps::WebReach::Named(k)
+                        if k == crate::caps::ProfileKey::from_id(&active.id) => {}
+                    _ => {
+                        return Err(format!(
+                            "{} browser profile binding no longer matches this seat's reach",
+                            crate::browser::PROFILE_REVOKED_PREFIX
+                        ));
+                    }
+                }
+            }
+            return Ok(Some(active));
+        }
+
+        self.check_browser_reach(id)?;
+
+        if self.reach_enabled() {
+            let reach = self.effective_browser_reach(id);
+            if let crate::caps::WebReach::Named(k) = reach.web {
+                let bot_bindings = crate::browser::stored_bot_profiles(&self.settings.features);
+                let is_bot_bound_profile =
+                    |pid: &str| bot_bindings.values().any(|b| b.profile_id == pid);
+                let backed_by_space_pick = crate::browser::space_profile_pick_id(
+                    &self.settings.features,
+                    id,
+                )
+                .is_some_and(|pid| {
+                    !is_bot_bound_profile(&pid) && crate::caps::ProfileKey::from_id(&pid) == k
+                });
+                if backed_by_space_pick {
+                    return Ok(None);
+                }
+                let has_bot_binding = teammate.is_some_and(|b| bot_bindings.contains_key(b));
+                let backed_by_default = !reach.private
+                    && !has_bot_binding
+                    && crate::browser::default_named_profile_id(&self.settings.features)
+                        .is_some_and(|pid| {
+                            !is_bot_bound_profile(&pid)
+                                && crate::caps::ProfileKey::from_id(&pid) == k
+                        });
+                if backed_by_default {
+                    return Ok(None);
+                }
+                return Err(format!(
+                    "{} browser profile binding for this seat is missing an active epoch or was revoked",
+                    crate::browser::PROFILE_REVOKED_PREFIX
+                ));
+            }
+        }
+
+        Ok(None)
+    }
+    /// Drops any queued browser jobs whose bot binding, epoch, or hosts allowlist changed,
+    /// and wakes the app's poll so stale bound views close immediately.
+    pub(crate) fn notify_browser_bindings_changed(&self) {
+        crate::browser::revoke_stale_jobs(&self.home, |job| {
+            let Some(ref expected) = job.profile else {
+                return true;
+            };
+            match self.resolve_browser_dispatch(&job.space) {
+                Ok(Some(cur)) => {
+                    cur.id == expected.id
+                        && cur.epoch == expected.epoch
+                        && cur.hosts == expected.hosts
+                }
+                _ => false,
+            }
+        });
+    }
+    fn mcp_user_home(&self) -> PathBuf {
+        #[cfg(test)]
+        {
+            self.settings.user_home.clone()
+        }
+        #[cfg(not(test))]
+        {
+            std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| self.settings.user_home.clone())
+        }
+    }
+    /// Fail-closed check for whether any owner MCP server or connector may be mounted on `launch`.
+    fn has_mounted_owner_mcp(&self, launch: &Launch, in_home: bool) -> bool {
+        match launch.start.kind {
+            AgentKind::Shell => return false,
+            AgentKind::Acp => return !launch.no_mcp,
+            AgentKind::Claude | AgentKind::Codex => {}
+        }
+        if launch.no_mcp {
+            return false;
+        }
+        let user_home = self.mcp_user_home();
+        let raw_project = if !launch.project.as_os_str().is_empty() {
+            &launch.project
+        } else {
+            &launch.start.project
+        };
+        let project = fs::canonicalize(raw_project).unwrap_or_else(|_| raw_project.clone());
+        let cwd = if !launch.cwd.as_os_str().is_empty() {
+            &launch.cwd
+        } else {
+            raw_project
+        };
+        match launch.start.kind {
+            AgentKind::Claude => {
+                let locked =
+                    in_home && (launch.home_lock || launch.start.kind == AgentKind::Claude);
+                let all_args = || {
+                    launch
+                        .permission
+                        .iter()
+                        .chain(&launch.start.args)
+                        .chain(&launch.approved_args)
+                };
+                let strict = all_args().any(|a| a == "--strict-mcp-config");
+                let explicit_mcp_config = all_args().any(|a| {
+                    (a == "--mcp-config" || a.starts_with("--mcp-config="))
+                        && a != r#"--mcp-config={"mcpServers":{}}"#
+                });
+                if explicit_mcp_config {
+                    return true;
+                }
+                if locked {
+                    let connectors_off = self
+                        .settings
+                        .features
+                        .get(crate::home_lock::CONNECTORS_OFF_KEY)
+                        .is_some_and(|v| !v.is_null() && v != &serde_json::Value::Bool(false));
+                    if connectors_off {
+                        return false;
+                    }
+                    if !crate::extensions::claude_home_only_mcp_flags(&self.home).is_empty() {
+                        return true;
+                    }
+                    if strict {
+                        return false;
+                    }
+                    return crate::extensions::mcp_detect::claude_locked_has_mcp(
+                        &user_home,
+                        cwd,
+                        raw_project,
+                    );
+                }
+                if crate::extensions::has_own_mcp_for(&self.home, &project) {
+                    return true;
+                }
+                if strict {
+                    return false;
+                }
+                let enabled = crate::extensions::enabled(
+                    self.settings.feature(crate::extensions::ENABLED_KEY),
+                );
+                crate::extensions::mcp_detect::claude_has_mcp(
+                    &self.home,
+                    &user_home,
+                    cwd,
+                    raw_project,
+                    &enabled,
+                )
+            }
+            AgentKind::Codex => {
+                if crate::extensions::has_own_mcp_for(&self.home, &project) {
+                    return true;
+                }
+                crate::extensions::mcp_detect::codex_has_mcp(&user_home, cwd, raw_project)
+            }
+            AgentKind::Shell | AgentKind::Acp => unreachable!(),
+        }
     }
     /// Derives and clamps `Reach` on the start path when `life.reach` is `"on"`.
     pub(crate) fn derive_start_reach(
@@ -399,13 +661,25 @@ impl Sessions {
             return Ok(None);
         }
         let in_home = launch.home_lock || crate::home_lock::in_home(&self.home, &launch.cwd);
+        let owner_mcp = self.has_mounted_owner_mcp(launch, in_home);
+        let owner_pick = (!in_home && !owner_mcp)
+            .then(|| {
+                crate::browser::owner_named_profile_pick(
+                    &self.settings.features,
+                    Some(&launch.id),
+                    launch.teammate.as_deref(),
+                    owner_mcp,
+                )
+            })
+            .flatten();
         let reach_ceiling = if in_home {
             crate::caps::ReachCeiling::home()
         } else {
-            crate::caps::ReachCeiling::default()
+            crate::caps::ReachCeiling {
+                allow_named_web: owner_pick.is_some(),
+                ..crate::caps::ReachCeiling::default()
+            }
         };
-        let owner_mcp =
-            !launch.no_mcp && !launch.permission.iter().any(|a| a == "--strict-mcp-config");
         let lineage = self.lineage_metas(launch, parent);
         let parent_reach = crate::caps::meet_parent_reach(
             lineage
@@ -432,7 +706,7 @@ impl Sessions {
         let binding = crate::caps::seat_profile_binding(
             &self.settings.features,
             Some(&launch.id),
-            None,
+            launch.teammate.as_deref(),
             owner_mcp,
         );
         let ask = crate::caps::CapsAsk {
@@ -467,11 +741,18 @@ impl Sessions {
         }
         Ok(Some(caps.reach))
     }
-    fn record_start_reach(&mut self, session: &mut Session, reach: Option<crate::caps::Reach>) {
+    fn record_start_reach(
+        &mut self,
+        session: &mut Session,
+        reach: Option<crate::caps::Reach>,
+        browser_epoch: Option<u64>,
+    ) {
         let Some(reach) = reach else { return };
         session.reach = Some(reach);
+        session.browser_epoch = browser_epoch;
         if let Some(entry) = self.entries.get_mut(&session.id) {
             entry.meta.reach = Some(reach);
+            entry.meta.browser_epoch = browser_epoch;
             if let Err(e) = self.save() {
                 eprintln!("start {}: reach not saved: {e}", session.id);
             }
@@ -612,6 +893,9 @@ pub(crate) fn probe_folder(path: &Path) -> std::io::Result<()> {
 
 #[cfg(test)]
 impl Sessions {
+    pub(crate) fn settings_features_for_test(&self) -> BTreeMap<String, serde_json::Value> {
+        self.settings.features.clone()
+    }
     pub(crate) fn insert_test_entry(&mut self, meta: Session) {
         let id = meta.id.clone();
         self.entries.insert(id, super::persist::loaded_entry(meta));
@@ -656,5 +940,11 @@ impl Launch {
     }
     pub(crate) fn set_test_id(&mut self, id: &str) {
         self.id = id.into();
+    }
+    pub(crate) fn test_home_lock(&self) -> bool {
+        self.home_lock
+    }
+    pub(crate) fn test_no_mcp(&self) -> bool {
+        self.no_mcp
     }
 }

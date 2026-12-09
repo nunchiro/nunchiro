@@ -9,7 +9,7 @@ impl Sessions {
     /// v2-3b: where a handoff from `from` to `to` goes: the conversation's newest session of `to` when it runs (reused,
     /// same id) or can resume (resumed, not duplicated), else a new one in `from`'s folder with the model, effort and
     /// account `to` last ran with. Changes nothing; `handoff_finish` records the conversation once the target exists.
-    pub(super) fn handoff_target(
+    pub(crate) fn handoff_target(
         &mut self,
         from: &str,
         to: AgentKind,
@@ -76,7 +76,7 @@ impl Sessions {
                     account: None, // a resume keeps the account it ran on
                 };
                 let mut launch = self.launch(start).owner_start();
-                launch.no_mcp |= meta.no_mcp;
+                launch.teammate = meta.teammate.clone();
                 launch.no_mcp |= meta.no_mcp;
                 return Ok((conversation, Err(Box::new(launch))));
             }
@@ -102,6 +102,7 @@ impl Sessions {
             account: last.and_then(|m| m.account).filter(|_| !acp),
         };
         let mut launch = self.launch(start).owner_start();
+        launch.teammate = meta.teammate.clone();
         launch.no_mcp |= meta.no_mcp;
         // The same folder or worktree as the session handed off from.
         launch.resume_cwd = Some(meta.cwd.clone()).filter(|c| c.is_dir());

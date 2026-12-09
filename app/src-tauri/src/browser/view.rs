@@ -1,6 +1,9 @@
 //! V2.5-19 (WP1): the pure parts of the browser view. A space is one agent session's browser; its child webview label
 //! is derived from the space id, its WKWebsiteDataStore (cookies, storage) from the profile it uses (ticket 264, needs 198).
-use std::{net::IpAddr, sync::Mutex};
+use std::{
+    net::{IpAddr, Ipv4Addr, Ipv6Addr},
+    sync::Mutex,
+};
 
 use sha2::{Digest, Sha256};
 use tauri::Url;
@@ -31,6 +34,26 @@ pub(super) fn digest16(text: &str) -> [u8; 16] {
 
 /// The profile every space uses until the user adds another; it cannot be removed, and an unknown id falls back to it.
 pub const BUILT_IN: &str = "default";
+pub const OWNER_PROFILE: &str = "you";
+pub const OFF_PROFILE_PREFIX: &str = "off_profile:";
+pub const PROFILE_REVOKED_PREFIX: &str = "profile_revoked:";
+
+/// Authoritative Named Bot Profile binding carried on a browser job from the core.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileRef {
+    pub id: String,
+    pub epoch: u64,
+    #[serde(default)]
+    pub hosts: Vec<String>,
+}
+
+/// Stored binding entry read from `browser.bot_profiles`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BotBinding {
+    pub profile_id: String,
+    pub epoch: u64,
+}
 
 /// Default isolation mode for agent browser spaces that do not pick a named profile (`browser.agent_default`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -265,6 +288,9 @@ impl Prefs {
 }
 
 const PROFILES_MAX: usize = 16;
+const PROFILE_HOSTS_MAX: usize = 64;
+const BOT_PROFILES_MAX: usize = 64;
+const HOST_MAX: usize = 253;
 const PROFILE_NAME_MAX: usize = 40;
 /// `browser.space_profiles` stays under this, inside the core's 4096-byte limit for one value.
 const PICKS_BYTES: usize = 4000;
@@ -299,13 +325,73 @@ pub struct Profiles {
     pub agent_default: AgentDefault,
     /// (id, name), the built-in profile first; an empty name shows as the window's word for the built-in profile.
     pub list: Vec<(String, String)>,
+    /// Per-profile normalized allowed hosts (`id -> hosts`), omitted for `BUILT_IN`.
+    pub hosts: Vec<(String, Vec<String>)>,
+    /// Active bot -> `{ profile_id, epoch }` bindings from `browser.bot_profiles`.
+    pub bot_profiles: Vec<(String, BotBinding)>,
+    /// Core-managed monotonic epoch counter from `browser.bot_profile_epoch`.
+    pub bot_profile_epoch: u64,
     picks: Vec<(String, String)>,
+}
+
+fn parse_profile_hosts(id: &str, row: &serde_json::Value) -> Vec<String> {
+    if id == BUILT_IN || id == OWNER_PROFILE {
+        return Vec::new();
+    }
+    let mut h = Vec::new();
+    for item in row["hosts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(PROFILE_HOSTS_MAX)
+    {
+        if let Some(raw) = item.as_str()
+            && let Ok(norm) = normalize_host(raw)
+            && !h.contains(&norm)
+        {
+            h.push(norm);
+        }
+    }
+    h
+}
+
+fn parse_bot_bindings(f: &serde_json::Value) -> Vec<(String, BotBinding)> {
+    let mut bot_profiles = Vec::new();
+    for (bot_id, entry) in f["browser.bot_profiles"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .take(BOT_PROFILES_MAX)
+    {
+        let Some(pid) = entry
+            .get("profile_id")
+            .and_then(serde_json::Value::as_str)
+            .filter(|id| profile_id(id) && *id != BUILT_IN && *id != OWNER_PROFILE)
+        else {
+            continue;
+        };
+        let epoch = entry
+            .get("epoch")
+            .and_then(serde_json::Value::as_u64)
+            .unwrap_or(0);
+        if epoch > 0 {
+            bot_profiles.push((
+                bot_id.clone(),
+                BotBinding {
+                    profile_id: pid.to_string(),
+                    epoch,
+                },
+            ));
+        }
+    }
+    bot_profiles
 }
 
 impl Profiles {
     pub fn from_features(f: &serde_json::Value) -> Profiles {
         let stored = &f["browser.profiles"];
         let mut list = vec![(BUILT_IN.to_string(), String::new())];
+        let mut hosts: Vec<(String, Vec<String>)> = Vec::new();
         for row in stored["list"].as_array().into_iter().flatten() {
             let Some(id) = row["id"].as_str().filter(|id| profile_id(id)) else {
                 continue;
@@ -318,10 +404,19 @@ impl Profiles {
                 .filter(|c| !c.is_control())
                 .take(PROFILE_NAME_MAX)
                 .collect();
+            let row_hosts = parse_profile_hosts(id, row);
             if let Some(known) = list.iter_mut().find(|(i, _)| i == id) {
                 known.1 = name;
+                if let Some(slot) = hosts.iter_mut().find(|(i, _)| i == id) {
+                    slot.1 = row_hosts;
+                } else if !row_hosts.is_empty() {
+                    hosts.push((id.to_string(), row_hosts));
+                }
             } else if list.len() < PROFILES_MAX {
                 list.push((id.to_string(), name));
+                if !row_hosts.is_empty() {
+                    hosts.push((id.to_string(), row_hosts));
+                }
             }
         }
         let default = stored["default"]
@@ -336,6 +431,8 @@ impl Profiles {
             Some(v) if v.as_str() == Some("built-in") => AgentDefault::BuiltIn,
             _ => AgentDefault::Sealed,
         };
+        let bot_profiles = parse_bot_bindings(f);
+        let bot_profile_epoch = f["browser.bot_profile_epoch"].as_u64().unwrap_or(0);
         let picks = f["browser.space_profiles"]
             .as_array()
             .into_iter()
@@ -346,6 +443,9 @@ impl Profiles {
             default,
             agent_default,
             list,
+            hosts,
+            bot_profiles,
+            bot_profile_epoch,
             picks,
         }
     }
@@ -359,6 +459,39 @@ impl Profiles {
 
     pub fn known(&self, id: &str) -> bool {
         self.list.iter().any(|(i, _)| i == id)
+    }
+
+    pub fn hosts_of(&self, id: &str) -> &[String] {
+        self.hosts
+            .iter()
+            .find(|(i, _)| i == id)
+            .map_or(&[], |(_, h)| h.as_slice())
+    }
+
+    pub fn has_bot_bound_to(&self, profile: &str) -> bool {
+        self.bot_profiles
+            .iter()
+            .any(|(_, b)| b.profile_id == profile)
+    }
+
+    /// True iff `browser.agent_default` is `Sealed`, `profile_id` is a valid known named profile,
+    /// and a live `browser.bot_profiles` entry matches `(profile_id, epoch)`.
+    pub fn is_bot_binding_live(&self, profile_id: &str, epoch: u64) -> bool {
+        self.agent_default == AgentDefault::Sealed
+            && profile_id != BUILT_IN
+            && profile_id != OWNER_PROFILE
+            && epoch > 0
+            && self.known(profile_id)
+            && self
+                .bot_profiles
+                .iter()
+                .any(|(_, b)| b.profile_id == profile_id && b.epoch == epoch)
+    }
+
+    /// True iff `pref` matches a live bot binding and the profile's current host allowlist.
+    pub fn is_binding_active(&self, pref: &ProfileRef) -> bool {
+        self.is_bot_binding_live(&pref.id, pref.epoch)
+            && self.hosts_of(&pref.id) == pref.hosts.as_slice()
     }
 
     /// The profile a space opens on: the default when nothing was picked. A pick of a profile that no longer exists is an
@@ -454,7 +587,14 @@ impl Profiles {
             .list
             .iter()
             .filter(|(id, name)| id != profile && !(id == BUILT_IN && name.is_empty()))
-            .map(|(id, name)| serde_json::json!({"id": id, "name": name}))
+            .map(|(id, name)| {
+                let h = self.hosts_of(id);
+                if h.is_empty() {
+                    serde_json::json!({"id": id, "name": name})
+                } else {
+                    serde_json::json!({"id": id, "name": name, "hosts": h})
+                }
+            })
             .collect();
         let default = if self.default == profile {
             BUILT_IN
@@ -560,6 +700,204 @@ pub fn allowed(url: &Url) -> Result<(), String> {
         &CORE_PORTS.lock().map(|p| p.clone()).unwrap_or_default(),
         crate::dev_origin,
     )
+}
+
+/// Validates and normalizes one allowed host entry (mirrors `nunchiro_core::browser::normalize_host`).
+pub fn normalize_host(raw: &str) -> Result<String, String> {
+    if raw.is_empty() || raw.len() > HOST_MAX {
+        return Err("invalid profile host".into());
+    }
+    if !raw.is_ascii()
+        || raw.bytes().any(|b| {
+            b.is_ascii_whitespace()
+                || b.is_ascii_control()
+                || matches!(b, b'*' | b'/' | b'\\' | b'?' | b'#' | b'@' | b'%')
+        })
+    {
+        return Err(format!("invalid profile host {raw:?}"));
+    }
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains(':') {
+        let inner = if let Some(rest) = lower.strip_prefix('[') {
+            rest.strip_suffix(']')
+                .ok_or_else(|| format!("invalid profile host {raw:?}"))?
+        } else if lower.contains('[') || lower.contains(']') {
+            return Err(format!("invalid profile host {raw:?}"));
+        } else {
+            lower.as_str()
+        };
+        let addr: Ipv6Addr = inner
+            .parse()
+            .map_err(|_| format!("invalid profile host {raw:?}"))?;
+        return Ok(format_ipv6(addr));
+    }
+    if lower.contains('[') || lower.contains(']') {
+        return Err(format!("invalid profile host {raw:?}"));
+    }
+    let stripped = lower.strip_suffix('.').unwrap_or(&lower);
+    if stripped.is_empty() || stripped.starts_with('.') || stripped.ends_with('.') {
+        return Err(format!("invalid profile host {raw:?}"));
+    }
+    if let Ok(v4) = stripped.parse::<Ipv4Addr>() {
+        if lower.ends_with('.') {
+            return Err(format!("invalid profile host {raw:?}"));
+        }
+        return Ok(v4.to_string());
+    }
+    if stripped == "localhost" {
+        return Ok("localhost".into());
+    }
+    let labels: Vec<&str> = stripped.split('.').collect();
+    if labels.len() < 2 {
+        return Err(format!("invalid profile host {raw:?}"));
+    }
+    for label in &labels {
+        if label.is_empty()
+            || label.len() > 63
+            || label.starts_with('-')
+            || label.ends_with('-')
+            || !label
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        {
+            return Err(format!("invalid profile host {raw:?}"));
+        }
+    }
+    if !labels[labels.len() - 1]
+        .bytes()
+        .any(|b| b.is_ascii_lowercase())
+    {
+        return Err(format!("invalid profile host {raw:?}"));
+    }
+    if PUBLIC_SUFFIXES.contains(&stripped) {
+        return Err(format!("invalid profile host {raw:?}"));
+    }
+    Ok(stripped.to_string())
+}
+
+const PUBLIC_SUFFIXES: &[&str] = &[
+    "co.uk",
+    "org.uk",
+    "ac.uk",
+    "gov.uk",
+    "com.au",
+    "net.au",
+    "org.au",
+    "co.jp",
+    "ne.jp",
+    "or.jp",
+    "co.kr",
+    "or.kr",
+    "com.cn",
+    "com.tw",
+    "com.br",
+    "co.nz",
+    "co.in",
+    "github.io",
+    "pages.dev",
+    "netlify.app",
+    "vercel.app",
+    "herokuapp.com",
+    "appspot.com",
+    "cloudfront.net",
+    "amazonaws.com",
+    "web.app",
+    "firebaseapp.com",
+    "blogspot.com",
+    "workers.dev",
+    "azurewebsites.net",
+    "s3.amazonaws.com",
+    "fly.dev",
+    "onrender.com",
+    "railway.app",
+    "supabase.co",
+    "glitch.me",
+    "replit.dev",
+];
+
+fn format_ipv6(addr: Ipv6Addr) -> String {
+    let segs = addr.segments();
+    let (mut best_start, mut best_len) = (0usize, 0usize);
+    let mut i = 0;
+    while i < 8 {
+        if segs[i] == 0 {
+            let start = i;
+            while i < 8 && segs[i] == 0 {
+                i += 1;
+            }
+            if i - start > best_len {
+                best_start = start;
+                best_len = i - start;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    let compress = best_len >= 2;
+    let mut out = String::with_capacity(42);
+    out.push('[');
+    let mut idx = 0;
+    while idx < 8 {
+        if compress && idx == best_start {
+            out.push_str("::");
+            idx += best_len;
+            continue;
+        }
+        if idx > 0 && !(compress && idx == best_start + best_len) {
+            out.push(':');
+        }
+        use std::fmt::Write;
+        let _ = write!(out, "{:x}", segs[idx]);
+        idx += 1;
+    }
+    out.push(']');
+    out
+}
+
+/// Checks whether WHATWG-normalized `url_host` matches normalized allowlist entry `allowed`.
+/// IPv4, bracketed IPv6, and `localhost` require exact equality; DNS names match exact or dot-boundary subdomains.
+pub fn host_matches(url_host: &str, allowed: &str) -> bool {
+    let lower = url_host.to_ascii_lowercase();
+    if allowed.starts_with('[') || allowed == "localhost" || allowed.parse::<Ipv4Addr>().is_ok() {
+        return lower == allowed;
+    }
+    let h = lower.strip_suffix('.').unwrap_or(&lower);
+    if h == allowed {
+        return true;
+    }
+    h.len() > allowed.len()
+        && h.ends_with(allowed)
+        && h.as_bytes()[h.len() - allowed.len() - 1] == b'.'
+}
+
+/// Enforces `allowed(url)` plus the Named Profile `hosts` allowlist.
+/// When `strict_empty` is true (bot-bound profiles), an empty `hosts` list fails closed with `off_profile:`.
+/// When `strict_empty` is false (legacy space-picked profiles), an empty `hosts` list keeps existing open behavior.
+pub fn check_host_allowlist(
+    url: &Url,
+    profile_id: &str,
+    hosts: &[String],
+    strict_empty: bool,
+) -> Result<(), String> {
+    allowed(url)?;
+    if hosts.is_empty() {
+        if strict_empty {
+            return Err(format!(
+                "{OFF_PROFILE_PREFIX} browser profile {profile_id:?} has no allowed hosts configured; add allowed hosts in Settings > In-app browser"
+            ));
+        }
+        return Ok(());
+    }
+    let host = url
+        .host_str()
+        .ok_or_else(|| format!("{OFF_PROFILE_PREFIX} address has no host"))?;
+    if hosts.iter().any(|entry| host_matches(host, entry)) {
+        Ok(())
+    } else {
+        Err(format!(
+            "{OFF_PROFILE_PREFIX} {host:?} is outside the allowed hosts for browser profile {profile_id:?}"
+        ))
+    }
 }
 
 #[cfg(test)]

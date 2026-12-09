@@ -612,12 +612,13 @@ fn sessions_and_live_commit_reject_non_snapshot_and_err_replies() {
     for (tag, payload) in [
         ("ack", r#"{"Ok":{"type":"ack"}}"#),
         ("err", r#"{"Err":"core refused"}"#),
-        ("bad_shape", r#"{"Ok":{"type":"snapshot","sessions":"nope"}}"#),
+        (
+            "bad_shape",
+            r#"{"Ok":{"type":"snapshot","sessions":"nope"}}"#,
+        ),
     ] {
-        let dir = std::env::temp_dir().join(format!(
-            "nunchiro-fwd-reject-{tag}-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("nunchiro-fwd-reject-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("core.token"), "test").unwrap();

@@ -17,6 +17,7 @@ import { basename } from '../tree';
 import type { Session } from '../types';
 import { eyesOf, LEVELS_FOLD, MEMORY_TAB, type Bot, type Eyes, type FaceSidecar, type TrackRecord } from './bots';
 import { Face } from './Face';
+import { uploadBotFace } from './faceRpc';
 import { CoreFeatureClient } from '../settings/useFeatureSetting';
 import { MemoryRows, MemoryTab } from './BotMemory';
 import { familiesLine, sinceLine, TrackCard } from './TrackRecord';
@@ -164,13 +165,7 @@ function BotPage({ root, core, t, bot, sidecar, record, mate, eyes, table, line,
     if (!file) return;
     setFaceErr('');
     try {
-      const b64 = await new Promise<string>((ok, no) => {
-        const r = new FileReader();
-        r.onload = () => ok(String(r.result).split(',')[1] ?? '');
-        r.onerror = () => no(r.error);
-        r.readAsDataURL(file);
-      });
-      await core.request({ op: 'bot_face_set', id: bot.id, image_b64: b64 });
+      await uploadBotFace(core, bot.id, file);
       await refreshTeam(core);
     } catch (e) {
       setFaceErr(rawError(e));

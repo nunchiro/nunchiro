@@ -14,15 +14,6 @@ export type FaceSidecar =
 export const FACE_ACCENTS: readonly FaceAccent[] = ['lilac', 'sky', 'mint', 'peach', 'teal', 'slate', 'gold', 'coral'];
 export const FACE_EXTRAS: readonly FaceExtra[] = ['none', 'glasses', 'hat', 'badge', 'headphones', 'visor', 'spark'];
 
-/** Same-origin URL for a bot's verified portrait PNG (`img-src 'self'`). */
-export function faceUrl(botId: string, sha256: string): string {
-  return `/face/${encodeURIComponent(botId)}-${sha256.slice(0, 16)}.png`;
-}
-
-/** Same-origin URL for a staged portrait offer preview (`img-src 'self'`). */
-export function faceOfferUrl(stage: string, sha256: string): string {
-  return `/face/offer-${encodeURIComponent(stage)}-${sha256.slice(0, 16)}.png`;
-}
 
 export type Bot = {
   id: string;

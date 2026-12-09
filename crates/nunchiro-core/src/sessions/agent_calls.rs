@@ -164,7 +164,7 @@ impl Sessions {
             | Request::OpenInEditor { .. }
             | Request::EditorApps // ticket 375: reads the owner's Applications folders
             | Request::ProjectIconSet { .. } | Request::ProjectIconGet { .. } // icons
-            | Request::BotFaceSet { .. } | Request::BotFaceClear { .. } // owner portraits
+            | Request::BotFaceSet { .. } | Request::BotFaceClear { .. } | Request::BotFaceUpload(_) | Request::BotFaceGet(_) // owner portraits
             | Request::ProjectFolders // ticket 1040: stats the owner's folders
             | Request::ProjectLocate { .. } // ticket 1040: moves a project's stored records
             | Request::FirstRun // v2-5a: agent detection

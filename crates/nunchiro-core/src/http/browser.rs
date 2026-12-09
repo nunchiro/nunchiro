@@ -559,9 +559,10 @@ pub(crate) fn request_allowed(request: &Request) -> bool {
         | DiffFile { .. }
         | UserCommands { .. }
         | AgentModels // ticket 1100: the model list the window sees, no paths
-        | ChatPage { .. } => true,
-        // Answer.
-        Answer { .. } | SendText { .. } => true,
+        | ChatPage { .. }
+        | Answer { .. }
+        | SendText { .. } => true,
+        BotFaceGet(q) if q.id.is_some() && q.stage.is_none() => true,
         // Refused in the first cut; starting sessions is a later ticket that widens this on purpose.
         RemoteService { .. }
         | Remote { .. }
@@ -745,13 +746,10 @@ pub(crate) fn request_allowed(request: &Request) -> bool {
         | ScheduleRemove { .. }
         | ScheduleRunNow { .. } // ticket 993
         | SchedulePause { .. } | SchedulePrecheck { .. } // ORCH-2 U4: the precheck too
-        | SchedulePropose { .. }
-        | ScheduleChange { .. }
-        | BotOffer { .. } | BotFaceSet { .. } | BotFaceClear { .. } | BotFacePropose { .. } // Mac window or bot seat only
-        | TriggerPropose { .. } // a lead's seat only
-        | BotMemory { .. } // a bot's seat only
-        | OutboxStage { .. } // ticket 1002
-        | OutboxSpend { .. }
+        | SchedulePropose { .. } | ScheduleChange { .. }
+        | BotOffer { .. } | BotFaceSet { .. } | BotFaceClear { .. } | BotFaceUpload(_) | BotFaceGet(_) | BotFacePropose { .. } // Mac window or bot seat only
+        | TriggerPropose { .. } | BotMemory { .. } // a lead/bot seat only
+        | OutboxStage { .. } | OutboxSpend { .. } // ticket 1002
         | SessionTidy { .. } => false, // ticket 1113: local lead CLI only
         AgentFailover { .. } | FolderOffer { .. } | FolderRemove { .. } | MacRunNow { .. } | GitCommit { .. } | CommitDraft { .. } | MachineSet { .. } | MachineMetaSet { .. } | MachineList | MachineStart { .. } | Admit { .. } | MachineSettings { .. } | WindowAnswer { .. } => false, // the app's window only; machine_start/window_answer: this core's
     }
@@ -1068,14 +1066,23 @@ fn connection(
             };
             json(&mut stream, "200 OK", value);
         }
-        ("GET", p) => serve_get(&mut stream, &b.home, p),
+        ("GET", p) => serve_get(&mut stream, b, head.header("authorization"), p),
         _ => text(&mut stream, "404 Not Found", "not found"),
     }
 }
 
-fn serve_get(stream: &mut TcpStream, home: &Path, path: &str) {
+fn serve_get(stream: &mut TcpStream, b: &Browser, auth: Option<&str>, path: &str) {
     if path.starts_with("/face/") {
-        match super::face::resolve(home, path) {
+        let token = auth.and_then(|v| v.strip_prefix("Bearer ")).map(str::trim);
+        let authed = token
+            .filter(|t| !t.is_empty())
+            .and_then(|t| lock(&b.devices).check(t, crate::queue::now_ms()))
+            .is_some();
+        if !authed {
+            text(stream, "401 Unauthorized", "missing or wrong token");
+            return;
+        }
+        match super::face::resolve_bot(&b.home, path) {
             Some(bytes) => respond(
                 stream,
                 "200 OK",

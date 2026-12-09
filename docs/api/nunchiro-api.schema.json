@@ -4233,6 +4233,30 @@
         }
       ]
     },
+    "GetQuery": {
+      "description": "Request parameters for reading a verified portrait PNG as base64 (`Request::BotFaceGet`).",
+      "properties": {
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sha16": {
+          "type": "string"
+        },
+        "stage": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "sha16"
+      ],
+      "type": "object"
+    },
     "GitFacts": {
       "description": "Ticket 373: what the Diff header's one git button reads (web/src/diff/gitAction.ts, after T3 Code's\n`resolveQuickAction`). Read only, like the rest of this module: the button only asks the session's agent.",
       "properties": {
@@ -12114,6 +12138,56 @@
           "type": "object"
         },
         {
+          "description": "Progress or committed sidecar from chunked `bot_face_upload`.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "received": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "sidecar": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FaceSidecar"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": {
+              "const": "bot_face_upload",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "id",
+            "received"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Verified 256x256 portrait PNG encoded as base64 (`bot_face_get`).",
+          "properties": {
+            "png_b64": {
+              "type": "string"
+            },
+            "type": {
+              "const": "bot_face_png",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "png_b64"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Ticket 990 slice i: the user's roles.",
           "properties": {
             "roles": {
@@ -17280,6 +17354,36 @@
           "x-stability": "window"
         },
         {
+          "$ref": "#/$defs/UploadPiece",
+          "description": "Owner-only chunked portrait upload (<= 10 MiB). Refused to sessions, tokens, and browsers. Reply: `BotFaceUpload`.",
+          "properties": {
+            "op": {
+              "const": "bot_face_upload",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "$ref": "#/$defs/GetQuery",
+          "description": "Reads a verified portrait PNG as base64 (`id` or Mac-only `stage` + `sha16`). Reply: `BotFacePng`.",
+          "properties": {
+            "op": {
+              "const": "bot_face_get",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
           "description": "A bot's seat proposes a custom portrait (local file or closed drawn words) as an owner card (`FaceOffer`).\nNothing is written to `team/<bot>/face.{png,json}` before owner approval. Reply: `Ack`.",
           "properties": {
             "accent": {
@@ -21122,6 +21226,40 @@
       "required": [
         "session",
         "since"
+      ],
+      "type": "object"
+    },
+    "UploadPiece": {
+      "description": "One piece of a chunked owner portrait upload (`Request::BotFaceUpload`).",
+      "properties": {
+        "chunk_b64": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "last": {
+          "type": "boolean"
+        },
+        "offset": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "upload": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "upload",
+        "offset",
+        "chunk_b64",
+        "last",
+        "sha256"
       ],
       "type": "object"
     },

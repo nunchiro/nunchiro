@@ -8,7 +8,7 @@ import { refreshTeam, useTeamNow } from '../lead/lead';
 import type { Answer } from '../queue/answer';
 import type { OnAnswer, T } from '../tree/DecisionLine';
 import type { Decision } from '../types';
-import { faceOfferUrl, type FaceSidecar } from './bots';
+import type { FaceSidecar } from './bots';
 import { Face } from './Face';
 import '../notes/notes.css';
 import '../lead/lead.css';
@@ -22,9 +22,9 @@ export function FaceOfferCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAns
   if (!ask) return null;
   const target = (team.bots ?? []).find((b) => b.id === ask.bot);
   const fallbackFace = target?.face ?? { shape: 'round', tile: 'slate' };
-  const previewSrc = ask.stage && ask.sha256 ? faceOfferUrl(ask.stage, ask.sha256) : undefined;
+  const hasImageOffer = Boolean(ask.stage && ask.sha256);
   const drawnSidecar: FaceSidecar | undefined =
-    !previewSrc && ask.accent && ask.extra ? { kind: 'drawn', v: 1, accent: ask.accent, extra: ask.extra } : undefined;
+    !hasImageOffer && ask.accent && ask.extra ? { kind: 'drawn', v: 1, accent: ask.accent, extra: ask.extra } : undefined;
   const title = t('bots.faceOffer.title', { from: plain(ask.from), bot: plain(ask.bot_name) });
   const send = async (a: Answer) => {
     setErr('');
@@ -48,10 +48,19 @@ export function FaceOfferCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAns
         <b>{title}</b>
       </div>
       <div className="rc-role face-offer-body">
-        <Face t={t} face={fallbackFace} name={ask.bot_name} eyes="rest" size={56} previewSrc={previewSrc} sidecar={drawnSidecar} />
+        <Face
+          t={t}
+          face={fallbackFace}
+          name={ask.bot_name}
+          eyes="rest"
+          size={56}
+          offerStage={hasImageOffer ? (ask.stage ?? undefined) : undefined}
+          offerSha256={hasImageOffer ? (ask.sha256 ?? undefined) : undefined}
+          sidecar={drawnSidecar}
+        />
         <div className="rc-words">
           <b>{plain(ask.bot_name)}</b>
-          <p>{previewSrc ? t('bots.faceOffer.image') : t('bots.faceOffer.drawn', { accent: ask.accent ?? '', extra: ask.extra ?? '' })}</p>
+          <p>{hasImageOffer ? t('bots.faceOffer.image') : t('bots.faceOffer.drawn', { accent: ask.accent ?? '', extra: ask.extra ?? '' })}</p>
         </div>
       </div>
       <ErrorLine t={t} error={err} className="dc-hint err" />

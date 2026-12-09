@@ -1,43 +1,91 @@
 //! Bot portrait sidecar session operations and owner-card approval handling.
+//!
+//! All `sips` image sanitization runs off the session registry lock: owner uploads and reads run
+//! directly in `team::face::handle_request`, and agent proposals validate under lock, drop the
+//! lock to sanitize and stage, then re-acquire the lock and re-validate before raising `FaceOffer`.
 use super::*;
 use crate::team::face;
+use std::sync::{Arc, Mutex};
+
+/// Validated inputs captured under the registry lock before running `sips` off-lock.
+pub(crate) struct PreparedFaceProposal {
+    home: PathBuf,
+    target_id: String,
+    file: Option<String>,
+    drawn: Option<(String, String)>,
+}
+
+/// Sanitized and staged payload ready to be committed as a `FaceOffer` card once the lock is retaken.
+pub(crate) struct StagedFaceProposal {
+    home: PathBuf,
+    target_id: String,
+    stage: Option<String>,
+    sha256: Option<String>,
+    drawn: Option<(String, String)>,
+}
+
+/// Runs sandboxed `sips` sanitization and staging strictly off the registry lock.
+pub(crate) fn sanitize_and_stage(prep: PreparedFaceProposal) -> Result<StagedFaceProposal, String> {
+    let (stage, sha256) = match prep.file.as_deref() {
+        Some(path) => {
+            let (png, sha) = face::sanitize_file(&prep.home, path)?;
+            let stage_id = face::stage_image(&prep.home, &png, &sha)?;
+            (Some(stage_id), Some(sha))
+        }
+        None => (None, None),
+    };
+    Ok(StagedFaceProposal {
+        home: prep.home,
+        target_id: prep.target_id,
+        stage,
+        sha256,
+        drawn: prep.drawn,
+    })
+}
+
+/// Runs `Request::BotFacePropose` off the registry lock (called from `server.rs`).
+pub(crate) fn dispatch_propose(
+    registry: &Arc<Mutex<Sessions>>,
+    caller: Option<&crate::grants::Caller>,
+    request: Request,
+) -> Response {
+    let agent = caller.ok_or(
+        "a bot portrait is proposed from a bot's session; the owner sets one in the Bots view",
+    )?;
+    let Request::BotFacePropose {
+        bot,
+        file,
+        accent,
+        extra,
+    } = request
+    else {
+        return Err("not a bot portrait proposal".into());
+    };
+    Sessions::propose_face_off_lock(
+        registry,
+        agent,
+        &bot,
+        file.as_deref(),
+        accent.as_deref(),
+        extra.as_deref(),
+    )
+}
+
+/// Returns true for owner portrait ops (`BotFaceSet`, `BotFaceClear`, `BotFaceUpload`, `BotFaceGet`)
+/// that execute completely off the registry lock.
+pub(crate) fn is_owner_face_op(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::BotFaceSet { .. }
+            | Request::BotFaceClear { .. }
+            | Request::BotFaceUpload(_)
+            | Request::BotFaceGet(_)
+    )
+}
 
 impl Sessions {
-    /// Owner-only direct portrait update (`Request::BotFaceSet`).
-    pub(super) fn bot_face_set(
-        &self,
-        id: &str,
-        file: Option<&str>,
-        image_b64: Option<&str>,
-        accent: Option<&str>,
-        extra: Option<&str>,
-    ) -> Response {
-        let sidecar = face::owner_set(
-            &self.home,
-            id,
-            file,
-            image_b64,
-            accent,
-            extra,
-            queue::now_ms(),
-        )?;
-        Ok(Reply::BotFace {
-            id: id.to_string(),
-            sidecar: Some(sidecar),
-        })
-    }
-
-    /// Owner-only direct portrait clear (`Request::BotFaceClear`).
-    pub(super) fn bot_face_clear(&self, id: &str) -> Response {
-        face::clear(&self.home, id)?;
-        Ok(Reply::BotFace {
-            id: id.to_string(),
-            sidecar: None,
-        })
-    }
-
-    /// A bot's seat proposes a portrait (staged local file or closed drawn words) as an owner card.
-    /// Never writes `team/<bot-id>/face.{png,json}` before the owner answers Yes.
+    /// Returns true for requests routed to a bot's own seat (`BotOffer`, `BotFacePropose`,
+    /// `TriggerPropose`, `BotMemory`).
     pub(super) fn is_bot_seat_call(&self, request: &Request) -> bool {
         matches!(
             request,
@@ -55,32 +103,20 @@ impl Sessions {
     ) -> Response {
         match request {
             Request::BotOffer { name, job, why } => self.bot_offer(caller, name, job, why),
-            Request::BotFacePropose {
-                bot,
-                file,
-                accent,
-                extra,
-            } => self.bot_face_propose(
-                caller,
-                bot,
-                file.as_deref(),
-                accent.as_deref(),
-                extra.as_deref(),
-            ),
+            Request::BotFacePropose { .. } => {
+                Err("bot portrait proposal runs off the registry lock".into())
+            }
             Request::TriggerPropose { .. } => self.trigger_propose(caller, request),
             Request::BotMemory { .. } => self.memory_op(caller, request),
             _ => unreachable!(),
         }
     }
 
-    pub(super) fn bot_face_propose(
-        &mut self,
+    fn resolve_face_proposal_actors(
+        &self,
         caller: &crate::grants::Caller,
         bot: &str,
-        file: Option<&str>,
-        accent: Option<&str>,
-        extra: Option<&str>,
-    ) -> Response {
+    ) -> Result<(crate::team::Teammate, crate::team::Teammate, PathBuf), String> {
         let team = crate::team::Team::open(&self.home);
         let list = team.list()?;
         let from = self
@@ -99,15 +135,28 @@ impl Sessions {
                 .ok_or("no bot with that id or name")?
         };
         let place = target.project.clone().unwrap_or_else(|| team.home());
-        let (stage, sha256, drawn_accent, drawn_extra) = match (file, accent, extra) {
+        Ok((from, target, place))
+    }
+
+    /// Phase 1 (under registry lock): verifies the caller is a live bot seat, the target bot
+    /// exists, and the request arguments are well-formed before dropping the lock for `sips`.
+    pub(crate) fn prepare_face_propose(
+        &self,
+        caller: &crate::grants::Caller,
+        bot: &str,
+        file: Option<&str>,
+        accent: Option<&str>,
+        extra: Option<&str>,
+    ) -> Result<PreparedFaceProposal, String> {
+        let (_from, target, _place) = self.resolve_face_proposal_actors(caller, bot)?;
+        let (file, drawn) = match (file, accent, extra) {
             (Some(path), None, None) => {
-                let (png, sha) = face::sanitize_file(path)?;
-                let stage_id = face::stage_image(&self.home, &png, &sha)?;
-                (Some(stage_id), Some(sha), None, None)
+                face::reject_url(path)?;
+                (Some(path.to_string()), None)
             }
             (None, Some(a), Some(e)) => {
                 face::validate_drawn(a, e)?;
-                (None, None, Some(a.to_string()), Some(e.to_string()))
+                (None, Some((a.to_string(), e.to_string())))
             }
             _ => {
                 return Err(
@@ -115,6 +164,35 @@ impl Sessions {
                 );
             }
         };
+        Ok(PreparedFaceProposal {
+            home: self.home.clone(),
+            target_id: target.id,
+            file,
+            drawn,
+        })
+    }
+
+    /// Phase 3 (re-acquired registry lock): re-validates that the caller is still a live bot seat
+    /// and the target bot still exists, raises `OwnerAsk::FaceOffer`, and cleans up replaced or
+    /// rolled-back staged images.
+    pub(crate) fn commit_face_propose(
+        &mut self,
+        caller: &crate::grants::Caller,
+        staged: StagedFaceProposal,
+    ) -> Response {
+        let discard = |stage: Option<&str>| {
+            if let Some(s) = stage {
+                face::discard_staged(&staged.home, s);
+            }
+        };
+        let (from, target, place) =
+            match self.resolve_face_proposal_actors(caller, &staged.target_id) {
+                Ok(v) => v,
+                Err(e) => {
+                    discard(staged.stage.as_deref());
+                    return Err(e);
+                }
+            };
         let replaced_stage: Option<String> =
             self.queue
                 .owner_items()
@@ -127,6 +205,10 @@ impl Sessions {
                     }) if b == &target.id => stage.clone(),
                     _ => None,
                 });
+        let (drawn_accent, drawn_extra) = match staged.drawn {
+            Some((a, e)) => (Some(a), Some(e)),
+            None => (None, None),
+        };
         let res = self.queue.ask_owner(
             &caller.id,
             queue::OwnerAsk::FaceOffer {
@@ -134,22 +216,43 @@ impl Sessions {
                 bot_name: target.name,
                 from: from.name,
                 place,
-                stage: stage.clone(),
-                sha256,
+                stage: staged.stage.clone(),
+                sha256: staged.sha256,
                 accent: drawn_accent,
                 extra: drawn_extra,
             },
         );
         if res.is_err() {
-            if let Some(s) = stage.as_deref() {
-                face::discard_staged(&self.home, s);
-            }
+            discard(staged.stage.as_deref());
             res?;
         }
         if let Some(old) = replaced_stage {
             face::discard_staged(&self.home, &old);
         }
         Ok(Reply::Ack)
+    }
+
+    /// Runs a bot portrait proposal end-to-end with `sips` strictly off the registry lock.
+    /// Never writes `team/<bot-id>/face.{png,json}` before the owner answers Yes.
+    pub(crate) fn propose_face_off_lock(
+        registry: &Arc<Mutex<Sessions>>,
+        caller: &crate::grants::Caller,
+        bot: &str,
+        file: Option<&str>,
+        accent: Option<&str>,
+        extra: Option<&str>,
+    ) -> Response {
+        let prep = {
+            let sessions = registry
+                .lock()
+                .map_err(|_| "session registry unavailable".to_string())?;
+            sessions.prepare_face_propose(caller, bot, file, accent, extra)?
+        };
+        let staged = sanitize_and_stage(prep)?;
+        let mut sessions = registry
+            .lock()
+            .map_err(|_| "session registry unavailable".to_string())?;
+        sessions.commit_face_propose(caller, staged)
     }
 
     /// Handles owner Yes / No on `OwnerAsk::FaceOffer`.
@@ -185,37 +288,43 @@ impl Sessions {
         self.queue.answer_owner(|i| i.id == id)?;
         Ok(Reply::Ack)
     }
+}
 
-    /// Starts a lightweight `/bin/cat` seat bound to `bot_id` for portrait proposal tests.
-    #[cfg(test)]
-    pub(crate) fn seed_face_test_seat(
-        &mut self,
-        bot_id: &str,
-        project: PathBuf,
-    ) -> (crate::grants::Caller, Launch) {
-        let mut launch = self
-            .launch(StartSession {
-                account: None,
-                kind: AgentKind::Shell,
-                project: project.clone(),
-                worktree: false,
-                label: "Bot".into(),
-                args: vec!["/bin/cat".into()],
-                model: None,
-                effort: None,
-                resume: None,
-            })
-            .prepare()
-            .unwrap();
-        let session = self.start(&launch).unwrap();
-        launch.committed = true;
-        self.entries.get_mut(&session.id).unwrap().meta.teammate = Some(bot_id.to_string());
-        (
-            crate::grants::Caller {
-                id: session.id,
-                project,
-            },
-            launch,
-        )
+#[cfg(test)]
+mod face_test_support {
+    use super::*;
+
+    impl Sessions {
+        /// Starts a lightweight `/bin/cat` seat bound to `bot_id` for portrait proposal tests.
+        pub(crate) fn seed_face_test_seat(
+            &mut self,
+            bot_id: &str,
+            project: PathBuf,
+        ) -> (crate::grants::Caller, Launch) {
+            let mut launch = self
+                .launch(StartSession {
+                    account: None,
+                    kind: AgentKind::Shell,
+                    project: project.clone(),
+                    worktree: false,
+                    label: "Bot".into(),
+                    args: vec!["/bin/cat".into()],
+                    model: None,
+                    effort: None,
+                    resume: None,
+                })
+                .prepare()
+                .unwrap();
+            let session = self.start(&launch).unwrap();
+            launch.committed = true;
+            self.entries.get_mut(&session.id).unwrap().meta.teammate = Some(bot_id.to_string());
+            (
+                crate::grants::Caller {
+                    id: session.id,
+                    project,
+                },
+                launch,
+            )
+        }
     }
 }

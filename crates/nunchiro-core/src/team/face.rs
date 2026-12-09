@@ -14,6 +14,7 @@ use std::{
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::OnceLock,
     time::{Duration, Instant},
 };
 
@@ -22,6 +23,11 @@ pub const MAX_OUTPUT_BYTES: usize = 256 * 1024;
 pub const PORTRAIT_PX: u32 = 256;
 const SIPS_TIMEOUT: Duration = Duration::from_secs(5);
 const PNG_SIG: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+#[path = "face_upload.rs"]
+mod upload;
+pub use upload::{GetQuery, UploadPiece, get_png_b64, upload_piece};
+pub(crate) use upload::{clean_uploads, handle_request};
+
 const STAGE_DIR: &str = ".face-stage";
 
 /// Closed color accent words permitted in drawn sidecars.
@@ -134,17 +140,7 @@ pub fn detect_format(bytes: &[u8]) -> Result<&'static str, String> {
         .iter()
         .position(|b| !b.is_ascii_whitespace())
         .unwrap_or(head_trim.len());
-    let sample = &head_trim[first_non_ws..head_trim.len().min(first_non_ws + 64)];
-    let lower: String = sample
-        .iter()
-        .map(|b| (*b as char).to_ascii_lowercase())
-        .collect();
-    if lower.starts_with("<svg")
-        || lower.starts_with("<?xml")
-        || lower.starts_with("<!doctype")
-        || lower.starts_with("<html")
-        || lower.starts_with('<')
-    {
+    if head_trim.get(first_non_ws) == Some(&b'<') {
         return Err("SVG and markup files are not allowed as portraits".into());
     }
     if bytes.starts_with(PNG_SIG) {
@@ -245,6 +241,25 @@ impl Drop for TempDir {
     }
 }
 
+#[cfg(target_os = "macos")]
+const SANDBOX_SECRETS: [&str; 14] = [
+    ".cargo/credentials.toml",
+    ".cargo/credentials",
+    ".claude",
+    ".codex",
+    ".ssh",
+    ".nunchiro",
+    ".aws",
+    ".gnupg",
+    ".config/gh",
+    ".docker",
+    ".kube",
+    ".netrc",
+    ".git-credentials",
+    "Library/Keychains",
+];
+
+#[cfg(target_os = "macos")]
 fn sbpl_quote(path: &Path) -> Result<String, String> {
     let text = path.to_str().ok_or("portrait scratch path is not UTF-8")?;
     if text
@@ -256,15 +271,100 @@ fn sbpl_quote(path: &Path) -> Result<String, String> {
     Ok(format!("\"{text}\""))
 }
 
+/// Hardened Seatbelt profile for `/usr/bin/sips`: no network, writes allowed ONLY inside
+/// the per-invocation scratch directory, and reads/writes denied for Nunchiro home and all
+/// credential directories (matching `judge.rs`).
 #[cfg(target_os = "macos")]
-fn run_sips_sandboxed(scratch: &Path, input: &Path, output: &Path) -> Result<(), String> {
-    let canon = fs::canonicalize(scratch).unwrap_or_else(|_| scratch.to_path_buf());
-    let profile = format!(
-        "(version 1)\n(allow default)\n(deny network*)\n(deny file-write*)\n(allow file-write* (subpath {}) (subpath \"/private/var/folders\"))\n(deny file-read* file-write* (regex #\"/core\\.token$\"))\n",
-        sbpl_quote(&canon)?
+fn darwin_user_temp_dir() -> Option<PathBuf> {
+    static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let out = Command::new("/usr/bin/getconf")
+            .arg("DARWIN_USER_TEMP_DIR")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let raw = String::from_utf8(out.stdout).ok()?;
+        let trimmed = raw.trim().trim_end_matches('/');
+        if trimmed.is_empty() {
+            return None;
+        }
+        let path = PathBuf::from(trimmed);
+        Some(fs::canonicalize(&path).unwrap_or(path))
+    })
+    .clone()
+}
+
+#[cfg(target_os = "macos")]
+fn sbpl_regex_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if matches!(
+            c,
+            '.' | '+' | '*' | '?' | '(' | ')' | '[' | ']' | '{' | '}' | '^' | '$' | '|' | '\\'
+        ) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn sips_profile(home: &Path, scratch: &Path) -> Result<String, String> {
+    let canon_scratch = fs::canonicalize(scratch).unwrap_or_else(|_| scratch.to_path_buf());
+    let canon_home = fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+    let mut s = format!(
+        "(version 1)\n(allow default)\n(deny network*)\n(deny file-write*)\n(allow file-write* (subpath {}))\n",
+        sbpl_quote(&canon_scratch)?
     );
+    // macOS sips stages its output via confstr(_CS_DARWIN_USER_TEMP_DIR) ignoring $TMPDIR;
+    // allow ONLY flat direct-child files inside that user temp dir, never subdirectories or caches.
+    if let Some(darwin_tmp) = darwin_user_temp_dir()
+        && let Some(text) = darwin_tmp.to_str()
+        && !text
+            .chars()
+            .any(|c| c.is_control() || c == '"' || c == '\\')
+    {
+        let escaped = sbpl_regex_escape(text.trim_end_matches('/'));
+        s.push_str(&format!(
+            "(allow file-write* (regex #\"^{escaped}/[^/]+$\"))\n"
+        ));
+    }
+    s.push_str(&format!(
+        "(deny file-read* file-write* (subpath {}))\n",
+        sbpl_quote(&canon_home)?
+    ));
+    if let Some(user_home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) {
+        let user = PathBuf::from(user_home);
+        let canon_user = fs::canonicalize(&user).unwrap_or(user);
+        for rel in SANDBOX_SECRETS {
+            let dir = canon_user.join(rel);
+            s.push_str(&format!(
+                "(deny file-read* file-write* (subpath {}))\n",
+                sbpl_quote(&dir)?
+            ));
+        }
+    }
+    s.push_str("(deny file-read* file-write* (regex #\"/core\\.token$\"))\n");
+    Ok(s)
+}
+
+#[cfg(target_os = "macos")]
+fn run_sips_sandboxed(
+    home: &Path,
+    scratch: &Path,
+    input: &Path,
+    output: &Path,
+) -> Result<(), String> {
+    let canon_scratch = fs::canonicalize(scratch).unwrap_or_else(|_| scratch.to_path_buf());
+    let profile = sips_profile(home, &canon_scratch)?;
     let mut cmd = Command::new("/usr/bin/sandbox-exec");
     cmd.env_clear()
+        .env("TMPDIR", &canon_scratch)
         .arg("-p")
         .arg(profile)
         .arg("/usr/bin/sips")
@@ -279,7 +379,7 @@ fn run_sips_sandboxed(scratch: &Path, input: &Path, output: &Path) -> Result<(),
         .arg(output)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::null());
     let mut child = cmd
         .spawn()
         .map_err(|_| "portrait sanitizer could not start".to_string())?;
@@ -304,12 +404,17 @@ fn run_sips_sandboxed(scratch: &Path, input: &Path, output: &Path) -> Result<(),
 }
 
 #[cfg(not(target_os = "macos"))]
-fn run_sips_sandboxed(_scratch: &Path, _input: &Path, _output: &Path) -> Result<(), String> {
+fn run_sips_sandboxed(
+    _home: &Path,
+    _scratch: &Path,
+    _input: &Path,
+    _output: &Path,
+) -> Result<(), String> {
     Err("portrait sanitizer requires macOS sips".into())
 }
 
 /// Validates and sanitizes raw image bytes into a stripped 256x256 PNG (`<= 256 KiB`) + SHA-256 hex.
-pub fn sanitize_bytes(bytes: &[u8]) -> Result<(Vec<u8>, String), String> {
+pub fn sanitize_bytes(home: &Path, bytes: &[u8]) -> Result<(Vec<u8>, String), String> {
     if bytes.len() as u64 > MAX_INPUT_BYTES {
         return Err("portrait file exceeds 10 MiB".into());
     }
@@ -332,7 +437,7 @@ pub fn sanitize_bytes(bytes: &[u8]) -> Result<(Vec<u8>, String), String> {
     f.write_all(bytes)
         .map_err(|e| format!("portrait scratch write: {e}"))?;
     drop(f);
-    run_sips_sandboxed(&scratch.0, &input, &output)?;
+    run_sips_sandboxed(home, &scratch.0, &input, &output)?;
     let raw_png =
         fs::read(&output).map_err(|_| "portrait sanitizer produced no PNG".to_string())?;
     let clean = strip_png_metadata(&raw_png)?;
@@ -341,7 +446,7 @@ pub fn sanitize_bytes(bytes: &[u8]) -> Result<(Vec<u8>, String), String> {
 }
 
 /// Reads a local regular image file (refusing URLs and oversize inputs) and sanitizes it.
-pub fn sanitize_file(raw_path: &str) -> Result<(Vec<u8>, String), String> {
+pub fn sanitize_file(home: &Path, raw_path: &str) -> Result<(Vec<u8>, String), String> {
     reject_url(raw_path)?;
     let path = Path::new(raw_path.trim());
     let meta = fs::metadata(path).map_err(|_| "portrait file could not be read".to_string())?;
@@ -359,7 +464,7 @@ pub fn sanitize_file(raw_path: &str) -> Result<(Vec<u8>, String), String> {
     if bytes.len() as u64 > MAX_INPUT_BYTES {
         return Err("portrait file exceeds 10 MiB".into());
     }
-    sanitize_bytes(&bytes)
+    sanitize_bytes(home, &bytes)
 }
 
 fn bot_dir(home: &Path, bot_id: &str) -> Result<PathBuf, String> {
@@ -441,8 +546,20 @@ pub fn clear(home: &Path, bot_id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Reads and validates a bot's sidecar if present and consistent; returns `None` if absent or invalid.
-pub fn read(home: &Path, bot_id: &str) -> Option<FaceSidecar> {
+/// Best-effort cleanup of `team/<bot-id>/face.{json,png}` when a bot is removed.
+pub(crate) fn remove_in_team_dir(team_dir: &Path, bot_id: &str) {
+    if validate_bot_id(bot_id).is_err() {
+        return;
+    }
+    let dir = team_dir.join(bot_id);
+    for name in ["face.json", "face.png"] {
+        let _ = fs::remove_file(dir.join(name));
+    }
+}
+
+/// Reads `face.json` and checks `face.png` file metadata without hashing PNG bytes.
+/// Used by `team_list` so listing the roster never hashes portrait images under lock.
+fn read_meta(home: &Path, bot_id: &str) -> Option<FaceSidecar> {
     let dir = bot_dir(home, bot_id).ok()?;
     let bytes = store::read_regular(&dir.join("face.json")).ok()?;
     if bytes.len() > 4096 {
@@ -451,11 +568,11 @@ pub fn read(home: &Path, bot_id: &str) -> Option<FaceSidecar> {
     let sidecar: FaceSidecar = serde_json::from_slice(&bytes).ok()?;
     match &sidecar {
         FaceSidecar::Image { v: 1, sha256, .. } if is_hex(sha256, 64) => {
-            let png = store::read_regular(&dir.join("face.png")).ok()?;
-            if png.len() > MAX_OUTPUT_BYTES || !png.starts_with(PNG_SIG) {
-                return None;
-            }
-            (sha256_hex(&png) == *sha256).then_some(sidecar)
+            let meta = fs::symlink_metadata(dir.join("face.png")).ok()?;
+            let ok = meta.file_type().is_file()
+                && meta.len() >= PNG_SIG.len() as u64
+                && meta.len() <= MAX_OUTPUT_BYTES as u64;
+            ok.then_some(sidecar)
         }
         FaceSidecar::Drawn {
             v: 1,
@@ -466,23 +583,38 @@ pub fn read(home: &Path, bot_id: &str) -> Option<FaceSidecar> {
     }
 }
 
-/// Reads all valid portrait sidecars for the given roster.
+/// Reads and verifies a bot's sidecar (including bot existence and PNG SHA-256).
+pub fn read(home: &Path, bot_id: &str) -> Option<FaceSidecar> {
+    ensure_bot_exists(home, bot_id).ok()?;
+    let sidecar = read_meta(home, bot_id)?;
+    if let FaceSidecar::Image { sha256, .. } = &sidecar {
+        let png = store::read_regular(&bot_dir(home, bot_id).ok()?.join("face.png")).ok()?;
+        if png.len() > MAX_OUTPUT_BYTES || !png.starts_with(PNG_SIG) || sha256_hex(&png) != *sha256
+        {
+            return None;
+        }
+    }
+    Some(sidecar)
+}
+
+/// Reads all valid portrait sidecar descriptors for the given roster without hashing PNGs.
 pub fn read_all(home: &Path, bots: &[super::Bot]) -> BTreeMap<String, FaceSidecar> {
     let mut map = BTreeMap::new();
     for b in bots {
-        if let Some(sidecar) = read(home, &b.id) {
+        if let Some(sidecar) = read_meta(home, &b.id) {
             map.insert(b.id.clone(), sidecar);
         }
     }
     map
 }
 
-/// Reads a bot's portrait PNG only if `bot_id` and `sha16` match both `face.json` and the PNG bytes.
+/// Reads a bot's portrait PNG only if the bot exists and `sha16` matches `face.json` and PNG bytes.
 pub fn read_png_checked(home: &Path, bot_id: &str, sha16: &str) -> Option<Vec<u8>> {
     if !is_hex(sha16, 16) {
         return None;
     }
-    let FaceSidecar::Image { sha256, .. } = read(home, bot_id)? else {
+    ensure_bot_exists(home, bot_id).ok()?;
+    let FaceSidecar::Image { sha256, .. } = read_meta(home, bot_id)? else {
         return None;
     };
     if !sha256.starts_with(sha16) {
@@ -574,12 +706,14 @@ pub fn owner_set(
 ) -> Result<FaceSidecar, String> {
     match (file, image_b64, accent, extra) {
         (Some(path), None, None, None) => {
-            let (png, sha) = sanitize_file(path)?;
+            ensure_bot_exists(home, id)?;
+            let (png, sha) = sanitize_file(home, path)?;
             set_image(home, id, &png, &sha, FaceSource::Upload, at)
         }
         (None, Some(b64), None, None) => {
+            ensure_bot_exists(home, id)?;
             let raw = crate::images::decode(b64)?;
-            let (png, sha) = sanitize_bytes(&raw)?;
+            let (png, sha) = sanitize_bytes(home, &raw)?;
             set_image(home, id, &png, &sha, FaceSource::Upload, at)
         }
         (None, None, Some(accent), Some(extra)) => set_drawn(home, id, accent, extra),

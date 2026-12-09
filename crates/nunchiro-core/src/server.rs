@@ -642,7 +642,7 @@ pub(crate) fn remote_from_owner(
             | Request::SchedulePrecheck { .. } // ORCH-2 U4
             | Request::SchedulePropose { .. }
             | Request::ScheduleChange { .. }
-            | Request::BotOffer { .. } | Request::BotFaceSet { .. } | Request::BotFaceClear { .. } | Request::BotFacePropose { .. } | Request::TriggerPropose { .. } // made on this Mac
+            | Request::BotOffer { .. } | Request::BotFaceSet { .. } | Request::BotFaceClear { .. } | Request::BotFaceUpload(_) | Request::BotFaceGet(_) | Request::BotFacePropose { .. } | Request::TriggerPropose { .. } // made on this Mac
             | Request::BotMemory { .. } // a bot's memory is this Mac's
             | Request::OutboxStage { .. } | Request::OutboxSpend { .. } // the Outbox is this Mac's
             | Request::LibsResolve { .. } // v2-10c
@@ -1632,24 +1632,20 @@ fn connection(
             drop(sessions);
             return crate::http::layout::forward(home, args).map(|text| Reply::Text { text });
         }
-        // v1b-08: file and git work runs after the registry lock is released.
-        if let Some(root) = sessions.file_root(&env.request) {
-            let root = root?;
+        if matches!(env.request, Request::BotFacePropose { .. }) {
             drop(sessions);
-            return crate::files::run(root, env.request);
+            let reply =
+                crate::sessions::face::dispatch_propose(registry, caller.as_ref(), env.request);
+            cadence::note_post_request(fast, post_holds, reply.is_ok());
+            return reply;
         }
-        // v1b-11: diff `git` work too.
-        if let Some(root) = sessions.diff_root(&env.request) {
-            let (dir, base) = root?;
-            drop(sessions);
-            return crate::diff::run(dir, base, env.request);
-        }
-        // v1b-05: the image write runs after the registry lock is released.
-        if let Some(home) = sessions.image_home(&env.request) {
-            let home = home?;
-            drop(sessions);
-            return crate::images::run(&home, env.request);
-        }
+        let mut sessions = match Sessions::run_off_lock_io(sessions, home, env.request) {
+            Ok(reply) => return reply,
+            Err((s, req)) => {
+                env.request = req;
+                s
+            }
+        };
         let relay_verified = matches!(env.request, Request::WindowAnswer { .. })
             && owner
             && caller.is_none()

@@ -614,6 +614,17 @@ pub enum Reply {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sidecar: Option<crate::team::FaceSidecar>,
     },
+    /// Progress or committed sidecar from chunked `bot_face_upload`.
+    BotFaceUpload {
+        id: String,
+        received: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sidecar: Option<crate::team::FaceSidecar>,
+    },
+    /// Verified 256x256 portrait PNG encoded as base64 (`bot_face_get`).
+    BotFacePng {
+        png_b64: String,
+    },
     /// Ticket 990 slice i: the user's roles.
     Roles {
         roles: Vec<crate::roles::Role>,

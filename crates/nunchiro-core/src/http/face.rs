@@ -1,5 +1,5 @@
 //! Safe HTTP serving of verified bot portrait sidecars (`/face/<bot-id>-<sha16>.png`)
-//! and staged offer previews (`/face/offer-<stage-id>-<sha16>.png`).
+//! and staged offer previews (`/face/offer-<stage-id>-<sha16>.png`, Mac window listener only).
 use std::{
     io::{Read, Write},
     net::TcpStream,
@@ -10,8 +10,7 @@ use std::{
 const MAX_HEAD: usize = 8 << 10;
 const FACE_CSP: &str = "default-src 'none'; sandbox";
 
-/// Resolves `/face/<bot-id>-<sha16>.png` or `/face/offer-<stage-id>-<sha16>.png` strictly.
-pub(crate) fn resolve(home: &Path, path: &str) -> Option<Vec<u8>> {
+fn parse_face_path(path: &str) -> Option<(&str, &str)> {
     if path.contains(['?', '#', '%', '\\', '\0']) || path.contains("..") {
         return None;
     }
@@ -19,7 +18,21 @@ pub(crate) fn resolve(home: &Path, path: &str) -> Option<Vec<u8>> {
     if rest.contains('/') {
         return None;
     }
-    let (left, sha16) = rest.rsplit_once('-')?;
+    rest.rsplit_once('-')
+}
+
+/// Resolves ONLY committed bot portraits (`/face/<bot-id>-<sha16>.png`); never serves offers.
+pub(crate) fn resolve_bot(home: &Path, path: &str) -> Option<Vec<u8>> {
+    let (left, sha16) = parse_face_path(path)?;
+    if left.starts_with("offer-") {
+        return None;
+    }
+    crate::team::face::read_png_checked(home, left, sha16)
+}
+
+/// Resolves `/face/<bot-id>-<sha16>.png` or `/face/offer-<stage-id>-<sha16>.png` strictly.
+pub(crate) fn resolve(home: &Path, path: &str) -> Option<Vec<u8>> {
+    let (left, sha16) = parse_face_path(path)?;
     if let Some(stage_id) = left.strip_prefix("offer-") {
         crate::team::face::read_staged_png_checked(home, stage_id, sha16)
     } else {
@@ -62,6 +75,7 @@ fn write_resp(stream: &mut TcpStream, status: &str, ctype: &str, body: &[u8], ca
 
 /// Handles `GET /face/...` on the window listener without touching WebSocket connections.
 /// Returns `Some(Ok(()))` when handled, or `None` when the socket is not a `/face/` GET.
+/// Calls `read_done()` only after the complete HTTP request head has been read.
 pub(crate) fn try_serve_window(
     stream: &mut TcpStream,
     port: u16,
@@ -76,7 +90,6 @@ pub(crate) fn try_serve_window(
     if n < 10 || &prefix[..10] != b"GET /face/" {
         return None;
     }
-    read_done();
     let _ = stream.set_write_timeout(Some(super::WRITE_TIMEOUT));
     let Some(head) = read_head(stream, Instant::now() + super::HANDSHAKE_DEADLINE) else {
         write_resp(
@@ -88,6 +101,7 @@ pub(crate) fn try_serve_window(
         );
         return Some(Ok(()));
     };
+    read_done();
     let mut lines = head.split("\r\n");
     let mut first = lines.next()?.split(' ');
     let method = first.next()?;

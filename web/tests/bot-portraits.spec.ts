@@ -1,0 +1,178 @@
+// Bot sidecar portraits: owner chunked upload (> 1 MiB) and bot portrait offer preview + approval.
+// Both paths load portrait PNGs over the authenticated WebSocket as data:image/png;base64,... so
+// they render cleanly under CSP img-src 'self' data: in the Tauri window and paired browsers.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import type { Locator, Page } from '@playwright/test';
+import { type Core, expect, nunchiro, openWindow, test } from './fixtures';
+import { mates, openSeat, repo, tokenClaude, tokenOf } from './leader-990';
+import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
+
+/** Builds a valid uncompressed-entropy PNG larger than minBytes so chunked upload is exercised. */
+function makeLargePng(width: number, height: number): Buffer {
+  const crcTable = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    crcTable[n] = c >>> 0;
+  }
+  const crc32 = (buf: Buffer) => {
+    let c = 0xffffffff;
+    for (let i = 0; i < buf.length; i++) c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type: string, data: Buffer) => {
+    const t = Buffer.from(type, 'ascii');
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length, 0);
+    const body = Buffer.concat([t, data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(body), 0);
+    return Buffer.concat([len, body, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 2; // RGB
+  const stride = 1 + width * 3;
+  const raw = Buffer.alloc(stride * height);
+  let state = 0x9e3779b9;
+  for (let y = 0; y < height; y++) {
+    raw[y * stride] = 0;
+    for (let i = 1; i < stride; i++) {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+      raw[y * stride + i] = (state >>> 24) & 0xff;
+    }
+  }
+  const idat = zlib.deflateSync(raw, { level: 0 });
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', idat),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+async function office(app: Page, core: Core) {
+  tokenClaude(core);
+  const project = repo(core, 'nunchiro');
+  mates(core, [
+    { id: 'bot-dalsu', name: 'Dalsu', job: 'Splits goals into tasks, staffs and reviews them.', project, lead: true },
+    { id: 'bot-ori', name: 'Ori', job: "Reviews every lead's work before it lands.", project },
+  ]);
+  await openWindow(app, {}, core);
+  return { project };
+}
+
+async function openBots(app: Page) {
+  await openSettings(app);
+  await goPage(app, 'team');
+  await app.locator('.settings [data-open-bots]').click();
+  await expect(app.locator('[data-bots]')).toBeVisible();
+}
+
+async function expectRenderedDataPng(img: Locator) {
+  await expect(img).toBeVisible();
+  await expect
+    .poll(async () =>
+      img.evaluate((el) => {
+        const i = el as HTMLImageElement;
+        return {
+          complete: i.complete,
+          width: i.naturalWidth,
+          height: i.naturalHeight,
+          isDataPng: i.src.startsWith('data:image/png;base64,'),
+        };
+      }),
+    )
+    .toEqual({ complete: true, width: 256, height: 256, isDataPng: true });
+}
+
+test('bot_portrait_upload_over_1mb_and_reset: chunked upload renders via data URI and >10 MiB is refused cleanly', async ({ app, core }) => {
+  await office(app, core);
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nunchiro-portrait-e2e-'));
+  try {
+    const bigPng = makeLargePng(700, 700);
+    expect(bigPng.length, 'fixture PNG must exceed 1 MiB to exercise chunked upload').toBeGreaterThan(1024 * 1024);
+    const pngPath = path.join(tmp, 'big.png');
+    fs.writeFileSync(pngPath, bigPng);
+    const teamJsonBefore = fs.readFileSync(path.join(core.home, 'team', 'team.json'), 'utf8');
+
+    await openBots(app);
+    await app.locator('[data-bots] [data-bot="bot-ori"]').click();
+    const page = app.locator('[data-bot-page="bot-ori"]');
+    await expect(page).toBeVisible();
+
+    await page.locator('input[type="file"]').setInputFiles(pngPath);
+    const img = page.locator('.bot-face-ctl .face img.f-img');
+    await expectRenderedDataPng(img);
+    await expect(page.locator('[data-bot-face-reset]')).toBeVisible();
+
+    // Sidecar files exist on disk while team.json/bots.json stay completely untouched.
+    expect(fs.existsSync(path.join(core.home, 'team', 'bot-ori', 'face.png'))).toBe(true);
+    expect(fs.existsSync(path.join(core.home, 'team', 'bot-ori', 'face.json'))).toBe(true);
+    expect(fs.readFileSync(path.join(core.home, 'team', 'team.json'), 'utf8')).toBe(teamJsonBefore);
+    expect(fs.existsSync(path.join(core.home, 'team', 'bots.json'))).toBe(false);
+
+    // Oversize (> 10 MiB) file is refused client-side cleanly without dropping the WebSocket or losing the portrait.
+    const overPath = path.join(tmp, 'too-big.png');
+    const overBuf = Buffer.alloc(10 * 1024 * 1024 + 64);
+    bigPng.subarray(0, 8).copy(overBuf, 0);
+    fs.writeFileSync(overPath, overBuf);
+    await page.locator('input[type="file"]').setInputFiles(overPath);
+    await expect(page.locator('.bot-face-ctl [role="alert"]')).toContainText('10 MiB');
+    await expectRenderedDataPng(img);
+
+    // Reset removes the sidecar and restores the geometric SVG face.
+    await page.locator('[data-bot-face-reset]').click();
+    await expect(img).toHaveCount(0);
+    await expect(page.locator('.bot-face-ctl .face svg')).toBeVisible();
+    expect(fs.existsSync(path.join(core.home, 'team', 'bot-ori', 'face.png'))).toBe(false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('bot_portrait_offer_card: preview renders via WS data URI and Use portrait commits it', async ({ app, core }) => {
+  await office(app, core);
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nunchiro-offer-e2e-'));
+  try {
+    const bigPng = makeLargePng(700, 700);
+    expect(bigPng.length).toBeGreaterThan(1024 * 1024);
+    const pngPath = path.join(tmp, 'proposal.png');
+    fs.writeFileSync(pngPath, bigPng);
+
+    const ori = await openSeat(app, core, 'Ori');
+    const token = await tokenOf(core, ori);
+    const out = nunchiro({ ...core.env, NUNCHIRO_TOKEN: token }, ['bot', 'face', 'propose', pngPath]);
+    expect(out).toContain('The owner is asked on a card');
+
+    // Nothing committed before owner approval.
+    expect(fs.existsSync(path.join(core.home, 'team', 'bot-ori', 'face.png'))).toBe(false);
+
+    const icon = app.locator('#icon-decisions');
+    await expect(icon.locator('.wdot')).toBeVisible();
+    await icon.click();
+
+    const card = app.locator('.dw [data-face-offer="bot-ori"]');
+    await expect(card).toBeVisible();
+    const previewImg = card.locator('.face-offer-body .face img.f-img');
+    await expectRenderedDataPng(previewImg);
+
+    await card.locator('[data-act="use-portrait"]').click();
+    await expect(card).toHaveCount(0);
+    await expect.poll(() => fs.existsSync(path.join(core.home, 'team', 'bot-ori', 'face.png'))).toBe(true);
+
+    // Committed portrait renders on Ori's bot page via WS data URI.
+    await openBots(app);
+    await app.locator('[data-bots] [data-bot="bot-ori"]').click();
+    const page = app.locator('[data-bot-page="bot-ori"]');
+    await expectRenderedDataPng(page.locator('.bot-face-ctl .face img.f-img'));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

@@ -32,6 +32,30 @@ fn kind(head: &[u8]) -> Option<&'static str> {
     }
 }
 
+pub(crate) fn encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
+        let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((n >> 6) & 0x3F) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(n & 0x3F) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
 pub(crate) fn decode(s: &str) -> Result<Vec<u8>, String> {
     let bad = || "chunk is not base64".to_string();
     let s = s.as_bytes();
@@ -195,6 +219,7 @@ fn finish(folder: &Path, part: &Path, sha256: &str) -> Result<PathBuf, String> {
 
 /// At core start: parts of uploads the window never finished (closed, cancelled, core killed).
 pub fn clean(home: &Path) {
+    crate::team::face::clean_uploads(home);
     let Ok(sessions) = fs::read_dir(home.join("images")) else {
         return;
     };
@@ -212,7 +237,21 @@ pub fn clean(home: &Path) {
 
 #[cfg(test)]
 mod tests {
-    use super::decode;
+    use super::{decode, encode};
+    #[test]
+    fn base64_encodes_and_roundtrips() {
+        for sample in [
+            b"" as &[u8],
+            b"M",
+            b"Ma",
+            b"Man",
+            b"ManMa",
+            &[0, 1, 2, 253, 254, 255],
+        ] {
+            let b64 = encode(sample);
+            assert_eq!(decode(&b64).unwrap(), sample);
+        }
+    }
     #[test]
     fn base64_decodes_padding_and_refuses_junk() {
         assert_eq!(decode("").unwrap(), b"");

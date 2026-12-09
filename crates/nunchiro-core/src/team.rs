@@ -557,6 +557,7 @@ impl Team {
             return Err(format!("no teammate {id}"));
         }
         self.write(all.clone())?;
+        face::remove_in_team_dir(&self.dir, id);
         Ok(all)
     }
 

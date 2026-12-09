@@ -3,7 +3,7 @@
 use nunchiro_core::api::Request;
 use std::path::Path;
 
-pub(crate) const USAGE: &str = "nunchiro bot face propose <bot> (--file <path> | --accent <word> --extra <word>) (inside a bot's session: proposes a custom portrait on a card)";
+pub(crate) const USAGE: &str = "nunchiro bot face propose [bot] (<file> | --file <path> | --accent <word> --extra <word>) (inside a bot's session: proposes a custom portrait on a card)";
 
 pub(crate) fn parse(args: &[String]) -> Result<Request, String> {
     let usage = || format!("usage: {USAGE}");

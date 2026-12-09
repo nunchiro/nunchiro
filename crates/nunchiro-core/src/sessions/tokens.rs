@@ -76,7 +76,7 @@ fn never(request: &Request) -> bool {
             | Request::SchedulePropose { .. }
             | Request::ScheduleChange { .. }
             | Request::BotOffer { .. } // a bot's seat offers a bot, never a token
-            | Request::BotFaceSet { .. } | Request::BotFaceClear { .. } | Request::BotFacePropose { .. }
+            | Request::BotFaceSet { .. } | Request::BotFaceClear { .. } | Request::BotFaceUpload(_) | Request::BotFaceGet(_) | Request::BotFacePropose { .. }
             | Request::TriggerPropose { .. } // a lead's seat proposes a trigger, never a token
             | Request::BotMemory { .. } // a bot's seat writes its memory, never a token
             | Request::OutboxStage { .. } // ticket 1002: a token never stages or spends an outward action

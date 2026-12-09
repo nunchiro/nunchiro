@@ -1,9 +1,12 @@
 // A bot's face: built-in 36 geometric faces, or an optional sidecar portrait (`team/<id>/face.{png,json}`).
-// Portraits are framed in `face.tile` tokens and preserve the orange `data-you` waiting ring + 10px status pip
-// even at <20px. Drawn extras come exclusively from the closed word allowlist — never raw SVG strings.
+// Portraits load over the authenticated WebSocket as `data:image/png;base64,...` (working in both the Mac
+// Tauri window and paired browsers under `img-src 'self' data:`), are framed in `face.tile` tokens, and
+// preserve the orange `data-you` waiting ring + 10px status pip even at <20px. Drawn extras come exclusively
+// from the closed word allowlist — never raw SVG strings.
 import { useState, type CSSProperties } from 'react';
 import type { T } from '../i18n';
-import { FACE_ACCENTS, faceUrl, type BotFace, type Eyes, type FaceSidecar } from './bots';
+import { FACE_ACCENTS, type BotFace, type Eyes, type FaceSidecar } from './bots';
+import { useFaceDataUrl } from './faceRpc';
 import './bots.css';
 
 // No colour is written here: each part has a class, and bots.css gives it a --face-* token (tokens.css) by the tile.
@@ -130,6 +133,8 @@ export function Face({
   botId,
   sidecar,
   previewSrc,
+  offerStage,
+  offerSha256,
 }: {
   t: T;
   face: BotFace;
@@ -139,10 +144,16 @@ export function Face({
   botId?: string;
   sidecar?: FaceSidecar | null;
   previewSrc?: string;
+  offerStage?: string;
+  offerSha256?: string;
 }) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const label = t('bots.face', { name, state: t(`bots.state.${eyes}`) });
-  const imgSrc = previewSrc ?? (sidecar?.kind === 'image' && botId ? faceUrl(botId, sidecar.sha256) : null);
+  const rpcKind = !previewSrc ? (offerStage && offerSha256 ? 'offer' : sidecar?.kind === 'image' && botId ? 'bot' : null) : null;
+  const rpcId = rpcKind === 'offer' ? offerStage : rpcKind === 'bot' ? botId : undefined;
+  const rpcSha = rpcKind === 'offer' ? offerSha256 : rpcKind === 'bot' && sidecar?.kind === 'image' ? sidecar.sha256 : undefined;
+  const rpcSrc = useFaceDataUrl(rpcKind, rpcId, rpcSha);
+  const imgSrc = previewSrc ?? rpcSrc;
   const showImg = Boolean(imgSrc && failedSrc !== imgSrc);
   const drawnAccent = sidecar?.kind === 'drawn' && (FACE_ACCENTS as readonly string[]).includes(sidecar.accent) ? sidecar.accent : undefined;
   const drawnExtra = sidecar?.kind === 'drawn' ? sidecar.extra : 'none';

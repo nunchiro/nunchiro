@@ -331,6 +331,25 @@ impl Sessions {
                 self.queue.answer_owner(|i| i.id == id)?;
                 return Ok(Reply::Ack);
             }
+            if let Some(queue::OwnerAsk::FaceOffer {
+                bot,
+                stage,
+                sha256,
+                accent,
+                extra,
+                ..
+            }) = &item.owner
+            {
+                return self.answer_face_offer(
+                    id,
+                    &answer,
+                    bot,
+                    stage.as_deref(),
+                    sha256.as_deref(),
+                    accent.as_deref(),
+                    extra.as_deref(),
+                );
+            }
             // A bot's offer of a new bot. Only this yes makes the bot, in the offering bot's place, with its first chat
             // ahead of it; a yes that cannot be applied (the name was taken meanwhile) is an error and the card
             // stays, as the role card's. The place's lead hears the answer.

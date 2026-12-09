@@ -29,6 +29,8 @@ const FILES: [&str; 8] = [
 ];
 /// The folders whose text files are carried: the bots (`team/`) and the decisions record.
 const DIRS: [&str; 2] = ["team", "project-notes"];
+/// Portrait staging and chunked-upload cache folders under `team/` that stay home.
+const TEAM_SKIP: [&str; 2] = ["team/.face-stage", "team/.face-upload"];
 /// What stays home on purpose, and why; the rest of the home is runtime state, caches and logs.
 const KEPT: [(&str, &str); 11] = [
     ("tokens.json", "agent and API tokens"),
@@ -167,6 +169,14 @@ pub(crate) fn export(home: &Path, to: &Path) -> Result<String, String> {
     ))
 }
 
+/// Returns true when `path` parses as an image portrait sidecar (whose binary `face.png` is skipped).
+fn is_image_face_sidecar(path: &Path) -> bool {
+    fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<crate::team::face::FaceSidecar>(&b).ok())
+        .is_some_and(|s| matches!(s, crate::team::face::FaceSidecar::Image { .. }))
+}
+
 /// Every regular file under `dir` (links and others are named as left out), as paths in the home.
 fn walk(home: &Path, dir: &str, paths: &mut Vec<String>, left: &mut Vec<Left>) {
     let Ok(entries) = fs::read_dir(home.join(dir)) else {
@@ -176,9 +186,28 @@ fn walk(home: &Path, dir: &str, paths: &mut Vec<String>, left: &mut Vec<Left>) {
     entries.sort_by_key(|e| e.file_name());
     for e in entries {
         let rel = format!("{dir}/{}", e.file_name().to_string_lossy());
+        if TEAM_SKIP.contains(&rel.as_str()) {
+            left.push(Left {
+                path: rel,
+                why: "portrait staging and upload cache".into(),
+            });
+            continue;
+        }
         match e.file_type() {
             Ok(t) if t.is_dir() => walk(home, &rel, paths, left),
-            Ok(t) if t.is_file() => paths.push(rel),
+            Ok(t) if t.is_file() => {
+                if rel.starts_with("team/")
+                    && rel.ends_with("/face.json")
+                    && is_image_face_sidecar(&home.join(&rel))
+                {
+                    left.push(Left {
+                        path: rel,
+                        why: "portrait image sidecar (upload portrait again after import)".into(),
+                    });
+                } else {
+                    paths.push(rel);
+                }
+            }
             _ => left.push(Left {
                 path: rel,
                 why: "not a plain file".into(),
@@ -387,8 +416,12 @@ fn note(path: PathBuf, made: &mut Vec<PathBuf>) {
 fn carried(rel: &str) -> bool {
     let path = Path::new(rel);
     let plain = path.components().all(|c| matches!(c, Component::Normal(_)));
+    let skipped = TEAM_SKIP
+        .iter()
+        .any(|p| rel == *p || rel.starts_with(&format!("{p}/")));
     let mut parts = rel.split('/');
     plain
+        && !skipped
         && (FILES.contains(&rel)
             || (parts.next().is_some_and(|d| DIRS.contains(&d)) && parts.next().is_some()))
 }

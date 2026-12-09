@@ -261,7 +261,7 @@ pub(super) fn answer(
                 crate::widgets::act::handle(home, registry, None, request)
             }
             request => {
-                let mut sessions = registry
+                let sessions = registry
                     .lock()
                     .map_err(|_| "session registry unavailable")?;
                 // v1b-19: the window holds the owner token; runs happen after the lock is released.
@@ -271,24 +271,11 @@ pub(super) fn answer(
                 ) {
                     return crate::widgets::handle(home, sessions, request);
                 }
-                // v1b-08: file and git work runs after the registry lock is released.
-                if let Some(root) = sessions.file_root(&request) {
-                    let root = root?;
-                    drop(sessions);
-                    return crate::files::run(root, request);
-                }
-                // v1b-11: diff `git` work too.
-                if let Some(root) = sessions.diff_root(&request) {
-                    let (dir, base) = root?;
-                    drop(sessions);
-                    return crate::diff::run(dir, base, request);
-                }
-                // v1b-05: the image write runs after the registry lock is released.
-                if let Some(home) = sessions.image_home(&request) {
-                    let home = home?;
-                    drop(sessions);
-                    return crate::images::run(&home, request);
-                }
+                let (mut sessions, request) =
+                    match Sessions::run_off_lock_io(sessions, home, request) {
+                        Ok(reply) => return reply,
+                        Err(pair) => pair,
+                    };
                 // Ticket 1013 F6: the window's own Close keeps the done tab; the owner socket's is a command's.
                 if let Request::Close { id } = &request {
                     return sessions.close(id, true, true);
@@ -380,7 +367,7 @@ fn window_start(
 }
 
 /// The requests the frame loop hands to a job: a plugin request (the catalogue and an install fetch,
-/// `plugins_online.rs`) and the PR view's `gh` runs.
+/// `plugins_online.rs`), the PR view's `gh` runs, and bot portrait operations (sanitization and I/O).
 pub(super) fn off_loop(request: &Request) -> bool {
     matches!(
         request,
@@ -389,6 +376,10 @@ pub(super) fn off_loop(request: &Request) -> bool {
             | Request::PrList { .. }
             | Request::PrMerge { .. }
             | Request::PrBranch { .. }
+            | Request::BotFaceSet { .. }
+            | Request::BotFaceUpload { .. }
+            | Request::BotFaceGet { .. }
+            | Request::BotFaceClear { .. }
     )
 }
 pub(super) fn job(
@@ -404,6 +395,10 @@ pub(super) fn job(
                 .map_err(|_| "session registry unavailable")?;
             crate::plugins::handle(&home, sessions, request)
         }
+        Request::BotFaceSet { .. }
+        | Request::BotFaceUpload { .. }
+        | Request::BotFaceGet { .. }
+        | Request::BotFaceClear { .. } => crate::team::face::handle_request(&home, request),
         _ => crate::pr::answer(&registry, request),
     }
 }

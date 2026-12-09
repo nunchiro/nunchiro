@@ -1,5 +1,6 @@
 mod agent;
 mod board; // V2.5-35
+mod bot_face;
 mod browser; // V2.5-20
 mod diagnose; // v2-13b
 mod events; // ticket 573 slice 2
@@ -166,6 +167,7 @@ fn run() -> Result<(), String> {
             "nunchiro team open <name> [--level light|standard|deep] (inside a lead's session: opens a teammate of its place)"
         ); // ticket 990
         println!("{BOT_USAGE}");
+        println!("{}", bot_face::USAGE);
         println!("{}", task::USAGE); // ticket 990 slice g
         println!("{}", schedule::USAGE); // ticket 993
         println!("{}", outbox::USAGE); // ticket 1002 lane 2
@@ -260,8 +262,17 @@ fn run() -> Result<(), String> {
         );
         return Ok(());
     }
-    // A bot's seat offers the user a new bot; the user's card makes it.
+    // A bot's seat offers the user a new bot or proposes a custom portrait; the user's card commits it.
     if args.first().map(String::as_str) == Some("bot") {
+        if args.get(1).map(String::as_str) == Some("face") {
+            let req = bot_face::parse(&args[2..])?;
+            ensure_core(&home)?;
+            call(&home, req)?;
+            println!(
+                "The owner is asked on a card. Nothing changes before their yes; go on with your work."
+            );
+            return Ok(());
+        }
         let usage = format!("usage: {BOT_USAGE}");
         let [_, verb, name, rest @ ..] = args.as_slice() else {
             return Err(usage);

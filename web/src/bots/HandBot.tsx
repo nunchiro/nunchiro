@@ -76,7 +76,7 @@ function Dialog({ core, t, sessions, team: join, open, worktree, onClose }: Prop
               {bots.map((b, i) => (
                 <label key={b.id} data-hand-to={b.id}>
                   <input type="radio" name="hand-bot" checked={bot?.id === b.id} autoFocus={i === 0} disabled={busy} onChange={() => setPicked(b.id)} />
-                  <Face t={t} face={b.face} name={b.name} eyes={eyesOf(sessions, b.id)} size={28} />
+                  <Face t={t} face={b.face} name={b.name} eyes={eyesOf(sessions, b.id)} size={28} botId={b.id} sidecar={team.faces?.[b.id]} />
                   <span>
                     <b>{b.name}</b>
                     <small>{b.job.split('\n')[0]}</small>

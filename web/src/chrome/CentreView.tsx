@@ -658,9 +658,9 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
           {/* Ticket 1041 (N048): the tab's mark; the state word is in the details after the name. */}
           <i className="st sdot" data-s={shownStatus(current)} data-dot={dotOfStatus(shownStatus(current))} aria-hidden />
           {/* Ticket 1168 (mockup bots-1166 panel 4): the lead's face, once, in the header only (never in a tree row, a tab or the chat). */}
-          {leadMate && leadBot && <Face t={t} face={leadBot.face} name={leadMate.name} eyes={needsYou > 0 ? 'look' : eyesOf(sessions, leadMate.id)} size={22} />}
+          {leadMate && leadBot && <Face t={t} face={leadBot.face} name={leadMate.name} eyes={needsYou > 0 ? 'look' : eyesOf(sessions, leadMate.id)} size={22} botId={leadBot.id} sidecar={team.faces?.[leadBot.id]} />}
           {/* Mockup bots-1166 panel 3: any bot's own chat has its face at the header's left, as a lead's has. */}
-          {!leadMate && seatBot && <Face t={t} face={seatBot.face} name={seatBot.name} eyes={eyesOf(sessions, seatBot.id)} size={22} />}
+          {!leadMate && seatBot && <Face t={t} face={seatBot.face} name={seatBot.name} eyes={eyesOf(sessions, seatBot.id)} size={22} botId={seatBot.id} sidecar={team.faces?.[seatBot.id]} />}
           <b data-tip={sessionName(current)} data-tip-clip>{sessionName(current)}</b>
           {leadMate && <span className="lead-tag">{t('lead.tag')}</span>}
           {/* Ticket 992: a seat's level, and the menu for the bot's next task. */}

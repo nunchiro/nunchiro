@@ -8,7 +8,7 @@ mod reply;
 pub use reply::{Breakdown, BreakdownRow, OrchestrationPatch, OrchestrationSettings};
 pub use reply::{Reply, Response};
 mod worktree; // the worktree list's reply-only types, moved out for the 2,000-line limit
-pub use worktree::{BranchRef, WorktreeCleaned, WorktreeFacts, WorktreeLoss};
+pub use worktree::{BranchRef, Worktree, WorktreeCleaned, WorktreeFacts, WorktreeLoss};
 // The published wire schema, written by a test (docs/api.md).
 #[cfg(test)]
 mod schema_tests;
@@ -1672,6 +1672,52 @@ pub enum Request {
         job: String,
         why: String,
     },
+    /// Owner-only direct update of a bot's portrait sidecar (`team/<id>/face.{png,json}`).
+    /// Refused to session callers, tokens, and remote browsers. Reply: `BotFace`.
+    BotFaceSet {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        image_b64: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        accent: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        extra: Option<String>,
+    },
+    /// Owner-only removal of a bot's portrait sidecar. Refused to sessions, tokens, and browsers. Reply: `BotFace`.
+    BotFaceClear {
+        id: String,
+    },
+    /// Owner-only chunked portrait upload (<= 10 MiB). Refused to sessions, tokens, and browsers. Reply: `BotFaceUpload`.
+    BotFaceUpload {
+        id: String,
+        upload: String,
+        offset: u64,
+        chunk_b64: String,
+        last: bool,
+        sha256: String,
+    },
+    /// Reads a verified portrait PNG as base64 (`id` or Mac-only `stage` + `sha16`). Reply: `BotFacePng`.
+    BotFaceGet {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stage: Option<String>,
+        sha16: String,
+    },
+    /// A bot's seat proposes a custom portrait (local file or closed drawn words) as an owner card (`FaceOffer`).
+    /// Nothing is written to `team/<bot>/face.{png,json}` before owner approval. Reply: `Ack`.
+    BotFacePropose {
+        #[serde(default)]
+        bot: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        accent: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        extra: Option<String>,
+    },
     /// A bot's seat reads or changes its own memory (`nunchiro memory`): `operation` is `add` (`text` one fact;
     /// `topic` a topic file; `user` the shared USER.md; `from_user` the user said it), `forget` (`text`: words of the
     /// line) or `read` (`topic`, or the index). Nunchiro adds the date and the source; once the seat read outside
@@ -1923,44 +1969,4 @@ pub enum Request {
 pub struct Envelope {
     pub token: String,
     pub request: Request,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct Worktree {
-    pub project: PathBuf,
-    pub path: PathBuf,
-    pub branch: String,
-    pub label: String,
-    #[serde(default)]
-    pub missing: bool,
-    /// v1a-16: session id of the token caller that created it; owner-created records have none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub creator: Option<String>,
-    /// Ticket 990: the lead (team.rs teammate id) whose team this worktree is in: set when the lead's seat or one of
-    /// its workers creates it, or when the owner hands it over; absent for an independent worktree. A teammate id,
-    /// not a session id, so the team outlives the lead's session.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub team: Option<String>,
-    /// V2-8a: counted at list time for the reply only (never stored); absent for a missing folder.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub facts: Option<WorktreeFacts>,
-    /// v25f: the worktree root the folder was made under (the setting may change since). A record from before has none
-    /// and is stamped with that time's root on the next run.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub root: Option<PathBuf>,
-    /// Ticket 374: on the worktree a create just made from origin's default branch when the fetch failed: that branch,
-    /// as last fetched, was used (the window's toast). The reply only, never stored.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stale_base: Option<String>,
-    /// Ticket 253: on the worktree a create just made, the shared paths (and the sparse preset) that failed, each as
-    /// `<path>: <reason>` (the window's create line). The reply only, never stored.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub shared_failed: Vec<String>,
-    /// Ticket 991 (Q7 point 1): the branch has the name Nunchiro generated (`wt-xxxx`: a create with no name typed),
-    /// so the first title of a session in the folder may name it, once (`WorktreePlan::apply_titles`). Stored;
-    /// cleared at that title whatever comes of it, and omitted when false.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub auto_branch: bool,
 }

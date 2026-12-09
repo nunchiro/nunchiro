@@ -37,6 +37,7 @@ mod close;
 mod codex_config;
 mod deliver;
 mod digest; // lead structure m5 F3: the Digest's inputs and switches
+pub(crate) mod face;
 pub(crate) mod failover; // ORCH-2 §2.6: agent failover (account carry / model switch)
 mod folders; // the Assistant's folders, given in the owner's message
 mod handoff;
@@ -1180,6 +1181,8 @@ impl Sessions {
             Request::BotOffer { .. } => {
                 Err("a bot is offered from a bot's session; the user makes one in the Bots view".into())
             }
+            Request::BotFaceSet { .. } | Request::BotFaceClear { .. } | Request::BotFaceUpload { .. } | Request::BotFaceGet { .. } => Err("bot portrait operations run off the registry lock".into()),
+            Request::BotFacePropose { .. } => Err("a bot portrait is proposed from a bot's session; the owner sets one in the Bots view".into()),
             Request::TriggerPropose { .. } => schedules::trigger_from_a_lead(),
             // Ticket 1002 lane 2: the user writes their own mail; a card is the Home lead's ask, spent by its seat.
             Request::OutboxStage { .. } | Request::OutboxSpend { .. } => {

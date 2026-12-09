@@ -414,6 +414,7 @@ impl Sessions {
         self.end_pre_lock_home_seats();
         self.close_canary_turns();
         self.drop_orphan_asides(); // a closed session's words that never came home
+        self.sweep_orphan_face_stages();
         self.init_agent_browser_default(existing_install);
     }
     fn init_agent_browser_default(&mut self, existing_install: bool) {

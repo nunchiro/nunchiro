@@ -328,3 +328,80 @@ fn a_failed_import_leaves_nothing_and_an_oversized_entry_is_refused() {
     assert!(!fresh.exists());
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn export_skips_face_staging_uploads_and_image_sidecar_json() {
+    let project = dir("face-export-proj");
+    let from = filled_home(&project);
+    fs::create_dir_all(from.join("team/.face-stage")).unwrap();
+    fs::write(
+        from.join("team/.face-stage/orphan.png"),
+        b"\x89PNG\r\n\x1a\n",
+    )
+    .unwrap();
+    fs::create_dir_all(from.join("team/.face-upload")).unwrap();
+    fs::write(from.join("team/.face-upload/.part-12345678"), b"partial").unwrap();
+    fs::write(
+        from.join("team/bot1/face.png"),
+        b"\x89PNG\r\n\x1a\n\x00\x00",
+    )
+    .unwrap();
+    fs::write(
+        from.join("team/bot1/face.json"),
+        r#"{"kind":"image","v":1,"sha256":"0000000000000000000000000000000000000000000000000000000000000000","source":"upload","at":1}"#,
+    )
+    .unwrap();
+    fs::create_dir_all(from.join("team/bot2")).unwrap();
+    fs::write(
+        from.join("team/bot2/face.json"),
+        r#"{"kind":"drawn","v":1,"accent":"sky","extra":"glasses"}"#,
+    )
+    .unwrap();
+
+    let file = dir("face-export-out").join("export.json");
+    export(&from, &file).unwrap();
+    let written: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    let files = written["files"].as_object().unwrap();
+    assert!(!files.keys().any(|k| k.starts_with("team/.face-stage")));
+    assert!(!files.keys().any(|k| k.starts_with("team/.face-upload")));
+    assert!(!files.contains_key("team/bot1/face.png"));
+    assert!(
+        !files.contains_key("team/bot1/face.json"),
+        "image face.json must not be exported without face.png"
+    );
+    assert!(
+        files.contains_key("team/bot2/face.json"),
+        "drawn face.json should still be carried"
+    );
+
+    let left: Vec<&str> = written["left_out"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["path"].as_str().unwrap())
+        .collect();
+    for expected in [
+        "team/.face-stage",
+        "team/.face-upload",
+        "team/bot1/face.json",
+        "team/bot1/face.png",
+    ] {
+        assert!(
+            left.contains(&expected),
+            "{expected} missing in left_out: {left:?}"
+        );
+    }
+
+    // Import refuses crafted staging/upload paths too.
+    let bad_dir = dir("face-import-bad");
+    for rel in ["team/.face-stage/a.png", "team/.face-upload/.part-1"] {
+        let bad = crafted(&bad_dir, json!({ rel: "x" }));
+        let home = bad_dir.join("h");
+        let _ = fs::remove_dir_all(&home);
+        assert!(import(&home, &bad).is_err(), "import must refuse {rel}");
+    }
+
+    for d in [&project, &from, file.parent().unwrap(), &bad_dir] {
+        let _ = fs::remove_dir_all(d);
+    }
+}

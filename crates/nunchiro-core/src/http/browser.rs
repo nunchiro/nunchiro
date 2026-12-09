@@ -559,9 +559,10 @@ pub(crate) fn request_allowed(request: &Request) -> bool {
         | DiffFile { .. }
         | UserCommands { .. }
         | AgentModels // ticket 1100: the model list the window sees, no paths
-        | ChatPage { .. } => true,
-        // Answer.
-        Answer { .. } | SendText { .. } => true,
+        | ChatPage { .. }
+        | Answer { .. }
+        | SendText { .. } => true,
+        BotFaceGet { id, stage, .. } if id.is_some() && stage.is_none() => true,
         // Refused in the first cut; starting sessions is a later ticket that widens this on purpose.
         RemoteService { .. }
         | Remote { .. }
@@ -745,13 +746,10 @@ pub(crate) fn request_allowed(request: &Request) -> bool {
         | ScheduleRemove { .. }
         | ScheduleRunNow { .. } // ticket 993
         | SchedulePause { .. } | SchedulePrecheck { .. } // ORCH-2 U4: the precheck too
-        | SchedulePropose { .. }
-        | ScheduleChange { .. }
-        | BotOffer { .. } // a bot's seat only
-        | TriggerPropose { .. } // a lead's seat only
-        | BotMemory { .. } // a bot's seat only
-        | OutboxStage { .. } // ticket 1002
-        | OutboxSpend { .. }
+        | SchedulePropose { .. } | ScheduleChange { .. }
+        | BotOffer { .. } | BotFaceSet { .. } | BotFaceClear { .. } | BotFaceUpload { .. } | BotFaceGet { .. } | BotFacePropose { .. } // Mac window or bot seat only
+        | TriggerPropose { .. } | BotMemory { .. } // a lead/bot seat only
+        | OutboxStage { .. } | OutboxSpend { .. } // ticket 1002
         | SessionTidy { .. } => false, // ticket 1113: local lead CLI only
         AgentFailover { .. } | FolderOffer { .. } | FolderRemove { .. } | MacRunNow { .. } | GitCommit { .. } | CommitDraft { .. } | MachineSet { .. } | MachineMetaSet { .. } | MachineList | MachineStart { .. } | Admit { .. } | MachineSettings { .. } | WindowAnswer { .. } => false, // the app's window only; machine_start/window_answer: this core's
     }
@@ -1068,16 +1066,20 @@ fn connection(
             };
             json(&mut stream, "200 OK", value);
         }
-        ("GET", p) => match asset(p) {
-            Some((ctype, bytes)) => respond(&mut stream, "200 OK", ctype, &bytes, &[]),
-            None if ASSETS.is_empty() && p == "/" => text(
-                &mut stream,
-                "503 Service Unavailable",
-                "this Nunchiro was built without its web bundle",
-            ),
-            None => text(&mut stream, "404 Not Found", "not found"),
-        },
+        ("GET", p) => serve_get(&mut stream, p),
         _ => text(&mut stream, "404 Not Found", "not found"),
+    }
+}
+
+fn serve_get(stream: &mut TcpStream, path: &str) {
+    match asset(path) {
+        Some((ctype, bytes)) => respond(stream, "200 OK", ctype, &bytes, &[]),
+        None if ASSETS.is_empty() && path == "/" => text(
+            stream,
+            "503 Service Unavailable",
+            "this Nunchiro was built without its web bundle",
+        ),
+        None => text(stream, "404 Not Found", "not found"),
     }
 }
 

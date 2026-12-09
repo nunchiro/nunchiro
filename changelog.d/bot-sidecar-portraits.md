@@ -1,0 +1,1 @@
+- Bots can now use custom portraits uploaded from the Bots view (PNG, JPEG, HEIC, or WebP up to 10 MiB) or proposed by a bot for your approval in Decisions. Uploaded and proposed images are converted to 256×256 PNG with metadata removed before saving, and existing bot settings remain compatible across versions.

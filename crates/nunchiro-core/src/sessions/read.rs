@@ -82,6 +82,33 @@ impl Sessions {
             _ => None,
         }
     }
+    /// Runs file, diff, image-upload, and owner portrait requests off the registry lock.
+    /// Returns `Ok(response)` if handled, or `Err((sessions, request))` to continue under lock.
+    #[allow(clippy::result_large_err)] // Ownership handback of stack-resident Request, not an error path.
+    pub(crate) fn run_off_lock_io<'a>(
+        sessions: std::sync::MutexGuard<'a, Self>,
+        home: &Path,
+        request: Request,
+    ) -> Result<Response, (std::sync::MutexGuard<'a, Self>, Request)> {
+        if let Some(root) = sessions.file_root(&request) {
+            drop(sessions);
+            return Ok(root.and_then(|r| crate::files::run(r, request)));
+        }
+        if let Some(root) = sessions.diff_root(&request) {
+            drop(sessions);
+            return Ok(root.and_then(|(dir, base)| crate::diff::run(dir, base, request)));
+        }
+        if let Some(img_home) = sessions.image_home(&request) {
+            drop(sessions);
+            return Ok(img_home.and_then(|h| crate::images::run(&h, request)));
+        }
+        if crate::sessions::face::is_owner_face_op(&request) {
+            drop(sessions);
+            return Ok(crate::team::face::handle_request(home, request));
+        }
+        Err((sessions, request))
+    }
+
     // v1b-05: the data home for an upload to a known session; the write runs after the lock is released.
     pub(crate) fn image_home(
         &self,
@@ -278,6 +305,7 @@ impl Sessions {
                     | queue::OwnerAsk::Playbook { place, .. }
                     | queue::OwnerAsk::GoalEnd { place, .. }
                     | queue::OwnerAsk::Bot { place, .. }
+                    | queue::OwnerAsk::FaceOffer { place, .. }
                     | queue::OwnerAsk::Trigger { place, .. }
                     | queue::OwnerAsk::SessionClose { place, .. } // ticket 1113
                     | queue::OwnerAsk::ItemAsk { place, .. },

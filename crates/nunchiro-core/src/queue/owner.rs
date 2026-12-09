@@ -215,6 +215,22 @@ pub enum OwnerAsk {
     },
     /// One-time migration card for existing installs whose agent spaces default to the shared built-in store.
     SealAgentBrowser,
+    /// A bot proposes a custom portrait (staged image or closed drawn words) for a bot.
+    /// Nothing is written to `team/<bot>/face.{png,json}` before the owner's yes.
+    FaceOffer {
+        bot: String,
+        bot_name: String,
+        from: String,
+        place: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stage: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sha256: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        accent: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        extra: Option<String>,
+    },
 }
 impl OwnerAsk {
     /// Whether this kind's yes may come from outside its card (the answer strip, a tree row, a key), where one cut
@@ -359,6 +375,9 @@ fn owner_text_more(ask: &OwnerAsk) -> String {
             from,
             ..
         } => format!("{from} offers a new bot, {name} ({job}): {why}"),
+        OwnerAsk::FaceOffer { bot_name, from, .. } => {
+            format!("{from} offers a custom portrait for {bot_name}")
+        }
         OwnerAsk::NightTidy { bots, .. } => night_tidy_text(bots.len()),
         OwnerAsk::Trigger { line, .. } => format!("add the trigger: {line}"),
         OwnerAsk::Playbook {
@@ -419,6 +438,7 @@ pub(super) const OWNER_KINDS: &[&str] = &[
     "goal_end",
     "item_ask",
     "seal_agent_browser",
+    "face_offer",
     // "budget": retired (Q6). Pending budget cards are retired on load and reported once in the Digest.
 ];
 
@@ -507,6 +527,7 @@ fn same_owner_ask(i: &Decision, ask: &OwnerAsk, session: &str) -> bool {
                 name: n, place: p, ..
             },
         ) => place == p && name.to_lowercase() == n.to_lowercase(),
+        (Some(OwnerAsk::FaceOffer { bot, .. }), OwnerAsk::FaceOffer { bot: b, .. }) => bot == b,
         (Some(OwnerAsk::SessionClose { target, .. }), OwnerAsk::SessionClose { target: t, .. }) => {
             target == t
         }

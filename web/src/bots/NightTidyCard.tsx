@@ -127,7 +127,7 @@ export function NightTidyCard({ d, core, onAnswer, t }: { d: Decision; core: Cor
         return (
           <section key={p.id} className="nt-bot" aria-label={p.name} data-nt-bot={p.id}>
             <p className="nt-name">
-              {((b) => b && <Face t={t} face={b.face} name={b.name} eyes="rest" size={18} />)(team.bots?.find((b) => b.id === p.id))}
+              {((b) => b && <Face t={t} face={b.face} name={b.name} eyes="rest" size={18} botId={b.id} sidecar={team.faces?.[b.id]} />)(team.bots?.find((b) => b.id === p.id))}
               <b>{p.name}</b> <span className="dim">{t('tidy.night.counts', { changes, proposals: p.proposals.length })}</span>
               <span className="sp" />
               <button type="button" className="b" data-act="open-memory" onClick={() => openBots(p.id + MEMORY_TAB)}>

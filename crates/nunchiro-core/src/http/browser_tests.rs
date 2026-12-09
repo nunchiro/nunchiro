@@ -557,6 +557,7 @@ fn browser_role_allowlist_table() {
         "ChatPage",
         "Answer",
         "SendText",
+        "BotFaceGet",
     ];
     let source = include_str!("browser.rs");
     let body = &source[source.find("pub(crate) fn request_allowed").unwrap()..];
@@ -640,6 +641,10 @@ fn browser_role_allowlist_table() {
         "BoardPut",
         "TreeEdit",
         "ImagePut",
+        "BotFaceSet",
+        "BotFaceClear",
+        "BotFaceUpload",
+        "BotFacePropose",
         "WindowAuth",
         "FirstRun",
         "PrLive",
@@ -1404,4 +1409,115 @@ fn browser_role_refuses_setup_ops() {
             "{request}"
         );
     }
+}
+
+#[test]
+fn browser_face_uses_authenticated_ws_and_refuses_http_route() {
+    use crate::team::{Team, Teammate, face};
+
+    let c = core("face-auth");
+    let bot_id = Team::open(&c.home)
+        .save(
+            None,
+            Teammate {
+                id: String::new(),
+                name: "Portrait".into(),
+                job: "Tests remote portrait auth.".into(),
+                kind: crate::api::AgentKind::Claude,
+                model: None,
+                effort: None,
+                project: None,
+                lead: false,
+                level: None,
+                level_max: None,
+                next_level: None,
+                agent: None,
+            },
+        )
+        .unwrap()[0]
+        .id
+        .clone();
+
+    // Minimal valid 1x1 RGB PNG.
+    let min_png: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90,
+        0x77, 0x53, 0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08, 0xD7, 0x63, 0xF8,
+        0xCF, 0xC0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D, 0xB0, 0x00, 0x00, 0x00,
+        0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    let (png, sha) = face::sanitize_bytes(&c.home, min_png).unwrap();
+    face::set_image(&c.home, &bot_id, &png, &sha, face::FaceSource::Upload, 1).unwrap();
+    let stage = face::stage_image(&c.home, &png, &sha).unwrap();
+    let sha16 = &sha[..16];
+
+    let addr = c.enable();
+    let host = addr.to_string();
+    let token = c.pair(addr, "Phone");
+    let bot_path = format!("/face/{bot_id}-{sha16}.png");
+    let offer_path = format!("/face/offer-{stage}-{sha16}.png");
+    let bearer = format!("Authorization: Bearer {token}");
+
+    // Plain HTTP GET /face/... is no longer served on the browser listener (404 with or without auth).
+    for (path, extra) in [
+        (bot_path.as_str(), &[][..]),
+        (bot_path.as_str(), &[bearer.as_str()][..]),
+        (offer_path.as_str(), &[][..]),
+        (offer_path.as_str(), &[bearer.as_str()][..]),
+    ] {
+        let (st, _, _) = get(addr, &host, path, extra);
+        assert!(
+            st.contains("404"),
+            "/face/ must be 404 on browser HTTP: {path} -> {st}"
+        );
+    }
+
+    // Nor is GET /face/... served on the window listener.
+    let win_addr: SocketAddr = format!("127.0.0.1:{}", c.window_port).parse().unwrap();
+    let win_host = win_addr.to_string();
+    for path in [&bot_path, &offer_path] {
+        let (st, _, body) = get(win_addr, &win_host, path, &[]);
+        assert!(
+            !st.contains("200"),
+            "/face/ must not be served on window HTTP: {path} -> {st}"
+        );
+        assert!(!body.contains("IHDR"));
+    }
+
+    // Over paired browser WebSocket: BotFaceGet for bot portrait is allowed,
+    // BotFaceGet for staged offer is refused, and BotFaceUpload is refused.
+    let mut b = browser_ws(addr, &token).unwrap();
+    let ok_get = serde_json::json!({
+        "id": 10,
+        "request": { "op": "bot_face_get", "id": bot_id, "sha16": sha16 }
+    });
+    b.send(tungstenite::Message::Text(ok_get.to_string().into()))
+        .unwrap();
+    let ok_resp = reply(&mut b, 10);
+    let b64 = ok_resp["Ok"]["png_b64"].as_str().expect("bot_face_get Ok");
+    assert_eq!(crate::images::decode(b64).unwrap(), png);
+
+    let bad_offer = serde_json::json!({
+        "id": 11,
+        "request": { "op": "bot_face_get", "stage": stage, "sha16": sha16 }
+    });
+    b.send(tungstenite::Message::Text(bad_offer.to_string().into()))
+        .unwrap();
+    assert_eq!(reply(&mut b, 11)["Err"], "not allowed from the browser");
+
+    let bad_upload = serde_json::json!({
+        "id": 12,
+        "request": {
+            "op": "bot_face_upload",
+            "id": bot_id,
+            "upload": "upload-12345678",
+            "offset": 0,
+            "chunk_b64": "",
+            "last": true,
+            "sha256": sha
+        }
+    });
+    b.send(tungstenite::Message::Text(bad_upload.to_string().into()))
+        .unwrap();
+    assert_eq!(reply(&mut b, 12)["Err"], "not allowed from the browser");
 }

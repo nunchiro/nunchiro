@@ -1287,6 +1287,7 @@ impl Sessions {
     /// Look 1117 v13 Home S3-1: the room keeps each closed seat's `name`, as its row goes while its lines stay.
     pub(crate) fn teammate_removed(&mut self, teammate: &str, name: &str) -> Result<(), String> {
         let mut left: Vec<String> = vec![];
+        self.retire_face_offers(teammate);
         let seats: Vec<String> = self
             .entries
             .values()

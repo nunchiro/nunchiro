@@ -5,6 +5,16 @@ import { shownStatus, type Session } from '../types';
 
 export type Seat = { kind: 'none' } | { kind: 'chief' } | { kind: 'lead'; project: string };
 export type BotFace = { shape: string; tile: string };
+export type FaceAccent = 'lilac' | 'sky' | 'mint' | 'peach' | 'teal' | 'slate' | 'gold' | 'coral';
+export type FaceExtra = 'none' | 'glasses' | 'hat' | 'badge' | 'headphones' | 'visor' | 'spark';
+export type FaceSidecar =
+  | { kind: 'image'; v: number; sha256: string; source: 'upload' | 'generated'; at: number }
+  | { kind: 'drawn'; v: number; accent: string; extra: string };
+
+export const FACE_ACCENTS: readonly FaceAccent[] = ['lilac', 'sky', 'mint', 'peach', 'teal', 'slate', 'gold', 'coral'];
+export const FACE_EXTRAS: readonly FaceExtra[] = ['none', 'glasses', 'hat', 'badge', 'headphones', 'visor', 'spark'];
+
+
 export type Bot = {
   id: string;
   name: string;

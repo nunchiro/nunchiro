@@ -789,6 +789,9 @@ pub enum Reply {
     Schedules {
         schedules: Vec<crate::schedule::Entry>,
     },
+    Routines {
+        routines: Vec<crate::schedule::routine::RoutineView>,
+    },
     /// 392: `import_list` with `projects`: each project's own conversations, newest first; a project with none is empty.
     ImportProjects {
         projects: std::collections::BTreeMap<String, Vec<crate::import::Item>>,

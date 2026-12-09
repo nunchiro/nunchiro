@@ -1643,6 +1643,10 @@ pub enum Request {
         id: String,
         command: String,
     },
+    /// Alongside routine configuration (owner-only mutations; lead-scoped read-only status).
+    Routine {
+        action: crate::schedule::routine::Action,
+    },
     /// Ticket 993: the lead of a place proposes a schedule for a teammate of its place, by name
     /// (`nunchiro schedule propose`). `when` is `daily HH:MM`, `weekdays HH:MM`, `weekly <day> HH:MM` or
     /// `once YYYY-MM-DD HH:MM`. Nothing is stored: the user gets a card (`queue::OwnerAsk::Schedule`) and only its

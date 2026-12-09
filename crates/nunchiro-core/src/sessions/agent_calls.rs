@@ -73,8 +73,6 @@ impl Sessions {
         }
         self.check_locked_input(caller, request)?; // look v20 S2
         match request {
-            // Ticket 993: a place's lead reads its place's schedules, the Home lead all; any other session none.
-            Request::ScheduleList | Request::SessionTidy { .. } => self.schedule_reach(caller).map(drop),
             // Ticket 362: a session caller's child never has Skip permissions (or Codex's bypass) in reach, whatever it
             // asks for.
             Request::Start { session, .. }
@@ -278,7 +276,7 @@ impl Sessions {
             {
                 Err("a session closes only itself and the sessions it started".into())
             }
-            _ => Ok(()),
+            _ => self.check_schedule_agent(caller, request),
         }
     }
     /// Ticket 1002 lane 1: the session runs with the Home seat lock.
@@ -299,6 +297,7 @@ impl Sessions {
             "role",
             "note",
             "schedule_list",
+            "routine",
             "schedule_propose",
             "schedule_change",
             "bot_offer",
@@ -347,6 +346,7 @@ impl Sessions {
         };
         match request {
             _ if !OPS.contains(&op.as_str()) => refused(),
+            Request::Routine { action } if action.is_mutation() => refused(),
             // A child is a Claude start in the Home folder itself (Fable review R1a, final S6: not a subfolder, whose
             // own `.claude` the parent could have written) with no arguments, env, folder or worktree;
             // `launch_as` locks it.
@@ -1007,11 +1007,6 @@ impl Sessions {
         crate::machines::list_cached(self, Some(&caller.project))
     }
 
-    fn schedule_list_for(&self, caller: &crate::grants::Caller) -> Result<Reply, String> {
-        let place = self.schedule_reach(caller)?;
-        self.schedules_in(place.as_deref())
-            .map(|schedules| Reply::Schedules { schedules })
-    }
     pub(crate) fn handle_agent(
         &mut self,
         caller: &crate::grants::Caller,
@@ -1077,15 +1072,11 @@ impl Sessions {
                 return result;
             }
             // Ticket 993: only what the caller may read (`check_agent` refused every session that is no lead's seat).
-            Request::ScheduleList => return self.schedule_list_for(caller),
-            Request::SchedulePropose {
-                who,
-                when,
-                task,
-                level,
-            } => return self.schedule_propose(caller, who, when, task.clone(), *level),
-            Request::ScheduleChange { id, change } => {
-                return self.schedule_change(caller, id, change);
+            Request::ScheduleList
+            | Request::SchedulePropose { .. }
+            | Request::ScheduleChange { .. }
+            | Request::Routine { .. } => {
+                return self.handle_agent_schedule(caller, &request);
             }
             Request::SkillPropose { .. } => {
                 return crate::team::skills::propose_from_agent(self, caller, &request);

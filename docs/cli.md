@@ -1300,6 +1300,32 @@ a refusal comes at once and a card can always be applied. The answer arrives as 
 For a place's lead: asks the user on a card (Pause, Resume or Remove / Not now) to change a schedule the lead may
 read. A resumed schedule runs at its next time from then, never for a time it missed while it was off.
 
+## Routines
+
+Zero-token diff-aware `alongside` routines backed by an HMAC-SHA256 sealed sidecar
+(`<home>/schedule/alongside.json`) under `schedule.key`. Legacy `schedules.json` remains unchanged.
+Before waking a scheduled seat, the routine computes a canonical SHA-256 hash over its configured
+built-in input sources (`digest`, `loops`, `outbox`, `schedule_failures`, `prs`, `calendar:today`,
+`calendar:tomorrow`, `reminders:due`). When nothing changed within `min_force_hours` (default 24h),
+the run skips with zero tokens; when records change, only the keyed diff (and any stale sources whose
+fetch failed) is passed to the scheduled seat. Mutations (`set`, `clear`) are owner-only.
+
+### `nunchiro routine list [--json]`
+Lists alongside routines and their latest check status (skip count, wake count, cached items, stale
+sources). Owner sees all routines; a place's lead sees routines scoped to its reachable schedules.
+
+### `nunchiro routine status <entry-id> [--json]`
+Inspects one schedule's alongside routine configuration, last input hash, diff counts, skip/wake
+counters, and any stale input sources.
+
+### `nunchiro routine set <entry-id> --inputs <source,...> [--mode alongside|standard] [--page <id>] [--min-force-hours <hours>]`
+Owner-only: creates or updates an HMAC-sealed alongside configuration for an existing schedule
+entry. Refused to agents, leads, session tokens, remote forwarding, and browser clients.
+
+### `nunchiro routine clear <entry-id>`
+Owner-only: removes the alongside configuration and runtime state for a schedule entry so it runs
+as a standard schedule.
+
 ## Board
 
 V2.5-35. The task board the window shows, written through the same core requests the window sends. Who may write

@@ -745,7 +745,7 @@ pub(crate) fn request_allowed(request: &Request) -> bool {
         | ScheduleAdd { .. }
         | ScheduleRemove { .. }
         | ScheduleRunNow { .. } // ticket 993
-        | SchedulePause { .. } | SchedulePrecheck { .. } // ORCH-2 U4: the precheck too
+        | SchedulePause { .. } | SchedulePrecheck { .. } | Routine { .. }
         | SchedulePropose { .. } | ScheduleChange { .. }
         | SkillPropose { .. } | SkillUndo { .. } // managed skills stay local, owner-only undo
         | BotOffer { .. } | BotFaceSet { .. } | BotFaceClear { .. } | BotFaceUpload { .. } | BotFaceGet { .. } | BotFacePropose { .. } // Mac window or bot seat only

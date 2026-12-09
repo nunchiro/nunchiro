@@ -3,7 +3,15 @@ import { plain } from '../chat/pending';
 import type { T } from '../i18n';
 import type { InstallDetails } from './templateTypes';
 
-export function InstallDetailsView({ details, t }: { details?: InstallDetails; t: T }) {
+export function InstallDetailsView({
+  details,
+  t,
+  defaultOpen = false,
+}: {
+  details?: InstallDetails;
+  t: T;
+  defaultOpen?: boolean;
+}) {
   if (!details) return null;
   const routines = details.routines ?? [];
   const triggers = details.triggers ?? [];
@@ -14,7 +22,7 @@ export function InstallDetailsView({ details, t }: { details?: InstallDetails; t
   }
 
   return (
-    <details className="tpl-inspect" data-install-details>
+    <details className="tpl-inspect" data-install-details open={defaultOpen || undefined}>
       <summary>{t('templates.inspect')}</summary>
       <div className="tpl-inspect-body">
         {hasSoul && (

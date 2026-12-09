@@ -139,3 +139,53 @@ test('bot_templates_gallery_stage_refuse_and_approve: pure-data gallery stages o
   expect(schedules[0]!.run.label).toBe('Morning');
   expect(schedules[0]!.run.task).toContain('morning brief');
 });
+
+test('bot_import_install_card_requires_review_all: shows dropped files, full SOUL.md, and keeps Yes disabled until ticked', async ({ app, core }) => {
+  tokenClaude(core);
+  await openWindow(app, {}, core);
+
+  const srcDir = path.join(core.home, 'imported-writer');
+  fs.mkdirSync(path.join(srcDir, 'hooks'), { recursive: true });
+  fs.writeFileSync(path.join(srcDir, 'SOUL.md'), 'You edit technical drafts cleanly.\n');
+  fs.writeFileSync(path.join(srcDir, 'TOOLS.md'), 'ignored tools\n');
+  fs.writeFileSync(path.join(srcDir, '.mcp.json'), '{}\n');
+  fs.writeFileSync(path.join(srcDir, 'hooks', 'pre.sh'), '#!/bin/sh\necho nope\n');
+
+  const staged = JSON.parse(nunchiro(core.env, ['bot', 'import', srcDir, '--json'])) as {
+    item: string;
+    installed: boolean;
+    imported: boolean;
+    dropped: string[];
+  };
+  expect(staged.installed).toBe(false);
+  expect(staged.imported).toBe(true);
+  expect(staged.dropped).toEqual(expect.arrayContaining(['.mcp.json', 'TOOLS.md', 'hooks/', 'hooks/pre.sh']));
+  expect(readBots(core)).toHaveLength(0);
+
+  const icon = app.locator('#icon-decisions');
+  await expect(icon.locator('.wdot')).toBeVisible();
+  await icon.click();
+
+  const card = app.locator('.dw [data-install-card="imported-writer"]');
+  await expect(card).toBeVisible();
+  await expect(card.locator('[data-install-dropped]')).toBeVisible();
+  await expect(card.locator('[data-install-dropped]')).toContainText('TOOLS.md');
+  await expect(card.locator('[data-install-dropped]')).toContainText('.mcp.json');
+  await expect(card.locator('[data-install-dropped]')).toContainText('hooks/pre.sh');
+  await expect(card.locator('[data-install-detail="soul"]')).toBeVisible();
+  await expect(card.locator('[data-install-detail="soul"]')).toContainText('You edit technical drafts cleanly.');
+
+  const reviewBox = card.locator('[data-install-review-all] input[type="checkbox"]');
+  const installBtn = card.locator('[data-act="install"]');
+  await expect(reviewBox).not.toBeChecked();
+  await expect(installBtn).toBeDisabled();
+
+  await reviewBox.check();
+  await expect(installBtn).toBeEnabled();
+  await installBtn.click();
+  await expect(card).toHaveCount(0);
+
+  await expect.poll(() => readBots(core).length).toBe(1);
+  const bot = readBots(core)[0]!;
+  expect(fs.readFileSync(path.join(core.home, 'team', bot.id, 'SOUL.md'), 'utf8')).toContain('You edit technical drafts cleanly.');
+});

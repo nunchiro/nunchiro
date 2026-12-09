@@ -38,6 +38,7 @@ declare module '../index' {
     'templates.staged': true;
     'templates.hash': true;
     'templates.card.title': true;
+    'templates.card.importTitle': true;
     'templates.card.from': true;
     'templates.card.place': true;
     'templates.card.install': true;
@@ -46,6 +47,11 @@ declare module '../index' {
     'templates.card.pickOne': true;
     'templates.origin.builtin': true;
     'templates.origin.folder': true;
+    'templates.origin.import': true;
+    'templates.import.dropped': true;
+    'templates.import.reviewAll': true;
+    'templates.import.reviewAllHint': true;
+    'templates.import.needReview': true;
     'templates.seat.chief': true;
     'templates.seat.lead': true;
     'templates.precheck': true;
@@ -95,6 +101,7 @@ export const en = {
   'templates.staged': 'Install card added to Decisions.',
   'templates.hash': 'Hash {hash}',
   'templates.card.title': 'Install template: {name}',
+  'templates.card.importTitle': 'Import SOUL.md: {name}',
   'templates.card.from': 'Proposed by {from}',
   'templates.card.place': 'In {place}',
   'templates.card.install': 'Install checked',
@@ -103,6 +110,11 @@ export const en = {
   'templates.card.pickOne': 'Select at least one part to install.',
   'templates.origin.builtin': 'Built-in template',
   'templates.origin.folder': 'Local folder: {dir}',
+  'templates.origin.import': 'Imported folder: {dir}',
+  'templates.import.dropped': 'Dropped (not read): {count}',
+  'templates.import.reviewAll': 'Review all',
+  'templates.import.reviewAllHint': 'I reviewed the full SOUL.md text and the dropped entries above.',
+  'templates.import.needReview': 'Tick “Review all” before installing.',
   'templates.seat.chief': 'Chief seat',
   'templates.seat.lead': 'Lead seat',
   'templates.precheck': 'Precheck:',
@@ -151,6 +163,7 @@ export const ko = {
   'templates.staged': '결정 목록에 설치 카드를 추가했습니다.',
   'templates.hash': '해시 {hash}',
   'templates.card.title': '템플릿 설치: {name}',
+  'templates.card.importTitle': 'SOUL.md 가져오기: {name}',
   'templates.card.from': '{from}이(가) 제안함',
   'templates.card.place': '{place}에 설치',
   'templates.card.install': '선택 항목 설치',
@@ -159,6 +172,11 @@ export const ko = {
   'templates.card.pickOne': '설치할 항목을 하나 이상 선택하세요.',
   'templates.origin.builtin': '기본 제공 템플릿',
   'templates.origin.folder': '로컬 폴더: {dir}',
+  'templates.origin.import': '가져온 폴더: {dir}',
+  'templates.import.dropped': '제외됨(읽지 않음): {count}',
+  'templates.import.reviewAll': '모두 검토함',
+  'templates.import.reviewAllHint': '위의 SOUL.md 전체 내용과 제외된 항목을 확인했습니다.',
+  'templates.import.needReview': '설치하기 전에 “모두 검토함”에 체크하세요.',
   'templates.seat.chief': '비서실장 자리',
   'templates.seat.lead': '리더 자리',
   'templates.precheck': '사전 확인:',
@@ -207,6 +225,7 @@ export const ja = {
   'templates.staged': '決定一覧にインストールカードを追加しました。',
   'templates.hash': 'ハッシュ {hash}',
   'templates.card.title': 'テンプレートをインストール：{name}',
+  'templates.card.importTitle': 'SOUL.md をインポート：{name}',
   'templates.card.from': '{from} からの提案',
   'templates.card.place': '{place} にインストール',
   'templates.card.install': '選択した項目をインストール',
@@ -215,6 +234,11 @@ export const ja = {
   'templates.card.pickOne': 'インストールする項目を1つ以上選択してください。',
   'templates.origin.builtin': '組み込みテンプレート',
   'templates.origin.folder': 'ローカルフォルダー：{dir}',
+  'templates.origin.import': 'インポート元のフォルダー：{dir}',
+  'templates.import.dropped': '除外（未読）：{count}',
+  'templates.import.reviewAll': 'すべて確認済み',
+  'templates.import.reviewAllHint': '上記の SOUL.md 全文と除外された項目を確認しました。',
+  'templates.import.needReview': 'インストールする前に「すべて確認済み」にチェックを入れてください。',
   'templates.seat.chief': 'チーフ席',
   'templates.seat.lead': 'リード席',
   'templates.precheck': '事前チェック：',
@@ -263,6 +287,7 @@ export const zhHans = {
   'templates.staged': '已向决策列表添加安装卡片。',
   'templates.hash': '哈希 {hash}',
   'templates.card.title': '安装模板：{name}',
+  'templates.card.importTitle': '导入 SOUL.md：{name}',
   'templates.card.from': '由 {from} 提议',
   'templates.card.place': '安装到 {place}',
   'templates.card.install': '安装已勾选项',
@@ -271,6 +296,11 @@ export const zhHans = {
   'templates.card.pickOne': '请至少勾选一项要安装的内容。',
   'templates.origin.builtin': '内置模板',
   'templates.origin.folder': '本地文件夹：{dir}',
+  'templates.origin.import': '导入文件夹：{dir}',
+  'templates.import.dropped': '已忽略（未读取）：{count}',
+  'templates.import.reviewAll': '已全部审阅',
+  'templates.import.reviewAllHint': '我已审阅上方完整的 SOUL.md 内容以及被忽略的文件列表。',
+  'templates.import.needReview': '安装前请勾选“已全部审阅”。',
   'templates.seat.chief': '总管席位',
   'templates.seat.lead': '负责人席位',
   'templates.precheck': '预检：',
@@ -319,6 +349,7 @@ export const zhHant = {
   'templates.staged': '已將安裝卡片加入決策清單。',
   'templates.hash': '雜湊 {hash}',
   'templates.card.title': '安裝範本：{name}',
+  'templates.card.importTitle': '匯入 SOUL.md：{name}',
   'templates.card.from': '由 {from} 提議',
   'templates.card.place': '安裝至 {place}',
   'templates.card.install': '安裝已勾選項目',
@@ -327,6 +358,11 @@ export const zhHant = {
   'templates.card.pickOne': '請至少勾選一項要安裝的內容。',
   'templates.origin.builtin': '內建範本',
   'templates.origin.folder': '本機資料夾：{dir}',
+  'templates.origin.import': '匯入資料夾：{dir}',
+  'templates.import.dropped': '已忽略（未讀取）：{count}',
+  'templates.import.reviewAll': '已全部檢視',
+  'templates.import.reviewAllHint': '我已檢視上方完整的 SOUL.md 內容以及被忽略的項目清單。',
+  'templates.import.needReview': '安裝前請勾選「已全部檢視」。',
   'templates.seat.chief': '總管席位',
   'templates.seat.lead': '負責人席位',
   'templates.precheck': '預檢：',
@@ -375,6 +411,7 @@ export const es = {
   'templates.staged': 'Tarjeta de instalación añadida a Decisiones.',
   'templates.hash': 'Hash {hash}',
   'templates.card.title': 'Instalar plantilla: {name}',
+  'templates.card.importTitle': 'Importar SOUL.md: {name}',
   'templates.card.from': 'Propuesta por {from}',
   'templates.card.place': 'En {place}',
   'templates.card.install': 'Instalar seleccionadas',
@@ -383,6 +420,11 @@ export const es = {
   'templates.card.pickOne': 'Marca al menos una parte para instalar.',
   'templates.origin.builtin': 'Plantilla integrada',
   'templates.origin.folder': 'Carpeta local: {dir}',
+  'templates.origin.import': 'Carpeta importada: {dir}',
+  'templates.import.dropped': 'Descartados (no leídos): {count}',
+  'templates.import.reviewAll': 'Revisar todo',
+  'templates.import.reviewAllHint': 'He revisado el texto completo de SOUL.md y los elementos descartados.',
+  'templates.import.needReview': 'Marca “Revisar todo” antes de instalar.',
   'templates.seat.chief': 'Puesto Chief',
   'templates.seat.lead': 'Puesto Lead',
   'templates.precheck': 'Comprobación previa:',
@@ -431,6 +473,7 @@ export const fr = {
   'templates.staged': 'Carte d’installation ajoutée à Décisions.',
   'templates.hash': 'Empreinte {hash}',
   'templates.card.title': 'Installer le modèle : {name}',
+  'templates.card.importTitle': 'Importer SOUL.md : {name}',
   'templates.card.from': 'Proposé par {from}',
   'templates.card.place': 'Dans {place}',
   'templates.card.install': 'Installer la sélection',
@@ -439,6 +482,11 @@ export const fr = {
   'templates.card.pickOne': 'Sélectionnez au moins un élément à installer.',
   'templates.origin.builtin': 'Modèle intégré',
   'templates.origin.folder': 'Dossier local : {dir}',
+  'templates.origin.import': 'Dossier importé : {dir}',
+  'templates.import.dropped': 'Ignorés (non lus) : {count}',
+  'templates.import.reviewAll': 'Tout examiner',
+  'templates.import.reviewAllHint': 'J’ai examiné le texte complet de SOUL.md et les éléments ignorés ci-dessus.',
+  'templates.import.needReview': 'Cochez « Tout examiner » avant d’installer.',
   'templates.seat.chief': 'Siège Chief',
   'templates.seat.lead': 'Siège Lead',
   'templates.precheck': 'Vérification préalable :',
@@ -487,6 +535,7 @@ export const pt = {
   'templates.staged': 'Cartão de instalação adicionado a Decisões.',
   'templates.hash': 'Hash {hash}',
   'templates.card.title': 'Instalar modelo: {name}',
+  'templates.card.importTitle': 'Importar SOUL.md: {name}',
   'templates.card.from': 'Proposto por {from}',
   'templates.card.place': 'Em {place}',
   'templates.card.install': 'Instalar selecionados',
@@ -495,6 +544,11 @@ export const pt = {
   'templates.card.pickOne': 'Selecione ao menos uma parte para instalar.',
   'templates.origin.builtin': 'Modelo integrado',
   'templates.origin.folder': 'Pasta local: {dir}',
+  'templates.origin.import': 'Pasta importada: {dir}',
+  'templates.import.dropped': 'Descartados (não lidos): {count}',
+  'templates.import.reviewAll': 'Revisar tudo',
+  'templates.import.reviewAllHint': 'Revisei o texto completo de SOUL.md e os itens descartados acima.',
+  'templates.import.needReview': 'Marque “Revisar tudo” antes de instalar.',
   'templates.seat.chief': 'Assento Chief',
   'templates.seat.lead': 'Assento Lead',
   'templates.precheck': 'Pré-verificação:',

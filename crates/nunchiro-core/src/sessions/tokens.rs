@@ -84,6 +84,7 @@ fn never(request: &Request) -> bool {
             | Request::BotExport { .. }
             | Request::TriggerPropose { .. } // a lead's seat proposes a trigger, never a token
             | Request::BotMemory { .. } // a bot's seat writes its memory, never a token
+            | Request::PageList | Request::PageGet { .. } | Request::PagePut { .. } | Request::PageAsk { .. } // the owner's and its bots'
             | Request::OutboxStage { .. } // ticket 1002: a token never stages or spends an outward action
             | Request::OutboxSpend { .. }
             | Request::AgentFailover { .. } // ORCH-2 K2/K3: outside tokens never invoke agent failover

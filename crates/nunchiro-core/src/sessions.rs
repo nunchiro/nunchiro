@@ -50,6 +50,7 @@ use send::retire_send;
 mod model_mode;
 mod observe;
 mod outbox;
+mod pages;
 mod persist;
 mod program;
 mod read;
@@ -1175,6 +1176,7 @@ impl Sessions {
                 schedules::schedule_from_a_lead()
             }
             Request::BotMemory { .. } => Err(memory::OWNER.into()),
+            Request::PageList | Request::PageGet { .. } | Request::PagePut { .. } | Request::PageAsk { .. } => Err("pages run off the registry lock".into()),
             // An offer is a bot's ask for the owner's card; the owner needs none.
             Request::SkillPropose { .. } | Request::SkillUndo { .. } => {
                 crate::team::skills::handle_owner(self, request)

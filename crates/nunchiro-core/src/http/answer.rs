@@ -252,6 +252,9 @@ pub(super) fn answer(
             request @ Request::WidgetAct { .. } => {
                 crate::widgets::act::handle(home, registry, None, request)
             }
+            request if crate::pages::dispatch::is_page(&request) => {
+                crate::pages::dispatch::run(registry, home, None, request)
+            }
             request @ (Request::BotTemplates
             | Request::BotTemplateInstall { .. }
             | Request::BotExport { .. }) => {

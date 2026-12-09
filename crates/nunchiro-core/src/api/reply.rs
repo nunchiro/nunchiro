@@ -646,6 +646,18 @@ pub enum Reply {
         out_dir: PathBuf,
         files: Vec<String>,
     },
+    /// The stored pages, newest first (`Request::PageList`).
+    Pages {
+        pages: Vec<crate::pages::PageMeta>,
+    },
+    /// One page with the core's own numbers for its template (`Request::PageGet`, `Request::PagePut`).
+    Page {
+        page: crate::pages::PageView,
+    },
+    /// The owner's ask reached the page's bot in this seat (`Request::PageAsk`).
+    PageAsked {
+        session: String,
+    },
     /// Ticket 990 slice i: the user's roles.
     Roles {
         roles: Vec<crate::roles::Role>,

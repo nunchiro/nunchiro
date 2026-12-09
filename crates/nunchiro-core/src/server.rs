@@ -644,7 +644,7 @@ pub(crate) fn remote_from_owner(
             | Request::SchedulePropose { .. } | Request::ScheduleChange { .. } // schedules stay local
             | Request::SkillPropose { .. } | Request::SkillUndo { .. } // managed skills stay local
             | Request::BotOffer { .. } | Request::BotFaceSet { .. } | Request::BotFaceClear { .. } | Request::BotFaceUpload { .. } | Request::BotFaceGet { .. } | Request::BotFacePropose { .. } | Request::BotTemplates | Request::BotTemplateInstall { .. } | Request::BotExport { .. } | Request::TriggerPropose { .. } // made on this Mac
-            | Request::BotMemory { .. } // a bot's memory is this Mac's
+            | Request::BotMemory { .. } | Request::PageList | Request::PageGet { .. } | Request::PagePut { .. } | Request::PageAsk { .. } // a bot's memory and pages are this Mac's
             | Request::OutboxStage { .. } | Request::OutboxSpend { .. } // the Outbox is this Mac's
             | Request::LibsResolve { .. } // v2-10c
             | Request::LibsEntry { .. }
@@ -1640,7 +1640,7 @@ fn connection(
             cadence::note_post_request(fast, post_holds, reply.is_ok());
             return reply;
         }
-        let mut sessions = match crate::templates::dispatch::try_off_lock(
+        let mut sessions = match crate::pages::dispatch::try_off_lock(
             sessions,
             home,
             registry,

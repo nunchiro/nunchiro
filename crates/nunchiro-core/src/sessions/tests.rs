@@ -11101,6 +11101,7 @@ mod o2_08_r2_tests; // Carbon audit MF-2, MF-4: K4 counts every live writer, rea
 mod o2_10_r1_tests; // ORCH-2 O2-10 R1: regression tests for U-MF-1..U-MF-11
 mod o2_10_tests; // ORCH-2 O2-10: live switch, 3-strike breaker, depth fence, agent failover
 mod own_review_tests; // a builder's own review child is its own work
+mod pages_tests;
 mod proc_id_tests; // ORCH-2 O2-05: the store keeps the agent's ProcId
 mod shown_tests; // a screen that reads as a dialog outside the agent's own prompt region
 mod start_dialog_report_tests; // a terminal report never answers a dialog

@@ -91,16 +91,22 @@ fn path_spellings(dirs: &[PathBuf]) -> Vec<String> {
         }
         if s.len() > 1 {
             let trimmed = s.trim_end_matches('/').to_string();
-            if !trimmed.is_empty() && !out.contains(&trimmed) {
-                out.push(trimmed);
+            if !trimmed.is_empty() {
+                if !out.contains(&trimmed) {
+                    out.push(trimmed.clone());
+                }
+                let with_slash = format!("{trimmed}/");
+                if !out.contains(&with_slash) {
+                    out.push(with_slash);
+                }
             }
         }
     }
     out
 }
 
-fn claude_json_has_mcp(user_home: &Path, dirs: &[PathBuf]) -> bool {
-    let Ok(opt) = read_json_strict(&user_home.join(".claude.json")) else {
+fn claude_json_has_mcp(dir: &Path, dirs: &[PathBuf]) -> bool {
+    let Ok(opt) = read_json_strict(&dir.join(".claude.json")) else {
         return true;
     };
     let Some(doc) = opt else {
@@ -148,6 +154,12 @@ fn claude_settings_has_mcp(path: &Path) -> bool {
     };
     json_map_non_empty(obj.get("mcpServers"))
         || json_list_or_map_non_empty(obj.get("enabledPlugins"))
+}
+
+fn claude_config_dir_has_mcp(config_dir: &Path, dirs: &[PathBuf]) -> bool {
+    claude_json_has_mcp(config_dir, dirs)
+        || claude_settings_has_mcp(&config_dir.join("settings.json"))
+        || claude_settings_has_mcp(&config_dir.join("settings.local.json"))
 }
 
 fn dot_mcp_has_servers(path: &Path) -> bool {
@@ -272,11 +284,17 @@ fn managed_mcp_has_servers() -> bool {
 }
 
 /// Fail-closed check for Claude MCP sources on a locked Home seat (no custom plugin folders).
-pub(crate) fn claude_locked_has_mcp(user_home: &Path, cwd: &Path, project: &Path) -> bool {
+pub(crate) fn claude_locked_has_mcp(
+    user_home: &Path,
+    config_dir: Option<&Path>,
+    cwd: &Path,
+    project: &Path,
+) -> bool {
     let dirs = candidate_dirs(cwd, project);
     claude_json_has_mcp(user_home, &dirs)
         || claude_settings_has_mcp(&user_home.join(".claude/settings.json"))
         || claude_settings_has_mcp(&user_home.join(".claude/settings.local.json"))
+        || config_dir.is_some_and(|cfg| claude_config_dir_has_mcp(cfg, &dirs))
         || dirs.iter().any(|d| {
             dot_mcp_has_servers(&d.join(".mcp.json"))
                 || claude_settings_has_mcp(&d.join(".claude/settings.json"))
@@ -285,16 +303,19 @@ pub(crate) fn claude_locked_has_mcp(user_home: &Path, cwd: &Path, project: &Path
         || managed_mcp_has_servers()
 }
 
-/// Fail-closed check across all Claude MCP sources (user, local-scope, project `.mcp.json`,
-/// user/project settings + enabled plugins, enabled custom plugin folders, and managed MCP).
+/// Fail-closed check across all Claude MCP sources (user, account config, local-scope, project
+/// `.mcp.json`, user/account/project settings + enabled plugins, enabled custom plugin folders,
+/// and managed MCP).
 pub(crate) fn claude_has_mcp(
     home: &Path,
     user_home: &Path,
+    config_dir: Option<&Path>,
     cwd: &Path,
     project: &Path,
     enabled: &[String],
 ) -> bool {
-    claude_locked_has_mcp(user_home, cwd, project) || enabled_custom_plugins_have_mcp(home, enabled)
+    claude_locked_has_mcp(user_home, config_dir, cwd, project)
+        || enabled_custom_plugins_have_mcp(home, enabled)
 }
 
 fn codex_config_has_mcp(path: &Path) -> bool {
@@ -314,10 +335,16 @@ fn codex_config_has_mcp(path: &Path) -> bool {
     }
 }
 
-/// Fail-closed check across Codex user and project/cwd `.codex/config.toml` MCP tables.
-pub(crate) fn codex_has_mcp(user_home: &Path, cwd: &Path, project: &Path) -> bool {
+/// Fail-closed check across Codex user, account config, and project/cwd `.codex/config.toml` MCP tables.
+pub(crate) fn codex_has_mcp(
+    user_home: &Path,
+    config_dir: Option<&Path>,
+    cwd: &Path,
+    project: &Path,
+) -> bool {
     let dirs = candidate_dirs(cwd, project);
     codex_config_has_mcp(&user_home.join(".codex/config.toml"))
+        || config_dir.is_some_and(|cfg| codex_config_has_mcp(&cfg.join("config.toml")))
         || dirs
             .iter()
             .any(|d| codex_config_has_mcp(&d.join(".codex/config.toml")))

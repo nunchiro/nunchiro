@@ -563,6 +563,24 @@ impl Sessions {
                 .unwrap_or_else(|| self.settings.user_home.clone())
         }
     }
+    fn mcp_config_home(&self, kind: AgentKind, config_dir: Option<&Path>) -> Option<PathBuf> {
+        #[cfg(test)]
+        {
+            if config_dir.is_some() {
+                return crate::accounts::config_home(kind, config_dir)
+                    .filter(|p| !p.as_os_str().is_empty());
+            }
+            match kind {
+                AgentKind::Claude => Some(self.settings.user_home.join(".claude")),
+                AgentKind::Codex => Some(self.settings.user_home.join(".codex")),
+                AgentKind::Shell | AgentKind::Acp => None,
+            }
+        }
+        #[cfg(not(test))]
+        {
+            crate::accounts::config_home(kind, config_dir).filter(|p| !p.as_os_str().is_empty())
+        }
+    }
     /// Fail-closed check for whether any owner MCP server or connector may be mounted on `launch`.
     fn has_mounted_owner_mcp(&self, launch: &Launch, in_home: bool) -> bool {
         match launch.start.kind {
@@ -574,6 +592,10 @@ impl Sessions {
             return false;
         }
         let user_home = self.mcp_user_home();
+        let config_home = self.mcp_config_home(
+            launch.start.kind,
+            launch.config.as_ref().map(|(_, dir)| dir.as_path()),
+        );
         let raw_project = if !launch.project.as_os_str().is_empty() {
             &launch.project
         } else {
@@ -621,6 +643,7 @@ impl Sessions {
                     }
                     return crate::extensions::mcp_detect::claude_locked_has_mcp(
                         &user_home,
+                        config_home.as_deref(),
                         cwd,
                         raw_project,
                     );
@@ -637,6 +660,7 @@ impl Sessions {
                 crate::extensions::mcp_detect::claude_has_mcp(
                     &self.home,
                     &user_home,
+                    config_home.as_deref(),
                     cwd,
                     raw_project,
                     &enabled,
@@ -646,7 +670,12 @@ impl Sessions {
                 if crate::extensions::has_own_mcp_for(&self.home, &project) {
                     return true;
                 }
-                crate::extensions::mcp_detect::codex_has_mcp(&user_home, cwd, raw_project)
+                crate::extensions::mcp_detect::codex_has_mcp(
+                    &user_home,
+                    config_home.as_deref(),
+                    cwd,
+                    raw_project,
+                )
             }
             AgentKind::Shell | AgentKind::Acp => unreachable!(),
         }
@@ -937,6 +966,11 @@ impl Launch {
     }
     pub(crate) fn set_test_project(&mut self, p: PathBuf) {
         self.project = p;
+    }
+    pub(crate) fn set_test_config_dir(&mut self, dir: PathBuf) {
+        if let Some(agent) = crate::accounts::agent_of(self.start.kind) {
+            self.config = Some((crate::accounts::variable(agent), dir));
+        }
     }
     pub(crate) fn set_test_id(&mut self, id: &str) {
         self.id = id.into();

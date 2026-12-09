@@ -847,3 +847,165 @@ fn hand_edited_zero_and_duplicate_bot_epochs_repaired_monotonically() {
     let counter = rewritten[BOT_PROFILE_EPOCH_KEY].as_u64().unwrap();
     assert!(counter >= ea.max(eb).max(ec));
 }
+
+#[test]
+fn claude_account_config_folder_mcp_marks_seat_private() {
+    let home = scratch("acct-claude-home");
+    let proj = scratch("acct-claude-proj");
+    let fake_user = scratch("acct-claude-user");
+    let acct = scratch("acct-claude-cfg");
+    let core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
+    let canon_proj = fs::canonicalize(&proj).unwrap();
+
+    fs::write(
+        acct.join(".claude.json"),
+        r#"{"claudeAiMcpEverConnected":["gmail"]}"#,
+    )
+    .unwrap();
+    let mut launch = core.launch(mk_start(&proj, AgentKind::Claude));
+    launch.cwd = proj.clone();
+    launch.set_test_project(proj.clone());
+    launch.set_test_config_dir(acct.clone());
+    assert_eq!(
+        core.derive_start_reach(&launch, None).unwrap(),
+        Some(Reach {
+            private: true,
+            web: WebReach::None,
+            hands: false,
+        })
+    );
+
+    // Project-scoped MCP with a trailing slash in the account folder also counts.
+    let trailing = format!("{}/", canon_proj.to_string_lossy());
+    fs::write(
+        acct.join(".claude.json"),
+        json!({
+            "projects": {
+                trailing: {
+                    "mcpServers": { "docs": { "command": "/bin/true" } }
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        core.derive_start_reach(&launch, None).unwrap(),
+        Some(Reach {
+            private: true,
+            web: WebReach::None,
+            hands: false,
+        })
+    );
+
+    // Account settings.json enabledPlugins count even when .claude.json is clean.
+    fs::write(acct.join(".claude.json"), r#"{"mcpServers":{}}"#).unwrap();
+    fs::write(
+        acct.join("settings.json"),
+        r#"{"enabledPlugins":["connector@example"]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        core.derive_start_reach(&launch, None).unwrap(),
+        Some(Reach {
+            private: true,
+            web: WebReach::None,
+            hands: false,
+        })
+    );
+
+    // Symlinked settings.local.json in the account folder fails closed.
+    fs::remove_file(acct.join("settings.json")).unwrap();
+    let real_empty = scratch("acct-claude-real").join("empty.json");
+    fs::write(&real_empty, "{}").unwrap();
+    std::os::unix::fs::symlink(&real_empty, acct.join("settings.local.json")).unwrap();
+    assert_eq!(
+        core.derive_start_reach(&launch, None).unwrap(),
+        Some(Reach {
+            private: true,
+            web: WebReach::None,
+            hands: false,
+        })
+    );
+}
+
+#[test]
+fn codex_account_config_folder_mcp_marks_seat_private() {
+    let home = scratch("acct-codex-home");
+    let proj = scratch("acct-codex-proj");
+    let fake_user = scratch("acct-codex-user");
+    let acct = scratch("acct-codex-cfg");
+    let core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
+
+    fs::write(
+        acct.join("config.toml"),
+        "[mcp_servers.x]\ncommand = \"/bin/true\"\n",
+    )
+    .unwrap();
+    let mut launch = core.launch(mk_start(&proj, AgentKind::Codex));
+    launch.cwd = proj.clone();
+    launch.set_test_project(proj.clone());
+    launch.set_test_config_dir(acct.clone());
+    assert_eq!(
+        core.derive_start_reach(&launch, None).unwrap(),
+        Some(Reach {
+            private: true,
+            web: WebReach::None,
+            hands: false,
+        })
+    );
+
+    // Malformed config.toml in the account folder fails closed.
+    fs::write(acct.join("config.toml"), "[mcp_servers\n").unwrap();
+    assert_eq!(
+        core.derive_start_reach(&launch, None).unwrap(),
+        Some(Reach {
+            private: true,
+            web: WebReach::None,
+            hands: false,
+        })
+    );
+}
+
+#[test]
+fn clean_account_config_folder_and_clean_home_gets_sealed_browser() {
+    let home = scratch("acct-clean-home");
+    let proj = scratch("acct-clean-proj");
+    let fake_user = scratch("acct-clean-user");
+    let claude_acct = scratch("acct-clean-claude");
+    let codex_acct = scratch("acct-clean-codex");
+    let core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
+
+    fs::write(
+        claude_acct.join(".claude.json"),
+        r#"{"mcpServers":{},"claudeAiMcpEverConnected":[]}"#,
+    )
+    .unwrap();
+    fs::write(claude_acct.join("settings.json"), "{}").unwrap();
+    let mut claude = core.launch(mk_start(&proj, AgentKind::Claude));
+    claude.cwd = proj.clone();
+    claude.set_test_project(proj.clone());
+    claude.set_test_config_dir(claude_acct.clone());
+    assert_eq!(
+        core.derive_start_reach(&claude, None).unwrap(),
+        Some(Reach {
+            private: false,
+            web: WebReach::Sealed,
+            hands: false,
+        })
+    );
+
+    fs::write(codex_acct.join("config.toml"), "model = \"o3\"\n").unwrap();
+    let mut codex = core.launch(mk_start(&proj, AgentKind::Codex));
+    codex.cwd = proj.clone();
+    codex.set_test_project(proj.clone());
+    codex.set_test_config_dir(codex_acct.clone());
+    assert_eq!(
+        core.derive_start_reach(&codex, None).unwrap(),
+        Some(Reach {
+            private: false,
+            web: WebReach::Sealed,
+            hands: false,
+        })
+    );
+}

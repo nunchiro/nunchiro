@@ -46,6 +46,12 @@ impl Harness {
             std::fs::create_dir_all(home.join("user")).unwrap();
             command.env("HOME", home.join("user"));
         }
+        if !command
+            .get_envs()
+            .any(|(key, _)| key == "CLAUDE_CONFIG_DIR")
+        {
+            command.env("CLAUDE_CONFIG_DIR", home.join("user/.claude"));
+        }
         let core = command
             .env("NUNCHIRO_HOME", &home)
             .env("SHELL", "/bin/sh") // ticket 286: the shell an ended agent leaves
@@ -188,6 +194,8 @@ fn restart_retains_agent_ids_and_marks_unknown_versions_untested() {
     h.core.wait().unwrap();
     h.core = home::git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"))
         .env("NUNCHIRO_HOME", &h.home)
+        .env("HOME", h.home.join("user")) // as the first core: never the developer's home
+        .env("CLAUDE_CONFIG_DIR", h.home.join("user/.claude"))
         .args(["serve"])
         .env("SHELL", "/bin/sh") // ticket 286
         .spawn()
@@ -700,6 +708,8 @@ fn codex_identity_survives_restart_with_hook_injection_disabled() {
     h.core.wait().unwrap();
     h.core = home::git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"))
         .env("NUNCHIRO_HOME", &h.home)
+        .env("HOME", h.home.join("user")) // as the first core: never the developer's home
+        .env("CLAUDE_CONFIG_DIR", h.home.join("user/.claude"))
         .arg("serve")
         .env("SHELL", "/bin/sh") // ticket 286
         .spawn()
@@ -1259,6 +1269,8 @@ fn resume_replaces_the_old_row_and_preserves_identity_after_stop() {
     h.core.wait().unwrap();
     h.core = home::git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"))
         .env("NUNCHIRO_HOME", &h.home)
+        .env("HOME", h.home.join("user")) // as the first core: never the developer's home
+        .env("CLAUDE_CONFIG_DIR", h.home.join("user/.claude"))
         .env(
             "PATH",
             format!(
@@ -2595,6 +2607,8 @@ fn a_worktree_session_resumes_in_its_own_folder() {
     h.core.wait().unwrap();
     h.core = home::git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"))
         .env("NUNCHIRO_HOME", &h.home)
+        .env("HOME", h.home.join("user")) // as the first core: never the developer's home
+        .env("CLAUDE_CONFIG_DIR", h.home.join("user/.claude"))
         .env(
             "PATH",
             format!(
@@ -2628,6 +2642,8 @@ fn restart_core(h: &mut Harness) {
     h.core.wait().unwrap();
     h.core = home::git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"))
         .env("NUNCHIRO_HOME", &h.home)
+        .env("HOME", h.home.join("user")) // as the first core: never the developer's home
+        .env("CLAUDE_CONFIG_DIR", h.home.join("user/.claude"))
         .env("CODEX_HOME", h.home.join("codex-home"))
         .env(
             "PATH",

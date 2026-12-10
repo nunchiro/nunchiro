@@ -258,11 +258,16 @@ pub fn spawn_serve_logged(home: &Path, envs: &[(&str, &str)], log: &Path) -> Ser
 }
 fn spawn_serve_to(home: &Path, envs: &[(&str, &str)], stderr: Stdio) -> ServeGuard {
     missed_just_now(home);
+    let user = home.join("user");
+    fs::create_dir_all(&user).unwrap();
     let bin = cli::path();
     let child = git_env::scrubbed(bin)
         .arg("serve")
         .env("NUNCHIRO_HOME", home)
         .env("PATH", "/usr/bin:/bin")
+        // Never the developer's home or agent config folder: they would decide what a test seat may reach.
+        .env("HOME", &user)
+        .env("CLAUDE_CONFIG_DIR", user.join(".claude"))
         .env_remove("NUNCHIRO_TOKEN")
         .env_remove("NUNCHIRO_WINDOW_ORIGINS")
         .envs(envs.iter().copied())

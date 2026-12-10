@@ -139,6 +139,7 @@ impl Sessions {
         ultracode: Option<bool>, // ticket 1018: as Claude's settings start it
         codex_asked: Option<&crate::outward::CodexAsk>, // ticket 1150: Codex said it runs the outward hook
         readonly_sandbox: Option<&crate::sandbox::ReadOnlyCheckout>, // ORCH-2 Amendment 1 (§1.4)
+        teammate: Option<&str>,
     ) -> Result<Session, String> {
         let agent;
         let program = match start.kind {
@@ -692,8 +693,10 @@ impl Sessions {
             without_hooks: (without_hooks || self.settings.disable_hook_injection)
                 && start.kind != AgentKind::Shell,
             no_mcp,
+            strict_mcp: false, // set with the reach record (`record_start_reach`)
             home_lock: home_mode.is_some(), // ticket 1002
             reach: None,
+            browser_epoch: None,
             home_mode: home_mode.map(|m| crate::home_lock::name(m).to_string()),
             start_receipt: None,
             remote_worker: false,
@@ -714,9 +717,11 @@ impl Sessions {
                 .iter()
                 .find_map(|id| self.entries[id].meta.parent.clone()),
             // Ticket 990: a resumed run stays the teammate's seat.
-            teammate: prior_ids
-                .iter()
-                .find_map(|id| self.entries[id].meta.teammate.clone()),
+            teammate: teammate.map(str::to_string).or_else(|| {
+                prior_ids
+                    .iter()
+                    .find_map(|id| self.entries[id].meta.teammate.clone())
+            }),
             // Look 1117 v10 N10-S2-3: the room still names the seat by these ids.
             // shortcut: the newest 64 only, so a seat resumed hundreds of times does not grow its row; more if a room outlives that.
             resumed_from: prior_ids

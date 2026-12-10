@@ -526,6 +526,68 @@ fn a_seat_home_link_is_never_followed_by_the_cores_readers() {
     fs::remove_dir_all(&s.home).unwrap();
 }
 
+/// The readers check a seat's transcript path once, and the seat can swap a folder on it for a link right after. The
+/// read itself must then fail, never read the file the link reaches.
+#[test]
+fn a_seat_transcript_read_follows_no_link_swapped_in_after_the_check() {
+    let s = seat_home("seat-swap");
+    let seat =
+        crate::sandbox::daily::prepare_seat_codex_home(&s.home, "swap-1", Some(&s.acct)).unwrap();
+    let conversation = "019a0000-0000-7000-8000-00000000000b";
+    let mut meta: Session = serde_json::from_value(serde_json::json!({
+        "id": "swap-1", "kind": AgentKind::Codex, "project": s.seat, "cwd": s.seat, "label": "Home",
+        "state": SessionState::Running, "agent_session_id": conversation, "agent_version": null,
+        "untested": false, "pid": null, "home_lock": true,
+    }))
+    .unwrap();
+    meta.codex_home = Some(seat.clone());
+    let name = format!("rollout-x-{conversation}.jsonl");
+    let lines = |who: &str| {
+        let first = serde_json::json!({"type": "session_meta", "payload": {"id": conversation, "cwd": s.seat}});
+        let said = serde_json::json!({"type": "event_msg", "payload": {"type": "agent_message", "message": who}});
+        format!("{first}\n{said}\n")
+    };
+    let day = seat.join("sessions/2026/12/10");
+    fs::create_dir_all(&day).unwrap();
+    fs::write(day.join(&name), lines("seat")).unwrap();
+    let checked = crate::waiting::transcript::validate_path(&meta, &day.join(&name)).unwrap();
+    let job = crate::waiting::TranscriptJob {
+        session: meta.clone(),
+        path: Some(checked.clone()),
+        key: String::new(),
+        offset: 0,
+        discarding: false,
+    };
+    let read = job.read().1.unwrap().unwrap().records;
+    assert_eq!(read[1]["payload"]["message"], "seat");
+    assert_eq!(
+        crate::waiting::transcript::locate(&meta),
+        Some(checked.clone())
+    );
+    // Another conversation's transcript the seat may not read, under the same name.
+    let outside = s.home.join("elsewhere/2026/12/10");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join(&name), lines("outside")).unwrap();
+    fs::rename(&day, seat.join("sessions/2026/12/moved")).unwrap();
+    std::os::unix::fs::symlink(&outside, &day).unwrap();
+    if let Ok(batch) = job.read().1 {
+        panic!(
+            "the observer read through the swapped link: {:?}",
+            batch.map(|b| b.records)
+        );
+    }
+    let asked = crate::delivery::TranscriptRead {
+        session: meta,
+        path: Some(checked),
+        lines: 10,
+    };
+    assert!(
+        asked.read().is_err(),
+        "a transcript read went through the link"
+    );
+    fs::remove_dir_all(&s.home).unwrap();
+}
+
 #[test]
 fn a_home_codex_model_switch_after_a_reload_restarts_clean_at_accept_edits() {
     if !seatbelt() {

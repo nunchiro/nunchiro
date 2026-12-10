@@ -161,7 +161,7 @@ pub(crate) fn reply(home: &Path, registry: &Mutex<Sessions>, id: &str, refresh: 
     let observed = target
         .as_ref()
         .filter(|t| t.kind == AgentKind::Codex)
-        .and_then(|t| t.transcript.clone());
+        .and_then(|t| Some((t.transcript.clone()?, t.codex_home.is_some())));
     let value = target.and_then(|target| {
         let folder = context_folder(home, &target)?;
         // Match the Claude adapter's cwd encoding; a UUID from another project is not this conversation.
@@ -184,7 +184,7 @@ pub(crate) fn reply(home: &Path, registry: &Mutex<Sessions>, id: &str, refresh: 
     let value = match value {
         Some((c, Some(m), b)) => Some((c, Some(m), b)),
         _ => observed
-            .and_then(|path| codex_tail(&path))
+            .and_then(|(path, seat)| codex_tail(&path, seat))
             .map(|(c, m)| (c, m, None))
             .or(value),
     };
@@ -220,13 +220,9 @@ fn sure(kind: AgentKind, told: Option<u64>, reply: Reply) -> Option<(u64, u64)> 
 }
 /// The context and model the last `TAIL` bytes of a Codex rollout name; a cut first line is skipped. The file itself is
 /// never a link and never a FIFO or device (it would block or point elsewhere); its folders may be links, as the
-/// owner's `~/.codex/sessions` is (security look, wave 8).
-fn codex_tail(path: &Path) -> Option<(Option<Context>, Option<Seen>)> {
-    let mut file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
-        .open(path)
-        .ok()?;
+/// owner's `~/.codex/sessions` is (security look, wave 8), except in a confined seat's own Codex home (`seat`).
+fn codex_tail(path: &Path, seat: bool) -> Option<(Option<Context>, Option<Seen>)> {
+    let mut file = crate::waiting::transcript::open_transcript(path, seat).ok()?;
     let meta = file.metadata().ok()?;
     if !meta.is_file() {
         return None;
@@ -738,20 +734,27 @@ mod tests {
         let ctx = r#"{"type":"turn_context","payload":{"model":"gpt-6.1-sol","cwd":"/p"}}"#;
         fs::write(&file, format!("{{cut line\n{ctx}\n")).unwrap();
         assert_eq!(
-            codex_tail(&file).unwrap().1.map(|s| s.0).as_deref(),
+            codex_tail(&file, false).unwrap().1.map(|s| s.0).as_deref(),
             Some("gpt-6.1-sol")
         );
-        // A linked folder (the owner's ~/.codex/sessions) is followed; a linked file or a FIFO is refused.
+        // A linked folder (the owner's ~/.codex/sessions) is followed, never in a confined seat's own Codex home; a
+        // linked file or a FIFO is refused.
         let linked = dir.join("linked-dir");
         std::os::unix::fs::symlink(&dir, &linked).unwrap();
-        assert!(codex_tail(&linked.join("rollout.jsonl")).is_some());
+        assert!(codex_tail(&linked.join("rollout.jsonl"), false).is_some());
+        let real = fs::canonicalize(&file).unwrap();
+        assert!(codex_tail(&real, true).is_some());
+        let through = fs::canonicalize(&dir)
+            .unwrap()
+            .join("linked-dir/rollout.jsonl");
+        assert!(codex_tail(&through, true).is_none());
         let link = dir.join("link.jsonl");
         std::os::unix::fs::symlink(&file, &link).unwrap();
-        assert!(codex_tail(&link).is_none());
+        assert!(codex_tail(&link, false).is_none());
         let fifo = dir.join("fifo.jsonl");
         let c = CString::new(fifo.as_os_str().as_bytes()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
-        assert!(codex_tail(&fifo).is_none());
+        assert!(codex_tail(&fifo, false).is_none());
         fs::remove_dir_all(&dir).unwrap();
     }
     fn root() -> PathBuf {

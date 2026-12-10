@@ -439,9 +439,13 @@ impl TranscriptRead {
         let unavailable = |e: String| format!("transcript source unavailable: {e}");
         let path =
             crate::waiting::transcript::validate_path(&self.session, path).map_err(unavailable)?;
-        let meta = std::fs::metadata(&path).map_err(|e| unavailable(e.to_string()))?;
+        // The file checked is the file read: in a seat home a folder swapped for a link after the check fails the open.
+        let file = crate::waiting::transcript::open_session(&self.session, &path)
+            .map_err(|e| unavailable(e.to_string()))?;
+        let meta = file.metadata().map_err(|e| unavailable(e.to_string()))?;
         let key = format!("{}:{}:{}", path.display(), meta.dev(), meta.ino());
-        let batch = crate::waiting::transcript::read_batch(
+        let batch = crate::waiting::transcript::read_batch_from(
+            &file,
             &path,
             &key,
             meta.len().saturating_sub(1024 * 1024),

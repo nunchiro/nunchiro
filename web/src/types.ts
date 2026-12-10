@@ -62,6 +62,8 @@ export type OwnerAsk =
   // Project notes: the coordinator's roadmap (Write it or Not now), and design first's one question at a time.
   | { type: 'roadmap'; place: string; text: string }
   | { type: 'design'; place: string; question: string; options: string[] }
+  // `nunchiro task ask`: an agent's question on a task, answered in the chat (an option by index, or the owner's words).
+  | { type: 'item_ask'; task: string; title: string; place: string; ask_id: string; text: string; options?: string[]; by: string }
   // Ticket 1004: the core's own card for a stalled task (two check-ins of its seats with nothing moved, or the same
   // error three times). `seat` is the name of the seat that checked in last (`session_id` its session); deny dismisses.
   | { type: 'stall'; task: string; title: string; place: string; seat: string; error?: string }
@@ -389,3 +391,28 @@ export type TreeEdit =
   | { op: 'project_name'; project: string; name: string }
   | { op: 'fold'; key: string; folded: boolean }
   | { op: 'fold_set'; folded: string[] };
+
+/** One waiting ask as the core projects it for this device (crates/nunchiro-core/src/queue/view.rs `AskView`). A surface
+ *  renders these and never switches on `kind` (metrics only). Unknown shapes read as cancel only, unknown actions as
+ *  nothing. */
+export type AskShape = 'reply' | 'confirm' | 'handoff' | 'receipt' | 'unknown';
+export type AskAction =
+  | { type: 'yes' | 'no' | 'words' | 'undo' | 'done' | 'take_control' | 'handle_on_mac' | 'open_link' | 'unknown' }
+  | { type: 'choose'; index: number; label: string };
+export interface AskView {
+  v: number;
+  id: string;
+  shape: AskShape;
+  tier: 'tap' | 'hold' | 'step_up' | 'mac_only';
+  title: string;
+  body?: unknown[];
+  says?: string;
+  bound: string;
+  evidence?: string;
+  expires_ms?: number;
+  undo_ms?: number;
+  actions: AskAction[];
+  blocks?: string;
+  who: { session: string; place?: string };
+  kind: string;
+}

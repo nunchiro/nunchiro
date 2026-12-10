@@ -90,12 +90,7 @@ export const INSTALL: Raised = { seat: 'Main', args: (v, alpha) => ['bot', 'inst
 
 /** "<kind>/<input>" to the causes the case fails for, each a part of its broken line ("F1:", "no card"). A case listed
  *  here must fail for each listed cause and for no other one, so a cause that is fixed, or a new one, is reported. */
-export const GAPS: Record<string, string[]> = {
-  // The window has no card for a task question yet; the strip offers only Not now.
-  'item_ask/hidden': ['no card'],
-  'item_ask/break': ['no card'],
-  'item_ask/long': ['no card'],
-};
+export const GAPS: Record<string, string[]> = {};
 
 // Numbered words, so a cut anywhere is seen. 50 words and the full stop are 250 characters.
 export const numbered = (from: number, count: number) => `${Array.from({ length: count }, (_, i) => `w${String(from + i).padStart(3, '0')}`).join(' ')}.`;

@@ -1,0 +1,27 @@
+/* A question answered in the conversation: the core's line, the agent's words, option chips and the owner's own words. */
+.reply-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px var(--sp-16);
+  border-radius: var(--r-10);
+  background: var(--tint-1);
+  overflow-wrap: anywhere;
+}
+.reply-ask b {
+  font-weight: 600;
+}
+.reply-ask .says {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.reply-ask .opts,
+.reply-ask .words {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-8);
+}
+.reply-ask .words input {
+  flex: 1 1 12em;
+  min-width: 0;
+}

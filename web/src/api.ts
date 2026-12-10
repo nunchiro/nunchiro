@@ -61,7 +61,8 @@ export const NO_INTERRUPT = 'no_interrupt:'; // a kind with no running turn to b
 
 import type { Answer } from './queue/answer'; // V2-8e
 import type { Layout } from './layout/model';
-import type { BoardDecision, Decision, Session, TreeEdit, TreeState } from './types';
+import type { AskView, BoardDecision, Decision, Session, TreeEdit, TreeState } from './types';
+import { setAsks } from './ask/asks';
 import type { ListedWorktree } from './tree';
 import { makeT, type Language } from './i18n';
 
@@ -636,6 +637,7 @@ export class CoreClient {
       if (typeof ev.data !== 'string') return this.binary(new Uint8Array(ev.data as ArrayBuffer));
       const msg = JSON.parse(ev.data);
       if (msg.event === 'snapshot') {
+        setAsks((msg.asks ?? []) as AskView[]); // queue/view.rs: every ask, projected for this device
         const l = this.last = { s: share(this.last.s, msg.sessions as Session[]), b: share(this.last.b, (msg.board_decisions ?? []) as BoardDecision[]), o: share(this.last.o, (msg.owner_decisions ?? []) as Decision[]) };
         this.onSnapshot(l.s, l.b, l.o); // v1b-18; v1a-23
         for (const f of this.snaps) f();

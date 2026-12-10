@@ -56,10 +56,12 @@ test('card_fidelity_kinds: every kind of owner card has a row, and the kinds not
 // card, which shows all of what the yes applies. The kinds listed here keep a yes outside a card, each with why one cut
 // line is enough; every other kind, and a new one, is answered on its card only.
 // Kinds whose strip note says "Answer it on its card in Decisions" while the window has no card for them yet.
-const NO_CARD_YET_MAX = 1; // may only fall
-const NO_CARD_YET: Record<string, string> = {
-  item_ask: 'the window has no card for a task question yet, so the strip offers only Not now',
-};
+const NO_CARD_YET_MAX = 0; // may only fall
+const NO_CARD_YET: Record<string, string> = {};
+// Kinds answered by a reply in their conversation (option chips and own words): the strip, a tree row and the chat card
+// offer no act at all, so no Not now can close the question; their note sends the user to its reply in Decisions (the
+// same reply as in the chat).
+const IN_CHAT = ['item_ask'];
 
 test('card_fidelity_strip_kinds: every kind of owner card is answered on its card; only the listed kinds keep a yes outside it', () => {
   const t = makeT('en', 'en');
@@ -69,8 +71,13 @@ test('card_fidelity_strip_kinds: every kind of owner card is answered on its car
   // The strip and the paired phone draw plan()'s acts; a new kind with no line of its own gets no yes.
   expect(kinds.filter((type) => plan(item(type), undefined, t).acts.some(approves))).toEqual(Object.keys(YES_OFF_CARD).sort());
   expect(plan(item('a_kind_added_later'), undefined, t).acts.some(approves)).toBe(false);
+  for (const type of IN_CHAT) {
+    expect(kinds, type).toContain(type);
+    expect(plan(item(type), undefined, t), type).toEqual({ acts: [], terminal: [], note: t('schedule.card.onCard') });
+    expect(hasCard(item(type)), `${type}: shown in Decisions too`).toBe(true);
+  }
   for (const type of [...kinds, 'a_kind_added_later']) {
-    if (type in YES_OFF_CARD) continue;
+    if (type in YES_OFF_CARD || IN_CHAT.includes(type)) continue;
     const p = plan(item(type), undefined, t);
     // What is left is the kind's own no. A kind with a card says where its yes is.
     expect(p.acts.map((a) => a.answer.type), type).toEqual(['deny']);

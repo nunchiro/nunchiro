@@ -1133,7 +1133,7 @@ fn connection(
             sessions.check_locked(&caller, &env.request)?;
         }
         if let Request::AgentRead { id, source, lines } = &env.request
-            && source == "transcript"
+            && (source == "transcript" && !sessions.is_acp(id))
         {
             if stopping.load(Ordering::SeqCst) {
                 return Err("core is stopping".into());

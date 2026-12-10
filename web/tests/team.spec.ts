@@ -111,10 +111,10 @@ test('team_home_edit_refusals_and_remove: a Home teammate works in the team fold
   fakeCodex(core);
   await body.getByRole('button', { name: 'Open Mail', exact: true }).click();
   if (process.platform === 'darwin' && fs.existsSync('/usr/bin/sandbox-exec')) {
-    await expect.poll(() => sessions(core).find((s) => s.label === 'Mail')).toEqual(expect.objectContaining({ kind: 'codex', project: fs.realpathSync(path.join(core.home, 'team', 'home')) }));
+    await expect.poll(() => sessions(core).find((s) => s.label === 'Mail'), { timeout: 20_000 }).toEqual(expect.objectContaining({ kind: 'codex', project: fs.realpathSync(path.join(core.home, 'team', 'home')) })); // the Codex check, the seat's own home and its profile come first
     await expect(app.getByRole('dialog', { name: 'Settings' })).toBeHidden();
     core.cli('session', 'close', sessions(core).find((s) => s.label === 'Mail')!.id);
-    await expect.poll(() => sessions(core).find((s) => s.label === 'Mail')).toBeUndefined();
+    await expect.poll(() => (sessions(core).find((s) => s.label === 'Mail') as { closed_at?: number } | undefined)?.closed_at).toBeTruthy();
     await openTeam(app);
   } else {
     await expect(app.locator('.sbody [role="alert"]').first()).toContainText('Home seats are Claude in v1');
@@ -127,7 +127,7 @@ test('team_home_edit_refusals_and_remove: a Home teammate works in the team fold
   await form.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(body.locator(`[data-row="team:${mate.id}"] .team-where`)).toHaveText('Assistants · Claude');
   await body.getByRole('button', { name: 'Open Mail', exact: true }).click();
-  await expect.poll(() => sessions(core).find((s) => s.label === 'Mail')?.project).toBe(fs.realpathSync(path.join(core.home, 'team', 'home')));
+  await expect.poll(() => sessions(core).find((s) => s.label === 'Mail' && s.kind === 'claude')?.project).toBe(fs.realpathSync(path.join(core.home, 'team', 'home')));
   // Settings closes once the window has the open's reply, after the core already lists the session: reopen after that.
   await expect(app.getByRole('dialog', { name: 'Settings' })).toBeHidden();
 

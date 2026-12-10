@@ -1601,4 +1601,58 @@ mod tests {
                 {"type": "diff", "path": "b.txt", "oldBytes": 0, "newBytes": 0}])
         );
     }
+
+    /// Odd shapes never panic the reader: only entries whose `type` is exactly "diff" inside a `toolCall.content`
+    /// array of a permission ask are reduced, a huge path still trips the cap, and an elicitation is never reduced.
+    #[test]
+    fn malformed_permission_asks_do_not_panic_and_only_exact_diff_entries_are_projected() {
+        let (mut reader, events) = open_reader();
+        let mut ask = |method: &str, mut params: Value| -> Value {
+            params["sessionId"] = json!("s");
+            reader.message(json!({"jsonrpc":"2.0","id":"r","method":method,"params":params}));
+            let Ok(Event::Ask { params, .. }) = events.try_recv() else {
+                panic!("no ask queued for {method}");
+            };
+            params
+        };
+        let with_session = |v: &Value| {
+            let mut v = v.clone();
+            v["sessionId"] = json!("s");
+            v
+        };
+        let diff = json!({"type": "diff", "path": "a", "oldText": "x", "newText": "y"});
+        for unchanged in [
+            json!({"options": []}),
+            json!({"toolCall": [1, 2]}),
+            json!({"toolCall": {"title": "t", "content": diff}}),
+            json!({"toolCall": {"title": "t", "content": "diff"}}),
+            json!({"toolCall": {"title": "t", "content": ["diff", 7, ["diff"], null,
+                {"type": "Diff", "path": "a", "oldText": "x", "newText": "y"},
+                {"type": "DIFF", "path": "a", "oldText": "x", "newText": "y"}]}}),
+        ] {
+            let want = with_session(&unchanged);
+            assert_eq!(ask("session/request_permission", unchanged), want);
+        }
+        let got = ask(
+            "session/request_permission",
+            json!({"toolCall": {"title": "t", "content": [
+                {"type": "diff", "path": "a", "oldText": 5, "newText": {"t": "x"}},
+                {"type": "diff", "path": "b", "oldText": ["x"], "newText": true}]}}),
+        );
+        assert_eq!(
+            got["toolCall"]["content"],
+            json!([{"type": "diff", "path": "a", "oldBytes": 0, "newBytes": 0},
+                {"type": "diff", "path": "b", "oldBytes": 0, "newBytes": 0}])
+        );
+        let got = ask(
+            "session/request_permission",
+            json!({"toolCall": {"title": "t", "content": [
+                {"type": "diff", "path": "p".repeat(QUEUED_MAX + 1), "oldText": "", "newText": ""}]}}),
+        );
+        assert_eq!(got["truncated"], true);
+        assert!(got.to_string().len() <= QUEUED_MAX);
+        let elicit = json!({"message": "m", "toolCall": {"content": [diff]}});
+        let want = with_session(&elicit);
+        assert_eq!(ask("elicitation/create", elicit), want);
+    }
 }

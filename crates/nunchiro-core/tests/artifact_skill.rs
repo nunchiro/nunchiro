@@ -599,7 +599,7 @@ fn artifact_skill_written_file_maps_to_data_root() {
         artifacts: &mine,
     };
     store
-        .refresh_with(AgentKind::Claude, &transcript, Some(&ctx))
+        .refresh_with(AgentKind::Claude, &transcript, false, Some(&ctx))
         .unwrap();
     let found: Vec<Value> = store
         .page(

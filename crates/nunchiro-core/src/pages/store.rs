@@ -17,8 +17,16 @@ const DATA_FILE: &str = "data.json";
 const PREV_FILE: &str = "prev.json";
 const META_MAX_BYTES: u64 = 64 * 1024;
 const LIST_MAX_PAGES: usize = 512;
+/// A put fills a fresh folder under this name, then swaps it in for `<id>/`; no page id starts with a dot.
+const NEW_PREFIX: &str = ".put-";
 
+/// Puts, and every read of a page's files, one at a time: a put swaps folders and then removes the old one, so a read
+/// that held the old folder would find its files gone.
 static CHANGE: Mutex<()> = Mutex::new(());
+
+fn change() -> std::sync::MutexGuard<'static, ()> {
+    CHANGE.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
@@ -60,6 +68,16 @@ fn open_pages_dir(home: &Path, create: bool) -> Result<Option<File>, String> {
 }
 
 fn read_regular_at(dir: &File, name: &str, max_bytes: u64) -> Result<Option<Vec<u8>>, String> {
+    read_at(dir, name, max_bytes, false)
+}
+
+/// `linked_as_none`: a file with a second name reads as absent instead of as an error.
+fn read_at(
+    dir: &File,
+    name: &str,
+    max_bytes: u64,
+    linked_as_none: bool,
+) -> Result<Option<Vec<u8>>, String> {
     let c = dirfd::c(OsStr::new(name))?;
     // O_NONBLOCK: a FIFO under the name opens at once (and is then refused) instead of waiting for a writer.
     let flags = libc::O_RDONLY | libc::O_NONBLOCK | libc::O_NOCTTY;
@@ -74,6 +92,9 @@ fn read_regular_at(dir: &File, name: &str, max_bytes: u64) -> Result<Option<Vec<
     }
     // The store writes each file fresh (a new temp file renamed in), so a second name is never its own.
     if std::os::unix::fs::MetadataExt::nlink(&meta) != 1 {
+        if linked_as_none {
+            return Ok(None);
+        }
         return Err(format!("{name} must not be a hard link"));
     }
     store::read_capped(file, max_bytes)
@@ -144,6 +165,7 @@ fn diff_items(prev: &[PageItem], next: &[PageItem]) -> PageChanges {
 /// Reads `<home>/pages/<id>/page.json` without following symlinks. Returns `Ok(None)` if absent.
 pub fn read_meta(home: &Path, id: &str) -> Result<Option<PageMeta>, String> {
     check_page_id(id)?;
+    let _read = change();
     let Some(pages_dir) = open_pages_dir(home, false)? else {
         return Ok(None);
     };
@@ -177,6 +199,7 @@ fn open_page_dir(home: &Path, id: &str) -> Result<File, String> {
 
 /// Reads `<home>/pages/<id>/data.json` alone, capped, without following symlinks. The caller validates it.
 pub fn read_data(home: &Path, id: &str) -> Result<Vec<u8>, String> {
+    let _read = change();
     let page_dir = open_page_dir(home, id)?;
     read_regular_at(&page_dir, DATA_FILE, DATA_MAX_BYTES as u64)?
         .ok_or_else(|| format!("page {id} has no data"))
@@ -184,6 +207,7 @@ pub fn read_data(home: &Path, id: &str) -> Result<Vec<u8>, String> {
 
 /// Reads both `page.json` and `data.json` for `<id>` without following symlinks.
 pub fn get_page(home: &Path, id: &str) -> Result<(PageMeta, PageData), String> {
+    let _read = change();
     let page_dir = open_page_dir(home, id)?;
     let meta_bytes = read_regular_at(&page_dir, META_FILE, META_MAX_BYTES)?
         .ok_or_else(|| format!("no page {id}"))?;
@@ -198,6 +222,7 @@ pub fn get_page(home: &Path, id: &str) -> Result<(PageMeta, PageData), String> {
 
 /// Lists all stored pages under `<home>/pages/`, newest updated first (then by id).
 pub fn list_pages(home: &Path) -> Result<Vec<PageMeta>, String> {
+    let _read = change();
     let Some(pages_dir) = open_pages_dir(home, false)? else {
         return Ok(vec![]);
     };
@@ -224,7 +249,8 @@ pub fn list_pages(home: &Path) -> Result<Vec<PageMeta>, String> {
     Ok(out)
 }
 
-/// Validates and writes a page atomically, rotating `data.json` -> `prev.json` when present.
+/// Validates and writes a page: a fresh folder holds `page.json`, `data.json` and `prev.json` (the old data, when there
+/// was any), and one rename swaps it in for the old one.
 #[allow(clippy::too_many_arguments)]
 pub fn put_page(
     home: &Path,
@@ -239,15 +265,28 @@ pub fn put_page(
     check_page_id(id)?;
     check_single_line("title", title)?;
     let (data, data_bytes) = parse_and_validate(raw_data)?;
-    let _guard = CHANGE.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = change();
 
     let pages_dir =
         open_pages_dir(home, true)?.ok_or_else(|| "could not open pages directory".to_string())?;
+    // A folder a put left when the core stopped mid-way: no put runs now, so none is in use.
+    for (name, _) in dirfd::entries(&pages_dir, LIST_MAX_PAGES, |_| true)? {
+        if name.to_bytes().starts_with(NEW_PREFIX.as_bytes()) {
+            remove_folder(&pages_dir, &name);
+        }
+    }
     let id_c = dirfd::c(OsStr::new(id))?;
-    let page_dir = dirfd::dir_at(&pages_dir, &id_c, true)
-        .map_err(|e| format!("open page directory {id}: {e}"))?;
-
-    let prev_bytes = read_regular_at(&page_dir, DATA_FILE, DATA_MAX_BYTES as u64)?;
+    let old_dir = match dirfd::dir_at(&pages_dir, &id_c, false) {
+        Ok(f) => Some(f),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("open page directory {id}: {e}")),
+    };
+    // A data.json with a second name (a dedup tool's link) counts as no previous data: the new folder replaces it, and
+    // nothing is written through the link.
+    let prev_bytes = match &old_dir {
+        Some(dir) => read_at(dir, DATA_FILE, DATA_MAX_BYTES as u64, true)?,
+        None => None,
+    };
     let changes = match &prev_bytes {
         Some(bytes) => {
             let prev_data: PageData = serde_json::from_slice(bytes).unwrap_or_default();
@@ -259,19 +298,6 @@ pub fn put_page(
             gone: 0,
         },
     };
-
-    // prev.json is a fresh copy of the bytes already read, and data.json is replaced by one rename, so a reader never
-    // finds the page without data.json and every file keeps one name.
-    if let Some(bytes) = &prev_bytes {
-        atomic_write_at(&page_dir, PREV_FILE, bytes)?;
-    }
-    let tmp_data = write_temp_at(&page_dir, &data_bytes)?;
-    let data_c = dirfd::c(OsStr::new(DATA_FILE))?;
-    if let Err(e) = rename_at(&page_dir, &tmp_data, &data_c) {
-        unlink_at(&page_dir, &tmp_data);
-        return Err(format!("write data.json: {e}"));
-    }
-
     let meta = PageMeta {
         id: id.to_string(),
         title: title.trim().to_string(),
@@ -284,6 +310,75 @@ pub fn put_page(
     };
     let meta_bytes =
         serde_json::to_vec_pretty(&meta).map_err(|e| format!("serialize page.json: {e}"))?;
-    atomic_write_at(&page_dir, META_FILE, &meta_bytes)?;
-    Ok(meta)
+
+    let new_c = dirfd::c(OsStr::new(&format!("{NEW_PREFIX}{}", store::new_id()?)))?;
+    let new_dir = dirfd::dir_at(&pages_dir, &new_c, true)
+        .map_err(|e| format!("open page directory {id}: {e}"))?;
+    let files = [
+        (PREV_FILE, prev_bytes.as_deref()),
+        (DATA_FILE, Some(&data_bytes[..])),
+        (META_FILE, Some(&meta_bytes[..])),
+    ];
+    let mut done = files
+        .iter()
+        .filter_map(|(name, bytes)| Some((*name, (*bytes)?)))
+        .try_for_each(|(name, bytes)| atomic_write_at(&new_dir, name, bytes));
+    if done.is_ok() {
+        done = swap_in(&pages_dir, &new_c, &id_c, old_dir.as_ref(), &files)
+            .map_err(|e| format!("replace {id}: {e}"));
+    }
+    // After a swap the old page sits under the new folder's name; after a failure, the unused new folder does.
+    remove_folder(&pages_dir, &new_c);
+    done.map(|()| meta)
+}
+
+/// Puts the filled folder `from` in place of `<id>/` (`to`) with one rename, so a reader finds the old page or the new
+/// one whole. A volume that cannot swap two folders gets the files renamed into the old folder one by one instead;
+/// reads wait for a put (`CHANGE`), so they still never see a half-written page.
+fn swap_in(
+    pages: &File,
+    from: &CStr,
+    to: &CStr,
+    old: Option<&File>,
+    files: &[(&str, Option<&[u8]>)],
+) -> io::Result<()> {
+    let Some(old) = old else {
+        return rename_at(pages, from, to);
+    };
+    let rc = unsafe {
+        libc::renameatx_np(
+            pages.as_raw_fd(),
+            from.as_ptr(),
+            pages.as_raw_fd(),
+            to.as_ptr(),
+            libc::RENAME_SWAP,
+        )
+    };
+    if rc == 0 {
+        return Ok(());
+    }
+    let e = io::Error::last_os_error();
+    if !matches!(e.raw_os_error(), Some(libc::ENOTSUP | libc::EINVAL)) {
+        return Err(e);
+    }
+    for (name, bytes) in files {
+        let name_c = dirfd::c(OsStr::new(name)).map_err(io::Error::other)?;
+        match bytes {
+            Some(bytes) => atomic_write_at(old, name, bytes).map_err(io::Error::other)?,
+            None => unlink_at(old, &name_c),
+        }
+    }
+    Ok(())
+}
+
+/// Removes the folder `name` under `pages` and the files in it, never following a link; a link in its place goes alone.
+fn remove_folder(pages: &File, name: &CStr) {
+    let Ok(dir) = dirfd::dir_at(pages, name, false) else {
+        unlink_at(pages, name);
+        return;
+    };
+    for (entry, _) in dirfd::entries(&dir, LIST_MAX_PAGES, |_| true).unwrap_or_default() {
+        unlink_at(&dir, &entry);
+    }
+    let _ = unsafe { libc::unlinkat(pages.as_raw_fd(), name.as_ptr(), libc::AT_REMOVEDIR) };
 }

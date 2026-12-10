@@ -1,0 +1,4 @@
+- A bot's page now shows only waiting cards from its own project (a Home page still shows any card), and `nunchiro page put` refuses a `card:` reference to another project's card. Two projects whose folders share a name are no longer treated as one place.
+- A page update now replaces the whole page in one step, so a reader never sees new data under an old title, and never a page without data.
+- A page whose `data.json` got a second name from a duplicate-file tool can be updated again (the update writes a fresh file; it never writes through the link). Reads still refuse such a file.
+- Asking for another bot's page always answers "no page", also when that page is damaged or in the middle of an update.

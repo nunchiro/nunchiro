@@ -205,6 +205,174 @@ fn page_reads_are_scoped_to_the_bot() {
     end_family(registry.into_inner().unwrap(), launches);
 }
 
+/// Two projects whose folders share one name, as their real paths.
+fn same_named_projects(home: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    let made = |part: &str| {
+        let path = home.join("places").join(part).join("app");
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::canonicalize(path).unwrap()
+    };
+    (made("one"), made("two"))
+}
+/// A bot whose place is `project`; its id.
+fn bot_in(home: &std::path::Path, name: &str, project: std::path::PathBuf) -> String {
+    let mate = crate::team::Teammate {
+        id: String::new(),
+        name: name.into(),
+        job: "Keeps a page.".into(),
+        kind: AgentKind::Claude,
+        model: None,
+        effort: None,
+        project: Some(project),
+        lead: false,
+        level: None,
+        level_max: None,
+        next_level: None,
+        agent: None,
+    };
+    let saved = crate::team::Team::open(home).save(None, mate).unwrap();
+    saved.into_iter().find(|t| t.name == name).unwrap().id
+}
+/// An owner card that carries `place`, as the window reads a card's place.
+fn card_in(core: &mut Sessions, seat: &crate::grants::Caller, place: &std::path::Path) -> String {
+    let ask = crate::queue::OwnerAsk::Roadmap {
+        place: place.to_path_buf(),
+        text: "1. Ship · open".into(),
+    };
+    core.queue.ask_owner(&seat.id, ask).unwrap()
+}
+fn card_ref(card: &str) -> serde_json::Value {
+    json!({"items": [{"key": "c", "title": "Approve", "ref": format!("card:{card}")}]})
+}
+
+#[test]
+fn page_card_ref_outside_its_place_is_refused() {
+    let (mut core, launches, [seat, ..]) = family("page-card-place");
+    let home = core.home.clone();
+    let (mine, theirs) = same_named_projects(&home);
+    let bot = bot_in(&home, "Mina", mine.clone());
+    bot_seat(&mut core, &seat, &bot);
+    let own_card = card_in(&mut core, &seat, &mine);
+    let other_card = card_in(&mut core, &seat, &theirs);
+    let registry = Mutex::new(core);
+    // Another project's card, even one whose folder has the same name, is refused, and nothing is written.
+    let err = put(
+        &registry,
+        Some(&seat),
+        PageTemplate::List,
+        card_ref(&other_card),
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        format!("ref card:{other_card} is not a waiting card of this page's place")
+    );
+    assert!(!home.join("pages/today").exists());
+    // A card the core does not hold proves no place either.
+    let err = put(
+        &registry,
+        Some(&seat),
+        PageTemplate::List,
+        card_ref("gone-1"),
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        "ref card:gone-1 is not a waiting card of this page's place"
+    );
+    // The page's own place's card is kept.
+    let made = page(put(
+        &registry,
+        Some(&seat),
+        PageTemplate::List,
+        card_ref(&own_card),
+    ));
+    assert_eq!(
+        made.data.items[0].reference,
+        Some(format!("card:{own_card}"))
+    );
+    end_family(registry.into_inner().unwrap(), launches);
+}
+
+#[test]
+fn page_place_is_stored_as_canonical_path_not_folder_name() {
+    let (mut core, launches, [seat, other_seat, ..]) = family("page-place-path");
+    let home = core.home.clone();
+    let (one, two) = same_named_projects(&home);
+    let mina = bot_in(&home, "Mina", one.clone());
+    let noor = bot_in(&home, "Noor", two.clone());
+    bot_seat(&mut core, &seat, &mina);
+    bot_seat(&mut core, &other_seat, &noor);
+    let card_two = card_in(&mut core, &other_seat, &two);
+    let registry = Mutex::new(core);
+    let put_as = |caller: Option<&crate::grants::Caller>, id: &str, data: serde_json::Value| {
+        let request = Request::PagePut {
+            id: id.into(),
+            template: PageTemplate::List,
+            title: "Notes".into(),
+            data,
+        };
+        dispatch::run(&registry, &home, caller, request)
+    };
+    // Each page keeps its bot's project as its real path: two folders named "app" are two places.
+    let a = page(put_as(Some(&seat), "today", json!({"items": []})));
+    let b = page(put_as(Some(&other_seat), "other", json!({"items": []})));
+    assert_eq!(a.meta.place, one.to_string_lossy());
+    assert_eq!(b.meta.place, two.to_string_lossy());
+    // A page an older build kept holds only the folder's name: it matches no project's cards, not even the one whose
+    // folder has that name.
+    let meta_file = home.join("pages/today/page.json");
+    let mut meta: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&meta_file).unwrap()).unwrap();
+    meta["place"] = json!("app");
+    std::fs::write(&meta_file, serde_json::to_vec(&meta).unwrap()).unwrap();
+    let err = put_as(None, "today", card_ref(&card_two)).unwrap_err();
+    assert!(
+        err.contains("not a waiting card of this page's place"),
+        "{err}"
+    );
+    // Its bot's next put stores the bot's real path in place of the name.
+    let moved = page(put_as(Some(&seat), "today", json!({"items": []})));
+    assert_eq!(moved.meta.place, one.to_string_lossy());
+    end_family(registry.into_inner().unwrap(), launches);
+}
+
+#[test]
+fn get_page_of_another_bot_always_says_no_page() {
+    let (mut core, launches, [seat, other_seat, ..]) = family("page-no-page");
+    bot_seat(&mut core, &seat, "bot-a");
+    bot_seat(&mut core, &other_seat, "bot-b");
+    let home = core.home.clone();
+    let registry = Mutex::new(core);
+    let request = Request::PagePut {
+        id: "theirs".into(),
+        template: PageTemplate::List,
+        title: "Notes".into(),
+        data: json!({"items": []}),
+    };
+    dispatch::run(&registry, &home, Some(&other_seat), request).unwrap();
+    let get = |id: &str| {
+        dispatch::run(
+            &registry,
+            &home,
+            Some(&seat),
+            Request::PageGet { id: id.into() },
+        )
+        .unwrap_err()
+    };
+    let dir = home.join("pages/theirs");
+    // Missing, whole, torn (no data.json), corrupt data and corrupt page.json all read the same to another bot.
+    assert_eq!(get("missing"), "no page missing");
+    assert_eq!(get("theirs"), "no page theirs");
+    std::fs::rename(dir.join("data.json"), dir.join("aside.json")).unwrap();
+    assert_eq!(get("theirs"), "no page theirs");
+    std::fs::write(dir.join("data.json"), b"{not json").unwrap();
+    assert_eq!(get("theirs"), "no page theirs");
+    std::fs::write(dir.join("page.json"), b"{").unwrap();
+    assert_eq!(get("theirs"), "no page theirs");
+    end_family(registry.into_inner().unwrap(), launches);
+}
+
 #[test]
 fn page_ask_is_owner_only() {
     let (mut core, launches, [seat, ..]) = family("page-ask-owner");

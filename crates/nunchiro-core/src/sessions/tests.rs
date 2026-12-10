@@ -2917,6 +2917,7 @@ fn a_refused_pick_does_not_lift_the_hold() {
             last: 0,
             quiet: now,
             held: false,
+            over_suggestion: false,
         },
     );
     let refused = f.core.set_mode("user", &f.id, "plan");

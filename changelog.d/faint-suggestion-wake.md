@@ -1,0 +1,1 @@
+- A message from another agent (such as a worker telling its lead it is done) is no longer lost when Claude Code shows a faint prompt suggestion such as `/compact` in its empty input box. Before, Nunchiro read the suggestion as typed text, refused the message as a slash command, and dropped it without a retry. A refused message is now also written to the core log with its reason.

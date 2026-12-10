@@ -3,7 +3,7 @@ use super::*;
 use crate::api::{AgentKind, Reply, Request, StartSession};
 use crate::sessions::Sessions;
 use serde_json::Value;
-use std::{fs, process::Command, time::Duration, time::Instant};
+use std::{fs, process::Command};
 
 /// A scratch folder removed when the test ends.
 struct Dir(PathBuf);
@@ -360,21 +360,12 @@ fn acp_seat(
 
 /// Until the agent got an answer to its permission ask (`Some(option)`) or a card waits for the owner (`None`).
 fn ask_outcome(core: &mut Sessions, id: &str, log: &Path) -> Option<String> {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
+    let mut outcome = None;
+    crate::sessions::tests::wait_for("the permission ask answered or queued", &mut || {
         let Ok(Reply::Snapshot { sessions, .. }) = core.handle(Request::List) else {
-            panic!("no snapshot")
+            return false;
         };
         core.flush_delivery().unwrap(); // the prompt waits for the handshake
-        assert!(
-            Instant::now() < deadline,
-            "the permission ask was neither answered nor queued: {:?} {}",
-            sessions
-                .iter()
-                .find(|s| s.id == id)
-                .map(|s| (&s.state, &s.problem)),
-            fs::read_to_string(log).unwrap_or_default()
-        );
         let answered = fs::read_to_string(log)
             .unwrap_or_default()
             .lines()
@@ -384,14 +375,12 @@ fn ask_outcome(core: &mut Sessions, id: &str, log: &Path) -> Option<String> {
                     .as_str()
                     .map(str::to_string)
             });
-        if answered.is_some() {
-            return answered;
+        if answered.is_some() || sessions.iter().any(|s| s.id == id && !s.pending.is_empty()) {
+            outcome = Some(answered);
         }
-        if sessions.iter().any(|s| s.id == id && !s.pending.is_empty()) {
-            return None;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
+        outcome.is_some()
+    });
+    outcome.unwrap()
 }
 
 #[test]

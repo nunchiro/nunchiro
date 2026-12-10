@@ -1231,3 +1231,45 @@ fn a_mark_row_above_the_faint_box_row_is_not_read() {
     assert_eq!(cleared.lines().next(), Some("\u{276f} /model"));
     assert_eq!(write_row(&mut f, "worker w1 done", &[], true), Ok(true));
 }
+
+#[test]
+fn faint_suggestion_drawn_after_the_settle_time_still_gets_its_enter() {
+    // A loaded machine: the agent draws the paste only after the settle time.
+    let mut f = redrawing_seat(
+        "faint-slow",
+        &claude_box(&faint("/model")),
+        &claude_box("worker w1 done"),
+    );
+    assert_eq!(write_row(&mut f, "worker w1 done", &[], true), Ok(true));
+    let id = f.id.clone();
+    f.core.pending_enter.get_mut(&id).unwrap().written -= SETTLE + SETTLE / 6;
+    // The draw is not read yet: this pass sees no echo past the settle time.
+    f.core.flush_enters().unwrap();
+    assert!(
+        f.core.pending_enter.contains_key(&id),
+        "waits for a slow draw"
+    );
+    tick_until_entered(&mut f);
+    assert_eq!(
+        got(&f),
+        [paste_1085("worker w1 done"), b"\r".to_vec()].concat()
+    );
+}
+
+#[test]
+fn an_owner_prompt_over_a_faint_suggestion_keeps_the_deadline_enter() {
+    let mut f = seat(
+        "faint-owner",
+        AgentKind::Claude,
+        &claude_box(&faint("/compact")),
+    );
+    let mine = owner_prompt(&mut f, "my words");
+    f.core.flush_delivery().unwrap();
+    assert!(
+        !f.core.pending_enter[&f.id].over_suggestion,
+        "the owner's send reads the row as before"
+    );
+    past_deadline(&mut f);
+    assert_eq!(got(&f), [paste_1085("my words"), b"\r".to_vec()].concat());
+    assert_eq!(status(&f, &mine.id), "delivered");
+}

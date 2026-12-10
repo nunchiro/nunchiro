@@ -73,6 +73,7 @@ impl Sessions {
             // the prompt sat unsent (real run 11-17), so that case waits `PASTE_WAIT` settle times.
             let other = settled && shown_row.is_some_and(|c| !c.trim().is_empty()) && !shows;
             let held = enter.held || shows;
+            let slow = enter.written.elapsed() >= settle * PASTE_WAIT;
             // The agent began a turn between the paste and its Enter (a wake line that followed another by a
             // moment): nothing is judged while it works. The screen of a working agent is not its composer, so the
             // paste read as lost and the Enter was dropped; the words then stayed in the lead's composer, every later
@@ -94,10 +95,6 @@ impl Sessions {
             } else if entry.observer.behind {
                 // v1a-19 r2: the screen is not current; a dialog may sit in the unfed output.
                 (enter.written.elapsed() >= ENTER_CATCH_UP).then_some(BEHIND)
-            } else if enter.over_suggestion && late && (!echoed || faint) {
-                // The paste went over a faint suggestion and the box never showed it: an Enter now could take the
-                // suggestion (`write_send` let the line past the slash guard only because the paste replaces it).
-                Some("enter_dropped_composer")
             } else if echoed
                 && !holding
                 && late
@@ -105,13 +102,17 @@ impl Sessions {
                     || held && settled && !shows
                     // A dialog is on the screen: the paste will not show under it (as before, same mark).
                     || dialog_up(&screen, meta.kind)
-                    || enter.written.elapsed() >= settle * PASTE_WAIT)
+                    || slow)
             {
                 // The composer holds other words, showed the paste and lost it, or the paste never showed.
                 Some("enter_dropped_composer")
             } else if late && dialog_up(&screen, meta.kind) {
                 // Ticket 991 (B1): no echo and a dialog on the screen: the deadline's Enter would answer it.
                 Some("enter_dropped_blocked")
+            } else if enter.over_suggestion && !(echoed && holding) && slow {
+                // The paste went over a faint suggestion and the box never showed it, even drawn slowly: an Enter could
+                // take the suggestion (`write_send` let the line past the slash guard only because the paste replaces it).
+                Some("enter_dropped_composer")
             } else {
                 None
             };
@@ -126,7 +127,8 @@ impl Sessions {
                 && dropped.is_none()
                 && (entry.observer.behind
                     || unread
-                    || !(echoed && holding) && !late
+                    // A paste over a suggestion waits past the settle time too: its Enter needs the box to show it.
+                    || !(echoed && holding) && (!late || enter.over_suggestion)
                     // Echo of something, the paste not in the composer yet: wait for it (the drop above ends the wait).
                     || echoed && !holding)
             {

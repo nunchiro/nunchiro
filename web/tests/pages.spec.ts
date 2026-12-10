@@ -12,10 +12,10 @@ import { fakes, pending, PERMISSION, show } from './decision-rows-seed';
 
 type Data = { summary?: string; items: { key: string; title: string; text?: string; amount?: string; ref?: string; needs_you?: boolean }[] };
 
-function seedPage(core: Core, id: string, template: string, title: string, data: Data) {
+function seedPage(core: Core, id: string, template: string, title: string, data: Data, place = 'home') {
   const dir = path.join(core.home, 'pages', id);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const meta = { id, title, template, bot: 'bot-mina', place: 'home', updated: Date.now(), data_hash: 'a'.repeat(64), changes: { new: data.items.length, changed: 0, gone: 0 } };
+  const meta = { id, title, template, bot: 'bot-mina', place, updated: Date.now(), data_hash: 'a'.repeat(64), changes: { new: data.items.length, changed: 0, gone: 0 } };
   fs.writeFileSync(path.join(dir, 'page.json'), JSON.stringify(meta), { mode: 0o600 });
   fs.writeFileSync(path.join(dir, 'data.json'), JSON.stringify(data), { mode: 0o600 });
 }
@@ -92,6 +92,21 @@ test('page_button_is_the_card_control: a card ref draws the waiting card itself 
   await expect.poll(() => asks.answers.length).toBe(1);
   expect(asks.answers[0]).toEqual({ op: 'answer', item, answer: { type: 'deny' }, confirmed: false });
   await expect(view.locator('[data-page-card-gone]')).toHaveCount(3);
+});
+
+test('page_card_of_another_place_is_card_gone: a project page draws no card of another place, nor a bare folder name', async ({ app, core }) => {
+  await scene(app, core);
+  const staged = owner(core, { op: 'bot_template_install', target: 'morning-chief' });
+  const item = (staged.response?.Ok ?? staged.Ok ?? staged).item as string;
+  expect(item).toBeTruthy();
+  const items = [{ key: 'c', title: 'Install the morning chief?', ref: `card:${item}` }];
+  seedPage(core, 'elsewhere', 'list', 'Elsewhere', { items }, '/elsewhere/app');
+  seedPage(core, 'bare', 'list', 'Bare', { items }, path.basename(core.home));
+  for (const id of ['elsewhere', 'bare']) {
+    const view = await openFromBot(app, id);
+    await expect(view.locator('[data-page-card-gone]')).toHaveCount(1);
+    await expect(view.locator(`[data-page-card="${item}"]`)).toHaveCount(0);
+  }
 });
 
 test('prompt_bar_send_is_an_owner_send: typing sends nothing; Enter sends one ask with the typed words only', async ({ app, core }) => {

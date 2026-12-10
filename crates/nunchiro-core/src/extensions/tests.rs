@@ -465,9 +465,9 @@ fn extension_ops_refused_from_agent_remote_and_widget() {
         let frame = format!(r#"{{"id":1,"request":{op}}}"#);
         assert!(crate::http::browser::allowed(&frame).is_err(), "{frame}");
     }
-    // Remote: the ops sit in server.rs's local owner-only list, so they are never forwarded to another machine.
+    // Remote: the ops sit in server/remote.rs's local owner-only list, so they are never forwarded to another machine.
     // The agent half (`check_agent`) is `sessions::tests::extension_ops_refused_to_session_callers`.
-    let server = include_str!("../server.rs");
+    let server = include_str!("../server/remote.rs");
     let local = &server[..server
         .find("operation is local owner-only; remote forwarding is not permitted")
         .unwrap()];

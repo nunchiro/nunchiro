@@ -86,6 +86,45 @@ pub(crate) fn seat_user_homes(
 }
 
 impl Sessions {
+    fn connectors_off(&self) -> bool {
+        self.settings
+            .features
+            .get(crate::home_lock::CONNECTORS_OFF_KEY)
+            .is_some_and(|v| !v.is_null() && v != &serde_json::Value::Bool(false))
+    }
+    /// The user homes and config folders `seat`'s agent may read; `Err` names one that cannot be checked.
+    fn seat_folders(&self, seat: &SeatSources) -> Result<(Vec<PathBuf>, Vec<PathBuf>), String> {
+        let names = self
+            .settings
+            .feature::<Vec<String>>(crate::user_env::NAMES_KEY)
+            .unwrap_or_default();
+        let inherit = self
+            .settings
+            .feature(crate::user_env::INHERIT_KEY)
+            .unwrap_or(true);
+        // As `seat_command`: only a seat without the Home lock gets the login shell's variables.
+        let shell = seat
+            .unlocked
+            .then_some((crate::user_env::held(), inherit, names.as_slice()));
+        let homes = seat_user_homes(&self.mcp_user_home(), shell)
+            .ok_or("the login shell's HOME (a relative path cannot be checked)")?;
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        if let Some(dir) = seat.account_dir {
+            dirs.extend((!dir.as_os_str().is_empty()).then(|| dir.to_path_buf()));
+            return Ok((homes, dirs));
+        }
+        let core = self.mcp_core_config_var(seat.kind);
+        for home in &homes {
+            let found = own_config_folders(seat.kind, core.as_deref(), shell, home)
+                .ok_or("the agent's config folder (a relative path cannot be checked)")?;
+            for dir in found {
+                if !dirs.contains(&dir) {
+                    dirs.push(dir);
+                }
+            }
+        }
+        Ok((homes, dirs))
+    }
     /// The first private connector or server `seat` may load, or the source that could not be read; `None` when the
     /// seat reaches no private data this way.
     pub(crate) fn private_source(&self, seat: &SeatSources) -> Private {
@@ -99,52 +138,18 @@ impl Sessions {
             }
             AgentKind::Claude | AgentKind::Codex => {}
         }
+        let locked = seat.in_home && seat.kind == AgentKind::Claude;
         // Home-only own servers reach Home seats alone (`extensions::sealed_for` skips them elsewhere).
-        if seat.in_home && !crate::extensions::claude_home_only_mcp_flags(&self.home).is_empty() {
-            let connectors_off = self
-                .settings
-                .features
-                .get(crate::home_lock::CONNECTORS_OFF_KEY)
-                .is_some_and(|v| !v.is_null() && v != &serde_json::Value::Bool(false));
-            if !(seat.kind == AgentKind::Claude && connectors_off) {
-                return Some("an own server marked home-only".into());
-            }
+        if seat.in_home
+            && !crate::extensions::claude_home_only_mcp_flags(&self.home).is_empty()
+            && !(locked && self.connectors_off())
+        {
+            return Some("an own server marked home-only".into());
         }
-        let names = self
-            .settings
-            .feature::<Vec<String>>(crate::user_env::NAMES_KEY)
-            .unwrap_or_default();
-        let inherit = self
-            .settings
-            .feature(crate::user_env::INHERIT_KEY)
-            .unwrap_or(true);
-        // As `seat_command`: only a seat without the Home lock gets the login shell's variables.
-        let shell = seat
-            .unlocked
-            .then_some((crate::user_env::held(), inherit, names.as_slice()));
-        let Some(homes) = seat_user_homes(&self.mcp_user_home(), shell) else {
-            return Some("the login shell's HOME (a relative path cannot be checked)".into());
+        let (homes, dirs) = match self.seat_folders(seat) {
+            Ok(found) => found,
+            Err(e) => return Some(e),
         };
-        let mut dirs: Vec<PathBuf> = Vec::new();
-        if let Some(dir) = seat.account_dir {
-            dirs.extend((!dir.as_os_str().is_empty()).then(|| dir.to_path_buf()));
-        } else {
-            let core = self.mcp_core_config_var(seat.kind);
-            for home in &homes {
-                let Some(found) = own_config_folders(seat.kind, core.as_deref(), shell, home)
-                else {
-                    return Some(
-                        "the agent's config folder (a relative path cannot be checked)".into(),
-                    );
-                };
-                dirs.extend(
-                    found
-                        .into_iter()
-                        .filter(|d| !dirs.contains(d))
-                        .collect::<Vec<_>>(),
-                );
-            }
-        }
         let cfgs: Vec<Option<&Path>> = if dirs.is_empty() {
             vec![None]
         } else {
@@ -155,7 +160,6 @@ impl Sessions {
                 .iter()
                 .find_map(|home| cfgs.iter().find_map(|cfg| check(home, *cfg)))
         };
-        let locked = seat.in_home && seat.kind == AgentKind::Claude;
         let own = || {
             let project =
                 std::fs::canonicalize(seat.project).unwrap_or_else(|_| seat.project.to_path_buf());
@@ -164,46 +168,36 @@ impl Sessions {
                 .find(|name| mcp_detect::name_is_private(name))
                 .map(|name| format!("the own server \"{name}\""))
         };
-        match seat.kind {
-            AgentKind::Claude => {
-                let (strict, flags) = mcp_detect::claude_flags_private(seat.args.iter().copied());
-                if flags.is_some() {
-                    return flags;
-                }
-                if locked {
-                    let connectors_off = self
-                        .settings
-                        .features
-                        .get(crate::home_lock::CONNECTORS_OFF_KEY)
-                        .is_some_and(|v| !v.is_null() && v != &serde_json::Value::Bool(false));
-                    if connectors_off {
-                        return None;
-                    }
-                } else if let Some(found) = own() {
-                    return Some(found);
-                }
-                if strict {
-                    return None;
-                }
-                let enabled = (!locked).then(|| {
-                    crate::extensions::enabled(
-                        self.settings.feature(crate::extensions::ENABLED_KEY),
-                    )
-                });
-                each(&|home, cfg| {
-                    mcp_detect::claude_private(
-                        &self.home,
-                        home,
-                        cfg,
-                        seat.cwd,
-                        seat.project,
-                        enabled.as_deref(),
-                    )
-                })
-            }
-            _ => own().or_else(|| {
+        if seat.kind == AgentKind::Codex {
+            return own().or_else(|| {
                 each(&|home, cfg| mcp_detect::codex_private(home, cfg, seat.cwd, seat.project))
-            }),
+            });
         }
+        let (strict, flags) = mcp_detect::claude_flags_private(seat.args.iter().copied());
+        if flags.is_some() {
+            return flags;
+        }
+        if locked && self.connectors_off() {
+            return None;
+        }
+        if let Some(found) = own().filter(|_| !locked) {
+            return Some(found);
+        }
+        if strict {
+            return None;
+        }
+        let enabled = (!locked).then(|| {
+            crate::extensions::enabled(self.settings.feature(crate::extensions::ENABLED_KEY))
+        });
+        each(&|home, cfg| {
+            mcp_detect::claude_private(
+                &self.home,
+                home,
+                cfg,
+                seat.cwd,
+                seat.project,
+                enabled.as_deref(),
+            )
+        })
     }
 }

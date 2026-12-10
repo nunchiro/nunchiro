@@ -53,6 +53,12 @@ test('card_fidelity_kinds: every kind of owner card has a row, and the kinds not
 // The answer strip, a tree row, the chat card and a key show one cut line of an item. A card kind's yes is given on its
 // card, which shows all of what the yes applies. The kinds listed here keep a yes outside a card, each with why one cut
 // line is enough; every other kind, and a new one, is answered on its card only.
+// Kinds whose strip note says "Answer it on its card in Decisions" while the window has no card for them yet. May only fall.
+const NO_CARD_YET: Record<string, string> = {
+  item_ask: 'the window has no card for a task question yet, so the strip offers only Not now',
+  role: 'the role proposal card was retired and the core makes no new role item; one saved before can still wait, with only Not now',
+};
+
 test('card_fidelity_strip_kinds: every kind of owner card is answered on its card; only the listed kinds keep a yes outside it', () => {
   const t = makeT('en', 'en');
   const item = (type: string) => ({ id: type, kind: 'owner', session_id: 's', text: type, choices: [], sources: [], actionable: true, observed_at: 0, owner: { type } }) as never;
@@ -68,6 +74,8 @@ test('card_fidelity_strip_kinds: every kind of owner card is answered on its car
     expect(p.acts.map((a) => a.answer.type), type).toEqual(['deny']);
     // (A widget, a source and a setup script are approved in the permission sheet, and a stalled task's card has no yes.)
     if (!['approval', 'setup', 'stall'].includes(type)) expect(p.note, type).toBeTruthy();
+    // A note that sends the user to a card needs a card there, or a known gap above.
+    if (p.note === t('schedule.card.onCard') && type !== 'a_kind_added_later') expect.soft(hasCard(item(type)) || type in NO_CARD_YET, `${type}: no card in Decisions`).toBe(true);
     // The tree row and the chat card read the same plan: no yes there either.
     expect(rowPlan([item(type)], undefined, t).allow, type).toBeUndefined();
     expect(cardPlan(item(type), { state: 'running' } as never, t).accept, type).toBeUndefined();
@@ -75,6 +83,8 @@ test('card_fidelity_strip_kinds: every kind of owner card is answered on its car
   // A kind with a card keeps a yes outside it only when listed in YES_OFF_CARD (today: the memory tidy and the core's
   // one-time card that seals the agents' browsers).
   expect(kinds.filter((type) => hasCard(item(type)) && type in YES_OFF_CARD)).toEqual(['seal_agent_browser', 'tidy']);
+  // A known gap whose card has come: remove it from NO_CARD_YET.
+  for (const type of Object.keys(NO_CARD_YET)) expect(hasCard(item(type)), `${type}: has a card now`).toBe(false);
 });
 
 // Ticket 551 (scorecard F9): every line of the plain-error mapping exists in all 8 languages, and the 536 list reads plainly in each.

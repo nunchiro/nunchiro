@@ -706,7 +706,7 @@ pub fn search_imported(
         if !own {
             continue;
         }
-        match search::scan(kind(item.agent), &item.path, &needle, &raw, cancel) {
+        match search::scan(kind(item.agent), &item.path, false, &needle, &raw, cancel) {
             Ok((hits, _)) if hits.is_empty() => {}
             Ok((hits, more)) => results.push(search::Found {
                 session: item.id,

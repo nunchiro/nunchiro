@@ -1,4 +1,5 @@
 use super::*;
+use std::fs::OpenOptions;
 
 fn home() -> PathBuf {
     let home = std::env::temp_dir().join(format!("nunchiro-recall-{}", store::new_id().unwrap()));
@@ -24,6 +25,7 @@ fn source(home: &Path, id: &str, body: &str) -> Source {
         kind: AgentKind::Claude,
         label: "Acme invoices".into(),
         path,
+        seat: false,
     }
 }
 fn append(s: &Source, body: &str) {

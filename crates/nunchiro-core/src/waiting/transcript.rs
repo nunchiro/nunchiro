@@ -262,7 +262,11 @@ pub(crate) fn open_transcript(path: &Path, seat: bool) -> std::io::Result<fs::Fi
 }
 /// `open_transcript` for this session's own transcript.
 pub(crate) fn open_session(session: &Session, path: &Path) -> std::io::Result<fs::File> {
-    open_transcript(path, seat_home(session).is_some())
+    open_transcript(path, in_seat(session))
+}
+/// Whether the session's transcripts are in a confined seat's own Codex home, read with no link in any path part.
+pub(crate) fn in_seat(session: &Session) -> bool {
+    seat_home(session).is_some()
 }
 /// Whether a rollout's first line names conversation `id` run in `cwd`; None when it cannot be read.
 fn rollout_names(file: fs::File, id: &str, cwd: &Path) -> Option<bool> {

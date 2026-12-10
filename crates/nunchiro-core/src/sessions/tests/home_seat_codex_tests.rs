@@ -545,7 +545,8 @@ fn a_seat_transcript_read_follows_no_link_swapped_in_after_the_check() {
     let lines = |who: &str| {
         let first = serde_json::json!({"type": "session_meta", "payload": {"id": conversation, "cwd": s.seat}});
         let said = serde_json::json!({"type": "event_msg", "payload": {"type": "agent_message", "message": who}});
-        format!("{first}\n{said}\n")
+        let item = serde_json::json!({"type": "response_item", "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": format!("{who} words")}]}});
+        format!("{first}\n{said}\n{item}\n")
     };
     let day = seat.join("sessions/2026/12/10");
     fs::create_dir_all(&day).unwrap();
@@ -578,12 +579,37 @@ fn a_seat_transcript_read_follows_no_link_swapped_in_after_the_check() {
     }
     let asked = crate::delivery::TranscriptRead {
         session: meta,
-        path: Some(checked),
+        path: Some(checked.clone()),
         lines: 10,
     };
     assert!(
         asked.read().is_err(),
         "a transcript read went through the link"
+    );
+    // Chat search, the memory index and the chat view read through no swapped link either.
+    let never = std::sync::atomic::AtomicBool::new(false);
+    let found = crate::chat::search::scan(
+        AgentKind::Codex,
+        &checked,
+        true,
+        "outside",
+        b"outside",
+        &never,
+    );
+    let hits = found.map_or(0, |(hits, _)| hits.len());
+    assert_eq!(hits, 0, "chat search read the outside file");
+    let indexed = crate::chat::recall::extracted_texts(AgentKind::Codex, &checked, true);
+    let texts = indexed.unwrap_or_default();
+    assert!(
+        texts.iter().all(|t| !t.contains("outside")),
+        "the memory index read the outside file: {texts:?}"
+    );
+    let mut store = crate::chat::Store::open(&s.home, "swap-1").unwrap();
+    assert!(
+        store
+            .refresh_with(AgentKind::Codex, &checked, true, None)
+            .is_err(),
+        "the chat view read the outside file"
     );
     fs::remove_dir_all(&s.home).unwrap();
 }

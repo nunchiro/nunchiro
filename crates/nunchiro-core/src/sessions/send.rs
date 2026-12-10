@@ -748,23 +748,25 @@ impl Sessions {
         let paste = send.submit
             && entry.meta.kind != AgentKind::Shell
             && entry.pty.as_ref().is_some_and(Pty::bracketed_paste);
-        // A wholly faint box row is the agent's suggestion (Claude's `/compact` after a turn), not typed words: a pasted
-        // line with shown words replaces it, and its Enter goes only once the box shows the paste. Read as typed, the
-        // suggestion and the line were refused together as a slash command. A bare Enter may take the suggestion, and
-        // a partly faint row holds typed words: both keep the row as it reads.
+        // A wholly faint box row is the agent's suggestion (Claude's `/compact` after a turn), not typed words. Read as
+        // typed, the suggestion and another session's line were refused together as a slash command. So for a pasted
+        // line with shown words the row reads as empty; its Enter then goes only once the box shows the paste, and is
+        // dropped otherwise (`over_suggestion`). A bare Enter may take the suggestion, combining marks alone draw no
+        // word, and a partly faint row holds typed words: all keep the row as it reads. The owner's own send is never
+        // refused for the row, so it keeps it too.
         let screen = entry.observer.screen.text();
-        let screen = match entry.observer.screen.composer_row() {
-            Some(at)
-                if paste
-                    && entry.observer.screen.composer_faint()
-                    && send
-                        .content
-                        .chars()
-                        .any(|c| !c.is_whitespace() && crate::delivery::shown(c)) =>
-            {
-                suggestion_cleared(&screen, at)
-            }
-            _ => screen,
+        let faint_row = entry.observer.screen.composer_row().filter(|_| {
+            restricted
+                && paste
+                && entry.observer.screen.composer_faint()
+                && send.content.chars().any(|c| {
+                    !c.is_whitespace() && crate::delivery::shown(c) && !crate::delivery::mark(c)
+                })
+        });
+        let over_suggestion = faint_row.is_some();
+        let screen = match faint_row {
+            Some(at) => suggestion_cleared(&screen, at),
+            None => screen,
         };
         let input = entry.input.prepare(&screen, send, restricted)?;
         if paste {
@@ -796,6 +798,7 @@ impl Sessions {
                     last: offset,
                     quiet: std::time::Instant::now(),
                     held: false,
+                    over_suggestion,
                 },
             );
             return Ok(true);
@@ -987,14 +990,13 @@ pub(super) fn retire_send(
 }
 /// `screen` (a `Screen::text`) with line `at`, the input box row, cut to its mark: the box read as empty. Only when that
 /// row is also the one `Input::prepare` reads (the last line led by a mark at any indent); else `screen` as it is.
-fn suggestion_cleared(screen: &str, at: usize) -> String {
+pub(super) fn suggestion_cleared(screen: &str, at: usize) -> String {
     let marked = |l: &&str| l.trim_start().starts_with(['❯', '›']);
-    let lines: Vec<&str> = screen.lines().collect();
-    match lines.get(at) {
+    let mut lines: Vec<&str> = screen.lines().collect();
+    match lines.get(at).copied() {
         Some(row) if lines.iter().rposition(marked) == Some(at) && row.starts_with(['❯', '›']) =>
         {
             let mark = &row[..row.chars().next().map_or(0, char::len_utf8)];
-            let mut lines = lines.clone();
             lines[at] = mark;
             lines.join("\n")
         }

@@ -59,18 +59,24 @@ impl Sessions {
             // settle time: the Enter goes though the output is never quiet (an animated footer row redraws while
             // the agent is idle; the paste was dropped after PASTE_WAIT and sat typed in the box). Output not read yet
             // still holds it back (review r2): a dialog or a draft drawn in it would take the Enter.
+            // A wholly faint box row is the agent's suggestion, never the paste drawn: a suggestion whose words start the
+            // paste read as showing it, and the Enter would take the suggestion.
+            let faint = entry.observer.screen.composer_faint();
             let proven = enter.held
                 && late
+                && !faint
                 && box_text(&screen, meta.kind).is_some_and(|t| same_words(&t, paste));
             let holding = (settled || steer && enter.held || proven)
+                && !faint
                 && composer(&screen, meta.kind).is_some_and(|c| holds_paste(&c, paste));
             // The composer shows words that are not this paste. An empty composer, or none on the screen, is a paste
             // not drawn yet: on a loaded machine Claude drew it after the settle deadline, the Enter was dropped and
             // the prompt sat unsent (real run 11-17), so that case waits `PASTE_WAIT` settle times.
             let other = settled
                 && composer(&screen, meta.kind)
-                    .is_some_and(|c| !c.trim().is_empty() && !holds_paste(&c, paste));
-            let shows = composer(&screen, meta.kind).is_some_and(|c| holds_paste(&c, paste));
+                    .is_some_and(|c| !c.trim().is_empty() && (faint || !holds_paste(&c, paste)));
+            let shows =
+                !faint && composer(&screen, meta.kind).is_some_and(|c| holds_paste(&c, paste));
             let held = enter.held || shows;
             // The agent began a turn between the paste and its Enter (a wake line that followed another by a
             // moment): nothing is judged while it works. The screen of a working agent is not its composer, so the
@@ -93,6 +99,10 @@ impl Sessions {
             } else if entry.observer.behind {
                 // v1a-19 r2: the screen is not current; a dialog may sit in the unfed output.
                 (enter.written.elapsed() >= ENTER_CATCH_UP).then_some(BEHIND)
+            } else if enter.over_suggestion && late && (!echoed || faint) {
+                // The paste went over a faint suggestion and the box never showed it: an Enter now could take the
+                // suggestion (`write_send` let the line past the slash guard only because the paste replaces it).
+                Some("enter_dropped_composer")
             } else if echoed
                 && !holding
                 && late
@@ -1526,6 +1536,9 @@ pub(super) struct PendingEnter {
     pub(super) quiet: std::time::Instant,
     /// The composer showed this paste at some pass: a composer that stops showing it took something else in.
     pub(super) held: bool,
+    /// The paste went over the agent's faint suggestion (`write_send` read that box row as empty): the Enter goes only
+    /// once the box shows the paste, never at the settle deadline, where it could take the suggestion.
+    pub(super) over_suggestion: bool,
 }
 #[cfg(test)]
 impl Sessions {

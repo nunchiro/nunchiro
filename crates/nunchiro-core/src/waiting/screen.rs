@@ -386,7 +386,7 @@ impl Screen {
             .is_some_and(|r| {
                 let mut text = r[1..]
                     .iter()
-                    .filter(|c| !c.is_whitespace() && **c != '\0')
+                    .filter(|c| !plain(**c).is_whitespace() && **c != '\0')
                     .peekable();
                 text.peek().is_some() && text.all(|c| *c as u32 >= FAINT)
             })

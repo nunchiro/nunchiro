@@ -1009,3 +1009,191 @@ fn clean_account_config_folder_and_clean_home_gets_sealed_browser() {
         })
     );
 }
+
+// The login shell's environment is held process-wide, once; nextest runs each test in a process of its own.
+fn hold_shell_var(name: &str, dir: &std::path::Path) {
+    crate::user_env::hold(Ok(vec![(name.into(), dir.as_os_str().to_os_string())]));
+}
+
+fn own_seat(core: &Sessions, proj: &std::path::Path, kind: AgentKind) -> crate::sessions::Launch {
+    let mut launch = core.launch(mk_start(proj, kind));
+    launch.cwd = proj.to_path_buf();
+    launch.set_test_project(proj.to_path_buf());
+    launch
+}
+
+const PRIVATE: Reach = Reach {
+    private: true,
+    web: WebReach::None,
+    hands: false,
+};
+const SEALED: Reach = Reach {
+    private: false,
+    web: WebReach::Sealed,
+    hands: false,
+};
+
+#[test]
+fn own_seat_reads_login_shell_claude_config_dir_for_mcp() {
+    let home = scratch("shell-claude-home");
+    let proj = scratch("shell-claude-proj");
+    let fake_user = scratch("shell-claude-user");
+    let shell_cfg = scratch("shell-claude-cfg");
+    fs::write(
+        shell_cfg.join(".claude.json"),
+        r#"{"claudeAiMcpEverConnected":["gmail"]}"#,
+    )
+    .unwrap();
+    hold_shell_var("CLAUDE_CONFIG_DIR", &shell_cfg);
+    let core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
+    let launch = own_seat(&core, &proj, AgentKind::Claude);
+    assert_eq!(
+        core.derive_start_reach(&launch, None).unwrap(),
+        Some(PRIVATE)
+    );
+}
+
+#[test]
+fn own_seat_reads_login_shell_codex_home_for_mcp() {
+    let home = scratch("shell-codex-home");
+    let proj = scratch("shell-codex-proj");
+    let fake_user = scratch("shell-codex-user");
+    let shell_cfg = scratch("shell-codex-cfg");
+    fs::write(
+        shell_cfg.join("config.toml"),
+        "[mcp_servers.x]\ncommand = \"/bin/true\"\n",
+    )
+    .unwrap();
+    hold_shell_var("CODEX_HOME", &shell_cfg);
+    let core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
+    let launch = own_seat(&core, &proj, AgentKind::Codex);
+    assert_eq!(
+        core.derive_start_reach(&launch, None).unwrap(),
+        Some(PRIVATE)
+    );
+}
+
+#[test]
+fn own_seat_ignores_shell_config_dir_when_inherit_is_off() {
+    let home = scratch("shell-off-home");
+    let proj = scratch("shell-off-proj");
+    let fake_user = scratch("shell-off-user");
+    let shell_cfg = scratch("shell-off-cfg");
+    fs::write(
+        shell_cfg.join(".claude.json"),
+        r#"{"claudeAiMcpEverConnected":["gmail"]}"#,
+    )
+    .unwrap();
+    hold_shell_var("CLAUDE_CONFIG_DIR", &shell_cfg);
+    let mut core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
+    save_features(
+        &mut core,
+        vec![(crate::user_env::INHERIT_KEY, json!(false))],
+    )
+    .unwrap();
+    let launch = own_seat(&core, &proj, AgentKind::Claude);
+    // Off, the seat does not get the shell's value, so its folder is not the seat's.
+    assert_eq!(
+        core.derive_start_reach(&launch, None).unwrap(),
+        Some(SEALED)
+    );
+    // A listed name passes even when inheritance is off, so the folder is read again.
+    save_features(
+        &mut core,
+        vec![(crate::user_env::NAMES_KEY, json!(["CLAUDE_CONFIG_DIR"]))],
+    )
+    .unwrap();
+    assert_eq!(
+        core.derive_start_reach(&launch, None).unwrap(),
+        Some(PRIVATE)
+    );
+}
+
+#[test]
+fn own_seat_none_path_uses_production_lookup() {
+    let home = scratch("own-none-home");
+    let proj = scratch("own-none-proj");
+    let fake_user = scratch("own-none-user");
+    let core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
+    let launch = own_seat(&core, &proj, AgentKind::Claude);
+    assert_eq!(
+        core.derive_start_reach(&launch, None).unwrap(),
+        Some(SEALED)
+    );
+    // No account and no shell value: the default folder under the user's home is the seat's folder.
+    fs::create_dir_all(fake_user.join(".claude")).unwrap();
+    fs::write(
+        fake_user.join(".claude/.claude.json"),
+        r#"{"claudeAiMcpEverConnected":["gmail"]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        core.derive_start_reach(&launch, None).unwrap(),
+        Some(PRIVATE)
+    );
+    let own = crate::sessions::own_config_folders;
+    let user = std::path::Path::new("/u");
+    let shell: Vec<(std::ffi::OsString, std::ffi::OsString)> =
+        vec![("CLAUDE_CONFIG_DIR".into(), "/shell/cfg".into())];
+    let off: &[String] = &[];
+    // Every candidate an unlocked seat may run with, in the order the core, the shell and the default give them.
+    assert_eq!(
+        own(
+            AgentKind::Claude,
+            Some(std::ffi::OsStr::new("/core/cfg")),
+            Some((&shell, true, off)),
+            user
+        ),
+        Some(vec![
+            PathBuf::from("/core/cfg"),
+            PathBuf::from("/shell/cfg"),
+            PathBuf::from("/u/.claude")
+        ])
+    );
+    // A locked seat keeps the one folder it runs with.
+    assert_eq!(
+        own(
+            AgentKind::Claude,
+            Some(std::ffi::OsStr::new("/core/cfg")),
+            None,
+            user
+        ),
+        Some(vec![PathBuf::from("/core/cfg")])
+    );
+    // An empty value is dropped; a relative one cannot be placed, so the caller counts MCP.
+    let empty = vec![("CLAUDE_CONFIG_DIR".into(), "".into())];
+    assert_eq!(
+        own(AgentKind::Claude, None, Some((&empty, true, off)), user),
+        Some(vec![PathBuf::from("/u/.claude")])
+    );
+    let relative = vec![("CODEX_HOME".into(), "codex-cfg".into())];
+    assert_eq!(
+        own(AgentKind::Codex, None, Some((&relative, true, off)), user),
+        None
+    );
+}
+
+#[test]
+fn locked_seat_does_not_read_login_shell_config_dir() {
+    let home = scratch("shell-locked-home");
+    let proj = scratch("shell-locked-proj");
+    let fake_user = scratch("shell-locked-user");
+    let shell_cfg = scratch("shell-locked-cfg");
+    fs::write(
+        shell_cfg.join(".claude.json"),
+        r#"{"claudeAiMcpEverConnected":["gmail"]}"#,
+    )
+    .unwrap();
+    hold_shell_var("CLAUDE_CONFIG_DIR", &shell_cfg);
+    let core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
+    // A Home-locked seat starts from a cleared environment, so the shell's folder is never its folder.
+    let mut locked = own_seat(&core, &proj, AgentKind::Claude);
+    locked.set_test_home_mode(crate::home_lock::Mode::Ask);
+    assert_eq!(
+        core.derive_start_reach(&locked, None).unwrap(),
+        Some(SEALED)
+    );
+    // The same seat without the lock gets the shell's value, and its MCP counts.
+    let open = own_seat(&core, &proj, AgentKind::Claude);
+    assert_eq!(core.derive_start_reach(&open, None).unwrap(), Some(PRIVATE));
+}

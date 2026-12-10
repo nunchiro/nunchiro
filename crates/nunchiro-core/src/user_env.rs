@@ -126,6 +126,26 @@ pub(crate) fn for_session(inherit: bool, names: &[String]) -> Vec<(OsString, OsS
     }
 }
 
+/// The login shell's environment as held, for a check that must see what a session will get; empty when not read.
+pub(crate) fn held() -> &'static [(OsString, OsString)] {
+    match READ.get() {
+        Some(Ok(env)) => env,
+        _ => &[],
+    }
+}
+
+/// Every value of `name` that `for_session` would pass from the login shell `env` under these settings.
+pub(crate) fn picked<'a>(
+    env: &'a [(OsString, OsString)],
+    inherit: bool,
+    names: &'a [String],
+    name: &'a str,
+) -> impl Iterator<Item = &'a OsStr> {
+    pick(env, inherit, names)
+        .filter(move |(k, _)| k == name)
+        .map(|(_, v)| v.as_os_str())
+}
+
 fn pick<'a>(
     env: &'a [(OsString, OsString)],
     inherit: bool,

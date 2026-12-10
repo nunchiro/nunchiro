@@ -564,23 +564,46 @@ impl Sessions {
                 .unwrap_or_else(|| self.settings.user_home.clone())
         }
     }
-    fn mcp_config_home(&self, kind: AgentKind, config_dir: Option<&Path>) -> Option<PathBuf> {
+    /// The core's own `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. Tests see none, as `mcp_user_home` sees the test's home: a
+    /// test run from a seat on an account inherits that account's folder, which no test may read.
+    fn mcp_core_config_var(&self, kind: AgentKind) -> Option<std::ffi::OsString> {
         #[cfg(test)]
         {
-            if config_dir.is_some() {
-                return crate::accounts::config_home(kind, config_dir)
-                    .filter(|p| !p.as_os_str().is_empty());
-            }
-            match kind {
-                AgentKind::Claude => Some(self.settings.user_home.join(".claude")),
-                AgentKind::Codex => Some(self.settings.user_home.join(".codex")),
-                AgentKind::Shell | AgentKind::Acp => None,
-            }
+            let _ = kind;
+            None
         }
         #[cfg(not(test))]
         {
-            crate::accounts::config_home(kind, config_dir).filter(|p| !p.as_os_str().is_empty())
+            std::env::var_os(crate::accounts::variable(crate::accounts::agent_of(kind)?))
         }
+    }
+    /// The config folders `launch`'s agent may read its MCP servers from; `None` when one cannot be known.
+    fn mcp_config_homes(&self, launch: &Launch) -> Option<Vec<PathBuf>> {
+        if let Some((_, dir)) = &launch.config {
+            return Some(Vec::from_iter(
+                (!dir.as_os_str().is_empty()).then(|| dir.clone()),
+            ));
+        }
+        let names = self
+            .settings
+            .feature::<Vec<String>>(crate::user_env::NAMES_KEY)
+            .unwrap_or_default();
+        let inherit = self
+            .settings
+            .feature(crate::user_env::INHERIT_KEY)
+            .unwrap_or(true);
+        // As `seat_command`: only a seat without the Home lock gets the login shell's variables.
+        let shell = launch.home_mode.is_none().then_some((
+            crate::user_env::held(),
+            inherit,
+            names.as_slice(),
+        ));
+        own_config_folders(
+            launch.start.kind,
+            self.mcp_core_config_var(launch.start.kind).as_deref(),
+            shell,
+            &self.mcp_user_home(),
+        )
     }
     /// Fail-closed check for whether any owner MCP server or connector may be mounted on `launch`.
     fn has_mounted_owner_mcp(&self, launch: &Launch, in_home: bool) -> bool {
@@ -593,10 +616,13 @@ impl Sessions {
             return false;
         }
         let user_home = self.mcp_user_home();
-        let config_home = self.mcp_config_home(
-            launch.start.kind,
-            launch.config.as_ref().map(|(_, dir)| dir.as_path()),
-        );
+        let config_homes = self.mcp_config_homes(launch);
+        // MCP in any folder the seat may run with counts; a folder that cannot be known counts as MCP.
+        let any_config = |has: &dyn Fn(Option<&Path>) -> bool| match &config_homes {
+            None => true,
+            Some(dirs) if dirs.is_empty() => has(None),
+            Some(dirs) => dirs.iter().any(|d| has(Some(d))),
+        };
         let raw_project = if !launch.project.as_os_str().is_empty() {
             &launch.project
         } else {
@@ -642,12 +668,14 @@ impl Sessions {
                     if strict {
                         return false;
                     }
-                    return crate::extensions::mcp_detect::claude_locked_has_mcp(
-                        &user_home,
-                        config_home.as_deref(),
-                        cwd,
-                        raw_project,
-                    );
+                    return any_config(&|cfg| {
+                        crate::extensions::mcp_detect::claude_locked_has_mcp(
+                            &user_home,
+                            cfg,
+                            cwd,
+                            raw_project,
+                        )
+                    });
                 }
                 if crate::extensions::has_own_mcp_for(&self.home, &project) {
                     return true;
@@ -658,25 +686,24 @@ impl Sessions {
                 let enabled = crate::extensions::enabled(
                     self.settings.feature(crate::extensions::ENABLED_KEY),
                 );
-                crate::extensions::mcp_detect::claude_has_mcp(
-                    &self.home,
-                    &user_home,
-                    config_home.as_deref(),
-                    cwd,
-                    raw_project,
-                    &enabled,
-                )
+                any_config(&|cfg| {
+                    crate::extensions::mcp_detect::claude_has_mcp(
+                        &self.home,
+                        &user_home,
+                        cfg,
+                        cwd,
+                        raw_project,
+                        &enabled,
+                    )
+                })
             }
             AgentKind::Codex => {
                 if crate::extensions::has_own_mcp_for(&self.home, &project) {
                     return true;
                 }
-                crate::extensions::mcp_detect::codex_has_mcp(
-                    &user_home,
-                    config_home.as_deref(),
-                    cwd,
-                    raw_project,
-                )
+                any_config(&|cfg| {
+                    crate::extensions::mcp_detect::codex_has_mcp(&user_home, cfg, cwd, raw_project)
+                })
             }
             AgentKind::Shell | AgentKind::Acp => unreachable!(),
         }
@@ -969,8 +996,49 @@ pub(crate) fn tests_seed_meta(
     .unwrap()
 }
 
+/// The config folders a seat of `kind` on "Your own" may run with. `core`: the core's own variable. `shell`: the login
+/// shell's held environment with the `env.inherit_shell` and `env.names` settings, `None` for a Home-locked seat,
+/// which gets none of it. A locked seat keeps the one folder `accounts::config_home` names. Any other seat reads every
+/// candidate (the core's value, each value the shell would pass, and the default under `home`), because the shell's
+/// value replaces the core's only when it is passed. `None`: a relative value, which the agent resolves from a folder
+/// this check does not know, so the caller counts MCP as present. An empty value is dropped, as before.
+pub(crate) fn own_config_folders(
+    kind: AgentKind,
+    core: Option<&std::ffi::OsStr>,
+    shell: Option<(&[(std::ffi::OsString, std::ffi::OsString)], bool, &[String])>,
+    home: &Path,
+) -> Option<Vec<PathBuf>> {
+    let Some(agent) = crate::accounts::agent_of(kind) else {
+        return Some(Vec::new());
+    };
+    let default = home.join(match agent {
+        crate::accounts::Agent::Claude => ".claude",
+        crate::accounts::Agent::Codex => ".codex",
+    });
+    let Some((env, inherit, names)) = shell else {
+        let one = core.map_or(default, PathBuf::from);
+        return Some(Vec::from_iter((!one.as_os_str().is_empty()).then_some(one)));
+    };
+    let variable = crate::accounts::variable(agent);
+    let mut folders = Vec::new();
+    for value in core
+        .into_iter()
+        .chain(crate::user_env::picked(env, inherit, names, variable))
+        .filter(|v| !v.is_empty())
+    {
+        if Path::new(value).is_relative() {
+            return None;
+        }
+        folders.push(PathBuf::from(value));
+    }
+    folders.push(default);
+    Some(folders)
+}
 #[cfg(test)]
 impl Launch {
+    pub(crate) fn set_test_home_mode(&mut self, mode: crate::home_lock::Mode) {
+        self.home_mode = Some(mode);
+    }
     pub(crate) fn set_test_no_mcp(&mut self, v: bool) {
         self.no_mcp = v;
     }

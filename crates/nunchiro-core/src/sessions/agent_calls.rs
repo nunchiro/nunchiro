@@ -430,14 +430,12 @@ impl Sessions {
                     .is_some_and(|c| c.meta.owned_from.iter().any(|r| r == p))
         })
     }
-    /// v1a-23: the verified-yes option of the project the target session runs in.
+    /// v1a-23: the verified-yes option of the project the target session runs in (a linked git worktree with no entry
+    /// of its own reads its repository's, as the refresh pass does).
     fn answers_on(&self, session: &str) -> bool {
         self.entries.get(session).is_some_and(|e| {
-            self.settings
-                .permission_answers
-                .get(&e.meta.project)
-                .copied()
-                .unwrap_or(false)
+            let answers = &self.settings.permission_answers;
+            super::linked_worktree::project_answers(answers, &self.home, &e.meta.project)
         })
     }
     /// v1a-23: the two human actions asked by a session caller become one waiting item for the owner (one per

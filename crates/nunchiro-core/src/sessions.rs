@@ -19,6 +19,7 @@ mod start_worktree; // w35: a worktree start's base and branch
 pub(crate) use room::open_ask; // ticket 990 slice g: a task's open questions
 mod switch_hooks; // Q9 en-b-J7-2
 pub(crate) use switch_hooks::switch_model;
+mod linked_worktree; // a linked git worktree reads its repository's verified-yes switch
 pub(crate) mod skill;
 mod tokens; // ticket 573
 mod wake; // ticket 159

@@ -1,0 +1,1 @@
+- An agent started in a git worktree you made yourself (`git worktree add`) now follows its repository's "answer permission asks" setting, unless that worktree has its own setting. Before, its read-only asks waited for you.

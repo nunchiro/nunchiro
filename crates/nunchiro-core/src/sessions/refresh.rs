@@ -124,13 +124,12 @@ impl Sessions {
                     entry.meta.model.clone(),
                     entry.meta.effort.clone(),
                 );
-                let auto_allow = self
-                    .settings
-                    .permission_answers
-                    .get(&entry.meta.project)
-                    .copied()
-                    .unwrap_or(false)
-                    && !crate::home_lock::in_home(&self.home, &entry.meta.project);
+                let answers = &self.settings.permission_answers;
+                let auto_allow = super::linked_worktree::project_answers(
+                    answers,
+                    &self.home,
+                    &entry.meta.project,
+                ) && !crate::home_lock::in_home(&self.home, &entry.meta.project);
                 let state = match acp.pump(&mut entry.meta, &mut self.queue, auto_allow)? {
                     Ok(true) => {
                         if acp.handshaken() && self.acp_loading.contains_key(&entry.meta.id) {

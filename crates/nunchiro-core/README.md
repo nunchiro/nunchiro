@@ -491,7 +491,15 @@ The owner alone turns on this optional `settings.json` field (default empty/off)
 {"permission_answers": {"/absolute/canonical/project": true}}
 ```
 
-The map is per project. A session caller's `on` raises an owner item (the owner's `answer` with `allow_once` on it
+The map is per project and holds two meanings that are read apart. For card answering (an agent's allow-once and
+keys, below) an entry of the optional `agent_answers` map wins, and a project with none reads `permission_answers`;
+the core's auto-allow of an ACP agent's permission asks reads `permission_answers` alone, never in Home. The command
+and the owner item set both; `agent_answers` is written only to a file that already holds it, as an older core
+refuses a settings key it does not know. A session in a linked git worktree with no entry of its own reads its
+repository's entries (checked from git's own link files, one hop, once when the session starts, resumes or is
+reattached; nothing under the Nunchiro home or the user's home folder inherits). Only exact keys are read: writing the
+switch for a project, or moving the project, removes other spellings of its folder (a trailing slash, a symlink). A forwarded caller still carries the
+card-answering flag as `permission_answers` for older peer cores. A session caller's `on` raises an owner item (the owner's `answer` with `allow_once` on it
 writes the field); its `off` applies. Allow-once permission answers by a session caller require the setting for the
 target session's project; deny/Esc remains available with it off. Answers allow only
 `allow_once` or `deny`. Numbered

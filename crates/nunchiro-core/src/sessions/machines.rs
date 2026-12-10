@@ -614,17 +614,13 @@ impl Sessions {
                     .find(|s| s.pending.iter().any(|i| &i.id == item))
                     .map(|s| {
                         let decision = s.pending.iter().find(|i| &i.id == item).unwrap();
-                        // As the forwarded caller's `permission_answers` below: off below Full access.
+                        // As the forwarded caller's `permission_answers` below: off below Full access. The caller is a
+                        // local session; only its exact folder's switch counts, not a linked repository's (fails closed).
                         crate::grants::check_answer(
                             decision,
                             answer,
                             access == crate::machines::MachineAccess::FullAccess
-                                && self
-                                    .settings
-                                    .permission_answers
-                                    .get(&caller.project)
-                                    .copied()
-                                    .unwrap_or(false),
+                                && self.settings.agent_answers_exact(&caller.project),
                         )
                         .map(|()| s.id.as_str())
                     })
@@ -647,14 +643,11 @@ impl Sessions {
             caller: crate::machines::Caller {
                 id: crate::machines::forwarded_caller_id(&self.remote_epoch, &caller.id),
                 project,
-                // v1a-06; below Full access its children's permission questions go to the owner.
+                // v1a-06; below Full access its children's permission questions go to the owner. The card-answering
+                // meaning, still sent under its old name: an older peer core reads only that. The local caller's exact
+                // folder only, as above.
                 permission_answers: access == crate::machines::MachineAccess::FullAccess
-                    && self
-                        .settings
-                        .permission_answers
-                        .get(&caller.project)
-                        .copied()
-                        .unwrap_or(false),
+                    && self.settings.agent_answers_exact(&caller.project),
             },
             request: Box::new(request.clone()),
         };
@@ -697,15 +690,15 @@ impl Sessions {
         self.grants.remote.insert(caller.id.clone());
         let previous = self
             .settings
-            .permission_answers
+            .agent_answers
             .insert(caller.project.clone(), enabled);
         let result = f(self);
         if let Some(previous) = previous {
             self.settings
-                .permission_answers
+                .agent_answers
                 .insert(caller.project.clone(), previous);
         } else {
-            self.settings.permission_answers.remove(&caller.project);
+            self.settings.agent_answers.remove(&caller.project);
         }
         result
     }

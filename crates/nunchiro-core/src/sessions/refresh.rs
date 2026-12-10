@@ -95,7 +95,9 @@ impl Sessions {
                             stale.started,
                             stale.run_start,
                         );
-                        // Under the registry lock: a short bound, so a silent holder costs little per retry.
+                        // Under the registry lock: a short bound, so a silent holder costs little per retry. Its
+                        // `linked` was resolved at `open`, which kept this entry (`persist::reattach` keeps a
+                        // holder it could not attach while its agent runs, and only those are retried here).
                         changed |= reattach(
                             entry,
                             &record,
@@ -124,13 +126,9 @@ impl Sessions {
                     entry.meta.model.clone(),
                     entry.meta.effort.clone(),
                 );
-                let auto_allow = self
-                    .settings
-                    .permission_answers
-                    .get(&entry.meta.project)
-                    .copied()
-                    .unwrap_or(false)
-                    && !crate::home_lock::in_home(&self.home, &entry.meta.project);
+                let linked = entry.linked.as_deref();
+                let auto_allow =
+                    acp_auto_allow(&self.settings, &self.home, &entry.meta.project, linked);
                 let state = match acp.pump(&mut entry.meta, &mut self.queue, auto_allow)? {
                     Ok(true) => {
                         if acp.handshaken() && self.acp_loading.contains_key(&entry.meta.id) {
@@ -527,4 +525,14 @@ pub(super) fn answer_marker(path: &Path, code: &str) -> std::io::Result<()> {
     }
     file.set_len(0)?;
     file.write_all(format!("seen {code}\n").as_bytes())
+}
+
+/// The core auto-allows an ACP seat's permission asks: its project's switch is on, and never in Home.
+pub(super) fn acp_auto_allow(
+    settings: &Settings,
+    home: &Path,
+    project: &Path,
+    linked: Option<&Path>,
+) -> bool {
+    settings.acp_auto_on(project, linked) && !crate::home_lock::in_home(home, project)
 }

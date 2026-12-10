@@ -86,8 +86,9 @@ struct Settings {
     disable_hook_injection: bool,
     worktrees_dir: Option<PathBuf>,
     stale_after_ms: Option<u64>,
-    permission_answers: BTreeMap<PathBuf, bool>,
-    session_lifetime: Lifetime, // v1a-09
+    permission_answers: BTreeMap<PathBuf, bool>, // ACP auto-allow; also card answering where `agent_answers` is silent
+    agent_answers: BTreeMap<PathBuf, bool>,      // a lead or agent may answer the project's cards
+    session_lifetime: Lifetime,                  // v1a-09
     start_at_login: bool,
     // v1b-19: off until the security review (ticket 21) turns it on.
     script_widgets: bool,
@@ -187,10 +188,7 @@ struct Entry {
     // v1a-40: without a PTY, the scrollback saved when it stopped; read from disk once, on the first read.
     saved: std::cell::OnceCell<Option<crate::pty::Saved>>,
     // v1a-33: the folder probe of a session this core started, until `refresh` reads its answer or the bound passes.
-    probe: Option<(
-        std::time::Instant,
-        std::sync::mpsc::Receiver<std::io::Result<()>>,
-    )>,
+    probe: Option<spawn::FolderProbe>,
     // V1A-89: the `--version` probe still running when its Start went on; `refresh` reads its answer.
     version_probe: Option<VersionProbe>,
     // V2-4a: an ACP session's agent (a stdio child of the core); `None` for PTY sessions and once it ended.
@@ -200,6 +198,7 @@ struct Entry {
     agent_ended: bool,
     // Ticket 488: the agent ended (its exit code) and its why-it-ended card waits for its last output, until this time.
     card_due: Option<(std::time::Instant, Option<i32>)>,
+    linked: Option<PathBuf>, // the repository a linked-worktree project reads switches from, set at start or reattach
 }
 /// V2-1b: a running session without an attached PTY: its holder and agent, as recorded.
 struct Stale {

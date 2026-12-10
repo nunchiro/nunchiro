@@ -1,5 +1,7 @@
 //! Settings edits written to settings.json: quit settings, approvals, PR status, permissions, features.
 use super::*;
+#[path = "linked_worktree.rs"]
+pub(super) mod linked_worktree; // which project's switches a session reads, a linked git worktree's included
 impl Sessions {
     // v1a-09: edits the file as it is now (not the copy read at start), changes only the patched keys and keeps
     // any other key, then writes atomically; the running core follows only after the write succeeded.
@@ -419,10 +421,33 @@ impl Sessions {
         if !file["permission_answers"].is_object() {
             file["permission_answers"] = serde_json::json!({});
         }
+        // Other spellings of this folder (a trailing slash, a symlink, another letter case) go from both maps: only the
+        // exact key is read, and one left behind could load over this one after a restart.
+        for name in ["permission_answers", "agent_answers"] {
+            if let Some(map) = file.get_mut(name).and_then(|v| v.as_object_mut()) {
+                map.retain(|k, _| {
+                    k == key || !linked_worktree::same_folder(Path::new(k), &project)
+                });
+            }
+        }
         file["permission_answers"][key] = on.into();
+        // One toggle sets both meanings. `agent_answers` is written only where the file already holds it: an older core
+        // refuses a settings file with a key it does not know, and the old key alone already means both.
+        if let Some(map) = file
+            .get_mut("agent_answers")
+            .and_then(|v| v.as_object_mut())
+        {
+            map.insert(key.into(), on.into());
+        }
         let bytes = serde_json::to_vec_pretty(&file).map_err(|e| e.to_string())?;
         store::write_capped(&path, &bytes, store::SETTINGS_READ_MAX)?;
-        self.settings.permission_answers.insert(project.clone(), on);
+        for map in [
+            &mut self.settings.permission_answers,
+            &mut self.settings.agent_answers,
+        ] {
+            map.retain(|k, _| !linked_worktree::same_folder(k, &project));
+            map.insert(project.clone(), on);
+        }
         if on {
             self.queue.answer_owner(|i| {
                 i.owner

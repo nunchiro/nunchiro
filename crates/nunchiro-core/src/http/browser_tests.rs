@@ -1301,7 +1301,7 @@ fn bundle_358_ops_are_in_every_owner_only_list() {
     let agent = &sessions[sessions.find("pub(crate) fn check_agent").unwrap()..];
     let agent = &agent[..agent.find("Request::Close { id }").unwrap()];
     // Only the `matches!` that refuses forwarding: from the Remote arm to its refusal.
-    let server = include_str!("../server.rs");
+    let server = include_str!("../server/remote.rs");
     let remote = &server[server.find("pub(crate) fn remote_from_owner").unwrap()..];
     let remote = &remote[remote.find("matches!(").unwrap()
         ..remote

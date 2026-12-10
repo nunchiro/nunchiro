@@ -552,7 +552,6 @@ fn claude_account_config_folder_mcp_marks_seat_private() {
     let fake_user = scratch("acct-claude-user");
     let acct = scratch("acct-claude-cfg");
     let core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
-    let canon_proj = fs::canonicalize(&proj).unwrap();
 
     fs::write(
         acct.join(".claude.json"),

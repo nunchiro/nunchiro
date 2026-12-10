@@ -526,6 +526,38 @@ fn a_seat_home_link_is_never_followed_by_the_cores_readers() {
     fs::remove_dir_all(&s.home).unwrap();
 }
 
+/// The search for a seat's transcript never walks a folder link the seat planted below `sessions`.
+#[test]
+fn a_seat_transcript_search_skips_a_linked_day_folder() {
+    let s = seat_home("seat-locate");
+    let seat =
+        crate::sandbox::daily::prepare_seat_codex_home(&s.home, "find-1", Some(&s.acct)).unwrap();
+    let conversation = "019a0000-0000-7000-8000-00000000000c";
+    let mut meta: Session = serde_json::from_value(serde_json::json!({
+        "id": "find-1", "kind": AgentKind::Codex, "project": s.seat, "cwd": s.seat, "label": "Home",
+        "state": SessionState::Running, "agent_session_id": conversation, "agent_version": null,
+        "untested": false, "pid": null, "home_lock": true,
+    }))
+    .unwrap();
+    meta.codex_home = Some(seat.clone());
+    let name = format!("rollout-x-{conversation}.jsonl");
+    let first =
+        serde_json::json!({"type": "session_meta", "payload": {"id": conversation, "cwd": s.seat}});
+    let outside = s.home.join("elsewhere/2026/12/11");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join(&name), format!("{first}\n")).unwrap();
+    fs::create_dir_all(seat.join("sessions/2026/12")).unwrap();
+    std::os::unix::fs::symlink(&outside, seat.join("sessions/2026/12/link")).unwrap();
+    assert_eq!(crate::waiting::transcript::locate(&meta), None);
+    // The same rollout in a real day folder is found.
+    let day = seat.join("sessions/2026/12/11");
+    fs::create_dir_all(&day).unwrap();
+    fs::write(day.join(&name), format!("{first}\n")).unwrap();
+    let found = crate::waiting::transcript::locate(&meta);
+    assert_eq!(found, Some(fs::canonicalize(day.join(&name)).unwrap()));
+    fs::remove_dir_all(&s.home).unwrap();
+}
+
 /// The readers check a seat's transcript path once, and the seat can swap a folder on it for a link right after. The
 /// read itself must then fail, never read the file the link reaches.
 #[test]

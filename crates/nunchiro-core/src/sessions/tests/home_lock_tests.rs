@@ -1383,7 +1383,7 @@ fn confined_codex_seat_gets_its_own_codex_home() {
         launch.prepare_daily_home_lock(Default::default()).unwrap();
         launch
     };
-    let want = home.join("daily-agent-state/codex/seats/seat-1");
+    let want = home.join("codex-seats/seat-1");
 
     // A fresh start: its own folder under daily-agent-state, with the account's sign-in, named in CODEX_HOME.
     let launch = prepared(&core, None, "seat-1");
@@ -1488,7 +1488,7 @@ fn home_codex_or_acp_start_refused_when_seatbelt_check_fails() {
                 .unwrap_err();
             assert_eq!(err, HOME_REFUSAL, "{kind:?}");
             assert!(launch.daily_sandbox.is_none());
-            assert!(!home.join("daily-agent-state/codex/seats/chk-1").exists());
+            assert!(!home.join("codex-seats/chk-1").exists());
             let whole = core
                 .launch(StartSession {
                     kind,
@@ -1596,7 +1596,7 @@ fn home_codex_and_acp_seats_clamped_to_accept_edits() {
 #[test]
 fn codex_seat_home_kept_while_its_row_exists_and_swept_once_gone() {
     let home = scratch("codex-seat-sweep");
-    let seats = home.join("daily-agent-state/codex/seats");
+    let seats = home.join("codex-seats");
     let outside = home.join("outside");
     fs::create_dir_all(&outside).unwrap();
     fs::write(outside.join("keep.txt"), "x").unwrap();

@@ -8,7 +8,7 @@
 //! 3. An isolated per-runtime state directory `<home>/daily-agent-state/<runtime>`
 //! 4. Narrow core-owned runtime paths (`hook-journal`, per-run `agent-ended-<id>`, `artifacts/<id>`,
 //!    and a scoped temp dir under `daily-workspace/.tmp` or `daily-tmp/<id>`)
-//! 5. A Codex seat's own `CODEX_HOME` under `daily-agent-state/codex/seats/<key>` (a copy of the
+//! 5. A Codex seat's own `CODEX_HOME` under `codex-seats/<key>` (a copy of the
 //!    sign-in and config): Codex opens its SQLite state, `installation_id` and lock folders
 //!    read-write at its home root, so it never runs on the shared Codex home, which stays closed
 //!
@@ -36,8 +36,8 @@ pub const DAILY_WORKSPACE_DIR: &str = "daily-workspace";
 /// Subdirectory under `<home>` where Daily/Home seats keep isolated per-runtime state.
 pub const DAILY_AGENT_STATE_DIR: &str = "daily-agent-state";
 
-/// Subfolder of `<home>/daily-agent-state/codex` holding each confined Codex seat's own `CODEX_HOME`.
-const CODEX_SEATS_DIR: &str = "seats";
+/// Subdirectory under `<home>` holding each confined Codex seat's own `CODEX_HOME`.
+const CODEX_SEATS_DIR: &str = "codex-seats";
 
 /// What a seat's Codex home takes from the account's (or the owner's) Codex home at each start: the sign-in and the
 /// config. Never the SQLite state or sessions, which stay the shared home's.
@@ -313,7 +313,7 @@ pub struct DailyLock {
     pub temp_dirs: Vec<PathBuf>,
     /// When true, omits `workspace`, `granted_folders`, and workspace `temp_dirs` from writable subpaths.
     pub read_only: bool,
-    /// A Codex seat's own `CODEX_HOME` under `<home>/daily-agent-state/codex/seats/`.
+    /// A Codex seat's own `CODEX_HOME` under `<home>/codex-seats/`.
     pub codex_home: Option<PathBuf>,
     /// The core's own `CODEX_HOME`, when set: a shared Codex home this seat must never write.
     pub shared_codex_home: Option<PathBuf>,
@@ -451,11 +451,10 @@ fn ensure_private_chain(home: &Path, target: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// `<home>/daily-agent-state/codex/seats`: closed to every Daily Lock seat but each Codex seat's own folder.
+/// `<home>/codex-seats`: closed to every Daily Lock seat but each Codex seat's own folder. Outside every folder a seat
+/// may write (`daily-agent-state` is one), so no seat can move it, or a parent of it, to where the rule does not reach.
 fn codex_seats_dir(home: &Path) -> PathBuf {
-    home.join(DAILY_AGENT_STATE_DIR)
-        .join("codex")
-        .join(CODEX_SEATS_DIR)
+    home.join(CODEX_SEATS_DIR)
 }
 
 /// A confined Codex seat's own `CODEX_HOME`. `key` is the run's artifacts key (`Session::artifacts`, else its id),
@@ -465,27 +464,59 @@ pub fn seat_codex_home(home: &Path, key: &str) -> Option<PathBuf> {
 }
 
 /// Startup: removes each confined Codex seat home whose session row is gone (`keep` answers for a folder name: a
-/// row's id or artifacts key). A closed row keeps its seat home, so a resume finds its conversation there.
+/// row's id or artifacts key). A closed row keeps its seat home, so a resume finds its conversation there. Every seat
+/// home of the older place, `daily-agent-state/codex/seats` (a folder seats could write), goes.
 pub fn sweep_seat_codex_homes(home: &Path, keep: impl Fn(&str) -> bool) {
-    let dir = codex_seats_dir(home);
-    // A linked seats folder is never walked: the removal would land outside Nunchiro's home.
-    if !fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
-        return;
+    let old = home.join(DAILY_AGENT_STATE_DIR).join("codex").join("seats");
+    if remove_seat_homes(home, &old, &|_| false) {
+        let _ = fs::remove_dir(&old);
     }
-    for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+    remove_seat_homes(home, &codex_seats_dir(home), &keep);
+}
+
+/// Removes each entry of `dir` that `keep` does not name; false when `dir` is not walked.
+fn remove_seat_homes(home: &Path, dir: &Path, keep: &dyn Fn(&str) -> bool) -> bool {
+    // A link anywhere on the way is never walked: the removal would land outside Nunchiro's home.
+    if reject_symlink_path(dir, Some(home), "codex seat homes").is_err()
+        || !fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir())
+    {
+        return false;
+    }
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
         let name = entry.file_name();
-        if name.to_str().is_some_and(&keep) {
+        if name.to_str().is_some_and(keep) {
             continue;
         }
-        // The entry's own type: a link is removed as a link, never followed.
-        let gone = match entry.file_type() {
-            Ok(t) if t.is_dir() => fs::remove_dir_all(entry.path()),
-            Ok(_) => fs::remove_file(entry.path()),
-            Err(e) => Err(e),
-        };
-        if let Err(e) = gone {
+        if let Err(e) = remove_entry(&entry.path()) {
             eprintln!("Codex seat home {name:?} not removed: {e}");
         }
+    }
+    true
+}
+
+/// Removes `path` as itself: a link as a link, never followed; a folder with what is in it.
+fn remove_entry(path: &Path) -> std::io::Result<()> {
+    match fs::symlink_metadata(path)?.file_type() {
+        t if t.is_dir() => fs::remove_dir_all(path),
+        _ => fs::remove_file(path),
+    }
+}
+
+/// Whether `file` sits in a confined Codex seat's own home (`<home>/codex-seats/<key>/`), which the seat writes.
+pub fn is_seat_codex_home(file: &Path) -> bool {
+    file.parent()
+        .and_then(Path::parent)
+        .and_then(Path::file_name)
+        .is_some_and(|name| name == CODEX_SEATS_DIR)
+}
+
+/// A new launch that did not start: its seat home (a copy of a sign-in) goes now, not at the next startup.
+pub fn remove_seat_codex_home(home: &Path, key: &str) {
+    let Some(dir) = seat_codex_home(home, key) else {
+        return;
+    };
+    if reject_symlink_path(&dir, Some(home), "codex seat home").is_ok() {
+        let _ = remove_entry(&dir);
     }
 }
 /// Creates the seat's Codex home (`0o700`, no symlink on the way) and copies `SEAT_COPIED_FILES` from `source` into it

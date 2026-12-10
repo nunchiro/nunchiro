@@ -736,19 +736,74 @@ const CODEX_KEY: &str = "/<session-flags>/config.toml:pre_tool_use:0:0";
 /// leaves the hook untrusted and off. Upgrade to asking `codex app-server` (`hooks/list`) when a release changes it;
 /// `t1149_codex_args_trust_only_the_outward_hook` pins the value the real 0.161.0 reports.
 pub fn codex_args(command: &str, general: Option<&str>) -> Vec<String> {
+    codex_args_trusting(command, general, None)
+}
+
+/// Codex's trust hash of one `-c` hook handler: sha256 of its identity as sorted JSON, `matcher` only when its group
+/// has one. Probe 2026-12-10, Codex 0.174.0: equal to `hooks/list`'s `currentHash` for a group with a matcher and
+/// for one without.
+fn codex_hash(event: &str, command: &str, timeout: u64, matcher: Option<&str>) -> String {
     use sha2::{Digest, Sha256};
     let text = |s: &str| serde_json::to_string(s).unwrap();
-    let timeout = crate::queue::HOLD_MS / 1000 + 10;
+    let matcher = matcher
+        .map(|m| format!(r#","matcher":{}"#, text(m)))
+        .unwrap_or_default();
     let identity = format!(
-        r#"{{"event_name":"pre_tool_use","hooks":[{{"async":false,"command":{},"timeout":{timeout},"type":"command"}}],"matcher":{}}}"#,
+        r#"{{"event_name":{},"hooks":[{{"async":false,"command":{},"timeout":{timeout},"type":"command"}}]{matcher}}}"#,
+        text(&snake(event)),
         text(command),
-        text(MATCHER)
     );
-    let hash: String = Sha256::digest(identity.as_bytes())
+    Sha256::digest(identity.as_bytes())
         .iter()
         .map(|b| format!("{b:02x}"))
-        .collect();
-    let general = general
+        .collect()
+}
+
+/// Codex's name of a hook event in its keys and identities: `SessionStart` is `session_start`.
+fn snake(event: &str) -> String {
+    let mut out = String::new();
+    for c in event.chars() {
+        if c.is_ascii_uppercase() && !out.is_empty() {
+            out.push('_');
+        }
+        out.push(c.to_ascii_lowercase());
+    }
+    out
+}
+
+/// The session-flags key of a `-c` hook: its event, group and handler.
+fn codex_key(event: &str, group: usize) -> String {
+    format!("/<session-flags>/config.toml:{}:{group}:0", snake(event))
+}
+
+/// Nunchiro's own hooks other than PreToolUse (`(event, command)`), one `-c hooks.<event>` each, as a Codex start
+/// passes them.
+pub fn codex_hook_lines(lines: &[(String, String)]) -> Vec<String> {
+    lines
+        .iter()
+        .flat_map(|(event, command)| {
+            let command = serde_json::to_string(command).unwrap();
+            [
+                "-c".to_string(),
+                format!(
+                    "hooks.{event}=[{{hooks=[{{type=\"command\",command={command},timeout=2}}]}}]"
+                ),
+            ]
+        })
+        .collect()
+}
+
+/// `codex_args`, and with `trusted` (Nunchiro's other hook lines of a start without `--dangerously-bypass-hook-trust`,
+/// a confined Home seat) each of those and the general PreToolUse entry trusted by its own hash too: Codex runs no
+/// untrusted `-c` hook, so the seat would never report its conversation.
+pub fn codex_args_trusting(
+    command: &str,
+    general: Option<&str>,
+    trusted: Option<&[(String, String)]>,
+) -> Vec<String> {
+    let text = |s: &str| serde_json::to_string(s).unwrap();
+    let timeout = crate::queue::HOLD_MS / 1000 + 10;
+    let general_group = general
         .map(|g| {
             format!(
                 ",{{hooks=[{{type=\"command\",command={},timeout=2}}]}}",
@@ -756,20 +811,42 @@ pub fn codex_args(command: &str, general: Option<&str>) -> Vec<String> {
             )
         })
         .unwrap_or_default();
+    let mut state = vec![(
+        CODEX_KEY.to_string(),
+        codex_hash("PreToolUse", command, timeout, Some(MATCHER)),
+    )];
+    if let Some(lines) = trusted {
+        if let Some(g) = general {
+            state.push((
+                codex_key("PreToolUse", 1),
+                codex_hash("PreToolUse", g, 2, None),
+            ));
+        }
+        for (event, line) in lines {
+            state.push((codex_key(event, 0), codex_hash(event, line, 2, None)));
+        }
+    }
+    let state = state
+        .iter()
+        .map(|(key, hash)| {
+            format!(
+                "{}={{trusted_hash=\"sha256:{hash}\",enabled=true}}",
+                text(key)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
     vec![
         "-c".into(),
         "features.hooks=true".into(),
         "-c".into(),
         format!(
-            "hooks.PreToolUse=[{{matcher={},hooks=[{{type=\"command\",command={},timeout={timeout}}}]}}{general}]",
+            "hooks.PreToolUse=[{{matcher={},hooks=[{{type=\"command\",command={},timeout={timeout}}}]}}{general_group}]",
             text(MATCHER),
             text(command)
         ),
         "-c".into(),
-        format!(
-            "hooks.state={{{}={{trusted_hash=\"sha256:{hash}\",enabled=true}}}}",
-            text(CODEX_KEY)
-        ),
+        format!("hooks.state={{{state}}}"),
     ]
 }
 
@@ -778,14 +855,20 @@ pub fn codex_args(command: &str, general: Option<&str>) -> Vec<String> {
 /// a managed policy that allows managed hooks only (`allow_managed_hooks_only` in `/etc/codex/requirements.toml`, a
 /// device profile or the workspace's cloud requirements) the list is empty, the hook never runs and a shell command
 /// and an MCP tool run with no card; with another hash the hook is listed as "modified" and does not run either.
-fn codex_hook_listed(list: &Value) -> bool {
+/// A confined seat's start asks for each of `keys` too (`CodexAsk::hooks`): every Nunchiro hook it passes.
+fn codex_hook_listed(list: &Value, keys: &[String]) -> bool {
     let hooks = |cwd: &Value| cwd["hooks"].as_array().cloned().unwrap_or_default();
-    let mut all = list["data"]
+    let all: Vec<Value> = list["data"]
         .as_array()
         .into_iter()
         .flatten()
-        .flat_map(hooks);
-    all.any(|h| h["key"] == CODEX_KEY && h["enabled"] == true && h["trustStatus"] == "trusted")
+        .flat_map(hooks)
+        .collect();
+    let on = |key: &str| {
+        all.iter()
+            .any(|h| h["key"] == key && h["enabled"] == true && h["trustStatus"] == "trusted")
+    };
+    on(CODEX_KEY) && keys.iter().all(|k| on(k))
 }
 
 /// The one absolute deadline for the start check: from starting the asked Codex to its `hooks/list` answer (and the
@@ -809,6 +892,9 @@ pub struct CodexAsk {
     /// A confined Codex seat's Seatbelt policy and the profile path the question runs under
     /// (`sandbox::daily::ask_profile`): its Codex home is the seat's own, which the seat can write.
     pub(crate) sandbox: Option<(String, std::path::PathBuf)>,
+    /// A confined seat's other Nunchiro hooks `(event, command)`, PreToolUse's general one included: it starts without
+    /// the bypass flag, so each must be listed trusted too.
+    pub(crate) hooks: Option<Vec<(String, String)>>,
 }
 
 impl CodexAsk {
@@ -830,25 +916,56 @@ impl CodexAsk {
         );
         // A confined seat's Codex is asked under the seat's own profile, never unconfined on the home the seat writes
         // (links planted there would be followed). No profile, no question: the start is refused.
-        if let Some((policy, profile)) = &self.sandbox {
-            crate::sandbox::daily::write_profile_file(profile, policy).map_err(|e| {
+        // Its own profile file for each question: two checks of one seat never remove each other's.
+        let mut profile = None;
+        if let Some((policy, base)) = &self.sandbox {
+            let refused = |e: String| {
                 eprintln!("Home seat not started, its start check could not be confined: {e}");
                 crate::sandbox::daily::HOME_REFUSAL.to_string()
-            })?;
+            };
+            let stem = base.file_stem().and_then(|s| s.to_str()).unwrap_or("ask");
+            let path = base.with_file_name(format!(
+                "{stem}-{}.sb",
+                crate::store::new_id().map_err(refused)?
+            ));
+            crate::sandbox::daily::write_profile_file(&path, policy).map_err(refused)?;
+            profile = Some(path);
         }
-        let asked = self.ask_hooks();
-        if let Some((_, profile)) = &self.sandbox {
-            let _ = std::fs::remove_file(profile);
+        let asked = self.ask_hooks(profile.as_deref());
+        if let Some(path) = &profile {
+            let _ = std::fs::remove_file(path);
         }
         asked
     }
-    fn ask_hooks(&self) -> Result<(), String> {
+    /// The hook arguments the asked Codex gets, as the start passes them, and the keys besides the outward hook's that
+    /// must be listed trusted.
+    fn hook_args(&self) -> (Vec<String>, Vec<String>) {
+        let Some(hooks) = &self.hooks else {
+            return (codex_args(&self.command, None), Vec::new());
+        };
+        let general = hooks
+            .iter()
+            .find(|(e, _)| e == "PreToolUse")
+            .map(|(_, c)| c.as_str());
+        let others: Vec<(String, String)> = hooks
+            .iter()
+            .filter(|(e, _)| e != "PreToolUse")
+            .cloned()
+            .collect();
+        let mut args = codex_hook_lines(&others);
+        args.extend(codex_args_trusting(&self.command, general, Some(&others)));
+        let mut keys: Vec<String> = others.iter().map(|(e, _)| codex_key(e, 0)).collect();
+        if general.is_some() {
+            keys.push(codex_key("PreToolUse", 1));
+        }
+        (args, keys)
+    }
+    fn ask_hooks(&self, profile: Option<&std::path::Path>) -> Result<(), String> {
         let until = std::time::Instant::now() + CODEX_ASK_DEADLINE;
+        let (args, keys) = self.hook_args();
         let ask = |method: &str, params: Value| {
-            let mut codex = match &self.sandbox {
-                Some((_, profile)) => {
-                    crate::sandbox::daily::sandboxed_command(profile, &self.program)
-                }
+            let mut codex = match profile {
+                Some(profile) => crate::sandbox::daily::sandboxed_command(profile, &self.program),
                 None => crate::process::command(&self.program),
             };
             codex
@@ -856,13 +973,13 @@ impl CodexAsk {
                 .envs(&self.env)
                 .current_dir(&self.cwd)
                 .args(["app-server", "-c", "features.plugins=false"])
-                .args(codex_args(&self.command, None));
+                .args(&args);
             let (all, still) = (CODEX_ASK_DEADLINE, &|| true);
             crate::codex_reset::app_server(codex, all, method, params, all, still, Some(until))
         };
         let cwds = serde_json::json!({"cwds": [self.cwd.to_string_lossy()]});
         Err(match ask("hooks/list", cwds) {
-            Ok(list) if codex_hook_listed(&list) => return Ok(()),
+            Ok(list) if codex_hook_listed(&list, &keys) => return Ok(()),
             Ok(_) => match ask("configRequirements/read", Value::Null)
                 .is_ok_and(|r| r["requirements"]["allowManagedHooksOnly"] == true)
             {
@@ -1159,9 +1276,24 @@ mod tests {
                 "source": "sessionFlags", "pluginId": null, "displayOrder": 0, "enabled": enabled,
                 "isManaged": false, "currentHash": "sha256:5ab8", "trustStatus": trust})
         };
-        assert!(codex_hook_listed(&listed(json!([hook(
-            CODEX_KEY, true, "trusted"
-        )]))));
+        assert!(codex_hook_listed(
+            &listed(json!([hook(CODEX_KEY, true, "trusted")])),
+            &[]
+        ));
+        // A confined seat's start needs each of its other hooks trusted as well.
+        let start = codex_key("SessionStart", 0);
+        let both = listed(json!([
+            hook(CODEX_KEY, true, "trusted"),
+            hook(&start, true, "trusted")
+        ]));
+        assert!(codex_hook_listed(&both, std::slice::from_ref(&start)));
+        let untrusted = listed(json!([
+            hook(CODEX_KEY, true, "trusted"),
+            hook(&start, true, "untrusted")
+        ]));
+        assert!(!codex_hook_listed(&untrusted, std::slice::from_ref(&start)));
+        let missing = listed(json!([hook(CODEX_KEY, true, "trusted")]));
+        assert!(!codex_hook_listed(&missing, &[start]));
         let user = "/Users/u/.codex/config.toml:pre_tool_use:0:0";
         for not_running in [
             listed(json!([])),
@@ -1174,7 +1306,76 @@ mod tests {
             json!({}),
             Value::Null,
         ] {
-            assert!(!codex_hook_listed(&not_running), "{not_running}");
+            assert!(!codex_hook_listed(&not_running, &[]), "{not_running}");
+        }
+    }
+
+    /// The trust hashes Codex 0.174.0 itself reported (`hooks/list` `currentHash`, probe 2026-12-10) for these hooks: a
+    /// group with a matcher, the second PreToolUse group and two events with none.
+    #[test]
+    fn codex_trust_hashes_match_the_ones_codex_reports() {
+        let cases = [
+            (
+                "PreToolUse",
+                "/x/nunchiro hook outward --codex",
+                1810,
+                Some("Bash|mcp__.*"),
+                "4ebeac431f4669ac447aadd46256749390ef0b15a30a6a2c83b0d26dec2fb044",
+            ),
+            (
+                "PreToolUse",
+                "/x/nunchiro hook PreToolUse",
+                2,
+                None,
+                "0b91dad151990265865c2c3d0fecc8499657fe95b063b546a2599497a8656fac",
+            ),
+            (
+                "SessionStart",
+                "/x/nunchiro hook SessionStart",
+                2,
+                None,
+                "6009f1a20956a3a33c77b6c22c78f4f14879c530d4dde4aa0e28d82f7b57f138",
+            ),
+            (
+                "Stop",
+                "/x/nunchiro hook Stop",
+                2,
+                None,
+                "02d69436dc8217949ec0415c3055c07aaecbb6f6179c88563f1f7e388d09b433",
+            ),
+        ];
+        for (event, command, timeout, matcher, hash) in cases {
+            assert_eq!(
+                codex_hash(event, command, timeout, matcher),
+                hash,
+                "{event}"
+            );
+        }
+        assert_eq!(
+            codex_key("UserPromptSubmit", 0),
+            "/<session-flags>/config.toml:user_prompt_submit:0:0"
+        );
+        // Every hook the start passes is named in the one `hooks.state` (a second one would replace the first).
+        let lines = [(
+            "SessionStart".to_string(),
+            "/x/nunchiro hook SessionStart".to_string(),
+        )];
+        let args = codex_args_trusting("/x/o", Some("/x/nunchiro hook PreToolUse"), Some(&lines));
+        let state = args
+            .iter()
+            .filter(|a| a.starts_with("hooks.state="))
+            .collect::<Vec<_>>();
+        assert_eq!(state.len(), 1, "{args:?}");
+        for key in [
+            CODEX_KEY.to_string(),
+            codex_key("PreToolUse", 1),
+            codex_key("SessionStart", 0),
+        ] {
+            assert!(
+                state[0].contains(&format!("{key:?}=")),
+                "{key} in {}",
+                state[0]
+            );
         }
     }
 
@@ -1260,6 +1461,7 @@ mod tests {
             env: Default::default(),
             command: "/opt/n/nunchiro hook outward --codex".into(),
             sandbox: None,
+            hooks: None,
         };
         (ask, dir)
     }

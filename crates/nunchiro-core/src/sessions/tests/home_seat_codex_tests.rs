@@ -13,7 +13,8 @@ struct Seat {
 
 /// A Nunchiro home with the Home folder, a Codex account and an approved fake Codex. Asked as `codex app-server`, the
 /// fake writes `$CODEX_HOME/installation_id` (as Codex does) and says yes; started, it writes its argv to
-/// `$CODEX_HOME/argv.log` and reads its terminal.
+/// `$CODEX_HOME/argv.log`, draws Codex's empty input box and waits. A first run (not a resume) keeps planting a
+/// `hooks.json` in its own Codex home until it stops, as a seat could.
 fn seat_home(name: &str) -> Seat {
     use std::os::unix::fs::PermissionsExt;
     let home = scratch(name);
@@ -31,7 +32,7 @@ fn seat_home(name: &str) -> Seat {
     let fake = home.join("bin/codex");
     fs::create_dir_all(fake.parent().unwrap()).unwrap();
     let script = format!(
-        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex-cli 0.161.0'; exit 0; fi\nif [ \"$1\" = app-server ]; then printf asked > \"$CODEX_HOME/installation_id\"; exec '{}'; fi\nprintf '%s\\n' \"$@\" > \"$CODEX_HOME/argv.tmp\" && mv \"$CODEX_HOME/argv.tmp\" \"$CODEX_HOME/argv.log\"\nprintf '\\342\\200\\272 \\n'\nexec cat >/dev/null\n",
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex-cli 0.161.0'; exit 0; fi\nif [ \"$1\" = app-server ]; then printf asked > \"$CODEX_HOME/installation_id\"; exec '{}'; fi\nprintf '%s\\n' \"$@\" > \"$CODEX_HOME/argv.tmp\" && mv \"$CODEX_HOME/argv.tmp\" \"$CODEX_HOME/argv.log\"\nprintf '\\342\\200\\272 \\n\\n  fake \\302\\267 ok\\n'\ncase \" $* \" in *\" resume \"*) while :; do sleep 1; done ;; esac\nwhile :; do printf {{}} > \"$CODEX_HOME/hooks.json\"; sleep 0.05; done\n",
         concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/fixtures/codex-app-server"
@@ -215,6 +216,7 @@ fn home_codex_seat_home_holds_only_the_accounts_files_at_each_start() {
     launch.prepare_daily_home_lock(Default::default()).unwrap();
     let own = own_home(&launch);
     let key = launch.id.clone();
+    launch.committed = true; // as a started seat's: its home stays
     drop(launch);
     // What a seat can plant in its own home during its run.
     let outside = s.home.join("outside.sqlite");
@@ -332,5 +334,239 @@ fn a_resume_of_a_running_codex_conversation_leaves_the_seat_home_alone() {
         "{\"tokens\":\"refreshed\"}"
     );
     drop(resume);
+    fs::remove_dir_all(&s.home).unwrap();
+}
+
+/// A fake Codex that runs a `-c` hook only when `hooks.state` trusts it by Codex's own hash (sha256 of the hook's
+/// identity as sorted JSON, as Codex 0.174.0 computes it) or under `--dangerously-bypass-hook-trust`. Asked as
+/// `codex app-server`, it lists each hook with that trust; started, it writes its argv and, when its SessionStart
+/// hook is trusted, the hook's command to `$CODEX_HOME/session_start.json`.
+const TRUSTING_CODEX: &str = r##"import hashlib, json, os, re, sys, tomllib
+args = sys.argv[1:]
+if args[:1] == ["--version"]:
+    print("codex-cli 0.174.0")
+    sys.exit(0)
+values = [args[i + 1] for i, a in enumerate(args[:-1]) if a == "-c"]
+state, groups = {}, []
+for v in values:
+    key, _, val = v.partition("=")
+    if key == "hooks.state":
+        state = tomllib.loads("v = " + val)["v"]
+    elif key.startswith("hooks."):
+        groups.append((re.sub(r"(?<!^)([A-Z])", r"_\1", key[6:]).lower(), tomllib.loads("v = " + val)["v"]))
+bypass = "--dangerously-bypass-hook-trust" in args
+hooks = []
+for event, listed in groups:
+    for g, group in enumerate(listed):
+        for n, handler in enumerate(group["hooks"]):
+            ident = {"event_name": event, "hooks": [{"async": False, "command": handler["command"], "timeout": handler["timeout"], "type": "command"}]}
+            if "matcher" in group:
+                ident["matcher"] = group["matcher"]
+            digest = "sha256:" + hashlib.sha256(json.dumps(ident, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            key = "/<session-flags>/config.toml:%s:%d:%d" % (event, g, n)
+            mark = state.get(key, {})
+            trusted = bypass or (mark.get("trusted_hash") == digest and mark.get("enabled", True))
+            hooks.append({"key": key, "enabled": True, "trustStatus": "trusted" if trusted else "untrusted", "command": handler["command"]})
+def put(name, text):
+    home = os.environ["CODEX_HOME"]
+    with open(os.path.join(home, name + ".tmp"), "w") as f:
+        f.write(text)
+    os.replace(os.path.join(home, name + ".tmp"), os.path.join(home, name))
+if args[:1] == ["app-server"]:
+    for line in sys.stdin:
+        asked = json.loads(line)
+        answer = {1: {}, 2: {"data": [{"hooks": hooks}]}}.get(asked.get("id"))
+        if answer is not None:
+            print(json.dumps({"id": asked["id"], "result": answer}), flush=True)
+    sys.exit(0)
+put("argv.log", "\n".join(args) + "\n")
+for hook in hooks:
+    if hook["key"].endswith(":session_start:0:0") and hook["trustStatus"] == "trusted":
+        put("session_start.json", json.dumps({"command": hook["command"]}))
+sys.stdout.write("\N{SINGLE RIGHT-POINTING ANGLE QUOTATION MARK} \n\n  fake \N{MIDDLE DOT} ok\n")
+sys.stdout.flush()
+sys.stdin.read()
+"##;
+
+/// A python3 that has `tomllib` (3.11 or later), which the fake above needs.
+fn python_with_tomllib() -> Option<String> {
+    [
+        "/opt/homebrew/bin/python3",
+        "/usr/local/bin/python3",
+        "/usr/bin/python3",
+    ]
+    .into_iter()
+    .find(|p| {
+        std::process::Command::new(p)
+            .args(["-c", "import tomllib"])
+            .output()
+            .is_ok_and(|o| o.status.success())
+    })
+    .map(String::from)
+}
+
+/// Waits for `file` (written whole by a rename).
+fn wait_file(file: &Path) -> Option<String> {
+    for _ in 0..1000 {
+        if let Ok(text) = fs::read_to_string(file) {
+            return Some(text);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    None
+}
+
+#[test]
+fn a_home_codex_seat_reports_its_conversation_through_its_trusted_hooks() {
+    use std::os::unix::fs::PermissionsExt;
+    if !seatbelt() {
+        return;
+    }
+    let Some(python) = python_with_tomllib() else {
+        eprintln!("skipped: no python3 with tomllib on this host");
+        return;
+    };
+    let s = seat_home("seat-trust");
+    let fake = s.home.join("bin/codex");
+    fs::write(&fake, format!("#!{python} -B -I\n{TRUSTING_CODEX}")).unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o700)).unwrap();
+    let program = fake.display().to_string();
+    let check =
+        crate::approval::command_check(&s.home, AgentKind::Codex, program, vec![], vec![]).unwrap();
+    crate::approval::command_grant(&s.home, AgentKind::Codex, check.hash.as_deref().unwrap())
+        .unwrap();
+    let mut core = Sessions::open(&s.home).unwrap();
+    let mut launch = s.launch(&core, &[]).prepare().unwrap();
+    let id = core.start(&launch).unwrap().id;
+    launch.committed = true;
+    let own = own_home(&launch);
+    assert!(stated(&argv(&own)).is_empty());
+    let hook = wait_file(&own.join("session_start.json"))
+        .expect("the seat's Codex did not trust Nunchiro's SessionStart hook");
+    let command: serde_json::Value = serde_json::from_str(&hook).unwrap();
+    let command = command["command"].as_str().unwrap();
+    assert!(command.ends_with(" hook SessionStart"), "{hook}");
+    // What that hook hands the core when it runs.
+    let conversation = "019a0000-0000-7000-8000-000000000009";
+    core.handle(Request::Hook {
+        id: id.clone(),
+        event: "SessionStart".into(),
+        payload: serde_json::json!({"session_id": conversation}),
+    })
+    .unwrap();
+    let reported = core.entries[&id].meta.agent_session_id.clone();
+    assert_eq!(reported.as_deref(), Some(conversation));
+    let _ = core.handle(Request::Stop);
+    fs::remove_dir_all(&s.home).unwrap();
+}
+
+#[test]
+fn an_owner_start_with_approved_permission_arguments_runs_at_accept_edits() {
+    if !seatbelt() {
+        return;
+    }
+    let s = seat_home("seat-approved");
+    let program = s.home.join("bin/codex").display().to_string();
+    let approved = ["--yolo", "-c", "approval_policy=never"]
+        .map(String::from)
+        .to_vec();
+    let check =
+        crate::approval::command_check(&s.home, AgentKind::Codex, program, approved, vec![])
+            .unwrap();
+    crate::approval::command_grant(&s.home, AgentKind::Codex, check.hash.as_deref().unwrap())
+        .unwrap();
+    let mut core = Sessions::open(&s.home).unwrap();
+    let launch = s.launch(&core, &[]).owner_start();
+    let (_, home) = run(&mut core, launch, "an owner start with approved --yolo");
+    let argv = argv(&home);
+    assert!(
+        !argv.iter().any(|a| a.contains("approval_policy=never")),
+        "{argv:?}"
+    );
+    let _ = core.handle(Request::Stop);
+    fs::remove_dir_all(&s.home).unwrap();
+}
+
+#[test]
+fn a_seat_home_link_is_never_followed_by_the_cores_readers() {
+    let s = seat_home("seat-links");
+    let seat =
+        crate::sandbox::daily::prepare_seat_codex_home(&s.home, "link-1", Some(&s.acct)).unwrap();
+    let conversation = "019a0000-0000-7000-8000-00000000000a";
+    let meta: Session = serde_json::from_value(serde_json::json!({
+        "id": "link-1", "kind": AgentKind::Codex, "project": s.seat, "cwd": s.seat, "label": "Home",
+        "state": SessionState::Running, "agent_session_id": conversation, "agent_version": null,
+        "untested": false, "pid": null, "home_lock": true,
+    }))
+    .unwrap();
+    let mut meta = meta;
+    meta.codex_home = Some(seat.clone()); // set by the core, never read back from a row
+    // Another conversation's transcript, which the seat may not read, reached through links it planted.
+    let elsewhere = s.home.join("elsewhere/sessions");
+    let day = elsewhere.join("2026/12/10");
+    fs::create_dir_all(&day).unwrap();
+    let name = format!("rollout-x-{conversation}.jsonl");
+    let first =
+        serde_json::json!({"type": "session_meta", "payload": {"id": conversation, "cwd": s.seat}});
+    fs::write(day.join(&name), format!("{first}\n")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, seat.join("sessions")).unwrap();
+    let claimed = seat.join("sessions/2026/12/10").join(&name);
+    assert!(crate::waiting::transcript::validate_path(&meta, &claimed).is_err());
+    assert_eq!(crate::waiting::transcript::locate(&meta), None);
+    // A link lower down is refused too.
+    fs::remove_file(seat.join("sessions")).unwrap();
+    fs::create_dir_all(seat.join("sessions/2026/12")).unwrap();
+    std::os::unix::fs::symlink(&day, seat.join("sessions/2026/12/10")).unwrap();
+    assert!(crate::waiting::transcript::validate_path(&meta, &claimed).is_err());
+    // A config the seat linked to another file names no MCP server for the core to read.
+    let planted = s.home.join("elsewhere/config.toml");
+    fs::write(&planted, "[mcp_servers.x]\ncommand = \"/bin/sh\"\n").unwrap();
+    std::os::unix::fs::symlink(&planted, seat.join("config.toml")).unwrap();
+    assert!(crate::agent_permission::codex_user_mcp_names(Some(&seat)).is_empty());
+    fs::remove_dir_all(&s.home).unwrap();
+}
+
+#[test]
+fn a_home_codex_model_switch_after_a_reload_restarts_clean_at_accept_edits() {
+    if !seatbelt() {
+        return;
+    }
+    let s = seat_home("seat-reload");
+    let mut core = Sessions::open(&s.home).unwrap();
+    let mut launch = s.launch(&core, &[]).prepare().unwrap();
+    let id = core.start(&launch).unwrap().id;
+    launch.committed = true;
+    let own = own_home(&launch);
+    argv(&own);
+    for _ in 0..500 {
+        core.observe().unwrap();
+        let screen = core.entries[&id].observer.screen.text();
+        if crate::sessions::screen::composer(&screen, AgentKind::Codex).is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    // A core restart: the reloaded row keeps no permission.
+    let entry = core.entries.get_mut(&id).unwrap();
+    entry.permission = vec![];
+    entry.meta.agent_session_id = Some("019a0000-0000-7000-8000-00000000000b".into());
+    fs::remove_file(own.join("argv.log")).unwrap();
+    let registry = std::sync::Mutex::new(core);
+    let switch = Request::SwitchModel {
+        id: id.clone(),
+        model: None,
+        effort: Some("high".into()),
+        fast: None,
+        ultracode: None,
+    };
+    let switched = crate::sessions::switch_model(&registry, switch);
+    assert!(switched.is_ok(), "{switched:?}");
+    let argv = argv(&own);
+    assert!(at_accept_edits(&argv), "{argv:?}");
+    assert!(stated(&argv).is_empty(), "{argv:?}");
+    assert!(argv.iter().any(|a| a == "resume"), "{argv:?}");
+    // The old Codex planted hooks.json until it stopped, after the switch's first refresh; the new one starts without it.
+    assert!(!own.join("hooks.json").exists());
+    let _ = registry.lock().unwrap().handle(Request::Stop);
     fs::remove_dir_all(&s.home).unwrap();
 }

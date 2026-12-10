@@ -839,6 +839,7 @@ impl Sessions {
             inherited_folders: meta.folders.clone(),
             codex_seat_key: None, // the kept spec names the seat's Codex home
             conversation_running: false,
+            seat_home_made: None,
             teammate: meta.teammate.clone(),
             ultracode: None,
             // v1b-11 merge: the same conversation keeps its start commit (spawn prefers the prior's too).
@@ -875,7 +876,10 @@ impl Sessions {
         self.save()?;
         launch.version_probe.set(version_probe);
         self.start_modes = modes;
-        let result = self.start_with_parent(&launch, Some(id));
+        // The old agent has stopped: a confined seat's own Codex home is made clean again, since the seat could
+        // plant files there after the switch's first refresh.
+        let result =
+            refresh_seat_home(&launch).and_then(|()| self.start_with_parent(&launch, Some(id)));
         self.start_modes = None;
         launch.committed = result.is_ok(); // a failed start leaves no settings file behind
         if let Ok(session) = &result {
@@ -898,6 +902,25 @@ impl Sessions {
                 format!("{name} stopped and did not restart ({e}); resume it from the session")
             })
     }
+}
+
+/// A confined Codex seat's own Codex home, refreshed from the account as at a start (`prepare_seat_codex_home`).
+fn refresh_seat_home(launch: &Launch) -> Result<(), String> {
+    let Some(spec) = launch.daily_sandbox.as_ref() else {
+        return Ok(());
+    };
+    let Some(key) = spec
+        .codex_home
+        .as_deref()
+        .and_then(Path::file_name)
+        .and_then(|k| k.to_str())
+    else {
+        return Ok(());
+    };
+    let source = crate::accounts::config_home(AgentKind::Codex, spec.account_dir.as_deref());
+    crate::sandbox::daily::prepare_seat_codex_home(&launch.home, key, source.as_deref())
+        .map(drop)
+        .map_err(super::launch::home_refusal)
 }
 
 /// MF-4: a switch restarts a read-only run in the Seatbelt spec its start read. That spec is read with `git`, never

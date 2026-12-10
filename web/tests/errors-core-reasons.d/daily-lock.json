@@ -14,7 +14,7 @@
   "daily sandbox Codex seat has no own Codex home": "internal: a Home Codex seat's own start check; the window sees the Claude-only Home refusal instead",
   "daily sandbox cannot read {}: {}": "internal: a Home Codex seat's own start check; the window sees the Claude-only Home refusal instead",
   "daily sandbox wrap was not applied": "internal: a Home seat start's own Seatbelt check; the window sees the Claude-only Home refusal instead",
-  "daily sandbox codex seat home {} must be a folder under daily-agent-state/codex/seats": "internal: a Codex seat's own home is always made by the core under daily-agent-state, checked before Seatbelt profile generation",
+  "daily sandbox codex seat home {} must be a folder under codex-seats": "internal: a Codex seat's own home is always made by the core under codex-seats, checked before Seatbelt profile generation",
   "Home seats for Codex and ACP require macOS Seatbelt confinement, which is unavailable on this host": "internal: fail-closed check when macOS Seatbelt is unavailable for a locked Home seat",
   "the Home seat lock is missing from this start": "internal: fail-closed invariant ensuring a Home seat start never runs without its prepared DailyLock spec"
 }

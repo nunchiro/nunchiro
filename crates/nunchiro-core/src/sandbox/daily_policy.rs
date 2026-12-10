@@ -428,11 +428,19 @@ fn render_codex_seat_rules(spec: &DailyLock, homes: &BTreeSet<PathBuf>) -> Resul
             .collect::<Result<Vec<_>, _>>()?;
         Ok(parts.join(" "))
     };
+    // A hard link or clone of a sibling's sign-in into a seat's own folder would be read there by path.
     let mut out = format!(
-        "(deny file-read* file-write* {})
+        "(deny file-read* file-write* file-link file-clone {})
 ",
         rule("subpath", &seats)?
     );
+    // Nothing on the way to a seat home moves or is replaced: a moved folder takes the homes in it out of every
+    // rule that names its path.
+    out.push_str(&format!(
+        "(deny file-write-unlink file-write-create {})
+",
+        rule("literal", &fixed_folders(spec, homes))?
+    ));
     let Some(own) = spec.codex_home.as_deref() else {
         return Ok(out);
     };
@@ -442,7 +450,7 @@ fn render_codex_seat_rules(spec: &DailyLock, homes: &BTreeSet<PathBuf>) -> Resul
     let in_seats = |v: &PathBuf| v.parent().is_some_and(|p| seats.contains(p));
     if spec.agent_kind != AgentKind::Codex || !own_variants.iter().all(in_seats) {
         return Err(format!(
-            "daily sandbox codex seat home {} must be a folder under daily-agent-state/codex/seats",
+            "daily sandbox codex seat home {} must be a folder under codex-seats",
             own.display()
         ));
     }
@@ -457,6 +465,21 @@ fn render_codex_seat_rules(spec: &DailyLock, homes: &BTreeSet<PathBuf>) -> Resul
         rule("literal", &seats)?
     ));
     Ok(out)
+}
+
+/// `codex-seats`, `daily-agent-state` and each runtime's folder in it (a seat writes inside the last), as every
+/// spelling of each path and its resolved one.
+fn fixed_folders(spec: &DailyLock, homes: &BTreeSet<PathBuf>) -> BTreeSet<PathBuf> {
+    let named = homes
+        .iter()
+        .flat_map(|h| [codex_seats_dir(h), h.join(DAILY_AGENT_STATE_DIR)])
+        .chain(spec.agent_config_dirs.iter().cloned());
+    let mut out = BTreeSet::new();
+    for path in named {
+        out.extend(fs::canonicalize(&path).ok());
+        out.extend(path_variants_parent_only(&path));
+    }
+    out
 }
 
 fn render_daily_sbpl(

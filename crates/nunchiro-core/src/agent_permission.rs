@@ -64,10 +64,14 @@ fn codex_servers(home: Option<&Path>) -> Vec<String> {
     let Some(file) = home.map(|home| home.join("config.toml")) else {
         return vec![];
     };
-    let text = fs::metadata(&file)
+    // The opened file itself is checked (`open_checked`): a seat may swap a FIFO in at any time. A seat's own Codex home
+    // is the seat's to write, so a link there is never followed; the owner's config may be one.
+    let open = match crate::sandbox::daily::is_seat_codex_home(&file) {
+        true => crate::store::open_regular,
+        false => crate::store::open_regular_following,
+    };
+    let text = open(&file)
         .ok()
-        .filter(|meta| meta.is_file() && meta.len() <= SETTINGS_MAX)
-        .and_then(|_| crate::store::open_regular_following(&file).ok())
         .and_then(|f| crate::store::read_capped(f, SETTINGS_MAX).ok())
         .and_then(|bytes| String::from_utf8(bytes).ok());
     let Some(config) = text.and_then(|t| toml::from_str::<toml::Value>(&t).ok()) else {

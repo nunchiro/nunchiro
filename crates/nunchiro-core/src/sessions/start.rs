@@ -72,6 +72,7 @@ impl Sessions {
             inherited_folders,
             codex_seat_key: prior.map(|e| e.meta.artifacts.clone().unwrap_or(e.meta.id.clone())),
             conversation_running,
+            seat_home_made: None,
             teammate: None,
             ultracode: None,
             // v1a-09: a resumed conversation lives in the folder it ran in (a worktree), not the project's.

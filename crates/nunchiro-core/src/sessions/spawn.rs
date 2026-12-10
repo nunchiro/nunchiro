@@ -466,6 +466,7 @@ impl Sessions {
         }
         // Ticket 1149: Nunchiro's own Codex PreToolUse hook, when this start passes it; it rides with the outward hook.
         let mut codex_pre = None;
+        let mut codex_lines: Vec<(String, String)> = Vec::new();
         if start.kind != AgentKind::Shell && !self.settings.disable_hook_injection && !without_hooks
         {
             let lines = nunchiro_hooks()?;
@@ -497,18 +498,14 @@ impl Sessions {
             {
                 cmd.args(["--enable", "default_mode_request_user_input"]);
                 for line in lines {
-                    if line.event == "PreToolUse" {
-                        codex_pre = Some(line.command);
-                        continue;
+                    match line.event.as_str() {
+                        "PreToolUse" => codex_pre = Some(line.command),
+                        _ => codex_lines.push((line.event, line.command)),
                     }
-                    cmd.arg("-c");
-                    cmd.arg(format!(
-                        "hooks.{}=[{{hooks=[{{type=\"command\",command={},timeout=2}}]}}]",
-                        line.event,
-                        serde_json::to_string(&line.command).unwrap()
-                    ));
                 }
+                cmd.args(crate::outward::codex_hook_lines(&codex_lines));
                 // Never for a confined seat: its own Codex home is the seat's to write, so trust is not given unseen.
+                // Each Nunchiro hook is trusted by its own hash there instead (`outward::codex_args_trusting`).
                 if daily_sandbox.is_none() {
                     cmd.arg("--dangerously-bypass-hook-trust");
                 }
@@ -552,7 +549,12 @@ impl Sessions {
         // "ask", so its hook holds for Nunchiro's own card and refuses the call unless the owner allowed it
         // (`nunchiro hook outward --codex`, `codex_ask`); it is trusted by its own hash, never by the bypass flag.
         if let Some(command) = &codex_hook {
-            cmd.args(crate::outward::codex_args(command, codex_pre.as_deref()));
+            let trusted = daily_sandbox.map(|_| &codex_lines[..]);
+            cmd.args(crate::outward::codex_args_trusting(
+                command,
+                codex_pre.as_deref(),
+                trusted,
+            ));
         }
         // v1b-07
         if !settings.is_empty() {
@@ -1077,6 +1079,16 @@ pub(super) fn codex_ask(
             shell_quote(&exe.to_string_lossy())
         ),
         sandbox,
+        // A confined seat runs without the bypass flag: its start asks whether each Nunchiro hook is trusted.
+        hooks: match daily {
+            Some(_) => Some(
+                nunchiro_hooks()?
+                    .into_iter()
+                    .map(|h| (h.event, h.command))
+                    .collect(),
+            ),
+            None => None,
+        },
     })
 }
 

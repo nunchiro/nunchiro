@@ -1275,7 +1275,7 @@ mod tests {
     #[test]
     fn confined_codex_seat_context_reads_its_own_codex_home() {
         let home = root();
-        let seat = home.join("daily-agent-state/codex/seats/seat-1");
+        let seat = home.join("codex-seats/seat-1");
         let target = Target {
             kind: AgentKind::Codex,
             agent_session_id: "0123456789abcdef0123456789abcdef".into(),

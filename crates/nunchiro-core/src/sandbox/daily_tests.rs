@@ -677,7 +677,7 @@ fn per_seat_codex_home_copies_auth_json_0600_without_following_symlinks() {
     fs::write(acct.join("state_5.sqlite"), "db").unwrap();
 
     let dir = prepare_seat_codex_home(&home, "seat-1", Some(&acct)).unwrap();
-    assert_eq!(dir, home.join("daily-agent-state/codex/seats/seat-1"));
+    assert_eq!(dir, home.join("codex-seats/seat-1"));
     let auth = dir.join("auth.json");
     assert_eq!(fs::read_to_string(&auth).unwrap(), "{\"tokens\":\"a\"}\n");
     let mode = fs::symlink_metadata(&auth).unwrap().permissions().mode() & 0o777;
@@ -715,11 +715,7 @@ fn per_seat_codex_home_copies_auth_json_0600_without_following_symlinks() {
     fs::create_dir_all(&acct_link).unwrap();
     symlink(&secret, acct_link.join("auth.json")).unwrap();
     assert!(prepare_seat_codex_home(&home, "seat-2", Some(&acct_link)).is_err());
-    assert!(
-        !home
-            .join("daily-agent-state/codex/seats/seat-2/auth.json")
-            .exists()
-    );
+    assert!(!home.join("codex-seats/seat-2/auth.json").exists());
 
     // A source that is not a regular file, or is too large, is refused.
     let acct_dir = home.join("accounts/codex/acct-dir");
@@ -731,7 +727,7 @@ fn per_seat_codex_home_copies_auth_json_0600_without_following_symlinks() {
     assert!(prepare_seat_codex_home(&home, "seat-4", Some(&acct_big)).is_err());
 
     // A symlinked per-seat folder is refused, and so is a key that is not a plain id.
-    let seats = home.join("daily-agent-state/codex/seats");
+    let seats = home.join("codex-seats");
     let elsewhere = root.join("elsewhere");
     fs::create_dir_all(&elsewhere).unwrap();
     symlink(&elsewhere, seats.join("seat-5")).unwrap();
@@ -786,4 +782,39 @@ fn codex_seat_reads_no_shared_codex_home() {
         );
     }
     let _ = fs::remove_dir_all(&base);
+}
+
+/// The startup sweep removes every seat home of the older place (inside a folder seats could write) as itself, and
+/// walks no seat-homes folder reached through a link.
+#[test]
+fn startup_sweep_clears_the_old_seat_homes_and_walks_no_link() {
+    let root =
+        std::env::temp_dir().join(format!("ns-seat-sweep-{}", crate::store::new_id().unwrap()));
+    let home = root.join("home");
+    let outside = root.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("keep.txt"), "kept").unwrap();
+    let old = home.join("daily-agent-state/codex/seats");
+    fs::create_dir_all(old.join("old-1")).unwrap();
+    fs::write(old.join("old-1/auth.json"), "{}").unwrap();
+    std::os::unix::fs::symlink(&outside, old.join("old-link")).unwrap();
+    let kept = prepare_seat_codex_home(&home, "live-1", None).unwrap();
+    let gone = prepare_seat_codex_home(&home, "gone-1", None).unwrap();
+    sweep_seat_codex_homes(&home, |name| name == "live-1");
+    assert!(!old.exists(), "the old seat homes stayed");
+    assert!(kept.is_dir() && !gone.exists());
+    assert_eq!(
+        fs::read_to_string(outside.join("keep.txt")).unwrap(),
+        "kept"
+    );
+    // A link in place of the seat homes' folder is never walked.
+    let seats = kept.parent().unwrap().to_path_buf();
+    fs::remove_dir_all(&seats).unwrap();
+    std::os::unix::fs::symlink(&outside, &seats).unwrap();
+    sweep_seat_codex_homes(&home, |_| false);
+    assert_eq!(
+        fs::read_to_string(outside.join("keep.txt")).unwrap(),
+        "kept"
+    );
+    let _ = fs::remove_dir_all(&root);
 }

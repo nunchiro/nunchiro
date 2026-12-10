@@ -139,6 +139,8 @@ pub struct Launch {
     pub(super) codex_seat_key: Option<String>,
     /// A resume whose conversation still runs (`spawn` refuses it too); checked before anything is copied.
     pub(super) conversation_running: bool,
+    /// The key of a seat Codex home this launch made (none was there): removed at once when the launch does not start.
+    pub(super) seat_home_made: Option<String>,
     pub(crate) teammate: Option<String>,
 }
 pub(super) fn managed_start_folder(
@@ -554,6 +556,18 @@ impl Launch {
             .map(String::from);
         Ok(())
     }
+    /// A Home Codex seat's permission, approved and start arguments without any that states a permission.
+    fn strip_codex_stated_args(&mut self) {
+        for args in [
+            &mut self.permission,
+            &mut self.approved_args,
+            &mut self.start.args,
+        ] {
+            crate::agent_permission::strip_codex_stated(args);
+            strip_codex_bypass_args(args);
+            strip_codex_auto_args(args);
+        }
+    }
     pub(super) fn prepare_daily_home_lock(
         &mut self,
         limits: crate::agent_permission::ClaudeLimits,
@@ -564,18 +578,12 @@ impl Launch {
         }
         crate::sandbox::daily::require_daily_seatbelt().map_err(home_refusal)?;
         if self.start.kind == AgentKind::Codex {
-            // Every stated permission goes first, so none decides; then the seat's own, whoever starts it.
-            for args in [
-                &mut self.permission,
-                &mut self.approved_args,
-                &mut self.start.args,
-            ] {
-                crate::agent_permission::strip_codex_stated(args);
-                strip_codex_bypass_args(args);
-                strip_codex_auto_args(args);
-            }
+            // Every stated permission goes, so none decides; then the seat's own, whoever starts it. An owner's start
+            // reads its approved arguments again (`apply_permission`), so they go once more after it.
+            self.strip_codex_stated_args();
             if self.owner || self.machine.is_some() {
                 self.apply_permission(limits)?;
+                self.strip_codex_stated_args();
             }
             self.permission = crate::agent_permission::home_codex_args();
             self.ran_mode = Some("ask".into());
@@ -599,11 +607,14 @@ impl Launch {
             // Codex opens its SQLite state, installation id and lock folders read-write at its home root, which the
             // lock keeps closed for the shared home: the seat runs on its own copy of the sign-in and config.
             let key = self.codex_seat_key.as_deref().unwrap_or(&self.id);
+            let made = crate::sandbox::daily::seat_codex_home(&self.home, key)
+                .is_some_and(|dir| fs::symlink_metadata(dir).is_err());
             let source = crate::accounts::config_home(AgentKind::Codex, account_dir);
             spec.codex_home = Some(
                 crate::sandbox::daily::prepare_seat_codex_home(&self.home, key, source.as_deref())
                     .map_err(home_refusal)?,
             );
+            self.seat_home_made = made.then(|| key.to_string());
         }
         // Fail closed off the registry lock: a start whose profile cannot be made or applied is refused.
         crate::sandbox::daily::check_daily_start(&spec, &self.home, &self.id)
@@ -844,6 +855,9 @@ impl Drop for Launch {
         }
         let _ = fs::remove_file(self.home.join(format!("hooks-{}.json", self.id)));
         crate::sandbox::daily::remove_daily_profile(&self.home, &self.id);
+        if let Some(key) = &self.seat_home_made {
+            crate::sandbox::daily::remove_seat_codex_home(&self.home, key);
+        }
         if self.worktree_created {
             let cwd = self.cwd.to_string_lossy();
             let remove = ["worktree", "remove", "--force", "--", &cwd];

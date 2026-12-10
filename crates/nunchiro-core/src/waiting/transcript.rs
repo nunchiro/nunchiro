@@ -203,6 +203,47 @@ fn data_root(session: &Session) -> Option<PathBuf> {
         _ => crate::accounts::config_home(session.kind, session.config_dir.as_deref()), // v2-2b
     }
 }
+/// A confined Codex seat's own Codex home, which the seat itself writes.
+fn seat_home(session: &Session) -> Option<&Path> {
+    (session.kind == AgentKind::Codex)
+        .then_some(session.codex_home.as_deref())
+        .flatten()
+}
+/// `path` when it is a file in a real folder under the seat's `sessions`, checked without following a link: the seat
+/// could plant one there to a transcript it may not read. The seat home itself is the core's (spelled as given or
+/// resolved, since Codex may report either).
+fn in_seat_sessions(seat: &Path, path: &Path) -> Result<PathBuf, String> {
+    let outside = || "transcript outside session data root".to_string();
+    let real = seat.canonicalize().map_err(|e| e.to_string())?;
+    let rel = [seat, real.as_path()]
+        .iter()
+        .find_map(|root| path.strip_prefix(root.join("sessions")).ok())
+        .ok_or_else(outside)?;
+    let parts: Vec<_> = rel.components().collect();
+    if parts.is_empty()
+        || parts
+            .iter()
+            .any(|c| !matches!(c, std::path::Component::Normal(_)))
+    {
+        return Err(outside());
+    }
+    let mut cur = real.join("sessions");
+    let real_dir = |p: &Path| fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
+    if !real_dir(&cur) {
+        return Err(outside());
+    }
+    for (i, part) in parts.iter().enumerate() {
+        cur.push(part);
+        let ok = match i + 1 == parts.len() {
+            true => fs::symlink_metadata(&cur).is_ok_and(|m| m.is_file()),
+            false => real_dir(&cur),
+        };
+        if !ok {
+            return Err(outside());
+        }
+    }
+    Ok(cur)
+}
 pub fn locate(session: &Session) -> Option<PathBuf> {
     let id = session.agent_session_id.as_ref()?;
     let root = data_root(session)?;
@@ -223,7 +264,14 @@ pub fn locate(session: &Session) -> Option<PathBuf> {
             Some(root.join("projects").join(cwd).join(format!("{id}.jsonl")))
         }
         AgentKind::Codex => {
-            let mut dirs = vec![root.join("sessions")];
+            let sessions = root.join("sessions");
+            // A seat writes its own Codex home: a `sessions` link it planted is never walked.
+            if seat_home(session).is_some()
+                && !fs::symlink_metadata(&sessions).is_ok_and(|m| m.is_dir())
+            {
+                return None;
+            }
+            let mut dirs = vec![sessions];
             let mut found = vec![];
             let mut visited = 0;
             while let Some(dir) = dirs.pop() {
@@ -364,6 +412,16 @@ pub fn validate_path(session: &Session, path: &Path) -> Result<PathBuf, String> 
         .ok_or("transcript identity is not known")?;
     if !path.is_absolute() || path.extension().and_then(|s| s.to_str()) != Some("jsonl") {
         return Err("invalid transcript path".into());
+    }
+    if let Some(seat) = seat_home(session) {
+        if !path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("rollout-") && n.ends_with(&format!("{id}.jsonl")))
+        {
+            return Err("transcript conversation mismatch".into());
+        }
+        return in_seat_sessions(seat, path);
     }
     // A shell has none.
     let root = data_root(session);
@@ -535,7 +593,7 @@ mod tests {
         fs::create_dir_all(&cwd).unwrap();
         let (root, cwd) = (root.canonicalize().unwrap(), cwd.canonicalize().unwrap());
         let account = root.join("accounts/codex/a1");
-        let seat = root.join("daily-agent-state/codex/seats/seat-1");
+        let seat = root.join("codex-seats/seat-1");
         let id = "0123456789abcdef0123456789abcdef";
         let meta = format!(
             "{}\n",

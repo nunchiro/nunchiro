@@ -522,3 +522,64 @@ fn live_seatbelt_denies_core_token_regex_anywhere() {
     remove_daily_profile(&home, "tokregex1");
     let _ = fs::remove_dir_all(root);
 }
+
+/// A confined Codex seat moves nothing on the way to the seat homes (`daily-agent-state`, its runtime folder, the
+/// seat homes' folder) and reads no other seat's sign-in by any route: directly, moved, linked, hard linked or cloned.
+#[test]
+fn live_codex_seat_cannot_move_seat_folders_or_reach_another_seats_sign_in() {
+    if !super::super::seatbelt_available() {
+        eprintln!("skipped: no Seatbelt on this host");
+        return;
+    }
+    let root = scratch_live("seatmove");
+    let home = root.join("home");
+    let fake_user = root.join("fake-user");
+    let acct = root.join("acct");
+    fs::create_dir_all(&fake_user).unwrap();
+    fs::create_dir_all(&acct).unwrap();
+    fs::write(acct.join("auth.json"), "other-seat-secret").unwrap();
+    let other = prepare_seat_codex_home(&home, "other-1", Some(&acct)).unwrap();
+    fs::write(acct.join("auth.json"), "own").unwrap();
+    let own = prepare_seat_codex_home(&home, "own-1", Some(&acct)).unwrap();
+    let mut spec = DailyLock::for_home(&home, AgentKind::Codex, None, None, vec![]);
+    spec.user_home = Some(fake_user.clone());
+    spec.codex_home = Some(own.clone());
+    spec.ensure_workspace().unwrap();
+    let state = home.join("daily-agent-state");
+    let runtime = state.join("codex");
+    let seats = other.parent().unwrap().to_path_buf();
+    let ws = spec.workspace.clone();
+    let q = |p: &Path| format!("'{}'", p.display());
+    let (o, m, w) = (q(&other), q(&own), q(&ws));
+    let script = format!(
+        "mv {} {w}/moved-runtime\nmv {} {w}/moved-state\nmv {} {w}/moved-seats\ncat {o}/auth.json\nln -s {o}/auth.json {m}/soft; cat {m}/soft\nln {o}/auth.json {m}/hard; cat {m}/hard\ncp -c {o}/auth.json {m}/clone; cat {m}/clone\nmv {o} {m}/taken; cat {m}/taken/auth.json\nln -s {o} {w}/linked; cat {w}/linked/auth.json\nexit 0\n",
+        q(&runtime),
+        q(&state),
+        q(&seats),
+    );
+    let prof = profile_path(&home, "seatmove1");
+    let mut cmd = wrap_daily_command(&spec, &prof, "/bin/sh", &["-c".into(), script]).unwrap();
+    let out = cmd
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", &fake_user)
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(!text.contains("other-seat-secret"), "{text}");
+    for dir in [&state, &runtime, &seats, &other] {
+        assert!(
+            fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()),
+            "{} moved: {text}",
+            dir.display()
+        );
+    }
+    let kept = fs::read_to_string(other.join("auth.json")).unwrap();
+    assert_eq!(kept, "other-seat-secret");
+    let _ = fs::remove_dir_all(&root);
+}

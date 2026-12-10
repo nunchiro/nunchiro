@@ -1106,6 +1106,16 @@ fn holding_is_true_only_for_the_pasted_text() {
     .unwrap();
     assert!(!holds_paste(&placeholder, "Ask Codex to do anything"));
 }
+/// Claude draws a paste with exactly one newline as "[Pasted text #n +1 line]" (singular); only that count matches.
+#[test]
+fn a_one_line_pill_holds_only_a_two_line_paste() {
+    let pill = "[Pasted text #1 +1 line]";
+    assert!(holds_paste(pill, "a\nb"));
+    assert!(same_words(pill, "a\nb"));
+    assert!(!holds_paste(pill, "a\nb\nc"));
+    assert!(!holds_paste(pill, "a b"));
+    assert!(!holds_paste("[Pasted text #1 +2 line]", "a\nb\nc"));
+}
 // v1a-24
 /// Ticket 991 (B1, C1): no input box and a choice in the last rows: a send waits, its Enter is never written.
 #[test]
@@ -12056,6 +12066,106 @@ fn t1085_words_typed_by_hand_are_never_cleared() {
     f.core.handle(text_request(&f, "x", false, &[])).unwrap(); // a key typed in the terminal
     owner_sends_1085(&mut f);
     assert!(!got(&f).contains(&0x15), "no Ctrl+U");
+}
+/// The agent echoed the paste (its output moved past the paste's offset) and has been quiet since.
+fn echoed_paste(f: &mut Flood) {
+    let enter = f.core.pending_enter.get_mut(&f.id).unwrap();
+    enter.offset = enter.offset.saturating_sub(1);
+    enter.quiet -= SWITCH_SETTLE;
+}
+/// Drops of `reason` in the delivery record, over every day it holds.
+fn drops_named(home: &Path, reason: &str) -> u64 {
+    crate::record::read(home)
+        .detail
+        .values()
+        .filter_map(|d| d.drops.get(reason))
+        .sum()
+}
+/// Claude shows a paste with one newline as "[Pasted text #1 +1 line]": the box holds it and its Enter goes.
+#[test]
+fn a_two_line_paste_shown_as_a_one_line_pill_is_sent() {
+    let (sender, _) = automatic_1085()[1].clone();
+    let text = "first line\nsecond line";
+    let mut f = pasted_1085("pill-one-line", sender, text, "[Pasted text #1 +1 line]");
+    echoed_paste(&mut f);
+    enter_1085(&mut f);
+    assert_eq!(
+        String::from_utf8_lossy(&got(&f)),
+        String::from_utf8_lossy(&[paste_1085(text), b"\r".to_vec()].concat())
+    );
+    let row = rows(&f).into_iter().find(|s| s.content == text).unwrap();
+    assert_eq!(row.status, "delivered");
+    assert_eq!(drops_named(&f.home, "enter_dropped_composer"), 0);
+}
+/// A room notice whose Enter was dropped (the box showed other words), then the idle box drawn with its copy.
+fn dropped_copy_in_box(name: &str) -> (Flood, String) {
+    let (sender, text) = automatic_1085()[1].clone();
+    let mut f = pasted_1085(name, sender, &text, "words drawn before the paste");
+    echoed_paste(&mut f);
+    enter_1085(&mut f);
+    assert_eq!(drops_named(&f.home, "enter_dropped_composer"), 1);
+    let copy = format!(
+        "\x1b[2J\x1b[H{RULE}{RULE}{RULE}\r\n\u{276f} {text}\r\n{RULE}{RULE}{RULE}\r\n  footer\r\n"
+    );
+    let id = f.id.clone();
+    let observer = &mut f.core.entries.get_mut(&id).unwrap().observer;
+    observer.screen.feed(copy.as_bytes());
+    (f, text)
+}
+/// The idle box shows the core's own dropped copy: it is cleared and the line goes again, once. The core's leftover
+/// words never hold the row as the owner's text.
+#[test]
+fn a_dropped_automatic_line_left_in_an_idle_box_is_cleared_and_sent_again() {
+    let (mut f, text) = dropped_copy_in_box("drop-idle");
+    let id = f.id.clone();
+    let row = rows(&f).into_iter().find(|s| s.content == text).unwrap();
+    assert_eq!(row.status, "queued");
+    assert!(f.core.left_typed.contains(&id));
+    assert_ne!(
+        f.core
+            .gap_hold(&id, &row.id, &row.sender, row.submit, &row.content),
+        Some("terminal_text"),
+        "the core's own leftover words held the row"
+    );
+    f.core.deliver().unwrap();
+    let cleared = [paste_1085(&text), b"\x15\x15\x15".to_vec()].concat();
+    assert_eq!(
+        String::from_utf8_lossy(&got(&f)),
+        String::from_utf8_lossy(&cleared),
+        "the copy is cleared first"
+    );
+    let empty = format!(
+        "\x1b[2J\x1b[H{RULE}{RULE}{RULE}\r\n\u{276f} \r\n{RULE}{RULE}{RULE}\r\n  footer\r\n"
+    );
+    let observer = &mut f.core.entries.get_mut(&id).unwrap().observer;
+    observer.screen.feed(empty.as_bytes());
+    f.core.deliver().unwrap();
+    enter_1085(&mut f);
+    let want = [cleared, paste_1085(&text), b"\r".to_vec()].concat();
+    assert_eq!(
+        String::from_utf8_lossy(&got(&f)),
+        String::from_utf8_lossy(&want),
+        "one repaste, then its Enter"
+    );
+    assert_eq!(send_row(&f, &row.id).status, "delivered");
+    assert!(!f.core.clean_wait.contains_key(&row.id));
+}
+/// A key the owner types after the drop makes the box his: nothing in it is cleared and the line keeps waiting.
+#[test]
+fn a_dropped_automatic_line_is_never_cleared_after_an_owner_key() {
+    let (mut f, text) = dropped_copy_in_box("drop-owner-key");
+    f.core.handle(text_request(&f, "x", false, &[])).unwrap(); // a key typed in the terminal
+    for _ in 0..3 {
+        f.core.deliver().unwrap();
+    }
+    let typed = got(&f);
+    assert!(!typed.contains(&0x15), "no Ctrl+U");
+    assert_eq!(
+        String::from_utf8_lossy(&typed),
+        String::from_utf8_lossy(&[paste_1085(&text), b"x".to_vec()].concat())
+    );
+    let row = rows(&f).into_iter().find(|s| s.content == text).unwrap();
+    assert_eq!(row.status, "queued");
 }
 
 // Ticket 1113: only the current lead may tidy a foreign session; owner answers never become session authority.

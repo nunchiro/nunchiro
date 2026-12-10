@@ -49,7 +49,6 @@ export const ROWS: Record<string, Row> = {
   schedule: { seat: 'Main', args: (v) => ['schedule', 'propose', '--who', 'Helper', '--when', 'daily 21:00', '--task', v], applied: ['run', 'task'] },
   bot: { seat: 'Main', args: (v) => ['bot', 'offer', 'Fid', '--job', v, '--why', '3 of the last 5 tasks were release notes'], applied: ['job'] },
   item_ask: { seat: 'Main', args: (v, alpha, run) => ['task', 'ask', askedTask(alpha, run), v], applied: ['text'] },
-  skill_diff: { seat: 'Main', args: (v, alpha) => ['skill', 'propose', 'fid-notes', '--file', path.join(written(alpha, 'skill', { 'SKILL.md': skillFile(v) }), 'SKILL.md')], applied: ['hunks', '0'] },
   goal: { seat: 'Chief', args: (v, alpha) => ['task', 'goal', v, '--project', alpha, '--json'], applied: ['text'] },
   // Staging sends nothing: the card only waits for the user.
   outward: { seat: 'Chief', args: (v) => ['outbox', 'stage', '--tool', 'mcp__claude_ai_Gmail__send_message', '--args', JSON.stringify({ to: ['mina.park@example.com'], subject: 'Fid', body: v })], applied: ['args', 'body'] },
@@ -76,11 +75,17 @@ export const ROWS: Record<string, Row> = {
   // A file's text too: the core takes a seat's template folder only inside the seat's project and outside the core's home,
   // and this spec's projects are in the core's home, so the user's own command stages it (INSTALL below).
   install: { test: 'card_fidelity_install_from_folder' },
+  // An agent's SKILL.md text. A skill diff card has no place, and Decisions with a lead's tab in front shows only that
+  // place's cards, while the core refuses a skill diff from the Home lead's seat: so the project lead raises it with a
+  // teammate's tab in front (SKILL_DIFF below).
+  skill_diff: { test: 'card_fidelity_skill_diff_any_place' },
   roadmap: { later: 'an agent writes the text' },
   design: { later: 'an agent writes the question and the options' },
   goal_end: { later: 'the goal is text a lead wrote' },
 };
 export const LATER_MAX = 9; // may only fall
+/** The skill diff card, raised by the project lead's seat. */
+export const SKILL_DIFF: Raised = { seat: 'Main', args: (v, alpha) => ['skill', 'propose', 'fid-notes', '--file', path.join(written(alpha, 'skill', { 'SKILL.md': skillFile(v) }), 'SKILL.md')], applied: ['hunks', '0'] };
 /** The install card, staged by the user's command from a folder whose bot.toml holds the job. */
 export const INSTALL: Raised = { seat: 'Main', args: (v, alpha) => ['bot', 'install', written(alpha, 'bot', { 'bot.toml': botToml(v), 'soul.md': 'Writes release notes.\n' }), '--project', alpha, '--json'], applied: ['job'] };
 
@@ -89,9 +94,6 @@ export const GAPS: Record<string, string> = {
   'item_ask/hidden': 'no card for a task question in the window yet; the strip offers only Not now',
   'item_ask/break': 'no card for a task question in the window yet; the strip offers only Not now',
   'item_ask/long': 'no card for a task question in the window yet; the strip offers only Not now',
-  // The core refuses the hidden input before a card is made, so only these two make a card.
-  'skill_diff/break': "a skill diff card has no place: Decisions, scoped to the lead's place in front, does not show it",
-  'skill_diff/long': "a skill diff card has no place: Decisions, scoped to the lead's place in front, does not show it",
 };
 
 // Numbered words, so a cut anywhere is seen. 50 words and the full stop are 250 characters.

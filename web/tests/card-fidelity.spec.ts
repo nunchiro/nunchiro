@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { type Core, expect, nunchiro, openWindow, stripOnTop, test } from './fixtures';
-import { GAPS, INPUTS, INSTALL, numbered, type Raised, ROWS, type Seat } from './card-fidelity-rows';
+import { GAPS, INPUTS, INSTALL, numbered, type Raised, ROWS, type Seat, SKILL_DIFF } from './card-fidelity-rows';
 import { cardsInThisFile } from './digest-cards';
 import { mates, openSeat, owner, repo, roster, tokenClaude, tokenOf } from './leader-990';
 
@@ -182,7 +182,7 @@ test('card_fidelity_bot_long_token: a bot card keeps a job of one 300-character 
   expect(heights[0]).toBe(heights[1]);
 });
 
-test('card_fidelity_project_lead: a trigger, a schedule, a bot offer, a task question and a skill diff show all of what the yes stores', async ({ app, core }) => {
+test('card_fidelity_project_lead: a trigger, a schedule, a bot offer and a task question show all of what the yes stores', async ({ app, core }) => {
   test.setTimeout(120_000);
   await driven(app, core, 'Main');
 });
@@ -191,6 +191,14 @@ test('card_fidelity_install_from_folder: a bot install card staged from a folder
   test.setTimeout(120_000);
   const { alpha } = await scene(app, core, 'Main');
   await drive(app, core, (args) => nunchiro(core.env, args), alpha, 'install', INSTALL);
+});
+
+test('card_fidelity_skill_diff_any_place: a skill diff card shows all of the SKILL.md change the yes installs', async ({ app, core }) => {
+  test.setTimeout(120_000);
+  const { token, alpha } = await scene(app, core, 'Main');
+  // A teammate's tab in front: Decisions then shows the cards of every place, and this card has none.
+  await openSeat(app, core, 'Helper');
+  await drive(app, core, (args) => nunchiro({ ...core.env, NUNCHIRO_TOKEN: token }, args), alpha, 'skill_diff', SKILL_DIFF);
 });
 
 test('card_fidelity_home_lead: a goal and an Outbox mail show all of what the yes sends', async ({ app, core }) => {

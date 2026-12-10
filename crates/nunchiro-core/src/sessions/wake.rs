@@ -276,7 +276,13 @@ impl Sessions {
                     self.typed(&child, &parent, &said, crate::room::By::Core, row);
                     false
                 }
-                Err(e) => e == "agent_blocked" || e == "screen not current, try again",
+                Err(e) => {
+                    let retry = e == "agent_blocked" || e == "screen not current, try again";
+                    if !retry {
+                        eprintln!("session {parent} wake line from {child} refused: {e}");
+                    }
+                    retry
+                }
             };
         if !retry {
             if key.0 == Reached::Done {

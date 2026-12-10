@@ -111,7 +111,7 @@ test('team_home_edit_refusals_and_remove: a Home teammate works in the team fold
   fakeCodex(core);
   await body.getByRole('button', { name: 'Open Mail', exact: true }).click();
   if (process.platform === 'darwin' && fs.existsSync('/usr/bin/sandbox-exec')) {
-    await expect.poll(() => sessions(core).find((s) => s.label === 'Mail'), { timeout: 20_000 }).toEqual(expect.objectContaining({ kind: 'codex', project: fs.realpathSync(path.join(core.home, 'team', 'home')) })); // the Codex check, the seat's own home and its profile come first
+    await expect.poll(() => sessions(core).find((s) => s.label === 'Mail'), { timeout: 20_000 }).toEqual(expect.objectContaining({ kind: 'codex', home_lock: true, project: fs.realpathSync(path.join(core.home, 'team', 'home')) })); // the Codex check, the seat's own home and its profile come first
     await expect(app.getByRole('dialog', { name: 'Settings' })).toBeHidden();
     core.cli('session', 'close', sessions(core).find((s) => s.label === 'Mail')!.id);
     await expect.poll(() => (sessions(core).find((s) => s.label === 'Mail') as { closed_at?: number } | undefined)?.closed_at).toBeTruthy();

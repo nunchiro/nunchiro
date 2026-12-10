@@ -10,6 +10,16 @@ impl Sessions {
                     && Some(&e.meta.project) == project.as_ref()
             })
         });
+        // As `spawn` reads it: a resume of a conversation that still runs (or whose agent may) is refused.
+        let conversation_running = start.resume.as_ref().is_some_and(|id| {
+            self.entries.values().any(|e| {
+                e.meta.kind == start.kind
+                    && e.meta.agent_session_id.as_ref() == Some(id)
+                    && Some(&e.meta.project) == project.as_ref()
+                    && (e.meta.state == SessionState::Running
+                        || e.pty.as_ref().is_some_and(Pty::agent_running))
+            })
+        });
         let start_resume_cwd = prior.map(|e| e.meta.cwd.clone()).filter(|cwd| cwd.is_dir());
         let resume_config = prior.map(|e| e.meta.config_dir.clone()); // v2-2b
         let ran_mode = prior.and_then(|e| e.meta.ran_mode.clone());
@@ -61,6 +71,7 @@ impl Sessions {
             grant_source_ids: prior_runs,
             inherited_folders,
             codex_seat_key: prior.map(|e| e.meta.artifacts.clone().unwrap_or(e.meta.id.clone())),
+            conversation_running,
             teammate: None,
             ultracode: None,
             // v1a-09: a resumed conversation lives in the folder it ran in (a worktree), not the project's.

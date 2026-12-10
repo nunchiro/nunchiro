@@ -247,8 +247,15 @@ impl Sessions {
         // Ticket 1150 round 2: a Codex starts only as the Codex that was asked, off this lock, whether it runs the
         // outward hook (`Launch::ask_codex`, a model switch's `switch_hooks`), and said yes: the same program, folder,
         // environment and hook. Read here, before the session's own identity is added to the command.
-        let codex_hook =
-            verify_codex_hook(start.kind, &cmd, program, cwd, is_home_locked, codex_asked)?;
+        let codex_hook = verify_codex_hook(
+            start.kind,
+            &cmd,
+            program,
+            cwd,
+            is_home_locked,
+            codex_asked,
+            daily_sandbox.map(|s| (s, self.home.as_path())),
+        )?;
         let token = session_token()?;
         cmd.env("NUNCHIRO_SESSION", id);
         cmd.env("NUNCHIRO_TOKEN", &token);
@@ -347,20 +354,32 @@ impl Sessions {
                 // `agent send`, a script's) runs a machine-wide `brew upgrade` under every running worker. No seat
                 // shows it; the person updates Codex outside Nunchiro (Orca does the same for its automated starts).
                 cmd.args(["-c", "check_for_update_on_startup=false"]);
-                if daily_sandbox.is_some() {
+                // A Home Codex seat runs at Accept edits whoever starts it (a restart, failover, schedule or a row
+                // reloaded with no permission too): its own arguments replace any given, and start or approved arguments
+                // that still state a permission are refused (every start path strips them first).
+                let home_permission =
+                    daily_sandbox.map(|_| crate::agent_permission::home_codex_args());
+                if home_permission.is_some() {
+                    let user: Vec<String> = approved.iter().chain(&start.args).cloned().collect();
+                    if crate::agent_permission::codex_capped_stated(&user) {
+                        let why = "a Home Codex seat's arguments still state a permission";
+                        return Err(super::launch::home_refusal(why.into()));
+                    }
                     cmd.args(["-c", r#"approval_policy="on-request""#]);
                 }
-                cmd.args(permission); // ticket 362: global options, so before `resume`
+                cmd.args(home_permission.as_deref().unwrap_or(permission)); // ticket 362: global options, so before `resume`
                 cmd.args(approved); // ticket 358: the same
                 cmd.args(codex_daily_sandbox_args(daily_sandbox));
                 // V2.5-31: Codex has no plugin folder; the pointer to the guide rides on this launch only (a global option, so before `resume`).
                 // Ticket 276: so do Nunchiro's own MCP servers.
+                // A confined seat's Codex reads the seat's own copy of the config: its servers are the ones named.
+                let seat = daily_sandbox.and_then(|spec| spec.codex_home.as_deref());
                 cmd.args(self.codex_ext_flags(
                     is_home_locked,
                     no_mcp,
                     project,
                     cwd,
-                    config_dir.as_deref(),
+                    seat.or(config_dir.as_deref()),
                 )?);
                 if let Some(resume) = &start.resume {
                     cmd.args(["resume", resume]);
@@ -487,8 +506,10 @@ impl Sessions {
                 );
             } else if start.args.is_empty()
                 && approved.is_empty()
-                && codex_hooks_clear
-                    .unwrap_or_else(|| codex_hooks_exclusive(cwd, project, config_dir.as_deref()))
+                && codex_hooks_clear.unwrap_or_else(|| {
+                    let seat = daily_sandbox.and_then(|spec| spec.codex_home.as_deref());
+                    codex_hooks_exclusive(cwd, project, config_dir.as_deref(), seat)
+                })
             {
                 cmd.args(["--enable", "default_mode_request_user_input"]);
                 for line in lines {
@@ -503,7 +524,10 @@ impl Sessions {
                         serde_json::to_string(&line.command).unwrap()
                     ));
                 }
-                cmd.arg("--dangerously-bypass-hook-trust");
+                // Never for a confined seat: its own Codex home is the seat's to write, so trust is not given unseen.
+                if daily_sandbox.is_none() {
+                    cmd.arg("--dangerously-bypass-hook-trust");
+                }
             }
         }
         // Ticket 1002 lane 1, layer 2: the Home seat lock's own PreToolUse hook, decided in the hook process without the
@@ -1032,11 +1056,12 @@ fn verify_codex_hook(
     cwd: &Path,
     home_lock: bool,
     codex_asked: Option<&crate::outward::CodexAsk>,
+    daily: Option<(&crate::sandbox::DailyLock, &Path)>,
 ) -> Result<Option<String>, String> {
     if kind != AgentKind::Codex {
         return Ok(None);
     }
-    let ask = codex_ask(cmd, program, cwd, home_lock)?;
+    let ask = codex_ask(cmd, program, cwd, home_lock, daily)?;
     if codex_asked != Some(&ask) {
         return Err("this Codex start changed after Codex was asked whether it runs Nunchiro's outward-action check, or it was never asked; start it again".into());
     }
@@ -1048,8 +1073,13 @@ pub(super) fn codex_ask(
     program: &str,
     cwd: &Path,
     home_lock: bool,
+    daily: Option<(&crate::sandbox::DailyLock, &Path)>,
 ) -> Result<crate::outward::CodexAsk, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let sandbox = daily
+        .map(|(spec, home)| crate::sandbox::daily::ask_profile(spec, home))
+        .transpose()
+        .map_err(super::launch::home_refusal)?;
     let lock = if home_lock { " --home-lock" } else { "" };
     Ok(crate::outward::CodexAsk {
         program: program.into(),
@@ -1062,6 +1092,7 @@ pub(super) fn codex_ask(
             "{} hook outward --codex{lock} || exit 2",
             shell_quote(&exe.to_string_lossy())
         ),
+        sandbox,
     })
 }
 

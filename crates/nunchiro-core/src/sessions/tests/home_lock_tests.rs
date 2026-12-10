@@ -1533,7 +1533,7 @@ fn home_codex_and_acp_seats_clamped_to_accept_edits() {
         "-s",
         "workspace-write",
         "-c",
-        "approvals_reviewer=user",
+        r#"approvals_reviewer="user""#,
     ]);
     // A stored choice above Accept edits comes down to it (Codex's ask); a lower one stays where it is.
     for stored in ["full-access", "auto", "own", "accept-edits", "ask"] {

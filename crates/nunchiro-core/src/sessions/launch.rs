@@ -137,6 +137,8 @@ pub struct Launch {
     pub(super) inherited_folders: Vec<PathBuf>,
     /// The artifacts key of the run a resume continues, which names a confined Codex seat's own Codex home.
     pub(super) codex_seat_key: Option<String>,
+    /// A resume whose conversation still runs (`spawn` refuses it too); checked before anything is copied.
+    pub(super) conversation_running: bool,
     pub(crate) teammate: Option<String>,
 }
 pub(super) fn managed_start_folder(
@@ -556,22 +558,27 @@ impl Launch {
         &mut self,
         limits: crate::agent_permission::ClaudeLimits,
     ) -> Result<(), String> {
+        // A resume of a conversation that still runs changes nothing, the seat's own Codex home included.
+        if self.conversation_running {
+            return Err("conversation is already running".into());
+        }
         crate::sandbox::daily::require_daily_seatbelt().map_err(home_refusal)?;
         if self.start.kind == AgentKind::Codex {
-            if self.owner || self.machine.is_some() {
-                self.apply_permission(limits)?;
-            }
+            // Every stated permission goes first, so none decides; then the seat's own, whoever starts it.
             for args in [
                 &mut self.permission,
                 &mut self.approved_args,
                 &mut self.start.args,
             ] {
+                crate::agent_permission::strip_codex_stated(args);
                 strip_codex_bypass_args(args);
                 strip_codex_auto_args(args);
             }
-            if self.ran_mode.as_deref() == Some("skip") {
-                self.ran_mode = None;
+            if self.owner || self.machine.is_some() {
+                self.apply_permission(limits)?;
             }
+            self.permission = crate::agent_permission::home_codex_args();
+            self.ran_mode = Some("ask".into());
         }
         let acp_agent = (self.start.kind == AgentKind::Acp)
             .then(|| self.start.args.first().map(String::as_str))
@@ -593,11 +600,10 @@ impl Launch {
             // lock keeps closed for the shared home: the seat runs on its own copy of the sign-in and config.
             let key = self.codex_seat_key.as_deref().unwrap_or(&self.id);
             let source = crate::accounts::config_home(AgentKind::Codex, account_dir);
-            spec.codex_home = Some(crate::sandbox::daily::prepare_seat_codex_home(
-                &self.home,
-                key,
-                source.as_deref(),
-            )?);
+            spec.codex_home = Some(
+                crate::sandbox::daily::prepare_seat_codex_home(&self.home, key, source.as_deref())
+                    .map_err(home_refusal)?,
+            );
         }
         // Fail closed off the registry lock: a start whose profile cannot be made or applied is refused.
         crate::sandbox::daily::check_daily_start(&spec, &self.home, &self.id)
@@ -781,7 +787,8 @@ impl Launch {
         }
         let program = agent_program("codex", self.command.as_ref());
         let cmd = self.codex_seat_command(&program);
-        let ask = codex_ask(&cmd, &program, &self.cwd, self.home_lock)?;
+        let daily = (self.daily_sandbox.as_ref()).map(|spec| (spec, self.home.as_path()));
+        let ask = codex_ask(&cmd, &program, &self.cwd, self.home_lock, daily)?;
         ask.runs_hook()?;
         self.codex_asked = Some(ask);
         Ok(())
@@ -816,7 +823,13 @@ impl Launch {
             self.codex_read_only = Some(crate::codex_sandbox::read_only(&args, &self.cwd, config));
             self.codex_listed = Some(crate::codex_sandbox::listed(&args, &self.cwd, config));
             self.codex_hooks_clear = (self.start.args.is_empty() && self.approved_args.is_empty())
-                .then(|| codex_hooks_exclusive(&self.cwd, &self.project, config));
+                .then(|| {
+                    let seat = self
+                        .daily_sandbox
+                        .as_ref()
+                        .and_then(|s| s.codex_home.as_deref());
+                    codex_hooks_exclusive(&self.cwd, &self.project, config, seat)
+                });
         }
     }
 }
@@ -898,9 +911,9 @@ pub(super) fn reaches_skip(args: &[String]) -> bool {
 }
 /// Main's refusal of a Codex or ACP seat in Home, kept for a start whose Seatbelt check fails. The reason goes to the
 /// core's log only.
-fn home_refusal(why: String) -> String {
+pub(super) fn home_refusal(why: String) -> String {
     eprintln!("Home seat not started, its Seatbelt check failed: {why}");
-    "Home seats are Claude in v1 (the chief of staff's lock is for Claude seats)".into()
+    crate::sandbox::daily::HOME_REFUSAL.into()
 }
 /// A Home Codex seat runs at Accept edits or lower, so the arguments that ask Codex to approve for the person (Auto)
 /// go too: `--approve-for-me` and an `approvals_reviewer` override other than `user`.

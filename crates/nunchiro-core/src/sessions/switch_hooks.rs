@@ -37,20 +37,43 @@ pub(crate) fn switch_model_checked(
                         sessions.home.clone(),
                         e.meta.home_lock,
                         e.daily_sandbox.clone(),
+                        e.meta.id.clone(),
+                        e.meta.folders.clone(),
                     )
                 })
         }
         _ => None,
     };
     let mut read = None;
-    if let Some((cwd, project, config, settings, home, home_lock, daily)) = row {
+    if let Some((cwd, project, config, settings, home, home_lock, mut daily, id, folders)) = row {
         // The switch's resume rule: the folder it ran in, else the project's.
         let cwd = if cwd.is_dir() { cwd } else { project.clone() };
         let locked = home_lock || crate::home_lock::in_home(&home, &cwd);
         if locked {
-            crate::sandbox::daily::require_daily_seatbelt()?;
+            crate::sandbox::daily::require_daily_seatbelt().map_err(super::launch::home_refusal)?;
         }
-        let clear = codex_hooks_exclusive(&cwd, &project, config.as_deref());
+        // A confined seat's own Codex home is refreshed before its Codex is asked or restarted: the account's sign-in
+        // and config again, and nothing the seat planted (`prepare_seat_codex_home`). The spec is the one the restart
+        // uses (`restart_resumed`: grants read again, the account folder named again).
+        if let Some(spec) = daily.as_mut().filter(|spec| spec.codex_home.is_some()) {
+            let key = (spec.codex_home.as_deref())
+                .and_then(Path::file_name)
+                .and_then(|n| n.to_str())
+                .unwrap_or_default()
+                .to_string();
+            let source = crate::accounts::config_home(AgentKind::Codex, config.as_deref());
+            crate::sandbox::daily::prepare_seat_codex_home(&home, &key, source.as_deref())
+                .map_err(super::launch::home_refusal)?;
+            spec.granted_folders = super::launch::load_granted_folders(&home, &[id], &folders);
+            let again = (config.as_deref())
+                .map(|folder| {
+                    crate::accounts::folder_again(&home, crate::accounts::Agent::Codex, folder)
+                })
+                .transpose();
+            spec.account_dir = again.ok().flatten().map(|(folder, _)| folder);
+        }
+        let seat = daily.as_ref().and_then(|spec| spec.codex_home.as_deref());
+        let clear = codex_hooks_exclusive(&cwd, &project, config.as_deref(), seat);
         // What cannot be read here (an account or a command gone) is `restart_resumed`'s to refuse, in its own words.
         let agent = crate::accounts::Agent::Codex;
         let account = (config.as_deref())
@@ -73,7 +96,13 @@ pub(crate) fn switch_model_checked(
                 &cwd,
             );
             set_seat_codex_home(&mut cmd, daily.as_ref());
-            let ask = codex_ask(&cmd, &program, &cwd, locked)?;
+            let ask = codex_ask(
+                &cmd,
+                &program,
+                &cwd,
+                locked,
+                daily.as_ref().map(|s| (s, home.as_path())),
+            )?;
             ask.runs_hook()?;
             read = Some(((cwd, project, config, locked), clear, ask));
         }

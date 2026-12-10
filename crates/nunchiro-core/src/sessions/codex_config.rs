@@ -1,6 +1,12 @@
 //! Whether a Codex config holds only what Codex itself writes, so Nunchiro's hooks may be the only ones.
 use super::*;
-pub(super) fn codex_hooks_exclusive(cwd: &Path, project: &Path, config_dir: Option<&Path>) -> bool {
+/// `seat`: a confined Codex seat's own Codex home, which its Codex reads too.
+pub(super) fn codex_hooks_exclusive(
+    cwd: &Path,
+    project: &Path,
+    config_dir: Option<&Path>,
+    seat: Option<&Path>,
+) -> bool {
     #[cfg(test)]
     if let Some(answer) = IN_HOOKS_CHECK.take() {
         return answer(); // Q9 en-b-J7-2: a test answers without the owner's ~/.codex
@@ -17,6 +23,7 @@ pub(super) fn codex_hooks_exclusive(cwd: &Path, project: &Path, config_dir: Opti
             && (absent(dir.join("config.toml")) || codex_written_config(&dir.join("config.toml")))
     };
     clear(home)
+        && seat.is_none_or(|seat| clear(seat.to_path_buf()))
         && [cwd, project]
             .iter()
             .all(|path| path.ancestors().all(|parent| clear(parent.join(".codex"))))

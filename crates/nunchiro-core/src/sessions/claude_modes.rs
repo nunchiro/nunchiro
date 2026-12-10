@@ -753,10 +753,15 @@ impl Sessions {
             bypass_disabled,
         } = self.restart_permission(id, args, approved_args, account.as_ref(), &cwd)?;
         let home_lock = meta.home_lock || crate::home_lock::in_home(&self.home, &cwd);
+        // The same strip and permission as every Home Codex start (`Launch::prepare_daily_home_lock`): a row reloaded
+        // after a core restart has no permission kept, and a carried or approved argument must not decide.
         if meta.kind == AgentKind::Codex && home_lock {
-            super::launch::strip_codex_bypass_args(&mut args);
-            super::launch::strip_codex_bypass_args(&mut approved_args);
-            super::launch::strip_codex_bypass_args(&mut permission);
+            for args in [&mut args, &mut approved_args, &mut permission] {
+                crate::agent_permission::strip_codex_stated(args);
+                super::launch::strip_codex_bypass_args(args);
+                super::launch::strip_codex_auto_args(args);
+            }
+            permission = crate::agent_permission::home_codex_args();
         }
         let daily_sandbox = if home_lock && matches!(meta.kind, AgentKind::Codex | AgentKind::Acp) {
             let granted =
@@ -833,6 +838,7 @@ impl Sessions {
             grant_source_ids: vec![id.to_string()],
             inherited_folders: meta.folders.clone(),
             codex_seat_key: None, // the kept spec names the seat's Codex home
+            conversation_running: false,
             teammate: meta.teammate.clone(),
             ultracode: None,
             // v1b-11 merge: the same conversation keeps its start commit (spawn prefers the prior's too).
@@ -899,10 +905,13 @@ impl Sessions {
 /// the lock) rather than without its sandbox. The home-under-checkout case has no spec by design (`prepare_checkout_keys`).
 fn sandbox_kept(launch: &Launch, name: &str) -> Result<(), String> {
     if launch.home_lock && matches!(launch.start.kind, AgentKind::Codex | AgentKind::Acp) {
-        crate::sandbox::daily::require_daily_seatbelt()?;
-        if launch.daily_sandbox.is_none() {
+        let Some(spec) = &launch.daily_sandbox else {
             return Err("the Home seat lock is missing from this start".into());
-        }
+        };
+        // As every Home start: Seatbelt there, this restart's profile made and applied, else main's words.
+        crate::sandbox::daily::require_daily_seatbelt().map_err(super::launch::home_refusal)?;
+        crate::sandbox::daily::check_daily_start(spec, &launch.home, &launch.id)
+            .map_err(super::launch::home_refusal)?;
         return Ok(());
     }
     let canon = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());

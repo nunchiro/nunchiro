@@ -358,7 +358,7 @@ pub(crate) fn capped_choice(access: MachineAccess, stored: PermissionChoice) -> 
 /// way. Attached short forms (`-anever`, `-sdanger-full-access`), a profile (it may carry its own policy) and a config
 /// override that names a permission key at all, whatever its value: past the cap, `on-request` is no safer a value to
 /// let through than `never`.
-fn codex_capped_stated(user: &[String]) -> bool {
+pub(crate) fn codex_capped_stated(user: &[String]) -> bool {
     let attached = |a: &str, short: &str| a.len() > 2 && a.starts_with(short);
     codex_stated(user)
         || [
@@ -384,6 +384,63 @@ fn codex_capped_stated(user: &[String]) -> bool {
                         .is_some_and(names_permission_key)
             }
         })
+}
+/// A Home Codex seat's permission, whoever starts it: Codex's ask (`codex_args` for Ask and Accept edits). The reviewer
+/// is set by a quoted value, so a copied `config.toml` that picks an automatic reviewer never decides.
+pub(crate) fn home_codex_args() -> Vec<String> {
+    [
+        "-a",
+        "on-request",
+        "-s",
+        "workspace-write",
+        "-c",
+        r#"approvals_reviewer="user""#,
+    ]
+    .map(String::from)
+    .to_vec()
+}
+/// Takes out every argument `codex_capped_stated` reads as stating a permission, with the value of a flag that takes
+/// one, so a Home Codex seat's own permission (`home_codex_args`) is the only one. A `-c` override is read as Codex
+/// reads it (`names_codex_key`: dotted, quoted or escaped keys, inline tables), failing closed.
+pub(crate) fn strip_codex_stated(args: &mut Vec<String>) {
+    let with_value = [
+        "-a",
+        "--ask-for-approval",
+        "-s",
+        "--sandbox",
+        "-p",
+        "--profile",
+    ];
+    let mut out = Vec::with_capacity(args.len());
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        let next = args.get(i + 1);
+        let skip = if matches!(a, "-c" | "--config") {
+            match next {
+                Some(kv) if names_permission_key(kv) => 2,
+                Some(kv) => {
+                    out.extend([args[i].clone(), kv.clone()]);
+                    i += 2;
+                    continue;
+                }
+                None => 1,
+            }
+        } else if with_value.contains(&a) {
+            2
+        } else if codex_capped_stated(std::slice::from_ref(&args[i])) {
+            1
+        } else {
+            0
+        };
+        if skip == 0 {
+            out.push(args[i].clone());
+            i += 1;
+        } else {
+            i += skip;
+        }
+    }
+    *args = out;
 }
 /// Config keys that set approvals, the sandbox or its reach, or pick a profile that may set them.
 pub(crate) const CODEX_PERMISSION_KEYS: [&str; 8] = [

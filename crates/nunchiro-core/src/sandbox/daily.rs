@@ -499,10 +499,38 @@ pub fn prepare_seat_codex_home(
         .ok_or_else(|| format!("daily sandbox Codex seat id {key:?} is not valid"))?;
     reject_symlink_path(&dir, Some(home), "codex seat home")?;
     ensure_private_chain(home, &dir)?;
+    scrub_seat_home(&dir)?;
     for name in SEAT_COPIED_FILES {
+        if fs::symlink_metadata(dir.join(name)).is_ok_and(|m| m.is_dir()) {
+            return Err(format!("daily sandbox Codex seat {name} is a folder"));
+        }
         copy_private_file(source.map(|s| s.join(name)).as_deref(), &dir.join(name))?;
     }
     Ok(dir)
+}
+
+/// What a seat may have planted in its own Codex home for its next start: hooks and plugins (Codex would run them), and
+/// any link at the top level (Codex opens its state files there read-write). Each goes as itself, never followed.
+fn scrub_seat_home(dir: &Path) -> Result<(), String> {
+    let entries = fs::read_dir(dir)
+        .map_err(|e| format!("daily sandbox cannot read {}: {e}", dir.display()))?;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        let planted = name == "hooks.json" || name == "plugins" || kind.is_symlink();
+        if !planted {
+            continue;
+        }
+        let gone = if kind.is_dir() {
+            fs::remove_dir_all(entry.path())
+        } else {
+            fs::remove_file(entry.path())
+        };
+        gone.map_err(|e| format!("daily sandbox cannot read {}: {e}", entry.path().display()))?;
+    }
+    Ok(())
 }
 
 /// Copies `src` to `dst` as a `0o600` file through a new temporary file and a rename, so a symlink planted at `dst` is
@@ -591,6 +619,31 @@ pub fn wrap_daily_argv(
         let _ = (spec, profile_path, argv);
         Err(SEATBELT_UNAVAILABLE_ERR.into())
     }
+}
+
+/// The words a Codex or ACP Home start is refused with when its Seatbelt check or the seat's own Codex home fails (the
+/// words main used for these seats). The reason goes to the core's log.
+pub const HOME_REFUSAL: &str =
+    "Home seats are Claude in v1 (the chief of staff's lock is for Claude seats)";
+
+/// The Seatbelt policy and profile path a confined Codex seat's start check (`codex app-server`) runs under: the seat's
+/// own profile, at `daily-ask-<seat key>.sb`, so the question never runs unconfined on the seat's writable Codex home.
+pub fn ask_profile(spec: &DailyLock, home: &Path) -> Result<(String, PathBuf), String> {
+    require_daily_seatbelt()?;
+    let key = (spec.codex_home.as_deref())
+        .and_then(Path::file_name)
+        .and_then(|n| n.to_str())
+        .ok_or("daily sandbox Codex seat has no own Codex home")?;
+    spec.ensure_workspace()?;
+    let policy = daily_lock_policy(spec)?;
+    Ok((policy, profile_path(home, &format!("ask-{key}"))))
+}
+
+/// `program` run under the Seatbelt profile at `profile` (written by the caller).
+pub fn sandboxed_command(profile: &Path, program: &str) -> Command {
+    let mut cmd = crate::process::command(super::readonly::SANDBOX_EXEC);
+    cmd.arg("-f").arg(profile).arg("--").arg(program);
+    cmd
 }
 
 /// The check a Codex or ACP Home start passes before it may run: Seatbelt is there, this start's profile can be made,

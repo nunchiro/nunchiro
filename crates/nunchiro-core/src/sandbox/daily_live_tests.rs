@@ -330,6 +330,7 @@ fn confined_codex_seat_cannot_write_shared_codex_home() {
 #[test]
 fn live_real_codex_starts_under_generated_daily_profile() {
     if !super::super::seatbelt_available() {
+        eprintln!("skipped: no Seatbelt on this host");
         return;
     }
     let path = std::env::var_os("PATH").unwrap_or_default();

@@ -806,6 +806,9 @@ pub struct CodexAsk {
     pub(crate) cwd: std::path::PathBuf,
     pub(crate) env: std::collections::BTreeMap<String, String>,
     pub(crate) command: String,
+    /// A confined Codex seat's Seatbelt policy and the profile path the question runs under
+    /// (`sandbox::daily::ask_profile`): its Codex home is the seat's own, which the seat can write.
+    pub(crate) sandbox: Option<(String, std::path::PathBuf)>,
 }
 
 impl CodexAsk {
@@ -825,9 +828,29 @@ impl CodexAsk {
             self.program.contains('/'),
             "a unit test asked the real codex"
         );
+        // A confined seat's Codex is asked under the seat's own profile, never unconfined on the home the seat writes
+        // (links planted there would be followed). No profile, no question: the start is refused.
+        if let Some((policy, profile)) = &self.sandbox {
+            crate::sandbox::daily::write_profile_file(profile, policy).map_err(|e| {
+                eprintln!("Home seat not started, its start check could not be confined: {e}");
+                crate::sandbox::daily::HOME_REFUSAL.to_string()
+            })?;
+        }
+        let asked = self.ask_hooks();
+        if let Some((_, profile)) = &self.sandbox {
+            let _ = std::fs::remove_file(profile);
+        }
+        asked
+    }
+    fn ask_hooks(&self) -> Result<(), String> {
         let until = std::time::Instant::now() + CODEX_ASK_DEADLINE;
         let ask = |method: &str, params: Value| {
-            let mut codex = crate::process::command(&self.program);
+            let mut codex = match &self.sandbox {
+                Some((_, profile)) => {
+                    crate::sandbox::daily::sandboxed_command(profile, &self.program)
+                }
+                None => crate::process::command(&self.program),
+            };
             codex
                 .env_clear()
                 .envs(&self.env)
@@ -1236,6 +1259,7 @@ mod tests {
             cwd: dir.clone(),
             env: Default::default(),
             command: "/opt/n/nunchiro hook outward --codex".into(),
+            sandbox: None,
         };
         (ask, dir)
     }

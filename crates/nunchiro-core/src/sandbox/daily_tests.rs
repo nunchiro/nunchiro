@@ -752,3 +752,38 @@ fn per_seat_codex_home_copies_auth_json_0600_without_following_symlinks() {
     assert!(bare.is_dir() && fs::read_dir(&bare).unwrap().next().is_none());
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn codex_seat_reads_no_shared_codex_home() {
+    let base =
+        std::env::temp_dir().join(format!("ns-seat-reads-{}", crate::store::new_id().unwrap()));
+    let home = base.join("nunchiro");
+    let user = base.join("user");
+    let acct = home.join("accounts/codex/acct-1");
+    let core_codex = base.join("core-codex");
+    for dir in [&acct, &user.join(".codex"), &core_codex] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let mut spec = DailyLock::for_home(&home, AgentKind::Codex, None, Some(&acct), vec![]);
+    spec.user_home = Some(user.clone());
+    spec.shared_codex_home = Some(core_codex.clone());
+    spec.codex_home = Some(prepare_seat_codex_home(&home, "seat-1", Some(&acct)).unwrap());
+    let policy = daily_lock_policy(&spec).unwrap();
+    let lines: Vec<&str> = policy.lines().collect();
+    let last = |needle: &str, rule: &str| {
+        lines
+            .iter()
+            .rposition(|l| l.starts_with(rule) && l.contains(needle))
+    };
+    let acct_text = acct.display().to_string();
+    let allowed = last(&acct_text, "(allow file-read*").unwrap_or(0);
+    for shared in [user.join(".codex"), core_codex, acct] {
+        let shared = shared.display().to_string();
+        let denied = last(&shared, "(deny file-read*");
+        assert!(
+            denied.is_some_and(|d| d > allowed),
+            "{shared} stays readable:\n{policy}"
+        );
+    }
+    let _ = fs::remove_dir_all(&base);
+}

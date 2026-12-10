@@ -364,14 +364,22 @@ fn render_tail_denies(
             sbpl_literal(&u.join(".claude.json"))?
         ));
     }
+    let mut shared_reads = Vec::new();
     for shared in shared_codex_homes(spec, homes, user_homes)? {
         explicit_denies.push(format!("(subpath {})", sbpl_literal(&shared)?));
+        shared_reads.push(format!("(subpath {})", sbpl_literal(&shared)?));
     }
     if !explicit_denies.is_empty() {
         out.push_str(&format!(
             "(deny file-write* {})\n",
             explicit_denies.join(" ")
         ));
+    }
+    // A Codex seat on its own Codex home reads no shared one either (`~/.codex`, the core's `CODEX_HOME`, the account
+    // folder): its sign-in is the seat's copy. After the account folder's read allow, so it wins.
+    if spec.agent_kind == AgentKind::Codex && spec.codex_home.is_some() && !shared_reads.is_empty()
+    {
+        out.push_str(&format!("(deny file-read* {})\n", shared_reads.join(" ")));
     }
     Ok(out)
 }

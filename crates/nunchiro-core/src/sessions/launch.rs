@@ -556,14 +556,19 @@ impl Launch {
         &mut self,
         limits: crate::agent_permission::ClaudeLimits,
     ) -> Result<(), String> {
-        crate::sandbox::daily::require_daily_seatbelt()?;
+        crate::sandbox::daily::require_daily_seatbelt().map_err(home_refusal)?;
         if self.start.kind == AgentKind::Codex {
             if self.owner || self.machine.is_some() {
                 self.apply_permission(limits)?;
             }
-            strip_codex_bypass_args(&mut self.permission);
-            strip_codex_bypass_args(&mut self.approved_args);
-            strip_codex_bypass_args(&mut self.start.args);
+            for args in [
+                &mut self.permission,
+                &mut self.approved_args,
+                &mut self.start.args,
+            ] {
+                strip_codex_bypass_args(args);
+                strip_codex_auto_args(args);
+            }
             if self.ran_mode.as_deref() == Some("skip") {
                 self.ran_mode = None;
             }
@@ -594,8 +599,9 @@ impl Launch {
                 source.as_deref(),
             )?);
         }
-        // Validate policy up-front off the registry lock so invalid specs fail closed before spawn.
-        let _ = crate::sandbox::daily::daily_lock_policy(&spec)?;
+        // Fail closed off the registry lock: a start whose profile cannot be made or applied is refused.
+        crate::sandbox::daily::check_daily_start(&spec, &self.home, &self.id)
+            .map_err(home_refusal)?;
         self.daily_sandbox = Some(spec);
         Ok(())
     }
@@ -664,7 +670,13 @@ impl Launch {
         {
             self.approved_args = command.args().to_vec();
         }
-        let choice = crate::agent_permission::stored_choice(stored, agent);
+        let mut choice = crate::agent_permission::stored_choice(stored, agent);
+        // A Codex Home seat runs at Accept edits or lower: a stored Full access, Auto or Codex's own setting comes
+        // down to it; Ask stays Ask.
+        if self.home_lock && self.start.kind == AgentKind::Codex {
+            let cap = crate::machines::MachineAccess::AutoAcceptEdits;
+            choice = crate::agent_permission::capped_choice(cap, choice);
+        }
         let user = [&self.approved_args[..], &self.start.args[..]].concat();
         if let Some(access) = self.capped() {
             self.permission = crate::agent_permission::capped_args(
@@ -883,6 +895,40 @@ pub(super) fn reaches_skip(args: &[String]) -> bool {
             || a == "--permission-mode=bypassPermissions"
             || a == "--permission-mode" && args.get(i + 1).is_some_and(|m| m == "bypassPermissions")
     })
+}
+/// Main's refusal of a Codex or ACP seat in Home, kept for a start whose Seatbelt check fails. The reason goes to the
+/// core's log only.
+fn home_refusal(why: String) -> String {
+    eprintln!("Home seat not started, its Seatbelt check failed: {why}");
+    "Home seats are Claude in v1 (the chief of staff's lock is for Claude seats)".into()
+}
+/// A Home Codex seat runs at Accept edits or lower, so the arguments that ask Codex to approve for the person (Auto)
+/// go too: `--approve-for-me` and an `approvals_reviewer` override other than `user`.
+pub(super) fn strip_codex_auto_args(args: &mut Vec<String>) {
+    let auto = |kv: &str| {
+        kv.split_once('=').is_some_and(|(k, v)| {
+            k.trim() == "approvals_reviewer" && v.trim().trim_matches(['"', '\'']) != "user"
+        })
+    };
+    let mut out = Vec::with_capacity(args.len());
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        let next = args.get(i + 1).map(String::as_str);
+        let inline = a.strip_prefix("--config=").or_else(|| {
+            a.strip_prefix("-c")
+                .map(|v| v.strip_prefix('=').unwrap_or(v))
+        });
+        if a == "--approve-for-me" || inline.is_some_and(auto) {
+            i += 1;
+        } else if matches!(a, "-c" | "--config") && next.is_some_and(auto) {
+            i += 2;
+        } else {
+            out.push(args[i].clone());
+            i += 1;
+        }
+    }
+    *args = out;
 }
 /// Strips every Codex bypass/full-access argument spelling matching `reaches_codex_bypass`
 /// so a Home Codex seat never disables approvals or its sandbox via stored, approved, or typed flags.

@@ -124,13 +124,7 @@ impl Sessions {
                     entry.meta.model.clone(),
                     entry.meta.effort.clone(),
                 );
-                let auto_allow = self
-                    .settings
-                    .permission_answers
-                    .get(&entry.meta.project)
-                    .copied()
-                    .unwrap_or(false)
-                    && !crate::home_lock::in_home(&self.home, &entry.meta.project);
+                let auto_allow = acp_answers_permissions(&self.settings, &self.home, &entry.meta);
                 let state = match acp.pump(&mut entry.meta, &mut self.queue, auto_allow)? {
                     Ok(true) => {
                         if acp.handshaken() && self.acp_loading.contains_key(&entry.meta.id) {
@@ -532,4 +526,16 @@ pub(super) fn answer_marker(path: &Path, code: &str) -> std::io::Result<()> {
     }
     file.set_len(0)?;
     file.write_all(format!("seen {code}\n").as_bytes())
+}
+
+/// The owner's permission answers (`permission_answers`) for an ACP seat's project: off in the Home folder and for a
+/// locked seat, which runs at Accept edits or lower.
+pub(super) fn acp_answers_permissions(settings: &Settings, home: &Path, meta: &Session) -> bool {
+    settings
+        .permission_answers
+        .get(&meta.project)
+        .copied()
+        .unwrap_or(false)
+        && !meta.home_lock
+        && !crate::home_lock::in_home(home, &meta.project)
 }

@@ -359,3 +359,78 @@ fn acp_daily_state_env_sets_xdg_state_and_cache_under_agent_state() {
     );
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn acp_home_seat_stays_seatbelt_confined() {
+    if !crate::sandbox::seatbelt_available() {
+        eprintln!("skipped: no Seatbelt on this host");
+        return;
+    }
+    let id = crate::store::new_id().unwrap();
+    let base = std::fs::canonicalize("/tmp")
+        .unwrap()
+        .join(format!("ns-acp-home-{}", &id[..8]));
+    let home = base.join("nunchiro");
+    let user = base.join("fake-user");
+    std::fs::create_dir_all(user.join(".codex")).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(user.join(".codex/auth.json"), "{\"tokens\":2}").unwrap();
+    let mut spec = crate::sandbox::DailyLock::for_home(
+        &home,
+        crate::api::AgentKind::Acp,
+        Some("opencode"),
+        None,
+        vec![],
+    );
+    spec.user_home = Some(user.clone());
+    let codex_seat =
+        crate::sandbox::daily::prepare_seat_codex_home(&home, "codex-seat", None).unwrap();
+    std::fs::write(codex_seat.join("auth.json"), "{\"tokens\":1}").unwrap();
+    let profile = crate::sandbox::daily::profile_path(&home, "acp-home-1");
+    let run = |script: String| {
+        let mut env = vec![
+            ("PATH".to_string(), "/usr/bin:/bin".to_string()),
+            ("SSH_AUTH_SOCK".to_string(), "/tmp/agent.sock".to_string()),
+        ];
+        let (mut cmd, policy) = prepare_spawn_command(
+            "/bin/sh",
+            &["-c".into(), script],
+            &mut env,
+            None,
+            Some((&spec, &profile)),
+        )
+        .unwrap();
+        assert!(policy.is_some_and(|p| p.contains("(deny file-write*)")));
+        assert_eq!(cmd.get_program(), "/usr/bin/sandbox-exec");
+        assert!(!env.iter().any(|(k, _)| k == "SSH_AUTH_SOCK"));
+        cmd.env_clear()
+            .envs(env)
+            .current_dir(&spec.workspace)
+            .output()
+            .unwrap()
+    };
+    let ok = run(format!(
+        "echo ok > '{}'",
+        spec.workspace.join("note.txt").display()
+    ));
+    assert!(
+        ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    for script in [
+        format!("echo bad > '{}'", home.join("settings.json").display()),
+        format!("echo bad > '{}'", user.join(".codex/config.toml").display()),
+        format!("echo bad > '{}'", base.join("outside.txt").display()),
+        format!("cat '{}'", codex_seat.join("auth.json").display()),
+        format!("cat '{}'", user.join(".codex/auth.json").display()),
+    ] {
+        let out = run(script.clone());
+        assert!(
+            !out.status.success(),
+            "an ACP Home seat must be refused: {script}"
+        );
+    }
+    assert!(!home.join("settings.json").exists() && !base.join("outside.txt").exists());
+    let _ = std::fs::remove_dir_all(&base);
+}

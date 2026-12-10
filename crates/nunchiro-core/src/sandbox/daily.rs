@@ -569,6 +569,23 @@ pub fn wrap_daily_argv(
     }
 }
 
+/// The check a Codex or ACP Home start passes before it may run: Seatbelt is there, this start's profile can be made,
+/// and the wrap puts `sandbox-exec` with that profile in front of the agent. Writes the start's profile, as the spawn
+/// does again; a start that does not go ahead removes it (`remove_daily_profile`).
+pub fn check_daily_start(spec: &DailyLock, home: &Path, id: &str) -> Result<(), String> {
+    let profile = profile_path(home, id);
+    let mut argv = vec![OsString::from("agent")];
+    wrap_daily_argv(spec, &profile, &mut argv)?;
+    let wrapped = argv.len() == 5
+        && argv[0] == super::readonly::SANDBOX_EXEC
+        && argv[2] == profile.as_os_str()
+        && profile.is_file();
+    if !wrapped {
+        return Err("daily sandbox wrap was not applied".into());
+    }
+    Ok(())
+}
+
 /// Fail-closed wrapper for `std::process::Command`.
 pub fn wrap_daily_command(
     spec: &DailyLock,

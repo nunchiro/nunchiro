@@ -826,3 +826,46 @@ fn startup_sweep_leaves_daily_agent_state_alone_and_walks_no_link() {
     );
     let _ = fs::remove_dir_all(&root);
 }
+
+/// A seat home's refresh may run under the session registry lock (a model switch), and the seat decides how much it
+/// planted: the refresh only moves it into a core-only folder in `codex-seats`, deleted later off the lock or by the
+/// next startup sweep, which never takes that folder for a seat home.
+#[test]
+fn seat_home_refresh_moves_planted_files_aside_and_deletes_nothing() {
+    let root = scratch("seattrash");
+    let home = root.join("home");
+    let dir = prepare_seat_codex_home(&home, "seat-1", None).unwrap();
+    fs::create_dir_all(dir.join("plugins/deep")).unwrap();
+    fs::write(dir.join("plugins/deep/x"), "planted").unwrap();
+    fs::write(dir.join("hooks.json"), "{}").unwrap();
+    prepare_seat_codex_home(&home, "seat-1", None).unwrap();
+    assert!(!dir.join("plugins").exists() && !dir.join("hooks.json").exists());
+    let trash = |home: &Path| -> Vec<PathBuf> {
+        let seats = home.join("codex-seats");
+        let names = fs::read_dir(seats).unwrap().flatten();
+        let names = names.filter(|e| e.file_name().to_string_lossy().starts_with(".trash-"));
+        names.map(|e| e.path()).collect()
+    };
+    let moved = trash(&home);
+    assert_eq!(moved.len(), 1, "the planted files were deleted in place");
+    assert_eq!(
+        fs::read_to_string(moved[0].join("plugins/deep/x")).unwrap(),
+        "planted"
+    );
+    assert!(moved[0].join("hooks.json").is_file());
+    sweep_seat_codex_homes(&home, |_| true);
+    assert!(trash(&home).is_empty(), "a leftover trash folder stayed");
+    assert!(dir.is_dir(), "the sweep removed a kept seat home");
+    // Off the lock, the seat's own trash is deleted; another seat's stays.
+    let other = prepare_seat_codex_home(&home, "seat-10", None).unwrap();
+    fs::write(dir.join("hooks.json"), "{}").unwrap();
+    fs::write(other.join("hooks.json"), "{}").unwrap();
+    prepare_seat_codex_home(&home, "seat-1", None).unwrap();
+    prepare_seat_codex_home(&home, "seat-10", None).unwrap();
+    assert_eq!(trash(&home).len(), 2);
+    empty_seat_trash(&home, "seat-1");
+    let left = trash(&home);
+    assert_eq!(left.len(), 1);
+    assert!(left[0].join("hooks.json").is_file() && left[0].to_string_lossy().contains("seat-10."));
+    let _ = fs::remove_dir_all(&root);
+}

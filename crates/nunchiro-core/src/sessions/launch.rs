@@ -610,10 +610,10 @@ impl Launch {
             let made = crate::sandbox::daily::seat_codex_home(&self.home, key)
                 .is_some_and(|dir| fs::symlink_metadata(dir).is_err());
             let source = crate::accounts::config_home(AgentKind::Codex, account_dir);
-            spec.codex_home = Some(
-                crate::sandbox::daily::prepare_seat_codex_home(&self.home, key, source.as_deref())
-                    .map_err(home_refusal)?,
-            );
+            let made_home =
+                crate::sandbox::daily::prepare_seat_codex_home(&self.home, key, source.as_deref());
+            crate::sandbox::daily::empty_seat_trash(&self.home, key); // off the registry lock
+            spec.codex_home = Some(made_home.map_err(home_refusal)?);
             self.seat_home_made = made.then(|| key.to_string());
         }
         // Fail closed off the registry lock: a start whose profile cannot be made or applied is refused.

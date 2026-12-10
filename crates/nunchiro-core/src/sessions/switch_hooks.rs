@@ -45,6 +45,7 @@ pub(crate) fn switch_model_checked(
         _ => None,
     };
     let mut read = None;
+    let mut seat_trash = None;
     if let Some((cwd, project, config, settings, home, home_lock, mut daily, id, folders)) = row {
         // The switch's resume rule: the folder it ran in, else the project's.
         let cwd = if cwd.is_dir() { cwd } else { project.clone() };
@@ -62,8 +63,11 @@ pub(crate) fn switch_model_checked(
                 .unwrap_or_default()
                 .to_string();
             let source = crate::accounts::config_home(AgentKind::Codex, config.as_deref());
-            crate::sandbox::daily::prepare_seat_codex_home(&home, &key, source.as_deref())
-                .map_err(super::launch::home_refusal)?;
+            let made =
+                crate::sandbox::daily::prepare_seat_codex_home(&home, &key, source.as_deref());
+            crate::sandbox::daily::empty_seat_trash(&home, &key);
+            made.map_err(super::launch::home_refusal)?;
+            seat_trash = Some((home.clone(), key));
             spec.granted_folders = super::launch::load_granted_folders(&home, &[id], &folders);
             let again = (config.as_deref())
                 .map(|folder| {
@@ -112,5 +116,10 @@ pub(crate) fn switch_model_checked(
     sessions.switch_hooks = read;
     let reply = sessions.handle(request);
     sessions.switch_hooks = None;
+    drop(sessions);
+    // The restart refreshed the seat home again under the lock (`finish_restart`), only moving what the seat planted.
+    if let Some((home, key)) = seat_trash {
+        crate::sandbox::daily::empty_seat_trash(&home, &key);
+    }
     reply
 }

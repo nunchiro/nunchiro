@@ -476,11 +476,37 @@ pub fn sweep_seat_codex_homes(home: &Path, keep: impl Fn(&str) -> bool) {
     }
     for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
         let name = entry.file_name();
-        if name.to_str().is_some_and(&keep) {
+        // A leftover trash folder (`scrub_seat_home`) is never a seat home, whatever `keep` says.
+        let trash = name.to_str().is_some_and(|n| n.starts_with(SEAT_TRASH));
+        if !trash && name.to_str().is_some_and(&keep) {
             continue;
         }
         if let Err(e) = remove_entry(&entry.path()) {
             eprintln!("Codex seat home {name:?} not removed: {e}");
+        }
+    }
+}
+
+/// The start of the name of a folder in `codex-seats` that holds what was moved out of a seat home.
+const SEAT_TRASH: &str = ".trash-";
+
+/// Deletes what `prepare_seat_codex_home` moved out of seat `key`'s home. Never under the session registry lock: the
+/// seat decided how much it planted. No seat writes `codex-seats`, so removing by path reaches only what was moved.
+pub fn empty_seat_trash(home: &Path, key: &str) {
+    let dir = codex_seats_dir(home);
+    if reject_symlink_path(&dir, Some(home), "codex seat homes").is_err() {
+        return;
+    }
+    // Ids hold no dot, so this prefix names only this seat's trash.
+    let prefix = format!("{SEAT_TRASH}{key}.");
+    for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+        if entry
+            .file_name()
+            .to_str()
+            .is_some_and(|n| n.starts_with(&prefix))
+            && let Err(e) = remove_entry(&entry.path())
+        {
+            eprintln!("Codex seat trash {:?} not removed: {e}", entry.file_name());
         }
     }
 }
@@ -521,7 +547,7 @@ pub fn prepare_seat_codex_home(
         .ok_or_else(|| format!("daily sandbox Codex seat id {key:?} is not valid"))?;
     reject_symlink_path(&dir, Some(home), "codex seat home")?;
     ensure_private_chain(home, &dir)?;
-    scrub_seat_home(&dir)?;
+    scrub_seat_home(home, key, &dir)?;
     for name in SEAT_COPIED_FILES {
         if fs::symlink_metadata(dir.join(name)).is_ok_and(|m| m.is_dir()) {
             return Err(format!("daily sandbox Codex seat {name} is a folder"));
@@ -532,8 +558,11 @@ pub fn prepare_seat_codex_home(
 }
 
 /// What a seat may have planted in its own Codex home for its next start: hooks and plugins (Codex would run them), and
-/// any link at the top level (Codex opens its state files there read-write). Each goes as itself, never followed.
-fn scrub_seat_home(dir: &Path) -> Result<(), String> {
+/// any link at the top level (Codex opens its state files there read-write). Each is moved as itself (a link as a
+/// link) into a new core-only `.trash-<key>.<n>` folder in `codex-seats`, never deleted here: a model switch refreshes
+/// under the session registry lock, and the seat decides how much it planted. `empty_seat_trash` deletes it later.
+fn scrub_seat_home(home: &Path, key: &str, dir: &Path) -> Result<(), String> {
+    let mut trash = None;
     let entries = fs::read_dir(dir)
         .map_err(|e| format!("daily sandbox cannot read {}: {e}", dir.display()))?;
     for entry in entries.flatten() {
@@ -545,14 +574,28 @@ fn scrub_seat_home(dir: &Path) -> Result<(), String> {
         if !planted {
             continue;
         }
-        let gone = if kind.is_dir() {
-            fs::remove_dir_all(entry.path())
-        } else {
-            fs::remove_file(entry.path())
+        let into = match &trash {
+            Some(into) => into,
+            None => trash.insert(new_seat_trash(home, key)?),
         };
-        gone.map_err(|e| format!("daily sandbox cannot read {}: {e}", entry.path().display()))?;
+        fs::rename(entry.path(), into.join(&name))
+            .map_err(|e| format!("daily sandbox cannot read {}: {e}", entry.path().display()))?;
     }
     Ok(())
+}
+
+/// A new, empty `.trash-<key>.<n>` folder in `codex-seats` (owner only).
+fn new_seat_trash(home: &Path, key: &str) -> Result<PathBuf, String> {
+    use std::os::unix::fs::DirBuilderExt;
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = format!("{SEAT_TRASH}{key}.{}-{n}", std::process::id());
+    let trash = codex_seats_dir(home).join(name);
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&trash)
+        .map_err(|e| format!("daily sandbox cannot read {}: {e}", trash.display()))?;
+    Ok(trash)
 }
 
 /// Copies `src` to `dst` as a `0o600` file through a new temporary file and a rename, so a symlink planted at `dst` is

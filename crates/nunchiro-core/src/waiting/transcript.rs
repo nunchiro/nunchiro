@@ -359,10 +359,9 @@ pub fn locate(session: &Session) -> Option<PathBuf> {
                             .file_name()
                             .to_str()
                             .is_some_and(|n| n.ends_with(&format!("{id}.jsonl")))
+                        && rollout_names(fs::File::open(entry.path()).ok()?, id, &session.cwd)?
                     {
-                        if rollout_names(fs::File::open(entry.path()).ok()?, id, &session.cwd)? {
-                            found.push(entry.path());
-                        }
+                        found.push(entry.path());
                     }
                 }
             }

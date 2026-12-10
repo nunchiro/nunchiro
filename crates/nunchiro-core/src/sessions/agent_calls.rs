@@ -430,13 +430,11 @@ impl Sessions {
                     .is_some_and(|c| c.meta.owned_from.iter().any(|r| r == p))
         })
     }
-    /// v1a-23: the verified-yes option of the project the target session runs in (a linked git worktree with no entry
-    /// of its own reads its repository's, as the refresh pass does).
+    /// v1a-23: whether an agent may answer the cards of the project the target session runs in.
     fn answers_on(&self, session: &str) -> bool {
-        self.entries.get(session).is_some_and(|e| {
-            let answers = &self.settings.permission_answers;
-            super::linked_worktree::project_answers(answers, &self.home, &e.meta.project)
-        })
+        self.entries
+            .get(session)
+            .is_some_and(|e| self.settings.agent_answers_on(&self.home, &e.meta.project))
     }
     /// v1a-23: the two human actions asked by a session caller become one waiting item for the owner (one per
     /// subject or project; a repeat returns the same item). `None` for every other request.
@@ -545,11 +543,7 @@ impl Sessions {
             crate::grants::check_answer(
                 &decision,
                 answer,
-                self.settings
-                    .permission_answers
-                    .get(&caller.project)
-                    .copied()
-                    .unwrap_or(false),
+                self.settings.agent_answers_on(&self.home, &caller.project),
             )?;
             decision.session_id
         } else {
@@ -1038,12 +1032,7 @@ impl Sessions {
                 // (`remote_policy` puts it on `caller.project`), never only this machine's own setting.
                 let enabled = self.answers_on(id)
                     && (!self.grants.remote.contains(&caller.id)
-                        || self
-                            .settings
-                            .permission_answers
-                            .get(&caller.project)
-                            .copied()
-                            .unwrap_or(false));
+                        || self.settings.agent_answers_on(&self.home, &caller.project));
                 return self.agent_keys(&caller.id, id, keys.clone(), enabled);
             }
             Request::Answer {

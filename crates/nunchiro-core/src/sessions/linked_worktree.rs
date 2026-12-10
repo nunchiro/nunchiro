@@ -1,6 +1,10 @@
-//! The verified-yes switch (`permission_answers`) a session reads. A session started in a linked git worktree
-//! (`git worktree add`, anywhere on disk) runs under the worktree's own path; with no entry of its own it reads its
-//! repository's. Nunchiro's own worktrees already run under their repository's project, so their lookup is unchanged.
+//! The two per-project switches a session's project reads: `agent_answers` (a lead or agent may answer the project's
+//! cards) and `permission_answers` (the core auto-allows an ACP agent's permission asks). Settings written before the
+//! split hold only `permission_answers`, so a project with no `agent_answers` entry reads it for both meanings.
+//!
+//! A session started in a linked git worktree (`git worktree add`, anywhere on disk) runs under the worktree's own
+//! path; with no entry of its own it reads its repository's. Nunchiro's own worktrees already run under their
+//! repository's project, so their lookup is unchanged.
 //!
 //! The linkage is checked the way git records it, from files only: this runs on every refresh pass for every ACP seat,
 //! so no git subprocess and no cache (a handful of small reads, and only for a project with no entry of its own). The
@@ -17,25 +21,39 @@ use std::{
 /// The longest `.git`, `gitdir` or `commondir` file read; git writes one path and a newline.
 const LINK_MAX: u64 = 4096;
 
+/// Maps read in order: the first that holds an entry for a folder decides it.
+type Layers<'a> = [&'a BTreeMap<PathBuf, bool>];
+
+impl crate::sessions::Settings {
+    /// A lead or agent may answer this project's cards (allow once, keys to its seats).
+    pub(in crate::sessions) fn agent_answers_on(&self, home: &Path, project: &Path) -> bool {
+        project_answers(
+            &[&self.agent_answers, &self.permission_answers],
+            home,
+            project,
+        )
+    }
+    /// The core auto-allows an ACP agent's permission asks in this project. Its caller adds the Home check.
+    pub(in crate::sessions) fn acp_auto_on(&self, home: &Path, project: &Path) -> bool {
+        project_answers(&[&self.permission_answers], home, project)
+    }
+}
+
 /// The switch for a session in `project`: its own entry when it has one (an explicit off included), else its verified
 /// parent repository's, else off.
-pub(super) fn project_answers(
-    answers: &BTreeMap<PathBuf, bool>,
-    home: &Path,
-    project: &Path,
-) -> bool {
+fn project_answers(layers: &Layers, home: &Path, project: &Path) -> bool {
     let user_home = std::env::var_os("HOME").map(PathBuf::from);
-    answers_with(answers, home, user_home.as_deref(), project)
+    answers_with(layers, home, user_home.as_deref(), project)
 }
 
 /// `project_answers` with the user's home folder given (tests pass their own).
 pub(super) fn answers_with(
-    answers: &BTreeMap<PathBuf, bool>,
+    layers: &Layers,
     home: &Path,
     user_home: Option<&Path>,
     project: &Path,
 ) -> bool {
-    if let Some(on) = answers.get(project) {
+    if let Some(on) = layers.iter().find_map(|answers| answers.get(project)) {
         return *on;
     }
     // An unknown user home cannot be told apart from the worktree or its parent.
@@ -52,15 +70,17 @@ pub(super) fn answers_with(
     {
         return false;
     }
-    if let Some(on) = answers.get(&parent) {
+    if let Some(on) = layers.iter().find_map(|answers| answers.get(&parent)) {
         return *on;
     }
     // A key that spells the same folder another way (through a symlink) names it too; spellings that disagree are off.
-    let mut same = answers
-        .iter()
-        .filter(|(key, _)| fs::canonicalize(key).is_ok_and(|k| k == parent))
-        .map(|(_, on)| *on);
-    same.next().is_some_and(|first| first && same.all(|on| on))
+    layers.iter().find_map(|answers| {
+        let mut same = answers
+            .iter()
+            .filter(|(key, _)| fs::canonicalize(key).is_ok_and(|k| k == parent))
+            .map(|(_, on)| *on);
+        same.next().map(|first| first && same.all(|on| on))
+    }) == Some(true)
 }
 
 /// The canonical worktree and the canonical main checkout it is linked from, when `project` is a linked worktree whose

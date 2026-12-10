@@ -218,7 +218,7 @@ fn setup_approval_dropped(home: &Path, from: &Path) -> Result<(), String> {
 }
 
 /// settings.json with the project's own values under the new path: its setup scripts and shared files. Its
-/// verified-yes switch (`permission_answers`) is dropped, not moved. None when it holds none of them.
+/// verified-yes switches (`permission_answers`, `agent_answers`) are dropped, not moved. None when it holds none of them.
 fn settings_located(home: &Path, from: &Path, to: &Path) -> Result<Option<Settings>, String> {
     let (Some(from), Some(to)) = (from.to_str(), to.to_str()) else {
         return Ok(None);
@@ -230,6 +230,7 @@ fn settings_located(home: &Path, from: &Path, to: &Path) -> Result<Option<Settin
         ("/features/worktree.scripts", true),
         ("/features/worktree.shared", true),
         ("/permission_answers", false),
+        ("/agent_answers", false),
     ] {
         let map = file.pointer_mut(at).and_then(|v| v.as_object_mut());
         if let Some(map) = map

@@ -124,12 +124,7 @@ impl Sessions {
                     entry.meta.model.clone(),
                     entry.meta.effort.clone(),
                 );
-                let answers = &self.settings.permission_answers;
-                let auto_allow = super::linked_worktree::project_answers(
-                    answers,
-                    &self.home,
-                    &entry.meta.project,
-                ) && !crate::home_lock::in_home(&self.home, &entry.meta.project);
+                let auto_allow = acp_auto_allow(&self.settings, &self.home, &entry.meta.project);
                 let state = match acp.pump(&mut entry.meta, &mut self.queue, auto_allow)? {
                     Ok(true) => {
                         if acp.handshaken() && self.acp_loading.contains_key(&entry.meta.id) {
@@ -526,4 +521,9 @@ pub(super) fn answer_marker(path: &Path, code: &str) -> std::io::Result<()> {
     }
     file.set_len(0)?;
     file.write_all(format!("seen {code}\n").as_bytes())
+}
+
+/// The core auto-allows an ACP seat's permission asks: its project's switch is on, and never in Home.
+pub(super) fn acp_auto_allow(settings: &Settings, home: &Path, project: &Path) -> bool {
+    settings.acp_auto_on(home, project) && !crate::home_lock::in_home(home, project)
 }

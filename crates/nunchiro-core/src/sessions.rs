@@ -19,7 +19,6 @@ mod start_worktree; // w35: a worktree start's base and branch
 pub(crate) use room::open_ask; // ticket 990 slice g: a task's open questions
 mod switch_hooks; // Q9 en-b-J7-2
 pub(crate) use switch_hooks::switch_model;
-mod linked_worktree; // a linked git worktree reads its repository's verified-yes switch
 pub(crate) mod skill;
 mod tokens; // ticket 573
 mod wake; // ticket 159
@@ -87,8 +86,9 @@ struct Settings {
     disable_hook_injection: bool,
     worktrees_dir: Option<PathBuf>,
     stale_after_ms: Option<u64>,
-    permission_answers: BTreeMap<PathBuf, bool>,
-    session_lifetime: Lifetime, // v1a-09
+    permission_answers: BTreeMap<PathBuf, bool>, // ACP auto-allow; also card answering where `agent_answers` is silent
+    agent_answers: BTreeMap<PathBuf, bool>,      // a lead or agent may answer the project's cards
+    session_lifetime: Lifetime,                  // v1a-09
     start_at_login: bool,
     // v1b-19: off until the security review (ticket 21) turns it on.
     script_widgets: bool,

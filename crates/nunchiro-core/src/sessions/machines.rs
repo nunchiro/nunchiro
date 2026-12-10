@@ -619,12 +619,7 @@ impl Sessions {
                             decision,
                             answer,
                             access == crate::machines::MachineAccess::FullAccess
-                                && self
-                                    .settings
-                                    .permission_answers
-                                    .get(&caller.project)
-                                    .copied()
-                                    .unwrap_or(false),
+                                && self.settings.agent_answers_on(&self.home, &caller.project),
                         )
                         .map(|()| s.id.as_str())
                     })
@@ -647,14 +642,10 @@ impl Sessions {
             caller: crate::machines::Caller {
                 id: crate::machines::forwarded_caller_id(&self.remote_epoch, &caller.id),
                 project,
-                // v1a-06; below Full access its children's permission questions go to the owner.
+                // v1a-06; below Full access its children's permission questions go to the owner. The card-answering
+                // meaning, still sent under its old name: an older peer core reads only that.
                 permission_answers: access == crate::machines::MachineAccess::FullAccess
-                    && self
-                        .settings
-                        .permission_answers
-                        .get(&caller.project)
-                        .copied()
-                        .unwrap_or(false),
+                    && self.settings.agent_answers_on(&self.home, &caller.project),
             },
             request: Box::new(request.clone()),
         };
@@ -697,15 +688,15 @@ impl Sessions {
         self.grants.remote.insert(caller.id.clone());
         let previous = self
             .settings
-            .permission_answers
+            .agent_answers
             .insert(caller.project.clone(), enabled);
         let result = f(self);
         if let Some(previous) = previous {
             self.settings
-                .permission_answers
+                .agent_answers
                 .insert(caller.project.clone(), previous);
         } else {
-            self.settings.permission_answers.remove(&caller.project);
+            self.settings.agent_answers.remove(&caller.project);
         }
         result
     }

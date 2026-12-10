@@ -80,8 +80,11 @@ async function drive(app: Page, core: Core, run: (args: string[]) => string, alp
       if (why) broken.push(`F2 (${[...s].length} characters applied): ${why}`);
     }
     // Soft: one run names every broken case.
-    if (key in GAPS) expect.soft(broken, `${key}: fixed: remove this gap entry`).not.toEqual([]);
-    else expect.soft(broken, key).toEqual([]);
+    if (key in GAPS) {
+      // Each listed cause is still seen, and nothing else is broken.
+      expect.soft(GAPS[key].filter((cause) => !broken.some((b) => b.includes(cause))), `${key}: fixed: remove these causes from its gap entry`).toEqual([]);
+      expect.soft(broken.filter((b) => !GAPS[key].some((cause) => b.includes(cause))), `${key}: broken for a cause its gap entry does not list`).toEqual([]);
+    } else expect.soft(broken, key).toEqual([]);
   }
   // Every input refused is a seat or a command the core did not take, not a card that passed.
   expect(cards, `${kind}: the core refused all three inputs, so no card was checked`).toBeGreaterThan(0);

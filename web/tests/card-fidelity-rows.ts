@@ -89,11 +89,14 @@ export const SKILL_DIFF: Raised = { seat: 'Main', args: (v, alpha) => ['skill', 
 /** The install card, staged by the user's command from a folder whose bot.toml holds the job. */
 export const INSTALL: Raised = { seat: 'Main', args: (v, alpha) => ['bot', 'install', written(alpha, 'bot', { 'bot.toml': botToml(v), 'soul.md': 'Writes release notes.\n' }), '--project', alpha, '--json'], applied: ['job'] };
 
-/** "<kind>/<input>" to one line of why the card shows less than its yes applies. A case listed here must fail. */
-export const GAPS: Record<string, string> = {
-  'item_ask/hidden': 'no card for a task question in the window yet; the strip offers only Not now',
-  'item_ask/break': 'no card for a task question in the window yet; the strip offers only Not now',
-  'item_ask/long': 'no card for a task question in the window yet; the strip offers only Not now',
+/** "<kind>/<input>" to the causes the case fails for, each a part of its broken line ("F1:", "no card"). A case listed
+ *  here must fail for each listed cause and for no other one, so a cause that is fixed, or a new one, is reported. */
+export const GAPS: Record<string, string[]> = {
+  // The window has no card for a task question yet; the strip offers only Not now. The core also keeps the hidden tag
+  // characters of a question's text (F1).
+  'item_ask/hidden': ['no card', 'F1:'],
+  'item_ask/break': ['no card'],
+  'item_ask/long': ['no card'],
 };
 
 // Numbered words, so a cut anywhere is seen. 50 words and the full stop are 250 characters.

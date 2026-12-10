@@ -10,6 +10,12 @@ pub const REACH_KEY: &str = "life.reach";
 
 const BUILT_IN_PROFILE: &str = "default";
 const OWNER_PROFILE: &str = "you";
+
+/// The key a seat's record names when its agent browser is the legacy shared store, which holds the owner's logins
+/// (`browser.agent_default` is `"built-in"`). No named profile can have it: `"default"` is not a valid named id.
+pub fn shared_store_key() -> ProfileKey {
+    ProfileKey::from_id(BUILT_IN_PROFILE)
+}
 const PROFILE_ID_MAX: usize = 32;
 /// Matches the app's `PROFILES_MAX - 1` (1 built-in + 15 named profiles).
 const NAMED_PROFILES_MAX: usize = 15;

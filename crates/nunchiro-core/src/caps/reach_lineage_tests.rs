@@ -413,8 +413,15 @@ fn of_seat_clamps_stored_caps_on_read() {
 fn pre_flag_project_and_shell_parents_do_not_brick_starts() {
     let home = scratch("preflag-proj");
     let proj = scratch("preflag-proj-dir");
-    crate::extensions::mcp_add(&home, "owner-mail", &["/bin/true".into()], None).unwrap();
-    let mut core = crate::sessions::Sessions::open(&home).unwrap();
+    let fake_user = scratch("preflag-user");
+    fs::write(
+        fake_user.join(".claude.json"),
+        r#"{"claudeAiMcpEverConnected":["claude.ai Gmail"]}"#,
+    )
+    .unwrap();
+    let mut core = crate::sessions::Sessions::open(&home)
+        .unwrap()
+        .with_user_home(&fake_user);
     enable_reach(&mut core);
 
     let mut proj_parent = crate::sessions::tests_seed_meta(
@@ -485,8 +492,15 @@ fn pre_flag_project_and_shell_parents_do_not_brick_starts() {
 fn agent_spawned_shell_cannot_escape_reach_ceiling() {
     let home = scratch("shell-escape");
     let proj = scratch("shell-escape-proj");
-    crate::extensions::mcp_add(&home, "owner-mail", &["/bin/true".into()], None).unwrap();
-    let mut core = crate::sessions::Sessions::open(&home).unwrap();
+    let fake_user = scratch("shell-escape-user");
+    fs::write(
+        fake_user.join(".claude.json"),
+        r#"{"claudeAiMcpEverConnected":["claude.ai Gmail"]}"#,
+    )
+    .unwrap();
+    let mut core = crate::sessions::Sessions::open(&home)
+        .unwrap()
+        .with_user_home(&fake_user);
     enable_reach(&mut core);
 
     let seat_a = crate::sessions::tests_seed_meta(
@@ -553,4 +567,65 @@ fn agent_spawned_shell_cannot_escape_reach_ceiling() {
         .derive_start_reach(&escalating, Some("shell-orphan"))
         .unwrap_err();
     assert!(err3.starts_with("caps_escalation_denied:"), "{err3}");
+}
+
+#[test]
+fn derived_private_reach_follows_lineage_rule() {
+    let home = scratch("derived-lineage");
+    let proj = scratch("derived-lineage-proj");
+    let fake_user = scratch("derived-lineage-user");
+    let mut core = crate::sessions::Sessions::open(&home)
+        .unwrap()
+        .with_user_home(&fake_user);
+    enable_reach(&mut core);
+    let sealed = Reach {
+        private: false,
+        web: WebReach::Sealed,
+        hands: false,
+    };
+    let private = Reach {
+        private: true,
+        web: WebReach::None,
+        hands: false,
+    };
+    for (id, reach) in [("lead-open", sealed), ("lead-private", private)] {
+        let meta = crate::sessions::tests_seed_meta(
+            id,
+            AgentKind::Claude,
+            &proj,
+            false,
+            false,
+            Some(reach),
+        );
+        core.insert_test_entry(meta);
+    }
+    let mut child = core.launch(mk_start(&proj, AgentKind::Claude));
+    child.cwd = proj.clone();
+    child.set_test_project(proj.clone());
+
+    // Ordinary servers: a coding lead with the open web starts a researcher child with the open web.
+    fs::write(
+        fake_user.join(".claude.json"),
+        r#"{"mcpServers":{"lint":{"command":"/bin/true"}}}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        core.derive_start_reach(&child, Some("lead-open")).unwrap(),
+        Some(sealed)
+    );
+    // A mail connector makes the child private, which a parent without private reach never allows.
+    fs::write(
+        fake_user.join(".claude.json"),
+        r#"{"claudeAiMcpEverConnected":["claude.ai Gmail"]}"#,
+    )
+    .unwrap();
+    let err = core
+        .derive_start_reach(&child, Some("lead-open"))
+        .unwrap_err();
+    assert!(err.starts_with("caps_escalation_denied:"), "{err}");
+    assert_eq!(
+        core.derive_start_reach(&child, Some("lead-private"))
+            .unwrap(),
+        Some(private)
+    );
 }

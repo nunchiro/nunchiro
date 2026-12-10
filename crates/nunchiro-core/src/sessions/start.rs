@@ -523,7 +523,10 @@ impl Sessions {
                             !is_bot_bound_profile(&pid)
                                 && crate::caps::ProfileKey::from_id(&pid) == k
                         });
-                if backed_by_default {
+                // The legacy shared store: the app opens it by its own rule, with no binding to check.
+                let shared = !crate::browser::agent_default_is_sealed(&self.settings.features)
+                    && k == crate::caps::shared_store_key();
+                if backed_by_default || shared {
                     return Ok(None);
                 }
                 return Err(format!(
@@ -605,102 +608,63 @@ impl Sessions {
             &self.mcp_user_home(),
         )
     }
-    /// Fail-closed check for whether any owner MCP server or connector may be mounted on `launch`.
-    fn has_mounted_owner_mcp(&self, launch: &Launch, in_home: bool) -> bool {
-        match launch.start.kind {
-            AgentKind::Shell => return false,
-            AgentKind::Acp => return !launch.no_mcp,
-            AgentKind::Claude | AgentKind::Codex => {}
-        }
-        if launch.no_mcp {
+    /// Fail-closed check for whether `launch` may mount a private connector: a mail or calendar cloud connector, or an
+    /// own server the owner marked home-only. Ordinary servers and connectors do not make a seat private. A config file
+    /// that cannot be read counts as private.
+    fn has_private_connector(&self, launch: &Launch, in_home: bool) -> bool {
+        if launch.no_mcp || launch.start.kind == AgentKind::Shell {
             return false;
         }
+        // Home-only own servers reach Home seats alone (`extensions::sealed_for` skips them elsewhere).
+        let home_only =
+            in_home && !crate::extensions::claude_home_only_mcp_flags(&self.home).is_empty();
         let user_home = self.mcp_user_home();
         let config_homes = self.mcp_config_homes(launch);
         let any_config = |has: &dyn Fn(Option<&Path>) -> bool| any_config_has(&config_homes, has);
-        let raw_project = if !launch.project.as_os_str().is_empty() {
-            &launch.project
-        } else {
-            &launch.start.project
-        };
-        let project = fs::canonicalize(raw_project).unwrap_or_else(|_| raw_project.clone());
-        let cwd = if !launch.cwd.as_os_str().is_empty() {
-            &launch.cwd
-        } else {
-            raw_project
-        };
         match launch.start.kind {
             AgentKind::Claude => {
-                let locked =
-                    in_home && (launch.home_lock || launch.start.kind == AgentKind::Claude);
-                let all_args = || {
-                    launch
-                        .permission
-                        .iter()
-                        .chain(&launch.start.args)
-                        .chain(&launch.approved_args)
-                };
-                let strict = all_args().any(|a| a == "--strict-mcp-config");
-                let explicit_mcp_config = all_args().any(|a| {
-                    (a == "--mcp-config" || a.starts_with("--mcp-config="))
-                        && a != r#"--mcp-config={"mcpServers":{}}"#
-                });
-                if explicit_mcp_config {
-                    return true;
-                }
-                if locked {
-                    let connectors_off = self
-                        .settings
-                        .features
-                        .get(crate::home_lock::CONNECTORS_OFF_KEY)
-                        .is_some_and(|v| !v.is_null() && v != &serde_json::Value::Bool(false));
-                    if connectors_off {
-                        return false;
-                    }
-                    if !crate::extensions::claude_home_only_mcp_flags(&self.home).is_empty() {
-                        return true;
-                    }
-                    if strict {
-                        return false;
-                    }
-                    return any_config(&|cfg| {
-                        crate::extensions::mcp_detect::claude_locked_has_mcp(
-                            &user_home,
-                            cfg,
-                            cwd,
-                            raw_project,
-                        )
-                    });
-                }
-                if crate::extensions::has_own_mcp_for(&self.home, &project) {
-                    return true;
-                }
-                if strict {
+                let connectors_off = self
+                    .settings
+                    .features
+                    .get(crate::home_lock::CONNECTORS_OFF_KEY)
+                    .is_some_and(|v| !v.is_null() && v != &serde_json::Value::Bool(false));
+                if in_home && connectors_off {
                     return false;
                 }
-                let enabled = crate::extensions::enabled(
-                    self.settings.feature(crate::extensions::ENABLED_KEY),
-                );
-                any_config(&|cfg| {
-                    crate::extensions::mcp_detect::claude_has_mcp(
-                        &self.home,
-                        &user_home,
-                        cfg,
-                        cwd,
-                        raw_project,
-                        &enabled,
-                    )
-                })
-            }
-            AgentKind::Codex => {
-                if crate::extensions::has_own_mcp_for(&self.home, &project) {
+                if home_only {
                     return true;
                 }
-                any_config(&|cfg| {
-                    crate::extensions::mcp_detect::codex_has_mcp(&user_home, cfg, cwd, raw_project)
-                })
+                let strict = launch
+                    .permission
+                    .iter()
+                    .chain(&launch.start.args)
+                    .chain(&launch.approved_args)
+                    .any(|a| a == "--strict-mcp-config");
+                !strict
+                    && any_config(&|cfg| {
+                        crate::extensions::mcp_detect::claude_has_private_connector(&user_home, cfg)
+                    })
             }
-            AgentKind::Shell | AgentKind::Acp => unreachable!(),
+            AgentKind::Codex => {
+                let project = if launch.project.as_os_str().is_empty() {
+                    &launch.start.project
+                } else {
+                    &launch.project
+                };
+                let cwd = if launch.cwd.as_os_str().is_empty() {
+                    project
+                } else {
+                    &launch.cwd
+                };
+                home_only
+                    || any_config(&|cfg| {
+                        crate::extensions::mcp_detect::codex_config_unreadable(
+                            &user_home, cfg, cwd, project,
+                        )
+                    })
+            }
+            AgentKind::Acp => home_only,
+            AgentKind::Shell => unreachable!(),
         }
     }
     /// Derives and clamps `Reach` on the start path when `life.reach` is `"on"`.
@@ -725,14 +689,17 @@ impl Sessions {
             return Ok(None);
         }
         let in_home = launch.home_lock || crate::home_lock::in_home(&self.home, &launch.cwd);
-        let owner_mcp = self.has_mounted_owner_mcp(launch, in_home);
-        let owner_pick = (!in_home && !owner_mcp)
+        let private_mcp = self.has_private_connector(launch, in_home);
+        // The legacy shared store holds the owner's logins: an owner choice, recorded as that store, never as sealed.
+        let shared =
+            !private_mcp && !crate::browser::agent_default_is_sealed(&self.settings.features);
+        let owner_pick = (!in_home && !private_mcp)
             .then(|| {
                 crate::browser::owner_named_profile_pick(
                     &self.settings.features,
                     Some(&launch.id),
                     bot_id,
-                    owner_mcp,
+                    private_mcp,
                 )
             })
             .flatten();
@@ -740,7 +707,7 @@ impl Sessions {
             crate::caps::ReachCeiling::home()
         } else {
             crate::caps::ReachCeiling {
-                allow_named_web: owner_pick.is_some(),
+                allow_named_web: owner_pick.is_some() || shared,
                 ..crate::caps::ReachCeiling::default()
             }
         };
@@ -771,16 +738,17 @@ impl Sessions {
             &self.settings.features,
             Some(&launch.id),
             bot_id,
-            owner_mcp,
-        );
+            private_mcp,
+        )
+        .or_else(|| shared.then(crate::caps::shared_store_key));
         let ask = crate::caps::CapsAsk {
-            owner_mcp: Some(owner_mcp),
+            owner_mcp: Some(private_mcp),
             reach: Some(crate::caps::ReachAsk {
                 private: None,
                 web: None,
                 hands: Some(false),
                 binding,
-                owner_mcp: Some(owner_mcp),
+                owner_mcp: Some(private_mcp),
             }),
             reach_ceiling,
             ..crate::caps::CapsAsk::new(launch.start.kind)

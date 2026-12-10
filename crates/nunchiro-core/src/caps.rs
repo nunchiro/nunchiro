@@ -27,7 +27,7 @@ pub use mode::{
 pub use own::resolve_own;
 pub use reach::{
     ProfileKey, REACH_KEY, Reach, ReachAsk, ReachCeiling, WebReach, clamp_reach, meet_parent_reach,
-    reach_enabled, reach_le, seat_profile_binding, web_le,
+    reach_enabled, reach_le, seat_profile_binding, shared_store_key, web_le,
 };
 pub(crate) use reach::{check_reach_flag, reach_summary};
 pub use widen::{names_reach_widening, names_widening};

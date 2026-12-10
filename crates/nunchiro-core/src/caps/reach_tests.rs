@@ -467,10 +467,17 @@ fn start_path_derivation_and_browser_serve_enforce_reach() {
     let proj = scratch("start-proj");
     fs::create_dir_all(crate::team::Team::open(&home).home()).unwrap();
     let home_dir = crate::team::Team::open(&home).home();
-    crate::extensions::mcp_add(&home, "owner-mail", &["/bin/true".into()], None).unwrap();
     crate::extensions::mcp_add_scoped(&home, "home-mail", &["/bin/true".into()], None, true)
         .unwrap();
-    let mut core = crate::sessions::Sessions::open(&home).unwrap();
+    let fake_user = scratch("start-user");
+    fs::write(
+        fake_user.join(".claude.json"),
+        r#"{"claudeAiMcpEverConnected":["claude.ai Gmail"]}"#,
+    )
+    .unwrap();
+    let mut core = crate::sessions::Sessions::open(&home)
+        .unwrap()
+        .with_user_home(&fake_user);
 
     let mk_start = |dir: &std::path::Path| StartSession {
         account: None,

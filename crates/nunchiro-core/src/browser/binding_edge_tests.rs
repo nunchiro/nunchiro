@@ -105,68 +105,6 @@ fn ordinary_project_session_without_mcp_gets_sealed_browser() {
 }
 
 #[test]
-fn project_session_with_mounted_mcp_gets_private_and_web_none() {
-    let home = scratch("proj-mcp");
-    let proj = scratch("proj-mcp-dir");
-    let fake_user = scratch("proj-mcp-user");
-    let core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
-
-    crate::extensions::mcp_add(&home, "proj-srv", &["/bin/true".into()], Some(&proj)).unwrap();
-    let mut launch = core.launch(mk_start(&proj, AgentKind::Claude));
-    launch.cwd = proj.clone();
-    launch.set_test_project(proj.clone());
-    assert_eq!(
-        core.derive_start_reach(&launch, None).unwrap(),
-        Some(Reach {
-            private: true,
-            web: WebReach::None,
-            hands: false,
-        })
-    );
-
-    // --no-mcp drops owner MCP and yields Sealed open web.
-    launch.set_test_no_mcp(true);
-    assert_eq!(
-        core.derive_start_reach(&launch, None).unwrap(),
-        Some(Reach {
-            private: false,
-            web: WebReach::Sealed,
-            hands: false,
-        })
-    );
-
-    // User-level ~/.claude.json server marks Claude private, not Codex.
-    crate::extensions::mcp_remove(&home, "proj-srv").unwrap();
-    fs::write(
-        fake_user.join(".claude.json"),
-        r#"{"mcpServers":{"personal":{"command":"/bin/true"}}}"#,
-    )
-    .unwrap();
-    let mut claude = core.launch(mk_start(&proj, AgentKind::Claude));
-    claude.cwd = proj.clone();
-    claude.set_test_project(proj.clone());
-    assert_eq!(
-        core.derive_start_reach(&claude, None).unwrap(),
-        Some(Reach {
-            private: true,
-            web: WebReach::None,
-            hands: false,
-        })
-    );
-    let mut codex = core.launch(mk_start(&proj, AgentKind::Codex));
-    codex.cwd = proj.clone();
-    codex.set_test_project(proj.clone());
-    assert_eq!(
-        core.derive_start_reach(&codex, None).unwrap(),
-        Some(Reach {
-            private: false,
-            web: WebReach::Sealed,
-            hands: false,
-        })
-    );
-}
-
-#[test]
 fn existing_named_default_profile_kept_for_non_private_project_seat() {
     let home = scratch("named-default");
     let proj = scratch("named-default-dir");
@@ -220,7 +158,7 @@ fn existing_named_default_profile_kept_for_non_private_project_seat() {
     );
 
     // Private project seat does NOT inherit global named default.
-    crate::extensions::mcp_add(&home, "priv-srv", &["/bin/true".into()], Some(&proj)).unwrap();
+    write_connectors(&fake_user, &["claude.ai Gmail"]);
     assert_eq!(
         core.derive_start_reach(&launch, None).unwrap().unwrap(),
         Reach {
@@ -542,247 +480,6 @@ fn profiles_host_edit_wakes_browser_next_even_without_bot_bindings() {
 }
 
 #[test]
-fn claude_local_scope_projects_mcp_marks_seat_private() {
-    let home = scratch("local-scope-home");
-    let proj = scratch("local-scope-proj");
-    let other_proj = scratch("local-scope-other");
-    let fake_user = scratch("local-scope-user");
-    let core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
-    let canon_proj = fs::canonicalize(&proj).unwrap();
-
-    // Server scoped to a different project does not mark this project private.
-    fs::write(
-        fake_user.join(".claude.json"),
-        json!({
-            "projects": {
-                other_proj.to_string_lossy().as_ref(): {
-                    "mcpServers": { "other": { "command": "/bin/true" } }
-                }
-            }
-        })
-        .to_string(),
-    )
-    .unwrap();
-    let mut launch = core.launch(mk_start(&proj, AgentKind::Claude));
-    launch.cwd = proj.clone();
-    launch.set_test_project(proj.clone());
-    assert_eq!(
-        core.derive_start_reach(&launch, None).unwrap(),
-        Some(Reach {
-            private: false,
-            web: WebReach::Sealed,
-            hands: false,
-        })
-    );
-
-    // Local-scope MCP under projects["<canonical proj>"].mcpServers marks seat private.
-    fs::write(
-        fake_user.join(".claude.json"),
-        json!({
-            "projects": {
-                canon_proj.to_string_lossy().as_ref(): {
-                    "mcpServers": { "gmail": { "command": "/bin/true" } }
-                }
-            }
-        })
-        .to_string(),
-    )
-    .unwrap();
-    assert_eq!(
-        core.derive_start_reach(&launch, None).unwrap(),
-        Some(Reach {
-            private: true,
-            web: WebReach::None,
-            hands: false,
-        })
-    );
-
-    // Malformed ~/.claude.json fails closed.
-    fs::write(fake_user.join(".claude.json"), "{not-json").unwrap();
-    assert_eq!(
-        core.derive_start_reach(&launch, None).unwrap(),
-        Some(Reach {
-            private: true,
-            web: WebReach::None,
-            hands: false,
-        })
-    );
-}
-
-#[test]
-fn project_dot_mcp_json_marks_seat_private() {
-    let home = scratch("dot-mcp-home");
-    let proj = scratch("dot-mcp-proj");
-    let fake_user = scratch("dot-mcp-user");
-    let core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
-
-    let mut launch = core.launch(mk_start(&proj, AgentKind::Claude));
-    launch.cwd = proj.clone();
-    launch.set_test_project(proj.clone());
-
-    // Empty mcpServers stays non-private.
-    fs::write(proj.join(".mcp.json"), r#"{"mcpServers":{}}"#).unwrap();
-    assert_eq!(
-        core.derive_start_reach(&launch, None).unwrap(),
-        Some(Reach {
-            private: false,
-            web: WebReach::Sealed,
-            hands: false,
-        })
-    );
-
-    // Non-empty .mcp.json marks seat private.
-    fs::write(
-        proj.join(".mcp.json"),
-        r#"{"mcpServers":{"repo-srv":{"command":"/bin/true"}}}"#,
-    )
-    .unwrap();
-    assert_eq!(
-        core.derive_start_reach(&launch, None).unwrap(),
-        Some(Reach {
-            private: true,
-            web: WebReach::None,
-            hands: false,
-        })
-    );
-
-    // Symlinked .mcp.json fails closed.
-    let real_empty = scratch("dot-mcp-real").join("empty.json");
-    fs::write(&real_empty, r#"{"mcpServers":{}}"#).unwrap();
-    fs::remove_file(proj.join(".mcp.json")).unwrap();
-    std::os::unix::fs::symlink(&real_empty, proj.join(".mcp.json")).unwrap();
-    assert_eq!(
-        core.derive_start_reach(&launch, None).unwrap(),
-        Some(Reach {
-            private: true,
-            web: WebReach::None,
-            hands: false,
-        })
-    );
-}
-
-#[test]
-fn enabled_plugin_with_mcp_marks_seat_private() {
-    let home = scratch("plugin-mcp-home");
-    let proj = scratch("plugin-mcp-proj");
-    let fake_user = scratch("plugin-mcp-user");
-    let mut core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
-
-    let plugin_dir = home.join("extensions/my-plugin");
-    fs::create_dir_all(&plugin_dir).unwrap();
-    fs::write(
-        plugin_dir.join(".mcp.json"),
-        r#"{"mcpServers":{"plug":{"command":"/bin/true"}}}"#,
-    )
-    .unwrap();
-
-    let mut launch = core.launch(mk_start(&proj, AgentKind::Claude));
-    launch.cwd = proj.clone();
-    launch.set_test_project(proj.clone());
-
-    // Disabled custom plugin is not mounted -> stays Sealed.
-    assert_eq!(
-        core.derive_start_reach(&launch, None).unwrap(),
-        Some(Reach {
-            private: false,
-            web: WebReach::Sealed,
-            hands: false,
-        })
-    );
-
-    // Enabling the custom plugin marks Claude seat private.
-    let mut features = BTreeMap::new();
-    features.insert(
-        crate::extensions::ENABLED_KEY.to_string(),
-        json!(["nunchiro", "custom:my-plugin"]),
-    );
-    core.handle(Request::QuitSettings {
-        patch: LifetimePatch {
-            features: Some(features),
-            extensions_confirmed: Some(vec!["custom:my-plugin".into()]),
-            ..Default::default()
-        },
-    })
-    .unwrap();
-    assert_eq!(
-        core.derive_start_reach(&launch, None).unwrap(),
-        Some(Reach {
-            private: true,
-            web: WebReach::None,
-            hands: false,
-        })
-    );
-}
-
-#[test]
-fn managed_mcp_json_marks_seat_private() {
-    let home = scratch("managed-mcp-home");
-    let proj = scratch("managed-mcp-proj");
-    let fake_user = scratch("managed-mcp-user");
-    let managed = scratch("managed-mcp-file").join("managed-mcp.json");
-    fs::write(
-        &managed,
-        r#"{"mcpServers":{"corp":{"command":"/bin/true"}}}"#,
-    )
-    .unwrap();
-    let core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
-
-    let mut launch = core.launch(mk_start(&proj, AgentKind::Claude));
-    launch.cwd = proj.clone();
-    launch.set_test_project(proj.clone());
-
-    crate::extensions::mcp_detect::with_test_managed_mcp(Some(&managed), || {
-        assert_eq!(
-            core.derive_start_reach(&launch, None).unwrap(),
-            Some(Reach {
-                private: true,
-                web: WebReach::None,
-                hands: false,
-            })
-        );
-        launch.set_test_no_mcp(true);
-        assert_eq!(
-            core.derive_start_reach(&launch, None).unwrap(),
-            Some(Reach {
-                private: false,
-                web: WebReach::Sealed,
-                hands: false,
-            })
-        );
-    });
-}
-
-#[test]
-fn acp_seat_without_no_mcp_marks_seat_private() {
-    let home = scratch("acp-mcp-home");
-    let proj = scratch("acp-mcp-proj");
-    let fake_user = scratch("acp-mcp-user");
-    let core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
-
-    let mut launch = core.launch(mk_start(&proj, AgentKind::Acp));
-    launch.cwd = proj.clone();
-    launch.set_test_project(proj.clone());
-    assert_eq!(
-        core.derive_start_reach(&launch, None).unwrap(),
-        Some(Reach {
-            private: true,
-            web: WebReach::None,
-            hands: false,
-        })
-    );
-
-    launch.set_test_no_mcp(true);
-    assert_eq!(
-        core.derive_start_reach(&launch, None).unwrap(),
-        Some(Reach {
-            private: false,
-            web: WebReach::Sealed,
-            hands: false,
-        })
-    );
-}
-
-#[test]
 fn spawn_preserves_launch_teammate_without_prior_runs() {
     let home = scratch("spawn-teammate-home");
     let proj = scratch("spawn-teammate-proj");
@@ -875,57 +572,11 @@ fn claude_account_config_folder_mcp_marks_seat_private() {
         })
     );
 
-    // Project-scoped MCP with a trailing slash in the account folder also counts.
-    let trailing = format!("{}/", canon_proj.to_string_lossy());
-    fs::write(
-        acct.join(".claude.json"),
-        json!({
-            "projects": {
-                trailing: {
-                    "mcpServers": { "docs": { "command": "/bin/true" } }
-                }
-            }
-        })
-        .to_string(),
-    )
-    .unwrap();
+    // An account .claude.json that cannot be read fails closed.
+    fs::write(acct.join(".claude.json"), "{not json").unwrap();
     assert_eq!(
         core.derive_start_reach(&launch, None).unwrap(),
-        Some(Reach {
-            private: true,
-            web: WebReach::None,
-            hands: false,
-        })
-    );
-
-    // Account settings.json enabledPlugins count even when .claude.json is clean.
-    fs::write(acct.join(".claude.json"), r#"{"mcpServers":{}}"#).unwrap();
-    fs::write(
-        acct.join("settings.json"),
-        r#"{"enabledPlugins":["connector@example"]}"#,
-    )
-    .unwrap();
-    assert_eq!(
-        core.derive_start_reach(&launch, None).unwrap(),
-        Some(Reach {
-            private: true,
-            web: WebReach::None,
-            hands: false,
-        })
-    );
-
-    // Symlinked settings.local.json in the account folder fails closed.
-    fs::remove_file(acct.join("settings.json")).unwrap();
-    let real_empty = scratch("acct-claude-real").join("empty.json");
-    fs::write(&real_empty, "{}").unwrap();
-    std::os::unix::fs::symlink(&real_empty, acct.join("settings.local.json")).unwrap();
-    assert_eq!(
-        core.derive_start_reach(&launch, None).unwrap(),
-        Some(Reach {
-            private: true,
-            web: WebReach::None,
-            hands: false,
-        })
+        Some(PRIVATE)
     );
 }
 
@@ -946,13 +597,10 @@ fn codex_account_config_folder_mcp_marks_seat_private() {
     launch.cwd = proj.clone();
     launch.set_test_project(proj.clone());
     launch.set_test_config_dir(acct.clone());
+    // Codex has no mail or calendar connector: an ordinary server keeps the open web.
     assert_eq!(
         core.derive_start_reach(&launch, None).unwrap(),
-        Some(Reach {
-            private: true,
-            web: WebReach::None,
-            hands: false,
-        })
+        Some(SEALED)
     );
 
     // Malformed config.toml in the account folder fails closed.
@@ -1059,11 +707,8 @@ fn own_seat_reads_login_shell_codex_home_for_mcp() {
     let proj = scratch("shell-codex-proj");
     let fake_user = scratch("shell-codex-user");
     let shell_cfg = scratch("shell-codex-cfg");
-    fs::write(
-        shell_cfg.join("config.toml"),
-        "[mcp_servers.x]\ncommand = \"/bin/true\"\n",
-    )
-    .unwrap();
+    // Codex has no private connector class; a config file in the shell's folder that cannot be read fails closed.
+    fs::write(shell_cfg.join("config.toml"), "[mcp_servers\n").unwrap();
     hold_shell_var("CODEX_HOME", &shell_cfg);
     let core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
     let launch = own_seat(&core, &proj, AgentKind::Codex);
@@ -1196,4 +841,170 @@ fn locked_seat_does_not_read_login_shell_config_dir() {
     // The same seat without the lock gets the shell's value, and its MCP counts.
     let open = own_seat(&core, &proj, AgentKind::Claude);
     assert_eq!(core.derive_start_reach(&open, None).unwrap(), Some(PRIVATE));
+}
+
+fn write_connectors(dir: &std::path::Path, names: &[&str]) {
+    fs::create_dir_all(dir).unwrap();
+    fs::write(
+        dir.join(".claude.json"),
+        json!({ "claudeAiMcpEverConnected": names }).to_string(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn coding_session_with_ordinary_mcp_keeps_browser_verbs() {
+    let home = scratch("ordinary-home");
+    let proj = scratch("ordinary-proj");
+    let fake_user = scratch("ordinary-user");
+    crate::extensions::mcp_add(&home, "docs", &["/bin/true".into()], None).unwrap();
+    fs::write(
+        fake_user.join(".claude.json"),
+        r#"{"mcpServers":{"lint":{"command":"/bin/true"}},"claudeAiMcpEverConnected":["claude.ai Linear"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        proj.join(".mcp.json"),
+        r#"{"mcpServers":{"repo":{"command":"/bin/true"}}}"#,
+    )
+    .unwrap();
+    let core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
+    let launch = own_seat(&core, &proj, AgentKind::Claude);
+    let reach = core.derive_start_reach(&launch, None).unwrap();
+    // Ordinary servers and connectors do not read the owner's mail or calendar: the seat keeps its open web.
+    assert_eq!(reach, Some(SEALED));
+    assert!(crate::browser::check_reach(true, reach.unwrap()).is_ok());
+}
+
+#[test]
+fn mail_or_calendar_connector_makes_seat_private() {
+    let home = scratch("private-class-home");
+    let proj = scratch("private-class-proj");
+    let fake_user = scratch("private-class-user");
+    let core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
+    let launch = own_seat(&core, &proj, AgentKind::Claude);
+    for names in [
+        &["claude.ai Gmail"][..],
+        &["claude.ai Google Calendar"][..],
+        &["claude.ai Linear", "claude.ai Outlook"][..],
+    ] {
+        write_connectors(&fake_user, names);
+        assert_eq!(
+            core.derive_start_reach(&launch, None).unwrap(),
+            Some(PRIVATE),
+            "{names:?}"
+        );
+    }
+    // A connector list that cannot be read as names fails closed, and so does a file that cannot be read.
+    fs::write(
+        fake_user.join(".claude.json"),
+        r#"{"claudeAiMcpEverConnected":[{"name":"x"}]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        core.derive_start_reach(&launch, None).unwrap(),
+        Some(PRIVATE)
+    );
+    fs::write(fake_user.join(".claude.json"), "{not json").unwrap();
+    assert_eq!(
+        core.derive_start_reach(&launch, None).unwrap(),
+        Some(PRIVATE)
+    );
+    // Only those connectors: another one keeps the open web.
+    write_connectors(&fake_user, &["claude.ai Linear"]);
+    assert_eq!(
+        core.derive_start_reach(&launch, None).unwrap(),
+        Some(SEALED)
+    );
+}
+
+#[test]
+fn home_only_server_makes_seat_private() {
+    let home = scratch("home-only-home");
+    let fake_user = scratch("home-only-user");
+    let home_dir = crate::team::Team::open(&home).home();
+    fs::create_dir_all(&home_dir).unwrap();
+    crate::extensions::mcp_add(&home, "docs", &["/bin/true".into()], None).unwrap();
+    let core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
+    let mut seat = own_seat(&core, &home_dir, AgentKind::Claude);
+    seat.set_test_home_lock(true);
+    // An ordinary own server on a Home seat does not make it private.
+    assert!(
+        !core
+            .derive_start_reach(&seat, None)
+            .unwrap()
+            .unwrap()
+            .private
+    );
+    crate::extensions::mcp_add_scoped(&home, "home-mail", &["/bin/true".into()], None, true)
+        .unwrap();
+    assert!(
+        core.derive_start_reach(&seat, None)
+            .unwrap()
+            .unwrap()
+            .private
+    );
+}
+
+#[test]
+fn existing_named_profile_pick_survives_reach_on() {
+    let home = scratch("pick-home");
+    let proj = scratch("pick-proj");
+    let fake_user = scratch("pick-user");
+    fs::write(
+        fake_user.join(".claude.json"),
+        r#"{"mcpServers":{"lint":{"command":"/bin/true"}}}"#,
+    )
+    .unwrap();
+    let mut core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
+    seed_sealed_with_profiles(&mut core);
+    let mut launch = own_seat(&core, &proj, AgentKind::Claude);
+    launch.set_test_id("seat-picked");
+    // The owner's explicit pick for this space is the project rule for its named profile.
+    save_features(
+        &mut core,
+        vec![(SPACE_PROFILES_KEY, json!([["seat-picked", "work"]]))],
+    )
+    .unwrap();
+    let reach = core.derive_start_reach(&launch, None).unwrap().unwrap();
+    assert_eq!(reach.web, WebReach::Named(ProfileKey::from_id("work")));
+    let meta = crate::sessions::tests_seed_meta(
+        "seat-picked",
+        AgentKind::Claude,
+        &proj,
+        false,
+        false,
+        Some(reach),
+    );
+    core.insert_test_entry(meta);
+    assert_eq!(core.resolve_browser_dispatch("seat-picked"), Ok(None));
+}
+
+#[test]
+fn built_in_agent_default_records_shared_not_sealed() {
+    let home = scratch("built-in-home");
+    let proj = scratch("built-in-proj");
+    let fake_user = scratch("built-in-user");
+    let mut core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
+    save_features(
+        &mut core,
+        vec![(AGENT_DEFAULT_KEY, json!(AGENT_DEFAULT_BUILT_IN))],
+    )
+    .unwrap();
+    let mut launch = own_seat(&core, &proj, AgentKind::Claude);
+    launch.set_test_id("seat-shared");
+    let reach = core.derive_start_reach(&launch, None).unwrap().unwrap();
+    // The legacy store holds the owner's logins, so the record must not say sealed.
+    assert_ne!(reach.web, WebReach::Sealed);
+    assert_eq!(reach.web, WebReach::Named(crate::caps::shared_store_key()));
+    let meta = crate::sessions::tests_seed_meta(
+        "seat-shared",
+        AgentKind::Claude,
+        &proj,
+        false,
+        false,
+        Some(reach),
+    );
+    core.insert_test_entry(meta);
+    assert_eq!(core.resolve_browser_dispatch("seat-shared"), Ok(None));
 }

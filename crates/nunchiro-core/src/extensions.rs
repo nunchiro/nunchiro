@@ -518,12 +518,6 @@ fn sealed_for(home: &Path, project: &Path) -> Vec<(String, String, Vec<String>)>
         .collect()
 }
 
-/// True when an unlocked session for `project` mounts at least one verified own MCP server.
-/// `home_only` servers are excluded so project seats never mount them.
-pub(crate) fn has_own_mcp_for(home: &Path, project: &Path) -> bool {
-    !sealed_for(home, project).is_empty()
-}
-
 /// The verified `home_only` own servers; mounted only in locked Claude Home seats.
 fn sealed_home_only(home: &Path) -> Vec<(String, String, Vec<String>)> {
     sealed(home)

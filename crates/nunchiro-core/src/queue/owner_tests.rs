@@ -517,3 +517,63 @@ fn a_broken_owner_item_refuses_the_store_and_leaves_it_unchanged() {
     assert!(Queue::open(&home).is_err(), "duplicate id");
     fs::remove_dir_all(home).unwrap();
 }
+
+// An older CLI reads a newer core's snapshot (`agent list`, `status`): an owner ask kind it does not know reads as
+// `OwnerAsk::Unknown`, never as an error that loses the whole reply.
+#[test]
+fn unknown_ask_kind_reads_in_old_cli() {
+    let home = home("old-cli");
+    let mut q = Queue::open(&home).unwrap();
+    q.ask_owner("s1", widget("a")).unwrap();
+    let mut item = serde_json::to_value(&q.owner_items()[0]).unwrap();
+    item["owner"] = json!({"type": "a_kind_from_a_newer_core", "extra": 1});
+    let reply = serde_json::from_value::<crate::api::Reply>(json!({
+        "type": "snapshot",
+        "sessions": [],
+        "owner_decisions": [item],
+    }));
+    let Ok(crate::api::Reply::Snapshot {
+        owner_decisions, ..
+    }) = reply
+    else {
+        panic!("the snapshot does not read: {reply:?}");
+    };
+    assert_eq!(
+        serde_json::to_value(&owner_decisions[0].owner).unwrap()["type"],
+        "unknown"
+    );
+    fs::remove_dir_all(home).unwrap();
+}
+
+// The retired role proposal kind is gone from the code; a store that still holds one opens, leaves it out, and keeps
+// it on disk untouched.
+#[test]
+fn a_stored_role_ask_still_loads() {
+    let home = home("role");
+    let mut q = Queue::open(&home).unwrap();
+    q.ask_owner("s1", widget("a")).unwrap();
+    q.ask_owner("s1", outward("x")).unwrap();
+    drop(q);
+    let mut disk: Value =
+        serde_json::from_slice(&fs::read(home.join("queue.json")).unwrap()).unwrap();
+    disk["owner"][1]["owner"] = json!({
+        "type": "role",
+        "role": {"name": "Architect", "kind": "claude", "writes": false},
+        "why": "x",
+        "place": "/nowhere",
+    });
+    fs::write(home.join("queue.json"), serde_json::to_vec(&disk).unwrap()).unwrap();
+    let mut q = Queue::open(&home).unwrap();
+    assert_eq!(q.owner_items().len(), 1);
+    q.ask_owner("s1", outward("y")).unwrap();
+    drop(q);
+    let again: Value = serde_json::from_slice(&fs::read(home.join("queue.json")).unwrap()).unwrap();
+    assert!(
+        again["owner"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["owner"]["type"] == "role")
+    );
+    fs::remove_dir_all(home).unwrap();
+}

@@ -316,12 +316,11 @@ impl Sessions {
     /// and the owner cards about it) and its newest activity (ms, with the session's name). With the registered projects.
     pub(crate) fn digest_facts(&self) -> (Vec<PathBuf>, BTreeMap<PathBuf, DigestFacts>) {
         let mut by: BTreeMap<PathBuf, DigestFacts> = BTreeMap::new();
-        // The owner cards about one project (a merge, a role, a goal) are its decisions too, as in Decisions.
+        // The owner cards about one project (a merge, a goal) are its decisions too, as in Decisions.
         for i in self.queue.owner_items() {
             let place = match &i.owner {
                 Some(
                     queue::OwnerAsk::Merge { place, .. }
-                    | queue::OwnerAsk::Role { place, .. }
                     | queue::OwnerAsk::Goal { place, .. }
                     | queue::OwnerAsk::Schedule { place, .. } // ticket 993
                     | queue::OwnerAsk::Stall { place, .. } // ticket 1004

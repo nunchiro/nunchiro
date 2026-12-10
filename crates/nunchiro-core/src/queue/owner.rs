@@ -41,13 +41,6 @@ pub enum OwnerAsk {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
-    /// Ticket 990 slice i: a lead proposes a new role for the user's roles, with its reason (`why`). `place` is where
-    /// it was proposed, so the lead there hears the answer.
-    Role {
-        role: crate::roles::Role,
-        why: String,
-        place: PathBuf,
-    },
     /// Home view change 4 (11-17): the Home lead asks to give a project's lead a goal. Nothing reaches the project
     /// until the user's yes: then the core writes it into that project's room and wakes its lead (`lead`, a teammate
     /// id). `from` is the Home lead's name.
@@ -273,6 +266,12 @@ pub enum OwnerAsk {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         dropped: Vec<String>,
     },
+    /// A kind this build does not know: a newer core's, read by an older CLI or window. Never stored (the store sets
+    /// such an item aside on load, `OWNER_KINDS`), never answered with a yes: it reads as "answer this on a supported
+    /// Mac", so a reader keeps the rest of the snapshot instead of failing on it.
+    #[serde(other)]
+    #[cfg_attr(test, schemars(skip))]
+    Unknown,
 }
 impl OwnerAsk {
     /// Whether this kind's yes may come from outside its card (the answer strip, a tree row, a key), where one cut
@@ -328,9 +327,6 @@ fn owner_text(ask: &OwnerAsk) -> String {
         OwnerAsk::CodexReset {
             account, reason, ..
         } => format!("use one Codex reset ticket of {account}: {reason}"),
-        OwnerAsk::Role { role, why, .. } => {
-            format!("add the role {} to your roles: {why}", role.name)
-        }
         OwnerAsk::Goal {
             place, from, text, ..
         } => format!(
@@ -388,6 +384,9 @@ fn owner_text(ask: &OwnerAsk) -> String {
     }
 }
 
+/// What an owner ask of a kind this build does not know says (`OwnerAsk::Unknown`).
+pub const UNKNOWN_ASK: &str =
+    "Answer this on a supported Mac: this version does not know this kind of ask.";
 /// Why a merge card is asked though "Into main: ask me" is off, and how to set a judge.
 const MERGE_NO_JUDGE: &str = " (\"Into main: ask me\" is off, but no test command is set for this place, so the merge still asks you; set one with `nunchiro task judge \"<command>\" --project DIR` or in Settings > Team > How this place works)";
 /// Why a merge card is asked though "Into main: ask me" is off: the project's remote on a host is gone.
@@ -470,6 +469,7 @@ fn owner_text_more(ask: &OwnerAsk) -> String {
                 format!("Install template {name} ({job})?")
             }
         }
+        OwnerAsk::Unknown => UNKNOWN_ASK.into(),
         _ => unreachable!("owner_text says the other kinds"),
     }
 }
@@ -528,9 +528,6 @@ fn same_owner_ask(i: &Decision, ask: &OwnerAsk, session: &str) -> bool {
         (Some(OwnerAsk::Merge { task, .. }), OwnerAsk::Merge { task: t, .. })
         | (Some(OwnerAsk::Stall { task, .. }), OwnerAsk::Stall { task: t, .. })
         | (Some(OwnerAsk::ItemAsk { task, .. }), OwnerAsk::ItemAsk { task: t, .. }) => task == t,
-        (Some(OwnerAsk::Role { role, .. }), OwnerAsk::Role { role: r, .. }) => {
-            role.name.to_lowercase() == r.name.to_lowercase()
-        }
         (Some(OwnerAsk::Goal { place, .. }), OwnerAsk::Goal { place: p, .. }) => place == p,
         (Some(OwnerAsk::Outward { hash, .. }), OwnerAsk::Outward { hash: h, .. }) => hash == h,
         (

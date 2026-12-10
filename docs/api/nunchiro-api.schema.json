@@ -7631,31 +7631,6 @@
           "type": "object"
         },
         {
-          "description": "Ticket 990 slice i: a lead proposes a new role for the user's roles, with its reason (`why`). `place` is where\nit was proposed, so the lead there hears the answer.",
-          "properties": {
-            "place": {
-              "type": "string"
-            },
-            "role": {
-              "$ref": "#/$defs/Role"
-            },
-            "type": {
-              "const": "role",
-              "type": "string"
-            },
-            "why": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "type",
-            "role",
-            "why",
-            "place"
-          ],
-          "type": "object"
-        },
-        {
           "description": "Home view change 4 (11-17): the Home lead asks to give a project's lead a goal. Nothing reaches the project\nuntil the user's yes: then the core writes it into that project's room and wakes its lead (`lead`, a teammate\nid). `from` is the Home lead's name.",
           "properties": {
             "from": {

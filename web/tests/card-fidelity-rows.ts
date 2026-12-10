@@ -66,7 +66,6 @@ export const ROWS: Record<string, Row> = {
 
   codex_reset: { later: 'an agent writes the reason' },
   merge: { later: 'an agent writes the title and the lessons' },
-  role: { later: 'an agent writes the role and the why' },
   stall: { later: "the title and the error are a task's and a run's words" },
   loop: { later: 'an agent writes the row and the why' },
   session_close: { later: 'an agent writes the label and the why' },
@@ -83,7 +82,7 @@ export const ROWS: Record<string, Row> = {
   design: { later: 'an agent writes the question and the options' },
   goal_end: { later: 'the goal is text a lead wrote' },
 };
-export const LATER_MAX = 9; // may only fall
+export const LATER_MAX = 8; // may only fall
 /** The skill diff card, raised by the project lead's seat. */
 export const SKILL_DIFF: Raised = { seat: 'Main', args: (v, alpha) => ['skill', 'propose', 'fid-notes', '--file', path.join(written(alpha, 'skill', { 'SKILL.md': skillFile(v) }), 'SKILL.md')], applied: ['hunks', '0'] };
 /** The install card, staged by the user's command from a folder whose bot.toml holds the job. */

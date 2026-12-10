@@ -56,10 +56,9 @@ test('card_fidelity_kinds: every kind of owner card has a row, and the kinds not
 // card, which shows all of what the yes applies. The kinds listed here keep a yes outside a card, each with why one cut
 // line is enough; every other kind, and a new one, is answered on its card only.
 // Kinds whose strip note says "Answer it on its card in Decisions" while the window has no card for them yet.
-const NO_CARD_YET_MAX = 2; // may only fall
+const NO_CARD_YET_MAX = 1; // may only fall
 const NO_CARD_YET: Record<string, string> = {
   item_ask: 'the window has no card for a task question yet, so the strip offers only Not now',
-  role: 'the role proposal card was retired and the core makes no new role item; one saved before can still wait, with only Not now',
 };
 
 test('card_fidelity_strip_kinds: every kind of owner card is answered on its card; only the listed kinds keep a yes outside it', () => {

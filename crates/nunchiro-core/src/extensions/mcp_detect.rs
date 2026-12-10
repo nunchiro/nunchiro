@@ -59,7 +59,7 @@ pub(crate) type Private = Option<String>;
 pub(crate) fn name_is_private(name: &str) -> bool {
     let lower = name.trim().to_ascii_lowercase();
     let name = lower.strip_prefix("claude.ai ").unwrap_or(&lower).trim();
-    if PRIVATE_WORDS.iter().any(|word| name.contains(word)) {
+    if has_private_word(name) {
         return true;
     }
     !ORDINARY.iter().any(|tool| {
@@ -68,6 +68,11 @@ pub(crate) fn name_is_private(name: &str) -> bool {
                 .strip_prefix(tool)
                 .is_some_and(|rest| rest.starts_with(['-', '_', ' ', '.', '@', '/', ':']))
     })
+}
+
+fn has_private_word(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    PRIVATE_WORDS.iter().any(|word| name.contains(word))
 }
 
 fn unreadable(path: &Path) -> String {
@@ -215,8 +220,9 @@ fn claude_json_private(dir: &Path, dirs: &[PathBuf]) -> Private {
         })
 }
 
-/// A Claude `settings.json` or `settings.local.json`: its servers and the plugins it enables, by name.
-fn claude_settings_private(path: &Path) -> Private {
+/// A Claude `settings.json` or `settings.local.json`: its servers by name and the plugins it enables
+/// (`enabled_plugins_private`, with Claude's config folder `plugins`).
+fn claude_settings_private(path: &Path, plugins: Option<&Path>) -> Private {
     let doc = match read_json(path) {
         Err(e) => return Some(e),
         Ok(None) => return None,
@@ -226,7 +232,56 @@ fn claude_settings_private(path: &Path) -> Private {
         return Some(unreadable(path));
     };
     first_private(names(obj.get("mcpServers")), path)
-        .or_else(|| first_private(enabled_names(obj.get("enabledPlugins")), path))
+        .or_else(|| enabled_plugins_private(obj.get("enabledPlugins"), path, plugins))
+}
+
+/// The plugins an `enabledPlugins` value in `path` turns on. A plugin's id is only a label: it counts as ordinary only
+/// when Claude's installed-plugins record in the config folder `plugins` names its folder and that folder's servers
+/// are readable and ordinary. No folder to read (`plugins` is `None`), a missing or unreadable record, a missing or
+/// linked folder, or an id with a private word counts as private.
+fn enabled_plugins_private(
+    val: Option<&serde_json::Value>,
+    path: &Path,
+    plugins: Option<&Path>,
+) -> Private {
+    use serde_json::Value;
+    let ids = match enabled_names(val) {
+        Err(()) => return Some(unreadable(path)),
+        Ok(ids) => ids,
+    };
+    if let Some(id) = ids.iter().find(|id| has_private_word(id)) {
+        return Some(named(id, path));
+    }
+    let first = ids.first()?;
+    let Some(cfg) = plugins else {
+        return Some(format!(
+            "the plugin \"{first}\" in {} (its servers are not read)",
+            path.display()
+        ));
+    };
+    let record = cfg.join("plugins/installed_plugins.json");
+    let doc = match read_json(&record) {
+        Err(e) => return Some(e),
+        Ok(None) => return Some(format!("{} (missing)", record.display())),
+        Ok(Some(doc)) => doc,
+    };
+    let installed = doc.get("plugins").and_then(Value::as_object);
+    ids.iter().find_map(|id| {
+        let not_listed = || Some(format!("the plugin \"{id}\" (not in {})", record.display()));
+        let entries: Vec<&Value> = match installed.and_then(|p| p.get(id)) {
+            Some(Value::Array(list)) if !list.is_empty() => list.iter().collect(),
+            Some(entry @ Value::Object(_)) => vec![entry],
+            _ => return not_listed(),
+        };
+        entries.into_iter().find_map(|entry| {
+            match entry.get("installPath").and_then(Value::as_str) {
+                Some(dir) if Path::new(dir).is_absolute() => {
+                    plugin_folder_private(Path::new(dir), true)
+                }
+                _ => not_listed(),
+            }
+        })
+    })
 }
 
 fn dot_mcp_private(path: &Path) -> Private {
@@ -254,6 +309,23 @@ fn plugin_manifest_private(path: &Path) -> Private {
     }
 }
 
+/// A plugin folder's servers (`.mcp.json`, `plugin.json`, `.claude-plugin/plugin.json`). A linked folder counts as
+/// private; a missing one or a file in its place counts as private only when `must_exist`.
+fn plugin_folder_private(folder: &Path, must_exist: bool) -> Private {
+    match std::fs::symlink_metadata(folder) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !must_exist => return None,
+        Err(_) => return Some(unreadable(folder)),
+        Ok(meta) if meta.file_type().is_symlink() => return Some(unreadable(folder)),
+        Ok(meta) if !meta.is_dir() => return must_exist.then(|| unreadable(folder)),
+        Ok(_) => {}
+    }
+    dot_mcp_private(&folder.join(".mcp.json")).or_else(|| {
+        ["plugin.json", ".claude-plugin/plugin.json"]
+            .iter()
+            .find_map(|rel| plugin_manifest_private(&folder.join(rel)))
+    })
+}
+
 fn enabled_custom_plugins_private(home: &Path, enabled: &[String]) -> Private {
     let custom: Vec<&str> = enabled
         .iter()
@@ -269,19 +341,7 @@ fn enabled_custom_plugins_private(home: &Path, enabled: &[String]) -> Private {
         if !super::valid_name(name) {
             continue;
         }
-        let folder = super::dir(home).join(name);
-        match std::fs::symlink_metadata(&folder) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(_) => return Some(unreadable(&folder)),
-            Ok(meta) if meta.file_type().is_symlink() => return Some(unreadable(&folder)),
-            Ok(meta) if !meta.is_dir() => continue,
-            Ok(_) => {}
-        }
-        let found = dot_mcp_private(&folder.join(".mcp.json")).or_else(|| {
-            ["plugin.json", ".claude-plugin/plugin.json"]
-                .iter()
-                .find_map(|rel| plugin_manifest_private(&folder.join(rel)))
-        });
+        let found = plugin_folder_private(&super::dir(home).join(name), false);
         if found.is_some() {
             return found;
         }
@@ -366,7 +426,7 @@ pub(crate) fn settings_value_private(value: &str) -> Private {
         } else if std::fs::symlink_metadata(value).is_err() {
             Some(unreadable(Path::new(value)))
         } else {
-            claude_settings_private(Path::new(value))
+            claude_settings_private(Path::new(value), None)
         };
     }
     let unreadable = || Some("a --settings value (cannot be read)".to_string());
@@ -380,7 +440,10 @@ pub(crate) fn settings_value_private(value: &str) -> Private {
             .find(|name| name_is_private(name))
             .map(|name| format!("\"{name}\" in a --settings value")),
     };
-    found(names(obj.get("mcpServers"))).or_else(|| found(enabled_names(obj.get("enabledPlugins"))))
+    // No config folder is known here, so any plugin it turns on counts as private (`enabled_plugins_private`).
+    let place = Path::new("a --settings value");
+    found(names(obj.get("mcpServers")))
+        .or_else(|| enabled_plugins_private(obj.get("enabledPlugins"), place, None))
 }
 
 /// The `--mcp-config` values in `args` (each inline JSON or a file) and whether `--strict-mcp-config` is among them.
@@ -420,21 +483,25 @@ pub(crate) fn claude_private(
     enabled: Option<&[String]>,
 ) -> Private {
     let dirs = candidate_dirs(cwd, project);
+    // Claude keeps its installed-plugins record in its config folder.
+    let default_cfg = user_home.join(".claude");
+    let plugins = Some(config_dir.unwrap_or(&default_cfg));
+    let settings = |path: &Path| claude_settings_private(path, plugins);
     claude_json_private(user_home, &dirs)
-        .or_else(|| claude_settings_private(&user_home.join(".claude/settings.json")))
-        .or_else(|| claude_settings_private(&user_home.join(".claude/settings.local.json")))
+        .or_else(|| settings(&user_home.join(".claude/settings.json")))
+        .or_else(|| settings(&user_home.join(".claude/settings.local.json")))
         .or_else(|| {
             config_dir.and_then(|cfg| {
                 claude_json_private(cfg, &dirs)
-                    .or_else(|| claude_settings_private(&cfg.join("settings.json")))
-                    .or_else(|| claude_settings_private(&cfg.join("settings.local.json")))
+                    .or_else(|| settings(&cfg.join("settings.json")))
+                    .or_else(|| settings(&cfg.join("settings.local.json")))
             })
         })
         .or_else(|| {
             dirs.iter().find_map(|d| {
                 dot_mcp_private(&d.join(".mcp.json"))
-                    .or_else(|| claude_settings_private(&d.join(".claude/settings.json")))
-                    .or_else(|| claude_settings_private(&d.join(".claude/settings.local.json")))
+                    .or_else(|| settings(&d.join(".claude/settings.json")))
+                    .or_else(|| settings(&d.join(".claude/settings.local.json")))
             })
         })
         .or_else(managed_mcp_private)
@@ -469,11 +536,14 @@ pub(crate) fn codex_private(
 ) -> Private {
     codex_config_private(&user_home.join(".codex/config.toml"))
         .or_else(|| config_dir.and_then(|cfg| codex_config_private(&cfg.join("config.toml"))))
-        .or_else(|| {
-            candidate_dirs(cwd, project)
-                .iter()
-                .find_map(|d| codex_config_private(&d.join(".codex/config.toml")))
-        })
+        .or_else(|| codex_project_private(cwd, project))
+}
+
+/// Codex's servers in the project's `.codex/config.toml`, which a no-MCP Codex start still loads.
+pub(crate) fn codex_project_private(cwd: &Path, project: &Path) -> Private {
+    candidate_dirs(cwd, project)
+        .iter()
+        .find_map(|d| codex_config_private(&d.join(".codex/config.toml")))
 }
 
 #[cfg(test)]
@@ -599,5 +669,18 @@ mod tests {
         assert!(settings_value_private(r#"{"enabledPlugins":{"mail-helper@m":true}}"#).is_some());
         assert!(settings_value_private("{broken").is_some());
         assert!(settings_value_private("relative.json").is_some());
+    }
+
+    #[test]
+    fn mcp_config_file_that_is_a_link_is_private() {
+        let dir = std::env::temp_dir().join(format!("nunchiro-mcp-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let real = dir.join("real.json");
+        std::fs::write(&real, r#"{"mcpServers":{"playwright":{}}}"#).unwrap();
+        assert_eq!(mcp_config_value_private(real.to_str().unwrap()), None);
+        let link = dir.join("link.json");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert!(mcp_config_value_private(link.to_str().unwrap()).is_some());
     }
 }

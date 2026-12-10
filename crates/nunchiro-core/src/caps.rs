@@ -222,7 +222,7 @@ impl std::fmt::Display for Refusal {
             Refusal::ReachConflict { reason } => write!(f, "{code}: {reason}"),
             Refusal::ReachDenied => write!(
                 f,
-                "{code}: browser access is disabled for this seat (private MCP connectors are mounted, or a named bot profile binding is used outside Home); start a clean coding seat with --no-mcp for open web access, or run the bot in Home with a named browser profile bound in Settings > Browser"
+                "{code}: browser access is disabled for this seat (it can load a connector or server that looks private or is unknown, or a named bot profile binding is used outside Home); for open web access, start a seat with no private connectors or servers, or with --no-mcp; or run the bot in Home with a named browser profile bound in Settings > Browser"
             ),
         }
     }

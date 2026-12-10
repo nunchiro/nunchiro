@@ -17,6 +17,10 @@ pub(crate) struct SeatSources<'a> {
     cwd: &'a Path,
     project: &'a Path,
     args: Vec<&'a String>,
+    /// The arguments the caller gave (not the core's own), judged by `caps::names_reach_widening`.
+    caller_args: Vec<String>,
+    /// A recorded seat that started strict with only ordinary `--mcp-config` payloads (`Session::strict_mcp`).
+    strict: bool,
 }
 
 impl<'a> SeatSources<'a> {
@@ -45,10 +49,18 @@ impl<'a> SeatSources<'a> {
                 .chain(&launch.start.args)
                 .chain(&launch.approved_args)
                 .collect(),
+            caller_args: launch
+                .start
+                .args
+                .iter()
+                .chain(&launch.approved_args)
+                .cloned()
+                .collect(),
+            strict: false,
         }
     }
-    /// A recorded seat. Its start arguments are not kept, so its `--mcp-config` values were judged at start only, and a
-    /// `--strict-mcp-config` seat is judged on every source here (fail closed).
+    /// A recorded seat. Its start arguments are not kept, so its flags were judged at start only; a seat recorded as
+    /// strict (`Session::strict_mcp`) skips the sources that flag turns off, as at start.
     pub(crate) fn of_meta(meta: &'a Session, home: &Path) -> Self {
         Self {
             kind: meta.kind,
@@ -59,8 +71,18 @@ impl<'a> SeatSources<'a> {
             cwd: &meta.cwd,
             project: &meta.project,
             args: Vec::new(),
+            caller_args: Vec::new(),
+            strict: meta.strict_mcp,
         }
     }
+}
+
+/// Whether a Claude launch starts with `--strict-mcp-config` and only ordinary `--mcp-config` payloads, recorded as
+/// `Session::strict_mcp` so the dispatch re-check judges the seat as its start did.
+pub(crate) fn launch_strict(launch: &Launch) -> bool {
+    let seat = SeatSources::of_launch(launch, false);
+    seat.kind == AgentKind::Claude
+        && mcp_detect::claude_flags_private(seat.args.iter().copied()) == (true, None)
 }
 
 /// The user homes a seat's agent may read: the core's, plus each `HOME` the login shell would pass to an unlocked seat.
@@ -106,7 +128,10 @@ impl Sessions {
         let shell = seat
             .unlocked
             .then_some((crate::user_env::held(), inherit, names.as_slice()));
-        let homes = seat_user_homes(&self.mcp_user_home(), shell)
+        let core_home = self
+            .mcp_user_home()
+            .ok_or("the core's HOME (an empty or relative path cannot be checked)")?;
+        let homes = seat_user_homes(&core_home, shell)
             .ok_or("the login shell's HOME (a relative path cannot be checked)")?;
         let mut dirs: Vec<PathBuf> = Vec::new();
         if let Some(dir) = seat.account_dir {
@@ -128,7 +153,22 @@ impl Sessions {
     /// The first private connector or server `seat` may load, or the source that could not be read; `None` when the
     /// seat reaches no private data this way.
     pub(crate) fn private_source(&self, seat: &SeatSources) -> Private {
+        // A caller's flag that loads servers, plugins, agents or the owner's Chrome counts for every start, the owner's
+        // too, as a restart judges it: the core does not read what most of them mount. Only the flag is named, since a
+        // value can hold a token.
+        if let Some(flag) = crate::caps::names_reach_widening(
+            seat.kind,
+            crate::caps::Reach::default(),
+            &seat.caller_args,
+        ) {
+            let flag = flag.split('=').next().unwrap_or_default();
+            return Some(format!("the start argument {flag}"));
+        }
         match seat.kind {
+            // Codex's no-MCP start turns off only the account's and the user's servers; a project's stay on.
+            AgentKind::Codex if seat.no_mcp => {
+                return mcp_detect::codex_project_private(seat.cwd, seat.project);
+            }
             _ if seat.no_mcp => return None,
             AgentKind::Shell => return None,
             AgentKind::Acp => {
@@ -177,6 +217,7 @@ impl Sessions {
         if flags.is_some() {
             return flags;
         }
+        let strict = strict || seat.strict;
         if locked && self.connectors_off() {
             return None;
         }

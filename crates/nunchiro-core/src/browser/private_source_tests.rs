@@ -44,13 +44,22 @@ fn core_on(home: &Path, user: &Path) -> Sessions {
 }
 
 fn seat(core: &Sessions, proj: &Path, kind: AgentKind) -> crate::sessions::Launch {
+    seat_args(core, proj, kind, &[])
+}
+
+fn seat_args(
+    core: &Sessions,
+    proj: &Path,
+    kind: AgentKind,
+    args: &[&str],
+) -> crate::sessions::Launch {
     let mut launch = core.launch(StartSession {
         account: None,
         kind,
         project: proj.to_path_buf(),
         worktree: false,
         label: "test".into(),
-        args: vec![],
+        args: args.iter().map(|a| a.to_string()).collect(),
         model: None,
         effort: None,
         resume: None,
@@ -63,6 +72,19 @@ fn seat(core: &Sessions, proj: &Path, kind: AgentKind) -> crate::sessions::Launc
 fn write_json(path: &Path, doc: Value) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, doc.to_string()).unwrap();
+}
+
+/// Installs a marketplace plugin as Claude records it: a folder with `servers` and an installed-plugins entry.
+fn install_plugin(user: &Path, id: &str, servers: Value) -> PathBuf {
+    let folder = user
+        .join(".claude/plugins/cache")
+        .join(id.replace('@', "-"));
+    write_json(&folder.join(".mcp.json"), json!({ "mcpServers": servers }));
+    write_json(
+        &user.join(".claude/plugins/installed_plugins.json"),
+        json!({"version": 2, "plugins": {id: [{"scope": "user", "installPath": folder}]}}),
+    );
+    folder
 }
 
 const PRIVATE: Reach = Reach {
@@ -149,6 +171,7 @@ fn private_server_or_plugin_in_settings_files_makes_seat_private() {
     let core = core_on(&home, &user);
     let launch = seat(&core, &proj, AgentKind::Claude);
     let local = proj.join(".claude/settings.local.json");
+    install_plugin(&user, "playwright@claude-plugins", json!({}));
     write_json(
         &local,
         json!({"enabledPlugins": {"playwright@claude-plugins": true}}),
@@ -311,19 +334,22 @@ fn locked_seat_relative_or_empty_core_config_dir_matches_unlocked_rule() {
     );
 }
 
+// The login shell's environment is passed in, not held process-wide (`user_env::hold`), so this test is safe under
+// plain `cargo test` too.
 #[test]
 fn login_shell_home_is_read_for_an_unlocked_seat() {
-    let (home, proj, user) = (scratch("sh-home"), scratch("sh-proj"), scratch("sh-user"));
     let shell_home = scratch("sh-shell-home");
-    write_json(
-        &shell_home.join(".claude.json"),
-        json!({"claudeAiMcpEverConnected": ["claude.ai Gmail"]}),
-    );
-    crate::user_env::hold(Ok(vec![("HOME".into(), shell_home.into_os_string())]));
-    let core = core_on(&home, &user);
+    let env = [(
+        std::ffi::OsString::from("HOME"),
+        shell_home.clone().into_os_string(),
+    )];
+    let core_home = Path::new("/core-home");
+    let homes = crate::sessions::seat_user_homes(core_home, Some((&env, true, &[]))).unwrap();
+    assert_eq!(homes, vec![core_home.to_path_buf(), shell_home]);
+    let relative = [(std::ffi::OsString::from("HOME"), "rel".into())];
     assert_eq!(
-        reach_of(&core, &seat(&core, &proj, AgentKind::Claude)),
-        PRIVATE
+        crate::sessions::seat_user_homes(core_home, Some((&relative, true, &[]))),
+        None
     );
 }
 
@@ -467,4 +493,234 @@ fn resumed_bot_seat_keeps_its_named_profile_epoch() {
         core.derive_start_browser_epoch(&child, Some("bot-parent"), named),
         epoch
     );
+}
+
+#[test]
+fn strict_seat_with_a_private_connector_passes_the_dispatch_recheck() {
+    let (home, proj, user) = (scratch("sx-home"), scratch("sx-proj"), scratch("sx-user"));
+    write_json(
+        &user.join(".claude.json"),
+        json!({"claudeAiMcpEverConnected": ["claude.ai Gmail"]}),
+    );
+    let mut core = core_on(&home, &user);
+    let mut launch = seat_args(&core, &proj, AgentKind::Claude, &["--strict-mcp-config"]);
+    launch.set_test_id("seat-strict");
+    let reach = reach_of(&core, &launch);
+    assert_eq!(reach, SEALED);
+    let mut meta = crate::sessions::tests_seed_meta(
+        "seat-strict",
+        AgentKind::Claude,
+        &proj,
+        false,
+        false,
+        Some(reach),
+    );
+    meta.strict_mcp = crate::sessions::launch_strict(&launch);
+    assert!(meta.strict_mcp);
+    core.insert_test_entry(meta);
+    assert_eq!(core.resolve_browser_dispatch("seat-strict"), Ok(None));
+}
+
+#[test]
+fn owner_start_flags_that_load_servers_make_seat_private() {
+    let (home, proj, user) = (scratch("of-home"), scratch("of-proj"), scratch("of-user"));
+    let plugin = scratch("of-plugin");
+    let core = core_on(&home, &user);
+    let private_settings = json!({"enabledPlugins": {"mail-helper@market": true}}).to_string();
+    let plugin_dir = plugin.to_string_lossy().into_owned();
+    for args in [
+        vec!["--settings", private_settings.as_str()],
+        vec!["--plugin-dir", plugin_dir.as_str()],
+        vec!["--chrome"],
+    ] {
+        let owner = seat_args(&core, &proj, AgentKind::Claude, &args).owner_start();
+        assert_eq!(reach_of(&core, &owner), PRIVATE, "{args:?}");
+        // A start that is not the owner's is refused for the same flag, so start and restart agree.
+        let other = seat_args(&core, &proj, AgentKind::Claude, &args);
+        assert!(core.derive_start_reach(&other, None).is_err(), "{args:?}");
+    }
+    let codex = seat_args(
+        &core,
+        &proj,
+        AgentKind::Codex,
+        &["-c", "mcp_servers.gmail.command=x"],
+    )
+    .owner_start();
+    assert_eq!(reach_of(&core, &codex), PRIVATE);
+    // Settings that load only ordinary servers keep the browser.
+    let ordinary = json!({"mcpServers": {"playwright": {}}}).to_string();
+    let owner =
+        seat_args(&core, &proj, AgentKind::Claude, &["--settings", &ordinary]).owner_start();
+    assert_eq!(reach_of(&core, &owner), SEALED);
+}
+
+#[test]
+fn marketplace_plugin_counts_by_its_installed_servers() {
+    let (home, proj, user) = (scratch("mk-home"), scratch("mk-proj"), scratch("mk-user"));
+    let core = core_on(&home, &user);
+    let launch = seat(&core, &proj, AgentKind::Claude);
+    write_json(
+        &user.join(".claude/settings.json"),
+        json!({"enabledPlugins": {"github@other-market": true}}),
+    );
+    // Its id reads as an ordinary tool, but with no installed-plugins record its servers cannot be read.
+    assert_eq!(reach_of(&core, &launch), PRIVATE);
+    let folder = install_plugin(&user, "github@other-market", json!({"playwright": {}}));
+    assert_eq!(reach_of(&core, &launch), SEALED);
+    write_json(
+        &folder.join(".mcp.json"),
+        json!({"mcpServers": {"gmail": {}}}),
+    );
+    assert_eq!(reach_of(&core, &launch), PRIVATE);
+    fs::remove_dir_all(&folder).unwrap();
+    assert_eq!(reach_of(&core, &launch), PRIVATE);
+    let real = scratch("mk-real");
+    std::os::unix::fs::symlink(&real, &folder).unwrap();
+    assert_eq!(reach_of(&core, &launch), PRIVATE);
+}
+
+#[test]
+fn no_mcp_codex_seat_still_reads_project_servers() {
+    let (home, proj, user) = (scratch("nc-home"), scratch("nc-proj"), scratch("nc-user"));
+    let core = core_on(&home, &user);
+    let mut launch = seat(&core, &proj, AgentKind::Codex);
+    launch.set_test_no_mcp(true);
+    fs::create_dir_all(user.join(".codex")).unwrap();
+    // A no-MCP Codex start turns off the user's servers.
+    fs::write(
+        user.join(".codex/config.toml"),
+        "[mcp_servers.gmail]\ncommand = \"x\"\n",
+    )
+    .unwrap();
+    assert_eq!(reach_of(&core, &launch), SEALED);
+    fs::create_dir_all(proj.join(".codex")).unwrap();
+    fs::write(
+        proj.join(".codex/config.toml"),
+        "[mcp_servers.gmail]\ncommand = \"x\"\n",
+    )
+    .unwrap();
+    assert_eq!(reach_of(&core, &launch), PRIVATE);
+}
+
+fn core_off(home: &Path, user: &Path) -> Sessions {
+    Sessions::open(home).unwrap().with_user_home(user)
+}
+
+#[test]
+fn reach_off_shell_under_a_bot_with_stored_reach_gets_no_record() {
+    let (home, proj, user) = (scratch("rs-home"), scratch("rs-proj"), scratch("rs-user"));
+    let mut core = core_off(&home, &user);
+    crate::team::reach::save(&home, "bot-a", SEALED).unwrap();
+    let mut parent = crate::sessions::tests_seed_meta(
+        "bot-parent",
+        AgentKind::Claude,
+        &proj,
+        false,
+        false,
+        Some(SEALED),
+    );
+    parent.teammate = Some("bot-a".into());
+    core.insert_test_entry(parent);
+    let shell = seat(&core, &proj, AgentKind::Shell);
+    assert_eq!(
+        core.derive_start_reach(&shell, Some("bot-parent")),
+        Ok(None)
+    );
+}
+
+#[test]
+fn reach_off_bot_with_stored_sealed_reach_keeps_sealed_under_built_in() {
+    let (home, proj, user) = (scratch("rb-home"), scratch("rb-proj"), scratch("rb-user"));
+    let mut core = core_off(&home, &user);
+    save_features(
+        &mut core,
+        vec![(AGENT_DEFAULT_KEY, json!(AGENT_DEFAULT_BUILT_IN))],
+    );
+    crate::team::reach::save(&home, "bot-s", SEALED).unwrap();
+    let mut launch = seat(&core, &proj, AgentKind::Claude).with_teammate("bot-s");
+    launch.set_test_id("bot-seat");
+    let reach = core.derive_start_reach(&launch, None).unwrap();
+    assert_eq!(reach, Some(SEALED));
+    let mut meta =
+        crate::sessions::tests_seed_meta("bot-seat", AgentKind::Claude, &proj, false, false, reach);
+    meta.teammate = Some("bot-s".into());
+    core.insert_test_entry(meta);
+    assert_eq!(core.resolve_browser_dispatch("bot-seat"), Ok(None));
+}
+
+#[test]
+fn shared_store_record_is_revoked_once_agent_default_is_sealed() {
+    let (home, proj, user) = (scratch("sv-home"), scratch("sv-proj"), scratch("sv-user"));
+    let mut core = core_on(&home, &user);
+    save_features(
+        &mut core,
+        vec![(AGENT_DEFAULT_KEY, json!(AGENT_DEFAULT_BUILT_IN))],
+    );
+    let shared = Reach {
+        private: false,
+        web: WebReach::Named(crate::caps::shared_store_key()),
+        hands: false,
+    };
+    core.insert_test_entry(crate::sessions::tests_seed_meta(
+        "seat-shared",
+        AgentKind::Claude,
+        &proj,
+        false,
+        false,
+        Some(shared),
+    ));
+    assert_eq!(core.resolve_browser_dispatch("seat-shared"), Ok(None));
+    save_features(
+        &mut core,
+        vec![(AGENT_DEFAULT_KEY, json!(AGENT_DEFAULT_SEALED))],
+    );
+    let err = core.resolve_browser_dispatch("seat-shared").unwrap_err();
+    assert!(err.starts_with(PROFILE_REVOKED_PREFIX), "{err}");
+}
+
+#[test]
+fn locked_seat_with_the_shared_store_or_sealed_is_refused() {
+    let (home, proj, user) = (scratch("ls-home"), scratch("ls-proj"), scratch("ls-user"));
+    let mut core = core_on(&home, &user);
+    save_features(
+        &mut core,
+        vec![(AGENT_DEFAULT_KEY, json!(AGENT_DEFAULT_BUILT_IN))],
+    );
+    let shared = Reach {
+        private: false,
+        web: WebReach::Named(crate::caps::shared_store_key()),
+        hands: false,
+    };
+    for (id, reach, agent_default) in [
+        ("home-shared", shared, AGENT_DEFAULT_BUILT_IN),
+        ("home-sealed", SEALED, AGENT_DEFAULT_SEALED),
+    ] {
+        save_features(&mut core, vec![(AGENT_DEFAULT_KEY, json!(agent_default))]);
+        core.insert_test_entry(crate::sessions::tests_seed_meta(
+            id,
+            AgentKind::Claude,
+            &proj,
+            true,
+            false,
+            Some(reach),
+        ));
+        let caller = crate::grants::Caller {
+            id: id.into(),
+            project: proj.clone(),
+        };
+        let err = core.authorize_browser_caller(&caller).unwrap_err();
+        assert!(err.contains("no browser"), "{id}: {err}");
+    }
+}
+
+#[test]
+fn core_home_empty_or_relative_is_not_read() {
+    use crate::sessions::core_user_home;
+    let user = Path::new("/u");
+    let home = |v: &str| core_user_home(Some(v.into()), user);
+    assert_eq!(home("/h"), Some(PathBuf::from("/h")));
+    assert_eq!(home(""), Some(PathBuf::from("/u")));
+    assert_eq!(home("relative"), Some(PathBuf::from("/u")));
+    assert_eq!(core_user_home(None, user), Some(PathBuf::from("/u")));
+    assert_eq!(core_user_home(Some("".into()), Path::new("")), None);
 }

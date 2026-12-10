@@ -3,6 +3,12 @@ use super::*;
 #[path = "seat_private.rs"]
 mod seat_private;
 use seat_private::SeatSources;
+/// What the browser module's tests reach of the private check.
+#[cfg(test)]
+pub(crate) mod for_tests {
+    pub(crate) use super::core_user_home;
+    pub(crate) use super::seat_private::{launch_strict, seat_user_homes};
+}
 impl Sessions {
     pub fn launch(&self, start: StartSession) -> Launch {
         let project = fs::canonicalize(&start.project).ok();
@@ -245,7 +251,7 @@ impl Sessions {
             self.resume_gate(&launch.start, &launch.project)?;
             let mut session = self.spawn_acp(launch)?; // V2-4a
             session.read_only |= self.record_launch_flags(&session.id, launch);
-            self.record_start_reach(&mut session, reach, browser_epoch);
+            self.record_start_reach(&mut session, reach, browser_epoch, false);
             return Ok(session);
         }
         if self.entries.values().filter(|e| e.pty.is_some()).count() >= 32 {
@@ -284,7 +290,8 @@ impl Sessions {
             launch.teammate.as_deref(),
         )?;
         session.read_only |= self.record_launch_flags(&session.id, launch);
-        self.record_start_reach(&mut session, reach, browser_epoch);
+        let strict = seat_private::launch_strict(launch);
+        self.record_start_reach(&mut session, reach, browser_epoch, strict);
         if let Some(entry) = self.entries.get_mut(&session.id) {
             if let Some(Ok(key)) = &launch.checkout_key {
                 entry.checkout_key = Some(key.clone());
@@ -394,13 +401,15 @@ impl Sessions {
     pub(crate) fn check_browser_reach(&self, id: &str) -> Result<(), String> {
         let meta = self.entry_meta(id);
         let entry_reach = meta.and_then(|m| m.reach);
-        if !self.reach_enabled() && entry_reach.is_none() {
+        let on = self.reach_enabled();
+        if !on && entry_reach.is_none() {
             return Ok(());
         }
         let reach = self.effective_browser_reach(id);
-        // The record was judged at start; a private source that appeared since is judged now.
+        // The record was judged at start; a private source that appeared since is judged now. With reach off, a bot
+        // seat's stored reach is checked as before reach isolation (no re-check, no agent browser rule).
         let source = meta
-            .filter(|_| entry_reach.is_some())
+            .filter(|_| on && entry_reach.is_some())
             .and_then(|m| self.private_source(&SeatSources::of_meta(m, &self.home)));
         crate::browser::check_reach(true, reach).map_err(|e| match &source {
             Some(src) => format!("{e} (private source: {src})"),
@@ -411,7 +420,8 @@ impl Sessions {
                 "reach_denied: a private connector or server appeared since this seat started ({src}); start a new seat"
             ));
         }
-        if reach.web == crate::caps::WebReach::Sealed
+        if on
+            && reach.web == crate::caps::WebReach::Sealed
             && !crate::browser::agent_default_is_sealed(&self.settings.features)
         {
             return Err("reach_denied: the agent browser now holds your logins, and this seat started with the sealed browser; start a new seat".into());
@@ -580,17 +590,13 @@ impl Sessions {
             }
         });
     }
-    fn mcp_user_home(&self) -> PathBuf {
+    /// The core's user home for the private check; `None` when it cannot be checked (`core_user_home`).
+    pub(super) fn mcp_user_home(&self) -> Option<PathBuf> {
         #[cfg(test)]
-        {
-            self.settings.user_home.clone()
-        }
+        let var = None;
         #[cfg(not(test))]
-        {
-            std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| self.settings.user_home.clone())
-        }
+        let var = std::env::var_os("HOME");
+        core_user_home(var, &self.settings.user_home)
     }
     /// The core's own `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. Tests see none, as `mcp_user_home` sees the test's home: a
     /// test run from a seat on an account inherits that account's folder, which no test may read.
@@ -617,7 +623,8 @@ impl Sessions {
             Some(id) => crate::team::reach::load(&self.home, id)?,
             None => None,
         };
-        if !self.reach_enabled() && bot_reach.is_none() {
+        // With reach off only a bot's stored reach is applied, and never to a shell (as before reach isolation).
+        if !self.reach_enabled() && (bot_reach.is_none() || launch.start.kind == AgentKind::Shell) {
             return Ok(None);
         }
         let in_home = launch.home_lock || crate::home_lock::in_home(&self.home, &launch.cwd);
@@ -652,6 +659,8 @@ impl Sessions {
         );
         let parent_owner_mcp =
             lineage.iter().all(|m| !m.no_mcp) && parent_reach.is_none_or(|r| r.private);
+        // Under a sealed parent the shared store would be a step up, so the child keeps the sealed browser.
+        let shared = shared && parent_reach.is_none_or(|r| r.web != crate::caps::WebReach::Sealed);
         let parent_caps = match parent_reach {
             Some(reach) => crate::caps::Caps {
                 depth: 1,
@@ -715,13 +724,16 @@ impl Sessions {
         session: &mut Session,
         reach: Option<crate::caps::Reach>,
         browser_epoch: Option<u64>,
+        strict_mcp: bool,
     ) {
         let Some(reach) = reach else { return };
         session.reach = Some(reach);
         session.browser_epoch = browser_epoch;
+        session.strict_mcp = strict_mcp;
         if let Some(entry) = self.entries.get_mut(&session.id) {
             entry.meta.reach = Some(reach);
             entry.meta.browser_epoch = browser_epoch;
+            entry.meta.strict_mcp = strict_mcp;
             if let Err(e) = self.save() {
                 eprintln!("start {}: reach not saved: {e}", session.id);
             }
@@ -943,6 +955,13 @@ pub(crate) fn own_config_folders(
     }
     folders.push(default);
     Some(folders)
+}
+/// The core's `HOME` (`var`) when it is an absolute path, else `fallback` (the settings' user home) when that is: an
+/// empty value would make the check read the core's working folder. `None` (count the seat private) when neither is.
+pub(crate) fn core_user_home(var: Option<std::ffi::OsString>, fallback: &Path) -> Option<PathBuf> {
+    var.map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| fallback.is_absolute().then(|| fallback.to_path_buf()))
 }
 /// The bot a seat runs as: its own teammate, else the nearest one in its lineage (a resumed or child bot seat).
 fn effective_bot_id<'a>(launch: &'a Launch, lineage: &[&'a Session]) -> Option<&'a str> {

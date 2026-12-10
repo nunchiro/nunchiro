@@ -297,6 +297,10 @@ pub struct Session {
     /// core at spawn, never taken from a request.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_mcp: bool,
+    /// The run started with `--strict-mcp-config` and only ordinary `--mcp-config` payloads, so the browser dispatch
+    /// re-check skips the sources that flag turns off. Set by the core at start, never taken from a request.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub strict_mcp: bool,
     /// R2-MF-2: the run started read-only, so a core restart, resume or model switch keeps it read-only. Set by the
     /// core at spawn, never taken from a request. Omitted when false (an older row reads as a writer).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

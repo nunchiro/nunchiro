@@ -20735,6 +20735,10 @@
           "readOnly": true,
           "type": "array"
         },
+        "strict_mcp": {
+          "description": "The run started with `--strict-mcp-config` and only ordinary `--mcp-config` payloads, so the browser dispatch\nre-check skips the sources that flag turns off. Set by the core at start, never taken from a request.",
+          "type": "boolean"
+        },
         "take_back": {
           "description": "Another sender's message sits in the agent's box waiting for its Enter (pasted, or left after a dropped Enter):\n`take_back` clears it and puts the row back. Set per snapshot, never saved.",
           "readOnly": true,

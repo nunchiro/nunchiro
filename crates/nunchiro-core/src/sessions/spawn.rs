@@ -693,6 +693,7 @@ impl Sessions {
             without_hooks: (without_hooks || self.settings.disable_hook_injection)
                 && start.kind != AgentKind::Shell,
             no_mcp,
+            strict_mcp: false, // set with the reach record (`record_start_reach`)
             home_lock: home_mode.is_some(), // ticket 1002
             reach: None,
             browser_epoch: None,

@@ -391,14 +391,14 @@ fn live_real_codex_starts_under_generated_daily_profile() {
         })
     }
     let mut child = cmd.spawn().unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    while child.try_wait().unwrap().is_none() {
-        if has_file(&seat_home.join("sessions")) || std::time::Instant::now() > deadline {
-            let _ = child.kill();
+    // At most 60 s in 100 ms steps.
+    for _ in 0..600 {
+        if child.try_wait().unwrap().is_some() || has_file(&seat_home.join("sessions")) {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
+    let _ = child.kill();
     let out = child.wait_with_output().unwrap();
     let text = format!(
         "{}{}",

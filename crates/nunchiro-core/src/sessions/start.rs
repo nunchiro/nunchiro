@@ -991,6 +991,12 @@ pub(crate) fn tests_seed_meta(
     .unwrap()
 }
 
+/// The login shell's held environment with the `env.inherit_shell` and `env.names` settings, as `seat_env` reads them.
+pub(crate) type ShellPick<'a> = (
+    &'a [(std::ffi::OsString, std::ffi::OsString)],
+    bool,
+    &'a [String],
+);
 /// The config folders a seat of `kind` on "Your own" may run with. `core`: the core's own variable. `shell`: the login
 /// shell's held environment with the `env.inherit_shell` and `env.names` settings, `None` for a Home-locked seat,
 /// which gets none of it. A locked seat keeps the one folder `accounts::config_home` names. Any other seat reads every
@@ -1000,7 +1006,7 @@ pub(crate) fn tests_seed_meta(
 pub(crate) fn own_config_folders(
     kind: AgentKind,
     core: Option<&std::ffi::OsStr>,
-    shell: Option<(&[(std::ffi::OsString, std::ffi::OsString)], bool, &[String])>,
+    shell: Option<ShellPick<'_>>,
     home: &Path,
 ) -> Option<Vec<PathBuf>> {
     let Some(agent) = crate::accounts::agent_of(kind) else {

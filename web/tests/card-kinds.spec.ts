@@ -1,0 +1,115 @@
+// Page-free checks of the owner card kinds and the plain-error table: they read the API schema, the window's source and
+// its tables, and open no page and start no core, so the gate's lint job runs them on every pull request
+// (.github/scripts/page-free.txt). card-fidelity.spec.ts drives the same rows (card-fidelity-rows.ts) with a real core.
+import { expect, test } from '@playwright/test';
+import fs from 'node:fs';
+import path from 'node:path';
+import { cardPlan } from '../src/chat/pending';
+import { makeT, mergeAreas, type Lang } from '../src/i18n';
+import * as errors from '../src/i18n/areas/errors';
+import * as errorsCore from '../src/i18n/areas/errors-core';
+import * as errorsGaps from '../src/i18n/areas/errors-gaps';
+import * as errorsGroups from '../src/i18n/areas/errors-groups';
+import * as kit from '../src/i18n/areas/settings-kit';
+import * as dialog from '../src/i18n/areas/dialog';
+import * as about from '../src/i18n/areas/settings-about';
+import * as exitWidgets from '../src/i18n/areas/exit-widgets';
+import * as tree from '../src/i18n/areas/tree';
+import * as providersManage from '../src/i18n/areas/providers-manage';
+import * as agents from '../src/i18n/areas/agents';
+import * as leftovers from '../src/i18n/areas/english-leftovers';
+import * as own from '../src/i18n/areas/own-sentences';
+import * as koreanA11y from '../src/i18n/areas/korean-a11y';
+import * as machines from '../src/i18n/areas/machines'; // machines.linkBad
+import * as machinesAccess from '../src/i18n/areas/machines-access'; // machinesAccess.err.*: remote folders refusals
+import * as leader from '../src/i18n/areas/leader'; // lead.freshStuck and lead.freshStuckHanded
+import * as projectNotes from '../src/i18n/areas/project-notes'; // pnotes.err.*: the project notes' refusals
+import * as turnover from '../src/i18n/areas/turnover'; // turnover.err.*: the coordinator turnover's refusals
+import * as leadRules from '../src/i18n/areas/lead-rules'; // lead.rules.cardChanged: the playbook card's refusal
+import * as goalRun from '../src/i18n/areas/goal-run'; // goal.card.*: the goal card's refusals
+import * as settings from '../src/i18n/areas/settings'; // settings.scope.err*: remote machine settings refusals
+import * as skillDiff from '../src/i18n/areas/skill-diff'; // skillDiff.err.*: the skill diff card's refusals
+import { plan } from '../src/queue/answer';
+import { hasCard, rowPlan } from '../src/tree/decisions';
+import { GAPS, INPUTS, LATER_MAX, ownerKinds, REPO, ROWS, YES_OFF_CARD } from './card-fidelity-rows';
+
+const TABLES = mergeAreas({ en: {}, ko: {}, ja: {}, 'zh-Hans': {}, 'zh-Hant': {}, es: {}, fr: {}, pt: {} }, { errors, errorsCore, errorsGaps, errorsGroups, kit, dialog, about, exitWidgets, tree, providersManage, agents, leftovers, own });
+const words = (lang: Lang) => makeT<string>(lang, lang, TABLES as never);
+const ALL_LANGS: Lang[] = ['en', 'ko', 'ja', 'zh-Hans', 'zh-Hant', 'es', 'fr', 'pt'];
+
+test('card_fidelity_kinds: every kind of owner card has a row, and the kinds not driven yet can only fall', () => {
+  const schema = JSON.parse(fs.readFileSync(path.join(REPO, 'docs/api/nunchiro-api.schema.json'), 'utf8'));
+  const kinds = (schema.$defs.OwnerAsk.oneOf as { properties: { type: { const: string } } }[]).map((o) => o.properties.type.const).sort();
+  expect(Object.keys(ROWS).sort()).toEqual(kinds);
+  expect(Object.values(ROWS).filter((r) => 'later' in r).length).toBeLessThanOrEqual(LATER_MAX);
+  // A row driven by its own test names a test of card-fidelity.spec.ts.
+  const spec = fs.readFileSync(path.join(REPO, 'web/tests/card-fidelity.spec.ts'), 'utf8');
+  for (const r of Object.values(ROWS)) if ('test' in r) expect(spec).toContain(`test('${r.test}: `);
+  // A gap names a case card-fidelity.spec.ts drives.
+  const cases = Object.entries(ROWS).flatMap(([kind, r]) => ('seat' in r ? Object.keys(INPUTS).map((i) => `${kind}/${i}`) : []));
+  for (const key of Object.keys(GAPS)) expect(cases).toContain(key);
+});
+
+// The answer strip, a tree row, the chat card and a key show one cut line of an item. A card kind's yes is given on its
+// card, which shows all of what the yes applies. The kinds listed here keep a yes outside a card, each with why one cut
+// line is enough; every other kind, and a new one, is answered on its card only.
+test('card_fidelity_strip_kinds: every kind of owner card is answered on its card; only the listed kinds keep a yes outside it', () => {
+  const t = makeT('en', 'en');
+  const item = (type: string) => ({ id: type, kind: 'owner', session_id: 's', text: type, choices: [], sources: [], actionable: true, observed_at: 0, owner: { type } }) as never;
+  const approves = (a: { answer: { type: string } }) => !['deny', 'deny_with'].includes(a.answer.type);
+  const kinds = ownerKinds();
+  // The strip and the paired phone draw plan()'s acts; a new kind with no line of its own gets no yes.
+  expect(kinds.filter((type) => plan(item(type), undefined, t).acts.some(approves))).toEqual(Object.keys(YES_OFF_CARD).sort());
+  expect(plan(item('a_kind_added_later'), undefined, t).acts.some(approves)).toBe(false);
+  for (const type of [...kinds, 'a_kind_added_later']) {
+    if (type in YES_OFF_CARD) continue;
+    const p = plan(item(type), undefined, t);
+    // What is left is the kind's own no. A kind with a card says where its yes is.
+    expect(p.acts.map((a) => a.answer.type), type).toEqual(['deny']);
+    // (A widget, a source and a setup script are approved in the permission sheet, and a stalled task's card has no yes.)
+    if (!['approval', 'setup', 'stall'].includes(type)) expect(p.note, type).toBeTruthy();
+    // The tree row and the chat card read the same plan: no yes there either.
+    expect(rowPlan([item(type)], undefined, t).allow, type).toBeUndefined();
+    expect(cardPlan(item(type), { state: 'running' } as never, t).accept, type).toBeUndefined();
+  }
+  // A kind with a card keeps a yes outside it only when listed in YES_OFF_CARD (today: the memory tidy and the core's
+  // one-time card that seals the agents' browsers).
+  expect(kinds.filter((type) => hasCard(item(type)) && type in YES_OFF_CARD)).toEqual(['seal_agent_browser', 'tidy']);
+});
+
+// Ticket 551 (scorecard F9): every line of the plain-error mapping exists in all 8 languages, and the 536 list reads plainly in each.
+test('errors_plain_known_all_languages: each KNOWN line has its own words and its placeholder in all 8 languages', async () => {
+  const { KNOWN, explainError } = await import('../src/errors');
+  const schedule = await import('../src/i18n/areas/schedule');
+  const levels = await import('../src/i18n/areas/levels'); // level.customOn: the line of team.rs's custom-model refusal
+  const gitActions = await import('../src/i18n/areas/git-actions'); // gitActions.err.*: the Diff panel's Push refusals
+  const tables = mergeAreas({ en: {}, ko: {}, ja: {}, 'zh-Hans': {}, 'zh-Hant': {}, es: {}, fr: {}, pt: {} }, { errors, errorsCore, errorsGaps, errorsGroups, kit, dialog, about, exitWidgets, tree, providersManage, agents, schedule, levels, own, koreanA11y, machines, machinesAccess, leader, gitActions, projectNotes, turnover, leadRules, goalRun, settings, skillDiff }) as unknown as Record<string, Record<string, string>>;
+  expect(KNOWN.length).toBeGreaterThan(30);
+  const missing: string[] = [];
+  for (const lang of ALL_LANGS) {
+    for (const [re, what, todo] of KNOWN) {
+      const keys = [what, todo].filter((k): k is NonNullable<typeof k> => !!k);
+      for (const k of keys) {
+        const text = tables[lang]?.[k];
+        // owner 11-21 (ticket 1035): a new line is English only until the one pass before the release (errors-core-reasons.spec.ts).
+        if (!text) lang === 'en' && missing.push(`${lang} ${k}: no text`);
+        else if (lang !== 'en' && text === tables.en[k] && !/^[A-Za-z0-9 .,:;'"{}()\-]*$/.test(text)) missing.push(`${lang} ${k}: English text`);
+        else if (k === what) for (const g of re.source.matchAll(/\(\?<(\w+)>/g)) if (!text.includes(`{${g[1] === 'quoted' ? 'name' : g[1]}}`)) missing.push(`${lang} ${k}: no {${g[1]}}`);
+      }
+    }
+  }
+  expect(missing).toEqual([]);
+  // The unknown line and its Details label are also in every language.
+  for (const lang of ALL_LANGS) {
+    const t = words(lang) as Parameters<typeof explainError>[0];
+    const odd = explainError(t, 'exit status 3');
+    expect(odd.known).toBe(false);
+    expect(odd.what, lang).not.toBe('');
+    expect(t('err.details'), lang).not.toBe('');
+    // A known core refusal says its own line, never the raw text, in each language.
+    const busy = explainError(t, 'search busy: try again in a moment');
+    expect(busy, lang).toMatchObject({ known: true, details: 'search busy: try again in a moment' });
+    expect(busy.what, lang).not.toContain('search busy');
+    expect(busy.todo, lang).not.toBe('');
+  }
+});

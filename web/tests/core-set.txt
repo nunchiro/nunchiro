@@ -1,7 +1,7 @@
 # Core set of the merge gate's web stage (`scripts/web-smoke.sh --core`, header of that script for the format).
 # One line per entry: `<spec file>` takes every test of the file, `<spec file> | <title regex>` only the titles matching it.
 # Aim: the tests that prove the critical path; the full run is nightly (`scripts/web-smoke.sh --full-nightly`).
-# Keep the whole set between 100 and 230 tests (about 230; ticket 428, records-1114b; tests/scenario/test_web_smoke.py test_core_set_size_bounded).
+# Keep the whole set between 100 and 230 tests (about 230; ticket 428, records-1114b; no test checks the bound now: `.github/scripts/web-core.sh --list` counts the set).
 # Nightly only, never in the gate: noop-click-check.spec.ts (184 s a run; `nightly_only` in scripts/web-smoke.sh, ticket 428).
 
 # app loads, first run, shell frame
@@ -75,6 +75,10 @@ i18n-key-sets.spec.ts
 # (#153, then 16 more on 11-28). A pure check over the core source and the tables (no page), 4 tests, under 1 s of test time.
 # all_keys_all_languages (above, beside cjk_punctuation) for the same reason: #121's keys reached main with no pending row.
 errors-core-reasons.spec.ts
+
+# A new kind of owner card reached main with no row in card-fidelity-rows.ts, and a card's refusal lines with no table
+# rows, while only the weekly run held these checks. Pure checks over the schema, the source and the tables (no page, 3 tests).
+card-kinds.spec.ts
 
 # A click handler on a div or span is not a control WebKit can press: a pure check over the source (no page, 4 tests, a few ms) that every
 # one is a button, a widget item, a backdrop or a listed non-control, and that role=button elements take keys.

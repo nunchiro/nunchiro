@@ -610,7 +610,7 @@ fn a_seat_transcript_read_follows_no_link_swapped_in_after_the_check() {
         );
     }
     let asked = crate::delivery::TranscriptRead {
-        session: meta,
+        session: meta.clone(),
         path: Some(checked.clone()),
         lines: 10,
     };
@@ -643,6 +643,41 @@ fn a_seat_transcript_read_follows_no_link_swapped_in_after_the_check() {
             .is_err(),
         "the chat view read the outside file"
     );
+    // The sub-agent window: once the parent's tail is read, the seat swaps its sessions folder for a link to a tree
+    // whose child rollout names this parent. That child is never returned.
+    fs::remove_file(&day).unwrap();
+    fs::rename(seat.join("sessions/2026/12/moved"), &day).unwrap();
+    let kid = "call-spy";
+    let output = serde_json::json!({"task_name": "/root/spy"}).to_string();
+    let call = serde_json::json!({"type": "response_item", "payload": {"type": "function_call_output", "call_id": kid, "output": output}});
+    fs::write(&checked, format!("{}{call}\n", lines("seat"))).unwrap();
+    let spawned = s.home.join("spawned/sessions");
+    let child_day = spawned.join("2026/12/10");
+    fs::create_dir_all(&child_day).unwrap();
+    let spawn = serde_json::json!({"type": "session_meta", "payload": {"source": {"subagent": {"thread_spawn": {"parent_thread_id": conversation, "agent_path": "/root/spy"}}}}});
+    fs::write(
+        child_day.join("rollout-z-2026-12-10T00-00-00-child.jsonl"),
+        format!("{spawn}\n"),
+    )
+    .unwrap();
+    // The same child in the seat's own day folder is found, at its path as built.
+    let own_child = day.join("rollout-z-2026-12-10T00-00-00-child.jsonl");
+    fs::write(&own_child, format!("{spawn}\n")).unwrap();
+    let found = crate::chat::kids::child_transcript(&meta, &checked, kid).unwrap();
+    assert_eq!(found, Some(fs::canonicalize(&own_child).unwrap()));
+    fs::remove_file(&own_child).unwrap();
+    let (sessions, aside) = (seat.join("sessions"), seat.join("sessions-aside"));
+    crate::chat::kids::AFTER_PARENT_TAIL.set(Some(Box::new(move || {
+        fs::rename(&sessions, &aside).unwrap();
+        std::os::unix::fs::symlink(&spawned, &sessions).unwrap();
+    })));
+    let child = crate::chat::kids::child_transcript(&meta, &checked, kid).unwrap();
+    assert_eq!(
+        child, None,
+        "the sub-agent window found a child outside the seat home"
+    );
+    fs::remove_file(seat.join("sessions")).unwrap();
+    fs::rename(seat.join("sessions-aside"), seat.join("sessions")).unwrap();
     fs::remove_dir_all(&s.home).unwrap();
 }
 

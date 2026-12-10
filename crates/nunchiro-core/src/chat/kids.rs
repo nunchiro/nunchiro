@@ -345,6 +345,9 @@ pub fn valid_id(id: &str) -> bool {
 thread_local! {
     /// Every rollout `first_line` was asked to open, for the scan-start test.
     static OPENED: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Runs once right after `codex_child` read the parent's tail: a test swaps a folder there, as a seat could.
+    pub(crate) static AFTER_PARENT_TAIL: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
 }
 
 /// A regular file that is not a symlink (a link could point anywhere).
@@ -389,7 +392,7 @@ pub fn child_transcript(
     let seat = crate::waiting::transcript::in_seat(meta);
     Ok(match meta.kind {
         AgentKind::Claude => claude_child(parent, kid, seat),
-        AgentKind::Codex => codex_child(parent, kid, seat),
+        AgentKind::Codex => codex_child(parent, kid, meta.codex_home.as_deref().filter(|_| seat)),
         AgentKind::Acp | AgentKind::Shell => None,
     })
 }
@@ -444,7 +447,8 @@ fn small_json(path: &Path, seat: bool) -> Option<Value> {
 
 /// The parent's `spawn_agent` output for `kid` names the child (`{"task_name":"/root/spec"}`); the child's rollout
 /// says it was spawned by this parent thread under that `agent_path`.
-fn codex_child(parent: &Path, kid: &str, seat: bool) -> Option<PathBuf> {
+/// `seat`: a confined seat's own Codex home, whose `sessions` folder the seat could swap for a link while this runs.
+fn codex_child(parent: &Path, kid: &str, seat: Option<&Path>) -> Option<PathBuf> {
     let name = parent.file_name()?.to_str()?;
     let stem = name.strip_suffix(".jsonl")?;
     let thread = stem.get(stem.len().checked_sub(36)?..)?;
@@ -452,7 +456,7 @@ fn codex_child(parent: &Path, kid: &str, seat: bool) -> Option<PathBuf> {
         return None;
     }
     let mut task = None;
-    let _ = tail_records(parent, seat, |r| {
+    let _ = tail_records(parent, seat.is_some(), |r| {
         let p = &r["payload"];
         if r["type"] == "response_item"
             && p["type"] == "function_call_output"
@@ -466,11 +470,24 @@ fn codex_child(parent: &Path, kid: &str, seat: bool) -> Option<PathBuf> {
         }
     });
     let task = task?;
+    #[cfg(test)]
+    if let Some(hook) = AFTER_PARENT_TAIL.take() {
+        hook();
+    }
     let day = parent.parent()?;
-    let root = day
-        .ancestors()
-        .find(|a| a.file_name().is_some_and(|n| n == "sessions"))?;
-    let root = root.canonicalize().ok()?;
+    let root = match seat {
+        // Never resolved through `sessions`: a link swapped in there would become a path with no link, which the
+        // no-link opens below accept. The seat home itself is the core's (no seat can move it).
+        Some(home) => {
+            let root = home.canonicalize().ok()?.join("sessions");
+            parent.starts_with(&root).then_some(root)?
+        }
+        None => day
+            .ancestors()
+            .find(|a| a.file_name().is_some_and(|n| n == "sessions"))?
+            .canonicalize()
+            .ok()?,
+    };
     // The rollouts of the parent's day and later (a child never predates its parent), oldest first.
     let sorted = |dir: &Path| {
         let mut v: Vec<_> = fs::read_dir(dir)
@@ -518,11 +535,15 @@ fn codex_child(parent: &Path, kid: &str, seat: bool) -> Option<PathBuf> {
                         return None;
                     }
                     let path = dir.join(&n);
-                    let spawn = first_line(&path, seat)
+                    let spawn = first_line(&path, seat.is_some())
                         .map(|f| f["payload"]["source"]["subagent"]["thread_spawn"].clone());
                     if spawn.is_some_and(|s| {
                         s["parent_thread_id"] == thread && s["agent_path"] == task.as_str()
                     }) {
+                        // A seat's path as built, so a link swapped in fails `read_child`'s no-link open.
+                        if seat.is_some() {
+                            return Some(path);
+                        }
                         let real = path.canonicalize().ok()?;
                         return real.starts_with(&root).then_some(real);
                     }
@@ -721,7 +742,7 @@ mod tests {
         fs::write(&older, child("00000000-0000-4000-8000-000000000001")).unwrap();
         fs::write(&later, child("00000000-0000-4000-8000-000000000002")).unwrap();
         OPENED.with(|o| o.borrow_mut().clear());
-        let found = codex_child(&parent, "c1", false).expect("the later child");
+        let found = codex_child(&parent, "c1", None).expect("the later child");
         assert_eq!(found, later.canonicalize().unwrap());
         let opened = OPENED.with(|o| o.borrow().clone());
         assert!(

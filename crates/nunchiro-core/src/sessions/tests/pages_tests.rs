@@ -374,6 +374,118 @@ fn get_page_of_another_bot_always_says_no_page() {
 }
 
 #[test]
+fn page_bot_put_takes_the_bots_current_place() {
+    let (mut core, launches, [seat, ..]) = family("page-place-now");
+    let home = core.home.clone();
+    let (_, other) = same_named_projects(&home);
+    // A project whose folder is named "home": an older build stored that name, which reads like Home's place.
+    let named_home = home.join("places").join("three").join("home");
+    std::fs::create_dir_all(&named_home).unwrap();
+    let named_home = std::fs::canonicalize(named_home).unwrap();
+    let bot = bot_in(&home, "Mina", named_home.clone());
+    bot_seat(&mut core, &seat, &bot);
+    let other_card = card_in(&mut core, &seat, &other);
+    let registry = Mutex::new(core);
+    page(put(
+        &registry,
+        Some(&seat),
+        PageTemplate::List,
+        json!({"items": []}),
+    ));
+    let meta_file = home.join("pages/today/page.json");
+    let mut meta: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&meta_file).unwrap()).unwrap();
+    meta["place"] = json!("home");
+    std::fs::write(&meta_file, serde_json::to_vec(&meta).unwrap()).unwrap();
+    // The bot's put takes the bot's place now, not the stored one: another project's card is refused.
+    let err = put(
+        &registry,
+        Some(&seat),
+        PageTemplate::List,
+        card_ref(&other_card),
+    )
+    .unwrap_err();
+    assert_eq!(
+        err,
+        format!("ref card:{other_card} is not a waiting card of this page's place")
+    );
+    let moved = page(put(
+        &registry,
+        Some(&seat),
+        PageTemplate::List,
+        json!({"items": []}),
+    ));
+    assert_eq!(moved.meta.place, named_home.to_string_lossy());
+    end_family(registry.into_inner().unwrap(), launches);
+}
+
+#[test]
+fn home_bot_page_may_reference_a_card_of_any_project() {
+    let (mut core, launches, [seat, ..]) = family("page-home-cards");
+    bot_seat(&mut core, &seat, "bot-a");
+    let (project, _) = same_named_projects(&core.home);
+    let card = card_in(&mut core, &seat, &project);
+    let registry = Mutex::new(core);
+    // A Home bot's page reads like Home's Decisions, which shows every project's cards.
+    let made = page(put(
+        &registry,
+        Some(&seat),
+        PageTemplate::List,
+        card_ref(&card),
+    ));
+    assert_eq!(made.meta.place, "home");
+    assert_eq!(made.data.items[0].reference, Some(format!("card:{card}")));
+    end_family(registry.into_inner().unwrap(), launches);
+}
+
+#[test]
+fn own_damaged_page_shows_its_own_error() {
+    let (mut core, launches, [seat, other_seat, ..]) = family("page-own-error");
+    bot_seat(&mut core, &seat, "bot-a");
+    bot_seat(&mut core, &other_seat, "bot-b");
+    let home = core.home.clone();
+    let registry = Mutex::new(core);
+    let request = Request::PagePut {
+        id: "mine".into(),
+        template: PageTemplate::List,
+        title: "Notes".into(),
+        data: json!({"items": []}),
+    };
+    dispatch::run(&registry, &home, Some(&seat), request).unwrap();
+    let get = |caller: &crate::grants::Caller| {
+        dispatch::run(
+            &registry,
+            &home,
+            Some(caller),
+            Request::PageGet { id: "mine".into() },
+        )
+        .unwrap_err()
+    };
+    let dir = home.join("pages/mine");
+    // Its own bot hears what is wrong with the page; another bot still hears only "no page".
+    std::fs::write(dir.join("data.json"), b"{not json").unwrap();
+    assert!(
+        get(&seat).starts_with("parse page mine data: "),
+        "{}",
+        get(&seat)
+    );
+    assert_eq!(get(&other_seat), "no page mine");
+    // A page.json that does not read whole but still names its bot.
+    let meta_file = dir.join("page.json");
+    let mut meta: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&meta_file).unwrap()).unwrap();
+    meta["title"] = json!(7);
+    std::fs::write(&meta_file, serde_json::to_vec(&meta).unwrap()).unwrap();
+    assert!(
+        get(&seat).starts_with("parse page mine metadata: "),
+        "{}",
+        get(&seat)
+    );
+    assert_eq!(get(&other_seat), "no page mine");
+    end_family(registry.into_inner().unwrap(), launches);
+}
+
+#[test]
 fn page_ask_is_owner_only() {
     let (mut core, launches, [seat, ..]) = family("page-ask-owner");
     bot_seat(&mut core, &seat, "bot-a");

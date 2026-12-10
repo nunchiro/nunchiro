@@ -103,8 +103,9 @@ pub(crate) fn run(
     }
 }
 
-/// The first put makes the page its bot's; a later one comes from that bot or the owner, and keeps the bot and place.
-/// A place an older build kept as a bare folder name becomes the bot's real path at its bot's next put.
+/// The first put makes the page its bot's; a later one comes from that bot or the owner and keeps the bot. A bot's put
+/// takes the bot's place now (a place an older build stored as a folder name, or the bot's old project, goes); the
+/// owner's put keeps the stored place.
 fn put(
     home: &Path,
     id: &str,
@@ -127,7 +128,7 @@ fn put(
                 "page {id} belongs to another bot: only that bot or the owner changes it"
             ));
         }
-        (Some(meta), Some((_, place))) if bare_name(&meta.place) => (meta.bot, place),
+        (Some(meta), Some((_, place))) => (meta.bot, place),
         (Some(meta), _) => (meta.bot, meta.place),
     };
     check_card_refs(&place, data, cards)?;
@@ -145,10 +146,6 @@ fn put(
 
 /// A Home page's place, as `Sessions::page_author` names it; any other place is a project's real path.
 const HOME: &str = "home";
-
-fn bare_name(place: &str) -> bool {
-    place != HOME && !Path::new(place).is_absolute()
-}
 
 /// A page draws only its own place's cards, as Decisions scopes them: a Home page any card, a project's page the cards
 /// whose place is its project. A card the core does not hold proves no place, and neither does a bare folder name.
@@ -181,11 +178,14 @@ fn view(
     reader: Option<&str>,
 ) -> Result<PageView, String> {
     // Another bot's page reads as absent to a bot's seat, so its words and its place stay that bot's. Its owner is read
-    // first: a missing, torn or corrupt page of another bot gives the same answer as none.
-    if let Some(bot) = reader
-        && !super::read_meta(home, id).is_ok_and(|meta| meta.is_some_and(|m| m.bot == bot))
-    {
-        return Err(format!("no page {id}"));
+    // first: a missing, torn or corrupt page of another bot gives the same answer as none. A page.json that does not
+    // read whole tells only the bot it still names what is wrong.
+    if let Some(bot) = reader {
+        match super::read_meta(home, id) {
+            Ok(Some(meta)) if meta.bot == bot => {}
+            Err(e) if super::store::page_bot(home, id).as_deref() == Some(bot) => return Err(e),
+            _ => return Err(format!("no page {id}")),
+        }
     }
     let (meta, data) = super::get_page(home, id)?;
     if reader.is_some_and(|bot| bot != meta.bot) {

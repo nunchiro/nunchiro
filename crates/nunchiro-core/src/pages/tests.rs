@@ -307,10 +307,11 @@ fn put_replaces_data_in_one_rename() {
     let _ = fs::remove_dir_all(&home);
 }
 
-// A put swaps the whole page in with one rename: a reader at any moment finds the old page or the new one whole, never
-// the new data under the old page.json, and never a page without data.
+// A reader during puts finds the old page or the new one whole, never the new data under the old page.json, and never
+// a page without data, and a put leaves nothing beside the page. (The reads wait for a put; the one-rename swap is what
+// keeps a page whole if the core stops mid-put, which this test does not reach.)
 #[test]
-fn page_put_is_one_atomic_rename() {
+fn reader_during_puts_sees_one_whole_page() {
     use std::sync::atomic::{AtomicBool, Ordering};
     let home = temp_home("atomic-put");
     let put = |n: u64| {

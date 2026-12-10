@@ -1352,7 +1352,7 @@ existing control (a `card:` item shows the Decisions card itself).
 
 ### `nunchiro page list [--json]`
 Lists the stored pages, newest first: id, title, template, the bot that owns it, its place (`home`, or the project's
-full path), and what the last put
+full path; a page from an older version may show the folder's name until its bot next updates it), and what the last put
 changed (new, changed and gone items, by key). From a bot's session it lists only that bot's pages; a session that is
 no bot's seat lists none.
 

@@ -183,6 +183,19 @@ pub fn read_meta(home: &Path, id: &str) -> Result<Option<PageMeta>, String> {
         .map_err(|e| format!("parse page {id} metadata: {e}"))
 }
 
+/// The bot a page's `page.json` names when the file does not read as a whole page (a field of the wrong shape): only
+/// to choose which error a bot's seat hears, never to serve the page. None when even that cannot be read.
+pub(crate) fn page_bot(home: &Path, id: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Named {
+        bot: String,
+    }
+    let _read = change();
+    let page_dir = open_page_dir(home, id).ok()?;
+    let bytes = read_regular_at(&page_dir, META_FILE, META_MAX_BYTES).ok()??;
+    serde_json::from_slice::<Named>(&bytes).ok().map(|n| n.bot)
+}
+
 /// Opens `<home>/pages/<id>/` without following a symlink at any step; a missing page is an error.
 fn open_page_dir(home: &Path, id: &str) -> Result<File, String> {
     check_page_id(id)?;
@@ -270,7 +283,8 @@ pub fn put_page(
     let pages_dir =
         open_pages_dir(home, true)?.ok_or_else(|| "could not open pages directory".to_string())?;
     // A folder a put left when the core stopped mid-way: no put runs now, so none is in use.
-    for (name, _) in dirfd::entries(&pages_dir, LIST_MAX_PAGES, |_| true)? {
+    // Every entry, not the first LIST_MAX_PAGES: a leftover past them would stay for good.
+    for (name, _) in dirfd::entries(&pages_dir, usize::MAX, |_| true)? {
         if name.to_bytes().starts_with(NEW_PREFIX.as_bytes()) {
             remove_folder(&pages_dir, &name);
         }
@@ -333,8 +347,10 @@ pub fn put_page(
 }
 
 /// Puts the filled folder `from` in place of `<id>/` (`to`) with one rename, so a reader finds the old page or the new
-/// one whole. A volume that cannot swap two folders gets the files renamed into the old folder one by one instead;
-/// reads wait for a put (`CHANGE`), so they still never see a half-written page.
+/// one whole. A volume that cannot swap two folders gets the files renamed into the old folder one by one instead,
+/// `page.json` last; reads wait for a put (`CHANGE`), so they still never see a half-written page. That way is not
+/// crash-safe: a failure or a stop after `data.json` and before `page.json` leaves the new data under the old
+/// `page.json` until the next put.
 fn swap_in(
     pages: &File,
     from: &CStr,

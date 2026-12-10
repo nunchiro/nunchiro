@@ -48,12 +48,15 @@ test('card_fidelity_kinds: every kind of owner card has a row, and the kinds not
   // A gap names a case card-fidelity.spec.ts drives.
   const cases = Object.entries(ROWS).flatMap(([kind, r]) => ('seat' in r ? Object.keys(INPUTS).map((i) => `${kind}/${i}`) : []));
   for (const key of Object.keys(GAPS)) expect(cases).toContain(key);
+  // A gap names at least one cause: an empty list would only say that nothing is broken.
+  for (const [key, causes] of Object.entries(GAPS)) expect(causes.length, key).toBeGreaterThan(0);
 });
 
 // The answer strip, a tree row, the chat card and a key show one cut line of an item. A card kind's yes is given on its
 // card, which shows all of what the yes applies. The kinds listed here keep a yes outside a card, each with why one cut
 // line is enough; every other kind, and a new one, is answered on its card only.
-// Kinds whose strip note says "Answer it on its card in Decisions" while the window has no card for them yet. May only fall.
+// Kinds whose strip note says "Answer it on its card in Decisions" while the window has no card for them yet.
+const NO_CARD_YET_MAX = 2; // may only fall
 const NO_CARD_YET: Record<string, string> = {
   item_ask: 'the window has no card for a task question yet, so the strip offers only Not now',
   role: 'the role proposal card was retired and the core makes no new role item; one saved before can still wait, with only Not now',
@@ -84,7 +87,13 @@ test('card_fidelity_strip_kinds: every kind of owner card is answered on its car
   // one-time card that seals the agents' browsers).
   expect(kinds.filter((type) => hasCard(item(type)) && type in YES_OFF_CARD)).toEqual(['seal_agent_browser', 'tidy']);
   // A known gap whose card has come: remove it from NO_CARD_YET.
-  for (const type of Object.keys(NO_CARD_YET)) expect(hasCard(item(type)), `${type}: has a card now`).toBe(false);
+  // A stale entry fails too: each is still a schema kind that the strip sends to a card it does not have.
+  expect(Object.keys(NO_CARD_YET).length).toBeLessThanOrEqual(NO_CARD_YET_MAX);
+  for (const type of Object.keys(NO_CARD_YET)) {
+    expect(kinds, type).toContain(type);
+    expect(plan(item(type), undefined, t).note, `${type}: no longer sent to its card`).toBe(t('schedule.card.onCard'));
+    expect(hasCard(item(type)), `${type}: has a card now`).toBe(false);
+  }
 });
 
 // Ticket 551 (scorecard F9): every line of the plain-error mapping exists in all 8 languages, and the 536 list reads plainly in each.

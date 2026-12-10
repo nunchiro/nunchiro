@@ -907,6 +907,7 @@ fn next_deadline_surfaces_all_internal_timers_and_fires_on_time() {
             last: off,
             quiet: now,
             held: false,
+            over_suggestion: false,
         },
     );
     in_band(
@@ -999,4 +1000,276 @@ fn no_echo_submitted_retry_fires_on_time_without_output() {
         elapsed >= SUBMIT_CHECK && elapsed <= limit,
         "no-echo Enter-again fired after {elapsed:?}, expected within [{SUBMIT_CHECK:?}, {limit:?}]"
     );
+}
+
+// Claude draws a suggested next prompt faint in its empty box (`/compact` after a turn); a key replaces it. The gap rule
+// reads that box as empty, so the line goes in; read as typed words, the suggestion and the line were refused together
+// as a slash command, and the line failed unseen.
+fn faint(text: &str) -> String {
+    format!("\x1b[2m{text}\x1b[22m")
+}
+/// A row of session `f` with `content`, `keys` and `submit` from the seat itself, written now.
+fn write_row(f: &mut Flood, content: &str, keys: &[&str], submit: bool) -> Result<bool, String> {
+    let id = f.id.clone();
+    let keys = keys.iter().map(|k| k.to_string()).collect();
+    let row = f
+        .core
+        .begin_send(&id, &id, content.into(), keys, submit, "attempting")
+        .unwrap();
+    f.core.write_send(&id, &row)
+}
+fn slash_refused(result: Result<bool, String>) {
+    let refused = result.unwrap_err();
+    assert!(refused.contains("slash command refused"), "{refused}");
+}
+/// A Claude seat whose screen shows `before`; once input reaches it, it draws `after` (its redraw).
+fn redrawing_seat(name: &str, before: &str, after: &str) -> Flood {
+    let body = "cat > got <&0 &\ncat burst\nwhile [ ! -s got ]; do sleep 0.02; done\nsleep 0.1\ncat after\n";
+    let mut f = flood_script(name, before.as_bytes(), body);
+    fs::write(f.home.join("after"), after).unwrap();
+    wait_end(&f, before.len());
+    f.core.tick().unwrap();
+    f
+}
+/// Ticks until the pending Enter is gone, at most 2 s: inside the settle time, so never the deadline's Enter.
+fn tick_until_entered(f: &mut Flood) {
+    let start = std::time::Instant::now();
+    while f.core.pending_enter.contains_key(&f.id) && start.elapsed().as_secs() < 2 {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        f.core.tick().unwrap();
+    }
+}
+/// The pending Enter's settle time has passed; one pass decides it.
+fn past_deadline(f: &mut Flood) {
+    let id = f.id.clone();
+    f.core.pending_enter.get_mut(&id).unwrap().written -= SETTLE * (PASTE_WAIT + 1);
+    f.core.flush_enters().unwrap();
+    assert!(!f.core.pending_enter.contains_key(&id), "decided");
+}
+
+#[test]
+fn faint_compact_suggestion_does_not_block_a_worker_wake() {
+    // The agent draws the paste in its box once it reads it, as Claude does.
+    let mut f = redrawing_seat(
+        "faint-wake",
+        &claude_box(&faint("/compact")),
+        &claude_box("worker w1 done"),
+    );
+    assert!(f.core.entries[&f.id].observer.screen.composer_faint());
+    let line = agent_line(&mut f, "worker w1 done");
+    assert_eq!(
+        status(&f, &line.id),
+        "attempting",
+        "pasted, its Enter waits"
+    );
+    tick_until_entered(&mut f);
+    assert_eq!(
+        got(&f),
+        [paste_1085("worker w1 done"), b"\r".to_vec()].concat()
+    );
+    assert_eq!(status(&f, &line.id), "delivered");
+    assert_eq!(send_row(&f, &line.id).settle, None, "sent on the redraw");
+}
+
+#[test]
+fn faint_model_suggestion_with_bare_enter_is_still_refused() {
+    let mut f = seat(
+        "faint-enter",
+        AgentKind::Claude,
+        &claude_box(&faint("/model")),
+    );
+    // Enter alone on a suggestion may take it: the row reads as typed.
+    slash_refused(write_row(&mut f, "", &["enter"], false));
+    slash_refused(write_row(&mut f, "", &[], true));
+    slash_refused(write_row(&mut f, " \u{200b}", &[], true));
+    // Combining marks alone draw nothing of their own.
+    slash_refused(write_row(&mut f, "\u{301}", &[], true));
+    slash_refused(write_row(&mut f, " \u{301}", &[], true));
+    // A line that is itself a command stays refused over a suggestion.
+    slash_refused(write_row(&mut f, "/model opus", &[], true));
+    assert_eq!(got(&f), b"", "nothing written");
+}
+
+#[test]
+fn typed_model_text_with_agent_message_is_still_held_or_refused() {
+    let mut f = seat("typed-model", AgentKind::Claude, &claude_box("/model"));
+    assert!(!f.core.entries[&f.id].observer.screen.composer_faint());
+    let line = agent_line(&mut f, "worker w1 done");
+    f.core.flush_delivery().unwrap();
+    assert_eq!(
+        status(&f, &line.id),
+        "queued",
+        "typed words in the box hold it"
+    );
+    // Written past the hold, the typed command still refuses it.
+    slash_refused(write_row(&mut f, "worker w1 done", &[], true));
+    assert_eq!(got(&f), b"", "nothing written");
+}
+
+#[test]
+fn partly_faint_row_keeps_the_slash_guard() {
+    // Typed `/mo`, the rest of the command drawn faint as a completion.
+    let box_row = format!("/mo{}", faint("del"));
+    let mut f = seat("part-faint", AgentKind::Claude, &claude_box(&box_row));
+    assert!(!f.core.entries[&f.id].observer.screen.composer_faint());
+    slash_refused(write_row(&mut f, "worker w1 done", &[], true));
+    assert_eq!(got(&f), b"", "nothing written");
+}
+
+#[test]
+fn faint_suggestion_with_nothing_drawn_drops_the_enter() {
+    let mut f = seat(
+        "faint-no-echo",
+        AgentKind::Claude,
+        &claude_box(&faint("/model")),
+    );
+    assert_eq!(write_row(&mut f, "worker w1 done", &[], true), Ok(true));
+    let send = f.core.pending_enter[&f.id].send.clone();
+    past_deadline(&mut f);
+    assert_eq!(
+        got(&f),
+        paste_1085("worker w1 done"),
+        "no Enter on the suggestion"
+    );
+    assert_eq!(
+        send_row(&f, &send).settle.as_deref(),
+        Some("enter_dropped_composer")
+    );
+}
+
+#[test]
+fn faint_suggestion_redrawn_with_the_paste_lets_the_enter_go() {
+    let mut f = redrawing_seat(
+        "faint-redrawn",
+        &claude_box(&faint("/model")),
+        &claude_box("worker w1 done"),
+    );
+    assert_eq!(write_row(&mut f, "worker w1 done", &[], true), Ok(true));
+    let send = f.core.pending_enter[&f.id].send.clone();
+    tick_until_entered(&mut f);
+    assert_eq!(
+        got(&f),
+        [paste_1085("worker w1 done"), b"\r".to_vec()].concat()
+    );
+    assert_eq!(send_row(&f, &send).settle, None, "sent on the redraw");
+}
+
+#[test]
+fn faint_suggestion_that_starts_the_message_never_releases_the_enter() {
+    // Other output arrives (a footer redraw); the box still shows only the suggestion, whose words start the message.
+    let mut f = redrawing_seat(
+        "faint-prefix",
+        &claude_box(&faint("commit this")),
+        "\x1b[4;3Hfooter redrawn",
+    );
+    assert_eq!(
+        write_row(&mut f, "commit this and push", &[], true),
+        Ok(true)
+    );
+    tick_until_entered(&mut f);
+    assert!(
+        !got(&f).contains(&b'\r'),
+        "the suggestion is no echo of the paste"
+    );
+    // A loaded machine may pass the settle time inside the ticks above; the Enter is then dropped already.
+    if f.core.pending_enter.contains_key(&f.id) {
+        past_deadline(&mut f);
+    }
+    assert_eq!(got(&f), paste_1085("commit this and push"), "no Enter");
+}
+
+#[test]
+fn faint_suggestion_without_bracketed_paste_keeps_the_slash_guard() {
+    let screen = claude_box(&faint("/model")).replacen("\x1b[?2004h", "", 1);
+    let mut f = seat("faint-no-paste", AgentKind::Claude, &screen);
+    slash_refused(write_row(&mut f, "worker w1 done", &[], true));
+    assert_eq!(got(&f), b"", "nothing written");
+}
+
+#[test]
+fn faint_suggestion_never_hides_a_command_in_the_message() {
+    let mut f = seat(
+        "faint-command",
+        AgentKind::Claude,
+        &claude_box(&faint("/model")),
+    );
+    slash_refused(write_row(&mut f, " /model opus", &[], true));
+    slash_refused(write_row(&mut f, "done\n/model opus", &[], true));
+    assert_eq!(got(&f), b"", "nothing written");
+}
+
+#[test]
+fn an_indented_mark_row_under_the_faint_box_row_is_never_cleared() {
+    let screen = format!(
+        "\x1b[?2004h\x1b[2J\x1b[H{RULE}{RULE}{RULE}\r\n\u{276f} {}\r\n{RULE}{RULE}{RULE}\r\n  \u{276f} /model\r\n",
+        faint("/compact")
+    );
+    let mut f = seat("faint-indented", AgentKind::Claude, &screen);
+    let shown = &f.core.entries[&f.id].observer.screen;
+    let (text, at) = (shown.text(), shown.composer_row().unwrap());
+    assert_eq!(crate::sessions::send::suggestion_cleared(&text, at), text);
+    slash_refused(write_row(&mut f, "worker w1 done", &[], true));
+    assert_eq!(got(&f), b"", "nothing written");
+}
+
+#[test]
+fn a_mark_row_above_the_faint_box_row_is_not_read() {
+    let screen = format!(
+        "\x1b[?2004h\x1b[2J\x1b[H\u{276f} /model\r\nold output\r\n{RULE}{RULE}{RULE}\r\n\u{276f} {}\r\n{RULE}{RULE}{RULE}\r\n  footer\r\n",
+        faint("/compact")
+    );
+    let mut f = seat("faint-transcript", AgentKind::Claude, &screen);
+    let shown = &f.core.entries[&f.id].observer.screen;
+    let (text, at) = (shown.text(), shown.composer_row().unwrap());
+    assert_eq!(at, 3, "the bottom mark row");
+    let cleared = crate::sessions::send::suggestion_cleared(&text, at);
+    assert_eq!(
+        cleared.lines().nth(at),
+        Some("\u{276f}"),
+        "the mark is kept"
+    );
+    assert_eq!(cleared.lines().next(), Some("\u{276f} /model"));
+    assert_eq!(write_row(&mut f, "worker w1 done", &[], true), Ok(true));
+}
+
+#[test]
+fn faint_suggestion_drawn_after_the_settle_time_still_gets_its_enter() {
+    // A loaded machine: the agent draws the paste only after the settle time.
+    let mut f = redrawing_seat(
+        "faint-slow",
+        &claude_box(&faint("/model")),
+        &claude_box("worker w1 done"),
+    );
+    assert_eq!(write_row(&mut f, "worker w1 done", &[], true), Ok(true));
+    let id = f.id.clone();
+    f.core.pending_enter.get_mut(&id).unwrap().written -= SETTLE + SETTLE / 6;
+    // The draw is not read yet: this pass sees no echo past the settle time.
+    f.core.flush_enters().unwrap();
+    assert!(
+        f.core.pending_enter.contains_key(&id),
+        "waits for a slow draw"
+    );
+    tick_until_entered(&mut f);
+    assert_eq!(
+        got(&f),
+        [paste_1085("worker w1 done"), b"\r".to_vec()].concat()
+    );
+}
+
+#[test]
+fn an_owner_prompt_over_a_faint_suggestion_keeps_the_deadline_enter() {
+    let mut f = seat(
+        "faint-owner",
+        AgentKind::Claude,
+        &claude_box(&faint("/compact")),
+    );
+    let mine = owner_prompt(&mut f, "my words");
+    f.core.flush_delivery().unwrap();
+    assert!(
+        !f.core.pending_enter[&f.id].over_suggestion,
+        "the owner's send reads the row as before"
+    );
+    past_deadline(&mut f);
+    assert_eq!(got(&f), [paste_1085("my words"), b"\r".to_vec()].concat());
+    assert_eq!(status(&f, &mine.id), "delivered");
 }

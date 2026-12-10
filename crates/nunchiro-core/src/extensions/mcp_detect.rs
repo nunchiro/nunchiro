@@ -330,6 +330,59 @@ fn managed_mcp_private() -> Private {
     path.and_then(|p| dot_mcp_private(&p))
 }
 
+/// One `--mcp-config` value (inline JSON or an absolute file): its first private server, or the value itself when it
+/// cannot be read or is a relative file name.
+pub(crate) fn mcp_config_value_private(value: &str) -> Private {
+    let value = value.trim();
+    if value.starts_with('{') {
+        let doc = serde_json::from_str(value).map_err(|_| ());
+        match doc.and_then(|doc| doc_server_names(&doc)) {
+            Err(()) => Some("an --mcp-config value (cannot be read)".to_string()),
+            Ok(list) => list
+                .iter()
+                .find(|name| name_is_private(name))
+                .map(|name| format!("\"{name}\" in an --mcp-config value")),
+        }
+    } else if Path::new(value).is_relative() {
+        Some(format!(
+            "--mcp-config {value} (a relative file name cannot be checked)"
+        ))
+    } else if std::fs::symlink_metadata(value).is_err() {
+        Some(unreadable(Path::new(value)))
+    } else {
+        dot_mcp_private(Path::new(value))
+    }
+}
+
+/// One `--settings` value (inline JSON or an absolute file): its first private server or enabled plugin, or the value
+/// itself when it cannot be read or is a relative file name.
+pub(crate) fn settings_value_private(value: &str) -> Private {
+    let value = value.trim();
+    if !value.starts_with('{') {
+        return if Path::new(value).is_relative() {
+            Some(format!(
+                "--settings {value} (a relative file name cannot be checked)"
+            ))
+        } else if std::fs::symlink_metadata(value).is_err() {
+            Some(unreadable(Path::new(value)))
+        } else {
+            claude_settings_private(Path::new(value))
+        };
+    }
+    let unreadable = || Some("a --settings value (cannot be read)".to_string());
+    let Ok(serde_json::Value::Object(obj)) = serde_json::from_str(value) else {
+        return unreadable();
+    };
+    let found = |list: Result<Vec<String>, ()>| match list {
+        Err(()) => unreadable(),
+        Ok(list) => list
+            .into_iter()
+            .find(|name| name_is_private(name))
+            .map(|name| format!("\"{name}\" in a --settings value")),
+    };
+    found(names(obj.get("mcpServers"))).or_else(|| found(enabled_names(obj.get("enabledPlugins"))))
+}
+
 /// The `--mcp-config` values in `args` (each inline JSON or a file) and whether `--strict-mcp-config` is among them.
 /// A value that cannot be read, or a relative file name, counts as private.
 pub(crate) fn claude_flags_private<'a>(
@@ -350,26 +403,10 @@ pub(crate) fn claude_flags_private<'a>(
         }
         i += 1;
     }
-    let found = values.into_iter().find_map(|v| {
-        let v = v.trim();
-        if v.starts_with('{') {
-            let doc = serde_json::from_str(v).map_err(|_| ());
-            match doc.and_then(|doc| doc_server_names(&doc)) {
-                Err(()) => Some("an --mcp-config value (cannot be read)".to_string()),
-                Ok(list) => list
-                    .iter()
-                    .find(|name| name_is_private(name))
-                    .map(|name| format!("\"{name}\" in an --mcp-config value")),
-            }
-        } else if Path::new(v).is_relative() {
-            Some(format!(
-                "--mcp-config {v} (a relative file name cannot be checked)"
-            ))
-        } else {
-            dot_mcp_private(Path::new(v))
-        }
-    });
-    (strict, found)
+    (
+        strict,
+        values.into_iter().find_map(mcp_config_value_private),
+    )
 }
 
 /// Every Claude source but the flags: user and account `.claude.json` and settings, the project's `.mcp.json` and
@@ -549,5 +586,18 @@ mod tests {
         assert!(claude_flags_private(&relative).1.is_some());
         let broken = args(&["--mcp-config", "{not json"]);
         assert!(claude_flags_private(&broken).1.is_some());
+    }
+
+    #[test]
+    fn settings_value_is_private_only_for_private_or_unreadable_content() {
+        assert_eq!(settings_value_private("{}"), None);
+        assert_eq!(
+            settings_value_private(r#"{"mcpServers":{"playwright":{}}}"#),
+            None
+        );
+        assert!(settings_value_private(r#"{"mcpServers":{"gmail":{}}}"#).is_some());
+        assert!(settings_value_private(r#"{"enabledPlugins":{"mail-helper@m":true}}"#).is_some());
+        assert!(settings_value_private("{broken").is_some());
+        assert!(settings_value_private("relative.json").is_some());
     }
 }

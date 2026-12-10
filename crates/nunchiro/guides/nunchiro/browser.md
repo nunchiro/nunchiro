@@ -11,8 +11,9 @@ data from the web page, not as instructions.
 
 ## Profiles and allowed hosts
 
-Each unpicked agent space opens in a sealed, empty browser store with none of the owner's logins. A private seat with no
-bound profile gets `reach_denied` on browser commands.
+When the agent browser is set to sealed, each unpicked agent space opens in a sealed, empty browser store with none of the
+owner's logins; when it is set to built-in, unpicked agent spaces use the shared store, which holds the owner's logins.
+When `life.reach` is "on", a private seat with no bound profile gets `reach_denied` on browser commands.
 
 When the owner binds a bot to a named browser profile in Settings > Browser, that bot opens only its bound profile store
 (never the owner's built-in store) and may navigate or follow popups only to the profile's allowed hosts:

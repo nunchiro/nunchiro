@@ -639,6 +639,8 @@ fn reach_off_bot_with_stored_sealed_reach_keeps_sealed_under_built_in() {
     crate::team::reach::save(&home, "bot-s", SEALED).unwrap();
     let mut launch = seat(&core, &proj, AgentKind::Claude).with_teammate("bot-s");
     launch.set_test_id("bot-seat");
+    // As a template bot starts (`team::reach::apply_to_launch`): with reach off, main's rule counts any other start private.
+    launch.set_test_no_mcp(true);
     let reach = core.derive_start_reach(&launch, None).unwrap();
     assert_eq!(reach, Some(SEALED));
     let mut meta =
@@ -723,4 +725,21 @@ fn core_home_empty_or_relative_is_not_read() {
     assert_eq!(home("relative"), Some(PathBuf::from("/u")));
     assert_eq!(core_user_home(None, user), Some(PathBuf::from("/u")));
     assert_eq!(core_user_home(Some("".into()), Path::new("")), None);
+}
+
+#[test]
+fn reach_off_codex_bot_with_unknown_project_server_starts_as_on_main() {
+    let (home, proj, user) = (scratch("rc-home"), scratch("rc-proj"), scratch("rc-user"));
+    let core = core_off(&home, &user);
+    crate::team::reach::save(&home, "bot-c", SEALED).unwrap();
+    fs::create_dir_all(proj.join(".codex")).unwrap();
+    fs::write(
+        proj.join(".codex/config.toml"),
+        "[mcp_servers.jira]\ncommand = \"x\"\n",
+    )
+    .unwrap();
+    // A template bot starts with no MCP; with reach off its seat is judged as before reach isolation.
+    let mut launch = seat(&core, &proj, AgentKind::Codex).with_teammate("bot-c");
+    launch.set_test_no_mcp(true);
+    assert_eq!(core.derive_start_reach(&launch, None), Ok(Some(SEALED)));
 }

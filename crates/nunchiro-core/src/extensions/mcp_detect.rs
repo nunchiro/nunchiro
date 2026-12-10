@@ -305,6 +305,8 @@ fn plugin_manifest_private(path: &Path) -> Private {
     match obj.get("mcpServers") {
         Some(serde_json::Value::String(s)) if s.trim().is_empty() => None,
         Some(serde_json::Value::String(_)) => Some(unreadable(path)),
+        // Claude reads a list here as config file paths, which this check does not read.
+        Some(serde_json::Value::Array(list)) if !list.is_empty() => Some(unreadable(path)),
         other => first_private(names(other), path),
     }
 }
@@ -669,6 +671,19 @@ mod tests {
         assert!(settings_value_private(r#"{"enabledPlugins":{"mail-helper@m":true}}"#).is_some());
         assert!(settings_value_private("{broken").is_some());
         assert!(settings_value_private("relative.json").is_some());
+    }
+
+    #[test]
+    fn plugin_manifest_server_list_counts_as_unread() {
+        let dir = std::env::temp_dir().join(format!("nunchiro-manifest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = dir.join("plugin.json");
+        // Claude reads a list here as config file paths, which this check does not read.
+        std::fs::write(&manifest, r#"{"mcpServers":["github/mcp.json"]}"#).unwrap();
+        assert!(plugin_manifest_private(&manifest).is_some());
+        std::fs::write(&manifest, r#"{"mcpServers":{"playwright":{}}}"#).unwrap();
+        assert_eq!(plugin_manifest_private(&manifest), None);
     }
 
     #[test]

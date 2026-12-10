@@ -622,8 +622,7 @@ impl Sessions {
             return Ok(None);
         }
         let in_home = launch.home_lock || crate::home_lock::in_home(&self.home, &launch.cwd);
-        let private_src = self.private_source(&SeatSources::of_launch(launch, in_home));
-        let private_mcp = private_src.is_some();
+        let (private_src, private_mcp) = self.start_private(launch, in_home);
         // The legacy shared store holds the owner's logins: an owner choice, recorded as that store, never as sealed.
         let shared =
             !private_mcp && !crate::browser::agent_default_is_sealed(&self.settings.features);

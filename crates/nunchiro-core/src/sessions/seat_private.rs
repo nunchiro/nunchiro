@@ -150,6 +150,17 @@ impl Sessions {
         }
         Ok((homes, dirs))
     }
+    /// A start's private source and private bool. With reach off, a bot's stored reach applies under the rule from
+    /// before reach isolation: the seat is private unless it starts with no MCP server, and no source is read or named.
+    pub(crate) fn start_private(&self, launch: &Launch, in_home: bool) -> (Private, bool) {
+        if !self.reach_enabled() {
+            let strict = launch.permission.iter().any(|a| a == "--strict-mcp-config");
+            return (None, !launch.no_mcp && !strict);
+        }
+        let source = self.private_source(&SeatSources::of_launch(launch, in_home));
+        let private = source.is_some();
+        (source, private)
+    }
     /// The first private connector or server `seat` may load, or the source that could not be read; `None` when the
     /// seat reaches no private data this way.
     pub(crate) fn private_source(&self, seat: &SeatSources) -> Private {

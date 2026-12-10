@@ -512,6 +512,7 @@ impl Sessions {
                 agent_ended: false,
                 card_due: None,
                 launch: None,
+                linked: super::settings::linked_worktree::linked_parent(&self.home, &meta.project),
             },
         );
         if let Err(e) = self.save() {
@@ -651,5 +652,6 @@ fn failed_entry(meta: Session, args: Vec<String>, read_only: bool) -> Entry {
         agent_ended: false,
         card_due: None,
         launch: None,
+        linked: None,
     }
 }

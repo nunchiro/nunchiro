@@ -220,7 +220,7 @@ fn shaped(key: &str, value: &Value) -> bool {
             .as_array()
             .is_some_and(|a| a.iter().all(Value::is_string)),
         "session_lifetime" => matches!(value.as_str(), Some("keep_running" | "end_with_app")),
-        "permission_answers" => bool_map(value),
+        "permission_answers" | "agent_answers" => bool_map(value),
         // V2.5-31: only the known keys, each a bool, a known enum or an optional integer; no text rides along.
         "orchestration" => value.as_object().is_some_and(|m| {
             m.iter().all(|(k, v)| match k.as_str() {

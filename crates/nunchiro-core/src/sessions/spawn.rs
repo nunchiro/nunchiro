@@ -818,6 +818,7 @@ impl Sessions {
                 acp: None,                 // V2-4a
                 agent_ended: false,
                 card_due: None,
+                linked: super::settings::linked_worktree::linked_parent(&self.home, &meta.project),
             },
         );
         if let Err(e) = self.save() {
@@ -854,6 +855,11 @@ impl Sessions {
         Ok(self.snapshot_session(&meta))
     }
 }
+/// When the folder probe started, and the channel its answer comes on (`Entry::probe`).
+pub(super) type FolderProbe = (
+    std::time::Instant,
+    std::sync::mpsc::Receiver<std::io::Result<()>>,
+);
 pub(super) fn side_parent(start: &StartSession) -> Option<String> {
     let at = start.args.iter().position(|arg| arg == SIDE_CHAT_ARG)?;
     start.args.get(at + 1).cloned()

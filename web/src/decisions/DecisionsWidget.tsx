@@ -19,6 +19,7 @@ import { MergeCard } from '../notes/MergeCard';
 import { DesignAsk, RoadmapCard } from '../projectnotes/NotesCards'; // lead structure F5
 import { BotOfferCard } from '../bots/BotOfferCard';
 import { FaceOfferCard } from '../bots/FaceOfferCard';
+import { InstallCard } from './InstallCard';
 import { GoalCard } from '../lead/GoalCard';
 import { OutboxCard } from '../lead/OutboxCard';
 import { ScheduleCard } from '../schedule/ScheduleCard';
@@ -327,6 +328,7 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
   const byId = withResumed(new Map(sessions.map((s) => [s.id, s])), sessions); // a merge card filed before its lead's Resume
   const offers = owner.filter((d) => d.owner?.type === 'bot');
   const faceOffers = owner.filter((d) => d.owner?.type === 'face_offer');
+  const installs = owner.filter((d) => d.owner?.type === 'install');
   const proposed = owner.filter((d) => d.owner?.type === 'trigger');
   const goals = owner.filter((d) => d.owner?.type === 'goal');
   const schedules = owner.filter((d) => d.owner?.type === 'schedule'); // ticket 993
@@ -351,6 +353,9 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
           ))}
           {faceOffers.map((d) => (
             <FaceOfferCard key={d.id} d={d} onAnswer={onAnswer} t={t} />
+          ))}
+          {installs.map((d) => (
+            <InstallCard key={d.id} d={d} core={core} home={home} onAnswer={onAnswer} onAnswered={onAnswered} t={t} />
           ))}
           {proposed.map((d) => (
             <TriggerProposalCard key={d.id} d={d} onAnswer={onAnswer} t={t} />

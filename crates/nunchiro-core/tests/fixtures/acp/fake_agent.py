@@ -24,6 +24,7 @@ A prompt's first text block picks the behaviour:
   write:PATH     fs/write_text_file PATH, end the turn
   term           terminal/create /bin/echo, wait, read its output, release, end the turn
   say:TEXT       one agent_message_chunk, end the turn
+  say-control    one agent_message_chunk holding terminal control characters (ESC, BEL, C1 CSI, CR, DEL), end the turn
   subagents      report two children (one running then idle, one idle with stopReason error), end the turn
   env            report the environment it was started with as a chunk, end the turn
   flood:N:SIZE   N tool_call updates whose rawInput holds SIZE bytes, end the turn
@@ -220,6 +221,10 @@ def on_prompt(message):
         request("terminal/create", {"sessionId": session, "command": "/bin/echo", "args": ["hi from pty"]}, created)
     elif text.startswith("say:"):
         update(session, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text[4:]}})
+        end_turn()
+    elif text == "say-control":
+        update(session, {"sessionUpdate": "agent_message_chunk", "content": {
+            "type": "text", "text": "red\x1b[31mX\x1b]52;c;aGk=\x07 \x9b2J\rfake\x7f\tend"}})
         end_turn()
     elif text == "subagents":
         # V2-CF4: the subagents RFD's association update. The body's own sessionId is the child, never this session.

@@ -1,0 +1,254 @@
+/* Declarative bot templates gallery, review sheet, and Decisions install card. */
+.tpl-modal {
+  width: min(760px, 92vw);
+  max-height: 86vh;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-12);
+}
+.tpl-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-12);
+}
+.tpl-head h2 {
+  margin: 0;
+}
+.tpl-subtitle,
+.tpl-desc,
+.tpl-job,
+.tpl-empty,
+.tpl-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-12);
+  line-height: 1.45;
+}
+.tpl-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-6);
+}
+.tpl-filter {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--fg);
+  border-radius: var(--r-8);
+  padding: 4px 10px;
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+.tpl-filter[aria-selected='true'] {
+  background: var(--accent, var(--ink));
+  color: var(--bg);
+  border-color: transparent;
+}
+.tpl-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--sp-10);
+}
+.tpl-card {
+  border: 1px solid var(--line);
+  border-radius: var(--r-12);
+  padding: var(--sp-12);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  background: var(--panel);
+}
+.tpl-card-head,
+.tpl-sheet-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-6);
+}
+.tpl-card-desc {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-12);
+  line-height: 1.4;
+  flex: 1;
+}
+.tpl-card-foot {
+  display: flex;
+  justify-content: flex-end;
+}
+.tpl-badge,
+.tpl-chip,
+.tpl-off-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: var(--fs-11);
+  line-height: 1.2;
+  padding: 2px 7px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.tpl-off-badge {
+  border-color: var(--light-you, var(--line));
+  color: var(--fg);
+}
+.tpl-origin-warn {
+  border-color: var(--warn);
+  color: var(--warn);
+  font-weight: 600;
+  word-break: break-all;
+}
+.tpl-hash {
+  font-family: var(--mono, monospace);
+  font-size: var(--fs-11);
+  color: var(--muted);
+}
+.tpl-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.tpl-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-12);
+}
+.tpl-meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  padding: var(--sp-10);
+  border: 1px solid var(--line);
+  border-radius: var(--r-10);
+}
+.tpl-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-8);
+  flex-wrap: wrap;
+}
+.tpl-label {
+  font-size: var(--fs-12);
+  font-weight: 600;
+}
+.tpl-parts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+}
+.tpl-part {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-8);
+  padding: var(--sp-8) var(--sp-10);
+  border: 1px solid var(--line);
+  border-radius: var(--r-8);
+  cursor: pointer;
+}
+.tpl-part input[type='checkbox'] {
+  margin-top: 3px;
+}
+.tpl-need {
+  cursor: default;
+  opacity: 0.85;
+}
+.tpl-part-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.tpl-part-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-6);
+  font-size: var(--fs-13);
+}
+.tpl-part-detail {
+  color: var(--muted);
+  font-size: var(--fs-12);
+  line-height: 1.35;
+}
+.tpl-precheck {
+  display: block;
+  margin-top: 4px;
+  padding: 3px 6px;
+  border-radius: var(--r-6);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  font-family: var(--mono, monospace);
+  font-size: var(--fs-11);
+  color: var(--fg);
+  word-break: break-all;
+}
+.tpl-inspect {
+  border: 1px solid var(--line);
+  border-radius: var(--r-8);
+  padding: var(--sp-8) var(--sp-10);
+  font-size: var(--fs-12);
+}
+.tpl-inspect summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--fg);
+}
+.tpl-inspect-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  margin-top: var(--sp-8);
+}
+.tpl-inspect-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.tpl-inspect-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: var(--sp-6) var(--sp-8);
+  border: 1px solid var(--line);
+  border-radius: var(--r-6);
+}
+.tpl-pre {
+  margin: 0;
+  padding: var(--sp-6) var(--sp-8);
+  border-radius: var(--r-6);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  font-family: var(--mono, monospace);
+  font-size: var(--fs-11);
+  line-height: 1.4;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 180px;
+  overflow: auto;
+}
+.tpl-dropped {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-6);
+  margin: var(--sp-8) 0;
+  padding: var(--sp-8) var(--sp-10);
+  border: 1px solid var(--warn);
+  border-radius: var(--r-8);
+}
+.tpl-dropped-list {
+  margin: 0;
+  padding-left: 18px;
+  max-height: 120px;
+  overflow: auto;
+  font-size: var(--fs-11);
+  line-height: 1.45;
+}
+.tpl-review-all {
+  margin: var(--sp-8) 0;
+}
+.tpl-install-card .tpl-parts,
+.tpl-install-card .tpl-inspect {
+  margin: var(--sp-8) 0;
+}

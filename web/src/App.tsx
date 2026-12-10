@@ -1,5 +1,6 @@
 // Window shell (spec Window (v1a), R8 final): left icon bar | left sidebar | centre | right icon bar.
 import { useNotesBridge } from './projectnotes/projectNotes';
+import { onShowPageTab } from './pages/pages';
 import { lineError, OwnWords, rawError, type Note } from './errors';
 import { PermissionSheet } from './approval/PermissionSheet';
 import { usePluginCommands, withPluginKeys } from './plugins/commands';
@@ -140,6 +141,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   // v25f (D-20261108-10): Settings and the Board open in one modal over the workspace; the active tab stays as it is.
   const [overlay, setOverlay] = useState<OverlayKind>(loadOverlay);
   useEffect(() => saveOverlay(overlay), [overlay]); // a reload of this window keeps the modal open
+  useEffect(() => onShowPageTab(() => setOverlay(null)), []); // a page opened from the Bots view shows in its tab
   const openSettings = useCallback(() => setOverlay('settings'), []);
   // Ticket 1168: the Bots view, asked for from a Settings page, the lead's header or the palette; `botFirst` is the bot whose page it opens on.
   const [botFirst, setBotFirst] = useState<string | null>(null);
@@ -459,6 +461,8 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
       wt: { list: wt.list, facts: wt.facts, team: wt.team, open: wt.open, refresh: wt.refresh, settled: wt.settled }, // ticket 990; 1022: History lists the settled ones
       owner: ownerList,
       projects: localPaths, // ticket 1073
+      answer: onAnswer,
+      board: toggleBoard,
       decide: (id) => {
         showDecisions.current();
         // The card is drawn after the sidebar opens: then it comes into view and takes focus (not its yes).

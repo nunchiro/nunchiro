@@ -948,6 +948,48 @@
       ],
       "type": "object"
     },
+    "AlongsideConfig": {
+      "additionalProperties": false,
+      "description": "Owner-sealed routine specification stored in `<home>/schedule/alongside.json`.",
+      "properties": {
+        "entry_id": {
+          "type": "string"
+        },
+        "inputs": {
+          "items": {
+            "$ref": "#/$defs/InputSource"
+          },
+          "type": "array"
+        },
+        "min_force_hours": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "mode": {
+          "$ref": "#/$defs/RoutineMode",
+          "default": "alongside"
+        },
+        "page": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seal": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "required": [
+        "entry_id",
+        "inputs"
+      ],
+      "type": "object"
+    },
     "Answer": {
       "oneOf": [
         {
@@ -1825,6 +1867,46 @@
           "type": "object"
         }
       ]
+    },
+    "BriefCounts": {
+      "properties": {
+        "open_loops": {
+          "description": "Open loops (promises and waiting-for) and how many of them are overdue (`loops.json`).",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "overdue_loops": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "routines_due": {
+          "description": "Schedules that are not paused and run in the next 24 hours, and those whose last run failed.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "routines_failed": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "waiting_decisions": {
+          "description": "The owner's cards waiting in Decisions.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "waiting_decisions",
+        "open_loops",
+        "overdue_loops",
+        "routines_due",
+        "routines_failed"
+      ],
+      "type": "object"
     },
     "BrowserStatus": {
       "description": "Settings > Browser access: what the window shows and changes (window only, `BrowserFrame`).",
@@ -3170,6 +3252,39 @@
         "name",
         "last_used_ms",
         "peer"
+      ],
+      "type": "object"
+    },
+    "DiffCounts": {
+      "additionalProperties": false,
+      "description": "Compact summary counts of a Stage-2 keyed diff.",
+      "properties": {
+        "added": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "changed": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "removed": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stale_sources": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "added",
+        "changed",
+        "removed",
+        "stale_sources"
       ],
       "type": "object"
     },
@@ -4615,6 +4730,102 @@
       ],
       "type": "object"
     },
+    "InputSource": {
+      "description": "Closed set of deterministic built-in Stage-1 input sources (never arbitrary shell commands).",
+      "enum": [
+        "digest",
+        "loops",
+        "outbox",
+        "schedule_failures",
+        "prs",
+        "calendar:today",
+        "calendar:tomorrow",
+        "reminders:due"
+      ],
+      "type": "string"
+    },
+    "InstallDetails": {
+      "description": "Structured consent payload shown verbatim in the expandable \"Inspect details\" section.",
+      "properties": {
+        "routines": {
+          "items": {
+            "$ref": "#/$defs/RoutinePreview"
+          },
+          "type": "array"
+        },
+        "seat": {
+          "$ref": "#/$defs/SeatHint",
+          "default": "none"
+        },
+        "skills": {
+          "items": {
+            "$ref": "#/$defs/SkillPreview"
+          },
+          "type": "array"
+        },
+        "soul": {
+          "type": "string"
+        },
+        "triggers": {
+          "items": {
+            "$ref": "#/$defs/TriggerPreview"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "InstallPart": {
+      "description": "One selectable row on the owner Install sheet and Install card.",
+      "properties": {
+        "checked": {
+          "description": "Current selection state shown on the Install card.",
+          "type": "boolean"
+        },
+        "default_on": {
+          "description": "Routines and triggers default to false; bot and skills default to true.",
+          "type": "boolean"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/InstallPartKind"
+        },
+        "label": {
+          "type": "string"
+        },
+        "precheck": {
+          "description": "Exact verbatim precheck command for built-in catalog routines, if declared.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "label",
+        "detail",
+        "default_on",
+        "checked"
+      ],
+      "type": "object"
+    },
+    "InstallPartKind": {
+      "enum": [
+        "bot",
+        "routine",
+        "trigger",
+        "skill",
+        "need"
+      ],
+      "type": "string"
+    },
     "Issue": {
       "description": "One row of the Issues tab.",
       "properties": {
@@ -5142,6 +5353,18 @@
         "at"
       ],
       "type": "object"
+    },
+    "LastCheckOutcome": {
+      "description": "Outcome recorded on a routine's most recent tick evaluation.",
+      "enum": [
+        "skipped_unchanged",
+        "skipped_with_stale",
+        "woke_initial",
+        "woke_diff",
+        "woke_min_force",
+        "woke_forced"
+      ],
+      "type": "string"
     },
     "LedgerSeat": {
       "description": "One session of a role on this task. Never reused: a second builder after the first ended is a second seat.",
@@ -6427,6 +6650,13 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "page": {
+          "description": "A web widget's one built-in page, read by its bridge's `data`; inside the folder, so the approval covers it.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "permissions": {
           "items": {
@@ -8084,6 +8314,84 @@
             "hunks"
           ],
           "type": "object"
+        },
+        {
+          "description": "Declarative bot template install card: nothing is written before the owner answers Yes on this Mac card.",
+          "properties": {
+            "details": {
+              "$ref": "#/$defs/InstallDetails",
+              "default": {
+                "seat": "none"
+              }
+            },
+            "dropped": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "group": {
+              "$ref": "#/$defs/TemplateGroup"
+            },
+            "hash": {
+              "type": "string"
+            },
+            "imported": {
+              "type": "boolean"
+            },
+            "job": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "parts": {
+              "items": {
+                "$ref": "#/$defs/InstallPart"
+              },
+              "type": "array"
+            },
+            "place": {
+              "type": "string"
+            },
+            "reach": {
+              "$ref": "#/$defs/Reach"
+            },
+            "source_dir": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "staged_by_label": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "staged_by_owner": {
+              "default": false,
+              "type": "boolean"
+            },
+            "type": {
+              "const": "install",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "key",
+            "name",
+            "job",
+            "group",
+            "place",
+            "hash",
+            "reach"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -8156,6 +8464,200 @@
         "kind",
         "target",
         "at"
+      ],
+      "type": "object"
+    },
+    "PageChanges": {
+      "properties": {
+        "changed": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "gone": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "new": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "new",
+        "changed",
+        "gone"
+      ],
+      "type": "object"
+    },
+    "PageData": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/PageItem"
+          },
+          "type": "array"
+        },
+        "summary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PageItem": {
+      "additionalProperties": false,
+      "properties": {
+        "amount": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "type": "string"
+        },
+        "needs_you": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "title"
+      ],
+      "type": "object"
+    },
+    "PageLoops": {
+      "properties": {
+        "counts": {
+          "$ref": "#/$defs/Counts"
+        },
+        "loops": {
+          "items": {
+            "$ref": "#/$defs/LoopsRow"
+          },
+          "type": "array"
+        },
+        "today": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "counts",
+        "loops",
+        "today"
+      ],
+      "type": "object"
+    },
+    "PageMeta": {
+      "properties": {
+        "bot": {
+          "type": "string"
+        },
+        "changes": {
+          "$ref": "#/$defs/PageChanges"
+        },
+        "data_hash": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "place": {
+          "type": "string"
+        },
+        "template": {
+          "$ref": "#/$defs/PageTemplate"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updated": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "template",
+        "bot",
+        "place",
+        "updated",
+        "data_hash",
+        "changes"
+      ],
+      "type": "object"
+    },
+    "PageTemplate": {
+      "enum": [
+        "brief",
+        "loops",
+        "spend",
+        "list",
+        "report",
+        "fleet"
+      ],
+      "type": "string"
+    },
+    "PageView": {
+      "description": "A page as the window draws it: the bot's text and items, plus the numbers the core counted itself for the\n`brief` and `loops` templates. Only the owner gets those numbers; an agent reads the page's own data.",
+      "properties": {
+        "brief": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BriefCounts"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "data": {
+          "$ref": "#/$defs/PageData"
+        },
+        "loops": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PageLoops"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "meta": {
+          "$ref": "#/$defs/PageMeta"
+        }
+      },
+      "required": [
+        "meta",
+        "data"
       ],
       "type": "object"
     },
@@ -9431,6 +9933,24 @@
         "web",
         "hands"
       ],
+      "type": "object"
+    },
+    "ReachSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "hands": {
+          "default": false,
+          "type": "boolean"
+        },
+        "private": {
+          "default": false,
+          "type": "boolean"
+        },
+        "web": {
+          "$ref": "#/$defs/WebSpec",
+          "default": "none"
+        }
+      },
       "type": "object"
     },
     "Receipt": {
@@ -11597,6 +12117,30 @@
         },
         {
           "properties": {
+            "data": {
+              "$ref": "#/$defs/PageData"
+            },
+            "data_hash": {
+              "type": "string"
+            },
+            "page": {
+              "type": "string"
+            },
+            "type": {
+              "const": "widget_page_data",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "page",
+            "data_hash",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
             "triggers": {
               "items": {
                 "$ref": "#/$defs/Trigger"
@@ -12265,6 +12809,149 @@
           "type": "object"
         },
         {
+          "description": "Shipped declarative starter templates (`Request::BotTemplates`).",
+          "properties": {
+            "templates": {
+              "items": {
+                "$ref": "#/$defs/TemplateInfo"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "bot_templates",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "templates"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Result of staging or applying a declarative template install card (`Request::BotTemplateInstall`).",
+          "properties": {
+            "bot_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "dropped": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "hash": {
+              "type": "string"
+            },
+            "installed": {
+              "type": "boolean"
+            },
+            "item": {
+              "type": "string"
+            },
+            "type": {
+              "const": "bot_template_install",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "item",
+            "hash",
+            "installed"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Result of exporting a bot (`Request::BotExport`).",
+          "properties": {
+            "bot_id": {
+              "type": "string"
+            },
+            "files": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "name": {
+              "type": "string"
+            },
+            "out_dir": {
+              "type": "string"
+            },
+            "type": {
+              "const": "bot_export",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "bot_id",
+            "name",
+            "out_dir",
+            "files"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The stored pages, newest first (`Request::PageList`).",
+          "properties": {
+            "pages": {
+              "items": {
+                "$ref": "#/$defs/PageMeta"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "pages",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "pages"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "One page with the core's own numbers for its template (`Request::PageGet`, `Request::PagePut`).",
+          "properties": {
+            "page": {
+              "$ref": "#/$defs/PageView"
+            },
+            "type": {
+              "const": "page",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "page"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The owner's ask reached the page's bot in this seat (`Request::PageAsk`).",
+          "properties": {
+            "session": {
+              "type": "string"
+            },
+            "type": {
+              "const": "page_asked",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "session"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Ticket 990 slice i: the user's roles.",
           "properties": {
             "roles": {
@@ -12922,6 +13609,25 @@
           "required": [
             "type",
             "schedules"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "routines": {
+              "items": {
+                "$ref": "#/$defs/RoutineView"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "routines",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "routines"
           ],
           "type": "object"
         },
@@ -16607,6 +17313,29 @@
           "x-stability": "window"
         },
         {
+          "description": "The web widget bridge's `data`: the one page its approved manifest names (`page = \"<id>\"`), read only. Owner\nonly, refused as `widget_page` is.",
+          "properties": {
+            "hash": {
+              "description": "The approval hash of the page the frame was served for; another hash is refused before any read.",
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "op": {
+              "const": "widget_page_data",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "name",
+            "hash"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
           "description": "Plugins (`plugins.rs`): list, on and off, settings, a command run, remove. Owner and window only.",
           "properties": {
             "action": {
@@ -17269,6 +17998,24 @@
           "x-stability": "window"
         },
         {
+          "description": "Alongside routine configuration (owner-only mutations; lead-scoped read-only status).",
+          "properties": {
+            "action": {
+              "$ref": "#/$defs/RoutineAction"
+            },
+            "op": {
+              "const": "routine",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "action"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
           "description": "Ticket 993: the lead of a place proposes a schedule for a teammate of its place, by name\n(`nunchiro schedule propose`). `when` is `daily HH:MM`, `weekdays HH:MM`, `weekly <day> HH:MM` or\n`once YYYY-MM-DD HH:MM`. Nothing is stored: the user gets a card (`queue::OwnerAsk::Schedule`) and only its\nyes adds the entry. Refused to every other caller and to a session that does a scheduled run.",
           "properties": {
             "level": {
@@ -17578,6 +18325,180 @@
           },
           "required": [
             "op"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "Lists the shipped declarative starter templates (read-only).",
+          "properties": {
+            "op": {
+              "const": "bot_templates",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "Stages a declarative bot template install card (`item: None`) or applies checked parts on an approved card\n(`item: Some(id)`, `confirmed: true`). Mac-only, card-only; sessions may stage cards but never apply them.",
+          "properties": {
+            "confirmed": {
+              "default": false,
+              "type": "boolean"
+            },
+            "import": {
+              "default": false,
+              "type": "boolean"
+            },
+            "item": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "bot_template_install",
+              "type": "string"
+            },
+            "parts": {
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "place": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "review_all": {
+              "default": false,
+              "type": "boolean"
+            },
+            "target": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "Exports a bot's declarative `bot.toml` and `SOUL.md` (and optionally memory, owner-only) into an empty or new folder.",
+          "properties": {
+            "bot": {
+              "type": "string"
+            },
+            "op": {
+              "const": "bot_export",
+              "type": "string"
+            },
+            "out_dir": {
+              "type": "string"
+            },
+            "with_memory": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "op",
+            "bot",
+            "out_dir"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "Built-in pages (`pages.rs`): the list and one page (with the core's own numbers) for the owner and agents.",
+          "properties": {
+            "op": {
+              "const": "page_list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "page_get",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "id"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "A bot's seat writes its page (`template`: brief, loops, spend, list, report or fleet; `data`: plain text and\nkeyed items, checked by the core). The first put makes the page that bot's; later puts come from that bot or\nthe owner. Reply: `Page`.",
+          "properties": {
+            "data": true,
+            "id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "page_put",
+              "type": "string"
+            },
+            "template": {
+              "$ref": "#/$defs/PageTemplate"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "id",
+            "template",
+            "title",
+            "data"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "The owner's explicit words to the page's bot, sent below a fenced reference to the page. Owner only.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "page_ask",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "id",
+            "text"
           ],
           "type": "object",
           "x-stability": "window"
@@ -18707,6 +19628,233 @@
         }
       ]
     },
+    "RoutineAction": {
+      "description": "RPC actions for inspecting and configuring alongside routines.",
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "list",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "entry_id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "status",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "entry_id"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "entry_id": {
+              "type": "string"
+            },
+            "inputs": {
+              "items": {
+                "$ref": "#/$defs/InputSource"
+              },
+              "type": "array"
+            },
+            "kind": {
+              "const": "set",
+              "type": "string"
+            },
+            "min_force_hours": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "mode": {
+              "$ref": "#/$defs/RoutineMode",
+              "default": "alongside"
+            },
+            "page": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "entry_id",
+            "inputs"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "entry_id": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "clear",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "entry_id"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "RoutineMode": {
+      "description": "Execution mode for a schedule's alongside routine configuration.",
+      "oneOf": [
+        {
+          "const": "standard",
+          "description": "Standard schedule behavior: always wakes the seat when due.",
+          "type": "string"
+        },
+        {
+          "const": "alongside",
+          "description": "Diff-aware alongside mode: Stage-1 0-token input hash skip + Stage-2 keyed diff.",
+          "type": "string"
+        }
+      ]
+    },
+    "RoutinePreview": {
+      "description": "Full routine details surfaced in the expandable inspect section of InstallSheet and InstallCard.",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "precheck": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "task": {
+          "type": "string"
+        },
+        "when": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "when",
+        "task"
+      ],
+      "type": "object"
+    },
+    "RoutineStateSummary": {
+      "additionalProperties": false,
+      "description": "Compact runtime status summary returned by RPCs.",
+      "properties": {
+        "cached_items": {
+          "default": 0,
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "last_checked_at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "last_completed_at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "last_diff_counts": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DiffCounts"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_input_hash": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "last_outcome": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LastCheckOutcome"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "skipped_runs": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stale_sources": {
+          "items": {
+            "$ref": "#/$defs/StaleSource"
+          },
+          "type": "array"
+        },
+        "state_error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "woken_runs": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "RoutineView": {
+      "additionalProperties": false,
+      "description": "Combined spec + status view returned by `Reply::Routines`.",
+      "properties": {
+        "config": {
+          "$ref": "#/$defs/AlongsideConfig"
+        },
+        "state": {
+          "$ref": "#/$defs/RoutineStateSummary"
+        }
+      },
+      "required": [
+        "config",
+        "state"
+      ],
+      "type": "object"
+    },
     "Row": {
       "properties": {
         "description": {
@@ -19048,6 +20196,14 @@
         "status"
       ],
       "type": "object"
+    },
+    "SeatHint": {
+      "enum": [
+        "none",
+        "chief",
+        "lead"
+      ],
+      "type": "string"
     },
     "See": {
       "description": "One thing the owner will see when the work is done.",
@@ -19952,6 +21108,22 @@
       ],
       "type": "object"
     },
+    "SkillPreview": {
+      "description": "Full skill content preview surfaced in the expandable inspect section of InstallSheet and InstallCard.",
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "content"
+      ],
+      "type": "object"
+    },
     "SkillText": {
       "properties": {
         "name": {
@@ -20089,6 +21261,23 @@
       "required": [
         "name",
         "running"
+      ],
+      "type": "object"
+    },
+    "StaleSource": {
+      "additionalProperties": false,
+      "description": "Source that failed or timed out on a tick; its prior snapshot items are preserved as stale.",
+      "properties": {
+        "reason": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/InputSource"
+        }
+      },
+      "required": [
+        "source",
+        "reason"
       ],
       "type": "object"
     },
@@ -20582,6 +21771,68 @@
         "name",
         "job",
         "kind"
+      ],
+      "type": "object"
+    },
+    "TemplateGroup": {
+      "enum": [
+        "meta",
+        "coding",
+        "daily",
+        "research"
+      ],
+      "type": "string"
+    },
+    "TemplateInfo": {
+      "description": "Catalog summary returned to the window gallery and `nunchiro bot templates`.",
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "details": {
+          "$ref": "#/$defs/InstallDetails",
+          "default": {
+            "seat": "none"
+          }
+        },
+        "group": {
+          "$ref": "#/$defs/TemplateGroup"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "job": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "parts": {
+          "items": {
+            "$ref": "#/$defs/InstallPart"
+          },
+          "type": "array"
+        },
+        "reach": {
+          "$ref": "#/$defs/ReachSpec"
+        },
+        "seat": {
+          "$ref": "#/$defs/SeatHint"
+        }
+      },
+      "required": [
+        "key",
+        "group",
+        "name",
+        "job",
+        "description",
+        "seat",
+        "reach",
+        "hash",
+        "parts"
       ],
       "type": "object"
     },
@@ -21135,6 +22386,55 @@
           "type": "string"
         }
       ]
+    },
+    "TriggerPreview": {
+      "description": "Full trigger details surfaced in the expandable inspect section of InstallSheet and InstallCard.",
+      "properties": {
+        "event": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GithubEvent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "on": {
+          "$ref": "#/$defs/TriggerSourceSpec"
+        },
+        "repo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "task": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "on",
+        "task"
+      ],
+      "type": "object"
+    },
+    "TriggerSourceSpec": {
+      "enum": [
+        "cli",
+        "github"
+      ],
+      "type": "string"
     },
     "Turn": {
       "description": "The three flags are the scorecard's words: a prompt sent, an answer read, the turn's end seen.",
@@ -22134,6 +23434,14 @@
           "type": "object"
         }
       ]
+    },
+    "WebSpec": {
+      "enum": [
+        "none",
+        "sealed",
+        "named"
+      ],
+      "type": "string"
     },
     "When": {
       "additionalProperties": false,

@@ -1,0 +1,22 @@
+[bot]
+key = "pr-watcher"
+group = "coding"
+name = "PR Watcher"
+job = "Watches open pull requests for failed checks or requested changes and prepares small fixes."
+description = "Follows failed checks and review comments on your pull requests in a coding project."
+seat = "none"
+level = "standard"
+soul = "soul.md"
+reach = { private = false, web = "none", hands = false }
+
+[[trigger]]
+name = "pr-checks-failed"
+on = "github"
+event = "checks_failed"
+task = "Inspect the failing check logs for this pull request, summarize the root cause, and propose a minimal fix."
+
+[[trigger]]
+name = "pr-changes-requested"
+on = "github"
+event = "changes_requested"
+task = "Read the review feedback on this pull request, list each requested change, and prepare targeted edits."

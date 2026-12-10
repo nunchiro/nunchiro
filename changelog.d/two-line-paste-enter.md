@@ -1,0 +1,1 @@
+- A message with two lines, yours or automatic, is no longer left unsent in an agent's input box, and a message left there no longer blocks every later message to that agent.

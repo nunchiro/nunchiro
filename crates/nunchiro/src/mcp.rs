@@ -163,7 +163,7 @@ fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "agent_read",
-            description: "Read an agent's screen or transcript (nunchiro agent read).",
+            description: "Read an agent's screen or transcript; for an ACP agent, its chat (nunchiro agent read).",
             schema: || {
                 schema(
                     &["agent"],

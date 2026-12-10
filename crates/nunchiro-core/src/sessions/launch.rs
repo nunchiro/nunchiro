@@ -187,6 +187,14 @@ impl Launch {
         self.no_history = true;
         self
     }
+    pub(crate) fn with_teammate(mut self, id: &str) -> Self {
+        self.teammate = Some(id.into());
+        self
+    }
+    pub(crate) fn without_owner_mcp(mut self) -> Self {
+        self.no_mcp = true;
+        self
+    }
     pub(crate) fn with_folder(mut self, folder: Option<PathBuf>) -> Self {
         self.folder = folder;
         self

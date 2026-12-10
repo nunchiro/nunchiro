@@ -13,8 +13,9 @@ import { pairText } from '../lead/level';
 import { PLAIN } from '../plainText';
 import { Select } from '../settings/shell/Row';
 import { basename } from '../tree';
-import { freeFace, onNewBot, openBots, type BotFace } from './bots';
+import { askTemplates, freeFace, onNewBot, onTemplates, openBots, type BotFace } from './bots';
 import { Face } from './Face';
+import { Gallery } from './Gallery';
 import './bots.css';
 
 /** The six starting-note sets (m5 F2: notes to begin its SOUL.md with, not a job title); `seat` is the seat the first
@@ -26,12 +27,20 @@ const agentWord = (p: Picks) => (p.kind === 'claude' ? 'Claude Code' : p.kind ==
 
 type Props = { core: CoreClient; t: T; projects: string[]; front: string | null; open: (id: string) => void };
 
-/** Mounted once by the window; shown when the Bots view or the palette asks (`askNewBot`). */
+/** Mounted once by the window; shown when the Bots view or the palette asks (`askNewBot` / `askTemplates`). */
 export function NewBot(props: Props) {
   const [n, setN] = useState(0);
   const [shown, setShown] = useState(false);
-  useEffect(() => onNewBot(() => (setN((x) => x + 1), setShown(true))), []);
-  return shown ? <Dialog key={n} {...props} onClose={() => setShown(false)} /> : null;
+  const [galleryN, setGalleryN] = useState(0);
+  const [showGallery, setShowGallery] = useState(false);
+  useEffect(() => onNewBot(() => (setShowGallery(false), setN((x) => x + 1), setShown(true))), []);
+  useEffect(() => onTemplates(() => (setShown(false), setGalleryN((x) => x + 1), setShowGallery(true))), []);
+  return (
+    <>
+      {shown && <Dialog key={n} {...props} onClose={() => setShown(false)} />}
+      {showGallery && <Gallery key={galleryN} core={props.core} t={props.t} projects={props.projects} front={props.front} onClose={() => setShowGallery(false)} />}
+    </>
+  );
 }
 
 function Dialog({ core, t, projects: listed, front, open, onClose }: Props & { onClose: () => void }) {
@@ -155,6 +164,10 @@ function Dialog({ core, t, projects: listed, front, open, onClose }: Props & { o
         )}
         <ErrorLine t={t} error={error ? rawError(error) : ''} />
         <div className="nb-foot">
+          <button type="button" className="nb-link" data-open-templates disabled={busy} onClick={askTemplates}>
+            {t('templates.browse')}
+          </button>
+          <span className="sp" />
           <button type="button" className="nb-btn quiet" onClick={onClose}>
             {t('bots.new.cancel')}
           </button>

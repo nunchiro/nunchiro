@@ -379,6 +379,11 @@ Only agent parents (Claude, Codex, ACP) get the line; a shell parent gets nothin
 
 ### `nunchiro agent read <agent> [--lines <n>] [--source screen|transcript]`
 Prints the last `<n>` lines (default 50) as plain text: the visible `screen` (default) or the agent's `transcript`.
+An ACP agent has neither, so both read its chat, which the core keeps in memory only while the agent runs: `screen`
+gives its messages as `user:` and `assistant:` lines with the turn state (`turn: working` or `turn: idle`) last, and
+`transcript` gives its chat events, one JSON line each. `--lines` counts rows in `screen` (the turn row is one of them)
+and events in `transcript`. Either reply is at most 1 MiB, newest kept. After the agent
+ended the read fails with `ACP chat is not kept after the agent ended`.
 
 ### `nunchiro agent get <agent> --json`
 The agent's record plus `status` and `agent_session`. `parent` is the id of the session that started it (absent for
@@ -1244,6 +1249,18 @@ are lessons the user accepted; only the user keeps, edits and removes them (the 
 `nunchiro role list` prints the user's roles (Builder and Reviewer exist with no setup). A role is a label on a
 Builder or Reviewer seat that only the user adds, in Settings; a lead's proposal of a new role is retired.
 
+### `nunchiro bot templates [--json]`
+Lists shipped pure-data starter templates with category, reach ceiling, and parts.
+
+### `nunchiro bot install <key-or-dir> [--project <dir>] [--json]`
+Validates a starter template or folder and stages one approval card in Decisions.
+
+### `nunchiro bot import <dir> [--project <dir>] [--json]`
+Reads only `<dir>/SOUL.md` (plain text, at most 16 KiB, no symlinks), lists every other entry in the folder as dropped without opening files, and stages an inert approval card in Decisions (`seat = "none"`, zero reach). Confirming an imported card requires explicit review confirmation on the Mac card.
+
+### `nunchiro bot export <bot> <out-dir> [--with-memory]`
+Writes a bot's declarative `bot.toml` and `SOUL.md` into a new or empty `<out-dir>` without overwriting files or following symlinks. Memory is excluded by default; `--with-memory` exports `MEMORY.md` and `memory/*.md` and is only allowed from the owner's own shell on this Mac.
+
 ### `nunchiro bot offer "<name>" --job "<one sentence>" --why "<what you counted>"`
 For a bot's own session (the seat of a teammate, a lead included): when the same kind of work keeps coming back and
 no teammate's job covers it, the bot offers the user a new bot for it. `--why` says what it counted ("3 of the last 5
@@ -1299,6 +1316,61 @@ a refusal comes at once and a card can always be applied. The answer arrives as 
 ### `nunchiro schedule change <id> pause|resume|remove`
 For a place's lead: asks the user on a card (Pause, Resume or Remove / Not now) to change a schedule the lead may
 read. A resumed schedule runs at its next time from then, never for a time it missed while it was off.
+
+## Routines
+
+Zero-token diff-aware `alongside` routines backed by an HMAC-SHA256 sealed sidecar
+(`<home>/schedule/alongside.json`) under `schedule.key`. Legacy `schedules.json` remains unchanged.
+Before waking a scheduled seat, the routine computes a canonical SHA-256 hash over its configured
+built-in input sources (`digest`, `loops`, `outbox`, `schedule_failures`, `prs`, `calendar:today`,
+`calendar:tomorrow`, `reminders:due`). When nothing changed within `min_force_hours` (default 24h),
+the run skips with zero tokens; when records change, only the keyed diff (and any stale sources whose
+fetch failed) is passed to the scheduled seat. Mutations (`set`, `clear`) are owner-only.
+
+### `nunchiro routine list [--json]`
+Lists alongside routines and their latest check status (skip count, wake count, cached items, stale
+sources). Owner sees all routines; a place's lead sees routines scoped to its reachable schedules.
+
+### `nunchiro routine status <entry-id> [--json]`
+Inspects one schedule's alongside routine configuration, last input hash, diff counts, skip/wake
+counters, and any stale input sources.
+
+### `nunchiro routine set <entry-id> --inputs <source,...> [--mode alongside|standard] [--page <id>] [--min-force-hours <hours>]`
+Owner-only: creates or updates an HMAC-sealed alongside configuration for an existing schedule
+entry. Refused to agents, leads, session tokens, remote forwarding, and browser clients.
+
+### `nunchiro routine clear <entry-id>`
+Owner-only: removes the alongside configuration and runtime state for a schedule entry so it runs
+as a standard schedule.
+
+## Pages
+
+Built-in pages a bot writes for the user (`<home>/pages/<id>/`): one of six templates (`brief`, `loops`, `spend`,
+`list`, `report`, `fleet`) filled with plain text and keyed items. A page is a view, never an authority: the window
+shows bot text as text only, every number on a `brief` or `loops` page is counted by the core, and every button is the
+existing control (a `card:` item shows the Decisions card itself).
+
+### `nunchiro page list [--json]`
+Lists the stored pages, newest first: id, title, template, the bot that owns it, its place, and what the last put
+changed (new, changed and gone items, by key). From a bot's session it lists only that bot's pages; a session that is
+no bot's seat lists none.
+
+### `nunchiro page show <id> [--json]`
+Shows one page. For the owner, a `brief` page adds the core's counts (waiting decisions, open loops and how many are
+overdue, routines due in the next 24 hours, routines whose last run failed) and a `loops` page adds the open loops.
+An agent reads only its own bot's pages, and only the page's own text and items.
+
+### `nunchiro page put <id> --template <t> --title <title> --file <data.json>`
+From a bot's session: writes the page. `<id>` is 1 to 40 lowercase letters, digits or single hyphens. The file is
+`{"summary"?: text, "items": [{"key", "title", "text"?, "amount"?, "ref"?, "needs_you"?}]}`; the core refuses unknown
+fields, data over 256 KiB, more than 500 items, a text over 2,000 characters, control or bidi characters, empty or
+repeated keys, and any `ref` other than `https://` (no credentials), `item:<id>`, `card:<id>` or `loop:<id>`. A
+refused put writes nothing. The first put makes the page the calling bot's; later puts come from that bot or the owner.
+A session that is no bot's seat, a token and the paired browser are refused. The previous data is kept as
+`prev.json`.
+
+The window's prompt bar on a page sends the owner's typed words to the page's bot (opening its seat when none is
+open), below a fenced `Page <id> at <data hash>` reference. Only the owner sends one.
 
 ## Board
 

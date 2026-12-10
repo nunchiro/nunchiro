@@ -171,6 +171,25 @@ impl Sessions {
         if lines == 0 || lines > 10000 {
             return Err("lines must be 1..10000".into());
         }
+        // An ACP seat has no terminal and no transcript file: both sources read its chat, which goes when the agent ends.
+        if let Some(entry) = self
+            .entries
+            .get(id)
+            .filter(|e| e.meta.kind == AgentKind::Acp)
+        {
+            let screen = match source {
+                "screen" => true,
+                "transcript" => false,
+                _ => return Err("unknown read source".into()),
+            };
+            let acp = entry
+                .acp
+                .as_ref()
+                .ok_or("ACP chat is not kept after the agent ended")?;
+            return Ok(Reply::Text {
+                text: acp.read_tail(lines, screen),
+            });
+        }
         let text = match source {
             "screen" => self.entry(id)?.observer.screen.text(),
             "transcript" => return Err("transcript read requires off-lock preparation".into()),
@@ -184,6 +203,12 @@ impl Sessions {
     /// Q10: a row of this core (a pushed remote row of the same id never takes its place).
     pub(crate) fn is_local(&self, id: &str) -> bool {
         self.entries.contains_key(id)
+    }
+    /// An ACP seat: its chat is in the core, so `agent read` never plans a transcript file read for it.
+    pub(crate) fn is_acp(&self, id: &str) -> bool {
+        self.entries
+            .get(id)
+            .is_some_and(|e| e.meta.kind == AgentKind::Acp)
     }
     pub(super) fn entry(&mut self, id: &str) -> Result<&mut Entry, String> {
         self.entries
@@ -306,6 +331,7 @@ impl Sessions {
                     | queue::OwnerAsk::GoalEnd { place, .. }
                     | queue::OwnerAsk::Bot { place, .. }
                     | queue::OwnerAsk::FaceOffer { place, .. }
+                    | queue::OwnerAsk::Install { place, .. }
                     | queue::OwnerAsk::Trigger { place, .. }
                     | queue::OwnerAsk::SessionClose { place, .. } // ticket 1113
                     | queue::OwnerAsk::ItemAsk { place, .. },
@@ -617,8 +643,19 @@ impl Sessions {
     pub(crate) fn known_projects(&self) -> std::collections::BTreeSet<String> {
         project_set(&self.entries)
     }
+    pub(crate) fn caller_label(&self, id: &str) -> String {
+        self.entries
+            .get(id)
+            .map(|e| e.meta.label.clone())
+            .unwrap_or_else(|| id.to_string())
+    }
+    pub(crate) fn is_scheduled_session(&self, id: &str) -> bool {
+        self.entries
+            .get(id)
+            .is_some_and(|e| e.meta.schedule.is_some())
+    }
     /// F15: the session projects and the ones added from the tree (`Open in editor`, `Set icon`).
-    pub(super) fn project_roots(&self) -> std::collections::BTreeSet<String> {
+    pub(crate) fn project_roots(&self) -> std::collections::BTreeSet<String> {
         let known = project_set(&self.entries);
         match &self.tree {
             Ok(tree) => tree.known(&known),

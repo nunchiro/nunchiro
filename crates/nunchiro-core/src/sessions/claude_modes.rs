@@ -809,10 +809,10 @@ impl Sessions {
             checkout_key: self.entry(id)?.checkout_key.clone().map(Ok),
             worktree_keys: BTreeMap::new(),
             readonly_sandbox: self.entry(id)?.readonly_sandbox.clone(),
+            teammate: meta.teammate.clone(),
             ultracode: None,
             // v1b-11 merge: the same conversation keeps its start commit (spawn prefers the prior's too).
             start_commit: meta.start_commit.clone(),
-            teammate: meta.teammate.clone(),
         };
         sandbox_kept(&launch, name)?;
         if meta.kind == AgentKind::Codex {

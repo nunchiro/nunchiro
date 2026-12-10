@@ -249,6 +249,30 @@ pub enum OwnerAsk {
         #[serde(default, skip_serializing_if = "String::is_empty")]
         staged: String,
     },
+    /// Declarative bot template install card: nothing is written before the owner answers Yes on this Mac card.
+    Install {
+        key: String,
+        name: String,
+        job: String,
+        group: crate::templates::TemplateGroup,
+        place: PathBuf,
+        hash: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_dir: Option<PathBuf>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        parts: Vec<crate::templates::InstallPart>,
+        reach: crate::caps::Reach,
+        #[serde(default)]
+        staged_by_owner: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        staged_by_label: Option<String>,
+        #[serde(default)]
+        details: crate::templates::InstallDetails,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        imported: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        dropped: Vec<String>,
+    },
 }
 impl OwnerAsk {
     /// Whether this kind's yes may come from outside its card (the answer strip, a tree row, a key), where one cut
@@ -434,6 +458,18 @@ fn owner_text_more(ask: &OwnerAsk) -> String {
                 format!("Apply proposed diff to skill {name}?")
             }
         }
+        OwnerAsk::Install {
+            name,
+            job,
+            imported,
+            ..
+        } => {
+            if *imported {
+                format!("Import bot {name} from SOUL.md ({job})?")
+            } else {
+                format!("Install template {name} ({job})?")
+            }
+        }
         _ => unreachable!("owner_text says the other kinds"),
     }
 }
@@ -465,6 +501,7 @@ pub(super) const OWNER_KINDS: &[&str] = &[
     "seal_agent_browser",
     "face_offer",
     "skill_diff",
+    "install",
     // "budget": retired (Q6). Pending budget cards are retired on load and reported once in the Digest.
 ];
 
@@ -563,8 +600,19 @@ fn same_owner_ask(i: &Decision, ask: &OwnerAsk, session: &str) -> bool {
                 name: n, revert: r, ..
             },
         ) => name == n && revert == r,
+        (Some(a), b) => same_install_ask(a, b),
         _ => false,
     }
+}
+
+fn same_install_ask(a: &OwnerAsk, b: &OwnerAsk) -> bool {
+    matches!(
+        (a, b),
+        (
+            OwnerAsk::Install { key, place, staged_by_owner, source_dir, imported, .. },
+            OwnerAsk::Install { key: k, place: p, staged_by_owner: o, source_dir: d, imported: imp, .. },
+        ) if place == p && key == k && staged_by_owner == o && source_dir == d && imported == imp
+    )
 }
 
 impl Queue {

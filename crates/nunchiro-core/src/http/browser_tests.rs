@@ -1,5 +1,7 @@
 //! V2.5-15: the browser listener over real sockets (docs/design/v25-web-access.md section 7, threat model section B).
 use super::*;
+#[path = "browser_template_tests.rs"]
+mod template_tests;
 use std::path::PathBuf;
 use tungstenite::client::IntoClientRequest;
 
@@ -612,6 +614,7 @@ fn browser_role_allowlist_table() {
         "Forwarded",
         "WidgetRun",
         "WidgetAct",
+        "WidgetPageData",
         "ApprovalGrant",
         "AgentCommandStatus", // ticket 358
         "AgentCommandCheck",
@@ -645,6 +648,13 @@ fn browser_role_allowlist_table() {
         "BotFaceClear",
         "BotFaceUpload",
         "BotFacePropose",
+        "BotTemplates",
+        "BotTemplateInstall",
+        "PageList",
+        "PageGet",
+        "PagePut",
+        "PageAsk",
+        "BotExport",
         "WindowAuth",
         "FirstRun",
         "PrLive",

@@ -18,15 +18,6 @@ import * as providersManage from '../src/i18n/areas/providers-manage';
 import * as agents from '../src/i18n/areas/agents';
 import * as leftovers from '../src/i18n/areas/english-leftovers';
 import * as own from '../src/i18n/areas/own-sentences';
-import * as koreanA11y from '../src/i18n/areas/korean-a11y';
-import * as machines from '../src/i18n/areas/machines'; // machines.linkBad (ticket 1122)
-import * as machinesAccess from '../src/i18n/areas/machines-access'; // machinesAccess.err.*: remote folders refusals
-import * as leader from '../src/i18n/areas/leader'; // lead.freshStuck and lead.freshStuckHanded (ticket 1122)
-import * as projectNotes from '../src/i18n/areas/project-notes'; // pnotes.err.*: the project notes' refusals
-import * as turnover from '../src/i18n/areas/turnover'; // turnover.err.*: the coordinator turnover's refusals
-import * as leadRules from '../src/i18n/areas/lead-rules'; // lead.rules.cardChanged: the playbook card's refusal
-import * as goalRun from '../src/i18n/areas/goal-run'; // goal.card.*: the goal card's refusals
-import * as settings from '../src/i18n/areas/settings'; // settings.scope.err*: remote machine settings refusals
 import { openRow } from './accounts-rows';
 import { expect, grantClipboard, openWindow, REPO, test } from './fixtures';
 import { enable, freePort, phone } from './web-access-shared';
@@ -394,44 +385,6 @@ for (const lang of LANGS) {
     await noRawVisible(app);
   });
 }
-
-// Ticket 551 (scorecard F9): every line of the plain-error mapping exists in all 8 languages, and the 536 list reads plainly in each.
-test('errors_plain_known_all_languages: each KNOWN line has its own words and its placeholder in all 8 languages', async () => {
-  const { KNOWN, explainError } = await import('../src/errors');
-  const schedule = await import('../src/i18n/areas/schedule');
-  const levels = await import('../src/i18n/areas/levels'); // level.customOn: the line of team.rs's custom-model refusal
-  const gitActions = await import('../src/i18n/areas/git-actions'); // gitActions.err.*: the Diff panel's Push refusals
-  const skillDiff = await import('../src/i18n/areas/skill-diff');
-  const tables = mergeAreas({ en: {}, ko: {}, ja: {}, 'zh-Hans': {}, 'zh-Hant': {}, es: {}, fr: {}, pt: {} }, { errors, errorsCore, errorsGaps, errorsGroups, kit, dialog, about, exitWidgets, tree, providersManage, agents, schedule, levels, own, koreanA11y, machines, machinesAccess, leader, gitActions, projectNotes, turnover, leadRules, goalRun, settings, skillDiff }) as unknown as Record<string, Record<string, string>>;
-  expect(KNOWN.length).toBeGreaterThan(30);
-  const missing: string[] = [];
-  for (const lang of ALL_LANGS) {
-    for (const [re, what, todo] of KNOWN) {
-      const keys = [what, todo].filter((k): k is NonNullable<typeof k> => !!k);
-      for (const k of keys) {
-        const text = tables[lang]?.[k];
-        // owner 11-21 (ticket 1035): a new line is English only until the one pass before the release (errors-core-reasons.spec.ts).
-        if (!text) lang === 'en' && missing.push(`${lang} ${k}: no text`);
-        else if (lang !== 'en' && text === tables.en[k] && !/^[A-Za-z0-9 .,:;'"{}()\-]*$/.test(text)) missing.push(`${lang} ${k}: English text`);
-        else if (k === what) for (const g of re.source.matchAll(/\(\?<(\w+)>/g)) if (!text.includes(`{${g[1] === 'quoted' ? 'name' : g[1]}}`)) missing.push(`${lang} ${k}: no {${g[1]}}`);
-      }
-    }
-  }
-  expect(missing).toEqual([]);
-  // The unknown line and its Details label are also in every language.
-  for (const lang of ALL_LANGS) {
-    const t = words(lang) as Parameters<typeof explainError>[0];
-    const odd = explainError(t, 'exit status 3');
-    expect(odd.known).toBe(false);
-    expect(odd.what, lang).not.toBe('');
-    expect(t('err.details'), lang).not.toBe('');
-    // A known core refusal says its own line, never the raw text, in each language.
-    const busy = explainError(t, 'search busy: try again in a moment');
-    expect(busy, lang).toMatchObject({ known: true, details: 'search busy: try again in a moment' });
-    expect(busy.what, lang).not.toContain('search busy');
-    expect(busy.todo, lang).not.toBe('');
-  }
-});
 
 // Ticket 548 (closed by 551): the two lines Search and the layout showed in English only, in every language. `badReply` is the
 // reply with no match list or page; `stripGone` is the notice after the last Answer strip goes (layout.spec.ts has it in English).

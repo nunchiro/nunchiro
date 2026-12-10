@@ -1,10 +1,13 @@
 // The postMessage bridge's wire shape (ticket v1b-22). The frame posts {nunchiro:1, id, method, params}; the window
-// replies {nunchiro:1, id, ok} or {nunchiro:1, id, error}. These two methods are the whole bridge.
+// replies {nunchiro:1, id, ok} or {nunchiro:1, id, error}. These three methods are the whole bridge.
 import { agentOff } from '../settings/agents/newDefaults';
 import type { Target } from './api';
 
-export const METHODS = ['context', 'act'] as const;
-export type Call = { id: string | number; method: 'context' } | { id: string | number; method: 'act'; text: string; target: Target };
+export const METHODS = ['context', 'act', 'data'] as const;
+export type Call =
+  | { id: string | number; method: 'context' }
+  | { id: string | number; method: 'data' }
+  | { id: string | number; method: 'act'; text: string; target: Target };
 
 const plain = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const keys = (o: Record<string, unknown>, allowed: string[]) => Object.keys(o).every((k) => allowed.includes(k));
@@ -15,7 +18,9 @@ export function parse(data: unknown): Call | { id: string | number; error: strin
   const id = data.id;
   if (!((typeof id === 'number' && Number.isSafeInteger(id)) || (typeof id === 'string' && id.length <= 64))) return null;
   if (data.method === 'context') return { id, method: 'context' };
-  if (data.method !== 'act') return { id, error: `unknown method; the bridge has ${METHODS.join(' and ')}` };
+  // The one page the approved manifest names: no param, so a widget can never pick another page.
+  if (data.method === 'data') return data.params === undefined ? { id, method: 'data' } : { id, error: 'data takes no params' };
+  if (data.method !== 'act') return { id, error: `unknown method; the bridge has ${METHODS.slice(0, -1).join(', ')} and ${METHODS.at(-1)}` };
   const p = data.params;
   if (!plain(p) || typeof p.text !== 'string') return { id, error: 'act takes {text, session} or {text, start}' };
   if (keys(p, ['text', 'session']) && typeof p.session === 'string') return { id, method: 'act', text: p.text, target: { session: p.session } };

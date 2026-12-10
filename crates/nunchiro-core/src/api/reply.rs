@@ -473,6 +473,11 @@ pub enum Reply {
     WidgetPage {
         page: crate::widgets::web::Page,
     },
+    WidgetPageData {
+        page: String,
+        data_hash: String,
+        data: crate::pages::PageData,
+    },
     Triggers {
         triggers: Vec<crate::schedule::triggers::Trigger>,
     },
@@ -624,6 +629,39 @@ pub enum Reply {
     /// Verified 256x256 portrait PNG encoded as base64 (`bot_face_get`).
     BotFacePng {
         png_b64: String,
+    },
+    /// Shipped declarative starter templates (`Request::BotTemplates`).
+    BotTemplates {
+        templates: Vec<crate::templates::TemplateInfo>,
+    },
+    /// Result of staging or applying a declarative template install card (`Request::BotTemplateInstall`).
+    BotTemplateInstall {
+        item: String,
+        hash: String,
+        installed: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bot_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        dropped: Vec<String>,
+    },
+    /// Result of exporting a bot (`Request::BotExport`).
+    BotExport {
+        bot_id: String,
+        name: String,
+        out_dir: PathBuf,
+        files: Vec<String>,
+    },
+    /// The stored pages, newest first (`Request::PageList`).
+    Pages {
+        pages: Vec<crate::pages::PageMeta>,
+    },
+    /// One page with the core's own numbers for its template (`Request::PageGet`, `Request::PagePut`).
+    Page {
+        page: crate::pages::PageView,
+    },
+    /// The owner's ask reached the page's bot in this seat (`Request::PageAsk`).
+    PageAsked {
+        session: String,
     },
     /// Ticket 990 slice i: the user's roles.
     Roles {
@@ -789,6 +827,9 @@ pub enum Reply {
     Schedules {
         schedules: Vec<crate::schedule::Entry>,
     },
+    Routines {
+        routines: Vec<crate::schedule::routine::RoutineView>,
+    },
     /// 392: `import_list` with `projects`: each project's own conversations, newest first; a project with none is empty.
     ImportProjects {
         projects: std::collections::BTreeMap<String, Vec<crate::import::Item>>,
@@ -835,4 +876,11 @@ pub struct BreakdownRow {
     pub label: String,
     pub tokens: u64,
     pub pct: f64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Envelope {
+    pub token: String,
+    pub request: super::Request,
 }

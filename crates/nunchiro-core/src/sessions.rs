@@ -50,10 +50,12 @@ use send::retire_send;
 mod model_mode;
 mod observe;
 mod outbox;
+mod pages;
 mod persist;
 mod program;
 mod read;
 mod refresh;
+mod routines;
 pub(crate) mod schedules; // `shown_as_stored`: one hidden-character check for every agent-written text of an owner card
 mod screen;
 mod seats;
@@ -1162,14 +1164,11 @@ impl Sessions {
                 self.schedules_changed();
                 self.schedules.shown().map(|schedules| Reply::Schedules { schedules })
             }
-            Request::ScheduleRemove { id } => {
-                self.schedules.remove(&id)?;
-                self.schedules_changed();
-                self.schedules.shown().map(|schedules| Reply::Schedules { schedules })
-            }
+            Request::ScheduleRemove { id } => self.schedule_remove(&id),
             // Ticket 993
             Request::SchedulePause { id, paused } => self.schedule_pause(&id, paused),
             Request::SchedulePrecheck { id, command } => self.schedule_precheck(&id, &command), // ORCH-2 U4
+            Request::Routine { action } => self.routine_op(action),
             // The run starts a session off the registry lock (`schedule::run_now`; server.rs, http/mod.rs).
             Request::ScheduleRunNow { .. } => Err("run now runs off the registry lock".into()),
             // A proposal is a lead's ask for the owner's card; the owner needs none.
@@ -1177,15 +1176,15 @@ impl Sessions {
                 schedules::schedule_from_a_lead()
             }
             Request::BotMemory { .. } => Err(memory::OWNER.into()),
+            Request::PageList | Request::PageGet { .. } | Request::PagePut { .. } | Request::PageAsk { .. } => Err("pages run off the registry lock".into()),
             // An offer is a bot's ask for the owner's card; the owner needs none.
             Request::SkillPropose { .. } | Request::SkillUndo { .. } => {
                 crate::team::skills::handle_owner(self, request)
             }
-            Request::BotOffer { .. } => {
-                Err("a bot is offered from a bot's session; the user makes one in the Bots view".into())
-            }
+            Request::BotOffer { .. } => Err("a bot is offered from a bot's session; the user makes one in the Bots view".into()),
             Request::BotFaceSet { .. } | Request::BotFaceClear { .. } | Request::BotFaceUpload { .. } | Request::BotFaceGet { .. } => Err("bot portrait operations run off the registry lock".into()),
             Request::BotFacePropose { .. } => Err("a bot portrait is proposed from a bot's session; the owner sets one in the Bots view".into()),
+            req @ (Request::BotTemplates | Request::BotTemplateInstall { .. } | Request::BotExport { .. }) => crate::templates::dispatch::handle_owner(self, req),
             Request::TriggerPropose { .. } => schedules::trigger_from_a_lead(),
             // Ticket 1002 lane 2: the user writes their own mail; a card is the Home lead's ask, spent by its seat.
             Request::OutboxStage { .. } | Request::OutboxSpend { .. } => {
@@ -1272,7 +1271,7 @@ impl Sessions {
             Request::WidgetList
             | Request::WidgetRun { .. }
             | Request::WidgetAct { .. } /* v1b-20 */
-            | Request::WidgetPage { .. } /* v1b-22 */
+            | Request::WidgetPage { .. } /* v1b-22 */ | Request::WidgetPageData { .. }
             | Request::Plugin { .. } => {
                 Err("widget requests run outside the registry lock".into())
             }

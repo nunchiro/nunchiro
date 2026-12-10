@@ -1,0 +1,2 @@
+- Added a declarative starter bot template gallery (`Templates` in the Bots view, `nunchiro bot templates`, and `nunchiro bot install`) backed by pure-data template bundles with strict manifest, file, and Reach validation.
+- Installing a template stages a single approval card in Decisions showing every part to be created, with routines and triggers off by default and newly installed routines starting paused. Nothing is written until you confirm on your Mac, and any failure rolls back cleanly.

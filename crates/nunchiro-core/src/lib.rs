@@ -44,6 +44,7 @@ pub mod logs; // v2-13a
 pub mod loops; // ticket 1003
 mod opener; // ticket 800
 pub mod outbox; // ticket 1002 lane 2
+pub mod pages;
 pub mod proc_id; // ORCH-2 O2-05: process identity and the Destroyed proof
 pub mod process; // V2-1b r3: `setsid` for the CLI restart helper
 mod user_env; // ticket 260
@@ -65,6 +66,7 @@ mod store;
 pub use store::{TOKEN_VERSION as STORE_TOKEN_VERSION, VERSION as STORE_VERSION};
 pub mod project_notes; // lead structure F5
 pub mod team; // owner 2026-11-16: teammates
+pub mod templates;
 pub mod tokens; // ticket 573
 pub mod waiting;
 // v1b-02

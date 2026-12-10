@@ -686,6 +686,7 @@ pub(crate) fn forwarded(
     })?;
     if let Request::AgentRead { id, source, lines } = &request
         && source == "transcript"
+        && !sessions.is_acp(id)
     {
         let plan = sessions.transcript_read(id, *lines)?;
         drop(sessions);

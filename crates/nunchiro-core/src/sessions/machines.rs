@@ -614,7 +614,8 @@ impl Sessions {
                     .find(|s| s.pending.iter().any(|i| &i.id == item))
                     .map(|s| {
                         let decision = s.pending.iter().find(|i| &i.id == item).unwrap();
-                        // As the forwarded caller's `permission_answers` below: off below Full access.
+                        // As the forwarded caller's `permission_answers` below: off below Full access. The caller is a
+                        // local session; only its exact folder's switch counts, not a linked repository's (fails closed).
                         crate::grants::check_answer(
                             decision,
                             answer,
@@ -643,7 +644,8 @@ impl Sessions {
                 id: crate::machines::forwarded_caller_id(&self.remote_epoch, &caller.id),
                 project,
                 // v1a-06; below Full access its children's permission questions go to the owner. The card-answering
-                // meaning, still sent under its old name: an older peer core reads only that.
+                // meaning, still sent under its old name: an older peer core reads only that. The local caller's exact
+                // folder only, as above.
                 permission_answers: access == crate::machines::MachineAccess::FullAccess
                     && self.settings.agent_answers_exact(&caller.project),
             },

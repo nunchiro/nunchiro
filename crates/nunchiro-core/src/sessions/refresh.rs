@@ -124,7 +124,9 @@ impl Sessions {
                     entry.meta.model.clone(),
                     entry.meta.effort.clone(),
                 );
-                let auto_allow = acp_auto_allow(&self.settings, &self.home, &entry.meta.project);
+                let linked = entry.linked.as_deref();
+                let auto_allow =
+                    acp_auto_allow(&self.settings, &self.home, &entry.meta.project, linked);
                 let state = match acp.pump(&mut entry.meta, &mut self.queue, auto_allow)? {
                     Ok(true) => {
                         if acp.handshaken() && self.acp_loading.contains_key(&entry.meta.id) {
@@ -524,6 +526,11 @@ pub(super) fn answer_marker(path: &Path, code: &str) -> std::io::Result<()> {
 }
 
 /// The core auto-allows an ACP seat's permission asks: its project's switch is on, and never in Home.
-pub(super) fn acp_auto_allow(settings: &Settings, home: &Path, project: &Path) -> bool {
-    settings.acp_auto_on(home, project) && !crate::home_lock::in_home(home, project)
+pub(super) fn acp_auto_allow(
+    settings: &Settings,
+    home: &Path,
+    project: &Path,
+    linked: Option<&Path>,
+) -> bool {
+    settings.acp_auto_on(project, linked) && !crate::home_lock::in_home(home, project)
 }

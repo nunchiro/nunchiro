@@ -62,6 +62,8 @@ impl Sessions {
                 if entry.meta.kind != AgentKind::Shell {
                     entry.checkout_key = crate::ledger::checkout_key(&entry.meta.cwd).ok();
                 }
+                entry.linked =
+                    super::settings::linked_worktree::linked_parent(home, &entry.meta.project);
                 kept.insert(id.clone());
             }
         }
@@ -666,6 +668,7 @@ pub(super) fn loaded_entry(meta: Session) -> Entry {
         acp: None,                 // V2-4a: ACP agents end with the core
         agent_ended: false,
         card_due: None,
+        linked: None, // set when it runs again (`linked_parent`)
     }
 }
 /// V2-1b: takes a session whose holder outlived the last core back; `true` when it runs (attached, or kept unattached

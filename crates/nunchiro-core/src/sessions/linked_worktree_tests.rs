@@ -64,6 +64,19 @@ fn worktree(repo: &Path, at: &Path) -> PathBuf {
     );
     fs::canonicalize(at).unwrap()
 }
+/// The resolver as a session in `project` reads it: the layered maps, and its linked repository.
+fn switch_on(layers: &Layers, nhome: &Path, user_home: Option<&Path>, project: &Path) -> bool {
+    answers_with(
+        layers,
+        project,
+        resolve(nhome, user_home, project).as_deref(),
+    )
+}
+/// A Nunchiro home folder that exists, as a core's always does.
+fn mkdir(dir: PathBuf) -> PathBuf {
+    fs::create_dir_all(&dir).unwrap();
+    fs::canonicalize(dir).unwrap()
+}
 fn on(pairs: &[(&Path, bool)]) -> BTreeMap<PathBuf, bool> {
     pairs.iter().map(|(p, v)| (p.to_path_buf(), *v)).collect()
 }
@@ -72,48 +85,32 @@ fn on(pairs: &[(&Path, bool)]) -> BTreeMap<PathBuf, bool> {
 fn linked_worktree_inherits_parent_permission_answers() {
     let dir = scratch("inherit");
     let root = &dir.0;
-    let nhome = root.join("nhome");
+    let nhome = mkdir(root.join("nhome"));
     let repo = init_repo(&root.join("repo"));
     let wt = worktree(&repo, &root.join("wt"));
     // Inside the repository's own folder too, as a scratch worktree often is.
     let inner = worktree(&repo, &repo.join("scratch/wt"));
     for wt in [&wt, &inner] {
         assert!(
-            answers_with(&[&on(&[(&repo, true)])], &nhome, Some(root), wt),
+            switch_on(&[&on(&[(&repo, true)])], &nhome, Some(root), wt),
             "{wt:?}"
         );
-        assert!(!answers_with(
+        assert!(!switch_on(
             &[&on(&[(&repo, false)])],
             &nhome,
             Some(root),
             wt
         ));
-        assert!(!answers_with(&[&BTreeMap::new()], &nhome, Some(root), wt));
+        assert!(!switch_on(&[&BTreeMap::new()], &nhome, Some(root), wt));
     }
-    // A key that spells the repository's folder through a symlink still names it.
-    let alias = root.join("alias");
-    std::os::unix::fs::symlink(&repo, &alias).unwrap();
-    assert!(answers_with(
-        &[&on(&[(&alias, true)])],
-        &nhome,
-        Some(root),
-        &wt
-    ));
-    // Two spellings that disagree: off wins.
-    assert!(!answers_with(
-        &[&on(&[(&alias, true), (&repo, false)])],
-        &nhome,
-        Some(root),
-        &wt
-    ));
     // The repository itself reads only its own entry, as before.
-    assert!(answers_with(
+    assert!(switch_on(
         &[&on(&[(&repo, true)])],
         &nhome,
         Some(root),
         &repo
     ));
-    assert!(!answers_with(
+    assert!(!switch_on(
         &[&on(&[(&wt, true)])],
         &nhome,
         Some(root),
@@ -125,16 +122,16 @@ fn linked_worktree_inherits_parent_permission_answers() {
 fn exact_project_entry_wins_over_parent_answers() {
     let dir = scratch("exact");
     let root = &dir.0;
-    let nhome = root.join("nhome");
+    let nhome = mkdir(root.join("nhome"));
     let repo = init_repo(&root.join("repo"));
     let wt = worktree(&repo, &root.join("wt"));
-    assert!(!answers_with(
+    assert!(!switch_on(
         &[&on(&[(&repo, true), (&wt, false)])],
         &nhome,
         Some(root),
         &wt
     ));
-    assert!(answers_with(
+    assert!(switch_on(
         &[&on(&[(&repo, false), (&wt, true)])],
         &nhome,
         Some(root),
@@ -146,23 +143,18 @@ fn exact_project_entry_wins_over_parent_answers() {
 fn unrelated_folder_does_not_inherit_answers() {
     let dir = scratch("unrelated");
     let root = &dir.0;
-    let nhome = root.join("nhome");
+    let nhome = mkdir(root.join("nhome"));
     let repo = init_repo(&root.join("repo"));
     let plain = root.join("plain");
     fs::create_dir_all(&plain).unwrap();
     let other = init_repo(&root.join("other"));
     let answers = on(&[(&repo, true), (root, true)]);
-    assert!(!answers_with(&[&answers], &nhome, Some(root), &plain));
-    assert!(!answers_with(&[&answers], &nhome, Some(root), &other));
+    assert!(!switch_on(&[&answers], &nhome, Some(root), &plain));
+    assert!(!switch_on(&[&answers], &nhome, Some(root), &other));
     // A subfolder of a linked worktree is not the worktree.
     let wt = worktree(&repo, &root.join("wt"));
     fs::create_dir_all(wt.join("sub")).unwrap();
-    assert!(!answers_with(
-        &[&answers],
-        &nhome,
-        Some(root),
-        &wt.join("sub")
-    ));
+    assert!(!switch_on(&[&answers], &nhome, Some(root), &wt.join("sub")));
     // A bare repository's worktree: its common folder is not a `.git` folder, so there is no checkout to read.
     let bare = root.join("bare.git");
     fs::create_dir_all(&bare).unwrap();
@@ -173,14 +165,14 @@ fn unrelated_folder_does_not_inherit_answers() {
     );
     let bare_wt = worktree(&bare, &root.join("bare-wt"));
     let answers = on(&[(&bare, true), (root, true)]);
-    assert!(!answers_with(&[&answers], &nhome, Some(&nhome), &bare_wt));
+    assert!(!switch_on(&[&answers], &nhome, Some(&nhome), &bare_wt));
 }
 
 #[test]
 fn spoofed_gitfile_without_back_pointer_does_not_inherit() {
     let dir = scratch("spoof");
     let root = &dir.0;
-    let nhome = root.join("nhome");
+    let nhome = mkdir(root.join("nhome"));
     let repo = init_repo(&root.join("repo"));
     let wt = worktree(&repo, &root.join("wt"));
     let answers = on(&[(&repo, true)]);
@@ -189,19 +181,19 @@ fn spoofed_gitfile_without_back_pointer_does_not_inherit() {
     let spoof = root.join("spoof");
     fs::create_dir_all(&spoof).unwrap();
     fs::write(spoof.join(".git"), &admin).unwrap();
-    assert!(!answers_with(&[&answers], &nhome, Some(root), &spoof));
+    assert!(!switch_on(&[&answers], &nhome, Some(root), &spoof));
     // A hand-made admin folder with no back-pointer, or one that names another folder.
     let fake = repo.join(".git/worktrees/fake");
     fs::create_dir_all(&fake).unwrap();
     fs::write(fake.join("commondir"), "../..\n").unwrap();
     fs::write(spoof.join(".git"), format!("gitdir: {}\n", fake.display())).unwrap();
-    assert!(!answers_with(&[&answers], &nhome, Some(root), &spoof));
+    assert!(!switch_on(&[&answers], &nhome, Some(root), &spoof));
     fs::write(
         fake.join("gitdir"),
         format!("{}\n", wt.join(".git").display()),
     )
     .unwrap();
-    assert!(!answers_with(&[&answers], &nhome, Some(root), &spoof));
+    assert!(!switch_on(&[&answers], &nhome, Some(root), &spoof));
     // A `commondir` that leads elsewhere.
     let other = init_repo(&root.join("other"));
     fs::write(
@@ -214,46 +206,47 @@ fn spoofed_gitfile_without_back_pointer_does_not_inherit() {
         format!("{}\n", other.join(".git").display()),
     )
     .unwrap();
-    assert!(!answers_with(&[&answers], &nhome, Some(root), &spoof));
+    assert!(!switch_on(&[&answers], &nhome, Some(root), &spoof));
     // The same admin folder with a matching back-pointer and `commondir` is git's own linkage.
     fs::write(fake.join("commondir"), "../..\n").unwrap();
-    assert!(answers_with(&[&answers], &nhome, Some(root), &spoof));
+    assert!(switch_on(&[&answers], &nhome, Some(root), &spoof));
     // An oversized `.git` file is not read.
     fs::write(
         spoof.join(".git"),
         format!("gitdir: {}{}\n", fake.display(), "/".repeat(5000)),
     )
     .unwrap();
-    assert!(!answers_with(&[&answers], &nhome, Some(root), &spoof));
+    assert!(!switch_on(&[&answers], &nhome, Some(root), &spoof));
 }
 
 #[test]
 fn symlinked_gitfile_does_not_inherit() {
     let dir = scratch("symlink");
     let root = &dir.0;
-    let nhome = root.join("nhome");
+    let nhome = mkdir(root.join("nhome"));
     let repo = init_repo(&root.join("repo"));
     let wt = worktree(&repo, &root.join("wt"));
     let answers = on(&[(&repo, true)]);
-    // Its `.git` is a symlink to a real worktree's `.git` file: every back-pointer check would match.
+    // Its `.git` is a symlink to a real worktree's `.git` file, whose admin folder names that worktree back. Followed,
+    // the link would make this folder pass as that worktree.
     let linked = root.join("linked");
     fs::create_dir_all(&linked).unwrap();
     std::os::unix::fs::symlink(wt.join(".git"), linked.join(".git")).unwrap();
-    assert!(!answers_with(&[&answers], &nhome, Some(root), &linked));
-    assert!(answers_with(&[&answers], &nhome, Some(root), &wt));
+    assert!(!switch_on(&[&answers], &nhome, Some(root), &linked));
+    assert!(switch_on(&[&answers], &nhome, Some(root), &wt));
 }
 
 #[test]
 fn home_worktree_or_home_parent_does_not_inherit() {
     let dir = scratch("home");
     let root = &dir.0;
-    let nhome = root.join("nhome");
-    // The Nunchiro home's own folder (Home seats run there and below).
+    let nhome = mkdir(root.join("nhome"));
+    // The Home seats folder (Home seats run there and below).
     let team_home = crate::team::Team::open(&nhome).home();
     fs::create_dir_all(&team_home).unwrap();
     let repo = init_repo(&root.join("repo"));
     let in_home = worktree(&repo, &team_home.join("wt"));
-    assert!(!answers_with(
+    assert!(!switch_on(
         &[&on(&[(&repo, true)])],
         &nhome,
         Some(root),
@@ -261,7 +254,7 @@ fn home_worktree_or_home_parent_does_not_inherit() {
     ));
     let home_repo = init_repo(&team_home.join("repo"));
     let out_wt = worktree(&home_repo, &root.join("out-wt"));
-    assert!(!answers_with(
+    assert!(!switch_on(
         &[&on(&[(&home_repo, true)])],
         &nhome,
         Some(root),
@@ -270,45 +263,44 @@ fn home_worktree_or_home_parent_does_not_inherit() {
     // The user's home folder as the worktree or as the parent; an unknown user home inherits nothing.
     let wt = worktree(&repo, &root.join("wt"));
     let answers = on(&[(&repo, true)]);
-    assert!(answers_with(&[&answers], &nhome, Some(root), &wt));
-    assert!(!answers_with(&[&answers], &nhome, Some(&wt), &wt));
-    assert!(!answers_with(&[&answers], &nhome, Some(&repo), &wt));
-    assert!(!answers_with(&[&answers], &nhome, None, &wt));
+    assert!(switch_on(&[&answers], &nhome, Some(root), &wt));
+    assert!(!switch_on(&[&answers], &nhome, Some(&wt), &wt));
+    assert!(!switch_on(&[&answers], &nhome, Some(&repo), &wt));
+    assert!(!switch_on(&[&answers], &nhome, None, &wt));
 }
 
 #[test]
 fn worktree_of_worktree_does_not_chain() {
     let dir = scratch("chain");
     let root = &dir.0;
-    let nhome = root.join("nhome");
+    let nhome = mkdir(root.join("nhome"));
     let repo = init_repo(&root.join("repo"));
     let first = worktree(&repo, &root.join("first"));
     // A worktree added from inside a linked worktree belongs to the main checkout (git records it there), never to the
     // worktree it was added from.
     let second = worktree(&first, &root.join("second"));
-    assert!(answers_with(
+    assert!(switch_on(
         &[&on(&[(&repo, true)])],
         &nhome,
         Some(root),
         &second
     ));
-    assert!(!answers_with(
+    assert!(!switch_on(
         &[&on(&[(&first, true)])],
         &nhome,
         Some(root),
         &second
     ));
-    // A hand-made worktree that names a linked worktree as its repository: no second hop to the main checkout.
-    let admin = first.join(".git/worktrees/chained");
-    let chained = root.join("chained");
-    fs::create_dir_all(&chained).unwrap();
-    fs::write(
-        chained.join(".git"),
-        format!("gitdir: {}\n", admin.display()),
-    )
-    .unwrap();
-    let answers = on(&[(&repo, true)]);
-    assert!(!answers_with(&[&answers], &nhome, Some(root), &chained));
+    // Two hops made by git: a worktree added from `second` is recorded in the main checkout too.
+    let third = worktree(&second, &root.join("third"));
+    assert!(switch_on(
+        &[&on(&[(&repo, true)])],
+        &nhome,
+        Some(root),
+        &third
+    ));
+    let middle_on = on(&[(&first, true), (&second, true)]);
+    assert!(!switch_on(&[&middle_on], &nhome, Some(root), &third));
 }
 
 /// A core with the fake ACP agent approved and `settings` as its settings.json.
@@ -574,7 +566,13 @@ fn acp_auto_never_applies_in_home() {
         serde_json::json!({"permission_answers": {home_key: true, repo_key: true}}),
     );
     let auto = |folder: &Path| {
-        crate::sessions::refresh::acp_auto_allow(&core.settings, &core.home, folder)
+        let linked = linked_parent(&core.home, folder);
+        crate::sessions::refresh::acp_auto_allow(
+            &core.settings,
+            &core.home,
+            folder,
+            linked.as_deref(),
+        )
     };
     assert!(auto(&repo), "outside Home the switch applies");
     assert!(!auto(&team_home));
@@ -632,14 +630,15 @@ fn permission_answers_input_name_still_accepted() {
 fn remote_caller_answers_use_exact_paths() {
     let dir = scratch("remote-exact");
     let root = &dir.0;
-    let nhome = root.join("nhome");
+    let nhome = mkdir(root.join("nhome"));
     let repo = init_repo(&root.join("repo"));
     let wt = worktree(&repo, &root.join("wt"));
     let mut settings = crate::sessions::Settings::default();
     settings.permission_answers.insert(repo.clone(), true);
     // A local session in the worktree inherits; a remote caller naming that folder does not, even though the folder
     // exists here: a peer's path may name other contents on this disk.
-    assert!(settings.agent_answers_on(&nhome, &wt));
+    let linked = resolve(&nhome, Some(root), &wt);
+    assert!(settings.agent_answers_on(&wt, linked.as_deref()));
     assert!(!settings.agent_answers_exact(&wt));
     // The exact folder's own entries still count, the old key included, and `agent_answers` wins.
     assert!(settings.agent_answers_exact(&repo));
@@ -647,4 +646,360 @@ fn remote_caller_answers_use_exact_paths() {
     assert!(!settings.agent_answers_exact(&repo));
     settings.agent_answers.insert(wt.clone(), true);
     assert!(settings.agent_answers_exact(&wt));
+}
+
+/// A linkage written by hand the way git writes it: `wt/.git` names `admin`, whose `gitdir` names it back and whose
+/// `commondir` leads to the common folder two levels up.
+fn plant(admin: &Path, wt: &Path) {
+    fs::create_dir_all(admin).unwrap();
+    fs::create_dir_all(wt).unwrap();
+    let back = format!("{}\n", wt.join(".git").display());
+    fs::write(admin.join("gitdir"), back).unwrap();
+    fs::write(admin.join("commondir"), "../..\n").unwrap();
+    let gitfile = format!("gitdir: {}\n", admin.display());
+    fs::write(wt.join(".git"), gitfile).unwrap();
+}
+
+#[test]
+fn symlinked_project_path_does_not_inherit() {
+    let dir = scratch("symlinked-project");
+    let root = &dir.0;
+    let nhome = mkdir(root.join("nhome"));
+    let repo = init_repo(&root.join("repo"));
+    let wt = worktree(&repo, &root.join("wt"));
+    // The session's folder, replaced after its start by a symlink to a real linked worktree of an answers-on repo.
+    let seat = root.join("seat");
+    std::os::unix::fs::symlink(&wt, &seat).unwrap();
+    let repo_on = on(&[(&repo, true)]);
+    assert!(switch_on(&[&repo_on], &nhome, Some(root), &wt));
+    assert!(!switch_on(&[&repo_on], &nhome, Some(root), &seat));
+    // An explicit off on the worktree is not passed by naming the worktree through a symlink.
+    let wt_off = on(&[(&repo, true), (&wt, false)]);
+    assert!(!switch_on(&[&wt_off], &nhome, Some(root), &seat));
+}
+
+#[test]
+fn other_spellings_of_a_folder_are_not_read() {
+    let dir = scratch("spellings");
+    let root = &dir.0;
+    let nhome = mkdir(root.join("nhome"));
+    let repo = init_repo(&root.join("repo"));
+    let wt = worktree(&repo, &root.join("wt"));
+    let alias = root.join("alias");
+    std::os::unix::fs::symlink(&repo, &alias).unwrap();
+    // Only the exact key counts: an alias of the repository's folder is no entry for it.
+    assert!(!switch_on(
+        &[&on(&[(&alias, true)])],
+        &nhome,
+        Some(root),
+        &wt
+    ));
+    // Two spellings that disagree, either way round: the exact key decides.
+    let alias_on = on(&[(&alias, true), (&repo, false)]);
+    assert!(!switch_on(&[&alias_on], &nhome, Some(root), &wt));
+    let alias_off = on(&[(&alias, false), (&repo, true)]);
+    assert!(switch_on(&[&alias_off], &nhome, Some(root), &wt));
+    // Across the two maps the first one that holds the exact key decides, also when the other holds an alias.
+    let (agent, old) = (on(&[(&repo, false)]), on(&[(&alias, true), (&repo, true)]));
+    assert!(!switch_on(&[&agent, &old], &nhome, Some(root), &wt));
+}
+
+#[test]
+fn worktree_holding_its_own_parent_does_not_inherit() {
+    let dir = scratch("holding");
+    let root = &dir.0;
+    let nhome = mkdir(root.join("nhome"));
+    // A worktree whose repository lies inside it: git never makes one, so it was planted.
+    let wt = root.join("wt");
+    let inner = wt.join("inner");
+    plant(&inner.join(".git/worktrees/x"), &wt);
+    assert!(!switch_on(
+        &[&on(&[(&inner, true)])],
+        &nhome,
+        Some(root),
+        &wt
+    ));
+    // The same linkage with the repository beside it does inherit.
+    let beside = root.join("beside");
+    let wt2 = root.join("wt2");
+    plant(&beside.join(".git/worktrees/x"), &wt2);
+    assert!(switch_on(
+        &[&on(&[(&beside, true)])],
+        &nhome,
+        Some(root),
+        &wt2
+    ));
+}
+
+#[test]
+fn anything_under_the_nunchiro_home_does_not_inherit() {
+    let dir = scratch("nunchiro-home");
+    let root = &dir.0;
+    let nhome = mkdir(root.join("nhome"));
+    // Outside the Home seats folder, but inside the Nunchiro home: as the worktree, and as the repository.
+    let repo = init_repo(&root.join("repo"));
+    let inside = worktree(&repo, &nhome.join("worktrees/wt"));
+    assert!(!switch_on(
+        &[&on(&[(&repo, true)])],
+        &nhome,
+        Some(root),
+        &inside
+    ));
+    let home_repo = init_repo(&nhome.join("repo"));
+    let outside = worktree(&home_repo, &root.join("wt"));
+    assert!(!switch_on(
+        &[&on(&[(&home_repo, true)])],
+        &nhome,
+        Some(root),
+        &outside
+    ));
+}
+
+#[test]
+fn link_files_must_be_single_regular_files() {
+    let dir = scratch("link-files");
+    let root = &dir.0;
+    let nhome = mkdir(root.join("nhome"));
+    let repo = root.join("repo");
+    let wt = root.join("wt");
+    let admin = repo.join(".git/worktrees/wt");
+    plant(&admin, &wt);
+    let repo_on = on(&[(&repo, true)]);
+    let inherits = || switch_on(&[&repo_on], &nhome, Some(root), &wt);
+    assert!(inherits(), "the hand-made linkage is a real one");
+    let gitfile = wt.join(".git");
+    let set = |file: &Path, text: &str| {
+        let _ = fs::remove_file(file);
+        fs::write(file, text).unwrap();
+    };
+    let good = format!("gitdir: {}\n", admin.display());
+    // `.git`: no prefix, empty, two lines.
+    for bad in [
+        format!("{}\n", admin.display()),
+        String::new(),
+        format!("{good}{good}"),
+    ] {
+        set(&gitfile, &bad);
+        assert!(!inherits(), "{bad:?}");
+    }
+    // Over the size cap, though the padded path still names the admin folder; a short padding is read.
+    let padded = |n: usize| {
+        format!(
+            "gitdir: /{}{}\n",
+            "./".repeat(n),
+            admin.strip_prefix("/").unwrap().display()
+        )
+    };
+    set(&gitfile, &padded(2100));
+    assert!(!inherits(), "over the cap");
+    set(&gitfile, &padded(10));
+    assert!(inherits());
+    // A FIFO is refused at once instead of waited on.
+    fs::remove_file(&gitfile).unwrap();
+    let c = std::ffi::CString::new(gitfile.as_os_str().as_encoded_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    assert!(!inherits(), "a FIFO");
+    set(&gitfile, &good);
+    assert!(inherits());
+    // The admin folder's own files: a symlink to a file with the right text is refused.
+    for name in ["gitdir", "commondir"] {
+        let file = admin.join(name);
+        let real = root.join(format!("{name}.real"));
+        fs::rename(&file, &real).unwrap();
+        std::os::unix::fs::symlink(&real, &file).unwrap();
+        assert!(!inherits(), "a symlinked {name}");
+        fs::remove_file(&file).unwrap();
+        fs::rename(&real, &file).unwrap();
+        assert!(inherits());
+    }
+}
+
+#[test]
+fn admin_folder_shape_is_checked() {
+    let dir = scratch("admin-shape");
+    let root = &dir.0;
+    let nhome = mkdir(root.join("nhome"));
+    let repo = root.join("repo");
+    let repo_on = on(&[(&repo, true)]);
+    let inherits = |wt: &Path| switch_on(&[&repo_on], &nhome, Some(root), wt);
+    // Its parent folder must be named `worktrees`.
+    let wt = root.join("wt1");
+    plant(&repo.join(".git/trees/wt1"), &wt);
+    assert!(!inherits(&wt));
+    // The admin path must be a folder.
+    let wt = root.join("wt2");
+    plant(&repo.join(".git/worktrees/wt2"), &wt);
+    assert!(inherits(&wt));
+    let file = repo.join(".git/worktrees/file");
+    fs::write(&file, "").unwrap();
+    fs::write(wt.join(".git"), format!("gitdir: {}\n", file.display())).unwrap();
+    assert!(!inherits(&wt));
+    // `commondir`: missing is read as git reads it; one that leads elsewhere, or is empty, is refused.
+    let wt = root.join("wt3");
+    let admin = repo.join(".git/worktrees/wt3");
+    plant(&admin, &wt);
+    fs::remove_file(admin.join("commondir")).unwrap();
+    assert!(inherits(&wt), "no commondir");
+    for bad in ["../../..\n", ""] {
+        fs::write(admin.join("commondir"), bad).unwrap();
+        assert!(!inherits(&wt), "commondir {bad:?}");
+    }
+}
+
+#[test]
+fn acp_auto_reads_only_the_old_switch() {
+    let dir = scratch("acp-old-only");
+    let root = &dir.0;
+    let nhome = mkdir(root.join("nhome"));
+    let repo = init_repo(&root.join("repo"));
+    let wt = worktree(&repo, &root.join("wt"));
+    // An explicit off for auto-allow, with cards on: each meaning reads its own maps, for the folder and its worktree.
+    let (agent, old) = (on(&[(&repo, true)]), on(&[(&repo, false)]));
+    for folder in [&repo, &wt] {
+        assert!(switch_on(&[&agent, &old], &nhome, Some(root), folder));
+        assert!(!switch_on(&[&old], &nhome, Some(root), folder));
+    }
+}
+
+#[test]
+fn linked_worktree_planted_after_start_is_not_read() {
+    let dir = scratch("planted");
+    let root = &dir.0;
+    let repo = init_repo(&root.join("repo"));
+    let plain = root.join("plain");
+    fs::create_dir_all(&plain).unwrap();
+    let (mut core, id, log) = acp_seat(root, &repo, &plain, true);
+    // After the start, the folder is made to look like a worktree of the answers-on repository.
+    plant(&repo.join(".git/worktrees/planted"), &plain);
+    let outcome = ask_outcome(&mut core, &id, &log);
+    let _ = core.close(&id, true, true);
+    assert_eq!(outcome, None, "the seat keeps the linkage it started with");
+}
+
+#[test]
+fn remote_caller_card_answer_reads_exact_path() {
+    let dir = scratch("remote-owned");
+    let root = &dir.0;
+    let repo = init_repo(&root.join("repo"));
+    let wt = worktree(&repo, &root.join("wt"));
+    let (mut core, id, log) = acp_seat(root, &repo, &wt, false);
+    assert_eq!(ask_outcome(&mut core, &id, &log), None);
+    let item = card(&mut core, &id);
+    core.handle(Request::PermissionAnswers {
+        project: repo.clone(),
+        on: true,
+    })
+    .unwrap();
+    // A peer's caller naming the local worktree's path: its repository's switch is not read for it.
+    core.grants.remote.insert("peer-caller".into());
+    let refused = agent_allows(&core, "peer-caller", &wt, item.clone());
+    // The folder's own entry still counts (the caller then fails the session grants instead).
+    core.settings.agent_answers.insert(wt.clone(), true);
+    let own = agent_allows(&core, "peer-caller", &wt, item);
+    let _ = core.close(&id, true, true);
+    assert_eq!(refused, Err(DISABLED.into()));
+    assert_ne!(own, Err(DISABLED.into()));
+}
+
+#[test]
+fn remote_call_leaves_acp_auto_allow_alone() {
+    let dir = scratch("remote-refresh");
+    let root = &dir.0;
+    let project = init_repo(&root.join("project"));
+    let (mut core, id, log) = acp_seat(root, &project, &project, false);
+    // A remote caller in the seat's folder whose peer allows answers: its calls refresh with cards on for the folder.
+    let caller = crate::grants::Caller {
+        id: "peer-caller".into(),
+        project: project.clone(),
+    };
+    let remote = crate::machines::Caller {
+        id: caller.id.clone(),
+        project: project.clone(),
+        permission_answers: true,
+    };
+    core.remote.callers.insert(caller.id.clone(), remote);
+    let mut answered = None;
+    crate::sessions::tests::wait_for("the ask answered or queued in a remote call", &mut || {
+        let _ = core.handle_remote_agent(&caller, Request::List);
+        core.flush_delivery().unwrap();
+        answered = fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .find_map(|line| {
+                let v: Value = serde_json::from_str(line).ok()?;
+                v["result"]["outcome"]["optionId"]
+                    .as_str()
+                    .map(str::to_string)
+            });
+        answered.is_some() || !core.queue.items_of(&id).is_empty()
+    });
+    let _ = core.close(&id, true, true);
+    assert_eq!(
+        answered, None,
+        "auto-allow reads its own switch, which is off"
+    );
+    assert_eq!(core.settings.agent_answers.get(&project), None, "restored");
+}
+
+#[test]
+fn writing_the_switch_removes_other_spellings() {
+    let dir = scratch("writer-spellings");
+    let root = &dir.0;
+    let project = init_repo(&root.join("project"));
+    let alias = root.join("alias");
+    std::os::unix::fs::symlink(&project, &alias).unwrap();
+    let key = project.to_str().unwrap();
+    let (slash, alias_key) = (format!("{key}/"), alias.to_str().unwrap().to_string());
+    let both = serde_json::json!({slash.clone(): true, alias_key.clone(): true});
+    let core = acp_core(
+        root,
+        serde_json::json!({"permission_answers": both, "agent_answers": both}),
+    );
+    let mut core = core;
+    assert!(
+        core.settings.agent_answers_exact(&project),
+        "a trailing slash names the same folder"
+    );
+    core.handle(Request::PermissionAnswers {
+        project: project.clone(),
+        on: false,
+    })
+    .unwrap();
+    let file: Value =
+        serde_json::from_slice(&fs::read(root.join("home/settings.json")).unwrap()).unwrap();
+    for map in ["permission_answers", "agent_answers"] {
+        assert_eq!(file[map], serde_json::json!({key: false}), "{file}");
+        let held = if map == "agent_answers" {
+            &core.settings.agent_answers
+        } else {
+            &core.settings.permission_answers
+        };
+        assert_eq!(held, &on(&[(&project, false)]), "{map}");
+    }
+    // After a restart the off stays off.
+    drop(core);
+    let core = Sessions::open(&root.join("home")).unwrap();
+    assert!(!core.settings.agent_answers_exact(&project));
+    assert_eq!(core.settings.permission_answers.get(&project), Some(&false));
+}
+
+#[test]
+fn turning_off_clears_an_agent_answers_on() {
+    let dir = scratch("off-clears");
+    let root = &dir.0;
+    let project = init_repo(&root.join("project"));
+    let key = project.to_str().unwrap();
+    let on_both =
+        serde_json::json!({"permission_answers": {key: true}, "agent_answers": {key: true}});
+    let mut core = acp_core(root, on_both);
+    core.handle(Request::PermissionAnswers {
+        project: project.clone(),
+        on: false,
+    })
+    .unwrap();
+    assert!(!core.settings.agent_answers_exact(&project));
+    let file: Value =
+        serde_json::from_slice(&fs::read(root.join("home/settings.json")).unwrap()).unwrap();
+    assert_eq!(file["agent_answers"][key], false, "{file}");
+    assert_eq!(file["permission_answers"][key], false, "{file}");
 }

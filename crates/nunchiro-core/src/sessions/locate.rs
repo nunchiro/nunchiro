@@ -233,14 +233,20 @@ fn settings_located(home: &Path, from: &Path, to: &Path) -> Result<Option<Settin
         ("/agent_answers", false),
     ] {
         let map = file.pointer_mut(at).and_then(|v| v.as_object_mut());
-        if let Some(map) = map
-            && let Some(value) = map.remove(from)
-        {
-            if moves {
+        let Some(map) = map else { continue };
+        if moves {
+            if let Some(value) = map.remove(from) {
                 map.insert(to.into(), value);
+                changed = true;
             }
-            changed = true;
+            continue;
         }
+        // A switch is dropped in every spelling of the old folder, so none is left to be read there again.
+        let before = map.len();
+        map.retain(|k, _| {
+            !super::settings::linked_worktree::same_folder(Path::new(k), Path::new(from))
+        });
+        changed |= map.len() != before;
     }
     if !changed {
         return Ok(None);
@@ -321,6 +327,22 @@ mod tests {
     }
     fn read(path: &Path) -> serde_json::Value {
         serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn both_switches_drop_every_spelling_of_the_moved_project() {
+        let dir = home("switches");
+        let old = json!({"permission_answers": {"/w/old-blog/": true, "/w/api": true},
+            "agent_answers": {"/w/old-blog": true}});
+        fs::write(dir.join("settings.json"), old.to_string()).unwrap();
+        let (from, to) = (Path::new("/w/old-blog"), Path::new("/w/blog-2024"));
+        let next = settings_located(&dir, from, to).unwrap().unwrap();
+        assert!(next.agent_answers.is_empty());
+        assert_eq!(next.permission_answers.len(), 1);
+        assert_eq!(
+            read(&dir.join("settings.json")),
+            json!({"permission_answers": {"/w/api": true}, "agent_answers": {}})
+        );
     }
 
     #[test]

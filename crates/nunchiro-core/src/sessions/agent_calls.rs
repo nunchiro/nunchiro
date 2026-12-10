@@ -432,9 +432,10 @@ impl Sessions {
     }
     /// v1a-23: whether an agent may answer the cards of the project the target session runs in.
     fn answers_on(&self, session: &str) -> bool {
-        self.entries
-            .get(session)
-            .is_some_and(|e| self.settings.agent_answers_on(&self.home, &e.meta.project))
+        self.entries.get(session).is_some_and(|e| {
+            self.settings
+                .agent_answers_on(&e.meta.project, e.linked.as_deref())
+        })
     }
     /// v1a-23: the two human actions asked by a session caller become one waiting item for the owner (one per
     /// subject or project; a repeat returns the same item). `None` for every other request.
@@ -543,7 +544,8 @@ impl Sessions {
             crate::grants::check_answer(
                 &decision,
                 answer,
-                self.settings.agent_answers_on(&self.home, &caller.project),
+                // A remote caller's project is a peer's path: exact only (`agent_answers_exact`).
+                self.settings.agent_answers_exact(&caller.project),
             )?;
             decision.session_id
         } else {

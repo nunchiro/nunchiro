@@ -1,0 +1,1 @@
+- After Claude Code or Codex updates, the quick version check no longer waits behind a long-running session, so new seats on the new version are no longer held for up to 30 minutes.

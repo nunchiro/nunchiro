@@ -1,5 +1,7 @@
 use super::*;
-use crate::agent_canary::{Record, check_failed, enter_not_taken, problem, seat_waits, sent};
+use crate::agent_canary::{
+    Record, check_failed, enter_not_taken, problem, seat_waits, sent, tick, watched,
+};
 
 const V: &str = "9.9.9 (Codex)";
 
@@ -71,6 +73,46 @@ fn a_turn_that_misses_once_fails_keeps_seats_waiting_and_warns() {
     sent(&home, kind, V, "s2", true, 0);
     enter_not_taken(&home, kind, V, "s2");
     assert!(!check_failed(kind));
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn the_canary_turn_takes_the_delivery_watch_from_a_session_that_holds_it() {
+    let (home, kind) = (home("takes"), AgentKind::Codex);
+    record(&home, V);
+    with(&home, |kept| kept.spawned.insert("codex".into()));
+    sent(&home, kind, V, "s1", true, 0);
+    claim(&home).unwrap();
+    started(&home, "codex", "t1");
+    sent(&home, kind, V, "t1", true, 0);
+    assert_eq!(
+        watched(&home, kind).as_deref(),
+        Some("t1"),
+        "the canary's own turn is watched at once"
+    );
+    tick(&home, kind, Some(V), "t1", true, false, 1);
+    assert!(with(&home, |kept| delivery::checked(&kept.state["codex"])));
+    assert!(!seat_waits(kind));
+    assert_eq!(verdict(&home, "codex", LIMIT), Some(Verdict::Ok));
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn a_builder_on_a_long_turn_does_not_keep_the_canary_turn_from_passing() {
+    let (home, kind) = (home("busy"), AgentKind::Codex);
+    record(&home, V);
+    with(&home, |kept| kept.spawned.insert("codex".into()));
+    // A builder's long turn holds the watch: it works on, so no miss is counted.
+    sent(&home, kind, V, "s1", true, 0);
+    tick(&home, kind, Some(V), "s1", true, true, 0);
+    claim(&home).unwrap();
+    started(&home, "codex", "t1");
+    sent(&home, kind, V, "t1", true, 0);
+    tick(&home, kind, Some(V), "t1", true, false, 1);
+    // The check is over: however long the builder works on, the 10-minute overdue rule has nothing left to stamp.
+    assert!(!with(&home, |kept| kept.waited.contains_key("codex")));
+    assert!(watched(&home, kind).is_none(), "nothing left to watch");
+    assert!(!check_failed(kind) && !seat_waits(kind));
     let _ = std::fs::remove_dir_all(&home);
 }
 

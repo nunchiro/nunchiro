@@ -620,4 +620,35 @@ mod tests {
         assert_eq!(list.notes[0].session.as_deref(), Some("s1"));
         assert!(list.notes[0].mine);
     }
+
+    #[test]
+    fn a_start_held_for_a_version_check_goes_three_free_reads_after_the_check_passes() {
+        use crate::agent_canary::{opt_in, seat_waits, trust, version_seen};
+        let home = std::env::temp_dir().join(format!("nunchiro-wait-check-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let kind = crate::api::AgentKind::Codex;
+        opt_in(Some(&home));
+        // The first seat on a new version runs; the next ones wait for its delivery check.
+        version_seen(&home, kind, "9.9.9 (Codex)");
+        version_seen(&home, kind, "9.9.9 (Codex)");
+        assert!(seat_waits(kind));
+        let mut list = List::default();
+        let asker = Asker::Session("builder".into());
+        let (k, p) = ("check".to_string(), "p".to_string());
+        list.add(k, "codex".into(), p, asker, 2, Some(kind), 0, nop());
+        for i in 1..=5 {
+            assert!(list.tick(|| Some(1), i * 10_000, T).is_empty(), "held");
+        }
+        assert_eq!(trust(&home), 1, "the check is done");
+        assert!(!seat_waits(kind));
+        assert!(list.tick(|| Some(1), 60_000, T).is_empty());
+        assert!(list.tick(|| Some(1), 70_000, T).is_empty());
+        assert_eq!(
+            keys(&list.tick(|| Some(1), 80_000, T)),
+            [("check".into(), Done::Released)]
+        );
+        opt_in(None);
+        let _ = std::fs::remove_dir_all(&home);
+    }
 }

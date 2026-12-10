@@ -33,8 +33,8 @@ impl crate::sessions::Settings {
             project,
         )
     }
-    /// `agent_answers_on` for a remote caller's project: that exact folder only, no linked-worktree parent. A peer's
-    /// path is not a local folder, so nothing is resolved on this disk for it.
+    /// `agent_answers_on` for a remote caller's project: both maps, that exact folder only, no linked-worktree parent.
+    /// A peer's path may also exist on this disk with other contents, so nothing is resolved here for it.
     pub(in crate::sessions) fn agent_answers_exact(&self, project: &Path) -> bool {
         let layers: &Layers = &[&self.agent_answers, &self.permission_answers];
         layers.iter().find_map(|answers| answers.get(project)) == Some(&true)

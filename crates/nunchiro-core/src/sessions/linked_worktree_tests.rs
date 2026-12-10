@@ -637,7 +637,8 @@ fn remote_caller_answers_use_exact_paths() {
     let wt = worktree(&repo, &root.join("wt"));
     let mut settings = crate::sessions::Settings::default();
     settings.permission_answers.insert(repo.clone(), true);
-    // A local session in the worktree inherits; a remote caller naming that folder does not.
+    // A local session in the worktree inherits; a remote caller naming that folder does not, even though the folder
+    // exists here: a peer's path may name other contents on this disk.
     assert!(settings.agent_answers_on(&nhome, &wt));
     assert!(!settings.agent_answers_exact(&wt));
     // The exact folder's own entries still count, the old key included, and `agent_answers` wins.

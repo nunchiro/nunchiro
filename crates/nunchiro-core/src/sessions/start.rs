@@ -1,5 +1,8 @@
 //! Starting a session: the caller's launch, the start itself and the folder probes of a refused start.
 use super::*;
+#[path = "seat_private.rs"]
+mod seat_private;
+use seat_private::SeatSources;
 impl Sessions {
     pub fn launch(&self, start: StartSession) -> Launch {
         let project = fs::canonicalize(&start.project).ok();
@@ -236,7 +239,7 @@ impl Sessions {
             });
         }
         let reach = self.derive_start_reach(launch, parent)?;
-        let browser_epoch = self.derive_start_browser_epoch(launch, reach);
+        let browser_epoch = self.derive_start_browser_epoch(launch, parent, reach);
         if launch.start.kind == AgentKind::Acp {
             // MF-2: an ACP resume takes its seats back too, so one writer per task holds across it as for Claude.
             self.resume_gate(&launch.start, &launch.project)?;
@@ -389,11 +392,31 @@ impl Sessions {
     }
     /// Authoritative in-memory Reach check for browser verbs on `id` when `life.reach` is `"on"`.
     pub(crate) fn check_browser_reach(&self, id: &str) -> Result<(), String> {
-        let entry_reach = self.entry_meta(id).and_then(|m| m.reach);
+        let meta = self.entry_meta(id);
+        let entry_reach = meta.and_then(|m| m.reach);
         if !self.reach_enabled() && entry_reach.is_none() {
             return Ok(());
         }
-        crate::browser::check_reach(true, self.effective_browser_reach(id))
+        let reach = self.effective_browser_reach(id);
+        // The record was judged at start; a private source that appeared since is judged now.
+        let source = meta
+            .filter(|_| entry_reach.is_some())
+            .and_then(|m| self.private_source(&SeatSources::of_meta(m, &self.home)));
+        crate::browser::check_reach(true, reach).map_err(|e| match &source {
+            Some(src) => format!("{e} (private source: {src})"),
+            None => e,
+        })?;
+        if let Some(src) = source.filter(|_| !reach.private) {
+            return Err(format!(
+                "reach_denied: a private connector or server appeared since this seat started ({src}); start a new seat"
+            ));
+        }
+        if reach.web == crate::caps::WebReach::Sealed
+            && !crate::browser::agent_default_is_sealed(&self.settings.features)
+        {
+            return Err("reach_denied: the agent browser now holds your logins, and this seat started with the sealed browser; start a new seat".into());
+        }
+        Ok(())
     }
     fn has_space_profile_pick(&self, session_id: &str) -> bool {
         self.settings
@@ -409,9 +432,10 @@ impl Sessions {
                     == Some(session_id)
             })
     }
-    fn derive_start_browser_epoch(
+    pub(crate) fn derive_start_browser_epoch(
         &self,
         launch: &Launch,
+        parent: Option<&str>,
         reach: Option<crate::caps::Reach>,
     ) -> Option<u64> {
         let crate::caps::WebReach::Named(key) = reach?.web else {
@@ -420,7 +444,8 @@ impl Sessions {
         if self.has_space_profile_pick(&launch.id) {
             return None;
         }
-        let bot_id = launch.teammate.as_deref()?;
+        let lineage = self.lineage_metas(launch, parent);
+        let bot_id = effective_bot_id(launch, &lineage)?;
         let active = crate::browser::active_bot_profile_ref(&self.settings.features, bot_id)?;
         (crate::caps::ProfileKey::from_id(&active.id) == key).then_some(active.epoch)
     }
@@ -580,107 +605,14 @@ impl Sessions {
             std::env::var_os(crate::accounts::variable(crate::accounts::agent_of(kind)?))
         }
     }
-    /// The config folders `launch`'s agent may read its MCP servers from; `None` when one cannot be known.
-    fn mcp_config_homes(&self, launch: &Launch) -> Option<Vec<PathBuf>> {
-        if let Some((_, dir)) = &launch.config {
-            return Some(Vec::from_iter(
-                (!dir.as_os_str().is_empty()).then(|| dir.clone()),
-            ));
-        }
-        let names = self
-            .settings
-            .feature::<Vec<String>>(crate::user_env::NAMES_KEY)
-            .unwrap_or_default();
-        let inherit = self
-            .settings
-            .feature(crate::user_env::INHERIT_KEY)
-            .unwrap_or(true);
-        // As `seat_command`: only a seat without the Home lock gets the login shell's variables.
-        let shell = launch.home_mode.is_none().then_some((
-            crate::user_env::held(),
-            inherit,
-            names.as_slice(),
-        ));
-        own_config_folders(
-            launch.start.kind,
-            self.mcp_core_config_var(launch.start.kind).as_deref(),
-            shell,
-            &self.mcp_user_home(),
-        )
-    }
-    /// Fail-closed check for whether `launch` may mount a private connector: a mail or calendar cloud connector, or an
-    /// own server the owner marked home-only. Ordinary servers and connectors do not make a seat private. A config file
-    /// that cannot be read counts as private.
-    fn has_private_connector(&self, launch: &Launch, in_home: bool) -> bool {
-        if launch.no_mcp || launch.start.kind == AgentKind::Shell {
-            return false;
-        }
-        // Home-only own servers reach Home seats alone (`extensions::sealed_for` skips them elsewhere).
-        let home_only =
-            in_home && !crate::extensions::claude_home_only_mcp_flags(&self.home).is_empty();
-        let user_home = self.mcp_user_home();
-        let config_homes = self.mcp_config_homes(launch);
-        let any_config = |has: &dyn Fn(Option<&Path>) -> bool| any_config_has(&config_homes, has);
-        match launch.start.kind {
-            AgentKind::Claude => {
-                let connectors_off = self
-                    .settings
-                    .features
-                    .get(crate::home_lock::CONNECTORS_OFF_KEY)
-                    .is_some_and(|v| !v.is_null() && v != &serde_json::Value::Bool(false));
-                if in_home && connectors_off {
-                    return false;
-                }
-                if home_only {
-                    return true;
-                }
-                let strict = launch
-                    .permission
-                    .iter()
-                    .chain(&launch.start.args)
-                    .chain(&launch.approved_args)
-                    .any(|a| a == "--strict-mcp-config");
-                !strict
-                    && any_config(&|cfg| {
-                        crate::extensions::mcp_detect::claude_has_private_connector(&user_home, cfg)
-                    })
-            }
-            AgentKind::Codex => {
-                let project = if launch.project.as_os_str().is_empty() {
-                    &launch.start.project
-                } else {
-                    &launch.project
-                };
-                let cwd = if launch.cwd.as_os_str().is_empty() {
-                    project
-                } else {
-                    &launch.cwd
-                };
-                home_only
-                    || any_config(&|cfg| {
-                        crate::extensions::mcp_detect::codex_config_unreadable(
-                            &user_home, cfg, cwd, project,
-                        )
-                    })
-            }
-            AgentKind::Acp => home_only,
-            AgentKind::Shell => unreachable!(),
-        }
-    }
     /// Derives and clamps `Reach` on the start path when `life.reach` is `"on"`.
     pub(crate) fn derive_start_reach(
         &self,
         launch: &Launch,
         parent: Option<&str>,
     ) -> Result<Option<crate::caps::Reach>, String> {
-        if launch.start.kind == AgentKind::Shell {
-            return Ok(None);
-        }
         let lineage = self.lineage_metas(launch, parent);
-        let bot_id = launch
-            .teammate
-            .as_deref()
-            .or_else(|| lineage.iter().find_map(|m| m.teammate.as_deref()));
+        let bot_id = effective_bot_id(launch, &lineage);
         let bot_reach = match bot_id {
             Some(id) => crate::team::reach::load(&self.home, id)?,
             None => None,
@@ -689,7 +621,8 @@ impl Sessions {
             return Ok(None);
         }
         let in_home = launch.home_lock || crate::home_lock::in_home(&self.home, &launch.cwd);
-        let private_mcp = self.has_private_connector(launch, in_home);
+        let private_src = self.private_source(&SeatSources::of_launch(launch, in_home));
+        let private_mcp = private_src.is_some();
         // The legacy shared store holds the owner's logins: an owner choice, recorded as that store, never as sealed.
         let shared =
             !private_mcp && !crate::browser::agent_default_is_sealed(&self.settings.features);
@@ -759,7 +692,11 @@ impl Sessions {
             &place,
             &crate::caps::Limits { depth: 6 },
             &ask,
-        )?;
+        )
+        .map_err(|e| match &private_src {
+            Some(src) => format!("{e}; private source: {src}"),
+            None => e.to_string(),
+        })?;
         if !launch.owner
             && !launch.owner_terminal
             && let Some(flag) =
@@ -984,9 +921,13 @@ pub(crate) fn own_config_folders(
         crate::accounts::Agent::Claude => ".claude",
         crate::accounts::Agent::Codex => ".codex",
     });
+    // A locked seat follows the same rule for the core's value: empty falls back to the default, relative fails closed.
     let Some((env, inherit, names)) = shell else {
-        let one = core.map_or(default, PathBuf::from);
-        return Some(Vec::from_iter((!one.as_os_str().is_empty()).then_some(one)));
+        return match core.filter(|v| !v.is_empty()) {
+            Some(v) if Path::new(v).is_relative() => None,
+            Some(v) => Some(vec![PathBuf::from(v)]),
+            None => Some(vec![default]),
+        };
     };
     let variable = crate::accounts::variable(agent);
     let mut folders = Vec::new();
@@ -1003,13 +944,12 @@ pub(crate) fn own_config_folders(
     folders.push(default);
     Some(folders)
 }
-/// MCP in any folder a seat may run with counts; a folder that cannot be known (`None`) counts as MCP.
-fn any_config_has(dirs: &Option<Vec<PathBuf>>, has: &dyn Fn(Option<&Path>) -> bool) -> bool {
-    match dirs {
-        None => true,
-        Some(dirs) if dirs.is_empty() => has(None),
-        Some(dirs) => dirs.iter().any(|d| has(Some(d))),
-    }
+/// The bot a seat runs as: its own teammate, else the nearest one in its lineage (a resumed or child bot seat).
+fn effective_bot_id<'a>(launch: &'a Launch, lineage: &[&'a Session]) -> Option<&'a str> {
+    launch
+        .teammate
+        .as_deref()
+        .or_else(|| lineage.iter().find_map(|m| m.teammate.as_deref()))
 }
 #[cfg(test)]
 impl Launch {

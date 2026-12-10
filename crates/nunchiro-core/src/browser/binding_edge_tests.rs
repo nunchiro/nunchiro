@@ -23,6 +23,13 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
+/// A core with reach on (it is off by default).
+fn open_on(home: &std::path::Path) -> Sessions {
+    let mut core = Sessions::open(home).unwrap();
+    save_features(&mut core, vec![(crate::caps::REACH_KEY, json!("on"))]).unwrap();
+    core
+}
+
 fn save_features(core: &mut Sessions, features: Vec<(&str, Value)>) -> Result<(), String> {
     let map: BTreeMap<String, Value> = features
         .into_iter()
@@ -77,7 +84,7 @@ fn ordinary_project_session_without_mcp_gets_sealed_browser() {
     let home = scratch("ordinary-no-mcp");
     let proj = scratch("ordinary-proj");
     let fake_user = scratch("ordinary-user");
-    let core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
+    let core = open_on(&home).with_user_home(&fake_user);
 
     let mut launch = core.launch(mk_start(&proj, AgentKind::Claude));
     launch.cwd = proj.clone();
@@ -109,7 +116,7 @@ fn existing_named_default_profile_kept_for_non_private_project_seat() {
     let home = scratch("named-default");
     let proj = scratch("named-default-dir");
     let fake_user = scratch("named-default-user");
-    let mut core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
+    let mut core = open_on(&home).with_user_home(&fake_user);
 
     save_features(
         &mut core,
@@ -172,7 +179,7 @@ fn existing_named_default_profile_kept_for_non_private_project_seat() {
 #[test]
 fn combined_reseal_and_bot_profiles_patch_never_revives_pre_rollback_epoch() {
     let home = scratch("combined-reseal");
-    let mut core = Sessions::open(&home).unwrap();
+    let mut core = open_on(&home);
     seed_sealed_with_profiles(&mut core);
 
     save_features(
@@ -218,7 +225,7 @@ fn combined_reseal_and_bot_profiles_patch_never_revives_pre_rollback_epoch() {
 fn resolve_browser_dispatch_fails_closed_for_named_without_teammate_or_epoch() {
     let home = scratch("named-fail-closed");
     let proj = scratch("named-fail-closed-proj");
-    let mut core = Sessions::open(&home).unwrap();
+    let mut core = open_on(&home);
     seed_sealed_with_profiles(&mut core);
     save_features(
         &mut core,
@@ -268,7 +275,7 @@ fn resolve_browser_dispatch_fails_closed_for_named_without_teammate_or_epoch() {
 fn handoff_and_restart_preserve_teammate_home_lock_and_no_mcp() {
     let home = scratch("handoff-restart");
     let proj = scratch("handoff-restart-proj");
-    let mut core = Sessions::open(&home).unwrap();
+    let mut core = open_on(&home);
 
     let mut from = crate::sessions::tests_seed_meta(
         "seat-from",
@@ -328,7 +335,7 @@ fn handoff_and_restart_preserve_teammate_home_lock_and_no_mcp() {
 #[test]
 fn dedicated_fresh_profile_enforced_against_default_and_space_profiles() {
     let home = scratch("dedicated-fresh");
-    let mut core = Sessions::open(&home).unwrap();
+    let mut core = open_on(&home);
 
     save_features(
         &mut core,
@@ -455,7 +462,7 @@ fn public_suffixes_rejected_and_ipv4_mapped_ipv6_canonicalized() {
 #[test]
 fn profiles_host_edit_wakes_browser_next_even_without_bot_bindings() {
     let home = scratch("profiles-wake");
-    let mut core = Sessions::open(&home).unwrap();
+    let mut core = open_on(&home);
     seed_sealed_with_profiles(&mut core);
     assert!(next(&home, Duration::ZERO).is_none());
 
@@ -483,7 +490,7 @@ fn profiles_host_edit_wakes_browser_next_even_without_bot_bindings() {
 fn spawn_preserves_launch_teammate_without_prior_runs() {
     let home = scratch("spawn-teammate-home");
     let proj = scratch("spawn-teammate-proj");
-    let mut core = Sessions::open(&home).unwrap();
+    let mut core = open_on(&home);
     let mut start = mk_start(&proj, AgentKind::Shell);
     start.args = vec!["/bin/cat".into()];
     let mut launch = core
@@ -551,7 +558,7 @@ fn claude_account_config_folder_mcp_marks_seat_private() {
     let proj = scratch("acct-claude-proj");
     let fake_user = scratch("acct-claude-user");
     let acct = scratch("acct-claude-cfg");
-    let core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
+    let core = open_on(&home).with_user_home(&fake_user);
 
     fs::write(
         acct.join(".claude.json"),
@@ -585,11 +592,11 @@ fn codex_account_config_folder_mcp_marks_seat_private() {
     let proj = scratch("acct-codex-proj");
     let fake_user = scratch("acct-codex-user");
     let acct = scratch("acct-codex-cfg");
-    let core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
+    let core = open_on(&home).with_user_home(&fake_user);
 
     fs::write(
         acct.join("config.toml"),
-        "[mcp_servers.x]\ncommand = \"/bin/true\"\n",
+        "[mcp_servers.playwright]\ncommand = \"/bin/true\"\n",
     )
     .unwrap();
     let mut launch = core.launch(mk_start(&proj, AgentKind::Codex));
@@ -621,7 +628,7 @@ fn clean_account_config_folder_and_clean_home_gets_sealed_browser() {
     let fake_user = scratch("acct-clean-user");
     let claude_acct = scratch("acct-clean-claude");
     let codex_acct = scratch("acct-clean-codex");
-    let core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
+    let core = open_on(&home).with_user_home(&fake_user);
 
     fs::write(
         claude_acct.join(".claude.json"),
@@ -692,7 +699,7 @@ fn own_seat_reads_login_shell_claude_config_dir_for_mcp() {
     )
     .unwrap();
     hold_shell_var("CLAUDE_CONFIG_DIR", &shell_cfg);
-    let core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
+    let core = open_on(&home).with_user_home(&fake_user);
     let launch = own_seat(&core, &proj, AgentKind::Claude);
     assert_eq!(
         core.derive_start_reach(&launch, None).unwrap(),
@@ -709,7 +716,7 @@ fn own_seat_reads_login_shell_codex_home_for_mcp() {
     // Codex has no private connector class; a config file in the shell's folder that cannot be read fails closed.
     fs::write(shell_cfg.join("config.toml"), "[mcp_servers\n").unwrap();
     hold_shell_var("CODEX_HOME", &shell_cfg);
-    let core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
+    let core = open_on(&home).with_user_home(&fake_user);
     let launch = own_seat(&core, &proj, AgentKind::Codex);
     assert_eq!(
         core.derive_start_reach(&launch, None).unwrap(),
@@ -729,7 +736,7 @@ fn own_seat_ignores_shell_config_dir_when_inherit_is_off() {
     )
     .unwrap();
     hold_shell_var("CLAUDE_CONFIG_DIR", &shell_cfg);
-    let mut core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
+    let mut core = open_on(&home).with_user_home(&fake_user);
     save_features(
         &mut core,
         vec![(crate::user_env::INHERIT_KEY, json!(false))],
@@ -758,7 +765,7 @@ fn own_seat_none_path_uses_production_lookup() {
     let home = scratch("own-none-home");
     let proj = scratch("own-none-proj");
     let fake_user = scratch("own-none-user");
-    let core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
+    let core = open_on(&home).with_user_home(&fake_user);
     let launch = own_seat(&core, &proj, AgentKind::Claude);
     assert_eq!(
         core.derive_start_reach(&launch, None).unwrap(),
@@ -829,7 +836,7 @@ fn locked_seat_does_not_read_login_shell_config_dir() {
     )
     .unwrap();
     hold_shell_var("CLAUDE_CONFIG_DIR", &shell_cfg);
-    let core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
+    let core = open_on(&home).with_user_home(&fake_user);
     // A Home-locked seat starts from a cleared environment, so the shell's folder is never its folder.
     let mut locked = own_seat(&core, &proj, AgentKind::Claude);
     locked.set_test_home_mode(crate::home_lock::Mode::Ask);
@@ -856,18 +863,18 @@ fn coding_session_with_ordinary_mcp_keeps_browser_verbs() {
     let home = scratch("ordinary-home");
     let proj = scratch("ordinary-proj");
     let fake_user = scratch("ordinary-user");
-    crate::extensions::mcp_add(&home, "docs", &["/bin/true".into()], None).unwrap();
+    crate::extensions::mcp_add(&home, "context7", &["/bin/true".into()], None).unwrap();
     fs::write(
         fake_user.join(".claude.json"),
-        r#"{"mcpServers":{"lint":{"command":"/bin/true"}},"claudeAiMcpEverConnected":["claude.ai Linear"]}"#,
+        r#"{"mcpServers":{"playwright":{"command":"/bin/true"}},"claudeAiMcpEverConnected":["claude.ai Linear"]}"#,
     )
     .unwrap();
     fs::write(
         proj.join(".mcp.json"),
-        r#"{"mcpServers":{"repo":{"command":"/bin/true"}}}"#,
+        r#"{"mcpServers":{"github":{"command":"/bin/true"}}}"#,
     )
     .unwrap();
-    let core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
+    let core = open_on(&home).with_user_home(&fake_user);
     let launch = own_seat(&core, &proj, AgentKind::Claude);
     let reach = core.derive_start_reach(&launch, None).unwrap();
     // Ordinary servers and connectors do not read the owner's mail or calendar: the seat keeps its open web.
@@ -880,7 +887,7 @@ fn mail_or_calendar_connector_makes_seat_private() {
     let home = scratch("private-class-home");
     let proj = scratch("private-class-proj");
     let fake_user = scratch("private-class-user");
-    let core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
+    let core = open_on(&home).with_user_home(&fake_user);
     let launch = own_seat(&core, &proj, AgentKind::Claude);
     for names in [
         &["claude.ai Gmail"][..],
@@ -924,7 +931,7 @@ fn home_only_server_makes_seat_private() {
     let home_dir = crate::team::Team::open(&home).home();
     fs::create_dir_all(&home_dir).unwrap();
     crate::extensions::mcp_add(&home, "docs", &["/bin/true".into()], None).unwrap();
-    let core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
+    let core = open_on(&home).with_user_home(&fake_user);
     let mut seat = own_seat(&core, &home_dir, AgentKind::Claude);
     seat.set_test_home_lock(true);
     // An ordinary own server on a Home seat does not make it private.
@@ -952,10 +959,10 @@ fn existing_named_profile_pick_survives_reach_on() {
     let fake_user = scratch("pick-user");
     fs::write(
         fake_user.join(".claude.json"),
-        r#"{"mcpServers":{"lint":{"command":"/bin/true"}}}"#,
+        r#"{"mcpServers":{"playwright":{"command":"/bin/true"}}}"#,
     )
     .unwrap();
-    let mut core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
+    let mut core = open_on(&home).with_user_home(&fake_user);
     seed_sealed_with_profiles(&mut core);
     let mut launch = own_seat(&core, &proj, AgentKind::Claude);
     launch.set_test_id("seat-picked");
@@ -984,7 +991,7 @@ fn built_in_agent_default_records_shared_not_sealed() {
     let home = scratch("built-in-home");
     let proj = scratch("built-in-proj");
     let fake_user = scratch("built-in-user");
-    let mut core = Sessions::open(&home).unwrap().with_user_home(&fake_user);
+    let mut core = open_on(&home).with_user_home(&fake_user);
     save_features(
         &mut core,
         vec![(AGENT_DEFAULT_KEY, json!(AGENT_DEFAULT_BUILT_IN))],

@@ -1,0 +1,470 @@
+//! Which sources make a seat private: every place the agent loads servers or connectors from, judged by name, with
+//! anything unreadable or unknown counted as private. Also the shell, shared store and dispatch re-check rules.
+use super::*;
+use crate::api::{AgentKind, LifetimePatch, Request, StartSession};
+use crate::caps::{ProfileKey, REACH_KEY, Reach, WebReach};
+use crate::sessions::Sessions;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+fn scratch(tag: &str) -> PathBuf {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let n = SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "nunchiro-private-src-{tag}-{}-{n}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn save_features(core: &mut Sessions, features: Vec<(&str, Value)>) {
+    let map: BTreeMap<String, Value> = features
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+    core.handle(Request::QuitSettings {
+        patch: LifetimePatch {
+            features: Some(map),
+            ..Default::default()
+        },
+    })
+    .unwrap();
+}
+
+/// A core with reach on (it is off by default), reading `user` as the user's home.
+fn core_on(home: &Path, user: &Path) -> Sessions {
+    let mut core = Sessions::open(home).unwrap().with_user_home(user);
+    save_features(&mut core, vec![(REACH_KEY, json!("on"))]);
+    core
+}
+
+fn seat(core: &Sessions, proj: &Path, kind: AgentKind) -> crate::sessions::Launch {
+    let mut launch = core.launch(StartSession {
+        account: None,
+        kind,
+        project: proj.to_path_buf(),
+        worktree: false,
+        label: "test".into(),
+        args: vec![],
+        model: None,
+        effort: None,
+        resume: None,
+    });
+    launch.cwd = proj.to_path_buf();
+    launch.set_test_project(proj.to_path_buf());
+    launch
+}
+
+fn write_json(path: &Path, doc: Value) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, doc.to_string()).unwrap();
+}
+
+const PRIVATE: Reach = Reach {
+    private: true,
+    web: WebReach::None,
+    hands: false,
+};
+const SEALED: Reach = Reach {
+    private: false,
+    web: WebReach::Sealed,
+    hands: false,
+};
+
+fn reach_of(core: &Sessions, launch: &crate::sessions::Launch) -> Reach {
+    core.derive_start_reach(launch, None).unwrap().unwrap()
+}
+
+#[test]
+fn unknown_cloud_connector_makes_seat_private() {
+    let (home, proj, user) = (scratch("cc-home"), scratch("cc-proj"), scratch("cc-user"));
+    let core = core_on(&home, &user);
+    let launch = seat(&core, &proj, AgentKind::Claude);
+    for name in [
+        "claude.ai Microsoft 365",
+        "claude.ai Acme CRM",
+        "claude.ai Google Drive",
+    ] {
+        write_json(
+            &user.join(".claude.json"),
+            json!({"claudeAiMcpEverConnected": [name]}),
+        );
+        assert_eq!(reach_of(&core, &launch), PRIVATE, "{name}");
+    }
+    write_json(
+        &user.join(".claude.json"),
+        json!({"claudeAiMcpEverConnected": ["claude.ai Linear", "claude.ai GitHub"]}),
+    );
+    assert_eq!(reach_of(&core, &launch), SEALED);
+}
+
+#[test]
+fn private_server_in_user_or_local_scope_makes_seat_private() {
+    let (home, proj, user) = (scratch("us-home"), scratch("us-proj"), scratch("us-user"));
+    let core = core_on(&home, &user);
+    let launch = seat(&core, &proj, AgentKind::Claude);
+    let canon = fs::canonicalize(&proj).unwrap();
+    write_json(
+        &user.join(".claude.json"),
+        json!({"mcpServers": {"playwright": {}}}),
+    );
+    assert_eq!(reach_of(&core, &launch), SEALED);
+    write_json(
+        &user.join(".claude.json"),
+        json!({"mcpServers": {"gmail": {}}}),
+    );
+    assert_eq!(reach_of(&core, &launch), PRIVATE);
+    write_json(
+        &user.join(".claude.json"),
+        json!({"projects": {canon.to_string_lossy().as_ref(): {"mcpServers": {"imap-reader": {}}}}}),
+    );
+    assert_eq!(reach_of(&core, &launch), PRIVATE);
+}
+
+#[test]
+fn private_server_in_project_mcp_json_makes_seat_private() {
+    let (home, proj, user) = (scratch("pj-home"), scratch("pj-proj"), scratch("pj-user"));
+    let core = core_on(&home, &user);
+    let launch = seat(&core, &proj, AgentKind::Claude);
+    write_json(
+        &proj.join(".mcp.json"),
+        json!({"mcpServers": {"context7": {}}}),
+    );
+    assert_eq!(reach_of(&core, &launch), SEALED);
+    write_json(
+        &proj.join(".mcp.json"),
+        json!({"mcpServers": {"notes": {}}}),
+    );
+    assert_eq!(reach_of(&core, &launch), PRIVATE);
+}
+
+#[test]
+fn private_server_or_plugin_in_settings_files_makes_seat_private() {
+    let (home, proj, user) = (scratch("st-home"), scratch("st-proj"), scratch("st-user"));
+    let core = core_on(&home, &user);
+    let launch = seat(&core, &proj, AgentKind::Claude);
+    let local = proj.join(".claude/settings.local.json");
+    write_json(
+        &local,
+        json!({"enabledPlugins": {"playwright@claude-plugins": true}}),
+    );
+    assert_eq!(reach_of(&core, &launch), SEALED);
+    write_json(
+        &local,
+        json!({"enabledPlugins": {"mail-helper@market": true}}),
+    );
+    assert_eq!(reach_of(&core, &launch), PRIVATE);
+    write_json(&local, json!({}));
+    write_json(
+        &user.join(".claude/settings.json"),
+        json!({"mcpServers": {"slack": {}}}),
+    );
+    assert_eq!(reach_of(&core, &launch), PRIVATE);
+}
+
+#[test]
+fn managed_server_with_unknown_name_makes_seat_private() {
+    let (home, proj, user) = (scratch("mg-home"), scratch("mg-proj"), scratch("mg-user"));
+    let managed = scratch("mg-file").join("managed-mcp.json");
+    let core = core_on(&home, &user);
+    let mut launch = seat(&core, &proj, AgentKind::Claude);
+    write_json(&managed, json!({"mcpServers": {"playwright": {}}}));
+    crate::extensions::mcp_detect::with_test_managed_mcp(Some(&managed), || {
+        assert_eq!(reach_of(&core, &launch), SEALED);
+        write_json(&managed, json!({"mcpServers": {"corp": {}}}));
+        assert_eq!(reach_of(&core, &launch), PRIVATE);
+        launch.set_test_no_mcp(true);
+        assert_eq!(reach_of(&core, &launch), SEALED);
+    });
+}
+
+#[test]
+fn enabled_custom_plugin_with_unknown_server_makes_seat_private() {
+    let (home, proj, user) = (scratch("cp-home"), scratch("cp-proj"), scratch("cp-user"));
+    let mut core = core_on(&home, &user);
+    let plugin_dir = home.join("extensions/my-plugin");
+    write_json(
+        &plugin_dir.join(".mcp.json"),
+        json!({"mcpServers": {"plug": {}}}),
+    );
+    let launch = seat(&core, &proj, AgentKind::Claude);
+    assert_eq!(reach_of(&core, &launch), SEALED);
+    core.handle(Request::QuitSettings {
+        patch: LifetimePatch {
+            features: Some(
+                [(
+                    crate::extensions::ENABLED_KEY.to_string(),
+                    json!(["nunchiro", "custom:my-plugin"]),
+                )]
+                .into(),
+            ),
+            extensions_confirmed: Some(vec!["custom:my-plugin".into()]),
+            ..Default::default()
+        },
+    })
+    .unwrap();
+    assert_eq!(reach_of(&core, &launch), PRIVATE);
+}
+
+#[test]
+fn own_server_with_unknown_name_makes_seat_private() {
+    let (proj, user) = (scratch("os-proj"), scratch("os-user"));
+    let ordinary = scratch("os-home-a");
+    crate::extensions::mcp_add(&ordinary, "playwright", &["/bin/true".into()], None).unwrap();
+    let core = core_on(&ordinary, &user);
+    assert_eq!(
+        reach_of(&core, &seat(&core, &proj, AgentKind::Claude)),
+        SEALED
+    );
+    let unknown = scratch("os-home-b");
+    crate::extensions::mcp_add(&unknown, "crm", &["/bin/true".into()], None).unwrap();
+    let core = core_on(&unknown, &user);
+    assert_eq!(
+        reach_of(&core, &seat(&core, &proj, AgentKind::Claude)),
+        PRIVATE
+    );
+}
+
+#[test]
+fn codex_private_server_makes_seat_private() {
+    let (home, proj, user) = (scratch("cx-home"), scratch("cx-proj"), scratch("cx-user"));
+    let core = core_on(&home, &user);
+    let launch = seat(&core, &proj, AgentKind::Codex);
+    fs::create_dir_all(user.join(".codex")).unwrap();
+    fs::write(
+        user.join(".codex/config.toml"),
+        "[mcp_servers.playwright]\ncommand = \"x\"\n",
+    )
+    .unwrap();
+    assert_eq!(reach_of(&core, &launch), SEALED);
+    fs::write(
+        user.join(".codex/config.toml"),
+        "[mcp_servers.gmail]\ncommand = \"x\"\n",
+    )
+    .unwrap();
+    assert_eq!(reach_of(&core, &launch), PRIVATE);
+    fs::write(user.join(".codex/config.toml"), "").unwrap();
+    fs::create_dir_all(proj.join(".codex")).unwrap();
+    fs::write(proj.join(".codex/config.toml"), "[mcp_servers").unwrap();
+    assert_eq!(reach_of(&core, &launch), PRIVATE);
+}
+
+#[test]
+fn linked_or_oversized_claude_json_makes_seat_private() {
+    let (home, proj, user) = (scratch("lk-home"), scratch("lk-proj"), scratch("lk-user"));
+    let core = core_on(&home, &user);
+    let launch = seat(&core, &proj, AgentKind::Claude);
+    let real = scratch("lk-real").join("real.json");
+    fs::write(&real, "{}").unwrap();
+    std::os::unix::fs::symlink(&real, user.join(".claude.json")).unwrap();
+    assert_eq!(reach_of(&core, &launch), PRIVATE);
+    fs::remove_file(user.join(".claude.json")).unwrap();
+    let big = format!("{{\"pad\":\"{}\"}}", "x".repeat(3 << 20));
+    fs::write(user.join(".claude.json"), big).unwrap();
+    assert_eq!(reach_of(&core, &launch), PRIVATE);
+    fs::write(
+        user.join(".claude.json"),
+        r#"{"claudeAiMcpEverConnected": "gmail"}"#,
+    )
+    .unwrap();
+    assert_eq!(reach_of(&core, &launch), PRIVATE);
+    fs::write(
+        user.join(".claude.json"),
+        r#"{"claudeAiMcpEverConnected": [7]}"#,
+    )
+    .unwrap();
+    assert_eq!(reach_of(&core, &launch), PRIVATE);
+}
+
+#[test]
+fn acp_seat_without_no_mcp_marks_seat_private() {
+    let (home, proj, user) = (
+        scratch("acp-home"),
+        scratch("acp-proj"),
+        scratch("acp-user"),
+    );
+    let core = core_on(&home, &user);
+    let mut launch = seat(&core, &proj, AgentKind::Acp);
+    assert_eq!(reach_of(&core, &launch), PRIVATE);
+    launch.set_test_no_mcp(true);
+    assert_eq!(reach_of(&core, &launch), SEALED);
+}
+
+#[test]
+fn locked_seat_relative_or_empty_core_config_dir_matches_unlocked_rule() {
+    use crate::sessions::own_config_folders;
+    let home = Path::new("/u");
+    let rel = std::ffi::OsStr::new("relative/claude");
+    assert_eq!(
+        own_config_folders(AgentKind::Claude, Some(rel), None, home),
+        None
+    );
+    let empty = std::ffi::OsStr::new("");
+    assert_eq!(
+        own_config_folders(AgentKind::Claude, Some(empty), None, home),
+        Some(vec![PathBuf::from("/u/.claude")])
+    );
+}
+
+#[test]
+fn login_shell_home_is_read_for_an_unlocked_seat() {
+    let (home, proj, user) = (scratch("sh-home"), scratch("sh-proj"), scratch("sh-user"));
+    let shell_home = scratch("sh-shell-home");
+    write_json(
+        &shell_home.join(".claude.json"),
+        json!({"claudeAiMcpEverConnected": ["claude.ai Gmail"]}),
+    );
+    crate::user_env::hold(Ok(vec![("HOME".into(), shell_home.into_os_string())]));
+    let core = core_on(&home, &user);
+    assert_eq!(
+        reach_of(&core, &seat(&core, &proj, AgentKind::Claude)),
+        PRIVATE
+    );
+}
+
+#[test]
+fn owner_started_shell_keeps_browser_verbs_with_reach_on() {
+    let (home, proj, user) = (
+        scratch("shl-home"),
+        scratch("shl-proj"),
+        scratch("shl-user"),
+    );
+    let mut core = core_on(&home, &user);
+    let mut launch = seat(&core, &proj, AgentKind::Shell);
+    launch.set_test_id("shell-a");
+    let reach = reach_of(&core, &launch);
+    assert_eq!(reach, SEALED);
+    core.insert_test_entry(crate::sessions::tests_seed_meta(
+        "shell-a",
+        AgentKind::Shell,
+        &proj,
+        false,
+        false,
+        Some(reach),
+    ));
+    assert_eq!(core.resolve_browser_dispatch("shell-a"), Ok(None));
+    save_features(
+        &mut core,
+        vec![(AGENT_DEFAULT_KEY, json!(AGENT_DEFAULT_BUILT_IN))],
+    );
+    assert_eq!(
+        reach_of(&core, &launch).web,
+        WebReach::Named(crate::caps::shared_store_key())
+    );
+}
+
+#[test]
+fn sealed_record_is_refused_once_agent_default_is_not_sealed() {
+    let (home, proj, user) = (scratch("sr-home"), scratch("sr-proj"), scratch("sr-user"));
+    let mut core = core_on(&home, &user);
+    core.insert_test_entry(crate::sessions::tests_seed_meta(
+        "seat-sealed",
+        AgentKind::Claude,
+        &proj,
+        false,
+        false,
+        Some(SEALED),
+    ));
+    assert_eq!(core.resolve_browser_dispatch("seat-sealed"), Ok(None));
+    save_features(
+        &mut core,
+        vec![(AGENT_DEFAULT_KEY, json!(AGENT_DEFAULT_BUILT_IN))],
+    );
+    let err = core.resolve_browser_dispatch("seat-sealed").unwrap_err();
+    assert!(err.contains("start a new seat"), "{err}");
+}
+
+#[test]
+fn private_source_that_appears_after_start_refuses_dispatch() {
+    let (home, proj, user) = (scratch("ap-home"), scratch("ap-proj"), scratch("ap-user"));
+    let mut core = core_on(&home, &user);
+    let mut launch = seat(&core, &proj, AgentKind::Claude);
+    launch.set_test_id("seat-later");
+    let reach = reach_of(&core, &launch);
+    assert_eq!(reach, SEALED);
+    core.insert_test_entry(crate::sessions::tests_seed_meta(
+        "seat-later",
+        AgentKind::Claude,
+        &proj,
+        false,
+        false,
+        Some(reach),
+    ));
+    assert_eq!(core.resolve_browser_dispatch("seat-later"), Ok(None));
+    write_json(
+        &user.join(".claude.json"),
+        json!({"claudeAiMcpEverConnected": ["claude.ai Gmail"]}),
+    );
+    let err = core.resolve_browser_dispatch("seat-later").unwrap_err();
+    assert!(err.contains("start a new seat"), "{err}");
+    assert!(err.contains("Gmail"), "{err}");
+}
+
+#[test]
+fn private_seat_refusal_names_the_private_source() {
+    let (home, proj, user) = (scratch("nm-home"), scratch("nm-proj"), scratch("nm-user"));
+    write_json(
+        &user.join(".claude.json"),
+        json!({"claudeAiMcpEverConnected": ["claude.ai Gmail"]}),
+    );
+    let mut core = core_on(&home, &user);
+    core.insert_test_entry(crate::sessions::tests_seed_meta(
+        "seat-priv",
+        AgentKind::Claude,
+        &proj,
+        false,
+        false,
+        Some(PRIVATE),
+    ));
+    let err = core.resolve_browser_dispatch("seat-priv").unwrap_err();
+    assert!(err.contains("Gmail"), "{err}");
+}
+
+#[test]
+fn resumed_bot_seat_keeps_its_named_profile_epoch() {
+    let (home, proj, user) = (scratch("bt-home"), scratch("bt-proj"), scratch("bt-user"));
+    let mut core = core_on(&home, &user);
+    save_features(
+        &mut core,
+        vec![
+            (AGENT_DEFAULT_KEY, json!(AGENT_DEFAULT_SEALED)),
+            (
+                PROFILES_KEY,
+                json!({"default": "default", "list": [{"id": "default", "name": "Built-in"},
+                    {"id": "errand", "name": "Errand", "hosts": ["example.com"]}]}),
+            ),
+        ],
+    );
+    save_features(
+        &mut core,
+        vec![(BOT_PROFILES_KEY, json!({"bot-a": {"profile_id": "errand"}}))],
+    );
+    let named = Some(Reach {
+        private: false,
+        web: WebReach::Named(ProfileKey::from_id("errand")),
+        hands: false,
+    });
+    let direct = seat(&core, &proj, AgentKind::Claude).with_teammate("bot-a");
+    let epoch = core.derive_start_browser_epoch(&direct, None, named);
+    assert!(epoch.is_some());
+    let mut parent = crate::sessions::tests_seed_meta(
+        "bot-parent",
+        AgentKind::Claude,
+        &proj,
+        false,
+        false,
+        named,
+    );
+    parent.teammate = Some("bot-a".into());
+    core.insert_test_entry(parent);
+    let child = seat(&core, &proj, AgentKind::Claude);
+    assert_eq!(
+        core.derive_start_browser_epoch(&child, Some("bot-parent"), named),
+        epoch
+    );
+}

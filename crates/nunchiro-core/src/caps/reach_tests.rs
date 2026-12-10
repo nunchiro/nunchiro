@@ -357,7 +357,7 @@ fn project_seat_has_no_private_reach() {
 #[test]
 fn old_seat_without_reach_reads_as_today() {
     let empty_features = BTreeMap::new();
-    assert!(reach_enabled(&empty_features));
+    assert!(!reach_enabled(&empty_features));
     let off_features: BTreeMap<String, serde_json::Value> =
         [(REACH_KEY.to_string(), json!("off"))].into();
     assert!(!reach_enabled(&off_features));
@@ -636,8 +636,8 @@ fn life_reach_setting_is_window_only_and_rejects_invalid_values() {
         ..Default::default()
     };
 
-    // Default is on.
-    assert!(core.reach_enabled());
+    // Default is off.
+    assert!(!core.reach_enabled());
 
     // Invalid values (empty, wrong case, booleans, numbers, objects, arrays, non-ASCII UTF-8, oversized) are rejected.
     let oversized = "x".repeat(5000);
@@ -667,7 +667,10 @@ fn life_reach_setting_is_window_only_and_rejects_invalid_values() {
             "{bad:?}: {err}"
         );
     }
-    assert!(core.reach_enabled(), "failed saves must keep flag enabled");
+    assert!(
+        !core.reach_enabled(),
+        "failed saves must keep the flag as it was"
+    );
 
     // Owner save turns it on and off and clears with null.
     core.handle(Request::QuitSettings {
@@ -688,7 +691,10 @@ fn life_reach_setting_is_window_only_and_rejects_invalid_values() {
         patch: patch(serde_json::Value::Null),
     })
     .unwrap();
-    assert!(core.reach_enabled());
+    assert!(
+        !core.reach_enabled(),
+        "null clears back to the default, off"
+    );
 
     // Session caller cannot write `life.reach`.
     let session = crate::grants::Caller {
@@ -705,10 +711,10 @@ fn life_reach_setting_is_window_only_and_rejects_invalid_values() {
     // Remote machine settings cannot write `life.reach`.
     assert!(crate::machines::settings::check_quit_patch(&patch(json!("on"))).is_err());
 
-    // Damaged settings map fails closed to on.
+    // Only an explicit "on" turns reach on; a damaged value reads as the default, off.
     for damaged in [json!(true), json!(1), json!("invalid"), json!({})] {
         let features = [(REACH_KEY.to_string(), damaged)].into();
-        assert!(reach_enabled(&features));
+        assert!(!reach_enabled(&features));
     }
 }
 

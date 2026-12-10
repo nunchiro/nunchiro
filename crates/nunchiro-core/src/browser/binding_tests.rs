@@ -60,14 +60,22 @@ fn seed_sealed_with_profiles(core: &mut Sessions) {
 }
 
 #[test]
-fn life_reach_defaults_on_and_rolls_back_with_off() {
+fn life_reach_is_off_by_default_and_turns_on_explicitly() {
     let home = scratch("reach-default");
     let proj = scratch("reach-proj");
     let mut core = Sessions::open(&home).unwrap();
 
-    // Absent key defaults to "on" (fail-closed enforcement active).
+    // Absent key defaults to "off"; the owner turns reach on explicitly.
+    assert!(!core.reach_enabled());
+    assert!(!reach_enabled(&BTreeMap::new()));
+    core.handle(Request::QuitSettings {
+        patch: LifetimePatch {
+            features: Some([(REACH_KEY.to_string(), json!("on"))].into()),
+            ..Default::default()
+        },
+    })
+    .unwrap();
     assert!(core.reach_enabled());
-    assert!(reach_enabled(&BTreeMap::new()));
 
     let mut launch = core.launch(StartSession {
         account: None,
@@ -426,6 +434,13 @@ fn bound_home_bot_derives_named_reach_and_unbound_stays_none() {
     crate::extensions::mcp_add_scoped(&home, "home-mail", &["/bin/true".into()], None, true)
         .unwrap();
     let mut core = Sessions::open(&home).unwrap();
+    core.handle(Request::QuitSettings {
+        patch: LifetimePatch {
+            features: Some([(REACH_KEY.to_string(), json!("on"))].into()),
+            ..Default::default()
+        },
+    })
+    .unwrap();
     seed_sealed_with_profiles(&mut core);
     save_features(
         &mut core,

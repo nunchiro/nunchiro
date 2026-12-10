@@ -352,8 +352,8 @@ pub fn clamp(
     }
     if ask.owner_mcp == Some(true) && !parent.owner_mcp {
         return Err(Refusal::Escalation {
-            ceiling: "no owner MCP servers".into(),
-            next: "no MCP servers of the owner's".into(),
+            ceiling: "no private connectors or servers".into(),
+            next: "no private connector or server".into(),
         });
     }
     // 6. A value the agent does not offer steps down, never up.

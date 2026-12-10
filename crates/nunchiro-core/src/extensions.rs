@@ -518,6 +518,14 @@ fn sealed_for(home: &Path, project: &Path) -> Vec<(String, String, Vec<String>)>
         .collect()
 }
 
+/// The names of the verified own servers an unlocked session for `project` mounts (`home_only` ones excluded).
+pub(crate) fn own_server_names_for(home: &Path, project: &Path) -> Vec<String> {
+    sealed_for(home, project)
+        .into_iter()
+        .map(|(name, _, _)| name)
+        .collect()
+}
+
 /// The verified `home_only` own servers; mounted only in locked Claude Home seats.
 fn sealed_home_only(home: &Path) -> Vec<(String, String, Vec<String>)> {
     sealed(home)

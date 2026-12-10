@@ -606,7 +606,7 @@ fn derived_private_reach_follows_lineage_rule() {
     // Ordinary servers: a coding lead with the open web starts a researcher child with the open web.
     fs::write(
         fake_user.join(".claude.json"),
-        r#"{"mcpServers":{"lint":{"command":"/bin/true"}}}"#,
+        r#"{"mcpServers":{"playwright":{"command":"/bin/true"}}}"#,
     )
     .unwrap();
     assert_eq!(
@@ -628,4 +628,62 @@ fn derived_private_reach_follows_lineage_rule() {
             .unwrap(),
         Some(private)
     );
+}
+
+fn shared_reach() -> Reach {
+    Reach {
+        private: false,
+        web: WebReach::Named(shared_store_key()),
+        hands: false,
+    }
+}
+const OPEN_CEILING: ReachCeiling = ReachCeiling {
+    is_home: false,
+    allow_private: true,
+    allow_named_web: true,
+    allow_hands: false,
+};
+fn ask_web(web: Option<WebReach>, owner_mcp: bool) -> ReachAsk {
+    ReachAsk {
+        private: None,
+        web,
+        hands: None,
+        binding: None,
+        owner_mcp: Some(owner_mcp),
+    }
+}
+
+#[test]
+fn shared_store_reads_as_shared_not_named() {
+    let text = reach::reach_summary(shared_reach());
+    assert!(text.contains("web=shared"), "{text}");
+}
+
+#[test]
+fn non_private_child_may_be_sealed_under_a_shared_parent() {
+    let ask = ask_web(Some(WebReach::Sealed), false);
+    let child = clamp_reach(Some(shared_reach()), OPEN_CEILING, &ask).unwrap();
+    assert_eq!(child.web, WebReach::Sealed);
+}
+
+#[test]
+fn child_does_not_inherit_the_shared_store_without_its_binding() {
+    // A start asks for the shared store as its binding only while the agent browser is not sealed; without that
+    // binding a child of a shared parent gets the sealed browser, never the owner's logins.
+    let child = clamp_reach(Some(shared_reach()), OPEN_CEILING, &ask_web(None, false)).unwrap();
+    assert_eq!(child.web, WebReach::Sealed);
+}
+
+#[test]
+fn private_child_refusal_speaks_of_private_connectors() {
+    let parent = Reach {
+        private: false,
+        web: WebReach::Sealed,
+        hands: false,
+    };
+    let err = clamp_reach(Some(parent), OPEN_CEILING, &ask_web(None, true))
+        .unwrap_err()
+        .to_string();
+    assert!(!err.contains("owner's"), "{err}");
+    assert!(err.contains("private connector"), "{err}");
 }

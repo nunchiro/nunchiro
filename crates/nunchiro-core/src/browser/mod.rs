@@ -806,4 +806,6 @@ mod binding_edge_tests;
 #[cfg(test)]
 mod binding_tests;
 #[cfg(test)]
+mod private_source_tests;
+#[cfg(test)]
 mod seal_tests;

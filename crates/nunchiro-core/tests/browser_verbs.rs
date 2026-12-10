@@ -8,15 +8,6 @@ use home::cli;
 use nunchiro_core::browser::{Job, Verb};
 
 const FENCE_END: &str = "--- end page content ---";
-
-/// A core whose user home is a fresh folder: the developer's own agent config (its MCP connectors) must never decide
-/// what a test seat may reach.
-fn spawn_core(tag: &str) -> home::ServeGuard {
-    let dir = home::short(tag);
-    let user = dir.join("user");
-    fs::create_dir_all(&user).unwrap();
-    home::spawn_serve(&dir, &[("HOME", user.to_str().unwrap())])
-}
 use std::{
     collections::BTreeMap,
     fs,
@@ -139,7 +130,7 @@ fn out(home: &Path, name: &str) -> String {
 /// outside this home's `browser-shots/` folder is never read.
 #[test]
 fn browser_screenshot_saves_the_png() {
-    let core = spawn_core("bs");
+    let core = home::spawn_serve(&home::short("bs"), &[]);
     let _app = FakeApp::start(&core.home);
     let id = session(
         &core.home,
@@ -187,7 +178,7 @@ fn browser_screenshot_saves_the_png() {
 
 #[test]
 fn browser_verbs_use_session_caller() {
-    let core = spawn_core("bv");
+    let core = home::spawn_serve(&home::short("bv"), &[]);
     let app = FakeApp::start(&core.home);
     let id = session(&core.home, "a", "probe tabs \"$CLI\" browser tabs");
     let text = out(&core.home, "tabs");
@@ -204,9 +195,29 @@ fn browser_verbs_use_session_caller() {
     );
 }
 
+/// With reach on, a shell the owner started keeps its browser verbs.
+#[test]
+fn browser_verbs_work_for_an_owner_shell_with_reach_on() {
+    let dir = home::short("br");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("settings.json"),
+        r#"{"features":{"life.reach":"on"}}"#,
+    )
+    .unwrap();
+    let core = home::spawn_serve(&dir, &[]);
+    let app = FakeApp::start(&core.home);
+    let id = session(&core.home, "a", "probe tabs \"$CLI\" browser tabs");
+    let text = out(&core.home, "tabs");
+    assert!(text.contains("exit=0"), "{text}");
+    let jobs = app.jobs.lock().unwrap();
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].space, id);
+}
+
 #[test]
 fn browser_verb_targets_own_space_only() {
-    let core = spawn_core("bo");
+    let core = home::spawn_serve(&home::short("bo"), &[]);
     let app = FakeApp::start(&core.home);
     // A frame that names another space, or a session, is refused by the closed verb set before any job exists.
     let forged = "printf '{\"token\":\"%s\",\"request\":{\"op\":\"browser\",\"verb\":{\"verb\":\"tabs\",\"space\":\"s1\"}}}\\n' \"$NUNCHIRO_TOKEN\" | /usr/bin/nc -U \"$H/core.sock\" > \"$H/forged.out\"";
@@ -248,7 +259,7 @@ fn browser_verb_targets_own_space_only() {
 
 #[test]
 fn browser_verb_without_session_refused() {
-    let core = spawn_core("bn");
+    let core = home::spawn_serve(&home::short("bn"), &[]);
     let app = FakeApp::start(&core.home);
     let home = &core.home;
     let verb = r#"{"op":"browser","verb":{"verb":"tabs"}}"#;
@@ -305,7 +316,7 @@ fn browser_verb_without_session_refused() {
 /// (approvals, grants, settings, stores) is byte-identical before and after.
 #[test]
 fn browser_verbs_cannot_grant() {
-    let core = spawn_core("bg");
+    let core = home::spawn_serve(&home::short("bg"), &[]);
     let app = FakeApp::start(&core.home);
     let state = |home: &Path| -> BTreeMap<PathBuf, Vec<u8>> {
         let mut all = BTreeMap::new();
@@ -410,7 +421,7 @@ fn browser_verbs_cannot_grant() {
 /// at a time, so it holds the first job of every space with a waiting verb, and that space's others wait in the core.
 #[test]
 fn browser_global_pending_cap_leaves_owner_and_hooks_served() {
-    let core = spawn_core("bc");
+    let core = home::spawn_serve(&home::short("bc"), &[]);
     let home = core.home.clone();
     let taken = Arc::new(Mutex::new(Vec::<Job>::new()));
     let stop = Arc::new(AtomicBool::new(false));

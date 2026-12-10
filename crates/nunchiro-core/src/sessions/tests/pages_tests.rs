@@ -240,6 +240,7 @@ fn page_ask_is_owner_only() {
 
 #[test]
 fn page_ask_reaches_the_bot_with_the_fenced_reference() {
+    fake_agents();
     let (mut core, launches, [seat, ..]) = family("page-ask-fenced");
     // The page is the bot's; the ask opens (or reuses) the bot's seat as the Bots view's hand-over does.
     let team = crate::team::Team::open(&core.home);

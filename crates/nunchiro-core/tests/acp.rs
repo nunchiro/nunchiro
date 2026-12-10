@@ -1473,6 +1473,26 @@ fn acp_agent_read_screen_returns_last_assistant_reply() {
 }
 
 #[test]
+fn acp_agent_read_screen_replaces_control_characters() {
+    let core = Core::new("acpr9", FAKE);
+    // The agent's reply holds a colour, a clipboard write (OSC 52, ended by BEL), a C1 CSI that clears the screen, a
+    // carriage return and DEL: a terminal that prints the read must get none of them.
+    let id = started(&core);
+    core.prompt(&id, "say-control");
+    wait_completion(&core, &id, 1);
+    let screen = agent_read(&core, None, &id, "screen", 50).unwrap();
+    let control = |c: char| c.is_control() && c != '\n' && c != '\t';
+    assert!(!screen.chars().any(control), "{screen:?}");
+    // Each control character is shown as U+FFFD; the rest of the text stays.
+    assert!(
+        screen.contains(
+            "assistant: red\u{fffd}[31mX\u{fffd}]52;c;aGk=\u{fffd} \u{fffd}2J\u{fffd}fake\u{fffd}\tend"
+        ),
+        "{screen:?}"
+    );
+}
+
+#[test]
 fn acp_agent_read_transcript_returns_feed_events_bounded_by_lines() {
     let core = Core::new("acpr2", FAKE);
     let id = replied(&core, &["one", "two", "three"]);

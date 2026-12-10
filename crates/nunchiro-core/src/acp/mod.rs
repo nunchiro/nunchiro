@@ -757,6 +757,15 @@ impl Acp {
         'rows: for (e, _) in messages {
             let role = e.data["role"].as_str().unwrap_or("assistant");
             let text = format!("{role}: {}", e.data["text"].as_str().unwrap_or_default());
+            // A terminal prints this read: no C0 (but tab and the row split), DEL or C1 character reaches it, so an agent
+            // cannot send escape sequences (a clipboard write, a cleared screen) to whoever reads its chat.
+            let text: String = text
+                .chars()
+                .map(|c| match c.is_control() && c != '\t' && c != '\n' {
+                    true => '\u{fffd}',
+                    false => c,
+                })
+                .collect();
             for row in text.trim_end().lines().rev() {
                 bytes += row.len() + 1;
                 if rows.len() >= lines || bytes > READ_MAX {

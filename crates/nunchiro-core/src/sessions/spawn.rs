@@ -354,33 +354,17 @@ impl Sessions {
                 // `agent send`, a script's) runs a machine-wide `brew upgrade` under every running worker. No seat
                 // shows it; the person updates Codex outside Nunchiro (Orca does the same for its automated starts).
                 cmd.args(["-c", "check_for_update_on_startup=false"]);
-                // A Home Codex seat runs at Accept edits whoever starts it (a restart, failover, schedule or a row
-                // reloaded with no permission too): its own arguments replace any given, and start or approved arguments
-                // that still state a permission are refused (every start path strips them first).
-                let home_permission =
-                    daily_sandbox.map(|_| crate::agent_permission::home_codex_args());
-                if home_permission.is_some() {
-                    let user: Vec<String> = approved.iter().chain(&start.args).cloned().collect();
-                    if crate::agent_permission::codex_capped_stated(&user) {
-                        let why = "a Home Codex seat's arguments still state a permission";
-                        return Err(super::launch::home_refusal(why.into()));
-                    }
-                    cmd.args(["-c", r#"approval_policy="on-request""#]);
-                }
-                cmd.args(home_permission.as_deref().unwrap_or(permission)); // ticket 362: global options, so before `resume`
+                let permission =
+                    codex_permission(daily_sandbox, approved, &start.args, permission)?;
+                cmd.args(&permission); // ticket 362: global options, so before `resume`
                 cmd.args(approved); // ticket 358: the same
                 cmd.args(codex_daily_sandbox_args(daily_sandbox));
                 // V2.5-31: Codex has no plugin folder; the pointer to the guide rides on this launch only (a global option, so before `resume`).
                 // Ticket 276: so do Nunchiro's own MCP servers.
                 // A confined seat's Codex reads the seat's own copy of the config: its servers are the ones named.
                 let seat = daily_sandbox.and_then(|spec| spec.codex_home.as_deref());
-                cmd.args(self.codex_ext_flags(
-                    is_home_locked,
-                    no_mcp,
-                    project,
-                    cwd,
-                    seat.or(config_dir.as_deref()),
-                )?);
+                let ext = seat.or(config_dir.as_deref());
+                cmd.args(self.codex_ext_flags(is_home_locked, no_mcp, project, cwd, ext)?);
                 if let Some(resume) = &start.resume {
                     cmd.args(["resume", resume]);
                 }
@@ -400,7 +384,7 @@ impl Sessions {
                 if let Some((_, folder)) = artifacts.as_ref().filter(|_| {
                     !codex_read_only.unwrap_or_else(|| {
                         crate::codex_sandbox::read_only(
-                            &[permission, approved, &start.args[..]].concat(),
+                            &[&permission[..], approved, &start.args[..]].concat(),
                             cwd,
                             config_dir.as_deref(),
                         )
@@ -1416,6 +1400,31 @@ fn apply_readonly_sandbox(
         let _ = crate::sandbox::wrap_readonly_argv(&spec, cmd.get_argv_mut())?;
     }
     Ok(())
+}
+
+/// A Home Codex seat runs at Accept edits whoever starts it (a restart, failover, schedule or a row reloaded with no
+/// permission too): its own arguments replace any given, and start or approved arguments that still state a permission
+/// are refused (every start path strips them first). Any other Codex start keeps `permission`.
+fn codex_permission(
+    daily_sandbox: Option<&crate::sandbox::DailyLock>,
+    approved: &[String],
+    args: &[String],
+    permission: &[String],
+) -> Result<Vec<String>, String> {
+    if daily_sandbox.is_none() {
+        return Ok(permission.to_vec());
+    }
+    let user: Vec<String> = approved.iter().chain(args).cloned().collect();
+    if crate::agent_permission::codex_capped_stated(&user) {
+        let why = "a Home Codex seat's arguments still state a permission";
+        return Err(super::launch::home_refusal(why.into()));
+    }
+    let mut out = vec![
+        "-c".to_string(),
+        r#"approval_policy="on-request""#.to_string(),
+    ];
+    out.extend(crate::agent_permission::home_codex_args());
+    Ok(out)
 }
 
 /// A confined Codex seat runs on its own Codex home (`DailyLock::codex_home`). The asked Codex and the started one

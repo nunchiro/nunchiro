@@ -295,6 +295,11 @@ function FolderSheet({ core, name, subject = 'widget', onClose, onGranted, t: gi
                 <ul>
                   <li>{m.kind === 'web' ? t('approval.showPage') : t('approval.showOutput')}</li>
                   <li>{t('approval.readProjects')}</li>
+                  {m.kind === 'web' && m.page && (
+                    <li data-field="page">
+                      {t('approval.readsPage')} <span className="mono">{m.page}</span>
+                    </li>
+                  )}
                 </ul>
                 <span className="ps-tag">{t('approval.tagDefaultOn')}</span>
               </div>

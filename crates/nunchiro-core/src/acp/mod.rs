@@ -454,6 +454,8 @@ const EVENT_MAX: usize = 64 * 1024;
 // their chat.
 const FEED_BYTES: usize = 8 * 1024 * 1024;
 const FEED_EVENTS: usize = 50_000;
+/// One `agent read` reply at most, as a JSONL transcript read's (`delivery::TranscriptRead`).
+const READ_MAX: usize = 1024 * 1024;
 /// How long an exited agent's last messages may take to arrive through the reader.
 const EXIT_GRACE: std::time::Duration = std::time::Duration::from_millis(200);
 /// The most the drain of an exited agent may take: a child it left that keeps writing never makes a pass quiet.
@@ -524,6 +526,23 @@ impl Feed {
         }
         let from = after.max(self.dropped);
         Ok(self.page_of(from, from + 200, false))
+    }
+    /// The newest events as JSON lines, oldest first: at most `lines`, and only as many as fit `max_bytes` together.
+    fn tail(&self, lines: usize, max_bytes: usize) -> Vec<String> {
+        let mut bytes = 0;
+        let mut out: Vec<String> = self
+            .events
+            .iter()
+            .rev()
+            .take(lines)
+            .map(|(e, _)| serde_json::to_string(e).unwrap_or_default())
+            .take_while(|line| {
+                bytes += line.len() + 1;
+                bytes <= max_bytes + 1
+            })
+            .collect();
+        out.reverse();
+        out
     }
     /// The 200 events before `before` (default: the newest).
     fn page(&self, before: Option<u64>) -> Result<crate::chat::Page, String> {
@@ -735,6 +754,47 @@ impl Acp {
             Some(after) => self.feed.since(after),
             None => self.feed.page(before),
         }
+    }
+
+    /// `agent read` of this chat, newest last, within `READ_MAX` bytes: the newest `lines` events as JSON lines
+    /// (`transcript`), or the last `lines` rows of its messages as `role: text`, the turn state last (`screen`).
+    pub fn read_tail(&self, lines: usize, screen: bool) -> String {
+        if !screen {
+            return self.feed.tail(lines, READ_MAX).join("\n");
+        }
+        let mut rows = vec![format!(
+            "turn: {}",
+            if self.prompting { "working" } else { "idle" }
+        )];
+        let mut bytes = rows[0].len();
+        let messages = self
+            .feed
+            .events
+            .iter()
+            .rev()
+            .filter(|(e, _)| e.data["kind"] == "message");
+        'rows: for (e, _) in messages {
+            let role = e.data["role"].as_str().unwrap_or("assistant");
+            let text = format!("{role}: {}", e.data["text"].as_str().unwrap_or_default());
+            // A terminal prints this read: no C0 (but tab and the row split), DEL or C1 character reaches it, so an agent
+            // cannot send escape sequences (a clipboard write, a cleared screen) to whoever reads its chat.
+            let text: String = text
+                .chars()
+                .map(|c| match c.is_control() && c != '\t' && c != '\n' {
+                    true => '\u{fffd}',
+                    false => c,
+                })
+                .collect();
+            for row in text.trim_end().lines().rev() {
+                bytes += row.len() + 1;
+                if rows.len() >= lines || bytes > READ_MAX {
+                    break 'rows;
+                }
+                rows.push(row.into());
+            }
+        }
+        rows.reverse();
+        rows.join("\n")
     }
 
     /// Applies what the agent sent since the last pass. `Err` ends the session as failed; `Ok(false)` as exited.

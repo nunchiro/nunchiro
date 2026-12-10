@@ -1,0 +1,537 @@
+use super::apply::{apply_card, stage_card};
+use super::*;
+use crate::api::{Reply, Request};
+use crate::caps::{ReachCeiling, WebReach};
+use crate::grants::Caller;
+use crate::queue::{Answer, OwnerAsk};
+use crate::sessions::Sessions;
+use crate::team::Team;
+use std::collections::BTreeMap;
+use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
+
+pub(super) fn scratch_dir(tag: &str) -> PathBuf {
+    let n = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "nunchiro-tpl-test-{}-{}-{n}",
+        std::process::id(),
+        tag
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+pub(super) fn minimal_manifest(extra: &str) -> String {
+    format!(
+        r#"[bot]
+key = "sample-bot"
+group = "daily"
+name = "Sample Bot"
+job = "Summarize daily notes clearly."
+description = "Keeps daily notes crisp and readable."
+{extra}
+"#
+    )
+}
+
+pub(super) fn minimal_bundle(
+    manifest: String,
+    soul: String,
+    skills: BTreeMap<String, String>,
+) -> Bundle {
+    let mut files = BTreeMap::new();
+    files.insert("bot.toml".into(), manifest.into_bytes());
+    files.insert("soul.md".into(), soul.into_bytes());
+    for (name, body) in skills {
+        files.insert(format!("skills/{name}/SKILL.md"), body.into_bytes());
+    }
+    Bundle { files }
+}
+
+pub(super) fn write_bundle_dir(dir: &Path, manifest: &str, soul: &str) {
+    fs::create_dir_all(dir).unwrap();
+    fs::write(dir.join("bot.toml"), manifest).unwrap();
+    fs::write(dir.join("soul.md"), soul).unwrap();
+}
+
+#[test]
+fn all_shipped_templates_pass_check() {
+    let keys = catalog::keys();
+    assert_eq!(keys.len(), 8);
+    let list = catalog::list_info();
+    assert_eq!(list.len(), 8);
+    for key in keys {
+        let bundle = catalog::get(key).unwrap_or_else(|| panic!("missing catalog key {key}"));
+        let checked = check_bundle(&bundle, ReachCeiling::home(), true)
+            .unwrap_or_else(|e| panic!("shipped template {key} failed check: {e}"));
+        assert_eq!(checked.manifest.bot.key, *key);
+        assert_eq!(checked.hash.len(), 64);
+        assert!(!checked.details.soul.is_empty());
+        assert!(checked.parts.iter().any(|p| p.id == "bot" && p.checked));
+        for part in &checked.parts {
+            if matches!(
+                part.kind,
+                InstallPartKind::Routine | InstallPartKind::Trigger
+            ) {
+                assert!(
+                    !part.checked,
+                    "{key} part {} must default unchecked",
+                    part.id
+                );
+            }
+        }
+        if *key == *"nightly-audit" {
+            let routine = checked
+                .parts
+                .iter()
+                .find(|p| p.id == "routine:0")
+                .expect("nightly-audit routine:0");
+            let cmd = routine
+                .precheck
+                .as_deref()
+                .expect("nightly-audit routine must surface verbatim precheck");
+            assert_eq!(cmd, cmd.trim());
+            assert!(cmd.contains("git log"));
+            assert!(crate::schedule::check_precheck(cmd).is_ok());
+        }
+    }
+}
+
+#[test]
+fn deterministic_bundle_hash_matches_across_loads() {
+    let a = catalog::get("morning-chief").unwrap();
+    let b = catalog::get("morning-chief").unwrap();
+    assert_eq!(hash_bundle(&a), hash_bundle(&b));
+    let dir = scratch_dir("hash-dir");
+    for (rel, body) in &a.files {
+        let path = dir.join(rel);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(path, body).unwrap();
+    }
+    let from_dir = Bundle::from_dir(&dir).unwrap();
+    assert_eq!(hash_bundle(&a), hash_bundle(&from_dir));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn template_cannot_exceed_place_reach() {
+    let private_named = minimal_manifest(
+        r#"
+[bot.reach]
+private = true
+web = "named"
+hands = false
+"#,
+    );
+    let bundle = minimal_bundle(
+        private_named,
+        "# Sample\nBe concise.\n".into(),
+        BTreeMap::new(),
+    );
+    let err = check(&bundle, ReachCeiling::default()).unwrap_err();
+    assert!(err.contains("reach refused"), "unexpected err: {err}");
+
+    let allowed_home = check(&bundle, ReachCeiling::home()).unwrap();
+    assert!(allowed_home.reach.private);
+    assert!(matches!(allowed_home.reach.web, WebReach::Named(_)));
+    assert!(!allowed_home.reach.hands);
+
+    let with_hands = minimal_manifest(
+        r#"
+[bot.reach]
+private = false
+web = "none"
+hands = true
+"#,
+    );
+    let err = check(
+        &minimal_bundle(with_hands, "# Sample\n".into(), BTreeMap::new()),
+        ReachCeiling::home(),
+    )
+    .unwrap_err();
+    assert!(err.contains("reach refused"), "unexpected err: {err}");
+
+    let trifecta = minimal_manifest(
+        r#"
+[bot.reach]
+private = true
+web = "sealed"
+hands = false
+"#,
+    );
+    let err = check(
+        &minimal_bundle(trifecta, "# Sample\n".into(), BTreeMap::new()),
+        ReachCeiling::home(),
+    )
+    .unwrap_err();
+    assert!(err.contains("reach refused"), "unexpected err: {err}");
+}
+
+#[test]
+fn template_with_hook_or_mcp_is_refused() {
+    let with_hooks = minimal_manifest(
+        r#"
+[hooks]
+pre_tool_use = "echo nope"
+"#,
+    );
+    let err = check(
+        &minimal_bundle(with_hooks, "# Soul\n".into(), BTreeMap::new()),
+        ReachCeiling::home(),
+    )
+    .unwrap_err();
+    assert!(
+        err.contains("cannot declare hooks"),
+        "unexpected err: {err}"
+    );
+
+    let with_mcp = minimal_manifest(
+        r#"
+[mcp]
+server = "npx evil"
+"#,
+    );
+    let err = check(
+        &minimal_bundle(with_mcp, "# Soul\n".into(), BTreeMap::new()),
+        ReachCeiling::home(),
+    )
+    .unwrap_err();
+    assert!(err.contains("cannot declare mcp"), "unexpected err: {err}");
+
+    let dir = scratch_dir("mcp-file");
+    write_bundle_dir(&dir, &minimal_manifest(""), "# Soul\n");
+    fs::write(dir.join("mcp.json"), "{}").unwrap();
+    let err = Bundle::from_dir(&dir).unwrap_err();
+    assert!(err.contains("MCP"), "unexpected err: {err}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn executable_or_script_in_template_dir_is_refused() {
+    let dir = scratch_dir("script-file");
+    write_bundle_dir(&dir, &minimal_manifest(""), "# Soul\n");
+    fs::write(dir.join("install.sh"), "#!/bin/sh\necho hi\n").unwrap();
+    assert!(Bundle::from_dir(&dir).is_err());
+    let _ = fs::remove_dir_all(&dir);
+
+    let dir2 = scratch_dir("exec-soul");
+    write_bundle_dir(&dir2, &minimal_manifest(""), "# Soul\n");
+    fs::set_permissions(dir2.join("soul.md"), fs::Permissions::from_mode(0o755)).unwrap();
+    let err = Bundle::from_dir(&dir2).unwrap_err();
+    assert!(err.contains("executable"), "unexpected err: {err}");
+    let _ = fs::remove_dir_all(&dir2);
+}
+
+#[test]
+fn symlink_in_template_dir_is_refused() {
+    let dir = scratch_dir("symlink");
+    let target = scratch_dir("symlink-outside");
+    fs::write(target.join("secret.md"), "secret").unwrap();
+    fs::write(dir.join("bot.toml"), minimal_manifest("")).unwrap();
+    symlink(target.join("secret.md"), dir.join("soul.md")).unwrap();
+    let err = Bundle::from_dir(&dir).unwrap_err();
+    assert!(err.contains("symlink"), "unexpected err: {err}");
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&target);
+}
+
+#[test]
+fn soul_over_16kib_is_refused() {
+    let over = "a".repeat(SOUL_MAX + 1);
+    let bundle = minimal_bundle(minimal_manifest(""), over, BTreeMap::new());
+    let err = check(&bundle, ReachCeiling::home()).unwrap_err();
+    assert!(err.contains("16 KiB"), "unexpected err: {err}");
+}
+
+#[test]
+fn hidden_and_bidi_chars_are_refused() {
+    let soul_with_bidi = "Safe heading\nHidden \u{202E}rtl override\n".to_string();
+    let bundle = minimal_bundle(minimal_manifest(""), soul_with_bidi, BTreeMap::new());
+    let err = check(&bundle, ReachCeiling::home()).unwrap_err();
+    assert!(err.contains("hidden"), "unexpected err: {err}");
+}
+
+#[test]
+fn install_writes_nothing_before_yes() {
+    let home = scratch_dir("zero-writes");
+    let mut sessions = Sessions::open(&home).unwrap();
+    let staged = stage_card(
+        &mut sessions,
+        Some("morning-chief".into()),
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(!staged.installed);
+    assert!(staged.bot_id.is_none());
+    assert!(!home.join("bots.json").exists());
+    assert!(!home.join("team.json").exists());
+    assert!(!home.join("schedules.json").exists());
+    assert!(!home.join("triggers.json").exists());
+    assert!(!home.join("skills").exists());
+    assert!(!home.join("team").exists());
+
+    let reply = sessions
+        .handle(Request::Answer {
+            item: staged.item_id.clone(),
+            answer: Answer::Deny,
+            confirmed: false,
+        })
+        .unwrap();
+    assert!(matches!(reply, Reply::Ack));
+    assert!(sessions.queue.owner_decision(&staged.item_id).is_none());
+    assert!(!home.join("bots.json").exists());
+    assert!(!home.join("schedules.json").exists());
+    assert!(!home.join("skills").exists());
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn unchecked_part_is_not_installed() {
+    let home = scratch_dir("unchecked-part");
+    let mut sessions = Sessions::open(&home).unwrap();
+    let staged = stage_card(
+        &mut sessions,
+        Some("morning-chief".into()),
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+
+    let applied = apply_card(&mut sessions, &staged.item_id, Some(&["bot".into()])).unwrap();
+    assert!(applied.installed);
+    let bot_id = applied.bot_id.expect("bot should be installed");
+    let team = Team::open(&home);
+    assert!(team.list().unwrap().iter().any(|t| t.id == bot_id));
+    assert!(
+        !home
+            .join(format!("team/{bot_id}/skills/brief-style/SKILL.md"))
+            .exists()
+    );
+    assert!(!home.join("skills/brief-style/SKILL.md").exists());
+    assert!(sessions.schedules.shown().unwrap().is_empty());
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn routines_install_switched_off() {
+    let home = scratch_dir("routines-off");
+    let mut sessions = Sessions::open(&home).unwrap();
+    let staged = stage_card(
+        &mut sessions,
+        Some("morning-chief".into()),
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+
+    let applied = apply_card(
+        &mut sessions,
+        &staged.item_id,
+        Some(&["bot".into(), "skill:brief-style".into(), "routine:0".into()]),
+    )
+    .unwrap();
+    assert!(applied.installed);
+    let bot_id = applied.bot_id.expect("bot id");
+    assert!(
+        home.join(format!("team/{bot_id}/skills/brief-style/SKILL.md"))
+            .exists()
+    );
+    assert!(!home.join("skills/brief-style/SKILL.md").exists());
+    assert!(home.join(format!("team/{bot_id}/reach.json")).exists());
+    let scheds = sessions.schedules.list().unwrap();
+    assert_eq!(scheds.len(), 1);
+    assert!(
+        scheds[0].paused,
+        "installed routine must always start paused (switched off)"
+    );
+    assert_eq!(scheds[0].run.label, "Morning");
+    assert_eq!(scheds[0].run.teammate.as_deref(), Some(bot_id.as_str()));
+    assert!(
+        scheds[0]
+            .run
+            .task
+            .as_deref()
+            .is_some_and(|t| t.contains("morning brief"))
+    );
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn apply_refuses_hash_mismatch_after_bundle_tamper() {
+    let home = scratch_dir("hash-tamper");
+    let tpl_dir = scratch_dir("hash-tamper-tpl");
+    write_bundle_dir(&tpl_dir, &minimal_manifest(""), "# Original soul\n");
+    let mut sessions = Sessions::open(&home).unwrap();
+    let staged = stage_card(
+        &mut sessions,
+        Some(tpl_dir.to_string_lossy().into_owned()),
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+
+    fs::write(tpl_dir.join("soul.md"), "# Tampered soul\n").unwrap();
+    let err = apply_card(&mut sessions, &staged.item_id, Some(&["bot".into()])).unwrap_err();
+    assert!(
+        err.contains("changed after this card"),
+        "unexpected err: {err}"
+    );
+    assert!(Team::open(&home).list().unwrap().is_empty());
+    let _ = fs::remove_dir_all(&home);
+    let _ = fs::remove_dir_all(&tpl_dir);
+}
+
+#[test]
+fn install_card_is_card_only_mac_only_and_session_cannot_answer() {
+    let home = scratch_dir("card-only");
+    let mut sessions = Sessions::open(&home).unwrap();
+    let staged = stage_card(&mut sessions, Some("researcher".into()), None, None, None).unwrap();
+
+    let card = sessions.queue.owner_decision(&staged.item_id).unwrap();
+    assert!(matches!(card.owner, Some(OwnerAsk::Install { .. })));
+    assert!(!card.owner.as_ref().unwrap().yes_off_card());
+
+    let err = sessions
+        .handle(Request::Answer {
+            item: staged.item_id.clone(),
+            answer: Answer::AllowOnce,
+            confirmed: false,
+        })
+        .unwrap_err();
+    assert!(err.contains("card in Decisions"), "unexpected err: {err}");
+
+    let err = sessions
+        .handle(Request::BotTemplateInstall {
+            target: None,
+            place: None,
+            item: Some(staged.item_id.clone()),
+            parts: Some(vec!["bot".into()]),
+            confirmed: false,
+            import: false,
+            review_all: false,
+        })
+        .unwrap_err();
+    assert!(err.contains("card in Decisions"), "unexpected err: {err}");
+
+    let caller = Caller {
+        id: "sess-1".into(),
+        project: home.clone(),
+    };
+    let err = sessions
+        .check_agent(
+            &caller,
+            &Request::BotTemplateInstall {
+                target: Some("researcher".into()),
+                place: None,
+                item: Some(staged.item_id.clone()),
+                parts: Some(vec!["bot".into()]),
+                confirmed: true,
+                import: false,
+                review_all: false,
+            },
+        )
+        .unwrap_err();
+    assert!(
+        err.contains("operation not granted"),
+        "unexpected err: {err}"
+    );
+    assert!(
+        sessions
+            .check_agent(
+                &caller,
+                &Request::Answer {
+                    item: staged.item_id.clone(),
+                    answer: Answer::AllowOnce,
+                    confirmed: true,
+                },
+            )
+            .is_err()
+    );
+    assert!(Team::open(&home).list().unwrap().is_empty());
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn designer_draft_goes_through_template_check() {
+    let guide_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../nunchiro/guides/team/designer.md");
+    let guide = fs::read_to_string(&guide_path)
+        .unwrap_or_else(|e| panic!("designer guide missing at {}: {e}", guide_path.display()));
+    assert!(guide.contains("nunchiro bot install"));
+
+    let home = scratch_dir("designer-home");
+    let project = scratch_dir("designer-proj");
+    let draft = project.join("draft-bot");
+    let manifest = r#"[bot]
+key = "changelog-helper"
+group = "coding"
+name = "Changelog Helper"
+job = "Summarize merged changes into short release bullet points."
+seat = "none"
+level = "standard"
+soul = "soul.md"
+reach = { private = false, web = "none", hands = false }
+"#;
+    write_bundle_dir(
+        &draft,
+        manifest,
+        "Summarize merged pull requests in three crisp bullets.\n",
+    );
+
+    let bundle = Bundle::from_dir(&draft).unwrap();
+    let checked = check(&bundle, ReachCeiling::default()).unwrap();
+    assert_eq!(checked.manifest.bot.seat, SeatHint::None);
+    assert!(!checked.reach.private);
+    assert_eq!(checked.reach.web, WebReach::None);
+    assert!(!checked.reach.hands);
+
+    let mut sessions = Sessions::open(&home).unwrap();
+    let staged = stage_card(
+        &mut sessions,
+        Some(draft.to_string_lossy().into_owned()),
+        Some(project.clone()),
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(!staged.installed);
+    assert!(Team::open(&home).list().unwrap().is_empty());
+
+    // Adding a hook or script file into the draft folder is refused.
+    fs::create_dir_all(draft.join("hooks")).unwrap();
+    fs::write(draft.join("hooks/pre.sh"), "#!/bin/sh\necho nope\n").unwrap();
+    let err = Bundle::from_dir(&draft).unwrap_err();
+    assert!(err.contains("hook"), "unexpected err: {err}");
+
+    // Requesting wider reach than the project place allows is refused.
+    let wide = project.join("wide-draft");
+    let wide_manifest = manifest.replace(
+        "reach = { private = false, web = \"none\", hands = false }",
+        "reach = { private = true, web = \"named\", hands = false }",
+    );
+    write_bundle_dir(&wide, &wide_manifest, "Keep summaries short.\n");
+    let err = stage_card(
+        &mut sessions,
+        Some(wide.to_string_lossy().into_owned()),
+        Some(project.clone()),
+        None,
+        None,
+    )
+    .unwrap_err();
+    assert!(err.contains("reach refused"), "unexpected err: {err}");
+
+    let _ = fs::remove_dir_all(&home);
+    let _ = fs::remove_dir_all(&project);
+}

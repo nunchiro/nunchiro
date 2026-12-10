@@ -246,29 +246,26 @@ pub(super) fn answer(
             }),
             // Ticket 396: as the owner socket's answer, it waits for a resize redraw off the registry lock.
             request @ Request::Answer { .. } => {
-                let reply = Sessions::past_busy_worktree(registry, |sessions| {
-                    if stopping.load(Ordering::SeqCst) {
-                        return Err("core is stopping".into());
-                    }
-                    sessions.handle(request.clone())
-                })
-                .map(|(_, reply)| reply);
-                crate::team::wake_goals(registry); // Home view change 4, as the owner socket's answer
-                reply
+                crate::templates::dispatch::answer_owner_off_lock(registry, stopping, request)
             }
             // v1b-20: the window holds the owner token; the act locks the registry itself.
             request @ Request::WidgetAct { .. } => {
                 crate::widgets::act::handle(home, registry, None, request)
+            }
+            request if crate::pages::dispatch::is_page(&request) => {
+                crate::pages::dispatch::run(registry, home, None, request)
+            }
+            request @ (Request::BotTemplates
+            | Request::BotTemplateInstall { .. }
+            | Request::BotExport { .. }) => {
+                crate::templates::dispatch::dispatch_off_lock(registry, None, request)
             }
             request => {
                 let sessions = registry
                     .lock()
                     .map_err(|_| "session registry unavailable")?;
                 // v1b-19: the window holds the owner token; runs happen after the lock is released.
-                if matches!(
-                    request,
-                    Request::WidgetList | Request::WidgetRun { .. } | Request::WidgetPage { .. } // v1b-22
-                ) {
+                if crate::widgets::routed(&request) {
                     return crate::widgets::handle(home, sessions, request);
                 }
                 let (mut sessions, request) =

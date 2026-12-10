@@ -155,6 +155,27 @@ test('permission_sheet_shows_read_list_and_home_warning', async ({ app, core }, 
   await app.screenshot({ path: path.join(REPO, `.scratch/shots/permission-read-home-${info.project.name}.png`) });
 });
 
+// The page a web widget reads (`page` in widget.toml) shows in its Read row, before and after a change.
+test('a web widget shows the page it reads, and a changed sheet shows the new page', async ({ app, core }) => {
+  const web = (name: string, page?: string) => {
+    const dir = path.join(core.home, 'widgets', name);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'widget.toml'), `version = 1\nkind = "web"\nentry = "index.html"\n${page ? `page = "${page}"\n` : ''}`);
+    fs.writeFileSync(path.join(dir, 'index.html'), '<!doctype html><p>w</p>');
+  };
+  web('bound', 'today');
+  web('plain');
+  await openSheet(app, core, 'bound');
+  await expect(app.locator('[data-field="page"]')).toHaveText('Reads page: today');
+  await openSheet(app, core, 'plain');
+  await expect(app.locator('[data-field="page"]')).toHaveCount(0);
+  core.run(['widget', 'allow', 'bound', '--read']);
+  web('bound', 'spend');
+  await openSheet(app, core, 'bound');
+  await expect(app.getByRole('status').filter({ hasText: 'Changed since you allowed it' })).toBeVisible();
+  await expect(app.locator('[data-field="page"]')).toHaveText('Reads page: spend');
+});
+
 // v1b-34 (needs 52, WCDN = A): a web widget naming a script CDN host cannot get act, and the sheet says why.
 test('a web widget naming a CDN script host shows why act is refused', async ({ app, core }, info) => {
   const dir = path.join(core.home, 'widgets', 'cdn');

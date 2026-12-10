@@ -107,6 +107,26 @@ fn out_ok(o: &Output) {
     assert!(o.status.success(), "{}", text(&o.stderr));
 }
 
+// The page a web widget reads is part of what the owner allows, so the line names it.
+#[test]
+fn widget_allow_names_the_page_a_web_widget_reads() {
+    let h = Home::new();
+    let dir = h.0.join("widgets/bound");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("widget.toml"),
+        "version = 1\nkind = \"web\"\nentry = \"index.html\"\npage = \"today\"\n",
+    )
+    .unwrap();
+    fs::write(dir.join("index.html"), "<p>w</p>").unwrap();
+    let out = h.cli(&["widget", "allow", "bound", "--read"]);
+    out_ok(&out);
+    assert_eq!(
+        text(&out.stdout).trim(),
+        "allowed read for bound (index.html; network: none; page: today)"
+    );
+}
+
 #[test]
 fn widget_act_is_a_separate_flag_and_unknown_widgets_fail() {
     let h = Home::new();

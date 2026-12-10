@@ -330,3 +330,201 @@ for line in sys.stdin:
     );
     assert_eq!(queued[0].text, "Allow: npm publish --dry-run — npm publish");
 }
+
+/// Runs a fake ACP agent that sends each `(id, params)` permission ask once its session opens, with permission
+/// answers `on` or off. Returns the agent's logged replies by ask id and the session's queued cards once
+/// `replies` replies and `cards` cards arrived (or after 10 s).
+fn run_asks(
+    asks: &[(&str, Value)],
+    on: bool,
+    replies: usize,
+    cards: usize,
+) -> (BTreeMap<String, Value>, Vec<crate::queue::Decision>) {
+    let dir = TempDirGuard(std::env::temp_dir().join(format!(
+        "nunchiro-acp-edit-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    )));
+    let home = dir.0.join("home");
+    let project = dir.0.join("project");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&project).unwrap();
+    let log = dir.0.join("replies.jsonl");
+    let asks_file = dir.0.join("asks.json");
+    fs::write(
+        &asks_file,
+        Value::from(
+            asks.iter()
+                .map(|(id, p)| json!([id, p]))
+                .collect::<Vec<_>>(),
+        )
+        .to_string(),
+    )
+    .unwrap();
+    let agent = dir.0.join("fake_acp.py");
+    let script = r#"#!/usr/bin/env python3
+import json, sys
+log_path, asks_path = sys.argv[1], sys.argv[2]
+sid = "s-test-1"
+asks = json.load(open(asks_path))
+ids = {a[0] for a in asks}
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+for line in sys.stdin:
+    msg = json.loads(line)
+    m = msg.get("method")
+    if m == "initialize":
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": {"protocolVersion": 1, "agentCapabilities": {}}})
+    elif m == "session/new":
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": {"sessionId": sid}})
+        for rid, params in asks:
+            params["sessionId"] = sid
+            send({"jsonrpc": "2.0", "id": rid, "method": "session/request_permission", "params": params})
+    elif msg.get("id") in ids:
+        with open(log_path, "a") as f:
+            f.write(json.dumps(msg) + "\n")
+"#;
+    fs::write(&agent, script).unwrap();
+    let mut perms = fs::metadata(&agent).unwrap().permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&agent, perms).unwrap();
+    fs::write(
+        home.join("agents.toml"),
+        format!(
+            "[[agent]]\nname = \"fake_acp\"\ndisplay = \"Fake ACP\"\ncommand = \"/usr/bin/python3\"\nargs = [{:?}, {:?}, {:?}]\n",
+            agent.display().to_string(),
+            log.display().to_string(),
+            asks_file.display().to_string()
+        ),
+    )
+    .unwrap();
+    let view = crate::approval::agent_status(&home, "fake_acp").unwrap();
+    crate::approval::grant_agent(&home, "fake_acp", &view.hash).unwrap();
+    let mut core = crate::sessions::Sessions::open(&home).unwrap();
+    core.handle(crate::api::Request::PermissionAnswers {
+        project: project.clone(),
+        on,
+    })
+    .unwrap();
+    let start = crate::api::StartSession {
+        kind: crate::api::AgentKind::Acp,
+        project: project.clone(),
+        worktree: false,
+        label: "Fake".into(),
+        args: vec!["fake_acp".into()],
+        model: None,
+        effort: None,
+        resume: None,
+        account: None,
+    };
+    let launch = core.launch(start).owner_start().prepare().unwrap();
+    let sess = core.start(&launch).unwrap();
+    let started = Instant::now();
+    let mut got: BTreeMap<String, Value> = BTreeMap::new();
+    let mut queued = Vec::new();
+    while started.elapsed() < Duration::from_secs(10) {
+        if let Ok(crate::api::Reply::Snapshot { sessions, .. }) =
+            core.handle(crate::api::Request::List)
+        {
+            queued = sessions
+                .into_iter()
+                .find(|s| s.id == sess.id)
+                .map(|s| s.pending)
+                .unwrap_or_default();
+        }
+        if let Ok(text) = fs::read_to_string(&log) {
+            for line in text.lines() {
+                if let Ok(v) = serde_json::from_str::<Value>(line)
+                    && let Some(id) = v["id"].as_str()
+                {
+                    got.insert(id.to_string(), v);
+                }
+            }
+        }
+        if got.len() >= replies && queued.len() >= cards {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = core.close(&sess.id, true, true);
+    (got, queued)
+}
+
+/// A whole-file edit ask for a file of about 30 KB: the diff holds the old and new text and `rawInput` a third copy.
+fn whole_file_edit_ask(raw_extra: Value, content_bytes: usize) -> Value {
+    let line = "a line of the edited file\n";
+    let old = line.repeat(30_000 / line.len());
+    let new = line.to_uppercase().repeat(content_bytes / line.len());
+    let mut raw = json!({"file_path": "src/big.txt", "content": new});
+    if let (Some(raw), Some(extra)) = (raw.as_object_mut(), raw_extra.as_object()) {
+        raw.extend(extra.clone());
+    }
+    json!({
+        "toolCall": {
+            "toolCallId": "e1", "title": "Edit src/big.txt", "kind": "edit", "rawInput": raw,
+            "content": [{"type": "diff", "path": "src/big.txt", "oldText": old, "newText": new}]
+        },
+        "options": [
+            {"optionId": "allow-1", "name": "Allow", "kind": "allow_once"},
+            {"optionId": "deny-1", "name": "Deny", "kind": "reject_once"}
+        ]
+    })
+}
+
+fn chosen(replies: &BTreeMap<String, Value>, id: &str) -> Option<String> {
+    replies
+        .get(id)
+        .and_then(|v| v["result"]["outcome"]["optionId"].as_str())
+        .map(str::to_string)
+}
+
+#[test]
+fn large_whole_file_edit_ask_auto_allows_when_answers_on() {
+    let ask = whole_file_edit_ask(json!({}), 30_000);
+    let (replies, queued) = run_asks(&[("r-edit", ask)], true, 1, 0);
+    assert_eq!(
+        chosen(&replies, "r-edit").as_deref(),
+        Some("allow-1"),
+        "{replies:?}"
+    );
+    assert!(queued.is_empty(), "{queued:?}");
+}
+
+#[test]
+fn large_whole_file_edit_ask_queues_card_when_answers_off() {
+    let ask = whole_file_edit_ask(json!({}), 30_000);
+    let (replies, queued) = run_asks(&[("r-edit", ask)], false, 0, 1);
+    assert!(replies.is_empty(), "must wait for the owner: {replies:?}");
+    assert_eq!(queued.len(), 1, "{queued:?}");
+    assert_eq!(queued[0].text, "Allow: Edit src/big.txt");
+}
+
+#[test]
+fn large_edit_ask_with_outward_raw_input_still_needs_card() {
+    let ask = whole_file_edit_ask(json!({"command": "npm publish"}), 30_000);
+    let (replies, queued) = run_asks(&[("r-edit", ask)], true, 0, 1);
+    assert!(
+        replies.is_empty(),
+        "an outward command must not auto-allow: {replies:?}"
+    );
+    assert_eq!(queued.len(), 1, "{queued:?}");
+    assert_eq!(queued[0].text, "Allow: Edit src/big.txt — npm publish");
+}
+
+#[test]
+fn edit_ask_over_queued_max_after_projection_still_refused() {
+    let ask = whole_file_edit_ask(json!({}), 70_000);
+    let (replies, queued) = run_asks(&[("r-edit", ask)], true, 1, 0);
+    assert_eq!(
+        replies
+            .get("r-edit")
+            .and_then(|v| v["error"]["message"].as_str()),
+        Some(TOO_LONG),
+        "{replies:?}"
+    );
+    assert!(queued.is_empty(), "{queued:?}");
+}

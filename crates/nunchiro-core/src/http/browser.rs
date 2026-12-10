@@ -732,7 +732,7 @@ pub(crate) fn request_allowed(request: &Request) -> bool {
         | WidgetList
         | WidgetRun { .. }
         | WidgetAct { .. }
-        | WidgetPage { .. }
+        | WidgetPage { .. } | WidgetPageData { .. }
         | Plugin { .. }
         | Trigger { .. }
         | SwitchModel { .. }
@@ -745,12 +745,12 @@ pub(crate) fn request_allowed(request: &Request) -> bool {
         | ScheduleAdd { .. }
         | ScheduleRemove { .. }
         | ScheduleRunNow { .. } // ticket 993
-        | SchedulePause { .. } | SchedulePrecheck { .. } // ORCH-2 U4: the precheck too
+        | SchedulePause { .. } | SchedulePrecheck { .. } | Routine { .. }
         | SchedulePropose { .. } | ScheduleChange { .. }
         | SkillPropose { .. } | SkillUndo { .. } // managed skills stay local, owner-only undo
         | BotOffer { .. } | BotFaceSet { .. } | BotFaceClear { .. } | BotFaceUpload { .. } | BotFaceGet { .. } | BotFacePropose { .. } // Mac window or bot seat only
-        | TriggerPropose { .. } | BotMemory { .. } // a lead/bot seat only
-        | OutboxStage { .. } | OutboxSpend { .. } // ticket 1002
+        | TriggerPropose { .. } | BotMemory { .. } | PageList | PageGet { .. } | PagePut { .. } | PageAsk { .. } // a lead/bot seat or the Mac window only
+        | OutboxStage { .. } | OutboxSpend { .. } | BotTemplates | BotTemplateInstall { .. } | BotExport { .. }
         | SessionTidy { .. } => false, // ticket 1113: local lead CLI only
         AgentFailover { .. } | FolderOffer { .. } | FolderRemove { .. } | MacRunNow { .. } | GitCommit { .. } | CommitDraft { .. } | MachineSet { .. } | MachineMetaSet { .. } | MachineList | MachineStart { .. } | Admit { .. } | MachineSettings { .. } | WindowAnswer { .. } => false, // the app's window only; machine_start/window_answer: this core's
     }

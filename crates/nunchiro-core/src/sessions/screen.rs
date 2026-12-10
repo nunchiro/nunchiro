@@ -238,6 +238,8 @@ pub(super) fn holds_paste(row: &str, paste: &str) -> bool {
                     && lines > 0
                     && count
                         .strip_suffix(" lines")
+                        // Claude writes one newline as "+1 line" (singular).
+                        .or_else(|| (count == "1 line").then_some("1"))
                         .is_some_and(|c| digits(c) && c.parse() == Ok(lines))
             }
         };

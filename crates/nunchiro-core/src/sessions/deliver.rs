@@ -1097,7 +1097,9 @@ impl Sessions {
             return Some("later");
         }
         let other = sender != "user";
-        // Words another send typed and nobody submitted (an agent's text without Enter) are in the box too.
+        // Words another send typed and nobody submitted (an agent's text without Enter) are in the box too. The core's
+        // own line left after a dropped Enter (`left_typed`) is not: held here, it never reached the clear and repaste
+        // guard and blocked the seat for good. Any key the owner types ends `left_typed`.
         let unsent = other
             && self.entries.get(id).is_some_and(|e| {
                 e.acp.is_none()
@@ -1105,7 +1107,8 @@ impl Sessions {
                     && e.input.pending()
                     && !e.input.edited()
             })
-            && !self.pending_enter.contains_key(id);
+            && !self.pending_enter.contains_key(id)
+            && !self.left_typed.contains(id);
         if !content.trim().is_empty() && (self.owner_text(id) || submit && unsent) {
             return Some("terminal_text");
         }

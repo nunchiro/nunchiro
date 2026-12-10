@@ -731,6 +731,10 @@ impl Sessions {
         if send.submit && !send.content.is_empty() {
             self.clear_box_first(id)?;
             self.copy_gone(id); // Ticket 1094 r5: pasted over, an Enter now sends this paste as well
+        } else if !send.content.is_empty() {
+            // Words typed without Enter join the core's dropped copy: the box is no longer only the core's own, so a
+            // later send waits for them (`gap_hold`) and never clears them.
+            self.left_typed.remove(id);
         }
         let mut bytes = send.content.as_bytes().to_vec();
         for key in &send.keys {

@@ -1,0 +1,20 @@
+[bot]
+key = "receipts-clerk"
+group = "daily"
+name = "Receipts Clerk"
+job = "Reads incoming receipt emails and summarizes spending cleanly without ever sending messages."
+description = "Private daily clerk that tracks receipts into a structured spend summary."
+seat = "none"
+level = "light"
+soul = "soul.md"
+reach = { private = true, web = "none", hands = false }
+
+[[routine]]
+label = "Daily receipts summary"
+when = "daily 20:00"
+mode = "alongside"
+page = "spend"
+task = "Read new receipt messages from today and summarize merchant, date, and amount. Never send mail or browse external links."
+
+[needs]
+bridges = ["mail_read"]

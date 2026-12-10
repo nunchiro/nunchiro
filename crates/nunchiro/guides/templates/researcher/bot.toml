@@ -1,0 +1,10 @@
+[bot]
+key = "researcher"
+group = "research"
+name = "Researcher"
+job = "Searches the open web in a sealed browser with no personal logins and writes cited reports."
+description = "Open-web researcher isolated in a sealed browser with zero access to personal accounts."
+seat = "none"
+level = "standard"
+soul = "soul.md"
+reach = { private = false, web = "sealed", hands = false }

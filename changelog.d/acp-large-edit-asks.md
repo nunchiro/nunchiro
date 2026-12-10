@@ -1,0 +1,1 @@
+- Nunchiro no longer refuses an ACP agent's request to edit a file of about 20 to 60 KB as too long. Larger requests are still refused as before.

@@ -1,0 +1,1 @@
+- Bots can keep built-in pages (brief, loops, spend, list, report, fleet): open one from the bot's detail in the Bots view, see what changed since the last update, and ask the bot about it from the page's prompt bar. Numbers on a brief or loops page are counted by Nunchiro, never by the bot.

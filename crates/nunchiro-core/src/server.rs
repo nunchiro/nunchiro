@@ -582,7 +582,7 @@ pub(crate) fn remote_from_owner(
             | Request::WidgetList // v1b-19
             | Request::WidgetRun { .. } // v1b-19
             | Request::WidgetAct { .. } // v1b-20
-            | Request::WidgetPage { .. } // v1b-22
+            | Request::WidgetPage { .. } | Request::WidgetPageData { .. } // v1b-22
             | Request::Plugin { .. } // this Mac's plugins, the owner's alone
             | Request::ImagePut { .. } // v1b-05
             | Request::AccountList // v2-2a
@@ -636,15 +636,15 @@ pub(crate) fn remote_from_owner(
             | Request::CloseUndo { .. } // V2-6d
             | Request::CloseIdle { .. } // ticket 1130: the window's restart for a new MCP server
             | Request::ScheduleList // V2.5-11: a timer that starts agent work stays local
-            | Request::ScheduleAdd { .. }
-            | Request::ScheduleRemove { .. }
+            | Request::ScheduleAdd { .. } | Request::ScheduleRemove { .. }
             | Request::ScheduleRunNow { .. } // ticket 993
             | Request::SchedulePause { .. }
             | Request::SchedulePrecheck { .. } // ORCH-2 U4
+            | Request::Routine { .. }
             | Request::SchedulePropose { .. } | Request::ScheduleChange { .. } // schedules stay local
             | Request::SkillPropose { .. } | Request::SkillUndo { .. } // managed skills stay local
-            | Request::BotOffer { .. } | Request::BotFaceSet { .. } | Request::BotFaceClear { .. } | Request::BotFaceUpload { .. } | Request::BotFaceGet { .. } | Request::BotFacePropose { .. } | Request::TriggerPropose { .. } // made on this Mac
-            | Request::BotMemory { .. } // a bot's memory is this Mac's
+            | Request::BotOffer { .. } | Request::BotFaceSet { .. } | Request::BotFaceClear { .. } | Request::BotFaceUpload { .. } | Request::BotFaceGet { .. } | Request::BotFacePropose { .. } | Request::BotTemplates | Request::BotTemplateInstall { .. } | Request::BotExport { .. } | Request::TriggerPropose { .. } // made on this Mac
+            | Request::BotMemory { .. } | Request::PageList | Request::PageGet { .. } | Request::PagePut { .. } | Request::PageAsk { .. } // a bot's memory and pages are this Mac's
             | Request::OutboxStage { .. } | Request::OutboxSpend { .. } // the Outbox is this Mac's
             | Request::LibsResolve { .. } // v2-10c
             | Request::LibsEntry { .. }
@@ -1133,7 +1133,7 @@ fn connection(
             sessions.check_locked(&caller, &env.request)?;
         }
         if let Request::AgentRead { id, source, lines } = &env.request
-            && source == "transcript"
+            && (source == "transcript" && !sessions.is_acp(id))
         {
             if stopping.load(Ordering::SeqCst) {
                 return Err("core is stopping".into());
@@ -1369,10 +1369,7 @@ fn connection(
             return crate::machines::share::trust(registry, home, &alias, &link);
         }
         // v1b-19: owner only (v1a-23: `check_agent` above refuses these to session callers).
-        if matches!(
-            env.request,
-            Request::WidgetList | Request::WidgetRun { .. } | Request::WidgetPage { .. } // v1b-22
-        ) {
+        if crate::widgets::routed(&env.request) {
             return crate::widgets::handle(home, sessions, env.request);
         }
         // Owner only, like the widget requests (`check_agent` refuses session callers and tokens).
@@ -1640,7 +1637,14 @@ fn connection(
             cadence::note_post_request(fast, post_holds, reply.is_ok());
             return reply;
         }
-        let mut sessions = match Sessions::run_off_lock_io(sessions, home, env.request) {
+        let mut sessions = match crate::pages::dispatch::try_off_lock(
+            sessions,
+            home,
+            registry,
+            stopping,
+            caller.as_ref(),
+            env.request,
+        ) {
             Ok(reply) => return reply,
             Err((s, req)) => {
                 env.request = req;
@@ -1655,16 +1659,11 @@ fn connection(
         // Ticket 396: an owner answer in a resize's redraw gap waits for the redraw, the registry released between tries.
         if caller.is_none() && matches!(env.request, Request::Answer { .. }) {
             drop(sessions);
-            let reply = Sessions::past_busy_worktree(registry, |sessions| {
-                if stopping.load(Ordering::SeqCst) {
-                    return Err("core is stopping".into());
-                }
-                sessions.handle(env.request.clone())
-            })
-            .map(|(_, reply)| reply);
-            // Home view change 4: a goal card's Send wakes the project's lead, its seat opened off the lock.
-            crate::team::wake_goals(registry);
-            return reply;
+            return crate::templates::dispatch::answer_owner_off_lock(
+                registry,
+                stopping,
+                env.request,
+            );
         }
         let hook_event = match &env.request {
             Request::Hook { event, payload, .. } if event == "PermissionRequest" => {

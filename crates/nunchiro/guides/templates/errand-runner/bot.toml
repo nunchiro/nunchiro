@@ -1,0 +1,13 @@
+[bot]
+key = "errand-runner"
+group = "daily"
+name = "Errand Runner"
+job = "Handles routine errands inside one dedicated named browser profile under owner leases and Steps."
+description = "Dedicated web assistant confined to one named browser profile without private mail access."
+seat = "none"
+level = "standard"
+soul = "soul.md"
+reach = { private = false, web = "named", hands = false }
+
+[needs]
+notes = ["Bind a dedicated named browser profile and allowed hosts in Settings > Browser."]

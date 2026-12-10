@@ -135,6 +135,7 @@ pub struct Launch {
     pub(super) grant_source_ids: Vec<String>,
     /// Inherited granted folder paths from prior session metadata on resume or restart.
     pub(super) inherited_folders: Vec<PathBuf>,
+    pub(crate) teammate: Option<String>,
 }
 pub(super) fn managed_start_folder(
     home: &Path,
@@ -189,6 +190,14 @@ impl Launch {
     /// Round 3: a sign-in tab keeps no saved scrollback, whatever the Terminal History setting says.
     pub(crate) fn without_history(mut self) -> Self {
         self.no_history = true;
+        self
+    }
+    pub(crate) fn with_teammate(mut self, id: &str) -> Self {
+        self.teammate = Some(id.into());
+        self
+    }
+    pub(crate) fn without_owner_mcp(mut self) -> Self {
+        self.no_mcp = true;
         self
     }
     pub(crate) fn with_folder(mut self, folder: Option<PathBuf>) -> Self {

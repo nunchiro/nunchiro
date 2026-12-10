@@ -1,11 +1,11 @@
 // A placed web widget (ticket v1b-22): its approved entry in the artifact sandbox (opaque origin, `allow-scripts`
-// only, a per-widget CSP the app sends), and the postMessage bridge (bridge.ts). The window answers `context` from
-// the core and turns `act` into the header confirm; only a Send click on it calls widget_act, and only after the whole
+// only, a per-widget CSP the app sends), and the postMessage bridge (bridge.ts). The window answers `context` and `data`
+// from the core and turns `act` into the header confirm; only a Send click on it calls widget_act, and only after the whole
 // text has been in view (r2: the box wraps and scrolls, and Send arms at its end).
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ApprovalCore } from '../approval/types';
 import { clean, statusLine } from '../widgets/output';
-import { actWebWidget, frameId, widgetPage, widgetSrc, type Target } from './api';
+import { actWebWidget, frameId, widgetPage, widgetPageData, widgetSrc, type Target } from './api';
 import { labelError, parse, textError } from './bridge';
 import { useHtmlLangT } from '../i18n/lib/useHtmlLangT';
 import './webwidgets.css';
@@ -17,7 +17,8 @@ const lastAct = new Map<string, number>();
 export const ACT_GAP_MS = 1000;
 /** A Send click whose pointerdown came sooner than this after the confirm rendered is ignored (no click-through). */
 export const ARM_MS = 500;
-/** v1b-23 (SHOULD-2): each `context` call re-hashes the widget folder in the core, so one per second per placement. */
+/** v1b-23 (SHOULD-2): each `context` (and `data`) call re-hashes the widget folder in the core, so one per second per
+ * placement for each. */
 export const CONTEXT_GAP_MS = 1000;
 
 // v1b-23 (SHOULD-3): the session and page hash the confirm was raised for, not whatever the placement shows at Send.
@@ -54,6 +55,8 @@ export function WebWidget({ core, name, session }: { core: ApprovalCore; name: s
   const shown = useRef(0);
   const down = useRef<number | null>(null);
   const contextBusy = useRef(false);
+  const dataBusy = useRef(false);
+  const lastData = useRef(0);
   // r2 S1: the bridge serves the page that was framed, not whatever the frame navigates to afterwards.
   const loads = useRef(0);
   // v1b-23 (S2): the key the served page's first script announced (bridge-key.js); calls without it are not the
@@ -141,6 +144,20 @@ export function WebWidget({ core, name, session }: { core: ApprovalCore; name: s
             (err: Error) => say(call.id, { error: rawError(err) }),
           )
           .finally(() => (contextBusy.current = false));
+        return;
+      }
+      if (call.method === 'data') {
+        if (dataBusy.current) return say(call.id, { error: 'busy' });
+        if (Date.now() - lastData.current < CONTEXT_GAP_MS) return say(call.id, { error: 'one data per second' });
+        lastData.current = Date.now();
+        dataBusy.current = true;
+        // A data change is not a page change: the frame stays as it is (same id, no reload).
+        widgetPageData(core, name, hash)
+          .then(
+            (d) => say(call.id, { ok: d }),
+            (err: Error) => say(call.id, { error: rawError(err) }),
+          )
+          .finally(() => (dataBusy.current = false));
         return;
       }
       if (pending.has(name)) return say(call.id, { error: 'busy' });

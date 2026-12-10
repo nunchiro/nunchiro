@@ -31,6 +31,9 @@ impl Sessions {
         if let Some(reply) = crate::team::skills::answer_card(self, id, &answer, queue::now_ms())? {
             return Ok(reply);
         }
+        if let Some(reply) = crate::templates::apply::answer_card(self, id, &answer)? {
+            return Ok(reply);
+        }
         /// The deny message Claude reads while its turn stops; the user's own words follow as their next message.
         const DENY_NOTE_FOLLOWS: &str = "The user denied this. Do not retry it; their instruction follows as their next message.";
         /// Look v34 S3-4: a deny with no instruction yet (the card above the composer) stops the turn the same way.

@@ -896,3 +896,358 @@ fn v1b_34_r2_act_from_a_frame_framed_without_act_is_refused() {
     thread::sleep(Duration::from_millis(1100));
     assert!(core.act("w", &target.id, SENT, to("target")).is_ok());
 }
+
+// The bridge's `data` (`widget_page_data`): the one page the approved manifest names, read fresh and never written.
+impl Core {
+    fn bound(&self, name: &str, page: &str) -> PathBuf {
+        let d = self.web(name, "[]", HTML);
+        let toml = d.join("widget.toml");
+        let text = fs::read_to_string(&toml).unwrap();
+        fs::write(&toml, format!("{text}page='{page}'\n")).unwrap();
+        d
+    }
+    /// `data` from a frame of the widget as it is approved now.
+    fn data(&self, name: &str) -> Response {
+        let hash = approval::status(&self.home, name).map_or_else(|_| "none".into(), |v| v.hash);
+        self.data_for(name, &hash)
+    }
+    /// `data` from a frame framed at `hash`.
+    fn data_for(&self, name: &str, hash: &str) -> Response {
+        self.owner(Request::WidgetPageData {
+            name: name.into(),
+            hash: hash.into(),
+        })
+    }
+    fn put(&self, id: &str, data: serde_json::Value) -> nunchiro_core::pages::PageMeta {
+        let list = nunchiro_core::pages::PageTemplate::List;
+        nunchiro_core::pages::put_page(&self.home, id, list, "Today", "bot-a", "here", &data, 1)
+            .unwrap()
+    }
+}
+/// Every entry under `dir` (and `dir` itself) with its bytes and modified time.
+fn tree(dir: &Path) -> Vec<(PathBuf, Vec<u8>, std::time::SystemTime)> {
+    let mut out = vec![(
+        dir.into(),
+        vec![],
+        fs::metadata(dir).unwrap().modified().unwrap(),
+    )];
+    for e in fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        let m = fs::symlink_metadata(&p).unwrap();
+        out.push((p.clone(), fs::read(&p).unwrap(), m.modified().unwrap()));
+    }
+    out.sort();
+    out
+}
+/// Every `op` constant in the published API schema.
+fn schema_ops(v: &serde_json::Value, out: &mut Vec<String>) {
+    match v {
+        serde_json::Value::Object(map) => {
+            if let Some(op) = map
+                .get("properties")
+                .and_then(|p| p["op"]["const"].as_str())
+            {
+                out.push(op.into());
+            }
+            map.values().for_each(|v| schema_ops(v, out));
+        }
+        serde_json::Value::Array(items) => items.iter().for_each(|v| schema_ops(v, out)),
+        _ => {}
+    }
+}
+
+#[test]
+fn data_method_is_read_only() {
+    let core = Core::on("data-ro");
+    core.bound("w", "today");
+    core.grant("w", Level::Read);
+    let data = serde_json::json!({"summary": "two things", "items": [
+        {"key": "a", "title": "리뷰 one"},
+        {"key": "b", "title": "two", "ref": "https://example.com/x"}
+    ]});
+    let meta = core.put("today", data.clone());
+    let dir = core.home.join("pages/today");
+    let before = tree(&dir);
+    for _ in 0..3 {
+        let Reply::WidgetPageData {
+            page,
+            data_hash,
+            data: got,
+        } = core.data("w").unwrap()
+        else {
+            panic!("not page data")
+        };
+        assert_eq!(page, "today");
+        assert_eq!(data_hash, meta.data_hash);
+        assert_eq!(serde_json::to_value(&got).unwrap(), data);
+    }
+    assert_eq!(tree(&dir), before, "reading the page wrote nothing");
+    assert_eq!(
+        serde_json::to_value(Request::WidgetPageData {
+            name: "w".into(),
+            hash: "h".into()
+        })
+        .unwrap(),
+        serde_json::json!({"op":"widget_page_data","name":"w","hash":"h"})
+    );
+    assert!(widgets::WINDOW_REQUESTS.contains(&"widget_page_data"));
+    // No widget request writes page data: the widget ops are exactly these.
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/api/nunchiro-api.schema.json"
+    );
+    let schema: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap();
+    let mut ops = vec![];
+    schema_ops(&schema, &mut ops);
+    ops.retain(|op| op.starts_with("widget"));
+    ops.sort();
+    ops.dedup();
+    assert_eq!(
+        ops,
+        [
+            "widget_act",
+            "widget_list",
+            "widget_page",
+            "widget_page_data",
+            "widget_run"
+        ]
+    );
+}
+
+#[test]
+fn data_needs_the_approved_page_binding() {
+    let core = Core::on("data-bind");
+    core.put(
+        "today",
+        serde_json::json!({"items": [{"key": "a", "title": "one"}]}),
+    );
+    // An approved widget whose manifest names no page reads nothing.
+    core.web("plain", "[]", HTML);
+    core.grant("plain", Level::Read);
+    assert_eq!(
+        core.data("plain").unwrap_err(),
+        "plain names no page; add page = \"<page id>\" to its widget.toml and approve it again"
+    );
+    // Not approved yet, then approved.
+    let dir = core.bound("w", "today");
+    let e = core.data("w").unwrap_err();
+    assert!(e.starts_with("needs approval"), "{e}");
+    core.grant("w", Level::Read);
+    assert!(core.data("w").is_ok());
+    // The binding moved after the approval: refused until the owner approves the new one.
+    let toml = dir.join("widget.toml");
+    let text = fs::read_to_string(&toml).unwrap();
+    fs::write(&toml, text.replace("page='today'", "page='other'")).unwrap();
+    let e = core.data("w").unwrap_err();
+    assert!(e.starts_with("needs approval"), "{e}");
+    fs::write(&toml, &text).unwrap();
+    assert!(core.data("w").is_ok());
+    // Any other change to the folder after the approval.
+    fs::write(dir.join("index.html"), "<p>new</p>").unwrap();
+    let e = core.data("w").unwrap_err();
+    assert!(e.starts_with("needs approval"), "{e}");
+    // A page id that is not a page id, or a page on a script widget, is no manifest at all.
+    for (name, extra, want) in [
+        (
+            "bad",
+            "kind='web'\nentry='index.html'\npage='../today'\n",
+            "page id \"../today\" must be 1 to 40 lowercase letters, digits, or single hyphens",
+        ),
+        (
+            "script",
+            "kind='script'\ncommand=['./run']\npage='today'\n",
+            "page is only for web widgets",
+        ),
+    ] {
+        let d = core.home.join("widgets").join(name);
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("widget.toml"), format!("version=1\n{extra}")).unwrap();
+        fs::write(d.join("index.html"), HTML).unwrap();
+        assert_eq!(approval::status(&core.home, name).unwrap_err(), want);
+    }
+    // A plugin's web panel: refused while its plugin is off, and never bound (plugin.toml has no page).
+    let plugin = core.home.join("plugins/pw");
+    fs::create_dir_all(&plugin).unwrap();
+    fs::write(plugin.join("plugin.toml"), "id = \"pw\"\nname = \"PW\"\nversion = \"1.0.0\"\n\n[[panel]]\nname = \"panel\"\nkind = \"web\"\nentry = \"panel.html\"\n").unwrap();
+    fs::write(plugin.join("panel.html"), HTML).unwrap();
+    core.grant("plugin:pw", Level::Read);
+    let panel = "plugin__pw__panel";
+    assert_eq!(core.data_for(panel, "any").unwrap_err(), "plugin pw is off");
+    core.owner(Request::Plugin {
+        action: nunchiro_core::plugins::Action::Set {
+            id: "pw".into(),
+            on: true,
+        },
+    })
+    .unwrap();
+    let hash = core.page(panel).unwrap().hash;
+    assert_eq!(
+        core.data_for(panel, &hash).unwrap_err(),
+        "plugin__pw__panel is a plugin panel, and a plugin panel has no page"
+    );
+    // The setting is off.
+    let off = Core::new("data-off", "{}");
+    off.put("today", serde_json::json!({"items": []}));
+    off.bound("w", "today");
+    off.grant("w", Level::Read);
+    assert_eq!(off.data("w").unwrap_err(), web::OFF);
+}
+
+#[test]
+fn data_refuses_a_stale_frame() {
+    let core = Core::on("data-stale");
+    let dir = core.web("w", "[]", HTML);
+    core.grant("w", Level::Read);
+    let old = core.page("w").unwrap().hash;
+    // The owner re-approves the folder with a page binding while the old frame is still open.
+    let toml = dir.join("widget.toml");
+    let text = fs::read_to_string(&toml).unwrap();
+    fs::write(&toml, format!("{text}page='today'\n")).unwrap();
+    core.grant("w", Level::Read);
+    let new = core.page("w").unwrap().hash;
+    assert_ne!(old, new);
+    // Refused before any read: the page does not even exist yet.
+    assert_eq!(core.data_for("w", &old).unwrap_err(), "widget changed");
+    core.put(
+        "today",
+        serde_json::json!({"items": [{"key": "a", "title": "one"}]}),
+    );
+    assert_eq!(core.data_for("w", &old).unwrap_err(), "widget changed");
+    assert_eq!(core.data_for("w", "").unwrap_err(), "widget changed");
+    assert!(
+        core.data_for("w", &new).is_ok(),
+        "a frame of the approved folder reads"
+    );
+}
+
+#[test]
+fn data_fails_closed() {
+    use std::os::unix::fs::symlink;
+    let core = Core::on("data-closed");
+    core.bound("w", "today");
+    core.grant("w", Level::Read);
+    let refused = |why: &str, want: &str| {
+        assert_eq!(core.data("w").expect_err(why), want, "{why}");
+    };
+    refused("no pages folder", "no page today");
+    let pages = core.home.join("pages");
+    let page = pages.join("today");
+    fs::create_dir_all(&page).unwrap();
+    refused("no data.json", "page today has no data");
+    let good = r#"{"items":[{"key":"a","title":"one"}]}"#;
+    for bad in [
+        "not json",
+        r#"{"items":[{"key":"a","title":"one","script":"x"}]}"#,
+        r#"{"items":[{"key":"a","title":"one","ref":"javascript:alert(1)"}]}"#,
+        r#"{"items":[{"key":"a","title":"one"},{"key":"a","title":"two"}]}"#,
+        "{\"summary\":\"\u{202e}flipped\"}",
+    ] {
+        fs::write(page.join("data.json"), bad).unwrap();
+        // Content-free: nothing of the rejected file reaches the frame.
+        refused(bad, "page today data is invalid");
+    }
+    // Valid JSON, but the file is over the 256 KiB cap.
+    let padded = format!("{good}{}", " ".repeat(nunchiro_core::pages::DATA_MAX_BYTES));
+    fs::write(page.join("data.json"), padded).unwrap();
+    refused(
+        "over the cap",
+        "read data.json: file is over the 262144-byte read limit",
+    );
+    fs::write(page.join("data.json"), good).unwrap();
+    assert!(core.data("w").is_ok(), "the control reads");
+    // A hard link to another page's data, and a FIFO that would block an open for reading.
+    fs::create_dir_all(pages.join("other")).unwrap();
+    fs::write(pages.join("other/data.json"), good).unwrap();
+    fs::remove_file(page.join("data.json")).unwrap();
+    fs::hard_link(pages.join("other/data.json"), page.join("data.json")).unwrap();
+    refused(
+        "data.json is a hard link",
+        "data.json must not be a hard link",
+    );
+    fs::remove_file(page.join("data.json")).unwrap();
+    let fifo = std::process::Command::new("mkfifo")
+        .arg(page.join("data.json"))
+        .status()
+        .unwrap();
+    assert!(fifo.success());
+    // A blocking open would wait for a writer: one comes after 2 s (and gives up at once when nobody reads).
+    let path = page.join("data.json");
+    thread::spawn(move || {
+        use std::os::unix::fs::OpenOptionsExt;
+        thread::sleep(Duration::from_secs(2));
+        let _ = fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(path);
+    });
+    let began = Instant::now();
+    refused("data.json is a FIFO", "data.json is not a regular file");
+    assert!(
+        began.elapsed() < Duration::from_secs(1),
+        "the open waited for a writer"
+    );
+    fs::remove_file(page.join("data.json")).unwrap();
+    fs::write(page.join("data.json"), good).unwrap();
+    let loops = "Too many levels of symbolic links (os error 62)";
+    let not_dir = "Not a directory (os error 20)";
+    // A link anywhere on the path, to a folder or file that would itself read.
+    let real = core.home.join("real");
+    fs::create_dir_all(real.join("today")).unwrap();
+    fs::write(real.join("today/data.json"), good).unwrap();
+    fs::remove_file(page.join("data.json")).unwrap();
+    symlink(real.join("today/data.json"), page.join("data.json")).unwrap();
+    refused("data.json is a link", &format!("read data.json: {loops}"));
+    fs::remove_dir_all(&page).unwrap();
+    symlink(real.join("today"), &page).unwrap();
+    refused(
+        "pages/today is a link",
+        &format!("open page today: {not_dir}"),
+    );
+    fs::remove_file(&page).unwrap();
+    fs::remove_dir_all(&pages).unwrap();
+    symlink(&real, &pages).unwrap();
+    refused("pages is a link", &format!("open pages dir: {not_dir}"));
+}
+
+#[test]
+fn data_is_owner_only() {
+    let core = Core::on("data-owner");
+    core.target("target", "received");
+    core.bound("w", "today");
+    core.grant("w", Level::Read);
+    core.put(
+        "today",
+        serde_json::json!({"items": [{"key": "a", "title": "one"}]}),
+    );
+    let hash = core.page("w").unwrap().hash;
+    let request = Request::WidgetPageData {
+        name: "w".into(),
+        hash,
+    };
+    // A session's own token (an agent caller).
+    let agent = fs::read_to_string(core.project.join(".token-received")).unwrap();
+    assert!(!agent.is_empty());
+    assert_eq!(
+        raw(&core.home, &agent, request.clone()).unwrap_err(),
+        "operation not granted"
+    );
+    // An outside token of the widest scope.
+    let create = serde_json::from_value(serde_json::json!({"op":"token_create","scope":"full"}));
+    let made = serde_json::to_value(core.owner(create.unwrap()).unwrap()).unwrap();
+    let full = made["secret"].as_str().unwrap();
+    let e = raw(&core.home, full, request.clone()).unwrap_err();
+    assert!(
+        e.contains("not granted") || e.contains("not allowed"),
+        "{e}"
+    );
+    // Another machine's owner.
+    let e = core
+        .owner(Request::Remote {
+            machine: "m".into(),
+            request: Box::new(request),
+        })
+        .unwrap_err();
+    assert!(e.contains("local owner-only"), "{e}");
+    assert!(core.data("w").is_ok(), "the local owner reads it");
+}

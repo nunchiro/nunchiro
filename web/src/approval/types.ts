@@ -12,6 +12,8 @@ export interface Manifest {
   network: string[];
   /** v1b-33: folders it reads beyond its project and cache, as written in widget.toml. */
   read: string[];
+  /** A web widget's one built-in page, which its bridge's `data` reads; absent when it names none. */
+  page?: string;
 }
 
 export interface ApprovalView {

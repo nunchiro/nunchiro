@@ -50,6 +50,9 @@ export interface WindowCtx {
   /** Ticket 1073: this Mac's projects in the tree (none with a machine's session), whose on-disk conversations History lists. */
   projects?: string[];
   decide: (id: string) => void;
+  /** Built-in pages: a page's `card:` item is the owner card itself, answered as Decisions answers it; `board` opens the Board. */
+  answer?: import('../tree/DecisionLine').OnAnswer;
+  board?: () => void;
   wt?: RoomWorktrees & { team: (path: string, lead: string) => Promise<unknown>; open: (path: string) => Promise<Session | null>; refresh: () => void; settled: ReadonlySet<string> };
 }
 /** One placement: its pin, whether it is the first of its kind, and the session it follows (pinned or focused). */

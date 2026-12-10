@@ -72,15 +72,20 @@ fn never(request: &Request) -> bool {
             | Request::Task { .. } // ticket 990 slice g: the ledger is the owner's and its leads'
             | Request::Note { .. } // ticket 990 slice h: the user's notes
             | Request::Role { .. } // ticket 990 slice i: the user's roles
-            | Request::ScheduleList // ticket 993: a lead's seat reads and proposes these, never a token
+            | Request::ScheduleList | Request::Routine { .. }
             | Request::SchedulePropose { .. }
             | Request::ScheduleChange { .. }
             | Request::SkillPropose { .. } // managed skills are proposed locally, never by a token
             | Request::SkillUndo { .. } // restoring a skill backup is owner-only
             | Request::BotOffer { .. } // a bot's seat offers a bot, never a token
             | Request::BotFaceSet { .. } | Request::BotFaceClear { .. } | Request::BotFaceUpload { .. } | Request::BotFaceGet { .. } | Request::BotFacePropose { .. }
+            | Request::BotTemplates
+            | Request::BotTemplateInstall { .. }
+            | Request::BotExport { .. }
             | Request::TriggerPropose { .. } // a lead's seat proposes a trigger, never a token
             | Request::BotMemory { .. } // a bot's seat writes its memory, never a token
+            | Request::PageList | Request::PageGet { .. } | Request::PagePut { .. } | Request::PageAsk { .. } // the owner's and its bots'
+            | Request::WidgetPageData { .. } // the owner's window, for its approved web widget
             | Request::OutboxStage { .. } // ticket 1002: a token never stages or spends an outward action
             | Request::OutboxSpend { .. }
             | Request::AgentFailover { .. } // ORCH-2 K2/K3: outside tokens never invoke agent failover

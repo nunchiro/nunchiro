@@ -15,12 +15,13 @@ import { isLevel, pairText, slotText, useLevels, type LevelTable } from '../lead
 import { openSchedules, useScheduleList, whenWords } from '../schedule/schedules';
 import { basename } from '../tree';
 import type { Session } from '../types';
-import { eyesOf, LEVELS_FOLD, MEMORY_TAB, type Bot, type Eyes, type FaceSidecar, type TrackRecord } from './bots';
+import { askTemplates, eyesOf, LEVELS_FOLD, MEMORY_TAB, type Bot, type Eyes, type FaceSidecar, type TrackRecord } from './bots';
 import { Face } from './Face';
 import { uploadBotFace } from './faceRpc';
 import { CoreFeatureClient } from '../settings/useFeatureSetting';
 import { MemoryRows, MemoryTab } from './BotMemory';
 import { familiesLine, sinceLine, TrackCard } from './TrackRecord';
+import { BotPages } from '../pages/BotPages';
 import './bots.css';
 
 const agentWord = (bot: Bot) => (bot.agent === 'claude' ? 'Claude Code' : bot.agent === 'codex' ? 'Codex' : bot.agent.replace(/^acp:/, ''));
@@ -79,6 +80,7 @@ export function BotsView({ core, t, sessions, first, open, onNew }: Props) {
             {[t(bots.length === 1 ? 'bots.count.one' : 'bots.count.other', { n: bots.length }), n('look') && t('bots.sum.look', { n: n('look') }), n('work') && t('bots.sum.work', { n: n('work') }), n('rest') && t('bots.sum.rest', { n: n('rest') })].filter(Boolean).join(' · ')}
           </span>
           <span className="sp" />
+          <button type="button" className="btn" data-bots-templates onClick={() => askTemplates()}>{t('templates.open')}</button>
           <button type="button" className="btn withicon" data-bots-new onClick={onNew}>
             <Icon name="plus" size={14} />
             {t('bots.new')}
@@ -255,6 +257,7 @@ function BotPage({ root, core, t, bot, sidecar, record, mate, eyes, table, line,
                 </div>
               ))}
             </section>
+            <BotPages core={core} t={t} bot={bot.id} />
             {/* Closed until asked for (owner: model handles stay off the default screen). The key reopens it closed per bot. */}
             <details className="bot-card bot-models" data-bot-models key={bot.id}>
               <summary>

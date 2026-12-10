@@ -832,6 +832,7 @@ impl Sessions {
             daily_sandbox,
             grant_source_ids: vec![id.to_string()],
             inherited_folders: meta.folders.clone(),
+            teammate: meta.teammate.clone(),
             ultracode: None,
             // v1b-11 merge: the same conversation keeps its start commit (spawn prefers the prior's too).
             start_commit: meta.start_commit.clone(),

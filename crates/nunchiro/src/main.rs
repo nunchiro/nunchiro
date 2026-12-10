@@ -1,5 +1,6 @@
 mod agent;
 mod board; // V2.5-35
+mod bot;
 mod bot_face;
 mod browser; // V2.5-20
 mod diagnose; // v2-13b
@@ -12,7 +13,9 @@ mod machine; // v1a-06
 mod mcp; // ticket 573
 mod memory;
 mod outbox; // ticket 1002 lane 2
+mod page;
 mod plugin;
+mod routine;
 mod skill; // V2.5-31
 mod token; // ticket 573
 mod trigger;
@@ -43,7 +46,6 @@ use std::{
 pub(crate) const WAITING: &str = "waiting for the owner in the Nunchiro window";
 // v1a-23: set on the helper that finishes a `serve restart` asked from inside a session (the asking process's pid).
 const RESTARTER: &str = "NUNCHIRO_RESTARTER";
-const BOT_USAGE: &str = "nunchiro bot offer \"<name>\" --job \"<one sentence>\" --why \"<what you counted>\" (inside a bot's session: asks the user on a card for a new bot)";
 /// F24: `scripts/build-rc.sh` stamps each RC; a build without a stamp (cargo, the owner's) never replaces a core.
 const BUILD: Option<&str> = option_env!("NUNCHIRO_BUILD");
 /// `scripts/build-release.sh` stamps each official release. It orders cores for `serve update` as `BUILD` does, but it
@@ -166,10 +168,12 @@ fn run() -> Result<(), String> {
         println!(
             "nunchiro team open <name> [--level light|standard|deep] (inside a lead's session: opens a teammate of its place)"
         ); // ticket 990
-        println!("{BOT_USAGE}");
+        println!("{}", bot::USAGE);
         println!("{}", bot_face::USAGE);
         println!("{}", task::USAGE); // ticket 990 slice g
         println!("{}", schedule::USAGE); // ticket 993
+        println!("{}", routine::USAGE);
+        println!("{}", page::USAGE);
         println!("{}", outbox::USAGE); // ticket 1002 lane 2
         println!("{}", memory::USAGE);
         println!("{}", update::USAGE); // ticket 1082
@@ -273,35 +277,7 @@ fn run() -> Result<(), String> {
             );
             return Ok(());
         }
-        let usage = format!("usage: {BOT_USAGE}");
-        let [_, verb, name, rest @ ..] = args.as_slice() else {
-            return Err(usage);
-        };
-        let (mut job, mut why) = (None, None);
-        let mut words = rest.iter();
-        while let Some(word) = words.next() {
-            match (word.as_str(), words.next()) {
-                ("--job", Some(value)) => job = Some(value.clone()),
-                ("--why", Some(value)) => why = Some(value.clone()),
-                _ => return Err(usage),
-            }
-        }
-        let (true, Some(job), Some(why)) = (verb == "offer", job, why) else {
-            return Err(usage);
-        };
-        ensure_core(&home)?;
-        call(
-            &home,
-            Request::BotOffer {
-                name: name.clone(),
-                job,
-                why,
-            },
-        )?;
-        println!(
-            "The user is asked on a card. Nothing is made before their yes; go on with your work."
-        );
-        return Ok(());
+        return bot::run(&home, &args[1..]);
     }
     // Ticket 990 slice g: the job ledger.
     if args.first().map(String::as_str) == Some("task") {
@@ -310,6 +286,12 @@ fn run() -> Result<(), String> {
     // Ticket 993: schedules, read by the user and a place's lead; a lead's proposal is the user's card.
     if args.first().map(String::as_str) == Some("schedule") {
         return schedule::run(&home, &args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("routine") {
+        return routine::run(&home, &args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("page") {
+        return page::run(&home, &args[1..]);
     }
     // A bot's seat reads and changes its own memory.
     if args.first().map(String::as_str) == Some("memory") {

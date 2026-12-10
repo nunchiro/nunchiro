@@ -349,6 +349,10 @@ pub enum Reply {
         // v1a-23: what sessions asked the owner to do (widget approval, verified yes); omitted when empty.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         owner_decisions: Vec<crate::queue::Decision>,
+        // Every waiting ask (owner items, then session prompts) as one projection for the reader's device
+        // (`queue::view`); omitted when empty. A reader renders these and never switches on a kind string.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        asks: Vec<crate::queue::view::AskView>,
         // v2-5b: a problem of the core, not of one session (a set-aside state file); omitted when none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         problem: Option<crate::problems::Problem>,

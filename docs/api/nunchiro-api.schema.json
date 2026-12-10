@@ -655,6 +655,146 @@
       ]
     },
     "Action3": {
+      "description": "What a surface may offer. An unknown action renders as nothing; the core refuses one sent back.",
+      "oneOf": [
+        {
+          "properties": {
+            "type": {
+              "const": "yes",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "no",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Option `index`, labelled as the ask showed it.",
+          "properties": {
+            "index": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "label": {
+              "type": "string"
+            },
+            "type": {
+              "const": "choose",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "index",
+            "label"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The owner's own words (`Answer::ChooseWith`).",
+          "properties": {
+            "type": {
+              "const": "words",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "undo",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "done",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The Mac window only: retire the permit, give the owner the real page.",
+          "properties": {
+            "type": {
+              "const": "take_control",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A phone only: retire the permit, raise a Mac Handoff.",
+          "properties": {
+            "type": {
+              "const": "handle_on_mac",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "open_link",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "type": {
+              "const": "unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Action4": {
       "description": "The six actions (owner decision 6).",
       "oneOf": [
         {
@@ -1252,6 +1392,111 @@
       ],
       "type": "object"
     },
+    "AskView": {
+      "description": "One waiting ask, as one device may see it.",
+      "properties": {
+        "actions": {
+          "items": {
+            "$ref": "#/$defs/Action3"
+          },
+          "type": "array"
+        },
+        "blocks": {
+          "description": "The seat that waits on it; `None` is the shelf.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "body": {
+          "items": {
+            "$ref": "#/$defs/Block"
+          },
+          "type": "array"
+        },
+        "bound": {
+          "description": "Hash of the subject and the state the ask is valid for.",
+          "type": "string"
+        },
+        "evidence": {
+          "description": "Digest of the exact evidence the owner saw (an Outbox call's hash); never sent to a device without `outbox`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expires_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "foreign": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "description": "Legacy tag: metrics only; a surface never switches on it.",
+          "type": "string"
+        },
+        "says": {
+          "description": "The agent's words, shown apart from the core's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "shape": {
+          "$ref": "#/$defs/Shape"
+        },
+        "taint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tier": {
+          "$ref": "#/$defs/Tier"
+        },
+        "title": {
+          "description": "The core's own sentence.",
+          "type": "string"
+        },
+        "undo_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "v": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "who": {
+          "$ref": "#/$defs/Who"
+        }
+      },
+      "required": [
+        "v",
+        "id",
+        "shape",
+        "tier",
+        "title",
+        "bound",
+        "actions",
+        "who",
+        "kind"
+      ],
+      "type": "object"
+    },
     "Attachment": {
       "properties": {
         "role": {
@@ -1461,6 +1706,125 @@
           },
           "required": [
             "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Block": {
+      "description": "The closed set of body blocks.",
+      "oneOf": [
+        {
+          "properties": {
+            "lines": {
+              "items": {
+                "$ref": "#/$defs/Line"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "lines",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "lines"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "type": {
+              "const": "text",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "lines": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "diff",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "lines"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "checks": {
+              "items": {
+                "$ref": "#/$defs/Check"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "checks",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "checks"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "sha256": {
+              "type": "string"
+            },
+            "type": {
+              "const": "image",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "sha256"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A Step's witnessed page: never sent to a device without `outbox`.",
+          "properties": {
+            "control": {
+              "type": "string"
+            },
+            "png_url": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string"
+            },
+            "type": {
+              "const": "witness",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "png_url",
+            "control",
+            "state"
           ],
           "type": "object"
         }
@@ -2322,6 +2686,26 @@
       "type": "object"
     },
     "Check": {
+      "description": "One checkbox of a Checks block; the answer returns the checked ids.",
+      "properties": {
+        "checked": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "checked"
+      ],
+      "type": "object"
+    },
+    "Check2": {
       "properties": {
         "acp_v1_ms": {
           "description": "Milliseconds from the start of the handshake to a v1 `initialize` result.",
@@ -11448,6 +11832,12 @@
         },
         {
           "properties": {
+            "asks": {
+              "items": {
+                "$ref": "#/$defs/AskView"
+              },
+              "type": "array"
+            },
             "board_decisions": {
               "items": {
                 "$ref": "#/$defs/BoardDecision"
@@ -11857,7 +12247,7 @@
           "type": "object"
         },
         {
-          "$ref": "#/$defs/Check",
+          "$ref": "#/$defs/Check2",
           "properties": {
             "type": {
               "const": "acp_check",
@@ -19880,7 +20270,7 @@
       "description": "One row: when `on` fires, do `act`, at most `max` times on one item (none: no count, once per episode).\n`deny_unknown_fields`: a row with a condition, a stage or anything else does not read.",
       "properties": {
         "act": {
-          "$ref": "#/$defs/Action3"
+          "$ref": "#/$defs/Action4"
         },
         "max": {
           "format": "uint8",
@@ -20900,6 +21290,36 @@
       ],
       "type": "object"
     },
+    "Shape": {
+      "description": "How an ask is answered.",
+      "oneOf": [
+        {
+          "const": "reply",
+          "description": "A question in the conversation: option chips and the owner's own words.",
+          "type": "string"
+        },
+        {
+          "const": "confirm",
+          "description": "One exact act the owner says yes or no to.",
+          "type": "string"
+        },
+        {
+          "const": "handoff",
+          "description": "The owner's own hand acts (a sign-in, a link); the core does nothing.",
+          "type": "string"
+        },
+        {
+          "const": "receipt",
+          "description": "Done already, or a row state: shown, maybe undone.",
+          "type": "string"
+        },
+        {
+          "const": "unknown",
+          "description": "A newer core's shape: rendered read-only, cancel only.",
+          "type": "string"
+        }
+      ]
+    },
     "Share": {
       "properties": {
         "host": {
@@ -21809,6 +22229,16 @@
         "source"
       ],
       "type": "object"
+    },
+    "Tier": {
+      "description": "The gesture a yes needs, from the phone tier (`phone_tier`); a newer core's tier reads as `MacOnly`.",
+      "enum": [
+        "tap",
+        "hold",
+        "step_up",
+        "mac_only"
+      ],
+      "type": "string"
     },
     "Token": {
       "properties": {
@@ -23396,6 +23826,24 @@
       },
       "required": [
         "at"
+      ],
+      "type": "object"
+    },
+    "Who": {
+      "description": "Who an ask is about.",
+      "properties": {
+        "place": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session"
       ],
       "type": "object"
     },

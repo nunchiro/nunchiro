@@ -398,14 +398,19 @@ impl Sessions {
         if self.left {
             return Err("core is stopping".into());
         }
+        let sessions: Vec<Session> = self
+            .started_order()
+            .map(|e| self.snapshot_session(&e.meta))
+            .collect();
+        let owner_decisions = self.queue.owner_items(); // v1a-23
+        // The socket is the owner's Mac (the window and the local CLI): the Mac's projection.
+        let asks = queue::view::all(&sessions, &owner_decisions, &queue::view::Device::MAC);
         Ok(Reply::Snapshot {
-            sessions: self
-                .started_order()
-                .map(|e| self.snapshot_session(&e.meta))
-                .collect(),
+            sessions,
             keep_awake_held: crate::keep_awake::held(), // V2-CF5
             board_decisions: crate::board::decisions(&self.home), // v1b-18
-            owner_decisions: self.queue.owner_items(),  // v1a-23
+            owner_decisions,
+            asks,
             // v2-5b; ticket 1100: else the canary's card
             problem: crate::problems::set_aside(&self.home)
                 .or_else(|| crate::agent_canary::problem(&self.home)),

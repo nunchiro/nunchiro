@@ -1562,10 +1562,18 @@ fn serve(
             }) = snapshot
             {
                 question_due = hide_held_questions(&mut sessions);
+                // B4: a paired browser gets its own projection, filtered here before any byte leaves the core.
+                let device = match role {
+                    None => crate::queue::view::Device::MAC,
+                    Some(_) => crate::queue::view::Device::PAIRED,
+                };
+                let asks = crate::queue::view::all(&sessions, &owner_decisions, &device);
+                let owner_decisions = crate::queue::view::legacy_for(owner_decisions, &device);
                 let event = snapshot_event(
                     &sessions,
                     &board_decisions,
                     &owner_decisions,
+                    &asks,
                     keep_awake_held,
                 )?;
                 if event != last_snapshot {
@@ -1585,6 +1593,7 @@ fn snapshot_event(
     sessions: &[crate::api::Session],
     board_decisions: &[crate::board::Decision],
     owner_decisions: &[crate::queue::Decision],
+    asks: &[crate::queue::view::AskView],
     keep_awake_held: bool,
 ) -> Result<String, String> {
     #[derive(serde::Serialize)]
@@ -1597,6 +1606,9 @@ fn snapshot_event(
         // v1a-23: likewise the items sessions asked the owner to answer.
         #[serde(skip_serializing_if = "<[_]>::is_empty")]
         owner_decisions: &'a [crate::queue::Decision],
+        // Every ask's projection for this connection's device (`queue::view`).
+        #[serde(skip_serializing_if = "<[_]>::is_empty")]
+        asks: &'a [crate::queue::view::AskView],
         // Menu bar keep-awake hold; omitted when false to keep payloads backward-compatible.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         keep_awake_held: bool,
@@ -1606,6 +1618,7 @@ fn snapshot_event(
         sessions,
         board_decisions,
         owner_decisions,
+        asks,
         keep_awake_held,
     })
     .map_err(|e| e.to_string())

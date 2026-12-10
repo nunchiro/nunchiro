@@ -487,6 +487,9 @@ pub fn sweep_seat_codex_homes(home: &Path, keep: impl Fn(&str) -> bool) {
     }
 }
 
+/// The most top-level entries a seat home may hold for its refresh (Codex itself keeps a few dozen there).
+const SEAT_HOME_ENTRIES_MAX: usize = 1000;
+
 /// The start of the name of a folder in `codex-seats` that holds what was moved out of a seat home.
 const SEAT_TRASH: &str = ".trash-";
 
@@ -565,7 +568,16 @@ fn scrub_seat_home(home: &Path, key: &str, dir: &Path) -> Result<(), String> {
     let mut trash = None;
     let entries = fs::read_dir(dir)
         .map_err(|e| format!("daily sandbox cannot read {}: {e}", dir.display()))?;
-    for entry in entries.flatten() {
+    // Each move is one rename, possibly under the lock: a home the seat filled this wide is refused, nothing moved.
+    let entries: Vec<_> = entries.take(SEAT_HOME_ENTRIES_MAX + 1).collect();
+    if entries.len() > SEAT_HOME_ENTRIES_MAX {
+        return Err(format!(
+            "daily sandbox Codex seat home {} holds more than {} entries",
+            dir.display(),
+            SEAT_HOME_ENTRIES_MAX
+        ));
+    }
+    for entry in entries.into_iter().flatten() {
         let name = entry.file_name();
         let Ok(kind) = entry.file_type() else {
             continue;

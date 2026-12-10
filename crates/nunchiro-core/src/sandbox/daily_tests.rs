@@ -827,6 +827,32 @@ fn startup_sweep_leaves_daily_agent_state_alone_and_walks_no_link() {
     let _ = fs::remove_dir_all(&root);
 }
 
+/// A seat home with more than 1000 top-level entries is refused before anything is moved: each move is one rename,
+/// and a model switch refreshes under the session registry lock.
+#[test]
+fn seat_home_refresh_refuses_a_home_with_too_many_entries() {
+    let root = scratch("seatmany");
+    let home = root.join("home");
+    let dir = prepare_seat_codex_home(&home, "seat-1", None).unwrap();
+    for n in 0..1001 {
+        std::os::unix::fs::symlink("/nonexistent", dir.join(format!("l{n}"))).unwrap();
+    }
+    let err = prepare_seat_codex_home(&home, "seat-1", None).unwrap_err();
+    assert!(err.contains("more than 1000"), "{err}");
+    assert!(
+        fs::symlink_metadata(dir.join("l0")).is_ok(),
+        "an entry was moved"
+    );
+    let seats = fs::read_dir(home.join("codex-seats")).unwrap().flatten();
+    assert!(
+        !seats
+            .into_iter()
+            .any(|e| e.file_name().to_string_lossy().starts_with(".trash-")),
+        "a trash folder was made"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
 /// A seat home's refresh may run under the session registry lock (a model switch), and the seat decides how much it
 /// planted: the refresh only moves it into a core-only folder in `codex-seats`, deleted later off the lock or by the
 /// next startup sweep, which never takes that folder for a seat home.

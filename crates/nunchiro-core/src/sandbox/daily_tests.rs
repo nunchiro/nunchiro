@@ -784,25 +784,33 @@ fn codex_seat_reads_no_shared_codex_home() {
     let _ = fs::remove_dir_all(&base);
 }
 
-/// The startup sweep removes every seat home of the older place (inside a folder seats could write) as itself, and
-/// walks no seat-homes folder reached through a link.
+/// The startup sweep removes only seat homes under `codex-seats` whose row is gone. It never touches
+/// `daily-agent-state/codex/seats` (a folder a seat writes: a real one or a link to an outside folder), and walks no
+/// seat-homes folder reached through a link.
 #[test]
-fn startup_sweep_clears_the_old_seat_homes_and_walks_no_link() {
+fn startup_sweep_leaves_daily_agent_state_alone_and_walks_no_link() {
     let root =
         std::env::temp_dir().join(format!("ns-seat-sweep-{}", crate::store::new_id().unwrap()));
     let home = root.join("home");
     let outside = root.join("outside");
     fs::create_dir_all(&outside).unwrap();
     fs::write(outside.join("keep.txt"), "kept").unwrap();
-    let old = home.join("daily-agent-state/codex/seats");
-    fs::create_dir_all(old.join("old-1")).unwrap();
-    fs::write(old.join("old-1/auth.json"), "{}").unwrap();
-    std::os::unix::fs::symlink(&outside, old.join("old-link")).unwrap();
+    let planted = home.join("daily-agent-state/codex/seats");
+    fs::create_dir_all(planted.join("old-1")).unwrap();
+    fs::write(planted.join("old-1/auth.json"), "{}").unwrap();
     let kept = prepare_seat_codex_home(&home, "live-1", None).unwrap();
     let gone = prepare_seat_codex_home(&home, "gone-1", None).unwrap();
     sweep_seat_codex_homes(&home, |name| name == "live-1");
-    assert!(!old.exists(), "the old seat homes stayed");
+    assert!(
+        planted.join("old-1/auth.json").is_file(),
+        "the sweep removed a folder a seat writes"
+    );
     assert!(kept.is_dir() && !gone.exists());
+    // The same folder as a link to an outside folder: the link and what it points at both stay.
+    fs::remove_dir_all(&planted).unwrap();
+    std::os::unix::fs::symlink(&outside, &planted).unwrap();
+    sweep_seat_codex_homes(&home, |_| false);
+    assert!(fs::symlink_metadata(&planted).is_ok_and(|m| m.file_type().is_symlink()));
     assert_eq!(
         fs::read_to_string(outside.join("keep.txt")).unwrap(),
         "kept"

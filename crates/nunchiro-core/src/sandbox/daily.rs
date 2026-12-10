@@ -464,34 +464,25 @@ pub fn seat_codex_home(home: &Path, key: &str) -> Option<PathBuf> {
 }
 
 /// Startup: removes each confined Codex seat home whose session row is gone (`keep` answers for a folder name: a
-/// row's id or artifacts key). A closed row keeps its seat home, so a resume finds its conversation there. Every seat
-/// home of the older place, `daily-agent-state/codex/seats` (a folder seats could write), goes.
+/// row's id or artifacts key). A closed row keeps its seat home, so a resume finds its conversation there. Nothing
+/// under `daily-agent-state` is swept: a seat writes there, and could swap a folder for a link while a sweep runs.
 pub fn sweep_seat_codex_homes(home: &Path, keep: impl Fn(&str) -> bool) {
-    let old = home.join(DAILY_AGENT_STATE_DIR).join("codex").join("seats");
-    if remove_seat_homes(home, &old, &|_| false) {
-        let _ = fs::remove_dir(&old);
-    }
-    remove_seat_homes(home, &codex_seats_dir(home), &keep);
-}
-
-/// Removes each entry of `dir` that `keep` does not name; false when `dir` is not walked.
-fn remove_seat_homes(home: &Path, dir: &Path, keep: &dyn Fn(&str) -> bool) -> bool {
+    let dir = codex_seats_dir(home);
     // A link anywhere on the way is never walked: the removal would land outside Nunchiro's home.
-    if reject_symlink_path(dir, Some(home), "codex seat homes").is_err()
-        || !fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir())
+    if reject_symlink_path(&dir, Some(home), "codex seat homes").is_err()
+        || !fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir())
     {
-        return false;
+        return;
     }
-    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+    for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
         let name = entry.file_name();
-        if name.to_str().is_some_and(keep) {
+        if name.to_str().is_some_and(&keep) {
             continue;
         }
         if let Err(e) = remove_entry(&entry.path()) {
             eprintln!("Codex seat home {name:?} not removed: {e}");
         }
     }
-    true
 }
 
 /// Removes `path` as itself: a link as a link, never followed; a folder with what is in it.

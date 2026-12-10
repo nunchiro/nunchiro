@@ -1003,3 +1003,70 @@ fn turning_off_clears_an_agent_answers_on() {
     assert_eq!(file["agent_answers"][key], false, "{file}");
     assert_eq!(file["permission_answers"][key], false, "{file}");
 }
+
+/// Two paths that share one inode number and are not the same folder: a network or FUSE volume can report that. A hard
+/// link stands in for it here, as APFS keeps folder inode numbers apart.
+#[test]
+fn writing_the_switch_keeps_another_path_with_the_same_inode() {
+    let dir = scratch("same-inode");
+    let root = &dir.0;
+    let (a, b) = (root.join("a"), root.join("b"));
+    fs::write(&a, "").unwrap();
+    fs::hard_link(&a, &b).unwrap();
+    let b_key = b.to_str().unwrap();
+    let off = serde_json::json!({b_key: false});
+    let mut core = acp_core(
+        root,
+        serde_json::json!({"permission_answers": off, "agent_answers": off}),
+    );
+    core.handle(Request::PermissionAnswers {
+        project: a.clone(),
+        on: true,
+    })
+    .unwrap();
+    let file: Value =
+        serde_json::from_slice(&fs::read(root.join("home/settings.json")).unwrap()).unwrap();
+    for map in ["permission_answers", "agent_answers"] {
+        assert_eq!(file[map][b_key], false, "{file}");
+    }
+    assert_eq!(core.settings.permission_answers.get(&b), Some(&false));
+    assert_eq!(core.settings.agent_answers.get(&b), Some(&false));
+    assert!(!same_folder(&b, &a), "another path is another folder");
+    // Other spellings of one folder still match: a trailing slash, and a symlink.
+    let alias = root.join("alias");
+    std::os::unix::fs::symlink(root.join("home"), &alias).unwrap();
+    assert!(same_folder(
+        &alias,
+        &fs::canonicalize(root.join("home")).unwrap()
+    ));
+    assert!(same_folder(Path::new(&format!("{}/", a.display())), &a));
+}
+
+#[test]
+fn pty_session_in_linked_worktree_keeps_its_repository() {
+    let dir = scratch("pty-linked");
+    let root = &dir.0;
+    let repo = init_repo(&root.join("repo"));
+    let wt = worktree(&repo, &root.join("wt"));
+    let mut core = acp_core(root, serde_json::json!({}));
+    let start = StartSession {
+        account: None,
+        kind: AgentKind::Shell,
+        project: wt.clone(),
+        worktree: false,
+        label: String::new(),
+        args: vec![],
+        model: None,
+        effort: None,
+        resume: None,
+    };
+    let launch = core.launch(start).owner_start().prepare().unwrap();
+    let seat = core.start(&launch).unwrap();
+    let linked = core.entries[&seat.id].linked.clone();
+    let _ = core.close(&seat.id, true, true);
+    assert_eq!(
+        linked,
+        Some(repo),
+        "a PTY start resolves the repository too"
+    );
+}

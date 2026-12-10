@@ -135,15 +135,11 @@ fn link(file: &Path, prefix: &str) -> Option<PathBuf> {
     Some(file.parent()?.join(path))
 }
 
-/// `key` is `folder` in another spelling: equal by components (a trailing slash), or the same folder on disk (a
-/// symlink alias, another letter case).
+/// `key` is the canonical `folder` in another spelling: equal by components (a trailing slash), or resolving to it on
+/// disk (a symlink alias, another letter case). Not by device and inode: a network or FUSE volume can give two folders
+/// one inode number, and an explicit off of the other folder would go.
 pub(in crate::sessions) fn same_folder(key: &Path, folder: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    key == folder
-        || fs::metadata(key)
-            .ok()
-            .zip(fs::metadata(folder).ok())
-            .is_some_and(|(a, b)| (a.dev(), a.ino()) == (b.dev(), b.ino()))
+    key == folder || fs::canonicalize(key).is_ok_and(|real| real == folder)
 }
 
 #[cfg(test)]

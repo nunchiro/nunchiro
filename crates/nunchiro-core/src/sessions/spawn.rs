@@ -855,7 +855,7 @@ impl Sessions {
         Ok(self.snapshot_session(&meta))
     }
 }
-/// v1a-33: when the folder probe started, and the channel its answer comes on (`Entry::probe`).
+/// When the folder probe started, and the channel its answer comes on (`Entry::probe`).
 pub(super) type FolderProbe = (
     std::time::Instant,
     std::sync::mpsc::Receiver<std::io::Result<()>>,

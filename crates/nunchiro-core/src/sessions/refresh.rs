@@ -95,7 +95,9 @@ impl Sessions {
                             stale.started,
                             stale.run_start,
                         );
-                        // Under the registry lock: a short bound, so a silent holder costs little per retry.
+                        // Under the registry lock: a short bound, so a silent holder costs little per retry. Its
+                        // `linked` was resolved at `open`, which kept this entry (`persist::reattach` keeps a
+                        // holder it could not attach while its agent runs, and only those are retried here).
                         changed |= reattach(
                             entry,
                             &record,

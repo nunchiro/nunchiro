@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { ErrorLine } from '../errors';
 import { useTeamNow } from '../lead/lead';
+import { placeOfCard } from '../tree/decisions';
 import { getPage, type PageView as Page, type PageTemplate } from './pages';
 import { PromptBar } from './PromptBar';
 import { BriefPage, FleetPage, ListPage, LoopsPage, ReportPage, SpendPage, type PageHost } from './templates';
@@ -32,6 +33,9 @@ export function PageView({ id, host }: { id: string; host: PageHost }) {
   const bot = team.teammates.find((m) => m.id === page.meta.bot)?.name ?? page.meta.bot;
   const Body = TEMPLATES[page.meta.template];
   const c = page.meta.changes;
+  // Only the page's own place's cards, as Decisions scopes them: a Home page any card, a project's page the cards of its
+  // project's path. A bare folder name an older core kept matches no card.
+  const owner = page.meta.place === 'home' ? host.owner : host.owner.filter((d) => placeOfCard(d) === page.meta.place);
   return (
     <div className="pagev" data-page-view={id} data-page-template={page.meta.template}>
       <div className="pagev-in">
@@ -45,7 +49,7 @@ export function PageView({ id, host }: { id: string; host: PageHost }) {
           </span>
         </header>
         <ErrorLine t={t} error={error} className="dim" />
-        <Body page={page} host={host} />
+        <Body page={page} host={{ ...host, owner }} />
       </div>
       <PromptBar core={core} t={t} page={page.meta.id} bot={bot} />
     </div>

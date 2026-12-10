@@ -16,7 +16,7 @@
 285 crates/nunchiro-core/src/sessions/deliver.rs::deliver
 275 crates/nunchiro/src/task.rs::run
 270 crates/nunchiro-core/src/queue/owner.rs::ask_owner
-270 crates/nunchiro-core/src/server.rs::serve_locked
+270 crates/nunchiro-core/src/server/listen.rs::serve_locked
 269 crates/nunchiro-core/src/http/answer.rs::answer
 269 crates/nunchiro-core/src/sessions/launch.rs::prepare
 257 crates/nunchiro-core/src/team.rs::open_seat
@@ -57,7 +57,7 @@
 138 crates/nunchiro-core/src/waiting/transcript.rs::events_of
 136 crates/nunchiro/src/main.rs::parse
 134 crates/nunchiro-core/src/team.rs::fresh_lead
-132 crates/nunchiro-core/src/server.rs::remote_from_owner
+132 crates/nunchiro-core/src/server/remote.rs::remote_from_owner
 131 crates/nunchiro-core/src/sessions/claude_modes.rs::restart_resumed
 130 crates/nunchiro-core/src/chat/legacy.rs::migrate
 127 crates/nunchiro-core/src/plugins.rs::gates

@@ -307,6 +307,145 @@ fn put_replaces_data_in_one_rename() {
     let _ = fs::remove_dir_all(&home);
 }
 
+// A reader during puts finds the old page or the new one whole, never the new data under the old page.json, and never
+// a page without data, and a put leaves nothing beside the page. (The reads wait for a put; the one-rename swap is what
+// keeps a page whole if the core stops mid-put, which this test does not reach.)
+#[test]
+fn reader_during_puts_sees_one_whole_page() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let home = temp_home("atomic-put");
+    let put = |n: u64| {
+        let data = json!({"summary": format!("v{n}"), "items": []});
+        put_page(
+            &home,
+            "today",
+            PageTemplate::List,
+            &format!("v{n}"),
+            "bot-a",
+            "home",
+            &data,
+            n,
+        )
+        .unwrap()
+    };
+    put(0);
+    let done = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        let reader = s.spawn(|| {
+            let mut reads = 0u32;
+            while !done.load(Ordering::SeqCst) {
+                let (meta, data) =
+                    get_page(&home, "today").expect("a read during a put finds the page");
+                assert_eq!(
+                    Some(meta.title.as_str()),
+                    data.summary.as_deref(),
+                    "page.json and data.json came from two puts"
+                );
+                reads += 1;
+            }
+            reads
+        });
+        for n in 1..=200 {
+            put(n);
+        }
+        done.store(true, Ordering::SeqCst);
+        assert!(reader.join().unwrap() > 0);
+    });
+    // Nothing is left beside the page: no temp file and no swapped-out folder.
+    let names = |dir: PathBuf| {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(home.join(PAGES_DIR)), ["today"]);
+    assert_eq!(
+        names(home.join(PAGES_DIR).join("today")),
+        ["data.json", "page.json", "prev.json"]
+    );
+    let _ = fs::remove_dir_all(&home);
+}
+
+// A dedup tool (`jdupes -L`) may give data.json a second name. The next put takes that as no previous data and puts a
+// fresh file in place, so the page is not stuck; it never writes through the link.
+#[test]
+fn put_page_replaces_hard_linked_data_without_writing_through() {
+    use std::os::unix::fs::MetadataExt;
+    let home = temp_home("put-linked");
+    let put = |summary: &str| {
+        let data = json!({"summary": summary, "items": [{"key": "a", "title": "A"}]});
+        put_page(
+            &home,
+            "today",
+            PageTemplate::List,
+            "Today",
+            "bot-a",
+            "home",
+            &data,
+            1,
+        )
+    };
+    put("one").unwrap();
+    let data = home.join(PAGES_DIR).join("today").join("data.json");
+    let outside = home.join("outside.json");
+    fs::hard_link(&data, &outside).unwrap();
+    let before = fs::read(&outside).unwrap();
+    let meta = put("two").expect("a hard-linked data.json does not stop the put");
+    assert_eq!(
+        fs::read(&outside).unwrap(),
+        before,
+        "nothing was written through the link"
+    );
+    assert_eq!(
+        fs::metadata(&outside).unwrap().nlink(),
+        1,
+        "the page no longer shares the file"
+    );
+    assert_eq!(fs::metadata(&data).unwrap().nlink(), 1);
+    assert_eq!(
+        meta.changes.new, 1,
+        "the linked data counts as no previous data"
+    );
+    assert!(
+        !home
+            .join(PAGES_DIR)
+            .join("today")
+            .join("prev.json")
+            .exists()
+    );
+    assert_eq!(
+        get_page(&home, "today").unwrap().1.summary.as_deref(),
+        Some("two")
+    );
+    let _ = fs::remove_dir_all(&home);
+}
+
+// A read never goes through a second name: get and the widget's data read keep refusing a hard-linked data.json.
+#[test]
+fn get_page_still_refuses_hard_linked_data() {
+    let home = temp_home("get-linked");
+    let data = json!({"items": [{"key": "a", "title": "A"}]});
+    put_page(
+        &home,
+        "today",
+        PageTemplate::List,
+        "Today",
+        "bot-a",
+        "home",
+        &data,
+        1,
+    )
+    .unwrap();
+    let file = home.join(PAGES_DIR).join("today").join("data.json");
+    fs::hard_link(&file, home.join("outside.json")).unwrap();
+    let err = get_page(&home, "today").unwrap_err();
+    assert_eq!(err, "data.json must not be a hard link");
+    assert_eq!(store::read_data(&home, "today").unwrap_err(), err);
+    let _ = fs::remove_dir_all(&home);
+}
+
 #[test]
 fn ids_and_links_cannot_leave_the_pages_folder() {
     use std::os::unix::fs::symlink;

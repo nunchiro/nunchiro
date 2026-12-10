@@ -4,6 +4,7 @@ use super::{PageLoops, PageMeta, PageTemplate, PageView};
 use crate::api::{Reply, Request, Response};
 use crate::grants::Caller;
 use crate::sessions::Sessions;
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, MutexGuard};
@@ -83,12 +84,15 @@ pub(crate) fn run(
             title,
             data,
         } => {
+            let core = lock(registry)?;
             let author = match caller {
-                Some(caller) => Some(lock(registry)?.page_author(caller)?),
+                Some(caller) => Some(core.page_author(caller)?),
                 None => None,
             };
+            let cards = core.page_card_places();
+            drop(core);
             let reader = author.as_ref().map(|(bot, _)| bot.clone());
-            let meta = put(home, &id, template, &title, author, &data)?;
+            let meta = put(home, &id, template, &title, author, &data, &cards)?;
             view(registry, home, &meta.id, reader.as_deref()).map(|page| Reply::Page { page })
         }
         Request::PageAsk { .. } if caller.is_some() => {
@@ -99,7 +103,9 @@ pub(crate) fn run(
     }
 }
 
-/// The first put makes the page its bot's; a later one comes from that bot or the owner, and keeps the bot and place.
+/// The first put makes the page its bot's; a later one comes from that bot or the owner and keeps the bot. A bot's put
+/// takes the bot's place now (a place an older build stored as a folder name, or the bot's old project, goes); the
+/// owner's put keeps the stored place.
 fn put(
     home: &Path,
     id: &str,
@@ -107,6 +113,7 @@ fn put(
     title: &str,
     author: Option<(String, String)>,
     data: &serde_json::Value,
+    cards: &HashMap<String, String>,
 ) -> Result<PageMeta, String> {
     let _one = PUT.lock().unwrap_or_else(|e| e.into_inner());
     let (bot, place) = match (super::read_meta(home, id)?, author) {
@@ -121,8 +128,10 @@ fn put(
                 "page {id} belongs to another bot: only that bot or the owner changes it"
             ));
         }
+        (Some(meta), Some((_, place))) => (meta.bot, place),
         (Some(meta), _) => (meta.bot, meta.place),
     };
+    check_card_refs(&place, data, cards)?;
     super::put_page(
         home,
         id,
@@ -135,6 +144,30 @@ fn put(
     )
 }
 
+/// A Home page's place, as `Sessions::page_author` names it; any other place is a project's real path.
+const HOME: &str = "home";
+
+/// A page draws only its own place's cards, as Decisions scopes them: a Home page any card, a project's page the cards
+/// whose place is its project. A card the core does not hold proves no place, and neither does a bare folder name.
+fn check_card_refs(
+    place: &str,
+    data: &serde_json::Value,
+    cards: &HashMap<String, String>,
+) -> Result<(), String> {
+    if place == HOME {
+        return Ok(());
+    }
+    let items = data["items"].as_array().into_iter().flatten();
+    for card in items.filter_map(|item| item["ref"].as_str()?.strip_prefix("card:")) {
+        if cards.get(card).map(String::as_str) != Some(place) {
+            return Err(format!(
+                "ref card:{card} is not a waiting card of this page's place"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The page with the core's own numbers for its template, counted now. The bot's data never carries them, and only the
 /// owner gets them: the digest and the open loops are the owner's and the Home lead's. `reader` is the reading seat's
 /// bot; None is the owner.
@@ -144,8 +177,17 @@ fn view(
     id: &str,
     reader: Option<&str>,
 ) -> Result<PageView, String> {
+    // Another bot's page reads as absent to a bot's seat, so its words and its place stay that bot's. Its owner is read
+    // first: a missing, torn or corrupt page of another bot gives the same answer as none. A page.json that does not
+    // read whole tells only the bot it still names what is wrong.
+    if let Some(bot) = reader {
+        match super::read_meta(home, id) {
+            Ok(Some(meta)) if meta.bot == bot => {}
+            Err(e) if super::store::page_bot(home, id).as_deref() == Some(bot) => return Err(e),
+            _ => return Err(format!("no page {id}")),
+        }
+    }
     let (meta, data) = super::get_page(home, id)?;
-    // Another bot's page reads as absent to a bot's seat, so its words and its place stay that bot's.
     if reader.is_some_and(|bot| bot != meta.bot) {
         return Err(format!("no page {id}"));
     }

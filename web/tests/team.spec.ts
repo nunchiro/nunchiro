@@ -7,6 +7,7 @@ import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { type Core, expect, openWindow, REPO, test } from './fixtures';
 import { mateMenu, mates, roster } from './leader-990';
+import { fakeCodex } from './levels-seed';
 import { openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
 
@@ -105,11 +106,20 @@ test('team_home_edit_refusals_and_remove: a Home teammate works in the team fold
   await expect(body.locator(`[data-row="team:${mate.id}"]`)).toContainText('Mail');
   expect(stored(core)).toEqual([expect.objectContaining({ id: mate.id, name: 'Mail', kind: 'codex', effort: 'high' })]);
 
-  // Ticket 1002 (29b8b24ff): a Home seat is Claude in v1, so a Codex one is refused with the reason in plain sight.
-  fs.writeFileSync(path.join(core.home, 'bin', 'codex'), fs.readFileSync(path.join(core.home, 'bin', 'claude')), { mode: 0o700 });
+  // A Codex Home seat starts only under macOS Seatbelt (the core's own tests cover the refusal when its check fails):
+  // with Seatbelt it starts in the team's own folder; without, it is refused with the reason in plain sight.
+  fakeCodex(core);
   await body.getByRole('button', { name: 'Open Mail', exact: true }).click();
-  await expect(app.locator('.sbody [role="alert"]').first()).toContainText('Home seats are Claude in v1');
-  expect(sessions(core).find((s) => s.label === 'Mail')).toBeUndefined();
+  if (process.platform === 'darwin' && fs.existsSync('/usr/bin/sandbox-exec')) {
+    await expect.poll(() => sessions(core).find((s) => s.label === 'Mail')).toEqual(expect.objectContaining({ kind: 'codex', project: fs.realpathSync(path.join(core.home, 'team', 'home')) }));
+    await expect(app.getByRole('dialog', { name: 'Settings' })).toBeHidden();
+    core.cli('session', 'close', sessions(core).find((s) => s.label === 'Mail')!.id);
+    await expect.poll(() => sessions(core).find((s) => s.label === 'Mail')).toBeUndefined();
+    await openTeam(app);
+  } else {
+    await expect(app.locator('.sbody [role="alert"]').first()).toContainText('Home seats are Claude in v1');
+    expect(sessions(core).find((s) => s.label === 'Mail')).toBeUndefined();
+  }
 
   // Home: as Claude, the session starts in the team's own folder.
   await mateMenu(body, 'Mail', 'Edit');

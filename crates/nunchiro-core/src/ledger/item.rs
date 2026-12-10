@@ -398,7 +398,8 @@ pub struct Ask {
 }
 
 impl Ask {
-    /// Constructs an `Ask` with secrets redacted from `text` and `options`.
+    /// Constructs an `Ask` with secrets redacted from `text` and `options`, and their hidden characters (zero-width,
+    /// bidi and tag marks, `board::rights::hidden`) dropped: the owner reads what the agent asked, nothing more.
     pub fn new(
         id: impl Into<String>,
         text: &str,
@@ -406,13 +407,18 @@ impl Ask {
         by: impl Into<String>,
         at: u64,
     ) -> Result<Self, String> {
-        let text = redact::redact_secrets(text).trim().to_string();
+        let shown = |t: &str| -> String {
+            t.chars()
+                .filter(|c| !crate::board::rights::hidden(*c))
+                .collect()
+        };
+        let text = redact::redact_secrets(&shown(text)).trim().to_string();
         if text.is_empty() {
             return Err("an ask needs question text".into());
         }
         let options = options
             .into_iter()
-            .map(|o| redact::sanitize_line(&o, ASK_OPTION_MAX))
+            .map(|o| redact::sanitize_line(&shown(&o), ASK_OPTION_MAX))
             .filter(|o| !o.is_empty())
             .collect();
         Ok(Self {

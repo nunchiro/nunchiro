@@ -1,0 +1,1 @@
+- A task question an agent asks (`nunchiro task ask`) can be answered with any of its options, or with your own words; hidden characters in the question are dropped before you see it.

@@ -1554,6 +1554,8 @@ fn pre_m2_backup_path(file: &Path) -> PathBuf {
 #[cfg(test)]
 mod item_ops_tests;
 #[cfg(test)]
+mod item_reply_tests;
+#[cfg(test)]
 mod m2_tests;
 #[cfg(test)]
 mod o2_08_r2_tests;

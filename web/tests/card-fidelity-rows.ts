@@ -91,9 +91,8 @@ export const INSTALL: Raised = { seat: 'Main', args: (v, alpha) => ['bot', 'inst
 /** "<kind>/<input>" to the causes the case fails for, each a part of its broken line ("F1:", "no card"). A case listed
  *  here must fail for each listed cause and for no other one, so a cause that is fixed, or a new one, is reported. */
 export const GAPS: Record<string, string[]> = {
-  // The window has no card for a task question yet; the strip offers only Not now. The core also keeps the hidden tag
-  // characters of a question's text (F1).
-  'item_ask/hidden': ['no card', 'F1:'],
+  // The window has no card for a task question yet; the strip offers only Not now.
+  'item_ask/hidden': ['no card'],
   'item_ask/break': ['no card'],
   'item_ask/long': ['no card'],
 };

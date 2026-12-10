@@ -1133,7 +1133,8 @@ fn op_policy(ledger: &Ledger, who: &Who, ask: &TaskAsk) -> crate::api::Response 
     })
 }
 
-/// Handles owner answering an `OwnerAsk::ItemAsk` card in Decisions.
+/// Handles the owner answering an `OwnerAsk::ItemAsk` question in the chat: an option by its index (`Choose`), the
+/// owner's own words (`ChooseWith`, any index: the words are the answer), or the legacy yes (the first option) and no.
 pub(crate) fn answer_item_ask(
     sessions: &mut crate::sessions::Sessions,
     decision_id: &str,
@@ -1158,8 +1159,17 @@ pub(crate) fn answer_item_ask(
             .unwrap_or_else(|| "approved".into()),
         crate::queue::Answer::Deny => "declined".into(),
         crate::queue::Answer::DenyWith { text } => crate::queue::deny_note(text),
-        _ => return Err("an item question takes allow_once or deny".into()),
+        crate::queue::Answer::Choose { index } => {
+            options.get(*index).cloned().ok_or("no such option")?
+        }
+        crate::queue::Answer::ChooseWith { text, .. } => crate::queue::deny_note(text),
+        crate::queue::Answer::AllowAlways => {
+            return Err("an item question takes an option or your own words".into());
+        }
     };
+    if reply_text.is_empty() {
+        return Err("an answer requires non-empty text".into());
+    }
     let now = crate::queue::now_ms();
     let ledger = Ledger::open(sessions.home());
     let answer_clean = redact::redact_secrets(&reply_text).trim().to_string();

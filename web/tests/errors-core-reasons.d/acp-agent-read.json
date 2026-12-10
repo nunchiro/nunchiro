@@ -1,0 +1,3 @@
+{
+ "ACP chat is not kept after the agent ended": "cli: `nunchiro agent read` or the MCP agent_read tool on an ACP agent that has ended; the window reads only its own sign-in terminal's screen and ignores a failed read"
+}

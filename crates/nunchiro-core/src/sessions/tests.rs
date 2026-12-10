@@ -12097,13 +12097,18 @@ fn a_two_line_paste_shown_as_a_one_line_pill_is_sent() {
     assert_eq!(row.status, "delivered");
     assert_eq!(drops_named(&f.home, "enter_dropped_composer"), 0);
 }
-/// A room notice whose Enter was dropped (the box showed other words), then the idle box drawn with its copy.
-fn dropped_copy_in_box(name: &str) -> (Flood, String) {
+/// A room notice whose Enter was dropped: the box showed other words, and still shows them.
+fn dropped_line(name: &str) -> (Flood, String) {
     let (sender, text) = automatic_1085()[1].clone();
     let mut f = pasted_1085(name, sender, &text, "words drawn before the paste");
     echoed_paste(&mut f);
     enter_1085(&mut f);
     assert_eq!(drops_named(&f.home, "enter_dropped_composer"), 1);
+    (f, text)
+}
+/// A dropped room notice (`dropped_line`), then the idle box drawn with its copy.
+fn dropped_copy_in_box(name: &str) -> (Flood, String) {
+    let (mut f, text) = dropped_line(name);
     let copy = format!(
         "\x1b[2J\x1b[H{RULE}{RULE}{RULE}\r\n\u{276f} {text}\r\n{RULE}{RULE}{RULE}\r\n  footer\r\n"
     );
@@ -12166,6 +12171,40 @@ fn a_dropped_automatic_line_is_never_cleared_after_an_owner_key() {
     );
     let row = rows(&f).into_iter().find(|s| s.content == text).unwrap();
     assert_eq!(row.status, "queued");
+}
+/// Words another sender typed without Enter behind the core's dropped line make the box no longer the core's own: a
+/// later automatic line waits for them and never clears them.
+#[test]
+fn unsent_words_of_another_sender_are_never_cleared_as_the_cores_copy() {
+    let (mut f, text) = dropped_line("drop-unsent-words");
+    let id = f.id.clone();
+    let unsent = f
+        .core
+        .begin_send(
+            &id,
+            &id,
+            "typed without enter".into(),
+            vec![],
+            false,
+            "queued",
+        )
+        .unwrap();
+    f.core.deliver().unwrap();
+    assert_eq!(send_row(&f, &unsent.id).status, "delivered");
+    let later = f
+        .core
+        .begin_send(&id, &id, "a later line".into(), vec![], true, "queued")
+        .unwrap();
+    for _ in 0..3 {
+        f.core.deliver().unwrap();
+    }
+    let typed = got(&f);
+    assert_eq!(
+        String::from_utf8_lossy(&typed),
+        String::from_utf8_lossy(&[paste_1085(&text), b"typed without enter".to_vec()].concat()),
+        "nothing cleared, nothing typed behind the unsent words"
+    );
+    assert_eq!(send_row(&f, &later.id).status, "queued");
 }
 
 // Ticket 1113: only the current lead may tidy a foreign session; owner answers never become session authority.

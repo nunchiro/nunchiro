@@ -34,6 +34,7 @@
   "ref https:// URL has an invalid host": "agent: page_put data validation for a bot seat's or the CLI's put; the window never puts a page",
   "ref item:{} has an invalid item id": "agent: page_put data validation for a bot seat's or the CLI's put; the window never puts a page",
   "ref card:{} has an invalid card id": "agent: page_put data validation for a bot seat's or the CLI's put; the window never puts a page",
+  "ref card:{} is not a waiting card of this page's place": "agent: page_put data validation for a bot seat's or the CLI's put; the window never puts a page",
   "ref loop:{} has an invalid loop id": "agent: page_put data validation for a bot seat's or the CLI's put; the window never puts a page",
   "ref \"{}\" is not allowed; expected https://..., item:<id>, card:<id>, or loop:<id>": "agent: page_put data validation for a bot seat's or the CLI's put; the window never puts a page",
   "duplicate item key \"{}\"": "agent: page_put data validation for a bot seat's or the CLI's put; the window never puts a page",

@@ -381,7 +381,8 @@ Only agent parents (Claude, Codex, ACP) get the line; a shell parent gets nothin
 Prints the last `<n>` lines (default 50) as plain text: the visible `screen` (default) or the agent's `transcript`.
 An ACP agent has neither, so both read its chat, which the core keeps in memory only while the agent runs: `screen`
 gives its messages as `user:` and `assistant:` lines with the turn state (`turn: working` or `turn: idle`) last, and
-`transcript` gives its chat events, one JSON line each. Either reply is at most 1 MiB, newest kept. After the agent
+`transcript` gives its chat events, one JSON line each. `--lines` counts rows in `screen` (the turn row is one of them)
+and events in `transcript`. Either reply is at most 1 MiB, newest kept. After the agent
 ended the read fails with `ACP chat is not kept after the agent ended`.
 
 ### `nunchiro agent get <agent> --json`

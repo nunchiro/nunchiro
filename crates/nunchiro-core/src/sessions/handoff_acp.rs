@@ -325,11 +325,13 @@ fn failed_card(
 impl Sessions {
     /// The rows an ACP resume continues. Resumed only through `session/load` of a conversation this core recorded for
     /// the same agent.
-    /// The bot the sessions an ACP start resumes ran as, so the resumed seat keeps its identity.
-    fn prior_teammate(&self, prior: &[String]) -> Option<String> {
-        prior
-            .iter()
-            .find_map(|id| self.entries[id].meta.teammate.clone())
+    /// The bot an ACP start runs as: its own, else the one the sessions it resumes ran as, so the seat keeps it.
+    fn acp_teammate(&self, launch: &Launch, prior: &[String]) -> Option<String> {
+        launch.teammate.clone().or_else(|| {
+            prior
+                .iter()
+                .find_map(|id| self.entries[id].meta.teammate.clone())
+        })
     }
     fn acp_prior(&self, launch: &Launch, name: &str) -> Result<Vec<String>, String> {
         let start = &launch.start;
@@ -471,10 +473,7 @@ impl Sessions {
             ran_mode: None,
             mode_state: None, // CHAT-MODELIST
             parent: None,     // V2.5-30
-            teammate: launch
-                .teammate
-                .clone()
-                .or_else(|| self.prior_teammate(&prior)),
+            teammate: self.acp_teammate(launch, &prior),
             resumed_from: vec![],
             owned_from: vec![],
             folders: vec![],

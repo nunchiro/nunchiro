@@ -3,12 +3,6 @@ use super::*;
 #[path = "seat_private.rs"]
 mod seat_private;
 use seat_private::SeatSources;
-/// What the browser module's tests reach of the private check.
-#[cfg(test)]
-pub(crate) mod for_tests {
-    pub(crate) use super::core_user_home;
-    pub(crate) use super::seat_private::{launch_strict, seat_user_homes};
-}
 impl Sessions {
     pub fn launch(&self, start: StartSession) -> Launch {
         let project = fs::canonicalize(&start.project).ok();
@@ -998,4 +992,10 @@ impl Launch {
     pub(crate) fn test_no_mcp(&self) -> bool {
         self.no_mcp
     }
+}
+/// What the browser module's tests reach of the private check.
+#[cfg(test)]
+pub(crate) mod for_tests {
+    pub(crate) use super::core_user_home;
+    pub(crate) use super::seat_private::{launch_strict, seat_user_homes};
 }

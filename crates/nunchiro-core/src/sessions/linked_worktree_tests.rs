@@ -627,3 +627,23 @@ fn permission_answers_input_name_still_accepted() {
         true
     );
 }
+
+#[test]
+fn remote_caller_answers_use_exact_paths() {
+    let dir = scratch("remote-exact");
+    let root = &dir.0;
+    let nhome = root.join("nhome");
+    let repo = init_repo(&root.join("repo"));
+    let wt = worktree(&repo, &root.join("wt"));
+    let mut settings = crate::sessions::Settings::default();
+    settings.permission_answers.insert(repo.clone(), true);
+    // A local session in the worktree inherits; a remote caller naming that folder does not.
+    assert!(settings.agent_answers_on(&nhome, &wt));
+    assert!(!settings.agent_answers_exact(&wt));
+    // The exact folder's own entries still count, the old key included, and `agent_answers` wins.
+    assert!(settings.agent_answers_exact(&repo));
+    settings.agent_answers.insert(repo.clone(), false);
+    assert!(!settings.agent_answers_exact(&repo));
+    settings.agent_answers.insert(wt.clone(), true);
+    assert!(settings.agent_answers_exact(&wt));
+}

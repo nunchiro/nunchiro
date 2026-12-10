@@ -33,6 +33,12 @@ impl crate::sessions::Settings {
             project,
         )
     }
+    /// `agent_answers_on` for a remote caller's project: that exact folder only, no linked-worktree parent. A peer's
+    /// path is not a local folder, so nothing is resolved on this disk for it.
+    pub(in crate::sessions) fn agent_answers_exact(&self, project: &Path) -> bool {
+        let layers: &Layers = &[&self.agent_answers, &self.permission_answers];
+        layers.iter().find_map(|answers| answers.get(project)) == Some(&true)
+    }
     /// The core auto-allows an ACP agent's permission asks in this project. Its caller adds the Home check.
     pub(in crate::sessions) fn acp_auto_on(&self, home: &Path, project: &Path) -> bool {
         project_answers(&[&self.permission_answers], home, project)

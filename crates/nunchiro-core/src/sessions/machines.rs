@@ -619,7 +619,7 @@ impl Sessions {
                             decision,
                             answer,
                             access == crate::machines::MachineAccess::FullAccess
-                                && self.settings.agent_answers_on(&self.home, &caller.project),
+                                && self.settings.agent_answers_exact(&caller.project),
                         )
                         .map(|()| s.id.as_str())
                     })
@@ -645,7 +645,7 @@ impl Sessions {
                 // v1a-06; below Full access its children's permission questions go to the owner. The card-answering
                 // meaning, still sent under its old name: an older peer core reads only that.
                 permission_answers: access == crate::machines::MachineAccess::FullAccess
-                    && self.settings.agent_answers_on(&self.home, &caller.project),
+                    && self.settings.agent_answers_exact(&caller.project),
             },
             request: Box::new(request.clone()),
         };

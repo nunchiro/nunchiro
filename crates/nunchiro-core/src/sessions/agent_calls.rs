@@ -1032,7 +1032,7 @@ impl Sessions {
                 // (`remote_policy` puts it on `caller.project`), never only this machine's own setting.
                 let enabled = self.answers_on(id)
                     && (!self.grants.remote.contains(&caller.id)
-                        || self.settings.agent_answers_on(&self.home, &caller.project));
+                        || self.settings.agent_answers_exact(&caller.project));
                 return self.agent_keys(&caller.id, id, keys.clone(), enabled);
             }
             Request::Answer {

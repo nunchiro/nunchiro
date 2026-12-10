@@ -1585,7 +1585,7 @@ fn home_codex_and_acp_seats_clamped_to_accept_edits() {
     }))
     .unwrap();
     let answers = |meta: &Session| {
-        super::super::refresh::acp_answers_permissions(&core.settings, &core.home, meta)
+        super::super::refresh::acp_answers_permissions(&core.settings, &core.home, meta, None)
     };
     assert!(!answers(&meta));
     meta.home_lock = false;

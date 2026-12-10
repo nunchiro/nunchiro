@@ -1,0 +1,2 @@
+- An agent started in a git worktree you made yourself (`git worktree add`) now follows its repository's "answer permission asks" setting, unless that worktree has its own setting. Before, its read-only asks waited for you.
+- The "answer permission asks" setting now keeps its two effects apart inside Nunchiro: agents answering a project's cards, and Nunchiro allowing an ACP agent's asks by itself. The one switch still turns both on and off together, and existing settings keep both.

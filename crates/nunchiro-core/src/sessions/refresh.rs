@@ -95,7 +95,9 @@ impl Sessions {
                             stale.started,
                             stale.run_start,
                         );
-                        // Under the registry lock: a short bound, so a silent holder costs little per retry.
+                        // Under the registry lock: a short bound, so a silent holder costs little per retry. Its
+                        // `linked` was resolved at `open`, which kept this entry (`persist::reattach` keeps a
+                        // holder it could not attach while its agent runs, and only those are retried here).
                         changed |= reattach(
                             entry,
                             &record,
@@ -124,7 +126,9 @@ impl Sessions {
                     entry.meta.model.clone(),
                     entry.meta.effort.clone(),
                 );
-                let auto_allow = acp_answers_permissions(&self.settings, &self.home, &entry.meta);
+                let linked = entry.linked.as_deref();
+                let auto_allow =
+                    acp_answers_permissions(&self.settings, &self.home, &entry.meta, linked);
                 let state = match acp.pump(&mut entry.meta, &mut self.queue, auto_allow)? {
                     Ok(true) => {
                         if acp.handshaken() && self.acp_loading.contains_key(&entry.meta.id) {
@@ -528,14 +532,22 @@ pub(super) fn answer_marker(path: &Path, code: &str) -> std::io::Result<()> {
     file.write_all(format!("seen {code}\n").as_bytes())
 }
 
-/// The owner's permission answers (`permission_answers`) for an ACP seat's project: off in the Home folder and for a
-/// locked seat, which runs at Accept edits or lower.
-pub(super) fn acp_answers_permissions(settings: &Settings, home: &Path, meta: &Session) -> bool {
-    settings
-        .permission_answers
-        .get(&meta.project)
-        .copied()
-        .unwrap_or(false)
-        && !meta.home_lock
-        && !crate::home_lock::in_home(home, &meta.project)
+/// The core auto-allows an ACP seat's permission asks: its project's switch is on, and never in Home.
+pub(super) fn acp_auto_allow(
+    settings: &Settings,
+    home: &Path,
+    project: &Path,
+    linked: Option<&Path>,
+) -> bool {
+    settings.acp_auto_on(project, linked) && !crate::home_lock::in_home(home, project)
+}
+
+/// `acp_auto_allow` for a seat: never for a locked seat either, which runs at Accept edits or lower.
+pub(super) fn acp_answers_permissions(
+    settings: &Settings,
+    home: &Path,
+    meta: &Session,
+    linked: Option<&Path>,
+) -> bool {
+    acp_auto_allow(settings, home, &meta.project, linked) && !meta.home_lock
 }

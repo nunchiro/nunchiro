@@ -6,6 +6,7 @@ import type { T } from '../i18n';
 import type { AskView, Session } from '../types';
 import { askCore } from '../lead/lead';
 import { plain } from '../chat/pending';
+import { PLAIN } from '../plainText';
 import { takesWords, useAsks } from './asks';
 import './reply.css';
 
@@ -39,7 +40,7 @@ export function ReplyAsk({ t, v }: { t: T; v: AskView }) {
       )}
       {v.actions.some((a) => a.type === 'words') && (
         <form className="words" onSubmit={(e) => (e.preventDefault(), send())}>
-          <input type="text" value={words} maxLength={500} disabled={busy} aria-label={t('lead.task.answer')} placeholder={t('lead.task.answer')} onChange={(e) => setWords(e.target.value)} />
+          <input {...PLAIN} type="text" value={words} maxLength={500} disabled={busy} aria-label={t('lead.task.answer')} placeholder={t('lead.task.answer')} onChange={(e) => setWords(e.target.value)} />
           <button type="submit" className="to-btn primary" disabled={busy || !words.trim()}>
             {t('room.send')}
           </button>

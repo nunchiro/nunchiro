@@ -1530,26 +1530,36 @@ fn acp_agent_read_marks_reader_when_acp_seat_is_outside_marked() {
     use nunchiro_core::team::{Source, mark_outside, outside};
     let core = Core::new("acpr4", FAKE);
     let id = replied(&core, &["from the mail"]);
-    let token = session_token(&core);
-    let reader = core.ok(json!({"op":"snapshot"}))["sessions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|s| s["kind"] == "shell")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
     mark_outside(&core.home, &id, Source::Mail).unwrap();
-    assert_eq!(outside(&core.home, std::slice::from_ref(&reader)), None);
-    let text = agent_read(&core, Some(&token), &id, "transcript", 50).unwrap();
-    assert!(text.contains("from the mail"), "{text}");
-    // As for a terminal seat: reading a marked seat marks the reader with the same source.
-    assert_eq!(outside(&core.home, &[reader]), Some(Source::Mail));
+    let mut readers: Vec<String> = vec![];
+    for source in ["screen", "transcript"] {
+        // A fresh reader for each source, so the mark comes from this read alone.
+        let _ = fs::remove_file(core.home.join("session.token"));
+        let token = session_token(&core);
+        let reader = core.ok(json!({"op":"snapshot"}))["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["kind"] == "shell")
+            .map(|s| s["id"].as_str().unwrap().to_string())
+            .find(|s| !readers.contains(s))
+            .unwrap();
+        let reader_ids = std::slice::from_ref(&reader);
+        assert_eq!(outside(&core.home, reader_ids), None, "{source}");
+        let text = agent_read(&core, Some(&token), &id, source, 50).unwrap();
+        assert!(text.contains("from the mail"), "{source}: {text}");
+        // As for a terminal seat: reading a marked seat marks the reader with the same source.
+        assert_eq!(
+            outside(&core.home, reader_ids),
+            Some(Source::Mail),
+            "{source}"
+        );
+        readers.push(reader);
+    }
 }
 
 #[test]
-fn acp_agent_read_of_other_bots_seat_refused_like_pty() {
+fn acp_agent_read_outside_token_project_refused_like_pty() {
     let core = Core::new("acpr5", FAKE);
     let id = replied(&core, &["not yours"]);
     let pty = core.ok(

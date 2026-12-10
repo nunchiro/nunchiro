@@ -49,3 +49,84 @@ fn forwarded_acp_transcript_read_skips_jsonl_plan() {
     drop(registry);
     let _ = fs::remove_dir_all(home);
 }
+
+/// A forwarded caller's read of a live ACP seat it started: both sources return the chat, and a read of a marked seat
+/// marks the remote caller, as `handle_agent` marks a local reader.
+#[test]
+fn forwarded_read_of_live_acp_seat_returns_chat_and_marks_remote_caller() {
+    let dir = fs::canonicalize(scratch("acp-read-forwarded-live")).unwrap();
+    let (home, project) = (dir.join("home"), dir.join("project"));
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&project).unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/acp/fake_agent.py");
+    let entry = format!(
+        "[[agent]]\nname = \"fake\"\ncommand = \"/usr/bin/python3\"\nargs = [{:?}, {:?}]\n",
+        fixture.display().to_string(),
+        dir.join("agent.log").display().to_string()
+    );
+    fs::write(home.join("agents.toml"), entry).unwrap();
+    let view = crate::approval::agent_status(&home, "fake").unwrap();
+    crate::approval::grant_agent(&home, "fake", &view.hash).unwrap();
+    let mut core = Sessions::open(&home).unwrap();
+    let start = StartSession {
+        account: None,
+        kind: AgentKind::Acp,
+        project: project.clone(),
+        worktree: false,
+        label: String::new(),
+        args: vec!["fake".into()],
+        model: None,
+        effort: None,
+        resume: None,
+    };
+    let launch = core.launch(start).owner_start().prepare().unwrap();
+    let seat = core.start(&launch).unwrap();
+    let prompt = Request::AgentPrompt {
+        id: seat.id.clone(),
+        text: "say:from the mail".into(),
+    };
+    core.handle(prompt).unwrap();
+    super::wait_for("the reply's turn end", &mut || {
+        core.handle(Request::List).unwrap();
+        core.flush_delivery().unwrap();
+        core.queue.attention(&seat.id).completion_seq >= 1
+    });
+    crate::team::mark_outside(&home, &seat.id, crate::team::Source::Mail).unwrap();
+    core.grants
+        .parents
+        .insert(seat.id.clone(), "remote-lead".into());
+    let registry = std::sync::Mutex::new(core);
+    let remote = ["remote-lead".to_string()];
+    assert_eq!(crate::team::outside(&home, &remote), None);
+    for source in ["screen", "transcript"] {
+        let read = crate::machines::forwarded(
+            &registry,
+            &home,
+            crate::machines::Caller {
+                id: "remote-lead".into(),
+                project: project.clone(),
+                permission_answers: false,
+            },
+            Request::AgentRead {
+                id: seat.id.clone(),
+                source: source.into(),
+                lines: 50,
+            },
+            &std::sync::atomic::AtomicBool::new(false),
+            None,
+        );
+        let Ok(Reply::Text { text }) = read else {
+            panic!("{source}: {read:?}")
+        };
+        assert!(text.contains("from the mail"), "{source}: {text}");
+        assert_eq!(
+            crate::team::outside(&home, &remote),
+            Some(crate::team::Source::Mail),
+            "{source}"
+        );
+    }
+    let mut core = registry.into_inner().unwrap();
+    let _ = core.close(&seat.id, true, true);
+    drop(core);
+    let _ = fs::remove_dir_all(dir);
+}

@@ -108,8 +108,13 @@ fn a_builder_on_a_long_turn_does_not_keep_the_canary_turn_from_passing() {
     claim(&home).unwrap();
     started(&home, "codex", "t1");
     sent(&home, kind, V, "t1", true, 0);
+    assert_eq!(
+        watched(&home, kind).as_deref(),
+        Some("t1"),
+        "the canary's own turn takes the watch from the busy builder"
+    );
     tick(&home, kind, Some(V), "t1", true, false, 1);
-    // The check is over: however long the builder works on, the 10-minute overdue rule has nothing left to stamp.
+    // The check is over: the 10-minute overdue rule has nothing left to stamp, and no session is watched any more.
     assert!(!with(&home, |kept| kept.waited.contains_key("codex")));
     assert!(watched(&home, kind).is_none(), "nothing left to watch");
     assert!(!check_failed(kind) && !seat_waits(kind));

@@ -1,1 +1,1 @@
-- ACP agents can now ask to edit a whole large file: the edit request no longer carries the file's old and new text, so it is not refused as too long. Requests that are still too large are refused as before.
+- Nunchiro no longer refuses an ACP agent's request to edit a file of about 20 to 60 KB as too long. Larger requests are still refused as before.

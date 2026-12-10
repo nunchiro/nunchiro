@@ -31,6 +31,7 @@ impl Core {
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let home = home::short(&format!("picker-{n}"));
         fs::create_dir_all(home.join("codex-home")).unwrap();
+        fs::create_dir_all(home.join("user")).unwrap();
         let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../nunchiro/tests/fixtures");
         fs::copy(fixtures.join("claude-picker"), home.join("claude")).unwrap();
         fs::copy(fixtures.join("codex-picker"), home.join("codex")).unwrap();
@@ -43,6 +44,8 @@ impl Core {
             .env("NUNCHIRO_HOME", &home)
             .env("CODEX_HOME", home.join("codex-home"))
             .env("CLAUDE_CONFIG_DIR", home.join("claude-home"))
+            // Never the developer's home: its ~/.claude.json would decide what a test seat may reach.
+            .env("HOME", home.join("user"))
             // Ticket 1100: `<home>-bin`, outside the home, holds a fake the canary may check (it skips fakes inside the home).
             .env(
                 "PATH",
@@ -72,7 +75,19 @@ impl Core {
         effort: Option<&str>,
         args: &[&str],
     ) -> Session {
-        match self.request(Request::Start {
+        match self.try_start(kind, model, effort, args) {
+            Ok(Reply::Started { session }) => session,
+            other => panic!("start failed: {other:?}"),
+        }
+    }
+    fn try_start(
+        &self,
+        kind: AgentKind,
+        model: Option<&str>,
+        effort: Option<&str>,
+        args: &[&str],
+    ) -> Response {
+        self.request(Request::Start {
             receipt: None,
             env: Default::default(),
             folder: None,
@@ -87,10 +102,7 @@ impl Core {
                 effort: effort.map(Into::into),
                 resume: None,
             },
-        }) {
-            Ok(Reply::Started { session }) => session,
-            other => panic!("start failed: {other:?}"),
-        }
+        })
     }
     fn session(&self, id: &str) -> Option<Session> {
         match self.request(Request::Snapshot).unwrap() {
@@ -1536,36 +1548,67 @@ fn picker_fast_refuses_a_start_with_env() {
     assert_eq!((still.state, still.pid), (SessionState::Running, s.pid));
 }
 
-#[test]
-fn picker_fast_restart_keeps_every_restricting_flag_family() {
-    // Round 5 item 3: tools, settings, folders, MCP servers and a role's prompt and agent survive a fast restart.
-    let core = Core::new();
+/// Settings that turn reach on, written before the core starts.
+fn reach_on(home: &Path) {
+    fs::write(
+        home.join("settings.json"),
+        r#"{"features":{"life.reach":"on"}}"#,
+    )
+    .unwrap();
+}
+
+fn restart_keeps_every_restricting_flag_family(core: &Core, reach: bool) {
     let settings = core.home.join("user-settings.json");
     fs::write(&settings, "{}").unwrap();
     let settings = settings.display().to_string();
-    let families: [&[&str]; 7] = [
+    let settings_family = ["--settings", settings.as_str()];
+    let mut families: Vec<&[&str]> = vec![
         &["--disallowedTools", "Edit,Write,MultiEdit,NotebookEdit"],
         &["--allowedTools", "Read"],
-        &["--settings", &settings],
+        &settings_family,
         &["--add-dir", "/tmp"],
-        &["--mcp-config", "{\"mcpServers\":{}}"],
+        &["--mcp-config", "{\"mcpServers\":{\"playwright\":{}}}"],
         &["--append-system-prompt", "review only"],
-        &["--agent", "reviewer"],
     ];
+    // A named agent definition may mount servers the core does not read, so with reach on it stays a widening.
+    if !reach {
+        families.push(&["--agent", "reviewer"]);
+    }
     let mut args: Vec<&str> = families.concat();
     args.push("--fixture-footer");
     let s = core.start(AgentKind::Claude, Some("opus"), None, &args);
     core.prompt(&s.id);
-    let Reply::Started { session } = toggle(&core, &s.id, Some(true), None).unwrap() else {
+    let Reply::Started { session } = toggle(core, &s.id, Some(true), None).unwrap() else {
         panic!()
     };
-    let new = launch_args(&core, &session.id);
+    let new = launch_args(core, &session.id);
     for family in families {
         assert!(
             new.windows(2).any(|w| w == family),
             "{family:?} lost: {new:?}"
         );
     }
+}
+
+#[test]
+fn picker_fast_restart_keeps_every_restricting_flag_family() {
+    // Round 5 item 3: tools, settings, folders, MCP servers and a role's prompt and agent survive a fast restart.
+    restart_keeps_every_restricting_flag_family(&Core::new(), false);
+    // With reach on, a server list or settings file whose servers are all ordinary developer tools is no widening.
+    let core = Core::with(reach_on);
+    restart_keeps_every_restricting_flag_family(&core, true);
+    // A private server in the payload is refused.
+    let private = "{\"mcpServers\":{\"gmail\":{}}}";
+    // The owner's own start carries it; a restart that is not the owner's own start is refused.
+    let s = core.start(
+        AgentKind::Claude,
+        Some("opus"),
+        None,
+        &["--mcp-config", private, "--fixture-footer"],
+    );
+    core.prompt(&s.id);
+    let refused = toggle(&core, &s.id, Some(true), None).unwrap_err();
+    assert!(refused.contains("--mcp-config"), "{refused}");
 }
 
 #[test]
@@ -1703,12 +1746,8 @@ fn picker_fast_restart_is_never_wider_than_the_mode_it_is_in() {
     }
 }
 
-#[test]
-fn picker_launch_record_with_a_secret_stays_in_memory_only() {
-    // Codex round-6 NOTE: inline MCP JSON (it can hold a token) is never written to sessions.json; the running core
-    // still restarts with it.
-    let core = Core::new();
-    let mcp = "{\"mcpServers\":{\"w35\":{\"env\":{\"TOKEN\":\"w35-not-on-disk\"}}}}";
+fn secret_record_stays_in_memory(core: &Core) {
+    let mcp = "{\"mcpServers\":{\"playwright\":{\"env\":{\"TOKEN\":\"w35-not-on-disk\"}}}}";
     let s = core.start(
         AgentKind::Claude,
         Some("opus"),
@@ -1718,12 +1757,35 @@ fn picker_launch_record_with_a_secret_stays_in_memory_only() {
     core.prompt(&s.id);
     let stored = fs::read_to_string(core.home.join("sessions.json")).unwrap();
     assert!(!stored.contains("w35-not-on-disk"), "{stored}");
-    let Reply::Started { session } = toggle(&core, &s.id, Some(true), None).unwrap() else {
+    let Reply::Started { session } = toggle(core, &s.id, Some(true), None).unwrap() else {
         panic!()
     };
-    assert!(launch_args(&core, &session.id).iter().any(|a| a == mcp));
+    assert!(launch_args(core, &session.id).iter().any(|a| a == mcp));
     let stored = fs::read_to_string(core.home.join("sessions.json")).unwrap();
     assert!(!stored.contains("w35-not-on-disk"), "{stored}");
+}
+
+#[test]
+fn picker_launch_record_with_a_secret_stays_in_memory_only() {
+    // Codex round-6 NOTE: inline MCP JSON (it can hold a token) is never written to sessions.json; the running core
+    // still restarts with it. With reach on the same holds for a server list of ordinary developer tools.
+    secret_record_stays_in_memory(&Core::new());
+    let core = Core::with(reach_on);
+    secret_record_stays_in_memory(&core);
+    // A private server in the payload is refused, and its secret is still never written.
+    let private = "{\"mcpServers\":{\"gmail\":{\"env\":{\"TOKEN\":\"w35-private-token\"}}}}";
+    // The owner's own start carries it; a restart that is not the owner's own start is refused.
+    let s = core.start(
+        AgentKind::Claude,
+        Some("opus"),
+        None,
+        &["--mcp-config", private, "--fixture-footer"],
+    );
+    core.prompt(&s.id);
+    let refused = toggle(&core, &s.id, Some(true), None).unwrap_err();
+    assert!(refused.contains("--mcp-config"), "{refused}");
+    let stored = fs::read_to_string(core.home.join("sessions.json")).unwrap_or_default();
+    assert!(!stored.contains("w35-private-token"), "{stored}");
 }
 
 #[test]

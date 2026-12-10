@@ -133,7 +133,7 @@ pub(crate) fn problem_fix(
 
 impl Sessions {
     /// V2-5b: the launch that starts an ended session again, as the window's v1a-33 restart does.
-    pub(super) fn restart_launch(
+    pub(crate) fn restart_launch(
         &self,
         id: &str,
         fix: crate::problems::Fix,
@@ -183,6 +183,9 @@ impl Sessions {
                 resume,
             })
             .owner_start();
+        launch.teammate = meta.teammate.clone();
+        launch.home_lock |= meta.home_lock;
+        launch.no_mcp |= meta.no_mcp;
         if meta.home_lock {
             if !launch.grant_source_ids.iter().any(|s| s == id) {
                 launch.grant_source_ids.push(id.to_string());
@@ -256,7 +259,9 @@ impl Sessions {
             account_tab: false,
             home_lock: false, // a failed start runs nothing
             reach: None,
+            browser_epoch: None,
             no_mcp: false,
+            strict_mcp: false,
             read_only: false, // a failed start runs nothing
             home_mode: None,
             start_receipt: None,
@@ -369,6 +374,14 @@ fn acp_entry(meta: Session, token: String, launch: &Launch, acp: crate::acp::Acp
 impl Sessions {
     /// The rows an ACP resume continues. Resumed only through `session/load` of a conversation this core recorded for
     /// the same agent.
+    /// The bot an ACP start runs as: its own, else the one the sessions it resumes ran as, so the seat keeps it.
+    fn acp_teammate(&self, launch: &Launch, prior: &[String]) -> Option<String> {
+        launch.teammate.clone().or_else(|| {
+            prior
+                .iter()
+                .find_map(|id| self.entries[id].meta.teammate.clone())
+        })
+    }
     fn acp_prior(&self, launch: &Launch, name: &str) -> Result<Vec<String>, String> {
         let start = &launch.start;
         Ok(match &start.resume {
@@ -498,7 +511,9 @@ impl Sessions {
             account_tab: false,
             home_lock: launch.home_lock,
             reach: None,
+            browser_epoch: None,
             no_mcp: launch.no_mcp,
+            strict_mcp: false,
             read_only: launch.read_only, // R2-MF-2: kept across a core restart
             home_mode: None,
             start_receipt: None,
@@ -514,7 +529,7 @@ impl Sessions {
             ran_mode: None,
             mode_state: None, // CHAT-MODELIST
             parent: None,     // V2.5-30
-            teammate: None,
+            teammate: self.acp_teammate(launch, &prior),
             resumed_from: vec![],
             owned_from: vec![],
             folders: launch

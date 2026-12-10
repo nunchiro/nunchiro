@@ -53,6 +53,8 @@ fn start_with_parent_enforces_r3_and_r2_on_session_lineage() {
     let proj = scratch("lineage-proj");
     let home_dir = crate::team::Team::open(&home).home();
     fs::create_dir_all(&home_dir).unwrap();
+    crate::extensions::mcp_add_scoped(&home, "home-mail", &["/bin/true".into()], None, true)
+        .unwrap();
     let mut core = crate::sessions::Sessions::open(&home).unwrap();
     enable_reach(&mut core);
 
@@ -109,6 +111,8 @@ fn pre_flag_home_parent_preserves_private_reach_for_child() {
     let home = scratch("preflag");
     let home_dir = crate::team::Team::open(&home).home();
     fs::create_dir_all(&home_dir).unwrap();
+    crate::extensions::mcp_add_scoped(&home, "home-mail", &["/bin/true".into()], None, true)
+        .unwrap();
     let mut core = crate::sessions::Sessions::open(&home).unwrap();
     enable_reach(&mut core);
 
@@ -248,7 +252,8 @@ fn seat_profile_binding_strict_precedence_cap_and_private_isolation() {
     for i in 1..=16 {
         list.push(json!({"id": format!("p{i}"), "name": format!("P{i}")}));
     }
-    let features: BTreeMap<String, serde_json::Value> = [
+    let mut features: BTreeMap<String, serde_json::Value> = [
+        ("browser.agent_default".into(), json!("sealed")),
         (
             "browser.profiles".into(),
             json!({"default": "p1", "list": list}),
@@ -267,8 +272,8 @@ fn seat_profile_binding_strict_precedence_cap_and_private_isolation() {
         (
             "browser.bot_profiles".into(),
             json!({
-                "bot-gone": "deleted-profile",
-                "bot-ok": "p4",
+                "bot-gone": {"profile_id": "deleted-profile", "epoch": 1},
+                "bot-ok": {"profile_id": "p4", "epoch": 1},
             }),
         ),
     ]
@@ -312,6 +317,15 @@ fn seat_profile_binding_strict_precedence_cap_and_private_isolation() {
     assert_eq!(
         seat_profile_binding(&features, None, None, false),
         Some(ProfileKey::from_id("p1"))
+    );
+    features.insert("browser.agent_default".into(), json!("built-in"));
+    assert_eq!(
+        seat_profile_binding(&features, None, Some("bot-ok"), true),
+        None
+    );
+    assert_eq!(
+        seat_profile_binding(&features, None, Some("bot-ok"), false),
+        None
     );
 }
 
@@ -399,7 +413,15 @@ fn of_seat_clamps_stored_caps_on_read() {
 fn pre_flag_project_and_shell_parents_do_not_brick_starts() {
     let home = scratch("preflag-proj");
     let proj = scratch("preflag-proj-dir");
-    let mut core = crate::sessions::Sessions::open(&home).unwrap();
+    let fake_user = scratch("preflag-user");
+    fs::write(
+        fake_user.join(".claude.json"),
+        r#"{"claudeAiMcpEverConnected":["claude.ai Gmail"]}"#,
+    )
+    .unwrap();
+    let mut core = crate::sessions::Sessions::open(&home)
+        .unwrap()
+        .with_user_home(&fake_user);
     enable_reach(&mut core);
 
     let mut proj_parent = crate::sessions::tests_seed_meta(
@@ -470,7 +492,15 @@ fn pre_flag_project_and_shell_parents_do_not_brick_starts() {
 fn agent_spawned_shell_cannot_escape_reach_ceiling() {
     let home = scratch("shell-escape");
     let proj = scratch("shell-escape-proj");
-    let mut core = crate::sessions::Sessions::open(&home).unwrap();
+    let fake_user = scratch("shell-escape-user");
+    fs::write(
+        fake_user.join(".claude.json"),
+        r#"{"claudeAiMcpEverConnected":["claude.ai Gmail"]}"#,
+    )
+    .unwrap();
+    let mut core = crate::sessions::Sessions::open(&home)
+        .unwrap()
+        .with_user_home(&fake_user);
     enable_reach(&mut core);
 
     let seat_a = crate::sessions::tests_seed_meta(
@@ -537,4 +567,123 @@ fn agent_spawned_shell_cannot_escape_reach_ceiling() {
         .derive_start_reach(&escalating, Some("shell-orphan"))
         .unwrap_err();
     assert!(err3.starts_with("caps_escalation_denied:"), "{err3}");
+}
+
+#[test]
+fn derived_private_reach_follows_lineage_rule() {
+    let home = scratch("derived-lineage");
+    let proj = scratch("derived-lineage-proj");
+    let fake_user = scratch("derived-lineage-user");
+    let mut core = crate::sessions::Sessions::open(&home)
+        .unwrap()
+        .with_user_home(&fake_user);
+    enable_reach(&mut core);
+    let sealed = Reach {
+        private: false,
+        web: WebReach::Sealed,
+        hands: false,
+    };
+    let private = Reach {
+        private: true,
+        web: WebReach::None,
+        hands: false,
+    };
+    for (id, reach) in [("lead-open", sealed), ("lead-private", private)] {
+        let meta = crate::sessions::tests_seed_meta(
+            id,
+            AgentKind::Claude,
+            &proj,
+            false,
+            false,
+            Some(reach),
+        );
+        core.insert_test_entry(meta);
+    }
+    let mut child = core.launch(mk_start(&proj, AgentKind::Claude));
+    child.cwd = proj.clone();
+    child.set_test_project(proj.clone());
+
+    // Ordinary servers: a coding lead with the open web starts a researcher child with the open web.
+    fs::write(
+        fake_user.join(".claude.json"),
+        r#"{"mcpServers":{"playwright":{"command":"/bin/true"}}}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        core.derive_start_reach(&child, Some("lead-open")).unwrap(),
+        Some(sealed)
+    );
+    // A mail connector makes the child private, which a parent without private reach never allows.
+    fs::write(
+        fake_user.join(".claude.json"),
+        r#"{"claudeAiMcpEverConnected":["claude.ai Gmail"]}"#,
+    )
+    .unwrap();
+    let err = core
+        .derive_start_reach(&child, Some("lead-open"))
+        .unwrap_err();
+    assert!(err.starts_with("caps_escalation_denied:"), "{err}");
+    assert_eq!(
+        core.derive_start_reach(&child, Some("lead-private"))
+            .unwrap(),
+        Some(private)
+    );
+}
+
+fn shared_reach() -> Reach {
+    Reach {
+        private: false,
+        web: WebReach::Named(shared_store_key()),
+        hands: false,
+    }
+}
+const OPEN_CEILING: ReachCeiling = ReachCeiling {
+    is_home: false,
+    allow_private: true,
+    allow_named_web: true,
+    allow_hands: false,
+};
+fn ask_web(web: Option<WebReach>, owner_mcp: bool) -> ReachAsk {
+    ReachAsk {
+        private: None,
+        web,
+        hands: None,
+        binding: None,
+        owner_mcp: Some(owner_mcp),
+    }
+}
+
+#[test]
+fn shared_store_reads_as_shared_not_named() {
+    let text = reach::reach_summary(shared_reach());
+    assert!(text.contains("web=shared"), "{text}");
+}
+
+#[test]
+fn non_private_child_may_be_sealed_under_a_shared_parent() {
+    let ask = ask_web(Some(WebReach::Sealed), false);
+    let child = clamp_reach(Some(shared_reach()), OPEN_CEILING, &ask).unwrap();
+    assert_eq!(child.web, WebReach::Sealed);
+}
+
+#[test]
+fn child_does_not_inherit_the_shared_store_without_its_binding() {
+    // A start asks for the shared store as its binding only while the agent browser is not sealed; without that
+    // binding a child of a shared parent gets the sealed browser, never the owner's logins.
+    let child = clamp_reach(Some(shared_reach()), OPEN_CEILING, &ask_web(None, false)).unwrap();
+    assert_eq!(child.web, WebReach::Sealed);
+}
+
+#[test]
+fn private_child_refusal_speaks_of_private_connectors() {
+    let parent = Reach {
+        private: false,
+        web: WebReach::Sealed,
+        hands: false,
+    };
+    let err = clamp_reach(Some(parent), OPEN_CEILING, &ask_web(None, true))
+        .unwrap_err()
+        .to_string();
+    assert!(!err.contains("owner's"), "{err}");
+    assert!(err.contains("private connector"), "{err}");
 }

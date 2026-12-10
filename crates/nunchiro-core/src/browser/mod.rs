@@ -13,6 +13,9 @@ use std::{
 
 use crate::api::{Reply, Request, Response};
 
+mod profiles;
+pub use profiles::*;
+
 /// The owner's own store in the app; no agent verb ever runs in it.
 pub const YOU: &str = "you";
 /// Feature key storing the default browser isolation mode for agent spaces without a picked profile.
@@ -104,6 +107,9 @@ pub struct Job {
     /// last Hand back of the space, so a verb queued before or during his takeover never runs on the page he changed.
     #[serde(default)]
     pub queued: u64,
+    /// Authoritative Named Bot Profile binding (`id`, monotonic `epoch`, normalized `hosts`) for bot-bound spaces.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<ProfileRef>,
 }
 
 /// Microseconds since the Unix epoch; the app compares a job's `queued` with its own Hand back time in the same unit.
@@ -124,6 +130,9 @@ struct State {
     /// Ticket 998 L10 (B9): jobs the app took and has not answered, with their space and when they were taken. A space's
     /// next job waits here until its taken one is answered, so the app runs one job per space and spaces run side by side.
     taken: HashMap<u64, (String, Instant)>,
+    /// Monotonic generation bumped when bot browser profile bindings change or are revoked, waking `next` once.
+    binding_gen: u64,
+    seen_binding_gen: u64,
 }
 
 #[derive(Default)]
@@ -150,9 +159,28 @@ pub fn run(
     verb: Verb,
     wait: Duration,
 ) -> Result<serde_json::Value, String> {
+    run_with_profile(home, space, verb, None, wait)
+}
+
+/// Queues `verb` for `space` carrying an optional authoritative `ProfileRef` and waits for the app's answer.
+/// A verb the app has not taken by the deadline (or whose binding is revoked while queued) is dropped, never replayed.
+pub fn run_with_profile(
+    home: &Path,
+    space: &str,
+    verb: Verb,
+    profile: Option<ProfileRef>,
+    wait: Duration,
+) -> Result<serde_json::Value, String> {
     // Ticket 328: the owner's later tabs are `you:<id>` spaces on his own store and rules.
     if space == YOU || space.is_empty() || space.starts_with("you:") {
         return Err("browser verbs never run in the owner's own browser".into());
+    }
+    if let Some(ref p) = profile
+        && !valid_named_profile_id(&p.id)
+    {
+        return Err(format!(
+            "{PROFILE_REVOKED_PREFIX} invalid browser profile binding"
+        ));
     }
     let b = broker(home);
     let mut s = b.state.lock().map_err(|_| "browser broker unavailable")?;
@@ -171,6 +199,7 @@ pub fn run(
         space: space.into(),
         verb,
         queued: now_micros(),
+        profile,
     });
     s.waiting.insert(id, space.into());
     b.wake.notify_all();
@@ -209,6 +238,10 @@ pub fn next(home: &Path, wait: Duration) -> Option<Job> {
         s.polled = Some(Instant::now());
         // A taken job past VERB_WAIT has no waiter left (an app that quit mid-job never answers); its space is free.
         s.taken.retain(|_, (_, at)| at.elapsed() < VERB_WAIT);
+        if s.seen_binding_gen != s.binding_gen {
+            s.seen_binding_gen = s.binding_gen;
+            return None;
+        }
         let State { queue, taken, .. } = &mut *s;
         if let Some(at) = queue
             .iter()
@@ -236,6 +269,34 @@ pub fn finish(home: &Path, id: u64, result: Result<serde_json::Value, String>) {
     }
     // Wakes the waiter, and the poll for a job its space held back.
     b.wake.notify_all();
+}
+
+/// Drops every queued browser job for which `is_valid(&job)` returns false, answering its waiter with
+/// `profile_revoked:`, and wakes the app's poll once so stale bound views close immediately.
+pub fn revoke_stale_jobs(home: &Path, is_valid: impl Fn(&Job) -> bool) -> usize {
+    let b = broker(home);
+    let Ok(mut s) = b.state.lock() else { return 0 };
+    let mut dropped = 0usize;
+    let mut kept = VecDeque::with_capacity(s.queue.len());
+    while let Some(job) = s.queue.pop_front() {
+        if is_valid(&job) {
+            kept.push_back(job);
+        } else {
+            dropped += 1;
+            if s.waiting.contains_key(&job.id) {
+                s.done.insert(
+                    job.id,
+                    Err(format!(
+                        "{PROFILE_REVOKED_PREFIX} browser profile binding was revoked or changed"
+                    )),
+                );
+            }
+        }
+    }
+    s.queue = kept;
+    s.binding_gen = s.binding_gen.wrapping_add(1);
+    b.wake.notify_all();
+    dropped
 }
 
 /// Checks whether a seat's `Reach` allows browser verbs when `life.reach` is `"on"`.
@@ -273,9 +334,7 @@ fn settings_features(home: &Path) -> Result<Option<BTreeMap<String, serde_json::
 
 /// Enforces `Reach` from disk for standalone `browser::serve` callers when `life.reach` is `"on"`.
 fn check_space_reach(home: &Path, space: &str) -> Result<(), String> {
-    let Some(features) = settings_features(home)? else {
-        return Ok(());
-    };
+    let features = settings_features(home)?.unwrap_or_default();
     if !crate::caps::reach_enabled(&features) {
         return Ok(());
     }
@@ -302,12 +361,12 @@ fn is_browser(request: &Request) -> bool {
 }
 
 /// The owner socket's browser requests, answered off the registry lock. `caller` resolves a session token to
-/// its session id and already enforces authoritative in-memory `Sessions::check_browser_reach`.
+/// `(space, Option<ProfileRef>)` and already enforces authoritative in-memory Reach and bot profile bindings.
 pub(crate) fn serve_checked(
     home: &Path,
     owner: bool,
     request: &Request,
-    caller: impl FnOnce() -> Result<String, String>,
+    caller: impl FnOnce() -> Result<(String, Option<ProfileRef>), String>,
 ) -> Option<Response> {
     serve_inner(home, owner, request, false, caller)
 }
@@ -321,7 +380,7 @@ pub(crate) fn serve(
     request: &Request,
     caller: impl FnOnce() -> Result<String, String>,
 ) -> Option<Response> {
-    serve_inner(home, owner, request, true, caller)
+    serve_inner(home, owner, request, true, || caller().map(|s| (s, None)))
 }
 
 fn serve_inner(
@@ -329,7 +388,7 @@ fn serve_inner(
     owner: bool,
     request: &Request,
     check_disk_reach: bool,
-    caller: impl FnOnce() -> Result<String, String>,
+    caller: impl FnOnce() -> Result<(String, Option<ProfileRef>), String>,
 ) -> Option<Response> {
     Some(match request {
         // Never forwarded to or from another machine: a space is a web view in this Mac's app.
@@ -342,11 +401,12 @@ fn serve_inner(
             "browser verbs run from inside an agent session; the owner drives the browser in the window"
                 .into(),
         ),
-        Request::Browser { verb } => caller().and_then(|space| {
+        Request::Browser { verb } => caller().and_then(|(space, profile)| {
             if check_disk_reach {
                 check_space_reach(home, &space)?;
             }
-            run(home, &space, verb.clone(), VERB_WAIT).map(|result| Reply::Browser { result })
+            run_with_profile(home, &space, verb.clone(), profile, VERB_WAIT)
+                .map(|result| Reply::Browser { result })
         }),
         Request::BrowserNext | Request::BrowserDone { .. } if !owner => {
             Err("operation not granted".into())
@@ -660,6 +720,7 @@ mod tests {
             "browser_profile_clear",
             "browser_profile_remove",
             "browser_close_legacy_agent_views",
+            "browser_sync_profile_bindings",
         ] {
             let frame = serde_json::json!({"op": op, "profile": "default"});
             assert!(serde_json::from_value::<Request>(frame).is_err(), "{op}");
@@ -677,6 +738,7 @@ mod tests {
             "browser_profile_clear",
             "browser_profile_remove",
             "browser_close_legacy_agent_views",
+            "browser_sync_profile_bindings",
         ] {
             let body = app
                 .split(&format!("pub async fn {command}("))
@@ -739,5 +801,11 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod binding_edge_tests;
+#[cfg(test)]
+mod binding_tests;
+#[cfg(test)]
+mod private_source_tests;
 #[cfg(test)]
 mod seal_tests;

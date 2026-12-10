@@ -141,6 +141,7 @@ pub struct Launch {
     pub(super) conversation_running: bool,
     /// The key of a seat Codex home this launch made (none was there): removed at once when the launch does not start.
     pub(super) seat_home_made: Option<String>,
+    /// Teammate (bot) id when this launch opens or resumes a bot seat, used to resolve Named Bot Profile bindings.
     pub(crate) teammate: Option<String>,
 }
 pub(super) fn managed_start_folder(
@@ -208,6 +209,10 @@ impl Launch {
     }
     pub(crate) fn with_folder(mut self, folder: Option<PathBuf>) -> Self {
         self.folder = folder;
+        self
+    }
+    pub(crate) fn for_teammate(mut self, teammate: impl Into<String>) -> Self {
+        self.teammate = Some(teammate.into());
         self
     }
     /// Ticket 573: `agent start --env`, checked here so every caller (socket, window, forwarded) gets one rule.

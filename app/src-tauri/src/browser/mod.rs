@@ -188,28 +188,66 @@ fn zoom(space: &str, prefs: &view::Prefs) -> f64 {
 }
 
 /// The address a new-window request may offer: only one the view could load (A13, the navigation guard's own rule).
+#[cfg_attr(not(test), allow(dead_code))]
 fn popup_target(url: &tauri::Url) -> Option<String> {
     view::allowed(url).is_ok().then(|| url.to_string())
+}
+
+/// Enforces both `view::allowed` and any active Named Profile `hosts` allowlist on popup requests.
+pub(super) fn popup_target_for_checked(
+    space: &str,
+    url: &tauri::Url,
+    was_bound: bool,
+) -> Result<String, String> {
+    agent::allow_navigation_for_space_checked(space, url, was_bound)?;
+    Ok(url.to_string())
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) fn popup_target_for(space: &str, url: &tauri::Url) -> Result<String, String> {
+    popup_target_for_checked(space, url, false)
 }
 
 /// Ticket 307 (A13): a `target=_blank` link or `window.open`. No window opens: the pane has one view per space, so it
 /// says what the page asked for and offers it (`browser-popup`), and the agent hears it in its verb's answer. `shown`: this is
 /// the view the pane shows; a parked tab's request is the agent's to hear, never an offer about a page the owner cannot see.
 /// While the owner has the browser the request is his, so the agent is not told.
+/// For bound Named Profiles, a popup targeting an unlisted host is refused with `off_profile:` and never offered.
 pub(super) fn popup(
     app: &AppHandle,
     space: &str,
     shown: bool,
 ) -> impl Fn(tauri::Url, NewWindowFeatures) -> NewWindowResponse<tauri::Wry> + Send + 'static + use<>
 {
+    popup_with_bound(app, space, shown, false)
+}
+
+pub(super) fn popup_with_bound(
+    app: &AppHandle,
+    space: &str,
+    shown: bool,
+    was_bound: bool,
+) -> impl Fn(tauri::Url, NewWindowFeatures) -> NewWindowResponse<tauri::Wry> + Send + 'static + use<>
+{
     let (app, space) = (app.clone(), space.to_string());
     move |url, _| {
-        let target = popup_target(&url);
-        if let Some(t) = &target
-            && !control::held(&space)
-        {
-            agent::note_popup(&space, t);
-        }
+        let target = match popup_target_for_checked(&space, &url, was_bound) {
+            Ok(t) => {
+                if !control::held(&space) {
+                    agent::note_popup(&space, &t);
+                }
+                Some(t)
+            }
+            Err(e) => {
+                if (e.starts_with(view::OFF_PROFILE_PREFIX)
+                    || e.starts_with(view::PROFILE_REVOKED_PREFIX))
+                    && !control::held(&space)
+                {
+                    agent::note_popup_refused(&space, &e);
+                }
+                None
+            }
+        };
         if shown && agent::offer_popup(&space, target.clone()) {
             let _ = app.emit(
                 "browser-popup",
@@ -460,6 +498,9 @@ fn profile_remove(app: &AppHandle, profile: &str) -> Result<(), String> {
         if !profiles.known(profile) {
             return Err("No such browser profile".into());
         }
+        if profiles.has_bot_bound_to(profile) {
+            return Err("This profile is bound to a bot; unbind it first".into());
+        }
         if agent::spaces_on(profile) > 0 {
             return Err("This profile has open browser spaces; forget them first".into());
         }
@@ -500,7 +541,7 @@ pub async fn browser_profiles(
                 let mut spaces: Vec<_> =
                     agent::views_on(&app, id).into_iter().map(|v| v.0).collect();
                 spaces.dedup();
-                serde_json::json!({"id": id, "name": name, "live": spaces.len()})
+                serde_json::json!({"id": id, "name": name, "live": spaces.len(), "hosts": p.hosts_of(id)})
             })
             .collect();
         let picked = space.and_then(|s| p.pick_of(&s).map(str::to_string));
@@ -558,6 +599,19 @@ pub async fn browser_close_legacy_agent_views(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Closes any open bot-bound views whose binding was revoked, whose epoch advanced, whose `agent_default`
+/// rolled back to `"built-in"`, or whose current page is now outside an updated `hosts` allowlist.
+#[tauri::command]
+pub async fn browser_sync_profile_bindings(
+    app: AppHandle,
+    webview: tauri::Webview,
+) -> Result<usize, String> {
+    main_window_only(&webview)?;
+    tauri::async_runtime::spawn_blocking(move || agent::sync_bound_views(&app))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Ticket 264 (A3): the site this space's current page is signed in to, for the chip. Off the main thread: the cookie read
@@ -1334,3 +1388,8 @@ mod tests {
 
 #[cfg(test)]
 mod seal_tests;
+
+#[cfg(test)]
+mod binding_edge_tests;
+#[cfg(test)]
+mod binding_tests;

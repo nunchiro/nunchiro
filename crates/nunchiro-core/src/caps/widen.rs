@@ -86,7 +86,31 @@ fn reach_widens_at(kind: AgentKind, args: &[String], i: usize) -> Option<bool> {
     let low = t.to_ascii_lowercase();
     let flag = low.split('=').next().unwrap_or(&low);
     match kind {
-        AgentKind::Claude => CLAUDE_REACH_WIDENING.contains(&flag).then_some(false),
+        AgentKind::Claude => {
+            if !CLAUDE_REACH_WIDENING.contains(&flag) {
+                return None;
+            }
+            // A server list or settings whose servers and plugins are all ordinary developer tools adds no private
+            // reach; a private name, or a value that cannot be read, stays a widening.
+            let ordinary = |v: &str| match flag {
+                "--mcp-config" => {
+                    crate::extensions::mcp_detect::mcp_config_value_private(v).is_none()
+                }
+                "--settings" => crate::extensions::mcp_detect::settings_value_private(v).is_none(),
+                _ => false,
+            };
+            let values: Vec<&str> = match t.split_once('=') {
+                Some((_, v)) => vec![v],
+                None if flag == "--mcp-config" => args[i + 1..]
+                    .iter()
+                    .map(|a| unquote(a))
+                    .take_while(|a| !a.starts_with("--"))
+                    .collect(),
+                None => next.into_iter().collect(),
+            };
+            let all_ordinary = !values.is_empty() && values.iter().all(|v| ordinary(v));
+            (!all_ordinary).then_some(false)
+        }
         AgentKind::Codex => {
             if flag == "--profile" || (!low.starts_with("--") && low.starts_with("-p")) {
                 return Some(false);

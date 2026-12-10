@@ -188,6 +188,7 @@ fn restart_retains_agent_ids_and_marks_unknown_versions_untested() {
     h.core.wait().unwrap();
     h.core = home::git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"))
         .env("NUNCHIRO_HOME", &h.home)
+        .env("HOME", h.home.join("user")) // as the first core: never the developer's home
         .args(["serve"])
         .env("SHELL", "/bin/sh") // ticket 286
         .spawn()
@@ -700,6 +701,7 @@ fn codex_identity_survives_restart_with_hook_injection_disabled() {
     h.core.wait().unwrap();
     h.core = home::git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"))
         .env("NUNCHIRO_HOME", &h.home)
+        .env("HOME", h.home.join("user")) // as the first core: never the developer's home
         .arg("serve")
         .env("SHELL", "/bin/sh") // ticket 286
         .spawn()
@@ -1259,6 +1261,7 @@ fn resume_replaces_the_old_row_and_preserves_identity_after_stop() {
     h.core.wait().unwrap();
     h.core = home::git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"))
         .env("NUNCHIRO_HOME", &h.home)
+        .env("HOME", h.home.join("user")) // as the first core: never the developer's home
         .env(
             "PATH",
             format!(
@@ -2595,6 +2598,7 @@ fn a_worktree_session_resumes_in_its_own_folder() {
     h.core.wait().unwrap();
     h.core = home::git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"))
         .env("NUNCHIRO_HOME", &h.home)
+        .env("HOME", h.home.join("user")) // as the first core: never the developer's home
         .env(
             "PATH",
             format!(
@@ -2628,6 +2632,7 @@ fn restart_core(h: &mut Harness) {
     h.core.wait().unwrap();
     h.core = home::git_env::scrubbed(env!("CARGO_BIN_EXE_nunchiro"))
         .env("NUNCHIRO_HOME", &h.home)
+        .env("HOME", h.home.join("user")) // as the first core: never the developer's home
         .env("CODEX_HOME", h.home.join("codex-home"))
         .env(
             "PATH",

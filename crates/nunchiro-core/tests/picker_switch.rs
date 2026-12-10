@@ -31,6 +31,7 @@ impl Core {
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let home = home::short(&format!("picker-{n}"));
         fs::create_dir_all(home.join("codex-home")).unwrap();
+        fs::create_dir_all(home.join("user")).unwrap();
         let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../nunchiro/tests/fixtures");
         fs::copy(fixtures.join("claude-picker"), home.join("claude")).unwrap();
         fs::copy(fixtures.join("codex-picker"), home.join("codex")).unwrap();
@@ -43,6 +44,8 @@ impl Core {
             .env("NUNCHIRO_HOME", &home)
             .env("CODEX_HOME", home.join("codex-home"))
             .env("CLAUDE_CONFIG_DIR", home.join("claude-home"))
+            // Never the developer's home: its ~/.claude.json would decide what a test seat may reach.
+            .env("HOME", home.join("user"))
             // Ticket 1100: `<home>-bin`, outside the home, holds a fake the canary may check (it skips fakes inside the home).
             .env(
                 "PATH",

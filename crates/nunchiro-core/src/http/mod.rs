@@ -1351,6 +1351,11 @@ fn serve(
                                 window.as_ref(),
                                 &mut layout_stamp,
                             );
+                            // B4: a paired browser's own snapshot request gets its own projection too.
+                            let reply = match role {
+                                Some(_) => crate::queue::view::paired_frame(reply),
+                                None => reply,
+                            };
                             echo::tag_request(
                                 req_ref.as_ref(),
                                 ws.get_mut(),

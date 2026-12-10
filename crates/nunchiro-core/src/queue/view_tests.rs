@@ -186,3 +186,32 @@ fn watch_device_snapshot_never_carries_the_outward_hash() {
     let wire = serde_json::to_string(&(paired, asks)).unwrap();
     assert!(!wire.contains("h-exact"), "{wire}");
 }
+
+#[test]
+fn a_paired_snapshot_request_gets_the_paired_projection() {
+    let owner = vec![owner_item(outward())];
+    let reply = crate::api::Reply::Snapshot {
+        sessions: vec![],
+        keep_awake_held: false,
+        board_decisions: vec![],
+        asks: all(&[], &owner, &Device::MAC),
+        owner_decisions: owner,
+        problem: None,
+    };
+    let frame = json!({"id": 7, "response": {"Ok": reply}});
+    assert!(frame.to_string().contains("h-exact"));
+    let out = paired_frame(frame);
+    assert_eq!(out["id"], 7);
+    assert_eq!(out["response"]["Ok"]["type"], "snapshot");
+    assert_eq!(
+        out["response"]["Ok"]["asks"][0]["actions"],
+        json!([{"type": "handle_on_mac"}])
+    );
+    assert!(!out.to_string().contains("h-exact"), "{out}");
+    // Any other reply passes as it was; a snapshot that does not read is refused.
+    let ack = json!({"id": 8, "response": {"Ok": {"type": "ack"}}});
+    assert_eq!(paired_frame(ack.clone()), ack);
+    let broken =
+        paired_frame(json!({"id": 9, "response": {"Ok": {"type": "snapshot", "sessions": 3}}}));
+    assert!(broken["response"]["Err"].is_string(), "{broken}");
+}

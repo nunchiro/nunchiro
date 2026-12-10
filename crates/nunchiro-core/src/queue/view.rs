@@ -493,3 +493,40 @@ pub fn legacy_for(mut owner: Vec<Decision>, dev: &Device) -> Vec<Decision> {
     }
     owner
 }
+
+/// One websocket reply frame (`{"id", "response"}`) as a paired device may read it: a snapshot's `asks` and legacy owner
+/// items are rebuilt for `Device::PAIRED`. A snapshot that does not read is refused, never sent as it was.
+pub fn paired_frame(mut out: Value) -> Value {
+    if out["response"]["Ok"]["type"] != "snapshot" {
+        return out;
+    }
+    let filtered = serde_json::from_value::<crate::api::Reply>(out["response"]["Ok"].take())
+        .and_then(|reply| serde_json::to_value(reply_for(reply, &Device::PAIRED)));
+    out["response"] = match filtered {
+        Ok(reply) => serde_json::json!({ "Ok": reply }),
+        Err(_) => serde_json::json!({ "Err": "snapshot unavailable" }),
+    };
+    out
+}
+
+/// A reply as `dev` may read it: a snapshot's `asks` and legacy owner items are rebuilt for the device.
+pub fn reply_for(reply: crate::api::Reply, dev: &Device) -> crate::api::Reply {
+    match reply {
+        crate::api::Reply::Snapshot {
+            sessions,
+            keep_awake_held,
+            board_decisions,
+            owner_decisions,
+            problem,
+            ..
+        } => crate::api::Reply::Snapshot {
+            asks: all(&sessions, &owner_decisions, dev),
+            owner_decisions: legacy_for(owner_decisions, dev),
+            sessions,
+            keep_awake_held,
+            board_decisions,
+            problem,
+        },
+        other => other,
+    }
+}

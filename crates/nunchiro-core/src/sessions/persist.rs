@@ -159,6 +159,11 @@ impl Sessions {
             crate::scrollback_edit::sweep(home, open_row); // v1a-38b
             sweep_rowless(home, |id| entries.contains_key(id)); // V2-6d
             crate::sandbox::daily::sweep_daily_profiles(home, &kept);
+            crate::sandbox::daily::sweep_seat_codex_homes(home, |key| {
+                entries
+                    .values()
+                    .any(|e| e.meta.id == key || e.meta.artifacts.as_deref() == Some(key))
+            });
         }
         // v1b-38 (V1A-40 review): most recently active rows first, under one total.
         let mut open: Vec<&Entry> = entries
@@ -637,7 +642,7 @@ fn load_settings_and_detect_install(
     Ok((settings, existing))
 }
 
-pub(super) fn loaded_entry(home: &Path, meta: Session) -> Entry {
+pub(super) fn loaded_entry(home: &Path, mut meta: Session) -> Entry {
     let read_only = meta.read_only; // R2-MF-2: a reattached or resumed run stays read-only
     let daily_sandbox = (meta.home_lock && matches!(meta.kind, AgentKind::Codex | AgentKind::Acp))
         .then(|| {
@@ -660,6 +665,9 @@ pub(super) fn loaded_entry(home: &Path, meta: Session) -> Entry {
             }
             spec
         });
+    meta.codex_home = daily_sandbox
+        .as_ref()
+        .and_then(|spec| spec.codex_home.clone());
     Entry {
         meta,
         pty: None,

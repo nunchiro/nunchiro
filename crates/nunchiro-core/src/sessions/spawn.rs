@@ -646,6 +646,7 @@ impl Sessions {
         let meta = Session {
             side_chat: start.args.iter().any(|arg| arg == SIDE_CHAT_ARG),
             stopped_sends: Vec::new(),
+            codex_home: daily_sandbox.and_then(|spec| spec.codex_home.clone()),
             send_waits: Default::default(),
             side_parent: side_parent(start),
             side_split: side_split(start),

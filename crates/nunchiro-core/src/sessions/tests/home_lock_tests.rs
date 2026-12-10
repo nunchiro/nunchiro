@@ -1592,3 +1592,53 @@ fn home_codex_and_acp_seats_clamped_to_accept_edits() {
     assert!(answers(&meta));
     fs::remove_dir_all(home).unwrap();
 }
+
+#[test]
+fn codex_seat_home_kept_while_its_row_exists_and_swept_once_gone() {
+    let home = scratch("codex-seat-sweep");
+    let seats = home.join("daily-agent-state/codex/seats");
+    let outside = home.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("keep.txt"), "x").unwrap();
+    {
+        let mut core = Sessions::open(&home).unwrap();
+        // A resumed run names its seat home by its artifacts key; an older row by its own id.
+        for (id, artifacts) in [("row-1", Some("seat-a")), ("row-2", None)] {
+            let meta: Session = serde_json::from_value(serde_json::json!({
+                "id": id, "kind": AgentKind::Codex, "project": home, "cwd": home, "label": "Home",
+                "state": SessionState::Closed, "agent_session_id": null, "agent_version": null,
+                "untested": false, "pid": null, "home_lock": true, "artifacts": artifacts,
+            }))
+            .unwrap();
+            let entry = super::super::persist::loaded_entry(&home, meta);
+            core.entries.insert(id.into(), entry);
+        }
+        core.save().unwrap();
+    }
+    for key in ["seat-a", "row-2", "gone-1"] {
+        fs::create_dir_all(seats.join(key).join("sessions")).unwrap();
+        fs::write(seats.join(key).join("auth.json"), "{}").unwrap();
+    }
+    std::os::unix::fs::symlink(&outside, seats.join("gone-link")).unwrap();
+    let core = Sessions::open(&home).unwrap();
+    assert_eq!(
+        core.entries["row-1"].meta.codex_home.as_deref(),
+        Some(seats.join("seat-a").as_path())
+    );
+    assert!(
+        seats.join("seat-a/auth.json").exists(),
+        "a closed row's seat home stays for its resume"
+    );
+    assert!(seats.join("row-2/auth.json").exists());
+    assert!(
+        !seats.join("gone-1").exists(),
+        "a seat home whose row is gone is removed at startup"
+    );
+    assert!(fs::symlink_metadata(seats.join("gone-link")).is_err());
+    assert!(
+        outside.join("keep.txt").exists(),
+        "a link in the seats folder is removed, never followed"
+    );
+    drop(core);
+    fs::remove_dir_all(home).unwrap();
+}

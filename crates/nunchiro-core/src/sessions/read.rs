@@ -11,6 +11,7 @@ impl Sessions {
             kind: meta.kind,
             agent_session_id: meta.agent_session_id.clone()?,
             config_dir: meta.config_dir.clone(),
+            codex_home: meta.codex_home.clone(),
             cwd: meta.cwd.clone(),
             transcript: self.entries.get(id)?.observer.transcript.clone(),
         })

@@ -29,6 +29,8 @@ pub(crate) struct Target {
     pub kind: AgentKind,
     pub agent_session_id: String,
     pub config_dir: Option<PathBuf>,
+    /// A confined Codex Home seat's own Codex home (`Session::codex_home`).
+    pub codex_home: Option<PathBuf>,
     pub cwd: PathBuf,
     /// The transcript the session's observer reads (it follows a linked `~/.codex/sessions`, which the confined
     /// read below refuses).
@@ -44,6 +46,24 @@ struct Context {
 type Seen = (String, Option<String>);
 /// B15 (ticket 991): the context fill when known, and the model the transcript last named either way.
 /// Ticket 1048: `told` is the window Claude Code's status line reported for this session; it wins over the table.
+/// The folder whose transcripts hold this session's context: a confined Codex Home seat's own Codex home, else the
+/// account folder (only one the registry names), else "Your own".
+fn context_folder(home: &Path, target: &Target) -> Option<PathBuf> {
+    if target.kind == AgentKind::Codex
+        && let Some(seat) = &target.codex_home
+    {
+        return Some(seat.clone());
+    }
+    let agent = accounts::agent_of(target.kind)?;
+    match target.config_dir.as_deref() {
+        None => accounts::config_home(target.kind, None),
+        Some(folder) => {
+            let real =
+                accounts::real_folder(home, agent, folder.file_name()?.to_str()?, false).ok()?;
+            (real == folder).then_some(real)
+        }
+    }
+}
 fn reply_of(value: Option<Context>, seen: Option<Seen>, told: Option<u64>) -> Reply {
     let (model, effort) = seen.map_or((None, None), |(m, e)| (Some(m), e));
     let value = value.and_then(|c| {
@@ -143,18 +163,7 @@ pub(crate) fn reply(home: &Path, registry: &Mutex<Sessions>, id: &str, refresh: 
         .filter(|t| t.kind == AgentKind::Codex)
         .and_then(|t| t.transcript.clone());
     let value = target.and_then(|target| {
-        let agent = accounts::agent_of(target.kind)?;
-        let folder = match target.config_dir.as_deref() {
-            None => accounts::config_home(target.kind, None)?,
-            Some(folder) => {
-                let real = accounts::real_folder(home, agent, folder.file_name()?.to_str()?, false)
-                    .ok()?;
-                if real != folder {
-                    return None;
-                }
-                real
-            }
-        };
+        let folder = context_folder(home, &target)?;
         // Match the Claude adapter's cwd encoding; a UUID from another project is not this conversation.
         let project: String = target
             .cwd
@@ -1261,5 +1270,20 @@ mod tests {
             why(may_refresh(true, false, false, true)),
             "context breakdown not sent: words are typed in the terminal input"
         );
+    }
+    /// A confined Codex Home seat's context is read from its own Codex home, where its transcript is.
+    #[test]
+    fn confined_codex_seat_context_reads_its_own_codex_home() {
+        let home = root();
+        let seat = home.join("daily-agent-state/codex/seats/seat-1");
+        let target = Target {
+            kind: AgentKind::Codex,
+            agent_session_id: "0123456789abcdef0123456789abcdef".into(),
+            config_dir: Some(home.join("accounts/codex/a1")),
+            codex_home: Some(seat.clone()),
+            cwd: home.join("proj"),
+            transcript: None,
+        };
+        assert_eq!(context_folder(&home, &target), Some(seat));
     }
 }

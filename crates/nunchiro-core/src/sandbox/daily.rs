@@ -464,6 +464,30 @@ pub fn seat_codex_home(home: &Path, key: &str) -> Option<PathBuf> {
     crate::store::valid_id(key).then(|| codex_seats_dir(home).join(key))
 }
 
+/// Startup: removes each confined Codex seat home whose session row is gone (`keep` answers for a folder name: a
+/// row's id or artifacts key). A closed row keeps its seat home, so a resume finds its conversation there.
+pub fn sweep_seat_codex_homes(home: &Path, keep: impl Fn(&str) -> bool) {
+    let dir = codex_seats_dir(home);
+    // A linked seats folder is never walked: the removal would land outside Nunchiro's home.
+    if !fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
+        return;
+    }
+    for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        if name.to_str().is_some_and(&keep) {
+            continue;
+        }
+        // The entry's own type: a link is removed as a link, never followed.
+        let gone = match entry.file_type() {
+            Ok(t) if t.is_dir() => fs::remove_dir_all(entry.path()),
+            Ok(_) => fs::remove_file(entry.path()),
+            Err(e) => Err(e),
+        };
+        if let Err(e) = gone {
+            eprintln!("Codex seat home {name:?} not removed: {e}");
+        }
+    }
+}
 /// Creates the seat's Codex home (`0o700`, no symlink on the way) and copies `SEAT_COPIED_FILES` from `source` into it
 /// again. Codex may refresh its token into the copy; the account's own file is never written back.
 pub fn prepare_seat_codex_home(

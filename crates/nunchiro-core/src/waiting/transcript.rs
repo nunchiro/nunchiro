@@ -195,10 +195,17 @@ fn task_done(text: &str) -> Option<&str> {
     let id = tag(text, "task-id")?;
     matches!(tag(text, "status"), Some("completed" | "failed" | "killed")).then_some(id)
 }
+/// The folder the session's agent writes its transcripts in: a confined Codex Home seat's own Codex home (Codex runs
+/// there with a copy of the sign-in, never in the account folder), else the account folder, else "Your own".
+fn data_root(session: &Session) -> Option<PathBuf> {
+    match &session.codex_home {
+        Some(seat) if session.kind == AgentKind::Codex => Some(seat.clone()),
+        _ => crate::accounts::config_home(session.kind, session.config_dir.as_deref()), // v2-2b
+    }
+}
 pub fn locate(session: &Session) -> Option<PathBuf> {
     let id = session.agent_session_id.as_ref()?;
-    // v2-2b: the session's account folder, else "Your own".
-    let root = crate::accounts::config_home(session.kind, session.config_dir.as_deref())?;
+    let root = data_root(session)?;
     match session.kind {
         AgentKind::Claude => {
             let cwd = session
@@ -358,8 +365,8 @@ pub fn validate_path(session: &Session, path: &Path) -> Result<PathBuf, String> 
     if !path.is_absolute() || path.extension().and_then(|s| s.to_str()) != Some("jsonl") {
         return Err("invalid transcript path".into());
     }
-    // v2-2b: the session's account folder, else "Your own" (a shell has none).
-    let root = crate::accounts::config_home(session.kind, session.config_dir.as_deref());
+    // A shell has none.
+    let root = data_root(session);
     let expected =
         match session.kind {
             AgentKind::Claude => {
@@ -515,6 +522,37 @@ mod tests {
         fs::create_dir_all(other.parent().unwrap()).unwrap();
         fs::copy(&rollout, &other).unwrap();
         assert!(validate_path(&codex, &other).is_err());
+        fs::remove_dir_all(&root).unwrap();
+    }
+    // A confined Codex Home seat writes its transcripts in its own Codex home, never the account folder: lookup and
+    // the hook path check use that home only.
+    #[test]
+    fn confined_codex_seat_transcript_is_read_from_its_own_codex_home() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.scratch")
+            .join(format!("seat-transcript-{}", std::process::id()));
+        let cwd = root.join("proj");
+        fs::create_dir_all(&cwd).unwrap();
+        let (root, cwd) = (root.canonicalize().unwrap(), cwd.canonicalize().unwrap());
+        let account = root.join("accounts/codex/a1");
+        let seat = root.join("daily-agent-state/codex/seats/seat-1");
+        let id = "0123456789abcdef0123456789abcdef";
+        let meta = format!(
+            "{}\n",
+            json!({"type":"session_meta","payload":{"id":id,"cwd":cwd}})
+        );
+        let rollout = seat.join(format!("sessions/2026/12/10/rollout-x-{id}.jsonl"));
+        let in_account = account.join(format!("sessions/2026/12/10/rollout-x-{id}.jsonl"));
+        for path in [&rollout, &in_account] {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, &meta).unwrap();
+        }
+        let mut codex = session(AgentKind::Codex, &cwd, Some(account.clone()));
+        codex.home_lock = true;
+        codex.codex_home = Some(seat.clone());
+        assert_eq!(locate(&codex), Some(rollout.clone()));
+        assert_eq!(validate_path(&codex, &rollout).unwrap(), rollout);
+        assert!(validate_path(&codex, &in_account).is_err());
         fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -195,6 +195,10 @@ pub struct Session {
         skip_deserializing
     )]
     pub send_waits: std::collections::BTreeMap<String, String>,
+    /// A confined Codex Home seat's own Codex home (`daily-agent-state/codex/seats/<key>`), where Codex writes this
+    /// run's transcript. Core only: never saved or sent; set at start and when the row is loaded.
+    #[serde(skip)]
+    pub codex_home: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub side_parent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

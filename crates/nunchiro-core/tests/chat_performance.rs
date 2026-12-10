@@ -51,6 +51,7 @@ fn chat_release_100mb_poll_and_memory_budget() {
         remote_worker: false,
         start_receipt: None,
         stopped_sends: Vec::new(),
+        codex_home: None,
         send_waits: Default::default(),
         side_parent: None,
         teammate: None,

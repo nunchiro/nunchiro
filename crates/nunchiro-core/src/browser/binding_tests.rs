@@ -104,10 +104,10 @@ fn life_reach_is_off_by_default_and_turns_on_explicitly() {
     assert!(!core.reach_enabled());
     assert_eq!(core.derive_start_reach(&launch, None).unwrap(), None);
 
-    // Clearing to null restores the default (`"on"`).
+    // Clearing to null restores the default (`"off"`).
     save_features(&mut core, vec![(REACH_KEY, Value::Null)]).unwrap();
-    assert!(core.reach_enabled());
-    assert!(core.derive_start_reach(&launch, None).unwrap().is_some());
+    assert!(!core.reach_enabled());
+    assert_eq!(core.derive_start_reach(&launch, None).unwrap(), None);
 }
 
 #[test]

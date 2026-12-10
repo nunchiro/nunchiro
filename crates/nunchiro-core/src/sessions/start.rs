@@ -617,12 +617,7 @@ impl Sessions {
         }
         let user_home = self.mcp_user_home();
         let config_homes = self.mcp_config_homes(launch);
-        // MCP in any folder the seat may run with counts; a folder that cannot be known counts as MCP.
-        let any_config = |has: &dyn Fn(Option<&Path>) -> bool| match &config_homes {
-            None => true,
-            Some(dirs) if dirs.is_empty() => has(None),
-            Some(dirs) => dirs.iter().any(|d| has(Some(d))),
-        };
+        let any_config = |has: &dyn Fn(Option<&Path>) -> bool| any_config_has(&config_homes, has);
         let raw_project = if !launch.project.as_os_str().is_empty() {
             &launch.project
         } else {
@@ -1033,6 +1028,14 @@ pub(crate) fn own_config_folders(
     }
     folders.push(default);
     Some(folders)
+}
+/// MCP in any folder a seat may run with counts; a folder that cannot be known (`None`) counts as MCP.
+fn any_config_has(dirs: &Option<Vec<PathBuf>>, has: &dyn Fn(Option<&Path>) -> bool) -> bool {
+    match dirs {
+        None => true,
+        Some(dirs) if dirs.is_empty() => has(None),
+        Some(dirs) => dirs.iter().any(|d| has(Some(d))),
+    }
 }
 #[cfg(test)]
 impl Launch {

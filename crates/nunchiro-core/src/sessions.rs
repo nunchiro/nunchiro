@@ -65,9 +65,7 @@ mod settings;
 mod spawn;
 mod start;
 #[cfg(test)]
-pub(crate) use start::own_config_folders;
-#[cfg(test)]
-pub(crate) use start::tests_seed_meta;
+pub(crate) use start::{own_config_folders, tests_seed_meta};
 mod unattended; // ORCH-2 U3 and the policy pass's registry reads
 mod worktrees;
 pub(crate) use {

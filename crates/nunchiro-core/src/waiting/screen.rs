@@ -381,10 +381,8 @@ impl Screen {
     /// Ticket 991 (B2): the last input-box row (`❯` or `›` in the first column) holds text and all of it is faint: an
     /// agent's placeholder or its suggested next prompt, not something the user typed.
     pub(crate) fn composer_faint(&self) -> bool {
-        self.cells
-            .iter()
-            .rev()
-            .find(|r| matches!(plain(r[0]), '❯' | '›'))
+        self.composer_row()
+            .map(|at| &self.cells[at])
             .is_some_and(|r| {
                 let mut text = r[1..]
                     .iter()
@@ -392,6 +390,12 @@ impl Screen {
                     .peekable();
                 text.peek().is_some() && text.all(|c| *c as u32 >= FAINT)
             })
+    }
+    /// The row `composer_faint` reads: the last one with `❯` or `›` in the first column (its line in `text`).
+    pub(crate) fn composer_row(&self) -> Option<usize> {
+        self.cells
+            .iter()
+            .rposition(|r| matches!(plain(r[0]), '❯' | '›'))
     }
     /// S9: `read` of this screen's text, run once per screen change: snapshots read an unchanged screen many times a
     /// second. One reader per screen (the session's permission mode); a second reader would need its own slot.

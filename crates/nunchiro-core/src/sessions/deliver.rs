@@ -1002,7 +1002,10 @@ impl Sessions {
                         Ok(_) => "delivered",
                         // Refused for the box as it is, before a byte was written: it waits on (the hold above).
                         Err(e) if e == crate::delivery::EDITED && self.box_edited(&id) => "queued",
-                        Err(_) => "failed",
+                        Err(e) => {
+                            eprintln!("session {id} send {} failed: {e}", row.id);
+                            "failed"
+                        }
                     };
                     self.finish_send(&id, &row.id, status)?;
                 }

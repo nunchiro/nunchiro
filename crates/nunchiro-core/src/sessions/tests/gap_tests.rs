@@ -1000,3 +1000,89 @@ fn no_echo_submitted_retry_fires_on_time_without_output() {
         "no-echo Enter-again fired after {elapsed:?}, expected within [{SUBMIT_CHECK:?}, {limit:?}]"
     );
 }
+
+// Claude draws a suggested next prompt faint in its empty box (`/compact` after a turn); a key replaces it. The gap rule
+// reads that box as empty, so the line goes in; read as typed words, the suggestion and the line were refused together
+// as a slash command, and the line failed unseen.
+fn faint(text: &str) -> String {
+    format!("\x1b[2m{text}\x1b[22m")
+}
+/// A row of session `f` with `content`, `keys` and `submit` from the seat itself, written now.
+fn write_row(f: &mut Flood, content: &str, keys: &[&str], submit: bool) -> Result<bool, String> {
+    let id = f.id.clone();
+    let keys = keys.iter().map(|k| k.to_string()).collect();
+    let row = f
+        .core
+        .begin_send(&id, &id, content.into(), keys, submit, "attempting")
+        .unwrap();
+    f.core.write_send(&id, &row)
+}
+fn slash_refused(result: Result<bool, String>) {
+    let refused = result.unwrap_err();
+    assert!(refused.contains("slash command refused"), "{refused}");
+}
+
+#[test]
+fn faint_compact_suggestion_does_not_block_a_worker_wake() {
+    let mut f = seat(
+        "faint-wake",
+        AgentKind::Claude,
+        &claude_box(&faint("/compact")),
+    );
+    assert!(f.core.entries[&f.id].observer.screen.composer_faint());
+    let line = agent_line(&mut f, "worker w1 done");
+    f.core.flush_delivery().unwrap();
+    assert_eq!(
+        status(&f, &line.id),
+        "attempting",
+        "pasted, its Enter waits"
+    );
+    enter_1085(&mut f);
+    assert_eq!(
+        got(&f),
+        [paste_1085("worker w1 done"), b"\r".to_vec()].concat()
+    );
+    assert_eq!(status(&f, &line.id), "delivered");
+}
+
+#[test]
+fn faint_model_suggestion_with_bare_enter_is_still_refused() {
+    let mut f = seat(
+        "faint-enter",
+        AgentKind::Claude,
+        &claude_box(&faint("/model")),
+    );
+    // Enter alone on a suggestion may take it: the row reads as typed.
+    slash_refused(write_row(&mut f, "", &["enter"], false));
+    slash_refused(write_row(&mut f, "", &[], true));
+    slash_refused(write_row(&mut f, " \u{200b}", &[], true));
+    // A line that is itself a command stays refused over a suggestion.
+    slash_refused(write_row(&mut f, "/model opus", &[], true));
+    assert_eq!(got(&f), b"", "nothing written");
+}
+
+#[test]
+fn typed_model_text_with_agent_message_is_still_held_or_refused() {
+    let mut f = seat("typed-model", AgentKind::Claude, &claude_box("/model"));
+    assert!(!f.core.entries[&f.id].observer.screen.composer_faint());
+    let line = agent_line(&mut f, "worker w1 done");
+    f.core.flush_delivery().unwrap();
+    assert_eq!(
+        status(&f, &line.id),
+        "queued",
+        "typed words in the box hold it"
+    );
+    // Written past the hold, the typed command still refuses it.
+    slash_refused(write_row(&mut f, "worker w1 done", &[], true));
+    assert_eq!(got(&f), b"", "nothing written");
+}
+
+#[test]
+fn partly_faint_row_keeps_the_slash_guard() {
+    // Typed `/mo`, the rest of the command drawn faint as a completion.
+    let box_row = format!("/mo{}", faint("del"));
+    let mut f = seat("part-faint", AgentKind::Claude, &claude_box(&box_row));
+    assert!(!f.core.entries[&f.id].observer.screen.composer_faint());
+    slash_refused(write_row(&mut f, "worker w1 done", &[], true));
+    assert_eq!(got(&f), b"", "nothing written");
+}

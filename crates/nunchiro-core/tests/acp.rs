@@ -1426,3 +1426,201 @@ fn an_agent_callers_acp_start_with_a_model_is_still_refused() {
     assert!(reply["Err"].is_string(), "{reply}");
     assert!(core.logged("session/new").is_empty());
 }
+
+/// `agent read` of `id` as the session that holds `token` (the owner when `None`): the reply's text, or its error.
+fn agent_read(
+    core: &Core,
+    token: Option<&str>,
+    id: &str,
+    source: &str,
+    lines: u64,
+) -> Result<String, String> {
+    let request = json!({"op":"agent_read","id":id,"source":source,"lines":lines});
+    let reply = match token {
+        Some(token) => core.raw_as(token, request),
+        None => core.raw(request),
+    };
+    match reply["Ok"]["text"].as_str() {
+        Some(text) => Ok(text.to_string()),
+        None => Err(reply["Err"]
+            .as_str()
+            .unwrap_or(&reply.to_string())
+            .to_string()),
+    }
+}
+/// An ACP seat that answered `replies` in turn (`say:` prompts), each turn ended.
+fn replied(core: &Core, replies: &[&str]) -> String {
+    let id = started(core);
+    for (n, reply) in replies.iter().enumerate() {
+        core.prompt(&id, &format!("say:{reply}"));
+        wait_completion(core, &id, n as u64 + 1);
+    }
+    id
+}
+
+#[test]
+fn acp_agent_read_screen_returns_last_assistant_reply() {
+    let core = Core::new("acpr1", FAKE);
+    let id = replied(&core, &["first reply", "last reply"]);
+    // An ACP seat has no terminal: its screen is its chat, newest last, then the turn state.
+    let screen = agent_read(&core, None, &id, "screen", 2);
+    assert_eq!(screen.as_deref(), Ok("assistant: last reply\nturn: idle"));
+    let whole = agent_read(&core, None, &id, "screen", 50).unwrap();
+    assert!(
+        whole.contains("user: say:first reply\nassistant: first reply\n"),
+        "{whole}"
+    );
+}
+
+#[test]
+fn acp_agent_read_screen_replaces_control_characters() {
+    let core = Core::new("acpr9", FAKE);
+    // The agent's reply holds a colour, a clipboard write (OSC 52, ended by BEL), a C1 CSI that clears the screen, a
+    // carriage return and DEL: a terminal that prints the read must get none of them.
+    let id = started(&core);
+    core.prompt(&id, "say-control");
+    wait_completion(&core, &id, 1);
+    let screen = agent_read(&core, None, &id, "screen", 50).unwrap();
+    let control = |c: char| c.is_control() && c != '\n' && c != '\t';
+    assert!(!screen.chars().any(control), "{screen:?}");
+    // Each control character is shown as U+FFFD; the rest of the text stays.
+    assert!(
+        screen.contains(
+            "assistant: red\u{fffd}[31mX\u{fffd}]52;c;aGk=\u{fffd} \u{fffd}2J\u{fffd}fake\u{fffd}\tend"
+        ),
+        "{screen:?}"
+    );
+}
+
+#[test]
+fn acp_agent_read_transcript_returns_feed_events_bounded_by_lines() {
+    let core = Core::new("acpr2", FAKE);
+    let id = replied(&core, &["one", "two", "three"]);
+    let (events, _) = whole_chat(&core, &id);
+    let text = agent_read(&core, None, &id, "transcript", 3).unwrap();
+    let rows: Vec<Value> = text
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(rows, events[events.len() - 3..], "{text}");
+}
+
+#[test]
+fn acp_agent_read_after_agent_exit_says_chat_not_kept() {
+    let core = Core::new("acpr3", FAKE);
+    let id = replied(&core, &["before the end"]);
+    let left = core.home.join("orphan.pid");
+    core.prompt(&id, &format!("orphan:{}", left.display()));
+    wait_until("the agent's end", STALL, || {
+        let state = core.session(&id)["state"].clone();
+        ((state != "running").then_some(()), state.to_string())
+    });
+    gone(&left);
+    for source in ["screen", "transcript"] {
+        assert_eq!(
+            agent_read(&core, None, &id, source, 10),
+            Err("ACP chat is not kept after the agent ended".into()),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn acp_agent_read_marks_reader_when_acp_seat_is_outside_marked() {
+    use nunchiro_core::team::{Source, mark_outside, outside};
+    let core = Core::new("acpr4", FAKE);
+    let id = replied(&core, &["from the mail"]);
+    mark_outside(&core.home, &id, Source::Mail).unwrap();
+    let mut readers: Vec<String> = vec![];
+    for source in ["screen", "transcript"] {
+        // A fresh reader for each source, so the mark comes from this read alone.
+        let _ = fs::remove_file(core.home.join("session.token"));
+        let token = session_token(&core);
+        let reader = core.ok(json!({"op":"snapshot"}))["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["kind"] == "shell")
+            .map(|s| s["id"].as_str().unwrap().to_string())
+            .find(|s| !readers.contains(s))
+            .unwrap();
+        let reader_ids = std::slice::from_ref(&reader);
+        assert_eq!(outside(&core.home, reader_ids), None, "{source}");
+        let text = agent_read(&core, Some(&token), &id, source, 50).unwrap();
+        assert!(text.contains("from the mail"), "{source}: {text}");
+        // As for a terminal seat: reading a marked seat marks the reader with the same source.
+        assert_eq!(
+            outside(&core.home, reader_ids),
+            Some(Source::Mail),
+            "{source}"
+        );
+        readers.push(reader);
+    }
+}
+
+#[test]
+fn acp_agent_read_outside_token_project_refused_like_pty() {
+    let core = Core::new("acpr5", FAKE);
+    let id = replied(&core, &["not yours"]);
+    let pty = core.ok(
+        json!({"op":"start","session":{"kind":"shell","project":core.project,
+        "args":["/bin/cat"],"model":null,"effort":null,"resume":null}}),
+    )["session"]["id"]
+        .clone();
+    let elsewhere = core.home.join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    let made = core.ok(json!({"op":"token_create","scope":"read","project":elsewhere}));
+    let token = made["secret"].as_str().unwrap();
+    for source in ["screen", "transcript"] {
+        let terminal = agent_read(&core, Some(token), pty.as_str().unwrap(), source, 10);
+        assert_eq!(
+            terminal,
+            Err("outside the token's project".into()),
+            "{source}"
+        );
+        assert_eq!(
+            agent_read(&core, Some(token), &id, source, 10),
+            terminal,
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn acp_agent_read_lines_out_of_range_refused() {
+    let core = Core::new("acpr6", FAKE);
+    let id = replied(&core, &["hi"]);
+    for source in ["screen", "transcript"] {
+        for lines in [0, 10001] {
+            assert_eq!(
+                agent_read(&core, None, &id, source, lines),
+                Err("lines must be 1..10000".into()),
+                "{source} {lines}"
+            );
+        }
+    }
+}
+
+#[test]
+fn acp_agent_read_reply_capped_at_max_bytes() {
+    let core = Core::new("acpr7", FAKE);
+    let id = started(&core);
+    // 40 events of ~60 KB: about 2.4 MB of chat, more than one read gives.
+    core.prompt(&id, "flood:40:60000");
+    wait_completion(&core, &id, 1);
+    let (events, _) = whole_chat(&core, &id);
+    let text = agent_read(&core, None, &id, "transcript", 10000).unwrap();
+    assert!(text.len() <= 1024 * 1024, "{} bytes", text.len());
+    let rows: Vec<Value> = text
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert!(
+        rows.len() > 1 && rows.len() < events.len(),
+        "{} of {}",
+        rows.len(),
+        events.len()
+    );
+    // The newest are the ones kept.
+    assert_eq!(rows[..], events[events.len() - rows.len()..]);
+}

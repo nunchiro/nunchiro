@@ -36,13 +36,14 @@ pub(crate) fn switch_model_checked(
                         sessions.settings.clone(),
                         sessions.home.clone(),
                         e.meta.home_lock,
+                        e.daily_sandbox.clone(),
                     )
                 })
         }
         _ => None,
     };
     let mut read = None;
-    if let Some((cwd, project, config, settings, home, home_lock)) = row {
+    if let Some((cwd, project, config, settings, home, home_lock, daily)) = row {
         // The switch's resume rule: the folder it ran in, else the project's.
         let cwd = if cwd.is_dir() { cwd } else { project.clone() };
         let locked = home_lock || crate::home_lock::in_home(&home, &cwd);
@@ -60,7 +61,7 @@ pub(crate) fn switch_model_checked(
             let program = agent_program("codex", command.as_ref());
             let account = account.map(|(folder, _)| (crate::accounts::variable(agent), folder));
             let (kind, env) = (AgentKind::Codex, BTreeMap::new());
-            let cmd = seat_command(
+            let mut cmd = seat_command(
                 &settings,
                 &home,
                 &program,
@@ -71,6 +72,7 @@ pub(crate) fn switch_model_checked(
                 &env,
                 &cwd,
             );
+            set_seat_codex_home(&mut cmd, daily.as_ref());
             let ask = codex_ask(&cmd, &program, &cwd, locked)?;
             ask.runs_hook()?;
             read = Some(((cwd, project, config, locked), clear, ask));

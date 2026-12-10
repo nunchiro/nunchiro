@@ -1,7 +1,7 @@
 //! SBPL policy validation and rendering for Daily Lock macOS Seatbelt confinement.
 use super::{
     DAILY_AGENT_STATE_DIR, DailyLock, PROFILES_DIR, PROTECTED_HOME_FILES, SECRET_HOME_FILES,
-    USER_SECRET_DIRS, USER_SECRET_FILES,
+    USER_SECRET_DIRS, USER_SECRET_FILES, codex_seats_dir,
 };
 use crate::api::AgentKind;
 use crate::sandbox::readonly::sbpl_literal;
@@ -11,13 +11,6 @@ use std::{
     fs,
     path::{Component, Path, PathBuf},
 };
-
-/// Codex runtime state subdirectories allowed for writes inside the seat's own Codex home
-/// while keeping `config.toml`, `hooks.json`, `auth.json`, `tmp/`, and `shell_snapshots/` read-only.
-const CODEX_WRITABLE_STATE_DIRS: &[&str] = &["sessions", "log"];
-
-/// Codex runtime state files allowed for writes inside the seat's own Codex home.
-const CODEX_WRITABLE_STATE_FILES: &[&str] = &["history.jsonl", "models_cache.json"];
 
 /// Validates that a sandbox path is absolute, contains no `..` traversal components,
 /// and is safe as an SBPL literal.
@@ -371,6 +364,9 @@ fn render_tail_denies(
             sbpl_literal(&u.join(".claude.json"))?
         ));
     }
+    for shared in shared_codex_homes(spec, homes, user_homes)? {
+        explicit_denies.push(format!("(subpath {})", sbpl_literal(&shared)?));
+    }
     if !explicit_denies.is_empty() {
         out.push_str(&format!(
             "(deny file-write* {})\n",
@@ -380,45 +376,79 @@ fn render_tail_denies(
     Ok(out)
 }
 
-/// Narrowly re-allows Codex runtime state writes (`sessions/`, `log/`, `history.jsonl`,
-/// `models_cache.json`) inside this seat's own Codex config directory after the broad
-/// config/account write denies, keeping `config.toml`, `hooks.json`, `auth.json`, `tmp/`,
-/// and `shell_snapshots/` read-only.
-fn render_codex_state_allows(
+/// The Codex homes a seat shares with the owner's unconfined Codex: `~/.codex`, the core's `CODEX_HOME` and the
+/// seat's account folder, each also as its resolved path. Seatbelt matches the real path, so a symlinked `~/.codex`
+/// or a custom `CODEX_HOME` inside a granted folder would otherwise stay writable.
+fn shared_codex_homes(
     spec: &DailyLock,
+    homes: &BTreeSet<PathBuf>,
     user_homes: &BTreeSet<PathBuf>,
-    acct_variants: &BTreeSet<PathBuf>,
-) -> Result<String, String> {
-    if spec.agent_kind != AgentKind::Codex {
-        return Ok(String::new());
+) -> Result<BTreeSet<PathBuf>, String> {
+    let named = user_homes
+        .iter()
+        .map(|u| u.join(".codex"))
+        .chain(spec.shared_codex_home.clone())
+        .chain(spec.account_dir.clone());
+    let mut out = BTreeSet::new();
+    for path in named.filter(|p| p.is_absolute()) {
+        let real = fs::canonicalize(&path).ok();
+        for variant in path_variants_parent_only(&path).into_iter().chain(real) {
+            if is_root_dir(&variant) || contains_any(&variant, homes) {
+                return Err(format!(
+                    "daily sandbox {} {} cannot equal or contain nunchiro home",
+                    "shared codex home",
+                    path.display()
+                ));
+            }
+            out.insert(variant);
+        }
     }
-    let in_accounts = !acct_variants.is_empty();
-    let codex_roots: BTreeSet<PathBuf> = if in_accounts {
-        acct_variants.clone()
-    } else {
-        user_homes.iter().map(|u| u.join(".codex")).collect()
+    Ok(out)
+}
+
+/// Every Daily Lock profile closes the per-seat Codex homes (each holds a copy of a sign-in) and gives a Codex seat its
+/// own back. Rendered last, so no earlier allow (the runtime state folder, a granted folder) reopens a sibling's.
+fn render_codex_seat_rules(spec: &DailyLock, homes: &BTreeSet<PathBuf>) -> Result<String, String> {
+    let seats: BTreeSet<PathBuf> = homes
+        .iter()
+        .flat_map(|h| path_variants_parent_only(&codex_seats_dir(h)))
+        .collect();
+    let rule = |kind: &str, set: &BTreeSet<PathBuf>| -> Result<String, String> {
+        let parts = set
+            .iter()
+            .map(|p| sbpl_literal(p).map(|q| format!("({kind} {q})")))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(parts.join(" "))
     };
-    if codex_roots.is_empty() {
-        return Ok(String::new());
+    let mut out = format!(
+        "(deny file-read* file-write* {})
+",
+        rule("subpath", &seats)?
+    );
+    let Some(own) = spec.codex_home.as_deref() else {
+        return Ok(out);
+    };
+    validate_path(own, "codex seat home")?;
+    reject_symlink_path(own, Some(&spec.nunchiro_home), "codex seat home")?;
+    let own_variants = path_variants_parent_only(own);
+    let in_seats = |v: &PathBuf| v.parent().is_some_and(|p| seats.contains(p));
+    if spec.agent_kind != AgentKind::Codex || !own_variants.iter().all(in_seats) {
+        return Err(format!(
+            "daily sandbox codex seat home {} must be a folder under daily-agent-state/codex/seats",
+            own.display()
+        ));
     }
-    let mut rules = Vec::new();
-    for root in &codex_roots {
-        for sub in CODEX_WRITABLE_STATE_DIRS {
-            let p = root.join(sub);
-            if in_accounts {
-                reject_symlink_path(&p, Some(&spec.nunchiro_home), "codex state dir")?;
-            }
-            rules.push(format!("(subpath {})", sbpl_literal(&p)?));
-        }
-        for file in CODEX_WRITABLE_STATE_FILES {
-            let p = root.join(file);
-            if in_accounts {
-                reject_symlink_path(&p, Some(&spec.nunchiro_home), "codex state file")?;
-            }
-            rules.push(format!("(literal {})", sbpl_literal(&p)?));
-        }
-    }
-    Ok(format!("(allow file-write* {})\n", rules.join(" ")))
+    let own_rule = rule("subpath", &own_variants)?;
+    let own_lit = rule("literal", &own_variants)?;
+    out.push_str(&format!(
+        "(allow file-read-metadata {})
+(allow file-read* file-write* {own_rule})
+(deny file-write-unlink {own_lit})
+(deny file-write-create {own_lit})
+",
+        rule("literal", &seats)?
+    ));
+    Ok(out)
 }
 
 fn render_daily_sbpl(
@@ -478,11 +508,7 @@ fn render_daily_sbpl(
         &user_homes,
         allow_subpaths,
     )?);
-    sbpl.push_str(&render_codex_state_allows(
-        spec,
-        &user_homes,
-        acct_variants,
-    )?);
+    sbpl.push_str(&render_codex_seat_rules(spec, homes)?);
     Ok(sbpl)
 }
 

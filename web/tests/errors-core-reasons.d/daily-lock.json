@@ -7,6 +7,10 @@
   "daily sandbox agent config dir {} cannot equal or contain nunchiro home": "internal: daily sandbox agent-config-dir boundary invariant checked before Seatbelt profile generation",
   "daily sandbox {} {} cannot equal or contain nunchiro home": "internal: daily sandbox config-dir boundary invariant checked before Seatbelt profile generation",
   "daily sandbox account dir {} must be under nunchiro accounts or providers": "internal: daily sandbox account-dir boundary invariant checked before Seatbelt profile generation",
+  "daily sandbox Codex seat id \"{}\" is not valid": "internal: a Codex seat's own home is named by a core-made session or artifacts id, never by user text",
+  "daily sandbox cannot copy {}: {}": "internal: copying a Codex sign-in or config file into a seat's own home failed at the file system (a symlink or an unreadable file)",
+  "daily sandbox {} must be a regular file of at most 1 MiB": "internal: a Codex sign-in or config file the agent wrote is a folder, a device or larger than 1 MiB",
+  "daily sandbox codex seat home {} must be a folder under daily-agent-state/codex/seats": "internal: a Codex seat's own home is always made by the core under daily-agent-state, checked before Seatbelt profile generation",
   "Home seats for Codex and ACP require macOS Seatbelt confinement, which is unavailable on this host": "internal: fail-closed check when macOS Seatbelt is unavailable for a locked Home seat",
   "the Home seat lock is missing from this start": "internal: fail-closed invariant ensuring a Home seat start never runs without its prepared DailyLock spec"
 }

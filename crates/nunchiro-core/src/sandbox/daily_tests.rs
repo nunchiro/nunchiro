@@ -32,6 +32,8 @@ fn sbpl_generation_allows_expected_paths_and_rejects_traversal_or_injection() {
         home_writable_files: vec![],
         temp_dirs: vec![daily_workspace(&home).join(".tmp")],
         read_only: false,
+        codex_home: None,
+        shared_codex_home: None,
     };
     let policy = daily_lock_policy(&spec).unwrap();
     assert!(policy.contains("(deny file-write*)"), "{policy}");
@@ -659,5 +661,94 @@ fn live_seatbelt_tmpdir_works_for_writable_and_readonly_home_seats() {
             );
         }
     }
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn per_seat_codex_home_copies_auth_json_0600_without_following_symlinks() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let root = scratch("seatcodex");
+    let home = root.join("home");
+    let acct = home.join("accounts/codex/acct-a");
+    fs::create_dir_all(acct.join("sessions")).unwrap();
+    fs::write(acct.join("auth.json"), "{\"tokens\":\"a\"}\n").unwrap();
+    fs::set_permissions(acct.join("auth.json"), fs::Permissions::from_mode(0o644)).unwrap();
+    fs::write(acct.join("config.toml"), "model = \"o3\"\n").unwrap();
+    fs::write(acct.join("state_5.sqlite"), "db").unwrap();
+
+    let dir = prepare_seat_codex_home(&home, "seat-1", Some(&acct)).unwrap();
+    assert_eq!(dir, home.join("daily-agent-state/codex/seats/seat-1"));
+    let auth = dir.join("auth.json");
+    assert_eq!(fs::read_to_string(&auth).unwrap(), "{\"tokens\":\"a\"}\n");
+    let mode = fs::symlink_metadata(&auth).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600, "per-seat auth.json must be 0600, got {mode:o}");
+    assert_eq!(
+        fs::read_to_string(dir.join("config.toml")).unwrap(),
+        "model = \"o3\"\n"
+    );
+    assert!(
+        !dir.join("state_5.sqlite").exists(),
+        "state DB is never copied"
+    );
+    assert!(!dir.join("sessions").exists(), "sessions are never copied");
+    let dir_mode = fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+    assert_eq!(dir_mode, 0o700);
+
+    // Each start copies the account's current auth.json again.
+    fs::write(acct.join("auth.json"), "{\"tokens\":\"b\"}\n").unwrap();
+    prepare_seat_codex_home(&home, "seat-1", Some(&acct)).unwrap();
+    assert_eq!(fs::read_to_string(&auth).unwrap(), "{\"tokens\":\"b\"}\n");
+
+    // A symlink planted at the destination is replaced, never written through.
+    let victim = root.join("victim.txt");
+    fs::write(&victim, "keep").unwrap();
+    fs::remove_file(&auth).unwrap();
+    symlink(&victim, &auth).unwrap();
+    prepare_seat_codex_home(&home, "seat-1", Some(&acct)).unwrap();
+    assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
+    assert!(fs::symlink_metadata(&auth).unwrap().file_type().is_file());
+
+    // A symlinked source is refused, and nothing is copied.
+    let secret = root.join("secret.json");
+    fs::write(&secret, "{\"secret\":1}").unwrap();
+    let acct_link = home.join("accounts/codex/acct-link");
+    fs::create_dir_all(&acct_link).unwrap();
+    symlink(&secret, acct_link.join("auth.json")).unwrap();
+    assert!(prepare_seat_codex_home(&home, "seat-2", Some(&acct_link)).is_err());
+    assert!(
+        !home
+            .join("daily-agent-state/codex/seats/seat-2/auth.json")
+            .exists()
+    );
+
+    // A source that is not a regular file, or is too large, is refused.
+    let acct_dir = home.join("accounts/codex/acct-dir");
+    fs::create_dir_all(acct_dir.join("auth.json")).unwrap();
+    assert!(prepare_seat_codex_home(&home, "seat-3", Some(&acct_dir)).is_err());
+    let acct_big = home.join("accounts/codex/acct-big");
+    fs::create_dir_all(&acct_big).unwrap();
+    fs::write(acct_big.join("auth.json"), vec![b'x'; 2 * 1024 * 1024]).unwrap();
+    assert!(prepare_seat_codex_home(&home, "seat-4", Some(&acct_big)).is_err());
+
+    // A symlinked per-seat folder is refused, and so is a key that is not a plain id.
+    let seats = home.join("daily-agent-state/codex/seats");
+    let elsewhere = root.join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    symlink(&elsewhere, seats.join("seat-5")).unwrap();
+    assert!(prepare_seat_codex_home(&home, "seat-5", Some(&acct)).is_err());
+    assert!(!elsewhere.join("auth.json").exists());
+    for bad in ["", "..", "a/b", "seat 1"] {
+        assert!(
+            prepare_seat_codex_home(&home, bad, Some(&acct)).is_err(),
+            "{bad:?}"
+        );
+    }
+
+    // A source without auth.json leaves no stale copy behind; no source at all copies nothing.
+    fs::remove_file(acct.join("auth.json")).unwrap();
+    prepare_seat_codex_home(&home, "seat-1", Some(&acct)).unwrap();
+    assert!(!auth.exists());
+    let bare = prepare_seat_codex_home(&home, "seat-6", None).unwrap();
+    assert!(bare.is_dir() && fs::read_dir(&bare).unwrap().next().is_none());
     let _ = fs::remove_dir_all(root);
 }

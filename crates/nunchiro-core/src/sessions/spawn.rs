@@ -243,6 +243,7 @@ impl Sessions {
             env,
             cwd,
         );
+        set_seat_codex_home(&mut cmd, daily_sandbox);
         // Ticket 1150 round 2: a Codex starts only as the Codex that was asked, off this lock, whether it runs the
         // outward hook (`Launch::ask_codex`, a model switch's `switch_hooks`), and said yes: the same program, folder,
         // environment and hook. Read here, before the session's own identity is added to the command.
@@ -1383,6 +1384,17 @@ fn apply_readonly_sandbox(
         let _ = crate::sandbox::wrap_readonly_argv(&spec, cmd.get_argv_mut())?;
     }
     Ok(())
+}
+
+/// A confined Codex seat runs on its own Codex home (`DailyLock::codex_home`). The asked Codex and the started one
+/// both get it, so the start check compares the same environment.
+pub(super) fn set_seat_codex_home(
+    cmd: &mut CommandBuilder,
+    daily_sandbox: Option<&crate::sandbox::DailyLock>,
+) {
+    if let Some(home) = daily_sandbox.and_then(|spec| spec.codex_home.as_ref()) {
+        cmd.env("CODEX_HOME", home);
+    }
 }
 
 /// Outer Daily Lock Seatbelt enforces write confinement for Home Codex seats; disable Codex's

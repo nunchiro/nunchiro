@@ -214,101 +214,214 @@ fn live_seatbelt_denies_other_accounts_and_providers_allows_own_account() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn live_seatbelt_codex_state_writes_allowed_config_and_hooks_denied() {
+fn confined_codex_seat_cannot_write_shared_codex_home() {
     if !super::super::seatbelt_available() {
         return;
     }
-    let root = scratch_live("codexstate");
+    let root = scratch_live("codexshared");
     let home = root.join("home");
     let acct_a = home.join("accounts/codex/acct-a");
-    let acct_b = home.join("accounts/codex/acct-b");
     let fake_user = root.join("fake-user");
-    let user_codex = fake_user.join(".codex");
-    for d in [&acct_a, &acct_b, &user_codex] {
+    // The owner's ~/.codex is a symlink into a granted folder, and a custom CODEX_HOME lives in one too: the deny
+    // must hold for the resolved paths, not only for the names the profile spells.
+    let granted = root.join("granted");
+    let real_codex = granted.join("real-codex");
+    let custom_codex = granted.join("custom-codex");
+    for d in [&acct_a, &real_codex, &custom_codex, &fake_user] {
         fs::create_dir_all(d).unwrap();
     }
-    fs::write(acct_a.join("config.toml"), "model = \"o3\"\n").unwrap();
-    fs::write(acct_a.join("hooks.json"), "{}\n").unwrap();
-    fs::write(user_codex.join("config.toml"), "model = \"o3\"\n").unwrap();
-    fs::write(user_codex.join("hooks.json"), "{}\n").unwrap();
-
-    // 1. Account-backed Codex seat: state writes in acct-a succeed, config/hooks and acct-b fail.
-    let mut spec_acct = DailyLock::for_home(&home, AgentKind::Codex, None, Some(&acct_a), vec![]);
-    spec_acct.user_home = Some(fake_user.clone());
-    let (xdg_state, xdg_cache) = spec_acct.effective_state_dirs().unwrap();
-    let prof1 = profile_path(&home, "cstate1");
-    let run1 = |script: &str| {
-        let mut cmd =
-            wrap_daily_command(&spec_acct, &prof1, "/bin/sh", &["-c".into(), script.into()])
-                .unwrap();
-        cmd.env("XDG_STATE_HOME", &xdg_state)
-            .env("XDG_CACHE_HOME", &xdg_cache)
-            .current_dir(&spec_acct.workspace)
-            .output()
-            .unwrap()
-    };
-
-    let state_ok = run1(&format!(
-        "mkdir -p '{0}/sessions' '{0}/log' && echo ok > '{0}/sessions/s1.jsonl' && echo ok > '{0}/log/codex.log' && echo ok >> '{0}/history.jsonl' && echo ok > \"$XDG_STATE_HOME/run.log\" && echo ok > \"$XDG_CACHE_HOME/cache.dat\"",
-        acct_a.display()
-    ));
-    assert!(
-        state_ok.status.success(),
-        "Codex account state writes must succeed: {}",
-        String::from_utf8_lossy(&state_ok.stderr)
-    );
-
-    for denied in [
-        acct_a.join("config.toml"),
-        acct_a.join("hooks.json"),
-        acct_a.join("auth.json"),
-        acct_b.join("sessions/s1.jsonl"),
-        user_codex.join("config.toml"),
-    ] {
-        let out = run1(&format!("echo bad > '{}'", denied.display()));
-        assert!(
-            !out.status.success(),
-            "writing {} must be denied",
-            denied.display()
-        );
+    std::os::unix::fs::symlink(&real_codex, fake_user.join(".codex")).unwrap();
+    for shared in [&acct_a, &real_codex, &custom_codex] {
+        fs::create_dir_all(shared.join("sessions")).unwrap();
+        fs::write(shared.join("auth.json"), "{\"tokens\":\"x\"}\n").unwrap();
     }
+    let other_seat = prepare_seat_codex_home(&home, "other-seat", Some(&acct_a)).unwrap();
 
-    // 2. Own-config Codex seat (no account_dir): state writes in ~/.codex succeed, config/hooks fail.
-    let mut spec_own = DailyLock::for_home(&home, AgentKind::Codex, None, None, vec![]);
-    spec_own.user_home = Some(fake_user.clone());
-    let prof2 = profile_path(&home, "cstate2");
-    let run2 = |script: &str| {
-        let mut cmd =
-            wrap_daily_command(&spec_own, &prof2, "/bin/sh", &["-c".into(), script.into()])
-                .unwrap();
-        cmd.current_dir(&spec_own.workspace).output().unwrap()
-    };
-
-    let own_ok = run2(&format!(
-        "mkdir -p '{0}/sessions' '{0}/log' && echo ok > '{0}/sessions/s1.jsonl' && echo ok > '{0}/log/codex.log' && echo ok >> '{0}/history.jsonl'",
-        user_codex.display()
-    ));
-    assert!(
-        own_ok.status.success(),
-        "own-config Codex state writes must succeed: {}",
-        String::from_utf8_lossy(&own_ok.stderr)
-    );
-
-    for denied in [
-        user_codex.join("config.toml"),
-        user_codex.join("hooks.json"),
-        user_codex.join("auth.json"),
-    ] {
-        let out = run2(&format!("echo bad > '{}'", denied.display()));
-        assert!(
-            !out.status.success(),
-            "writing {} must be denied",
-            denied.display()
+    let cases = [
+        ("acct", Some(acct_a.as_path()), acct_a.clone()),
+        ("own", None, fake_user.join(".codex")),
+    ];
+    for (tag, account_dir, source) in cases {
+        let mut spec = DailyLock::for_home(
+            &home,
+            AgentKind::Codex,
+            None,
+            account_dir,
+            vec![granted.clone()],
         );
-    }
+        spec.user_home = Some(fake_user.clone());
+        spec.shared_codex_home = Some(custom_codex.clone());
+        let seat_home = prepare_seat_codex_home(&home, tag, Some(&source)).unwrap();
+        spec.codex_home = Some(seat_home.clone());
+        let prof = profile_path(&home, &format!("cshared-{tag}"));
+        let run = |script: &str| {
+            let mut cmd =
+                wrap_daily_command(&spec, &prof, "/bin/sh", &["-c".into(), script.into()]).unwrap();
+            cmd.current_dir(&spec.workspace).output().unwrap()
+        };
 
-    remove_daily_profile(&home, "cstate1");
-    remove_daily_profile(&home, "cstate2");
+        // What Codex 0.174 opens read-write at its home root at startup works in the seat's own home.
+        let own = run(&format!(
+            "cd '{}' && echo ok > state_5.sqlite && echo ok > state_5.sqlite-wal && echo ok > installation_id && mkdir -p .tmp thread-writer-locks sessions && echo ok > .tmp/x && echo ok > sessions/s.jsonl && echo ok >> history.jsonl && echo ok > models_cache.json && cat auth.json",
+            seat_home.display()
+        ));
+        assert!(
+            own.status.success(),
+            "[{tag}] the seat's own Codex home must be writable: {}",
+            String::from_utf8_lossy(&own.stderr)
+        );
+        assert!(String::from_utf8_lossy(&own.stdout).contains("tokens"));
+        assert!(
+            run(&format!(
+                "echo ok > '{}'",
+                granted.join("note.txt").display()
+            ))
+            .status
+            .success(),
+            "[{tag}] the granted folder stays writable"
+        );
+
+        for shared in [&acct_a, &real_codex, &custom_codex] {
+            for target in [
+                shared.join("state_5.sqlite"),
+                shared.join("installation_id"),
+                shared.join("sessions/s1.jsonl"),
+                shared.join("history.jsonl"),
+                shared.join("models_cache.json"),
+                shared.join("config.toml"),
+                shared.join("auth.json"),
+            ] {
+                let out = run(&format!("echo bad >> '{}'", target.display()));
+                assert!(
+                    !out.status.success()
+                        && String::from_utf8_lossy(&out.stderr).contains("Operation not permitted"),
+                    "[{tag}] writing the shared {} must fail with EPERM: {}",
+                    target.display(),
+                    String::from_utf8_lossy(&out.stderr)
+                );
+            }
+            let renamed = run(&format!("mv '{0}/sessions' '{0}/moved'", shared.display()));
+            assert!(
+                !renamed.status.success(),
+                "[{tag}] shared sessions/ must not be renamed"
+            );
+        }
+        assert!(!acct_a.join("state_5.sqlite").exists());
+        assert!(!real_codex.join("state_5.sqlite").exists());
+
+        // Another seat's Codex home is neither readable nor writable.
+        for script in [
+            format!("cat '{}'", other_seat.join("auth.json").display()),
+            format!("echo bad > '{}'", other_seat.join("config.toml").display()),
+            format!("ls '{}'", other_seat.parent().unwrap().display()),
+        ] {
+            let out = run(&script);
+            assert!(!out.status.success(), "[{tag}] must be denied: {script}");
+        }
+        remove_daily_profile(&home, &format!("cshared-{tag}"));
+    }
+    let _ = fs::remove_dir_all(root);
+}
+
+/// The real `codex` from PATH starts under the generated profile: it gets past its in-process app-server, which opens
+/// the SQLite state DB at its home root. No model is reached: the provider points at a closed local port, no
+/// credential is set, and every retry is off.
+#[cfg(target_os = "macos")]
+#[test]
+fn live_real_codex_starts_under_generated_daily_profile() {
+    if !super::super::seatbelt_available() {
+        return;
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let Some(codex) = std::env::split_paths(&path)
+        .map(|d| d.join("codex"))
+        .find(|p| p.is_file())
+    else {
+        eprintln!("skipped: no codex on PATH");
+        return;
+    };
+    let root = scratch_live("realcodex");
+    let home = root.join("home");
+    let fake_user = root.join("fake-user");
+    fs::create_dir_all(&fake_user).unwrap();
+    let mut spec = DailyLock::for_home(&home, AgentKind::Codex, None, None, vec![]);
+    spec.user_home = Some(fake_user.clone());
+    let seat_home = prepare_seat_codex_home(&home, "real-1", None).unwrap();
+    spec.codex_home = Some(seat_home.clone());
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let provider = format!(
+        "model_providers.nsprobe={{name=\"probe\",base_url=\"http://127.0.0.1:{port}/v1\",wire_api=\"responses\",request_max_retries=0,stream_max_retries=0}}"
+    );
+    let args: Vec<String> = [
+        "exec",
+        "--skip-git-repo-check",
+        "-c",
+        "check_for_update_on_startup=false",
+        "-c",
+        r#"model_provider="nsprobe""#,
+        "-c",
+        &provider,
+        "-m",
+        "nsprobe-model",
+        "say ok",
+    ]
+    .map(String::from)
+    .to_vec();
+    let prof = profile_path(&home, "realcodex1");
+    let mut cmd = wrap_daily_command(&spec, &prof, &codex.to_string_lossy(), &args).unwrap();
+    cmd.env_clear()
+        .env("PATH", &path)
+        .env("HOME", &fake_user)
+        .env("CODEX_HOME", &seat_home)
+        .env("TMPDIR", spec.effective_temp_dir().unwrap())
+        .current_dir(&spec.workspace)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    // Codex 0.174 retries a closed port for ever ("Reconnecting... waiting for network"); its rollout file under
+    // `sessions/` is written once the thread has started, past the app-server and its state DB.
+    fn has_file(dir: &Path) -> bool {
+        fs::read_dir(dir).into_iter().flatten().flatten().any(|e| {
+            let p = e.path();
+            if p.is_dir() { has_file(&p) } else { true }
+        })
+    }
+    let mut child = cmd.spawn().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while child.try_wait().unwrap().is_none() {
+        if has_file(&seat_home.join("sessions")) || std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let out = child.wait_with_output().unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !text.contains("failed to initialize in-process app-server client"),
+        "codex must start under the profile: {text}"
+    );
+    let opened_state = fs::read_dir(&seat_home)
+        .unwrap()
+        .flatten()
+        .any(|e| e.file_name().to_string_lossy().starts_with("state_"));
+    assert!(
+        opened_state,
+        "codex must open its state DB in the seat's home: {text}"
+    );
+    assert!(
+        has_file(&seat_home.join("sessions")),
+        "codex must start its thread and write a rollout in the seat's home: {text}"
+    );
+    remove_daily_profile(&home, "realcodex1");
     let _ = fs::remove_dir_all(root);
 }
 

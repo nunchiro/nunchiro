@@ -1365,3 +1365,80 @@ fn daily_lock_granted_folders_carry_across_reattach_resume_and_restart() {
     let _ = fs::remove_dir_all(granted);
     let _ = fs::remove_dir_all(revoked);
 }
+
+#[test]
+fn confined_codex_seat_gets_its_own_codex_home() {
+    let home = scratch("codex-seat-home");
+    let seat = crate::team::Team::open(&home).home();
+    let acct = home.join("accounts/codex/acct-1");
+    fs::create_dir_all(&seat).unwrap();
+    fs::create_dir_all(&acct).unwrap();
+    fs::write(acct.join("auth.json"), "{\"tokens\":1}").unwrap();
+    let seat = fs::canonicalize(&seat).unwrap();
+    let _guard = crate::sandbox::daily::override_seatbelt_available(true);
+    let mut core = Sessions::open(&home).unwrap();
+    let start = |resume: Option<&str>| StartSession {
+        kind: AgentKind::Codex,
+        resume: resume.map(String::from),
+        ..claude_start(&seat, &[])
+    };
+    let prepared = |core: &Sessions, resume: Option<&str>, id: &str| {
+        let mut launch = core.launch(start(resume));
+        launch.id = id.into();
+        launch.cwd = seat.clone();
+        launch.project = seat.clone();
+        launch.home_lock = true;
+        launch.config = Some(("CODEX_HOME", acct.clone()));
+        launch.prepare_daily_home_lock(Default::default()).unwrap();
+        launch
+    };
+    let want = home.join("daily-agent-state/codex/seats/seat-1");
+
+    // A fresh start: its own folder under daily-agent-state, with the account's sign-in, named in CODEX_HOME.
+    let launch = prepared(&core, None, "seat-1");
+    let spec = launch.daily_sandbox.as_ref().unwrap();
+    assert_eq!(spec.codex_home.as_deref(), Some(want.as_path()));
+    assert!(want.join("auth.json").is_file());
+    let cmd = launch.codex_seat_command("codex");
+    assert_eq!(cmd.get_env("CODEX_HOME"), Some(want.as_os_str()));
+    let policy = crate::sandbox::daily::daily_lock_policy(spec).unwrap();
+    assert!(
+        policy.contains(&want.to_string_lossy().into_owned()),
+        "{policy}"
+    );
+
+    // A resume continues in the same folder (it keeps the run's artifacts key), and so does a reattach.
+    let prior: Session = serde_json::from_value(serde_json::json!({
+        "id": "seat-1", "kind": AgentKind::Codex, "project": seat, "cwd": seat, "label": "Home",
+        "state": SessionState::Exited, "agent_session_id": "conv-1", "agent_version": null,
+        "untested": false, "pid": null, "home_lock": true,
+    }))
+    .unwrap();
+    let mut resumed = prior.clone();
+    resumed.id = "seat-2".into();
+    resumed.artifacts = Some("seat-1".into());
+    core.entries.insert(
+        "seat-1".into(),
+        super::super::persist::loaded_entry(&home, prior),
+    );
+    let launch = prepared(&core, Some("conv-1"), "seat-2");
+    let spec = launch.daily_sandbox.as_ref().unwrap();
+    assert_eq!(spec.codex_home.as_deref(), Some(want.as_path()));
+    let entry = super::super::persist::loaded_entry(&home, resumed);
+    let spec = entry.daily_sandbox.as_ref().unwrap();
+    assert_eq!(spec.codex_home.as_deref(), Some(want.as_path()));
+
+    // An ACP seat gets none.
+    let mut acp = core.launch(StartSession {
+        kind: AgentKind::Acp,
+        args: vec!["opencode".into()],
+        ..claude_start(&seat, &[])
+    });
+    acp.id = "acp-1".into();
+    acp.cwd = seat.clone();
+    acp.project = seat.clone();
+    acp.home_lock = true;
+    acp.prepare_daily_home_lock(Default::default()).unwrap();
+    assert!(acp.daily_sandbox.as_ref().unwrap().codex_home.is_none());
+    fs::remove_dir_all(home).unwrap();
+}

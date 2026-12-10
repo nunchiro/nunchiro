@@ -8,9 +8,9 @@
 //! 3. An isolated per-runtime state directory `<home>/daily-agent-state/<runtime>`
 //! 4. Narrow core-owned runtime paths (`hook-journal`, per-run `agent-ended-<id>`, `artifacts/<id>`,
 //!    and a scoped temp dir under `daily-workspace/.tmp` or `daily-tmp/<id>`)
-//! 5. Narrow Codex runtime state (`sessions/`, `log/`, `history.jsonl`, `models_cache.json`)
-//!    inside the seat's own Codex config dir while keeping `config.toml`, `hooks.json`,
-//!    `auth.json`, `tmp/`, and `shell_snapshots/` read-only
+//! 5. A Codex seat's own `CODEX_HOME` under `daily-agent-state/codex/seats/<key>` (a copy of the
+//!    sign-in and config): Codex opens its SQLite state, `installation_id` and lock folders
+//!    read-write at its home root, so it never runs on the shared Codex home, which stays closed
 //!
 //! `<home>/core.sock` permits Unix-socket connect only (never unlink, create, or bind).
 //! `<home>` itself (including `settings.json`, `extensions.json`, `extensions.key`, `grants.json`,
@@ -35,6 +35,16 @@ pub const DAILY_WORKSPACE_DIR: &str = "daily-workspace";
 
 /// Subdirectory under `<home>` where Daily/Home seats keep isolated per-runtime state.
 pub const DAILY_AGENT_STATE_DIR: &str = "daily-agent-state";
+
+/// Subfolder of `<home>/daily-agent-state/codex` holding each confined Codex seat's own `CODEX_HOME`.
+const CODEX_SEATS_DIR: &str = "seats";
+
+/// What a seat's Codex home takes from the account's (or the owner's) Codex home at each start: the sign-in and the
+/// config. Never the SQLite state or sessions, which stay the shared home's.
+const SEAT_COPIED_FILES: &[&str] = &["auth.json", "config.toml"];
+
+/// The largest `SEAT_COPIED_FILES` file copied (a sign-in or config is a few KB).
+const SEAT_COPY_MAX: u64 = 1024 * 1024;
 
 /// Subdirectory under `<home>` for per-run temp dirs when a Home seat runs read-only.
 const DAILY_TMP_DIR: &str = "daily-tmp";
@@ -303,6 +313,10 @@ pub struct DailyLock {
     pub temp_dirs: Vec<PathBuf>,
     /// When true, omits `workspace`, `granted_folders`, and workspace `temp_dirs` from writable subpaths.
     pub read_only: bool,
+    /// A Codex seat's own `CODEX_HOME` under `<home>/daily-agent-state/codex/seats/`.
+    pub codex_home: Option<PathBuf>,
+    /// The core's own `CODEX_HOME`, when set: a shared Codex home this seat must never write.
+    pub shared_codex_home: Option<PathBuf>,
 }
 
 impl DailyLock {
@@ -334,6 +348,10 @@ impl DailyLock {
             home_writable_files: Vec::new(),
             temp_dirs,
             read_only: false,
+            codex_home: None,
+            shared_codex_home: std::env::var_os("CODEX_HOME")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute()),
         }
     }
 
@@ -431,6 +449,79 @@ fn ensure_private_chain(home: &Path, target: &Path) -> Result<(), String> {
         crate::store::private_dir(&cur)?;
     }
     Ok(())
+}
+
+/// `<home>/daily-agent-state/codex/seats`: closed to every Daily Lock seat but each Codex seat's own folder.
+fn codex_seats_dir(home: &Path) -> PathBuf {
+    home.join(DAILY_AGENT_STATE_DIR)
+        .join("codex")
+        .join(CODEX_SEATS_DIR)
+}
+
+/// A confined Codex seat's own `CODEX_HOME`. `key` is the run's artifacts key (`Session::artifacts`, else its id),
+/// so a resume, restart or reattach of the same conversation finds the sessions Codex wrote there.
+pub fn seat_codex_home(home: &Path, key: &str) -> Option<PathBuf> {
+    crate::store::valid_id(key).then(|| codex_seats_dir(home).join(key))
+}
+
+/// Creates the seat's Codex home (`0o700`, no symlink on the way) and copies `SEAT_COPIED_FILES` from `source` into it
+/// again. Codex may refresh its token into the copy; the account's own file is never written back.
+pub fn prepare_seat_codex_home(
+    home: &Path,
+    key: &str,
+    source: Option<&Path>,
+) -> Result<PathBuf, String> {
+    let dir = seat_codex_home(home, key)
+        .ok_or_else(|| format!("daily sandbox Codex seat id {key:?} is not valid"))?;
+    reject_symlink_path(&dir, Some(home), "codex seat home")?;
+    ensure_private_chain(home, &dir)?;
+    for name in SEAT_COPIED_FILES {
+        copy_private_file(source.map(|s| s.join(name)).as_deref(), &dir.join(name))?;
+    }
+    Ok(dir)
+}
+
+/// Copies `src` to `dst` as a `0o600` file through a new temporary file and a rename, so a symlink planted at `dst` is
+/// replaced, never followed. `src` is opened without following a symlink and must be a small regular file; when it
+/// is absent, a copy left from an earlier start is removed.
+fn copy_private_file(src: Option<&Path>, dst: &Path) -> Result<(), String> {
+    use std::{io::Read, os::unix::fs::OpenOptionsExt};
+    let opened = src.map(|src| {
+        fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(src)
+    });
+    let file = match opened {
+        Some(Ok(file)) => file,
+        Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => {
+            let src = src.unwrap_or(dst).display();
+            return Err(format!("daily sandbox cannot copy {src}: {e}"));
+        }
+        _ => {
+            return match fs::remove_file(dst) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+                _ => Ok(()),
+            };
+        }
+    };
+    let src = src.unwrap_or(dst).display();
+    let small = |len: u64| len <= SEAT_COPY_MAX;
+    if !file.metadata().is_ok_and(|m| m.is_file() && small(m.len())) {
+        return Err(format!(
+            "daily sandbox {src} must be a regular file of at most 1 MiB"
+        ));
+    }
+    let mut bytes = Vec::new();
+    file.take(SEAT_COPY_MAX + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if !small(bytes.len() as u64) {
+        return Err(format!(
+            "daily sandbox {src} must be a regular file of at most 1 MiB"
+        ));
+    }
+    crate::store::atomic_write(dst, &bytes)
 }
 
 /// Writes `policy` atomically to `path` with private permissions (`0o700` dir, `0o600` file).

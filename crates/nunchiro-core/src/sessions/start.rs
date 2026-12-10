@@ -60,6 +60,7 @@ impl Sessions {
             daily_sandbox: None,
             grant_source_ids: prior_runs,
             inherited_folders,
+            codex_seat_key: prior.map(|e| e.meta.artifacts.clone().unwrap_or(e.meta.id.clone())),
             teammate: None,
             ultracode: None,
             // v1a-09: a resumed conversation lives in the folder it ran in (a worktree), not the project's.

@@ -135,6 +135,8 @@ pub struct Launch {
     pub(super) grant_source_ids: Vec<String>,
     /// Inherited granted folder paths from prior session metadata on resume or restart.
     pub(super) inherited_folders: Vec<PathBuf>,
+    /// The artifacts key of the run a resume continues, which names a confined Codex seat's own Codex home.
+    pub(super) codex_seat_key: Option<String>,
     pub(crate) teammate: Option<String>,
 }
 pub(super) fn managed_start_folder(
@@ -550,7 +552,7 @@ impl Launch {
             .map(String::from);
         Ok(())
     }
-    fn prepare_daily_home_lock(
+    pub(super) fn prepare_daily_home_lock(
         &mut self,
         limits: crate::agent_permission::ClaudeLimits,
     ) -> Result<(), String> {
@@ -581,6 +583,17 @@ impl Launch {
         );
         spec.read_only =
             self.read_only || crate::caps::launched_read_only(self.start.kind, &self.start.args);
+        if self.start.kind == AgentKind::Codex {
+            // Codex opens its SQLite state, installation id and lock folders read-write at its home root, which the
+            // lock keeps closed for the shared home: the seat runs on its own copy of the sign-in and config.
+            let key = self.codex_seat_key.as_deref().unwrap_or(&self.id);
+            let source = crate::accounts::config_home(AgentKind::Codex, account_dir);
+            spec.codex_home = Some(crate::sandbox::daily::prepare_seat_codex_home(
+                &self.home,
+                key,
+                source.as_deref(),
+            )?);
+        }
         // Validate policy up-front off the registry lock so invalid specs fail closed before spawn.
         let _ = crate::sandbox::daily::daily_lock_policy(&spec)?;
         self.daily_sandbox = Some(spec);
@@ -755,23 +768,28 @@ impl Launch {
             return Ok(());
         }
         let program = agent_program("codex", self.command.as_ref());
-        let by_owner = self.owner || self.owner_terminal;
-        let (config, kind) = (self.config.as_ref(), AgentKind::Codex);
-        let cmd = seat_command(
-            &self.settings,
-            &self.home,
-            &program,
-            kind,
-            self.home_lock,
-            by_owner,
-            config,
-            &self.env,
-            &self.cwd,
-        );
+        let cmd = self.codex_seat_command(&program);
         let ask = codex_ask(&cmd, &program, &self.cwd, self.home_lock)?;
         ask.runs_hook()?;
         self.codex_asked = Some(ask);
         Ok(())
+    }
+    /// The command a Codex start's Codex is asked as and started as (`spawn` builds the same one).
+    pub(super) fn codex_seat_command(&self, program: &str) -> portable_pty::CommandBuilder {
+        let by_owner = self.owner || self.owner_terminal;
+        let mut cmd = seat_command(
+            &self.settings,
+            &self.home,
+            program,
+            AgentKind::Codex,
+            self.home_lock,
+            by_owner,
+            self.config.as_ref(),
+            &self.env,
+            &self.cwd,
+        );
+        set_seat_codex_home(&mut cmd, self.daily_sandbox.as_ref());
+        cmd
     }
     /// Q9 en-b-J7-1: canonical path, ancestor stats and config reads; a hung mount must not hold the registry lock.
     pub(super) fn read_codex_sandbox(&mut self) {

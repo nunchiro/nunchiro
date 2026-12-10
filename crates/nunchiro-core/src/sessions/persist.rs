@@ -654,6 +654,10 @@ pub(super) fn loaded_entry(home: &Path, meta: Session) -> Entry {
                 granted,
             );
             spec.read_only = read_only;
+            if meta.kind == AgentKind::Codex {
+                let key = meta.artifacts.as_deref().unwrap_or(&meta.id);
+                spec.codex_home = crate::sandbox::daily::seat_codex_home(home, key);
+            }
             spec
         });
     Entry {

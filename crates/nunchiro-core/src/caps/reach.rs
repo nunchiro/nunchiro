@@ -5,7 +5,9 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-/// Window-only `settings.json` `features` flag controlling Reach derivation and enforcement (`"on"` by default; `"off"` rolls back).
+/// Window-only `settings.json` `features` flag controlling Reach derivation and enforcement. Off by default: only an
+/// explicit `"on"` turns it on. When on, a seat that can load a private-looking or unknown connector or server gets no
+/// open web.
 pub const REACH_KEY: &str = "life.reach";
 
 const BUILT_IN_PROFILE: &str = "default";

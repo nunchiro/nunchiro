@@ -1351,7 +1351,8 @@ shows bot text as text only, every number on a `brief` or `loops` page is counte
 existing control (a `card:` item shows the Decisions card itself).
 
 ### `nunchiro page list [--json]`
-Lists the stored pages, newest first: id, title, template, the bot that owns it, its place, and what the last put
+Lists the stored pages, newest first: id, title, template, the bot that owns it, its place (`home`, or the project's
+full path; a page from an older version may show the folder's name until its bot next updates it), and what the last put
 changed (new, changed and gone items, by key). From a bot's session it lists only that bot's pages; a session that is
 no bot's seat lists none.
 
@@ -1364,10 +1365,11 @@ An agent reads only its own bot's pages, and only the page's own text and items.
 From a bot's session: writes the page. `<id>` is 1 to 40 lowercase letters, digits or single hyphens. The file is
 `{"summary"?: text, "items": [{"key", "title", "text"?, "amount"?, "ref"?, "needs_you"?}]}`; the core refuses unknown
 fields, data over 256 KiB, more than 500 items, a text over 2,000 characters, control or bidi characters, empty or
-repeated keys, and any `ref` other than `https://` (no credentials), `item:<id>`, `card:<id>` or `loop:<id>`. A
-refused put writes nothing. The first put makes the page the calling bot's; later puts come from that bot or the owner.
+repeated keys, and any `ref` other than `https://` (no credentials), `item:<id>`, `card:<id>` or `loop:<id>`. On a
+project's page, a `card:<id>` must name a card waiting for the user in that project (a Home page may name any card).
+A refused put writes nothing. The first put makes the page the calling bot's; later puts come from that bot or the owner.
 A session that is no bot's seat, a token and the paired browser are refused. The previous data is kept as
-`prev.json`.
+`prev.json`. A put replaces the page's folder in one step, so a reader sees the old page or the new one whole.
 
 The window's prompt bar on a page sends the owner's typed words to the page's bot (opening its seat when none is
 open), below a fenced `Page <id> at <data hash>` reference. Only the owner sends one.

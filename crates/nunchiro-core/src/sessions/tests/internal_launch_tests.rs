@@ -483,7 +483,7 @@ const SITES: &[(&str, &str, Site)] = &[
         SHELL,
     ),
     (
-        "server.rs",
+        "server/start.rs",
         r#".launch_as(caller, session.clone(), false)?"#,
         In(SideChat),
     ),

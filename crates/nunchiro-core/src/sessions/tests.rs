@@ -12206,6 +12206,39 @@ fn unsent_words_of_another_sender_are_never_cleared_as_the_cores_copy() {
     );
     assert_eq!(send_row(&f, &later.id).status, "queued");
 }
+/// A key the owner types while the automatic line's Enter still waits, before its drop is seen: the box is his, so
+/// nothing in it is cleared and the line keeps waiting.
+#[test]
+fn an_owner_key_before_the_drop_is_seen_keeps_the_box() {
+    let (sender, text) = automatic_1085()[1].clone();
+    let mut f = pasted_1085(
+        "key-before-drop",
+        sender,
+        &text,
+        "words drawn before the paste",
+    );
+    f.core.handle(text_request(&f, "x", false, &[])).unwrap(); // a key typed in the terminal
+    echoed_paste(&mut f);
+    enter_1085(&mut f);
+    assert_eq!(drops_named(&f.home, "enter_dropped_composer"), 1);
+    let id = f.id.clone();
+    let copy = format!(
+        "\x1b[2J\x1b[H{RULE}{RULE}{RULE}\r\n\u{276f} {text}\r\n{RULE}{RULE}{RULE}\r\n  footer\r\n"
+    );
+    let observer = &mut f.core.entries.get_mut(&id).unwrap().observer;
+    observer.screen.feed(copy.as_bytes());
+    for _ in 0..3 {
+        f.core.deliver().unwrap();
+    }
+    let typed = got(&f);
+    assert!(!typed.contains(&0x15), "no Ctrl+U");
+    assert_eq!(
+        String::from_utf8_lossy(&typed),
+        String::from_utf8_lossy(&[paste_1085(&text), b"x".to_vec()].concat())
+    );
+    let row = rows(&f).into_iter().find(|s| s.content == text).unwrap();
+    assert_eq!(row.status, "queued");
+}
 
 // Ticket 1113: only the current lead may tidy a foreign session; owner answers never become session authority.
 #[test]

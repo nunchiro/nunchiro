@@ -87,7 +87,9 @@ fn wanted<'a>(kept: &'a mut Kept, k: &str, version: &str) -> Option<&'a mut Reco
 /// The core wrote a message and its Enter into session `id` (`echoed`: the agent drew it in its box first); `seq` is
 /// the queue's count of finished turns then. Starts or renews the watch on that session; another session takes it over
 /// only once the watched one's message is older than `STEP_LIMIT` with nothing read. The canary's own turn always
-/// takes it: a builder's long turn would otherwise keep it past the turn's limit, and the held seats wait on.
+/// takes it: a builder's long turn would otherwise keep it past the turn's limit, and the held seats wait on. The
+/// trade-off: when that turn then ends with no answer, the session it took the watch from is no longer watched for its
+/// turn end, so the check waits for the next message of that kind.
 pub(crate) fn sent(home: &Path, kind: AgentKind, version: &str, id: &str, echoed: bool, seq: u64) {
     let Some(k) = key(kind) else { return };
     if !checks(home) {

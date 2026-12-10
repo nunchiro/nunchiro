@@ -1590,6 +1590,20 @@ fn home_codex_and_acp_seats_clamped_to_accept_edits() {
     assert!(!answers(&meta));
     meta.home_lock = false;
     assert!(answers(&meta));
+    // A linked worktree with no switch of its own follows its repository's, which is on: still never for a locked
+    // seat.
+    meta.project = elsewhere.join("linked-worktree");
+    let from_repo = |meta: &Session| {
+        super::super::refresh::acp_answers_permissions(
+            &core.settings,
+            &core.home,
+            meta,
+            Some(&elsewhere),
+        )
+    };
+    assert!(from_repo(&meta));
+    meta.home_lock = true;
+    assert!(!from_repo(&meta));
     fs::remove_dir_all(home).unwrap();
 }
 

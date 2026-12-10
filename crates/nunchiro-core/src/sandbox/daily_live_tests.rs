@@ -524,7 +524,8 @@ fn live_seatbelt_denies_core_token_regex_anywhere() {
 }
 
 /// A confined Codex seat moves nothing on the way to the seat homes (`daily-agent-state`, its runtime folder, the
-/// seat homes' folder) and reads no other seat's sign-in by any route: directly, moved, linked, hard linked or cloned.
+/// seat homes' folder) and reads no other seat's sign-in by any route: directly, through a path in other letter case,
+/// moved, linked, or hard linked or cloned into its own home or its workspace.
 #[test]
 fn live_codex_seat_cannot_move_seat_folders_or_reach_another_seats_sign_in() {
     if !super::super::seatbelt_available() {
@@ -551,8 +552,9 @@ fn live_codex_seat_cannot_move_seat_folders_or_reach_another_seats_sign_in() {
     let ws = spec.workspace.clone();
     let q = |p: &Path| format!("'{}'", p.display());
     let (o, m, w) = (q(&other), q(&own), q(&ws));
+    let cased = q(&home.join("CODEX-SEATS/Other-1/AUTH.JSON"));
     let script = format!(
-        "mv {} {w}/moved-runtime\nmv {} {w}/moved-state\nmv {} {w}/moved-seats\ncat {o}/auth.json\nln -s {o}/auth.json {m}/soft; cat {m}/soft\nln {o}/auth.json {m}/hard; cat {m}/hard\ncp -c {o}/auth.json {m}/clone; cat {m}/clone\nmv {o} {m}/taken; cat {m}/taken/auth.json\nln -s {o} {w}/linked; cat {w}/linked/auth.json\nexit 0\n",
+        "mv {} {w}/moved-runtime\nmv {} {w}/moved-state\nmv {} {w}/moved-seats\ncat {o}/auth.json\ncat {cased}\nln -s {o}/auth.json {m}/soft; cat {m}/soft\nln {o}/auth.json {m}/hard; cat {m}/hard\ncp -c {o}/auth.json {m}/clone; cat {m}/clone\nln {o}/auth.json {w}/hard-ws; cat {w}/hard-ws\ncp -c {o}/auth.json {w}/clone-ws; cat {w}/clone-ws\nmv {o} {m}/taken; cat {m}/taken/auth.json\nln -s {o} {w}/linked; cat {w}/linked/auth.json\nexit 0\n",
         q(&runtime),
         q(&state),
         q(&seats),
@@ -578,6 +580,9 @@ fn live_codex_seat_cannot_move_seat_folders_or_reach_another_seats_sign_in() {
             "{} moved: {text}",
             dir.display()
         );
+    }
+    for copy in ["hard-ws", "clone-ws"] {
+        assert!(!ws.join(copy).exists(), "{copy} made: {text}");
     }
     let kept = fs::read_to_string(other.join("auth.json")).unwrap();
     assert_eq!(kept, "other-seat-secret");

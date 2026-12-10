@@ -905,6 +905,9 @@ impl Sessions {
 }
 
 /// A confined Codex seat's own Codex home, refreshed from the account as at a start (`prepare_seat_codex_home`).
+/// It does not stop seat processes that left the old agent's process group (the stop ends only that group): such a
+/// process can plant files again before the new start. The core reads the seat home without following links, and
+/// what it plants runs inside the seat's own Seatbelt profile.
 fn refresh_seat_home(launch: &Launch) -> Result<(), String> {
     let Some(spec) = launch.daily_sandbox.as_ref() else {
         return Ok(());

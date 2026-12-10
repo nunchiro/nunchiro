@@ -60,23 +60,18 @@ impl Sessions {
             // the agent is idle; the paste was dropped after PASTE_WAIT and sat typed in the box). Output not read yet
             // still holds it back (review r2): a dialog or a draft drawn in it would take the Enter.
             // A wholly faint box row is the agent's suggestion, never the paste drawn: a suggestion whose words start the
-            // paste read as showing it, and the Enter would take the suggestion.
+            // paste read as showing it, and the Enter would take the suggestion. `holding` needs `shows`.
             let faint = entry.observer.screen.composer_faint();
+            let shown_row = composer(&screen, meta.kind);
+            let shows = !faint && shown_row.as_deref().is_some_and(|c| holds_paste(c, paste));
             let proven = enter.held
                 && late
-                && !faint
                 && box_text(&screen, meta.kind).is_some_and(|t| same_words(&t, paste));
-            let holding = (settled || steer && enter.held || proven)
-                && !faint
-                && composer(&screen, meta.kind).is_some_and(|c| holds_paste(&c, paste));
+            let holding = (settled || steer && enter.held || proven) && shows;
             // The composer shows words that are not this paste. An empty composer, or none on the screen, is a paste
             // not drawn yet: on a loaded machine Claude drew it after the settle deadline, the Enter was dropped and
             // the prompt sat unsent (real run 11-17), so that case waits `PASTE_WAIT` settle times.
-            let other = settled
-                && composer(&screen, meta.kind)
-                    .is_some_and(|c| !c.trim().is_empty() && (faint || !holds_paste(&c, paste)));
-            let shows =
-                !faint && composer(&screen, meta.kind).is_some_and(|c| holds_paste(&c, paste));
+            let other = settled && shown_row.is_some_and(|c| !c.trim().is_empty()) && !shows;
             let held = enter.held || shows;
             // The agent began a turn between the paste and its Enter (a wake line that followed another by a
             // moment): nothing is judged while it works. The screen of a working agent is not its composer, so the

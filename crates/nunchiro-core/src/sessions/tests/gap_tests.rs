@@ -1033,8 +1033,8 @@ fn redrawing_seat(name: &str, before: &str, after: &str) -> Flood {
 }
 /// Ticks until the pending Enter is gone, at most 2 s: inside the settle time, so never the deadline's Enter.
 fn tick_until_entered(f: &mut Flood) {
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
-    while f.core.pending_enter.contains_key(&f.id) && std::time::Instant::now() < until {
+    let start = std::time::Instant::now();
+    while f.core.pending_enter.contains_key(&f.id) && start.elapsed().as_secs() < 2 {
         std::thread::sleep(std::time::Duration::from_millis(50));
         f.core.tick().unwrap();
     }
@@ -1168,10 +1168,13 @@ fn faint_suggestion_that_starts_the_message_never_releases_the_enter() {
     );
     tick_until_entered(&mut f);
     assert!(
-        f.core.pending_enter.contains_key(&f.id),
+        !got(&f).contains(&b'\r'),
         "the suggestion is no echo of the paste"
     );
-    past_deadline(&mut f);
+    // A loaded machine may pass the settle time inside the ticks above; the Enter is then dropped already.
+    if f.core.pending_enter.contains_key(&f.id) {
+        past_deadline(&mut f);
+    }
     assert_eq!(got(&f), paste_1085("commit this and push"), "no Enter");
 }
 

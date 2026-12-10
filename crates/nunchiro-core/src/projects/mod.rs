@@ -692,7 +692,7 @@ mod tests {
     #[test]
     fn project_create_is_never_forwarded_to_a_paired_machine() {
         assert!(
-            include_str!("../server.rs")
+            include_str!("../server/remote.rs")
                 .split("operation is local owner-only")
                 .next()
                 .unwrap()

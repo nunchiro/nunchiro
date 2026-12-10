@@ -5,7 +5,8 @@ use super::*;
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 
 impl Sessions {
-    /// The bot whose live seat `caller` is, and that bot's place: "home", or its project's folder name.
+    /// The bot whose live seat `caller` is, and that bot's place: "home", or its project's real path (the team keeps
+    /// only real folders), so two projects whose folders share a name are two places.
     pub(crate) fn page_author(
         &self,
         caller: &crate::grants::Caller,
@@ -21,8 +22,22 @@ impl Sessions {
             .into_iter()
             .find(|t| t.id == bot)
             .and_then(|t| t.project)
-            .map_or_else(|| "home".to_string(), |p| crate::pressure::place_name(&p));
+            .map_or_else(|| "home".to_string(), |p| p.to_string_lossy().into_owned());
         Ok((bot, place))
+    }
+
+    /// Each owner card's place, as the window reads it (`placeOfCard`): the `place` its ask carries. A card with none
+    /// is left out.
+    pub(crate) fn page_card_places(&self) -> std::collections::HashMap<String, String> {
+        self.queue
+            .owner_items()
+            .into_iter()
+            .filter_map(|card| {
+                let ask = serde_json::to_value(card.owner.as_ref()?).ok()?;
+                let place = ask.get("place")?.as_str()?.to_string();
+                Some((card.id, place))
+            })
+            .collect()
     }
 
     /// The brief's numbers the registry holds: the owner's waiting cards, and the schedules due in the next 24 hours or

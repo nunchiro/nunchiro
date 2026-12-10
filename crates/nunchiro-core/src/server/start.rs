@@ -1,0 +1,285 @@
+//! A new seat's start over the socket: the start itself, its hold on the session, and the wake after the lock drops.
+use super::*;
+
+/// A new seat's start over the socket, past its memory check: the owner's (`caller` none) or a session's, which is
+/// checked again by its token at the start. `machine`: another Mac's owner sent it under that machine's access.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn handle_start<'a>(
+    registry: &'a Mutex<Sessions>,
+    mut sessions: std::sync::MutexGuard<'a, Sessions>,
+    home: &Path,
+    req_token: &str,
+    caller: Option<&crate::grants::Caller>,
+    stopping: &AtomicBool,
+    flags: crate::machines::admission::StartFlags,
+    args: (
+        StartSession,
+        Option<std::path::PathBuf>,
+        std::collections::BTreeMap<String, String>,
+        Option<String>,
+    ),
+) -> Response {
+    let (session, folder, start_env, receipt) = args;
+    if !flags.from_admit
+        && flags.machine.is_none()
+        && !flags.explicit_local
+        && let Some(c) = caller
+        && crate::machines::admission::is_worker_start(&session, Some(c), false)
+    {
+        match crate::machines::admission::try_route_default_start(
+            registry,
+            sessions,
+            home,
+            req_token,
+            c,
+            stopping,
+            &session,
+            folder.as_ref(),
+            &start_env,
+            receipt.as_deref(),
+            flags.anyway,
+        ) {
+            crate::machines::admission::RouteOrLock::Continue(s) => sessions = s,
+            crate::machines::admission::RouteOrLock::Routed(resp) => return *resp,
+        }
+    }
+    sessions = crate::machines::admission::check_start_plugin(
+        registry,
+        sessions,
+        home,
+        caller,
+        &session,
+        flags.anyway,
+    )?;
+    if let Some(access) = flags.machine {
+        crate::machines::admission::check_access_ceiling(access, &session)?;
+    }
+    let mut claim = crate::machines::admission::ReceiptClaim::empty();
+    if let Some(ref r) = receipt {
+        let (s, hit) = crate::machines::admission::claim_or_wait_receipt(
+            registry,
+            sessions,
+            caller.map(|c| c.id.clone()),
+            r.clone(),
+            &mut claim,
+        )?;
+        sessions = s;
+        if let Some(reply) = hit {
+            return Ok(reply);
+        }
+    }
+    let who = if caller.is_none() {
+        crate::pressure::Who::Owner
+    } else {
+        crate::pressure::Who::Session
+    };
+    if let Err(held) = crate::pressure::check_start(&session, who, flags.anyway, "start") {
+        let Some(caller) = caller else {
+            return Err(held);
+        };
+        return Err(hold_session_start(
+            &mut sessions,
+            caller,
+            req_token,
+            session,
+            folder,
+            start_env,
+        ));
+    }
+    let held_slot = crate::machines::admission::reserve_start_slot(
+        registry,
+        sessions,
+        home,
+        &session,
+        caller,
+        flags.admit_cap,
+        receipt.clone(),
+        flags.from_admit,
+    )?;
+    let had_slot = held_slot.is_some();
+    let reply = start_seat(
+        registry,
+        stopping,
+        (caller, flags.machine, req_token),
+        &session,
+        folder,
+        start_env,
+        held_slot,
+    );
+    crate::machines::admission::finish_start_reply(
+        registry,
+        &mut claim,
+        had_slot,
+        receipt,
+        flags.from_admit,
+        &reply,
+    );
+    reply
+}
+fn start_seat(
+    registry: &Mutex<Sessions>,
+    stopping: &AtomicBool,
+    (caller, machine, token): (
+        Option<&crate::grants::Caller>,
+        Option<crate::machines::MachineAccess>,
+        &str,
+    ),
+    session: &StartSession,
+    folder: Option<std::path::PathBuf>,
+    start_env: std::collections::BTreeMap<String, String>,
+    mut admission: Option<crate::machines::admission::HeldSlot<'_>>,
+) -> Response {
+    let mut launch = registry
+        .lock()
+        .map_err(|_| "session registry unavailable")?
+        .launch_as(caller, session.clone(), false)?
+        .with_folder(folder.clone())
+        .with_env(start_env)?;
+    if caller.is_none() {
+        launch = launch.owner_terminal().on_machine(machine); // ticket 1008 round 2
+    }
+    // v2-5b: the owner's Start of a missing agent still opens a tab, with its card.
+    let mut launch = match (launch.prepare(), caller) {
+        (Ok(launch), _) => launch,
+        (Err(e), None) => {
+            return registry
+                .lock()
+                .map_err(|_| "session registry unavailable")?
+                .start_failed_at(session, folder.as_deref(), e);
+        }
+        (Err(e), Some(_)) => return Err(e),
+    };
+    let result = {
+        let mut sessions = registry
+            .lock()
+            .map_err(|_| "session registry unavailable")?;
+        let slot_ok = match admission.as_mut() {
+            Some(held) => held.guard.commit(&mut sessions, held.cap),
+            None => Ok(()),
+        };
+        let started = if stopping.load(Ordering::SeqCst) {
+            Err("core is stopping".into())
+        } else if let Err(e) = slot_ok {
+            Err(e)
+        } else if let Some(caller) = caller {
+            sessions
+                .agent_caller(token)
+                .and_then(|_| sessions.start_granted(caller, &launch, false))
+        } else {
+            sessions.start(&launch)
+        };
+        match (started, admission.take()) {
+            (Ok(mut s), Some(held)) => {
+                sessions.mark_started_receipt(&s.id, held.receipt.clone(), held.remote_worker);
+                if let Some(r) = held.receipt {
+                    s.start_receipt = Some(r);
+                }
+                if held.remote_worker {
+                    s.remote_worker = true;
+                }
+                Ok(s)
+            }
+            (other, _) => other,
+        }
+    };
+    // F15: off the lock, so a folder that does not answer holds this request only.
+    let result = result.map_err(|e| {
+        crate::sessions::refused_start(crate::sessions::probe_folder, session.kind, &launch.cwd, e)
+    });
+    if result.is_ok() {
+        launch.committed = true;
+    }
+    // v2-5b / ticket 573 slice 1: the owner's broken ACP adapter keeps its tab with a card, as missing agents do.
+    if let (Err(e), None) = (&result, caller)
+        && session.kind == AgentKind::Acp
+    {
+        return registry
+            .lock()
+            .map_err(|_| "session registry unavailable")?
+            .start_failed_at(session, folder.as_deref(), e.clone());
+    }
+    started_reply(registry, session.worktree, result)
+}
+
+/// A session's held start, kept to go by itself (`pressure::wait`); the sentence it answers. The session hears how it
+/// ended in one line.
+fn hold_session_start(
+    sessions: &mut Sessions,
+    caller: &crate::grants::Caller,
+    token: &str,
+    session: StartSession,
+    folder: Option<std::path::PathBuf>,
+    start_env: std::collections::BTreeMap<String, String>,
+) -> String {
+    let asker = sessions
+        .session_of(&caller.id)
+        .map(|s| s.label)
+        .unwrap_or_default();
+    let agent = match session.label.trim() {
+        "" => crate::pressure::kind_name(session.kind).to_string(),
+        label => label.to_string(),
+    };
+    // The same start asked again while it waits is the same entry.
+    let key =
+        serde_json::to_string(&(&caller.id, &session, &folder, &start_env)).unwrap_or_default();
+    let project = crate::pressure::place_name(&session.project);
+    // VC1: held for a new agent version's delivery check, or for memory (`pressure::check_start`).
+    let why = crate::pressure::Why::of(session.kind);
+    // Released only once both clear: memory, and the check when it holds the seat too.
+    let check = crate::agent_canary::seat_waits(session.kind).then_some(session.kind);
+    let (caller, token, name) = (caller.clone(), token.to_string(), agent.clone());
+    let go: crate::pressure::Go = Box::new(move |registry, stopping, done| {
+        use crate::pressure::Done;
+        let result = match done {
+            Done::Released | Done::Anyway => {
+                crate::machines::admission::reserve_held_slot(registry, &session, &caller)
+                    .and_then(|admission| {
+                        start_seat(
+                            registry,
+                            stopping,
+                            (Some(&caller), None, &token),
+                            &session,
+                            folder,
+                            start_env,
+                            admission,
+                        )
+                    })
+                    .and_then(|reply| match reply {
+                        Reply::Started { session } => Ok(session.id),
+                        _ => Err("the core started nothing".to_string()),
+                    })
+            }
+            Done::Cancelled | Done::Dropped => Err(String::new()),
+        };
+        let line = crate::pressure::session_line(&name, done, &result, why);
+        if let Ok(mut sessions) = registry.lock()
+            && let Err(e) = sessions.memory_line(&caller.id, line)
+        {
+            eprintln!("memory pressure: the waiting start's line was not sent: {e}");
+        }
+        result
+    });
+    crate::pressure::hold_check(
+        key,
+        agent,
+        project,
+        crate::pressure::Asker::Session(asker),
+        2,
+        check,
+        go,
+    );
+    why.waiting_session().to_string()
+}
+
+/// L6-3 & NT-07: drops the registry lock and runs post-request revision wake (`cadence::note_post_request`)
+/// after state changes are committed, preventing stale pre-commit window wakes.
+pub(super) fn drop_and_wake(
+    sessions: std::sync::MutexGuard<'_, Sessions>,
+    fast: Option<&Mutex<FastWindow>>,
+    holds: bool,
+    mark: (u64, usize),
+) {
+    let changed = sessions.revision() != mark.0 || sessions.queue.hidden_len() != mark.1;
+    drop(sessions);
+    cadence::note_post_request(fast, holds, changed);
+}

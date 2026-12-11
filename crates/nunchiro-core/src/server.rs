@@ -975,9 +975,16 @@ fn connection(
         }
         let mut reply = reply?;
         if owner && aggregate {
-            crate::machines::snapshot(registry, home, &env.token, true, &mut reply, stopping)?;
+            crate::machines::snapshot(
+                registry,
+                home,
+                &env.token,
+                Some(&crate::queue::view::Device::MAC),
+                &mut reply,
+                stopping,
+            )?;
         } else if caller.is_some() && listed {
-            crate::machines::snapshot(registry, home, &env.token, false, &mut reply, stopping)?;
+            crate::machines::snapshot(registry, home, &env.token, None, &mut reply, stopping)?;
         }
         Ok(reply)
     })();

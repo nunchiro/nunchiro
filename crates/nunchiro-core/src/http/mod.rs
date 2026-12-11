@@ -1554,7 +1554,14 @@ fn serve(
             if role.is_none()
                 && let Ok(reply) = &mut snapshot
             {
-                let _ = crate::machines::snapshot(registry, home, "", true, reply, stopping);
+                let _ = crate::machines::snapshot(
+                    registry,
+                    home,
+                    "",
+                    Some(&crate::queue::view::Device::of(role)),
+                    reply,
+                    stopping,
+                );
             }
             if let Ok(Reply::Snapshot {
                 mut sessions,

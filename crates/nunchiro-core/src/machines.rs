@@ -999,11 +999,12 @@ pub(crate) fn ensure_channels(
     Ok(())
 }
 // Snapshots use pushed rows plus starts awaiting their first push; a dead SSH transport never delays local reads.
+// `owner` is the owner's device (its window or its socket) the reply is built for; `None` is a session token.
 pub(crate) fn snapshot(
     registry: &Arc<Mutex<Sessions>>,
     home: &Path,
     token: &str,
-    owner: bool,
+    owner: Option<&crate::queue::view::Device>,
     reply: &mut Reply,
     stopping: &Arc<AtomicBool>,
 ) -> Result<(), String> {
@@ -1018,7 +1019,7 @@ pub(crate) fn snapshot(
     let sessions = registry
         .lock()
         .map_err(|_| "session registry unavailable")?;
-    let caller = if owner {
+    let caller = if owner.is_some() {
         None
     } else {
         Some(sessions.agent_caller(token)?)
@@ -1042,19 +1043,15 @@ pub(crate) fn snapshot(
         );
     }
     // The owner (the Mac: its window or its socket) reads the other machines' prompts in its projection too.
-    if owner {
-        asks.extend(crate::queue::view::all(
-            &rows[local..],
-            &[],
-            &crate::queue::view::Device::MAC,
-        ));
+    if let Some(dev) = owner {
+        asks.extend(crate::queue::view::all(&rows[local..], &[], dev));
     }
     if stopping.load(Ordering::SeqCst) {
         return Ok(());
     }
     // V2-12m-a: rows arrive pushed over each alias' channel; only the owner starts one, a session token never does.
     drop(sessions);
-    if owner {
+    if owner.is_some() {
         // Q9 ko-J8-1: a bad machines.json must not fail local snapshots; MachineDetails reports the store error.
         let _ = ensure_channels(registry, home, stopping);
     }

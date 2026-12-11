@@ -421,6 +421,7 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
 /// `agent reply --help` failed with "unknown option --help", so it took its own working reply for a failure too and
 /// answered by typing into the worker's terminal instead).
 pub const USAGE: &str = "nunchiro agent start <name> --kind claude|codex --project <dir> [--worktree] [--item <id>|new:\"<outcome>\"] [--read-only] [--preset <name>] [--follows <session>] [--keep-open] [--prompt \"<text>\"] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]
+nunchiro agent start <name> --agent acp:<name> --project <dir> [--worktree] [--model <m>] [--effort <level>] [--receipt <id>]
 nunchiro agent failover <seat> [--account <label>] [--model <m>]
 nunchiro agent prompt <agent> <text> [--wait] [--until done|idle|blocked]... [--timeout <ms>]
 nunchiro agent send <agent> <text> [--wait] [--until ...] [--timeout <ms>]   (types the text into the agent's terminal)

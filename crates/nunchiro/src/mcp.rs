@@ -57,51 +57,57 @@ fn schema(required: &[&str], properties: Value) -> Value {
 const AGENT: &str = "session id or label";
 const PROJECT: &str = "project folder (the room is this project's; default the server's folder)";
 
+fn agent_start() -> Tool {
+    Tool {
+        name: "agent_start",
+        description: "Start an agent session (nunchiro agent start). Returns the started session.",
+        schema: || {
+            schema(
+                &["name", "project"],
+                json!({
+                    "name": {"type": "string", "description": "label"},
+                    "project": {"type": "string"},
+                    "kind": {"type": "string", "enum": ["claude", "codex", "shell"]},
+                    "agent": {"type": "string", "description": "acp:<name>, an approved ACP agent (in place of kind)"},
+                    "worktree": {"type": "boolean"},
+                    "model": {"type": "string"},
+                    "effort": {"type": "string"},
+                    "env": {"type": "object", "additionalProperties": {"type": "string"}},
+                    "args": {"type": "array", "items": {"type": "string"}, "description": "arguments after --"}
+                }),
+            )
+        },
+        build: |v| {
+            let mut a = vec!["agent".into(), "start".into(), text(v, "name")?];
+            a.extend(["--project".into(), text(v, "project")?]);
+            opt(v, "kind", "--kind", &mut a);
+            opt(v, "agent", "--agent", &mut a);
+            if yes(v, "worktree") {
+                a.push("--worktree".into());
+            }
+            opt(v, "model", "--model", &mut a);
+            opt(v, "effort", "--effort", &mut a);
+            if let Some(env) = v.get("env").and_then(Value::as_object) {
+                for (k, val) in env {
+                    a.extend([
+                        "--env".into(),
+                        format!("{k}={}", val.as_str().unwrap_or_default()),
+                    ]);
+                }
+            }
+            let rest = strings(v, "args");
+            if !rest.is_empty() {
+                a.push("--".into());
+                a.extend(rest);
+            }
+            Ok(a)
+        },
+    }
+}
+
 fn tools() -> Vec<Tool> {
     vec![
-        Tool {
-            name: "agent_start",
-            description: "Start an agent session (nunchiro agent start). Returns the started session.",
-            schema: || {
-                schema(
-                    &["name", "project"],
-                    json!({
-                        "name": {"type": "string", "description": "label"},
-                        "project": {"type": "string"},
-                        "kind": {"type": "string", "enum": ["claude", "codex", "shell"]},
-                        "worktree": {"type": "boolean"},
-                        "model": {"type": "string"},
-                        "effort": {"type": "string"},
-                        "env": {"type": "object", "additionalProperties": {"type": "string"}},
-                        "args": {"type": "array", "items": {"type": "string"}, "description": "arguments after --"}
-                    }),
-                )
-            },
-            build: |v| {
-                let mut a = vec!["agent".into(), "start".into(), text(v, "name")?];
-                a.extend(["--project".into(), text(v, "project")?]);
-                opt(v, "kind", "--kind", &mut a);
-                if yes(v, "worktree") {
-                    a.push("--worktree".into());
-                }
-                opt(v, "model", "--model", &mut a);
-                opt(v, "effort", "--effort", &mut a);
-                if let Some(env) = v.get("env").and_then(Value::as_object) {
-                    for (k, val) in env {
-                        a.extend([
-                            "--env".into(),
-                            format!("{k}={}", val.as_str().unwrap_or_default()),
-                        ]);
-                    }
-                }
-                let rest = strings(v, "args");
-                if !rest.is_empty() {
-                    a.push("--".into());
-                    a.extend(rest);
-                }
-                Ok(a)
-            },
-        },
+        agent_start(),
         Tool {
             name: "agent_prompt",
             description: "Type a prompt into an agent and submit it (nunchiro agent prompt); with wait, until a state.",

@@ -55,6 +55,18 @@ impl Sessions {
                 .try_exists()
                 .unwrap_or(true)
     }
+    /// v1a-10: session tokens launch only models and efforts the window offers. An ACP agent's own list decides at
+    /// apply time (`Acp::want` says an unlisted value in the chat and leaves the agent's own).
+    fn check_token_model(&self, session: &crate::api::StartSession) -> Result<(), String> {
+        if session.kind == AgentKind::Acp || (session.model.is_none() && session.effort.is_none()) {
+            return Ok(());
+        }
+        self.check_stored_model(
+            session.kind,
+            session.model.as_deref(),
+            session.effort.as_deref(),
+        )
+    }
     /// v1a-23 (needs 47): a session caller runs the owner commands (sessions in any project, serve, layout,
     /// worktrees). This keeps what stays the user's: the window's own features, dialog and permission answers (Esc/deny, a verified yes only when the target project's verified-yes option is
     /// on), the launch model check, no hook intake for another session, no window token or transport, and no
@@ -81,14 +93,7 @@ impl Sessions {
             {
                 Err("operation not granted".into())
             }
-            // v1a-10: session tokens launch only models and efforts the window offers.
-            Request::Start { session, .. } if session.model.is_some() || session.effort.is_some() => {
-                self.check_stored_model(
-                    session.kind,
-                    session.model.as_deref(),
-                    session.effort.as_deref(),
-                )
-            }
+            Request::Start { session, .. } => self.check_token_model(session),
             Request::Answer { item, answer, .. } => {
                 // V2-8e: its risk, for check_answer, and what either session read from outside.
                 let decision = self.annotated_for(&caller.id, self.queue.decision(item)?);
@@ -515,14 +520,7 @@ impl Sessions {
             {
                 return Err("outside session grants".into());
             }
-            // v1a-10: session tokens launch only models and efforts the window offers.
-            if session.model.is_some() || session.effort.is_some() {
-                self.check_stored_model(
-                    session.kind,
-                    session.model.as_deref(),
-                    session.effort.as_deref(),
-                )?;
-            }
+            self.check_token_model(session)?;
             if let Some(resume) = &session.resume
                 && !self.entries.values().any(|e| {
                     e.meta.agent_session_id.as_ref() == Some(resume)

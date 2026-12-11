@@ -119,7 +119,7 @@ signature and version and passes it here. It must hold only `Nunchiro.app` and `
 into `.nunchiro-update/feed` (removed afterwards) and then checked and installed exactly as a folder build.
 
 ### `nunchiro session start --kind claude|codex|shell --project <dir> [--worktree] [--label <text>] [--model <m>] [--effort <level>] [--resume <id>] [--account <label>] [--env <KEY=VALUE>]... [-- <args>...]`
-### `nunchiro session start --agent acp:<name> --project <dir> [--worktree] [--label <text>] [--resume <id>]`
+### `nunchiro session start --agent acp:<name> --project <dir> [--worktree] [--label <text>] [--model <m>] [--effort <level>] [--resume <id>]`
 Starts a session in `<dir>` (default: the current directory) and prints it. `--worktree` runs it in a new git worktree.
 `--account` runs a Claude or Codex session on the account with that name (see `account list`; default: the account
 checked in the status bar, else "Your own"; `--account ""` names "Your own"),
@@ -153,8 +153,10 @@ resumable with `--resume <id>` only when the agent declared `loadSession`. Its r
 elicitations) wait in the queue as allow once or reject once; Esc (`send-keys esc`) cancels its turn. Its file
 requests stay in the project and never reach `~/.claude`, `~/.codex` or `$NUNCHIRO_HOME`; your home folder itself cannot be
 its project. A Claude ACP entry
-is refused unless its env names include `ANTHROPIC_API_KEY` or a cloud credential set; no `--model`, `--effort`,
-`--account` or `-- <args>`.
+is refused unless its env names include `ANTHROPIC_API_KEY` or a cloud credential set; no `--account` or `-- <args>`.
+`--model` and `--effort` (from the owner or from inside a session alike) are set once the agent lists its options,
+model first: a value the agent does not list leaves the agent's own and says so in the session's chat ("The model
+<m> was not set ..."); the session still starts.
 
 ### `nunchiro session open --project <dir> -- <command>`
 Starts a `shell` session running `<command>`. Same reply as `session start`.
@@ -323,7 +325,7 @@ from warning: a due schedule (its run reads "held", not failed, with the reason)
 again on a later pass), a lead's `team open`, and a session's start from another Mac. Each hold writes one line to the
 core's log. A session's held start waits and goes by itself, but only the start is kept: the seat starts with no first
 prompt (a `task staff --prompt` included), and the session's line names the seat's id to send it one.
-Starts a session labeled `<name>`; a name that starts with `-` is refused with a usage error (`agent start --help` prints the usage and starts nothing). (`--agent acp:<name>` in place of `--kind` starts an ACP agent). Same options and reply as `session start`, in any project, from inside a session
+Starts a session labeled `<name>`; a name that starts with `-` is refused with a usage error (`agent start --help` prints the usage and starts nothing). (`--agent acp:<name>` in place of `--kind` starts an ACP agent, with `--model` and `--effort` as in `session start`). Same options and reply as `session start`, in any project, from inside a session
 too. The reply carries a `receipt` (24 hex characters, made up when `--receipt` is not given). A receipt is 1-128
 printable ASCII characters without spaces; any other value (an empty one too) is refused with `start_receipt_invalid`.
 A caller that may retry should pass its own `--receipt`: a first call that times out never shows the made-up one. A start retried with
@@ -702,7 +704,8 @@ comes.
 A stdio MCP (Model Context Protocol) server, one JSON-RPC message per line. Its tools are the CLI verbs: `agent_start`,
 `agent_prompt`, `agent_send`, `agent_wait`, `agent_read`, `agent_get`, `agent_list`, `agent_stop` (`session close`),
 `worktree_create`, `worktree_list`, `room_send`, `room_ask`, `room_reply`, `room_check`, `room_thread_read`,
-`memory_add`, `memory_forget`, `memory_read`, `memory_search` (with `--json`). Each call
+`memory_add`, `memory_forget`, `memory_read`, `memory_search` (with `--json`). `agent_start` takes `kind`, or `agent`
+(`acp:<name>`, the CLI's `--agent`), with `model` and `effort` for either. Each call
 runs on its own thread, so a long wait holds up no other request, and runs this binary with the CLI's arguments and the server's environment (`NUNCHIRO_HOME`, `NUNCHIRO_TOKEN`), so results
 and refusals are the CLI's. A result's `structuredContent` is `{"result": ...}` with the CLI's JSON output (text output
 as `{"text": ...}`); exit 2, such as an ask that timed out, is `{"needs_answer": true, "message": ...}` and not an

@@ -182,6 +182,12 @@ fn watch_device_snapshot_never_carries_the_outward_hash() {
     let mac = legacy_for(owner.clone(), &Device::MAC);
     assert!(serde_json::to_string(&mac).unwrap().contains("h-exact"));
     let paired = legacy_for(owner.clone(), &Device::PAIRED);
+    // The raw call depends on outbox scope, not on the device being a Mac: a Mac without that scope reads none.
+    let no_outbox = Device {
+        mac: true,
+        outbox: false,
+    };
+    assert!(legacy_for(owner.clone(), &no_outbox).is_empty());
     let asks = all(&[], &owner, &Device::PAIRED);
     let wire = serde_json::to_string(&(paired, asks)).unwrap();
     // Neither the hash nor what it hashes (the exact tool and arguments): a device could compute the hash from those.

@@ -521,9 +521,9 @@ pub fn all(sessions: &[crate::api::Session], owner: &[Decision], dev: &Device) -
         .collect()
 }
 
-/// The raw owner items (the legacy `owner_decisions`) as `dev` may read them: only the Mac reads them. A paired device
+/// The raw owner items (the legacy `owner_decisions`) as `dev` may read them: only the Mac with outbox scope reads them. A paired device
 /// reads `asks`, the filtered projection; a raw item would carry an Outbox call's exact tool and arguments, from which
 /// its hash can be computed.
 pub fn legacy_for(owner: Vec<Decision>, dev: &Device) -> Vec<Decision> {
-    if dev.mac { owner } else { vec![] }
+    if dev.mac && dev.outbox { owner } else { vec![] }
 }

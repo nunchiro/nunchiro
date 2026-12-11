@@ -1,1 +1,1 @@
-- The core now sends every waiting ask in one shape (`asks` in a snapshot), built for the device that reads it: a paired browser gets no Outbox send's exact evidence and no yes it could not give, and is pointed to the Mac instead.
+- The core now sends every waiting ask in one shape (`asks` in a snapshot), built for the device that reads it: a paired browser gets no Outbox send's exact call or evidence, no raw owner items and no yes it could not give, and is pointed to the Mac instead.

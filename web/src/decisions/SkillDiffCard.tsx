@@ -52,7 +52,8 @@ export function SkillDiffCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAns
       </div>
       <div className="dc-item">
         {revert && <p className="sd-banner sd-revert">{t('skillDiff.revertBanner')}</p>}
-        {outside && <p className="sd-banner sd-outside">{t('skillDiff.outsideWarning')}</p>}
+        {/* Said once: the card's after-reading line, or this when the proposing session is gone. Muted, never red. */}
+        {outside && !d.after_reading && <p className="sd-banner sd-outside">{t('skillDiff.outsideWarning')}</p>}
         {item && <p className="dc-why">{t('skillDiff.item', { item: plain(item) })}</p>}
         <pre className="sd-diff" aria-label={t('skillDiff.diffLabel')}>
           {hunks.flatMap((hunk, hi) =>

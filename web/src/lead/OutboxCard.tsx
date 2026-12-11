@@ -11,6 +11,7 @@ import type { Answer } from '../queue/answer';
 import { age } from '../tree';
 import type { OnAnswer, T } from '../tree/DecisionLine';
 import type { Decision } from '../types';
+import { AfterReading } from '../decisions/StepCard';
 import { Avatar, hue } from './LeadHead';
 import { formatMoney, HELPER_OPS, helperTitle, isBodyLine, reversibleLabel, shouldSuppressApproveKey } from './outboxModel';
 import '../notes/notes.css';
@@ -97,6 +98,7 @@ export function OutboxCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer
         <b>{title}</b>
         <span className="obx-kind">{t(kindKey)}</span>
       </div>
+      <AfterReading d={d} t={t} />
       {command && (
         <>
           <dl className="obx-fields">

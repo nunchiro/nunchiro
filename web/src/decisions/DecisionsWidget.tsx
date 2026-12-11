@@ -395,12 +395,9 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
               <GoalCard d={d} onAnswer={onAnswer} t={t} />,
             ),
           )}
-          {outbox.map((d) =>
-            read(
-              d,
-              <OutboxCard d={d} onAnswer={onAnswer} t={t} />,
-            ),
-          )}
+          {outbox.map((d) => (
+            <OutboxCard key={d.id} d={d} onAnswer={onAnswer} t={t} />
+          ))}
           {loops.map((d) =>
             read(
               d,
@@ -469,12 +466,9 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
               <SkillDiffCard d={d} onAnswer={onAnswer} t={t} />,
             ),
           )}
-          {nights.map((d) =>
-            read(
-              d,
-              <NightTidyCard d={d} core={core} onAnswer={onAnswer} t={t} />,
-            ),
-          )}
+          {nights.map((d) => (
+            <NightTidyCard key={d.id} d={d} core={core} onAnswer={onAnswer} t={t} />
+          ))}
           {steps.map((d) =>
             d.owner?.type === 'step' ? (
               <StepCard key={d.id} d={d} core={core} onAnswer={onAnswer} t={t} />

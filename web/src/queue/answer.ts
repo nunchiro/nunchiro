@@ -113,9 +113,9 @@ export function plan(d: Decision, session: Session | undefined, t: T, v: AskView
     if (d.owner?.type === 'seal_agent_browser')
       return { acts: [{ label: t('bprofiles.sealCardYes'), answer: { type: 'allow_once' }, code: 'KeyY' }, { ...dismiss, label: t('bprofiles.sealCardNo') }], terminal: [] };
     // The core's own two asks for a setting, which have no card: its fixed sentence, with no text an agent wrote (verified
-    // yes names the project folder the core resolved). Their yes stays here.
+    // yes names the project folder the core resolved). Their yes stays here; after outside content it is a click, no Y key.
     if (d.owner?.type === 'permission_answers' || d.owner?.type === 'lead_accounts')
-      return { acts: [{ label: t('own.ans.turnOn'), answer: { type: 'allow_once' }, code: 'KeyY' }, dismiss], terminal: [] };
+      return { acts: [{ label: t('own.ans.turnOn'), answer: { type: 'allow_once' }, code: d.after_reading ? '' : 'KeyY' }, dismiss], terminal: [] };
     // Every other kind, and a kind added later: the yes is given only on its card in Decisions, which shows all of what
     // the yes applies. The strip, a tree row and the chat card show one cut line, so they get the kind's own no and no
     // yes or Y key (a playbook's judge, a new bot's job and an Outbox send were one key away from that line). A kind

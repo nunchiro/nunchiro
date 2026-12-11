@@ -22,6 +22,7 @@ fn owner_item(ask: OwnerAsk) -> Decision {
         allow_scope: None,
         tool: None,
         outward: None,
+        after_reading: None,
     }
 }
 
@@ -354,4 +355,50 @@ fn a_snapshot_with_an_unknown_block_reads() {
 fn an_unknown_ask_says_answer_it_on_a_supported_mac() {
     let v = view(&owner_item(OwnerAsk::Unknown), &Device::MAC);
     assert_eq!(v.title, super::owner::UNKNOWN_ASK);
+}
+
+/// A witnessed Step, a Lease and a pay hand-off are the Mac's: a paired device gets no yes and no Step evidence, and a
+/// pay hand-off has no yes on any device.
+#[test]
+fn step_lease_and_pay_are_mac_only_and_pay_has_no_yes() {
+    let step: OwnerAsk = serde_json::from_value(json!({
+        "type": "step", "space": "s1", "verb": {"verb": "click", "index": 4}, "label": "Send",
+        "url": "https://mail.example.com/", "shot": "ab", "state": "state-hash",
+    }))
+    .unwrap();
+    let lease: OwnerAsk =
+        serde_json::from_value(json!({"type": "lease", "space": "s1", "host": "example.com"}))
+            .unwrap();
+    let pay: OwnerAsk = serde_json::from_value(json!({
+        "type": "handoff", "space": "s1", "reason": "pay", "label": "Buy", "host": "shop.example.com",
+        "link": "https://shop.example.com/cart",
+    }))
+    .unwrap();
+    let mac = view(&owner_item(step.clone()), &Device::MAC);
+    assert_eq!((mac.shape, mac.tier), (Shape::Confirm, Tier::MacOnly));
+    assert_eq!(mac.actions, [Action::Yes, Action::No, Action::TakeControl]);
+    assert_eq!(mac.evidence.as_deref(), Some("state-hash"));
+    let mac = view(&owner_item(lease.clone()), &Device::MAC);
+    assert_eq!((mac.shape, mac.tier), (Shape::Confirm, Tier::MacOnly));
+    assert_eq!(mac.actions, [Action::Yes, Action::No]);
+    let mac = view(&owner_item(pay.clone()), &Device::MAC);
+    assert_eq!((mac.shape, mac.tier), (Shape::Handoff, Tier::MacOnly));
+    assert_eq!(mac.actions, [Action::OpenLink, Action::No]);
+    for ask in [step, lease, pay] {
+        let item = owner_item(ask);
+        let phone = view(&item, &Device::PAIRED);
+        assert_eq!(phone.actions, [Action::HandleOnMac], "{}", phone.kind);
+        assert_eq!(phone.evidence, None);
+        assert!(
+            !serde_json::to_string(&phone)
+                .unwrap()
+                .contains("state-hash")
+        );
+        // Not even a Mac without outbox scope gets a yes.
+        let no_outbox = Device {
+            mac: true,
+            outbox: false,
+        };
+        assert!(!view(&item, &no_outbox).actions.contains(&Action::Yes));
+    }
 }

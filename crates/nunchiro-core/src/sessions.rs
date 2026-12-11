@@ -568,6 +568,7 @@ impl Sessions {
             Request::Browser { .. } | Request::BrowserNext | Request::BrowserDone { .. } => {
                 Err("browser verbs run only on the owner socket".into())
             }
+            Request::BrowserTaken { .. } | Request::StepShot { .. } => Err("served before dispatch".into()),
             Request::ChatPage { .. } => Err("chat requires unlocked transport dispatch".into()), // v1b-02
             Request::HandoffPreview { .. } | Request::HandoffSend { .. } => {
                 Err("handoff requires unlocked transport dispatch".into())
@@ -1314,9 +1315,8 @@ impl Sessions {
         }
     }
     pub(crate) fn tick(&mut self) -> Result<(), String> {
-        // Look v16 Home: the server's loop can tick once after a Stop (it waited on the lock the Stop held). That tick
-        // saw the sessions the Stop ended as ended mid-run and stored "the session ended before the task was done", so
-        // the next start never said "interrupted when the app closed". After a Stop nothing is observed.
+        // Look v16 Home: one tick can follow a Stop (it waited on the Stop's lock); it read the sessions the Stop ended
+        // as ended mid-run, so the next start lost "interrupted when the app closed". After a Stop nothing is observed.
         if self.stopped() {
             return Ok(());
         }
@@ -1324,6 +1324,7 @@ impl Sessions {
         let tick_now = queue::now_ms();
         self.expire_outbox(tick_now); // ticket 1002 lane 2
         crate::team::skills::expire_cards(self, tick_now);
+        crate::browser::step::expire_cards(self, tick_now);
         self.loops_overdue(queue::now_ms()); // ticket 1003
         self.goal_stops(queue::now_ms()); // a goal run's stop time
         // w10 item 12: a start question the core answers is read again each second, output or not.

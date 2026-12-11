@@ -1423,6 +1423,17 @@ pub enum Request {
     /// V2.5-20: one `nunchiro browser` verb, run in the calling session's own space (session callers only).
     Browser {
         verb: crate::browser::Verb,
+        /// The agent's one line for a card this verb may raise (a Step, a Lease): shown apart from what the app saw.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
+    /// The owner took control of browser space `space` (the app, owner only): its lease ends now (`browser::step`).
+    BrowserTaken {
+        space: String,
+    },
+    /// A Step card's picture (`OwnerAsk::Step` `shot`), as base64, for the owner's window. Reply: `StepShot`.
+    StepShot {
+        sha: String,
     },
     /// V2.5-20: the app takes the next browser job (owner only; waits up to `browser::POLL`).
     BrowserNext,

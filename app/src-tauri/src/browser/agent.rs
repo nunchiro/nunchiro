@@ -27,6 +27,8 @@ use super::{control, view};
 mod binding;
 mod settle;
 mod shot;
+#[path = "step.rs"]
+mod step;
 mod store;
 mod workers;
 #[cfg_attr(not(test), allow(unused_imports))]
@@ -42,6 +44,8 @@ use binding::{
     verify_webview_allowed, with_popup_note,
 };
 use settle::*;
+use step::sign_in;
+pub(super) use step::{end_lease, give_to_owner, taken};
 pub(super) use store::*;
 use workers::*;
 
@@ -174,6 +178,11 @@ struct Job {
     /// Authoritative Named Bot Profile binding carried from the core for bot-bound spaces.
     #[serde(default)]
     profile: Option<view::ProfileRef>,
+    /// The state hash of the owner's yes to this commit (`step`), and the host of the owner's lease.
+    #[serde(default)]
+    witness: Option<String>,
+    #[serde(default)]
+    lease: Option<String>,
 }
 
 /// Tab labels per space, in order; `current` indexes them.
@@ -644,14 +653,18 @@ fn answer(app: &AppHandle, frame: &Value) -> (Option<u64>, Result<Value, String>
                 queued: job.queued,
             };
             let profile = job.profile;
+            let grant = step::Grant {
+                witness: job.witness,
+                lease: job.lease,
+            };
             if refuse_you(&turn.space).is_err() {
-                return handle(app, &turn, profile.as_ref(), job.verb);
+                return handle(app, &turn, profile.as_ref(), &grant, job.verb);
             }
             if left() < START_MIN {
                 return Err(OUT_OF_TIME.into());
             }
             wake(app, &turn.space);
-            let r = in_time(|| handle(app, &turn, profile.as_ref(), job.verb));
+            let r = in_time(|| handle(app, &turn, profile.as_ref(), &grant, job.verb));
             let acted = !matches!(&r, Err(e) if e.starts_with("USER_IN_CONTROL"));
             with_space(&turn.space, |s| {
                 s.busy = false;
@@ -770,6 +783,7 @@ fn handle(
     app: &AppHandle,
     turn: &control::Turn,
     job_profile: Option<&view::ProfileRef>,
+    grant: &step::Grant,
     verb: Verb,
 ) -> Result<Value, String> {
     let space = turn.space.as_str();
@@ -779,10 +793,14 @@ fn handle(
     control::gate(turn)?;
     moved_gate(space, &verb)?;
     match verb {
-        Verb::Open { url } => open(app, turn, &url, job_profile),
+        Verb::Open { url } => {
+            step::lease_for(job_profile, &view::normalize(&url)?, grant)?;
+            open(app, turn, &url, job_profile)
+        }
         Verb::Goto { url } => {
             let target = view::normalize(&url)?;
             check_url_for_verb(space, job_profile, &target)?;
+            step::lease_for(job_profile, &target, grant)?;
             let Ok(wv) = current(app, space) else {
                 return open(app, turn, &url, job_profile);
             };
@@ -810,29 +828,14 @@ fn handle(
             current_allowed(app, space, job_profile)?;
             shot::verb(app, space, full)
         }
-        Verb::Click { index } => {
-            let wv = current_allowed(app, space, job_profile)?;
-            let p = point(space, &wv, index)?;
-            if !p.3
-                && let Some(handed) = sign_in(app, &wv, space, Some(index), false)?
-            {
-                return Ok(handed);
-            }
-            let before = key(&wv, true);
-            let late = unknown(native(&wv, Some(turn), move |n| n.click(p.0, p.1)))?;
-            let failed = settle(&wv, before, false);
-            done(
-                turn,
-                &wv,
-                loaded(format!("clicked [{index}] {}", p.2), late.or(failed)),
-            )
-        }
+        Verb::Click { index } => click(app, turn, job_profile, grant, index),
         Verb::Fill { index, text } => {
             let wv = current_allowed(app, space, job_profile)?;
             let p = point(space, &wv, index)?;
             if !p.3 {
                 return Err(format!("[{index}] {} is not a text field", p.2));
             }
+            step::lease_gate(&wv, space, job_profile, grant)?;
             // Round 4: the text goes to whatever has the keyboard focus, and WebKit may handle the click after the text when a
             // field already has it (the owner's, after Hand back). So the named field takes the focus first, under the B8
             // guard (live, listed, this page), and nothing is typed unless it holds it.
@@ -863,6 +866,7 @@ fn handle(
         }
         Verb::Select { index, option } => {
             let wv = current_allowed(app, space, job_profile)?;
+            step::lease_gate(&wv, space, job_profile, grant)?;
             let r = on_ref(
                 space,
                 &wv,
@@ -892,6 +896,11 @@ fn handle(
                 return Ok(handed);
             }
             let before = key(&wv, true);
+            if let step::Go::Ask(a) =
+                step::check(app, &wv, turn, job_profile, grant, None, Some(k.0))?
+            {
+                return Ok(a);
+            }
             let late = unknown(native(&wv, Some(turn), move |n| n.key(k)))?;
             let failed = settle(&wv, before, false);
             done(
@@ -928,13 +937,43 @@ fn handle(
                 .ok()
                 .filter(|s| !s.is_empty())
             {
-                let r = test_owner(app, space, &secret);
+                let r = step::test_owner(app, space, &secret);
                 control::hand_back(app, space);
                 return r.map(|()| json!({"done": format!("the owner finished: {reason}")}));
             }
             Ok(json!({"done": format!("the owner has the browser for: {reason}")}))
         }
     }
+}
+
+fn click(
+    app: &AppHandle,
+    turn: &control::Turn,
+    job_profile: Option<&view::ProfileRef>,
+    grant: &step::Grant,
+    index: u32,
+) -> Result<Value, String> {
+    let space = turn.space.as_str();
+    let wv = current_allowed(app, space, job_profile)?;
+    let p = point(space, &wv, index)?;
+    if !p.3
+        && let Some(handed) = sign_in(app, &wv, space, Some(index), false)?
+    {
+        return Ok(handed);
+    }
+    let before = key(&wv, true);
+    // The point is read with the witness, in one page call; nothing runs between it and the press.
+    let at = match step::check(app, &wv, turn, job_profile, grant, Some(index), None)? {
+        step::Go::Ask(a) => return Ok(a),
+        step::Go::Press(at) => at.unwrap_or((p.0, p.1)),
+    };
+    let late = unknown(native(&wv, Some(turn), move |n| n.click(at.0, at.1)))?;
+    let failed = settle(&wv, before, false);
+    done(
+        turn,
+        &wv,
+        loaded(format!("clicked [{index}] {}", p.2), late.or(failed)),
+    )
 }
 
 /// The space's tabs with their titles and addresses, the current one marked.
@@ -950,64 +989,6 @@ fn space_tabs(app: &AppHandle, space: &str) -> Value {
         })
         .collect();
     json!({"list": list})
-}
-
-/// The owner has the browser until pressing Hand back; the chip shows the reason. The `handoff` verb, a sign-in and a site's
-/// permission prompt all come through here (ticket 264, A3).
-pub(super) fn give_to_owner(app: &AppHandle, space: &str, reason: String) {
-    let _ = app.emit("browser-handoff", json!({"space": space, "reason": reason}));
-    control::take(app, space, Some(reason));
-}
-
-const SIGN_IN: &str = "this page asks for a password";
-
-/// Ticket 264 (A3): a courtesy, not the boundary (password fields are never listed, and no verb types outside a listed text
-/// field). A click on a form's submit control, Enter in that form, or Space on a focused submit control, while its visible
-/// password is still empty, would send a sign-in: the space goes to the owner instead of the action running. Reading the page,
-/// filling the user name, Remember me and Forgot password stay the agent's. `button`: only a focused submit control counts.
-fn sign_in(
-    app: &AppHandle,
-    wv: &tauri::Webview,
-    space: &str,
-    index: Option<u32>,
-    button: bool,
-) -> Result<Option<Value>, String> {
-    let request = json!({"op": "signin", "i": index, "button": button});
-    let asked = match index {
-        Some(_) => on_ref(space, wv, None, request)?,
-        None => js(wv, request)?,
-    }["signin"]
-        == true;
-    Ok(asked.then(|| {
-        give_to_owner(app, space, SIGN_IN.into());
-        json!({"done": format!("the owner has the browser for: {SIGN_IN}")})
-    }))
-}
-
-/// Debug builds only, for `tests/scenario/browser_tasks.py`: plays the owner at a login handoff (types the password the test
-/// gives into the page's password field through the same native input, then Enter). Release builds have no such path.
-#[cfg(debug_assertions)]
-fn test_owner(app: &AppHandle, space: &str, secret: &str) -> Result<(), String> {
-    let wv = current(app, space)?;
-    let p = js(&wv, json!({"op": "password"}))?;
-    if p["focused"] != true {
-        return Err(
-            "The password field would not take the keyboard focus; nothing was typed".into(),
-        );
-    }
-    let (x, y) = (
-        p["x"].as_f64().ok_or("no password field")?,
-        p["y"].as_f64().unwrap_or(0.0),
-    );
-    let before = key(&wv, false);
-    let secret = secret.to_string();
-    native(&wv, None, move |n| {
-        n.click(x, y);
-        n.insert(&secret);
-        n.key(keys::of("Enter").expect("listed"));
-    })?;
-    settle(&wv, before, true);
-    Ok(())
 }
 
 fn s(v: &Value) -> String {

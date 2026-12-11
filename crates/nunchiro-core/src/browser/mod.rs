@@ -14,6 +14,7 @@ use std::{
 use crate::api::{Reply, Request, Response};
 
 mod profiles;
+pub mod step;
 pub use profiles::*;
 
 /// The owner's own store in the app; no agent verb ever runs in it.
@@ -95,6 +96,10 @@ pub enum Verb {
     Handoff {
         reason: String,
     },
+    /// Asks the owner for a Lease on `host` (`step`): answered by the core with a card, never sent to the app.
+    Lease {
+        host: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,6 +115,14 @@ pub struct Job {
     /// Authoritative Named Bot Profile binding (`id`, monotonic `epoch`, normalized `hosts`) for bot-bound spaces.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<ProfileRef>,
+    /// The state hash of the owner's yes to this exact verb (`step::grant`): the app runs the commit only while the
+    /// page still hashes to it, else refuses `step_stale`. Only the core sets it; an agent's request has no such field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub witness: Option<String>,
+    /// The host of the lease in force for this space: in a bound profile's space the app lets an acting verb run only
+    /// on that host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease: Option<String>,
 }
 
 /// Microseconds since the Unix epoch; the app compares a job's `queued` with its own Hand back time in the same unit.
@@ -171,6 +184,18 @@ pub fn run_with_profile(
     profile: Option<ProfileRef>,
     wait: Duration,
 ) -> Result<serde_json::Value, String> {
+    run_job(home, space, verb, profile, (None, None), wait)
+}
+
+/// `run_with_profile` with the core's own additions to the job: the yes's state hash and the lease's host.
+fn run_job(
+    home: &Path,
+    space: &str,
+    verb: Verb,
+    profile: Option<ProfileRef>,
+    (witness, lease): (Option<String>, Option<String>),
+    wait: Duration,
+) -> Result<serde_json::Value, String> {
     // Ticket 328: the owner's later tabs are `you:<id>` spaces on his own store and rules.
     if space == YOU || space.is_empty() || space.starts_with("you:") {
         return Err("browser verbs never run in the owner's own browser".into());
@@ -200,6 +225,8 @@ pub fn run_with_profile(
         verb,
         queued: now_micros(),
         profile,
+        witness,
+        lease,
     });
     s.waiting.insert(id, space.into());
     b.wake.notify_all();
@@ -356,19 +383,24 @@ fn check_space_reach(home: &Path, space: &str) -> Result<(), String> {
 fn is_browser(request: &Request) -> bool {
     matches!(
         request,
-        Request::Browser { .. } | Request::BrowserNext | Request::BrowserDone { .. }
+        Request::Browser { .. }
+            | Request::BrowserNext
+            | Request::BrowserDone { .. }
+            | Request::BrowserTaken { .. }
     )
 }
 
 /// The owner socket's browser requests, answered off the registry lock. `caller` resolves a session token to
 /// `(space, Option<ProfileRef>)` and already enforces authoritative in-memory Reach and bot profile bindings.
+/// `ask` raises an owner card for the space's session (a Step, a Lease, a pay hand-off) and gives its id.
 pub(crate) fn serve_checked(
     home: &Path,
     owner: bool,
     request: &Request,
     caller: impl FnOnce() -> Result<(String, Option<ProfileRef>), String>,
+    ask: impl FnOnce(&str, crate::queue::OwnerAsk) -> Result<String, String>,
 ) -> Option<Response> {
-    serve_inner(home, owner, request, false, caller)
+    serve_inner(home, owner, request, false, caller, ask)
 }
 
 /// Standalone browser request handler (used when no locked `Sessions` registry performed the Reach check):
@@ -380,7 +412,14 @@ pub(crate) fn serve(
     request: &Request,
     caller: impl FnOnce() -> Result<String, String>,
 ) -> Option<Response> {
-    serve_inner(home, owner, request, true, || caller().map(|s| (s, None)))
+    serve_inner(
+        home,
+        owner,
+        request,
+        true,
+        || caller().map(|s| (s, None)),
+        |_, _| Err("no owner queue here".into()),
+    )
 }
 
 fn serve_inner(
@@ -389,6 +428,7 @@ fn serve_inner(
     request: &Request,
     check_disk_reach: bool,
     caller: impl FnOnce() -> Result<(String, Option<ProfileRef>), String>,
+    ask: impl FnOnce(&str, crate::queue::OwnerAsk) -> Result<String, String>,
 ) -> Option<Response> {
     Some(match request {
         // Never forwarded to or from another machine: a space is a web view in this Mac's app.
@@ -401,14 +441,44 @@ fn serve_inner(
             "browser verbs run from inside an agent session; the owner drives the browser in the window"
                 .into(),
         ),
-        Request::Browser { verb } => caller().and_then(|(space, profile)| {
+        Request::Browser { verb, note } => caller().and_then(|(space, profile)| {
             if check_disk_reach {
                 check_space_reach(home, &space)?;
             }
-            run_with_profile(home, &space, verb.clone(), profile, VERB_WAIT)
-                .map(|result| Reply::Browser { result })
+            if step::reads(verb) {
+                crate::team::mark_outside(home, &space, crate::team::Source::Web)
+                    .map_err(|e| format!("the seat's web read was not marked, so nothing ran: {e}"))?;
+            }
+            let card = match verb {
+                Verb::Lease { host } => {
+                    step::lease_card(&space, host, note.as_deref(), profile.as_ref())?
+                }
+                _ => {
+                    let granted = step::grant(home, &space, verb, crate::queue::now_ms());
+                    let yes = granted.0.is_some();
+                    let result =
+                        run_job(home, &space, verb.clone(), profile.clone(), granted, VERB_WAIT)?;
+                    match step::card_of(home, &space, verb, note.as_deref(), profile.as_ref(), &result)? {
+                        Some(card) => card,
+                        None => {
+                            if !yes {
+                                step::spend(home, &space, verb);
+                            }
+                            return Ok(Reply::Browser { result });
+                        }
+                    }
+                }
+            };
+            let id = ask(&space, card.clone())?;
+            Ok(Reply::Browser {
+                result: step::told(&card, &id),
+            })
         }),
-        Request::BrowserNext | Request::BrowserDone { .. } if !owner => {
+        Request::BrowserTaken { space } if owner => {
+            step::end(home, space);
+            Ok(Reply::Ack)
+        }
+        Request::BrowserNext | Request::BrowserDone { .. } | Request::BrowserTaken { .. } if !owner => {
             Err("operation not granted".into())
         }
         Request::BrowserNext => Ok(Reply::BrowserJob {

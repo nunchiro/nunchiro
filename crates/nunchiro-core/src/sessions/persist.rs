@@ -191,6 +191,7 @@ impl Sessions {
         for entry in entries.values() {
             queue.register(&entry.meta.id, entry.meta.kind, queue::now_ms())?;
         }
+        crate::browser::step::prune_shots(&queue); // a Step picture no card shows goes
         let (events, mut recovery_warnings) = match queue::journal::recover(home, queue::now_ms()) {
             Ok(batch) => batch,
             Err(error) => {

@@ -688,7 +688,7 @@ pub(crate) fn request_allowed(request: &Request) -> bool {
         // V2.5-20: agent browser verbs are session-token only; the app's job poll is the owner's.
         | Browser { .. }
         | BrowserNext
-        | BrowserDone { .. }
+        | BrowserDone { .. } | BrowserTaken { .. } | StepShot { .. } // a Step card's picture: the Mac's, as the card is
         | BoardSourceStatus { .. }
         | BoardSourceGrant { .. }
         | BoardSourceMove { .. }

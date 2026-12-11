@@ -88,7 +88,10 @@ pub fn take(app: &AppHandle, space: &str, reason: Option<String>) {
         match k.iter_mut().find(|(s, _)| s == space) {
             Some(_) if reason.is_none() => return, // already his: no event per keystroke
             Some((_, r)) => *r = reason,
-            None => k.push((space.into(), reason)),
+            None => {
+                k.push((space.into(), reason));
+                super::agent::taken(space); // a lease ends the moment the owner takes the page
+            }
         }
     }
     let _ = app.emit("browser-control", state(space));
@@ -117,7 +120,15 @@ pub fn browser_hand_back(
     space: String,
 ) -> Result<(), String> {
     crate::cli_install::main_only(&webview)?;
-    hand_back(&app, &space);
+    // The agent gets the page back only once the core has ended the space's lease (retried until it answers): a lost
+    // Take control note never leaves a lease alive. If the core never answers, the owner keeps the page.
+    std::thread::spawn(move || {
+        if super::agent::end_lease(&space) {
+            hand_back(&app, &space);
+        } else {
+            let _ = app.emit("browser-control", state(&space));
+        }
+    });
     Ok(())
 }
 

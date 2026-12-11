@@ -63,6 +63,14 @@ export const ROWS: Record<string, Row> = {
   // The core takes drawn words only from its closed lists (team/face.rs ACCENTS, EXTRAS), an image only as a staged copy
   // checked by its hash, and the two names from the roster.
   face_offer: { none: "the core's closed word lists, a staged image and its hash, and roster names" },
+  // A witnessed Step's yes applies one verb the app read on the live page, while the page still has the state hash the app
+  // took; the bot's line is shown apart, one line of at most 200 characters with hidden characters removed (browser/step.rs
+  // `note`), and applies nothing.
+  step: { none: "the app's reading of the live page, its picture and hash; the bot's line applies nothing" },
+  // A lease's yes applies a host the core checked against the bound profile's list and the core's own sentence.
+  lease: { none: "a host checked against the profile's list and the core's own sentence; the bot's line applies nothing" },
+  // A payment hand-off has no yes on any surface: the owner pays by hand on the page.
+  handoff: { none: 'no yes exists: the owner pays by hand on the page' },
 
   codex_reset: { later: 'an agent writes the reason' },
   merge: { later: 'an agent writes the title and the lessons' },

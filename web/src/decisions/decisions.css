@@ -52,3 +52,59 @@
 .sd-del {
   background: var(--diff-del);
 }
+/* Every owner card: what its session read from outside first (StepCard.tsx `AfterReading`). */
+.dc-after {
+  margin: 0;
+  color: var(--bad-text);
+  font-size: var(--fs-12);
+}
+/* Witnessed Step, Lease and pay hand-off cards (StepCard.tsx): what the app saw, set apart from the bot's own line. */
+.sc-seen {
+  margin: 6px 0;
+  padding: 8px;
+  border-radius: var(--r-6);
+  background: var(--tint-1);
+}
+.sc-shot {
+  display: block;
+  max-width: 100%;
+  border-radius: var(--r-6);
+}
+.sc-url,
+.sc-what {
+  margin: 6px 0 0;
+  overflow-wrap: anywhere;
+}
+.sc-fields {
+  margin: 6px 0 0;
+  font-size: var(--fs-12);
+}
+.sc-fields > div {
+  display: flex;
+  gap: 8px;
+}
+.sc-fields dt {
+  color: var(--muted);
+}
+.sc-fields dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.sc-bot {
+  margin: 6px 0;
+  padding-left: 8px;
+  border-left: 2px solid var(--muted);
+  color: var(--muted);
+  font-style: italic;
+  overflow-wrap: anywhere;
+}
+/* Hold-to-Confirm: the fill runs for as long as the hold must last. */
+.b.hold {
+  background-image: linear-gradient(to right, color-mix(in srgb, currentColor 25%, transparent) 50%, transparent 50%);
+  background-size: 200% 100%;
+  background-position: 100% 0;
+}
+.b.hold.on {
+  background-position: 0 0;
+  transition: background-position var(--hold-ms) linear;
+}

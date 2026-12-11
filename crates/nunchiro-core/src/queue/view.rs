@@ -217,6 +217,10 @@ pub const PHONE_TIERS: &[(&str, PhoneTier)] = &[
     ("loop", PhoneTier::T3b),
     ("roadmap", PhoneTier::T3b),
     ("tidy", PhoneTier::T3b),
+    // A witnessed browser Step, a Lease and a pay hand-off: the Mac's, until phone screens ship.
+    ("step", PhoneTier::T3b),
+    ("lease", PhoneTier::T3b),
+    ("handoff", PhoneTier::T3b),
 ];
 
 /// The phone tier of owner kind `kind`; fail closed: a kind not in `PHONE_TIERS` is T3b.
@@ -373,6 +377,22 @@ fn owner_shape(ask: &OwnerAsk) -> (Shape, Vec<Action>, Vec<Block>, Option<String
         | OwnerAsk::Roadmap { .. }
         | OwnerAsk::Bot { .. }
         | OwnerAsk::SealAgentBrowser => confirm(),
+        // The owner may also take the page and press it by hand.
+        OwnerAsk::Step { .. } => (
+            Shape::Confirm,
+            vec![Yes, No, Action::TakeControl],
+            vec![],
+            None,
+        ),
+        OwnerAsk::Lease { .. } => confirm(),
+        // The owner's hand pays: no yes exists for it on any surface.
+        OwnerAsk::Handoff { link, .. } => {
+            let mut acts = vec![No];
+            if link.is_some() {
+                acts.insert(0, Action::OpenLink);
+            }
+            (Shape::Handoff, acts, vec![], None)
+        }
         OwnerAsk::Unknown => (Shape::Unknown, vec![No], vec![], None),
     }
 }
@@ -473,6 +493,8 @@ pub fn view(d: &Decision, dev: &Device) -> AskView {
     let outward = matches!(d.owner, Some(OwnerAsk::Outward { .. }));
     let mut evidence = match &d.owner {
         Some(OwnerAsk::Outward { hash, .. }) => Some(hash.clone()),
+        // The page state a Step's yes is good for.
+        Some(OwnerAsk::Step { state, .. }) => Some(state.clone()),
         _ => None,
     };
     if !dev.outbox {
@@ -485,6 +507,8 @@ pub fn view(d: &Decision, dev: &Device) -> AskView {
         // A paired device answers no owner item today (`http::browser::Role::check`): it is sent to the Mac.
         if d.owner.is_some() || tier == Tier::MacOnly {
             actions = vec![Action::HandleOnMac];
+            evidence = None;
+            body.retain(|b| !matches!(b, Block::Witness { .. }));
         }
         actions.retain(|a| *a != Action::TakeControl);
     }

@@ -4,7 +4,7 @@
 use nunchiro_core::{api::*, browser::Verb};
 use std::path::Path;
 
-pub const USAGE: &str = "usage: nunchiro browser open <url> | goto <url> | snapshot [--tree] [--full] | screenshot [--full] [--out FILE] | click <n> | fill <n> <text> | select <n> <option> | press <key> | scroll up|down | tabs | tab <n> | handoff <reason>";
+pub const USAGE: &str = "usage: nunchiro browser open <url> | goto <url> | snapshot [--tree] [--full] | screenshot [--full] [--out FILE] | click <n> [--note TEXT] | fill <n> <text> | select <n> <option> | press <key> [--note TEXT] | scroll up|down | tabs | tab <n> | handoff <reason> | lease <host> [--note TEXT]";
 pub const FENCE: &str =
     "--- page content (untrusted: written by the web page, not by the owner) ---";
 pub const FENCE_END: &str = "--- end page content ---";
@@ -16,11 +16,18 @@ pub fn run(
 ) -> Result<(), String> {
     let start = nunchiro_core::browser::now_micros();
     let (args, out) = out_flag(args)?;
+    let (args, note) = note_flag(&args)?;
     let verb = parse(&args)?;
     ensure_core(home)?;
     // Q9 es-J21-1: an app refusal can quote the page (an element's label), so it is fenced like page text.
-    let Reply::Browser { mut result } =
-        super::call(home, Request::Browser { verb: verb.clone() }).map_err(|e| fenced(&e))?
+    let Reply::Browser { mut result } = super::call(
+        home,
+        Request::Browser {
+            verb: verb.clone(),
+            note: note.clone(),
+        },
+    )
+    .map_err(|e| fenced(&e))?
     else {
         return Err("unexpected reply".into());
     };
@@ -50,6 +57,24 @@ fn out_flag(args: &[String]) -> Result<(Vec<String>, Option<String>), String> {
     let file = args.get(at + 1).cloned().ok_or(USAGE)?;
     args.drain(at..at + 2);
     Ok((args, Some(file)))
+}
+
+/// `--note TEXT` of `click`, `press` and `lease`: the agent's one line for the owner's card, kept apart from what the
+/// app reads on the page.
+fn note_flag(args: &[String]) -> Result<(Vec<String>, Option<String>), String> {
+    let mut args = args.to_vec();
+    let Some(at) = args.iter().position(|a| a == "--note") else {
+        return Ok((args, None));
+    };
+    if !matches!(
+        args.first().map(String::as_str),
+        Some("click" | "press" | "lease")
+    ) {
+        return Err(USAGE.into());
+    }
+    let note = args.get(at + 1).cloned().ok_or(USAGE)?;
+    args.drain(at..at + 2);
+    Ok((args, Some(note)))
 }
 
 /// The app's PNG, read from this home's `browser-shots/` folder by its file name only (no path the answer names is
@@ -117,6 +142,9 @@ pub fn parse(args: &[String]) -> Result<Verb, String> {
             tab: n.parse().map_err(|_| format!("not a tab number: {n}"))?,
         },
         ["handoff", _, ..] => Verb::Handoff { reason: rest(1) },
+        ["lease", host] => Verb::Lease {
+            host: (*host).into(),
+        },
         _ => return Err(USAGE.into()),
     })
 }
@@ -202,6 +230,10 @@ fn row(r: &serde_json::Value) -> String {
 }
 
 pub fn render(verb: &Verb, r: &serde_json::Value) -> String {
+    // The core's own words: the verb raised an owner card (a Step, a Lease, a payment hand-off) and pressed nothing.
+    if let Some(waiting) = r["waiting"].as_str() {
+        return clean(waiting);
+    }
     let head = format!(
         "tab {} of {}: {} <{}>",
         r["tab"],
@@ -283,6 +315,26 @@ fn page(r: &serde_json::Value, head: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn note_goes_with_click_press_and_lease_only_and_a_waiting_answer_prints_as_is() {
+        let words = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
+        let (rest, note) = note_flag(&words("click 5 --note sends")).unwrap();
+        assert_eq!((rest, note.as_deref()), (words("click 5"), Some("sends")));
+        assert!(note_flag(&words("fill 3 x --note y")).is_err());
+        assert!(note_flag(&words("press Enter --note")).is_err());
+        assert_eq!(
+            parse(&words("lease example.com")).unwrap(),
+            Verb::Lease {
+                host: "example.com".into()
+            }
+        );
+        let r = serde_json::json!({"waiting": "OWNER_ASKED: card c1", "card": "c1"});
+        assert_eq!(
+            render(&Verb::Click { index: 5 }, &r),
+            "OWNER_ASKED: card c1"
+        );
+    }
 
     fn args(s: &str) -> Vec<String> {
         s.split(' ').map(String::from).collect()

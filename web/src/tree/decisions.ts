@@ -53,7 +53,7 @@ const keyOf = (d: Decision) => (d.owner?.type === 'merge' ? `item:${d.id}` : d.s
 /** An owner item answered on its own card in Decisions (a lead's merge, role, goal or schedule, the Home lead's Outbox
  *  card, a stalled task, a memory past its brief's limit): the widget's icon gets a dot. Tickets 1002 ('outward'), 1004 ('stall')
  *  and 1005 ('tidy'); ticket 1003: an open loop's card ('loop'). */
-export const hasCard = (d: Decision) => ['merge', 'bot', 'face_offer', 'install', 'goal', 'schedule', 'outward', 'stall', 'tidy', 'night_tidy', 'loop', 'session_close', 'playbook', 'goal_end', 'trigger', 'budget', 'roadmap', 'design', 'seal_agent_browser', 'skill_diff'].includes(d.owner?.type ?? '') || isReply(d); // playbook, goal_end: lead/ProposalCard.tsx; trigger: a lead's proposed trigger
+export const hasCard = (d: Decision) => ['merge', 'bot', 'face_offer', 'install', 'goal', 'schedule', 'outward', 'stall', 'tidy', 'night_tidy', 'loop', 'session_close', 'playbook', 'goal_end', 'trigger', 'budget', 'roadmap', 'design', 'seal_agent_browser', 'skill_diff', 'step', 'lease', 'handoff'].includes(d.owner?.type ?? '') || isReply(d); // playbook, goal_end: lead/ProposalCard.tsx; trigger: a lead's proposed trigger
 /** An owner item the core projects as a reply (ask/ReplyAsk.tsx in Decisions), read from its AskView, never its kind. */
 const isReply = (d: Decision) => d.kind === 'owner' && ((v) => !!v && takesWords(v))(askOf(d.id));
 /** N25 (look 1117 v3, v4f): a board card whose task waits on a merge names that merge, as its card does; a merge with no

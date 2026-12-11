@@ -504,6 +504,7 @@ fn start_path_derivation_and_browser_serve_enforce_reach() {
     assert_eq!(core.derive_start_reach(&launch, None).unwrap(), None);
     let req = Request::Browser {
         verb: crate::browser::Verb::Tabs {},
+        note: None,
     };
     let off_err = crate::browser::serve(&home, false, &req, || Ok("s-private".into()))
         .unwrap()

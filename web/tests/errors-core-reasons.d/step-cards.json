@@ -1,0 +1,9 @@
+{
+ "no owner queue here": "internal: the browser verb served without a registry (tests and the bare broker); the core's own server always passes its owner queue",
+ "the step's picture did not read; nothing was pressed": "agent: a browser verb's answer when the app's picture of a commit is not base64; the window never runs browser verbs",
+ "the step's picture is not a PNG within the cap; nothing was pressed": "agent: a browser verb's answer when the app's picture of a commit is no PNG or too large; the window never runs browser verbs",
+ "the app gave no state for this step; nothing was pressed": "agent: a browser verb's answer when the app's reading of a commit has no state hash; the window never runs browser verbs",
+ "off_profile: {} is not one of this profile's allowed hosts; a lease covers one of them": "agent: `nunchiro browser lease <host>` for a host off the bound profile's list; the window never asks for a lease",
+ "the seat's web read was not marked, so nothing ran: {}": "agent: a browser verb whose seat's outside-read mark could not be written; the window never runs browser verbs",
+ "served before dispatch": "internal: a dispatch fallthrough for the app's take-control note (the owner socket's browser serve) and a Step picture read (the off-lock reader), which always take them first"
+}

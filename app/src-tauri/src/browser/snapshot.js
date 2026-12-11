@@ -53,8 +53,26 @@ const cut = (s, n) => s.slice(0, n).replace(/[\ud800-\udbff]$/, '');
 const cap = (s, n) => (s.length > n ? cut(s, n) + '…' : s);
 // B5: one line, quotes escaped: a page string cannot end its quote or start a row of its own in the `--tree` outline.
 const q = (s) => '"' + String(s).replace(/\s+/g, ' ').trim().replace(/["\\]/g, '\\$&') + '"';
-// A3: never listed, so never filled by an agent; a login is the owner's.
-const safe = (e) => !['password', 'file', 'hidden'].includes((e.type || '').toLowerCase());
+// A card number's checksum (Luhn), on 13 to 19 digits.
+const luhn = (s) => {
+  const d = s.replace(/[\s-]/g, '');
+  if (!/^\d{13,19}$/.test(d)) return false;
+  let sum = 0;
+  for (let i = 0; i < d.length; i++) {
+    let n = +d[d.length - 1 - i];
+    if (i % 2 && (n *= 2) > 9) n -= 9;
+    sum += n;
+  }
+  return sum % 10 === 0;
+};
+// A payment field: an autocomplete cc-* token, a card-like name or id, or a value that passes a card number's checksum.
+const card = (e) =>
+  ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.tagName) &&
+  ((e.getAttribute('autocomplete') || '').split(/\s+/).some((t) => /^cc-/i.test(t)) ||
+    /card|cc-|cvv|cvc|csc|iban/i.test((e.name || '') + ' ' + (e.id || '')) ||
+    luhn(String(e.value || '')));
+// A3: never listed, so never filled by an agent; a login and a payment are the owner's.
+const safe = (e) => !['password', 'file', 'hidden'].includes((e.type || '').toLowerCase()) && !card(e);
 const visible = (e) =>
   !e.closest('[aria-hidden="true"],[inert]') && e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
 const name = (e, seen = new Set()) => {
@@ -245,6 +263,143 @@ function tree() {
   return lines.join('\n');
 }
 
+// A witnessed Step (step.rs): the control a click on element `i`, or a key (`key`: "\r" Enter, " " Space) on the
+// focused element, would press, read from the live page, never from the agent. Money signals are read first and apart
+// from the words: a payment field (`card`), a wallet button or element, a payment iframe, or an amount of money in the
+// control's words or container. `pay`: on a page with any of them every click, and Enter or Space on an activatable
+// control, is Pay, and so is a control whose words pay (stems: payment, booking, kaufen, pagar...); when in doubt, Pay.
+// `commit`: Pay, a control whose words commit (send, post, delete, confirm, submit, continue...), a button-like control
+// with no known harmless English word in its label, Enter in an editor outside a form, or a key whose focus this script
+// cannot see (a frame, a closed shadow root). `fields`: up to 20 plain fields of its form or
+// container as shown (no password, no payment field). `state`: what must not change between the owner's yes and the
+// act. `x`, `y`: a click's point, read here, with nothing moving the page between this read and the press (`covered`:
+// what the page shows there instead of the control). `rect`: the area pictured for the owner, in view points.
+const PAYS = new RegExp('\\b(pay\\w*|paid|book(s|ed|ing|ings)?|order(s|ed|ing)?|purchas(e|es|ed|ing)|' +
+  'subscri(be|bes|bed|bing|ption|ptions)|check ?out|transfer(s|red|ring)?|buy(s|ing)?|bought|donat(e|es|ed|ing|ion|ions)|' +
+  // Latin-script stems past English: German, Spanish, Portuguese, Italian, French, Dutch and Nordic.
+  'zahl\\w*|pag(?!e|in)\\w*|achet\\w*|command(?!s?\\b)\\w*|compr(a\\w*|e|o)|ordin(a|are|e|i)|betal\\w*)\\b|' +
+  'kauf|bestell|bezahl', 'i');
+const COMMIT = new RegExp('\\b(send(s|ing)?|sent|post(s|ed|ing)?|publish(es|ed|ing)?|delet(e|es|ed|ing)|remov(e|es|ed|ing)|' +
+  'cancel(s|led|ling)?|confirm(s|ed|ing)?|submit(s|ted|ting)?|continue|complete|place|finish|approve)\\b', 'i');
+// Harmless English words: a button-like control runs only when its label holds one (and no commit or pay word).
+// ponytail: one known word is enough, so a label mixing it with an unknown verb runs; a per-word check if that bites.
+const KNOWN = new RegExp('\\b(show|hide|more|less|next|previous|prev|back|open|close|expand|collapse|search|find|' +
+  'filter|sort|view|see|menu|home|help|settings|edit|refresh|reload|load|copy|zoom|play|pause|stop|skip|start|' +
+  'sign|log|got it|dismiss|toggle|details|info|read|reply|share|save|add|select|choose|clear|reset|undo|redo|' +
+  'print|download|upload|preview|first|last|page|tab|options|language|theme)\\b', 'i');
+// An amount: a sign or a code before or after the digits (`$5`, `19,99 €`, `CHF 20.00`, `12 EUR`, `49 zł`).
+const CODES = 'usd|eur|gbp|jpy|krw|cad|aud|chf|cny|inr|pln|sek|nok|dkk|czk|huf|brl|mxn|hkd|sgd|nzd|zar';
+const MONEY = new RegExp('[$€£¥₩₹]\\s?\\d|\\d\\s?[$€£¥₩₹]|\\b(' + CODES + ')\\s?\\d|' +
+  '\\d[\\d.,]*\\s?(' + CODES + '|zł|원|円|元)(?![a-z])', 'i');
+const WALLET = 'apple-pay-button,google-pay-button,[class*="apple-pay" i],[class*="applepay" i],[class*="gpay" i],' +
+  '[class*="google-pay" i],[class*="paymentrequest" i],[aria-label*="apple pay" i],[aria-label*="google pay" i]';
+// The hosts of card processors whose fields a page hosts in an iframe.
+const PROCESSOR = /(^|\.)(stripe\.com|stripe\.network|paypal\.com|paypalobjects\.com|braintreegateway\.com|braintree-api\.com|adyen\.com|adyenpayments\.com|checkout\.com|squareup\.com|squarecdn\.com|klarna\.com|recurly\.com|chargebee\.com|authorize\.net|worldpay\.com|mollie\.com|razorpay\.com|tosspayments\.com|portone\.io|iamport\.kr)$/i;
+const payFrame = (f) => {
+  let host = '';
+  try {
+    host = new URL(f.getAttribute('src') || '', location.href).hostname;
+  } catch {}
+  return PROCESSOR.test(host) || /pay|card|checkout/i.test((f.title || '') + ' ' + (f.name || '')) ||
+    /payment/i.test(f.getAttribute('allow') || '');
+};
+const buttonish = (e) =>
+  !!e && (e.tagName === 'BUTTON' || (e.tagName === 'INPUT' && ['submit', 'button', 'image'].includes(e.type)) ||
+    ['button', 'menuitem'].includes(e.getAttribute('role')) || e.matches('apple-pay-button,google-pay-button'));
+// Where a key lands that this script cannot see: in a frame, or behind a closed shadow root (its host holds the focus
+// without being focusable itself).
+const unseen = (e) => ['IFRAME', 'FRAME', 'OBJECT', 'EMBED'].includes(e.tagName) ||
+  (!e.shadowRoot && !e.isContentEditable && !e.hasAttribute('tabindex') && (e.tabIndex < 0 || e.tagName.includes('-')));
+const FIELD = (e) =>['INPUT', 'SELECT', 'TEXTAREA'].includes(e.tagName) || e.isContentEditable;
+// Anything a press acts on: a button-like control, a link (href, onclick, role=link), an element with an onclick handler,
+// one used as a button through tabindex or a pointer cursor, a wallet element. Never the page itself.
+const activatable = (e) =>
+  !!e && e instanceof Element && e !== document.body && e !== document.documentElement &&
+  (buttonish(e) || e.matches('a[href],a[onclick],[role="link"],[onclick]') ||
+    (!FIELD(e) && ((e.hasAttribute('tabindex') && e.tabIndex >= 0) || getComputedStyle(e).cursor === 'pointer')));
+// The nearest activatable element at or above `e` (a click inside a control presses it); a field is its own.
+const control = (e) => {
+  if (FIELD(e) && !buttonish(e)) return e;
+  for (let x = e; x && x !== document.body; x = x.parentElement) if (activatable(x)) return x;
+  return e;
+};
+// The control's form, dialog or nearest container: what the owner reads around it.
+const around = (e) =>
+  e.closest('form,dialog,[role="dialog"],[role="alertdialog"],fieldset,section,article,aside,li,tr') || e.parentElement || document.body;
+const TEXT_STATE = 100000; // ponytail: the state reads this much of the container's text; a change past it is not seen
+// A secret value counts in the state only as a short digest of itself (FNV-1a): never shown, never sent.
+const digest = (s) => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0;
+  return s.length + ':' + h.toString(16);
+};
+// Where its element sits in the document: tag and place among its kind, up to the body.
+const path = (e) => {
+  const out = [];
+  for (let x = e; x && x !== document.body && x.parentElement; x = x.parentElement) {
+    out.push(x.tagName + ':' + [...x.parentElement.children].filter((c) => c.tagName === x.tagName).indexOf(x));
+  }
+  return out.reverse().join('/');
+};
+// Where a click on `e` lands, and what the page shows there if it is not `e` (or its label).
+function aim(e) {
+  const r = e.getBoundingClientRect();
+  const x = r.left + Math.min(r.width / 2, Math.max(1, r.width - 1)), y = r.top + r.height / 2;
+  const hit = inView(r) && r.top >= 0 && r.bottom <= innerHeight ? document.elementFromPoint(x, y) : null;
+  const mine = hit && (hit === e || e.contains(hit) || (e.labels && [...e.labels].some((l) => l.contains(hit))));
+  return { x, y, covered: mine ? null : hit ? name(hit) || hit.tagName.toLowerCase() : 'nothing: it is out of view' };
+}
+function witness() {
+  const click = req.i !== null && req.i !== undefined;
+  let target = click ? node(req.i) : document.activeElement;
+  while (!click && target?.shadowRoot?.activeElement) target = target.shadowRoot.activeElement; // into open shadow roots
+  const at = click ? aim(target) : {};
+  const money = [...document.querySelectorAll('input,select,textarea')].some(card) || !!document.querySelector(WALLET) ||
+    [...document.querySelectorAll('iframe')].some(payFrame);
+  let e = target && target !== document.body ? control(target) : null;
+  let form = e && (e.form || e.closest('form'));
+  let must = false; // commits whatever its words
+  if (!click && e && unseen(target)) {
+    e = target;
+    must = true; // the key lands where this script cannot see
+  } else if (req.key === '\r' && e && !activatable(e)) {
+    // Enter in a form's field submits it: the form's own submit control is what commits, with its words. In an editor
+    // outside a form, Enter can send what it holds.
+    if (form) e = form.querySelector('button[type="submit"],button:not([type]),input[type="submit"],input[type="image"]') || form;
+    else if (e.isContentEditable || e.tagName === 'TEXTAREA') must = true;
+    else e = null;
+  } else if (req.key === ' ' && !buttonish(e) && !(money && activatable(e))) e = null; // Space presses a button only
+  // On a page that can take money: Enter anywhere, Space on an activatable control, and any click are Pay.
+  if (money && !click && (req.key === '\r' || e)) return { ...at, commit: true, pay: true, label: e ? name(e) : '', url: location.href };
+  if (!e || (!activatable(e) && e !== form && !must && !(money && click))) return { ...at, commit: false };
+  form ||= e.form || e.closest('form');
+  const box = form || around(e);
+  const label = name(e) || cap(form?.getAttribute('aria-label') || '', 120);
+  const all = [...(form ? form.elements : box.querySelectorAll('input,select,textarea'))];
+  const plain = all.filter((f) => ['INPUT', 'SELECT', 'TEXTAREA'].includes(f.tagName) && safe(f) && visible(f));
+  const shown = (f) =>
+    f.tagName === 'SELECT' ? f.selectedOptions[0]?.label || '' : ['checkbox', 'radio'].includes(f.type) ? (f.checked ? 'on' : 'off') : f.value;
+  const fields = plain.slice(0, 20).map((f) => ({ label: name(f) || f.name || '', value: cap(String(shown(f)), VALUE_MAX) }));
+  if (money || PAYS.test(label) || MONEY.test(label) || MONEY.test(around(e).innerText || '')) {
+    return { ...at, commit: true, pay: true, label, fields, url: location.href };
+  }
+  if (!must && !COMMIT.test(label) && !(buttonish(e) && !KNOWN.test(label))) return { ...at, commit: false };
+  // What the owner saw: the container's text and editable content, every field's value (a password or payment one as
+  // its digest only), the control, its place in the document and on the page.
+  const c = e.getBoundingClientRect();
+  const editable = [...box.querySelectorAll('[contenteditable]')].map((x) => x.innerText);
+  const state = JSON.stringify([DOC, location.href, role(e), label, !!e.disabled, form?.action || '', form?.method || '',
+    path(e), [c.left, c.top, c.width, c.height].map(Math.round), cut(box.innerText || '', TEXT_STATE), editable,
+    all.map((f) => [f.name || f.id || '', f.type === 'password' || card(f) ? digest(String(f.value)) : String(shown(f))])]);
+  const a = box.getBoundingClientRect();
+  const top = Math.max(0, Math.min(a.top, c.top) - 16), bottom = Math.min(innerHeight, Math.max(a.bottom, c.bottom) + 16);
+  const left = Math.max(0, Math.min(a.left, c.left) - 16), right = Math.min(innerWidth, Math.max(a.right, c.right) + 16);
+  // A tall form is pictured around its control.
+  const y = bottom - top > 600 ? Math.max(0, c.top + c.height / 2 - 300) : top;
+  return { ...at, commit: true, pay: false, label, fields, state, url: location.href,
+    rect: { x: left, y, w: right - left, h: Math.min(bottom - y, 600) } };
+}
+
 function result() {
   if (['snapshot', 'tree'].includes(req.op)) S.mo?.disconnect();
   switch (req.op) {
@@ -311,6 +466,8 @@ function result() {
       const asks = [...document.querySelectorAll('input[type="password"]')].filter((p) => visible(p) && !p.value);
       return { signin: !!e && asks.some((p) => !p.form || p.form === form) };
     }
+    case 'witness':
+      return witness();
     case 'password': {
       // Debug builds only (agent.rs `test_owner`, the scenario test playing the owner): where the owner would click to type.
       // The field takes the focus first, as a fill's does ('focus'): when another field holds it (the user name the agent

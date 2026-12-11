@@ -212,6 +212,10 @@ pub struct Decision {
     /// snapshot's copy only; the card names it ("Send mail").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outward: Option<String>,
+    /// What outside content the asking session read before this owner card (`Sessions::read_outside`), set on the
+    /// snapshot's copy only: every card says "after reading: <source>".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_reading: Option<crate::team::Source>,
 }
 fn yes() -> bool {
     true
@@ -1531,6 +1535,7 @@ impl Queue {
                         allow_scope: None,
                         tool: None,
                         outward: None,
+                        after_reading: None,
                     });
                 }
             }
@@ -1646,6 +1651,7 @@ impl Queue {
                 allow_scope: None,
                 tool: None,
                 outward: None,
+                after_reading: None,
             });
         }
         if let Some(text) = screen_text
@@ -1833,6 +1839,7 @@ impl Queue {
                 allow_scope: None,
                 tool,
                 outward,
+                after_reading: None,
             });
             s.attention.waiting = true;
             Ok(())

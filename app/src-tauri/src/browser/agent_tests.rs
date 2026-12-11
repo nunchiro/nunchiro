@@ -966,3 +966,128 @@ fn screenshot_save_follows_no_link() {
     );
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// Witnessed Steps: the core's yes comes back on the job as the state hash the app took, and the lease as its host; a
+/// job with neither parses as before. The hash is the hex SHA-256 of the page's state words, and the picture's area
+/// stays inside the crop cap whatever the page script says.
+#[test]
+fn step_job_carries_the_yes_hash_and_lease_and_the_crop_is_capped() {
+    let job: Job = serde_json::from_value(
+        json!({"id": 3, "space": "s1", "verb": {"verb": "click", "index": 4},
+        "witness": "ab".repeat(32), "lease": "docs.example.com"}),
+    )
+    .unwrap();
+    assert_eq!(job.witness.as_deref(), Some("ab".repeat(32).as_str()));
+    assert_eq!(job.lease.as_deref(), Some("docs.example.com"));
+    let bare: Job =
+        serde_json::from_value(json!({"id": 3, "space": "s1", "verb": {"verb": "snapshot"}}))
+            .unwrap();
+    assert_eq!((bare.witness, bare.lease), (None, None));
+    assert_eq!(
+        step::hash("abc"),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    let r = step::rect(&json!({"x": -5, "y": 10.5, "w": 5000, "h": "tall"}));
+    assert_eq!(
+        (r.origin.x, r.origin.y, r.size.x, r.size.y),
+        (0.0, 10.5, 900.0, 1.0)
+    );
+    let r = step::rect(&json!({"x": 1, "y": 2, "w": 300, "h": 900}));
+    assert_eq!((r.size.x, r.size.y), (300.0, 600.0));
+}
+
+/// A lease covers the exact host it names, never a subdomain. In a bound space going to an address with a query needs
+/// it too (a GET can confirm an action), and the refusal says how to ask for it; an unbound space needs none.
+#[test]
+fn a_lease_covers_its_exact_host_and_a_query_goto_needs_it() {
+    assert!(step::leased("example.com", Some("example.com")));
+    assert!(step::leased("Example.COM.", Some("example.com")));
+    assert!(!step::leased("billing.example.com", Some("example.com")));
+    assert!(!step::leased("example.com", None));
+    assert!(!step::leased("", Some("")));
+    let bound = view::ProfileRef {
+        id: "shop".into(),
+        epoch: 1,
+        hosts: vec!["example.com".into()],
+    };
+    let grant = step::Grant {
+        witness: None,
+        lease: Some("shop.example.com".into()),
+    };
+    let url = |u: &str| tauri::Url::parse(u).unwrap();
+    assert!(
+        step::lease_for(
+            Some(&bound),
+            &url("https://shop.example.com/a?ok=1"),
+            &grant
+        )
+        .is_ok()
+    );
+    let e =
+        step::lease_for(Some(&bound), &url("https://pay.example.com/a?ok=1"), &grant).unwrap_err();
+    assert!(
+        e.starts_with("lease_needed:") && e.contains("nunchiro browser lease pay.example.com"),
+        "{e}"
+    );
+    assert!(step::lease_for(Some(&bound), &url("https://pay.example.com/a"), &grant).is_ok());
+    // A query in a fragment route acts too, as in the core's `acts`.
+    assert!(
+        step::lease_for(
+            Some(&bound),
+            &url("https://pay.example.com/#/confirm?id=1"),
+            &grant
+        )
+        .is_err()
+    );
+    let none = step::Grant::default();
+    assert!(step::lease_for(None, &url("https://pay.example.com/?x=1"), &none).is_ok());
+}
+
+/// The witness decides from one page call: a covered control is refused, the point read with the check is the one
+/// pressed, a changed page after a yes is stale, and Pay wins over any yes.
+#[test]
+fn the_witness_decides_with_its_own_click_point() {
+    use step::{Decide, decide};
+    let state = step::hash("s");
+    assert!(matches!(
+        decide(&json!({"commit": false, "covered": "Pay $9", "x": 1.0, "y": 2.0}), None),
+        Decide::Refuse(e) if e.starts_with("covered:")
+    ));
+    assert_eq!(
+        decide(
+            &json!({"commit": false, "covered": null, "x": 1.0, "y": 2.0}),
+            None
+        ),
+        Decide::Press(Some((1.0, 2.0)))
+    );
+    let commit = json!({"commit": true, "pay": false, "state": "s", "x": 3.0, "y": 4.0});
+    assert_eq!(decide(&commit, None), Decide::Step(state.clone()));
+    assert_eq!(
+        decide(&commit, Some(&state)),
+        Decide::Press(Some((3.0, 4.0)))
+    );
+    assert!(
+        matches!(decide(&commit, Some("other")), Decide::Refuse(e) if e.starts_with("step_stale:"))
+    );
+    let pay = json!({"commit": true, "pay": true, "state": "s"});
+    assert_eq!(decide(&pay, Some(&state)), Decide::Pay);
+}
+
+/// Take control's note to the core is retried until the core answers, and Hand back waits for that answer.
+#[test]
+fn take_control_is_told_until_the_core_acknowledges() {
+    let mut calls = 0;
+    let acked = step::until_ack(5, Duration::ZERO, || {
+        calls += 1;
+        (calls == 3).then(|| json!({"Ok": {"type": "ack"}}))
+    });
+    assert!(acked);
+    assert_eq!(calls, 3, "lost twice, then acknowledged");
+    let mut calls = 0;
+    let refused = step::until_ack(4, Duration::ZERO, || {
+        calls += 1;
+        Some(json!({"Err": "core is stopping"}))
+    });
+    assert!(!refused);
+    assert_eq!(calls, 4, "an error is no acknowledgement");
+}

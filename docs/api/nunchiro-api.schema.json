@@ -4392,6 +4392,22 @@
       },
       "type": "object"
     },
+    "Field": {
+      "description": "One plain field the app read on the page: its label and value as shown.",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "value"
+      ],
+      "type": "object"
+    },
     "File": {
       "properties": {
         "additions": {
@@ -4991,6 +5007,13 @@
         "sessions"
       ],
       "type": "object"
+    },
+    "HandoffReason": {
+      "description": "Why the owner's hand is on the page.",
+      "enum": [
+        "pay"
+      ],
+      "type": "string"
     },
     "Hit": {
       "properties": {
@@ -5605,6 +5628,13 @@
           "minimum": 0,
           "type": "integer"
         },
+        "lease": {
+          "description": "The host of the lease in force for this space: in a bound profile's space the app lets an acting verb run only\non that host.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "profile": {
           "anyOf": [
             {
@@ -5628,6 +5658,13 @@
         },
         "verb": {
           "$ref": "#/$defs/Verb"
+        },
+        "witness": {
+          "description": "The state hash of the owner's yes to this exact verb (`step::grant`): the app runs the commit only while the\npage still hashes to it, else refuses `step_stale`. Only the core sets it; an agent's request has no such field.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -8773,6 +8810,117 @@
             "reach"
           ],
           "type": "object"
+        },
+        {
+          "description": "A witnessed Step (`browser::step`): the app saw that the seat's `verb` in its browser `space` would commit\n(send, post, delete, confirm) and pressed nothing. What the card shows was read from the live page by the app,\nnever taken from the agent: the control's `label`, up to 20 plain `fields` (no password, no payment field), the\npage `url`, a PNG crop (`shot`, its SHA-256 under the core's `browser-steps/`) and the page's `state` hash. The\nagent's own line is `note`, shown apart. A yes lets the same verb run once while `state` still matches.",
+          "properties": {
+            "fields": {
+              "items": {
+                "$ref": "#/$defs/Field"
+              },
+              "type": "array"
+            },
+            "label": {
+              "type": "string"
+            },
+            "note": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "shot": {
+              "type": "string"
+            },
+            "space": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string"
+            },
+            "type": {
+              "const": "step",
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            },
+            "verb": {
+              "$ref": "#/$defs/Verb"
+            }
+          },
+          "required": [
+            "type",
+            "space",
+            "verb",
+            "label",
+            "url",
+            "shot",
+            "state"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A Lease (`browser::step`): non-commit acting on `host` of the seat's bound profile, for at most 30 minutes and\n20 actions; the card says the core's own sentence (`step::lease_sentence`). `note` is the agent's line.",
+          "properties": {
+            "host": {
+              "type": "string"
+            },
+            "note": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "space": {
+              "type": "string"
+            },
+            "type": {
+              "const": "lease",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "space",
+            "host"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The owner's hand is on the real page (`reason` pay: a control that can move money). No yes exists for it on any\nsurface; the card is a row the owner closes. `link` is the page's https address only (no query, no fragment),\nand only when its host is on the bound profile's list, for a paired phone to open in its own browser.",
+          "properties": {
+            "host": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "link": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reason": {
+              "$ref": "#/$defs/HandoffReason"
+            },
+            "space": {
+              "type": "string"
+            },
+            "type": {
+              "const": "handoff",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "space",
+            "reason",
+            "label",
+            "host"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -10127,6 +10275,17 @@
       "properties": {
         "actionable": {
           "type": "boolean"
+        },
+        "after_reading": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Source2"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What outside content the asking session read before this owner card (`Sessions::read_outside`), set on the\nsnapshot's copy only: every card says \"after reading: <source>\"."
         },
         "allow_always": {
           "description": "The label of the agent's session-only \"don't ask again\" option, when the prompt offers one and it is not risky.",
@@ -13175,6 +13334,23 @@
             "type",
             "id",
             "received"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A Step card's PNG crop (`Request::StepShot`), standard base64.",
+          "properties": {
+            "png_b64": {
+              "type": "string"
+            },
+            "type": {
+              "const": "step_shot",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "png_b64"
           ],
           "type": "object"
         },
@@ -17999,6 +18175,13 @@
         {
           "description": "V2.5-20: one `nunchiro browser` verb, run in the calling session's own space (session callers only).",
           "properties": {
+            "note": {
+              "description": "The agent's one line for a card this verb may raise (a Step, a Lease): shown apart from what the app saw.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "op": {
               "const": "browser",
               "type": "string"
@@ -18010,6 +18193,42 @@
           "required": [
             "op",
             "verb"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "The owner took control of browser space `space` (the app, owner only): its lease ends now (`browser::step`).",
+          "properties": {
+            "op": {
+              "const": "browser_taken",
+              "type": "string"
+            },
+            "space": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "space"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "A Step card's picture (`OwnerAsk::Step` `shot`), as base64, for the owner's window. Reply: `StepShot`.",
+          "properties": {
+            "op": {
+              "const": "step_shot",
+              "type": "string"
+            },
+            "sha": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "sha"
           ],
           "type": "object",
           "x-stability": "window"
@@ -23539,6 +23758,24 @@
           "required": [
             "verb",
             "reason"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Asks the owner for a Lease on `host` (`step`): answered by the core with a card, never sent to the app.",
+          "properties": {
+            "host": {
+              "type": "string"
+            },
+            "verb": {
+              "const": "lease",
+              "type": "string"
+            }
+          },
+          "required": [
+            "verb",
+            "host"
           ],
           "type": "object"
         }

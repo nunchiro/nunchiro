@@ -280,6 +280,12 @@ export const KNOWN: [RegExp, Key, Key?][] = [
     'settings.scope.errLocalOnly',
   ],
   [/^role note must be at most \d+ characters$/, 'machines.roleNoteTooLong'],
+  // browser/step.rs: a refused answer on a Step, Lease or pay card, and the app's refusal of a yes the page outgrew.
+  [/^a payment has no yes in Nunchiro: pay by hand on the page, then close this card$/, 'step.err.payNoYes'],
+  [/^this card takes allow_once or deny$/, 'step.err.answer'],
+  [/^no such picture$/, 'step.err.noPicture'],
+  [/^this card's No takes no words: press its No, then tell the bot in its chat$/, 'step.err.noText'],
+  [/^step_stale: /, 'step.err.stale'],
   // Ticket 601 r2: the reasons that share a next step (src/errors-groups.ts).
   ...GROUP_ROWS,
 ];

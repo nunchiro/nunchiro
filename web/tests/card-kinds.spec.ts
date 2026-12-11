@@ -108,13 +108,30 @@ test('card_fidelity_strip_kinds: every kind of owner card is answered on its car
   }
 });
 
+// A payment hand-off (crates/nunchiro-core/src/browser/step.rs) has no yes on any surface: the strip, a tree row and the
+// chat card offer none, and its card in Decisions only closes the row; a Step's yes is held on its card, never a click.
+test('card_kinds_pay_handoff_has_no_yes_anywhere', () => {
+  const t = makeT('en', 'en');
+  const item = { id: 'h', kind: 'owner', session_id: 's', text: 'pay', choices: [], sources: [], actionable: true, observed_at: 0, owner: { type: 'handoff', space: 's', reason: 'pay', label: 'Buy', host: 'shop.example.com' } } as never;
+  expect(plan(item, undefined, t).acts.map((a) => a.answer.type)).toEqual(['deny']);
+  expect(rowPlan([item], undefined, t).allow).toBeUndefined();
+  expect(cardPlan(item, { state: 'running' } as never, t).accept).toBeUndefined();
+  const card = fs.readFileSync(path.join(REPO, 'web/src/decisions/StepCard.tsx'), 'utf8');
+  const handoff = card.slice(card.indexOf('export function HandoffCard'));
+  expect(handoff).not.toContain("'allow_once'");
+  const step = card.slice(card.indexOf('export function StepCard'), card.indexOf('export function LeaseCard'));
+  expect(step).toContain('<HoldButton');
+  expect(step).not.toMatch(/className="b y"/);
+});
+
 // Ticket 551 (scorecard F9): every line of the plain-error mapping exists in all 8 languages, and the 536 list reads plainly in each.
 test('errors_plain_known_all_languages: each KNOWN line has its own words and its placeholder in all 8 languages', async () => {
   const { KNOWN, explainError } = await import('../src/errors');
   const schedule = await import('../src/i18n/areas/schedule');
   const levels = await import('../src/i18n/areas/levels'); // level.customOn: the line of team.rs's custom-model refusal
   const gitActions = await import('../src/i18n/areas/git-actions'); // gitActions.err.*: the Diff panel's Push refusals
-  const tables = mergeAreas({ en: {}, ko: {}, ja: {}, 'zh-Hans': {}, 'zh-Hant': {}, es: {}, fr: {}, pt: {} }, { errors, errorsCore, errorsGaps, errorsGroups, kit, dialog, about, exitWidgets, tree, providersManage, agents, schedule, levels, own, koreanA11y, machines, machinesAccess, leader, gitActions, projectNotes, turnover, leadRules, goalRun, settings, skillDiff }) as unknown as Record<string, Record<string, string>>;
+  const stepCards = await import('../src/i18n/areas/step-cards'); // step.err.*: the Step, Lease and pay cards' refusals
+  const tables = mergeAreas({ en: {}, ko: {}, ja: {}, 'zh-Hans': {}, 'zh-Hant': {}, es: {}, fr: {}, pt: {} }, { errors, errorsCore, errorsGaps, errorsGroups, kit, dialog, about, exitWidgets, tree, providersManage, agents, schedule, levels, own, koreanA11y, machines, machinesAccess, leader, gitActions, projectNotes, turnover, leadRules, goalRun, settings, skillDiff, stepCards }) as unknown as Record<string, Record<string, string>>;
   expect(KNOWN.length).toBeGreaterThan(30);
   const missing: string[] = [];
   for (const lang of ALL_LANGS) {

@@ -266,6 +266,42 @@ pub enum OwnerAsk {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         dropped: Vec<String>,
     },
+    /// A witnessed Step (`browser::step`): the app saw that the seat's `verb` in its browser `space` would commit
+    /// (send, post, delete, confirm) and pressed nothing. What the card shows was read from the live page by the app,
+    /// never taken from the agent: the control's `label`, up to 20 plain `fields` (no password, no payment field), the
+    /// page `url`, a PNG crop (`shot`, its SHA-256 under the core's `browser-steps/`) and the page's `state` hash. The
+    /// agent's own line is `note`, shown apart. A yes lets the same verb run once while `state` still matches.
+    Step {
+        space: String,
+        verb: crate::browser::Verb,
+        label: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        fields: Vec<crate::browser::step::Field>,
+        url: String,
+        shot: String,
+        state: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
+    /// A Lease (`browser::step`): non-commit acting on `host` of the seat's bound profile, for at most 30 minutes and
+    /// 20 actions; the card says the core's own sentence (`step::lease_sentence`). `note` is the agent's line.
+    Lease {
+        space: String,
+        host: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
+    /// The owner's hand is on the real page (`reason` pay: a control that can move money). No yes exists for it on any
+    /// surface; the card is a row the owner closes. `link` is the page's https address only (no query, no fragment),
+    /// and only when its host is on the bound profile's list, for a paired phone to open in its own browser.
+    Handoff {
+        space: String,
+        reason: crate::browser::step::HandoffReason,
+        label: String,
+        host: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        link: Option<String>,
+    },
     /// A kind this build does not know: a newer core's, read by an older CLI or window. Never stored (the store sets
     /// such an item aside on load, `OWNER_KINDS`), never answered with a yes: it reads as "answer this on a supported
     /// Mac", so a reader keeps the rest of the snapshot instead of failing on it.
@@ -469,6 +505,17 @@ fn owner_text_more(ask: &OwnerAsk) -> String {
                 format!("Install template {name} ({job})?")
             }
         }
+        // The core's words only: other agents read this text, so the page's label stays in the card's evidence.
+        OwnerAsk::Step { verb, .. } => format!(
+            "let the bot {} on this page",
+            crate::browser::step::verb_words(verb)
+        ),
+        OwnerAsk::Lease { host, .. } => {
+            format!("let the bot {}", crate::browser::step::lease_sentence(host))
+        }
+        OwnerAsk::Handoff { host, .. } => {
+            format!("pay by hand on {host}: the bot reached a payment and pressed nothing")
+        }
         OwnerAsk::Unknown => UNKNOWN_ASK.into(),
         _ => unreachable!("owner_text says the other kinds"),
     }
@@ -502,6 +549,9 @@ pub(super) const OWNER_KINDS: &[&str] = &[
     "face_offer",
     "skill_diff",
     "install",
+    "step",
+    "lease",
+    "handoff",
     // "budget": retired (Q6). Pending budget cards are retired on load and reported once in the Digest.
 ];
 
@@ -597,7 +647,7 @@ fn same_owner_ask(i: &Decision, ask: &OwnerAsk, session: &str) -> bool {
                 name: n, revert: r, ..
             },
         ) => name == n && revert == r,
-        (Some(a), b) => same_install_ask(a, b),
+        (Some(a), b) => same_install_ask(a, b) || same_step_ask(a, b),
         _ => false,
     }
 }
@@ -612,7 +662,21 @@ fn same_install_ask(a: &OwnerAsk, b: &OwnerAsk) -> bool {
     )
 }
 
+/// One Step, Lease or pay card per browser space: a newer one replaces it.
+fn same_step_ask(a: &OwnerAsk, b: &OwnerAsk) -> bool {
+    match (a, b) {
+        (OwnerAsk::Step { space, .. }, OwnerAsk::Step { space: s, .. })
+        | (OwnerAsk::Lease { space, .. }, OwnerAsk::Lease { space: s, .. })
+        | (OwnerAsk::Handoff { space, .. }, OwnerAsk::Handoff { space: s, .. }) => space == s,
+        _ => false,
+    }
+}
+
 impl Queue {
+    /// The core home this queue is stored in.
+    pub(crate) fn home(&self) -> &Path {
+        &self.home
+    }
     // v1a-23: owner items. One per subject (a new hash replaces the old ask) or per project; never a session item,
     // so `decision` (the only lookup session callers reach) cannot find them.
     pub fn owner_items(&self) -> Vec<Decision> {
@@ -668,6 +732,7 @@ impl Queue {
             allow_scope: None,
             tool: None,
             outward: None,
+            after_reading: None,
         };
         let id = item.id.clone();
         self.change(|q| {

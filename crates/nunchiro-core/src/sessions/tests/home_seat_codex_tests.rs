@@ -427,6 +427,19 @@ fn a_home_codex_seat_reports_its_conversation_through_its_trusted_hooks() {
         return;
     };
     let s = seat_home("seat-trust");
+    // The core passes its hooks only when no Codex config above the folder could add others (`codex_hooks_exclusive`):
+    // a `.codex` above this test home, such as a runner user's own ~/.codex, keeps them off for every start here.
+    if !crate::sessions::codex_config::codex_hooks_exclusive(&s.seat, &s.seat, Some(&s.acct), None)
+    {
+        let found = s
+            .seat
+            .ancestors()
+            .map(|p| p.join(".codex"))
+            .find(|p| p.exists());
+        eprintln!("skipped: the Codex config at {found:?} keeps Nunchiro's hooks off on this host");
+        fs::remove_dir_all(&s.home).unwrap();
+        return;
+    }
     let fake = s.home.join("bin/codex");
     fs::write(&fake, format!("#!{python} -B -I\n{TRUSTING_CODEX}")).unwrap();
     fs::set_permissions(&fake, fs::Permissions::from_mode(0o700)).unwrap();

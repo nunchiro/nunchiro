@@ -1315,9 +1315,8 @@ impl Sessions {
         }
     }
     pub(crate) fn tick(&mut self) -> Result<(), String> {
-        // Look v16 Home: the server's loop can tick once after a Stop (it waited on the lock the Stop held). That tick
-        // saw the sessions the Stop ended as ended mid-run and stored "the session ended before the task was done", so
-        // the next start never said "interrupted when the app closed". After a Stop nothing is observed.
+        // Look v16 Home: one tick can follow a Stop (it waited on the Stop's lock); it read the sessions the Stop ended
+        // as ended mid-run, so the next start lost "interrupted when the app closed". After a Stop nothing is observed.
         if self.stopped() {
             return Ok(());
         }

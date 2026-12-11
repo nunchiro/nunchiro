@@ -1,0 +1,1 @@
+- Starting or prompting a seat with `nunchiro agent start --prompt`, `nunchiro agent prompt` or `nunchiro agent send` no longer asks the outward question only because the prompt text mentions an outward word such as a package release. The command around the text is still checked, and a prompt to an explicit `--kind shell` seat still asks.

@@ -602,7 +602,8 @@ fn git_grep_runs_pager(arg: &str) -> bool {
 }
 
 /// Returns cleaned statements with read-only searches (`grep`, `egrep`, `fgrep`, `rg`, `git grep`, `git log`)
-/// and known message-text flags (`git commit -m/--message`, `gh pr create --title/--body`) removed, along with
+/// and known message-text flags (`git commit -m/--message`, `gh pr create --title/--body`, Nunchiro's prompt text,
+/// `quiet_nunchiro`) removed, along with
 /// whether multi-word rules may run per statement (`false` when any pipe or shell reserved word is present).
 /// Returns `None` when the command shape is unclear, a search can execute a program (`rg --pre`, `git grep -O`),
 /// or a quieted command feeds a pipeline whose downstream stage is not a known read-only sink.
@@ -658,6 +659,13 @@ fn quiet_tokenized(command: &str) -> Option<(Vec<Vec<Vec<String>>>, bool)> {
                 }
                 continue;
             }
+            if let Some(out) = quiet_nunchiro(&w) {
+                if !downstream_safe {
+                    return None;
+                }
+                kept.push(out);
+                continue;
+            }
             let flags: &[&str] = match w.get(..3) {
                 Some(["git", "commit", ..]) => &["-m", "-am", "--message"],
                 Some(["gh", "pr", "create" | "edit" | "comment"]) => {
@@ -689,6 +697,49 @@ fn quiet_tokenized(command: &str) -> Option<(Vec<Vec<Vec<String>>>, bool)> {
         out_stmts.push(kept);
     }
     Some((out_stmts, !has_pipe && !has_reserved))
+}
+
+/// Nunchiro's own CLI hands `agent start --prompt <text>` and `agent prompt|send <id> <text>` to a seat as words, so
+/// that text is dropped from the scan like a commit message. Only the bare program with nothing before `agent` but the
+/// `--machine <alias>` that `nunchiro` itself reads (`--machine=<alias>` too); any other shape returns `None` and every
+/// word is scanned. Fail closed on two prompts, a flag in the id or text place, a word after `--` (the agent's own
+/// command line) and an explicit `--kind shell`, whose seat runs its prompt as a shell command.
+fn quiet_nunchiro(w: &[&str]) -> Option<Vec<String>> {
+    let plain = |x: &str| !x.is_empty() && !x.starts_with('-');
+    let at = match w {
+        ["nunchiro", "--machine", m, "agent", ..] if plain(m) => 3,
+        ["nunchiro", m, "agent", ..] if m.strip_prefix("--machine=").is_some_and(plain) => 2,
+        ["nunchiro", "agent", ..] => 1,
+        _ => return None,
+    };
+    let mut out: Vec<String> = w[..=at].iter().map(|x| (*x).to_string()).collect();
+    match &w[at + 1..] {
+        [cmd @ ("prompt" | "send"), id, text, tail @ ..] if plain(id) && !text.starts_with('-') => {
+            out.extend([cmd, id].into_iter().chain(tail).map(|x| (*x).to_string()));
+            Some(out)
+        }
+        ["start", name, tail @ ..] if plain(name) => {
+            out.extend(["start", *name].map(str::to_string));
+            let (mut prompts, mut it) = (0, tail.iter());
+            while let Some(&x) = it.next() {
+                match x {
+                    "--" => return None,
+                    "--prompt" => {
+                        it.next()?;
+                        prompts += 1;
+                    }
+                    x if x.starts_with("--prompt=") => prompts += 1,
+                    "--item" | "--preset" | "--follows" => {
+                        out.extend([x, *it.next()?].map(str::to_string))
+                    }
+                    x => out.push(x.to_string()),
+                }
+            }
+            let shell = out.windows(2).any(|p| p[0] == "--kind" && p[1] == "shell");
+            (prompts == 1 && !shell).then_some(out)
+        }
+        _ => None,
+    }
 }
 
 /// Codex 1: `--dry-run` counts only as the publisher's own argument, so only in one plain simple command (no quote,

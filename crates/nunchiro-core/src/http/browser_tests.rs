@@ -1563,9 +1563,8 @@ fn a_paired_browser_reads_only_its_own_projection() {
     .unwrap();
     // Both the reply to its own request and the pushed event: never a raw owner item, never the exact call.
     let (mut replied, mut pushed) = (None, None);
-    let until = Instant::now() + Duration::from_secs(5);
+    // Each read waits at most the socket's 5 s read timeout (`ws`).
     while replied.is_none() || pushed.is_none() {
-        assert!(Instant::now() < until, "{replied:?} {pushed:?}");
         if let tungstenite::Message::Text(t) = b.read().unwrap() {
             let v: serde_json::Value = serde_json::from_str(&t).unwrap();
             if v["id"] == 1 {

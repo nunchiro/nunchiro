@@ -1,6 +1,7 @@
 //! One window frame's answer on the frame loop: layout, watches, and the requests the loop runs itself.
 use super::*;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn answer(
     frame: Frame,
     registry: &Mutex<Sessions>,

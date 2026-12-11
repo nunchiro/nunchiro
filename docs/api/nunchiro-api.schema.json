@@ -706,8 +706,17 @@
           "type": "object"
         },
         {
-          "description": "The owner's own words (`Answer::ChooseWith`).",
+          "description": "The owner's own words (`Answer::ChooseWith`), sent with `index` when the ask names the row that takes them.",
           "properties": {
+            "index": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "type": {
               "const": "words",
               "type": "string"
@@ -1825,6 +1834,19 @@
             "png_url",
             "control",
             "state"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A newer core's block: rendered as nothing; an ask that holds one is never answered yes here.",
+          "properties": {
+            "type": {
+              "const": "unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
           ],
           "type": "object"
         }

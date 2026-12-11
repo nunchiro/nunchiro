@@ -120,7 +120,10 @@ fn a_stale_item_answer_is_refused_not_dropped() {
         text: "Go left".into(),
     };
     let reply = answer_item_ask(&mut sessions, &id, &words);
-    assert_eq!(reply.err().as_deref(), Some("this question is no longer open"));
+    assert_eq!(
+        reply.err().as_deref(),
+        Some("this question is no longer open")
+    );
     // The new question stays open and nothing was sent as its answer.
     let (open, lines) = answered(&home, &task);
     assert!(open);

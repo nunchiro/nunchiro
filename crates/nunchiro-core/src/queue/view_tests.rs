@@ -240,7 +240,11 @@ fn session_prompt(kind: Kind, rows: &[(&str, bool)]) -> Decision {
 fn a_session_chip_carries_its_index_in_the_full_choices() {
     let d = session_prompt(
         Kind::Dialog,
-        &[("Yes, and don't ask again", true), ("A", false), ("B", false)],
+        &[
+            ("Yes, and don't ask again", true),
+            ("A", false),
+            ("B", false),
+        ],
     );
     let v = view(&d, &Device::MAC);
     let chips: Vec<_> = v
@@ -265,7 +269,10 @@ fn a_session_chip_carries_its_index_in_the_full_choices() {
 
 #[test]
 fn a_session_question_free_text_row_is_words_with_its_index() {
-    let d = session_prompt(Kind::Question, &[("Red", false), ("Type something.", false)]);
+    let d = session_prompt(
+        Kind::Question,
+        &[("Red", false), ("Type something.", false)],
+    );
     let v = view(&d, &Device::MAC);
     assert_eq!(
         v.actions,
@@ -333,12 +340,7 @@ fn a_snapshot_with_an_unknown_block_reads() {
     };
     assert_eq!(
         asks[0].body,
-        [
-            Block::Unknown,
-            Block::Text {
-                text: "hi".into()
-            }
-        ]
+        [Block::Unknown, Block::Text { text: "hi".into() }]
     );
 }
 

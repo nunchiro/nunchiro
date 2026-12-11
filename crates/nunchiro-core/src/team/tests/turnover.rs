@@ -1050,7 +1050,11 @@ fn the_loop_asks_once_and_a_failed_start_waits_for_the_user() {
             pass();
         }
         assert_eq!(asks(), 1, "a failed start asks nothing again");
-        let rows = |reg: &std::sync::Mutex<Sessions>| match reg.lock().unwrap().snapshot(&crate::queue::view::Device::MAC).unwrap()
+        let rows = |reg: &std::sync::Mutex<Sessions>| match reg
+            .lock()
+            .unwrap()
+            .snapshot(&crate::queue::view::Device::MAC)
+            .unwrap()
         {
             Reply::Snapshot { sessions, .. } => sessions
                 .into_iter()

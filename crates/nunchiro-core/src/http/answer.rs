@@ -9,6 +9,7 @@ pub(super) fn answer(
     home: &Path,
     window: Option<&layout::Window>,
     layout_stamp: &mut layout::Stamp,
+    device: &crate::queue::view::Device,
 ) -> serde_json::Value {
     let response: Response = (|| {
         if frame.layout_focus {
@@ -53,6 +54,11 @@ pub(super) fn answer(
             Request::Hook { .. } | Request::Stop | Request::ExitIfIdle { .. } => {
                 Err("not allowed from the window".into())
             }
+            // This connection's own projection: a paired browser never reads the Mac's.
+            Request::List | Request::Snapshot | Request::AgentList { mine: false } => registry
+                .lock()
+                .map_err(|_| "session registry unavailable")?
+                .snapshot(device),
             // v1b-02
             Request::ChatPage { id, before, after } => {
                 read_chat(registry, &id, before, after, None)

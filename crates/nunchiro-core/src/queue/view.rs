@@ -21,6 +21,13 @@ impl Device {
         mac: false,
         outbox: false,
     };
+    /// The device of a window connection: `None` is the owner's Mac window, a browser role a paired device.
+    pub(crate) fn of(role: Option<&crate::http::browser::Role>) -> Device {
+        match role {
+            None => Device::MAC,
+            Some(_) => Device::PAIRED,
+        }
+    }
 }
 
 /// How an ask is answered.
@@ -514,52 +521,9 @@ pub fn all(sessions: &[crate::api::Session], owner: &[Decision], dev: &Device) -
         .collect()
 }
 
-/// The raw owner items (the legacy `owner_decisions`) as `dev` may read them: a device without `outbox` gets an Outbox
-/// card without its exact call's hash, as its `AskView` has no `evidence`.
-pub fn legacy_for(mut owner: Vec<Decision>, dev: &Device) -> Vec<Decision> {
-    if !dev.outbox {
-        for d in &mut owner {
-            if let Some(OwnerAsk::Outward { hash, .. }) = &mut d.owner {
-                hash.clear();
-            }
-        }
-    }
-    owner
-}
-
-/// One websocket reply frame (`{"id", "response"}`) as a paired device may read it: a snapshot's `asks` and legacy owner
-/// items are rebuilt for `Device::PAIRED`. A snapshot that does not read is refused, never sent as it was.
-pub fn paired_frame(mut out: Value) -> Value {
-    if out["response"]["Ok"]["type"] != "snapshot" {
-        return out;
-    }
-    let filtered = serde_json::from_value::<crate::api::Reply>(out["response"]["Ok"].take())
-        .and_then(|reply| serde_json::to_value(reply_for(reply, &Device::PAIRED)));
-    out["response"] = match filtered {
-        Ok(reply) => serde_json::json!({ "Ok": reply }),
-        Err(_) => serde_json::json!({ "Err": "snapshot unavailable" }),
-    };
-    out
-}
-
-/// A reply as `dev` may read it: a snapshot's `asks` and legacy owner items are rebuilt for the device.
-pub fn reply_for(reply: crate::api::Reply, dev: &Device) -> crate::api::Reply {
-    match reply {
-        crate::api::Reply::Snapshot {
-            sessions,
-            keep_awake_held,
-            board_decisions,
-            owner_decisions,
-            problem,
-            ..
-        } => crate::api::Reply::Snapshot {
-            asks: all(&sessions, &owner_decisions, dev),
-            owner_decisions: legacy_for(owner_decisions, dev),
-            sessions,
-            keep_awake_held,
-            board_decisions,
-            problem,
-        },
-        other => other,
-    }
+/// The raw owner items (the legacy `owner_decisions`) as `dev` may read them: only the Mac reads them. A paired device
+/// reads `asks`, the filtered projection; a raw item would carry an Outbox call's exact tool and arguments, from which
+/// its hash can be computed.
+pub fn legacy_for(owner: Vec<Decision>, dev: &Device) -> Vec<Decision> {
+    if dev.mac { owner } else { vec![] }
 }

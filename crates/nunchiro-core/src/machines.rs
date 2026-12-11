@@ -1007,7 +1007,12 @@ pub(crate) fn snapshot(
     reply: &mut Reply,
     stopping: &Arc<AtomicBool>,
 ) -> Result<(), String> {
-    let Reply::Snapshot { sessions: rows, .. } = reply else {
+    let Reply::Snapshot {
+        sessions: rows,
+        asks,
+        ..
+    } = reply
+    else {
         return Ok(());
     };
     let sessions = registry
@@ -1021,6 +1026,7 @@ pub(crate) fn snapshot(
     // Q10: a relay row never shares an id with a row shown before it (this core's, or an earlier machine's), so every
     // id in a snapshot names one session and the window's requests on it go to one place (`holder`).
     let mut ids: BTreeSet<String> = rows.iter().map(|r| r.id.clone()).collect();
+    let local = rows.len();
     for (alias, remote) in &sessions.remote.cache {
         rows.extend(
             remote
@@ -1034,6 +1040,14 @@ pub(crate) fn snapshot(
                 })
                 .cloned(),
         );
+    }
+    // The owner (the Mac: its window or its socket) reads the other machines' prompts in its projection too.
+    if owner {
+        asks.extend(crate::queue::view::all(
+            &rows[local..],
+            &[],
+            &crate::queue::view::Device::MAC,
+        ));
     }
     if stopping.load(Ordering::SeqCst) {
         return Ok(());

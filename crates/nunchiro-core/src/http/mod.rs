@@ -952,6 +952,7 @@ fn serve(
                         let (registry, stopping, home) =
                             (registry.clone(), stopping.clone(), home.to_path_buf());
                         let (id, request) = (frame.id, frame.request);
+                        let device = crate::queue::view::Device::of(role);
                         start_jobs.spawn(id, move || {
                             let frame: Frame = serde_json::from_value(
                                 serde_json::json!({"id": id, "request": request}),
@@ -966,6 +967,7 @@ fn serve(
                                 &home,
                                 None,
                                 &mut stamp,
+                                &device,
                             );
                             serde_json::from_value::<Response>(v["response"].clone())
                                 .map_err(|e| e.to_string())?
@@ -1350,12 +1352,8 @@ fn serve(
                                 home,
                                 window.as_ref(),
                                 &mut layout_stamp,
+                                &crate::queue::view::Device::of(role),
                             );
-                            // B4: a paired browser's own snapshot request gets its own projection too.
-                            let reply = match role {
-                                Some(_) => crate::queue::view::paired_frame(reply),
-                                None => reply,
-                            };
                             echo::tag_request(
                                 req_ref.as_ref(),
                                 ws.get_mut(),
@@ -1548,7 +1546,7 @@ fn serve(
                 registry
                     .lock()
                     .map_err(|_| "session registry unavailable")?
-                    .snapshot()
+                    .snapshot(&crate::queue::view::Device::of(role))
             } else {
                 Err(String::new()) // unchanged: nothing to send
             };
@@ -1562,18 +1560,13 @@ fn serve(
                 mut sessions,
                 board_decisions,
                 owner_decisions,
+                mut asks,
                 keep_awake_held,
                 ..
             }) = snapshot
             {
-                question_due = hide_held_questions(&mut sessions);
-                // B4: a paired browser gets its own projection, filtered here before any byte leaves the core.
-                let device = match role {
-                    None => crate::queue::view::Device::MAC,
-                    Some(_) => crate::queue::view::Device::PAIRED,
-                };
-                let asks = crate::queue::view::all(&sessions, &owner_decisions, &device);
-                let owner_decisions = crate::queue::view::legacy_for(owner_decisions, &device);
+                // The snapshot was built for this connection's device (`Sessions::snapshot`).
+                question_due = hide_held_questions(&mut sessions, &mut asks);
                 let event = snapshot_event(
                     &sessions,
                     &board_decisions,

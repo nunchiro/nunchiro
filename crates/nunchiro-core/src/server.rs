@@ -913,7 +913,7 @@ fn connection(
         let nudge =
             nudge
                 .filter(|_| reply.is_ok())
-                .and_then(|(me, event)| match sessions.snapshot() {
+                .and_then(|(me, event)| match sessions.snapshot(&crate::queue::view::Device::MAC) {
                     Ok(Reply::Snapshot { sessions: list, .. }) => Some((list, me, event)),
                     _ => None,
                 });

@@ -292,7 +292,7 @@ fn machine_refresh_errors_preserve_window_output_cadence() {
 fn broken_store_keeps_owner_snapshot() {
     let windows = Windows::new("refresh-broken-snapshot", 0);
     fs::write(windows.home.join("machines.json"), "[]").unwrap();
-    let mut reply = windows.registry.lock().unwrap().snapshot().unwrap();
+    let mut reply = windows.registry.lock().unwrap().snapshot(&crate::queue::view::Device::MAC).unwrap();
     snapshot(
         &windows.registry,
         &windows.home,

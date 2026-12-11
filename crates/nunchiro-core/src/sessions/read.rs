@@ -394,7 +394,9 @@ impl Sessions {
         entries.sort_by_key(|e| self.queue.registered(&e.meta.id));
         entries.into_iter()
     }
-    pub(crate) fn snapshot(&self) -> Response {
+    /// The snapshot as device `dev` may read it: its `asks` and legacy owner items are built for that device here, so no
+    /// caller gets the Mac's projection without saying it is the Mac.
+    pub(crate) fn snapshot(&self, dev: &queue::view::Device) -> Response {
         if self.left {
             return Err("core is stopping".into());
         }
@@ -403,8 +405,8 @@ impl Sessions {
             .map(|e| self.snapshot_session(&e.meta))
             .collect();
         let owner_decisions = self.queue.owner_items(); // v1a-23
-        // The socket is the owner's Mac (the window and the local CLI): the Mac's projection.
-        let asks = queue::view::all(&sessions, &owner_decisions, &queue::view::Device::MAC);
+        let asks = queue::view::all(&sessions, &owner_decisions, dev);
+        let owner_decisions = queue::view::legacy_for(owner_decisions, dev);
         Ok(Reply::Snapshot {
             sessions,
             keep_awake_held: crate::keep_awake::held(), // V2-CF5

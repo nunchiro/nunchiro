@@ -65,8 +65,11 @@ pub enum Action {
         index: u8,
         label: String,
     },
-    /// The owner's own words (`Answer::ChooseWith`).
-    Words,
+    /// The owner's own words (`Answer::ChooseWith`), sent with `index` when the ask names the row that takes them.
+    Words {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        index: Option<u8>,
+    },
     Undo,
     Done,
     /// The Mac window only: retire the permit, give the owner the real page.
@@ -113,6 +116,9 @@ pub enum Block {
         control: String,
         state: String,
     },
+    /// A newer core's block: rendered as nothing; an ask that holds one is never answered yes here.
+    #[serde(other)]
+    Unknown,
 }
 
 /// Who an ask is about.
@@ -161,7 +167,7 @@ pub struct AskView {
     pub kind: String,
 }
 
-/// The phone tiers (spec 8.1): T1 a tap with `answer`, T2 a hold with `outbox`, T3a Mac only unless the owner allows a
+/// The phone tiers: T1 a tap with `answer`, T2 a hold with `outbox`, T3a Mac only unless the owner allows a
 /// passkey for the class, T3b Mac only, always.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PhoneTier {
@@ -187,8 +193,9 @@ pub const PHONE_TIERS: &[(&str, PhoneTier)] = &[
     // T3a: widens, passkey-eligible per class (off by default).
     ("install", PhoneTier::T3a),
     ("skill_diff", PhoneTier::T3a),
-    ("schedule", PhoneTier::T3a),
     // T3b: root grants and everything else that widens or rewrites what the core keeps.
+    // A schedule's tier is its change's (`owner_tier`); listed here at the closed end.
+    ("schedule", PhoneTier::T3b),
     ("approval", PhoneTier::T3b),
     ("permission_answers", PhoneTier::T3b),
     ("lead_accounts", PhoneTier::T3b),
@@ -211,6 +218,20 @@ pub fn phone_tier(kind: &str) -> PhoneTier {
         .iter()
         .find(|(k, _)| *k == kind)
         .map_or(PhoneTier::T3b, |(_, t)| *t)
+}
+
+/// The phone tier of one owner ask: its kind's, except a schedule, whose change decides. Adding or resuming a schedule
+/// widens (T3a), pausing one only narrows (T1); removing or editing one, a run's failure, a trigger and any change added
+/// later are Mac only.
+fn owner_tier(ask: &OwnerAsk, kind: &str) -> PhoneTier {
+    match ask {
+        OwnerAsk::Schedule { change, .. } => match change.as_str() {
+            "add" | "resume" => PhoneTier::T3a,
+            "pause" => PhoneTier::T1,
+            _ => PhoneTier::T3b,
+        },
+        _ => phone_tier(kind),
+    }
 }
 
 fn wire_tier(t: PhoneTier) -> Tier {
@@ -244,6 +265,26 @@ fn chips<'a>(labels: impl Iterator<Item = &'a String>) -> Vec<Action> {
         .collect()
 }
 
+/// A session prompt's rows as actions, each with its index in the whole `choices` (what the answer is read against): a
+/// row that changes settings is not offered, and the free-text row takes the owner's words.
+fn session_rows(choices: &[Choice]) -> Vec<Action> {
+    choices
+        .iter()
+        .take(u8::MAX as usize)
+        .enumerate()
+        .filter(|(_, c)| !c.changes_settings)
+        .map(|(i, c)| match c.takes_text() {
+            true => Action::Words {
+                index: Some(i as u8),
+            },
+            false => Action::Choose {
+                index: i as u8,
+                label: c.label.clone(),
+            },
+        })
+        .collect()
+}
+
 /// An owner kind's shape, its offered actions, its body and the agent's words. Exhaustive: no wildcard arm.
 fn owner_shape(ask: &OwnerAsk) -> (Shape, Vec<Action>, Vec<Block>, Option<String>) {
     use Action::{Done, No, Yes};
@@ -251,7 +292,7 @@ fn owner_shape(ask: &OwnerAsk) -> (Shape, Vec<Action>, Vec<Block>, Option<String
     match ask {
         OwnerAsk::ItemAsk { text, options, .. } => {
             let mut acts = chips(options.iter());
-            acts.push(Action::Words);
+            acts.push(Action::Words { index: None });
             (Shape::Reply, acts, vec![], Some(text.clone()))
         }
         OwnerAsk::Design {
@@ -347,14 +388,7 @@ fn owner_place(ask: &OwnerAsk) -> Option<PathBuf> {
 /// A session prompt's shape, tier, title, actions and whether it holds its seat.
 fn session_shape(d: &Decision) -> (Shape, Tier, &'static str, Vec<Action>) {
     use Action::{No, Yes};
-    let offered = || {
-        chips(
-            d.choices
-                .iter()
-                .filter(|c| !c.changes_settings)
-                .map(|c| &c.label),
-        )
-    };
+    let offered = || session_rows(&d.choices);
     match d.kind {
         Kind::Question => {
             let mut acts = offered();
@@ -403,10 +437,11 @@ pub fn view(d: &Decision, dev: &Device) -> AskView {
         Some(ask) => {
             let (shape, actions, body, says) = owner_shape(ask);
             let kind = owner_kind(ask);
-            let tier = wire_tier(phone_tier(&kind));
+            let tier = wire_tier(owner_tier(ask, &kind));
             let title = match ask {
                 OwnerAsk::ItemAsk { task, title, .. } => format!("Task {task} ({title}) asks you:"),
                 OwnerAsk::Design { .. } => "The coordinator asks you:".to_string(),
+                _ if shape == Shape::Unknown => super::owner::UNKNOWN_ASK.to_string(),
                 _ => d.text.clone(),
             };
             (shape, tier, title, actions, body, says, kind)
@@ -434,12 +469,10 @@ pub fn view(d: &Decision, dev: &Device) -> AskView {
         _ => None,
     };
     if !dev.outbox {
-        // B4: no Step evidence, witness or outward yes reaches a device without `outbox`.
+        // A device without `outbox` receives no evidence digest, no witness and no yes, whatever the shape.
         evidence = None;
         body.retain(|b| !matches!(b, Block::Witness { .. }));
-        if shape == Shape::Confirm {
-            actions.retain(|a| *a != Action::Yes);
-        }
+        actions.retain(|a| *a != Action::Yes);
     }
     if !dev.mac {
         // A paired device answers no owner item today (`http::browser::Role::check`): it is sent to the Mac.

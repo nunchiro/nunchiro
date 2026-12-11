@@ -116,7 +116,7 @@ fn item_ask_is_a_reply_with_chips_and_words() {
             label: "Right".into()
         }
     );
-    assert_eq!(v.actions.last(), Some(&Action::Words));
+    assert_eq!(v.actions.last(), Some(&Action::Words { index: None }));
     assert!(!v.actions.contains(&Action::Yes));
     assert_eq!(v.blocks.as_deref(), Some("s1"));
     assert_eq!(v.kind, "item_ask");
@@ -214,4 +214,131 @@ fn a_paired_snapshot_request_gets_the_paired_projection() {
     let broken =
         paired_frame(json!({"id": 9, "response": {"Ok": {"type": "snapshot", "sessions": 3}}}));
     assert!(broken["response"]["Err"].is_string(), "{broken}");
+}
+
+fn session_prompt(kind: Kind, rows: &[(&str, bool)]) -> Decision {
+    let mut d = owner_item(OwnerAsk::Unknown);
+    d.owner = None;
+    d.kind = kind;
+    d.choices = rows
+        .iter()
+        .map(|(label, settings)| Choice {
+            label: (*label).into(),
+            keys: vec![],
+            changes_settings: *settings,
+        })
+        .collect();
+    d
+}
+
+#[test]
+fn a_session_chip_carries_its_index_in_the_full_choices() {
+    let d = session_prompt(
+        Kind::Dialog,
+        &[("Yes, and don't ask again", true), ("A", false), ("B", false)],
+    );
+    let v = view(&d, &Device::MAC);
+    let chips: Vec<_> = v
+        .actions
+        .iter()
+        .filter(|a| matches!(a, Action::Choose { .. }))
+        .collect();
+    assert_eq!(
+        chips,
+        [
+            &Action::Choose {
+                index: 1,
+                label: "A".into()
+            },
+            &Action::Choose {
+                index: 2,
+                label: "B".into()
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_session_question_free_text_row_is_words_with_its_index() {
+    let d = session_prompt(Kind::Question, &[("Red", false), ("Type something.", false)]);
+    let v = view(&d, &Device::MAC);
+    assert_eq!(
+        v.actions,
+        [
+            Action::Choose {
+                index: 0,
+                label: "Red".into()
+            },
+            Action::Words { index: Some(1) },
+            Action::No,
+        ]
+    );
+}
+
+#[test]
+fn no_yes_of_any_shape_reaches_a_device_without_outbox() {
+    let ask = OwnerAsk::GoalEnd {
+        place: "/p".into(),
+        goal: "Ship it".into(),
+        at: 1,
+        started: None,
+    };
+    let v = view(
+        &owner_item(ask),
+        &Device {
+            mac: true,
+            outbox: false,
+        },
+    );
+    assert_eq!(v.shape, Shape::Reply);
+    assert!(!v.actions.contains(&Action::Yes), "{:?}", v.actions);
+}
+
+fn schedule(change: &str) -> OwnerAsk {
+    serde_json::from_value(json!({
+        "type": "schedule",
+        "change": change,
+        "run": {"kind": "claude", "project": "/p"},
+        "when": {"at": "09:00"},
+        "place": "/p",
+        "line": "Every day at 09:00",
+    }))
+    .unwrap()
+}
+
+#[test]
+fn a_schedule_tier_follows_its_change() {
+    let tier = |change| view(&owner_item(schedule(change)), &Device::MAC).tier;
+    assert_eq!(tier("add"), Tier::StepUp);
+    assert_eq!(tier("resume"), Tier::StepUp);
+    assert_eq!(tier("pause"), Tier::Tap);
+    assert_eq!(tier("remove"), Tier::MacOnly);
+    assert_eq!(tier("edit"), Tier::MacOnly);
+    assert_eq!(tier("a_change_added_later"), Tier::MacOnly);
+}
+
+#[test]
+fn a_snapshot_with_an_unknown_block_reads() {
+    let mut ask = serde_json::to_value(view(&owner_item(outward()), &Device::MAC)).unwrap();
+    ask["body"] = json!([{"type": "hologram", "beam": 3}, {"type": "text", "text": "hi"}]);
+    let snapshot = json!({"type": "snapshot", "sessions": [], "asks": [ask]});
+    let reply: crate::api::Reply = serde_json::from_value(snapshot).unwrap();
+    let crate::api::Reply::Snapshot { asks, .. } = reply else {
+        panic!("not a snapshot")
+    };
+    assert_eq!(
+        asks[0].body,
+        [
+            Block::Unknown,
+            Block::Text {
+                text: "hi".into()
+            }
+        ]
+    );
+}
+
+#[test]
+fn an_unknown_ask_says_answer_it_on_a_supported_mac() {
+    let v = view(&owner_item(OwnerAsk::Unknown), &Device::MAC);
+    assert_eq!(v.title, super::owner::UNKNOWN_ASK);
 }

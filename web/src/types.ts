@@ -29,6 +29,8 @@ export interface Decision {
   board?: BoardDecision;
   // v1a-23: set on kind `owner` items (the snapshot's `owner_decisions`): a human action a session asked for.
   owner?: OwnerAsk;
+  // What outside content the asking session read before this card (`Sessions::read_outside`): every card says it.
+  after_reading?: 'tool' | 'web' | 'mail';
 }
 
 // v1a-23: crates/nunchiro-core/src/queue/mod.rs `OwnerAsk`. A widget is approved in the permission sheet; an
@@ -83,7 +85,17 @@ export type OwnerAsk =
   // card for a row past its due date; allow_once closes the row, deny keeps it open and dismisses the card.
   | { type: 'loop'; change: 'add' | 'close' | 'overdue'; row: OpenLoop; from?: string; why?: string }
   // Managed skill diff proposal or measured-regression revert card (`team/skills.rs`).
-  | { type: 'skill_diff'; name: string; base?: string; next?: string; hunks: string[]; item?: string; outside?: boolean; revert?: boolean; staged?: string };
+  | { type: 'skill_diff'; name: string; base?: string; next?: string; hunks: string[]; item?: string; outside?: boolean; revert?: boolean; staged?: string }
+  // Witnessed Step (crates/nunchiro-core/src/browser/step.rs): the app saw that `verb` commits and pressed nothing. The
+  // label, fields, url, picture (`shot`, read with `step_shot`) and `state` are the app's; `note` is the bot's own line.
+  | { type: 'step'; space: string; verb: StepVerb; label: string; fields?: { label: string; value: string }[]; url: string; shot: string; state: string; note?: string }
+  // A Lease: non-commit acting on `host` for at most 30 minutes and 20 actions; the card says the core's sentence.
+  | { type: 'lease'; space: string; host: string; note?: string }
+  // The owner's hand is on the real page (`reason` pay): no yes exists; `link` is the bare https page for a phone.
+  | { type: 'handoff'; space: string; reason: 'pay'; label: string; host: string; link?: string };
+
+/** The verb a Step card would run once (crates/nunchiro-core/src/browser/mod.rs `Verb`). */
+export type StepVerb = { verb: 'click'; index: number } | { verb: 'press'; key: string };
 
 /** Structured display line on an Outbox card (crates/nunchiro-core/src/outbox.rs `Line`). */
 export interface OutboxLine {

@@ -42,7 +42,7 @@ fn take(wv: &tauri::Webview, space: &str, full: Option<f64>, r: &mut Value) -> R
     let (sent, rec) = (Instant::now(), hops());
     wv.with_webview(move |pv| {
         hop_in(&rec, |h| h.main += sent.elapsed());
-        unsafe { snapshot(pv.inner().cast(), height, tx) }
+        unsafe { snapshot(pv.inner().cast(), height, None, tx) }
     })
     .map_err(|e| e.to_string())?;
     let got = rx.recv_timeout(SHOT_WAIT.min(left()));
@@ -62,6 +62,17 @@ fn take(wv: &tauri::Webview, space: &str, full: Option<f64>, r: &mut Value) -> R
     r["bytes"] = png.len().into();
     r["cut"] = full.is_some_and(|h| h > FULL_MAX).into();
     Ok(())
+}
+
+/// A witnessed Step's evidence (`step`): the PNG of `rect` (view points), drawn at about one pixel per point.
+pub(super) fn crop(wv: &tauri::Webview, rect: mac::Rect) -> Result<Vec<u8>, String> {
+    let (tx, rx) = mpsc::channel();
+    wv.with_webview(move |pv| unsafe { snapshot(pv.inner().cast(), None, Some(rect), tx) })
+        .map_err(|e| e.to_string())?;
+    let (png, ..) = rx
+        .recv_timeout(SHOT_WAIT.min(left()))
+        .map_err(|_| "The page did not draw in time; nothing was pressed".to_string())??;
+    Ok(png)
 }
 
 /// Writes `png` as `dir/name`, never through a link: `dir` must be a real folder (made 0700 when missing), the bytes go
@@ -106,11 +117,16 @@ pub(super) fn fit_width(w: f64, h: f64, scale: f64) -> Option<f64> {
 struct Image(Retained<AnyObject>);
 unsafe impl Send for Image {}
 
-/// `takeSnapshotWithConfiguration:completionHandler:` of the view's bounds; with `height` the view is that tall for
-/// the picture and gets its own frame back in the completion. Sends (PNG, pixel width, pixel height).
+/// `takeSnapshotWithConfiguration:completionHandler:` of the view's bounds, or of `rect` only; with `height` the view is
+/// that tall for the picture and gets its own frame back in the completion. Sends (PNG, pixel width, pixel height).
 /// # Safety
 /// `wk` is a live WKWebView and this runs on the main thread. The PNG is made on a thread of its own.
-unsafe fn snapshot(wk: *mut AnyObject, height: Option<f64>, tx: mpsc::Sender<Shot>) {
+unsafe fn snapshot(
+    wk: *mut AnyObject,
+    height: Option<f64>,
+    rect: Option<mac::Rect>,
+    tx: mpsc::Sender<Shot>,
+) {
     unsafe {
         let Some(keep) = Retained::retain(wk) else {
             let _ = tx.send(Err("The tab is closed".into()));
@@ -130,7 +146,14 @@ unsafe fn snapshot(wk: *mut AnyObject, height: Option<f64>, tx: mpsc::Sender<Sho
         } else {
             msg_send![window, backingScaleFactor]
         };
-        if let Some(w) = fit_width(before.size.x, tall.unwrap_or(before.size.y), scale) {
+        let width = match rect {
+            Some(r) => {
+                let _: () = msg_send![&*config, setRect: r];
+                Some((r.size.x / scale).max(1.0))
+            }
+            None => fit_width(before.size.x, tall.unwrap_or(before.size.y), scale),
+        };
+        if let Some(w) = width {
             let n: *mut AnyObject = msg_send![class!(NSNumber), numberWithDouble: w];
             let _: () = msg_send![&*config, setSnapshotWidth: n];
         }

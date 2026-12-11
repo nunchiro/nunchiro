@@ -966,3 +966,32 @@ fn screenshot_save_follows_no_link() {
     );
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// Witnessed Steps: the core's yes comes back on the job as the state hash the app took, and the lease as its host; a
+/// job with neither parses as before. The hash is the hex SHA-256 of the page's state words, and the picture's area
+/// stays inside the crop cap whatever the page script says.
+#[test]
+fn step_job_carries_the_yes_hash_and_lease_and_the_crop_is_capped() {
+    let job: Job = serde_json::from_value(
+        json!({"id": 3, "space": "s1", "verb": {"verb": "click", "index": 4},
+        "witness": "ab".repeat(32), "lease": "docs.example.com"}),
+    )
+    .unwrap();
+    assert_eq!(job.witness.as_deref(), Some("ab".repeat(32).as_str()));
+    assert_eq!(job.lease.as_deref(), Some("docs.example.com"));
+    let bare: Job =
+        serde_json::from_value(json!({"id": 3, "space": "s1", "verb": {"verb": "snapshot"}}))
+            .unwrap();
+    assert_eq!((bare.witness, bare.lease), (None, None));
+    assert_eq!(
+        step::hash("abc"),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    let r = step::rect(&json!({"x": -5, "y": 10.5, "w": 5000, "h": "tall"}));
+    assert_eq!(
+        (r.origin.x, r.origin.y, r.size.x, r.size.y),
+        (0.0, 10.5, 900.0, 1.0)
+    );
+    let r = step::rect(&json!({"x": 1, "y": 2, "w": 300, "h": 900}));
+    assert_eq!((r.size.x, r.size.y), (300.0, 600.0));
+}

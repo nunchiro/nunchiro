@@ -1,0 +1,11 @@
+{
+ "no owner queue here": "internal: the browser verb served without a registry (tests and the bare broker); the core's own server always passes its owner queue",
+ "https://{}{}": "internal: not a refusal; the pay hand-off's bare page link, built inside a `.then(|| format!(` closure",
+ "the step's picture did not read; nothing was pressed": "agent: a browser verb's answer when the app's picture of a commit is not base64; the window never runs browser verbs",
+ "the step's picture is not a PNG within the cap; nothing was pressed": "agent: a browser verb's answer when the app's picture of a commit is no PNG or too large; the window never runs browser verbs",
+ "no such picture": "guard: a Step card's picture read (`step_shot`) for a hash the core does not hold; the card shows its own 'could not be read' line, never this text",
+ "the app gave no state for this step; nothing was pressed": "agent: a browser verb's answer when the app's reading of a commit has no state hash; the window never runs browser verbs",
+ "off_profile: {} is not one of this profile's allowed hosts; a lease covers one of them": "agent: `nunchiro browser lease <host>` for a host off the bound profile's list; the window never asks for a lease",
+ "this card takes allow_once or deny": "guard: the window answers a Step, Lease or pay card only with its held yes (allow_once) or its No or Close (deny)",
+ "served before dispatch": "internal: a dispatch fallthrough for the app's take-control note (the owner socket's browser serve) and a Step picture read (the off-lock reader), which always take them first"
+}

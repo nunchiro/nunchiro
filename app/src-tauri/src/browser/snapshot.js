@@ -245,6 +245,55 @@ function tree() {
   return lines.join('\n');
 }
 
+// A witnessed Step (step.rs): the control a click on element `i`, or a key (`key`: "\r" Enter, " " Space) on the
+// focused element, would press, read from the live page, never from the agent. `commit`: a button-like control whose
+// words commit (send, post, delete, confirm, pay...), or one that submits a form holding payment fields. `pay`: a
+// commit that can move money: a pay word, a payment field (autocomplete="cc-*") or a wallet / Payment Request button on
+// the page, or an amount of money in its words; when the words cannot tell, payment fields decide for Pay (fail
+// closed). `fields`: up to 20 of its form's plain fields as shown (no password, no payment field). `state`: what must not
+// change between the owner's yes and the act. `rect`: the area pictured for the owner, in view points.
+const COMMIT = /\b(pay|buy|order|purchase|subscribe|send|post|publish|delete|remove|cancel|confirm|transfer|book|checkout|check out)\b/i;
+const PAYS = /\b(pay|buy|order|purchase|subscribe|transfer|book|checkout|check out)\b/i;
+const MONEY = /[$€£¥₩]\s?\d|\d\s?(usd|eur|gbp|jpy|krw)\b/i;
+const card = (e) => /^cc-/i.test(e.getAttribute('autocomplete') || '');
+const WALLET = 'apple-pay-button,google-pay-button,[class*="apple-pay" i],[class*="applepay" i],[class*="gpay" i],' +
+  '[class*="google-pay" i],[class*="paymentrequest" i],[aria-label*="apple pay" i],[aria-label*="google pay" i]';
+const buttonish = (e) =>
+  !!e && (e.tagName === 'BUTTON' || (e.tagName === 'INPUT' && ['submit', 'button', 'image'].includes(e.type)) ||
+    ['button', 'menuitem'].includes(e.getAttribute('role')));
+function witness() {
+  let e = req.i !== null && req.i !== undefined ? node(req.i) : document.activeElement;
+  if (e && !buttonish(e)) e = e.closest('button,input[type="submit"],[role="button"]') || e;
+  let form = e && (e.form || (e.closest && e.closest('form')));
+  // Enter in a form's field submits it: the form's own submit control is what commits, with its words.
+  if (req.key === '\r' && e && !buttonish(e)) {
+    if (!form) return { commit: false };
+    e = form.querySelector('button[type="submit"],button:not([type]),input[type="submit"],input[type="image"]') || form;
+  } else if (req.key && !buttonish(e)) return { commit: false };
+  if (!e || e === document.body || (!buttonish(e) && e !== form)) return { commit: false };
+  const label = name(e) || cap(form?.getAttribute('aria-label') || '', 120);
+  const all = form ? [...form.elements] : [...document.querySelectorAll('input,select,textarea')];
+  const paying = document.querySelector('input[autocomplete^="cc-" i],' + WALLET) !== null;
+  const commit = COMMIT.test(label) || (!!form && all.some(card));
+  if (!commit) return { commit: false };
+  const pay = PAYS.test(label) || MONEY.test(label) || paying || all.some(card);
+  const plain = all.filter((f) => ['INPUT', 'SELECT', 'TEXTAREA'].includes(f.tagName) && safe(f) && !card(f) && visible(f));
+  const shown = (f) =>
+    f.tagName === 'SELECT' ? f.selectedOptions[0]?.label || '' : ['checkbox', 'radio'].includes(f.type) ? (f.checked ? 'on' : 'off') : f.value;
+  const fields = plain.slice(0, 20).map((f) => ({ label: name(f) || f.name || '', value: cap(String(shown(f)), VALUE_MAX) }));
+  // Every field counts in the state, a hidden or secret one by whether it is filled only.
+  const state = JSON.stringify([DOC, location.href, role(e), label, !!e.disabled, form?.action || '', form?.method || '',
+    all.map((f) => [f.name || f.id || '', safe(f) && !card(f) ? shown(f) : !!f.value])]);
+  if (!inView(e.getBoundingClientRect())) e.scrollIntoView({ block: 'center', inline: 'center' });
+  const c = e.getBoundingClientRect(), a = (form || e).getBoundingClientRect();
+  const top = Math.max(0, Math.min(a.top, c.top) - 16), bottom = Math.min(innerHeight, Math.max(a.bottom, c.bottom) + 16);
+  const left = Math.max(0, Math.min(a.left, c.left) - 16), right = Math.min(innerWidth, Math.max(a.right, c.right) + 16);
+  // A tall form is pictured around its control.
+  const y = bottom - top > 600 ? Math.max(0, c.top + c.height / 2 - 300) : top;
+  return { commit, pay, label, fields, state, url: location.href,
+    rect: { x: left, y, w: right - left, h: Math.min(bottom - y, 600) } };
+}
+
 function result() {
   if (['snapshot', 'tree'].includes(req.op)) S.mo?.disconnect();
   switch (req.op) {
@@ -311,6 +360,8 @@ function result() {
       const asks = [...document.querySelectorAll('input[type="password"]')].filter((p) => visible(p) && !p.value);
       return { signin: !!e && asks.some((p) => !p.form || p.form === form) };
     }
+    case 'witness':
+      return witness();
     case 'password': {
       // Debug builds only (agent.rs `test_owner`, the scenario test playing the owner): where the owner would click to type.
       // The field takes the focus first, as a fill's does ('focus'): when another field holds it (the user name the agent

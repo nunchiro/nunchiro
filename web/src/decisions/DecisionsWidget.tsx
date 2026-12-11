@@ -2,7 +2,7 @@
 // Each group is the existing DecisionCard, hosted (chat/DecisionCard.tsx owns the answer, risky and focus rules). The
 // widget header is the sidebar's (NODUP): this body only counts.
 import { TriggerProposalCard } from '../schedule/TriggerProposalCard';
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactElement } from 'react';
 import { accountName } from '../api';
 import { DecisionCard } from '../chat/DecisionCard';
 import { plain } from '../chat/pending';
@@ -27,6 +27,7 @@ import { ProposalCard } from '../lead/ProposalCard';
 import { DigestCards } from '../digest/DigestView';
 import { PermissionSheet } from '../approval/PermissionSheet';
 import { SkillDiffCard } from './SkillDiffCard';
+import { AfterReading, HandoffCard, LeaseCard, StepCard } from './StepCard';
 
 /** A jump from a decision row: the session to show first, and a number that changes with each jump. */
 export interface Ask {
@@ -336,7 +337,15 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
   const loops = owner.filter((d) => d.owner?.type === 'loop'); // ticket 1003
   const proposals = owner.filter((d) => d.owner?.type === 'session_close' || d.owner?.type === 'playbook' || d.owner?.type === 'goal_end'); // ticket 1113; the playbook card
   const setups = owner.filter((d) => d.owner?.type === 'setup');
+  const steps = owner.filter((d) => d.owner?.type === 'step' || d.owner?.type === 'lease' || d.owner?.type === 'handoff');
   const count = waitingCount(sessions, owner);
+  // Every owner card says what its session read from outside first ("after reading: web").
+  const read = (d: Decision, card: ReactElement) => (
+    <Fragment key={d.id}>
+      <AfterReading d={d} t={t} />
+      {card}
+    </Fragment>
+  );
   return (
     <div ref={root} className="dw" data-widget-body="decisions">
       {core && <DigestCards core={core} t={t} />}
@@ -345,65 +354,128 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
       ) : (
         <>
           {count > 0 && <p className="dw-count">{t('decisions.waiting', { count })}</p>}
-          {merges.map((d) => (
-            <MergeCard key={d.id} d={d} core={core} onAnswer={onAnswer} t={t} who={((s) => s && whoOf(s))(byId.get(d.session_id))} />
-          ))}
-          {offers.map((d) => (
-            <BotOfferCard key={d.id} d={d} home={home} onAnswer={onAnswer} t={t} />
-          ))}
-          {faceOffers.map((d) => (
-            <FaceOfferCard key={d.id} d={d} onAnswer={onAnswer} t={t} />
-          ))}
-          {installs.map((d) => (
-            <InstallCard key={d.id} d={d} core={core} home={home} onAnswer={onAnswer} onAnswered={onAnswered} t={t} />
-          ))}
-          {proposed.map((d) => (
-            <TriggerProposalCard key={d.id} d={d} onAnswer={onAnswer} t={t} />
-          ))}
-          {goals.map((d) => (
-            <GoalCard key={d.id} d={d} onAnswer={onAnswer} t={t} />
-          ))}
-          {outbox.map((d) => (
-            <OutboxCard key={d.id} d={d} onAnswer={onAnswer} t={t} />
-          ))}
-          {loops.map((d) => (
-            <LoopCard key={d.id} d={d} onAnswer={onAnswer} t={t} />
-          ))}
-          {schedules.map((d) => (
-            <ScheduleCard key={d.id} d={d} sessions={sessions} core={core} onAnswer={onAnswer} t={t} />
-          ))}
-          {owner.filter((d) => d.owner?.type === 'roadmap').map((d) => (
-            <RoadmapCard key={d.id} d={d} t={t} />
-          ))}
+          {merges.map((d) =>
+            read(
+              d,
+              <MergeCard d={d} core={core} onAnswer={onAnswer} t={t} who={((s) => s && whoOf(s))(byId.get(d.session_id))} />,
+            ),
+          )}
+          {offers.map((d) =>
+            read(
+              d,
+              <BotOfferCard d={d} home={home} onAnswer={onAnswer} t={t} />,
+            ),
+          )}
+          {faceOffers.map((d) =>
+            read(
+              d,
+              <FaceOfferCard d={d} onAnswer={onAnswer} t={t} />,
+            ),
+          )}
+          {installs.map((d) =>
+            read(
+              d,
+              <InstallCard d={d} core={core} home={home} onAnswer={onAnswer} onAnswered={onAnswered} t={t} />,
+            ),
+          )}
+          {proposed.map((d) =>
+            read(
+              d,
+              <TriggerProposalCard d={d} onAnswer={onAnswer} t={t} />,
+            ),
+          )}
+          {goals.map((d) =>
+            read(
+              d,
+              <GoalCard d={d} onAnswer={onAnswer} t={t} />,
+            ),
+          )}
+          {outbox.map((d) =>
+            read(
+              d,
+              <OutboxCard d={d} onAnswer={onAnswer} t={t} />,
+            ),
+          )}
+          {loops.map((d) =>
+            read(
+              d,
+              <LoopCard d={d} onAnswer={onAnswer} t={t} />,
+            ),
+          )}
+          {schedules.map((d) =>
+            read(
+              d,
+              <ScheduleCard d={d} sessions={sessions} core={core} onAnswer={onAnswer} t={t} />,
+            ),
+          )}
+          {owner.filter((d) => d.owner?.type === 'roadmap').map((d) =>
+            read(
+              d,
+              <RoadmapCard d={d} t={t} />,
+            ),
+          )}
           {owner.filter((d) => d.owner?.type === 'design').map((d) => (
             <div key={d.id} className="deccard hosted" data-design-card>
               <DesignAsk d={d} t={t} />
             </div>
           ))}
-          {proposals.map((d) => (
-            <ProposalCard key={d.id} d={d} sessions={sessions} onAnswer={onAnswer} t={t} />
-          ))}
-          {sealBrowser.map((d) => (
-            <SealAgentBrowserCard key={d.id} d={d} onAnswer={onAnswer} t={t} />
-          ))}
-          {resets.map((d) => (
-            <ResetCard key={d.id} d={d} sessions={sessions} onAnswer={onAnswer} t={t} />
-          ))}
-          {stalls.map((d) => (
-            <StallCard key={d.id} d={d} onAnswer={onAnswer} t={t} />
-          ))}
-          {tidies.map((d) => (
-            <TidyCard key={d.id} d={d} onAnswer={onAnswer} t={t} />
-          ))}
-          {skillDiffs.map((d) => (
-            <SkillDiffCard key={d.id} d={d} onAnswer={onAnswer} t={t} />
-          ))}
-          {nights.map((d) => (
-            <NightTidyCard key={d.id} d={d} core={core} onAnswer={onAnswer} t={t} />
-          ))}
-          {setups.map((d) => (
-            <SetupCard key={d.id} d={d} core={core} onAnswer={onAnswer} t={t} />
-          ))}
+          {proposals.map((d) =>
+            read(
+              d,
+              <ProposalCard d={d} sessions={sessions} onAnswer={onAnswer} t={t} />,
+            ),
+          )}
+          {sealBrowser.map((d) =>
+            read(
+              d,
+              <SealAgentBrowserCard d={d} onAnswer={onAnswer} t={t} />,
+            ),
+          )}
+          {resets.map((d) =>
+            read(
+              d,
+              <ResetCard d={d} sessions={sessions} onAnswer={onAnswer} t={t} />,
+            ),
+          )}
+          {stalls.map((d) =>
+            read(
+              d,
+              <StallCard d={d} onAnswer={onAnswer} t={t} />,
+            ),
+          )}
+          {tidies.map((d) =>
+            read(
+              d,
+              <TidyCard d={d} onAnswer={onAnswer} t={t} />,
+            ),
+          )}
+          {skillDiffs.map((d) =>
+            read(
+              d,
+              <SkillDiffCard d={d} onAnswer={onAnswer} t={t} />,
+            ),
+          )}
+          {nights.map((d) =>
+            read(
+              d,
+              <NightTidyCard d={d} core={core} onAnswer={onAnswer} t={t} />,
+            ),
+          )}
+          {steps.map((d) =>
+            d.owner?.type === 'step' ? (
+              <StepCard key={d.id} d={d} core={core} onAnswer={onAnswer} t={t} />
+            ) : d.owner?.type === 'lease' ? (
+              <LeaseCard key={d.id} d={d} onAnswer={onAnswer} t={t} />
+            ) : (
+              <HandoffCard key={d.id} d={d} onAnswer={onAnswer} t={t} />
+            ),
+          )}
+          {setups.map((d) =>
+            read(
+              d,
+              <SetupCard d={d} core={core} onAnswer={onAnswer} t={t} />,
+            ),
+          )}
           {waiting.map((s) => (
             <DecisionCard key={s.id} session={s} onAnswer={onAnswer} onBack={onBack} hosted={{ age: age(t, Date.now() - oldest(s)), place: s.teammate && s.project !== home ? basename(s.project) : undefined }} focusAsk={ask?.to === s.id ? ask.n : undefined} onFocused={onFocused} onAnswered={onAnswered} t={t} note={s.id === front ? t('decisions.alsoInChat') : undefined} />
           ))}

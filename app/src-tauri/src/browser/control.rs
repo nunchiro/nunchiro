@@ -88,7 +88,10 @@ pub fn take(app: &AppHandle, space: &str, reason: Option<String>) {
         match k.iter_mut().find(|(s, _)| s == space) {
             Some(_) if reason.is_none() => return, // already his: no event per keystroke
             Some((_, r)) => *r = reason,
-            None => k.push((space.into(), reason)),
+            None => {
+                k.push((space.into(), reason));
+                super::agent::taken(space); // a lease ends the moment the owner takes the page
+            }
         }
     }
     let _ = app.emit("browser-control", state(space));

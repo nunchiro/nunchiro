@@ -717,6 +717,7 @@ pub mod pr; // v2-8b
 pub mod recall;
 pub mod search; // v2-7
 mod service;
+mod session_path;
 pub mod turn_files; // ticket 222 (B19)
 pub use persistence::Store;
 pub use service::{Cache, ReadPlan, StopPlan};

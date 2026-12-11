@@ -1478,6 +1478,14 @@ fn home_daily_setup(name: &str) -> (PathBuf, PathBuf, PathBuf) {
 fn home_codex_or_acp_start_refused_when_seatbelt_check_fails() {
     let (home, seat, acct) = home_daily_setup("home-seatbelt-check");
     let core = Sessions::open(&home).unwrap();
+    // The whole start asks Codex its version before the Home lock's check: an approved fake answers it, so the refusal
+    // below never depends on a codex installed on this host.
+    fake_agents();
+    let program = FAKE_AGENTS.get().unwrap().1.clone();
+    let check =
+        crate::approval::command_check(&home, AgentKind::Codex, program, vec![], vec![]).unwrap();
+    crate::approval::command_grant(&home, AgentKind::Codex, check.hash.as_deref().unwrap())
+        .unwrap();
     for kind in [AgentKind::Codex, AgentKind::Acp] {
         // No Seatbelt on this host: refused before anything is copied or written.
         {

@@ -1,6 +1,6 @@
 // Witnessed Step, Lease and pay hand-off cards (decisions/StepCard.tsx) and the "after reading" line every owner card
-// shows (decisions/DecisionsWidget.tsx). English only for now: each other language points at the English lines until
-// its translation pass, so every key exists in every table (i18n-translations.spec.ts) and none is a guess.
+// shows (decisions/DecisionsWidget.tsx). English only: the other languages wait for their translation pass (a missing
+// key shows English).
 declare module '../index' {
   interface AreaKeys {
     'step.title': true;
@@ -62,10 +62,3 @@ export const en = {
   'card.source.web': 'web',
   'card.source.mail': 'mail',
 };
-export const ko = en;
-export const ja = en;
-export const zhHans = en;
-export const zhHant = en;
-export const es = en;
-export const fr = en;
-export const pt = en;

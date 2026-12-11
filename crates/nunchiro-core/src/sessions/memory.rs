@@ -9,6 +9,26 @@ pub(super) const FORGET_MARKED: &str = "this conversation read outside content, 
 pub(super) const OWNER: &str =
     "memory is written from a bot's session; the user changes it on the bot's Memory tab";
 
+/// What outside content a seat read, in it or in a run it continues (a resume or an Undo gives a seat a new row). A
+/// seat whose tool calls do not reach the core (not Claude, started without hooks, or hooks turned off) counts as one
+/// that read another tool's results.
+pub(super) fn seat_read_outside(
+    home: &Path,
+    settings: &Settings,
+    meta: &Session,
+) -> Option<Source> {
+    let seen =
+        meta.kind == AgentKind::Claude && !meta.without_hooks && !settings.disable_hook_injection;
+    let runs: Vec<String> = std::iter::once(meta.id.clone())
+        .chain(meta.resumed_from.iter().cloned())
+        .collect();
+    let marked = crate::team::outside(home, &runs);
+    match seen {
+        true => marked,
+        false => marked.max(Some(Source::Tool)),
+    }
+}
+
 impl Sessions {
     /// The bot whose live seat `session` is.
     fn bot_of(&self, session: &str) -> Option<String> {
@@ -17,29 +37,14 @@ impl Sessions {
             .and_then(|e| e.meta.teammate.clone())
             .filter(|id| self.seat_of(id).as_deref() == Some(session))
     }
-    /// The session and the runs it continues (a resume or an Undo gives a seat a new row).
-    fn runs_of(&self, session: &str) -> Vec<String> {
-        std::iter::once(session.to_string())
-            .chain(
-                self.entries
-                    .get(session)
-                    .into_iter()
-                    .flat_map(|e| e.meta.resumed_from.iter().cloned()),
-            )
-            .collect()
-    }
-    /// What outside content this seat read. A seat whose tool calls do not reach the core (not Claude, started without
-    /// hooks, or hooks turned off) counts as one that read another tool's results.
+    /// What outside content this seat read (`seat_read_outside`); a session the registry does not list counts as one
+    /// the core cannot see.
     pub(crate) fn read_outside(&self, session: &str) -> Option<Source> {
-        let seen = self.entries.get(session).is_some_and(|e| {
-            e.meta.kind == AgentKind::Claude
-                && !e.meta.without_hooks
-                && !self.settings.disable_hook_injection
-        });
-        let marked = crate::team::outside(&self.home, &self.runs_of(session));
-        match seen {
-            true => marked,
-            false => marked.max(Some(Source::Tool)),
+        match self.entries.get(session) {
+            Some(e) => seat_read_outside(&self.home, &self.settings, &e.meta),
+            None => {
+                crate::team::outside(&self.home, &[session.to_string()]).max(Some(Source::Tool))
+            }
         }
     }
 

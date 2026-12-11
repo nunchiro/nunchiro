@@ -613,11 +613,15 @@ impl Sessions {
                     .flatten()
                     .find(|s| s.pending.iter().any(|i| &i.id == item))
                     .map(|s| {
-                        let decision = s.pending.iter().find(|i| &i.id == item).unwrap();
+                        let mut decision =
+                            s.pending.iter().find(|i| &i.id == item).unwrap().clone();
+                        // The peer's card says what its session read; what the local caller read counts too.
+                        decision.after_reading =
+                            decision.after_reading.max(self.read_outside(&caller.id));
                         // As the forwarded caller's `permission_answers` below: off below Full access. The caller is a
                         // local session; only its exact folder's switch counts, not a linked repository's (fails closed).
                         crate::grants::check_answer(
-                            decision,
+                            &decision,
                             answer,
                             access == crate::machines::MachineAccess::FullAccess
                                 && self.settings.agent_answers_exact(&caller.project),

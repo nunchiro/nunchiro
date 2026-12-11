@@ -16,6 +16,7 @@ import { Diff, Open } from './Rows';
 import './decision-card.css';
 import { ErrorLine } from '../errors';
 import { questionRest, readable, toolOf } from '../decisions/readable';
+import { AfterReading } from '../decisions/StepCard';
 import { keyText } from '../keys';
 
 interface Props {
@@ -306,6 +307,7 @@ function CardItem({ d, session, onAnswer, onDone, t, notes, err, onErr, docked }
           <code>{plain(folder)}</code>
         </p>
       )}
+      <AfterReading d={d} t={t} />
       <p className={`dc-why${trust >= 0 ? ' dc-full' : ''}`}>
         {!docked && trust < 0 && <b>{t('decisions.why')}</b>} {plain(why)}
       </p>

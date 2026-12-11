@@ -738,3 +738,29 @@ fn a_home_codex_model_switch_after_a_reload_restarts_clean_at_accept_edits() {
     let _ = registry.lock().unwrap().handle(Request::Stop);
     fs::remove_dir_all(&s.home).unwrap();
 }
+
+/// A Home Codex seat's outward hook runs with the Home lock, so its desktop words (`osascript`, `shortcuts run`,
+/// `open -a`) wait for the owner's card as a Claude or ACP Home seat's do; a seat outside Home runs the plain check.
+#[test]
+fn home_codex_seat_hook_asks_for_home_words() {
+    let cmd = portable_pty::CommandBuilder::new("codex");
+    let cwd = Path::new("/tmp");
+    let hook = |lock| {
+        super::super::spawn::codex_ask(&cmd, "codex", cwd, lock, None)
+            .unwrap()
+            .command
+    };
+    assert!(
+        hook(true).contains(" hook outward --codex --home-lock "),
+        "{}",
+        hook(true)
+    );
+    assert!(!hook(false).contains("--home-lock"), "{}", hook(false));
+    for words in ["osascript -e '1'", "shortcuts run SendMail", "open -a Mail"] {
+        let input = serde_json::json!({"command": words});
+        assert!(
+            crate::outward::kind_in_home("Bash", &input).is_some(),
+            "{words}"
+        );
+    }
+}

@@ -118,6 +118,8 @@ pub mod export; // the user's data out to one file and into a fresh home
 pub mod firstrun;
 pub mod import; // V2.5-12
 // v2-5b
+#[cfg(test)]
+mod gate_memory_tests; // memory is context, not permission
 pub mod pressure; // a new seat waits while the Mac is low on memory
 pub mod problems;
 #[cfg(test)]

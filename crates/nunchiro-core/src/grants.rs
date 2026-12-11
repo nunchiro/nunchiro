@@ -37,6 +37,10 @@ impl Grants {
     }
 }
 
+/// `check_answer`'s refusal of an agent's yes to a permission after outside content.
+pub(crate) const AFTER_READING: &str =
+    "this conversation read outside content, so only the owner can allow its request";
+
 pub(crate) fn check_answer(
     item: &queue::Decision,
     answer: &queue::Answer,
@@ -62,6 +66,11 @@ pub(crate) fn check_answer(
         }
         if let queue::Answer::Choose { .. } = answer {
             return Err("permission requires allow_once or deny".into());
+        }
+        // After outside content (the asking session's, or the answering one's, as the caller sets it): only the owner
+        // says yes. The deny stays, so an agent's Esc and the policy's timeout deny still answer.
+        if item.after_reading.is_some() && !matches!(answer, queue::Answer::Deny) {
+            return Err(AFTER_READING.into());
         }
     }
     // Codex look of wave 17 (MUST): a plan approval is a question card, but any yes to it lets the agent start work;

@@ -152,8 +152,9 @@ pub struct AskView {
     /// The agent's words, shown apart from the core's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub says: Option<String>,
+    /// What outside content the asking session read first (`Decision::after_reading`): a calm line, never a warning.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub taint: Option<String>,
+    pub taint: Option<crate::team::Source>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub foreign: bool,
     /// Hash of the subject and the state the ask is valid for.
@@ -520,7 +521,7 @@ pub fn view(d: &Decision, dev: &Device) -> AskView {
         title,
         body,
         says,
-        taint: None,
+        taint: d.after_reading,
         foreign: false,
         bound: bound(d),
         evidence,

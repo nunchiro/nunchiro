@@ -1892,6 +1892,26 @@ mod tests {
         );
     }
 
+    /// A Home seat's desktop words (`osascript`, `shortcuts run`, `open -a`) ask in an ACP seat as in Claude and Codex:
+    /// never auto-allowed there, and a terminal command with them is marked outward.
+    #[test]
+    fn home_ask_words_are_never_auto_allowed_in_an_acp_home_seat() {
+        let opts = vec![json!({"kind": "allow_once", "optionId": "opt-allow"})];
+        for cmd in ["osascript -e '1'", "shortcuts run SendMail", "open -a Mail"] {
+            let ask = json!({"toolCall": {"title": "run", "rawInput": {"CommandLine": cmd}}});
+            let auto =
+                |home| auto_allow_option_with("session/request_permission", &ask, &opts, home);
+            assert_eq!(auto(true), None, "{cmd}");
+            assert_eq!(
+                auto(false),
+                Some("opt-allow"),
+                "{cmd}: only a Home seat asks"
+            );
+            let (_, outward) = ask_marks_with("terminal/create", &json!({"command": cmd}), true);
+            assert!(outward.is_some(), "{cmd}");
+        }
+    }
+
     /// U3 (K1): an elicitation keeps the elicitation mark; an outward permission or terminal command keeps its
     /// outward kind on the stored item; a local permission keeps none.
     #[test]

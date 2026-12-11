@@ -403,7 +403,9 @@ caller inside a session (with its token, or with the owner token from inside it)
 other keys are refused (`agent_blocked: unverified answer keys`, or
 `dialog choices are terminal-only` for a recognised option), so an agent cannot choose an option that saves trust or changes settings. A
 permission prompt also accepts a verified "yes" or "this time only" option when the owner turned the verified-yes option
-on for the target session's project (`permission-answers`). Dialog choices stay with the user, in the window or the terminal.
+on for the target session's project (`permission-answers`), unless either conversation read outside content (a mail, web
+or other tool's results, as under `nunchiro memory add`; a seat whose tool calls the core cannot see counts as one that
+did): then only the owner says yes, and `esc` still denies. Dialog choices stay with the user, in the window or the terminal.
 
 ### `nunchiro agent cancel <agent> <send-id>`
 Cancels a queued send. The id is in the agent's `send_queue`.
@@ -1449,7 +1451,10 @@ widget is an error and raises nothing.
 Turns the verified-yes option for one project (`--project`, default the current folder) on or off in `settings.json`
 (other keys are kept). With it on, agents may answer that project's permission prompts with a verified "yes" or "this
 time only" option (see `agent send-keys`). From inside a session `on` changes nothing and puts one waiting item in the
-window for the owner's click, printing `waiting for the owner in the Nunchiro window`; `off` always applies at once.
+window for the owner's click, printing `waiting for the owner in the Nunchiro window`; `off` always applies at once. The
+same switch lets the core allow an ACP seat's safe permission asks itself, never for a seat that read outside content: the
+core cannot see an ACP agent's own reads, so its asks wait for the owner. After outside content a card also offers no
+"Allow for this session" rule, and every card says what was read ("after reading: web") as a plain line.
 
 ## Browser
 

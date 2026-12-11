@@ -246,24 +246,26 @@ impl Queue {
         item.deny_note = item.actionable;
         let (rules, scope) = self.session_scope(item, cwd);
         item.allow_scope = (!rules.is_empty()).then(|| scope.join(", "));
-        item.allow_always = (!item.risky && !acp && item.actionable)
-            .then(|| {
-                item.choices
-                    .iter()
-                    .find(|c| c.session_only())
-                    .map(|c| c.label.clone())
-                    // Ticket 1030: Claude's option 2 ("Yes, and always allow access to …", "… don't ask again …")
-                    // writes to its settings, so it is never typed; its hook takes the same rules for this session.
-                    .or_else(|| {
-                        item.allow_scope.is_some().then(|| {
-                            item.choices
-                                .iter()
-                                .find(|c| c.option_two())
-                                .map_or_else(|| SESSION_ALLOW.into(), |c| c.label.clone())
+        // A session that read outside content adds no rule: each later request asks again.
+        item.allow_always =
+            (!item.risky && !acp && item.actionable && item.after_reading.is_none())
+                .then(|| {
+                    item.choices
+                        .iter()
+                        .find(|c| c.session_only())
+                        .map(|c| c.label.clone())
+                        // Ticket 1030: Claude's option 2 ("Yes, and always allow access to …", "… don't ask again …")
+                        // writes to its settings, so it is never typed; its hook takes the same rules for this session.
+                        .or_else(|| {
+                            item.allow_scope.is_some().then(|| {
+                                item.choices
+                                    .iter()
+                                    .find(|c| c.option_two())
+                                    .map_or_else(|| SESSION_ALLOW.into(), |c| c.label.clone())
+                            })
                         })
-                    })
-            })
-            .flatten();
+                })
+                .flatten();
         if item.allow_always.is_none() {
             item.allow_scope = None; // the scope names only what the button adds
         }

@@ -187,7 +187,10 @@ fn permission_card_text_uses_exact_dedup_and_single_line_formatting() {
 }
 
 #[test]
-fn oversized_or_truncated_asks_including_elicitations_are_refused_and_20kb_auto_allows() {
+/// With permission answers on, the core still allows none of an ACP seat's asks itself (it cannot see the agent's own
+/// reads, so the seat counts as having read outside content): a clean 20 KB ask, which no card shows whole, is refused
+/// like the oversized ones.
+fn oversized_or_truncated_asks_including_elicitations_are_refused_even_with_answers_on() {
     let dir = TempDirGuard(std::env::temp_dir().join(format!(
         "nunchiro-acp-refuse-{}-{}",
         std::process::id(),
@@ -306,14 +309,7 @@ for line in sys.stdin:
     }
     let _ = core.close(&sess.id, true, true);
 
-    assert_eq!(
-        replies
-            .get("r-clean20k")
-            .and_then(|v| v["result"]["outcome"]["optionId"].as_str()),
-        Some("allow-1"),
-        "clean 20 KB heredoc must auto-allow: {replies:?}"
-    );
-    for refused_id in ["r-outward5k", "r-truncated", "r-elicit-long"] {
+    for refused_id in ["r-clean20k", "r-outward5k", "r-truncated", "r-elicit-long"] {
         let msg = replies
             .get(refused_id)
             .and_then(|v| v["error"]["message"].as_str());
@@ -475,23 +471,14 @@ fn whole_file_edit_ask(raw_extra: Value, content_bytes: usize) -> Value {
     })
 }
 
-fn chosen(replies: &BTreeMap<String, Value>, id: &str) -> Option<String> {
-    replies
-        .get(id)
-        .and_then(|v| v["result"]["outcome"]["optionId"].as_str())
-        .map(str::to_string)
-}
-
+/// An ACP seat counts as having read outside content, so even with answers on a whole-file edit waits for the owner.
 #[test]
-fn large_whole_file_edit_ask_auto_allows_when_answers_on() {
+fn large_whole_file_edit_ask_waits_for_the_owner_even_with_answers_on() {
     let ask = whole_file_edit_ask(json!({}), 30_000);
-    let (replies, queued) = run_asks(&[("r-edit", ask)], true, 1, 0);
-    assert_eq!(
-        chosen(&replies, "r-edit").as_deref(),
-        Some("allow-1"),
-        "{replies:?}"
-    );
-    assert!(queued.is_empty(), "{queued:?}");
+    let (replies, queued) = run_asks(&[("r-edit", ask)], true, 0, 1);
+    assert!(replies.is_empty(), "must wait for the owner: {replies:?}");
+    assert_eq!(queued.len(), 1, "{queued:?}");
+    assert_eq!(queued[0].text, "Allow: Edit src/big.txt");
 }
 
 #[test]

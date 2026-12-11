@@ -602,6 +602,8 @@ impl Sessions {
         })
         .into_iter()
         .map(|mut i| {
+            // Every card says what its session read from outside ("after reading: web").
+            i.after_reading = self.read_outside(&meta.id);
             self.queue.annotate(&mut i, &meta.cwd, meta.home_lock); // V2-8e
             i
         })

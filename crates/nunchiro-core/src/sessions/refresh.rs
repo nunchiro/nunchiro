@@ -542,12 +542,15 @@ pub(super) fn acp_auto_allow(
     settings.acp_auto_on(project, linked) && !crate::home_lock::in_home(home, project)
 }
 
-/// `acp_auto_allow` for a seat: never for a locked seat either, which runs at Accept edits or lower.
+/// `acp_auto_allow` for a seat: never for a locked seat either, which runs at Accept edits or lower, nor for one that
+/// read outside content (`seat_read_outside`, asked again on every pass, so a read mid-session stops it at once).
 pub(super) fn acp_answers_permissions(
     settings: &Settings,
     home: &Path,
     meta: &Session,
     linked: Option<&Path>,
 ) -> bool {
-    acp_auto_allow(settings, home, &meta.project, linked) && !meta.home_lock
+    acp_auto_allow(settings, home, &meta.project, linked)
+        && !meta.home_lock
+        && super::memory::seat_read_outside(home, settings, meta).is_none()
 }

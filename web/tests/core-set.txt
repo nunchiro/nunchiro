@@ -79,6 +79,8 @@ errors-core-reasons.spec.ts
 # A new kind of owner card reached main with no row in card-fidelity-rows.ts, and a card's refusal lines with no table
 # rows, while only the weekly run held these checks. Pure checks over the schema, the source and the tables (no page, 3 tests).
 card-kinds.spec.ts
+# Every card says what its session read from outside, as calm metadata, never in a warning colour (no page, 1 test).
+after-reading-calm.spec.ts
 
 # A click handler on a div or span is not a control WebKit can press: a pure check over the source (no page, 4 tests, a few ms) that every
 # one is a button, a widget item, a backdrop or a listed non-control, and that role=button elements take keys.

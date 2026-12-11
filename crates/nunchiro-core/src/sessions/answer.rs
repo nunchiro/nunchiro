@@ -101,13 +101,21 @@ impl Sessions {
         }
         self.answer_inner(id, answer, confirmed, None, false, queue::now_ms())
     }
-    /// V2-8e: an item as the window sees it (`Queue::annotate` with its session's folder); without a session it stays
-    /// risky.
+    /// V2-8e: an item as the window sees it (`Queue::annotate` with its session's folder, after what the session read
+    /// from outside); without a session it stays risky.
     pub(super) fn annotated(&self, mut item: queue::Decision) -> queue::Decision {
         if let Some(entry) = self.entries.get(&item.session_id) {
+            item.after_reading = self.read_outside(&item.session_id);
             self.queue
                 .annotate(&mut item, &entry.meta.cwd, entry.meta.home_lock);
         }
+        item
+    }
+    /// `annotated` for an agent's answer: what the answering session read from outside counts too, since its yes
+    /// would carry it.
+    pub(super) fn annotated_for(&self, caller: &str, item: queue::Decision) -> queue::Decision {
+        let mut item = self.annotated(item);
+        item.after_reading = item.after_reading.max(self.read_outside(caller));
         item
     }
     /// Night tidy's card: Discard keeps every bot's index as it is (Apply is `memory_tidy`, with the checked lines).
@@ -999,11 +1007,7 @@ impl Sessions {
             // V2-8e: only the option `annotate` offered: session-only, on a request that is not risky.
             queue::Answer::AllowAlways => {
                 const NONE: &str = "no session-only \"don't ask again\" option for this request";
-                let mut view = item.clone();
-                let meta = &self.entry(&item.session_id)?.meta;
-                let (cwd, lock) = (meta.cwd.clone(), meta.home_lock);
-                self.queue.annotate(&mut view, &cwd, lock);
-                let label = view.allow_always.ok_or(NONE)?;
+                let label = self.annotated(item.clone()).allow_always.ok_or(NONE)?;
                 let choice = item
                     .choices
                     .iter()

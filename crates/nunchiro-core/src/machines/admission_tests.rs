@@ -959,3 +959,88 @@ fn remote_active_workers_excludes_ended_agent_with_lingering_shell() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A peer's permission card answered from here: what the peer's session read (`after_reading` on its card) and what the
+/// local caller read both keep the yes the owner's; the deny still goes through.
+#[test]
+fn a_peer_card_yes_is_the_owner_s_after_outside_content() {
+    let dir = temp_dir("peer-taint");
+    let local_proj = dir.join("local");
+    std::fs::create_dir_all(&local_proj).unwrap();
+    let local_proj = local_proj.canonicalize().unwrap();
+    let remote_proj = PathBuf::from("/srv/proj");
+    let mut sessions = Sessions::open(dir.as_path()).unwrap();
+    for request in [
+        Request::AddMachine {
+            alias: "mbp".into(),
+            host: "mbp.local".into(),
+            user: None,
+            port: None,
+            replace: false,
+        },
+        Request::MachineSet {
+            alias: "mbp".into(),
+            access: Some(MachineAccess::FullAccess),
+            projects: Some(BTreeMap::from([(local_proj.clone(), remote_proj.clone())])),
+        },
+        Request::PermissionAnswers {
+            project: local_proj.clone(),
+            on: true,
+        },
+    ] {
+        sessions.handle(request).unwrap();
+    }
+    let worker = |after_reading: Option<&str>| -> crate::api::Session {
+        serde_json::from_value(serde_json::json!({
+            "id": "w1", "kind": "claude", "project": remote_proj, "cwd": remote_proj, "label": "Worker",
+            "state": "running", "agent_session_id": null, "agent_version": null, "untested": false, "pid": null,
+            "pending": [{"id": "d1", "session_id": "w1", "scope": "s", "kind": "permission", "text": "ls",
+                "choices": [], "sources": ["hook"], "observed_at": 1, "actionable": true, "reconciled": true,
+                "hook_event_id": null, "risky": false, "after_reading": after_reading}],
+        }))
+        .unwrap()
+    };
+    let answer = |answer| Request::Answer {
+        item: "d1".into(),
+        answer,
+        confirmed: true,
+    };
+    let caller = Caller {
+        id: "lead-1".into(),
+        project: local_proj.clone(),
+    };
+    let refused = Err(crate::grants::AFTER_READING.to_string());
+    // The peer's session read mail.
+    sessions
+        .remote
+        .cache
+        .insert("mbp".into(), vec![worker(Some("mail"))]);
+    let yes = sessions.remote_authorize(
+        Some(&caller),
+        "mbp",
+        None,
+        &answer(crate::queue::Answer::AllowOnce),
+    );
+    assert_eq!(yes.map(|_| ()), refused);
+    let no = sessions.remote_authorize(
+        Some(&caller),
+        "mbp",
+        None,
+        &answer(crate::queue::Answer::Deny),
+    );
+    // Past the answer check (this caller started no worker, so the session grants refuse it next).
+    assert_ne!(no.map(|_| ()), refused);
+    // The peer's session read nothing, but the caller is no session the core sees.
+    sessions
+        .remote
+        .cache
+        .insert("mbp".into(), vec![worker(None)]);
+    let yes = sessions.remote_authorize(
+        Some(&caller),
+        "mbp",
+        None,
+        &answer(crate::queue::Answer::AllowOnce),
+    );
+    assert_eq!(yes.map(|_| ()), refused);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -1597,6 +1597,9 @@ fn home_codex_and_acp_seats_clamped_to_accept_edits() {
     };
     assert!(!answers(&meta));
     meta.home_lock = false;
+    assert!(!answers(&meta), "the core cannot see an ACP agent's reads");
+    // A seat whose tool calls the core sees, to reach the lock's own condition.
+    meta.kind = AgentKind::Claude;
     assert!(answers(&meta));
     // A linked worktree with no switch of its own follows its repository's, which is on: still never for a locked
     // seat.

@@ -52,10 +52,10 @@
 .sd-del {
   background: var(--diff-del);
 }
-/* Every owner card: what its session read from outside first (StepCard.tsx `AfterReading`). */
+/* Every card: what its session read from outside first (StepCard.tsx `AfterReading`). Calm metadata, never a warning. */
 .dc-after {
   margin: 0;
-  color: var(--bad-text);
+  color: var(--muted);
   font-size: var(--fs-12);
 }
 /* Witnessed Step, Lease and pay hand-off cards (StepCard.tsx): what the app saw, set apart from the bot's own line. */

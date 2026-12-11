@@ -1463,10 +1463,15 @@
           "$ref": "#/$defs/Shape"
         },
         "taint": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Source2"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What outside content the asking session read first (`Decision::after_reading`): a calm line, never a warning."
         },
         "tier": {
           "$ref": "#/$defs/Tier"

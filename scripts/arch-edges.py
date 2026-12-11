@@ -25,8 +25,9 @@ RAW_STR = re.compile(r'b?r(#*)"')
 CHAR_LIT = re.compile(r"'(\\(x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}|.)|[^\\'\n])'")
 CFG_TEST = re.compile(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]")
 MOD_DECL = re.compile(r"(?:^|\n)\s*(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+([A-Za-z_]\w*)\s*;")
-USE_CRATE = re.compile(r"\buse\s+crate::([^;]+);")
+USE_PATH = re.compile(r"\buse\s+((?:crate|super)\s*::[^;]+);")
 CRATE_REF = re.compile(r"\bcrate::([A-Za-z_]\w*)\b")
+SUPER_REF = re.compile(r"(?<!::)\b((?:super\s*::\s*)+)([A-Za-z_]\w*)\b")
 SUPER_STAR = re.compile(r"\buse\s+super::\*")
 
 
@@ -184,33 +185,71 @@ def is_test_file(rel: Path) -> bool:
     return "tests" in rel.parts
 
 
-def extract_crate_refs(prod_code: str, known_mods: set[str]) -> list[str]:
-    """Extract referenced top-level module names from production code."""
+def module_depth(rel: Path) -> int:
+    """Return module nesting depth relative to crates/nunchiro-core/src/ (lib.rs = 0, foo.rs / foo/mod.rs = 1, etc.)."""
+    if rel == Path("lib.rs"):
+        return 0
+    if rel.name == "mod.rs":
+        return len(rel.parts) - 1
+    return len(rel.parts)
+
+
+def _split_use_group(body: str) -> list[str]:
+    """Split top-level comma-separated items inside `{...}`."""
+    items: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    for ch in body:
+        if ch == "{":
+            if depth > 0:
+                buf.append(ch)
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                break
+            buf.append(ch)
+        elif ch == "," and depth == 1:
+            items.append("".join(buf).strip())
+            buf = []
+        elif depth >= 1:
+            buf.append(ch)
+    if buf:
+        items.append("".join(buf).strip())
+    return [it for it in items if it]
+
+
+def _collect_use_refs(expr: str, cur_depth: int, known_mods: set[str], refs: list[str]) -> None:
+    s = expr.strip()
+    if not s:
+        return
+    if s.startswith("{"):
+        for item in _split_use_group(s):
+            _collect_use_refs(item, cur_depth, known_mods, refs)
+        return
+    if m := re.match(r"^crate\s*::\s*(.*)$", s, re.S):
+        _collect_use_refs(m.group(1), 0, known_mods, refs)
+        return
+    if m := re.match(r"^super\s*::\s*(.*)$", s, re.S):
+        if cur_depth > 0:
+            _collect_use_refs(m.group(1), cur_depth - 1, known_mods, refs)
+        return
+    if m := re.match(r"^self\s*::\s*(.*)$", s, re.S):
+        _collect_use_refs(m.group(1), cur_depth, known_mods, refs)
+        return
+    if cur_depth == 0:
+        im = re.match(r"^([A-Za-z_]\w*)", s)
+        if im and im.group(1) in known_mods:
+            refs.append(im.group(1))
+
+
+def extract_crate_refs(prod_code: str, known_mods: set[str], depth: int = 1) -> list[str]:
+    """Extract referenced top-level module names from production code (both crate:: and root-reaching super::)."""
     refs: list[str] = []
     use_spans: list[tuple[int, int]] = []
-    for m in USE_CRATE.finditer(prod_code):
+    for m in USE_PATH.finditer(prod_code):
         use_spans.append((m.start(), m.end()))
-        body = m.group(1).strip()
-        if body.startswith("{"):
-            depth = 1
-            buf = []
-            for ch in body[1:]:
-                if ch == "{":
-                    depth += 1
-                elif ch == "}":
-                    depth -= 1
-                    if depth == 0:
-                        break
-                if depth == 1:
-                    buf.append(ch)
-            for item in "".join(buf).split(","):
-                im = re.match(r"\s*([A-Za-z_]\w*)", item)
-                if im and im.group(1) in known_mods:
-                    refs.append(im.group(1))
-        else:
-            im = re.match(r"([A-Za-z_]\w*)", body)
-            if im and im.group(1) in known_mods:
-                refs.append(im.group(1))
+        _collect_use_refs(m.group(1), depth, known_mods, refs)
     if use_spans:
         chars = list(prod_code)
         for a, b in use_spans:
@@ -223,6 +262,11 @@ def extract_crate_refs(prod_code: str, known_mods: set[str]) -> list[str]:
     for m in CRATE_REF.finditer(rest):
         if m.group(1) in known_mods:
             refs.append(m.group(1))
+    if depth > 0:
+        for m in SUPER_REF.finditer(rest):
+            hops = len(re.findall(r"\bsuper\b", m.group(1)))
+            if hops == depth and m.group(2) in known_mods:
+                refs.append(m.group(2))
     return refs
 
 
@@ -261,7 +305,7 @@ def scan_core(root: Path, layers_path: Path) -> tuple[dict[tuple[str, str], int]
         prod = strip_cfg_test(p.read_text(encoding="utf-8", errors="replace"))
         super_star += len(SUPER_STAR.findall(prod))
         _, src_rank = mod_layer[src_mod]
-        for target in extract_crate_refs(prod, known):
+        for target in extract_crate_refs(prod, known, depth=module_depth(rel)):
             if target == src_mod or target not in mod_layer:
                 continue
             _, dst_rank = mod_layer[target]
@@ -342,6 +386,20 @@ def evaluate(
                 bad.append(
                     f"architecture/back-edges.baseline raised `{pair[0]} -> {pair[1]}` to {refs} (allowed {allowed})"
                 )
+    active_super = head_super if head_super is not None else base_super
+    if super_star < active_super:
+        bad.append(
+            f"tighten architecture/back-edges.baseline: super_star shrank to {super_star} (baseline {active_super}); "
+            f"run: python3 -B scripts/arch-edges.py --dump > architecture/back-edges.baseline"
+        )
+    active_pairs = head_pairs if head_pairs is not None else base_pairs
+    for (src, dst), cap in sorted(active_pairs.items()):
+        cur = back_edges.get((src, dst), 0)
+        if cur < cap:
+            bad.append(
+                f"tighten architecture/back-edges.baseline: `{src} -> {dst}` shrank to {cur} refs (baseline {cap}); "
+                f"run: python3 -B scripts/arch-edges.py --dump > architecture/back-edges.baseline"
+            )
     return bad
 
 
@@ -383,20 +441,57 @@ def self_test() -> None:
         bad = evaluate(edges, ss, ml, base_ss, base_pairs)
         assert len(bad) == 1 and "forbidden new back edge `ledger` (L2) -> `sessions` (L3)" in bad[0], bad
 
-        # 3. Baselined pair may shrink or stay flat, but growing fails
+        # 3. Baselined pair: staying flat passes; shrinking without tightening fails; shrinking + tightening passes; growing fails
         base_with_pair = parse_baseline(format_baseline(0, {("ledger", "sessions"): 2}))
-        assert evaluate({("ledger", "sessions"): 1}, 0, ml, *base_with_pair) == []
+        assert evaluate({("ledger", "sessions"): 2}, 0, ml, *base_with_pair) == []
+        stale = evaluate({("ledger", "sessions"): 1}, 0, ml, *base_with_pair)
+        assert len(stale) == 1 and "tighten architecture/back-edges.baseline" in stale[0] and "--dump" in stale[0], stale
+        assert evaluate({("ledger", "sessions"): 1}, 0, ml, *base_with_pair, head_super=0, head_pairs={("ledger", "sessions"): 1}) == []
         grew = evaluate({("ledger", "sessions"): 3}, 0, ml, *base_with_pair)
         assert len(grew) == 1 and "grew to 3 refs (allowed 2)" in grew[0], grew
 
-        # 4. New production `use super::*` fails
+        # 4. super:: resolution by module depth
+        assert module_depth(Path("lib.rs")) == 0
+        assert module_depth(Path("store.rs")) == 1
+        assert module_depth(Path("store/mod.rs")) == 1
+        assert module_depth(Path("store/sub.rs")) == 2
+        assert module_depth(Path("store/sub/mod.rs")) == 2
+        assert module_depth(Path("store/sub/leaf.rs")) == 3
+
+        # Accept: intra-module `super::helper` at depth 2 stays within `store` (not a crate-root edge)
+        (core / "ledger.rs").write_text("use crate::store::save;\n")
+        (core / "store.rs").unlink()
+        (core / "store").mkdir()
+        (core / "store/mod.rs").write_text("pub fn save() {}\nmod sub;\n")
+        (core / "store/sub.rs").write_text("use super::save;\nfn f() { super::save(); }\n")
+        edges, ss, errs, ml = scan_core(root, arch / "layers.toml")
+        assert errs == [] and edges == {} and ss == 0, (errs, edges, ss)
+
+        # Reject: depth-1 `use super::sessions::State;` and grouped `use super::{sessions::State};`
+        (core / "store/mod.rs").write_text("use super::sessions::State;\nuse super::{sessions::State as S2};\npub fn save() {}\nmod sub;\n")
+        edges, ss, errs, ml = scan_core(root, arch / "layers.toml")
+        assert edges == {("store", "sessions"): 2}, edges
+        bad = evaluate(edges, ss, ml, base_ss, base_pairs)
+        assert len(bad) == 1 and "forbidden new back edge `store` (L1) -> `sessions` (L3)" in bad[0], bad
+
+        # Reject: depth-2 `use super::super::sessions::State;` and inline `super::sessions::Foo` at depth 1
+        (core / "store/mod.rs").write_text("pub fn save() { let _ = super::sessions::State; }\nmod sub;\n")
+        (core / "store/sub.rs").write_text("use super::super::sessions::State;\nfn g() { let _ = super::super::sessions::State; }\n")
+        edges, ss, errs, ml = scan_core(root, arch / "layers.toml")
+        assert edges == {("store", "sessions"): 3}, edges
+        bad = evaluate(edges, ss, ml, base_ss, base_pairs)
+        assert len(bad) == 1 and "(3 refs, allowed 0)" in bad[0], bad
+        (core / "store/mod.rs").write_text("pub fn save() {}\nmod sub;\n")
+        (core / "store/sub.rs").write_text("use super::save;\n")
+
+        # 5. New production `use super::*` fails (not misclassified as a module edge)
         (core / "ledger.rs").write_text("mod inner { use super::*; }\n")
         edges, ss, errs, ml = scan_core(root, arch / "layers.toml")
-        assert ss == 1, ss
+        assert edges == {} and ss == 1, (edges, ss)
         bad = evaluate(edges, ss, ml, base_ss, base_pairs)
         assert len(bad) == 1 and "use super::*" in bad[0], bad
 
-        # 5. Unassigned module in lib.rs fails
+        # 6. Unassigned module in lib.rs fails
         (core / "lib.rs").write_text("mod store;\nmod ledger;\nmod sessions;\nmod rogue;\n")
         _, _, errs, _ = scan_core(root, arch / "layers.toml")
         assert any("unassigned module `rogue`" in e for e in errs), errs

@@ -950,12 +950,19 @@ class Ratchets(unittest.TestCase):
         self.commit("new literal")
         self.assertEqual(self.check()[0], 1)
 
-    def test_a_file_that_grows_fails_and_one_that_shrinks_passes(self):
+    def test_a_file_that_grows_fails_and_one_that_shrinks_requires_tightening(self):
         self.put("src/big.rs", "x\n" * 2601)
         self.commit("grow")
         self.assertEqual(self.check()[0], 1)
+        # shrinking below the recorded baseline (2500) without tightening fails
         self.put("src/big.rs", "x\n" * 2400)
-        self.commit("shrink")
+        self.commit("shrink without tightening")
+        code, out = self.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("tighten baseline", out)
+        # lowering scripts/file-sizes.baseline in the same change passes
+        self.put("scripts/file-sizes.baseline", "# header\n2400 src/big.rs\n1500 src/mid.rs\n")
+        self.commit("tighten baseline")
         self.assertEqual(self.check()[0], 0, self.check()[1])
 
     def test_a_new_file_over_the_limit_fails(self):
@@ -995,6 +1002,100 @@ class Ratchets(unittest.TestCase):
             self.assertEqual(code, 1, rel)
             self.assertIn(rel, out)
             self.git("reset", "-q", "--hard", "base")
+
+    def test_function_shrink_requires_tightening_baseline(self):
+        shutil.copy(ROOT / "scripts/fn-sizes.py", self.dir / "scripts/fn-sizes.py")
+        body = "    let _ = 1;\n" * 120
+        self.put("crates/nunchiro-core/src/big.rs", f"pub fn long_fn() {{\n{body}}}\n")
+        self.put("architecture/fn-sizes.baseline", "122 crates/nunchiro-core/src/big.rs::long_fn\n")
+        self.commit("fn baseline")
+        self.git("tag", "-f", "base")
+        # shrinking the touched function without lowering architecture/fn-sizes.baseline fails
+        self.put("crates/nunchiro-core/src/big.rs", "pub fn long_fn() {\n" + ("    let _ = 1;\n" * 105) + "}\n")
+        self.commit("shrink fn")
+        code, out = self.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("tighten baseline (architecture/fn-sizes.baseline)", out)
+        # tightening the baseline passes
+        self.put("architecture/fn-sizes.baseline", "107 crates/nunchiro-core/src/big.rs::long_fn\n")
+        self.commit("tighten fn baseline")
+        self.assertEqual(self.check()[0], 0, self.check()[1])
+
+    def test_rule_6_arch_ratchets_accept_reject_and_tighten_on_shrink(self):
+        for rel in ("scripts/arch-edges.py", "scripts/arch-ratchet.py"):
+            shutil.copy(ROOT / rel, self.dir / rel)
+        self.put("architecture/layers.toml", (
+            '[layers.L1]\nname = "platform"\nrank = 1\nmodules = ["store"]\n'
+            '[layers.L2]\nname = "domains"\nrank = 2\nmodules = ["ledger"]\n'
+            '[layers.L3]\nname = "registry"\nrank = 3\nmodules = ["sessions"]\n'
+        ))
+        self.put("crates/nunchiro-core/src/lib.rs", "mod store;\nmod ledger;\nmod sessions;\n")
+        self.put("crates/nunchiro-core/src/store.rs", "pub fn save() {}\n")
+        self.put("crates/nunchiro-core/src/ledger.rs", (
+            "use crate::store::save;\n"
+            "use crate::sessions::State;\n"
+            "pub fn run() { save(); let _ = State; }\n"
+            "#[cfg(test)]\nmod t {\n" + ("    fn a() {}\n" * 55) + "}\n"
+        ))
+        self.put("crates/nunchiro-core/src/sessions.rs", (
+            "pub struct State;\n"
+            "pub struct Sessions { pub a: usize }\n"
+            "fn lock(s: std::sync::Mutex<crate::sessions::Sessions>) {}\n"
+        ))
+        # Stage source files so git ls-files in arch-ratchet.py sees them, then dump initial baselines cleanly
+        self.git("add", "-A")
+        edges = subprocess.run(["python3", "-B", "scripts/arch-edges.py", "--dump"], cwd=self.dir, check=True, capture_output=True, text=True).stdout
+        self.put("architecture/back-edges.baseline", edges)
+        subprocess.run(["python3", "-B", "scripts/arch-ratchet.py", "--dump-all"], cwd=self.dir, check=True, capture_output=True, text=True)
+        self.commit("arch base")
+        self.git("tag", "-f", "base")
+
+        # 1. Clean downward change passes end-to-end
+        self.put("crates/nunchiro-core/src/sessions.rs", (
+            "use crate::store::save;\n"
+            "pub struct State;\n"
+            "pub struct Sessions { pub a: usize }\n"
+            "fn lock(s: std::sync::Mutex<crate::sessions::Sessions>) { save(); }\n"
+        ))
+        self.commit("clean downward edge")
+        self.assertEqual(self.check()[0], 0, self.check()[1])
+
+        # 2. Reject: new forbidden back edge (L1 -> L3) fails end-to-end
+        self.git("reset", "-q", "--hard", "base")
+        self.put("crates/nunchiro-core/src/store.rs", "use super::sessions::State;\npub fn save() { let _ = State; }\n")
+        self.commit("new back edge")
+        code, out = self.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("forbidden new back edge `store` (L1) -> `sessions` (L3)", out)
+
+        # 3. Reject: rising structural metric (R4 qualified Mutex<crate::sessions::Sessions>) fails end-to-end
+        self.git("reset", "-q", "--hard", "base")
+        self.put("crates/nunchiro-core/src/sessions.rs", (
+            "pub struct State;\n"
+            "pub struct Sessions { pub a: usize }\n"
+            "fn lock(s: std::sync::Mutex<crate::sessions::Sessions>) {}\n"
+            "fn lock2(s: std::sync::Mutex<crate::sessions::Sessions>) {}\n"
+        ))
+        self.commit("rose r4")
+        code, out = self.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("r4_mutex_sessions_refs", out)
+
+        # 4. Tighten-on-shrink: removing the back edge, inline tests, and R4 mention without re-dumping fails; re-dumping passes
+        self.git("reset", "-q", "--hard", "base")
+        self.put("crates/nunchiro-core/src/ledger.rs", "use crate::store::save;\npub fn run() { save(); }\n")
+        self.put("crates/nunchiro-core/src/sessions.rs", "pub struct State;\npub struct Sessions { pub a: usize }\n")
+        self.commit("shrink without redump")
+        code, out = self.check()
+        self.assertEqual(code, 1, out)
+        self.assertIn("tighten architecture/back-edges.baseline", out)
+        self.assertIn("tighten architecture/inline-tests.baseline", out)
+        self.assertIn("tighten architecture/metrics.baseline", out)
+        edges = subprocess.run(["python3", "-B", "scripts/arch-edges.py", "--dump"], cwd=self.dir, check=True, capture_output=True, text=True).stdout
+        self.put("architecture/back-edges.baseline", edges)
+        subprocess.run(["python3", "-B", "scripts/arch-ratchet.py", "--dump-all"], cwd=self.dir, check=True, capture_output=True, text=True)
+        self.commit("redump tightened baselines")
+        self.assertEqual(self.check()[0], 0, self.check()[1])
 
 
 if __name__ == "__main__":

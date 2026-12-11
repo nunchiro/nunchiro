@@ -47,8 +47,12 @@ class FileSizeRatchet(unittest.TestCase):
     def test_listed_file_shrinks(self):
         self.put("src/big.rs", 1500)
         r = self.run_ratchet()
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("lower the baseline", r.stderr)
+        with open(os.path.join(self.dir, "scripts/file-sizes.baseline"), "w") as f:
+            f.write("# header\n1500 src/big.rs\n")
+        r = self.run_ratchet()
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("lower the baseline", r.stdout)
 
     def test_new_file_passes_limit(self):
         self.put("src/small.rs", 2001)

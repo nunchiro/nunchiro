@@ -12,7 +12,7 @@ Nunchiro's CI lint job runs on Linux without compiling the macOS-only Rust works
 1. **Scorecard alignment & file/function size caps:**
    - File-size enforcement keeps the `2,000`-line cap and `scripts/measure/scorecard.py`'s exact `SOURCE`/`NOT_SOURCE` classification and raw newline count.
    - `scripts/fn-sizes.py` keeps the `100` code-line cap (`clippy::too_many_lines` equivalent) and keys methods by `<path>::<Type>::<name>` (free functions by `<path>::<name>`) to eliminate same-file method-name collisions, tracked in `architecture/fn-sizes.baseline` while preserving backward compatibility with `scripts/fn-sizes.baseline`.
-   - When a touched baselined file or function shrinks below its baseline, `.github/scripts/ratchets.py` and `scripts/file-size-ratchet.sh` emit tighten-on-shrink notices (with `--enforce-tighten` available for local strict runs).
+   - Tighten-on-shrink is enforced as a gate failure (exit 1): shrinking a touched baselined file (`scripts/file-sizes.baseline`), a touched baselined function (`architecture/fn-sizes.baseline`), or any `architecture/` baseline (`back-edges.baseline`, `inline-tests.baseline`, `path-attr.baseline`, `metrics.baseline`) without lowering or removing the baseline entry in the same PR fails `.github/scripts/ratchets.py` and `scripts/file-size-ratchet.sh`.
 2. **Inline test layout (`architecture/inline-tests.baseline`):**
    - Small unit tests (`<= 50` lines) may sit inline beside pure functions.
    - Any newly added inline `#[cfg(test)]` body over `50` lines in an unlisted production `.rs` file fails; existing files over `50` inline test lines are tracked per file in `architecture/inline-tests.baseline` and may only shrink. Move larger suites to sibling `*_tests.rs` or `tests.rs` files.

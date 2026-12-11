@@ -31,9 +31,11 @@ Exit 0 pass, 1 a ratchet failed, 2 usage or no such base commit.
    line counts with 50-line cap for new bodies (architecture/inline-tests.baseline), #[path] restrictions
    (architecture/path-attr.baseline), structural metrics R3/R4/R5/R7/R8/R11 (architecture/metrics.baseline), and R1
    registration-tax warnings (report-only).
+Tighten-on-shrink (failure, exit 1): shrinking a touched baselined file (`scripts/file-sizes.baseline`), a touched
+baselined function (`architecture/fn-sizes.baseline` / `scripts/fn-sizes.baseline`), or any `architecture/*.baseline`
+entry without lowering/removing the baseline entry in the same PR fails the gate.
 Not a failure: a "near limit" line for each source file the change touches within 40 lines of its cap and each function
-in such a file within 5 lines of the 100-line limit, plus a "tighten baseline" notice when a touched baselined file or
-function shrinks below its baseline.
+in such a file within 5 lines of the 100-line limit.
 Self-test (no repository needed): python3 -B .github/scripts/ratchets.py --self-test
 """
 import importlib.util, io, re, subprocess, sys, tarfile, tempfile
@@ -133,17 +135,25 @@ def near_limit(touched, files, fns):
     return out
 
 
-def tighten_notices(touched, files, listed_files, fns, listed_fns, fn_baseline=FNS):
-    """Tighten-on-shrink notices for touched files and functions that dropped below their listed baseline."""
-    out = [f"tighten baseline ({SIZES}): {p} shrank to {n} lines (baseline {listed_files[p]})"
-           for p, (n, _) in sorted(files.items())
-           if p in touched and p in listed_files and n < listed_files[p]]
+def tighten_failures(touched, files, listed_files, fns, listed_fns, fn_baseline=FNS):
+    """Tighten-on-shrink failures for touched files and functions that dropped below their listed baseline."""
+    out = []
+    for p, cap in sorted(listed_files.items()):
+        if p not in touched:
+            continue
+        n = files[p][0] if p in files else 0
+        if n < cap:
+            action = (f"remove `{p}` from {SIZES}" if n == 0 else
+                      f"lower `{p}` to {n} (or remove if <= {LIMIT}) in {SIZES}" if n <= LIMIT else
+                      f"lower `{p}` to {n} in {SIZES}")
+            out.append(f"tighten baseline ({SIZES}): {p} shrank to {n} lines (baseline {cap}); {action}")
     for k, cap in sorted(listed_fns.items()):
         if fn_path(k) not in touched:
             continue
         n = fns.get(k, 0)
         if n < cap:
-            out.append(f"tighten baseline ({fn_baseline}): {k} shrank to {n} code lines (baseline {cap})")
+            action = f"remove `{k}` from {fn_baseline}" if n <= FN_LIMIT else f"lower `{k}` to {n} in {fn_baseline}"
+            out.append(f"tighten baseline ({fn_baseline}): {k} shrank to {n} code lines (baseline {cap}); {action}")
     return out
 
 
@@ -163,11 +173,19 @@ def self_test():
     near = near_limit({"a.rs", "b.rs"}, {"a.rs": (1960, 2000), "b.rs": (1959, 2000), "c.rs": (1999, 2000), "d.rs": (2001, 2000)},
                       {"a.rs::Foo::f": 95, "a.rs::g": 94, "a.rs::h": 101, "c.rs::f": 100})
     assert near == ["near limit: a.rs: 1960 lines, cap 2000", "near limit: function a.rs::Foo::f: 95 code lines, limit 100"], near
-    tighten = tighten_notices(
-        {"a.rs"}, {"a.rs": (1800, 1900), "b.rs": (1700, 1900)}, {"a.rs": 1900, "b.rs": 1900},
-        {"a.rs::Foo::f": 120, "b.rs::g": 110}, {"a.rs::Foo::f": 150, "b.rs::g": 150}, ARCH_FNS,
+    tighten = tighten_failures(
+        {"a.rs", "del.rs"}, {"a.rs": (1800, 1900), "b.rs": (1700, 1900)},
+        {"a.rs": 1900, "b.rs": 1900, "del.rs": 2100},
+        {"a.rs::Foo::f": 120, "b.rs::g": 110}, {"a.rs::Foo::f": 150, "a.rs::gone": 130, "b.rs::g": 150}, ARCH_FNS,
     )
-    assert len(tighten) == 2 and "a.rs shrank to 1800" in tighten[0] and "a.rs::Foo::f shrank to 120" in tighten[1], tighten
+    assert len(tighten) == 4, tighten
+    assert "a.rs shrank to 1800" in tighten[0] and "del.rs shrank to 0" in tighten[1], tighten
+    assert "a.rs::Foo::f shrank to 120" in tighten[2] and "a.rs::gone shrank to 0" in tighten[3], tighten
+    # Tightened baselines pass
+    assert tighten_failures(
+        {"a.rs"}, {"a.rs": (1800, 1800)}, {"a.rs": 1800},
+        {"a.rs::Foo::f": 120}, {"a.rs::Foo::f": 120}, ARCH_FNS,
+    ) == []
     # layer_rank_changes: adding a new module is ok; moving an existing module across ranks fails
     assert layer_rank_changes({"store": ("L1", 1)}, {"store": ("L1", 1), "new_mod": ("L2", 2)}) == []
     moved_layer = layer_rank_changes({"store": ("L1", 1)}, {"store": ("L2", 2)})
@@ -245,7 +263,7 @@ def main():
     if len(sys.argv) != 2:
         print(__doc__.split("\n\n")[0], file=sys.stderr)
         return 2
-    ref, bad, near_files, head_all = sys.argv[1], [], {}, None
+    ref, bad, near_files, head_all, head_fns_cur = sys.argv[1], [], {}, None, {}
     head_listed_files, head_listed_fns, active_fn_baseline = {}, {}, FNS
     if subprocess.run(["git", "rev-parse", "--verify", "--quiet", ref + "^{commit}"], capture_output=True).returncode:
         print(f"ratchets: no base commit {ref} (fetch it: the checkout needs fetch-depth 0)", file=sys.stderr)
@@ -305,6 +323,7 @@ def main():
                 head_listed_fns = {k: int(n) for n, k in (l.split() for l in lines(read(ARCH_FNS)))}
                 head_all = (run_fns(counter, Path("."), "--all") or {}) if every else None
                 head_fns = {k: n for k, n in head_all.items() if n > FN_LIMIT} if every else (run_fns(counter, Path(".")) or {})
+                head_fns_cur = head_all if head_all is not None else head_fns
                 bad += fn_verdicts(listed_fns, run_fns(counter, base) or {}, head_fns, head_listed_fns, head_all, ARCH_FNS)
                 # legacy scripts/fn-sizes.baseline may never grow either
                 leg_base = {k: int(n) for n, k in (l.split() for l in lines(read(base / FNS)))}
@@ -316,6 +335,7 @@ def main():
                 head_listed_fns = {k: int(n) for n, k in (l.split() for l in lines(read(FNS)))}
                 head_all = (run_fns(counter, Path("."), "--all") or {}) if every else None
                 head_fns = {k: n for k, n in head_all.items() if n > FN_LIMIT} if every else (run_fns(counter, Path(".")) or {})
+                head_fns_cur = head_all if head_all is not None else head_fns
                 bad += fn_verdicts(listed_fns, run_fns(counter, base) or {}, head_fns, head_listed_fns, head_all, FNS)
                 # if the checkout introduces architecture/fn-sizes.baseline, check it against checkout's fn-sizes.py
                 if Path(ARCH_FNS).is_file() and Path("scripts/fn-sizes.py").is_file():
@@ -392,8 +412,7 @@ def main():
                                      check=True).stdout.splitlines())
     for n in near_limit(touched, near_files, head_all or {}):
         print(f"ratchets: {n}")
-    for n in tighten_notices(touched, near_files, head_listed_files, head_all or {}, head_listed_fns, active_fn_baseline):
-        print(f"ratchets: {n}")
+    bad += tighten_failures(touched, near_files, head_listed_files, head_fns_cur, head_listed_fns, active_fn_baseline)
     for b in bad:
         print(f"ratchets: {b}", file=sys.stderr)
     if bad:

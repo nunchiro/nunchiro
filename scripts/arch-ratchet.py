@@ -34,7 +34,7 @@ WEB_OP = re.compile(r"""\bop\s*:\s*['"][^'"]+['"]""")
 TAURI_JSON_OP = re.compile(r'json!\s*\(\s*\{\s*"op"')
 INCLUDE_STR_RS = re.compile(r'include_str!\s*\([^)]*\.rs["\']')
 REQUEST_REF = re.compile(r"\bRequest::")
-MUTEX_SESSIONS = re.compile(r"Mutex\s*<\s*Sessions\s*>")
+MUTEX_SESSIONS = re.compile(r"Mutex\s*<\s*(?:\w+::)*Sessions\s*>")
 IMPL_SESSIONS = re.compile(r"\bimpl\s+Sessions\s*\{")
 SESSIONS_TESTS_REF = re.compile(r"\bsessions::tests(?:::|_)")
 TOP_FN = re.compile(r"^(?:pub(?:\s*\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+([A-Za-z_]\w*)", re.M)
@@ -648,6 +648,14 @@ def evaluate_all(
             allowed = max(base_inline_listed.get(p, 0), base_inline_totals.get(p, 0))
             if n > allowed:
                 bad.append(f"architecture/inline-tests.baseline raised {p}: to {n}, allowed {allowed}")
+    active_inline = head_inline_listed if head_inline_listed is not None else base_inline_listed
+    for p, cap in sorted(active_inline.items()):
+        cur = sum(head_inline.get(p, []))
+        if cur < cap:
+            bad.append(
+                f"tighten architecture/inline-tests.baseline: {p} shrank to {cur} inline #[cfg(test)] lines "
+                f"(baseline {cap}); run: python3 -B scripts/arch-ratchet.py --dump-all"
+            )
 
     # 2. #[path] attributes
     allowed_paths = set(base_path_listed) | set(base_paths or ())
@@ -659,6 +667,12 @@ def evaluate_all(
     if head_path_listed is not None:
         for entry in sorted(head_path_listed - allowed_paths):
             bad.append(f"architecture/path-attr.baseline added entry: {' '.join(entry)}")
+    active_paths = head_path_listed if head_path_listed is not None else base_path_listed
+    for entry in sorted(active_paths - head_paths):
+        bad.append(
+            f"tighten architecture/path-attr.baseline: removed entry `{' '.join(entry)}` is still listed; "
+            f"run: python3 -B scripts/arch-ratchet.py --dump-all"
+        )
 
     # 3. Structural metrics
     for k, n in sorted(head_metrics.items()):
@@ -670,6 +684,14 @@ def evaluate_all(
             allowed = max(base_metrics_listed.get(k, 0), (base_metrics or {}).get(k, 0))
             if n > allowed:
                 bad.append(f"architecture/metrics.baseline raised `{k}` to {n} (allowed {allowed})")
+    active_metrics = head_metrics_listed if head_metrics_listed is not None else base_metrics_listed
+    for k, cap in sorted(active_metrics.items()):
+        cur = head_metrics.get(k, 0)
+        if cur < cap:
+            bad.append(
+                f"tighten architecture/metrics.baseline: `{k}` shrank to {cur} (baseline {cap}); "
+                f"run: python3 -B scripts/arch-ratchet.py --dump-all"
+            )
 
     return bad
 
@@ -742,12 +764,39 @@ def self_test() -> None:
         bad = evaluate_all(inl, inl, inl_base, inl_base, paths2, paths, path_base, path_base, metrics, metrics, met_base, met_base)
         assert len(bad) == 2 and any("prod" in b for b in bad) and any("weird.rs" in b for b in bad), bad
 
+        # Red: qualified Mutex<crate::sessions::Sessions> increments R4 and fails
+        (core / "other/qual.rs").write_text("fn q(s: std::sync::Mutex<crate::sessions::Sessions>) {}\n")
+        metrics_qual = scan_metrics(root)
+        assert metrics_qual["r4_mutex_sessions_refs"] == metrics["r4_mutex_sessions_refs"] + 1, metrics_qual
+        bad = evaluate_all(inl, inl, inl_base, inl_base, paths, paths, path_base, path_base, metrics_qual, metrics, met_base, met_base)
+        assert len(bad) == 1 and "r4_mutex_sessions_refs" in bad[0], bad
+        (core / "other/qual.rs").unlink()
+
         # Red: each structural metric rising by 1 fails
         for key in sorted(metrics):
             bumped = dict(metrics)
             bumped[key] += 1
             bad = evaluate_all(inl, inl, inl_base, inl_base, paths, paths, path_base, path_base, bumped, metrics, met_base, met_base)
             assert len(bad) == 1 and key in bad[0], (key, bad)
+
+        # Tighten-on-shrink: shrinking metric, inline baseline, or path-attr without re-dumping fails; re-dumping passes
+        shrunk_m = dict(metrics)
+        shrunk_m["r4_mutex_sessions_refs"] -= 1
+        bad = evaluate_all(inl, inl, inl_base, inl_base, paths, paths, path_base, path_base, shrunk_m, metrics, met_base, met_base)
+        assert len(bad) == 1 and "tighten architecture/metrics.baseline" in bad[0] and "--dump-all" in bad[0], bad
+        tight_m_base = dict(met_base)
+        tight_m_base["r4_mutex_sessions_refs"] -= 1
+        assert evaluate_all(inl, inl, inl_base, inl_base, paths, paths, path_base, path_base, shrunk_m, metrics, met_base, tight_m_base) == []
+
+        stale_inl = {"crates/nunchiro-core/src/other/mod.rs": 60}
+        bad = evaluate_all(inl, inl, stale_inl, stale_inl, paths, paths, path_base, path_base, metrics, metrics, met_base, met_base)
+        assert len(bad) == 1 and "tighten architecture/inline-tests.baseline" in bad[0], bad
+        assert evaluate_all(inl, inl, stale_inl, {}, paths, paths, path_base, path_base, metrics, metrics, met_base, met_base) == []
+
+        stale_path = {("prod", "crates/nunchiro-core/src/other/mod.rs", "extra.rs")}
+        bad = evaluate_all(inl, inl, inl_base, inl_base, paths, paths, stale_path, stale_path, metrics, metrics, met_base, met_base)
+        assert len(bad) == 1 and "tighten architecture/path-attr.baseline" in bad[0], bad
+        assert evaluate_all(inl, inl, inl_base, inl_base, paths, paths, stale_path, set(), metrics, metrics, met_base, met_base) == []
 
         # R1 registration tax: <= 3 files clean, 4 files warns
         base_api = "pub enum Request { Ping }\n"

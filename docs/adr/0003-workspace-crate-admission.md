@@ -29,7 +29,7 @@ nunchiro-vocab
 - **Zero new third-party runtime crates** without an explicit ADR amendment.
 - **Hard ceiling:** at most **9** workspace crates while total codebase size is below 600k LOC.
 - **Admission gate:** Any additional crate beyond the five above requires:
-  1. Blocking upward/cyclic edges to the candidate reach **0** in `architecture/back-edges.baseline`, AND
+  1. Blocking upward edges to the candidate reach **0** in `architecture/back-edges.baseline` and same-layer cycles are checked at extraction time, AND
   2. At least one concrete justification: (a) a security absence that only a Cargo dependency boundary proves, (b) a second client workspace sharing those types, or (c) a measured build-time improvement.
 
 ### Internal Layers & Single `Mutex<Sessions>`

@@ -245,7 +245,12 @@ fn artifact_outside_session_folder_cannot_be_read() {
         };
         let found = detect_in(&base, kind, &format!("{}{link}", fixture(agent)));
         let root = Root::Folder(folder.clone());
-        for path in ["/etc/outside.html", "../sibling/up.html", "link.html"] {
+        // A link out is not made relative: it keeps the path the agent wrote.
+        let link = match kind {
+            AgentKind::Claude => format!("{}/link.html", folder.display()),
+            _ => "link.html".into(),
+        };
+        for path in ["/etc/outside.html", "../sibling/up.html", link.as_str()] {
             let hits = by_path(&found, path);
             assert_eq!(hits.len(), 1, "{path}: {found:#?}");
             // The card names it, and the file API (the only way the window reads) refuses it.
@@ -547,5 +552,31 @@ fn artifact_exec_cards_need_a_real_patch() {
         ],
         "{found:#?}"
     );
+    fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
+fn artifact_dotdot_path_inside_folder_is_relative() {
+    let base = scratch("dotdot");
+    let write = |id: &str, path: &str| {
+        format!(
+            "{}\n{}\n",
+            json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":id,"name":"Write","input":{"file_path":path,"content":"# Review"}}]}}),
+            json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":id,"content":"ok"}]}})
+        )
+    };
+    let text = write("w-in", "/project/.scratch/x/wt/../reviews/a.md")
+        + &write("w-up", "/project/wt/../../up.md");
+    let found = detect_in(&base, AgentKind::Claude, &text);
+    one(
+        &found,
+        ".scratch/x/reviews/a.md",
+        "written",
+        "markdown",
+        "Review",
+    );
+    // An escape above the folder stays as written, so the file API refuses it.
+    let up = format!("{}/wt/../../up.md", base.join("project").display());
+    assert_eq!(by_path(&found, &up).len(), 1, "{found:#?}");
     fs::remove_dir_all(base).unwrap();
 }

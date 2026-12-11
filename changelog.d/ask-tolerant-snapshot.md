@@ -1,1 +1,1 @@
-- An older `nunchiro` command (`agent list`, `status`) keeps working against a newer Nunchiro whose waiting items include a kind it does not know: that item reads as "Answer this on a supported Mac" instead of failing the whole command.
+- An older `nunchiro` command (`agent list`, `status`) keeps working against a newer Nunchiro whose waiting items include a kind it does not know, instead of failing the whole command.

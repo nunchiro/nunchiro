@@ -194,19 +194,9 @@ impl Task {
         Ok(())
     }
 
-    /// Records `ask` after redacting secrets from `text` and `options`, then bumps `seq`.
-    pub fn set_ask(&mut self, mut ask: Ask) -> Result<(), String> {
-        ask.text = redact::redact_secrets(&ask.text).trim().to_string();
-        if ask.text.is_empty() {
-            return Err("an ask needs question text".into());
-        }
-        ask.options = ask
-            .options
-            .into_iter()
-            .map(|o| redact::sanitize_line(&o, ASK_OPTION_MAX))
-            .filter(|o| !o.is_empty())
-            .collect();
-        self.ask = Some(ask);
+    /// Records `ask`, cleaned as `Ask::new` cleans one, then bumps `seq`.
+    pub fn set_ask(&mut self, ask: Ask) -> Result<(), String> {
+        self.ask = Some(Ask::new(ask.id, &ask.text, ask.options, ask.by, ask.at)?);
         self.bump_seq();
         Ok(())
     }
@@ -399,7 +389,8 @@ pub struct Ask {
 
 impl Ask {
     /// Constructs an `Ask` with secrets redacted from `text` and `options`, and their hidden characters (zero-width,
-    /// bidi and tag marks, `board::rights::hidden`) dropped: the owner reads what the agent asked, nothing more.
+    /// bidi and tag marks, `board::rights::hidden`) and control characters other than a line break dropped: the owner
+    /// reads what the agent asked, nothing more.
     pub fn new(
         id: impl Into<String>,
         text: &str,
@@ -409,7 +400,7 @@ impl Ask {
     ) -> Result<Self, String> {
         let shown = |t: &str| -> String {
             t.chars()
-                .filter(|c| !crate::board::rights::hidden(*c))
+                .filter(|c| !crate::board::rights::hidden(*c) && (*c == '\n' || !c.is_control()))
                 .collect()
         };
         let text = redact::redact_secrets(&shown(text)).trim().to_string();

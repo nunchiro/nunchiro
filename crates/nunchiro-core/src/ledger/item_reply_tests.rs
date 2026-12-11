@@ -102,3 +102,61 @@ fn ask_text_drops_hidden_tag_characters() {
     let ask = Ask::new("a2", "One\nTwo", vec![], "s1", 1).unwrap();
     assert_eq!(ask.text, "One\nTwo");
 }
+
+#[test]
+fn a_stale_item_answer_is_refused_not_dropped() {
+    let home = scratch("stale");
+    let (mut sessions, id, task) = asked(&home, "Which way?", &["Left"]);
+    // The task asks something else before the owner answers the first question.
+    let next = Ask::new("ask-2", "Which colour?", vec![], "s-asker", 3).unwrap();
+    Ledger::open(&home)
+        .change_task_with_wakes(&task, |t, _| {
+            t.set_ask(next.clone())?;
+            Ok(true)
+        })
+        .unwrap();
+    let words = Answer::ChooseWith {
+        index: 1,
+        text: "Go left".into(),
+    };
+    let reply = answer_item_ask(&mut sessions, &id, &words);
+    assert_eq!(reply.err().as_deref(), Some("this question is no longer open"));
+    // The new question stays open and nothing was sent as its answer.
+    let (open, lines) = answered(&home, &task);
+    assert!(open);
+    assert!(!lines.iter().any(|l| l.contains("Go left")), "{lines:?}");
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
+fn ask_text_drops_control_characters() {
+    let ask = Ask::new(
+        "a1",
+        "Ship\u{1b}[2J now\u{0}?\nReally?",
+        vec!["Y\u{1b}es\u{0}".into()],
+        "s1",
+        1,
+    )
+    .unwrap();
+    assert_eq!(ask.text, "Ship[2J now?\nReally?");
+    assert_eq!(ask.options, ["Yes"]);
+    // A task's ask set directly is cleaned the same way.
+    let home = scratch("control");
+    let ledger = Ledger::open(&home);
+    let (task, _) = ledger.make(&home, None, "Pick", &[], false, 1).unwrap();
+    let raw = Ask {
+        id: "a2".into(),
+        text: "Go\u{1b}\u{0}\u{E0041} on?".into(),
+        options: vec![],
+        by: "s1".into(),
+        at: 1,
+    };
+    let task = ledger
+        .change_task_with_wakes(&task.id, |t, _| {
+            t.set_ask(raw.clone())?;
+            Ok(true)
+        })
+        .unwrap();
+    assert_eq!(task.ask.unwrap().text, "Go on?");
+    let _ = std::fs::remove_dir_all(home);
+}

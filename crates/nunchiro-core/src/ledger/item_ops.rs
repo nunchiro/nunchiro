@@ -1178,10 +1178,12 @@ pub(crate) fn answer_item_ask(
         .into_iter()
         .find(|t| t.id == task)
         .and_then(|t| lead_seat(sessions, &t));
+    let mut still_open = false;
     let updated = ledger.change_task_with_wakes(&task, |t, owed| {
         if let Some(open) = &t.ask
             && open.id == ask_id
         {
+            still_open = true;
             let open = t.ask.take().unwrap();
             if open.id.starts_with("breaker-") {
                 super::breaker::reset(t);
@@ -1203,8 +1205,13 @@ pub(crate) fn answer_item_ask(
         }
         Ok(false)
     })?;
+    // Answered or not, the card of a question that is no longer open goes; the owner is told, so the words they typed
+    // are not dropped without a word.
     sessions.queue.answer_owner(|i| i.id == decision_id)?;
     crate::events::tasks(&updated.place);
+    if !still_open {
+        return Err("this question is no longer open".into());
+    }
     Ok(Some(crate::api::Reply::Ack))
 }
 

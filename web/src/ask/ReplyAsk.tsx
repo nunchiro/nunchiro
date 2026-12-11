@@ -60,9 +60,11 @@ export function ReplyAsk({ t, v, send }: { t: T; v: AskView; send: SendReply }) 
   );
 }
 
-/** The replies the session in front was asked to give (an item question it raised), in its conversation. */
+/** The replies the session in front was asked to give (an item question it raised), in its conversation. A session's
+ *  own prompt (an agent's question with a free-text row) also takes words, but the composer's docked card answers it
+ *  with the guards of `plan()`; showing it here too would offer a second, unguarded answer surface. */
 export function ReplyAsks({ t, session, boot }: { t: T; session: Session; boot: Boot }) {
-  const asks = useAsks().filter((v) => takesWords(v) && v.who.session === session.id);
+  const asks = useAsks().filter((v) => takesWords(v) && v.who.session === session.id && !session.pending.some((d) => d.id === v.id));
   if (!asks.length) return null;
   return (
     <div className="cin reply-asks">

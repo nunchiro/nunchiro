@@ -466,3 +466,107 @@ fn command_state_ends_at_next_prompt() {
     assert!(q.attention("s").working, "the prompt's turn runs on");
     fs::remove_dir_all(home).ok();
 }
+
+#[test]
+fn skill_prompt_record_with_real_times_survives_compaction() {
+    let (home, mut q) = open("skill-times");
+    let t = 1_796_083_200_000; // 2026-12-01T00:00:00Z
+    let skill = json!({"type":"user","uuid":"k1","timestamp":"2026-12-01T00:00:00.000Z","message":{"role":"user",
+        "content":"<command-message>x is running…</command-message>\n<command-name>/x</command-name>"}});
+    let body = json!({"type":"user","uuid":"k2","isMeta":true,"timestamp":"2026-12-01T00:00:00.001Z",
+        "message":{"role":"user","content":[{"type":"text","text":"Do the skill"}]}});
+    let boundary = json!({"type":"system","subtype":"compact_boundary","timestamp":"2026-12-01T00:00:05.000Z",
+        "content":"Conversation compacted"});
+    read(&mut q, &[skill, body], t + 500);
+    read(&mut q, &[boundary], t + 6000);
+    let a = q.attention("s");
+    assert_eq!(
+        (a.completion_seq, a.working),
+        (0, true),
+        "the skill's model turn runs on"
+    );
+    fs::remove_dir_all(home).ok();
+}
+
+#[test]
+fn assistant_record_after_start_clears_command_state() {
+    let (home, mut q) = open("skill-assistant");
+    let t = 1_796_083_200_000; // 2026-12-01T00:00:00Z
+    q.observe(
+        "s",
+        "UserPromptSubmit",
+        &json!({"prompt":"/x"}),
+        "hook",
+        t + 50,
+    )
+    .unwrap();
+    let reply = json!({"type":"assistant","uuid":"a1","timestamp":"2026-12-01T00:00:00.200Z",
+        "message":{"role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Working"}]}});
+    let boundary = json!({"type":"system","subtype":"compact_boundary","timestamp":"2026-12-01T00:00:05.000Z",
+        "content":"Conversation compacted"});
+    read(&mut q, &[reply], t + 500);
+    read(&mut q, &[boundary], t + 6000);
+    let a = q.attention("s");
+    assert_eq!(
+        (a.completion_seq, a.working),
+        (0, true),
+        "assistant reply after start marks a model turn"
+    );
+    fs::remove_dir_all(home).ok();
+    // An older assistant record written before the command started does not clear the command state.
+    let (home, mut q) = open("cmd-old-assistant");
+    q.observe(
+        "s",
+        "UserPromptSubmit",
+        &json!({"prompt":"/clear"}),
+        "hook",
+        t + 5000,
+    )
+    .unwrap();
+    let old_reply = json!({"type":"assistant","uuid":"a0","timestamp":"2026-12-01T00:00:01.000Z",
+        "message":{"role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Earlier"}]}});
+    read(&mut q, &[old_reply], t + 5100);
+    read(
+        &mut q,
+        &[command_reply(
+            "<local-command-stdout></local-command-stdout>",
+        )],
+        t + 5200,
+    );
+    let a = q.attention("s");
+    assert_eq!(
+        (a.completion_seq, a.working),
+        (1, false),
+        "stale assistant record leaves command state intact"
+    );
+    fs::remove_dir_all(home).ok();
+}
+
+#[test]
+fn path_prompt_does_not_start_command_state() {
+    let (home, mut q) = open("path-prompt");
+    q.observe(
+        "s",
+        "UserPromptSubmit",
+        &json!({"prompt":"/tmp/a.txt explain"}),
+        "hook",
+        10_000,
+    )
+    .unwrap();
+    let boundary =
+        json!({"type":"system","subtype":"compact_boundary","content":"Conversation compacted"});
+    read(&mut q, &[boundary], 15_000);
+    q.tick(
+        15_000 + commands::COMMAND_DEADLINE_MS * 2,
+        u64::MAX,
+        &live(),
+    )
+    .unwrap();
+    let a = q.attention("s");
+    assert_eq!(
+        (a.completion_seq, a.working),
+        (0, true),
+        "a file path prompt is a model turn, not a slash command"
+    );
+    fs::remove_dir_all(home).ok();
+}

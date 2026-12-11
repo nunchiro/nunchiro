@@ -1219,14 +1219,11 @@ impl Queue {
                 s.items
                     .retain(|i| i.scope != "main" && !i.scope.starts_with(ASYNC_SCOPE));
             }
-            "CommandSubmit" => commands::submitted(s, now),
+            "CommandSubmit" => commands::submitted(s, asked),
+            "Assistant" => commands::replied(s, p),
             // Its local answer ends the command's turn as a Stop does (a finished turn: a send that waited for one goes
             // in); a command that went on to a model turn ends at that turn's Stop.
-            "CommandDone" => {
-                if s.local_command {
-                    Self::finish(s);
-                }
-            }
+            "CommandDone" if s.local_command => Self::finish(s),
             "Answered" => s.items.retain(|i| !i.scope.starts_with(ASYNC_SCOPE)),
             // Ticket 1054: a Stop from inside a subagent (it carries the subagent's agent_id) ends that subagent, not
             // the session's turn; it is handled as SubagentStop below.

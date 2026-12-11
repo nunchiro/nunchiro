@@ -22,7 +22,8 @@
 // SOFTWARE.
 //! Version 1 chat projection; agent transcripts are always read-only.
 use crate::api::AgentKind;
-use crate::transcript_record::Kind as Record;
+use crate::transcript_record::{self as record, Kind as Record};
+pub(crate) use crate::transcript_record::{after_codex_context, codex_injected};
 use serde_json::{Value, json};
 
 /// Ticket 1065: Claude's meta record for a pasted image is only "[Image: source: <path>]" lines; the image block shows it.
@@ -38,6 +39,9 @@ fn image_source_only(text: &str) -> bool {
 /// Ticket 1087: a "!" command the person ran in the agent's box (Claude's bash mode, Codex's shell mode), and its result
 /// as the transcript gives it: Claude writes the command and its output as two user records, Codex as one.
 fn shell_command(text: &str) -> Option<Value> {
+    if record::text_kind(text) != Some(Record::Shell) {
+        return None;
+    }
     let t = text.trim();
     let inner = |s: &str, tag: &str| {
         let (_, rest) = s.split_once(&format!("<{tag}>"))?;
@@ -47,7 +51,7 @@ fn shell_command(text: &str) -> Option<Value> {
     if t.starts_with("<bash-input>") {
         return Some(json!({"kind":"shell","command":inner(t, "bash-input")?}));
     }
-    if t.starts_with("<bash-stdout>") {
+    if t.starts_with("<bash-stdout>") || t.starts_with("<bash-stderr>") {
         let out = [inner(t, "bash-stdout"), inner(t, "bash-stderr")]
             .into_iter()
             .flatten()
@@ -64,77 +68,15 @@ fn shell_command(text: &str) -> Option<Value> {
 
 fn hidden(text: &str) -> bool {
     image_source_only(text)
-        || [
-            "<system-reminder>",
-            "<bash-input>",
-            "<bash-stdout>",
-            "<user_shell_command>",
-            "<local-command-",
-            "<task-notification>",
-        ]
-        .iter()
-        .any(|marker| text.trim_start().starts_with(marker))
+        || matches!(
+            record::text_kind(text),
+            Some(Record::Injected | Record::CommandOutput | Record::Shell)
+        )
 }
 
-/// Blocks Codex wraps whole in one tag (the lists T3 Code's and Orca's rollout readers drop; own code).
-const CODEX_BLOCKS: [&str; 8] = [
-    "environment_context",
-    "user_instructions",
-    "INSTRUCTIONS",
-    "recommended_plugins",
-    "in-app-browser-context",
-    "codex_internal_context",
-    "goal_context",
-    "current_datetime",
-];
-/// Ticket 383: the labels of blocks Codex adds itself; any other label is judged by the block's shape.
-const CODEX_INJECTED_LABELS: [&str; 2] = ["agents_md.", "environments."];
 /// Ticket 383: shown for a turn that finished with no last message and no error message of its own.
 const CODEX_NO_REPLY: &str =
     "Codex ended this turn without a reply. Open the terminal for details.";
-
-/// Ticket 383: block `index` of a Codex `user` record is text Codex added (AGENTS.md, environment context), not the
-/// person's words. 0.162 labels each block; a record without labels is judged by the whole block's shape, so text that
-/// only mentions a marker stays visible.
-pub(crate) fn codex_injected(payload: &Value, index: usize, text: &str) -> bool {
-    match payload["internal_chat_message_metadata_passthrough"]["content_item_kinds"][index]
-        .as_str()
-    {
-        Some(kind) if kind.starts_with("user.") => false,
-        Some(kind) if CODEX_INJECTED_LABELS.iter().any(|l| kind.starts_with(l)) => true,
-        _ => {
-            let t = text.trim();
-            (t.starts_with("# AGENTS.md instructions for ")
-                && t.contains("\n\n<INSTRUCTIONS>")
-                && t.ends_with("</INSTRUCTIONS>"))
-                || CODEX_BLOCKS.iter().any(|name| {
-                    t.strip_prefix('<')
-                        .and_then(|rest| rest.strip_prefix(name))
-                        .is_some_and(|rest| rest.starts_with(['>', ' ']))
-                        && t.ends_with(&format!("</{name}>"))
-                })
-        }
-    }
-}
-
-/// Ticket 378: `text` past the context blocks Codex puts before the person's words in the same block (T3's title preamble).
-pub(crate) fn after_codex_context(text: &str) -> &str {
-    let mut t = text.trim_start();
-    loop {
-        let close = if t.starts_with("# AGENTS.md instructions for ") {
-            Some("</INSTRUCTIONS>".to_string())
-        } else {
-            CODEX_BLOCKS.iter().find_map(|name| {
-                let rest = t.strip_prefix('<')?.strip_prefix(name)?;
-                rest.starts_with(['>', ' ']).then(|| format!("</{name}>"))
-            })
-        };
-        match close.and_then(|c| t.find(&c).map(|i| i + c.len())) {
-            Some(end) => t = t[end..].trim_start(),
-            None => return t,
-        }
-    }
-}
 
 pub fn project(kind: AgentKind, record: &Value) -> Vec<Value> {
     project_record(kind, record)
@@ -202,9 +144,9 @@ fn project_record(kind: AgentKind, record: &Value) -> Vec<Value> {
     // these records go whole: /context's table (ticket 1059; the chat keeps only the command's own row) and a
     // compaction's summary, both written for the model, never the person's message.
     if kind == AgentKind::Claude {
-        match crate::transcript_record::classify(kind, record) {
+        match record::classify(kind, record) {
             Record::CompactSummary => return out,
-            Record::Injected if crate::session_context::context_usage(record).is_some() => {
+            Record::Injected if record::context_usage(record).is_some() => {
                 return out;
             }
             Record::Interrupt => {

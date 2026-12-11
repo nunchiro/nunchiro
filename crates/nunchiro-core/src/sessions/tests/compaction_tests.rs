@@ -103,3 +103,34 @@ fn a_compaction_inside_a_turn_works_until_the_turns_stop() {
     assert!(!after.working, "the turn's Stop ends it");
     assert_eq!(after.completion_seq, before.completion_seq + 1, "once");
 }
+
+#[test]
+fn a_compaction_inside_a_slash_skill_turn_works_until_the_turns_stop() {
+    let mut f = claude_seat("compaction-slash");
+    hook(&mut f, "UserPromptSubmit", json!({"prompt":"/review"}));
+    read_transcript(
+        &mut f,
+        vec![
+            json!({"type":"user","uuid":"k1","message":{"role":"user","content":
+                "<command-message>review is running…</command-message>\n<command-name>/review</command-name>"}}),
+            json!({"type":"assistant","message":{"content":[{"type":"text","text":"Reviewing…"}]}}),
+        ],
+    );
+    let before = f.core.queue.attention(&f.id);
+    assert!(before.working);
+    compacted(&mut f);
+    let during = f.core.queue.attention(&f.id);
+    assert!(during.working, "the slash skill turn is still running");
+    assert_eq!(during.working_since, before.working_since, "the same turn");
+    assert_eq!(during.completion_seq, before.completion_seq);
+    read_transcript(
+        &mut f,
+        vec![
+            json!({"type":"assistant","message":{"content":[{"type":"text","text":"Looks good."}],"stop_reason":"end_turn"}}),
+        ],
+    );
+    hook(&mut f, "Stop", json!({}));
+    let after = f.core.queue.attention(&f.id);
+    assert!(!after.working, "the turn's Stop ends it");
+    assert_eq!(after.completion_seq, before.completion_seq + 1, "once");
+}

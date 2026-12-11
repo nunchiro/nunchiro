@@ -851,3 +851,13 @@ fn compact_summary_is_not_user_chat() {
         );
     }
 }
+
+/// A `<bash-stderr>`-first output record is shell output, never shown as a user chat message.
+#[test]
+fn bash_stderr_projects_as_shell_not_user_message() {
+    let record = json!({"type":"user","uuid":"b1","message":{"role":"user","content":"<bash-stderr>permission denied</bash-stderr>"}});
+    assert_eq!(
+        project(AgentKind::Claude, &record),
+        vec![json!({"kind":"shell","output":"permission denied"})]
+    );
+}

@@ -30,11 +30,75 @@ pub enum Kind {
     Other,
 }
 
+/// Blocks Codex wraps whole in one tag (the lists T3 Code's and Orca's rollout readers drop; own code).
+const CODEX_BLOCKS: [&str; 8] = [
+    "environment_context",
+    "user_instructions",
+    "INSTRUCTIONS",
+    "recommended_plugins",
+    "in-app-browser-context",
+    "codex_internal_context",
+    "goal_context",
+    "current_datetime",
+];
+/// Labels of blocks Codex adds itself; any other label is judged by the block's shape.
+const CODEX_INJECTED_LABELS: [&str; 2] = ["agents_md.", "environments."];
+
 pub fn classify(kind: AgentKind, v: &Value) -> Kind {
     match kind {
         AgentKind::Claude => claude(v),
         AgentKind::Codex => codex(v),
         AgentKind::Shell | AgentKind::Acp => Kind::Other,
+    }
+}
+
+/// Claude's own record of a `/context` answer (`isMeta` user text); the chat and turn tracker skip it too.
+pub(crate) fn context_usage(v: &Value) -> Option<&str> {
+    (v["type"] == "user" && v["isMeta"] == true)
+        .then(|| v["message"]["content"].as_str())??
+        .strip_prefix("## Context Usage")
+}
+
+/// Block `index` of a Codex `user` record is text Codex added (`AGENTS.md`, environment context), not the person's
+/// words. 0.162 labels each block; a record without labels is judged by the whole block's shape, so text that only
+/// mentions a marker stays visible.
+pub(crate) fn codex_injected(payload: &Value, index: usize, text: &str) -> bool {
+    match payload["internal_chat_message_metadata_passthrough"]["content_item_kinds"][index]
+        .as_str()
+    {
+        Some(kind) if kind.starts_with("user.") => false,
+        Some(kind) if CODEX_INJECTED_LABELS.iter().any(|l| kind.starts_with(l)) => true,
+        _ => {
+            let t = text.trim();
+            (t.starts_with("# AGENTS.md instructions for ")
+                && t.contains("\n\n<INSTRUCTIONS>")
+                && t.ends_with("</INSTRUCTIONS>"))
+                || CODEX_BLOCKS.iter().any(|name| {
+                    t.strip_prefix('<')
+                        .and_then(|rest| rest.strip_prefix(name))
+                        .is_some_and(|rest| rest.starts_with(['>', ' ']))
+                        && t.ends_with(&format!("</{name}>"))
+                })
+        }
+    }
+}
+
+/// `text` past the context blocks Codex puts before the person's words in the same block.
+pub(crate) fn after_codex_context(text: &str) -> &str {
+    let mut t = text.trim_start();
+    loop {
+        let close = if t.starts_with("# AGENTS.md instructions for ") {
+            Some("</INSTRUCTIONS>".to_string())
+        } else {
+            CODEX_BLOCKS.iter().find_map(|name| {
+                let rest = t.strip_prefix('<')?.strip_prefix(name)?;
+                rest.starts_with(['>', ' ']).then(|| format!("</{name}>"))
+            })
+        };
+        match close.and_then(|c| t.find(&c).map(|i| i + c.len())) {
+            Some(end) => t = t[end..].trim_start(),
+            None => return t,
+        }
     }
 }
 
@@ -49,24 +113,29 @@ pub fn command_name(kind: AgentKind, v: &Value) -> Option<String> {
         .map(|(name, _)| name.trim().to_string())
 }
 
+/// Text blocks of a Claude user record (its string content, or each string / `text` block in its content array).
+fn claude_texts(v: &Value) -> Vec<&str> {
+    let content = &v["message"]["content"];
+    if let Some(s) = content.as_str() {
+        return vec![s];
+    }
+    content
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|c| c.as_str().or_else(|| c["text"].as_str()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// What a Claude user record says: its string content, or its text blocks joined. A system record's text is its
 /// `content`.
 pub fn claude_text(v: &Value) -> String {
     if v["type"] == "system" {
         return v["content"].as_str().unwrap_or_default().to_string();
     }
-    let content = &v["message"]["content"];
-    content.as_str().map(str::to_string).unwrap_or_else(|| {
-        content
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(|c| c["text"].as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            })
-            .unwrap_or_default()
-    })
+    claude_texts(v).join("\n")
 }
 
 /// A command or a command's answer, by its first tag; the same text in a user record (Claude 2.1.329) or a system
@@ -78,6 +147,41 @@ fn command_kind(text: &str) -> Option<Kind> {
     }
     (t.starts_with("<local-command-stdout>") || t.starts_with("<local-command-stderr>"))
         .then_some(Kind::CommandOutput)
+}
+
+/// The kind a single text block declares by its leading marker, or `None` for plain text.
+pub fn text_kind(text: &str) -> Option<Kind> {
+    let t = text.trim_start();
+    if let Some(kind) = command_kind(t) {
+        return Some(kind);
+    }
+    if [
+        "<bash-input>",
+        "<bash-stdout>",
+        "<bash-stderr>",
+        "<user_shell_command>",
+    ]
+    .iter()
+    .any(|m| t.starts_with(m))
+    {
+        return Some(Kind::Shell);
+    }
+    // `<local-command-caveat>` is the note Claude writes before a command's records.
+    if [
+        "<system-reminder>",
+        "<task-notification>",
+        "<local-command-",
+    ]
+    .iter()
+    .any(|m| t.starts_with(m))
+    {
+        return Some(Kind::Injected);
+    }
+    // Claude's own record of an interrupt ends the turn; it is not a new prompt.
+    if t.starts_with("[Request interrupted by user") {
+        return Some(Kind::Interrupt);
+    }
+    None
 }
 
 fn claude(v: &Value) -> Kind {
@@ -99,39 +203,26 @@ fn claude_user(v: &Value) -> Kind {
     if v["isCompactSummary"] == true {
         return Kind::CompactSummary;
     }
-    // Ticket 1059: the /context table is a hidden note of a local command.
-    if crate::session_context::context_usage(v).is_some() {
+    if context_usage(v).is_some() {
         return Kind::Injected;
     }
-    let text = claude_text(v);
-    let t = text.trim_start();
-    if let Some(kind) = command_kind(t) {
+    let texts = claude_texts(v);
+    let kinds: Vec<Option<Kind>> = texts.iter().map(|t| text_kind(t)).collect();
+    if let Some(kind) = kinds.iter().flatten().copied().find(|k| {
+        matches!(
+            k,
+            Kind::Command | Kind::CommandOutput | Kind::Shell | Kind::Interrupt
+        )
+    }) {
         return kind;
-    }
-    if ["<bash-input>", "<bash-stdout>", "<bash-stderr>"]
-        .iter()
-        .any(|m| t.starts_with(m))
-    {
-        return Kind::Shell;
-    }
-    // `<local-command-caveat>` is the note Claude writes before a command's records.
-    if [
-        "<system-reminder>",
-        "<task-notification>",
-        "<local-command-",
-    ]
-    .iter()
-    .any(|m| t.starts_with(m))
-    {
-        return Kind::Injected;
-    }
-    // Look 11-17 N0: Claude's own record of an interrupt ends the turn; it is not a new prompt.
-    if t.starts_with("[Request interrupted by user") {
-        return Kind::Interrupt;
     }
     let content = v["message"]["content"].as_array();
     if content.is_some_and(|a| a.iter().any(|c| c["type"] == "tool_result")) {
         return Kind::ToolResult;
+    }
+    let has_image = content.is_some_and(|a| a.iter().any(|c| c["type"] == "image"));
+    if !has_image && !kinds.is_empty() && kinds.iter().all(|k| *k == Some(Kind::Injected)) {
+        return Kind::Injected;
     }
     Kind::Prompt
 }
@@ -151,7 +242,7 @@ fn codex(v: &Value) -> Kind {
     }
 }
 
-/// Ticket 383: a Codex user message whose every text block Codex added itself is injected; a "!" command is a shell.
+/// A Codex user message whose every text block Codex added itself is injected; a "!" command is a shell.
 fn codex_user(p: &Value) -> Kind {
     let texts: Vec<(usize, &str)> = p["content"]
         .as_array()
@@ -162,17 +253,10 @@ fn codex_user(p: &Value) -> Kind {
                 .collect()
         })
         .unwrap_or_default();
-    if texts
-        .iter()
-        .any(|(_, t)| t.trim_start().starts_with("<user_shell_command>"))
-    {
+    if texts.iter().any(|(_, t)| text_kind(t) == Some(Kind::Shell)) {
         return Kind::Shell;
     }
-    if !texts.is_empty()
-        && texts
-            .iter()
-            .all(|(i, t)| crate::chat::codex_injected(p, *i, t))
-    {
+    if !texts.is_empty() && texts.iter().all(|(i, t)| codex_injected(p, *i, t)) {
         return Kind::Injected;
     }
     Kind::Prompt

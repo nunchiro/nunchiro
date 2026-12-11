@@ -4,13 +4,13 @@ use crate::accounts::Agent;
 use serde_json::json;
 
 fn user(content: Value) -> Value {
-    json!({"type":"user","uuid":"u1","message":{"role":"user","content":content}})
+    json!({"type":"user","uuid":"u1","timestamp":"2026-12-01T00:00:00.000Z","message":{"role":"user","content":content}})
 }
 fn system(subtype: &str, content: &str) -> Value {
-    json!({"type":"system","subtype":subtype,"uuid":"s1","content":content})
+    json!({"type":"system","subtype":subtype,"uuid":"s1","timestamp":"2026-12-01T00:00:00.000Z","content":content})
 }
 fn codex(kind: &str, payload: Value) -> Value {
-    json!({"type":kind,"payload":payload})
+    json!({"type":kind,"timestamp":"2026-12-01T00:00:00.000Z","payload":payload})
 }
 fn codex_user(text: &str) -> Value {
     codex(
@@ -29,6 +29,22 @@ fn table() -> Vec<(AgentKind, Value, Kind)> {
             Claude,
             user(json!([{"type":"text","text":"hello"}])),
             Kind::Prompt,
+        ),
+        (
+            Claude,
+            user(json!([
+                {"type":"text","text":"<system-reminder>x</system-reminder>"},
+                {"type":"text","text":"my prompt"}
+            ])),
+            Kind::Prompt,
+        ),
+        (
+            Claude,
+            user(json!([
+                {"type":"text","text":"<system-reminder>x</system-reminder>"},
+                {"type":"text","text":"<local-command-caveat>y</local-command-caveat>"}
+            ])),
+            Kind::Injected,
         ),
         (
             Claude,
@@ -113,6 +129,11 @@ fn table() -> Vec<(AgentKind, Value, Kind)> {
         ),
         (
             Claude,
+            user(json!("<bash-stderr>err</bash-stderr>")),
+            Kind::Shell,
+        ),
+        (
+            Claude,
             user(json!("[Request interrupted by user]")),
             Kind::Interrupt,
         ),
@@ -125,6 +146,14 @@ fn table() -> Vec<(AgentKind, Value, Kind)> {
         (
             Claude,
             user(json!([{"type":"tool_result","tool_use_id":"t1","content":"x"}])),
+            Kind::ToolResult,
+        ),
+        (
+            Claude,
+            user(json!([
+                {"type":"text","text":"<system-reminder>x</system-reminder>"},
+                {"type":"tool_result","tool_use_id":"t1","content":"x"}
+            ])),
             Kind::ToolResult,
         ),
         (Codex, codex_user("hello"), Kind::Prompt),

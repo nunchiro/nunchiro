@@ -594,12 +594,6 @@ fn model(bytes: &[u8], codex: bool) -> Option<Seen> {
         .then(|| (m.to_string(), effort.map(str::to_string)))
     })
 }
-/// Ticket 1059: Claude's own record of a /context answer (`isMeta` user text); the chat and the turn tracker skip it too.
-pub(crate) fn context_usage(v: &Value) -> Option<&str> {
-    (v["type"] == "user" && v["isMeta"] == true)
-        .then(|| v["message"]["content"].as_str())??
-        .strip_prefix("## Context Usage")
-}
 /// Ticket 1059: a compaction, or a /clear, /new or /compact in either record form (Claude 2.1.329 wrote a command line as
 /// user text; today's Claude writes a system `local_command` record).
 pub(crate) fn resets_breakdown(v: &Value) -> bool {
@@ -619,7 +613,7 @@ fn breakdown(bytes: &[u8]) -> Option<Breakdown> {
         if resets_breakdown(&v) {
             return None;
         }
-        let Some(text) = context_usage(&v) else {
+        let Some(text) = crate::transcript_record::context_usage(&v) else {
             continue;
         };
         let Some(at) = v["timestamp"]

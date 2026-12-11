@@ -25,121 +25,133 @@ pub fn events(kind: AgentKind, v: &Value) -> Vec<(String, Value)> {
     out
 }
 fn events_of(kind: AgentKind, v: &Value) -> Vec<(String, Value)> {
-    let mut out = vec![];
     match kind {
-        AgentKind::Claude => {
-            let message = &v["message"];
-            // Ticket 1094: a background task that ends while a turn runs is told to Claude as a queued command (an
-            // attachment record), not as a user record. Missed, the task stayed counted, the turn's Stop was held for
-            // it, and the session read as working for the rest of the night.
-            if v["type"] == "attachment" && v["attachment"]["type"] == "queued_command" {
-                if let Some(id) = task_done(v["attachment"]["prompt"].as_str().unwrap_or("")) {
-                    out.push(("TaskCompleted".into(), json!({"task_id":id})));
-                }
-                return out;
-            }
-            let event = |name: &str| vec![(name.to_string(), json!({}))];
-            match record::classify(kind, v) {
-                Record::Injected => {
-                    if let Some(id) = task_done(&record::claude_text(v)) {
-                        out.push(("TaskCompleted".into(), json!({"task_id":id})));
-                    }
-                    return out;
-                }
-                // A compaction's summary (Claude Code also compacts a session at its prompt, and no Stop follows) and
-                // a "!" command and its output start no turn.
-                Record::CompactSummary | Record::Shell => return out,
-                // W35 look v23 S2-1: a slash command's own records, in a user record (Claude 2.1.329) or a system
-                // `local_command` record; a skill's first line can be its `<command-message>`.
-                Record::Command => return event("CommandSubmit"),
-                // A command's answer, or the compaction /compact asked for, ends the command state.
-                Record::CommandOutput | Record::Boundary => return event("CommandDone"),
-                // Claude's own record of an interrupt ends the turn; it is not a new prompt (look 11-17 N0).
-                Record::Interrupt => return event("Interrupted"),
-                Record::TurnEnd => return event("Stop"),
-                class @ (Record::Prompt | Record::ToolResult) => {
-                    if let Some(id) =
-                        v["toolUseResult"]["backgroundTaskId"].as_str().or_else(|| {
-                            v["toolUseResult"]["agentId"]
-                                .as_str()
-                                .filter(|_| v["toolUseResult"]["isAsync"] == true)
-                        })
-                    {
-                        out.push(("BackgroundStarted".into(), json!({"task_id":id})));
-                    }
-                    let name = if class == Record::ToolResult {
-                        "ToolResult"
-                    } else {
-                        "UserPromptSubmit"
-                    };
-                    out.push((name.into(), json!({"prompt_id":v["uuid"]})));
-                }
-                Record::Other => {}
-            }
-            if let Some(content) = message["content"].as_array() {
-                for c in content {
-                    if c["type"] == "tool_use" && c["name"] == "AskUserQuestion" {
-                        out.push((
-                            "Question".into(),
-                            json!({"tool_name":c["name"],"tool_input":c["input"]}),
-                        ));
-                    }
-                }
-            }
-            // Ticket 1056: Code Mode writes each shell call a script makes as a virtual record with stop_reason
-            // "stop_sequence" in the middle of the turn. Read as a Stop, it ended the turn early; the real Stop then
-            // counted nothing, and the send queue waited for a finished turn for ever.
-            if v["isVirtual"] != true
-                && ["end_turn", "max_tokens", "stop_sequence", "refusal"]
-                    .iter()
-                    .any(|r| message["stop_reason"] == *r)
-            {
-                out.push(("Stop".into(), json!({})));
-            }
+        AgentKind::Claude => claude_events(v),
+        AgentKind::Codex => codex_events(v),
+        AgentKind::Shell | AgentKind::Acp => vec![], // V2-4a: an ACP chat comes from `session/update`
+    }
+}
+
+fn claude_events(v: &Value) -> Vec<(String, Value)> {
+    let mut out = vec![];
+    let message = &v["message"];
+    // Ticket 1094: a background task that ends while a turn runs is told to Claude as a queued command (an
+    // attachment record), not as a user record. Missed, the task stayed counted, the turn's Stop was held for
+    // it, and the session read as working for the rest of the night.
+    if v["type"] == "attachment" && v["attachment"]["type"] == "queued_command" {
+        if let Some(id) = task_done(v["attachment"]["prompt"].as_str().unwrap_or("")) {
+            out.push(("TaskCompleted".into(), json!({"task_id":id})));
         }
-        AgentKind::Codex => {
-            let p = &v["payload"];
-            let event = match record::classify(kind, v) {
-                Record::TurnEnd => Some("Stop"),
-                Record::Interrupt => Some("Interrupted"),
-                Record::Boundary => Some("CommandDone"),
-                _ => (v["type"] == "event_msg" && p["type"] == "task_started")
-                    .then_some("UserPromptSubmit"),
-            };
-            if let Some(event) = event {
-                out.push((event.into(), json!({"turn_id":p["turn_id"]})));
+        return out;
+    }
+    let event = |name: &str| vec![(name.to_string(), json!({}))];
+    match record::classify(AgentKind::Claude, v) {
+        Record::Injected => {
+            if let Some(id) = task_done(&record::claude_text(v)) {
+                out.push(("TaskCompleted".into(), json!({"task_id":id})));
             }
-            if v["type"] == "response_item"
-                && p["type"] == "function_call"
-                && (p["name"] == "request_user_input" || p["name"] == "request_user_input_async")
-            {
-                let input = p["arguments"]
+            return out;
+        }
+        // A compaction's summary (Claude Code also compacts a session at its prompt, and no Stop follows) and
+        // a "!" command and its output start no turn.
+        Record::CompactSummary | Record::Shell => return out,
+        // A slash command's own records, in a user record (Claude 2.1.329) or a system `local_command` record;
+        // a skill's first line can be its `<command-message>`.
+        Record::Command => return event("CommandSubmit"),
+        // A command's answer, or the compaction /compact asked for, ends the command state.
+        Record::CommandOutput | Record::Boundary => return event("CommandDone"),
+        // Claude's own record of an interrupt ends the turn; it is not a new prompt.
+        Record::Interrupt => return event("Interrupted"),
+        Record::TurnEnd => return event("Stop"),
+        class @ (Record::Prompt | Record::ToolResult) => {
+            if let Some(id) = v["toolUseResult"]["backgroundTaskId"].as_str().or_else(|| {
+                v["toolUseResult"]["agentId"]
                     .as_str()
-                    .and_then(|s| serde_json::from_str::<Value>(s).ok())
-                    .unwrap_or(Value::Null);
+                    .filter(|_| v["toolUseResult"]["isAsync"] == true)
+            }) {
+                out.push(("BackgroundStarted".into(), json!({"task_id":id})));
+            }
+            let name = if class == Record::ToolResult {
+                "ToolResult"
+            } else {
+                "UserPromptSubmit"
+            };
+            out.push((name.into(), json!({"prompt_id":v["uuid"]})));
+        }
+        Record::Other => {}
+    }
+    if let Some(content) = message["content"].as_array() {
+        for c in content {
+            if c["type"] == "tool_use" && c["name"] == "AskUserQuestion" {
                 out.push((
                     "Question".into(),
-                    json!({"tool_name":p["name"],"tool_input":input,"tool_use_id":p["call_id"]}),
+                    json!({"tool_name":c["name"],"tool_input":c["input"]}),
                 ));
-            }
-            if v["type"] == "response_item" && p["type"] == "function_call_output" {
-                // Ticket 691: only an accepted `request_user_input_async` leaves its question open.
-                let output = p["output"]
-                    .as_str()
-                    .or_else(|| p["output"]["content"].as_str());
-                let open = output.and_then(|o| serde_json::from_str::<Value>(o).ok())
-                    == Some(json!({"accepted": true}));
-                out.push((
-                    "ToolResult".into(),
-                    json!({"tool_use_id":p["call_id"],"open":open}),
-                ));
-            }
-            // Ticket 691: the answer to `request_user_input_async` arrives as a user message, maybe mid-turn.
-            if record::classify(kind, v) == Record::Prompt {
-                out.push(("Answered".into(), json!({})));
             }
         }
-        AgentKind::Shell | AgentKind::Acp => {} // V2-4a: an ACP chat comes from `session/update`
+    }
+    if v["type"] == "assistant"
+        && v["isSidechain"] != true
+        && v["isVirtual"] != true
+        && message["model"] != "<synthetic>"
+    {
+        out.push(("Assistant".into(), json!({})));
+    }
+    // Ticket 1056: Code Mode writes each shell call a script makes as a virtual record with stop_reason
+    // "stop_sequence" in the middle of the turn. Read as a Stop, it ended the turn early; the real Stop then
+    // counted nothing, and the send queue waited for a finished turn for ever.
+    if v["isVirtual"] != true
+        && ["end_turn", "max_tokens", "stop_sequence", "refusal"]
+            .iter()
+            .any(|r| message["stop_reason"] == *r)
+    {
+        out.push(("Stop".into(), json!({})));
+    }
+    out
+}
+
+fn codex_events(v: &Value) -> Vec<(String, Value)> {
+    let mut out = vec![];
+    let p = &v["payload"];
+    let event = match record::classify(AgentKind::Codex, v) {
+        Record::TurnEnd => Some("Stop"),
+        Record::Interrupt => Some("Interrupted"),
+        Record::Boundary => Some("CommandDone"),
+        _ => {
+            (v["type"] == "event_msg" && p["type"] == "task_started").then_some("UserPromptSubmit")
+        }
+    };
+    if let Some(event) = event {
+        out.push((event.into(), json!({"turn_id":p["turn_id"]})));
+    }
+    if v["type"] == "response_item"
+        && p["type"] == "function_call"
+        && (p["name"] == "request_user_input" || p["name"] == "request_user_input_async")
+    {
+        let input = p["arguments"]
+            .as_str()
+            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+            .unwrap_or(Value::Null);
+        out.push((
+            "Question".into(),
+            json!({"tool_name":p["name"],"tool_input":input,"tool_use_id":p["call_id"]}),
+        ));
+    }
+    if v["type"] == "response_item" && p["type"] == "function_call_output" {
+        // Ticket 691: only an accepted `request_user_input_async` leaves its question open.
+        let output = p["output"]
+            .as_str()
+            .or_else(|| p["output"]["content"].as_str());
+        let open = output.and_then(|o| serde_json::from_str::<Value>(o).ok())
+            == Some(json!({"accepted": true}));
+        out.push((
+            "ToolResult".into(),
+            json!({"tool_use_id":p["call_id"],"open":open}),
+        ));
+    }
+    // Ticket 691: the answer to `request_user_input_async` arrives as a user message, maybe mid-turn.
+    if record::classify(AgentKind::Codex, v) == Record::Prompt {
+        out.push(("Answered".into(), json!({})));
     }
     out
 }

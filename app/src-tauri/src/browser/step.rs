@@ -28,6 +28,27 @@ pub(super) struct Grant {
     pub(super) lease: Option<String>,
 }
 
+/// Whether the lease covers `host`: the exact host it names (both lower-case punycode), never a subdomain.
+pub(super) fn leased(host: &str, lease: Option<&str>) -> bool {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    !host.is_empty() && lease.is_some_and(|l| l.trim_end_matches('.').eq_ignore_ascii_case(&host))
+}
+
+/// In a bound profile's space an acting verb on `host` runs only under the owner's lease on that exact host.
+pub(super) fn need_lease(
+    profile: Option<&view::ProfileRef>,
+    host: &str,
+    grant: &Grant,
+) -> Result<(), String> {
+    if profile.is_none() || leased(host, grant.lease.as_deref()) {
+        return Ok(());
+    }
+    let host = if host.is_empty() { "<host>" } else { host };
+    Err(format!(
+        "{LEASE_NEEDED} acting on {host} in a bound profile needs the owner's lease on that exact host; nothing ran. Ask for one with `nunchiro browser lease {host} --note \"why\"`, then end your turn: the answer comes as a message"
+    ))
+}
+
 /// In a bound profile's space an acting verb needs the owner's lease on the page's host.
 pub(super) fn lease_gate(
     wv: &tauri::Webview,
@@ -44,66 +65,61 @@ pub(super) fn lease_gate(
         .and_then(|u| tauri::Url::parse(u).ok())
         .and_then(|u| u.host_str().map(String::from))
         .unwrap_or_default();
-    match grant.lease.as_deref() {
-        Some(l) if !host.is_empty() && view::host_matches(&host, l) => Ok(()),
-        _ => Err(format!(
-            "{LEASE_NEEDED} acting on this page of a bound profile needs the owner's lease; nothing ran. Ask with `nunchiro browser lease <host> --note \"why\"` and end your turn"
-        )),
+    need_lease(profile, &host, grant)
+}
+
+/// A GET can confirm an action: going to an address with a query acts, so it needs the lease on its host.
+pub(super) fn lease_for(
+    profile: Option<&view::ProfileRef>,
+    target: &tauri::Url,
+    grant: &Grant,
+) -> Result<(), String> {
+    match target.query() {
+        Some(_) => need_lease(profile, target.host_str().unwrap_or_default(), grant),
+        None => Ok(()),
     }
 }
 
+/// What the checks before a press allow.
+pub(super) enum Go {
+    /// Nothing was pressed: the answer is a Step's evidence or a pay hand-off.
+    Ask(Value),
+    /// Press now: a click at the point read with the check (`None` for a key).
+    Press(Option<(f64, f64)>),
+}
+
 /// Before a click on `index`, or key `key` (Enter and Space only) on the focused element: the lease, then the witness.
+/// The witness reads the click point in the same page call, under `control::gate` with the job's turn, and nothing
+/// moves the page between it and the press (the caller presses next, also under the gate).
 pub(super) fn check(
     app: &AppHandle,
     wv: &tauri::Webview,
-    space: &str,
+    turn: &control::Turn,
     profile: Option<&view::ProfileRef>,
     grant: &Grant,
     index: Option<u32>,
     key: Option<&str>,
-) -> Result<Option<Value>, String> {
+) -> Result<Go, String> {
+    let space = turn.space.as_str();
     lease_gate(wv, space, profile, grant)?;
     if index.is_none() && !matches!(key, Some("\r" | " ")) {
-        return Ok(None);
+        return Ok(Go::Press(None));
     }
-    gate(app, wv, space, index, key, grant.witness.as_deref())
-}
-
-/// What a click on `index`, or key `key` on the focused element, may do now. `Ok(None)`: press it. `Ok(Some(answer))`:
-/// nothing was pressed; the answer is a Step's evidence or a pay hand-off. `Err`: refused (`step_stale`).
-fn gate(
-    app: &AppHandle,
-    wv: &tauri::Webview,
-    space: &str,
-    index: Option<u32>,
-    key: Option<&str>,
-    witness: Option<&str>,
-) -> Result<Option<Value>, String> {
     let request = json!({"op": "witness", "i": index, "key": key});
     let w = match index {
-        Some(_) => on_ref(space, wv, None, request)?,
-        None => js(wv, request)?,
+        Some(_) => on_ref(space, wv, Some(turn), request)?,
+        None => js_in(wv, Some(turn), request)?,
     };
-    let stale = |why: &str| {
-        Err(format!(
-            "{STEP_STALE}: {why} since the owner's yes; nothing was pressed. Take a snapshot; pressing it again asks the owner again"
-        ))
-    };
-    if w["commit"] != true {
-        return match witness {
-            Some(_) => stale("the control no longer commits"),
-            None => Ok(None),
-        };
-    }
-    if w["pay"] == true {
-        give_to_owner(app, space, PAY.into());
-        return Ok(Some(json!({"pay": {"label": w["label"], "url": w["url"]}})));
-    }
-    let state = hash(w["state"].as_str().unwrap_or_default());
-    match witness {
-        Some(h) if h == state => Ok(None),
-        Some(_) => stale("the page changed"),
-        None => {
+    match decide(&w, grant.witness.as_deref()) {
+        Decide::Press(at) => Ok(Go::Press(at)),
+        Decide::Refuse(e) => Err(e),
+        Decide::Pay => {
+            give_to_owner(app, space, PAY.into());
+            Ok(Go::Ask(
+                json!({"pay": {"label": w["label"], "url": w["url"]}}),
+            ))
+        }
+        Decide::Step(state) => {
             let png = shot::crop(wv, rect(&w["rect"]))?;
             if png.len() > SHOT_MAX {
                 return Err(
@@ -113,11 +129,52 @@ fn gate(
             }
             use base64::Engine;
             let png = base64::engine::general_purpose::STANDARD.encode(png);
-            Ok(Some(
+            Ok(Go::Ask(
                 json!({"step": {"label": w["label"], "fields": w["fields"], "png": png,
                 "state": state, "url": w["url"]}}),
             ))
         }
+    }
+}
+
+/// What the page's witness `w` and the state hash of the owner's yes (`witness`) say to do.
+#[derive(Debug, PartialEq)]
+pub(super) enum Decide {
+    Press(Option<(f64, f64)>),
+    /// The owner pays by hand; nothing is pressed, whatever yes there is.
+    Pay,
+    /// A Step card, with the page's state hash.
+    Step(String),
+    Refuse(String),
+}
+
+pub(super) fn decide(w: &Value, witness: Option<&str>) -> Decide {
+    if let Some(c) = w["covered"].as_str() {
+        let c: String = c.chars().filter(|c| !c.is_control()).take(80).collect();
+        return Decide::Refuse(format!(
+            "covered: the control is under {c} now; nothing was pressed. Take a snapshot"
+        ));
+    }
+    let at = w["x"].as_f64().zip(w["y"].as_f64());
+    let stale = |why: &str| {
+        Decide::Refuse(format!(
+            "{STEP_STALE}: {why} since the owner's yes; nothing was pressed. Take a snapshot; pressing it again asks the owner again"
+        ))
+    };
+    if w["commit"] != true {
+        return match witness {
+            Some(_) => stale("the control no longer commits"),
+            None => Decide::Press(at),
+        };
+    }
+    if w["pay"] == true {
+        return Decide::Pay;
+    }
+    let state = hash(w["state"].as_str().unwrap_or_default());
+    match witness {
+        Some(h) if h == state => Decide::Press(at),
+        Some(_) => stale("the page changed"),
+        None => Decide::Step(state),
     }
 }
 
@@ -149,10 +206,39 @@ pub(super) fn rect(r: &Value) -> mac::Rect {
     }
 }
 
-/// The owner took control of `space`'s page: the core ends its lease now (`browser_taken`), off this thread.
+/// How often, and how far apart, the app tells the core that the owner took a page before it gives up.
+const TAKEN_TRIES: u32 = 20;
+const TAKEN_PAUSE: Duration = Duration::from_millis(250);
+
+/// Calls `send` until the core answers Ok, at most `tries` times `pause` apart; whether it did.
+pub(super) fn until_ack(
+    tries: u32,
+    pause: Duration,
+    mut send: impl FnMut() -> Option<Value>,
+) -> bool {
+    for n in 0..tries {
+        if send().is_some_and(|r| r.get("Ok").is_some()) {
+            return true;
+        }
+        if n + 1 < tries {
+            thread::sleep(pause);
+        }
+    }
+    false
+}
+
+/// The core ends `space`'s lease and any yes not yet spent (`browser_taken`), retried until it acknowledges; whether
+/// it did. Hand back waits for this, so a lost note never leaves a lease alive after the owner had the page.
+pub(in crate::browser) fn end_lease(space: &str) -> bool {
+    until_ack(TAKEN_TRIES, TAKEN_PAUSE, || {
+        core(json!({"op": "browser_taken", "space": space}))
+    })
+}
+
+/// The owner took control of `space`'s page: the core ends its lease now, off this thread.
 pub(in crate::browser) fn taken(space: &str) {
     let space = space.to_string();
-    thread::spawn(move || core(json!({"op": "browser_taken", "space": space})));
+    thread::spawn(move || end_lease(&space));
 }
 
 /// The owner has the browser until pressing Hand back; the chip shows the reason. The `handoff` verb, a sign-in, a

@@ -416,6 +416,7 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
           )}
           {owner.filter((d) => d.owner?.type === 'design').map((d) => (
             <div key={d.id} className="deccard hosted" data-design-card>
+              <AfterReading d={d} t={t} />
               <DesignAsk d={d} t={t} />
             </div>
           ))}

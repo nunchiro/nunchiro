@@ -45,7 +45,7 @@ use binding::{
 };
 use settle::*;
 use step::sign_in;
-pub(super) use step::{give_to_owner, taken};
+pub(super) use step::{end_lease, give_to_owner, taken};
 pub(super) use store::*;
 use workers::*;
 
@@ -793,10 +793,14 @@ fn handle(
     control::gate(turn)?;
     moved_gate(space, &verb)?;
     match verb {
-        Verb::Open { url } => open(app, turn, &url, job_profile),
+        Verb::Open { url } => {
+            step::lease_for(job_profile, &view::normalize(&url)?, grant)?;
+            open(app, turn, &url, job_profile)
+        }
         Verb::Goto { url } => {
             let target = view::normalize(&url)?;
             check_url_for_verb(space, job_profile, &target)?;
+            step::lease_for(job_profile, &target, grant)?;
             let Ok(wv) = current(app, space) else {
                 return open(app, turn, &url, job_profile);
             };
@@ -824,26 +828,7 @@ fn handle(
             current_allowed(app, space, job_profile)?;
             shot::verb(app, space, full)
         }
-        Verb::Click { index } => {
-            let wv = current_allowed(app, space, job_profile)?;
-            let p = point(space, &wv, index)?;
-            if !p.3
-                && let Some(handed) = sign_in(app, &wv, space, Some(index), false)?
-            {
-                return Ok(handed);
-            }
-            if let Some(a) = step::check(app, &wv, space, job_profile, grant, Some(index), None)? {
-                return Ok(a);
-            }
-            let before = key(&wv, true);
-            let late = unknown(native(&wv, Some(turn), move |n| n.click(p.0, p.1)))?;
-            let failed = settle(&wv, before, false);
-            done(
-                turn,
-                &wv,
-                loaded(format!("clicked [{index}] {}", p.2), late.or(failed)),
-            )
-        }
+        Verb::Click { index } => click(app, turn, job_profile, grant, index),
         Verb::Fill { index, text } => {
             let wv = current_allowed(app, space, job_profile)?;
             let p = point(space, &wv, index)?;
@@ -910,10 +895,12 @@ fn handle(
             {
                 return Ok(handed);
             }
-            if let Some(a) = step::check(app, &wv, space, job_profile, grant, None, Some(k.0))? {
+            let before = key(&wv, true);
+            if let step::Go::Ask(a) =
+                step::check(app, &wv, turn, job_profile, grant, None, Some(k.0))?
+            {
                 return Ok(a);
             }
-            let before = key(&wv, true);
             let late = unknown(native(&wv, Some(turn), move |n| n.key(k)))?;
             let failed = settle(&wv, before, false);
             done(
@@ -957,6 +944,36 @@ fn handle(
             Ok(json!({"done": format!("the owner has the browser for: {reason}")}))
         }
     }
+}
+
+fn click(
+    app: &AppHandle,
+    turn: &control::Turn,
+    job_profile: Option<&view::ProfileRef>,
+    grant: &step::Grant,
+    index: u32,
+) -> Result<Value, String> {
+    let space = turn.space.as_str();
+    let wv = current_allowed(app, space, job_profile)?;
+    let p = point(space, &wv, index)?;
+    if !p.3
+        && let Some(handed) = sign_in(app, &wv, space, Some(index), false)?
+    {
+        return Ok(handed);
+    }
+    let before = key(&wv, true);
+    // The point is read with the witness, in one page call; nothing runs between it and the press.
+    let at = match step::check(app, &wv, turn, job_profile, grant, Some(index), None)? {
+        step::Go::Ask(a) => return Ok(a),
+        step::Go::Press(at) => at.unwrap_or((p.0, p.1)),
+    };
+    let late = unknown(native(&wv, Some(turn), move |n| n.click(at.0, at.1)))?;
+    let failed = settle(&wv, before, false);
+    done(
+        turn,
+        &wv,
+        loaded(format!("clicked [{index}] {}", p.2), late.or(failed)),
+    )
 }
 
 /// The space's tabs with their titles and addresses, the current one marked.

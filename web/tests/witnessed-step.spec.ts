@@ -15,7 +15,7 @@ const op = (page: Page, request: object) =>
 /** The witness of a click on the row whose label holds `word`, or of `key` on the focused element. */
 async function witness(page: Page, word: string | null, key?: string) {
   const snapshot = await op(page, { op: 'snapshot' });
-  const i = word === null ? null : snapshot.rows.find((r: { label: string }) => r.label.includes(word)).i;
+  const i = word === null ? null : snapshot.rows.find((r: { label: string }) => r.label.includes(word))?.i;
   return op(page, { op: 'witness', i, key, doc: snapshot.doc });
 }
 
@@ -34,7 +34,7 @@ test('witness_commit_words_make_a_step_and_other_controls_run', async ({ page })
   expect(JSON.stringify(send)).not.toContain('Secret');
   expect(send.rect.w).toBeGreaterThan(0);
   expect((await witness(page, 'Show more')).commit).toBe(false);
-  expect((await witness(page, 'Order history')).commit).toBe(false); // a link moves, it does not commit
+  expect((await witness(page, 'Order history')).pay).toBe(true); // a link with a pay word is Pay: when in doubt, Pay
   await page.getByLabel('Query').focus();
   expect((await witness(page, null, '\r')).commit).toBe(false); // Enter in a search form
   await page.getByLabel('To').focus();
@@ -50,7 +50,7 @@ test('witness_state_changes_with_the_page', async ({ page }) => {
 });
 
 test('witness_money_is_pay_and_fails_closed_on_payment_fields', async ({ page }) => {
-  await page.setContent(`<button>Buy now</button><button>Send $50</button><button>Post</button>`);
+  await page.setContent(`<button>Buy now</button><button>Send $50</button><div><button>Post</button></div>`);
   expect(await witness(page, 'Buy now')).toMatchObject({ commit: true, pay: true });
   expect(await witness(page, 'Send $50')).toMatchObject({ commit: true, pay: true });
   expect(await witness(page, 'Post')).toMatchObject({ commit: true, pay: false });
@@ -67,19 +67,112 @@ test('witness_money_is_pay_and_fails_closed_on_payment_fields', async ({ page })
   expect(await witness(page, 'Confirm')).toMatchObject({ commit: true, pay: true });
 });
 
+// The money signals are read first and apart from the words: on a page with any of them every activatable control, and
+// Enter, is Pay; pay words match as stems; links, role=link, onclick and tabindex controls count; payment fields are
+// found by autocomplete token, name, id or a card number's checksum, and never listed.
+test('witness_pay_fails_closed_on_every_money_signal', async ({ page }) => {
+  const pay = async (html: string, word: string | null, key?: string) => {
+    await page.setContent(html);
+    return witness(page, word, key);
+  };
+  // Continue outside a card form, on a page with a billing card field.
+  expect(await pay(`<form><input aria-label=Number autocomplete="billing cc-number"></form><button>Continue</button>`, 'Continue')).toMatchObject({ commit: true, pay: true });
+  expect(await pay(`<form><input aria-label=Number name=cardnumber></form><button>Continue</button>`, 'Continue')).toMatchObject({ commit: true, pay: true });
+  // Stems, not exact words.
+  expect(await pay(`<button>Confirm payment</button>`, 'Confirm payment')).toMatchObject({ commit: true, pay: true });
+  expect(await pay(`<button>Confirm booking</button>`, 'Confirm booking')).toMatchObject({ commit: true, pay: true });
+  // A link, role=link, an onclick control and a tabindex control.
+  expect(await pay(`<a href="/cart">Buy now</a>`, 'Buy now')).toMatchObject({ commit: true, pay: true });
+  expect(await pay(`<span role=link tabindex=0>Purchase</span>`, 'Purchase')).toMatchObject({ commit: true, pay: true });
+  await page.setContent(`<div onclick="void 0" tabindex=0>Donate</div>`);
+  await page.locator('div').focus();
+  expect(await witness(page, null, '\r')).toMatchObject({ commit: true, pay: true });
+  // Money text in the control's container makes an icon-only, empty or other-language control Pay.
+  expect(await pay(`<section><p>Total €40.00</p><button aria-label=""><svg width=9 height=9></svg></button></section><p>x</p>`, 'button')).toMatchObject({ commit: true, pay: true });
+  expect(await pay(`<section><p>₩40,000</p><button>결제하기</button></section>`, '결제하기')).toMatchObject({ commit: true, pay: true });
+  expect(await pay(`<p>Total 12 EUR</p><button>Kaufen</button>`, 'Kaufen')).toMatchObject({ commit: true, pay: true });
+  // An other-language control with no money signal still commits: a Step, never a press.
+  expect(await pay(`<button>보내기</button>`, '보내기')).toMatchObject({ commit: true, pay: false });
+  // A hosted card iframe, by its processor's host or its words.
+  await page.route('https://js.stripe.com/**', (r) => r.fulfill({ body: '' }));
+  expect(await pay(`<iframe src="https://js.stripe.com/v3/elements"></iframe><button>Done</button>`, 'Done')).toMatchObject({ commit: true, pay: true });
+  expect(await pay(`<iframe title="Secure payment input frame"></iframe><button>Done</button>`, 'Done')).toMatchObject({ commit: true, pay: true });
+  // A wallet element, and Enter anywhere on its page.
+  expect(await pay(`<google-pay-button></google-pay-button><button>Done</button>`, 'Done')).toMatchObject({ commit: true, pay: true });
+  await page.locator('button').focus();
+  expect(await witness(page, null, '\r')).toMatchObject({ commit: true, pay: true });
+  // No signal and no commit word: the control runs.
+  expect((await pay(`<button>Show more</button>`, 'Show more')).commit).toBe(false);
+});
+
+test('witness_payment_fields_are_never_listed_or_shown', async ({ page }) => {
+  await page.setContent(
+    `<form><input aria-label=Name value=Mina><input aria-label=A autocomplete="billing cc-number" value=4111111111111111>
+     <input aria-label=B name=cardnumber value=x1><input aria-label=C id=cvv value=123><input aria-label=D value="4012 8888 8888 1881">
+     <button>Send</button></form>`,
+  );
+  const snapshot = await op(page, { op: 'snapshot' });
+  expect(snapshot.rows.map((r: { label: string }) => r.label)).toEqual(['Name', 'Send']);
+  const send = await witness(page, 'Send');
+  expect(send.fields).toEqual([{ label: 'Name', value: 'Mina' }]);
+  expect(send.pay).toBe(true);
+  expect(JSON.stringify(send)).not.toMatch(/4111|x1|123|4012/);
+});
+
+// The state binds what the owner saw: the text and editable content of the control's container, every field value
+// (hidden ones too), the element and its place. The mail case: after a yes to Send, a new body is another state.
+test('witness_state_binds_the_container_text_fields_and_place', async ({ page }) => {
+  await page.setContent(
+    `<div role=dialog><p>To: mina@example.com</p><div contenteditable=true aria-label=Body>Hello</div><input type=hidden name=draft value=1>
+     <button id=send>Send</button></div>`,
+  );
+  const state = async () => (await witness(page, 'Send')).state;
+  const first = await state();
+  expect(await state()).toBe(first);
+  const changes = [
+    () => page.locator('[contenteditable]').evaluate((e) => (e.textContent = 'Other words')),
+    () => page.locator('input[type=hidden]').evaluate((e) => ((e as HTMLInputElement).value = '2')),
+    () => page.locator('p').evaluate((e) => (e.textContent = 'To: someone@else.test')),
+    () => page.locator('#send').evaluate((e) => (e.style.marginLeft = '40px')),
+  ];
+  let last = first;
+  for (const change of changes) {
+    await change();
+    const now = await state();
+    expect(now).not.toBe(last);
+    last = now;
+  }
+});
+
+// The click point is read with the check, in the same page call, and only where the control itself is hit: a control
+// covered or swapped after the snapshot is refused, never pressed at an old point.
+test('witness_reads_the_click_point_and_refuses_a_covered_control', async ({ page }) => {
+  await page.setContent(`<button style="position:absolute;left:20px;top:20px;width:80px;height:30px">Send</button>`);
+  const send = await witness(page, 'Send');
+  expect(send).toMatchObject({ commit: true, x: 60, y: 35, covered: null });
+  await page.evaluate(() => {
+    const cover = document.createElement('div');
+    cover.textContent = 'Pay $9';
+    cover.style.cssText = 'position:absolute;left:0;top:0;width:200px;height:100px;background:#fff';
+    document.body.append(cover);
+  });
+  expect((await witness(page, 'Send')).covered).toBeTruthy();
+});
+
 // The cards, in a real window on a real core: the Step, Lease and pay cards are put into the snapshot frames here, the
 // Step's picture read (`step_shot`) and every answer are caught on the socket and never sent on.
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 const owner = (id: string, ask: object, text = '', after_reading?: string) => ({
   id, session_id: 's-bot', scope: 'owner', kind: 'owner', text, choices: [], sources: [], observed_at: Date.now(), actionable: true, owner: ask, after_reading,
 });
-async function wire(page: Page, cards: object[]) {
+async function wire(page: Page, cards: object[], shot: 'ok' | 'missing' = 'ok') {
   const st = { answers: [] as Record<string, unknown>[], shots: [] as string[] };
   await page.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((m) => {
       const f = typeof m === 'string' ? JSON.parse(m) : null;
       if (f?.request?.op === 'answer') return (st.answers.push(f.request), ws.send(JSON.stringify({ id: f.id, response: { Ok: 'Ack' } })));
+      if (f?.request?.op === 'step_shot' && shot === 'missing') return (st.shots.push(f.request.sha), ws.send(JSON.stringify({ id: f.id, response: { Err: 'no such picture' } })));
       if (f?.request?.op === 'step_shot') return (st.shots.push(f.request.sha), ws.send(JSON.stringify({ id: f.id, response: { Ok: { type: 'step_shot', png_b64: PNG } } })));
       server.send(m);
     });
@@ -139,4 +232,50 @@ test('step_lease_and_pay_cards_show_the_app_s_evidence_and_the_bot_apart', async
   await expect(pay.getByRole('button')).toHaveText(['Close']); // no yes on the card
   await pay.getByRole('button', { name: 'Close' }).click();
   await expect.poll(() => st.answers.at(-1)).toMatchObject({ item: 'py1', answer: { type: 'deny' } });
+});
+
+// The yes waits for the picture: no picture, no yes. A held yes stops when the pointer is cancelled or the button loses
+// the focus, and the Mac's hold is 300 ms. The countdown moves on its own, and only an https link is a link.
+test('step_card_yes_waits_for_the_picture_and_a_held_yes_can_be_cancelled', async ({ app }) => {
+  const soon = { ...STEP, id: 'st2', observed_at: Date.now() - 30 * 60 * 1000 + 61_500 };
+  const bad = owner('py2', { type: 'handoff', space: 's-bot', reason: 'pay', label: 'Buy now', host: 'shop.example.com', link: 'javascript:alert(1)' });
+  const design = { ...owner('dz1', { type: 'design', place: '/tmp/p', question: 'Which layout?', options: ['A', 'B'] }, 'q', 'web') };
+  const st = await wire(app, [soon, bad, design], 'missing');
+  await openWindow(app);
+  await icon(app, 'right', 'Decisions').click();
+  const step = app.locator('[data-step="s-bot"]');
+  await expect(step).toContainText('The picture could not be read.');
+  const hold = step.locator('[data-act="hold-yes"]');
+  await expect(hold).toBeDisabled();
+  // The countdown ticks without a new snapshot.
+  await expect(step).toContainText('Counts as No in 2 min');
+  await expect(step).toContainText('Counts as No in 1 min', { timeout: 6000 });
+  // No javascript: link on the pay card; the Design card says what its seat read, inside the card.
+  await expect(app.locator('[data-handoff="pay"] a[data-act="open-page"]')).toHaveCount(0);
+  await expect(app.locator('[data-design-card] .dc-after')).toHaveText('after reading: web');
+  expect(st.answers).toEqual([]);
+});
+
+test('step_card_held_yes_is_300_ms_and_stops_on_cancel_or_blur', async ({ app }) => {
+  const st = await wire(app, [STEP]);
+  await openWindow(app);
+  await icon(app, 'right', 'Decisions').click();
+  const hold = app.locator('[data-step="s-bot"] [data-act="hold-yes"]');
+  await expect(hold).toBeEnabled();
+  await hold.hover();
+  await app.mouse.down();
+  await hold.dispatchEvent('pointercancel');
+  await app.waitForTimeout(1700); // past any hold
+  await app.mouse.up();
+  await hold.focus();
+  await app.keyboard.down(' ');
+  await hold.evaluate((e) => (e as HTMLElement).blur());
+  await app.waitForTimeout(1700);
+  await app.keyboard.up(' ');
+  expect(st.answers, 'a cancelled or blurred hold answers nothing').toEqual([]);
+  await hold.hover();
+  await app.mouse.down();
+  await app.waitForTimeout(700);
+  expect(st.answers).toHaveLength(1);
+  await app.mouse.up();
 });

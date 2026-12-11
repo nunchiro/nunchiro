@@ -18,6 +18,7 @@ import * as providersManage from '../src/i18n/areas/providers-manage';
 import * as agents from '../src/i18n/areas/agents';
 import * as leftovers from '../src/i18n/areas/english-leftovers';
 import * as own from '../src/i18n/areas/own-sentences';
+import * as stepCards from '../src/i18n/areas/step-cards';
 import { openRow } from './accounts-rows';
 import { expect, grantClipboard, openWindow, REPO, test } from './fixtures';
 import { enable, freePort, phone } from './web-access-shared';
@@ -27,7 +28,7 @@ import { panel, search, setup as searchSetup } from './fixtures/search/harness';
 import { startOf } from './start-op';
 import { goPage } from './settings-nav';
 
-const TABLES = mergeAreas({ en: {}, ko: {}, ja: {}, 'zh-Hans': {}, 'zh-Hant': {}, es: {}, fr: {}, pt: {} }, { errors, errorsCore, errorsGaps, errorsGroups, kit, dialog, about, exitWidgets, tree, providersManage, agents, leftovers, own });
+const TABLES = mergeAreas({ en: {}, ko: {}, ja: {}, 'zh-Hans': {}, 'zh-Hant': {}, es: {}, fr: {}, pt: {} }, { errors, errorsCore, errorsGaps, errorsGroups, kit, dialog, about, exitWidgets, tree, providersManage, agents, leftovers, own, stepCards });
 const words = (lang: Lang) => makeT<string>(lang, lang, TABLES as never);
 const LANGS: Lang[] = ['en', 'ko'];
 const ALL_LANGS: Lang[] = ['en', 'ko', 'ja', 'zh-Hans', 'zh-Hant', 'es', 'fr', 'pt'];
@@ -243,6 +244,22 @@ test('errors_plain_core_reply: the known core replies map to their lines, anythi
   expect(tipError(t, 'no session named nobody')).toBe(`${t('err.h.actRefused')} (no session named nobody)`);
 });
 
+
+// A refused answer on a Step, Lease or pay card (browser/step.rs), and the app's stale refusal, read as plain lines.
+test('errors_plain_step_cards: the Step, Lease and pay card refusals are plain lines in each language', async () => {
+  const { explainError } = await import('../src/errors');
+  const rows: [string, Parameters<Parameters<typeof explainError>[0]>[0]][] = [
+    ['a payment has no yes in Nunchiro: pay by hand on the page, then close this card', 'step.err.payNoYes'],
+    ['this card takes allow_once or deny', 'step.err.answer'],
+    ['no such picture', 'step.err.noPicture'],
+    ["this card's No takes no words: press its No, then tell the bot in its chat", 'step.err.noText'],
+    ["step_stale: the page changed since the owner's yes; nothing was pressed. Take a snapshot; pressing it again asks the owner again", 'step.err.stale'],
+  ];
+  for (const lang of ALL_LANGS) {
+    const t = words(lang) as Parameters<typeof explainError>[0];
+    for (const [raw, key] of rows) expect(explainError(t, raw), `${lang}: ${raw}`).toMatchObject({ what: t(key), known: true });
+  }
+});
 
 // Ticket 480: the places 476 did not reach. A diff list (Diff and the Artifacts widget) and a refused board or file read
 // say the plain line; the raw words never lead.

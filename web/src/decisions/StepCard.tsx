@@ -13,8 +13,8 @@ import type { Decision } from '../types';
 
 /** A Step or Lease card unanswered this long counts as No (`step::STEP_EXPIRE_MS`). */
 export const STEP_EXPIRE_MS = 30 * 60 * 1000;
-/** How long the yes is held. */
-export const HOLD_MS = 1500;
+/** How long the yes is held: the Mac's pointer hold (a phone holds 800 ms). */
+export const HOLD_MS = 300;
 
 /** "after reading: web" when the asking session read outside content; nothing when it did not. */
 export function AfterReading({ d, t }: { d: Decision; t: T }) {
@@ -74,6 +74,8 @@ function HoldButton({ label, holding, disabled, onDone }: { label: string; holdi
       onPointerDown={start}
       onPointerUp={stop}
       onPointerLeave={stop}
+      onPointerCancel={stop}
+      onBlur={stop}
       onKeyDown={(e) => key(e, true)}
       onKeyUp={(e) => key(e, false)}
     >
@@ -82,13 +84,19 @@ function HoldButton({ label, holding, disabled, onDone }: { label: string; holdi
   );
 }
 
+/** The countdown, moved on by its own clock: a quiet core sends no new snapshot. */
 function Expiry({ d, t }: { d: Decision; t: T }) {
-  const left = d.observed_at + STEP_EXPIRE_MS - Date.now();
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const tick = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(tick);
+  }, []);
+  const left = d.observed_at + STEP_EXPIRE_MS - now;
   return <span className="mc-quiet">{left > 0 ? t('step.expires', { minutes: Math.ceil(left / 60000) }) : t('step.expired')}</span>;
 }
 
-/** The Step's picture, read from the core by its hash (the app's crop of the live page). */
-function Shot({ core, sha, t }: { core: CoreClient; sha: string; t: T }) {
+/** The Step's picture, read from the core by its hash (the app's crop of the live page); `onShown` once it shows. */
+function Shot({ core, sha, t, onShown }: { core: CoreClient; sha: string; t: T; onShown: () => void }) {
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -100,11 +108,13 @@ function Shot({ core, sha, t }: { core: CoreClient; sha: string; t: T }) {
     return () => void (live = false);
   }, [core, sha]);
   if (failed) return <p className="dc-hint err">{t('step.shotMissing')}</p>;
-  return url ? <img className="sc-shot" src={url} alt={t('step.shotAlt')} /> : null;
+  return url ? <img className="sc-shot" src={url} alt={t('step.shotAlt')} onLoad={onShown} onError={() => setFailed(true)} /> : null;
 }
 
 export function StepCard({ d, core, onAnswer, t }: { d: Decision; core: CoreClient; onAnswer: OnAnswer; t: T }) {
   const { err, busy, send } = useSend(d, onAnswer);
+  // No yes before the owner sees what it allows.
+  const [shown, setShown] = useState(false);
   if (d.owner?.type !== 'step') return null;
   const { verb, label, fields = [], url, shot, note } = d.owner;
   const action = verb.verb === 'click' ? t('step.click', { label: plain(label) }) : t('step.press', { key: plain(verb.key), label: plain(label) });
@@ -117,7 +127,7 @@ export function StepCard({ d, core, onAnswer, t }: { d: Decision; core: CoreClie
       </div>
       <AfterReading d={d} t={t} />
       <section className="sc-seen" aria-label={t('step.seen')}>
-        <Shot core={core} sha={shot} t={t} />
+        <Shot core={core} sha={shot} t={t} onShown={() => setShown(true)} />
         <p className="sc-url">{t('step.page', { url: plain(url) })}</p>
         {fields.length > 0 && (
           <dl className="sc-fields" aria-label={t('step.fields')}>
@@ -134,7 +144,7 @@ export function StepCard({ d, core, onAnswer, t }: { d: Decision; core: CoreClie
       <p className="mc-quiet">{t('step.holdHint')}</p>
       <ErrorLine t={t} error={err} className="dc-hint err" />
       <div className="dc-btns mc-btns">
-        <HoldButton label={t('step.hold')} holding={t('step.holding')} disabled={busy} onDone={() => void send({ type: 'allow_once' }, true)} />
+        <HoldButton label={t('step.hold')} holding={t('step.holding')} disabled={busy || !shown} onDone={() => void send({ type: 'allow_once' }, true)} />
         <button type="button" className="b" data-act="no" disabled={busy} onClick={() => void send({ type: 'deny' }, false)}>
           {t('step.no')}
         </button>
@@ -186,7 +196,7 @@ export function HandoffCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswe
       </div>
       <AfterReading d={d} t={t} />
       <p className="sc-what">{t('handoff.why', { label: plain(label) })}</p>
-      {link && (
+      {link?.startsWith('https://') && (
         <p>
           <a href={link} target="_blank" rel="noopener noreferrer" data-act="open-page">
             {t('handoff.link')}

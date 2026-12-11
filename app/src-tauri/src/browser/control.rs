@@ -120,7 +120,15 @@ pub fn browser_hand_back(
     space: String,
 ) -> Result<(), String> {
     crate::cli_install::main_only(&webview)?;
-    hand_back(&app, &space);
+    // The agent gets the page back only once the core has ended the space's lease (retried until it answers): a lost
+    // Take control note never leaves a lease alive. If the core never answers, the owner keeps the page.
+    std::thread::spawn(move || {
+        if super::agent::end_lease(&space) {
+            hand_back(&app, &space);
+        } else {
+            let _ = app.emit("browser-control", state(&space));
+        }
+    });
     Ok(())
 }
 

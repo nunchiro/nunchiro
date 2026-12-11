@@ -1535,11 +1535,12 @@ PageDown, Home or End. Enter in a form, or Space on a focused button, is read as
 asks the owner as `click` does.
 
 ### `nunchiro browser lease <host> [--note TEXT]`
-Asks the owner, on a Lease card, to let this session act (click, fill, select, press) on `host` for up to 30 minutes
-and at most 20 actions. Only in a space bound to a named profile, and only for one of its allowed hosts: there every
-acting verb needs a lease on the page's host (`lease_needed:` without one); elsewhere the ask is refused with
-`lease_not_needed`. A lease never covers a commit or a payment: those still ask on their own. It ends when the owner
-takes control of the page, when the session closes, after 30 minutes or 20 actions, or when the core restarts. Prints
+Asks the owner, on a Lease card, to let this session act (click, fill, select, press, or go to an address with a
+query) on `host`, that exact host and not its subdomains, for up to 30 minutes and at most 20 actions that ran. Only in
+a space bound to a named profile, and only for one of its allowed hosts: there every acting verb needs a lease on the
+page's host (`lease_needed:` without one); elsewhere the ask is refused with `lease_not_needed`. A lease never covers a
+commit or a payment: those still ask on their own, and use none of its actions. It ends when the owner takes control
+of the page, when the session closes, after 30 minutes or 20 actions, or when the core restarts. Prints
 `OWNER_ASKED: ...`: end the turn and wait for the owner's answer line.
 
 ### `nunchiro browser scroll <up|down>`

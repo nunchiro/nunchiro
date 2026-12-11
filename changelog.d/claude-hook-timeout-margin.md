@@ -1,0 +1,1 @@
+- Claude sessions no longer refuse a tool call now and then when the Mac is busy. Nunchiro's hooks had only 2 seconds before Claude Code stopped them; they now have 5.

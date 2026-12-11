@@ -466,7 +466,8 @@ impl Sessions {
                     let handler = if line.event == "PermissionRequest" {
                         serde_json::json!({"type":"command","command":format!("{} --hold", line.command),"timeout":queue::HOLD_MS / 1000 + 10})
                     } else {
-                        serde_json::json!({"type":"command","command":line.command,"timeout":2})
+                        // Seconds; at least 2 s above `queue::HOOK_BOUND_MS`, or under load Claude kills the hook and refuses the call.
+                        serde_json::json!({"type":"command","command":line.command,"timeout":5})
                     };
                     let block = if line.matcher.is_empty() { serde_json::json!([{"hooks":[handler]}]) } else { serde_json::json!([{"matcher":line.matcher,"hooks":[handler]}]) };
                     (line.event, block)

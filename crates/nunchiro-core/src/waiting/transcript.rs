@@ -1,5 +1,6 @@
 //! Version-local transcript adapter: only turn/tool records, no credential files.
 use crate::api::{AgentKind, Session};
+use crate::transcript_record::{self as record, Kind as Record};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -28,7 +29,6 @@ fn events_of(kind: AgentKind, v: &Value) -> Vec<(String, Value)> {
     match kind {
         AgentKind::Claude => {
             let message = &v["message"];
-            let content = message["content"].as_array();
             // Ticket 1094: a background task that ends while a turn runs is told to Claude as a queued command (an
             // attachment record), not as a user record. Missed, the task stayed counted, the turn's Stop was held for
             // it, and the session read as working for the rest of the night.
@@ -38,72 +38,45 @@ fn events_of(kind: AgentKind, v: &Value) -> Vec<(String, Value)> {
                 }
                 return out;
             }
-            if v["type"] == "user" {
-                let text = message["content"]
-                    .as_str()
-                    .map(str::to_string)
-                    .unwrap_or_else(|| {
-                        content
-                            .map(|a| {
-                                a.iter()
-                                    .filter_map(|c| c["text"].as_str())
-                                    .collect::<Vec<_>>()
-                                    .join("\n")
-                            })
-                            .unwrap_or_default()
-                    });
-                if note(v) {
-                    return out;
-                }
-                if text.trim_start().starts_with("<task-notification>") {
-                    if let Some(id) = task_done(&text) {
+            let event = |name: &str| vec![(name.to_string(), json!({}))];
+            match record::classify(kind, v) {
+                Record::Injected => {
+                    if let Some(id) = task_done(&record::claude_text(v)) {
                         out.push(("TaskCompleted".into(), json!({"task_id":id})));
                     }
                     return out;
                 }
-                // W35 look v23 S2-1: a slash command's own records (Claude 2.1.329 writes the command line as
-                // `<command-name>/x</command-name>...` and a local command's answer as `<local-command-stdout>`).
-                if text.trim_start().starts_with("<command-name>") {
-                    out.push(("CommandSubmit".into(), json!({})));
-                    return out;
-                }
-                if text.trim_start().starts_with("<local-command-stdout>") {
-                    out.push(("CommandDone".into(), json!({})));
-                    return out;
-                }
-                if ["<system-reminder>", "<bash-input>", "<local-command-"]
-                    .iter()
-                    .any(|marker| text.trim_start().starts_with(marker))
-                {
-                    return out;
-                }
+                // A compaction's summary (Claude Code also compacts a session at its prompt, and no Stop follows) and
+                // a "!" command and its output start no turn.
+                Record::CompactSummary | Record::Shell => return out,
+                // W35 look v23 S2-1: a slash command's own records, in a user record (Claude 2.1.329) or a system
+                // `local_command` record; a skill's first line can be its `<command-message>`.
+                Record::Command => return event("CommandSubmit"),
+                // A command's answer, or the compaction /compact asked for, ends the command state.
+                Record::CommandOutput | Record::Boundary => return event("CommandDone"),
                 // Claude's own record of an interrupt ends the turn; it is not a new prompt (look 11-17 N0).
-                if text
-                    .trim_start()
-                    .starts_with("[Request interrupted by user")
-                {
-                    out.push(("Interrupted".into(), json!({})));
-                    return out;
-                }
-                if let Some(id) = v["toolUseResult"]["backgroundTaskId"].as_str().or_else(|| {
-                    v["toolUseResult"]["agentId"]
-                        .as_str()
-                        .filter(|_| v["toolUseResult"]["isAsync"] == true)
-                }) {
-                    out.push(("BackgroundStarted".into(), json!({"task_id":id})));
-                }
-                let results = content.is_some_and(|a| a.iter().any(|c| c["type"] == "tool_result"));
-                out.push((
-                    if results {
+                Record::Interrupt => return event("Interrupted"),
+                Record::TurnEnd => return event("Stop"),
+                class @ (Record::Prompt | Record::ToolResult) => {
+                    if let Some(id) =
+                        v["toolUseResult"]["backgroundTaskId"].as_str().or_else(|| {
+                            v["toolUseResult"]["agentId"]
+                                .as_str()
+                                .filter(|_| v["toolUseResult"]["isAsync"] == true)
+                        })
+                    {
+                        out.push(("BackgroundStarted".into(), json!({"task_id":id})));
+                    }
+                    let name = if class == Record::ToolResult {
                         "ToolResult"
                     } else {
                         "UserPromptSubmit"
-                    }
-                    .into(),
-                    json!({"prompt_id":v["uuid"]}),
-                ));
+                    };
+                    out.push((name.into(), json!({"prompt_id":v["uuid"]})));
+                }
+                Record::Other => {}
             }
-            if let Some(content) = content {
+            if let Some(content) = message["content"].as_array() {
                 for c in content {
                     if c["type"] == "tool_use" && c["name"] == "AskUserQuestion" {
                         out.push((
@@ -123,22 +96,18 @@ fn events_of(kind: AgentKind, v: &Value) -> Vec<(String, Value)> {
             {
                 out.push(("Stop".into(), json!({})));
             }
-            if v["type"] == "system" && v["subtype"] == "turn_duration" {
-                out.push(("Stop".into(), json!({})));
-            }
         }
         AgentKind::Codex => {
             let p = &v["payload"];
-            if v["type"] == "event_msg" {
-                let event = match p["type"].as_str() {
-                    Some("task_started") => Some("UserPromptSubmit"),
-                    Some("task_complete") => Some("Stop"),
-                    Some("turn_aborted") => Some("Interrupted"),
-                    _ => None,
-                };
-                if let Some(event) = event {
-                    out.push((event.into(), json!({"turn_id":p["turn_id"]})));
-                }
+            let event = match record::classify(kind, v) {
+                Record::TurnEnd => Some("Stop"),
+                Record::Interrupt => Some("Interrupted"),
+                Record::Boundary => Some("CommandDone"),
+                _ => (v["type"] == "event_msg" && p["type"] == "task_started")
+                    .then_some("UserPromptSubmit"),
+            };
+            if let Some(event) = event {
+                out.push((event.into(), json!({"turn_id":p["turn_id"]})));
             }
             if v["type"] == "response_item"
                 && p["type"] == "function_call"
@@ -166,21 +135,13 @@ fn events_of(kind: AgentKind, v: &Value) -> Vec<(String, Value)> {
                 ));
             }
             // Ticket 691: the answer to `request_user_input_async` arrives as a user message, maybe mid-turn.
-            if v["type"] == "response_item" && p["type"] == "message" && p["role"] == "user" {
+            if record::classify(kind, v) == Record::Prompt {
                 out.push(("Answered".into(), json!({})));
             }
         }
         AgentKind::Shell | AgentKind::Acp => {} // V2-4a: an ACP chat comes from `session/update`
     }
     out
-}
-/// A user record Claude Code writes itself that is no prompt, so no turn starts.
-/// Ticket 1059: /context's table is a hidden note of a local command.
-/// A compaction's summary: Claude Code also compacts a session that sits at its prompt (idle compaction), and no Stop
-/// follows that one, so read as a prompt it started a turn that never ended. A compaction inside a turn leaves that
-/// turn as it is, up to its own Stop.
-fn note(v: &Value) -> bool {
-    v["isCompactSummary"] == true || crate::session_context::context_usage(v).is_some()
 }
 /// The task id of a `<task-notification>` that says its background task ended.
 fn task_done(text: &str) -> Option<&str> {

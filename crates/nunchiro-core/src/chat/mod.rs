@@ -22,6 +22,7 @@
 // SOFTWARE.
 //! Version 1 chat projection; agent transcripts are always read-only.
 use crate::api::AgentKind;
+use crate::transcript_record::Kind as Record;
 use serde_json::{Value, json};
 
 /// Ticket 1065: Claude's meta record for a pasted image is only "[Image: source: <path>]" lines; the image block shows it.
@@ -95,7 +96,7 @@ const CODEX_NO_REPLY: &str =
 /// Ticket 383: block `index` of a Codex `user` record is text Codex added (AGENTS.md, environment context), not the
 /// person's words. 0.162 labels each block; a record without labels is judged by the whole block's shape, so text that
 /// only mentions a marker stays visible.
-fn codex_injected(payload: &Value, index: usize, text: &str) -> bool {
+pub(crate) fn codex_injected(payload: &Value, index: usize, text: &str) -> bool {
     match payload["internal_chat_message_metadata_passthrough"]["content_item_kinds"][index]
         .as_str()
     {
@@ -197,27 +198,19 @@ fn project_record(kind: AgentKind, record: &Value) -> Vec<Value> {
     {
         return vec![json!({"kind":"turn","turn_id":record["uuid"],"state":"completed"})];
     }
-    // Ticket 1059: /context's table goes to the model as hidden user text; the chat keeps only the command's own row.
-    if kind == AgentKind::Claude && crate::session_context::context_usage(record).is_some() {
-        return out;
-    }
-    if kind == AgentKind::Claude && record["type"] == "user" {
-        let content = &record["message"]["content"];
-        let text = content
-            .as_str()
-            .map(str::to_string)
-            .or_else(|| {
-                content.as_array().map(|a| {
-                    a.iter()
-                        .filter_map(|b| b.as_str().or_else(|| b["text"].as_str()))
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                })
-            })
-            .unwrap_or_default();
-        // Q9 pop-J15-1: no whole-record drop on a hidden first block; the loops below hide each hidden block alone.
-        if text.starts_with("[Request interrupted by user") {
-            return vec![json!({"kind":"turn","turn_id":record["uuid"],"state":"interrupted"})];
+    // Q9 pop-J15-1: no whole-record drop on a hidden first block; the loops below hide each hidden block alone. Only
+    // these records go whole: /context's table (ticket 1059; the chat keeps only the command's own row) and a
+    // compaction's summary, both written for the model, never the person's message.
+    if kind == AgentKind::Claude {
+        match crate::transcript_record::classify(kind, record) {
+            Record::CompactSummary => return out,
+            Record::Injected if crate::session_context::context_usage(record).is_some() => {
+                return out;
+            }
+            Record::Interrupt => {
+                return vec![json!({"kind":"turn","turn_id":record["uuid"],"state":"interrupted"})];
+            }
+            _ => {}
         }
     }
     // Look 1117 v10 N10-S2-4: what the user sent while Claude worked reaches it mid-turn as a `queued_command`

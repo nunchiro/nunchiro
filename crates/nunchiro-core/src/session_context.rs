@@ -600,26 +600,23 @@ pub(crate) fn context_usage(v: &Value) -> Option<&str> {
         .then(|| v["message"]["content"].as_str())??
         .strip_prefix("## Context Usage")
 }
+/// Ticket 1059: a compaction, or a /clear, /new or /compact in either record form (Claude 2.1.329 wrote a command line as
+/// user text; today's Claude writes a system `local_command` record).
+pub(crate) fn resets_breakdown(v: &Value) -> bool {
+    use crate::transcript_record::{Kind, classify, command_name};
+    classify(AgentKind::Claude, v) == Kind::Boundary
+        || command_name(AgentKind::Claude, v)
+            .is_some_and(|c| ["/clear", "/new", "/compact"].contains(&c.as_str()))
+}
 /// Ticket 1059: the newest /context table in the tail. A /clear, /new or /compact after it, or a compaction, drops it:
 /// that table no longer describes the conversation.
 // shortcut: a table older than the 256 KiB tail is not seen; press Show breakdown again (a long turn can push it out).
 fn breakdown(bytes: &[u8]) -> Option<Breakdown> {
-    let reset = |text: &str| {
-        ["/clear", "/new", "/compact"].iter().any(|c| {
-            text.trim_start()
-                .starts_with(&format!("<command-name>{c}</command-name>"))
-        })
-    };
     for line in bytes.split(|&b| b == b'\n').rev() {
         let Ok(v) = serde_json::from_slice::<Value>(line) else {
             continue;
         };
-        // Claude 2.1.329 wrote a command line as user text; today's Claude writes a system `local_command` record.
-        if v["subtype"] == "compact_boundary"
-            || [&v["content"], &v["message"]["content"]]
-                .iter()
-                .any(|t| t.as_str().is_some_and(reset))
-        {
+        if resets_breakdown(&v) {
             return None;
         }
         let Some(text) = context_usage(&v) else {

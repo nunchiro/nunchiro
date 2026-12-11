@@ -837,3 +837,17 @@ fn n10_a_message_sent_mid_turn_is_the_users() {
         );
     }
 }
+
+/// A compaction's summary (`isCompactSummary`) is text Claude Code writes for the model, never the person's message.
+#[test]
+fn compact_summary_is_not_user_chat() {
+    let text = "This session is being continued from a previous conversation. Summary: x";
+    for content in [json!(text), json!([{"type":"text","text":text}])] {
+        let summary = json!({"type":"user","isCompactSummary":true,"isVisibleInTranscriptOnly":true,"uuid":"c1",
+            "message":{"role":"user","content":content}});
+        assert_eq!(
+            project(AgentKind::Claude, &summary),
+            Vec::<serde_json::Value>::new()
+        );
+    }
+}

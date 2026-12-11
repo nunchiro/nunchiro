@@ -33,6 +33,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod commands;
 mod hooks;
 pub mod journal;
 mod once;
@@ -1049,6 +1050,7 @@ impl Queue {
         live: &BTreeSet<String>,
     ) -> Result<(), String> {
         self.end_graces(now)?; // v1a-71
+        self.end_commands(now, live)?;
         // Ticket 1094: a turn that ended with background work still counted settles once its Stop is HELD_STOP_MS old.
         // The agent is at its prompt by then; a task whose end was lost (or that runs on) no longer holds every send.
         let held: Vec<_> = self
@@ -1213,28 +1215,11 @@ impl Queue {
                 if let Some(turn) = turn {
                     s.turn = Some(turn.into());
                 }
-                if !s.attention.working {
-                    s.attention.working = true;
-                    s.attention.working_since = now;
-                    s.attention.background = 0;
-                    // A hook's prompt that is a slash command may be one Claude answers locally (see `CommandDone`).
-                    s.local_command = p["prompt"]
-                        .as_str()
-                        .is_some_and(|t| t.trim_start().starts_with('/'));
-                }
+                commands::prompted(s, p, now);
                 s.items
                     .retain(|i| i.scope != "main" && !i.scope.starts_with(ASYNC_SCOPE));
             }
-            // W35 look v23 S2-1: Claude's transcript record of a slash command; a turn only when none runs (a command
-            // typed while a model turn works, `/fast`, leaves that turn as it is).
-            "CommandSubmit" => {
-                if !s.attention.working {
-                    s.attention.working = true;
-                    s.attention.working_since = now;
-                    s.attention.background = 0;
-                    s.local_command = true;
-                }
-            }
+            "CommandSubmit" => commands::submitted(s, now),
             // Its local answer ends the command's turn as a Stop does (a finished turn: a send that waited for one goes
             // in); a command that went on to a model turn ends at that turn's Stop.
             "CommandDone" => {
@@ -1312,6 +1297,7 @@ impl Queue {
                 }
             }
             "PostToolUse" | "ToolResult" => {
+                s.local_command = false; // a tool ran: a command went on to a model turn, which ends at its Stop
                 let refused = (p["open"] == false && p["tool_use_id"].is_string())
                     .then(|| async_scope(&p["tool_use_id"]));
                 s.items.retain(|i| {

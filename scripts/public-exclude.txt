@@ -33,7 +33,6 @@ docs/state/               # session state
 docs/tickets/             # tickets
 docs/v1/                  # v1 specs and spikes (internal plans)
 docs/v2/                  # v2 spec and owner packets (decision pages with mockups)
-docs/adr/                 # founding record of the owner's grill-me session; links into docs/research
 docs/brand/qa-v1b/        # design QA screenshots and their harness
 docs/brand/qa-v1b.md      # design QA record of those screenshots
 docs/brand/principles.md  # design principles written against the owner's requests and research (links into them)

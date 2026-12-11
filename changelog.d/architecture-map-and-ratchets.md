@@ -1,0 +1,1 @@
+- Added `ARCHITECTURE.md`, public ADRs (`docs/adr/0001`–`0005`), and build-free architecture ratchets (`architecture/layers.toml`, `scripts/arch-edges.py`, `scripts/arch-ratchet.py`, and owner-keyed `scripts/fn-sizes.py`) wired into CI lint.

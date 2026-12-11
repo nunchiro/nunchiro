@@ -3,7 +3,7 @@
 Nunchiro is a macOS desktop app for running coding agents in parallel. See `CONTRIBUTING.md` for full PR and CI rules.
 
 - **Layout:** `crates/nunchiro-core` (macOS daemon/core), `crates/nunchiro` (CLI), `app/src-tauri` (Tauri shell), `web/` (React/Vite UI), `plugin/` (agent skills), `scripts/` and `tests/scenario/` (checks and scenario tests).
-- **Docs:** `docs/product.md` (direction), `docs/cli.md` (CLI reference), `docs/agents.md` (supported agents), `GLOSSARY.md` (terms).
+- **Docs:** `ARCHITECTURE.md` (layer map, invariants, ADRs), `docs/product.md` (direction), `docs/cli.md` (CLI reference), `docs/agents.md` (supported agents), `GLOSSARY.md` (terms).
 - **Worktree setup:** run `scripts/setup-worktree.sh` once in a fresh worktree before building or testing.
 - **Session isolation:** inside a Nunchiro session, wrap checks with `sh scripts/test.sh <cmd>` so `NUNCHIRO_*` variables are cleared and child processes run outside the session holder.
 - **Checks:** `pnpm -C web typecheck`, `sh scripts/test.sh cargo nextest run --workspace`, `sh scripts/changed-tests.sh`, `scripts/check-app.sh` (for `app/`), `scripts/scenario-tests.sh`, `sh scripts/check-guidance.sh`.

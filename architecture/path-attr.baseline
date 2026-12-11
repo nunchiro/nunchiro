@@ -1,0 +1,17 @@
+# Non-allowed #[path = "..."] attributes under crates/*/src and app/src-tauri/src.
+# Allowed without listing: #[cfg(test)] pointing to sibling `*_tests.rs` or `tests/fixtures/`.
+# Format: `<kind> <path> <target>` sorted. Entries may only be removed.
+prod app/src-tauri/src/browser/agent.rs step.rs
+prod app/src-tauri/src/main.rs ../../../crates/nunchiro/src/update_claims.rs
+prod app/src-tauri/src/rc_update.rs rc_update_controls.rs
+prod crates/nunchiro-core/src/ledger/ops.rs route.rs
+prod crates/nunchiro-core/src/sandbox/daily.rs daily_policy.rs
+prod crates/nunchiro-core/src/sessions/settings.rs linked_worktree.rs
+prod crates/nunchiro-core/src/sessions/start.rs seat_private.rs
+prod crates/nunchiro-core/src/team/face.rs face_upload.rs
+prod crates/nunchiro-core/src/team/memory.rs memory/tidy.rs
+prod crates/nunchiro-core/src/templates/apply.rs apply_commit.rs
+prod crates/nunchiro-core/src/templates/apply.rs apply_io.rs
+prod crates/nunchiro/src/main.rs ../../../app/src-tauri/src/passwd.rs
+test crates/nunchiro-core/src/team/memory.rs memory/tests.rs
+test crates/nunchiro-core/src/templates/tests_security.rs tests_hardening.rs

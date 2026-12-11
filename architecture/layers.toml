@@ -1,0 +1,137 @@
+# Designed internal layer map for crates/nunchiro-core/src/.
+# Enforced by scripts/arch-edges.py against architecture/back-edges.baseline.
+# Rule: a module in layer rank R may import only modules in layers with rank <= R.
+# Any import from rank R to rank > R is a back edge (must not introduce a new pair;
+# existing baselined pairs may only decrease in reference count).
+# Every non-test top-level module declared in crates/nunchiro-core/src/lib.rs must appear once below.
+
+[layers.L1]
+name = "platform"
+rank = 1
+summary = "OS primitives, storage helpers, process/PTY/holder lifecycle, logs, and low-level runtime support."
+modules = [
+  "dirfd",
+  "governor",
+  "holder",
+  "identity",
+  "keep_awake",
+  "login_path",
+  "logs",
+  "opener",
+  "peer",
+  "proc_id",
+  "process",
+  "pty",
+  "replay",
+  "scrollback",
+  "start_secrets",
+  "stop",
+  "store",
+  "user_env",
+]
+
+[layers.L2]
+name = "domains"
+rank = 2
+summary = "Wire types, domain logic, safety adapters, and feature stores (facts down, effects up; no calls into L3)."
+modules = [
+  "account_carry",
+  "account_near",
+  "account_signin",
+  "accounts",
+  "acp",
+  "agent_canary",
+  "agent_models",
+  "agent_permission",
+  "agent_update",
+  "api",
+  "approval",
+  "auto_pull",
+  "board",
+  "browser",
+  "caps",
+  "chat",
+  "codex_reset",
+  "codex_sandbox",
+  "delivery",
+  "diff",
+  "digest",
+  "events",
+  "export",
+  "extensions",
+  "files",
+  "firstrun",
+  "folder_grant",
+  "folder_trust",
+  "git_providers",
+  "git_write",
+  "grants",
+  "home_lock",
+  "images",
+  "import",
+  "judge",
+  "ledger",
+  "libs",
+  "liveness",
+  "loops",
+  "machines",
+  "notes",
+  "outbox",
+  "outward",
+  "pages",
+  "playbook",
+  "plugins",
+  "plugins_online",
+  "policy",
+  "pr",
+  "pr_live",
+  "pressure",
+  "problems",
+  "project_notes",
+  "projects",
+  "queue",
+  "record",
+  "roles",
+  "room",
+  "sandbox",
+  "schedule",
+  "scrollback_edit",
+  "send_command",
+  "session_context",
+  "team",
+  "templates",
+  "text_gen",
+  "themes_online",
+  "tokens",
+  "tree",
+  "usage",
+  "user_commands",
+  "waiting",
+  "widgets",
+  "worktree_clean",
+  "worktree_setup",
+  "worktree_shared",
+]
+
+[layers.L3]
+name = "registry"
+rank = 3
+summary = "Session registry, PTY ownership, and delivery state machine under one Mutex<Sessions>."
+modules = [
+  "sessions",
+]
+
+[layers.L4]
+name = "dispatch"
+rank = 4
+summary = "Request authorization and lock-typed dispatch (target layer as handlers are extracted from sessions and transports)."
+modules = []
+
+[layers.L5]
+name = "transports"
+rank = 5
+summary = "Unix socket and loopback HTTP/WebSocket transports (must not route or match on Request variants)."
+modules = [
+  "http",
+  "server",
+]

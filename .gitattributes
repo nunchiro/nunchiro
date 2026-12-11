@@ -5,3 +5,4 @@ pnpm-lock.yaml linguist-generated=true
 docs/api/nunchiro-api.schema.json linguist-generated=true
 docs/api/plugin.schema.json linguist-generated=true
 scripts/*.baseline linguist-generated=true
+architecture/*.baseline linguist-generated=true

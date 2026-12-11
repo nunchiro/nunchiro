@@ -5,12 +5,20 @@
 # so moving tests to a sibling tests.rs counts the way the judge counts it. Peer: Orca's max-lines baseline.
 # The CI lint job checks the same rule (.github/scripts/ratchets.py): a listed file may also stay at origin/main's own
 # count when main is already over its baseline (it got there before the gate; that is main's own fix), so this script
-# and the CI gate agree. Without an origin/main the baseline alone judges. Exit 0 pass, 1 a file grew or is new, 2 usage.
+# and the CI gate agree. Without an origin/main the baseline alone judges.
+# Pass --enforce-tighten to fail when a listed file shrank below its baseline without lowering the baseline.
+# Exit 0 pass, 1 a file grew or is new (or un-tightened with --enforce-tighten), 2 usage.
 set -u
+enforce_tighten=0
+if [ "${1:-}" = "--enforce-tighten" ]; then
+  enforce_tighten=1
+  shift
+fi
+[ $# -eq 0 ] || { echo "usage: $0 [--enforce-tighten]" >&2; exit 2; }
 root=$(cd "$(dirname "$0")/.." && pwd)
 base=$root/scripts/file-sizes.baseline
 [ -f "$base" ] || { echo "file-size ratchet: $base missing" >&2; exit 2; }
-cd "$root" && exec python3 - "$base" <<'PY'
+cd "$root" && exec python3 - "$base" "$enforce_tighten" <<'PY'
 import subprocess, sys
 sys.path.insert(0, "scripts/measure")
 from scorecard import SOURCE, NOT_SOURCE
@@ -47,8 +55,12 @@ for p in files:
             lower.append(f"{p}: {n} (baseline {base[p]})")
     elif n > LIMIT:
         bad.append(f"{p}: {n} lines, over {LIMIT} and not in the baseline")
+enforce_tighten = sys.argv[2] == "1"
 for l in lower:
-    print(f"file-size ratchet: lower the baseline: {l}")
+    if enforce_tighten:
+        bad.append(f"tighten baseline in scripts/file-sizes.baseline: {l}")
+    else:
+        print(f"file-size ratchet: tighten baseline (lower scripts/file-sizes.baseline): {l}")
 if not bad:
     print("file-size ratchet: ok")
     sys.exit(0)

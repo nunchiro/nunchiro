@@ -1,8 +1,12 @@
-//! Antigravity (`agy acp`, or an entry whose command is its runtime `agy_acp_server.par`): the fixed variables its runs
-//! get, the gate on its Google sign-in link, and the gate on the redirect URL the owner pastes when the sign-in was
+//! Antigravity (`agy acp`, or an entry whose command is a recorded managed runtime): the fixed variables its runs get,
+//! the gate on its Google sign-in link, and the gate on the redirect URL the owner pastes when the sign-in was
 //! finished on another device. Behaviour after T3 Code's Antigravity sign-in. Used only for the entry named
 //! `antigravity`. The agent keeps its own login: Nunchiro stores no token and never opens `acp_token.json`.
-use super::{config::Entry, probe::AuthMethod};
+use super::{
+    antigravity_runtime::{self as runtime, Layout},
+    config::Entry,
+    probe::AuthMethod,
+};
 use crate::{
     account_signin::{decode, path, split},
     store,
@@ -10,24 +14,36 @@ use crate::{
 use std::{
     io::{Read, Write},
     net::{Ipv4Addr, SocketAddrV4, TcpStream},
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
 pub(super) const NAME: &str = "antigravity";
 pub(super) const OAUTH: &str = "oauth-personal";
-/// The runtime writes its link to stderr after exactly this.
+/// The 1.4.1 runtime writes its link to stderr after exactly this.
 const STDERR_PREFIX: &str = "Open the following link to authenticate the ACP server: ";
 pub(super) const FORWARD_LIMIT: Duration = Duration::from_secs(10);
 const MAX_URL: usize = 4_096;
+/// What follows the sign-in helper's folder in a sign-in run's `PATH`: fixed system folders, never the login `PATH`.
+const SYSTEM_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
+/// Each authorize path Google's link may have, with the only redirect that goes with it (`{}` the port): the runtime
+/// 1.5.28 hands `open` the first, the 1.4.1 runtime and the CLI show the second.
+const FORMS: [(&str, &str, &str); 2] = [
+    ("/o/oauth2/auth", "http://localhost:", "/auth/callback"),
+    ("/o/oauth2/v2/auth", "http://127.0.0.1:", "/"),
+];
 
-/// The Google request an attempt showed: a pasted redirect must be for this port and carry this state.
+/// The Google request an attempt showed: a pasted redirect must be for this port and path and carry this state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Pending {
     pub(super) link: String,
     pub(super) port: u16,
     pub(super) state: String,
+    /// The redirect the link names, without its query: `http://localhost:<port>/auth/callback` or
+    /// `http://127.0.0.1:<port>/`.
+    redirect: String,
+    /// Its path, which the pasted redirect's query is sent back to.
+    callback_path: &'static str,
 }
 
 /// Every value of query key `name`, decoded. Keys compare decoded and a key without `=` has an empty value, as the
@@ -48,11 +64,12 @@ fn one(url: &str, name: &str) -> Option<String> {
     (all.len() == 1).then(|| all.remove(0))
 }
 
-/// The one gate for a link this card shows or opens: Google's own authorize page, asking for a code, with a redirect
-/// to an unprivileged port of this machine and nothing else.
+/// The one gate for a link this card shows or opens: Google's own authorize page, asking for a code, with the redirect
+/// that goes with its path, to an unprivileged port of this machine, and nothing else.
 pub(super) fn auth_request(link: &str) -> Option<Pending> {
     let (host, rest) = split(link, "https://")?;
-    if host != "accounts.google.com" || path(rest) != "/o/oauth2/v2/auth" || link.contains('#') {
+    let (_, base, callback_path) = FORMS.into_iter().find(|(p, ..)| *p == path(rest))?;
+    if host != "accounts.google.com" || link.contains('#') {
         return None;
     }
     let state = one(rest, "state").filter(|s| (1..=512).contains(&s.chars().count()))?;
@@ -60,9 +77,7 @@ pub(super) fn auth_request(link: &str) -> Option<Pending> {
         return None;
     }
     let redirect = one(rest, "redirect_uri")?;
-    let port = redirect
-        .strip_prefix("http://127.0.0.1:")?
-        .strip_suffix('/')?;
+    let port = redirect.strip_prefix(base)?.strip_suffix(callback_path)?;
     if port.starts_with('0') || !port.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
@@ -70,6 +85,8 @@ pub(super) fn auth_request(link: &str) -> Option<Pending> {
         link: link.to_string(),
         port: port.parse().ok().filter(|p| *p >= 1024)?,
         state,
+        redirect,
+        callback_path,
     })
 }
 
@@ -81,7 +98,7 @@ pub(super) fn callback(pending: &Pending, pasted: &str) -> Option<String> {
     {
         return None;
     }
-    let query = pasted.strip_prefix(&format!("http://127.0.0.1:{}/?", pending.port))?;
+    let query = pasted.strip_prefix(&format!("{}?", pending.redirect))?;
     if values(pasted, "state")? != [pending.state.as_str()] {
         return None;
     }
@@ -94,7 +111,7 @@ pub(super) fn callback(pending: &Pending, pasted: &str) -> Option<String> {
     let (code, error) = (filled("code")?, filled("error")?);
     let iss = values(pasted, "iss")?;
     (code != error && (iss.is_empty() || iss == ["https://accounts.google.com"]))
-        .then(|| format!("/?{query}"))
+        .then(|| format!("{}?{query}", pending.callback_path))
 }
 
 /// One GET of `path_and_query` to this machine's `port`; true only for a 2xx status. A redirect is never followed,
@@ -154,21 +171,19 @@ pub(super) fn browser(helper: &Path) -> Result<String, String> {
         .ok_or_else(|| "the agent cannot take the sign-in helper's path".to_string())
 }
 
-/// The runtime's harness: the command's real file name is `agy_acp_server.par` and `localharness_external` beside it
-/// is an executable regular file.
-fn harness(command: &Path) -> Option<String> {
-    let real = std::fs::canonicalize(command).ok()?;
-    if real.file_name()? != "agy_acp_server.par" {
-        return None;
-    }
-    let harness = real.with_file_name("localharness_external");
-    let meta = std::fs::symlink_metadata(&harness).ok()?;
-    (meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-        .then(|| harness.to_str().map(String::from))?
+/// A sign-in run's whole `PATH`: the helper's own folder, where it is the only `open`, then fixed system folders.
+/// The runtime runs `open <link>` through `PATH`, so the link reaches the helper and from it only `auth_request`.
+fn sign_in_path(helper: &Path) -> Result<String, String> {
+    helper
+        .parent()
+        .and_then(Path::to_str)
+        .filter(|p| p.starts_with('/') && !p.chars().any(|c| c == ':' || c.is_control()))
+        .map(|p| format!("{p}:{SYSTEM_PATH}"))
+        .ok_or_else(|| "the agent cannot take the sign-in helper's path".to_string())
 }
 
-/// The runtime's own `GEMINI_HOME`, so it never shares `~/.gemini` with the CLI.
-fn profile(home: &Path) -> Result<PathBuf, String> {
+/// The runtime's own profile folder (`--gemini-dir` and `GEMINI_HOME`), so it never shares `~/.gemini` with the CLI.
+pub(super) fn profile(home: &Path) -> Result<PathBuf, String> {
     let mut folder = home.to_path_buf();
     for part in ["providers", NAME, "profile"] {
         folder.push(part);
@@ -177,32 +192,44 @@ fn profile(home: &Path) -> Result<PathBuf, String> {
     Ok(folder)
 }
 
-/// True when `command` is the managed/unpacked Antigravity runtime (`agy_acp_server.par` with its executable sibling).
+/// True when `command` is a managed Antigravity runtime: the command of a folder with a known install record.
 pub(super) fn is_runtime(command: &Path) -> bool {
-    harness(command).is_some()
+    runtime::layout(command).is_some()
 }
 
-/// The closed list of fixed variables for a run of `agy_acp_server.par` against `gemini_home`.
+/// The closed list of fixed variables for a run of the runtime `layout` against `gemini_home`. With `helper` (a sign-in
+/// run) the helper also gets the link, and `PATH` is exactly its folder and the fixed system folders.
 pub(super) fn runtime_env(
-    harness: &Path,
+    layout: &Layout,
     gemini_home: &Path,
     helper: Option<&Path>,
 ) -> Result<Vec<(String, String)>, String> {
-    let mut vars = vec![
-        (
-            "ANTIGRAVITY_HARNESS_PATH".into(),
-            harness.display().to_string(),
-        ),
-        ("GEMINI_HOME".into(), gemini_home.display().to_string()),
-        ("AGY_ACP_FORCE_FILE_STORAGE".into(), "1".into()),
-        ("PYTHONUNBUFFERED".into(), "1".into()),
-    ];
-    let browser_val = match helper {
-        Some(h) => browser(h)?,
-        // The runtime never opens the owner's browser by itself.
-        None => "/usr/bin/true".into(),
+    let gemini_home = ("GEMINI_HOME".into(), gemini_home.display().to_string());
+    let mut vars = match layout {
+        Layout::Current => vec![
+            gemini_home,
+            // No self-update, and its sign-in in a file under its profile instead of the login Keychain.
+            ("AGY_CLI_DISABLE_AUTO_UPDATE".into(), "true".into()),
+            ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE".into(), "1".into()),
+        ],
+        Layout::Legacy { harness } => vec![
+            (
+                "ANTIGRAVITY_HARNESS_PATH".into(),
+                harness.display().to_string(),
+            ),
+            gemini_home,
+            ("AGY_ACP_FORCE_FILE_STORAGE".into(), "1".into()),
+            ("PYTHONUNBUFFERED".into(), "1".into()),
+            // The runtime never opens the owner's browser by itself.
+            (
+                "BROWSER".into(),
+                helper.map_or_else(|| Ok("/usr/bin/true".into()), browser)?,
+            ),
+        ],
     };
-    vars.push(("BROWSER".into(), browser_val));
+    if let Some(helper) = helper {
+        vars.push(("PATH".into(), sign_in_path(helper)?));
+    }
     Ok(vars)
 }
 
@@ -223,8 +250,9 @@ pub(super) fn session_env(entry: &Entry, command: &Path) -> Vec<(String, String)
 }
 
 /// The closed list of fixed variables an Antigravity run gets beside the entry's allowed names; none for any other
-/// entry. `helper` is the sign-in run's `BROWSER` helper. The CLI's other runs get nothing new.
-/// Confined install/sign-in runs omit HOME, PATH and TMPDIR; live sessions get them via `session_env`.
+/// entry. `helper` is the sign-in run's helper (`BROWSER` and the only `open` on its `PATH`). The CLI's other runs
+/// get nothing new. Confined install/sign-in runs omit HOME and TMPDIR, and PATH outside a sign-in; live sessions get
+/// them via `session_env`.
 pub(super) fn env(
     home: &Path,
     entry: &Entry,
@@ -234,12 +262,14 @@ pub(super) fn env(
     if entry.name != NAME {
         return Ok(vec![]);
     }
-    if let Some(harness) = harness(command) {
-        let profile = profile(home)?;
-        return runtime_env(Path::new(&harness), &profile, helper);
+    if let Some(layout) = runtime::layout(command) {
+        return runtime_env(&layout, &profile(home)?, helper);
     }
     match helper {
-        Some(h) => Ok(vec![("BROWSER".into(), browser(h)?)]),
+        Some(h) => Ok(vec![
+            ("BROWSER".into(), browser(h)?),
+            ("PATH".into(), sign_in_path(h)?),
+        ]),
         None => Ok(vec![]),
     }
 }
@@ -247,7 +277,7 @@ pub(super) fn env(
 /// Before a sign-in run of the runtime: its settings file names the method, since the runtime reads it from there.
 /// An `Err` leaves at most this file behind; the next sign-in writes the same bytes again.
 pub(super) fn choose_oauth(home: &Path, command: &Path) -> Result<(), String> {
-    if harness(command).is_none() {
+    if !is_runtime(command) {
         return Ok(());
     }
     let folder = profile(home)?.join("antigravity-acp");

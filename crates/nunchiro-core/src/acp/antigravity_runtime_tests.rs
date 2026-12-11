@@ -8,12 +8,26 @@ use std::{
     },
 };
 
-/// Minimal store-mode ZIP builder (pure Rust, no extra crate) supporting arbitrary entry names and Unix modes
-/// (including `0o120777` symlink entries so tests can verify symlink rejection).
-struct ZipEntry<'a> {
+/// One ustar member: `kind` is the type flag (`b'0'` file, `b'1'` hard link, `b'2'` symbolic link, `b'5'` folder).
+struct Member<'a> {
     name: &'a str,
     data: &'a [u8],
-    mode: u32,
+    kind: u8,
+    link: &'a str,
+}
+
+fn file<'a>(name: &'a str, data: &'a [u8]) -> Member<'a> {
+    Member {
+        name,
+        data,
+        kind: b'0',
+        link: "",
+    }
+}
+
+fn octal(field: &mut [u8], value: u64) {
+    let text = format!("{value:0width$o}\0", width = field.len() - 1);
+    field.copy_from_slice(text.as_bytes());
 }
 
 fn crc32(data: &[u8]) -> u32 {
@@ -31,61 +45,40 @@ fn crc32(data: &[u8]) -> u32 {
     !crc
 }
 
-fn build_zip(entries: &[ZipEntry<'_>]) -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut central = Vec::new();
-    for entry in entries {
-        let offset = out.len() as u32;
-        let name = entry.name.as_bytes();
-        let crc = crc32(entry.data);
-        let len = entry.data.len() as u32;
-        // Local file header
-        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
-        out.extend_from_slice(&20u16.to_le_bytes()); // version needed
-        out.extend_from_slice(&0u16.to_le_bytes()); // flags
-        out.extend_from_slice(&0u16.to_le_bytes()); // method: store
-        out.extend_from_slice(&0u16.to_le_bytes()); // time
-        out.extend_from_slice(&0u16.to_le_bytes()); // date
-        out.extend_from_slice(&crc.to_le_bytes());
-        out.extend_from_slice(&len.to_le_bytes());
-        out.extend_from_slice(&len.to_le_bytes());
-        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes()); // extra len
-        out.extend_from_slice(name);
-        out.extend_from_slice(entry.data);
-
-        // Central directory header
-        central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
-        central.extend_from_slice(&0x031eu16.to_le_bytes()); // Unix made-by
-        central.extend_from_slice(&20u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&crc.to_le_bytes());
-        central.extend_from_slice(&len.to_le_bytes());
-        central.extend_from_slice(&len.to_le_bytes());
-        central.extend_from_slice(&(name.len() as u16).to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes()); // extra
-        central.extend_from_slice(&0u16.to_le_bytes()); // comment
-        central.extend_from_slice(&0u16.to_le_bytes()); // disk
-        central.extend_from_slice(&0u16.to_le_bytes()); // internal attrs
-        central.extend_from_slice(&(entry.mode << 16).to_le_bytes()); // Unix mode
-        central.extend_from_slice(&offset.to_le_bytes());
-        central.extend_from_slice(name);
+/// A `.tar.gz` built here (ustar headers, gzip with stored deflate blocks), so a test can name any member it likes.
+fn tar_gz(members: &[Member<'_>]) -> Vec<u8> {
+    let mut tar = Vec::new();
+    for m in members {
+        let mut head = [0u8; 512];
+        head[..m.name.len()].copy_from_slice(m.name.as_bytes());
+        octal(&mut head[100..108], 0o755);
+        octal(&mut head[108..116], 0);
+        octal(&mut head[116..124], 0);
+        octal(&mut head[124..136], m.data.len() as u64);
+        octal(&mut head[136..148], 1_765_000_000);
+        head[148..156].fill(b' ');
+        head[156] = m.kind;
+        head[157..157 + m.link.len()].copy_from_slice(m.link.as_bytes());
+        head[257..263].copy_from_slice(b"ustar\0");
+        head[263..265].copy_from_slice(b"00");
+        let sum: u32 = head.iter().map(|&b| u32::from(b)).sum();
+        head[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+        tar.extend_from_slice(&head);
+        tar.extend_from_slice(m.data);
+        tar.resize(tar.len().next_multiple_of(512), 0);
     }
-    let cd_offset = out.len() as u32;
-    let cd_size = central.len() as u32;
-    out.extend_from_slice(&central);
-    // End of central directory
-    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
-    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
-    out.extend_from_slice(&cd_size.to_le_bytes());
-    out.extend_from_slice(&cd_offset.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
+    tar.extend_from_slice(&[0u8; 1024]);
+    let mut out = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255];
+    let blocks: Vec<_> = tar.chunks(65_535).collect();
+    for (i, block) in blocks.iter().enumerate() {
+        out.push(u8::from(i + 1 == blocks.len()));
+        let len = block.len() as u16;
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&(!len).to_le_bytes());
+        out.extend_from_slice(block);
+    }
+    out.extend_from_slice(&crc32(&tar).to_le_bytes());
+    out.extend_from_slice(&(tar.len() as u32).to_le_bytes());
     out
 }
 
@@ -96,6 +89,8 @@ fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
+/// A fake runtime: it answers `initialize` only when started as `acp --gemini-dir <dir> --app-data-dir
+/// antigravity-acp` with self-update and the Keychain turned off and no harness variable.
 fn fake_runtime_script(name: &str, version: &str, with_logout: bool, with_oauth: bool) -> Vec<u8> {
     let logout = if with_logout {
         r#""auth":{"logout":{}}"#
@@ -103,7 +98,7 @@ fn fake_runtime_script(name: &str, version: &str, with_logout: bool, with_oauth:
         ""
     };
     let methods = if with_oauth {
-        r#"[{"id":"oauth-personal","name":"Google","type":"agent"}]"#
+        r#"[{"id":"oauth-personal","name":"Log in with Google"}]"#
     } else {
         "[]"
     };
@@ -113,8 +108,13 @@ import json, os, sys
 if "--version" in sys.argv[1:]:
     print("{version}")
     sys.exit(0)
-if not os.environ.get("ANTIGRAVITY_HARNESS_PATH") or not os.environ.get("GEMINI_HOME"):
+args = sys.argv[1:]
+if args[:2] != ["acp", "--gemini-dir"] or args[3:] != ["--app-data-dir", "antigravity-acp"]:
     sys.exit(2)
+if os.environ.get("AGY_CLI_DISABLE_AUTO_UPDATE") != "true" or os.environ.get("AGY_CLI_FORCE_FILE_TOKEN_STORAGE") != "1":
+    sys.exit(3)
+if "ANTIGRAVITY_HARNESS_PATH" in os.environ:
+    sys.exit(4)
 for line in sys.stdin:
     msg = json.loads(line)
     if msg.get("method") == "initialize":
@@ -133,22 +133,29 @@ for line in sys.stdin:
     .into_bytes()
 }
 
-fn valid_pair() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
-    let server = fake_runtime_script("antigravity-acp", "1.4.1", true, true);
-    let harness = b"#!/bin/sh\nexit 0\n".to_vec();
-    let zip = build_zip(&[
-        ZipEntry {
-            name: SERVER_NAME,
-            data: &server,
-            mode: 0o100755,
-        },
-        ZipEntry {
-            name: HARNESS_NAME,
-            data: &harness,
-            mode: 0o100755,
-        },
-    ]);
-    (zip, server, harness)
+fn good_runtime() -> Vec<u8> {
+    fake_runtime_script(AGENT_NAME, VERSION, true, true)
+}
+
+/// The asset of `archive` served at `origin`, whose one member is `executable`.
+fn asset_of(origin: &str, archive: &[u8], executable: &[u8]) -> Asset {
+    Asset {
+        origin: origin.into(),
+        path: "1.5.28-1/darwin-arm/cli_mac_arm64.tar.gz".into(),
+        sha256: sha256_hex(archive),
+        archive_bytes: archive.len() as u64,
+        executable_bytes: executable.len() as u64,
+        executable_sha256: sha256_hex(executable),
+    }
+}
+
+/// A valid archive served once per request, and its asset.
+fn served_valid() -> (Asset, Vec<u8>) {
+    let exe = good_runtime();
+    let archive = tar_gz(&[file(EXECUTABLE, &exe)]);
+    let archive_c = archive.clone();
+    let (origin, _) = serve_once(move |_, stream| send_200(stream, &archive_c));
+    (asset_of(&origin, &archive, &exe), exe)
 }
 
 fn temp_home(tag: &str) -> PathBuf {
@@ -159,6 +166,45 @@ fn temp_home(tag: &str) -> PathBuf {
     ));
     store::private_dir(&dir).unwrap();
     dir
+}
+
+/// A published runtime folder as an earlier install left it: `files` beside the record of `version`.
+fn published(dir: &Path, version: &str, files: &[(&str, &[u8])]) -> PathBuf {
+    fs::create_dir_all(dir).unwrap();
+    let mut sizes = BTreeMap::new();
+    for (name, data) in files {
+        fs::write(dir.join(name), data).unwrap();
+        fs::set_permissions(dir.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+        sizes.insert(name.to_string(), data.len() as u64);
+    }
+    let release = if version == LEGACY_VERSION {
+        LEGACY_VERSION
+    } else {
+        RELEASE_ID
+    };
+    let record = CompleteRecord {
+        release_id: release.into(),
+        version: version.into(),
+        files: sizes,
+    };
+    fs::write(
+        dir.join(COMPLETE_FILE),
+        serde_json::to_vec(&record).unwrap(),
+    )
+    .unwrap();
+    dir.join(files[0].0)
+}
+
+fn point_entry(home: &Path, command: &Path, args: Vec<String>) -> Entry {
+    let entry = Entry {
+        name: antigravity::NAME.into(),
+        command: command.display().to_string(),
+        args,
+        env: vec![],
+        display: None,
+    };
+    add::add(home, entry.clone()).unwrap();
+    entry
 }
 
 #[derive(Default)]
@@ -223,60 +269,194 @@ fn send_200(stream: &mut std::net::TcpStream, body: &[u8]) {
     let _ = stream.flush();
 }
 
+fn nothing_left(home: &Path, label: &str) {
+    assert!(config::load(home).unwrap().is_empty(), "{label}");
+    assert!(
+        fs::read_dir(runtime_root(home)).unwrap().next().is_none(),
+        "{label}: leftover files"
+    );
+}
+
+#[test]
+fn a_verified_archive_installs_its_one_executable_and_points_the_entry_at_it() {
+    let (asset, exe) = served_valid();
+    let home = temp_home("install");
+    let hooks = TestHooks::default();
+    assert_eq!(
+        install_with(&home, Some(asset.clone()), Options::default(), &hooks),
+        Outcome::Installed
+    );
+    let canon = fs::canonicalize(&home).unwrap();
+    let target = runtime_root(&canon).join(&asset.sha256);
+    let names: BTreeSet<_> = fs::read_dir(&target)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        BTreeSet::from([EXECUTABLE.into(), COMPLETE_FILE.into()])
+    );
+    assert_eq!(fs::read(target.join(EXECUTABLE)).unwrap(), exe);
+    let entry = config::find(&home, antigravity::NAME).unwrap();
+    assert_eq!(entry.command, target.join(EXECUTABLE).display().to_string());
+    let profile = canon
+        .join("providers/antigravity/profile")
+        .display()
+        .to_string();
+    assert_eq!(
+        entry.args,
+        [
+            "acp",
+            "--gemini-dir",
+            &profile,
+            "--app-data-dir",
+            "antigravity-acp"
+        ]
+    );
+    assert!(verify_command(&home, &entry.command).is_ok());
+    assert_eq!(
+        installed_info(&home),
+        Some((entry.command.clone(), VERSION.into()))
+    );
+    let _ = fs::remove_dir_all(&home);
+}
+
 #[test]
 fn a_download_with_the_wrong_hash_or_size_installs_nothing() {
-    let (zip, server, harness) = valid_pair();
-    let zip_clone = zip.clone();
-    let (origin, _) = serve_once(move |_, stream| send_200(stream, &zip_clone));
+    let (asset, _) = served_valid();
+    for (label, bad) in [
+        (
+            "wrong-sha256",
+            Asset {
+                sha256: "0".repeat(64),
+                ..asset.clone()
+            },
+        ),
+        (
+            "wrong-size",
+            Asset {
+                archive_bytes: asset.archive_bytes + 10,
+                ..asset.clone()
+            },
+        ),
+        (
+            "wrong-executable-size",
+            Asset {
+                executable_bytes: asset.executable_bytes + 1,
+                ..asset.clone()
+            },
+        ),
+        (
+            "wrong-executable-sha256",
+            Asset {
+                executable_sha256: "1".repeat(64),
+                ..asset.clone()
+            },
+        ),
+    ] {
+        let home = temp_home(label);
+        let out = install_with(&home, Some(bad), Options::default(), &TestHooks::default());
+        assert!(matches!(out, Outcome::Failed(_)), "{label}: {out:?}");
+        nothing_left(&home, label);
+        let _ = fs::remove_dir_all(&home);
+    }
+}
 
-    // Wrong hash
-    let home = temp_home("wrong-hash");
-    let bad_hash = Asset {
-        origin: origin.clone(),
-        path: "runtime.zip".into(),
-        sha256: "0".repeat(64),
-        archive_bytes: zip.len() as u64,
-        server_bytes: server.len() as u64,
-        harness_bytes: harness.len() as u64,
-    };
-    let hooks = TestHooks::default();
-    let out = install_with(&home, Some(bad_hash), Options::default(), &hooks);
-    assert!(matches!(out, Outcome::Failed(_)), "{out:?}");
-    assert!(config::load(&home).unwrap().is_empty());
-    assert!(fs::read_dir(runtime_root(&home)).unwrap().next().is_none());
-    let _ = fs::remove_dir_all(&home);
+#[test]
+fn an_archive_with_two_members_a_link_or_a_path_member_is_refused() {
+    let exe = good_runtime();
+    let up = format!("../{EXECUTABLE}");
+    let nested = format!("dir/{EXECUTABLE}");
+    let cases: Vec<(&str, Vec<u8>)> = vec![
+        (
+            "two-members",
+            tar_gz(&[file(EXECUTABLE, &exe), file("extra.txt", b"hi")]),
+        ),
+        (
+            "symlink-member",
+            tar_gz(&[Member {
+                name: EXECUTABLE,
+                data: b"",
+                kind: b'2',
+                link: "/bin/sh",
+            }]),
+        ),
+        (
+            "hard-link-member",
+            tar_gz(&[Member {
+                name: EXECUTABLE,
+                data: b"",
+                kind: b'1',
+                link: "/bin/sh",
+            }]),
+        ),
+        ("dot-dot-member", tar_gz(&[file(&up, &exe)])),
+        ("folder-path-member", tar_gz(&[file(&nested, &exe)])),
+        (
+            "folder-member",
+            tar_gz(&[Member {
+                name: EXECUTABLE,
+                data: b"",
+                kind: b'5',
+                link: "",
+            }]),
+        ),
+        ("other-name", tar_gz(&[file("antigravity2", &exe)])),
+        ("empty", tar_gz(&[])),
+        ("not-gzip", b"PK\x03\x04 a zip, not a tar.gz".to_vec()),
+    ];
+    for (label, archive) in cases {
+        let archive_c = archive.clone();
+        let (origin, _) = serve_once(move |_, stream| send_200(stream, &archive_c));
+        let home = temp_home(label);
+        let asset = asset_of(&origin, &archive, &exe);
+        let out = install_with(
+            &home,
+            Some(asset),
+            Options::default(),
+            &TestHooks::default(),
+        );
+        assert!(matches!(out, Outcome::Failed(_)), "{label}: {out:?}");
+        nothing_left(&home, label);
+        let _ = fs::remove_dir_all(&home);
+    }
+}
 
-    // Wrong size (server sends fewer bytes than pinned)
-    let home2 = temp_home("wrong-size");
-    let bad_size = Asset {
-        origin,
-        path: "runtime.zip".into(),
-        sha256: sha256_hex(&zip),
-        archive_bytes: (zip.len() + 10) as u64,
-        server_bytes: server.len() as u64,
-        harness_bytes: harness.len() as u64,
-    };
-    let out2 = install_with(&home2, Some(bad_size), Options::default(), &hooks);
-    assert!(matches!(out2, Outcome::Failed(_)), "{out2:?}");
-    assert!(config::load(&home2).unwrap().is_empty());
-    assert!(fs::read_dir(runtime_root(&home2)).unwrap().next().is_none());
-    let _ = fs::remove_dir_all(&home2);
+#[test]
+fn member_listing_takes_exactly_one_regular_executable_of_the_pinned_size() {
+    let line = |l: &str| format!("{l}\n");
+    let ok = "-rwxr-xr-x  0 root   root 269566160 Dec 10 15:04 antigravity";
+    assert!(one_member(&line(ok), 269_566_160).is_ok());
+    for bad in [
+        String::new(),
+        line(&ok.replace("269566160", "269566161")),
+        line(&ok.replacen('-', "l", 1)),
+        line(&ok.replacen('-', "h", 1)),
+        line(&ok.replacen('-', "d", 1)),
+        line(&ok.replace(" antigravity", " ../antigravity")),
+        line(&ok.replace(" antigravity", " dir/antigravity")),
+        line(&ok.replace(" antigravity", " x antigravity")),
+        line(&format!("{ok} -> /bin/sh")),
+        format!("{}{}", line(ok), line(ok)),
+        line(&ok.replace("Dec 10 15:04", "Dec  10 2026 15:04")),
+    ] {
+        assert!(one_member(&bad, 269_566_160).is_err(), "{bad:?}");
+    }
 }
 
 #[test]
 fn an_oversize_download_stops_at_the_pinned_size() {
-    // Case 1: Content-Length larger than pin (curl --max-filesize refuses before writing)
+    // Content-Length larger than the pin: curl --max-filesize refuses before writing.
     let big = vec![b'A'; 64 * 1024];
-    let big_cl = big.clone();
-    let (origin_cl, _) = serve_once(move |_, stream| send_200(stream, &big_cl));
+    let (origin_cl, _) = serve_once(move |_, stream| send_200(stream, &big));
     let home = temp_home("oversize-cl");
     let asset_cl = Asset {
         origin: origin_cl,
-        path: "runtime.zip".into(),
+        path: "rt.tar.gz".into(),
         sha256: "a".repeat(64),
         archive_bytes: 1024,
-        server_bytes: 100,
-        harness_bytes: 100,
+        executable_bytes: 100,
+        executable_sha256: "a".repeat(64),
     };
     let hooks = TestHooks::default();
     let out = install_with(&home, Some(asset_cl), Options::default(), &hooks);
@@ -284,7 +464,7 @@ fn an_oversize_download_stops_at_the_pinned_size() {
     assert!(fs::read_dir(runtime_root(&home)).unwrap().next().is_none());
     let _ = fs::remove_dir_all(&home);
 
-    // Case 2: Streaming response with no Content-Length exceeds pin and is stopped mid-stream
+    // A streamed answer with no Content-Length passes the pin and is stopped mid-stream.
     let (origin_stream, _) = serve_once(move |_, stream| {
         let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
         let chunk = vec![b'B'; 4096];
@@ -299,11 +479,11 @@ fn an_oversize_download_stops_at_the_pinned_size() {
     let home2 = temp_home("oversize-stream");
     let asset_stream = Asset {
         origin: origin_stream,
-        path: "runtime.zip".into(),
+        path: "rt.tar.gz".into(),
         sha256: "b".repeat(64),
         archive_bytes: 2048,
-        server_bytes: 100,
-        harness_bytes: 100,
+        executable_bytes: 100,
+        executable_sha256: "b".repeat(64),
     };
     let out2 = install_with(&home2, Some(asset_stream), Options::default(), &hooks);
     assert!(matches!(out2, Outcome::Failed(_)), "{out2:?}");
@@ -315,28 +495,29 @@ fn an_oversize_download_stops_at_the_pinned_size() {
 fn a_redirect_is_not_followed() {
     let target_hits = Arc::new(AtomicUsize::new(0));
     let target_hits_c = target_hits.clone();
-    let (zip, server, harness) = valid_pair();
-    let zip_c = zip.clone();
+    let exe = good_runtime();
+    let archive = tar_gz(&[file(EXECUTABLE, &exe)]);
+    let archive_c = archive.clone();
     let (origin, _) = serve_once(move |path, stream| {
-        if path == "/redirect.zip" {
-            let resp = "HTTP/1.1 302 Found\r\nLocation: /target.zip\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        if path == "/redirect.tar.gz" {
+            let resp = "HTTP/1.1 302 Found\r\nLocation: /target.tar.gz\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
             let _ = stream.write_all(resp.as_bytes());
         } else {
             target_hits_c.fetch_add(1, Ordering::SeqCst);
-            send_200(stream, &zip_c);
+            send_200(stream, &archive_c);
         }
     });
     let home = temp_home("redirect");
     let asset = Asset {
-        origin,
-        path: "redirect.zip".into(),
-        sha256: sha256_hex(&zip),
-        archive_bytes: zip.len() as u64,
-        server_bytes: server.len() as u64,
-        harness_bytes: harness.len() as u64,
+        path: "redirect.tar.gz".into(),
+        ..asset_of(&origin, &archive, &exe)
     };
-    let hooks = TestHooks::default();
-    let out = install_with(&home, Some(asset), Options::default(), &hooks);
+    let out = install_with(
+        &home,
+        Some(asset),
+        Options::default(),
+        &TestHooks::default(),
+    );
     assert!(matches!(out, Outcome::Failed(_)), "{out:?}");
     assert_eq!(target_hits.load(Ordering::SeqCst), 0);
     assert!(config::load(&home).unwrap().is_empty());
@@ -344,203 +525,61 @@ fn a_redirect_is_not_followed() {
 }
 
 #[test]
-fn an_archive_with_a_third_member_a_path_member_or_a_symlink_is_refused() {
-    let (_, server, harness) = valid_pair();
-    let cases: Vec<(&str, Vec<u8>, u64, u64)> = vec![
-        (
-            "third-member",
-            build_zip(&[
-                ZipEntry {
-                    name: SERVER_NAME,
-                    data: &server,
-                    mode: 0o100755,
-                },
-                ZipEntry {
-                    name: HARNESS_NAME,
-                    data: &harness,
-                    mode: 0o100755,
-                },
-                ZipEntry {
-                    name: "extra.txt",
-                    data: b"hi",
-                    mode: 0o100644,
-                },
-            ]),
-            server.len() as u64,
-            harness.len() as u64,
-        ),
-        (
-            "zip-slip",
-            build_zip(&[
-                ZipEntry {
-                    name: "../x",
-                    data: &server,
-                    mode: 0o100755,
-                },
-                ZipEntry {
-                    name: HARNESS_NAME,
-                    data: &harness,
-                    mode: 0o100755,
-                },
-            ]),
-            server.len() as u64,
-            harness.len() as u64,
-        ),
-        (
-            "dir-member",
-            build_zip(&[
-                ZipEntry {
-                    name: "dir/agy_acp_server.par",
-                    data: &server,
-                    mode: 0o100755,
-                },
-                ZipEntry {
-                    name: HARNESS_NAME,
-                    data: &harness,
-                    mode: 0o100755,
-                },
-            ]),
-            server.len() as u64,
-            harness.len() as u64,
-        ),
-        (
-            "symlink-member",
-            build_zip(&[
-                ZipEntry {
-                    name: SERVER_NAME,
-                    data: b"/etc/passwd",
-                    mode: 0o120777,
-                },
-                ZipEntry {
-                    name: HARNESS_NAME,
-                    data: &harness,
-                    mode: 0o100755,
-                },
-            ]),
-            b"/etc/passwd".len() as u64,
-            harness.len() as u64,
-        ),
-        (
-            "member-larger-than-pin",
-            build_zip(&[
-                ZipEntry {
-                    name: SERVER_NAME,
-                    data: &server,
-                    mode: 0o100755,
-                },
-                ZipEntry {
-                    name: HARNESS_NAME,
-                    data: &harness,
-                    mode: 0o100755,
-                },
-            ]),
-            (server.len() - 1) as u64,
-            harness.len() as u64,
-        ),
-    ];
-
-    for (label, zip, server_bytes, harness_bytes) in cases {
-        let zip_c = zip.clone();
-        let (origin, _) = serve_once(move |_, stream| send_200(stream, &zip_c));
-        let home = temp_home(label);
-        let asset = Asset {
-            origin,
-            path: "bad.zip".into(),
-            sha256: sha256_hex(&zip),
-            archive_bytes: zip.len() as u64,
-            server_bytes,
-            harness_bytes,
-        };
-        let hooks = TestHooks::default();
-        let out = install_with(&home, Some(asset), Options::default(), &hooks);
-        assert!(matches!(out, Outcome::Failed(_)), "{label}: {out:?}");
-        assert!(config::load(&home).unwrap().is_empty(), "{label}");
-        assert!(
-            fs::read_dir(runtime_root(&home)).unwrap().next().is_none(),
-            "{label}: leftover files"
-        );
-        let _ = fs::remove_dir_all(&home);
-    }
-}
-
-#[test]
 fn a_runtime_that_reports_another_name_or_version_is_not_activated() {
-    let harness = b"#!/bin/sh\nexit 0\n".to_vec();
     let cases = [
+        // The 1.4.1 name: the new runtime must say its own.
         (
-            "wrong-name",
-            fake_runtime_script("other-acp", "1.4.1", true, true),
+            "old-name",
+            fake_runtime_script("antigravity-acp", VERSION, true, true),
         ),
         (
             "wrong-version",
-            fake_runtime_script("antigravity-acp", "9.9.9", true, true),
+            fake_runtime_script(AGENT_NAME, "9.9.9", true, true),
+        ),
+        (
+            "legacy-version",
+            fake_runtime_script(AGENT_NAME, LEGACY_VERSION, true, true),
         ),
         (
             "no-logout",
-            fake_runtime_script("antigravity-acp", "1.4.1", false, true),
+            fake_runtime_script(AGENT_NAME, VERSION, false, true),
         ),
         (
             "no-oauth",
-            fake_runtime_script("antigravity-acp", "1.4.1", true, false),
+            fake_runtime_script(AGENT_NAME, VERSION, true, false),
         ),
     ];
-    for (label, server) in cases {
-        let zip = build_zip(&[
-            ZipEntry {
-                name: SERVER_NAME,
-                data: &server,
-                mode: 0o100755,
-            },
-            ZipEntry {
-                name: HARNESS_NAME,
-                data: &harness,
-                mode: 0o100755,
-            },
-        ]);
-        let zip_c = zip.clone();
-        let (origin, _) = serve_once(move |_, stream| send_200(stream, &zip_c));
+    for (label, exe) in cases {
+        let archive = tar_gz(&[file(EXECUTABLE, &exe)]);
+        let archive_c = archive.clone();
+        let (origin, _) = serve_once(move |_, stream| send_200(stream, &archive_c));
         let home = temp_home(label);
-        let asset = Asset {
-            origin,
-            path: "rt.zip".into(),
-            sha256: sha256_hex(&zip),
-            archive_bytes: zip.len() as u64,
-            server_bytes: server.len() as u64,
-            harness_bytes: harness.len() as u64,
-        };
-        let hooks = TestHooks::default();
-        let out = install_with(&home, Some(asset), Options::default(), &hooks);
-        assert!(matches!(out, Outcome::Failed(_)), "{label}: {out:?}");
-        assert!(config::load(&home).unwrap().is_empty(), "{label}");
-        assert!(
-            fs::read_dir(runtime_root(&home)).unwrap().next().is_none(),
-            "{label}: runtime published despite failed verification"
+        let asset = asset_of(&origin, &archive, &exe);
+        let out = install_with(
+            &home,
+            Some(asset),
+            Options::default(),
+            &TestHooks::default(),
         );
+        assert!(matches!(out, Outcome::Failed(_)), "{label}: {out:?}");
+        nothing_left(&home, label);
         let _ = fs::remove_dir_all(&home);
     }
 }
 
 #[test]
 fn too_little_free_space_refuses_before_any_download() {
-    let (zip, server, harness) = valid_pair();
-    let zip_c = zip.clone();
-    let (origin, hits) = serve_once(move |_, stream| send_200(stream, &zip_c));
+    let exe = good_runtime();
+    let archive = tar_gz(&[file(EXECUTABLE, &exe)]);
+    let archive_c = archive.clone();
+    let (origin, hits) = serve_once(move |_, stream| send_200(stream, &archive_c));
     let home = temp_home("low-space");
-    let asset = Asset {
-        origin,
-        path: "rt.zip".into(),
-        sha256: sha256_hex(&zip),
-        archive_bytes: zip.len() as u64,
-        server_bytes: server.len() as u64,
-        harness_bytes: harness.len() as u64,
-    };
-    let need = required_free_bytes(&asset);
+    let asset = asset_of(&origin, &archive, &exe);
     let opts = Options {
-        free_bytes: Some(need - 1),
+        free_bytes: Some(required_free_bytes(&asset) - 1),
         ..Options::default()
     };
-    let hooks = TestHooks::default();
-    let out = install_with(&home, Some(asset), opts, &hooks);
+    let out = install_with(&home, Some(asset), opts, &TestHooks::default());
     assert!(
         matches!(out, Outcome::Failed(ref m) if m.contains("free disk space")),
         "{out:?}"
@@ -561,11 +600,11 @@ fn cancel_kills_the_download_and_removes_staging() {
     let home = temp_home("cancel");
     let asset = Asset {
         origin,
-        path: "slow.zip".into(),
+        path: "slow.tar.gz".into(),
         sha256: "c".repeat(64),
         archive_bytes: 1_000_000,
-        server_bytes: 100,
-        harness_bytes: 100,
+        executable_bytes: 100,
+        executable_sha256: "c".repeat(64),
     };
     let hooks = Arc::new(TestHooks::default());
     let hooks_bg = hooks.clone();
@@ -595,74 +634,180 @@ fn cancel_kills_the_download_and_removes_staging() {
 
 #[test]
 fn a_changed_or_missing_runtime_file_is_refused_at_start() {
-    let (zip, server, harness) = valid_pair();
-    let zip_c = zip.clone();
-    let (origin, _) = serve_once(move |_, stream| send_200(stream, &zip_c));
+    let (asset, exe) = served_valid();
     let home = temp_home("tamper");
-    let asset = Asset {
-        origin,
-        path: "rt.zip".into(),
-        sha256: sha256_hex(&zip),
-        archive_bytes: zip.len() as u64,
-        server_bytes: server.len() as u64,
-        harness_bytes: harness.len() as u64,
-    };
-    let hooks = TestHooks::default();
     assert_eq!(
-        install_with(&home, Some(asset.clone()), Options::default(), &hooks),
+        install_with(
+            &home,
+            Some(asset.clone()),
+            Options::default(),
+            &TestHooks::default()
+        ),
         Outcome::Installed
     );
-    let cmd = runtime_root(&home)
-        .join(&asset.sha256)
-        .join(SERVER_NAME)
-        .display()
-        .to_string();
+    let dir = runtime_root(&home).join(&asset.sha256);
+    let exe_path = dir.join(EXECUTABLE);
+    let cmd = exe_path.display().to_string();
     assert!(verify_command(&home, &cmd).is_ok());
-
-    // Tamper size of harness
-    let harness_path = runtime_root(&home).join(&asset.sha256).join(HARNESS_NAME);
-    fs::write(&harness_path, b"changed").unwrap();
-    assert_eq!(
-        verify_command(&home, &cmd).unwrap_err(),
-        "reinstall the Antigravity runtime"
-    );
-
-    // Restore harness, replace server with symlink
-    fs::write(&harness_path, &harness).unwrap();
-    fs::set_permissions(&harness_path, fs::Permissions::from_mode(0o755)).unwrap();
+    let refused = |why: &str| {
+        assert_eq!(
+            verify_command(&home, &cmd).unwrap_err(),
+            "reinstall the Antigravity runtime",
+            "{why}"
+        );
+    };
+    fs::write(&exe_path, b"changed").unwrap();
+    refused("a changed size");
+    fs::write(&exe_path, &exe).unwrap();
+    fs::set_permissions(&exe_path, fs::Permissions::from_mode(0o644)).unwrap();
+    refused("not executable");
+    fs::set_permissions(&exe_path, fs::Permissions::from_mode(0o755)).unwrap();
     assert!(verify_command(&home, &cmd).is_ok());
-    let server_path = runtime_root(&home).join(&asset.sha256).join(SERVER_NAME);
-    fs::remove_file(&server_path).unwrap();
-    assert_eq!(
-        verify_command(&home, &cmd).unwrap_err(),
-        "reinstall the Antigravity runtime"
+    fs::write(dir.join("extra"), b"x").unwrap();
+    assert!(
+        verify_command(&home, &cmd).is_ok(),
+        "only recorded names count"
     );
-    std::os::unix::fs::symlink(&harness_path, &server_path).unwrap();
-    assert_eq!(
-        verify_command(&home, &cmd).unwrap_err(),
-        "reinstall the Antigravity runtime"
-    );
-
-    // Non-runtime path is untouched
+    fs::remove_file(dir.join("extra")).unwrap();
+    fs::remove_file(&exe_path).unwrap();
+    refused("missing");
+    std::os::unix::fs::symlink("/bin/sh", &exe_path).unwrap();
+    refused("a symbolic link");
+    // A recorded folder's other name is not its command.
+    let other = dir.join("agy_acp_server.par").display().to_string();
+    assert!(verify_command(&home, &other).is_err());
+    // A command outside the runtime folder is untouched.
     assert!(verify_command(&home, "/usr/bin/agy").is_ok());
     let _ = fs::remove_dir_all(&home);
 }
 
 #[test]
+fn legacy_141_runtime_still_starts_after_pin_bump() {
+    let home = temp_home("legacy");
+    let legacy = format!(
+        "#!/usr/bin/python3\nimport json, os, sys\nif not os.environ.get('ANTIGRAVITY_HARNESS_PATH'):\n    sys.exit(2)\n\
+         for line in sys.stdin:\n    m = json.loads(line)\n    print(json.dumps({{'jsonrpc': '2.0', 'id': m['id'], 'result': \
+         {{'protocolVersion': 1, 'agentInfo': {{'name': 'antigravity-acp', 'version': '{LEGACY_VERSION}'}}, \
+         'agentCapabilities': {{'auth': {{'logout': {{}}}}}}, 'authMethods': [{{'id': 'oauth-personal', 'name': 'G'}}]}}}}), flush=True)\n"
+    );
+    let dir = runtime_root(&fs::canonicalize(&home).unwrap()).join("f".repeat(64));
+    let par = published(
+        &dir,
+        LEGACY_VERSION,
+        &[
+            (LEGACY_SERVER, legacy.as_bytes()),
+            (LEGACY_HARNESS, b"#!/bin/sh\n"),
+        ],
+    );
+    let entry = point_entry(&home, &par, vec![]);
+    assert!(verify_command(&home, &entry.command).is_ok());
+    assert_eq!(
+        layout(&par),
+        Some(Layout::Legacy {
+            harness: dir.join(LEGACY_HARNESS)
+        })
+    );
+    let env = antigravity::env(&home, &entry, &par, None).unwrap();
+    assert!(
+        env.iter().any(|(k, _)| k == "ANTIGRAVITY_HARNESS_PATH"),
+        "{env:?}"
+    );
+    let check = probe::check_auth_methods(&home, &entry).unwrap();
+    assert_eq!(check.error, None, "{check:?}");
+    assert!(
+        check
+            .auth_methods
+            .iter()
+            .any(|m| m.id == antigravity::OAUTH)
+    );
+    assert_eq!(
+        installed_info(&home),
+        Some((entry.command, LEGACY_VERSION.into()))
+    );
+    // Any other record is refused at start.
+    let record = dir.join(COMPLETE_FILE);
+    let text = fs::read_to_string(&record).unwrap();
+    fs::write(&record, text.replace("1.4.1", "1.4.2")).unwrap();
+    assert!(verify_command(&home, &par.display().to_string()).is_err());
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn cleanup_keeps_folder_used_by_live_session() {
+    let home = temp_home("sweep");
+    let root = runtime_root(&fs::canonicalize(&home).unwrap());
+    let exe: &[u8] = b"#!/bin/sh\n";
+    let active = published(&root.join("a".repeat(64)), VERSION, &[(EXECUTABLE, exe)]);
+    point_entry(&home, &active, vec![]);
+    let old = published(
+        &root.join("b".repeat(64)),
+        LEGACY_VERSION,
+        &[(LEGACY_SERVER, exe), (LEGACY_HARNESS, exe)],
+    );
+    let busy = published(&root.join("c".repeat(64)), VERSION, &[(EXECUTABLE, exe)]);
+    let outside = temp_home("sweep-outside");
+    fs::write(outside.join("keep"), b"keep").unwrap();
+    std::os::unix::fs::symlink(&outside, root.join("d".repeat(64))).unwrap();
+    fs::create_dir(root.join("not-a-runtime")).unwrap();
+
+    let session = in_use(&busy);
+    sweep_unused(&home);
+    assert!(active.exists(), "the active entry's folder went");
+    assert!(busy.exists(), "a folder a live run uses went");
+    assert!(!old.parent().unwrap().exists(), "an unused folder stayed");
+    assert!(fs::symlink_metadata(root.join("d".repeat(64))).is_ok());
+    assert!(outside.join("keep").exists(), "the sweep followed a link");
+    assert!(root.join("not-a-runtime").exists());
+
+    drop(session);
+    sweep_unused(&home);
+    assert!(
+        !busy.parent().unwrap().exists(),
+        "the folder stayed after its run ended"
+    );
+    assert!(active.exists());
+    let _ = fs::remove_dir_all(&home);
+    let _ = fs::remove_dir_all(&outside);
+}
+
+#[test]
+fn activation_sweeps_the_folder_the_entry_left() {
+    let (asset, _) = served_valid();
+    let home = temp_home("flip");
+    let root = runtime_root(&fs::canonicalize(&home).unwrap());
+    let exe: &[u8] = b"#!/bin/sh\n";
+    let old = published(
+        &root.join("e".repeat(64)),
+        LEGACY_VERSION,
+        &[(LEGACY_SERVER, exe), (LEGACY_HARNESS, exe)],
+    );
+    point_entry(&home, &old, vec![]);
+    assert_eq!(
+        installed_info(&home).map(|(_, v)| v).as_deref(),
+        Some(LEGACY_VERSION)
+    );
+    assert_eq!(
+        install_with(
+            &home,
+            Some(asset.clone()),
+            Options::default(),
+            &TestHooks::default()
+        ),
+        Outcome::Installed
+    );
+    assert!(!old.parent().unwrap().exists(), "the old folder stayed");
+    assert_eq!(
+        installed_info(&home).map(|(_, v)| v).as_deref(),
+        Some(VERSION)
+    );
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
 fn a_failed_second_write_reuses_the_published_runtime_on_retry() {
-    let (zip, server, harness) = valid_pair();
-    let zip_c = zip.clone();
-    let (origin, _) = serve_once(move |_, stream| send_200(stream, &zip_c));
+    let (asset, _) = served_valid();
     let home = temp_home("second-write");
-    let asset = Asset {
-        origin,
-        path: "rt.zip".into(),
-        sha256: sha256_hex(&zip),
-        archive_bytes: zip.len() as u64,
-        server_bytes: server.len() as u64,
-        harness_bytes: harness.len() as u64,
-    };
-    // Make `agents.toml` unreadable (a directory) so `add::add` fails after `runtime/<sha256>` is published.
+    // `agents.toml` is a folder, so `add::add` fails after `runtime/<sha256>` is published.
     fs::create_dir(home.join("agents.toml")).unwrap();
     let hooks = TestHooks::default();
     let out1 = install_with(&home, Some(asset.clone()), Options::default(), &hooks);
@@ -671,7 +816,6 @@ fn a_failed_second_write_reuses_the_published_runtime_on_retry() {
     assert!(validate_dir(&target, Some(&asset)).is_ok());
     let ino_before = std::os::unix::fs::MetadataExt::ino(&fs::symlink_metadata(&target).unwrap());
 
-    // Fix agents.toml and retry: existing published runtime is validated and reused, never overwritten.
     fs::remove_dir(home.join("agents.toml")).unwrap();
     let out2 = install_with(&home, Some(asset.clone()), Options::default(), &hooks);
     assert_eq!(out2, Outcome::Installed);
@@ -687,7 +831,7 @@ fn a_failed_second_write_reuses_the_published_runtime_on_retry() {
         entries[0].command,
         fs::canonicalize(&target)
             .unwrap()
-            .join(SERVER_NAME)
+            .join(EXECUTABLE)
             .display()
             .to_string()
     );
@@ -696,46 +840,30 @@ fn a_failed_second_write_reuses_the_published_runtime_on_retry() {
 
 #[test]
 fn a_damaged_runtime_can_be_reinstalled_without_revoking_approval() {
-    let (zip, server, harness) = valid_pair();
-    let zip_c = zip.clone();
-    let (origin, _) = serve_once(move |_, stream| send_200(stream, &zip_c));
+    let (asset, exe) = served_valid();
     let home = temp_home("repair");
-    let asset = Asset {
-        origin,
-        path: "rt.zip".into(),
-        sha256: sha256_hex(&zip),
-        archive_bytes: zip.len() as u64,
-        server_bytes: server.len() as u64,
-        harness_bytes: harness.len() as u64,
-    };
     let hooks = TestHooks::default();
     assert_eq!(
         install_with(&home, Some(asset.clone()), Options::default(), &hooks),
         Outcome::Installed
     );
-
-    // Approve the installed antigravity entry (as the owner does in the approval sheet).
     let view = crate::approval::agent_status(&home, antigravity::NAME).unwrap();
     let granted = crate::approval::grant_agent(&home, antigravity::NAME, &view.hash).unwrap();
     assert_eq!(granted.state, crate::approval::State::Approved);
 
-    // Damage a file inside runtime/<sha256>/: start must refuse and tell the owner to reinstall.
-    let target = runtime_root(&home).join(&asset.sha256);
-    let server_path = target.join(SERVER_NAME);
-    let cmd = server_path.display().to_string();
-    fs::write(&server_path, b"corrupted").unwrap();
+    let exe_path = runtime_root(&home).join(&asset.sha256).join(EXECUTABLE);
+    let cmd = exe_path.display().to_string();
+    fs::write(&exe_path, b"corrupted").unwrap();
     assert_eq!(
         verify_command(&home, &cmd).unwrap_err(),
         "reinstall the Antigravity runtime"
     );
-
-    // Reinstalling replaces the damaged folder via staging, restores validity, and keeps approval.
     assert_eq!(
         install_with(&home, Some(asset.clone()), Options::default(), &hooks),
         Outcome::Installed
     );
     assert!(verify_command(&home, &cmd).is_ok());
-    assert_eq!(fs::read(&server_path).unwrap(), server);
+    assert_eq!(fs::read(&exe_path).unwrap(), exe);
     assert_eq!(
         crate::approval::agent_status(&home, antigravity::NAME)
             .unwrap()
@@ -752,9 +880,7 @@ fn a_damaged_runtime_can_be_reinstalled_without_revoking_approval() {
 
 #[test]
 fn installed_info_canonicalizes_symlinked_home() {
-    let (zip, server, harness) = valid_pair();
-    let zip_c = zip.clone();
-    let (origin, _) = serve_once(move |_, stream| send_200(stream, &zip_c));
+    let (asset, _) = served_valid();
     let home = temp_home("canon-home");
     let link = home.with_file_name(format!(
         "{}-link",
@@ -762,34 +888,23 @@ fn installed_info_canonicalizes_symlinked_home() {
     ));
     let _ = fs::remove_file(&link);
     std::os::unix::fs::symlink(&home, &link).unwrap();
-    let asset = Asset {
-        origin,
-        path: "rt.zip".into(),
-        sha256: sha256_hex(&zip),
-        archive_bytes: zip.len() as u64,
-        server_bytes: server.len() as u64,
-        harness_bytes: harness.len() as u64,
-    };
-    let hooks = TestHooks::default();
     assert_eq!(
-        install_with(&link, Some(asset.clone()), Options::default(), &hooks),
+        install_with(
+            &link,
+            Some(asset.clone()),
+            Options::default(),
+            &TestHooks::default()
+        ),
         Outcome::Installed
     );
     let entries = config::load(&home).unwrap();
-    let expected = fs::canonicalize(&home)
-        .unwrap()
-        .join("providers")
-        .join(antigravity::NAME)
-        .join("runtime")
+    let expected = runtime_root(&fs::canonicalize(&home).unwrap())
         .join(&asset.sha256)
-        .join(SERVER_NAME)
+        .join(EXECUTABLE)
         .display()
         .to_string();
     assert_eq!(entries[0].command, expected);
-    assert_eq!(
-        installed_info_for(&link, Some(&asset)),
-        Some((expected, VERSION.into()))
-    );
+    assert_eq!(installed_info(&link), Some((expected, VERSION.into())));
     let _ = fs::remove_file(&link);
     let _ = fs::remove_dir_all(&home);
 }

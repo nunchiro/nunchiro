@@ -18,12 +18,11 @@
   "cannot check free disk space": "internal: background Antigravity runtime install job error stored in agent_update_state View.text, never a request Err",
   "not enough free disk space to install the Antigravity runtime": "internal: background Antigravity runtime install job error stored in agent_update_state View.text, shown directly on the runtime row",
   "Antigravity runtime is not available for this platform": "internal: background Antigravity runtime install job error stored in agent_update_state View.text; unsupported platforms hide the button",
-  "timed out inspecting the Antigravity runtime archive": "internal: background Antigravity runtime install job error stored in agent_update_state View.text, shown directly on the runtime row",
-  "could not inspect the Antigravity runtime archive": "internal: background Antigravity runtime install job error stored in agent_update_state View.text, shown directly on the runtime row",
-  "could not read extracted runtime folder": "internal: background Antigravity runtime install job error stored in agent_update_state View.text, shown directly on the runtime row",
-  "the Antigravity runtime archive has unexpected contents": "internal: background Antigravity runtime install job error stored in agent_update_state View.text, shown directly on the runtime row",
-  "could not mark the Antigravity runtime executable": "internal: background Antigravity runtime install job error stored in agent_update_state View.text, shown directly on the runtime row",
-  "the extracted Antigravity runtime files did not match": "internal: background Antigravity runtime install job error stored in agent_update_state View.text, shown directly on the runtime row",
+  "reinstall the Antigravity runtime": "guard: a managed runtime folder whose files or install record changed is refused at check, sign-in and start; shown with its raw reason under Details",
+  "not a runtime command": "internal: recorded_command internal check; verify_command maps it to the reinstall message and no window request returns this text",
+  "not a runtime folder": "internal: recorded_command internal check; verify_command maps it to the reinstall message and no window request returns this text",
+  "not the runtime's command": "internal: recorded_command internal check; verify_command maps it to the reinstall message and no window request returns this text",
+  "no helper folder": "internal: the sign-in helper path is always <attempt folder>/bin/open, so it always has a parent and no window request returns this text",
   "could not write Antigravity install record: {}": "internal: background Antigravity runtime install job error stored in agent_update_state View.text, shown directly on the runtime row",
   "could not publish Antigravity runtime: {}": "internal: background Antigravity runtime install job error stored in agent_update_state View.text, shown directly on the runtime row"
 }

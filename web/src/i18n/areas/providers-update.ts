@@ -23,6 +23,9 @@ declare module '../index' {
     'providerUpdate.runtimeProgress': true;
     'providerUpdate.runtimeFailed': true;
     'providerUpdate.runtimeReplaceCli': true;
+    'providerUpdate.alsoOnPath': true;
+    'providerUpdate.alsoItem': true;
+    'providerUpdate.caskHint': true;
   }
 }
 
@@ -49,6 +52,9 @@ export const en = {
   'providerUpdate.runtimeProgress': '{done} / {total}',
   'providerUpdate.runtimeFailed': 'Runtime install failed',
   'providerUpdate.runtimeReplaceCli': 'Installing replaces the current command, requires a new approval, and requires signing in again.',
+  'providerUpdate.alsoOnPath': 'Also on PATH: {list} (not used)',
+  'providerUpdate.alsoItem': '{path} {version}',
+  'providerUpdate.caskHint': 'Installed with Homebrew: run brew upgrade --cask {cask}',
 };
 
 export const ko = {
@@ -74,6 +80,9 @@ export const ko = {
   'providerUpdate.runtimeProgress': '{done} / {total}',
   'providerUpdate.runtimeFailed': '런타임 설치 실패',
   'providerUpdate.runtimeReplaceCli': '설치하면 현재 명령을 대체하며, 새 승인이 필요하고 다시 로그인해야 합니다.',
+  'providerUpdate.alsoOnPath': 'PATH에도 있음: {list} (사용하지 않음)',
+  'providerUpdate.alsoItem': '{path} {version}',
+  'providerUpdate.caskHint': 'Homebrew로 설치됨: brew upgrade --cask {cask} 를 실행하세요',
 };
 
 export const ja = {
@@ -99,6 +108,9 @@ export const ja = {
   'providerUpdate.runtimeProgress': '{done} / {total}',
   'providerUpdate.runtimeFailed': 'ランタイムのインストールに失敗',
   'providerUpdate.runtimeReplaceCli': 'インストールすると現在のコマンドが置き換えられ、新しい承認と再ログインが必要になります。',
+  'providerUpdate.alsoOnPath': 'PATH 上の他の候補：{list}（使用されていません）',
+  'providerUpdate.alsoItem': '{path} {version}',
+  'providerUpdate.caskHint': 'Homebrew でインストール済み。brew upgrade --cask {cask} を実行してください',
 };
 
 export const zhHans = {
@@ -124,6 +136,9 @@ export const zhHans = {
   'providerUpdate.runtimeProgress': '{done} / {total}',
   'providerUpdate.runtimeFailed': '运行时安装失败',
   'providerUpdate.runtimeReplaceCli': '安装会替换当前命令，需要重新批准，并需要重新登录。',
+  'providerUpdate.alsoOnPath': 'PATH 中还有：{list}（未使用）',
+  'providerUpdate.alsoItem': '{path} {version}',
+  'providerUpdate.caskHint': '通过 Homebrew 安装：请运行 brew upgrade --cask {cask}',
 };
 
 export const zhHant = {
@@ -149,6 +164,9 @@ export const zhHant = {
   'providerUpdate.runtimeProgress': '{done} / {total}',
   'providerUpdate.runtimeFailed': '執行階段安裝失敗',
   'providerUpdate.runtimeReplaceCli': '安裝會取代目前的指令，需要重新核准，並需要重新登入。',
+  'providerUpdate.alsoOnPath': 'PATH 中還有：{list}（未使用）',
+  'providerUpdate.alsoItem': '{path} {version}',
+  'providerUpdate.caskHint': '透過 Homebrew 安裝：請執行 brew upgrade --cask {cask}',
 };
 
 export const es = {
@@ -174,6 +192,9 @@ export const es = {
   'providerUpdate.runtimeProgress': '{done} / {total}',
   'providerUpdate.runtimeFailed': 'Falló la instalación del entorno de ejecución',
   'providerUpdate.runtimeReplaceCli': 'La instalación sustituye el comando actual, requiere una nueva aprobación y obliga a iniciar sesión de nuevo.',
+  'providerUpdate.alsoOnPath': 'También en el PATH: {list} (no se usa)',
+  'providerUpdate.alsoItem': '{path} {version}',
+  'providerUpdate.caskHint': 'Instalado con Homebrew: ejecuta brew upgrade --cask {cask}',
 };
 
 export const fr = {
@@ -199,6 +220,9 @@ export const fr = {
   'providerUpdate.runtimeProgress': '{done} / {total}',
   'providerUpdate.runtimeFailed': 'Échec de l’installation de l’environnement d’exécution',
   'providerUpdate.runtimeReplaceCli': 'L’installation remplace la commande actuelle, exige une nouvelle approbation et vous oblige à vous reconnecter.',
+  'providerUpdate.alsoOnPath': 'Aussi dans le PATH : {list} (non utilisé)',
+  'providerUpdate.alsoItem': '{path} {version}',
+  'providerUpdate.caskHint': 'Installé avec Homebrew : exécutez brew upgrade --cask {cask}',
 };
 
 export const pt = {
@@ -224,4 +248,7 @@ export const pt = {
   'providerUpdate.runtimeProgress': '{done} / {total}',
   'providerUpdate.runtimeFailed': 'Falha ao instalar o ambiente de execução',
   'providerUpdate.runtimeReplaceCli': 'A instalação substitui o comando atual, exige uma nova aprovação e obriga a fazer login de novo.',
+  'providerUpdate.alsoOnPath': 'Também no PATH: {list} (não usado)',
+  'providerUpdate.alsoItem': '{path} {version}',
+  'providerUpdate.caskHint': 'Instalado com Homebrew: execute brew upgrade --cask {cask}',
 };

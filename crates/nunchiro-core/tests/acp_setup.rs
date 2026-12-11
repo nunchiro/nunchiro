@@ -1631,6 +1631,58 @@ fn antigravity_sign_in_shows_the_google_link_and_a_pasted_redirect_finishes_it()
 }
 
 #[test]
+fn antigravity_sign_in_by_open_on_path_shows_the_link_and_a_pasted_redirect_finishes_it() {
+    let core = Core::new("agy-open", "");
+    let modes = ["methods:google", "open-callback", "env"];
+    let (attempt, state) = google_sign_in(&core, &modes, shown);
+    let link = state["link"].as_str().unwrap();
+    assert!(
+        link.starts_with("https://accounts.google.com/o/oauth2/auth?"),
+        "{state}"
+    );
+    assert_eq!(state["paste"], true, "{state}");
+    // The `open` the agent found is the helper, alone before fixed system folders: never the login PATH.
+    let ran = fs::read_to_string(core.home.join("antigravity.state.open")).unwrap();
+    let helper_dir = Path::new(&ran).parent().unwrap().display().to_string();
+    assert!(
+        ran.ends_with("/bin/open") && helper_dir.contains("/acp-check/"),
+        "{ran}"
+    );
+    let env = fs::read_to_string(core.home.join("antigravity.state.env")).unwrap();
+    let path = env.lines().find_map(|l| l.strip_prefix("PATH=")).unwrap();
+    assert_eq!(path, format!("{helper_dir}:/usr/bin:/bin:/usr/sbin:/sbin"));
+    let port = link
+        .split("localhost%3A")
+        .nth(1)
+        .unwrap()
+        .split("%2F")
+        .next()
+        .unwrap();
+    let callback = format!("http://localhost:{port}/auth/callback");
+    // The other form's redirect is not this link's.
+    let legacy = format!("http://127.0.0.1:{port}/?state=st4te&code=c");
+    assert!(
+        core.err(paste(&attempt, &legacy))
+            .contains("not the redirect URL")
+    );
+    core.ok(paste(
+        &attempt,
+        &format!("{callback}?state=st4te&code=4/0secret-code"),
+    ));
+    let state = sign_in_until(&core, &attempt, ended);
+    assert_eq!(state["phase"], "signed_in", "{state}");
+    assert_eq!(
+        got(&core),
+        "GET /auth/callback?state=st4te&code=4/0secret-code HTTP/1.1\n"
+    );
+    assert_eq!(
+        check_folders_left(&core),
+        0,
+        "the helper's folder was left behind"
+    );
+}
+
+#[test]
 fn a_link_that_is_not_googles_fails_the_attempt_and_leaves_no_agent_or_helper() {
     let core = Core::new("agy-evil", "");
     let evil = GOOGLE.replace("accounts.google.com", "accounts.google.com.evil.example");
@@ -1756,7 +1808,7 @@ fn cancel_and_timeout_remove_the_helper_and_the_agent_group() {
         .unwrap()
         .unwrap()
         .path();
-    let helper = folder.join("sign-in-browser");
+    let helper = folder.join("bin/open");
     assert_eq!(
         helper.metadata().unwrap().permissions().mode() & 0o777,
         0o700
@@ -1886,11 +1938,15 @@ fn antigravity_runs_get_only_the_fixed_variables() {
     let attempt = attempt_of(&sign_in(&core, AGY, "oauth-personal"));
     sign_in_until(&core, &attempt, shown);
     let env = seen(&core);
-    assert_eq!(env.len(), 1, "{env:?}");
-    assert!(
-        env[0].starts_with("BROWSER='") && env[0].ends_with("/sign-in-browser' %s"),
-        "{env:?}"
-    );
+    assert_eq!(env.len(), 2, "{env:?}");
+    let helper = env[0]
+        .strip_prefix("BROWSER='")
+        .unwrap()
+        .strip_suffix("/open' %s")
+        .unwrap();
+    assert!(helper.ends_with("/bin"), "{env:?}");
+    let sign_in_path = format!("PATH={helper}:/usr/bin:/bin:/usr/sbin:/sbin");
+    assert_eq!(env[1], sign_in_path);
     core.ok(json!({"op":"acp_agent_sign_in_cancel","attempt":attempt}));
     sign_in_until(&core, &attempt, ended);
     assert!(
@@ -1898,22 +1954,28 @@ fn antigravity_runs_get_only_the_fixed_variables() {
         "the CLI got a profile folder"
     );
 
-    // The runtime by its file name, with its harness beside it: the runtime's variables on every run.
-    let bin = core.project.join("bin");
-    fs::create_dir_all(&bin).unwrap();
+    // A recorded runtime folder (here the 1.4.1 layout an earlier Nunchiro installed): its variables on every run.
     let fixture = entry["args"][0].as_str().unwrap();
-    for (name, text) in [
-        (
-            "agy_acp_server.par",
-            format!("#!/bin/sh\nexec /usr/bin/python3 {fixture} \"$@\"\n"),
-        ),
-        ("localharness_external", "#!/bin/sh\n".to_string()),
-    ] {
-        fs::write(bin.join(name), text).unwrap();
-        fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    let wrapper = format!("#!/bin/sh\nexec /usr/bin/python3 {fixture} \"$@\"\n");
+    let installed = |dir: &Path, release: &str, version: &str, files: &[(&str, &str)]| {
+        fs::create_dir_all(dir).unwrap();
+        let mut sizes = serde_json::Map::new();
+        for (name, text) in files {
+            fs::write(dir.join(name), text).unwrap();
+            fs::set_permissions(dir.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+            sizes.insert(name.to_string(), text.len().into());
+        }
+        let record = json!({"release_id": release, "version": version, "files": sizes});
+        fs::write(dir.join(".install-complete.json"), record.to_string()).unwrap();
+        dir.join(files[0].0)
+    };
+    let bin = core.project.join("bin");
+    let legacy = [
+        ("agy_acp_server.par", wrapper.as_str()),
+        ("localharness_external", "#!/bin/sh\n"),
+    ];
     let mut runtime = entry.clone();
-    runtime["command"] = json!(bin.join("agy_acp_server.par"));
+    runtime["command"] = json!(installed(&bin, "1.4.1", "1.4.1", &legacy));
     runtime["args"].as_array_mut().unwrap().remove(0);
     core.ok(json!({"op":"acp_agent_add","entry":runtime}));
     core.approve(AGY);
@@ -1937,9 +1999,47 @@ fn antigravity_runs_get_only_the_fixed_variables() {
     let attempt = attempt_of(&sign_in(&core, AGY, "oauth-personal"));
     sign_in_until(&core, &attempt, shown);
     let env = seen(&core);
-    let helper = env[2].strip_prefix("BROWSER=").unwrap().to_string();
-    assert!(helper.ends_with("/sign-in-browser' %s"), "{env:?}");
-    assert_eq!(env, fixed(&helper));
+    let browser = env[2].strip_prefix("BROWSER=").unwrap().to_string();
+    let helper = browser
+        .strip_prefix('\'')
+        .unwrap()
+        .strip_suffix("/open' %s")
+        .unwrap();
+    let mut want = fixed(&browser);
+    want.insert(4, format!("PATH={helper}:/usr/bin:/bin:/usr/sbin:/sbin"));
+    assert_eq!(env, want);
+    core.ok(json!({"op":"acp_agent_sign_in_cancel","attempt":attempt}));
+    sign_in_until(&core, &attempt, ended);
+
+    // The 1.5.28 runtime: self-update and the Keychain off, no harness and no BROWSER; at sign-in only the PATH.
+    let one = [("antigravity", wrapper.as_str())];
+    runtime["command"] = json!(installed(
+        &core.project.join("bin2"),
+        "1.5.28-5974023193100288",
+        "1.5.28",
+        &one
+    ));
+    core.ok(json!({"op":"acp_agent_add","entry":runtime}));
+    core.approve(AGY);
+    check_of(&core, &runtime);
+    let current = vec![
+        "AGY_CLI_DISABLE_AUTO_UPDATE=true".to_string(),
+        "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1".to_string(),
+        format!("GEMINI_HOME={}", profile.display()),
+    ];
+    assert_eq!(seen(&core), current);
+    let attempt = attempt_of(&sign_in(&core, AGY, "oauth-personal"));
+    sign_in_until(&core, &attempt, shown);
+    let env = seen(&core);
+    let path = env.iter().find_map(|l| l.strip_prefix("PATH=")).unwrap();
+    let helper = path.strip_suffix(":/usr/bin:/bin:/usr/sbin:/sbin").unwrap();
+    assert!(
+        helper.ends_with("/bin") && helper.contains("/acp-check/"),
+        "{env:?}"
+    );
+    let mut want = current.clone();
+    want.push(format!("PATH={path}"));
+    assert_eq!(env, want);
     let settings = profile.join("antigravity-acp/settings.json");
     assert_eq!(
         fs::read_to_string(&settings).unwrap(),
@@ -2330,57 +2430,35 @@ fn rt_crc32(data: &[u8]) -> u32 {
     !crc
 }
 
-fn rt_build_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut central = Vec::new();
-    for (name, data) in entries {
-        let offset = out.len() as u32;
-        let nb = name.as_bytes();
-        let crc = rt_crc32(data);
-        let len = data.len() as u32;
-        out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
-        out.extend_from_slice(&20u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&crc.to_le_bytes());
-        out.extend_from_slice(&len.to_le_bytes());
-        out.extend_from_slice(&len.to_le_bytes());
-        out.extend_from_slice(&(nb.len() as u16).to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(nb);
-        out.extend_from_slice(data);
-        central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
-        central.extend_from_slice(&0x031eu16.to_le_bytes());
-        central.extend_from_slice(&20u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&crc.to_le_bytes());
-        central.extend_from_slice(&len.to_le_bytes());
-        central.extend_from_slice(&len.to_le_bytes());
-        central.extend_from_slice(&(nb.len() as u16).to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&(0o100755u32 << 16).to_le_bytes());
-        central.extend_from_slice(&offset.to_le_bytes());
-        central.extend_from_slice(nb);
+/// A `.tar.gz` of one regular 0755 file (ustar header, gzip with one stored deflate block).
+fn rt_tar_gz(name: &str, data: &[u8]) -> Vec<u8> {
+    let mut head = [0u8; 512];
+    head[..name.len()].copy_from_slice(name.as_bytes());
+    for (range, value) in [
+        (100..108, 0o755),
+        (108..116, 0),
+        (116..124, 0),
+        (136..148, 1),
+    ] {
+        let width = range.len() - 1;
+        head[range].copy_from_slice(format!("{value:0width$o}\0").as_bytes());
     }
-    let cd_offset = out.len() as u32;
-    let cd_size = central.len() as u32;
-    out.extend_from_slice(&central);
-    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
-    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
-    out.extend_from_slice(&cd_size.to_le_bytes());
-    out.extend_from_slice(&cd_offset.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
+    head[124..136].copy_from_slice(format!("{:011o}\0", data.len()).as_bytes());
+    head[148..156].fill(b' ');
+    head[156] = b'0';
+    head[257..265].copy_from_slice(b"ustar\x0000");
+    let sum: u32 = head.iter().map(|&b| u32::from(b)).sum();
+    head[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+    let mut tar = head.to_vec();
+    tar.extend_from_slice(data);
+    tar.resize(tar.len().next_multiple_of(512) + 1024, 0);
+    let len = u16::try_from(tar.len()).expect("one stored block");
+    let mut out = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255, 1];
+    out.extend_from_slice(&len.to_le_bytes());
+    out.extend_from_slice(&(!len).to_le_bytes());
+    out.extend_from_slice(&tar);
+    out.extend_from_slice(&rt_crc32(&tar).to_le_bytes());
+    out.extend_from_slice(&(tar.len() as u32).to_le_bytes());
     out
 }
 
@@ -2403,17 +2481,15 @@ fn rt_sha256(bytes: &[u8]) -> String {
         .to_string()
 }
 
-fn fake_runtime_zip() -> (Vec<u8>, String, usize, usize) {
+/// The fake runtime as the pinned archive holds it: its one member `antigravity`. Gives the archive, its SHA-256, and
+/// the executable's size and SHA-256.
+fn fake_runtime_tgz() -> (Vec<u8>, String, usize, String) {
     let fixture_path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/acp/fake_runtime.py");
-    let server = fs::read(&fixture_path).unwrap();
-    let harness = b"#!/bin/sh\nexit 0\n".to_vec();
-    let zip = rt_build_zip(&[
-        ("agy_acp_server.par", &server),
-        ("localharness_external", &harness),
-    ]);
-    let hash = rt_sha256(&zip);
-    (zip, hash, server.len(), harness.len())
+    let exe = fs::read(&fixture_path).unwrap();
+    let archive = rt_tar_gz("antigravity", &exe);
+    let hash = rt_sha256(&archive);
+    (archive, hash, exe.len(), rt_sha256(&exe))
 }
 
 fn rt_serve(handler: impl Fn(&mut std::net::TcpStream) + Send + 'static) -> String {
@@ -2461,18 +2537,18 @@ fn rt_wait_row(core: &Core, what: &str, pred: impl Fn(&Value) -> bool) -> Value 
 fn rt_test_env(
     origin: &str,
     hash: &str,
-    zip_len: usize,
-    server_len: usize,
-    harness_len: usize,
+    archive_len: usize,
+    exe_len: usize,
+    exe_sha: &str,
 ) -> String {
     json!({
         "asset": {
             "origin": origin,
-            "path": "runtime.zip",
+            "path": "1.5.28-1/darwin-arm/cli_mac_arm64.tar.gz",
             "sha256": hash,
-            "archive_bytes": zip_len,
-            "server_bytes": server_len,
-            "harness_bytes": harness_len,
+            "archive_bytes": archive_len,
+            "executable_bytes": exe_len,
+            "executable_sha256": exe_sha,
         }
     })
     .to_string()
@@ -2480,17 +2556,17 @@ fn rt_test_env(
 
 #[test]
 fn install_writes_the_entry_and_never_grants() {
-    let (zip, hash, server_len, harness_len) = fake_runtime_zip();
-    let zip_len = zip.len();
+    let (archive, hash, exe_len, exe_sha) = fake_runtime_tgz();
+    let archive_len = archive.len();
     let origin = rt_serve(move |stream| {
         let head = format!(
             "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            zip.len()
+            archive.len()
         );
         let _ = stream.write_all(head.as_bytes());
-        let _ = stream.write_all(&zip);
+        let _ = stream.write_all(&archive);
     });
-    let cfg = rt_test_env(&origin, &hash, zip_len, server_len, harness_len);
+    let cfg = rt_test_env(&origin, &hash, archive_len, exe_len, &exe_sha);
     let core = Core::with_env("agy-inst", &[("NUNCHIRO_ANTIGRAVITY_RUNTIME_TEST", &cfg)]);
     // Pre-populate an entry with a custom display name to confirm display is preserved.
     core.ok(json!({
@@ -2500,25 +2576,35 @@ fn install_writes_the_entry_and_never_grants() {
     core.approve(AGY);
 
     let before = rt_update_row(&core);
-    assert_eq!(before["size_bytes"], zip_len, "{before}");
+    assert_eq!(before["size_bytes"], archive_len, "{before}");
     assert!(before["installed"].is_null(), "{before}");
 
     core.ok(json!({"op": "agent_update_start", "tool": "antigravity_runtime"}));
     let done = rt_wait_row(&core, "runtime installed", |r| {
-        r["run"].is_null() && r["installed"] == "1.4.1"
+        r["run"].is_null() && r["installed"] == "1.5.28"
     });
     let expected_cmd = fs::canonicalize(&core.home)
         .unwrap()
         .join("providers/antigravity/runtime")
         .join(&hash)
-        .join("agy_acp_server.par")
+        .join("antigravity")
         .display()
         .to_string();
     assert_eq!(done["path"], expected_cmd, "{done}");
+    assert_eq!(done["newer"], false, "{done}");
 
-    // Activated in agents.toml, display preserved, and NEVER granted (needs approval again).
+    // Activated in agents.toml with its ACP arguments, display preserved, and NEVER granted (needs approval again).
     let row = acp_row(&core, AGY);
     assert_eq!(row["command"], expected_cmd, "{row}");
+    let profile = fs::canonicalize(core.home.join("providers/antigravity/profile")).unwrap();
+    let args = json!([
+        "acp",
+        "--gemini-dir",
+        profile,
+        "--app-data-dir",
+        "antigravity-acp"
+    ]);
+    assert_eq!(row["args"], args, "{row}");
     assert_eq!(row["display"], "My AGY", "{row}");
     assert_eq!(row["state"], "changed", "{row}");
     assert!(
@@ -2544,23 +2630,31 @@ fn install_writes_the_entry_and_never_grants() {
     core.approve(AGY);
     let check = check_of(
         &core,
-        &json!({"name": AGY, "command": expected_cmd, "args": [], "env": []}),
+        &json!({"name": AGY, "command": expected_cmd, "args": args, "env": []}),
     );
     assert!(check["acp_v1_ms"].is_number(), "{check}");
     assert_eq!(check["signed_in"], false, "{check}");
     assert_eq!(check["can_logout"], true, "{check}");
+    let argv = fs::read_to_string(profile.join("argv")).unwrap();
+    assert_eq!(
+        argv,
+        format!(
+            "acp --gemini-dir {} --app-data-dir antigravity-acp",
+            profile.display()
+        )
+    );
 }
 
 #[test]
 fn a_failed_install_leaves_the_old_entry_and_runtime_untouched() {
-    let (zip, hash, server_len, harness_len) = fake_runtime_zip();
-    let zip_len = zip.len();
+    let (archive, hash, exe_len, exe_sha) = fake_runtime_tgz();
+    let archive_len = archive.len();
     let origin = rt_serve(move |stream| {
         let head =
             "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
         let _ = stream.write_all(head.as_bytes());
     });
-    let cfg = rt_test_env(&origin, &hash, zip_len, server_len, harness_len);
+    let cfg = rt_test_env(&origin, &hash, archive_len, exe_len, &exe_sha);
     let core = Core::with_env("agy-fail", &[("NUNCHIRO_ANTIGRAVITY_RUNTIME_TEST", &cfg)]);
     let old_entry = core.fake(AGY, &[], &[]);
     core.ok(json!({"op": "acp_agent_add", "entry": old_entry}));
@@ -2594,7 +2688,7 @@ fn cancel_and_core_stop_kill_download_and_remove_staging() {
         let _ = stream.flush();
         thread::sleep(Duration::from_secs(30));
     });
-    let cfg = rt_test_env(&origin, &"d".repeat(64), 500_000, 100, 100);
+    let cfg = rt_test_env(&origin, &"d".repeat(64), 500_000, 100, &"d".repeat(64));
 
     // Part A: explicit cancel
     let core = Core::with_env("agy-canc", &[("NUNCHIRO_ANTIGRAVITY_RUNTIME_TEST", &cfg)]);
@@ -2639,7 +2733,7 @@ fn a_second_install_while_one_runs_is_refused() {
         let _ = stream.flush();
         thread::sleep(Duration::from_secs(30));
     });
-    let cfg = rt_test_env(&origin, &"e".repeat(64), 500_000, 100, 100);
+    let cfg = rt_test_env(&origin, &"e".repeat(64), 500_000, 100, &"e".repeat(64));
     let core = Core::with_env("agy-dup", &[("NUNCHIRO_ANTIGRAVITY_RUNTIME_TEST", &cfg)]);
     core.ok(json!({"op": "agent_update_start", "tool": "antigravity_runtime"}));
     rt_wait_row(&core, "running", |r| r["run"]["phase"] == "running");
@@ -2651,32 +2745,32 @@ fn a_second_install_while_one_runs_is_refused() {
 
 #[test]
 fn a_changed_or_missing_runtime_file_is_refused_across_all_entry_points() {
-    let (zip, hash, server_len, harness_len) = fake_runtime_zip();
-    let zip_len = zip.len();
+    let (archive, hash, exe_len, exe_sha) = fake_runtime_tgz();
+    let archive_len = archive.len();
     let origin = rt_serve(move |stream| {
         let head = format!(
             "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            zip.len()
+            archive.len()
         );
         let _ = stream.write_all(head.as_bytes());
-        let _ = stream.write_all(&zip);
+        let _ = stream.write_all(&archive);
     });
-    let cfg = rt_test_env(&origin, &hash, zip_len, server_len, harness_len);
+    let cfg = rt_test_env(&origin, &hash, archive_len, exe_len, &exe_sha);
     let core = Core::with_env("agy-tamp", &[("NUNCHIRO_ANTIGRAVITY_RUNTIME_TEST", &cfg)]);
     core.ok(json!({"op": "agent_update_start", "tool": "antigravity_runtime"}));
     let done = rt_wait_row(&core, "installed", |r| {
-        r["run"].is_null() && r["installed"] == "1.4.1"
+        r["run"].is_null() && r["installed"] == "1.5.28"
     });
     core.approve(AGY);
     let cmd = done["path"].as_str().unwrap().to_string();
 
-    // Tamper harness size -> every entry point refuses with "reinstall the Antigravity runtime".
-    let harness = core
+    // Tamper the executable's size -> every entry point refuses with "reinstall the Antigravity runtime".
+    let executable = core
         .home
         .join("providers/antigravity/runtime")
         .join(&hash)
-        .join("localharness_external");
-    fs::write(&harness, b"tampered").unwrap();
+        .join("antigravity");
+    fs::write(&executable, b"tampered").unwrap();
 
     let check = check_of(
         &core,
@@ -2718,8 +2812,8 @@ fn a_changed_or_missing_runtime_file_is_refused_across_all_entry_points() {
 
 #[test]
 fn removing_the_entry_removes_the_runtime_keeps_the_profile_and_is_refused_while_in_use() {
-    let (zip, hash, server_len, harness_len) = fake_runtime_zip();
-    let zip_len = zip.len();
+    let (archive, hash, exe_len, exe_sha) = fake_runtime_tgz();
+    let archive_len = archive.len();
     let req_count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let req_count_c = req_count.clone();
     let origin = rt_serve(move |stream| {
@@ -2727,27 +2821,27 @@ fn removing_the_entry_removes_the_runtime_keeps_the_profile_and_is_refused_while
         if n == 0 {
             let head = format!(
                 "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                zip.len()
+                archive.len()
             );
             let _ = stream.write_all(head.as_bytes());
-            let _ = stream.write_all(&zip);
+            let _ = stream.write_all(&archive);
         } else {
             // Second install request stalls so we can test refusal while an install is live.
             let head = format!(
                 "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                zip.len()
+                archive.len()
             );
             let _ = stream.write_all(head.as_bytes());
-            let _ = stream.write_all(&zip[..10]);
+            let _ = stream.write_all(&archive[..10]);
             let _ = stream.flush();
             thread::sleep(Duration::from_secs(30));
         }
     });
-    let cfg = rt_test_env(&origin, &hash, zip_len, server_len, harness_len);
+    let cfg = rt_test_env(&origin, &hash, archive_len, exe_len, &exe_sha);
     let core = Core::with_env("agy-rm", &[("NUNCHIRO_ANTIGRAVITY_RUNTIME_TEST", &cfg)]);
     core.ok(json!({"op": "agent_update_start", "tool": "antigravity_runtime"}));
     rt_wait_row(&core, "installed", |r| {
-        r["run"].is_null() && r["installed"] == "1.4.1"
+        r["run"].is_null() && r["installed"] == "1.5.28"
     });
     core.approve(AGY);
 
@@ -2824,21 +2918,21 @@ fn removing_the_entry_removes_the_runtime_keeps_the_profile_and_is_refused_while
 
 #[test]
 fn removing_antigravity_keeps_runtime_while_another_entry_uses_it() {
-    let (zip, hash, server_len, harness_len) = fake_runtime_zip();
-    let zip_len = zip.len();
+    let (archive, hash, exe_len, exe_sha) = fake_runtime_tgz();
+    let archive_len = archive.len();
     let origin = rt_serve(move |stream| {
         let head = format!(
             "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            zip.len()
+            archive.len()
         );
         let _ = stream.write_all(head.as_bytes());
-        let _ = stream.write_all(&zip);
+        let _ = stream.write_all(&archive);
     });
-    let cfg = rt_test_env(&origin, &hash, zip_len, server_len, harness_len);
+    let cfg = rt_test_env(&origin, &hash, archive_len, exe_len, &exe_sha);
     let core = Core::with_env("agy-shr", &[("NUNCHIRO_ANTIGRAVITY_RUNTIME_TEST", &cfg)]);
     core.ok(json!({"op": "agent_update_start", "tool": "antigravity_runtime"}));
     rt_wait_row(&core, "installed", |r| {
-        r["run"].is_null() && r["installed"] == "1.4.1"
+        r["run"].is_null() && r["installed"] == "1.5.28"
     });
     let agy_cmd = acp_row(&core, AGY)["command"].as_str().unwrap().to_string();
     let rt_dir = core.home.join("providers/antigravity/runtime");

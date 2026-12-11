@@ -30,8 +30,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Adds and removes share one read-modify-write of `agents.toml`.
-static WRITE: Mutex<()> = Mutex::new(());
+/// Adds and removes share one read-modify-write of `agents.toml`; the runtime cleanup holds it so the entry it read stays.
+pub(super) static WRITE: Mutex<()> = Mutex::new(());
 const MAX_BYTES: usize = 256 * 1024;
 
 /// Env names the sheet accepts: `^[A-Z_][A-Z0-9_]*$` (a value or a key typed by mistake is refused).
@@ -528,10 +528,11 @@ fn authenticate(home: &Path, key: &str, entry: &Entry, path: &Path, method: &str
     let Ok(folder) = probe::folder(home) else {
         return failed;
     };
-    // The helper lives in the attempt's folder, so every way out removes it with the folder.
+    // The helper lives in the attempt's folder, so every way out removes it with the folder. It is named `open`, alone
+    // in its own folder at the head of the run's `PATH`: the runtime hands its link to `open`, older ones to `BROWSER`.
     let google =
         (entry.name == antigravity::NAME && method == antigravity::OAUTH).then(|| Google {
-            helper: folder.0.join("sign-in-browser"),
+            helper: folder.0.join("bin").join("open"),
             stderr: Arc::default(),
         });
     let Ok(mut run) = sign_in_run(home, entry, path, &folder, google.as_ref()) else {
@@ -554,8 +555,8 @@ fn authenticate(home: &Path, key: &str, entry: &Entry, path: &Path, method: &str
     end
 }
 
-/// What an Antigravity `oauth-personal` attempt watches beside the agent's messages: the agent hands its link to
-/// `$BROWSER` (the helper writes it to `<helper>.link`) and writes it to stderr.
+/// What an Antigravity `oauth-personal` attempt watches beside the agent's messages: the agent hands its link to the
+/// helper, as `open` or `$BROWSER` (the helper writes it to `<helper>.link` and opens nothing), or writes it to stderr.
 struct Google {
     helper: PathBuf,
     stderr: Arc<Mutex<String>>,
@@ -611,6 +612,7 @@ fn sign_in_run(
 ) -> Result<probe::Run, String> {
     antigravity_runtime::verify_command(home, &entry.command)?;
     if let Some(google) = google {
+        store::private_dir(google.helper.parent().ok_or("no helper folder")?)?;
         account_signin::prepare_helper(&google.helper).map_err(|e| e.to_string())?;
         antigravity::choose_oauth(home, path)?;
     }

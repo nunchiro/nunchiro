@@ -26,7 +26,7 @@ What leaves your Mac is listed below. `tests/scenario/test_outbound_hosts.py` fa
 | `www.google.com`, `duckduckgo.com`, `www.bing.com`, `kagi.com` | A search typed in the browser widget goes to the engine you chose; pages you open there load as in any browser | Your search text |
 | `claude.ai` | A claude.ai artifact link in a chat shows as a link; it opens when you click it | Nothing until you click |
 | `accounts.google.com` | When you press Sign in on the Antigravity card with a Google account: Google's sign-in page opens in your browser | Nothing from Nunchiro: your browser loads the page. An address you paste back after signing in on another device goes only to the Antigravity agent on your own computer |
-| `dl.google.com` | When you press Install runtime on the Antigravity card: downloads the pinned Antigravity runtime archive | A plain download request for that pinned archive |
+| `storage.googleapis.com` | When you press Install runtime on the Antigravity card: downloads the pinned Antigravity runtime archive from Google's `storage.googleapis.com/antigravity-public/antigravity-cli/` folder | A plain download request for that pinned archive |
 
 ## Links only
 

@@ -12,6 +12,9 @@ Usage: signin_agent.py STATE [mode ...]. STATE exists: signed in. `STATE.log` ge
   stderr-link:URL `authenticate` writes the runtime's link line with URL to stderr
   callback        `authenticate` listens on 127.0.0.1 and hands out Google's link for that port both ways; a GET with
                   state `st4te` finishes it (`STATE.get` gets every request line); with `refuse-get` every GET is a 500
+  open-callback   as callback, but the link is the 1.5.28 runtime's (redirect `http://localhost:<port>/auth/callback`)
+                  and goes only to `open <link>`, found through `PATH` as the runtime finds it; `STATE.open` gets
+                  which `open` ran
   env             `STATE.env` gets this run's variables, one `NAME=value` a line
   slow-start:SEC  sleep SEC seconds before writing `STATE.pid` or reading stdin
   close-before-init exit without answering `initialize`
@@ -39,6 +42,9 @@ METHODS = {
 }
 GOOGLE = ("https://accounts.google.com/o/oauth2/v2/auth?response_type=code&client_id=c&redirect_uri="
           "http%3A%2F%2F127.0.0.1%3A{}%2F&scope=openid&state=st4te&code_challenge=x&code_challenge_method=S256")
+OPEN_GOOGLE = ("https://accounts.google.com/o/oauth2/auth?client_id=c&code_challenge=x&code_challenge_method=S256"
+               "&prompt=consent&redirect_uri=http%3A%2F%2Flocalhost%3A{}%2Fauth%2Fcallback&response_type=code"
+               "&scope=openid&state=st4te")
 for m in MODES:
     if m.startswith("slow-start:"):
         time.sleep(float(m[len("slow-start:"):]))
@@ -86,7 +92,16 @@ def stderr_link(url):
     sys.stderr.flush()
 
 
-def listen(rid):
+def run_open(url):
+    import shutil
+    found = shutil.which("open", path=os.environ.get("PATH", ""))
+    with open(STATE + ".open", "w") as ran:
+        ran.write(found or "")
+    if found:
+        subprocess.call([found, url])
+
+
+def listen(rid, link=GOOGLE):
     import http.server
 
     class Redirect(http.server.BaseHTTPRequestHandler):
@@ -104,7 +119,7 @@ def listen(rid):
 
     server = http.server.HTTPServer(("127.0.0.1", 0), Redirect)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    return GOOGLE.format(server.server_port)
+    return link.format(server.server_port)
 
 
 pending = None
@@ -133,6 +148,9 @@ for line in sys.stdin:
         handed = [mode("browser:"), mode("stderr-link:")]
         if "callback" in MODES:
             handed = [listen(rid)] * 2
+        if "open-callback" in MODES:
+            run_open(listen(rid, OPEN_GOOGLE))
+            continue
         if handed[0]:
             run_browser(handed[0])
         if handed[1]:

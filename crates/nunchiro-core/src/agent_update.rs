@@ -59,8 +59,9 @@ struct Update {
 struct Entry {
     tool: Tool,
     binary: &'static str,
-    /// `None`: no command confirmed in the tool's own docs, so no update.
-    update: Option<Update>,
+    /// One command per install kind it is confirmed for in the tool's own docs; the first whose install the binary's
+    /// real path proves runs. Empty: no confirmed command, so no update.
+    update: &'static [Update],
     /// The npm package whose `latest` the tool's docs name; `None`: no confirmed source, so no mark.
     latest: Option<&'static str>,
 }
@@ -70,81 +71,90 @@ const TABLE: &[Entry] = &[
     Entry {
         tool: Tool::Claude,
         binary: "claude",
-        update: Some(Update {
+        update: &[Update {
             args: &["update"],
             install: Install::Under(".local/share/claude"),
-        }),
+        }],
         latest: Some("@anthropic-ai/claude-code"),
     },
-    // developers.openai.com/codex/cli/reference: `codex update`; the standalone installer's tree is this folder.
+    // developers.openai.com/codex/cli/reference: `codex update` for the standalone installer's tree; the README's
+    // `npm install -g @openai/codex` for an npm global install. A Homebrew Cask install is never updated here.
     Entry {
         tool: Tool::Codex,
         binary: "codex",
-        update: Some(Update {
-            args: &["update"],
-            install: Install::Under(".codex/packages/standalone"),
-        }),
+        update: &[
+            Update {
+                args: &["update"],
+                install: Install::Under(".codex/packages/standalone"),
+            },
+            Update {
+                args: &["install", "-g", "@openai/codex@latest"],
+                install: Install::NpmGlobal("@openai/codex"),
+            },
+        ],
         latest: Some("@openai/codex"),
     },
     // github.com/google-gemini/gemini-cli README.
     Entry {
         tool: Tool::Gemini,
         binary: "gemini",
-        update: Some(Update {
+        update: &[Update {
             args: &["install", "-g", "@google/gemini-cli@latest"],
             install: Install::NpmGlobal("@google/gemini-cli"),
-        }),
+        }],
         latest: Some("@google/gemini-cli"),
     },
     // github.com/anomalyco/opencode README.
     Entry {
         tool: Tool::Opencode,
         binary: "opencode",
-        update: Some(Update {
+        update: &[Update {
             args: &["i", "-g", "@opencode/cli@latest"],
             install: Install::NpmGlobal("@opencode/cli"),
-        }),
+        }],
         latest: Some("@opencode/cli"),
     },
     // goose-docs.ai/docs/guides/goose-cli-commands: `goose update`; download_cli.sh installs this file.
     Entry {
         tool: Tool::Goose,
         binary: "goose",
-        update: Some(Update {
+        update: &[Update {
             args: &["update"],
             install: Install::Under(".local/bin/goose"),
-        }),
+        }],
         latest: None,
     },
     // cursor.com/docs/cli/installation: `agent update`; cursor.com/install links the launcher into this folder.
     Entry {
         tool: Tool::Cursor,
         binary: "agent",
-        update: Some(Update {
+        update: &[Update {
             args: &["update"],
             install: Install::Under(".local/share/cursor-agent/versions"),
-        }),
+        }],
         latest: None,
     },
     Entry {
         tool: Tool::Aider,
         binary: "aider",
-        update: None,
+        update: &[],
         latest: None,
     },
     Entry {
         tool: Tool::Grok,
         binary: "grok",
-        update: None,
+        update: &[],
         latest: None,
     },
     Entry {
         tool: Tool::Antigravity,
         binary: "agy",
-        update: None,
+        update: &[],
         latest: None,
     },
 ];
+/// The most other installs one row lists.
+const ALSO_MAX: usize = 3;
 
 /// What the window shows for one tool found on the PATH.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -165,7 +175,22 @@ pub struct Row {
     /// Pinned download size in bytes for a managed runtime row; absent for CLI rows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size_bytes: Option<u64>,
+    /// Other programs of this name on the core's PATH (distinct real files, at most 3), which the row does not use.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<Also>,
+    /// The Homebrew Cask that installed the row's binary: the window shows the cask's own update command as text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cask: Option<String>,
     pub run: Option<View>,
+}
+
+/// One more program of the row's name on the PATH.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[cfg_attr(test, schemars(rename = "AgentUpdateAlso"))]
+pub struct Also {
+    pub path: String,
+    pub version: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -224,6 +249,8 @@ struct Info {
     can_update: bool,
     command: Option<String>,
     installer: Option<String>,
+    also: Vec<Also>,
+    cask: Option<String>,
 }
 
 #[derive(Default)]
@@ -306,11 +333,33 @@ pub(crate) fn handle(home: &Path, request: Request) -> Response {
     }
 }
 
+/// The managed runtime's row: `installed` is the active record's version, marked when the pin is newer.
+fn runtime_row(home: &Path, archive_bytes: u64, run: Option<View>) -> Row {
+    let installed = crate::acp::antigravity_runtime::installed_info(home);
+    let latest = crate::acp::antigravity_runtime::VERSION;
+    Row {
+        tool: Tool::AntigravityRuntime,
+        newer: newer(Some(latest), installed.as_ref().map(|(_, v)| v.as_str())),
+        path: installed
+            .as_ref()
+            .map(|(p, _)| p.clone())
+            .unwrap_or_default(),
+        installed: installed.map(|(_, v)| v),
+        latest: Some(latest.into()),
+        can_update: true,
+        command: None,
+        installer: None,
+        size_bytes: Some(archive_bytes),
+        also: vec![],
+        cask: None,
+        run,
+    }
+}
+
 fn state(home: &Path) -> Response {
     let runtime_asset = crate::acp::antigravity_runtime::current_asset();
-    let runtime_installed = runtime_asset
-        .as_ref()
-        .and_then(|_| crate::acp::antigravity_runtime::installed_info(home));
+    // Read before the lock: `agents.toml` and the runtime folder, never the update list.
+    let runtime = runtime_asset.map(|asset| runtime_row(home, asset.archive_bytes, None));
     with(|s| {
         if !s.reading && s.read_at.is_none_or(|t| t.elapsed() >= READ_EVERY) {
             s.reading = true;
@@ -331,29 +380,18 @@ fn state(home: &Path) -> Response {
                     command: info.command.clone(),
                     installer: info.installer.clone(),
                     size_bytes: None,
+                    also: info.also.clone(),
+                    cask: info.cask.clone(),
                     run: s.runs.get(&e.tool).map(|r| r.view.clone()),
                 })
             })
             .collect();
-        if let Some(asset) = runtime_asset {
-            rows.push(Row {
-                tool: Tool::AntigravityRuntime,
-                path: runtime_installed
-                    .as_ref()
-                    .map(|(p, _)| p.clone())
-                    .unwrap_or_default(),
-                installed: runtime_installed.map(|(_, v)| v),
-                latest: Some(crate::acp::antigravity_runtime::VERSION.into()),
-                newer: false,
-                can_update: true,
-                command: None,
-                installer: None,
-                size_bytes: Some(asset.archive_bytes),
-                run: s
-                    .runs
-                    .get(&Tool::AntigravityRuntime)
-                    .map(|r| r.view.clone()),
-            });
+        if let Some(mut row) = runtime {
+            row.run = s
+                .runs
+                .get(&Tool::AntigravityRuntime)
+                .map(|r| r.view.clone());
+            rows.push(row);
         }
         Reply::AgentUpdates {
             rows,
@@ -384,29 +422,73 @@ fn read_all() {
 
 fn read(e: &Entry) -> Option<Info> {
     let path = firstrun::on_path(e.binary)?;
-    let proven = program(e, &path).is_some();
+    let proven = program(e, &path).map(|(_, update)| update);
     Some(Info {
         installed: installed(&path),
         latest: e.latest.and_then(|package| latest(e.tool, package)),
-        can_update: proven,
-        command: proven.then(|| command(e)).flatten(),
-        installer: proven.then(|| installer(e)).flatten(),
+        can_update: proven.is_some(),
+        command: proven.map(|update| command(e, update)),
+        installer: proven.and_then(installer),
+        also: std::env::var_os("PATH")
+            .map(|paths| also_on_path(&paths, e.binary, &path))
+            .unwrap_or_default(),
+        cask: proven.is_none().then(|| cask(&path)).flatten(),
         path: path.display().to_string(),
     })
 }
 
 /// The table's command as words to read or paste.
-fn command(e: &Entry) -> Option<String> {
-    let update = e.update.as_ref()?;
-    let program = installer(e).unwrap_or_else(|| e.binary.to_string());
-    Some(format!("{program} {}", update.args.join(" ")))
+fn command(e: &Entry, update: &Update) -> String {
+    let program = installer(update).unwrap_or_else(|| e.binary.to_string());
+    format!("{program} {}", update.args.join(" "))
 }
 
-fn installer(e: &Entry) -> Option<String> {
-    match e.update.as_ref()?.install {
+fn installer(update: &Update) -> Option<String> {
+    match update.install {
         Install::NpmGlobal(_) => Some("npm".into()),
         Install::Under(_) => None,
     }
+}
+
+/// The Homebrew Cask a binary's real path is inside (`<prefix>/Caskroom/<token>/`), when the token is plain words.
+/// Nunchiro never runs brew: the window only shows the cask's own command.
+fn cask(found: &Path) -> Option<String> {
+    let real = fs::canonicalize(found).ok()?;
+    let mut parts = real.components().map(|c| c.as_os_str().to_str());
+    parts.by_ref().find(|p| *p == Some("Caskroom"))?;
+    let token = parts.next()??;
+    token
+        .bytes()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        .then(|| token.to_string())
+}
+
+/// Up to `ALSO_MAX` other executables called `binary` on `paths`, one per real file and none that is `used`'s, each
+/// with its `--version` (absolute folders only, as `firstrun::in_paths`).
+fn also_on_path(paths: &std::ffi::OsStr, binary: &str, used: &Path) -> Vec<Also> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut seen: Vec<PathBuf> = fs::canonicalize(used).into_iter().collect();
+    let mut out = vec![];
+    for dir in std::env::split_paths(paths).filter(|d| d.is_absolute()) {
+        let found = dir.join(binary);
+        let Ok(real) = fs::canonicalize(&found) else {
+            continue;
+        };
+        let runnable =
+            fs::metadata(&real).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
+        if !runnable || seen.contains(&real) {
+            continue;
+        }
+        seen.push(real);
+        out.push(Also {
+            version: installed(&found),
+            path: found.display().to_string(),
+        });
+        if out.len() == ALSO_MAX {
+            break;
+        }
+    }
+    out
 }
 
 fn installed(path: &Path) -> Option<String> {
@@ -478,10 +560,16 @@ fn registry() -> String {
     "https://registry.npmjs.org/".into()
 }
 
-/// The program that updates this install, when the binary's real path proves the install kind the entry's command is for.
-fn program(e: &Entry, found: &Path) -> Option<PathBuf> {
-    let update = e.update.as_ref()?;
+/// The program that updates this install and the command it runs: the entry's first command whose install kind the
+/// binary's real path proves.
+fn program(e: &Entry, found: &Path) -> Option<(PathBuf, &'static Update)> {
     let real = fs::canonicalize(found).ok()?;
+    e.update
+        .iter()
+        .find_map(|update| Some((proves(update, &real, found)?, update)))
+}
+
+fn proves(update: &Update, real: &Path, found: &Path) -> Option<PathBuf> {
     match update.install {
         Install::Under(folder) => {
             let home = PathBuf::from(std::env::var_os("HOME")?);
@@ -506,12 +594,12 @@ fn start(home: &Path, tool: Tool) -> Response {
         return start_antigravity_runtime(home);
     }
     let e = entry(tool);
-    let update = e
-        .update
-        .as_ref()
-        .ok_or("no confirmed update command for this tool")?;
+    if e.update.is_empty() {
+        return Err("no confirmed update command for this tool".into());
+    }
     let found = firstrun::on_path(e.binary).ok_or("this tool is not installed")?;
-    let program = program(e, &found).ok_or("this install is not one its update command is for")?;
+    let (program, update) =
+        program(e, &found).ok_or("this install is not one its update command is for")?;
     let npm = matches!(update.install, Install::NpmGlobal(_));
     // Before the run is recorded: a failure after it would leave a run that never ends (Q9 ja-J16-1).
     let home = fs::canonicalize(home).map_err(|e| e.to_string())?;
@@ -829,29 +917,4 @@ fn last_line(scan: &Mutex<String>) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn versions_compare_by_number_and_only_strict_ones_count() {
-        assert!(newer(Some("2.1.1000"), Some("2.1.319")));
-        assert!(newer(Some("1.2.1"), Some("1.2")));
-        assert!(!newer(Some("2.1.319"), Some("2.1.319")));
-        assert!(!newer(Some("1.2"), Some("1.2.0")));
-        assert!(!newer(Some("0.9.0"), Some("0.10.0")));
-        for bad in [
-            "9.9.9; touch x",
-            "$(touch x)",
-            "9",
-            "9.",
-            ".9",
-            "9.9.9-beta",
-            "1.2.3.4.5",
-            "1.2.3456789012",
-            "latest",
-            "",
-        ] {
-            assert!(!newer(Some(bad), Some("1.0.0")), "{bad}");
-        }
-    }
-}
+mod tests;

@@ -182,9 +182,10 @@ export function AntigravityRuntimeRow({ t, core, acpRow, onChanged }: { t: T; co
           <>
             <span data-field="antigravity-runtime-meta">
               {installedHere ? t('providerUpdate.runtimeInstalled', { version: row.installed ?? version }) : size ? t('providerUpdate.runtimeMeta', { version, size }) : version}
+              {installedHere && row.newer && <span data-field="antigravity-runtime-newer"> · {t('providerUpdate.new', { version })}</span>}
             </span>
             <span className="prv-end">
-              <button type="button" className={`btn${installedHere ? '' : ' p'}`} disabled={busy} onClick={() => act(() => core.agentUpdateStart('antigravity_runtime'))}>
+              <button type="button" className={`btn${installedHere && !row.newer ? '' : ' p'}`} disabled={busy} onClick={() => act(() => core.agentUpdateStart('antigravity_runtime'))}>
                 {t(failed ? 'providerUpdate.retry' : 'providerUpdate.runtimeInstall')}
               </button>
             </span>

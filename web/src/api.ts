@@ -270,6 +270,10 @@ export interface ToolUpdate {
   installer: string | null;
   /** Pinned archive size in bytes for managed runtime downloads. */
   size_bytes?: number | null;
+  /** Other programs of this name on the core's PATH (distinct real files, at most 3) that the row does not use. */
+  also?: { path: string; version: string | null }[];
+  /** The Homebrew Cask that installed the binary: only its own command is shown, as text; Nunchiro never runs brew. */
+  cask?: string | null;
   run: {
     phase: 'running' | 'failed' | 'unchanged';
     text: string;

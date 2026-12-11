@@ -1,0 +1,4 @@
+- Install runtime on the Antigravity card now installs Antigravity 1.5.28, a single program checked by size and SHA-256 before and after unpacking, with its own updater turned off. A 1.4.1 runtime installed earlier keeps working, its card shows that 1.5.28 is available, and a runtime folder nothing uses any more is removed.
+- Antigravity 1.5.28 sign-in shows its Google link in Nunchiro instead of opening a browser, as earlier versions did.
+- The Codex row can update a Codex installed with npm. A Codex installed with Homebrew shows the command to run instead. Nunchiro never runs Homebrew.
+- A tool's Version section names any other copy of the same program on the PATH that Nunchiro does not use, with its version.

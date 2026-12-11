@@ -637,6 +637,8 @@ pub(crate) struct Acp {
     exited: Option<std::time::Instant>,
     /// The turn ended while a request of it was still open: done once the last one is answered.
     ended: bool,
+    /// Last, so a runtime folder stays until the agent above is gone (`antigravity_runtime::sweep_unused`).
+    _in_use: antigravity_runtime::InUse,
 }
 
 impl Acp {
@@ -679,6 +681,7 @@ impl Acp {
             .into_iter()
             .flat_map(|d| std::fs::canonicalize(&d).into_iter().chain([d]))
             .collect();
+        let in_use = antigravity_runtime::in_use(Path::new(&entry.command));
         antigravity_runtime::verify_command(home, &entry.command)?;
         let mut env = client::allowed_env(&entry.env);
         if let Some(path) = found(&entry.command) {
@@ -728,6 +731,7 @@ impl Acp {
             prompting: false,
             exited: None,
             ended: false,
+            _in_use: in_use,
         })
     }
     /// The handshake finished (a session exists): what ends the agent after this is not "no ACP answer".

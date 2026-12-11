@@ -265,6 +265,8 @@ pub(super) struct Run {
     stdin: ChildStdin,
     /// What the agent writes, one JSON value a line, until its output closes.
     pub(super) messages: mpsc::Receiver<Value>,
+    /// Last, so the runtime folder stays until the group above is gone.
+    _in_use: super::antigravity_runtime::InUse,
 }
 
 impl Run {
@@ -289,6 +291,7 @@ pub(super) fn run_with(
     extra_env: Vec<(String, String)>,
     scan_stderr: Option<Arc<Mutex<String>>>,
 ) -> Result<Run, String> {
+    let in_use = super::antigravity_runtime::in_use(path);
     let mut command = crate::process::command(path);
     command
         .args(&entry.args)
@@ -351,6 +354,7 @@ pub(super) fn run_with(
         agent,
         stdin,
         messages,
+        _in_use: in_use,
     })
 }
 

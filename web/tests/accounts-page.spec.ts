@@ -171,6 +171,26 @@ test('accounts_page: a row whose signed-in state changes moves no element; axe 0
   expect(r.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical').map((v) => `${v.id}: ${v.help}`)).toEqual([]);
 });
 
+test('accounts_page: another codex further on the PATH shows as one plain line, named not used', async ({ app, core }) => {
+  fakes(core);
+  const other = path.join(core.home, 'bin2');
+  fs.mkdirSync(other);
+  fs.writeFileSync(path.join(other, 'codex'), '#!/bin/sh\necho "codex-cli 9.9.9"\n', { mode: 0o700 });
+  core.run(['serve', 'stop'], 10_000);
+  // The same folder twice is one program.
+  core.env.PATH = `${path.join(core.home, 'bin')}:${other}:${other}:/usr/bin:/bin`;
+  await core.restart();
+  await app.addInitScript((boot) => {
+    window.__NUNCHIRO__ = boot;
+  }, core.boot());
+  await openWindow(app);
+  await openAccounts(app);
+  await openRow(app, 'Codex');
+  const also = app.locator('#s-accounts [data-detail-section="version"] [data-field="also-on-path"]');
+  await expect(also).toHaveText(`Also on PATH: ${fs.realpathSync(path.join(other, 'codex'))} 9.9.9 (not used)`, { timeout: 30_000 });
+  await expect(app.locator('#s-accounts [data-field="cask-hint"]')).toHaveCount(0);
+});
+
 // The owner socket's account_add, as a script outside the window (the CLI has no add command).
 const ADD = `const net = require('net'), fs = require('fs'), path = require('path'); const [h, agent, label] = process.argv.slice(1);
 const s = net.connect(path.join(h, 'core.sock')); let b = '';

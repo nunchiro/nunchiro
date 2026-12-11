@@ -896,6 +896,24 @@
       ],
       "type": "string"
     },
+    "AgentUpdateAlso": {
+      "description": "One more program of the row's name on the PATH.",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
     "AgentUpdatePhase": {
       "description": "A finished update that worked or was cancelled has no run: the row is back on its version.",
       "oneOf": [
@@ -924,8 +942,22 @@
     "AgentUpdateRow": {
       "description": "What the window shows for one tool found on the PATH.",
       "properties": {
+        "also": {
+          "description": "Other programs of this name on the core's PATH (distinct real files, at most 3), which the row does not use.",
+          "items": {
+            "$ref": "#/$defs/AgentUpdateAlso"
+          },
+          "type": "array"
+        },
         "can_update": {
           "type": "boolean"
+        },
+        "cask": {
+          "description": "The Homebrew Cask that installed the row's binary: the window shows the cask's own update command as text.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "command": {
           "description": "Display text for 명령 복사, only when `can_update`. The runner never reads it; `start` takes the tool alone.",

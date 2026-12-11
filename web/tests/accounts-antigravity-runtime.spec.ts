@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { agentsToml, ownerOk, tomlEntry } from './acp-fakes';
 import { openRow } from './accounts-rows';
 import { REPO, expect, openWindow, test, type Core } from './fixtures';
@@ -20,65 +21,29 @@ test.afterEach(() => {
   for (const s of servers.splice(0)) s.close();
 });
 
-function crc32(buf: Buffer): number {
-  let crc = 0xffffffff;
-  for (const b of buf) {
-    crc ^= b;
-    for (let i = 0; i < 8; i++) crc = crc & 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
-  }
-  return (crc ^ 0xffffffff) >>> 0;
+/** A `.tar.gz` holding one regular 0755 file, the shape of the pinned runtime archive. */
+function tarGz(name: string, data: Buffer): Buffer {
+  const head = Buffer.alloc(512);
+  head.write(name, 0);
+  head.write('0000755\0', 100);
+  head.write('0000000\0', 108);
+  head.write('0000000\0', 116);
+  head.write(`${data.length.toString(8).padStart(11, '0')}\0`, 124);
+  head.write('00000000001\0', 136);
+  head.fill(' ', 148, 156);
+  head.write('0', 156);
+  head.write('ustar\x0000', 257);
+  const sum = head.reduce((a, b) => a + b, 0);
+  head.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148);
+  const pad = Buffer.alloc((512 - (data.length % 512)) % 512 + 1024);
+  return gzipSync(Buffer.concat([head, data, pad]));
 }
 
-function buildZip(entries: [string, Buffer][]): Buffer {
-  const locals: Buffer[] = [];
-  const centrals: Buffer[] = [];
-  let offset = 0;
-  for (const [name, data] of entries) {
-    const nb = Buffer.from(name, 'utf8');
-    const crc = crc32(data);
-    const local = Buffer.alloc(30 + nb.length);
-    local.writeUInt32LE(0x04034b50, 0);
-    local.writeUInt16LE(20, 4);
-    local.writeUInt32LE(crc, 14);
-    local.writeUInt32LE(data.length, 18);
-    local.writeUInt32LE(data.length, 22);
-    local.writeUInt16LE(nb.length, 26);
-    nb.copy(local, 30);
-    locals.push(local, data);
-
-    const central = Buffer.alloc(46 + nb.length);
-    central.writeUInt32LE(0x02014b50, 0);
-    central.writeUInt16LE(0x031e, 4);
-    central.writeUInt16LE(20, 6);
-    central.writeUInt32LE(crc, 16);
-    central.writeUInt32LE(data.length, 20);
-    central.writeUInt32LE(data.length, 24);
-    central.writeUInt16LE(nb.length, 28);
-    central.writeUInt32LE((0o100755 << 16) >>> 0, 38);
-    central.writeUInt32LE(offset, 42);
-    nb.copy(central, 46);
-    centrals.push(central);
-    offset += local.length + data.length;
-  }
-  const cd = Buffer.concat(centrals);
-  const eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(0x06054b50, 0);
-  eocd.writeUInt16LE(entries.length, 8);
-  eocd.writeUInt16LE(entries.length, 10);
-  eocd.writeUInt32LE(cd.length, 12);
-  eocd.writeUInt32LE(offset, 16);
-  return Buffer.concat([...locals, cd, eocd]);
-}
-
-function fakeRuntimeZip() {
-  const server = fs.readFileSync(FAKE_RUNTIME_PY);
-  const harness = Buffer.from('#!/bin/sh\nexit 0\n', 'utf8');
-  const zip = buildZip([
-    ['agy_acp_server.par', server],
-    ['localharness_external', harness],
-  ]);
-  const sha256 = createHash('sha256').update(zip).digest('hex');
-  return { zip, sha256, archiveBytes: zip.length, serverBytes: server.length, harnessBytes: harness.length };
+function fakeRuntimeArchive() {
+  const exe = fs.readFileSync(FAKE_RUNTIME_PY);
+  const archive = tarGz('antigravity', exe);
+  const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+  return { archive, sha256: sha(archive), archiveBytes: archive.length, executableBytes: exe.length, executableSha256: sha(exe) };
 }
 
 async function serve(handler: http.RequestListener): Promise<string> {
@@ -88,16 +53,16 @@ async function serve(handler: http.RequestListener): Promise<string> {
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
 }
 
-async function restartWithRuntimeTest(core: Core, origin: string, asset: { sha256: string; archiveBytes: number; serverBytes: number; harnessBytes: number }) {
+async function restartWithRuntimeTest(core: Core, origin: string, asset: ReturnType<typeof fakeRuntimeArchive>) {
   core.run(['serve', 'stop'], 10_000);
   core.env.NUNCHIRO_ANTIGRAVITY_RUNTIME_TEST = JSON.stringify({
     asset: {
       origin,
-      path: 'runtime.zip',
+      path: 'runtime.tar.gz',
       sha256: asset.sha256,
       archive_bytes: asset.archiveBytes,
-      server_bytes: asset.serverBytes,
-      harness_bytes: asset.harnessBytes,
+      executable_bytes: asset.executableBytes,
+      executable_sha256: asset.executableSha256,
     },
   });
   await core.restart();
@@ -115,10 +80,10 @@ async function openProviders(app: Page, core: Core) {
 const card = (app: Page, name: string) => app.locator(`#s-accounts .acct-agent[data-agent="${name}"]`);
 
 test('install runtime: shows version and size, installs, and opens the approval step after success', async ({ app, core }) => {
-  const art = fakeRuntimeZip();
+  const art = fakeRuntimeArchive();
   const origin = await serve((_req, res) => {
-    res.writeHead(200, { 'Content-Length': String(art.zip.length) });
-    res.end(art.zip);
+    res.writeHead(200, { 'Content-Length': String(art.archive.length) });
+    res.end(art.archive);
   });
   await restartWithRuntimeTest(core, origin, art);
   await openProviders(app, core);
@@ -127,7 +92,7 @@ test('install runtime: shows version and size, installs, and opens the approval 
   const agy = card(app, 'antigravity');
   const rt = agy.locator('[data-field="antigravity-runtime"]');
   await expect(rt).toBeVisible({ timeout: 15_000 });
-  await expect(rt.locator('[data-field="antigravity-runtime-meta"]')).toContainText('1.4.1');
+  await expect(rt.locator('[data-field="antigravity-runtime-meta"]')).toContainText('1.5.28');
   await expect(rt.locator('[data-field="antigravity-runtime-meta"]')).toContainText('KB');
   await expect(rt.locator('[data-field="antigravity-runtime-warning"]')).toHaveCount(0);
 
@@ -135,7 +100,7 @@ test('install runtime: shows version and size, installs, and opens the approval 
 
   // After success, the entry is written unapproved and the existing approval form appears in place.
   await expect(agy.locator('.psplit-dhead')).toContainText('Needs approval', { timeout: 20_000 });
-  await expect(agy.locator('#pv-command')).toHaveValue(/agy_acp_server\.par$/);
+  await expect(agy.locator('#pv-command')).toHaveValue(/\/antigravity acp --gemini-dir \S+\/providers\/antigravity\/profile --app-data-dir antigravity-acp$/);
   await expect(agy.locator('#pv-command')).toHaveAttribute('readonly', '');
   await agy.getByRole('button', { name: 'Check', exact: true }).click();
   await expect(agy.getByRole('button', { name: 'Approve and add' })).toBeEnabled({ timeout: 15_000 });
@@ -144,7 +109,7 @@ test('install runtime: shows version and size, installs, and opens the approval 
 });
 
 test('install runtime: progress bar, cancel, failure text, and retry', async ({ app, core }) => {
-  const art = fakeRuntimeZip();
+  const art = fakeRuntimeArchive();
   let calls = 0;
   const openSockets: http.ServerResponse[] = [];
   const origin = await serve((_req, res) => {
@@ -152,8 +117,8 @@ test('install runtime: progress bar, cancel, failure text, and retry', async ({ 
     if (calls === 1) {
       // Hold the first download open so progress bar and Cancel are exercised.
       openSockets.push(res);
-      res.writeHead(200, { 'Content-Length': String(art.zip.length) });
-      res.write(art.zip.subarray(0, 16));
+      res.writeHead(200, { 'Content-Length': String(art.archive.length) });
+      res.write(art.archive.subarray(0, 16));
       return;
     }
     if (calls === 2) {
@@ -161,8 +126,8 @@ test('install runtime: progress bar, cancel, failure text, and retry', async ({ 
       res.end();
       return;
     }
-    res.writeHead(200, { 'Content-Length': String(art.zip.length) });
-    res.end(art.zip);
+    res.writeHead(200, { 'Content-Length': String(art.archive.length) });
+    res.end(art.archive);
   });
   await restartWithRuntimeTest(core, origin, art);
   await openProviders(app, core);
@@ -192,10 +157,10 @@ test('install runtime: progress bar, cancel, failure text, and retry', async ({ 
 });
 
 test('install runtime with existing approved CLI: warns before clicking about replacing command, approval, and sign-in', async ({ app, core }) => {
-  const art = fakeRuntimeZip();
+  const art = fakeRuntimeArchive();
   const origin = await serve((_req, res) => {
-    res.writeHead(200, { 'Content-Length': String(art.zip.length) });
-    res.end(art.zip);
+    res.writeHead(200, { 'Content-Length': String(art.archive.length) });
+    res.end(art.archive);
   });
   // Install an approved CLI entry (outside providers/antigravity/runtime/).
   const state = path.join(core.home, 'antigravity.state');

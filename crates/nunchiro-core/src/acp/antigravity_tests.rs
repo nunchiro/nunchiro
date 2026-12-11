@@ -1,10 +1,168 @@
 use super::*;
-use std::net::TcpListener;
+use std::{net::TcpListener, os::unix::fs::PermissionsExt};
 
 const LINK: &str = "https://accounts.google.com/o/oauth2/v2/auth?response_type=code&client_id=c.apps.googleusercontent.com&redirect_uri=http%3A%2F%2F127.0.0.1%3A5000%2F&scope=openid%20email&state=st4te&code_challenge=abc&code_challenge_method=S256";
 
+/// The link the 1.5.28 runtime hands to `open`, as measured.
+const OPEN_LINK: &str = "https://accounts.google.com/o/oauth2/auth?client_id=c.apps.googleusercontent.com&code_challenge=abc&code_challenge_method=S256&prompt=consent&redirect_uri=http%3A%2F%2Flocalhost%3A5000%2Fauth%2Fcallback&response_type=code&scope=openid%20email&state=st4te";
+
 fn with_redirect(redirect: &str) -> String {
     LINK.replace("http%3A%2F%2F127.0.0.1%3A5000%2F", redirect)
+}
+
+/// A folder as the installer leaves it: each `(name, text)` an executable beside the install record of `version`.
+fn installed(dir: &Path, version: &str, files: &[(&str, &str)]) -> Vec<PathBuf> {
+    std::fs::create_dir_all(dir).unwrap();
+    let mut sizes = serde_json::Map::new();
+    let paths = files
+        .iter()
+        .map(|(name, text)| {
+            let path = dir.join(name);
+            std::fs::write(&path, text).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            sizes.insert(name.to_string(), text.len().into());
+            path
+        })
+        .collect();
+    let release = if version == "1.4.1" {
+        version
+    } else {
+        "1.5.28-5974023193100288"
+    };
+    let record = serde_json::json!({"release_id": release, "version": version, "files": sizes});
+    std::fs::write(dir.join(".install-complete.json"), record.to_string()).unwrap();
+    paths
+}
+
+#[test]
+fn auth_link_gate_takes_the_link_the_runtime_hands_to_open() {
+    let pending = auth_request(OPEN_LINK).expect("the measured 1.5.28 shape");
+    assert_eq!((pending.port, pending.state.as_str()), (5000, "st4te"));
+    let open_redirect =
+        |r: &str| OPEN_LINK.replace("http%3A%2F%2Flocalhost%3A5000%2Fauth%2Fcallback", r);
+    assert!(auth_request(&open_redirect("http://localhost:65535/auth/callback")).is_some());
+    for bad in [
+        OPEN_LINK.replace("accounts.google.com", "accounts.google.com.evil.example"),
+        OPEN_LINK.replace("accounts.google.com", "evil.example"),
+        OPEN_LINK.replace("https://", "http://"),
+        OPEN_LINK.replace("https://", "https://user@"),
+        OPEN_LINK.replace("https://", "https://user:pw@"),
+        open_redirect("http://127.0.0.1:5000/auth/callback"),
+        open_redirect("http://localhost.evil.example:5000/auth/callback"),
+        open_redirect("http://user@localhost:5000/auth/callback"),
+        open_redirect("https://localhost:5000/auth/callback"),
+        open_redirect("http://localhost:50a0/auth/callback"),
+        open_redirect("http://localhost:+5000/auth/callback"),
+        open_redirect("http://localhost:05000/auth/callback"),
+        open_redirect("http://localhost:1023/auth/callback"),
+        open_redirect("http://localhost/auth/callback"),
+        open_redirect("http://localhost:5000/auth/callback/x"),
+        open_redirect("http://localhost:5000/auth/callbackx"),
+        open_redirect("http://localhost:5000/x/auth/callback"),
+        open_redirect("http://localhost:5000/auth/callback?x"),
+        open_redirect("http://localhost:5000/"),
+        // Each path goes with its own redirect only.
+        OPEN_LINK.replace("/o/oauth2/auth", "/o/oauth2/v2/auth"),
+        with_redirect("http://localhost:5000/auth/callback"),
+    ] {
+        assert!(auth_request(&bad).is_none(), "{bad}");
+    }
+    // The pasted redirect of this form goes back to the same path on the agent's listener, and only that.
+    let base = "http://localhost:5000/auth/callback?state=st4te";
+    assert_eq!(
+        callback(&pending, &format!("{base}&code=4/0abc")).as_deref(),
+        Some("/auth/callback?state=st4te&code=4/0abc")
+    );
+    for bad in [
+        format!("{base}&code=c").replace("localhost", "127.0.0.1"),
+        format!("{base}&code=c").replace("/auth/callback", "/"),
+        format!("{base}&code=c").replace(":5000", ":5001"),
+        format!("{base}&code=c").replace("/auth/callback?", "/auth/callback/x?"),
+        "http://127.0.0.1:5000/?state=st4te&code=c".to_string(),
+    ] {
+        assert!(callback(&pending, &bad).is_none(), "{bad}");
+    }
+}
+
+#[test]
+fn sign_in_path_is_the_helper_folder_then_fixed_system_folders() {
+    let root = std::env::temp_dir().join(format!("nunchiro-agy-path-{}", std::process::id()));
+    let home = root.join("home");
+    let cli = installed(&root.join("cli"), "0", &[("agy", "#!/bin/sh\n")]).remove(0);
+    std::fs::remove_file(root.join("cli/.install-complete.json")).unwrap();
+    let runtime = installed(
+        &root.join("rt"),
+        "1.5.28",
+        &[("antigravity", "#!/bin/sh\n")],
+    )
+    .remove(0);
+    let agy = Entry {
+        name: NAME.into(),
+        command: String::new(),
+        args: vec![],
+        env: vec!["PATH".into()],
+        display: None,
+    };
+    let helper = Path::new("/h/acp-check/ab 12/bin/open");
+    let want = "/h/acp-check/ab 12/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+    for command in [&cli, &runtime] {
+        let vars = env(&home, &agy, command, Some(helper)).unwrap();
+        let paths: Vec<_> = vars.iter().filter(|(k, _)| k == "PATH").collect();
+        assert_eq!(paths.len(), 1, "{vars:?}");
+        assert_eq!(paths[0].1, want, "{}", command.display());
+        assert!(env(&home, &agy, command, Some(Path::new("/h/a:b/open"))).is_err());
+        assert!(
+            !env(&home, &agy, command, None)
+                .unwrap()
+                .iter()
+                .any(|(k, _)| k == "PATH")
+        );
+    }
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn managed_runtime_env_disables_self_update() {
+    let root = std::env::temp_dir().join(format!("nunchiro-agy-self-{}", std::process::id()));
+    let home = root.join("home");
+    let runtime = installed(
+        &root.join("rt"),
+        "1.5.28",
+        &[("antigravity", "#!/bin/sh\n")],
+    )
+    .remove(0);
+    let agy = Entry {
+        name: NAME.into(),
+        command: String::new(),
+        args: vec![],
+        env: vec![],
+        display: None,
+    };
+    let profile = home.join("providers/antigravity/profile");
+    let want = [
+        ("GEMINI_HOME", profile.display().to_string()),
+        ("AGY_CLI_DISABLE_AUTO_UPDATE", "true".to_string()),
+        ("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1".to_string()),
+    ]
+    .map(|(k, v)| (k.to_string(), v));
+    assert_eq!(env(&home, &agy, &runtime, None).unwrap(), want);
+    let sign_in = env(&home, &agy, &runtime, Some(Path::new("/h/bin/open"))).unwrap();
+    for gone in [
+        "ANTIGRAVITY_HARNESS_PATH",
+        "AGY_ACP_FORCE_FILE_STORAGE",
+        "BROWSER",
+    ] {
+        assert!(
+            !sign_in.iter().any(|(k, _)| k == gone),
+            "{gone}: {sign_in:?}"
+        );
+    }
+    assert!(is_runtime(&runtime));
+    // The same file without its install record is not the runtime.
+    std::fs::remove_file(root.join("rt/.install-complete.json")).unwrap();
+    assert!(!is_runtime(&runtime));
+    assert!(env(&home, &agy, &runtime, None).unwrap().is_empty());
+    std::fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
@@ -174,7 +332,7 @@ fn stderr_links_are_whole_lines_after_the_exact_prefix() {
 }
 
 #[test]
-fn only_the_runtime_with_its_harness_gets_the_runtime_variables() {
+fn only_the_recorded_legacy_runtime_gets_the_legacy_variables() {
     let root = std::env::temp_dir().join(format!("nunchiro-agy-{}", std::process::id()));
     let home = root.join("home");
     std::fs::create_dir_all(root.join("bin")).unwrap();
@@ -183,6 +341,13 @@ fn only_the_runtime_with_its_harness_gets_the_runtime_variables() {
         std::fs::write(&path, "#!/bin/sh\n").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         path
+    };
+    let record = || {
+        let pair = [
+            ("agy_acp_server.par", "#!/bin/sh\n"),
+            ("localharness_external", "#!/bin/sh\n"),
+        ];
+        installed(&root.join("bin"), "1.4.1", &pair);
     };
     let entry = |name: &str| Entry {
         name: name.into(),
@@ -194,15 +359,17 @@ fn only_the_runtime_with_its_harness_gets_the_runtime_variables() {
     let names = |vars: Vec<(String, String)>| vars.into_iter().map(|(k, _)| k).collect::<Vec<_>>();
     let (par, cli) = (executable("agy_acp_server.par"), executable("agy"));
     let agy = entry(NAME);
-    // No harness beside it yet: nothing, and no profile folder.
+    // No harness beside it yet, then no install record: nothing, and no profile folder.
+    assert!(env(&home, &agy, &par, None).unwrap().is_empty());
+    let harness = executable("localharness_external");
     assert!(env(&home, &agy, &par, None).unwrap().is_empty());
     choose_oauth(&home, &par).unwrap();
     assert!(!home.exists());
-    let harness = executable("localharness_external");
+    record();
     assert!(env(&home, &agy, &cli, None).unwrap().is_empty());
     assert_eq!(
         names(env(&home, &agy, &cli, Some(Path::new("/h/helper"))).unwrap()),
-        ["BROWSER"]
+        ["BROWSER", "PATH"]
     );
     assert!(
         env(&home, &entry("other"), &par, Some(Path::new("/h/helper")))
@@ -233,8 +400,9 @@ fn only_the_runtime_with_its_harness_gets_the_runtime_variables() {
         0o700
     );
     let sign_in = env(&home, &agy, &par, Some(Path::new("/h/helper"))).unwrap();
-    assert_eq!(sign_in.last().unwrap().1, "'/h/helper' %s");
-    assert_eq!(sign_in.iter().filter(|(k, _)| k == "BROWSER").count(), 1);
+    let browser: Vec<_> = sign_in.iter().filter(|(k, _)| k == "BROWSER").collect();
+    assert_eq!(browser.len(), 1, "{sign_in:?}");
+    assert_eq!(browser[0].1, "'/h/helper' %s");
     assert!(env(&home, &agy, &par, Some(Path::new("/h/a:b"))).is_err());
     choose_oauth(&home, &par).unwrap();
     let settings = profile.join("antigravity-acp/settings.json");
@@ -279,6 +447,11 @@ fn session_env_passes_safe_shell_vars_for_managed_runtime_without_duplicates() {
     };
     let par = executable("agy_acp_server.par");
     let _harness = executable("localharness_external");
+    let pair = [
+        ("agy_acp_server.par", "#!/bin/sh\n"),
+        ("localharness_external", "#!/bin/sh\n"),
+    ];
+    installed(&root.join("bin"), "1.4.1", &pair);
     let cli = executable("agy");
     let entry = |name: &str, env: Vec<&str>| Entry {
         name: name.into(),

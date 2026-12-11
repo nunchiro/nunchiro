@@ -75,6 +75,7 @@ mod tests {
             keep_awake_held: false,
             board_decisions: vec![],
             owner_decisions: vec![],
+            asks: vec![],
             problem: None,
         })
     }

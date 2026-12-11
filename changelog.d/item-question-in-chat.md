@@ -1,0 +1,1 @@
+- A task question an agent asks now shows in that agent's chat and in Decisions, with a button per option and a line for your own answer; one answer is sent even when both are open. The answer strip no longer offers "Not now" for it, which used to decline the question without telling you, and points you to its chat.

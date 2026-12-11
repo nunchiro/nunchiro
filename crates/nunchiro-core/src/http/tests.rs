@@ -1000,6 +1000,7 @@ fn http_handoff_refused_while_stopping() {
         &home,
         Some(&super::layout::Window::open(&home)),
         &mut super::layout::stamp(&home),
+        &crate::queue::view::Device::MAC,
     );
     assert_eq!(out["response"]["Err"], "core is stopping", "{out}");
     let count = match registry
@@ -1057,6 +1058,7 @@ fn snapshot_answered_while_stalled(
                 home,
                 Some(&super::layout::Window::open(home)),
                 &mut super::layout::stamp(home),
+                &crate::queue::view::Device::MAC,
             )
         });
         in_read
@@ -1195,6 +1197,7 @@ fn a_composer_send_over_the_window_socket_is_heard_by_the_notes() {
         &home,
         Some(&super::layout::Window::open(&home)),
         &mut super::layout::stamp(&home),
+        &crate::queue::view::Device::MAC,
     );
     assert!(out["response"]["Err"].is_null(), "{out}");
     assert!(

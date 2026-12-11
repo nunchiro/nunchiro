@@ -9029,7 +9029,8 @@ fn snapshot_lists_sessions_in_start_order() {
     assert_eq!(listed(&mut core, Request::List), started);
     // Stored with the queue: another core on the same home lists the same order.
     let again = Sessions::open(&home).unwrap();
-    let Ok(Reply::Snapshot { sessions, .. }) = again.snapshot() else {
+    let Ok(Reply::Snapshot { sessions, .. }) = again.snapshot(&crate::queue::view::Device::MAC)
+    else {
         panic!("snapshot");
     };
     let ids: Vec<String> = sessions.into_iter().map(|s| s.id).collect();

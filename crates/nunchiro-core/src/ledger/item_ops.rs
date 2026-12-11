@@ -1133,7 +1133,8 @@ fn op_policy(ledger: &Ledger, who: &Who, ask: &TaskAsk) -> crate::api::Response 
     })
 }
 
-/// Handles owner answering an `OwnerAsk::ItemAsk` card in Decisions.
+/// Handles the owner answering an `OwnerAsk::ItemAsk` question in the chat: an option by its index (`Choose`), the
+/// owner's own words (`ChooseWith`, any index: the words are the answer), or the legacy yes (the first option) and no.
 pub(crate) fn answer_item_ask(
     sessions: &mut crate::sessions::Sessions,
     decision_id: &str,
@@ -1158,8 +1159,17 @@ pub(crate) fn answer_item_ask(
             .unwrap_or_else(|| "approved".into()),
         crate::queue::Answer::Deny => "declined".into(),
         crate::queue::Answer::DenyWith { text } => crate::queue::deny_note(text),
-        _ => return Err("an item question takes allow_once or deny".into()),
+        crate::queue::Answer::Choose { index } => {
+            options.get(*index).cloned().ok_or("no such option")?
+        }
+        crate::queue::Answer::ChooseWith { text, .. } => crate::queue::deny_note(text),
+        crate::queue::Answer::AllowAlways => {
+            return Err("an item question takes an option or your own words".into());
+        }
     };
+    if reply_text.is_empty() {
+        return Err("an answer requires non-empty text".into());
+    }
     let now = crate::queue::now_ms();
     let ledger = Ledger::open(sessions.home());
     let answer_clean = redact::redact_secrets(&reply_text).trim().to_string();
@@ -1168,10 +1178,12 @@ pub(crate) fn answer_item_ask(
         .into_iter()
         .find(|t| t.id == task)
         .and_then(|t| lead_seat(sessions, &t));
+    let mut still_open = false;
     let updated = ledger.change_task_with_wakes(&task, |t, owed| {
         if let Some(open) = &t.ask
             && open.id == ask_id
         {
+            still_open = true;
             let open = t.ask.take().unwrap();
             if open.id.starts_with("breaker-") {
                 super::breaker::reset(t);
@@ -1193,8 +1205,13 @@ pub(crate) fn answer_item_ask(
         }
         Ok(false)
     })?;
+    // Answered or not, the card of a question that is no longer open goes; the owner is told, so the words they typed
+    // are not dropped without a word.
     sessions.queue.answer_owner(|i| i.id == decision_id)?;
     crate::events::tasks(&updated.place);
+    if !still_open {
+        return Err("this question is no longer open".into());
+    }
     Ok(Some(crate::api::Reply::Ack))
 }
 

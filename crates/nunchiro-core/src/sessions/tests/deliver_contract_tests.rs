@@ -50,7 +50,7 @@ fn drop_total(home: &Path, reason: &str) -> u64 {
 }
 
 fn snapshot_list(core: &Sessions) -> Vec<Session> {
-    match core.snapshot().unwrap() {
+    match core.snapshot(&crate::queue::view::Device::MAC).unwrap() {
         Reply::Snapshot { sessions, .. } => sessions,
         _ => panic!("expected snapshot"),
     }

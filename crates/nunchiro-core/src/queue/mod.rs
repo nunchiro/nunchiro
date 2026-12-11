@@ -42,6 +42,7 @@ pub mod risk; // V2-8e
 mod screen;
 mod seen;
 mod session_scope; // ticket 1030
+pub mod view;
 pub use hooks::{ELICITATION, HOLD_MS, SESSION_ALLOW};
 use once::once_per_place;
 use owner::OWNER_KINDS;
@@ -1966,6 +1967,8 @@ fn end_view_only(items: &mut Vec<Decision>, stacked: &BTreeSet<String>) {
 mod owner_tests;
 #[cfg(test)]
 mod turn_ends;
+#[cfg(test)]
+mod view_tests;
 
 #[cfg(test)]
 mod order_tests;

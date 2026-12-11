@@ -38,7 +38,7 @@ pub fn run(home: &Path, event: &str, flag: Option<&str>) -> Result<(), String> {
     thread::spawn(move || {
         let _ = tx.send(forward(&home, &event, started_ms, hold, extra));
     });
-    match rx.recv_timeout(Duration::from_millis(1800) + extra) {
+    match rx.recv_timeout(Duration::from_millis(nunchiro_core::queue::HOOK_BOUND_MS) + extra) {
         Ok(Ok(Some(decision))) => println!(
             "{}",
             serde_json::to_string(&decision).map_err(|e| e.to_string())?

@@ -14,6 +14,9 @@ pub const ELICITATION: &str = "acp:elicitation";
 /// it however long it waited; the screen never has to prove a file prompt (rather than widening what the screen may
 /// answer). The hold still ends when the window goes (`hook_waits`) or the terminal answers (`peer_gone`).
 pub const HOLD_MS: u64 = 1_800_000;
+/// How long `nunchiro hook` waits for the core without `--hold`. An agent's timeout on such a hook must leave room
+/// above it for process start and the stdin read under load: an agent that kills the hook first refuses the tool call.
+pub const HOOK_BOUND_MS: u64 = 1_800;
 const HOLDS: usize = 8;
 
 /// Whether a screen frame still shows the same hooked MCP tool (`mcp__<server>__<op>`), both zero-arg

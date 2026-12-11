@@ -284,3 +284,289 @@ fn a_hook_whose_save_fails_is_taken_at_its_replay() {
     assert!(!q.disk.seen.contains_key(&old));
     fs::remove_dir_all(home).ok();
 }
+
+fn command(name: &str) -> Value {
+    json!({"type":"system","subtype":"local_command","content":format!(
+        "<command-name>/{name}</command-name>\n<command-message>{name}</command-message>\n<command-args></command-args>")})
+}
+fn command_reply(text: &str) -> Value {
+    json!({"type":"system","subtype":"local_command","content":text})
+}
+
+/// Today's Claude writes a slash command and its local answer as system `local_command` records. The answer ends the
+/// command, also an error answer; was: the session read as working until it went stale.
+#[test]
+fn local_command_reply_ends_command() {
+    for (name, reply) in [
+        ("clear", "<local-command-stdout></local-command-stdout>"),
+        (
+            "reload-plugins",
+            "<local-command-stdout>Reloaded: x</local-command-stdout>",
+        ),
+        (
+            "reload-skills",
+            "<local-command-stdout>x</local-command-stdout>",
+        ),
+        (
+            "autocompact",
+            "<local-command-stdout>x</local-command-stdout>",
+        ),
+        (
+            "goal",
+            "<local-command-stdout>Goal cleared: x</local-command-stdout>",
+        ),
+        (
+            "compact",
+            "<local-command-stderr>Error during compaction: x</local-command-stderr>",
+        ),
+    ] {
+        let (home, mut q) = open(&format!("cmd-{name}"));
+        q.observe(
+            "s",
+            "UserPromptSubmit",
+            &json!({"prompt": format!("/{name}")}),
+            "hook",
+            1000,
+        )
+        .unwrap();
+        read(&mut q, &[command(name), command_reply(reply)], 1001);
+        let a = q.attention("s");
+        assert_eq!(
+            (a.completion_seq, a.working),
+            (1, false),
+            "/{name} with its hook"
+        );
+        fs::remove_dir_all(home).ok();
+        // No hook for it: the command record itself starts the command state.
+        let (home, mut q) = open(&format!("cmd-{name}-nohook"));
+        read(&mut q, &[command(name)], 1000);
+        assert!(q.attention("s").working, "/{name} runs");
+        read(&mut q, &[command_reply(reply)], 1001);
+        let a = q.attention("s");
+        assert_eq!(
+            (a.completion_seq, a.working),
+            (1, false),
+            "/{name} from its records"
+        );
+        fs::remove_dir_all(home).ok();
+    }
+}
+
+/// A "!" command's output (Claude's bash mode) is no prompt: no turn starts, so none is left open.
+#[test]
+fn bash_stdout_is_not_a_prompt() {
+    let (home, mut q) = open("bash");
+    let user = |uuid: &str, text: &str| json!({"type":"user","uuid":uuid,"message":{"role":"user","content":text}});
+    let input = user("b1", "<bash-input>ls</bash-input>");
+    let output = user(
+        "b2",
+        "<bash-stdout>x</bash-stdout><bash-stderr></bash-stderr>",
+    );
+    assert_eq!(
+        crate::waiting::transcript::events(AgentKind::Claude, &output),
+        vec![]
+    );
+    read(&mut q, &[input, output], 1000);
+    assert!(!q.attention("s").working, "a ! command starts no turn");
+    fs::remove_dir_all(home).ok();
+}
+
+/// A skill run as a slash command: Claude writes its `<command-message>` line first. It is a command, not a prompt.
+#[test]
+fn command_message_first_skill_is_a_command() {
+    let skill = json!({"type":"user","uuid":"k1","message":{"role":"user","content":
+        "<command-message>x is running…</command-message>\n<command-name>/x</command-name>\n<command-args>y</command-args>"}});
+    assert_eq!(
+        crate::waiting::transcript::events(AgentKind::Claude, &skill),
+        vec![("CommandSubmit".to_string(), json!({}))]
+    );
+}
+
+/// A command whose answer the core never reads ends at the tick deadline; a model turn (a prompt, or a command that
+/// went on to one) never does.
+#[test]
+fn command_state_ends_at_tick_deadline() {
+    let deadline = commands::COMMAND_DEADLINE_MS;
+    let (home, mut q) = open("deadline");
+    q.observe(
+        "s",
+        "UserPromptSubmit",
+        &json!({"prompt":"/x"}),
+        "hook",
+        10_000,
+    )
+    .unwrap();
+    q.tick(10_000 + deadline - 1, u64::MAX, &live()).unwrap();
+    assert!(q.attention("s").working, "not before its time");
+    q.tick(10_000 + deadline, u64::MAX, &live()).unwrap();
+    let a = q.attention("s");
+    assert_eq!((a.completion_seq, a.working), (1, false));
+    fs::remove_dir_all(home).ok();
+    // A plain prompt's turn is never ended by the deadline.
+    let (home, mut q) = open("deadline-prompt");
+    q.observe(
+        "s",
+        "UserPromptSubmit",
+        &json!({"prompt":"hello"}),
+        "hook",
+        10_000,
+    )
+    .unwrap();
+    q.tick(10_000 + deadline * 3, u64::MAX, &live()).unwrap();
+    assert!(q.attention("s").working, "a model turn ends at its Stop");
+    fs::remove_dir_all(home).ok();
+    // A skill command that went on to a model turn (a tool ran) ends at that turn's Stop only.
+    let (home, mut q) = open("deadline-skill");
+    q.observe(
+        "s",
+        "UserPromptSubmit",
+        &json!({"prompt":"/x"}),
+        "hook",
+        10_000,
+    )
+    .unwrap();
+    q.observe("s", "PostToolUse", &json!({}), "hook", 10_001)
+        .unwrap();
+    q.tick(10_001 + deadline * 3, u64::MAX, &live()).unwrap();
+    assert!(q.attention("s").working, "the skill's model turn runs on");
+    fs::remove_dir_all(home).ok();
+}
+
+/// The next prompt ends a command state: the turn is that prompt's model turn from then on, so a late command answer
+/// does not end it.
+#[test]
+fn command_state_ends_at_next_prompt() {
+    let (home, mut q) = open("next-prompt");
+    q.observe(
+        "s",
+        "UserPromptSubmit",
+        &json!({"prompt":"/x"}),
+        "hook",
+        10_000,
+    )
+    .unwrap();
+    q.observe(
+        "s",
+        "UserPromptSubmit",
+        &json!({"prompt":"hello"}),
+        "hook",
+        10_001,
+    )
+    .unwrap();
+    // Both forms of the answer: today's system record and the user record Claude 2.1.329 wrote.
+    let old = json!({"type":"user","message":{"role":"user","content":"<local-command-stdout>x</local-command-stdout>"}});
+    read(
+        &mut q,
+        &[
+            command_reply("<local-command-stdout>x</local-command-stdout>"),
+            old,
+        ],
+        10_002,
+    );
+    assert!(q.attention("s").working, "the prompt's turn runs on");
+    fs::remove_dir_all(home).ok();
+}
+
+#[test]
+fn skill_prompt_record_with_real_times_survives_compaction() {
+    let (home, mut q) = open("skill-times");
+    let t = 1_796_083_200_000; // 2026-12-01T00:00:00Z
+    let skill = json!({"type":"user","uuid":"k1","timestamp":"2026-12-01T00:00:00.000Z","message":{"role":"user",
+        "content":"<command-message>x is running…</command-message>\n<command-name>/x</command-name>"}});
+    let body = json!({"type":"user","uuid":"k2","isMeta":true,"timestamp":"2026-12-01T00:00:00.001Z",
+        "message":{"role":"user","content":[{"type":"text","text":"Do the skill"}]}});
+    let boundary = json!({"type":"system","subtype":"compact_boundary","timestamp":"2026-12-01T00:00:05.000Z",
+        "content":"Conversation compacted"});
+    read(&mut q, &[skill, body], t + 500);
+    read(&mut q, &[boundary], t + 6000);
+    let a = q.attention("s");
+    assert_eq!(
+        (a.completion_seq, a.working),
+        (0, true),
+        "the skill's model turn runs on"
+    );
+    fs::remove_dir_all(home).ok();
+}
+
+#[test]
+fn assistant_record_after_start_clears_command_state() {
+    let (home, mut q) = open("skill-assistant");
+    let t = 1_796_083_200_000; // 2026-12-01T00:00:00Z
+    q.observe(
+        "s",
+        "UserPromptSubmit",
+        &json!({"prompt":"/x"}),
+        "hook",
+        t + 50,
+    )
+    .unwrap();
+    let reply = json!({"type":"assistant","uuid":"a1","timestamp":"2026-12-01T00:00:00.200Z",
+        "message":{"role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Working"}]}});
+    let boundary = json!({"type":"system","subtype":"compact_boundary","timestamp":"2026-12-01T00:00:05.000Z",
+        "content":"Conversation compacted"});
+    read(&mut q, &[reply], t + 500);
+    read(&mut q, &[boundary], t + 6000);
+    let a = q.attention("s");
+    assert_eq!(
+        (a.completion_seq, a.working),
+        (0, true),
+        "assistant reply after start marks a model turn"
+    );
+    fs::remove_dir_all(home).ok();
+    // An older assistant record written before the command started does not clear the command state.
+    let (home, mut q) = open("cmd-old-assistant");
+    q.observe(
+        "s",
+        "UserPromptSubmit",
+        &json!({"prompt":"/clear"}),
+        "hook",
+        t + 5000,
+    )
+    .unwrap();
+    let old_reply = json!({"type":"assistant","uuid":"a0","timestamp":"2026-12-01T00:00:01.000Z",
+        "message":{"role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"text","text":"Earlier"}]}});
+    read(&mut q, &[old_reply], t + 5100);
+    read(
+        &mut q,
+        &[command_reply(
+            "<local-command-stdout></local-command-stdout>",
+        )],
+        t + 5200,
+    );
+    let a = q.attention("s");
+    assert_eq!(
+        (a.completion_seq, a.working),
+        (1, false),
+        "stale assistant record leaves command state intact"
+    );
+    fs::remove_dir_all(home).ok();
+}
+
+#[test]
+fn path_prompt_does_not_start_command_state() {
+    let (home, mut q) = open("path-prompt");
+    q.observe(
+        "s",
+        "UserPromptSubmit",
+        &json!({"prompt":"/tmp/a.txt explain"}),
+        "hook",
+        10_000,
+    )
+    .unwrap();
+    let boundary =
+        json!({"type":"system","subtype":"compact_boundary","content":"Conversation compacted"});
+    read(&mut q, &[boundary], 15_000);
+    q.tick(
+        15_000 + commands::COMMAND_DEADLINE_MS * 2,
+        u64::MAX,
+        &live(),
+    )
+    .unwrap();
+    let a = q.attention("s");
+    assert_eq!(
+        (a.completion_seq, a.working),
+        (0, true),
+        "a file path prompt is a model turn, not a slash command"
+    );
+    fs::remove_dir_all(home).ok();
+}

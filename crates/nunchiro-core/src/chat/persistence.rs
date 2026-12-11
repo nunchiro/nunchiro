@@ -357,6 +357,9 @@ impl Store {
             let mut turns: super::turn_files::Tracker = (state.extra.get("turn_files").cloned())
                 .and_then(|v| serde_json::from_value(v).ok())
                 .unwrap_or_default();
+            if let Some(ctx) = artifacts {
+                turns.anchor(ctx.folder);
+            }
             for record in batch.records {
                 for event in turns.project(kind, &record) {
                     if event["kind"] == "skipped" {

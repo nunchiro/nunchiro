@@ -1,12 +1,13 @@
 //! Ticket 222 (B19): the files each finished turn wrote, carried on its `turn` event as `files` for Diff's
 //! "Latest turn" scope and the chat's per-turn row. Own code (no local T3 Code checkout to port from).
-//! Paths are page text: relative to the session project, outside paths, `..` and hidden characters dropped.
+//! Paths are page text: relative to the session folder, outside paths, escapes, links out and hidden characters
+//! dropped.
 use super::{command_result, project};
 use crate::api::AgentKind;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, VecDeque};
-use std::path::{Component, Path};
+use std::path::Path;
 
 /// Paths kept per turn; the rest of a larger turn is not listed.
 pub const CAP: usize = 200;
@@ -38,10 +39,15 @@ const QUIET: [&str; 16] = [
     "web_search",
 ];
 
-/// The open turn's paths so far and the project root, kept between transcript batches by the chat store.
+/// The open turn's paths so far and the agent's cwd, kept between transcript batches by the chat store.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Tracker {
+    /// The agent's cwd from its last record (saved as `root`); relative paths are read from it.
     root: Option<String>,
+    /// The session folder the paths are made relative to, set by `anchor` on each read. Without it the cwd is the
+    /// root, so a cwd in a subfolder (a worktree) would drop the session's other files.
+    #[serde(skip)]
+    folder: Option<String>,
     files: Vec<String>,
     /// Ticket 139: this turn's Codex `exec_command` call ids, false until the call has a result. A finished-command
     /// record is shown only for an open id, and a later `function_call_output` for a shown id is dropped, so one
@@ -57,6 +63,11 @@ pub struct Tracker {
 }
 
 impl Tracker {
+    /// Makes paths relative to the session folder instead of the agent's cwd.
+    pub fn anchor(&mut self, folder: &Path) {
+        self.folder = Some(folder.to_string_lossy().into_owned());
+    }
+
     /// `chat::project`, plus `files` on each finished turn event (the paths since the previous turn boundary).
     pub fn project(&mut self, kind: AgentKind, record: &Value) -> Vec<Value> {
         // Claude stamps every record with the session cwd; Codex names it in session_meta and turn_context.
@@ -148,7 +159,13 @@ impl Tracker {
     }
 
     fn add(&mut self, path: Option<&str>) {
-        if let Some(rel) = path.and_then(|p| relative(self.root.as_deref(), p))
+        let cwd = self.root.as_deref();
+        // A relative path is the agent's own, read from its cwd.
+        let path = path.map(|p| match cwd {
+            Some(cwd) if Path::new(p).is_relative() => format!("{cwd}/{p}"),
+            _ => p.to_string(),
+        });
+        if let Some(rel) = path.and_then(|p| relative(self.folder.as_deref().or(cwd), &p))
             && self.files.len() < CAP
             && !self.files.contains(&rel)
         {
@@ -157,7 +174,8 @@ impl Tracker {
     }
 }
 
-/// `path` relative to `root`; None for a path outside it, with a `..`, or with control or hidden characters.
+/// `path` relative to `root` (`session_path::inside`); None without a root, for a path outside it, or with control
+/// or hidden characters.
 pub fn relative(root: Option<&str>, path: &str) -> Option<String> {
     if path
         .chars()
@@ -165,19 +183,5 @@ pub fn relative(root: Option<&str>, path: &str) -> Option<String> {
     {
         return None;
     }
-    let path = Path::new(path);
-    let rel = if path.is_absolute() {
-        path.strip_prefix(root?).ok()?
-    } else {
-        path
-    };
-    let mut parts = vec![];
-    for c in rel.components() {
-        match c {
-            Component::Normal(s) => parts.push(s.to_str()?),
-            Component::CurDir => {}
-            _ => return None,
-        }
-    }
-    (!parts.is_empty()).then(|| parts.join("/"))
+    super::session_path::inside(Path::new(root?), Path::new(path))
 }

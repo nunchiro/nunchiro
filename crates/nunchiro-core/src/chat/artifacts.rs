@@ -1,7 +1,7 @@
 //! v1b-06: artifacts detected over projected chat events (spec v1b B2). A file the agent wrote or edited with an
 //! artifact extension becomes an `artifact` event after the tool result that confirms the write; a
 //! `nunchiro-artifact` fenced block in an assistant message becomes one after the caller saved its bytes under
-//! `artifacts/<session>/<sha256>.<ext>` of the data folder. Everything here is pure: the caller does the I/O.
+//! `artifacts/<session>/<sha256>.<ext>` of the data folder. Everything here is pure but the link checks of written paths: the caller does the I/O.
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -38,8 +38,8 @@ fn type_of(path: &str) -> Option<&'static str> {
     })
 }
 
-/// Lexically relative to the session folder; anything else stays as written, so the file API refuses it (an
-/// absolute path or `..`) or its confinement does (a symlink out).
+/// Relative to the session folder after `.` and `..` resolve lexically; an escape or a link out stays as written, so
+/// the file API refuses it.
 // v1b-07: (root, path) of a written file: under the artifact folder it is `artifacts/<id>/<rel>` of the data root, with
 // plain components only (no `..`), so another session's folder never maps here.
 fn located(path: &str, ctx: &Context) -> (String, String) {
@@ -71,13 +71,7 @@ fn inside_artifacts(path: &str, ctx: &Context) -> bool {
 }
 
 fn relative(path: &str, folder: &Path) -> String {
-    let p = Path::new(path);
-    match p.strip_prefix(folder) {
-        Ok(rel) if p.is_absolute() && !rel.as_os_str().is_empty() => {
-            rel.to_string_lossy().into_owned()
-        }
-        _ => path.to_string(),
-    }
+    super::session_path::inside(folder, Path::new(path)).unwrap_or_else(|| path.to_string())
 }
 
 /// Strips real tags (`<` then a letter, `/`, `!` or `?`, up to `>`), then decodes entities in one pass, so a bare

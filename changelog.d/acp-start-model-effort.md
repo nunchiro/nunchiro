@@ -1,0 +1,2 @@
+- An agent can now start an ACP agent with `--model` and `--effort` (`nunchiro agent start <name> --agent acp:<name>`), as the owner already could: the values are set once the agent lists its options, and one it does not list leaves its own and says so in the chat. Before, a start from inside a session with either option was refused.
+- The MCP `agent_start` tool takes `agent` (`acp:<name>`) in place of `kind`, so an MCP client can start an approved ACP agent, with `model` and `effort`.

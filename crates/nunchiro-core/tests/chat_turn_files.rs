@@ -1,7 +1,11 @@
 // Ticket 222 (B19): each finished turn's event carries the files that turn wrote, relative to the session project.
 use nunchiro_core::{
     api::AgentKind,
-    chat::turn_files::{MAX_EXEC_CALLS, Tracker},
+    chat::{
+        Store, TESTED_VERSIONS,
+        artifacts::Context,
+        turn_files::{MAX_EXEC_CALLS, Tracker, relative},
+    },
 };
 use serde_json::{Value, json};
 
@@ -286,4 +290,144 @@ fn chat_turn_files_marks_a_turn_with_a_shell_command_partial() {
     );
     assert_eq!(codex[1]["files_partial"], true);
     assert_eq!(codex[3].get("files_partial"), None);
+}
+
+// Session paths: `.` and `..` resolve lexically before the session folder is stripped; escapes and links out are not
+// kept.
+fn scratch(name: &str) -> std::path::PathBuf {
+    let p = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.scratch")
+        .join(format!("session-path-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&p);
+    std::fs::create_dir_all(&p).unwrap();
+    p.canonicalize().unwrap()
+}
+
+#[test]
+fn path_with_dotdot_inside_root_is_accepted() {
+    let root = Some("/s");
+    assert_eq!(
+        relative(root, "/s/.scratch/x/wt/../reviews/a.md").as_deref(),
+        Some(".scratch/x/reviews/a.md")
+    );
+    assert_eq!(
+        relative(root, "/s/a/./b/../c.md").as_deref(),
+        Some("a/c.md")
+    );
+    assert_eq!(
+        relative(root, "wt/../notes.md").as_deref(),
+        Some("notes.md")
+    );
+}
+
+#[test]
+fn dotdot_escape_above_root_is_refused() {
+    let root = Some("/s");
+    for path in [
+        "/s/../etc/passwd",
+        "/s/a/../../b.md",
+        "../b.md",
+        "a/../../b.md",
+        "/s/..",
+    ] {
+        assert_eq!(relative(root, path), None, "{path}");
+    }
+}
+
+#[test]
+fn symlink_out_of_root_is_refused() {
+    let base = scratch("out");
+    let root = base.join("root");
+    std::fs::create_dir_all(root.join("real")).unwrap();
+    std::fs::create_dir_all(base.join("outside")).unwrap();
+    std::fs::write(base.join("outside/f.md"), "x").unwrap();
+    std::os::unix::fs::symlink(base.join("outside"), root.join("out")).unwrap();
+    std::os::unix::fs::symlink(base.join("outside/f.md"), root.join("f.md")).unwrap();
+    // A link inside the root whose `..` the OS would resolve against its target, not lexically.
+    std::os::unix::fs::symlink(root.join("real"), root.join("in")).unwrap();
+    let r = root.to_str();
+    let at = |p: &str| format!("{}/{p}", root.display());
+    for path in ["out/x.md", "f.md", "in/../out/x.md"] {
+        assert_eq!(relative(r, &at(path)), None, "{path}");
+    }
+    assert_eq!(relative(r, &at("in/../x.md")), None, ".. after a link");
+    std::fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
+fn symlink_inside_root_is_accepted() {
+    let base = scratch("in");
+    let root = base.join("root");
+    std::fs::create_dir_all(root.join("real")).unwrap();
+    std::os::unix::fs::symlink(root.join("real"), root.join("in")).unwrap();
+    std::os::unix::fs::symlink("real", root.join("rel")).unwrap();
+    let r = root.to_str();
+    let at = |p: &str| format!("{}/{p}", root.display());
+    assert_eq!(relative(r, &at("in/x.md")).as_deref(), Some("in/x.md"));
+    assert_eq!(relative(r, &at("rel/x.md")).as_deref(), Some("rel/x.md"));
+    std::fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
+fn session_path_edge_rows() {
+    let root = Some("/s");
+    // Empty, the root itself and paths outside the root name no file.
+    for path in ["", "/s", "/s/", "/s/.", ".", "/s2/a.md", "/etc/passwd", "/"] {
+        assert_eq!(relative(root, path), None, "{path:?}");
+    }
+    assert_eq!(relative(root, "/s/dir/").as_deref(), Some("dir"));
+    assert_eq!(
+        relative(root, "/s/한글/노트.md").as_deref(),
+        Some("한글/노트.md")
+    );
+    assert_eq!(relative(None, "/s/a.md"), None);
+}
+
+#[test]
+fn turn_files_root_is_the_session_folder_not_record_cwd() {
+    let base = scratch("anchor");
+    let folder = base.join("project");
+    std::fs::create_dir_all(folder.join("wt/pa1")).unwrap();
+    let f = folder.display().to_string();
+    let cwd = format!("{f}/wt/pa1");
+    let write = |id: &str, path: String| json!({"type":"assistant","cwd":cwd,"message":{"role":"assistant","content":[{"type":"tool_use","id":id,"name":"Write","input":{"file_path":path,"content":"x"}}]}});
+    let records = [
+        json!({"type":"user","cwd":cwd,"message":{"role":"user","content":"go"}}),
+        write("w1", format!("{cwd}/src/x.rs")),
+        write("w2", format!("{cwd}/../reviews/a.md")),
+        write("w3", format!("{f}/../escape.md")),
+        json!({"type":"system","subtype":"turn_duration","uuid":"u1","cwd":cwd}),
+    ];
+    let transcript = base.join("t.jsonl");
+    let text: Vec<String> = records.iter().map(Value::to_string).collect();
+    std::fs::write(&transcript, text.join("\n") + "\n").unwrap();
+    let mut store = Store::open(&base.join("home"), "chat-1").unwrap();
+    let artifacts = base.join("home/artifacts/s1");
+    let ctx = Context {
+        session: "s1",
+        folder: &folder,
+        artifacts: &artifacts,
+    };
+    store
+        .refresh_with(AgentKind::Claude, &transcript, false, Some(&ctx))
+        .unwrap();
+    let version = TESTED_VERSIONS
+        .iter()
+        .find(|v| v.0 == AgentKind::Claude)
+        .unwrap()
+        .1;
+    let turns: Vec<Value> = store
+        .page(AgentKind::Claude, Some(version), TESTED_VERSIONS, None)
+        .unwrap()
+        .events
+        .into_iter()
+        .map(|e| e.data)
+        .filter(|e| e["kind"] == "turn" && e["state"] == "completed")
+        .collect();
+    assert_eq!(turns.len(), 1, "{turns:#?}");
+    assert_eq!(
+        turns[0]["files"],
+        json!(["wt/pa1/src/x.rs", "wt/reviews/a.md"])
+    );
+    std::fs::remove_dir_all(base).unwrap();
 }

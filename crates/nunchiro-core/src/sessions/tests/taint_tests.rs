@@ -122,3 +122,42 @@ fn acp_permission_answers_stop_after_outside_content() {
     drop(core);
     let _ = fs::remove_dir_all(home);
 }
+
+/// A peer's caller answers a card here by what its own core sent with the call (`machines::Caller::after_reading`): a
+/// clean caller allows a clean session's safe request, a caller that read the web does not, and a peer that sends no
+/// such field (an older core) fails closed.
+#[test]
+fn a_peer_caller_allows_by_what_its_core_sent() {
+    let mut f = unobserved("taint-peer", PROMPT.as_bytes());
+    let project = f.core.entries[&f.id].meta.project.clone();
+    // The peer's caller started this session (as a forwarded start records it).
+    let caller = crate::grants::Caller {
+        id: "peer-lead".into(),
+        project: project.clone(),
+    };
+    f.core.grants.remote.insert(caller.id.clone());
+    f.core
+        .grants
+        .parents
+        .insert(f.id.clone(), caller.id.clone());
+    let item = ask(&mut f);
+    let yes = Request::Answer {
+        item,
+        answer: queue::Answer::AllowOnce,
+        confirmed: true,
+    };
+    let mut from_peer = |reads: Option<serde_json::Value>| {
+        let mut sent =
+            serde_json::json!({"id": caller.id, "project": project, "permission_answers": true});
+        if let Some(reads) = reads {
+            sent["after_reading"] = reads;
+        }
+        let sent: crate::machines::Caller = serde_json::from_value(sent).unwrap();
+        f.core.remote.callers.insert(sent.id.clone(), sent);
+        f.core.check_remote_agent(&caller, &yes)
+    };
+    let refused = Err(crate::grants::AFTER_READING.to_string());
+    assert_eq!(from_peer(Some(serde_json::Value::Null)), Ok(()));
+    assert_eq!(from_peer(Some("web".into())), refused);
+    assert_eq!(from_peer(None), refused, "an older peer fails closed");
+}

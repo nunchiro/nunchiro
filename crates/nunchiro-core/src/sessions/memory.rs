@@ -40,15 +40,18 @@ impl Sessions {
             .and_then(|e| e.meta.teammate.clone())
             .filter(|id| self.seat_of(id).as_deref() == Some(session))
     }
-    /// What outside content this seat read (`seat_read_outside`); a session the registry does not list counts as one
-    /// the core cannot see.
+    /// What outside content this seat read (`seat_read_outside`); a peer's caller, what its core sent with its call
+    /// (`machines::Caller::after_reading`); any other session the registry does not list counts as one the core cannot
+    /// see.
     pub(crate) fn read_outside(&self, session: &str) -> Option<Source> {
-        match self.entries.get(session) {
-            Some(e) => seat_read_outside(&self.home, &self.settings, &e.meta),
-            None => {
-                crate::team::outside(&self.home, &[session.to_string()]).max(Some(Source::Tool))
-            }
+        if let Some(e) = self.entries.get(session) {
+            return seat_read_outside(&self.home, &self.settings, &e.meta);
         }
+        let carried = match self.remote.callers.get(session) {
+            Some(caller) => caller.after_reading,
+            None => Some(Source::Tool),
+        };
+        crate::team::outside(&self.home, &[session.to_string()]).max(carried)
     }
 
     /// A seat's forget for `chat::recall::serve`: the bot's memory and the one line the words name, not deleted yet.

@@ -7581,6 +7581,7 @@ fn local_stamp_not_satisfied_by_peer_forward() {
             id: sender.clone(),
             project: home.clone(),
             permission_answers: false,
+            after_reading: None,
         },
     );
     core.flush_delivery().unwrap();

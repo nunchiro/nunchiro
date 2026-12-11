@@ -643,15 +643,19 @@ impl Sessions {
                 .project
                 .clone()
         };
+        let after_reading = self.read_outside(&caller.id);
         let forwarded = Request::Forwarded {
             caller: crate::machines::Caller {
                 id: crate::machines::forwarded_caller_id(&self.remote_epoch, &caller.id),
                 project,
                 // v1a-06; below Full access its children's permission questions go to the owner. The card-answering
                 // meaning, still sent under its old name: an older peer core reads only that. The local caller's exact
-                // folder only, as above.
+                // folder only, as above. A caller that read outside content carries no yes (an answer, keys) to any
+                // peer, an older one included.
                 permission_answers: access == crate::machines::MachineAccess::FullAccess
-                    && self.settings.agent_answers_exact(&caller.project),
+                    && self.settings.agent_answers_exact(&caller.project)
+                    && after_reading.is_none(),
+                after_reading,
             },
             request: Box::new(request.clone()),
         };

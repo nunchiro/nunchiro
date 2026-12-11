@@ -707,13 +707,18 @@ fn has_leading_command_sigil(text: &str) -> bool {
     text.trim_start().starts_with(['!', '/', '#', '&'])
 }
 
+fn has_glob_char(token: &str) -> bool {
+    token.contains(['*', '?', '['])
+}
+
 /// Nunchiro's own CLI hands `agent start --prompt <text>` and `agent prompt|send <id> <text>` to a seat as words, so
 /// that text is dropped from the scan like a commit message. Only the bare program with nothing before `agent` but the
 /// `--machine <alias>` that `nunchiro` itself reads; any other shape (including `=` forms rejected by the CLI) returns
 /// `None` and every word is scanned. `agent start --prompt` mirrors the CLI's two-stage parser with closed option
 /// allowlists and requires an explicit non-shell target (`--kind claude|codex` or `--agent acp:<name>`), so shell
 /// defaults, `--preset` alone, `--kind shell`, unknown options, `--` passthrough args, and flag-splitting differentials
-/// all fail closed. `agent prompt|send` allowlists `--wait`, `--until <val>`, and `--timeout <val>`. Prompt or send
+/// all fail closed. `agent prompt|send` allowlists `--wait`, `--until <val>`, and `--timeout <val>`. Any kept token
+/// holding a shell glob character (`*`, `?`, `[`) fails closed so shell expansion cannot inject options; prompt or send
 /// text whose trimmed start is `!`, `/`, `#`, or `&`, duplicate `--prompt`, or a flag in the id/text slot fails closed.
 fn quiet_nunchiro(w: &[&str]) -> Option<Vec<String>> {
     let at = match w {
@@ -730,15 +735,14 @@ fn quiet_nunchiro(w: &[&str]) -> Option<Vec<String>> {
         {
             out.extend([*cmd, *id].map(str::to_string));
             quiet_nunchiro_tail(tail, &mut out)?;
-            Some(out)
         }
         ["start", name, tail @ ..] if is_plain_nunchiro_arg(name) => {
             out.extend(["start", *name].map(str::to_string));
             quiet_nunchiro_start(tail, &mut out)?;
-            Some(out)
         }
-        _ => None,
+        _ => return None,
     }
+    (!out.iter().any(|t| has_glob_char(t))).then_some(out)
 }
 
 fn quiet_nunchiro_tail(tail: &[&str], out: &mut Vec<String>) -> Option<()> {

@@ -47,7 +47,7 @@ fn nunchiro_prompt_text_is_quiet_but_its_shell_shape_is_not() {
     for ok in [
         "nunchiro --machine macbook agent start 'Build' --kind claude --worktree --prompt 'run publish_by_absolute_path test'",
         "nunchiro agent start 'X' --kind codex --prompt 'check npm publish'",
-        "nunchiro agent start 'X' --agent acp:neon --prompt 'check npm publish'",
+        "nunchiro agent start 'X' --agent acp:helper --prompt 'check npm publish'",
         "nunchiro agent prompt 0b6f1c2e-6f7a-4c1d-9a8e-3f2b1c0d9e8f 'mention npm publish'",
         "nunchiro --machine macbook agent send 0b6f1c2e-6f7a-4c1d-9a8e-3f2b1c0d9e8f 'publish note'",
         "nunchiro --machine macbook agent start X --kind claude --prompt 'gh release create v1' --model m",
@@ -55,6 +55,7 @@ fn nunchiro_prompt_text_is_quiet_but_its_shell_shape_is_not() {
         "nunchiro agent prompt w1 'npm publish' --wait --until done --timeout 5000",
         "nunchiro agent start X --kind claude --item i1 --prompt \"배포: npm publish 확인\"",
         "nunchiro agent send w1 'リリース publish ✓'",
+        "nunchiro agent start X --kind claude --prompt 'should we run npm publish?'",
         "nunchiro agent start X --kind claude --prompt ''",
         &long,
     ] {
@@ -99,7 +100,7 @@ fn nunchiro_prompt_text_is_quiet_but_its_shell_shape_is_not() {
         "nunchiro agent start X --kind claude --kind --keep-open shell --prompt 'npm publish'",
         "nunchiro agent start X --kind claude --agent bad --prompt 'npm publish'",
         "nunchiro agent start X --agent acp: --prompt 'npm publish'",
-        "nunchiro agent start X --agent acp:neon --kind shell --prompt 'npm publish'",
+        "nunchiro agent start X --agent acp:helper --kind shell --prompt 'npm publish'",
         "nunchiro agent start X --label '--kind' claude --prompt 'npm publish'",
         // Value flags holding --prompt= text, unsupported = forms, unknown flags:
         "nunchiro agent start X --kind claude --label 'npm publish' --prompt 'ok'",
@@ -119,6 +120,14 @@ fn nunchiro_prompt_text_is_quiet_but_its_shell_shape_is_not() {
         "nunchiro agent prompt w1 'npm publish' --unknown-flag",
         "nunchiro agent prompt w1 'npm publish' --until",
         "nunchiro agent prompt w1 'npm publish' --timeout",
+        // Glob characters in kept tokens could expand into extra options (for example --kind shell):
+        "touch -- --a --kind shell; nunchiro agent start X --kind claude --label * --prompt 'npm publish'",
+        "nunchiro agent start X --kind claude --project ? --prompt 'npm publish'",
+        "nunchiro agent start X --kind claude --model [x]* --prompt 'npm publish'",
+        "nunchiro agent start * --kind claude --prompt 'npm publish'",
+        "nunchiro --machine * agent prompt w1 'npm publish'",
+        "nunchiro agent prompt w* 'npm publish'",
+        "nunchiro agent prompt w1 'npm publish' --until done?",
     ] {
         assert_eq!(
             bash(bad),

@@ -264,18 +264,7 @@ impl Sessions {
         if let Some((_, folder)) = &artifacts {
             cmd.env("NUNCHIRO_ARTIFACTS", folder);
         }
-        // Ticket 991 (fifth look, S2): zsh marks its prompts, see `ZSH_MARKS`. Only a shell session whose program is
-        // zsh; a failed write starts the shell without marks.
-        if start.kind == AgentKind::Shell
-            && Path::new(program).file_name().is_some_and(|n| n == "zsh")
-            && std::env::var_os("NUNCHIRO_SHELL_INTEGRATION").is_none_or(|v| v != "0")
-            && let Ok(dir) = zsh_marks_dir(&self.home)
-        {
-            if let Some(own) = std::env::var_os("ZDOTDIR") {
-                cmd.env("NUNCHIRO_USER_ZDOTDIR", own);
-            }
-            cmd.env("ZDOTDIR", dir);
-        }
+        set_zsh_marks(&mut cmd, &self.home, start.kind, program);
         match start.kind {
             // V2-4a: an ACP start returned above (`AgentKind::Acp` has no PTY).
             AgentKind::Shell | AgentKind::Acp => {
@@ -968,6 +957,20 @@ fi
 /// The folder `ZSH_MARKS` lives in, written when it is missing or differs (an older core's file). Read and written as
 /// the core's other files are (Codex look, wave 12): a link, a FIFO or a file over the read limit at its place is
 /// never followed or waited on, it is replaced.
+/// Ticket 991 (fifth look, S2): zsh marks its prompts, see `ZSH_MARKS`. Only a shell session whose program is zsh; a
+/// failed write starts the shell without marks.
+fn set_zsh_marks(cmd: &mut CommandBuilder, home: &Path, kind: AgentKind, program: &str) {
+    if kind == AgentKind::Shell
+        && Path::new(program).file_name().is_some_and(|n| n == "zsh")
+        && std::env::var_os("NUNCHIRO_SHELL_INTEGRATION").is_none_or(|v| v != "0")
+        && let Ok(dir) = zsh_marks_dir(home)
+    {
+        if let Some(own) = std::env::var_os("ZDOTDIR") {
+            cmd.env("NUNCHIRO_USER_ZDOTDIR", own);
+        }
+        cmd.env("ZDOTDIR", dir);
+    }
+}
 fn zsh_marks_dir(home: &Path) -> Result<PathBuf, String> {
     let dir = home.join("shell").join("zsh");
     store::private_dir(&home.join("shell"))?;

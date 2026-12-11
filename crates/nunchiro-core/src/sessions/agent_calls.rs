@@ -55,10 +55,6 @@ impl Sessions {
                 .try_exists()
                 .unwrap_or(true)
     }
-    /// v1a-23 (needs 47): a session caller runs the owner commands (sessions in any project, serve, layout,
-    /// worktrees). This keeps what stays the user's: the window's own features, dialog and permission answers (Esc/deny, a verified yes only when the target project's verified-yes option is
-    /// on), the launch model check, no hook intake for another session, no window token or transport, and no
-    /// approval or verified-yes switch (`ask_owner` turns those into waiting items before this check).
     /// v1a-10: session tokens launch only models and efforts the window offers. An ACP agent's own list decides at
     /// apply time (`Acp::want` says an unlisted value in the chat and leaves the agent's own).
     fn check_token_model(&self, session: &crate::api::StartSession) -> Result<(), String> {
@@ -71,6 +67,10 @@ impl Sessions {
             session.effort.as_deref(),
         )
     }
+    /// v1a-23 (needs 47): a session caller runs the owner commands (sessions in any project, serve, layout,
+    /// worktrees). This keeps what stays the user's: the window's own features, dialog and permission answers (Esc/deny, a verified yes only when the target project's verified-yes option is
+    /// on), the launch model check, no hook intake for another session, no window token or transport, and no
+    /// approval or verified-yes switch (`ask_owner` turns those into waiting items before this check).
     pub(crate) fn check_agent(
         &self,
         caller: &crate::grants::Caller,

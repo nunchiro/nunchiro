@@ -165,6 +165,8 @@ export interface Attention {
   stuck?: boolean;
   /** Its `Bash` call waits for the Mac (governor.rs): its place in line, 1 next. Absent while it does not wait. */
   mac_wait?: number;
+  /** Compaction is in progress (`PreCompact` until `PostCompact` / `SessionStart` compact). Absent while false. */
+  compacting?: boolean;
 }
 
 export interface Session {

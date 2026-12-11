@@ -1537,6 +1537,10 @@
           "minimum": 0,
           "type": "integer"
         },
+        "compacting": {
+          "description": "Compaction is in progress (`PreCompact` until `PostCompact` / `SessionStart` compact). Shown only, never stored.",
+          "type": "boolean"
+        },
         "completion_seq": {
           "format": "uint64",
           "minimum": 0,

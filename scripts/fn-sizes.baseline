@@ -68,7 +68,6 @@
 122 app/src-tauri/src/main.rs::menus
 122 crates/nunchiro-core/src/sessions/handoff_acp.rs::start_failed_at
 120 crates/nunchiro-core/src/account_carry.rs::claude
-120 crates/nunchiro-core/src/queue/mod.rs::open_owned
 119 crates/nunchiro/src/plugin.rs::run
 118 crates/nunchiro-core/src/sessions/wake.rs::wake_parents
 117 crates/nunchiro-core/src/libs/mod.rs::pin

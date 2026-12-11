@@ -71,6 +71,63 @@ pub(super) fn reset_replaced_item(
 }
 
 impl Queue {
+    pub(super) fn from_disk(home: PathBuf, disk: Disk, foreign_owner: Vec<Value>) -> Self {
+        Self {
+            home,
+            disk,
+            activity: BTreeMap::new(),
+            client_until: 0,
+            hook_until: BTreeMap::new(),
+            long: BTreeSet::new(),
+            responses: BTreeMap::new(),
+            stacked: BTreeSet::new(),
+            tools: BTreeMap::new(),
+            hook_expected: BTreeMap::new(),
+            hook_hidden: BTreeMap::new(),
+            session_rules: BTreeMap::new(),
+            resized: BTreeMap::new(),
+            graced: BTreeSet::new(),
+            outbox_yes: BTreeMap::new(),
+            outbox_approved: vec![],
+            foreign_owner,
+            revision: Default::default(),
+            compacting: BTreeMap::new(),
+        }
+    }
+    /// Tracks shown-only compaction state from main-session hooks without touching turn state or disk.
+    pub(super) fn note_compacting(&mut self, id: &str, event: &str, p: &Value, now: u64) {
+        if p["agent_id"].as_str().is_some_and(|s| !s.is_empty()) {
+            return;
+        }
+        let next = match event {
+            "PreCompact" => Some(true),
+            "PostCompact" | "SessionEnd" | "Stop" | "UserPromptSubmit" | "Interrupted" => {
+                Some(false)
+            }
+            "SessionStart"
+                if matches!(
+                    p["source"].as_str(),
+                    Some("compact" | "clear" | "startup" | "resume")
+                ) =>
+            {
+                Some(false)
+            }
+            _ => None,
+        };
+        let Some(on) = next else {
+            return;
+        };
+        let prev = self.compacting.get(id).copied();
+        if prev.is_some_and(|(_, at)| now < at) {
+            return;
+        }
+        let was = prev.is_some_and(|(w, _)| w);
+        self.compacting.insert(id.into(), (on, now));
+        if was != on {
+            self.revision
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
     /// `acp_ask_with` with no marks.
     pub fn acp_ask(&mut self, id: &str, kind: Kind, text: String) -> Result<String, String> {
         self.acp_ask_with(id, kind, text, (None, None))

@@ -1157,6 +1157,8 @@ const HOOK_EVENTS: &[&str] = &[
     "Stop",
     "SubagentStart",
     "SubagentStop",
+    "PreCompact",
+    "PostCompact",
 ];
 /// Ticket 455: Nunchiro's own hooks as a launch passes them; the extensions list shows these same lines.
 pub(crate) fn nunchiro_hooks() -> Result<Vec<crate::extensions::HookLine>, String> {

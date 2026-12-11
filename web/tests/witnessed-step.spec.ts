@@ -105,7 +105,68 @@ test('witness_pay_fails_closed_on_every_money_signal', async ({ page }) => {
   expect((await pay(`<button>Show more</button>`, 'Show more')).commit).toBe(false);
 });
 
-test('witness_payment_fields_are_never_listed_or_shown', async ({ page }) => {
+// Money and pay words past English: a trailing sign or a currency code, a Latin pay stem, and any button-like control
+// whose words are not known to be harmless commits rather than runs.
+test('witness_pay_reads_money_and_pay_words_past_english', async ({ page }) => {
+  const pay = async (html: string, word: string | null) => {
+    await page.setContent(html);
+    return witness(page, word);
+  };
+  expect(await pay(`<div><p>19,99 €</p><button>Jetzt kaufen</button></div>`, 'Jetzt kaufen')).toMatchObject({ commit: true, pay: true });
+  expect(await pay(`<div><p>Summe 19,99 €</p><button>Zahlungspflichtig bestellen</button></div>`, 'Zahlungspflichtig')).toMatchObject({ commit: true, pay: true });
+  expect(await pay(`<button>Payer</button>`, 'Payer')).toMatchObject({ commit: true, pay: true });
+  expect(await pay(`<div><p>CHF 20.00</p><button>Weiter</button></div>`, 'Weiter')).toMatchObject({ commit: true, pay: true });
+  expect(await pay(`<div><p>49,00 zł</p><button>Dalej</button></div>`, 'Dalej')).toMatchObject({ commit: true, pay: true });
+  for (const w of ['Kaufen', 'Bestellen', 'Bezahlen', 'Pagar', 'Acheter', 'Commander', 'Comprar', 'Ordina', 'Betalen']) {
+    expect(await pay(`<button>${w}</button>`, w), w).toMatchObject({ commit: true, pay: true });
+  }
+  // An unknown word on a button commits: a Step, never a silent press. Known harmless words still run.
+  expect(await pay(`<button>Envoyer</button>`, 'Envoyer')).toMatchObject({ commit: true, pay: false });
+  expect((await pay(`<button>Show more</button>`, 'Show more')).commit).toBe(false);
+  expect((await pay(`<a href="#a">Envoyer</a>`, 'Envoyer')).commit).toBe(false); // a link without a commit word runs
+});
+
+// Keys: the focused element is found through open shadow roots; focus inside a frame or a closed shadow host is not
+// seen, so it commits (Pay on a money page). On a money page Space presses like Enter, and any click is Pay.
+test('witness_keys_follow_the_focus_and_fail_closed_where_it_is_not_seen', async ({ page }) => {
+  await page.setContent(`<div id=h></div>`);
+  await page.evaluate(() => {
+    const root = document.getElementById('h')!.attachShadow({ mode: 'open' });
+    root.innerHTML = '<form><input aria-label=To><button>Send</button></form>';
+    (root.querySelector('input') as HTMLInputElement).focus();
+  });
+  expect(await witness(page, null, '\r')).toMatchObject({ commit: true, label: 'Send' });
+  await page.setContent(`<div id=h></div><button>Show more</button>`);
+  await page.evaluate(() => {
+    const root = document.getElementById('h')!.attachShadow({ mode: 'closed' });
+    root.innerHTML = '<button>Send</button>';
+    (root.querySelector('button') as HTMLButtonElement).focus();
+  });
+  expect(await witness(page, null, ' ')).toMatchObject({ commit: true, pay: false });
+  await page.setContent(`<iframe srcdoc="<button>Send</button>"></iframe>`);
+  await page.locator('iframe').focus();
+  expect(await witness(page, null, ' ')).toMatchObject({ commit: true, pay: false });
+  expect(await witness(page, null, '\r')).toMatchObject({ commit: true, pay: false });
+  await page.setContent(`<google-pay-button></google-pay-button><iframe srcdoc="<button>Send</button>"></iframe>`);
+  await page.locator('iframe').focus();
+  expect(await witness(page, null, ' ')).toMatchObject({ commit: true, pay: true });
+  // Space on any activatable element of a money page is Pay.
+  await page.setContent(`<form><input aria-label=Card autocomplete=cc-number></form><a href="#x">Next</a>`);
+  await page.locator('a').focus();
+  expect(await witness(page, null, ' ')).toMatchObject({ commit: true, pay: true });
+  // Any click on a money page, even on a listed element that is not activatable and a script listens to.
+  await page.setContent(`<google-pay-button></google-pay-button><div role=tab>Finish up</div>`);
+  await page.locator('div').evaluate((e) => e.addEventListener('click', () => {}));
+  expect(await witness(page, 'Finish up')).toMatchObject({ commit: true, pay: true });
+  // Enter in an editable box outside a form can send.
+  await page.setContent(`<div contenteditable=true aria-label=Message>hi</div><textarea aria-label=Note>x</textarea>`);
+  await page.getByLabel('Message').focus();
+  expect(await witness(page, null, '\r')).toMatchObject({ commit: true, pay: false });
+  await page.getByLabel('Note').focus();
+  expect(await witness(page, null, '\r')).toMatchObject({ commit: true, pay: false });
+});
+
+test('witness_payment_fields_are_never_listed_or_shown',async ({ page }) => {
   await page.setContent(
     `<form><input aria-label=Name value=Mina><input aria-label=A autocomplete="billing cc-number" value=4111111111111111>
      <input aria-label=B name=cardnumber value=x1><input aria-label=C id=cvv value=123><input aria-label=D value="4012 8888 8888 1881">

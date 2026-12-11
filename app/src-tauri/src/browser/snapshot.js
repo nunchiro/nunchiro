@@ -266,18 +266,31 @@ function tree() {
 // A witnessed Step (step.rs): the control a click on element `i`, or a key (`key`: "\r" Enter, " " Space) on the
 // focused element, would press, read from the live page, never from the agent. Money signals are read first and apart
 // from the words: a payment field (`card`), a wallet button or element, a payment iframe, or an amount of money in the
-// control's words or container. `pay`: on a page with any of them every activatable control and Enter is Pay, and so is
-// a control whose words pay (stems: payment, booking, purchased...); when in doubt, Pay. `commit`: Pay, a control whose
-// words commit (send, post, delete, confirm, submit, continue...), or a button-like control whose label is empty, an
-// icon or not Latin. `fields`: up to 20 plain fields of its form or
+// control's words or container. `pay`: on a page with any of them every click, and Enter or Space on an activatable
+// control, is Pay, and so is a control whose words pay (stems: payment, booking, kaufen, pagar...); when in doubt, Pay.
+// `commit`: Pay, a control whose words commit (send, post, delete, confirm, submit, continue...), a button-like control
+// with no known harmless English word in its label, Enter in an editor outside a form, or a key whose focus this script
+// cannot see (a frame, a closed shadow root). `fields`: up to 20 plain fields of its form or
 // container as shown (no password, no payment field). `state`: what must not change between the owner's yes and the
 // act. `x`, `y`: a click's point, read here, with nothing moving the page between this read and the press (`covered`:
 // what the page shows there instead of the control). `rect`: the area pictured for the owner, in view points.
-const PAYS = new RegExp('\\b(pay(s|ing|ment|ments|pal)?|paid|book(s|ed|ing|ings)?|order(s|ed|ing)?|purchas(e|es|ed|ing)|' +
-  'subscri(be|bes|bed|bing|ption|ptions)|check ?out|transfer(s|red|ring)?|buy(s|ing)?|bought|donat(e|es|ed|ing|ion|ions))\\b', 'i');
+const PAYS = new RegExp('\\b(pay\\w*|paid|book(s|ed|ing|ings)?|order(s|ed|ing)?|purchas(e|es|ed|ing)|' +
+  'subscri(be|bes|bed|bing|ption|ptions)|check ?out|transfer(s|red|ring)?|buy(s|ing)?|bought|donat(e|es|ed|ing|ion|ions)|' +
+  // Latin-script stems past English: German, Spanish, Portuguese, Italian, French, Dutch and Nordic.
+  'zahl\\w*|pag(?!e|in)\\w*|achet\\w*|command(?!s?\\b)\\w*|compr(a\\w*|e|o)|ordin(a|are|e|i)|betal\\w*)\\b|' +
+  'kauf|bestell|bezahl', 'i');
 const COMMIT = new RegExp('\\b(send(s|ing)?|sent|post(s|ed|ing)?|publish(es|ed|ing)?|delet(e|es|ed|ing)|remov(e|es|ed|ing)|' +
   'cancel(s|led|ling)?|confirm(s|ed|ing)?|submit(s|ted|ting)?|continue|complete|place|finish|approve)\\b', 'i');
-const MONEY = /[$€£¥₩₹]\s?\d|\d[\d.,]*\s?(usd|eur|gbp|jpy|krw|cad|aud|chf|cny|inr|원|円|元)(?![a-z])/i;
+// Harmless English words: a button-like control runs only when its label holds one (and no commit or pay word).
+// ponytail: one known word is enough, so a label mixing it with an unknown verb runs; a per-word check if that bites.
+const KNOWN = new RegExp('\\b(show|hide|more|less|next|previous|prev|back|open|close|expand|collapse|search|find|' +
+  'filter|sort|view|see|menu|home|help|settings|edit|refresh|reload|load|copy|zoom|play|pause|stop|skip|start|' +
+  'sign|log|got it|dismiss|toggle|details|info|read|reply|share|save|add|select|choose|clear|reset|undo|redo|' +
+  'print|download|upload|preview|first|last|page|tab|options|language|theme)\\b', 'i');
+// An amount: a sign or a code before or after the digits (`$5`, `19,99 €`, `CHF 20.00`, `12 EUR`, `49 zł`).
+const CODES = 'usd|eur|gbp|jpy|krw|cad|aud|chf|cny|inr|pln|sek|nok|dkk|czk|huf|brl|mxn|hkd|sgd|nzd|zar';
+const MONEY = new RegExp('[$€£¥₩₹]\\s?\\d|\\d\\s?[$€£¥₩₹]|\\b(' + CODES + ')\\s?\\d|' +
+  '\\d[\\d.,]*\\s?(' + CODES + '|zł|원|円|元)(?![a-z])', 'i');
 const WALLET = 'apple-pay-button,google-pay-button,[class*="apple-pay" i],[class*="applepay" i],[class*="gpay" i],' +
   '[class*="google-pay" i],[class*="paymentrequest" i],[aria-label*="apple pay" i],[aria-label*="google pay" i]';
 // The hosts of card processors whose fields a page hosts in an iframe.
@@ -293,7 +306,11 @@ const payFrame = (f) => {
 const buttonish = (e) =>
   !!e && (e.tagName === 'BUTTON' || (e.tagName === 'INPUT' && ['submit', 'button', 'image'].includes(e.type)) ||
     ['button', 'menuitem'].includes(e.getAttribute('role')) || e.matches('apple-pay-button,google-pay-button'));
-const FIELD = (e) => ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.tagName) || e.isContentEditable;
+// Where a key lands that this script cannot see: in a frame, or behind a closed shadow root (its host holds the focus
+// without being focusable itself).
+const unseen = (e) => ['IFRAME', 'FRAME', 'OBJECT', 'EMBED'].includes(e.tagName) ||
+  (!e.shadowRoot && !e.isContentEditable && !e.hasAttribute('tabindex') && (e.tabIndex < 0 || e.tagName.includes('-')));
+const FIELD = (e) =>['INPUT', 'SELECT', 'TEXTAREA'].includes(e.tagName) || e.isContentEditable;
 // Anything a press acts on: a button-like control, a link (href, onclick, role=link), an element with an onclick handler,
 // one used as a button through tabindex or a pointer cursor, a wallet element. Never the page itself.
 const activatable = (e) =>
@@ -334,19 +351,27 @@ function aim(e) {
 }
 function witness() {
   const click = req.i !== null && req.i !== undefined;
-  const target = click ? node(req.i) : document.activeElement;
+  let target = click ? node(req.i) : document.activeElement;
+  while (!click && target?.shadowRoot?.activeElement) target = target.shadowRoot.activeElement; // into open shadow roots
   const at = click ? aim(target) : {};
-  let e = target && target !== document.body ? control(target) : null;
-  let form = e && (e.form || e.closest('form'));
-  // Enter in a form's field submits it: the form's own submit control is what commits, with its words.
-  if (req.key === '\r' && e && !activatable(e)) {
-    e = form ? form.querySelector('button[type="submit"],button:not([type]),input[type="submit"],input[type="image"]') || form : null;
-  } else if (req.key === ' ' && !buttonish(e)) e = null; // Space presses a button only
   const money = [...document.querySelectorAll('input,select,textarea')].some(card) || !!document.querySelector(WALLET) ||
     [...document.querySelectorAll('iframe')].some(payFrame);
-  // Enter anywhere on a page that can take money is Pay.
-  if (req.key === '\r' && money) return { ...at, commit: true, pay: true, label: e ? name(e) : '', url: location.href };
-  if (!e || (!activatable(e) && e !== form)) return { ...at, commit: false };
+  let e = target && target !== document.body ? control(target) : null;
+  let form = e && (e.form || e.closest('form'));
+  let must = false; // commits whatever its words
+  if (!click && e && unseen(target)) {
+    e = target;
+    must = true; // the key lands where this script cannot see
+  } else if (req.key === '\r' && e && !activatable(e)) {
+    // Enter in a form's field submits it: the form's own submit control is what commits, with its words. In an editor
+    // outside a form, Enter can send what it holds.
+    if (form) e = form.querySelector('button[type="submit"],button:not([type]),input[type="submit"],input[type="image"]') || form;
+    else if (e.isContentEditable || e.tagName === 'TEXTAREA') must = true;
+    else e = null;
+  } else if (req.key === ' ' && !buttonish(e) && !(money && activatable(e))) e = null; // Space presses a button only
+  // On a page that can take money: Enter anywhere, Space on an activatable control, and any click are Pay.
+  if (money && !click && (req.key === '\r' || e)) return { ...at, commit: true, pay: true, label: e ? name(e) : '', url: location.href };
+  if (!e || (!activatable(e) && e !== form && !must && !(money && click))) return { ...at, commit: false };
   form ||= e.form || e.closest('form');
   const box = form || around(e);
   const label = name(e) || cap(form?.getAttribute('aria-label') || '', 120);
@@ -358,8 +383,7 @@ function witness() {
   if (money || PAYS.test(label) || MONEY.test(label) || MONEY.test(around(e).innerText || '')) {
     return { ...at, commit: true, pay: true, label, fields, url: location.href };
   }
-  const unknown = buttonish(e) && !/[a-z]/i.test(label);
-  if (!COMMIT.test(label) && !unknown) return { ...at, commit: false };
+  if (!must && !COMMIT.test(label) && !(buttonish(e) && !KNOWN.test(label))) return { ...at, commit: false };
   // What the owner saw: the container's text and editable content, every field's value (a password or payment one as
   // its digest only), the control, its place in the document and on the page.
   const c = e.getBoundingClientRect();

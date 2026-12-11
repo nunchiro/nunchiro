@@ -1030,6 +1030,15 @@ fn a_lease_covers_its_exact_host_and_a_query_goto_needs_it() {
         "{e}"
     );
     assert!(step::lease_for(Some(&bound), &url("https://pay.example.com/a"), &grant).is_ok());
+    // A query in a fragment route acts too, as in the core's `acts`.
+    assert!(
+        step::lease_for(
+            Some(&bound),
+            &url("https://pay.example.com/#/confirm?id=1"),
+            &grant
+        )
+        .is_err()
+    );
     let none = step::Grant::default();
     assert!(step::lease_for(None, &url("https://pay.example.com/?x=1"), &none).is_ok());
 }

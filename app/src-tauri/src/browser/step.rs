@@ -68,16 +68,17 @@ pub(super) fn lease_gate(
     need_lease(profile, &host, grant)
 }
 
-/// A GET can confirm an action: going to an address with a query acts, so it needs the lease on its host.
+/// A GET can confirm an action: going to an address with a query acts, so it needs the lease on its host. A `?` in a
+/// fragment route (`#/confirm?id=1`) counts too, as in the core's `acts`.
 pub(super) fn lease_for(
     profile: Option<&view::ProfileRef>,
     target: &tauri::Url,
     grant: &Grant,
 ) -> Result<(), String> {
-    match target.query() {
-        Some(_) => need_lease(profile, target.host_str().unwrap_or_default(), grant),
-        None => Ok(()),
+    if target.as_str().contains('?') {
+        return need_lease(profile, target.host_str().unwrap_or_default(), grant);
     }
+    Ok(())
 }
 
 /// What the checks before a press allow.

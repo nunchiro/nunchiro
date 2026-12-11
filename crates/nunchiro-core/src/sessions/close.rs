@@ -630,15 +630,23 @@ impl Sessions {
 /// Ticket 1090: a seat that ends or closes also takes away the owner cards that are its alone: a stall card raised on
 /// its check-in and a Codex reset it asked for. Its questions and permissions already leave Decisions (a session that
 /// is not live sends no `pending`). Task cards (merge) and cards about other things stay. Not called for the core's own
-/// stop or start, where a seat is resumed and its cards still hold.
+/// stop or start, where a seat is resumed and its cards still hold. Its browser's Step, Lease and pay hand-off cards go
+/// too, with its lease and any yes not yet spent (`browser::step::end`): a seat's end is its kill switch.
 pub(super) fn close_queue(queue: &mut Queue, id: &str, failed: bool) {
     let seat_only = |i: &queue::Decision| {
         i.session_id == id
             && matches!(
                 i.owner,
-                Some(queue::OwnerAsk::Stall { .. } | queue::OwnerAsk::CodexReset { .. })
+                Some(
+                    queue::OwnerAsk::Stall { .. }
+                        | queue::OwnerAsk::CodexReset { .. }
+                        | queue::OwnerAsk::Step { .. }
+                        | queue::OwnerAsk::Lease { .. }
+                        | queue::OwnerAsk::Handoff { .. }
+                )
             )
     };
+    crate::browser::step::end(queue.home(), id);
     if let Err(error) = queue
         .close(id, failed)
         .and_then(|()| queue.answer_owner(seat_only))

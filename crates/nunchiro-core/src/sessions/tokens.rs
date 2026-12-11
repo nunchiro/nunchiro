@@ -64,6 +64,7 @@ fn never(request: &Request) -> bool {
             | Request::Browser { .. }
             | Request::BrowserNext
             | Request::BrowserDone { .. }
+            | Request::BrowserTaken { .. } | Request::StepShot { .. } // the app's and the owner window's
             | Request::RoomRead { .. } // round 3: the whole room is the person's view
             | Request::RoomPin { .. } // ticket 593: as RoomRead
             | Request::Stop // round 4 (security NOTE 5): the core and every agent are the owner's to stop

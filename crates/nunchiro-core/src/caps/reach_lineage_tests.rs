@@ -237,6 +237,7 @@ fn browser_reach_uses_live_memory_and_fails_closed_on_corrupt_settings() {
     fs::write(home.join("settings.json"), b"{not-valid-json").unwrap();
     let req = Request::Browser {
         verb: crate::browser::Verb::Tabs {},
+        note: None,
     };
     let corrupt_err = crate::browser::serve(&home, false, &req, || Ok("live-sealed".into()))
         .unwrap()

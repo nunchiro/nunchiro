@@ -377,6 +377,7 @@ fn prompt(at: u64) -> Decision {
         allow_scope: None,
         tool: None,
         outward: None,
+        after_reading: None,
     }
 }
 

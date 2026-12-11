@@ -1503,9 +1503,22 @@ when the session closes); `--out FILE` copies it to `FILE` and prints that path.
 tall page on a Retina screen) is drawn narrower to fit, and an image over 20 MB is refused. A reading verb: it changes nothing on the page, though
 `--full` lays the page out at its full height for the moment of the picture.
 
-### `nunchiro browser click <n>`
+### `nunchiro browser click <n> [--note TEXT]`
 Clicks element `n` with a native mouse click at its centre (pages see a trusted event), after scrolling it into view.
 Refused when another element covers that point, and with `ref_stale` or `page_moved` as above.
+
+Before it clicks, the app reads the control from the live page. A control that commits (its words send, post, publish,
+delete, remove, cancel, confirm, order, book, transfer and the like, or the submit of a form with payment fields) is not
+pressed: the app pictures it and the core raises a Step card for the owner with the control's words, up to 20 of the
+form's plain fields (never a password or payment field), the page address and the picture. `--note` is one line from
+the agent, shown on the card apart from that evidence and never as it. The verb prints `OWNER_ASKED: ...` at once: end
+the turn. The owner's answer comes back as a line in the session; after a yes, run the same command again within ten
+minutes: it runs once, and only while the page is unchanged (else `step_stale`, and nothing is pressed). A card nobody
+answers counts as No after 30 minutes.
+
+A control that can pay (pay, buy, order, purchase, subscribe, checkout, transfer or book words, an amount of money, or any
+commit on a page with payment fields or a wallet button) is never pressed and has no yes: the owner gets the page
+(`USER_IN_CONTROL: ...`) and pays by hand.
 
 ### `nunchiro browser fill <n> <text>`
 Gives text field `n` the keyboard focus, clicks it, selects its content and types `<text>` through the view's text
@@ -1516,9 +1529,18 @@ text field, and with `ref_stale` or `page_moved` as above.
 ### `nunchiro browser select <n> <option>`
 Chooses an option of select `n` by its label or value (a DOM change, not native input).
 
-### `nunchiro browser press <key>`
+### `nunchiro browser press <key> [--note TEXT]`
 Sends one native key: Enter, Tab, Escape, Backspace, Space, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, PageUp,
-PageDown, Home or End.
+PageDown, Home or End. Enter in a form, or Space on a focused button, is read as that form's submit control first and
+asks the owner as `click` does.
+
+### `nunchiro browser lease <host> [--note TEXT]`
+Asks the owner, on a Lease card, to let this session act (click, fill, select, press) on `host` for up to 30 minutes
+and at most 20 actions. Only in a space bound to a named profile, and only for one of its allowed hosts: there every
+acting verb needs a lease on the page's host (`lease_needed:` without one); elsewhere the ask is refused with
+`lease_not_needed`. A lease never covers a commit or a payment: those still ask on their own. It ends when the owner
+takes control of the page, when the session closes, after 30 minutes or 20 actions, or when the core restarts. Prints
+`OWNER_ASKED: ...`: end the turn and wait for the owner's answer line.
 
 ### `nunchiro browser scroll <up|down>`
 Scrolls the current tab by most of a screen.

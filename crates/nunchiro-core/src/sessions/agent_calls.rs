@@ -162,7 +162,7 @@ impl Sessions {
             | Request::OpenInEditor { .. }
             | Request::EditorApps // ticket 375: reads the owner's Applications folders
             | Request::ProjectIconSet { .. } | Request::ProjectIconGet { .. } // icons
-            | Request::BotFaceSet { .. } | Request::BotFaceClear { .. } | Request::BotFaceUpload { .. } | Request::BotFaceGet { .. } | Request::BotTemplateInstall { item: Some(_), .. } | Request::BotTemplateInstall { confirmed: true, .. } | Request::BotTemplateInstall { review_all: true, .. } | Request::BotExport { with_memory: true, .. } // owner portraits, installs & memory export
+            | Request::BotFaceSet { .. } | Request::BotFaceClear { .. } | Request::BotFaceUpload { .. } | Request::BotFaceGet { .. } | Request::BotTemplateInstall { item: Some(_), .. } | Request::BotTemplateInstall { confirmed: true, .. } | Request::BotTemplateInstall { review_all: true, .. } | Request::BotExport { with_memory: true, .. } | Request::StepShot { .. } | Request::BrowserTaken { .. } // owner portraits, installs, memory export, Step pictures and the app's take-control note
             | Request::PageAsk { .. } // the owner's own words to a page's bot
             | Request::ProjectFolders // ticket 1040: stats the owner's folders
             | Request::ProjectLocate { .. } // ticket 1040: moves a project's stored records

@@ -626,6 +626,10 @@ pub enum Reply {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sidecar: Option<crate::team::FaceSidecar>,
     },
+    /// A Step card's PNG crop (`Request::StepShot`), standard base64.
+    StepShot {
+        png_b64: String,
+    },
     /// Verified 256x256 portrait PNG encoded as base64 (`bot_face_get`).
     BotFacePng {
         png_b64: String,

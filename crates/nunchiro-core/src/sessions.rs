@@ -568,6 +568,7 @@ impl Sessions {
             Request::Browser { .. } | Request::BrowserNext | Request::BrowserDone { .. } => {
                 Err("browser verbs run only on the owner socket".into())
             }
+            Request::BrowserTaken { .. } | Request::StepShot { .. } => Err("served before dispatch".into()),
             Request::ChatPage { .. } => Err("chat requires unlocked transport dispatch".into()), // v1b-02
             Request::HandoffPreview { .. } | Request::HandoffSend { .. } => {
                 Err("handoff requires unlocked transport dispatch".into())
@@ -1323,6 +1324,7 @@ impl Sessions {
         let tick_now = queue::now_ms();
         self.expire_outbox(tick_now); // ticket 1002 lane 2
         crate::team::skills::expire_cards(self, tick_now);
+        crate::browser::step::expire_cards(self, tick_now);
         self.loops_overdue(queue::now_ms()); // ticket 1003
         self.goal_stops(queue::now_ms()); // a goal run's stop time
         // w10 item 12: a start question the core answers is read again each second, output or not.

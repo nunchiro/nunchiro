@@ -106,6 +106,11 @@ impl Sessions {
             drop(sessions);
             return Ok(crate::team::face::handle_request(home, request));
         }
+        if let Request::StepShot { sha } = &request {
+            drop(sessions);
+            return Ok(crate::browser::step::shot_b64(home, sha)
+                .map(|png_b64| Reply::StepShot { png_b64 }));
+        }
         Err((sessions, request))
     }
 
@@ -395,6 +400,17 @@ impl Sessions {
         entries.sort_by_key(|e| self.queue.registered(&e.meta.id));
         entries.into_iter()
     }
+    /// The owner items, each with what its asking session read from outside (a card of the core's own, whose
+    /// `session_id` names no session, has none).
+    fn owner_items_read(&self) -> Vec<queue::Decision> {
+        let mut items = self.queue.owner_items();
+        for i in &mut items {
+            if self.entries.contains_key(&i.session_id) {
+                i.after_reading = self.read_outside(&i.session_id);
+            }
+        }
+        items
+    }
     pub(crate) fn snapshot(&self) -> Response {
         if self.left {
             return Err("core is stopping".into());
@@ -406,7 +422,7 @@ impl Sessions {
                 .collect(),
             keep_awake_held: crate::keep_awake::held(), // V2-CF5
             board_decisions: crate::board::decisions(&self.home), // v1b-18
-            owner_decisions: self.queue.owner_items(),  // v1a-23
+            owner_decisions: self.owner_items_read(),   // v1a-23
             // v2-5b; ticket 1100: else the canary's card
             problem: crate::problems::set_aside(&self.home)
                 .or_else(|| crate::agent_canary::problem(&self.home)),

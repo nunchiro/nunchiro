@@ -31,6 +31,10 @@ impl Sessions {
         if let Some(reply) = crate::team::skills::answer_card(self, id, &answer, queue::now_ms())? {
             return Ok(reply);
         }
+        if let Some(reply) = crate::browser::step::answer_card(self, id, &answer, queue::now_ms())?
+        {
+            return Ok(reply);
+        }
         if let Some(reply) = crate::templates::apply::answer_card(self, id, &answer)? {
             return Ok(reply);
         }

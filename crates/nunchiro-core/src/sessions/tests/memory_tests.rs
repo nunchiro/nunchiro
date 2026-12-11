@@ -481,3 +481,31 @@ fn a_core_that_starts_with_search_off_deletes_a_left_index() {
     core.handle(Request::Stop).unwrap();
     let _ = fs::remove_dir_all(&home);
 }
+
+/// Every owner card says "after reading: <source>" when its seat read outside content: the snapshot's copy carries
+/// the seat's mark; the stored card does not.
+#[test]
+fn an_owner_card_says_what_its_seat_read_outside() {
+    let (mut core, _launches, [seat, ..]) = family("card-after-reading");
+    bot_seat(&mut core, &seat, "mate-a");
+    let lease = crate::queue::OwnerAsk::Lease {
+        space: seat.id.clone(),
+        host: "example.com".into(),
+        note: None,
+    };
+    core.queue.ask_owner(&seat.id, lease).unwrap();
+    let read = |core: &Sessions| match core.snapshot() {
+        Ok(Reply::Snapshot {
+            owner_decisions, ..
+        }) => owner_decisions[0].after_reading,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(read(&core), None, "a seat that read nothing outside");
+    crate::team::mark_outside(&core.home, &seat.id, Source::Web).unwrap();
+    assert_eq!(read(&core), Some(Source::Web));
+    assert_eq!(
+        core.queue.owner_items()[0].after_reading,
+        None,
+        "only the snapshot's copy"
+    );
+}

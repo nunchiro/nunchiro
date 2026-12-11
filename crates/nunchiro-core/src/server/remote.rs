@@ -126,7 +126,7 @@ pub(crate) fn remote_from_owner(
             | Request::SkillPropose { .. } | Request::SkillUndo { .. } // managed skills stay local
             | Request::BotOffer { .. } | Request::BotFaceSet { .. } | Request::BotFaceClear { .. } | Request::BotFaceUpload { .. } | Request::BotFaceGet { .. } | Request::BotFacePropose { .. } | Request::BotTemplates | Request::BotTemplateInstall { .. } | Request::BotExport { .. } | Request::TriggerPropose { .. } // made on this Mac
             | Request::BotMemory { .. } | Request::PageList | Request::PageGet { .. } | Request::PagePut { .. } | Request::PageAsk { .. } // a bot's memory and pages are this Mac's
-            | Request::OutboxStage { .. } | Request::OutboxSpend { .. } // the Outbox is this Mac's
+            | Request::OutboxStage { .. } | Request::OutboxSpend { .. } | Request::StepShot { .. } | Request::BrowserTaken { .. } // the Outbox and the browser's Step pictures are this Mac's
             | Request::LibsResolve { .. } // v2-10c
             | Request::LibsEntry { .. }
             | Request::TokenCreate { .. } // ticket 573: a token is for this core only

@@ -141,13 +141,26 @@ fn connection(
             };
         }
         // V2.5-20: browser verbs wait for the app off the registry lock; the space is the session the token resolves to.
-        if let Some(reply) = crate::browser::serve_checked(home, owner, &env.request, || {
-            let sessions = sessions
+        let raise = |space: &str, ask: crate::queue::OwnerAsk| {
+            sessions
                 .lock()
-                .map_err(|_| "session registry unavailable")?;
-            let caller = sessions.agent_caller(&env.token)?;
-            sessions.authorize_browser_caller(&caller)
-        }) {
+                .map_err(|_| "session registry unavailable")?
+                .queue
+                .ask_owner(space, ask)
+        };
+        if let Some(reply) = crate::browser::serve_checked(
+            home,
+            owner,
+            &env.request,
+            || {
+                let sessions = sessions
+                    .lock()
+                    .map_err(|_| "session registry unavailable")?;
+                let caller = sessions.agent_caller(&env.token)?;
+                sessions.authorize_browser_caller(&caller)
+            },
+            raise,
+        ) {
             return reply;
         }
         // v2-10c: the library cache, read by the owner only (the app's `serve`); never a session or remote caller.

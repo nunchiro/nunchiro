@@ -146,9 +146,9 @@ fn run(
     let path =
         super::found(&entry.command).ok_or_else(|| format!("{} was not found.", entry.command))?;
     let folder = probe::folder(home)?;
-    turn.version = probe::version(&path, entry, &folder.0).map(|v| clean(&v, 80));
-    let began = Instant::now();
     let env = super::antigravity::env(home, entry, &path, None)?;
+    turn.version = probe::version(&path, entry, &folder.0, &env).map(|v| clean(&v, 80));
+    let began = Instant::now();
     let mut agent = probe::run_with(entry, &path, &folder, env, None)?;
     // A core that dies mid-try leaves no agent behind: the next start kills the recorded group.
     let record = crate::account_signin::record(home, agent.pid());

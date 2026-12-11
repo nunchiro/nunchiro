@@ -637,6 +637,8 @@ pub(crate) struct Acp {
     exited: Option<std::time::Instant>,
     /// The turn ended while a request of it was still open: done once the last one is answered.
     ended: bool,
+    /// Per-seat Antigravity profile directory (removed on drop after `client` exits).
+    _seat_profile: Option<antigravity::SeatProfile>,
     /// Last, so a runtime folder stays until the agent above is gone (`antigravity_runtime::sweep_unused`).
     _in_use: antigravity_runtime::InUse,
 }
@@ -683,35 +685,37 @@ impl Acp {
             .collect();
         let in_use = antigravity_runtime::in_use(Path::new(&entry.command));
         antigravity_runtime::verify_command(home, &entry.command)?;
+        let mut args = entry.args.clone();
         let mut env = client::allowed_env(&entry.env);
-        if let Some(path) = found(&entry.command) {
-            env.extend(antigravity::session_env(entry, &path));
-            env.extend(antigravity::env(home, entry, &path, None)?);
+        let resolved = found(&entry.command);
+        if let Some(path) = &resolved {
+            env.extend(antigravity::session_env(entry, path));
+            env.extend(antigravity::env(home, entry, path, None)?);
         }
-        let daily_owned = daily_sandbox.map(|(spec, _)| {
-            let mut cloned = spec.clone();
-            if cloned.account_dir.is_none()
-                && let Some((_, gemini_home)) = env.iter().find(|(k, _)| k == "GEMINI_HOME")
-            {
-                let p = PathBuf::from(gemini_home);
-                let prov = home.join("providers");
-                if p != prov && p.starts_with(&prov) {
-                    cloned.account_dir = Some(p);
-                }
-            }
-            cloned
-        });
-        let daily_arg = daily_owned.as_ref().zip(daily_sandbox.map(|(_, p)| p));
+        let confined = match resolved.as_deref() {
+            Some(path) => antigravity::prepare_confined_seat(
+                home,
+                entry,
+                path,
+                &mut args,
+                &mut env,
+                readonly_sandbox,
+                daily_sandbox.map(|(s, _)| s),
+            )?,
+            None => Default::default(),
+        };
+        let ro_arg = confined.readonly.as_ref().or(readonly_sandbox);
+        let daily_arg = daily_sandbox.map(|(s, p)| (confined.daily.as_ref().unwrap_or(s), p));
         Ok(Self {
             client: Client::spawn_with_readonly(
                 &entry.command,
-                &entry.args,
+                &args,
                 env,
                 root,
                 denied,
                 resume,
                 read_only,
-                readonly_sandbox,
+                ro_arg,
                 daily_arg,
             )?,
             home: home.to_path_buf(),
@@ -731,6 +735,7 @@ impl Acp {
             prompting: false,
             exited: None,
             ended: false,
+            _seat_profile: confined.guard,
             _in_use: in_use,
         })
     }

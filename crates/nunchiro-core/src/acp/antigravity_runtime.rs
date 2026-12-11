@@ -384,9 +384,10 @@ pub(crate) fn in_use(command: &Path) -> InUse {
     InUse(None)
 }
 
-/// Removes each `runtime/<hex64>` folder that is not the `antigravity` entry's folder and holds no live run's command.
-/// Runs after an activation and at core start. A link is never followed nor removed. `agents.toml` cannot change
-/// and no run can be marked live while it runs, so what it read stays true until each removal.
+/// Removes each `runtime/<hex64>` folder that no `agents.toml` entry references and that holds no live run's command.
+/// Fails closed when `agents.toml` cannot be loaded. Runs after an activation and at core start. A link is never
+/// followed nor removed. `agents.toml` cannot change and no run can be marked live while it runs, so what it read
+/// stays true until each removal.
 fn sweep_unused(home: &Path) {
     let Ok(root) = fs::canonicalize(runtime_root(home)) else {
         return;
@@ -394,11 +395,14 @@ fn sweep_unused(home: &Path) {
     let (Ok(_write), Ok(live)) = (add::WRITE.lock(), IN_USE.lock()) else {
         return;
     };
-    let active = config::load(home).ok().and_then(|all| {
-        let entry = all.into_iter().find(|e| e.name == antigravity::NAME)?;
-        let (_, rel) = strip_runtime_root(home, &entry.command)?;
-        rel.components().next().map(|c| c.as_os_str().to_owned())
-    });
+    let Ok(all) = config::load(home) else {
+        return;
+    };
+    let active: BTreeSet<std::ffi::OsString> = all
+        .iter()
+        .filter_map(|e| strip_runtime_root(home, &e.command))
+        .filter_map(|(_, rel)| rel.components().next().map(|c| c.as_os_str().to_owned()))
+        .collect();
     let Ok(entries) = fs::read_dir(&root) else {
         return;
     };
@@ -406,7 +410,7 @@ fn sweep_unused(home: &Path) {
         let name = entry.file_name();
         let path = root.join(&name);
         let unused = name.to_str().is_some_and(is_hex64)
-            && active.as_deref() != Some(name.as_os_str())
+            && !active.contains(name.as_os_str())
             && !live.iter().any(|p| p.starts_with(&path))
             && fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_dir());
         if unused && let Err(e) = fs::remove_dir_all(&path) {
@@ -579,12 +583,13 @@ fn download(
     home: &Path,
     client: &crate::themes_online::Client,
     asset: &Asset,
-    zip_path: &Path,
+    archive_path: &Path,
     started: Instant,
     timeout: Duration,
     hooks: &dyn Hooks,
 ) -> Outcome {
-    let Ok(mut child) = client.spawn_download(&asset.path, asset.archive_bytes, zip_path) else {
+    let Ok(mut child) = client.spawn_download(&asset.path, asset.archive_bytes, archive_path)
+    else {
         return Outcome::Failed("could not run curl".into());
     };
     let mut stderr = child.stderr.take().expect("piped stderr");
@@ -604,7 +609,7 @@ fn download(
     );
     let outcome = watch_download(
         &mut child,
-        zip_path,
+        archive_path,
         asset.archive_bytes,
         started,
         timeout,
@@ -626,7 +631,7 @@ fn kill_and_reap(child: &mut Child, hooks: &dyn Hooks) {
 
 fn watch_download(
     child: &mut Child,
-    zip_path: &Path,
+    archive_path: &Path,
     expected: u64,
     started: Instant,
     timeout: Duration,
@@ -634,7 +639,9 @@ fn watch_download(
     erx: &mpsc::Receiver<String>,
 ) -> Outcome {
     loop {
-        let done = fs::symlink_metadata(zip_path).map(|m| m.len()).unwrap_or(0);
+        let done = fs::symlink_metadata(archive_path)
+            .map(|m| m.len())
+            .unwrap_or(0);
         if done > expected {
             kill_and_reap(child, hooks);
             return Outcome::Failed(

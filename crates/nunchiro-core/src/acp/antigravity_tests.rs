@@ -266,8 +266,7 @@ fn serve(listener: TcpListener, reply: String) -> std::thread::JoinHandle<String
         let mut request = [0u8; 2048];
         let n = stream.read(&mut request).unwrap();
         stream.write_all(reply.as_bytes()).unwrap();
-        let text = String::from_utf8_lossy(&request[..n]).to_string();
-        text.lines().next().unwrap_or_default().to_string()
+        String::from_utf8_lossy(&request[..n]).to_string()
     })
 }
 
@@ -279,14 +278,48 @@ fn forward_reaches_only_the_recorded_port_and_follows_nothing() {
         listening,
         "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".into(),
     );
-    assert!(forward(ok, "/?state=s&code=c", limit));
-    assert_eq!(served.join().unwrap(), "GET /?state=s&code=c HTTP/1.1");
+    let pending_open = auth_request(&OPEN_LINK.replace("5000", &ok.to_string())).unwrap();
+    assert_eq!(pending_open.host(), format!("localhost:{ok}"));
+    assert!(forward(
+        ok,
+        pending_open.host(),
+        "/auth/callback?state=s&code=c",
+        limit
+    ));
+    let req = served.join().unwrap();
+    assert_eq!(
+        req.lines().next(),
+        Some("GET /auth/callback?state=s&code=c HTTP/1.1")
+    );
+    assert!(
+        req.lines().any(|l| l == format!("Host: localhost:{ok}")),
+        "expected Host: localhost:{ok} in {req:?}"
+    );
+    let (ok_ip, listening) = listener();
+    let served = serve(
+        listening,
+        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".into(),
+    );
+    let pending_ip = auth_request(&LINK.replace("5000", &ok_ip.to_string())).unwrap();
+    assert_eq!(pending_ip.host(), format!("127.0.0.1:{ok_ip}"));
+    assert!(forward(ok_ip, pending_ip.host(), "/?state=s&code=c", limit));
+    let req = served.join().unwrap();
+    assert_eq!(req.lines().next(), Some("GET /?state=s&code=c HTTP/1.1"));
+    assert!(
+        req.lines().any(|l| l == format!("Host: 127.0.0.1:{ok_ip}")),
+        "expected Host: 127.0.0.1:{ok_ip} in {req:?}"
+    );
     // A redirect to a second listener: the forward fails and the second sees no connection.
     let (second, unseen) = listener();
     let (first, listening) = listener();
     let moved = format!("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{second}/\r\n\r\n");
     let served = serve(listening, moved);
-    assert!(!forward(first, "/?state=s&code=c", limit));
+    assert!(!forward(
+        first,
+        &format!("127.0.0.1:{first}"),
+        "/?state=s&code=c",
+        limit
+    ));
     served.join().unwrap();
     unseen.set_nonblocking(true).unwrap();
     assert!(unseen.accept().is_err(), "the redirect was followed");
@@ -295,13 +328,19 @@ fn forward_reaches_only_the_recorded_port_and_follows_nothing() {
     let began = Instant::now();
     assert!(!forward(
         silent,
+        &format!("127.0.0.1:{silent}"),
         "/?state=s&code=c",
         Duration::from_millis(300)
     ));
     assert!(began.elapsed() < Duration::from_secs(3));
     // Nothing listens: failed, not a panic.
     drop(listening);
-    assert!(!forward(silent, "/", Duration::from_millis(300)));
+    assert!(!forward(
+        silent,
+        &format!("127.0.0.1:{silent}"),
+        "/",
+        Duration::from_millis(300)
+    ));
 }
 
 #[test]
@@ -425,14 +464,31 @@ fn only_the_recorded_legacy_runtime_gets_the_legacy_variables() {
 
 #[test]
 fn offered_keeps_the_google_and_terminal_methods_only() {
-    let mut methods = super::super::probe::auth_methods(&serde_json::json!([
+    let id = crate::store::new_id().unwrap();
+    let root = std::env::temp_dir().join(format!("nunchiro-agy-off-{}", &id[..8]));
+    let runtime = installed(
+        &root.join("rt"),
+        "1.5.28",
+        &[("antigravity", "#!/bin/sh\n")],
+    )
+    .remove(0);
+    let cli = root.join("agy");
+    std::fs::write(&cli, "#!/bin/sh\n").unwrap();
+    let raw = serde_json::json!([
         {"id":"oauth-personal","name":"Google"}, {"id":"oauth-business","name":"Work"},
         {"id":"gemini-api-key","name":"Key"}, {"id":"agent-platform","name":"Platform"},
         {"id":"terminal-login","name":"Terminal","type":"terminal","args":["--login"]},
-    ]));
-    offered(&mut methods);
-    let ids: Vec<_> = methods.iter().map(|m| m.id.as_str()).collect();
-    assert_eq!(ids, ["oauth-personal", "terminal-login"]);
+    ]);
+    let mut cli_methods = super::super::probe::auth_methods(&raw);
+    offered(&mut cli_methods, &cli);
+    let cli_ids: Vec<_> = cli_methods.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(cli_ids, ["oauth-personal", "terminal-login"]);
+
+    let mut rt_methods = super::super::probe::auth_methods(&raw);
+    offered(&mut rt_methods, &runtime);
+    let rt_ids: Vec<_> = rt_methods.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(rt_ids, ["oauth-personal"]);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -478,4 +534,62 @@ fn session_env_passes_safe_shell_vars_for_managed_runtime_without_duplicates() {
     let dedup = session_env(&entry(NAME, vec!["HOME", "PATH"]), &par);
     assert!(!dedup.iter().any(|(k, _)| k == "HOME" || k == "PATH"));
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn managed_runtime_check_drops_terminal_login_and_isolates_version() {
+    let id = crate::store::new_id().unwrap();
+    let root = std::env::temp_dir().join(format!("nunchiro-agy-mf1-{}", &id[..8]));
+    let home = root.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let script = concat!(
+        "#!/usr/bin/python3\n",
+        "import json, os, sys\n",
+        "if '--version' in sys.argv[1:]:\n",
+        "    if (os.environ.get('AGY_CLI_FORCE_FILE_TOKEN_STORAGE') != '1'\n",
+        "            or os.environ.get('AGY_CLI_DISABLE_AUTO_UPDATE') != 'true'\n",
+        "            or not os.environ.get('GEMINI_HOME')):\n",
+        "        sys.exit(2)\n",
+        "    print('antigravity 1.5.28')\n",
+        "    sys.exit(0)\n",
+        "for line in sys.stdin:\n",
+        "    msg = json.loads(line)\n",
+        "    m, rid = msg.get('method'), msg.get('id')\n",
+        "    if m == 'initialize':\n",
+        "        sys.stdout.write(json.dumps({'jsonrpc':'2.0','id':rid,'result':{\n",
+        "            'protocolVersion':1,\n",
+        "            'agentInfo':{'name':'Antigravity ACP Server','version':'1.5.28'},\n",
+        "            'agentCapabilities':{'auth':{'logout':{}}},\n",
+        "            'authMethods':[\n",
+        "                {'id':'oauth-personal','name':'Log in with Google'},\n",
+        "                {'id':'terminal-login','name':'Terminal','type':'terminal','args':['--login']},\n",
+        "                {'id':'gemini-api-key','name':'Key'},\n",
+        "            ],\n",
+        "        }}) + '\\n')\n",
+        "        sys.stdout.flush()\n",
+        "    elif m == 'session/new':\n",
+        "        sys.stdout.write(json.dumps({'jsonrpc':'2.0','id':rid,'error':{'code':-32000,'message':'auth_required'}}) + '\\n')\n",
+        "        sys.stdout.flush()\n",
+    );
+    let runtime = installed(&root.join("rt"), "1.5.28", &[("antigravity", script)]).remove(0);
+    let entry = Entry {
+        name: NAME.into(),
+        command: runtime.display().to_string(),
+        args: vec![],
+        env: vec![],
+        display: None,
+    };
+    let check = super::super::probe::check(&home, &entry).unwrap();
+    assert_eq!(
+        check.version.as_deref(),
+        Some("antigravity 1.5.28"),
+        "probe::version must pass managed runtime isolation env"
+    );
+    let ids: Vec<&str> = check.auth_methods.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        ["oauth-personal"],
+        "managed runtime must drop terminal-login"
+    );
+    let _ = std::fs::remove_dir_all(&root);
 }

@@ -26,7 +26,7 @@ pub(super) const FORWARD_LIMIT: Duration = Duration::from_secs(10);
 const MAX_URL: usize = 4_096;
 /// What follows the sign-in helper's folder in a sign-in run's `PATH`: fixed system folders, never the login `PATH`.
 const SYSTEM_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
-/// Each authorize path Google's link may have, with the only redirect that goes with it (`{}` the port): the runtime
+/// Each authorize path Google's link may have, with the redirect prefix and callback path that go with it: the runtime
 /// 1.5.28 hands `open` the first, the 1.4.1 runtime and the CLI show the second.
 const FORMS: [(&str, &str, &str); 2] = [
     ("/o/oauth2/auth", "http://localhost:", "/auth/callback"),
@@ -44,6 +44,16 @@ pub(super) struct Pending {
     redirect: String,
     /// Its path, which the pasted redirect's query is sent back to.
     callback_path: &'static str,
+}
+
+impl Pending {
+    /// The HTTP `Host` authority of `redirect` (`localhost:<port>` or `127.0.0.1:<port>`).
+    pub(super) fn host(&self) -> &str {
+        self.redirect
+            .strip_prefix("http://")
+            .and_then(|s| s.strip_suffix(self.callback_path))
+            .unwrap_or("")
+    }
 }
 
 /// Every value of query key `name`, decoded. Keys compare decoded and a key without `=` has an empty value, as the
@@ -114,17 +124,16 @@ pub(super) fn callback(pending: &Pending, pasted: &str) -> Option<String> {
         .then(|| format!("{}?{query}", pending.callback_path))
 }
 
-/// One GET of `path_and_query` to this machine's `port`; true only for a 2xx status. A redirect is never followed,
-/// and the body is never returned or logged. No curl: its arguments would show the auth code to other processes.
-pub(super) fn forward(port: u16, path_and_query: &str, limit: Duration) -> bool {
+/// One GET of `path_and_query` to this machine's `port` with `Host: {host}`; true only for a 2xx status. A redirect is
+/// never followed, and the body is never returned or logged. No curl: its arguments would show the auth code to other processes.
+pub(super) fn forward(port: u16, host: &str, path_and_query: &str, limit: Duration) -> bool {
     let until = Instant::now() + limit;
     let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port).into();
     let Ok(mut stream) = TcpStream::connect_timeout(&address, limit) else {
         return false;
     };
-    let request = format!(
-        "GET {path_and_query} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
-    );
+    let request =
+        format!("GET {path_and_query} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
     if stream.set_write_timeout(Some(limit)).is_err()
         || stream.write_all(request.as_bytes()).is_err()
     {
@@ -234,7 +243,8 @@ pub(super) fn runtime_env(
 }
 
 /// Safe host shell variables an interactive managed Antigravity session needs so `run_command` can start
-/// (`os.UserConfigDir()` requires `HOME`; tools need `PATH`/`TMPDIR`). Confined sign-in and install probes do not call this.
+/// (`os.UserConfigDir()` requires `HOME`; tools need `PATH`/`TMPDIR`). Confined sign-in and install probes do not call
+/// this; Seatbelt `(deny lsopen)` applies to home-lock (`DailyLock`) seats.
 const SESSION_ENV: &[&str] = &["HOME", "PATH", "TMPDIR", "USER", "SHELL", "LANG"];
 
 /// Safe shell variables for a live managed Antigravity session, skipping any name already passed via `entry.env`.
@@ -288,9 +298,284 @@ pub(super) fn choose_oauth(home: &Path, command: &Path) -> Result<(), String> {
     )
 }
 
-/// The methods this card offers: a key method is never one.
-pub(super) fn offered(methods: &mut Vec<AuthMethod>) {
-    methods.retain(|m| matches!(m.id.as_str(), OAUTH | "terminal-login"));
+/// The methods this card offers: a key method is never one, and a managed runtime drops `terminal-login`
+/// (its visible shell tab lacks the runtime's fixed isolation env, and the `open` helper plus pasted redirect
+/// already covers another device).
+pub(super) fn offered(methods: &mut Vec<AuthMethod>, command: &Path) {
+    let allow_terminal = !is_runtime(command);
+    methods.retain(|m| m.id == OAUTH || (allow_terminal && m.id == "terminal-login"));
+}
+
+const SEED_FILE_MAX: u64 = 1024 * 1024;
+const SEED_FILES_MAX: usize = 64;
+const SEED_ENTRIES_MAX: usize = 128;
+
+/// Per-seat Antigravity profile directory removed on drop (after the child exits) without following symlinks.
+pub(super) struct SeatProfile(PathBuf);
+impl Drop for SeatProfile {
+    fn drop(&mut self) {
+        if std::fs::symlink_metadata(&self.0).is_ok_and(|m| m.file_type().is_dir()) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        } else {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+}
+
+/// Adjusted Seatbelt specs and per-seat profile guard for a confined managed Antigravity session.
+#[derive(Default)]
+pub(super) struct ConfinedSeat {
+    pub(super) daily: Option<crate::sandbox::DailyLock>,
+    pub(super) readonly: Option<crate::sandbox::ReadOnlyCheckout>,
+    pub(super) guard: Option<SeatProfile>,
+}
+
+/// For a managed Antigravity runtime running under `DailyLock` or `ReadOnlyCheckout`, redirects `--gemini-dir` and
+/// `GEMINI_HOME` to a fresh per-seat Seatbelt-writable directory seeded with auth/config files from
+/// `<home>/providers/antigravity/profile` (refusing symlinks), keeping `<home>/providers` strictly non-writable.
+pub(super) fn prepare_confined_seat(
+    home: &Path,
+    entry: &Entry,
+    command: &Path,
+    args: &mut [String],
+    env: &mut Vec<(String, String)>,
+    readonly_sandbox: Option<&crate::sandbox::ReadOnlyCheckout>,
+    daily_sandbox: Option<&crate::sandbox::DailyLock>,
+) -> Result<ConfinedSeat, String> {
+    if entry.name != NAME
+        || !is_runtime(command)
+        || (daily_sandbox.is_none() && readonly_sandbox.is_none())
+    {
+        return Ok(ConfinedSeat::default());
+    }
+    let state_base = if let Some(spec) = daily_sandbox {
+        spec.ensure_workspace()?;
+        spec.agent_config_dirs
+            .first()
+            .cloned()
+            .ok_or_else(|| "daily sandbox has no agent state folder for Antigravity".to_string())?
+    } else {
+        let base = home
+            .join(crate::sandbox::daily::DAILY_AGENT_STATE_DIR)
+            .join("acp-antigravity");
+        ensure_private_no_symlink(home, &base)?;
+        base
+    };
+    reject_symlinks_under(home, &state_base)?;
+    let seat_dir = state_base.join(format!("profile-{}", store::new_id()?));
+    std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+        .create(&seat_dir)
+        .map_err(|e| format!("could not create Antigravity seat profile: {e}"))?;
+    let guard = SeatProfile(seat_dir.clone());
+    let seat_dir = std::fs::canonicalize(&seat_dir).map_err(|e| e.to_string())?;
+
+    let source = home.join("providers").join(NAME).join("profile");
+    reject_symlinks_under(home, &source)?;
+    seed_profile(&source, &seat_dir)?;
+
+    rewrite_gemini_dir(args, &seat_dir);
+    env.retain(|(k, _)| k != "GEMINI_HOME");
+    env.push(("GEMINI_HOME".into(), seat_dir.display().to_string()));
+
+    let daily = daily_sandbox.map(|spec| {
+        let mut cloned = spec.clone();
+        if cloned.account_dir.is_none()
+            && let Ok(real_cmd) = std::fs::canonicalize(command)
+            && let Some(rt_dir) = real_cmd.parent()
+            && let Ok(canon_home) = std::fs::canonicalize(home)
+        {
+            let prov = canon_home.join("providers");
+            if rt_dir != prov && rt_dir.starts_with(&prov) {
+                cloned.account_dir = Some(rt_dir.to_path_buf());
+            }
+        }
+        cloned
+    });
+    let readonly = if daily.is_none() {
+        readonly_sandbox.map(|spec| {
+            let mut cloned = spec.clone();
+            cloned.home_writable.push(seat_dir);
+            cloned
+        })
+    } else {
+        None
+    };
+    Ok(ConfinedSeat {
+        daily,
+        readonly,
+        guard: Some(guard),
+    })
+}
+
+fn rewrite_gemini_dir(args: &mut [String], seat_dir: &Path) {
+    let dir = seat_dir.display().to_string();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--gemini-dir" && i + 1 < args.len() {
+            args[i + 1] = dir.clone();
+            i += 2;
+        } else {
+            if args[i].starts_with("--gemini-dir=") {
+                args[i] = format!("--gemini-dir={dir}");
+            }
+            i += 1;
+        }
+    }
+}
+
+fn reject_symlinks_under(home: &Path, target: &Path) -> Result<(), String> {
+    if std::fs::symlink_metadata(target).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(format!("{} must not be a symlink", target.display()));
+    }
+    if let Ok(rel) = target.strip_prefix(home) {
+        let mut cur = home.to_path_buf();
+        for comp in rel.components() {
+            cur.push(comp);
+            if std::fs::symlink_metadata(&cur).is_ok_and(|m| m.file_type().is_symlink()) {
+                return Err(format!("{} must not be a symlink", cur.display()));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn ensure_private_no_symlink(home: &Path, target: &Path) -> Result<(), String> {
+    reject_symlinks_under(home, target)?;
+    let Ok(rel) = target.strip_prefix(home) else {
+        return store::private_dir(target);
+    };
+    let mut cur = home.to_path_buf();
+    for comp in rel.components() {
+        cur.push(comp);
+        store::private_dir(&cur)?;
+    }
+    Ok(())
+}
+
+fn is_seed_file(name: &str) -> bool {
+    if name.is_empty()
+        || name.starts_with('.')
+        || matches!(name, "argv" | "hold-auth" | "hooks.json")
+        || [".log", ".lock", ".tmp", ".pid", ".sock"]
+            .iter()
+            .any(|ext| name.ends_with(ext))
+    {
+        return false;
+    }
+    name == "signed-in"
+        || name.ends_with(".json")
+        || name.ends_with(".toml")
+        || ["token", "auth", "cred", "keyring"]
+            .iter()
+            .any(|k| name.to_ascii_lowercase().contains(k))
+}
+
+fn seed_profile(src_root: &Path, dst_root: &Path) -> Result<(), String> {
+    match std::fs::symlink_metadata(src_root) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("Antigravity profile: {e}")),
+        Ok(m) if m.file_type().is_symlink() => {
+            return Err("Antigravity profile must not be a symlink".into());
+        }
+        Ok(m) if !m.file_type().is_dir() => {
+            return Err("Antigravity profile is not a directory".into());
+        }
+        Ok(_) => {}
+    }
+    let mut copied = 0usize;
+    for rel in ["", "antigravity-acp", "config"] {
+        let src_dir = if rel.is_empty() {
+            src_root.to_path_buf()
+        } else {
+            src_root.join(rel)
+        };
+        let dst_dir = if rel.is_empty() {
+            dst_root.to_path_buf()
+        } else {
+            dst_root.join(rel)
+        };
+        seed_profile_dir(&src_dir, &dst_dir, &mut copied)?;
+    }
+    Ok(())
+}
+
+fn seed_profile_dir(src_dir: &Path, dst_dir: &Path, copied: &mut usize) -> Result<(), String> {
+    match std::fs::symlink_metadata(src_dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("Antigravity profile {}: {e}", src_dir.display())),
+        Ok(m) if m.file_type().is_symlink() => {
+            return Err(format!(
+                "Antigravity profile {} must not be a symlink",
+                src_dir.display()
+            ));
+        }
+        Ok(m) if !m.file_type().is_dir() => return Ok(()),
+        Ok(_) => {}
+    }
+    let entries: Vec<_> = std::fs::read_dir(src_dir)
+        .map_err(|e| format!("Antigravity profile {}: {e}", src_dir.display()))?
+        .take(SEED_ENTRIES_MAX + 1)
+        .collect();
+    if entries.len() > SEED_ENTRIES_MAX {
+        return Err("too many entries in Antigravity profile".into());
+    }
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("Antigravity profile: {e}"))?;
+        let path = entry.path();
+        let meta = std::fs::symlink_metadata(&path)
+            .map_err(|e| format!("Antigravity profile {}: {e}", path.display()))?;
+        if meta.file_type().is_symlink() {
+            return Err(format!(
+                "Antigravity profile {} must not be a symlink",
+                path.display()
+            ));
+        }
+        if !meta.file_type().is_file() {
+            continue;
+        }
+        let Some(name) = entry.file_name().to_str().map(String::from) else {
+            continue;
+        };
+        if !is_seed_file(&name) {
+            continue;
+        }
+        *copied += 1;
+        if *copied > SEED_FILES_MAX {
+            return Err("too many files in Antigravity profile".into());
+        }
+        store::private_dir(dst_dir)?;
+        copy_seed_file(&path, &dst_dir.join(name))?;
+    }
+    Ok(())
+}
+
+fn copy_seed_file(src: &Path, dst: &Path) -> Result<(), String> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(src)
+        .map_err(|e| format!("cannot seed {}: {e}", src.display()))?;
+    if !file
+        .metadata()
+        .is_ok_and(|m| m.is_file() && m.len() <= SEED_FILE_MAX)
+    {
+        return Err(format!(
+            "Antigravity profile {} must be a regular file of at most 1 MiB",
+            src.display()
+        ));
+    }
+    let mut bytes = Vec::new();
+    file.take(SEED_FILE_MAX + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > SEED_FILE_MAX {
+        return Err(format!(
+            "Antigravity profile {} must be a regular file of at most 1 MiB",
+            src.display()
+        ));
+    }
+    store::atomic_write(dst, &bytes)
 }
 
 #[cfg(test)]

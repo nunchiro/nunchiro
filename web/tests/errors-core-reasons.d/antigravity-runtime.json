@@ -24,5 +24,14 @@
   "not the runtime's command": "internal: recorded_command internal check; verify_command maps it to the reinstall message and no window request returns this text",
   "no helper folder": "internal: the sign-in helper path is always <attempt folder>/bin/open, so it always has a parent and no window request returns this text",
   "could not write Antigravity install record: {}": "internal: background Antigravity runtime install job error stored in agent_update_state View.text, shown directly on the runtime row",
-  "could not publish Antigravity runtime: {}": "internal: background Antigravity runtime install job error stored in agent_update_state View.text, shown directly on the runtime row"
+  "could not publish Antigravity runtime: {}": "internal: background Antigravity runtime install job error stored in agent_update_state View.text, shown directly on the runtime row",
+  "daily sandbox has no agent state folder for Antigravity": "internal: DailyLock::for_home always populates daily-agent-state for ACP seats; only a malformed internal spec hits this",
+  "could not create Antigravity seat profile: {}": "internal: OS filesystem error creating the per-seat Antigravity profile folder under Seatbelt confinement; raw OS details show under Details",
+  "Antigravity profile: {}": "internal: OS filesystem error reading the Antigravity profile folder while seeding a confined seat; raw OS details show under Details",
+  "Antigravity profile is not a directory": "guard: Antigravity profile path was replaced with a non-directory; seeding fails closed and raw details show under Details",
+  "Antigravity profile {}: {}": "internal: OS filesystem error reading an Antigravity profile entry while seeding a confined seat; raw OS details show under Details",
+  "too many entries in Antigravity profile": "guard: Antigravity profile exceeds the bounded entry count for per-seat seeding; fails closed and raw details show under Details",
+  "too many files in Antigravity profile": "guard: Antigravity profile exceeds the bounded file count for per-seat seeding; fails closed and raw details show under Details",
+  "cannot seed {}: {}": "internal: OS error opening a profile file with O_NOFOLLOW while seeding a confined seat; raw OS details show under Details",
+  "Antigravity profile {} must be a regular file of at most 1 MiB": "guard: Antigravity profile file exceeds the 1 MiB bound or is not a regular file; seeding fails closed and raw details show under Details"
 }

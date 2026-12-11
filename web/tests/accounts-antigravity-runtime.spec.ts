@@ -185,6 +185,45 @@ test('install runtime with existing approved CLI: warns before clicking about re
   await expect(warning).toContainText('signing in again');
 });
 
+test('install runtime with existing approved 1.4.1 runtime: marks newer version and shows re-approval warning', async ({ app, core }) => {
+  const art = fakeRuntimeArchive();
+  const origin = await serve((_req, res) => {
+    res.writeHead(200, { 'Content-Length': String(art.archive.length) });
+    res.end(art.archive);
+  });
+  // Seed a recorded 1.4.1 legacy runtime under providers/antigravity/runtime/<hex64>/.
+  const rtDir = path.join(core.home, 'providers/antigravity/runtime', 'a'.repeat(64));
+  fs.mkdirSync(rtDir, { recursive: true });
+  const state = path.join(core.home, 'antigravity-141.state');
+  const par = path.join(rtDir, 'agy_acp_server.par');
+  const harness = path.join(rtDir, 'localharness_external');
+  const parText = `#!/bin/sh\n[ "$1" = --version ] && { echo 'antigravity 1.4.1'; exit 0; }\nexec /usr/bin/python3 ${SIGNIN_AGENT_PY} ${state} methods:google "$@"\n`;
+  const harnessText = '#!/bin/sh\n';
+  fs.writeFileSync(par, parText, { mode: 0o755 });
+  fs.writeFileSync(harness, harnessText, { mode: 0o755 });
+  fs.writeFileSync(
+    path.join(rtDir, '.install-complete.json'),
+    JSON.stringify({
+      release_id: '1.4.1',
+      version: '1.4.1',
+      files: { 'agy_acp_server.par': Buffer.byteLength(parText), localharness_external: Buffer.byteLength(harnessText) },
+    }),
+  );
+  fs.writeFileSync(agentsToml(core), tomlEntry('antigravity', par));
+  ownerOk(core, { op: 'acp_agent_grant', name: 'antigravity', hash: ownerOk(core, { op: 'acp_agent_status', name: 'antigravity' }).view.hash });
+
+  await restartWithRuntimeTest(core, origin, art);
+  await openProviders(app, core);
+  await openRow(app, 'antigravity');
+
+  const rt = card(app, 'antigravity').locator('[data-field="antigravity-runtime"]');
+  await expect(rt.locator('[data-field="antigravity-runtime-meta"]')).toContainText('1.4.1 installed', { timeout: 15_000 });
+  await expect(rt.locator('[data-field="antigravity-runtime-newer"]')).toContainText('New version 1.5.28');
+  const warning = rt.locator('[data-field="antigravity-runtime-warning"]');
+  await expect(warning).toBeVisible();
+  await expect(warning).toContainText('new approval');
+});
+
 test('sign-in model discovery: models and thinking levels appear on the card immediately after sign-in', async ({ app, core }) => {
   const state = path.join(core.home, 'acme.state');
   const cmd = path.join(core.home, 'bin/acme-fake');

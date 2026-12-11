@@ -575,13 +575,14 @@ impl Google {
         {
             return Some((Phase::Failed, Some(Reason::BadLink)));
         }
-        let (port, send) = with(|all| {
+        let (port, host, send) = with(|all| {
             let a = all.get_mut(key)?;
-            Some((a.google.as_ref()?.port, a.deliver.take()?))
+            let google = a.google.as_ref()?;
+            Some((google.port, google.host().to_string(), a.deliver.take()?))
         })
         .ok()??;
         // Not delivered: the redirect is spent (`pasted` stays set), so the attempt ends and the owner starts a new one.
-        (!antigravity::forward(port, &send, antigravity::FORWARD_LIMIT))
+        (!antigravity::forward(port, &host, &send, antigravity::FORWARD_LIMIT))
             .then_some((Phase::Failed, Some(Reason::CodeRejected)))
     }
 }

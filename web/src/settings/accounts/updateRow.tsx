@@ -152,7 +152,9 @@ export function AntigravityRuntimeRow({ t, core, acpRow, onChanged }: { t: T; co
   const version = row.latest ?? '';
   const size = row.size_bytes != null ? formatBytes(row.size_bytes) : '';
   const installedHere = !!row.installed && !!row.path && (acpRow.command === row.path || acpRow.found_path === row.path);
-  const replacesCli = acpRow.state === 'approved' && !acpRow.command.includes('/providers/antigravity/runtime/');
+  const replacesCli =
+    acpRow.state === 'approved' &&
+    (!acpRow.command.includes('/providers/antigravity/runtime/') || (installedHere && row.newer));
   const done = run?.done_bytes ?? null;
   const total = run?.total_bytes ?? null;
   const pct = done != null && total != null && total > 0 ? Math.min(100, Math.round((done / total) * 100)) : null;

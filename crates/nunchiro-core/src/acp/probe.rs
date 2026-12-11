@@ -220,15 +220,16 @@ fn check_with(home: &Path, entry: &Entry, full: bool) -> Result<Check, String> {
         ..Check::default()
     };
     let result = folder(home).and_then(|folder| {
-        // Both runs of the typed command are confined alike: the entry's allowed env names only, in the empty folder.
-        if full {
-            out.version = version(&path, entry, &folder.0);
-        }
+        // Both runs of the typed command are confined alike: the entry's allowed env names (plus Antigravity's fixed
+        // isolation variables when applicable), in the empty folder.
         let extra = super::antigravity::env(home, entry, &path, None)?;
+        if full {
+            out.version = version(&path, entry, &folder.0, &extra);
+        }
         handshake(entry, &path, &folder, extra, full, &mut out)
     });
     if entry.name == super::antigravity::NAME {
-        super::antigravity::offered(&mut out.auth_methods);
+        super::antigravity::offered(&mut out.auth_methods, &path);
     }
     if let Err(e) = result {
         out.error = Some(crate::problems::details(&e));
@@ -246,12 +247,18 @@ pub(super) fn folder(home: &Path) -> Result<Folder, String> {
 }
 
 /// `<command> --version` as the first-run checklist runs it (3 s), but with the check's environment, not the core's.
-pub(super) fn version(path: &Path, entry: &Entry, folder: &Path) -> Option<String> {
+pub(super) fn version(
+    path: &Path,
+    entry: &Entry,
+    folder: &Path,
+    extra_env: &[(String, String)],
+) -> Option<String> {
     let mut command = crate::process::command(path);
     command
         .arg("--version")
         .env_clear()
         .envs(allowed_env(&entry.env))
+        .envs(extra_env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
         .current_dir(folder)
         .stdin(Stdio::null());
     let out = crate::process::output(command, Duration::from_secs(3)).ok()?;

@@ -434,3 +434,243 @@ fn acp_home_seat_stays_seatbelt_confined() {
     assert!(!home.join("settings.json").exists() && !base.join("outside.txt").exists());
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[cfg(target_os = "macos")]
+fn setup_antigravity_seatbelt_fixture(
+    tag: &str,
+) -> (PathBuf, PathBuf, PathBuf, crate::approval::AgentProof) {
+    use std::os::unix::fs::PermissionsExt;
+    let id = crate::store::new_id().unwrap();
+    let base = std::fs::canonicalize("/tmp")
+        .unwrap()
+        .join(format!("ns-agy-sb-{tag}-{}", &id[..8]));
+    let home = base.join("nunchiro");
+    let profile = home.join("providers/antigravity/profile");
+    let rt_dir = home
+        .join("providers/antigravity/runtime")
+        .join("a".repeat(64));
+    std::fs::create_dir_all(profile.join("antigravity-acp")).unwrap();
+    std::fs::create_dir_all(&rt_dir).unwrap();
+    std::fs::write(profile.join("signed-in"), "ok").unwrap();
+    std::fs::write(
+        profile.join("antigravity-acp/settings.json"),
+        r#"{"auth":{"type":"oauth-personal"}}"#,
+    )
+    .unwrap();
+    let profile_str = profile.display().to_string();
+    let script = format!(
+        r#"#!/usr/bin/python3
+import errno, json, os, sys
+
+args = sys.argv[1:]
+if (len(args) != 5
+        or args[:2] != ["acp", "--gemini-dir"]
+        or args[3:] != ["--app-data-dir", "antigravity-acp"]
+        or os.environ.get("AGY_CLI_DISABLE_AUTO_UPDATE") != "true"
+        or os.environ.get("AGY_CLI_FORCE_FILE_TOKEN_STORAGE") != "1"):
+    sys.exit(2)
+
+gdir = args[2]
+ghome = os.environ.get("GEMINI_HOME", "")
+if not gdir or gdir != ghome:
+    sys.exit(3)
+
+# Must be able to write startup files under --gemini-dir / GEMINI_HOME (like 1.5.28 logs + argv).
+with open(os.path.join(gdir, "startup.log"), "w") as f:
+    f.write("started\n")
+with open(os.path.join(ghome, "argv"), "w") as f:
+    f.write(" ".join(args))
+
+# Writes to <home>/providers/antigravity/profile MUST be blocked by Seatbelt (EPERM).
+try:
+    with open(os.path.join({profile_str:?}, "escape.txt"), "w") as f:
+        f.write("escaped")
+    sys.exit(99)
+except OSError as e:
+    if e.errno not in (errno.EPERM, errno.EACCES):
+        sys.exit(98)
+
+# Seeded auth/config files must be present in the redirected per-seat directory.
+if not os.path.exists(os.path.join(gdir, "signed-in")):
+    sys.exit(4)
+if not os.path.exists(os.path.join(gdir, "antigravity-acp", "settings.json")):
+    sys.exit(5)
+
+def send(msg):
+    sys.stdout.write(json.dumps({{"jsonrpc": "2.0", **msg}}) + "\n")
+    sys.stdout.flush()
+
+for line in sys.stdin:
+    msg = json.loads(line)
+    m, rid = msg.get("method"), msg.get("id")
+    if m == "initialize":
+        send({{
+            "id": rid,
+            "result": {{
+                "protocolVersion": 1,
+                "agentInfo": {{"name": "Antigravity ACP Server", "version": "1.5.28"}},
+                "agentCapabilities": {{"auth": {{"logout": {{}}}}}},
+                "authMethods": [{{"id": "oauth-personal", "name": "Log in with Google"}}],
+            }},
+        }})
+    elif m == "session/new":
+        send({{"id": rid, "result": {{"sessionId": "agy-sb-1", "configOptions": []}}}})
+"#
+    );
+    let exe = rt_dir.join("antigravity");
+    std::fs::write(&exe, &script).unwrap();
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let record = json!({
+        "release_id": "1.5.28-5974023193100288",
+        "version": "1.5.28",
+        "files": { "antigravity": script.len() }
+    });
+    std::fs::write(rt_dir.join(".install-complete.json"), record.to_string()).unwrap();
+
+    let entry = super::super::config::Entry {
+        name: "antigravity".into(),
+        command: exe.display().to_string(),
+        args: super::super::antigravity_runtime::acp_args(&profile),
+        env: vec![],
+        display: None,
+    };
+    super::super::add::add(&home, entry).unwrap();
+    let view = crate::approval::agent_status(&home, "antigravity").unwrap();
+    crate::approval::grant_agent(&home, "antigravity", &view.hash).unwrap();
+    let proof = crate::approval::check_agent(&home, "antigravity").unwrap();
+    (base, home, profile, proof)
+}
+
+#[cfg(target_os = "macos")]
+fn wait_acp_ready(acp: &mut super::super::Acp) -> Result<String, String> {
+    let started = std::time::Instant::now();
+    while started.elapsed() < std::time::Duration::from_secs(10) {
+        for ev in acp.client.events() {
+            match ev {
+                Event::Ready { session, .. } => return Ok(session),
+                Event::Failed(e) => return Err(format!("handshake failed: {e}")),
+                _ => {}
+            }
+        }
+        if acp.client.exited() {
+            return Err("agent exited before handshake completed".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    Err("timed out waiting for ACP handshake".into())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn antigravity_managed_runtime_runs_under_daily_lock_without_writing_providers() {
+    if !crate::sandbox::seatbelt_available() {
+        return;
+    }
+    let (base, home, profile, proof) = setup_antigravity_seatbelt_fixture("daily");
+    let root = home.join("team/home");
+    std::fs::create_dir_all(&root).unwrap();
+    let spec = crate::sandbox::DailyLock::for_home(
+        &home,
+        crate::api::AgentKind::Acp,
+        Some("antigravity"),
+        None,
+        vec![],
+    )
+    .for_run(&home, "agy-daily-1", None);
+    let sb_profile = crate::sandbox::daily::profile_path(&home, "agy-daily-1");
+    let mut acp = super::super::Acp::spawn_with_readonly(
+        &proof,
+        &root,
+        &home,
+        None,
+        false,
+        None,
+        Some((&spec, &sb_profile)),
+    )
+    .expect("spawn under DailyLock");
+    let ready = wait_acp_ready(&mut acp);
+    acp.stop();
+    drop(acp);
+    assert!(
+        ready.is_ok(),
+        "managed Antigravity runtime must complete handshake under DailyLock: {ready:?}"
+    );
+    assert!(
+        !profile.join("escape.txt").exists(),
+        "Seatbelt must block writes to <home>/providers/antigravity/profile"
+    );
+    assert!(
+        !profile.join("argv").exists() && !profile.join("startup.log").exists(),
+        "managed runtime must write into its per-seat dir, not <home>/providers/antigravity/profile"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn antigravity_managed_runtime_runs_under_readonly_checkout_without_writing_providers() {
+    if !crate::sandbox::seatbelt_available() {
+        return;
+    }
+    let (base, home, profile, proof) = setup_antigravity_seatbelt_fixture("ro");
+    let repo = base.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let spec = crate::sandbox::ReadOnlyCheckout::discover(&repo, &home, None);
+    let mut acp =
+        super::super::Acp::spawn_with_readonly(&proof, &repo, &home, None, true, Some(&spec), None)
+            .expect("spawn under ReadOnlyCheckout");
+    let ready = wait_acp_ready(&mut acp);
+    acp.stop();
+    drop(acp);
+    assert!(
+        ready.is_ok(),
+        "managed Antigravity runtime must complete handshake under ReadOnlyCheckout: {ready:?}"
+    );
+    assert!(
+        !profile.join("escape.txt").exists(),
+        "Seatbelt must block writes to <home>/providers/antigravity/profile"
+    );
+    assert!(
+        !profile.join("argv").exists() && !profile.join("startup.log").exists(),
+        "managed runtime must write into its per-seat dir, not <home>/providers/antigravity/profile"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn antigravity_seat_profile_seeding_refuses_symlinks() {
+    if !crate::sandbox::seatbelt_available() {
+        return;
+    }
+    let (base, home, profile, proof) = setup_antigravity_seatbelt_fixture("sym");
+    let secret = base.join("outside-secret.json");
+    std::fs::write(&secret, r#"{"secret":true}"#).unwrap();
+    std::os::unix::fs::symlink(&secret, profile.join("antigravity-acp/leak.json")).unwrap();
+
+    let root = home.join("team/home");
+    std::fs::create_dir_all(&root).unwrap();
+    let spec = crate::sandbox::DailyLock::for_home(
+        &home,
+        crate::api::AgentKind::Acp,
+        Some("antigravity"),
+        None,
+        vec![],
+    )
+    .for_run(&home, "agy-sym-1", None);
+    let sb_profile = crate::sandbox::daily::profile_path(&home, "agy-sym-1");
+    let res = super::super::Acp::spawn_with_readonly(
+        &proof,
+        &root,
+        &home,
+        None,
+        false,
+        None,
+        Some((&spec, &sb_profile)),
+    );
+    assert!(
+        res.is_err(),
+        "seeding a per-seat Antigravity profile must fail closed on symlinks"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}

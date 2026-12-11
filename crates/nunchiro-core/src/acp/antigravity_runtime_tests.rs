@@ -908,3 +908,55 @@ fn installed_info_canonicalizes_symlinked_home() {
     let _ = fs::remove_file(&link);
     let _ = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn sweep_unused_fails_closed_when_agents_toml_is_malformed() {
+    let home = temp_home("sweep-malformed");
+    let root = runtime_root(&fs::canonicalize(&home).unwrap());
+    let exe: &[u8] = b"#!/bin/sh\n";
+    let active = published(&root.join("a".repeat(64)), VERSION, &[(EXECUTABLE, exe)]);
+    // Malformed agents.toml causes config::load to return Err; sweep_unused must fail closed.
+    fs::write(
+        home.join("agents.toml"),
+        "[[agent\nname = \"antigravity\"\n",
+    )
+    .unwrap();
+
+    sweep_unused(&home);
+    assert!(
+        active.exists(),
+        "sweep_unused must preserve runtime folders when agents.toml cannot be loaded"
+    );
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn sweep_unused_keeps_runtime_referenced_by_non_antigravity_entry() {
+    let home = temp_home("sweep-other-entry");
+    let root = runtime_root(&fs::canonicalize(&home).unwrap());
+    let exe: &[u8] = b"#!/bin/sh\n";
+    let kept = published(&root.join("a".repeat(64)), VERSION, &[(EXECUTABLE, exe)]);
+    let unused = published(&root.join("b".repeat(64)), VERSION, &[(EXECUTABLE, exe)]);
+    add::add(
+        &home,
+        Entry {
+            name: "agy_copy".into(),
+            command: kept.display().to_string(),
+            args: vec![],
+            env: vec![],
+            display: None,
+        },
+    )
+    .unwrap();
+
+    sweep_unused(&home);
+    assert!(
+        kept.exists(),
+        "sweep_unused must preserve runtime folder referenced by a non-antigravity entry"
+    );
+    assert!(
+        !unused.parent().unwrap().exists(),
+        "unreferenced runtime folder should still be swept"
+    );
+    let _ = fs::remove_dir_all(&home);
+}

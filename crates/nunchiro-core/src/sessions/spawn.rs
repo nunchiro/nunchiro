@@ -954,9 +954,6 @@ fi
 [[ ! -r ${ZDOTDIR:-$HOME}/.zshenv ]] || builtin source ${ZDOTDIR:-$HOME}/.zshenv
 "#;
 
-/// The folder `ZSH_MARKS` lives in, written when it is missing or differs (an older core's file). Read and written as
-/// the core's other files are (Codex look, wave 12): a link, a FIFO or a file over the read limit at its place is
-/// never followed or waited on, it is replaced.
 /// Ticket 991 (fifth look, S2): zsh marks its prompts, see `ZSH_MARKS`. Only a shell session whose program is zsh; a
 /// failed write starts the shell without marks.
 fn set_zsh_marks(cmd: &mut CommandBuilder, home: &Path, kind: AgentKind, program: &str) {
@@ -971,6 +968,9 @@ fn set_zsh_marks(cmd: &mut CommandBuilder, home: &Path, kind: AgentKind, program
         cmd.env("ZDOTDIR", dir);
     }
 }
+/// The folder `ZSH_MARKS` lives in, written when it is missing or differs (an older core's file). Read and written as
+/// the core's other files are (Codex look, wave 12): a link, a FIFO or a file over the read limit at its place is
+/// never followed or waited on, it is replaced.
 fn zsh_marks_dir(home: &Path) -> Result<PathBuf, String> {
     let dir = home.join("shell").join("zsh");
     store::private_dir(&home.join("shell"))?;

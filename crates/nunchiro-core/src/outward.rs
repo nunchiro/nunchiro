@@ -602,9 +602,9 @@ fn git_grep_runs_pager(arg: &str) -> bool {
 }
 
 /// Returns cleaned statements with read-only searches (`grep`, `egrep`, `fgrep`, `rg`, `git grep`, `git log`)
-/// and known message-text flags (`git commit -m/--message`, `gh pr create --title/--body`, Nunchiro's prompt text,
-/// `quiet_nunchiro`) removed, along with
-/// whether multi-word rules may run per statement (`false` when any pipe or shell reserved word is present).
+/// and known message-text flags (`git commit -m/--message`, `gh pr create --title/--body`, and Nunchiro's
+/// prompt text via `quiet_nunchiro`) removed, along with whether multi-word rules may run per statement
+/// (`false` when any pipe or shell reserved word is present).
 /// Returns `None` when the command shape is unclear, a search can execute a program (`rg --pre`, `git grep -O`),
 /// or a quieted command feeds a pipeline whose downstream stage is not a known read-only sink.
 fn quiet_statements(command: &str) -> Option<(Vec<String>, bool)> {
@@ -699,47 +699,117 @@ fn quiet_tokenized(command: &str) -> Option<(Vec<Vec<Vec<String>>>, bool)> {
     Some((out_stmts, !has_pipe && !has_reserved))
 }
 
+fn is_plain_nunchiro_arg(x: &str) -> bool {
+    !x.is_empty() && !x.starts_with('-')
+}
+
+fn has_leading_command_sigil(text: &str) -> bool {
+    text.trim_start().starts_with(['!', '/', '#', '&'])
+}
+
 /// Nunchiro's own CLI hands `agent start --prompt <text>` and `agent prompt|send <id> <text>` to a seat as words, so
 /// that text is dropped from the scan like a commit message. Only the bare program with nothing before `agent` but the
-/// `--machine <alias>` that `nunchiro` itself reads (`--machine=<alias>` too); any other shape returns `None` and every
-/// word is scanned. Fail closed on two prompts, a flag in the id or text place, a word after `--` (the agent's own
-/// command line) and an explicit `--kind shell`, whose seat runs its prompt as a shell command.
+/// `--machine <alias>` that `nunchiro` itself reads; any other shape (including `=` forms rejected by the CLI) returns
+/// `None` and every word is scanned. `agent start --prompt` mirrors the CLI's two-stage parser with closed option
+/// allowlists and requires an explicit non-shell target (`--kind claude|codex` or `--agent acp:<name>`), so shell
+/// defaults, `--preset` alone, `--kind shell`, unknown options, `--` passthrough args, and flag-splitting differentials
+/// all fail closed. `agent prompt|send` allowlists `--wait`, `--until <val>`, and `--timeout <val>`. Prompt or send
+/// text whose trimmed start is `!`, `/`, `#`, or `&`, duplicate `--prompt`, or a flag in the id/text slot fails closed.
 fn quiet_nunchiro(w: &[&str]) -> Option<Vec<String>> {
-    let plain = |x: &str| !x.is_empty() && !x.starts_with('-');
     let at = match w {
-        ["nunchiro", "--machine", m, "agent", ..] if plain(m) => 3,
-        ["nunchiro", m, "agent", ..] if m.strip_prefix("--machine=").is_some_and(plain) => 2,
+        ["nunchiro", "--machine", m, "agent", ..] if is_plain_nunchiro_arg(m) => 3,
         ["nunchiro", "agent", ..] => 1,
         _ => return None,
     };
     let mut out: Vec<String> = w[..=at].iter().map(|x| (*x).to_string()).collect();
     match &w[at + 1..] {
-        [cmd @ ("prompt" | "send"), id, text, tail @ ..] if plain(id) && !text.starts_with('-') => {
-            out.extend([cmd, id].into_iter().chain(tail).map(|x| (*x).to_string()));
+        [cmd @ ("prompt" | "send"), id, text, tail @ ..]
+            if is_plain_nunchiro_arg(id)
+                && !text.starts_with('-')
+                && !has_leading_command_sigil(text) =>
+        {
+            out.extend([*cmd, *id].map(str::to_string));
+            quiet_nunchiro_tail(tail, &mut out)?;
             Some(out)
         }
-        ["start", name, tail @ ..] if plain(name) => {
+        ["start", name, tail @ ..] if is_plain_nunchiro_arg(name) => {
             out.extend(["start", *name].map(str::to_string));
-            let (mut prompts, mut it) = (0, tail.iter());
-            while let Some(&x) = it.next() {
-                match x {
-                    "--" => return None,
-                    "--prompt" => {
-                        it.next()?;
-                        prompts += 1;
-                    }
-                    x if x.starts_with("--prompt=") => prompts += 1,
-                    "--item" | "--preset" | "--follows" => {
-                        out.extend([x, *it.next()?].map(str::to_string))
-                    }
-                    x => out.push(x.to_string()),
-                }
-            }
-            let shell = out.windows(2).any(|p| p[0] == "--kind" && p[1] == "shell");
-            (prompts == 1 && !shell).then_some(out)
+            quiet_nunchiro_start(tail, &mut out)?;
+            Some(out)
         }
         _ => None,
     }
+}
+
+fn quiet_nunchiro_tail(tail: &[&str], out: &mut Vec<String>) -> Option<()> {
+    let mut it = tail.iter();
+    while let Some(&x) = it.next() {
+        match x {
+            "--wait" => out.push(x.to_string()),
+            "--until" | "--timeout" => {
+                let v = *it.next()?;
+                out.extend([x, v].map(str::to_string));
+            }
+            _ => return None,
+        }
+    }
+    Some(())
+}
+
+fn quiet_nunchiro_start(tail: &[&str], out: &mut Vec<String>) -> Option<()> {
+    // Stage 1: mirror `parse_start_m2` in `crates/nunchiro/src/agent.rs`.
+    let mut stage2 = Vec::new();
+    let mut prompts = 0usize;
+    let mut it = tail.iter();
+    while let Some(&x) = it.next() {
+        match x {
+            "--" => return None,
+            "--read-only" | "--keep-open" => out.push(x.to_string()),
+            "--item" | "--preset" | "--follows" => {
+                let v = *it.next()?;
+                out.extend([x, v].map(str::to_string));
+            }
+            "--prompt" => {
+                let v = *it.next()?;
+                if has_leading_command_sigil(v) {
+                    return None;
+                }
+                prompts += 1;
+            }
+            other => stage2.push(other),
+        }
+    }
+    // Stage 2: mirror `session start` option parsing in `crates/nunchiro/src/main.rs`.
+    let mut has_agent = false;
+    let mut s2 = stage2.iter();
+    while let Some(&x) = s2.next() {
+        match x {
+            "--worktree" | "--anyway" => out.push(x.to_string()),
+            "--kind" => {
+                let k = *s2.next()?;
+                if !matches!(k, "claude" | "codex") {
+                    return None;
+                }
+                has_agent = true;
+                out.extend([x, k].map(str::to_string));
+            }
+            "--agent" => {
+                let a = *s2.next()?;
+                if !a.strip_prefix("acp:").is_some_and(|s| !s.is_empty()) {
+                    return None;
+                }
+                has_agent = true;
+                out.extend([x, a].map(str::to_string));
+            }
+            "--project" | "--label" | "--model" | "--effort" | "--resume" | "--account"
+            | "--receipt" | "--env" => {
+                let v = *s2.next()?;
+                out.extend([x, v].map(str::to_string));
+            }
+            _ => return None,
+        }
+    }
+    (prompts == 1 && has_agent).then_some(())
 }
 
 /// Codex 1: `--dry-run` counts only as the publisher's own argument, so only in one plain simple command (no quote,

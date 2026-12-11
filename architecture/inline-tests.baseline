@@ -54,7 +54,7 @@
 371 crates/nunchiro-core/src/holder/local.rs
 77 crates/nunchiro-core/src/holder/mod.rs
 485 crates/nunchiro-core/src/home_lock.rs
-161 crates/nunchiro-core/src/http/deadline.rs
+158 crates/nunchiro-core/src/http/deadline.rs
 373 crates/nunchiro-core/src/http/layout.rs
 174 crates/nunchiro-core/src/http/pair.rs
 64 crates/nunchiro-core/src/http/remote_tab.rs

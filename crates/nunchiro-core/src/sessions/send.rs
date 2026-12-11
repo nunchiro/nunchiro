@@ -868,7 +868,14 @@ impl Sessions {
                         queue::Kind::Dialog | queue::Kind::Permission | queue::Kind::Question
                     )
             })
-            .map(|d| self.annotated(d)); // V2-8e
+            // V2-8e; the owner's own keys are the owner's yes, whatever the session read from outside.
+            .map(|d| match sender {
+                "user" => queue::Decision {
+                    after_reading: None,
+                    ..self.annotated(d)
+                },
+                _ => self.annotated_for(sender, d),
+            });
         if let Some(item) = decision {
             let answer =
                 if keys.len() == 1 && matches!(keys[0].to_lowercase().as_str(), "esc" | "escape") {

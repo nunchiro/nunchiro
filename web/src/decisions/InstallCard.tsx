@@ -67,8 +67,9 @@ export function InstallCard({
   t: T;
 }) {
   const ask = d.owner?.type === 'install' ? d.owner : null;
+  // After outside content every part starts unchecked: the owner ticks each one (the core sends them unchecked too).
   const [checked, setChecked] = useState<Record<string, boolean>>(() =>
-    Object.fromEntries((ask?.parts ?? []).map((p) => [p.id, p.checked])),
+    Object.fromEntries((ask?.parts ?? []).map((p) => [p.id, !d.after_reading && p.checked])),
   );
   const [reviewedAll, setReviewedAll] = useState(false);
   const [busy, setBusy] = useState(false);

@@ -90,7 +90,8 @@ impl Sessions {
                 )
             }
             Request::Answer { item, answer, .. } => {
-                let decision = self.annotated(self.queue.decision(item)?); // V2-8e: its risk, for check_answer
+                // V2-8e: its risk, for check_answer, and what either session read from outside.
+                let decision = self.annotated_for(&caller.id, self.queue.decision(item)?);
                 crate::grants::check_answer(
                     &decision,
                     answer,
@@ -540,7 +541,7 @@ impl Sessions {
             return Ok(());
         }
         let id = if let Request::Answer { item, answer, .. } = request {
-            let decision = self.annotated(self.queue.decision(item)?); // V2-8e
+            let decision = self.annotated_for(&caller.id, self.queue.decision(item)?); // V2-8e
             crate::grants::check_answer(
                 &decision,
                 answer,

@@ -152,8 +152,9 @@ pub struct AskView {
     /// The agent's words, shown apart from the core's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub says: Option<String>,
+    /// What outside content the asking session read first (`Decision::after_reading`): a calm line, never a warning.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub taint: Option<String>,
+    pub taint: Option<crate::team::Source>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub foreign: bool,
     /// Hash of the subject and the state the ask is valid for.
@@ -297,7 +298,11 @@ fn session_rows(choices: &[Choice]) -> Vec<Action> {
 }
 
 /// An owner kind's shape, its offered actions, its body and the agent's words. Exhaustive: no wildcard arm.
-fn owner_shape(ask: &OwnerAsk) -> (Shape, Vec<Action>, Vec<Block>, Option<String>) {
+/// `after_reading`: the asking session read outside content, so an Install card starts with nothing ticked.
+fn owner_shape(
+    ask: &OwnerAsk,
+    after_reading: bool,
+) -> (Shape, Vec<Action>, Vec<Block>, Option<String>) {
     use Action::{Done, No, Yes};
     let confirm = || (Shape::Confirm, vec![Yes, No], vec![], None);
     match ask {
@@ -346,7 +351,7 @@ fn owner_shape(ask: &OwnerAsk) -> (Shape, Vec<Action>, Vec<Block>, Option<String
                 .map(|p| Check {
                     id: p.id.clone(),
                     label: p.label.clone(),
-                    checked: p.checked,
+                    checked: p.checked && !after_reading,
                 })
                 .collect();
             (
@@ -462,7 +467,7 @@ fn session_shape(d: &Decision) -> (Shape, Tier, &'static str, Vec<Action>) {
 pub fn view(d: &Decision, dev: &Device) -> AskView {
     let (shape, tier, title, mut actions, mut body, says, kind) = match &d.owner {
         Some(ask) => {
-            let (shape, actions, body, says) = owner_shape(ask);
+            let (shape, actions, body, says) = owner_shape(ask, d.after_reading.is_some());
             let kind = owner_kind(ask);
             let tier = wire_tier(owner_tier(ask, &kind));
             let title = match ask {
@@ -520,7 +525,7 @@ pub fn view(d: &Decision, dev: &Device) -> AskView {
         title,
         body,
         says,
-        taint: None,
+        taint: d.after_reading,
         foreign: false,
         bound: bound(d),
         evidence,

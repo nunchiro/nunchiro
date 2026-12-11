@@ -738,3 +738,88 @@ fn a_home_codex_model_switch_after_a_reload_restarts_clean_at_accept_edits() {
     let _ = registry.lock().unwrap().handle(Request::Stop);
     fs::remove_dir_all(&s.home).unwrap();
 }
+
+/// A Home Codex seat's outward hook runs with the Home lock, so its desktop words (`osascript`, `shortcuts run`,
+/// `open -a`) wait for the owner's card as a Claude or ACP Home seat's do; a seat outside Home runs the plain check.
+#[test]
+fn home_codex_seat_hook_asks_for_home_words() {
+    let cmd = portable_pty::CommandBuilder::new("codex");
+    let cwd = Path::new("/tmp");
+    let hook = |lock| {
+        super::super::spawn::codex_ask(&cmd, "codex", cwd, lock, None)
+            .unwrap()
+            .command
+    };
+    assert!(
+        hook(true).contains(" hook outward --codex --home-lock "),
+        "{}",
+        hook(true)
+    );
+    assert!(!hook(false).contains("--home-lock"), "{}", hook(false));
+    for words in ["osascript -e '1'", "shortcuts run SendMail", "open -a Mail"] {
+        let input = serde_json::json!({"command": words});
+        assert!(
+            crate::outward::kind_in_home("Bash", &input).is_some(),
+            "{words}"
+        );
+    }
+}
+
+/// The Codex hook line a Home seat runs, run as Codex runs it (the built `nunchiro` in place of this test binary): with
+/// `--home-lock` a desktop word (`osascript`) is an outward call, which with no core to ask is refused; the same line
+/// outside Home lets the call through to the seat's own mode.
+#[test]
+fn home_codex_seat_hook_line_refuses_osascript_end_to_end() {
+    let exe = std::env::current_exe().unwrap();
+    let bin = exe
+        .parent()
+        .and_then(Path::parent)
+        .unwrap()
+        .join("nunchiro");
+    assert!(
+        bin.is_file(),
+        "{} is missing: run `cargo build -p nunchiro` first",
+        bin.display()
+    );
+    let home = std::env::temp_dir().join(format!("nunchiro-codex-hook-{}", std::process::id()));
+    fs::create_dir_all(&home).unwrap();
+    let cmd = portable_pty::CommandBuilder::new("codex");
+    let run = |lock: bool| {
+        let line = super::super::spawn::codex_ask(&cmd, "codex", Path::new("/tmp"), lock, None)
+            .unwrap()
+            .command;
+        let line = format!(
+            "'{}'{}",
+            bin.display(),
+            &line[line.find(" hook outward").unwrap()..]
+        );
+        let mut child = std::process::Command::new("/bin/sh")
+            .args(["-c", &line])
+            .env("NUNCHIRO_HOME", &home)
+            .env_remove("NUNCHIRO_TOKEN")
+            .env_remove("NUNCHIRO_SESSION")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let call = serde_json::json!({"tool_name": "Bash", "tool_input": {"command": "osascript -e 'beep'"}});
+        std::io::Write::write_all(
+            &mut child.stdin.take().unwrap(),
+            call.to_string().as_bytes(),
+        )
+        .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{line}: {out:?}");
+        (line, String::from_utf8(out.stdout).unwrap())
+    };
+    let (line, locked) = run(true);
+    assert!(line.contains(" --codex --home-lock"), "{line}");
+    let v: serde_json::Value = serde_json::from_str(locked.trim()).unwrap();
+    assert_eq!(
+        v["hookSpecificOutput"]["permissionDecision"], "deny",
+        "{locked}"
+    );
+    let (_, open) = run(false);
+    assert_eq!(open.trim(), "", "outside Home osascript is no outward call");
+    let _ = fs::remove_dir_all(&home);
+}

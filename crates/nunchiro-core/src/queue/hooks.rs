@@ -213,8 +213,16 @@ impl Queue {
     /// V2-8e: the window's copy of an item: whether it is risky (`risk::risky`, from the hook's tool and input; an item
     /// with no hook tool, or from an ACP agent, stays risky), whether its deny may carry an instruction, and the
     /// session-only "don't ask again" option it offers, if any (never on a risky item). `home_lock`: the session runs
-    /// with the Home seat lock (`SessionMeta::home_lock`).
-    pub fn annotate(&self, item: &mut Decision, cwd: &Path, home_lock: bool) {
+    /// with the Home seat lock (`SessionMeta::home_lock`), so its desktop words are outward too (`outward::kind_in_home`).
+    /// `after_reading`: what the session read from outside (`Sessions::read_outside`), given by every caller.
+    pub fn annotate(
+        &self,
+        item: &mut Decision,
+        cwd: &Path,
+        home_lock: bool,
+        after_reading: Option<crate::team::Source>,
+    ) {
+        item.after_reading = after_reading;
         if item.kind != Kind::Permission {
             return;
         }
@@ -234,9 +242,13 @@ impl Queue {
         let read = home_lock && tool.is_some_and(|t| crate::home_lock::reads(t));
         let input = serde_json::from_str::<Value>(&item.text).unwrap_or_default();
         // Ticket 1149: an ACP card's text is the command it asks to run (`terminal/create`) or the agent's own title.
+        let outward = match home_lock {
+            true => crate::outward::kind_in_home,
+            false => crate::outward::kind,
+        };
         item.outward = match acp {
-            true => crate::outward::kind("Bash", &json!({"command": item.text})),
-            false => tool.and_then(|t| crate::outward::kind(t, &input)),
+            true => outward("Bash", &json!({"command": item.text})),
+            false => tool.and_then(|t| outward(t, &input)),
         }
         .map(|k| k.name().to_string())
         .or(kept_outward);
@@ -246,24 +258,26 @@ impl Queue {
         item.deny_note = item.actionable;
         let (rules, scope) = self.session_scope(item, cwd);
         item.allow_scope = (!rules.is_empty()).then(|| scope.join(", "));
-        item.allow_always = (!item.risky && !acp && item.actionable)
-            .then(|| {
-                item.choices
-                    .iter()
-                    .find(|c| c.session_only())
-                    .map(|c| c.label.clone())
-                    // Ticket 1030: Claude's option 2 ("Yes, and always allow access to …", "… don't ask again …")
-                    // writes to its settings, so it is never typed; its hook takes the same rules for this session.
-                    .or_else(|| {
-                        item.allow_scope.is_some().then(|| {
-                            item.choices
-                                .iter()
-                                .find(|c| c.option_two())
-                                .map_or_else(|| SESSION_ALLOW.into(), |c| c.label.clone())
+        // A session that read outside content adds no rule: each later request asks again.
+        item.allow_always =
+            (!item.risky && !acp && item.actionable && item.after_reading.is_none())
+                .then(|| {
+                    item.choices
+                        .iter()
+                        .find(|c| c.session_only())
+                        .map(|c| c.label.clone())
+                        // Ticket 1030: Claude's option 2 ("Yes, and always allow access to …", "… don't ask again …")
+                        // writes to its settings, so it is never typed; its hook takes the same rules for this session.
+                        .or_else(|| {
+                            item.allow_scope.is_some().then(|| {
+                                item.choices
+                                    .iter()
+                                    .find(|c| c.option_two())
+                                    .map_or_else(|| SESSION_ALLOW.into(), |c| c.label.clone())
+                            })
                         })
-                    })
-            })
-            .flatten();
+                })
+                .flatten();
         if item.allow_always.is_none() {
             item.allow_scope = None; // the scope names only what the button adds
         }

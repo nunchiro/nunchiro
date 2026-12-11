@@ -46,7 +46,7 @@ fn w10_codex_prompt_stays_risky() {
     q.screen("c", Kind::Permission, text, choices("No", "2"), 10)
         .unwrap();
     let mut item = q.items().into_iter().find(|i| i.session_id == "c").unwrap();
-    q.annotate(&mut item, &home, false);
+    q.annotate(&mut item, &home, false, None);
     assert!(item.risky);
     fs::remove_dir_all(home).unwrap();
 }
@@ -76,7 +76,7 @@ fn v31_a_home_seat_mail_read_is_not_risky_and_names_its_tool() {
             .into_iter()
             .find(|i| i.hook_event_id.as_deref() == Some(event.as_str()))
             .unwrap();
-        q.annotate(&mut item, &home, locked);
+        q.annotate(&mut item, &home, locked, None);
         assert_eq!(item.risky, risky, "{tool} locked {locked}");
         assert_eq!(item.tool.as_deref(), Some(tool));
     }
@@ -116,11 +116,45 @@ fn t1130_outward_card_names_its_kind() {
             .into_iter()
             .find(|i| i.hook_event_id.as_deref() == Some(event.as_str()))
             .unwrap();
-        q.annotate(&mut item, &home, false);
+        q.annotate(&mut item, &home, false, None);
         assert_eq!(item.outward.as_deref(), kind, "{tool}");
         if kind.is_some() {
             assert!(item.risky && item.allow_always.is_none(), "{tool}");
         }
+    }
+    fs::remove_dir_all(home).unwrap();
+}
+/// A Home seat's desktop words (`osascript`, `shortcuts run`, `open -a`) are outward on its card, as its hook asks for
+/// them; outside Home they are not. What the session read is the caller's to give, and it takes the session rule away.
+#[test]
+fn a_home_seat_card_names_its_desktop_words_and_takes_what_was_read() {
+    let (home, mut q) = queue("home-words");
+    for (n, command) in ["osascript -e '1'", "shortcuts run SendMail", "open -a Mail"]
+        .into_iter()
+        .enumerate()
+    {
+        let event = format!("ev{n}");
+        let ask = serde_json::json!({"tool_name": "Bash", "tool_use_id": event,
+            "tool_input": {"command": command}, "nunchiro_event_id": event});
+        q.observe("s", "PermissionRequest", &ask, "hook", 10 + n as u64)
+            .unwrap();
+        let item = q
+            .items()
+            .into_iter()
+            .find(|i| i.hook_event_id.as_deref() == Some(event.as_str()))
+            .unwrap();
+        let shown = |locked, read| {
+            let mut item = item.clone();
+            q.annotate(&mut item, &home, locked, read);
+            item
+        };
+        let locked = shown(true, None);
+        assert_eq!(locked.outward.as_deref(), Some("publish"), "{command}");
+        assert!(locked.risky, "{command}");
+        assert_eq!(shown(false, None).outward, None, "{command}");
+        let read = shown(false, Some(crate::team::Source::Web));
+        assert_eq!(read.after_reading, Some(crate::team::Source::Web));
+        assert_eq!(read.allow_always, None, "{command}");
     }
     fs::remove_dir_all(home).unwrap();
 }
@@ -153,7 +187,7 @@ fn policy_mf1_outward_and_elicitation_marks_survive_a_restart() {
     let q = Queue::open(&home).unwrap();
     let annotated = |pick: &dyn Fn(&Decision) -> bool| {
         let mut item = q.items().into_iter().find(|i| pick(i)).unwrap();
-        q.annotate(&mut item, &home, false);
+        q.annotate(&mut item, &home, false, None);
         item
     };
     // A restart clears the hook id (`open`): the item is found by its source.

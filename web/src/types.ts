@@ -420,6 +420,9 @@ export interface AskView {
   title: string;
   body?: unknown[];
   says?: string;
+  /** What the asking session read from outside first: calm metadata, never a warning. */
+  taint?: 'tool' | 'web' | 'mail';
+  foreign?: boolean;
   bound: string;
   evidence?: string;
   expires_ms?: number;

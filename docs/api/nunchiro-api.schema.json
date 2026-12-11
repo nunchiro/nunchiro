@@ -538,7 +538,7 @@
               "type": "string"
             },
             "on": {
-              "$ref": "#/$defs/Source"
+              "$ref": "#/$defs/Source2"
             },
             "provider": {
               "anyOf": [
@@ -1463,10 +1463,15 @@
           "$ref": "#/$defs/Shape"
         },
         "taint": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Source"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What outside content the asking session read first (`Decision::after_reading`): a calm line, never a warning."
         },
         "tier": {
           "$ref": "#/$defs/Tier"
@@ -2357,6 +2362,18 @@
     "Caller": {
       "additionalProperties": false,
       "properties": {
+        "after_reading": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Source"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "tool",
+          "description": "What outside content the calling session read (`Sessions::read_outside` on its own core): `null` when it read\nnone. A peer that sends no such field (an older core) is read as one whose caller read another tool's results."
+        },
         "id": {
           "type": "string"
         },
@@ -4306,7 +4323,7 @@
         "from": {
           "anyOf": [
             {
-              "$ref": "#/$defs/Source2"
+              "$ref": "#/$defs/Source"
             },
             {
               "type": "null"
@@ -7538,7 +7555,7 @@
           "type": "integer"
         },
         "from": {
-          "$ref": "#/$defs/Source2"
+          "$ref": "#/$defs/Source"
         },
         "start": {
           "description": "The first words, so the owner can tell which.",
@@ -8392,7 +8409,7 @@
               "type": "string"
             },
             "on": {
-              "$ref": "#/$defs/Source"
+              "$ref": "#/$defs/Source2"
             },
             "place": {
               "type": "string"
@@ -10149,7 +10166,7 @@
           "type": "string"
         },
         "from": {
-          "$ref": "#/$defs/Source2"
+          "$ref": "#/$defs/Source"
         },
         "id": {
           "type": "string"
@@ -10279,7 +10296,7 @@
         "after_reading": {
           "anyOf": [
             {
-              "$ref": "#/$defs/Source2"
+              "$ref": "#/$defs/Source"
             },
             {
               "type": "null"
@@ -18677,7 +18694,7 @@
               "type": "string"
             },
             "on": {
-              "$ref": "#/$defs/Source"
+              "$ref": "#/$defs/Source2"
             },
             "op": {
               "const": "trigger_propose",
@@ -21833,25 +21850,6 @@
       "type": "object"
     },
     "Source": {
-      "oneOf": [
-        {
-          "const": "cli",
-          "description": "`nunchiro trigger fire <name>`.",
-          "type": "string"
-        },
-        {
-          "const": "webhook",
-          "description": "`POST http://127.0.0.1:<port>/hooks/<name>`, signed (GitHub `X-Hub-Signature-256`) or with\n`X-Nunchiro-Secret`.",
-          "type": "string"
-        },
-        {
-          "const": "github",
-          "description": "An event read from GitHub with the user's own `gh` (`github.rs`).",
-          "type": "string"
-        }
-      ]
-    },
-    "Source2": {
       "description": "Where a fact came from. Nunchiro sets it, never the line's text.",
       "oneOf": [
         {
@@ -21879,6 +21877,25 @@
         {
           "const": "tool",
           "description": "Another tool's or MCP server's results. Outside sources are ordered by how much they tell: a tool, web, mail.",
+          "type": "string"
+        }
+      ]
+    },
+    "Source2": {
+      "oneOf": [
+        {
+          "const": "cli",
+          "description": "`nunchiro trigger fire <name>`.",
+          "type": "string"
+        },
+        {
+          "const": "webhook",
+          "description": "`POST http://127.0.0.1:<port>/hooks/<name>`, signed (GitHub `X-Hub-Signature-256`) or with\n`X-Nunchiro-Secret`.",
+          "type": "string"
+        },
+        {
+          "const": "github",
+          "description": "An event read from GitHub with the user's own `gh` (`github.rs`).",
           "type": "string"
         }
       ]
@@ -22961,7 +22978,7 @@
           "type": "string"
         },
         "on": {
-          "$ref": "#/$defs/Source"
+          "$ref": "#/$defs/Source2"
         },
         "paused": {
           "type": "boolean"

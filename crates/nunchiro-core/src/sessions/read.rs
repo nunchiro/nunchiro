@@ -400,14 +400,18 @@ impl Sessions {
         entries.sort_by_key(|e| self.queue.registered(&e.meta.id));
         entries.into_iter()
     }
-    /// The owner items, each with what its asking session read from outside (a card of the core's own, whose
-    /// `session_id` names no session, has none).
+    /// The owner items, each with what its asking session read from outside. A session that has left keeps its written
+    /// marks; a card of the core's own or the owner's (`core`, `owner`: no session, so no mark) has none.
     fn owner_items_read(&self) -> Vec<queue::Decision> {
         let mut items = self.queue.owner_items();
+        let mut read = std::collections::BTreeMap::new(); // once per session
         for i in &mut items {
-            if self.entries.contains_key(&i.session_id) {
-                i.after_reading = self.read_outside(&i.session_id);
-            }
+            i.after_reading = *read.entry(i.session_id.clone()).or_insert_with(|| {
+                match self.entries.contains_key(&i.session_id) {
+                    true => self.read_outside(&i.session_id),
+                    false => crate::team::outside(&self.home, std::slice::from_ref(&i.session_id)),
+                }
+            });
         }
         items
     }
@@ -595,6 +599,7 @@ impl Sessions {
             .map(|ask| room::ask_words(&ask));
         // V2.5-87: an ended session answers nothing; its closed items stay on disk only as resume evidence (V1A-03).
         // S9: so only a live session's own items are read, not a clone of every item of every row.
+        let after_reading = live.then(|| self.read_outside(&meta.id)).flatten(); // once per session
         meta.pending = (if live {
             self.queue.items_of(&meta.id)
         } else {
@@ -602,7 +607,9 @@ impl Sessions {
         })
         .into_iter()
         .map(|mut i| {
-            self.queue.annotate(&mut i, &meta.cwd, meta.home_lock); // V2-8e
+            // V2-8e; every card says what its session read from outside ("after reading: web").
+            self.queue
+                .annotate(&mut i, &meta.cwd, meta.home_lock, after_reading);
             i
         })
         .collect();

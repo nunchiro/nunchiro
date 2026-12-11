@@ -8,6 +8,7 @@ import { ErrorLine, rawError } from '../errors';
 import type { Key } from '../i18n';
 import type { OnAnswer, T } from '../tree/DecisionLine';
 import type { Decision } from '../types';
+import { AfterReading } from '../decisions/StepCard';
 import { LineIcon, type Fact, type Source } from './BotMemory';
 import { MEMORY_TAB, openBots } from './bots';
 import { Face } from './Face';
@@ -121,6 +122,7 @@ export function NightTidyCard({ d, core, onAnswer, t }: { d: Decision; core: Cor
         <b>{title}</b>
         {ran?.at_ms && <span className="dim">{t('tidy.night.ran', { time: hhmm(ran.at_ms), model: ran.model ?? '', tokens: kTokens(tokens) })}</span>}
       </div>
+      <AfterReading d={d} t={t} />
       <div className="nt-body">
       {parts.map((p) => {
         const changes = p.removed.length + p.added.length;

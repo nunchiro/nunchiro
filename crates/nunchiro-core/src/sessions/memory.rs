@@ -9,6 +9,29 @@ pub(super) const FORGET_MARKED: &str = "this conversation read outside content, 
 pub(super) const OWNER: &str =
     "memory is written from a bot's session; the user changes it on the bot's Memory tab";
 
+/// What outside content a seat read, in it or in a run it continues (a resume or an Undo gives a seat a new row). A
+/// seat whose tool calls do not reach the core (not Claude, started without hooks, or hooks turned off) counts as one
+/// that read another tool's results.
+pub(super) fn seat_read_outside(
+    home: &Path,
+    settings: &Settings,
+    meta: &Session,
+) -> Option<Source> {
+    let seen =
+        meta.kind == AgentKind::Claude && !meta.without_hooks && !settings.disable_hook_injection;
+    let marked = seat_marked_outside(home, meta);
+    match seen {
+        true => marked,
+        false => marked.max(Some(Source::Tool)),
+    }
+}
+
+/// The marks written for a seat and the runs it continues, alone: for an ACP seat, whose core marks what its own
+/// tool-call stream reads (`acp::Acp::note_outside`), so a clean seat is not counted as one the core cannot see.
+pub(super) fn seat_marked_outside(home: &Path, meta: &Session) -> Option<Source> {
+    crate::team::outside(home, &crate::acp::runs_of(meta))
+}
+
 impl Sessions {
     /// The bot whose live seat `session` is.
     fn bot_of(&self, session: &str) -> Option<String> {
@@ -17,30 +40,18 @@ impl Sessions {
             .and_then(|e| e.meta.teammate.clone())
             .filter(|id| self.seat_of(id).as_deref() == Some(session))
     }
-    /// The session and the runs it continues (a resume or an Undo gives a seat a new row).
-    fn runs_of(&self, session: &str) -> Vec<String> {
-        std::iter::once(session.to_string())
-            .chain(
-                self.entries
-                    .get(session)
-                    .into_iter()
-                    .flat_map(|e| e.meta.resumed_from.iter().cloned()),
-            )
-            .collect()
-    }
-    /// What outside content this seat read. A seat whose tool calls do not reach the core (not Claude, started without
-    /// hooks, or hooks turned off) counts as one that read another tool's results.
+    /// What outside content this seat read (`seat_read_outside`); a peer's caller, what its core sent with its call
+    /// (`machines::Caller::after_reading`); any other session the registry does not list counts as one the core cannot
+    /// see.
     pub(crate) fn read_outside(&self, session: &str) -> Option<Source> {
-        let seen = self.entries.get(session).is_some_and(|e| {
-            e.meta.kind == AgentKind::Claude
-                && !e.meta.without_hooks
-                && !self.settings.disable_hook_injection
-        });
-        let marked = crate::team::outside(&self.home, &self.runs_of(session));
-        match seen {
-            true => marked,
-            false => marked.max(Some(Source::Tool)),
+        if let Some(e) = self.entries.get(session) {
+            return seat_read_outside(&self.home, &self.settings, &e.meta);
         }
+        let carried = match self.remote.callers.get(session) {
+            Some(caller) => caller.after_reading,
+            None => Some(Source::Tool),
+        };
+        crate::team::outside(&self.home, &[session.to_string()]).max(carried)
     }
 
     /// A seat's forget for `chat::recall::serve`: the bot's memory and the one line the words name, not deleted yet.
@@ -139,6 +150,18 @@ impl Sessions {
         }
     }
 
+    /// What outside content `session` passes on when another seat reads or hears it (`pass_outside`, `hear`): for an
+    /// ACP seat, its written marks alone (`seat_marked_outside`), since the core marks its tool-call stream directly;
+    /// for every other seat, `read_outside` (so an opaque seat whose tool calls the core cannot see still fails closed).
+    fn passed_outside(&self, session: &str) -> Option<Source> {
+        if let Some(e) = self.entries.get(session)
+            && e.meta.kind == AgentKind::Acp
+        {
+            return seat_marked_outside(&self.home, &e.meta);
+        }
+        self.read_outside(session)
+    }
+
     /// A marked session's words carry its mark, both ways: what it types into another session (or answers there) marks
     /// that session, and reading it (its screen, transcript or row) marks the reader.
     pub(crate) fn pass_outside(&self, caller: &str, request: &Request) {
@@ -158,7 +181,7 @@ impl Sessions {
             }
             _ => return,
         };
-        if let Some(source) = self.read_outside(&from)
+        if let Some(source) = self.passed_outside(&from)
             && let Err(e) = crate::team::mark_outside(&self.home, &to, source)
         {
             eprintln!("session {to}: outside read not passed on: {e}");
@@ -190,7 +213,7 @@ impl Sessions {
         let source = messages
             .iter()
             .filter(|m| m.from != seat && m.created_by == crate::room::By::Agent)
-            .filter_map(|m| self.read_outside(&m.from))
+            .filter_map(|m| self.passed_outside(&m.from))
             .max();
         if let Some(source) = source
             && let Err(e) = crate::team::mark_outside(&self.home, seat, source)

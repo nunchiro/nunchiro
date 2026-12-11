@@ -101,6 +101,10 @@
   font-size: var(--fs-10);
   color: var(--g6);
 }
+.qcard .dc-after {
+  font-size: var(--fs-10);
+  white-space: nowrap;
+}
 .qcard .qterm,
 .qcard .note {
   font-size: var(--fs-10);

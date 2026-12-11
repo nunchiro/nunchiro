@@ -20,6 +20,7 @@ import { PermissionSheet } from '../approval/PermissionSheet'; // v1a-23
 import './queue.css';
 import { lineError, rawError } from '../errors';
 import { words } from '../layout/store';
+import { AfterReading } from '../decisions/StepCard';
 
 const base = (p: string) => p.replace(/\/+$/, '').split('/').pop() || p;
 /** Ticket 473: two unlabeled sessions of one agent in one project read apart. Ticket 491: by the one rule the tab, tree,
@@ -265,7 +266,7 @@ export function Strip({ mode, sessions, core, hint, onOpen, board = [], boardLev
           // v1b-18: an open full-text panel closes first (the browser closes it on this Escape).
           if (e.code === 'Escape' && e.currentTarget.querySelector('.qfull:popover-open')) return;
           if (e.code === 'Escape') return e.preventDefault(), leave();
-          const act = p.acts.find((a) => a.code === e.code);
+          const act = p.acts.find((a) => a.code && a.code === e.code);
           if (act) e.preventDefault(), send(d, act);
         }}
       >
@@ -274,6 +275,8 @@ export function Strip({ mode, sessions, core, hint, onOpen, board = [], boardLev
         <span className="what" title={d.text}>
           {text}
         </span>
+        {/* A rule change keeps its yes here: it says what the session read first, as calm metadata. */}
+        {(d.owner?.type === 'permission_answers' || d.owner?.type === 'lead_accounts') && <AfterReading d={d} t={t} />}
         <span className="dim">{project ? base(project) : ''}</span>
         {p.terminal.length > 0 && (
           <span className="qterm" title={p.terminal.join('\n')}>

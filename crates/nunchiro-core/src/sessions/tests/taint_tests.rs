@@ -1,0 +1,264 @@
+//! After outside content only the owner says yes: an agent's yes to a permission is refused (for what the asking
+//! session read and for what the answering one read), its deny still answers, the card adds no rule, and an ACP seat's
+//! permission answers stop.
+use super::*;
+use crate::team::Source;
+
+/// A safe Bash request through the hook, with Claude's session suggestion (so "Allow for this session" is offered).
+fn ask(f: &mut Flood) -> String {
+    f.core
+        .handle(Request::Hook {
+            id: f.id.clone(),
+            event: "PermissionRequest".into(),
+            payload: serde_json::json!({"tool_name":"Bash","tool_input":{"command":"ls"},
+                "nunchiro_event_id": "e1",
+                "permission_suggestions":[{"type":"addRules","behavior":"allow","destination":"session",
+                    "rules":[{"toolName":"Bash","ruleContent":"ls"}]}]}),
+        })
+        .unwrap();
+    // As the server does while the hook waits for its answer and a window is connected.
+    f.core.queue.connect(queue::now_ms());
+    assert!(f.core.queue.begin_hook("e1", queue::now_ms()));
+    pending_ids(f).remove(0)
+}
+/// A Claude session whose tool calls reach the core, to answer from.
+fn answerer(f: &mut Flood, launches: &mut Vec<Launch>) -> crate::grants::Caller {
+    let caller = spawn(&mut f.core, launches, None);
+    f.core.entries.get_mut(&caller.id).unwrap().meta.kind = AgentKind::Claude;
+    caller
+}
+/// The card as the window reads it: (after reading, the "don't ask again" offer, the projection's taint).
+fn shown(f: &mut Flood) -> (Option<Source>, Option<String>, Option<Source>) {
+    let Ok(Reply::Snapshot { sessions, asks, .. }) = f.core.handle(Request::List) else {
+        panic!("no snapshot")
+    };
+    let item = sessions.iter().find(|s| s.id == f.id).unwrap().pending[0].clone();
+    let view = asks.iter().find(|v| v.id == item.id).unwrap();
+    (item.after_reading, item.allow_always, view.taint)
+}
+
+#[test]
+fn after_outside_content_only_the_owner_allows() {
+    let mut f = unobserved("taint-answer", PROMPT.as_bytes());
+    let mut launches = vec![];
+    let (lead, other) = (
+        answerer(&mut f, &mut launches),
+        answerer(&mut f, &mut launches),
+    );
+    let project = f.core.entries[&f.id].meta.project.clone();
+    f.core
+        .handle(Request::PermissionAnswers { project, on: true })
+        .unwrap();
+    let item = ask(&mut f);
+    let answer = |answer| Request::Answer {
+        item: item.clone(),
+        answer,
+        confirmed: true,
+    };
+    let (yes, no) = (
+        answer(queue::Answer::AllowOnce),
+        answer(queue::Answer::Deny),
+    );
+    let refused = Err(crate::grants::AFTER_READING.to_string());
+    // Nothing read yet: the agent's yes and the session rule are both there.
+    assert_eq!(f.core.check_agent(&lead, &yes), Ok(()));
+    let (after, always, taint) = shown(&mut f);
+    assert_eq!((after, taint), (None, None));
+    assert!(always.is_some(), "the safe request offers a session rule");
+    // The answering session read the web: its yes would carry it.
+    crate::team::mark_outside(&f.core.home, &lead.id, Source::Web).unwrap();
+    assert_eq!(f.core.check_agent(&lead, &yes), refused);
+    assert_eq!(f.core.check_agent(&lead, &no), Ok(()));
+    assert_eq!(f.core.check_agent(&other, &yes), Ok(()));
+    // The asking session read mail: no agent says yes, the card says so calmly and adds no rule.
+    crate::team::mark_outside(&f.core.home, &f.id, Source::Mail).unwrap();
+    assert_eq!(f.core.check_agent(&other, &yes), refused);
+    assert_eq!(f.core.check_agent(&other, &no), Ok(()));
+    assert_eq!(
+        shown(&mut f),
+        (Some(Source::Mail), None, Some(Source::Mail))
+    );
+    assert!(f.core.handle(answer(queue::Answer::AllowAlways)).is_err());
+    // The owner still answers.
+    let owner = f.core.handle(yes);
+    assert!(matches!(owner, Ok(Reply::Ack)), "{owner:?}");
+    drop(launches);
+}
+
+/// An ACP seat's permission answers follow its written marks: a clean seat answers, a mark on it or on a run it
+/// continues (a resume) stops it, and the pass asks again each time, so a read in the middle of a session stops the next
+/// ask's auto-allow. Its own reads are marked from its tool-call stream (`acp::auto_allow_tests`).
+#[test]
+fn acp_permission_answers_stop_after_outside_content() {
+    let home = scratch("taint-acp");
+    let mut core = Sessions::open(&home).unwrap();
+    let project = fs::canonicalize(&home).unwrap().join("project");
+    core.settings
+        .permission_answers
+        .insert(project.clone(), true);
+    let mut meta: Session = serde_json::from_value(serde_json::json!({
+        "id": "seat-1", "kind": AgentKind::Acp, "project": project, "cwd": project, "label": "seat",
+        "state": SessionState::Running, "agent_session_id": null, "agent_version": null,
+        "untested": false, "pid": null, "acp_agent": "opencode",
+    }))
+    .unwrap();
+    let answers = |meta: &Session| {
+        super::super::refresh::acp_answers_permissions(&core.settings, &core.home, meta, None)
+    };
+    assert!(answers(&meta), "a clean ACP seat answers");
+    crate::team::mark_outside(&home, "seat-1", Source::Web).unwrap();
+    assert!(!answers(&meta), "a read mid-session stops it");
+    meta.id = "seat-2".into();
+    assert!(answers(&meta));
+    crate::team::mark_outside(&home, "seat-0", Source::Mail).unwrap();
+    meta.resumed_from = vec!["seat-0".into()];
+    assert!(!answers(&meta), "a mark on the run it continues stops it");
+    // Memory writes still fail closed for a seat whose reads the core cannot see in full.
+    meta.resumed_from.clear();
+    assert_eq!(
+        super::super::memory::seat_read_outside(&core.home, &core.settings, &meta),
+        Some(Source::Tool)
+    );
+    drop(core);
+    let _ = fs::remove_dir_all(home);
+}
+
+/// A peer's caller answers a card here by what its own core sent with the call (`machines::Caller::after_reading`): a
+/// clean caller allows a clean session's safe request, a caller that read the web does not, and a peer that sends no
+/// such field (an older core) fails closed.
+#[test]
+fn a_peer_caller_allows_by_what_its_core_sent() {
+    let mut f = unobserved("taint-peer", PROMPT.as_bytes());
+    let project = f.core.entries[&f.id].meta.project.clone();
+    // The peer's caller started this session (as a forwarded start records it).
+    let caller = crate::grants::Caller {
+        id: "peer-lead".into(),
+        project: project.clone(),
+    };
+    f.core.grants.remote.insert(caller.id.clone());
+    f.core
+        .grants
+        .parents
+        .insert(f.id.clone(), caller.id.clone());
+    let item = ask(&mut f);
+    let yes = Request::Answer {
+        item,
+        answer: queue::Answer::AllowOnce,
+        confirmed: true,
+    };
+    let mut from_peer = |reads: Option<serde_json::Value>| {
+        let mut sent =
+            serde_json::json!({"id": caller.id, "project": project, "permission_answers": true});
+        if let Some(reads) = reads {
+            sent["after_reading"] = reads;
+        }
+        let sent: crate::machines::Caller = serde_json::from_value(sent).unwrap();
+        f.core.remote.callers.insert(sent.id.clone(), sent);
+        f.core.check_remote_agent(&caller, &yes)
+    };
+    let refused = Err(crate::grants::AFTER_READING.to_string());
+    assert_eq!(from_peer(Some(serde_json::Value::Null)), Ok(()));
+    assert_eq!(from_peer(Some("web".into())), refused);
+    assert_eq!(from_peer(None), refused, "an older peer fails closed");
+}
+
+/// Reading or hearing from a clean ACP worker does not fabricate an outside mark on its Claude lead or bounce one back
+/// onto the worker on the next prompt; once the worker actually has a written outside mark, both read and hear pass it
+/// on to the lead.
+#[test]
+fn reading_a_clean_acp_worker_keeps_lead_and_worker_clean() {
+    let (mut core, mut launches, [lead, worker, sub, other]) = family("taint-acp-pass");
+    core.entries.get_mut(&lead.id).unwrap().meta.kind = AgentKind::Claude;
+    core.entries.get_mut(&worker.id).unwrap().meta.kind = AgentKind::Acp;
+    core.entries.get_mut(&sub.id).unwrap().meta.kind = AgentKind::Codex;
+    core.entries.get_mut(&other.id).unwrap().meta.kind = AgentKind::Claude;
+    let project = core.entries[&worker.id].meta.project.clone();
+    core.handle(Request::PermissionAnswers { project, on: true })
+        .unwrap();
+    let msg_from = |from: &str| crate::room::Message {
+        id: "m1".into(),
+        kind: crate::room::Kind::Message,
+        from: from.into(),
+        to: lead.id.clone(),
+        thread: "t1".into(),
+        reply_to: None,
+        body: "done".into(),
+        created_by: crate::room::By::Agent,
+        ts: 1,
+        team: None,
+        send: None,
+        changed_by: None,
+    };
+    core.pass_outside(
+        &lead.id,
+        &Request::AgentRead {
+            id: worker.id.clone(),
+            source: "screen".into(),
+            lines: 20,
+        },
+    );
+    core.pass_outside(
+        &lead.id,
+        &Request::AgentGet {
+            id: worker.id.clone(),
+        },
+    );
+    core.hear(&lead.id, &[msg_from(&worker.id)]);
+    core.pass_outside(
+        &lead.id,
+        &Request::AgentPrompt {
+            id: worker.id.clone(),
+            text: "next".into(),
+        },
+    );
+    let marked = |core: &Sessions, id: &str| crate::team::outside(&core.home, &[id.to_string()]);
+    assert_eq!(
+        marked(&core, &lead.id),
+        None,
+        "clean ACP worker never taints lead"
+    );
+    assert_eq!(
+        marked(&core, &worker.id),
+        None,
+        "clean lead prompt never taints worker"
+    );
+    assert!(
+        super::super::refresh::acp_answers_permissions(
+            &core.settings,
+            &core.home,
+            &core.entries[&worker.id].meta,
+            None,
+        ),
+        "clean ACP worker keeps auto-allow for safe asks like git status"
+    );
+    assert!(
+        crate::outward::kind("Bash", &serde_json::json!({"command": "git status"})).is_none(),
+        "git status stays a safe ask"
+    );
+    // Once the ACP worker actually reads outside content, both read and hear pass that mark on.
+    crate::team::mark_outside(&core.home, &worker.id, Source::Web).unwrap();
+    core.pass_outside(
+        &lead.id,
+        &Request::AgentRead {
+            id: worker.id.clone(),
+            source: "screen".into(),
+            lines: 20,
+        },
+    );
+    assert_eq!(marked(&core, &lead.id), Some(Source::Web));
+    core.hear(&other.id, &[msg_from(&worker.id)]);
+    assert_eq!(marked(&core, &other.id), Some(Source::Web));
+    // An opaque non-ACP seat still fails closed when read.
+    let opaque_reader = spawn(&mut core, &mut launches, None);
+    core.entries.get_mut(&opaque_reader.id).unwrap().meta.kind = AgentKind::Claude;
+    core.pass_outside(
+        &opaque_reader.id,
+        &Request::AgentRead {
+            id: sub.id.clone(),
+            source: "screen".into(),
+            lines: 20,
+        },
+    );
+    assert_eq!(marked(&core, &opaque_reader.id), Some(Source::Tool));
+    end_family(core, launches);
+}

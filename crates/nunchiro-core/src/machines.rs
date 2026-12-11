@@ -76,6 +76,14 @@ pub struct Caller {
     pub project: PathBuf,
     #[serde(default)]
     pub permission_answers: bool,
+    /// What outside content the calling session read (`Sessions::read_outside` on its own core): `null` when it read
+    /// none. A peer that sends no such field (an older core) is read as one whose caller read another tool's results.
+    #[serde(default = "unknown_reads")]
+    pub after_reading: Option<crate::team::Source>,
+}
+/// `Caller::after_reading` from a peer that does not send it: fails closed.
+fn unknown_reads() -> Option<crate::team::Source> {
+    Some(crate::team::Source::Tool)
 }
 fn is_uuid_epoch(bytes: &[u8]) -> bool {
     bytes.len() == 36
@@ -1276,6 +1284,7 @@ mod compatibility_tests {
                     id: "c1".into(),
                     project: PathBuf::from("/tmp/p"),
                     permission_answers: false,
+                    after_reading: None,
                 },
                 request: Box::new(start.clone()),
             }),
@@ -1321,6 +1330,7 @@ mod compatibility_tests {
                     id: "c1".into(),
                     project: PathBuf::from("/tmp/p"),
                     permission_answers: false,
+                    after_reading: None,
                 },
                 request: Box::new(Request::List),
             },

@@ -916,6 +916,7 @@ fn remote_call_leaves_acp_auto_allow_alone() {
         id: caller.id.clone(),
         project: project.clone(),
         permission_answers: true,
+        after_reading: None,
     };
     core.remote.callers.insert(caller.id.clone(), remote);
     let mut answered = None;

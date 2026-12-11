@@ -196,7 +196,18 @@ impl Pair {
         }
     }
     fn coordinator(&self) -> String {
-        let session=self.local.call(None,json!({"op":"start","session":{"kind":"shell","project":env!("CARGO_MANIFEST_DIR"),"args":["/bin/sh","-c","printf 'TOKEN:%s\\n' \"$NUNCHIRO_TOKEN\"; exec cat"]}})).unwrap();
+        self.coordinator_of(json!({"kind":"shell","project":env!("CARGO_MANIFEST_DIR"),"args":["/bin/sh","-c","printf 'TOKEN:%s\\n' \"$NUNCHIRO_TOKEN\"; exec cat"]}))
+    }
+    /// A Claude coordinator, whose tool calls reach the core: it read nothing from outside, so its yes may be forwarded.
+    /// (A shell's reads the core cannot see, so a shell coordinator forwards no yes to a peer.)
+    fn claude_coordinator(&self) -> String {
+        self.coordinator_of(json!({"kind":"claude","project":env!("CARGO_MANIFEST_DIR"),"args":["--fixture-print-token"]}))
+    }
+    fn coordinator_of(&self, session: Value) -> String {
+        let session = self
+            .local
+            .call(None, json!({"op":"start","session":session}))
+            .unwrap();
         let until = Instant::now() + Duration::from_secs(3);
         loop {
             let r = self
@@ -957,7 +968,7 @@ fn an_agents_remote_start_is_unchanged_and_loses_permission_answers_below_full_a
         remote,
         project,
     };
-    let token = p.coordinator();
+    let token = p.claude_coordinator();
     for (access, refusal) in [
         ("approval-required", "permission_answers_disabled"),
         ("auto", "permission_answers_disabled"),
@@ -985,6 +996,26 @@ fn an_agents_remote_start_is_unchanged_and_loses_permission_answers_below_full_a
         p.call(Some(&token), json!({"op":"close","id":child["id"]}))
             .unwrap();
     }
+    // A shell coordinator's reads the core cannot see: even on a Full access machine its keys go with no yes.
+    let shell = p.coordinator();
+    let child = p.call(Some(&shell), json!({"op":"start","session":{"kind":"claude","project":p.project,"args":["--fixture-permission"]}})).unwrap()["session"].clone();
+    home::wait_for("a pending question", Duration::from_secs(5), || {
+        p.local.call(None, json!({"op":"snapshot"})).unwrap()["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["id"] == child["id"] && !s["pending"].as_array().unwrap().is_empty())
+    });
+    let result = p.call(
+        Some(&shell),
+        json!({"op":"agent_keys","id":child["id"],"keys":["1","enter"]}),
+    );
+    assert!(
+        result
+            .as_ref()
+            .is_err_and(|e| e.contains("permission_answers_disabled")),
+        "{result:?}"
+    );
 }
 #[test]
 fn quit_settings_preserves_machine_access() {
@@ -1178,7 +1209,7 @@ fn local_permission_policy_controls_remote_answers_in_both_directions() {
             remote,
             project,
         };
-        let token = p.coordinator();
+        let token = p.claude_coordinator();
         for use_keys in [false, true] {
             let child=p.call(Some(&token),json!({"op":"start","session":{"kind":"claude","project":p.project,"args":["--fixture-permission"]}})).unwrap()["session"].clone();
             let until = Instant::now() + Duration::from_secs(5);

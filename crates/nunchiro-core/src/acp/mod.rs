@@ -7,7 +7,10 @@ mod antigravity;
 pub(crate) mod antigravity_runtime;
 mod client;
 pub mod config;
+mod outside;
 pub mod probe;
+use outside::call_reads;
+pub(crate) use outside::runs_of;
 pub(crate) mod turn;
 
 use crate::{
@@ -624,6 +627,9 @@ pub(crate) struct Acp {
     /// Open tool calls by id: whether the kind is `edit`, and the file and line count of a whole-file write its
     /// rawInput gave (OpenCode's write tool sends no diff item, only `{path, content}` before it completes).
     tools: BTreeMap<String, (bool, Option<(String, usize)>)>,
+    /// Tool calls by id that showed they read nothing from outside (`call_reads`); one that completes without showing
+    /// it marks the seat as having read another tool's results.
+    local: std::collections::BTreeSet<String>,
     /// Consecutive chunks of one kind, shown as one chat message once another kind or the turn's end arrives.
     chunk: Option<(&'static str, String, bool)>,
     prompting: bool,
@@ -717,6 +723,7 @@ impl Acp {
             feed: Default::default(),
             kids: Default::default(),
             tools: BTreeMap::new(),
+            local: Default::default(),
             chunk: None,
             prompting: false,
             exited: None,
@@ -799,8 +806,9 @@ impl Acp {
 
     /// Applies what the agent sent since the last pass. `Err` ends the session as failed; `Ok(false)` as exited.
     /// When `auto_allow` is true (owner enabled `permission_answers` on a non-Home project), non-outward
-    /// `session/request_permission` asks are answered with `allow_once`; outward, terminal, and elicitation asks
-    /// always remain card-gated.
+    /// `session/request_permission` asks are answered with `allow_once`, until the seat reads outside content (its own
+    /// tool calls and asks are marked as they arrive, and the mark is read again before each ask it would allow);
+    /// outward, terminal, and elicitation asks always remain card-gated.
     pub fn pump(
         &mut self,
         meta: &mut Session,
@@ -808,6 +816,7 @@ impl Acp {
         auto_allow: bool,
     ) -> Result<Result<bool, String>, String> {
         let id = meta.id.clone();
+        let runs = runs_of(meta);
         // Read before the events, so what the agent sent before it exited is still applied. Once it exited the whole
         // channel is drained (no per-pass cap: nothing refills it but the rest of its pipe), and the session ends on
         // the first pass that finds nothing more after EXIT_GRACE, so a final burst (its turn's end too) is kept.
@@ -848,7 +857,7 @@ impl Acp {
                     rpc,
                     method,
                     params,
-                } => self.handle_ask(&id, queue, rpc, method, params, auto_allow),
+                } => self.handle_ask(&id, &runs, queue, rpc, method, params, auto_allow),
                 Event::Update(update) => {
                     queue.activity(&id, queue::now_ms())?;
                     self.update(meta, &update);
@@ -904,9 +913,11 @@ impl Acp {
         let over = self.exited.is_some_and(|since| drain_over(since, quiet));
         Ok(Ok(!over))
     }
+    #[allow(clippy::too_many_arguments)]
     fn handle_ask(
         &mut self,
         id: &str,
+        runs: &[String],
         queue: &mut Queue,
         rpc: Value,
         method: String,
@@ -937,7 +948,24 @@ impl Acp {
                 Some(options),
             )
         };
+        // What the ask itself would read is marked first, and the mark is read again here, so a read earlier in this
+        // same pass (a tool call, an ask) stops the auto-allow at once, not on the next pass. An ask is a request, not
+        // a read: one that does not show what it reads is judged when its call completes (`note_outside`).
+        let reads = match &terminal {
+            Some(params) => crate::team::outside_of(
+                "Bash",
+                &json!({"command": crate::outward::acp_card(params)}),
+            ),
+            None if method == "session/request_permission" => {
+                call_reads(&params["toolCall"], is_truncated(&params)).0
+            }
+            None => None,
+        };
+        if let Some(source) = reads {
+            self.mark(id, source);
+        }
         if auto_allow
+            && crate::team::outside(&self.home, runs).is_none()
             && let Some(option_id) = options
                 .as_deref()
                 .and_then(|opts| auto_allow_option_with(&method, &params, opts, self.home_lock))
@@ -1032,6 +1060,7 @@ impl Acp {
             Some("tool_call" | "tool_call_update")
         ) {
             self.note_tool(u);
+            self.note_outside(&meta.id, u);
         }
         match u["sessionUpdate"].as_str().unwrap_or_default() {
             // V2-CF4: the association names the child in the body's own `sessionId`; it is kept for the tree, not as a
@@ -1358,6 +1387,16 @@ fn join_arg_values(arr: &[Value], bad_shape: &mut bool) -> String {
     parts.join(" ")
 }
 
+const CMD_KEYS: &[&str] = &[
+    "CommandLine",
+    "command",
+    "cmd",
+    "script",
+    "argv",
+    "program",
+    "executable",
+];
+
 fn collect_raw_commands(v: &Value, depth: usize, out: &mut Vec<String>, bad_shape: &mut bool) {
     if depth == 0 {
         *bad_shape = true;
@@ -1380,15 +1419,6 @@ fn collect_raw_commands(v: &Value, depth: usize, out: &mut Vec<String>, bad_shap
                 }
             };
             let mut paired_args = false;
-            const CMD_KEYS: &[&str] = &[
-                "CommandLine",
-                "command",
-                "cmd",
-                "script",
-                "argv",
-                "program",
-                "executable",
-            ];
             for key in CMD_KEYS {
                 let Some(val) = map.get(*key).filter(|v| !v.is_null()) else {
                     continue;
@@ -1890,6 +1920,26 @@ mod tests {
             auto_allow_option("session/request_permission", &safe, &reject_only),
             None
         );
+    }
+
+    /// A Home seat's desktop words (`osascript`, `shortcuts run`, `open -a`) ask in an ACP seat as in Claude and Codex:
+    /// never auto-allowed there, and a terminal command with them is marked outward.
+    #[test]
+    fn home_ask_words_are_never_auto_allowed_in_an_acp_home_seat() {
+        let opts = vec![json!({"kind": "allow_once", "optionId": "opt-allow"})];
+        for cmd in ["osascript -e '1'", "shortcuts run SendMail", "open -a Mail"] {
+            let ask = json!({"toolCall": {"title": "run", "rawInput": {"CommandLine": cmd}}});
+            let auto =
+                |home| auto_allow_option_with("session/request_permission", &ask, &opts, home);
+            assert_eq!(auto(true), None, "{cmd}");
+            assert_eq!(
+                auto(false),
+                Some("opt-allow"),
+                "{cmd}: only a Home seat asks"
+            );
+            let (_, outward) = ask_marks_with("terminal/create", &json!({"command": cmd}), true);
+            assert!(outward.is_some(), "{cmd}");
+        }
     }
 
     /// U3 (K1): an elicitation keeps the elicitation mark; an outward permission or terminal command keeps its

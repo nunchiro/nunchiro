@@ -1,6 +1,6 @@
 //! What an ACP seat's own tool calls and asks read from outside: the core marks the seat (`team::mark_outside`) as
 //! they arrive, so its permission answers stop at once (`sessions::refresh::acp_answers_permissions`).
-use super::{Acp, extract_raw_commands};
+use super::{Acp, CMD_KEYS, extract_raw_commands};
 use crate::api::Session;
 use serde_json::{Value, json};
 
@@ -37,27 +37,31 @@ pub(crate) fn runs_of(meta: &Session) -> Vec<String> {
 
 /// What an ACP tool call (a `tool_call` update or an ask's `toolCall`) reads from outside, and whether it shows it
 /// reads nothing from outside. A `fetch` reads the web; a name, title or command `team::outside_of` knows tells its
-/// source; a call is local only by a local kind, or a readable command line, in an input the reader did not cut.
-/// ponytail: a name or title that says web or names a URL reads as web (a web search's `search` kind looks like a
-/// file search otherwise); upgrade to a table of each agent's tool names if one is missed.
+/// source; a call is local only by a local kind, or an `execute` call with an explicit command key in an uncut input.
+/// ponytail: web tool names or `search`/`other`/unkinded titles with a standalone web word or URL read as web (a web
+/// search's `search` kind looks like a file search otherwise); upgrade to a table of each agent's tool names if missed.
 pub(super) fn call_reads(call: &Value, truncated: bool) -> (Option<crate::team::Source>, bool) {
     use crate::team::{Source, outside_of};
     let raw = &call["rawInput"];
     let (cmds, bad_shape) = extract_raw_commands(raw);
     let bash = |c: &str| outside_of("Bash", &json!({ "command": c }));
     let mut found = (call["kind"] == "fetch").then_some(Source::Web);
-    for name in ["title", "name", "toolName"]
+    let web_title_kind = matches!(call["kind"].as_str(), Some("search" | "other") | None);
+    for (field, name) in ["title", "name", "toolName"]
         .iter()
-        .filter_map(|k| call[*k].as_str())
+        .filter_map(|k| call[*k].as_str().map(|v| (*k, v)))
     {
         let lower = name.to_lowercase();
-        let web = ["web", "http://", "https://"]
-            .iter()
-            .any(|w| lower.contains(w));
+        let has_url = lower.contains("http://") || lower.contains("https://");
+        let is_web_word = if field == "title" {
+            web_title_kind && has_web_word(name, false)
+        } else {
+            has_web_word(name, true)
+        };
         found = found
             .max(outside_of(name, raw))
             .max(bash(name))
-            .max(web.then_some(Source::Web));
+            .max((has_url || is_web_word).then_some(Source::Web));
     }
     for cmd in &cmds {
         found = found.max(bash(cmd));
@@ -66,8 +70,39 @@ pub(super) fn call_reads(call: &Value, truncated: bool) -> (Option<crate::team::
         && !bad_shape
         && match call["kind"].as_str() {
             Some("read" | "edit" | "delete" | "move" | "search" | "think" | "switch_mode") => true,
-            Some("execute" | "other") | None => !cmds.is_empty(),
-            Some(_) => false,
+            Some("execute") => has_explicit_command(raw, 8),
+            _ => false,
         };
     (found, local && found.is_none())
+}
+
+/// Whole-word match for web tool words, keeping path separators (`/`, `\`, `.`) glued to their token so paths like
+/// `web/src/App.tsx` or `webpack.config.js` do not match.
+fn has_web_word(s: &str, include_fetch: bool) -> bool {
+    s.split(|c: char| !c.is_alphanumeric() && !matches!(c, '/' | '\\' | '.'))
+        .any(|w| {
+            let lower = w.to_ascii_lowercase();
+            matches!(lower.as_str(), "web" | "webfetch" | "websearch")
+                || (include_fetch && lower == "fetch")
+        })
+}
+
+/// True when `rawInput` carries a non-empty command under an explicit command key (`CMD_KEYS`), never arbitrary nested
+/// arrays such as `formats` or `labelIds`.
+fn has_explicit_command(v: &Value, depth: usize) -> bool {
+    let Some(map) = (depth > 0).then(|| v.as_object()).flatten() else {
+        return false;
+    };
+    CMD_KEYS.iter().any(|k| match map.get(*k) {
+        Some(Value::String(s)) => !s.trim().is_empty(),
+        Some(Value::Array(arr)) => {
+            arr.iter().all(|item| item.is_string())
+                && arr
+                    .iter()
+                    .any(|item| item.as_str().is_some_and(|s| !s.trim().is_empty()))
+        }
+        _ => false,
+    }) || map
+        .values()
+        .any(|child| child.is_object() && has_explicit_command(child, depth - 1))
 }

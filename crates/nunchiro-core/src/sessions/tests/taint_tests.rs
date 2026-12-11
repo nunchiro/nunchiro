@@ -161,3 +161,104 @@ fn a_peer_caller_allows_by_what_its_core_sent() {
     assert_eq!(from_peer(Some("web".into())), refused);
     assert_eq!(from_peer(None), refused, "an older peer fails closed");
 }
+
+/// Reading or hearing from a clean ACP worker does not fabricate an outside mark on its Claude lead or bounce one back
+/// onto the worker on the next prompt; once the worker actually has a written outside mark, both read and hear pass it
+/// on to the lead.
+#[test]
+fn reading_a_clean_acp_worker_keeps_lead_and_worker_clean() {
+    let (mut core, mut launches, [lead, worker, sub, other]) = family("taint-acp-pass");
+    core.entries.get_mut(&lead.id).unwrap().meta.kind = AgentKind::Claude;
+    core.entries.get_mut(&worker.id).unwrap().meta.kind = AgentKind::Acp;
+    core.entries.get_mut(&sub.id).unwrap().meta.kind = AgentKind::Codex;
+    core.entries.get_mut(&other.id).unwrap().meta.kind = AgentKind::Claude;
+    let project = core.entries[&worker.id].meta.project.clone();
+    core.handle(Request::PermissionAnswers { project, on: true })
+        .unwrap();
+    let msg_from = |from: &str| crate::room::Message {
+        id: "m1".into(),
+        kind: crate::room::Kind::Message,
+        from: from.into(),
+        to: lead.id.clone(),
+        thread: "t1".into(),
+        reply_to: None,
+        body: "done".into(),
+        created_by: crate::room::By::Agent,
+        ts: 1,
+        team: None,
+        send: None,
+        changed_by: None,
+    };
+    core.pass_outside(
+        &lead.id,
+        &Request::AgentRead {
+            id: worker.id.clone(),
+            source: "screen".into(),
+            lines: 20,
+        },
+    );
+    core.pass_outside(
+        &lead.id,
+        &Request::AgentGet {
+            id: worker.id.clone(),
+        },
+    );
+    core.hear(&lead.id, &[msg_from(&worker.id)]);
+    core.pass_outside(
+        &lead.id,
+        &Request::AgentPrompt {
+            id: worker.id.clone(),
+            text: "next".into(),
+        },
+    );
+    let marked = |core: &Sessions, id: &str| crate::team::outside(&core.home, &[id.to_string()]);
+    assert_eq!(
+        marked(&core, &lead.id),
+        None,
+        "clean ACP worker never taints lead"
+    );
+    assert_eq!(
+        marked(&core, &worker.id),
+        None,
+        "clean lead prompt never taints worker"
+    );
+    assert!(
+        super::super::refresh::acp_answers_permissions(
+            &core.settings,
+            &core.home,
+            &core.entries[&worker.id].meta,
+            None,
+        ),
+        "clean ACP worker keeps auto-allow for safe asks like git status"
+    );
+    assert!(
+        crate::outward::kind("Bash", &serde_json::json!({"command": "git status"})).is_none(),
+        "git status stays a safe ask"
+    );
+    // Once the ACP worker actually reads outside content, both read and hear pass that mark on.
+    crate::team::mark_outside(&core.home, &worker.id, Source::Web).unwrap();
+    core.pass_outside(
+        &lead.id,
+        &Request::AgentRead {
+            id: worker.id.clone(),
+            source: "screen".into(),
+            lines: 20,
+        },
+    );
+    assert_eq!(marked(&core, &lead.id), Some(Source::Web));
+    core.hear(&other.id, &[msg_from(&worker.id)]);
+    assert_eq!(marked(&core, &other.id), Some(Source::Web));
+    // An opaque non-ACP seat still fails closed when read.
+    let opaque_reader = spawn(&mut core, &mut launches, None);
+    core.entries.get_mut(&opaque_reader.id).unwrap().meta.kind = AgentKind::Claude;
+    core.pass_outside(
+        &opaque_reader.id,
+        &Request::AgentRead {
+            id: sub.id.clone(),
+            source: "screen".into(),
+            lines: 20,
+        },
+    );
+    assert_eq!(marked(&core, &opaque_reader.id), Some(Source::Tool));
+    end_family(core, launches);
+}

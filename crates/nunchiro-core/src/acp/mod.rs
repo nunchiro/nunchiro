@@ -1387,6 +1387,16 @@ fn join_arg_values(arr: &[Value], bad_shape: &mut bool) -> String {
     parts.join(" ")
 }
 
+const CMD_KEYS: &[&str] = &[
+    "CommandLine",
+    "command",
+    "cmd",
+    "script",
+    "argv",
+    "program",
+    "executable",
+];
+
 fn collect_raw_commands(v: &Value, depth: usize, out: &mut Vec<String>, bad_shape: &mut bool) {
     if depth == 0 {
         *bad_shape = true;
@@ -1409,15 +1419,6 @@ fn collect_raw_commands(v: &Value, depth: usize, out: &mut Vec<String>, bad_shap
                 }
             };
             let mut paired_args = false;
-            const CMD_KEYS: &[&str] = &[
-                "CommandLine",
-                "command",
-                "cmd",
-                "script",
-                "argv",
-                "program",
-                "executable",
-            ];
             for key in CMD_KEYS {
                 let Some(val) = map.get(*key).filter(|v| !v.is_null()) else {
                     continue;

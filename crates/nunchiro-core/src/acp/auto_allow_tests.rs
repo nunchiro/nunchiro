@@ -557,6 +557,14 @@ fn an_outside_read_in_the_acp_stream_stops_auto_allow_at_once() {
     let unknown = json!({"sessionUpdate": "tool_call", "toolCallId": "t-x", "title": "mystery", "status": "pending"});
     let unknown_done =
         json!({"sessionUpdate": "tool_call_update", "toolCallId": "t-x", "status": "completed"});
+    let firecrawl = json!({"sessionUpdate": "tool_call", "toolCallId": "t1", "kind": "other",
+        "title": "firecrawl_scrape",
+        "rawInput": {"url": "https://example.com", "formats": ["markdown"]}, "status": "completed"});
+    let gmail = json!({"sessionUpdate": "tool_call", "toolCallId": "t2", "kind": "other",
+        "title": "gmail_search_threads",
+        "rawInput": {"labelIds": ["INBOX"]}, "status": "completed"});
+    let web_search = json!({"sessionUpdate": "tool_call", "toolCallId": "t3", "kind": "search",
+        "title": "Web Search: rust", "status": "pending"});
     let read = json!({"sessionUpdate": "tool_call", "toolCallId": "t-r", "kind": "read",
         "title": "Read src/main.rs", "status": "pending"});
     let read_done =
@@ -568,6 +576,9 @@ fn an_outside_read_in_the_acp_stream_stops_auto_allow_at_once() {
             "unknown call",
             vec![("u-x", unknown), ("u-x-done", unknown_done)],
         ),
+        ("firecrawl_scrape", vec![("u-fc", firecrawl)]),
+        ("gmail_search_threads", vec![("u-gmail", gmail)]),
+        ("web search", vec![("u-ws", web_search)]),
     ] {
         let mut asks = vec![("r-before", safe_ask())];
         asks.extend(between);
@@ -602,6 +613,45 @@ fn an_outside_read_in_the_acp_stream_stops_auto_allow_at_once() {
         chosen(&replies, "r-after").as_deref(),
         Some("allow-1"),
         "a local read keeps the seat clean: {replies:?}"
+    );
+    assert!(queued.is_empty(), "{queued:?}");
+}
+
+/// Local paths and commands containing `web` (a `web/` folder or `webpack.config.js`) do not mark an ACP seat as
+/// having read the web, so its safe permission asks keep auto-allowing.
+#[test]
+fn local_web_paths_and_commands_keep_acp_auto_allow() {
+    let read_web = json!({"sessionUpdate": "tool_call", "toolCallId": "t-w1", "kind": "read",
+        "title": "Read web/src/App.tsx", "status": "completed"});
+    let edit_webpack = json!({"sessionUpdate": "tool_call", "toolCallId": "t-w2", "kind": "edit",
+        "title": "Edit webpack.config.js", "status": "completed"});
+    let exec_web = json!({"sessionUpdate": "tool_call", "toolCallId": "t-w3", "kind": "execute",
+        "title": "pnpm -C web typecheck",
+        "rawInput": {"command": "pnpm -C web typecheck"}, "status": "completed"});
+    let mut ask_web = safe_ask();
+    ask_web["toolCall"] = json!({"title": "pnpm -C web typecheck", "kind": "execute",
+        "rawInput": {"command": "pnpm -C web typecheck"}});
+    let (replies, queued) = run_asks(
+        &[
+            ("u-read-web", read_web),
+            ("u-edit-webpack", edit_webpack),
+            ("u-exec-web", exec_web),
+            ("r-web", ask_web),
+            ("r-after", safe_ask()),
+        ],
+        true,
+        2,
+        0,
+    );
+    assert_eq!(
+        chosen(&replies, "r-web").as_deref(),
+        Some("allow-1"),
+        "local pnpm -C web typecheck ask auto-allows: {replies:?}"
+    );
+    assert_eq!(
+        chosen(&replies, "r-after").as_deref(),
+        Some("allow-1"),
+        "local web/ work keeps ACP auto-allow on: {replies:?}"
     );
     assert!(queued.is_empty(), "{queued:?}");
 }

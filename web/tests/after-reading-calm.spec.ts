@@ -33,6 +33,7 @@ test('after_reading_takes_the_owners_deliberate_yes: the strip has no Y key for 
   // The strip's rule-change asks (turn on agent answers, the lead's accounts) say what was read, and their yes is a click.
   const strip = read('queue/Strip.tsx');
   expect(strip).toContain('<AfterReading d={d} t={t} />');
+  expect(strip).toContain('a.code && a.code === e.code');
   const answer = read('queue/answer.ts');
   const rule = answer.slice(answer.indexOf("d.owner?.type === 'permission_answers'"));
   const line = rule.slice(0, rule.indexOf('\n', rule.indexOf('return')));

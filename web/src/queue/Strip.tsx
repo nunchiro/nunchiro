@@ -266,7 +266,7 @@ export function Strip({ mode, sessions, core, hint, onOpen, board = [], boardLev
           // v1b-18: an open full-text panel closes first (the browser closes it on this Escape).
           if (e.code === 'Escape' && e.currentTarget.querySelector('.qfull:popover-open')) return;
           if (e.code === 'Escape') return e.preventDefault(), leave();
-          const act = p.acts.find((a) => a.code === e.code);
+          const act = p.acts.find((a) => a.code && a.code === e.code);
           if (act) e.preventDefault(), send(d, act);
         }}
       >

@@ -150,6 +150,18 @@ impl Sessions {
         }
     }
 
+    /// What outside content `session` passes on when another seat reads or hears it (`pass_outside`, `hear`): for an
+    /// ACP seat, its written marks alone (`seat_marked_outside`), since the core marks its tool-call stream directly;
+    /// for every other seat, `read_outside` (so an opaque seat whose tool calls the core cannot see still fails closed).
+    fn passed_outside(&self, session: &str) -> Option<Source> {
+        if let Some(e) = self.entries.get(session)
+            && e.meta.kind == AgentKind::Acp
+        {
+            return seat_marked_outside(&self.home, &e.meta);
+        }
+        self.read_outside(session)
+    }
+
     /// A marked session's words carry its mark, both ways: what it types into another session (or answers there) marks
     /// that session, and reading it (its screen, transcript or row) marks the reader.
     pub(crate) fn pass_outside(&self, caller: &str, request: &Request) {
@@ -169,7 +181,7 @@ impl Sessions {
             }
             _ => return,
         };
-        if let Some(source) = self.read_outside(&from)
+        if let Some(source) = self.passed_outside(&from)
             && let Err(e) = crate::team::mark_outside(&self.home, &to, source)
         {
             eprintln!("session {to}: outside read not passed on: {e}");
@@ -201,7 +213,7 @@ impl Sessions {
         let source = messages
             .iter()
             .filter(|m| m.from != seat && m.created_by == crate::room::By::Agent)
-            .filter_map(|m| self.read_outside(&m.from))
+            .filter_map(|m| self.passed_outside(&m.from))
             .max();
         if let Some(source) = source
             && let Err(e) = crate::team::mark_outside(&self.home, seat, source)

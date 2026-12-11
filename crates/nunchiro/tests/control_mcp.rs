@@ -371,6 +371,39 @@ fn mcp_tools_are_the_cli_verbs() {
     );
 }
 
+/// `agent_start` with `agent` is the CLI's `--agent acp:<name>` start, model and effort included: the same refusal for
+/// an agent nobody approved.
+#[test]
+fn mcp_agent_start_takes_an_acp_agent() {
+    let h = Harness::new();
+    let owner = h.owner_token();
+    let mut mcp = Mcp::new(&h, &owner);
+    let home = h.project.to_str().unwrap();
+    let refusal = mcp.tool(
+        "agent_start",
+        json!({"name": "x", "project": home, "agent": "acp:nobody", "model": "m", "effort": "e"}),
+    );
+    assert_eq!(refusal["isError"], true, "{refusal}");
+    let cli = h.refused(
+        &owner,
+        &[
+            "agent",
+            "start",
+            "x",
+            "--project",
+            home,
+            "--agent",
+            "acp:nobody",
+            "--model",
+            "m",
+            "--effort",
+            "e",
+        ],
+    );
+    assert_eq!(refusal["structuredContent"]["error"].as_str().unwrap(), cli);
+    assert!(cli.contains("nobody"), "{cli}");
+}
+
 #[test]
 fn token_scopes_hold() {
     let h = Harness::new();

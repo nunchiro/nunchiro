@@ -10,10 +10,10 @@
 372 crates/nunchiro-core/src/sessions/persist.rs::open
 359 crates/nunchiro-core/src/board/rights.rs::serve
 353 crates/nunchiro-core/src/sessions/worktrees.rs::run_waiting
-320 crates/nunchiro/src/mcp.rs::tools
 287 crates/nunchiro-core/src/chat/mod.rs::project_record
 286 crates/nunchiro/src/agent.rs::verb
 285 crates/nunchiro-core/src/sessions/deliver.rs::deliver
+278 crates/nunchiro/src/mcp.rs::tools
 275 crates/nunchiro/src/task.rs::run
 270 crates/nunchiro-core/src/queue/owner.rs::ask_owner
 270 crates/nunchiro-core/src/server/listen.rs::serve_locked
@@ -31,15 +31,14 @@
 208 crates/nunchiro-core/src/http/browser.rs::request_allowed
 207 crates/nunchiro/src/extensions.rs::run
 204 crates/nunchiro-core/src/team/turnover.rs::turn_over
-197 crates/nunchiro-core/src/sessions/agent_calls.rs::check_agent
 192 crates/nunchiro-core/src/advance.rs::pass
+191 crates/nunchiro-core/src/sessions/agent_calls.rs::check_agent
 187 crates/nunchiro-core/src/team.rs::window
 186 crates/nunchiro-core/src/sessions/room.rs::room
 182 crates/nunchiro-core/src/ledger/view.rs::views
 177 crates/nunchiro-core/src/holder/local.rs::spawn
 175 crates/nunchiro-core/src/session_context.rs::read
 169 app/src-tauri/src/browser/agent.rs::handle
-169 crates/nunchiro-core/src/sessions/handoff_acp.rs::spawn_acp
 163 crates/nunchiro-core/src/sessions/deliver.rs::flush_enters
 159 crates/nunchiro-core/src/diff/mod.rs::facts
 158 crates/nunchiro-core/src/machines.rs::dispatch
@@ -49,6 +48,7 @@
 147 crates/nunchiro-core/src/sessions/read.rs::snapshot_session
 146 crates/nunchiro-core/src/http/remote_tab.rs::run
 142 crates/nunchiro-core/src/http/browser.rs::connection
+141 crates/nunchiro-core/src/sessions/handoff_acp.rs::spawn_acp
 141 crates/nunchiro-core/src/process.rs::run_capped
 140 crates/nunchiro-core/src/acp/mod.rs::pump
 140 crates/nunchiro-core/src/holder/mod.rs::serve

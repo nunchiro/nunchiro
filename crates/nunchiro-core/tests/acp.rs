@@ -1417,14 +1417,55 @@ fn an_owner_acp_start_with_an_unlisted_model_says_so_and_keeps_the_agents_own() 
     assert!(core.logged("session/set_config_option").is_empty());
 }
 
+/// An agent caller's start sets the model, then the level, the way the owner's does.
 #[test]
-fn an_agent_callers_acp_start_with_a_model_is_still_refused() {
+fn an_agent_callers_acp_start_applies_its_model_and_level_once_listed() {
     let core = Core::new("acpd3", FAKE);
     core.approve("fake");
     let token = session_token(&core);
     let reply = start_with(&core, Some(&token), "smart", "low");
-    assert!(reply["Err"].is_string(), "{reply}");
-    assert!(core.logged("session/new").is_empty());
+    let id = reply["Ok"]["session"]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("start: {reply}"))
+        .to_string();
+    model_of(&core, &id, "smart");
+    wait_until("the level low", STALL, || {
+        let effort = core.session(&id)["effort"].clone();
+        ((effort == "low").then_some(()), format!("effort {effort}"))
+    });
+    let sent: Vec<String> = core
+        .logged("session/set_config_option")
+        .iter()
+        .map(|m| m["params"]["value"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(sent, ["smart", "low"]);
+}
+
+/// An agent caller's unlisted model still starts the seat and says so in the chat.
+#[test]
+fn an_agent_callers_acp_start_with_an_unlisted_model_says_so() {
+    let core = Core::new("acpd4", FAKE);
+    core.approve("fake");
+    let token = session_token(&core);
+    let reply = start_with(&core, Some(&token), "not-listed", "high");
+    let id = reply["Ok"]["session"]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("start: {reply}"))
+        .to_string();
+    wait_until("the refusal in the chat", STALL, || {
+        let chat = core.chat(&id);
+        let found = chat
+            .iter()
+            .find(|d| {
+                d["text"]
+                    .as_str()
+                    .is_some_and(|t| t.starts_with("The model not-listed was not set"))
+            })
+            .cloned();
+        (found, format!("chat {}", chat.len()))
+    });
+    assert_eq!(core.session(&id)["model"], "fast");
+    assert!(core.logged("session/set_config_option").is_empty());
 }
 
 /// `agent read` of `id` as the session that holds `token` (the owner when `None`): the reply's text, or its error.

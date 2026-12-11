@@ -11,6 +11,7 @@ impl Sessions {
             kind: meta.kind,
             agent_session_id: meta.agent_session_id.clone()?,
             config_dir: meta.config_dir.clone(),
+            codex_home: meta.codex_home.clone(),
             cwd: meta.cwd.clone(),
             transcript: self.entries.get(id)?.observer.transcript.clone(),
         })
@@ -321,12 +322,11 @@ impl Sessions {
     /// and the owner cards about it) and its newest activity (ms, with the session's name). With the registered projects.
     pub(crate) fn digest_facts(&self) -> (Vec<PathBuf>, BTreeMap<PathBuf, DigestFacts>) {
         let mut by: BTreeMap<PathBuf, DigestFacts> = BTreeMap::new();
-        // The owner cards about one project (a merge, a role, a goal) are its decisions too, as in Decisions.
+        // The owner cards about one project (a merge, a goal) are its decisions too, as in Decisions.
         for i in self.queue.owner_items() {
             let place = match &i.owner {
                 Some(
                     queue::OwnerAsk::Merge { place, .. }
-                    | queue::OwnerAsk::Role { place, .. }
                     | queue::OwnerAsk::Goal { place, .. }
                     | queue::OwnerAsk::Schedule { place, .. } // ticket 993
                     | queue::OwnerAsk::Stall { place, .. } // ticket 1004
@@ -411,18 +411,25 @@ impl Sessions {
         }
         items
     }
-    pub(crate) fn snapshot(&self) -> Response {
+    /// The snapshot as device `dev` may read it: its `asks` and legacy owner items are built for that device here, so no
+    /// caller gets the Mac's projection without saying it is the Mac.
+    pub(crate) fn snapshot(&self, dev: &queue::view::Device) -> Response {
         if self.left {
             return Err("core is stopping".into());
         }
+        let sessions: Vec<Session> = self
+            .started_order()
+            .map(|e| self.snapshot_session(&e.meta))
+            .collect();
+        let owner_decisions = self.owner_items_read(); // v1a-23
+        let asks = queue::view::all(&sessions, &owner_decisions, dev);
+        let owner_decisions = queue::view::legacy_for(owner_decisions, dev);
         Ok(Reply::Snapshot {
-            sessions: self
-                .started_order()
-                .map(|e| self.snapshot_session(&e.meta))
-                .collect(),
+            sessions,
             keep_awake_held: crate::keep_awake::held(), // V2-CF5
             board_decisions: crate::board::decisions(&self.home), // v1b-18
-            owner_decisions: self.owner_items_read(),   // v1a-23
+            owner_decisions,
+            asks,
             // v2-5b; ticket 1100: else the canary's card
             problem: crate::problems::set_aside(&self.home)
                 .or_else(|| crate::agent_canary::problem(&self.home)),

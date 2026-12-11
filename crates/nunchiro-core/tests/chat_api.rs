@@ -27,6 +27,7 @@ mod no_transcript {
             remote_worker: false,
             start_receipt: None,
             stopped_sends: Vec::new(),
+            codex_home: None,
             send_waits: Default::default(),
             side_parent: None,
             teammate: None,

@@ -63,7 +63,10 @@ pub(super) fn next_due(
 
 /// Look 11-17 v8 (area B S2-1) & L6-3: hides questions whose choices are still being drawn on screen, returning the
 /// earliest instant any hidden question's `QUESTION_HOLD_MS` expires so the window wakes on time.
-pub(super) fn hide_held_questions(sessions: &mut [crate::api::Session]) -> Option<Instant> {
+pub(super) fn hide_held_questions(
+    sessions: &mut [crate::api::Session],
+    asks: &mut Vec<crate::queue::view::AskView>,
+) -> Option<Instant> {
     let now_ms = crate::queue::now_ms();
     let now = Instant::now();
     let mut earliest: Option<Duration> = None;
@@ -73,6 +76,8 @@ pub(super) fn hide_held_questions(sessions: &mut [crate::api::Session]) -> Optio
                 return true;
             };
             earliest = Some(earliest.map_or(left, |cur| cur.min(left)));
+            // Its projection is held with it.
+            asks.retain(|a| a.id != item.id);
             false
         });
     }

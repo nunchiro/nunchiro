@@ -9,6 +9,7 @@ fn chat_codex_cannot_alias_another_rollout_through_a_symlink() {
             remote_worker: false,
             start_receipt: None,
             stopped_sends: Vec::new(),
+            codex_home: None,
             send_waits: Default::default(),
             side_parent: None,
             teammate: None,

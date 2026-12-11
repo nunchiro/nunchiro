@@ -859,6 +859,7 @@ fn stop_prior_seat(sessions: &mut Sessions, old_id: &str, owner: bool) -> Result
         cap_log(&mut entry.meta.send_log);
         sessions.queue.close(old_id, false)?;
         remove_hooks(&sessions.home, old_id)?;
+        crate::sandbox::daily::remove_daily_profile(&sessions.home, old_id);
         sessions.save()?;
     }
     Ok(())

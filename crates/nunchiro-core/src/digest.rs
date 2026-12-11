@@ -33,7 +33,7 @@ pub fn group_of(o: &OwnerAsk) -> Option<&'static str> {
         // Raised only after one automatic retry (schedule `run_entry`).
         OwnerAsk::Schedule { change, .. } if change == "failed" => Some("schedules"),
         OwnerAsk::Tidy { .. } | OwnerAsk::Loop { .. } => Some("notes"),
-        OwnerAsk::Bot { .. } | OwnerAsk::Role { .. } => Some("suggestions"),
+        OwnerAsk::Bot { .. } => Some("suggestions"),
         _ => None,
     }
 }
@@ -169,17 +169,6 @@ fn owner_line(d: &Decision, group: &str) -> Line {
         Some(OwnerAsk::Bot { place, job, .. }) => {
             line.detail = Some(job.clone());
             (Some(place), "bot")
-        }
-        Some(OwnerAsk::Role { place, role, .. }) => {
-            let agent = format!("{:?}", role.kind).to_lowercase();
-            let model = role.model.as_deref().unwrap_or("its default model");
-            let writes = if role.writes {
-                "writes files"
-            } else {
-                "read-only"
-            };
-            line.detail = Some(format!("{agent} · {model} · {writes}"));
-            (Some(place), "role")
         }
         Some(OwnerAsk::Loop { change, .. }) if change == "overdue" => (None, "loop_overdue"),
         _ => (None, "loop"),
@@ -481,19 +470,18 @@ mod tests {
         assert!(d.lines[0].wrong);
     }
 
-    /// A line keeps what its card showed: a role's agent, model and whether it writes; a failed run's reason and its
-    /// schedule (for Pause).
+    /// A line keeps what its card showed: a new bot's job; a failed run's reason and its schedule (for Pause).
     #[test]
     fn a_line_keeps_what_its_card_said() {
-        let role = item(
-            "i-role",
-            "add the role Frontend reviewer to your roles: 3 of 5 reviews failed",
-            json!({"type":"role","role":{"name":"Frontend reviewer","job":"j","kind":"codex","model":"gpt-5","writes":false},"why":"w","place":"/p"}),
+        let bot = item(
+            "i-bot",
+            "Lister offers a new bot, Reviewer (reviews web/): 3 of 5 reviews failed",
+            json!({"type":"bot","name":"Reviewer","job":"reviews web/","why":"w","from":"Lister","place":"/p"}),
         );
-        let l = owner_line(&role, "suggestions");
+        let l = owner_line(&bot, "suggestions");
         assert_eq!(
             (l.kind.as_deref(), l.detail.as_deref()),
-            (Some("role"), Some("codex · gpt-5 · read-only"))
+            (Some("bot"), Some("reviews web/"))
         );
         let failed = item(
             "i-failed",

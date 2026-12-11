@@ -617,6 +617,7 @@ pub(crate) struct Acp {
     session: Option<String>,
     /// By queue item id.
     asks: BTreeMap<String, Ask>,
+    home_lock: bool,
     feed: Feed,
     /// V2-CF4: the children the agent announced, folded from the `subagent_update`s; never part of the chat.
     kids: crate::chat::kids::Kids,
@@ -635,6 +636,7 @@ pub(crate) struct Acp {
 impl Acp {
     /// `home` is the core's home: it and the agents' own config folders stay out of reach of the agent's file
     /// requests, and the user's home folder itself is never a session root.
+    #[allow(clippy::too_many_arguments)]
     pub fn spawn_with_readonly(
         proof: &crate::approval::AgentProof,
         root: &Path,
@@ -642,6 +644,7 @@ impl Acp {
         resume: Option<String>,
         read_only: bool,
         readonly_sandbox: Option<&crate::sandbox::ReadOnlyCheckout>,
+        daily_sandbox: Option<(&crate::sandbox::DailyLock, &Path)>,
     ) -> Result<Self, String> {
         let entry = proof.entry();
         let user = std::env::var_os("HOME").map(PathBuf::from);
@@ -676,6 +679,20 @@ impl Acp {
             env.extend(antigravity::session_env(entry, &path));
             env.extend(antigravity::env(home, entry, &path, None)?);
         }
+        let daily_owned = daily_sandbox.map(|(spec, _)| {
+            let mut cloned = spec.clone();
+            if cloned.account_dir.is_none()
+                && let Some((_, gemini_home)) = env.iter().find(|(k, _)| k == "GEMINI_HOME")
+            {
+                let p = PathBuf::from(gemini_home);
+                let prov = home.join("providers");
+                if p != prov && p.starts_with(&prov) {
+                    cloned.account_dir = Some(p);
+                }
+            }
+            cloned
+        });
+        let daily_arg = daily_owned.as_ref().zip(daily_sandbox.map(|(_, p)| p));
         Ok(Self {
             client: Client::spawn_with_readonly(
                 &entry.command,
@@ -686,6 +703,7 @@ impl Acp {
                 resume,
                 read_only,
                 readonly_sandbox,
+                daily_arg,
             )?,
             home: home.to_path_buf(),
             agent: entry.name.clone(),
@@ -695,6 +713,7 @@ impl Acp {
             want: None,
             session: None,
             asks: BTreeMap::new(),
+            home_lock: daily_sandbox.is_some(),
             feed: Default::default(),
             kids: Default::default(),
             tools: BTreeMap::new(),
@@ -897,7 +916,7 @@ impl Acp {
         // An elicitation is answered like a permission (allow once or reject once), under the same rule
         // for session callers (`grants::check_answer`).
         let terminal = (method == "terminal/create").then(|| params.clone());
-        let marks = ask_marks(&method, &params);
+        let marks = ask_marks_with(&method, &params, self.home_lock);
         let (kind, text, options) = if let Some(params) = &terminal {
             let command = crate::outward::acp_card(params);
             (queue::Kind::Permission, format!("Allow: {command}"), None)
@@ -921,7 +940,7 @@ impl Acp {
         if auto_allow
             && let Some(option_id) = options
                 .as_deref()
-                .and_then(|opts| auto_allow_option(&method, &params, opts))
+                .and_then(|opts| auto_allow_option_with(&method, &params, opts, self.home_lock))
         {
             let reply = json!({"outcome": {"outcome": "selected", "optionId": option_id}});
             if let Err(error) = self.client.respond(&rpc, reply) {
@@ -1265,16 +1284,29 @@ impl Acp {
 /// The marks an ACP request's stored item keeps (`queue::Queue::acp_ask_with`), for U3 (K1): an elicitation is a
 /// question or a sign-in a person answers, never a tool permission; a request `is_outward_permission` (or a terminal
 /// command `outward::kind` names) is outward, with its kind when a name says it (else `post`, the safe side).
+#[cfg(test)]
 fn ask_marks(method: &str, params: &Value) -> (Option<String>, Option<String>) {
+    ask_marks_with(method, params, false)
+}
+
+fn ask_marks_with(
+    method: &str,
+    params: &Value,
+    home_lock: bool,
+) -> (Option<String>, Option<String>) {
     if method == "elicitation/create" {
         return (Some(queue::ELICITATION.into()), None);
     }
     if method == "terminal/create" {
         let command = crate::outward::acp_card(params);
-        let kind = crate::outward::kind("Bash", &json!({ "command": command }));
+        let kind = if home_lock {
+            crate::outward::kind_in_home("Bash", &json!({ "command": command }))
+        } else {
+            crate::outward::kind("Bash", &json!({ "command": command }))
+        };
         return (None, kind.map(|k| k.name().to_string()));
     }
-    if !is_outward_permission(params) {
+    if !is_outward_permission_with(params, home_lock) {
         return (None, None);
     }
     let call = &params["toolCall"];
@@ -1425,7 +1457,7 @@ fn permission_card_text(params: &Value) -> String {
     text
 }
 
-fn is_outward_permission(params: &Value) -> bool {
+fn is_outward_permission_with(params: &Value, home_lock: bool) -> bool {
     if is_truncated(params) {
         return true;
     }
@@ -1434,8 +1466,15 @@ fn is_outward_permission(params: &Value) -> bool {
         return true;
     };
     let bash_outward = |cmd: &str| {
-        cmd.len() > client::QUEUED_MAX
-            || crate::outward::kind("Bash", &json!({"command": cmd})).is_some()
+        if cmd.len() > client::QUEUED_MAX {
+            return true;
+        }
+        let input = json!({"command": cmd});
+        if home_lock {
+            crate::outward::kind_in_home("Bash", &input).is_some()
+        } else {
+            crate::outward::kind("Bash", &input).is_some()
+        }
     };
     if bash_outward(title) || crate::outward::kind(title, &Value::Null).is_some() {
         return true;
@@ -1458,8 +1497,18 @@ fn is_outward_permission(params: &Value) -> bool {
 }
 
 /// Returns the `allow_once` optionId when an ACP ask is eligible for safe non-outward auto-allow.
+#[cfg(test)]
 fn auto_allow_option<'a>(method: &str, params: &Value, options: &'a [Value]) -> Option<&'a str> {
-    if method != "session/request_permission" || is_outward_permission(params) {
+    auto_allow_option_with(method, params, options, false)
+}
+
+fn auto_allow_option_with<'a>(
+    method: &str,
+    params: &Value,
+    options: &'a [Value],
+    home_lock: bool,
+) -> Option<&'a str> {
+    if method != "session/request_permission" || is_outward_permission_with(params, home_lock) {
         return None;
     }
     options

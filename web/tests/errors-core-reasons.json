@@ -428,7 +428,6 @@
  "no approved Outbox card of this session has exactly this call: it must not run": "agent: the Home seat's tool-call hook spends an approved card; the window sends no tool call",
  "a set-aside session store could not be read, so this conversation's token is unknown; only the owner can resume it": "agent: only a resume carrying an agent token is refused; the window's resume is the owner's",
  "a session the chief of staff starts stays in the Home folder": "agent: a start carrying the seat lock comes from the chief of staff's seat",
- "a Home seat starts only Claude sessions (they carry its lock)": "agent: a start carrying the seat lock comes from the chief of staff's seat",
  "{} is open in Full access, shell included; the scheduled or lead task did not run (close the seat or pick another mode)": "agent: a scheduled or lead run's outcome, shown on its schedule row; a window open of the seat is not refused",
  "is a link that does not resolve": "internal: a part of the 'shared path' value line or of a worktree's share note, never a reply on its own",
  "could not record the copy, so it was not made": "internal: one line of a new worktree's share note (files not shared); the worktree is still made",

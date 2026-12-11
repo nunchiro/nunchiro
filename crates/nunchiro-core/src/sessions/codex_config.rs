@@ -1,6 +1,12 @@
 //! Whether a Codex config holds only what Codex itself writes, so Nunchiro's hooks may be the only ones.
 use super::*;
-pub(super) fn codex_hooks_exclusive(cwd: &Path, project: &Path, config_dir: Option<&Path>) -> bool {
+/// `seat`: a confined Codex seat's own Codex home, which its Codex reads too.
+pub(super) fn codex_hooks_exclusive(
+    cwd: &Path,
+    project: &Path,
+    config_dir: Option<&Path>,
+    seat: Option<&Path>,
+) -> bool {
     #[cfg(test)]
     if let Some(answer) = IN_HOOKS_CHECK.take() {
         return answer(); // Q9 en-b-J7-2: a test answers without the owner's ~/.codex
@@ -17,6 +23,7 @@ pub(super) fn codex_hooks_exclusive(cwd: &Path, project: &Path, config_dir: Opti
             && (absent(dir.join("config.toml")) || codex_written_config(&dir.join("config.toml")))
     };
     clear(home)
+        && seat.is_none_or(|seat| clear(seat.to_path_buf()))
         && [cwd, project]
             .iter()
             .all(|path| path.ancestors().all(|parent| clear(parent.join(".codex"))))
@@ -203,14 +210,11 @@ fn sub_keys(value: &toml::Value, known: &[&str]) -> bool {
 /// they hold. Ticket 760 r2: only with the key paths 0.161 defines under them (`CODEX_USUAL_KEYS`), so a hook field a
 /// later Codex adds there cannot pass unread.
 fn codex_written_config(path: &Path) -> bool {
-    let Ok(meta) = fs::symlink_metadata(path) else {
-        return false;
-    };
-    if !meta.is_file() || meta.len() > 1 << 20 {
-        return false;
-    }
-    let Some(table) = fs::read_to_string(path)
+    // Never a link, and the opened file itself is checked: a FIFO swapped in after a path check would hold this thread.
+    let Some(table) = crate::store::open_regular(path)
+        .and_then(|file| crate::store::read_capped(file, 1 << 20))
         .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
         .and_then(|text| text.parse::<toml::Table>().ok())
     else {
         return false;

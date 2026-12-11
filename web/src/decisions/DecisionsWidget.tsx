@@ -17,6 +17,8 @@ import { NightTidyCard } from '../bots/NightTidyCard';
 import type { CoreClient } from '../api';
 import { MergeCard } from '../notes/MergeCard';
 import { DesignAsk, RoadmapCard } from '../projectnotes/NotesCards'; // lead structure F5
+import { ReplyAsk } from '../ask/ReplyAsk';
+import { takesWords, useAsks } from '../ask/asks';
 import { BotOfferCard } from '../bots/BotOfferCard';
 import { FaceOfferCard } from '../bots/FaceOfferCard';
 import { InstallCard } from './InstallCard';
@@ -309,6 +311,7 @@ function SetupCard({ d, core, onAnswer, t }: { d: Decision; core: CoreClient; on
 
 export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, onAnswered, t = tEn, owner = [], core, home, front }: Props) {
   const root = useRef<HTMLDivElement>(null);
+  const projected = useAsks();
   // A jump is used up whatever happens: the card of its session (if one is on screen) moves focus in its own timer,
   // which runs first (a child's effects run before its parent's); a session with nothing waiting has no card, and an
   // unused ask would send the session's next prompt's focus onto its Allow.
@@ -330,6 +333,8 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
   const offers = owner.filter((d) => d.owner?.type === 'bot');
   const faceOffers = owner.filter((d) => d.owner?.type === 'face_offer');
   const installs = owner.filter((d) => d.owner?.type === 'install');
+  // A question answered by a reply (an item question), as the core projected it; only the owner items shown here.
+  const replies = projected.filter((v) => takesWords(v) && owner.some((d) => d.id === v.id));
   const proposed = owner.filter((d) => d.owner?.type === 'trigger');
   const goals = owner.filter((d) => d.owner?.type === 'goal');
   const schedules = owner.filter((d) => d.owner?.type === 'schedule'); // ticket 993
@@ -420,6 +425,14 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
               <DesignAsk d={d} t={t} />
             </div>
           ))}
+          {replies.map((v) =>
+            read(
+              owner.find((d) => d.id === v.id)!,
+              <div className="deccard hosted" data-reply-card>
+                <ReplyAsk v={v} t={t} send={(item, a) => core.answer(item, a, true)} />
+              </div>,
+            ),
+          )}
           {proposals.map((d) =>
             read(
               d,

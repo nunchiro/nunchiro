@@ -1,0 +1,1 @@
+- A task question an agent asks (`nunchiro task ask`) can be answered with any of its options, or with your own words; hidden and control characters in the question are dropped before you see it. An answer to a question the task has already moved past now says "this question is no longer open" instead of being dropped.

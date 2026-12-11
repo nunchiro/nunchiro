@@ -125,27 +125,20 @@ impl Client {
     pub fn spawn_with_readonly(
         command: &str,
         args: &[String],
-        env: Vec<(String, String)>,
+        mut env: Vec<(String, String)>,
         root: &Path,
         denied: Vec<PathBuf>,
         resume: Option<String>,
         read_only: bool,
         readonly_sandbox: Option<&crate::sandbox::ReadOnlyCheckout>,
+        daily_sandbox: Option<(&crate::sandbox::DailyLock, &Path)>,
     ) -> Result<Self, String> {
-        let readonly_policy = match readonly_sandbox {
-            Some(spec) if crate::sandbox::seatbelt_available() => {
-                Some(crate::sandbox::readonly_checkout_policy(spec)?)
-            }
-            _ => None,
-        };
-        let mut cmd = match readonly_sandbox {
-            Some(spec) => crate::sandbox::wrap_readonly_command(spec, command, args)?.0,
-            None => {
-                let mut c = crate::process::command(command);
-                c.args(args);
-                c
-            }
-        };
+        let home_lock = daily_sandbox.is_some();
+        let daily_tmpdir =
+            daily_sandbox.and_then(|(spec, _)| spec.effective_temp_dir().map(Path::to_path_buf));
+        let (mut cmd, readonly_policy) =
+            prepare_spawn_command(command, args, &mut env, readonly_sandbox, daily_sandbox)?;
+        let (daily_read_allow, daily_write_allow) = daily_allow_roots(root, daily_sandbox);
         cmd.env_clear()
             .envs(env.iter().map(|(k, v)| (k, v)))
             .current_dir(root)
@@ -182,6 +175,9 @@ impl Client {
             out: out.clone(),
             list: Mutex::new(BTreeMap::new()),
             readonly_policy,
+            home_lock,
+            daily_write_allow: daily_write_allow.clone(),
+            daily_tmpdir,
         });
         let prompting = Arc::new(AtomicU64::new(0));
         let setting = Arc::new(AtomicU64::new(0));
@@ -199,6 +195,9 @@ impl Client {
             initialized: false,
             opened: false,
             read_only,
+            home_lock,
+            daily_read_allow,
+            daily_write_allow,
         };
         out.send(initialize_request(read_only))
             .map_err(|e| e.to_string())?;
@@ -349,6 +348,9 @@ struct Reader {
     initialized: bool,
     opened: bool,
     read_only: bool,
+    home_lock: bool,
+    daily_read_allow: Vec<PathBuf>,
+    daily_write_allow: Option<Vec<PathBuf>>,
 }
 impl Reader {
     fn run(mut self, stdout: std::process::ChildStdout) {
@@ -527,21 +529,41 @@ impl Reader {
                     params,
                 });
             }
-            "fs/read_text_file" => reply(read(&self.root, &self.denied, &params)),
+            "fs/read_text_file" => reply(read(
+                &self.root,
+                &self.denied,
+                &self.daily_read_allow,
+                &params,
+            )),
             "fs/write_text_file" => {
                 if self.read_only {
                     reply(Err("read-only session cannot write files".into()));
                 } else {
-                    reply(write(&self.root, &self.denied, &params).map(|()| Value::Null));
+                    reply(
+                        write(
+                            &self.root,
+                            &self.denied,
+                            self.daily_write_allow.as_deref(),
+                            &params,
+                        )
+                        .map(|()| Value::Null),
+                    );
                 }
             }
             // Ticket 1149: a command that acts outward (a publish, a release) waits for the owner's card
             // (`Acp::answer` makes the terminal on a yes); any other runs as before.
             "terminal/create"
-                if crate::outward::kind(
-                    "Bash",
-                    &json!({"command": crate::outward::acp_command(&params)}),
-                )
+                if (if self.home_lock {
+                    crate::outward::kind_in_home(
+                        "Bash",
+                        &json!({"command": crate::outward::acp_command(&params)}),
+                    )
+                } else {
+                    crate::outward::kind(
+                        "Bash",
+                        &json!({"command": crate::outward::acp_command(&params)}),
+                    )
+                })
                 .is_some() =>
             {
                 let mut shown = params.clone();
@@ -597,28 +619,216 @@ fn relative<'a>(root: &Path, path: &'a str) -> Result<&'a Path, String> {
 
 /// `path` (canonical) is in agent config or the core's home. Compared component by component ignoring ASCII case,
 /// because the default macOS volume does (V2.5-41).
-fn is_denied(denied: &[PathBuf], path: &Path) -> bool {
-    denied.iter().any(|d| {
-        let mut parts = path.components();
-        d.components().all(|want| {
-            parts.next().is_some_and(|got| {
-                got.as_os_str()
-                    .as_encoded_bytes()
-                    .eq_ignore_ascii_case(want.as_os_str().as_encoded_bytes())
-            })
+fn path_starts_with_ci(path: &Path, prefix: &Path) -> bool {
+    let mut parts = path.components();
+    prefix.components().all(|want| {
+        parts.next().is_some_and(|got| {
+            got.as_os_str()
+                .as_encoded_bytes()
+                .eq_ignore_ascii_case(want.as_os_str().as_encoded_bytes())
         })
     })
 }
 
-fn read(root: &Path, denied: &[PathBuf], params: &Value) -> Result<Value, String> {
-    let rel = relative(root, params["path"].as_str().ok_or("missing path")?)?;
-    let real = std::fs::canonicalize(root.join(rel)).map_err(|_| "not found")?;
-    if is_denied(denied, &real) || is_denied(denied, &root.join(rel)) {
+fn is_denied(denied: &[PathBuf], path: &Path) -> bool {
+    denied.iter().any(|d| path_starts_with_ci(path, d))
+}
+
+fn is_denied_under_root(denied: &[PathBuf], matched_root: &Path, path: &Path) -> bool {
+    denied.iter().any(|d| {
+        let is_ancestor = path_starts_with_ci(matched_root, d)
+            || std::fs::canonicalize(d)
+                .ok()
+                .is_some_and(|cd| path_starts_with_ci(matched_root, &cd));
+        !is_ancestor && path_starts_with_ci(path, d)
+    })
+}
+
+fn resolve_against_roots(roots: &[PathBuf], raw: &str) -> Result<(PathBuf, PathBuf), String> {
+    let path = Path::new(raw);
+    if !path.is_absolute() {
+        return Err("path must be absolute".into());
+    }
+    for candidate in roots {
+        if path.strip_prefix(candidate).is_ok() {
+            return Ok((candidate.clone(), relative(candidate, raw)?.to_path_buf()));
+        }
+    }
+    if path.components().any(|c| {
+        matches!(
+            c,
+            std::path::Component::ParentDir | std::path::Component::CurDir
+        )
+    }) {
+        return Err("path not allowed".into());
+    }
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name())
+        && let Ok(canon_parent) = std::fs::canonicalize(parent)
+    {
+        let canon = canon_parent.join(name);
+        if let Some(canon_str) = canon.to_str() {
+            for candidate in roots {
+                if canon.strip_prefix(candidate).is_ok() {
+                    return Ok((
+                        candidate.clone(),
+                        relative(candidate, canon_str)?.to_path_buf(),
+                    ));
+                }
+            }
+        }
+    }
+    Err("outside the session root".into())
+}
+
+fn daily_allow_roots(
+    root: &Path,
+    daily: Option<(&crate::sandbox::DailyLock, &Path)>,
+) -> (Vec<PathBuf>, Option<Vec<PathBuf>>) {
+    let Some((spec, _)) = daily else {
+        return (Vec::new(), None);
+    };
+    let expand = |p: &Path| {
+        let mut v = vec![p.to_path_buf()];
+        if let Ok(c) = std::fs::canonicalize(p) {
+            v.push(c);
+        }
+        v
+    };
+    let mut write_roots = expand(&spec.workspace);
+    for folder in &spec.granted_folders {
+        write_roots.extend(expand(folder));
+    }
+    let mut read_roots = write_roots.clone();
+    read_roots.extend(expand(root));
+    (read_roots, Some(write_roots))
+}
+
+fn is_stripped_daily_terminal_env(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    crate::sandbox::daily::is_stripped_dev_env(name)
+        || matches!(
+            upper.as_str(),
+            "BASH_ENV" | "ENV" | "ZDOTDIR" | "PATH" | "TMPDIR" | "HOME"
+        )
+        || ["DYLD_", "LD_", "NUNCHIRO_", "CLAUDE_", "CODEX_"]
+            .iter()
+            .any(|prefix| upper.starts_with(prefix))
+}
+
+fn prepare_spawn_command(
+    command: &str,
+    args: &[String],
+    env: &mut Vec<(String, String)>,
+    readonly_sandbox: Option<&crate::sandbox::ReadOnlyCheckout>,
+    daily_sandbox: Option<(&crate::sandbox::DailyLock, &Path)>,
+) -> Result<(std::process::Command, Option<String>), String> {
+    if let Some((spec, _)) = daily_sandbox {
+        crate::sandbox::daily::require_daily_seatbelt()?;
+        spec.ensure_workspace()?;
+        crate::sandbox::daily::strip_dev_env(env);
+        set_daily_tmpdir(env, spec);
+        set_daily_state_env(env, spec);
+    }
+    let readonly_policy = match (daily_sandbox, readonly_sandbox) {
+        (Some((spec, _)), _) => Some(crate::sandbox::daily::daily_lock_policy(spec)?),
+        (None, Some(spec)) if crate::sandbox::seatbelt_available() => {
+            Some(crate::sandbox::readonly_checkout_policy(spec)?)
+        }
+        _ => None,
+    };
+    let cmd = match (daily_sandbox, readonly_sandbox) {
+        (Some((spec, profile)), _) => {
+            crate::sandbox::daily::wrap_daily_command(spec, profile, command, args)?
+        }
+        (None, Some(spec)) => crate::sandbox::wrap_readonly_command(spec, command, args)?.0,
+        (None, None) => {
+            let mut c = crate::process::command(command);
+            c.args(args);
+            c
+        }
+    };
+    Ok((cmd, readonly_policy))
+}
+
+fn check_write_folder_allowed(
+    denied: &[PathBuf],
+    base: &Path,
+    folder: &Path,
+    name: &std::ffi::OsStr,
+    daily_write_allow: Option<&[PathBuf]>,
+) -> Result<(), String> {
+    if !folder.starts_with(base) {
+        return Err("outside the session root".into());
+    }
+    let blocked = match daily_write_allow {
+        Some(allow) => {
+            !allowed_in_daily(allow, folder)
+                || is_denied_under_root(denied, base, folder)
+                || is_denied_under_root(denied, base, &folder.join(name))
+        }
+        None => is_denied(denied, folder) || is_denied(denied, &folder.join(name)),
+    };
+    if blocked {
+        return Err("path not allowed".into());
+    }
+    Ok(())
+}
+
+fn set_daily_tmpdir(env: &mut Vec<(String, String)>, spec: &crate::sandbox::DailyLock) {
+    if let Some(tmp) = spec.effective_temp_dir() {
+        env.retain(|(k, _)| !k.eq_ignore_ascii_case("TMPDIR"));
+        env.push(("TMPDIR".into(), tmp.to_string_lossy().into_owned()));
+    }
+}
+
+fn set_daily_state_env(env: &mut Vec<(String, String)>, spec: &crate::sandbox::DailyLock) {
+    if let Some((state, cache)) = spec.effective_state_dirs() {
+        env.retain(|(k, _)| {
+            !k.eq_ignore_ascii_case("XDG_STATE_HOME") && !k.eq_ignore_ascii_case("XDG_CACHE_HOME")
+        });
+        env.push((
+            "XDG_STATE_HOME".into(),
+            state.to_string_lossy().into_owned(),
+        ));
+        env.push((
+            "XDG_CACHE_HOME".into(),
+            cache.to_string_lossy().into_owned(),
+        ));
+    }
+}
+
+fn allowed_in_daily(allow: &[PathBuf], path: &Path) -> bool {
+    allow.iter().any(|root| path.starts_with(root))
+}
+
+fn read(
+    root: &Path,
+    denied: &[PathBuf],
+    daily_read_allow: &[PathBuf],
+    params: &Value,
+) -> Result<Value, String> {
+    let raw = params["path"].as_str().ok_or("missing path")?;
+    let (matched, rel) = if !daily_read_allow.is_empty() {
+        resolve_against_roots(daily_read_allow, raw)?
+    } else {
+        (root.to_path_buf(), relative(root, raw)?.to_path_buf())
+    };
+    let joined = matched.join(&rel);
+    let real = std::fs::canonicalize(&joined).map_err(|_| "not found")?;
+    if !daily_read_allow.is_empty() {
+        let base = std::fs::canonicalize(&matched).unwrap_or_else(|_| matched.clone());
+        if !allowed_in_daily(daily_read_allow, &real)
+            || is_denied_under_root(denied, &base, &real)
+            || is_denied_under_root(denied, &base, &joined)
+        {
+            return Err("path not allowed".into());
+        }
+    } else if is_denied(denied, &real) || is_denied(denied, &joined) {
         return Err("path not allowed".into());
     }
     // The window's confined reader: canonical root check after opening, no final link, no `.git`.
     let file = crate::files::read(
-        &crate::files::Root::Folder(root.to_path_buf()),
+        &crate::files::Root::Folder(matched.to_path_buf()),
         rel.to_str().ok_or("path not allowed")?,
     )?;
     let text = file.text.ok_or("not a text file or too large")?;
@@ -634,8 +844,17 @@ fn read(root: &Path, denied: &[PathBuf], params: &Value) -> Result<Value, String
     Ok(json!({ "content": content }))
 }
 
-fn write(root: &Path, denied: &[PathBuf], params: &Value) -> Result<(), String> {
-    let rel = relative(root, params["path"].as_str().ok_or("missing path")?)?;
+fn write(
+    root: &Path,
+    denied: &[PathBuf],
+    daily_write_allow: Option<&[PathBuf]>,
+    params: &Value,
+) -> Result<(), String> {
+    let raw = params["path"].as_str().ok_or("missing path")?;
+    let (matched, rel) = match daily_write_allow {
+        Some(allow) => resolve_against_roots(allow, raw)?,
+        None => (root.to_path_buf(), relative(root, raw)?.to_path_buf()),
+    };
     let content = params["content"].as_str().ok_or("missing content")?;
     if rel.components().any(|c| {
         c.as_os_str()
@@ -645,7 +864,7 @@ fn write(root: &Path, denied: &[PathBuf], params: &Value) -> Result<(), String> 
         return Err("path not allowed".into());
     }
     let name = rel.file_name().ok_or("path not allowed")?;
-    let base = std::fs::canonicalize(root).map_err(|_| "root unavailable")?;
+    let base = std::fs::canonicalize(&matched).map_err(|_| "root unavailable")?;
     // The folder is opened, then checked where it really is; the file is created relative to that descriptor
     // without following a final link, so a link swapped in anywhere on the way cannot lead out.
     let dir = std::fs::OpenOptions::new()
@@ -654,12 +873,7 @@ fn write(root: &Path, denied: &[PathBuf], params: &Value) -> Result<(), String> 
         .open(base.join(rel.parent().unwrap_or(Path::new(""))))
         .map_err(|_| "folder not found")?;
     let folder = fd_path(&dir)?;
-    if !folder.starts_with(&base) {
-        return Err("outside the session root".into());
-    }
-    if is_denied(denied, &folder) || is_denied(denied, &folder.join(name)) {
-        return Err("path not allowed".into());
-    }
+    check_write_folder_allowed(denied, &base, &folder, name, daily_write_allow)?;
     let name = std::ffi::CString::new(name.as_encoded_bytes()).map_err(|_| "path not allowed")?;
     let dir_fd = std::os::fd::AsRawFd::as_raw_fd(&dir);
     // V2.5-41: the target is opened, never created, so a write that fails leaves no new (empty) file behind; a new
@@ -753,6 +967,9 @@ struct Terminals {
     out: SyncSender<Value>,
     list: Mutex<BTreeMap<String, Arc<Terminal>>>,
     readonly_policy: Option<String>,
+    home_lock: bool,
+    daily_write_allow: Option<Vec<PathBuf>>,
+    daily_tmpdir: Option<PathBuf>,
 }
 struct Terminal {
     pid: Option<u32>,
@@ -793,60 +1010,12 @@ impl Terminals {
             portable_pty::CommandBuilder::new(command)
         }
     }
-    fn create(&self, params: &Value) -> Result<Value, String> {
-        let command = params["command"].as_str().ok_or("missing command")?;
-        let cwd = match params["cwd"].as_str() {
-            None => self.root.clone(),
-            Some(cwd) => {
-                let real = std::fs::canonicalize(cwd).map_err(|_| "cwd not found")?;
-                if !real.starts_with(&self.root) {
-                    return Err("cwd outside the session root".into());
-                }
-                real
-            }
-        };
-        if self.list.lock().map_err(|_| "terminals unavailable")?.len() >= TERMINALS_MAX {
-            return Err("too many terminals".into());
-        }
-        let mut cmd = self.build_command(command);
-        cmd.env_clear();
-        for (k, v) in &self.env {
-            cmd.env(k, v);
-        }
-        for e in params["args"].as_array().into_iter().flatten() {
-            cmd.arg(e.as_str().ok_or("args must be strings")?);
-        }
-        for e in params["env"].as_array().into_iter().flatten() {
-            let (Some(name), Some(value)) = (e["name"].as_str(), e["value"].as_str()) else {
-                return Err("env entries need name and value".into());
-            };
-            cmd.env(name, value);
-        }
-        cmd.cwd(&cwd);
-        let pair = portable_pty::native_pty_system()
-            .openpty(portable_pty::PtySize {
-                rows: 24,
-                cols: 120,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .map_err(|e| e.to_string())?;
-        let mut child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
-        drop(pair.slave);
-        let mut reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
-        let limit = params["outputByteLimit"]
-            .as_u64()
-            .map_or(TERMINAL_OUTPUT_MAX, |l| {
-                (l as usize).min(TERMINAL_OUTPUT_MAX)
-            });
-        let terminal = Arc::new(Terminal {
-            pid: child.process_id(),
-            killer: Mutex::new(child.clone_killer()),
-            output: Mutex::new((vec![], false)),
-            limit,
-            exit: Mutex::new((None, vec![])),
-            _master: Mutex::new(pair.master),
-        });
+    fn spawn_watchers(
+        &self,
+        terminal: &Arc<Terminal>,
+        mut reader: Box<dyn Read + Send>,
+        mut child: Box<dyn portable_pty::Child + Send + Sync>,
+    ) -> Result<(), String> {
         let (out, done, answer) = (terminal.clone(), terminal.clone(), self.out.clone());
         std::thread::Builder::new()
             .name("acp-term-read".into())
@@ -887,6 +1056,86 @@ impl Terminals {
                 }
             })
             .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    fn resolve_cwd(&self, raw: Option<&str>) -> Result<PathBuf, String> {
+        match raw {
+            None => Ok(self
+                .daily_write_allow
+                .as_ref()
+                .and_then(|allow| allow.first().cloned())
+                .unwrap_or_else(|| self.root.clone())),
+            Some(cwd) => {
+                let real = std::fs::canonicalize(cwd).map_err(|_| "cwd not found")?;
+                let allowed = match &self.daily_write_allow {
+                    Some(allow) => allowed_in_daily(allow, &real),
+                    None => real.starts_with(&self.root),
+                };
+                if !allowed {
+                    return Err("cwd outside the session root".into());
+                }
+                Ok(real)
+            }
+        }
+    }
+    fn create(&self, params: &Value) -> Result<Value, String> {
+        if self.home_lock {
+            crate::sandbox::daily::require_daily_seatbelt()?;
+            if self.readonly_policy.is_none() {
+                return Err(crate::sandbox::daily::SEATBELT_UNAVAILABLE_ERR.into());
+            }
+        }
+        let command = params["command"].as_str().ok_or("missing command")?;
+        let cwd = self.resolve_cwd(params["cwd"].as_str())?;
+        if self.list.lock().map_err(|_| "terminals unavailable")?.len() >= TERMINALS_MAX {
+            return Err("too many terminals".into());
+        }
+        let mut cmd = self.build_command(command);
+        cmd.env_clear();
+        for (k, v) in &self.env {
+            cmd.env(k, v);
+        }
+        for e in params["args"].as_array().into_iter().flatten() {
+            cmd.arg(e.as_str().ok_or("args must be strings")?);
+        }
+        for e in params["env"].as_array().into_iter().flatten() {
+            let (Some(name), Some(value)) = (e["name"].as_str(), e["value"].as_str()) else {
+                return Err("env entries need name and value".into());
+            };
+            if self.home_lock && is_stripped_daily_terminal_env(name) {
+                continue;
+            }
+            cmd.env(name, value);
+        }
+        if let Some(tmp) = &self.daily_tmpdir {
+            cmd.env("TMPDIR", tmp);
+        }
+        cmd.cwd(&cwd);
+        let pair = portable_pty::native_pty_system()
+            .openpty(portable_pty::PtySize {
+                rows: 24,
+                cols: 120,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .map_err(|e| e.to_string())?;
+        let child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
+        drop(pair.slave);
+        let reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
+        let limit = params["outputByteLimit"]
+            .as_u64()
+            .map_or(TERMINAL_OUTPUT_MAX, |l| {
+                (l as usize).min(TERMINAL_OUTPUT_MAX)
+            });
+        let terminal = Arc::new(Terminal {
+            pid: child.process_id(),
+            killer: Mutex::new(child.clone_killer()),
+            output: Mutex::new((vec![], false)),
+            limit,
+            exit: Mutex::new((None, vec![])),
+            _master: Mutex::new(pair.master),
+        });
+        self.spawn_watchers(&terminal, reader, child)?;
         let id = crate::store::new_id()?;
         self.list
             .lock()
@@ -1070,6 +1319,7 @@ mod tests {
             let result = write(
                 &root,
                 &[],
+                None,
                 &json!({"path": root.join("notes.txt"), "content": big}),
             );
             assert!(result.is_err(), "the write over the limit fails");
@@ -1106,7 +1356,7 @@ mod tests {
     }
 
     /// A canonical scratch root for one test; the caller removes it.
-    fn scratch(tag: &str) -> PathBuf {
+    pub(super) fn scratch(tag: &str) -> PathBuf {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../.scratch")
             .join(format!("acp-{tag}-{}", std::process::id()));
@@ -1178,6 +1428,7 @@ mod tests {
             let r = write(
                 &root,
                 &[],
+                None,
                 &json!({"path": root.join(name), "content": content}),
             );
             let meta = std::fs::metadata(root.join(name)).unwrap();
@@ -1221,6 +1472,7 @@ mod tests {
             results.push(write(
                 &root,
                 &[],
+                None,
                 &json!({"path": path, "content": "agent"}),
             ));
         }
@@ -1291,6 +1543,7 @@ mod tests {
                 let r = write(
                     root,
                     &[],
+                    None,
                     &json!({"path": root.join(".envrc"), "content": big}),
                 );
                 assert!(r.is_err(), "the write over the limit fails");
@@ -1319,6 +1572,7 @@ mod tests {
                 let r = write(
                     root,
                     &[],
+                    None,
                     &json!({"path": root.join("hook.sh"), "content": big}),
                 );
                 assert!(r.is_err(), "the write over the limit fails");
@@ -1362,13 +1616,18 @@ mod tests {
                 seen.push((
                     path,
                     "read",
-                    read(&root, &denied, &json!({"path": p})).map(|_| ()),
+                    read(&root, &denied, &[], &json!({"path": p})).map(|_| ()),
                 ));
             }
             seen.push((
                 path,
                 "write",
-                write(&root, &denied, &json!({"path": p, "content": "pwned"})),
+                write(
+                    &root,
+                    &denied,
+                    None,
+                    &json!({"path": p, "content": "pwned"}),
+                ),
             ));
         }
         // Denied by its stand-in spelling too: a denied entry given in another case than the disk's.
@@ -1379,6 +1638,7 @@ mod tests {
             read(
                 &root,
                 &upper,
+                &[],
                 &json!({"path": root.join(".claude/settings.json")}),
             )
             .map(|_| ()),
@@ -1389,6 +1649,7 @@ mod tests {
             write(
                 &root,
                 &upper,
+                None,
                 &json!({"path": root.join(".claude/x"), "content": "pwned"}),
             ),
         ));
@@ -1427,12 +1688,12 @@ mod tests {
             seen.push((
                 dir,
                 "write",
-                write(&root, &denied, &json!({"path": p, "content": "ok"})),
+                write(&root, &denied, None, &json!({"path": p, "content": "ok"})),
             ));
             seen.push((
                 dir,
                 "read",
-                read(&root, &denied, &json!({"path": p})).map(|_| ()),
+                read(&root, &denied, &[], &json!({"path": p})).map(|_| ()),
             ));
         }
         let _ = std::fs::remove_dir_all(&root);
@@ -1458,6 +1719,9 @@ mod tests {
                 out,
                 list: Mutex::new(BTreeMap::new()),
                 readonly_policy: None,
+                home_lock: false,
+                daily_write_allow: None,
+                daily_tmpdir: None,
             }),
             prompting: Arc::new(AtomicU64::new(0)),
             setting: Arc::new(AtomicU64::new(0)),
@@ -1466,6 +1730,9 @@ mod tests {
             initialized: true,
             opened: true,
             read_only: false,
+            home_lock: false,
+            daily_read_allow: Vec::new(),
+            daily_write_allow: None,
         };
         let big = "z".repeat(900 * 1024);
         let wide: Vec<Value> = (0..5000)
@@ -1512,6 +1779,53 @@ mod tests {
         assert_eq!(got, small);
     }
 
+    #[test]
+    fn daily_write_allows_workspace_and_grants_and_denies_other_paths() {
+        let base = std::env::temp_dir().join(format!(
+            "nunchiro-acp-daily-{}",
+            crate::store::new_id().unwrap()
+        ));
+        let home = base.join("nunchiro");
+        let workspace = home.join("daily-workspace");
+        let granted = base.join("granted");
+        let other = base.join("other");
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::create_dir_all(&granted).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let allow = vec![
+            std::fs::canonicalize(&workspace).unwrap(),
+            std::fs::canonicalize(&granted).unwrap(),
+        ];
+        assert!(
+            write(
+                &workspace,
+                std::slice::from_ref(&home),
+                Some(&allow),
+                &json!({"path": workspace.join("note.txt"), "content": "ok"}),
+            )
+            .is_ok()
+        );
+        assert!(
+            write(
+                &home,
+                std::slice::from_ref(&home),
+                Some(&allow),
+                &json!({"path": home.join("settings.json"), "content": "nope"}),
+            )
+            .is_err()
+        );
+        assert!(
+            write(
+                &other,
+                &[home],
+                Some(&allow),
+                &json!({"path": other.join("out.txt"), "content": "nope"}),
+            )
+            .is_err()
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// A reader with an open session "s" whose queued events come back on the receiver.
     fn open_reader() -> (Reader, Receiver<Event>) {
         let (out, _outgoing) = mpsc::sync_channel(8);
@@ -1528,6 +1842,9 @@ mod tests {
                 out,
                 list: Mutex::new(BTreeMap::new()),
                 readonly_policy: None,
+                home_lock: false,
+                daily_write_allow: None,
+                daily_tmpdir: None,
             }),
             prompting: Arc::new(AtomicU64::new(0)),
             setting: Arc::new(AtomicU64::new(0)),
@@ -1536,6 +1853,9 @@ mod tests {
             initialized: true,
             opened: true,
             read_only: false,
+            home_lock: false,
+            daily_read_allow: Vec::new(),
+            daily_write_allow: None,
         };
         (reader, events)
     }
@@ -1656,3 +1976,7 @@ mod tests {
         assert_eq!(ask("elicitation/create", elicit), want);
     }
 }
+
+#[cfg(test)]
+#[path = "client_daily_tests.rs"]
+mod daily_tests;

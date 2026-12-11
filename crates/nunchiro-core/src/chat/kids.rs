@@ -242,10 +242,19 @@ pub fn fold_acp(update: &Value, kids: &mut Kids) {
     }
 }
 
+/// Opens a transcript file: in a confined seat's own Codex home (`seat`, `transcript::in_seat`) with no link in any
+/// part of the path, so a folder the seat swaps for a link after a check is never followed; else as before.
+fn open(path: &Path, seat: bool) -> std::io::Result<fs::File> {
+    match seat {
+        true => crate::waiting::transcript::open_transcript(path, true),
+        false => fs::File::open(path),
+    }
+}
+
 /// Calls `each` for every complete JSON record in the last `TAIL` bytes of `path` and returns whether the read began
 /// mid-file (the cut first line is not a record). A record over `RECORD_MAX` is skipped, never parsed.
-fn tail_records(path: &Path, mut each: impl FnMut(Value)) -> std::io::Result<bool> {
-    let mut file = fs::File::open(path)?;
+fn tail_records(path: &Path, seat: bool, mut each: impl FnMut(Value)) -> std::io::Result<bool> {
+    let mut file = open(path, seat)?;
     let len = file.metadata()?.len();
     let start = len.saturating_sub(TAIL);
     file.seek(SeekFrom::Start(start))?;
@@ -281,7 +290,8 @@ pub fn of(meta: &Session, path: Option<&Path>) -> Result<Kids, String> {
     let Some(path) = path else {
         return Ok(kids);
     };
-    match tail_records(path, |record| fold(meta.kind, &record, &mut kids)) {
+    let seat = crate::waiting::transcript::in_seat(meta);
+    match tail_records(path, seat, |record| fold(meta.kind, &record, &mut kids)) {
         Ok(_) => Ok(kids),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(kids),
         Err(e) => Err(e.to_string()),
@@ -335,6 +345,9 @@ pub fn valid_id(id: &str) -> bool {
 thread_local! {
     /// Every rollout `first_line` was asked to open, for the scan-start test.
     static OPENED: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Runs once right after `codex_child` read the parent's tail: a test swaps a folder there, as a seat could.
+    pub(crate) static AFTER_PARENT_TAIL: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
 }
 
 /// A regular file that is not a symlink (a link could point anywhere).
@@ -347,14 +360,14 @@ fn plain_dir(path: &Path) -> bool {
 }
 
 /// The first line of `path`, at most `FIRST_LINE_MAX` bytes; `None` for a longer line or an unreadable file.
-fn first_line(path: &Path) -> Option<Value> {
+fn first_line(path: &Path, seat: bool) -> Option<Value> {
     #[cfg(test)]
     OPENED.with(|o| o.borrow_mut().push(path.to_path_buf()));
     if !plain_file(path) {
         return None;
     }
     let mut text = Vec::new();
-    BufReader::new(fs::File::open(path).ok()?.take(FIRST_LINE_MAX))
+    BufReader::new(open(path, seat).ok()?.take(FIRST_LINE_MAX))
         .read_until(b'\n', &mut text)
         .ok()?;
     if text.last() != Some(&b'\n') && text.len() as u64 >= FIRST_LINE_MAX {
@@ -376,15 +389,16 @@ pub fn child_transcript(
     if !valid_id(kid) {
         return Err("invalid sub-agent id".into());
     }
+    let seat = crate::waiting::transcript::in_seat(meta);
     Ok(match meta.kind {
-        AgentKind::Claude => claude_child(parent, kid),
-        AgentKind::Codex => codex_child(parent, kid),
+        AgentKind::Claude => claude_child(parent, kid, seat),
+        AgentKind::Codex => codex_child(parent, kid, meta.codex_home.as_deref().filter(|_| seat)),
         AgentKind::Acp | AgentKind::Shell => None,
     })
 }
 
 /// `<…>/<session-id>/subagents/agent-<agentId>.jsonl`, found by the `toolUseId` in its `.meta.json` beside it.
-fn claude_child(parent: &Path, kid: &str) -> Option<PathBuf> {
+fn claude_child(parent: &Path, kid: &str, seat: bool) -> Option<PathBuf> {
     let home = parent.parent()?;
     let dir = home.join(parent.file_stem()?).join("subagents");
     if !plain_dir(&dir) {
@@ -408,7 +422,7 @@ fn claude_child(parent: &Path, kid: &str) -> Option<PathBuf> {
         if seen > META_FILES_MAX {
             return None;
         }
-        if small_json(&entry.path()).is_some_and(|m| m["toolUseId"] == kid) {
+        if small_json(&entry.path(), seat).is_some_and(|m| m["toolUseId"] == kid) {
             let child = dir.join(format!("{agent}.jsonl"));
             let real = child.canonicalize().ok()?;
             return (plain_file(&child) && real.starts_with(&dir)).then_some(real);
@@ -418,12 +432,12 @@ fn claude_child(parent: &Path, kid: &str) -> Option<PathBuf> {
 }
 
 /// A whole small JSON file (the meta file is one line of JSON), bounded like a first line.
-fn small_json(path: &Path) -> Option<Value> {
+fn small_json(path: &Path, seat: bool) -> Option<Value> {
     if !plain_file(path) {
         return None;
     }
     let mut text = Vec::new();
-    fs::File::open(path)
+    open(path, seat)
         .ok()?
         .take(FIRST_LINE_MAX)
         .read_to_end(&mut text)
@@ -433,7 +447,8 @@ fn small_json(path: &Path) -> Option<Value> {
 
 /// The parent's `spawn_agent` output for `kid` names the child (`{"task_name":"/root/spec"}`); the child's rollout
 /// says it was spawned by this parent thread under that `agent_path`.
-fn codex_child(parent: &Path, kid: &str) -> Option<PathBuf> {
+/// `seat`: a confined seat's own Codex home, whose `sessions` folder the seat could swap for a link while this runs.
+fn codex_child(parent: &Path, kid: &str, seat: Option<&Path>) -> Option<PathBuf> {
     let name = parent.file_name()?.to_str()?;
     let stem = name.strip_suffix(".jsonl")?;
     let thread = stem.get(stem.len().checked_sub(36)?..)?;
@@ -441,7 +456,7 @@ fn codex_child(parent: &Path, kid: &str) -> Option<PathBuf> {
         return None;
     }
     let mut task = None;
-    let _ = tail_records(parent, |r| {
+    let _ = tail_records(parent, seat.is_some(), |r| {
         let p = &r["payload"];
         if r["type"] == "response_item"
             && p["type"] == "function_call_output"
@@ -455,11 +470,24 @@ fn codex_child(parent: &Path, kid: &str) -> Option<PathBuf> {
         }
     });
     let task = task?;
+    #[cfg(test)]
+    if let Some(hook) = AFTER_PARENT_TAIL.take() {
+        hook();
+    }
     let day = parent.parent()?;
-    let root = day
-        .ancestors()
-        .find(|a| a.file_name().is_some_and(|n| n == "sessions"))?;
-    let root = root.canonicalize().ok()?;
+    let root = match seat {
+        // Never resolved through `sessions`: a link swapped in there would become a path with no link, which the
+        // no-link opens below accept. The seat home itself is the core's (no seat can move it).
+        Some(home) => {
+            let root = home.canonicalize().ok()?.join("sessions");
+            parent.starts_with(&root).then_some(root)?
+        }
+        None => day
+            .ancestors()
+            .find(|a| a.file_name().is_some_and(|n| n == "sessions"))?
+            .canonicalize()
+            .ok()?,
+    };
     // The rollouts of the parent's day and later (a child never predates its parent), oldest first.
     let sorted = |dir: &Path| {
         let mut v: Vec<_> = fs::read_dir(dir)
@@ -507,11 +535,15 @@ fn codex_child(parent: &Path, kid: &str) -> Option<PathBuf> {
                         return None;
                     }
                     let path = dir.join(&n);
-                    let spawn = first_line(&path)
+                    let spawn = first_line(&path, seat.is_some())
                         .map(|f| f["payload"]["source"]["subagent"]["thread_spawn"].clone());
                     if spawn.is_some_and(|s| {
                         s["parent_thread_id"] == thread && s["agent_path"] == task.as_str()
                     }) {
+                        // A seat's path as built, so a link swapped in fails `read_child`'s no-link open.
+                        if seat.is_some() {
+                            return Some(path);
+                        }
                         let real = path.canonicalize().ok()?;
                         return real.starts_with(&root).then_some(real);
                     }
@@ -524,9 +556,13 @@ fn codex_child(parent: &Path, kid: &str) -> Option<PathBuf> {
 
 /// The child's newest events, from the last `TAIL` bytes of its own transcript (Claude's `isSidechain` flag is cleared
 /// on a copy so its messages and tools project as the chat's own). Read only.
-pub fn read_child(kind: AgentKind, file: &Path) -> Result<(Vec<super::Event>, bool), String> {
+pub fn read_child(
+    kind: AgentKind,
+    file: &Path,
+    seat: bool,
+) -> Result<(Vec<super::Event>, bool), String> {
     let mut data: Vec<Value> = vec![];
-    let cut = tail_records(file, |mut record| {
+    let cut = tail_records(file, seat, |mut record| {
         if kind == AgentKind::Claude
             && let Some(o) = record.as_object_mut()
         {
@@ -706,7 +742,7 @@ mod tests {
         fs::write(&older, child("00000000-0000-4000-8000-000000000001")).unwrap();
         fs::write(&later, child("00000000-0000-4000-8000-000000000002")).unwrap();
         OPENED.with(|o| o.borrow_mut().clear());
-        let found = codex_child(&parent, "c1").expect("the later child");
+        let found = codex_child(&parent, "c1", None).expect("the later child");
         assert_eq!(found, later.canonicalize().unwrap());
         let opened = OPENED.with(|o| o.borrow().clone());
         assert!(

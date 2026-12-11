@@ -952,6 +952,7 @@ fn serve(
                         let (registry, stopping, home) =
                             (registry.clone(), stopping.clone(), home.to_path_buf());
                         let (id, request) = (frame.id, frame.request);
+                        let device = crate::queue::view::Device::of(role);
                         start_jobs.spawn(id, move || {
                             let frame: Frame = serde_json::from_value(
                                 serde_json::json!({"id": id, "request": request}),
@@ -966,6 +967,7 @@ fn serve(
                                 &home,
                                 None,
                                 &mut stamp,
+                                &device,
                             );
                             serde_json::from_value::<Response>(v["response"].clone())
                                 .map_err(|e| e.to_string())?
@@ -1350,6 +1352,7 @@ fn serve(
                                 home,
                                 window.as_ref(),
                                 &mut layout_stamp,
+                                &crate::queue::view::Device::of(role),
                             );
                             echo::tag_request(
                                 req_ref.as_ref(),
@@ -1543,7 +1546,7 @@ fn serve(
                 registry
                     .lock()
                     .map_err(|_| "session registry unavailable")?
-                    .snapshot()
+                    .snapshot(&crate::queue::view::Device::of(role))
             } else {
                 Err(String::new()) // unchanged: nothing to send
             };
@@ -1551,21 +1554,31 @@ fn serve(
             if role.is_none()
                 && let Ok(reply) = &mut snapshot
             {
-                let _ = crate::machines::snapshot(registry, home, "", true, reply, stopping);
+                let _ = crate::machines::snapshot(
+                    registry,
+                    home,
+                    "",
+                    Some(&crate::queue::view::Device::of(role)),
+                    reply,
+                    stopping,
+                );
             }
             if let Ok(Reply::Snapshot {
                 mut sessions,
                 board_decisions,
                 owner_decisions,
+                mut asks,
                 keep_awake_held,
                 ..
             }) = snapshot
             {
-                question_due = hide_held_questions(&mut sessions);
+                // The snapshot was built for this connection's device (`Sessions::snapshot`).
+                question_due = hide_held_questions(&mut sessions, &mut asks);
                 let event = snapshot_event(
                     &sessions,
                     &board_decisions,
                     &owner_decisions,
+                    &asks,
                     keep_awake_held,
                 )?;
                 if event != last_snapshot {
@@ -1585,6 +1598,7 @@ fn snapshot_event(
     sessions: &[crate::api::Session],
     board_decisions: &[crate::board::Decision],
     owner_decisions: &[crate::queue::Decision],
+    asks: &[crate::queue::view::AskView],
     keep_awake_held: bool,
 ) -> Result<String, String> {
     #[derive(serde::Serialize)]
@@ -1597,6 +1611,9 @@ fn snapshot_event(
         // v1a-23: likewise the items sessions asked the owner to answer.
         #[serde(skip_serializing_if = "<[_]>::is_empty")]
         owner_decisions: &'a [crate::queue::Decision],
+        // Every ask's projection for this connection's device (`queue::view`).
+        #[serde(skip_serializing_if = "<[_]>::is_empty")]
+        asks: &'a [crate::queue::view::AskView],
         // Menu bar keep-awake hold; omitted when false to keep payloads backward-compatible.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         keep_awake_held: bool,
@@ -1606,6 +1623,7 @@ fn snapshot_event(
         sessions,
         board_decisions,
         owner_decisions,
+        asks,
         keep_awake_held,
     })
     .map_err(|e| e.to_string())
@@ -1855,7 +1873,11 @@ fn open_subagent(
     if let Some((meta, path)) = parent
         && let Some(file) = crate::chat::kids::child_transcript(meta, path, kid)?
     {
-        let (events, truncated) = crate::chat::kids::read_child(meta.kind, &file)?;
+        let (events, truncated) = crate::chat::kids::read_child(
+            meta.kind,
+            &file,
+            crate::waiting::transcript::in_seat(meta),
+        )?;
         return Ok(Opened {
             source: Source::Child,
             events,

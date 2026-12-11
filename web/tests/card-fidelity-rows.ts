@@ -74,7 +74,6 @@ export const ROWS: Record<string, Row> = {
 
   codex_reset: { later: 'an agent writes the reason' },
   merge: { later: 'an agent writes the title and the lessons' },
-  role: { later: 'an agent writes the role and the why' },
   stall: { later: "the title and the error are a task's and a run's words" },
   loop: { later: 'an agent writes the row and the why' },
   session_close: { later: 'an agent writes the label and the why' },
@@ -91,7 +90,7 @@ export const ROWS: Record<string, Row> = {
   design: { later: 'an agent writes the question and the options' },
   goal_end: { later: 'the goal is text a lead wrote' },
 };
-export const LATER_MAX = 9; // may only fall
+export const LATER_MAX = 8; // may only fall
 /** The skill diff card, raised by the project lead's seat. */
 export const SKILL_DIFF: Raised = { seat: 'Main', args: (v, alpha) => ['skill', 'propose', 'fid-notes', '--file', path.join(written(alpha, 'skill', { 'SKILL.md': skillFile(v) }), 'SKILL.md')], applied: ['hunks', '0'] };
 /** The install card, staged by the user's command from a folder whose bot.toml holds the job. */
@@ -99,13 +98,7 @@ export const INSTALL: Raised = { seat: 'Main', args: (v, alpha) => ['bot', 'inst
 
 /** "<kind>/<input>" to the causes the case fails for, each a part of its broken line ("F1:", "no card"). A case listed
  *  here must fail for each listed cause and for no other one, so a cause that is fixed, or a new one, is reported. */
-export const GAPS: Record<string, string[]> = {
-  // The window has no card for a task question yet; the strip offers only Not now. The core also keeps the hidden tag
-  // characters of a question's text (F1).
-  'item_ask/hidden': ['no card', 'F1:'],
-  'item_ask/break': ['no card'],
-  'item_ask/long': ['no card'],
-};
+export const GAPS: Record<string, string[]> = {};
 
 // Numbered words, so a cut anywhere is seen. 50 words and the full stop are 250 characters.
 export const numbered = (from: number, count: number) => `${Array.from({ length: count }, (_, i) => `w${String(from + i).padStart(3, '0')}`).join(' ')}.`;

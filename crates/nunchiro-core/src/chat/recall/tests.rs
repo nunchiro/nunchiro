@@ -1,4 +1,5 @@
 use super::*;
+use std::fs::OpenOptions;
 
 fn home() -> PathBuf {
     let home = std::env::temp_dir().join(format!("nunchiro-recall-{}", store::new_id().unwrap()));
@@ -24,6 +25,7 @@ fn source(home: &Path, id: &str, body: &str) -> Source {
         kind: AgentKind::Claude,
         label: "Acme invoices".into(),
         path,
+        seat: false,
     }
 }
 fn append(s: &Source, body: &str) {
@@ -445,4 +447,45 @@ fn a_forget_whose_prune_fails_after_its_hashes_are_saved_prunes_on_the_rerun() {
     )
     .unwrap();
     assert_eq!(find(&home, "lunch").unwrap().1, 0);
+}
+
+/// The index's sources carry the seat flag from the session itself, so a confined seat's transcript is read with no
+/// link in any part of the path (a source built with the flag off would read through a folder the seat swapped).
+#[test]
+fn a_seat_session_is_indexed_as_a_seat() {
+    let home = home();
+    let seat = home.join("codex-seats/seat-1");
+    let day = seat.join("sessions/2026/12/10");
+    fs::create_dir_all(&day).unwrap();
+    let id = "019a0000-0000-7000-8000-00000000000e";
+    let first = serde_json::json!({"type": "session_meta", "payload": {"id": id, "cwd": home}});
+    fs::write(
+        day.join(format!("rollout-x-{id}.jsonl")),
+        format!("{first}\n"),
+    )
+    .unwrap();
+    let version = crate::chat::TESTED_VERSIONS
+        .iter()
+        .find(|(k, _)| *k == AgentKind::Codex)
+        .unwrap()
+        .1;
+    let mut row: crate::api::Session = serde_json::from_value(serde_json::json!({
+        "id": "seat-1", "kind": AgentKind::Codex, "project": home, "cwd": home, "label": "Home",
+        "state": crate::api::SessionState::Running, "agent_session_id": id, "agent_version": version,
+        "untested": false, "pid": null, "home_lock": true,
+    }))
+    .unwrap();
+    row.codex_home = Some(seat);
+    let plan = Plan {
+        on: true,
+        generation: 0,
+        rows: vec![row],
+    };
+    let sources = plan.sources();
+    assert_eq!(sources.len(), 1, "the seat's transcript was not found");
+    assert!(
+        sources[0].seat,
+        "a seat's transcript is indexed as the owner's"
+    );
+    fs::remove_dir_all(&home).unwrap();
 }

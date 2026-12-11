@@ -19,7 +19,7 @@ impl Sessions {
         }
         let mut entries: BTreeMap<String, Entry> = rows
             .into_iter()
-            .map(|meta| (meta.id.clone(), loaded_entry(meta)))
+            .map(|meta| (meta.id.clone(), loaded_entry(home, meta)))
             .collect();
         for entry in entries.values_mut() {
             crate::delivery::validate(&entry.meta.send_log)?;
@@ -160,6 +160,12 @@ impl Sessions {
             crate::scrollback::sweep(home, open_row);
             crate::scrollback_edit::sweep(home, open_row); // v1a-38b
             sweep_rowless(home, |id| entries.contains_key(id)); // V2-6d
+            crate::sandbox::daily::sweep_daily_profiles(home, &kept);
+            crate::sandbox::daily::sweep_seat_codex_homes(home, |key| {
+                entries
+                    .values()
+                    .any(|e| e.meta.id == key || e.meta.artifacts.as_deref() == Some(key))
+            });
         }
         // v1b-38 (V1A-40 review): most recently active rows first, under one total.
         let mut open: Vec<&Entry> = entries
@@ -639,8 +645,32 @@ fn load_settings_and_detect_install(
     Ok((settings, existing))
 }
 
-pub(super) fn loaded_entry(meta: Session) -> Entry {
+pub(super) fn loaded_entry(home: &Path, mut meta: Session) -> Entry {
     let read_only = meta.read_only; // R2-MF-2: a reattached or resumed run stays read-only
+    let daily_sandbox = (meta.home_lock && matches!(meta.kind, AgentKind::Codex | AgentKind::Acp))
+        .then(|| {
+            let granted = super::launch::load_granted_folders(
+                home,
+                std::slice::from_ref(&meta.id),
+                &meta.folders,
+            );
+            let mut spec = crate::sandbox::DailyLock::for_home(
+                home,
+                meta.kind,
+                meta.acp_agent.as_deref(),
+                meta.config_dir.as_deref(),
+                granted,
+            );
+            spec.read_only = read_only;
+            if meta.kind == AgentKind::Codex {
+                let key = meta.artifacts.as_deref().unwrap_or(&meta.id);
+                spec.codex_home = crate::sandbox::daily::seat_codex_home(home, key);
+            }
+            spec
+        });
+    meta.codex_home = daily_sandbox
+        .as_ref()
+        .and_then(|spec| spec.codex_home.clone());
     Entry {
         meta,
         pty: None,
@@ -660,6 +690,7 @@ pub(super) fn loaded_entry(meta: Session) -> Entry {
         read_only,
         checkout_key: None,
         readonly_sandbox: None,
+        daily_sandbox,
         launch: None,              // from its live record below
         permission: vec![],        // ticket 362
         bypass_disabled: false,    // read at the first pick (`set_mode`)

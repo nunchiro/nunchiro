@@ -923,13 +923,12 @@ fn connection(
         // only decides it and keeps its Ack. The board is read after the registry guard is released; `on_hook`
         // re-takes the registry only for the history write. A Stop's v1b-02 plan is taken under the guard first and
         // its durable append still precedes the reply.
-        let nudge =
-            nudge
-                .filter(|_| reply.is_ok())
-                .and_then(|(me, event)| match sessions.snapshot() {
-                    Ok(Reply::Snapshot { sessions: list, .. }) => Some((list, me, event)),
-                    _ => None,
-                });
+        let nudge = nudge.filter(|_| reply.is_ok()).and_then(|(me, event)| {
+            match sessions.snapshot(&crate::queue::view::Device::MAC) {
+                Ok(Reply::Snapshot { sessions: list, .. }) => Some((list, me, event)),
+                _ => None,
+            }
+        });
         if let Some((list, me, event)) = nudge {
             let plan = match &chat_stop {
                 Some((id, payload)) => sessions.chat_stop_plan(id, payload)?,
@@ -989,9 +988,16 @@ fn connection(
         }
         let mut reply = reply?;
         if owner && aggregate {
-            crate::machines::snapshot(registry, home, &env.token, true, &mut reply, stopping)?;
+            crate::machines::snapshot(
+                registry,
+                home,
+                &env.token,
+                Some(&crate::queue::view::Device::MAC),
+                &mut reply,
+                stopping,
+            )?;
         } else if caller.is_some() && listed {
-            crate::machines::snapshot(registry, home, &env.token, false, &mut reply, stopping)?;
+            crate::machines::snapshot(registry, home, &env.token, None, &mut reply, stopping)?;
         }
         Ok(reply)
     })();

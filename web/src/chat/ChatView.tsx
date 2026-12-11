@@ -36,6 +36,7 @@ import { freshSeats } from '../lead/lead';
 import { FirstChat } from '../bots/FirstChat';
 import { TurnoverCard, TurnoverLine } from '../lead/Turnover';
 import { DesignFirst } from '../projectnotes/DesignFirst';
+import { ReplyAsks } from '../ask/ReplyAsk';
 
 interface State {
   generation: number | null;
@@ -469,6 +470,8 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, t }: { t: 
       {main && !readOnly && <TurnoverCard t={t} session={session} shown={shown} />}
       {/* Project notes: design first's line and the coordinator's open question (projectnotes/DesignFirst.tsx). */}
       {main && !readOnly && <DesignFirst t={t} session={session} />}
+      {/* A question the core asks the owner in this conversation (an item question): option chips and own words. */}
+      {main && !readOnly && <ReplyAsks t={t} session={session} boot={boot} />}
       {/* Always present, so a screen reader hears the row that appears in it (a live region added with its text is often skipped). */}
       <div className="wlive" role="status">
         {working && !emptyChat && <Working key={session.attention.working_since ?? 0} t={t} since={session.attention.working_since} />}

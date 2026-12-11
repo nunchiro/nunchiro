@@ -15,8 +15,14 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+pub mod daily;
 pub mod proxy;
 pub mod readonly;
+pub use daily::{
+    DAILY_WORKSPACE_DIR, DailyLock, SEAT_KEEP, daily_lock_policy, daily_seatbelt_available,
+    daily_workspace, is_stripped_dev_env, require_daily_seatbelt, strip_dev_env,
+    strip_dev_env_builder, strip_dev_env_map, wrap_daily_argv, wrap_daily_command,
+};
 pub use readonly::{
     ReadOnlyCheckout, SEATBELT_FEATURE, readonly_checkout_policy, seatbelt_available,
     seatbelt_enabled, wrap_readonly_argv, wrap_readonly_command,

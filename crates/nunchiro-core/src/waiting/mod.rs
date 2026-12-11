@@ -265,7 +265,13 @@ impl TranscriptJob {
             .clone()
             .or_else(|| transcript::locate(&self.session));
         let result = match &path {
-            Some(path) => transcript::read_batch(path, &self.key, self.offset, self.discarding),
+            Some(path) => transcript::read_session_batch(
+                &self.session,
+                path,
+                &self.key,
+                self.offset,
+                self.discarding,
+            ),
             None => Ok(None),
         };
         (path, result)

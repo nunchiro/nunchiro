@@ -41,6 +41,7 @@ export const GROUPS: Record<string, string[]> = {
     'message not found in this room', 'ask not found in this room', 'send not found', 'send is not queued', 'worktree not managed or outside grants', 'worktree not managed',
     "plugin {} has no panel, command or check {}", "plugin {} has no setting {}", "plugin {} has no command {}", "no run of {} to read", "no plugin {}", // plugins.rs: a plugin or part that left since the window read the list
     "no trigger {}", "install card is no longer waiting", // schedule/triggers.rs: Pause on a trigger's card after the trigger was removed
+    'this question is no longer open', // ledger/item_ops.rs: an item question answered after its task asked another
   ],
   'err.h.fileBad': [
     '{}: not a regular file', 'the outward hook could not be written', // events.rs: a journal day file; sessions/spawn.rs: Codex's hooks file has no hook list
@@ -124,7 +125,7 @@ export const GROUPS: Record<string, string[]> = {
     '{} names no page; add page = "<page id>" to its widget.toml and approve it again', '{} is a plugin panel, and a plugin panel has no page', // widgets/web.rs: the web widget bridge's data
     '{} runs read-only under Seatbelt, kept by no earlier start of this core: resume it from the session to switch', // sessions/claude_modes.rs: a model switch of a reattached read-only seat (O2-08 MF-4)
     'this worktree has no setup script to approve', 'setup scripts are off for this project', 'not a worktree Nunchiro made', // ticket 259
-    "the chief of staff's seat is not handed off in v1", "Home seats are Claude in v1 (the chief of staff's lock is for Claude seats)", // ticket 1002 (Home chief of staff, Outbox), worktree sharing; nightly 11-21
+    "the chief of staff's seat is not handed off in v1", // ticket 1002 (Home chief of staff, Outbox), worktree sharing; nightly 11-21
     "ultracode is Claude's only", "fast mode is Claude's only", "only Claude and Codex restart", "this session keeps the settings it started with", // sessions/claude_modes.rs (fast mode, ultracode, restart); nightly 11-21
     'your own prompt does not wait for you', 'only a message with words can be attached', 'only one line of words goes back into the box', // sessions/deliver.rs knock, sessions/home.rs ⌘Z put back
     "only a plugin part has a trial run", // approval/mod.rs: Trial run

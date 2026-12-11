@@ -494,7 +494,7 @@ fn an_owner_card_says_what_its_seat_read_outside() {
         note: None,
     };
     core.queue.ask_owner(&seat.id, lease).unwrap();
-    let read = |core: &Sessions| match core.snapshot() {
+    let read = |core: &Sessions| match core.snapshot(&crate::queue::view::Device::MAC) {
         Ok(Reply::Snapshot {
             owner_decisions, ..
         }) => owner_decisions[0].after_reading,

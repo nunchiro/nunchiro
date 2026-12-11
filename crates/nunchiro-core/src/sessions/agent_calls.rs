@@ -1133,6 +1133,7 @@ impl Sessions {
                 problem: None, // v2-5b: the core's own problems are the owner's
                 board_decisions: vec![], // v1b-18: board decisions are the owner's
                 owner_decisions: vec![], // v1a-23: so are the waiting owner items
+                asks: vec![],  // and every ask's projection
             });
         }
         self.handle(request)

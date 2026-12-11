@@ -9029,7 +9029,8 @@ fn snapshot_lists_sessions_in_start_order() {
     assert_eq!(listed(&mut core, Request::List), started);
     // Stored with the queue: another core on the same home lists the same order.
     let again = Sessions::open(&home).unwrap();
-    let Ok(Reply::Snapshot { sessions, .. }) = again.snapshot() else {
+    let Ok(Reply::Snapshot { sessions, .. }) = again.snapshot(&crate::queue::view::Device::MAC)
+    else {
         panic!("snapshot");
     };
     let ids: Vec<String> = sessions.into_iter().map(|s| s.id).collect();
@@ -11102,6 +11103,7 @@ mod copy_tests; // a turn copies no history (send log, replayed hook ids)
 mod deliver_contract_tests; // L6-2 delivery safety contract: receipt veto, Enter-again gates, uncertain states
 mod gap_tests; // the gap rule
 mod home_lock_tests;
+mod home_seat_codex_tests; // a confined Codex Home seat: its start check, permission and own Codex home
 mod home_tests; // text left in the terminal comes home
 mod idle_tests; // work the core skips while idle
 mod internal_launch_tests; // every internal launch: its mode, no MCP server

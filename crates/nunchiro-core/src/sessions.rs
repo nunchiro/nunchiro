@@ -75,7 +75,6 @@ pub(crate) use {
 use {
     close::*, codex_config::*, persist::*, program::*, refresh::*, screen::*, send::*, settings::*,
 };
-
 #[derive(Clone, Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 struct Settings {
@@ -169,6 +168,7 @@ struct Entry {
     checkout_key: Option<crate::ledger::CheckoutKey>,
     /// MF-4: the read-only Seatbelt spec this run started under, so a model switch restarts it under the same one.
     readonly_sandbox: Option<crate::sandbox::ReadOnlyCheckout>,
+    daily_sandbox: Option<crate::sandbox::DailyLock>,
     /// W35 round 5: what this run was started with, a resume's own too (none with `--env`), for a fast restart; kept
     /// in `store::Live`, never on the row.
     launch: Option<Vec<String>>,
@@ -786,10 +786,11 @@ impl Sessions {
             Request::MemoryWaitList | Request::MemoryWaitGo { .. } | Request::MemoryWaitCancel { .. } => {
                 Err("the starts waiting for memory are the owner's".into())
             }
-            Request::List | Request::Snapshot => self.snapshot(),
+            // The owner socket is the owner's Mac (the local CLI); a window connection reads its own (`http::answer`).
+            Request::List | Request::Snapshot => self.snapshot(&queue::view::Device::MAC),
             // V2.5-30: the owner outside every session has no children of its own.
             Request::AgentList { mine: true } => Err("agent list --mine runs inside a session".into()),
-            Request::AgentList { mine: false } => self.snapshot(),
+            Request::AgentList { mine: false } => self.snapshot(&queue::view::Device::MAC),
             // Ticket 571: outside every session the sender is the person.
             request @ (Request::RoomSend { .. }
             | Request::RoomReply { .. }

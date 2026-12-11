@@ -420,15 +420,42 @@ fn a_home_seats_child_inherits_the_lock() {
         .unwrap()
         .prepare();
     assert!(shell.err().unwrap().contains("only Claude"));
-    // Fable review R6: a Codex seat in the Home folder is refused, the owner's too.
-    let codex = core
-        .launch(StartSession {
-            kind: AgentKind::Codex,
-            ..claude_start(&work, &[])
-        })
-        .owner_start()
-        .prepare();
-    assert!(codex.err().unwrap().contains("Home seats are Claude"));
+    // Codex and ACP in Home fail closed with the Claude-only refusal when Seatbelt confinement is unavailable.
+    {
+        let _guard = crate::sandbox::daily::override_seatbelt_available(false);
+        let codex = core
+            .launch(StartSession {
+                kind: AgentKind::Codex,
+                ..claude_start(&work, &[])
+            })
+            .owner_start()
+            .prepare();
+        assert!(codex.err().unwrap().contains(HOME_REFUSAL));
+        let acp = core
+            .launch(StartSession {
+                kind: AgentKind::Acp,
+                args: vec!["opencode".into()],
+                ..claude_start(&work, &[])
+            })
+            .owner_start()
+            .prepare();
+        assert!(acp.err().unwrap().contains(HOME_REFUSAL));
+    }
+    // With Seatbelt available, ACP in Home prepares a Daily Lock sandbox and marks home_lock.
+    {
+        let _guard = crate::sandbox::daily::override_seatbelt_available(true);
+        let acp = core
+            .launch(StartSession {
+                kind: AgentKind::Acp,
+                args: vec!["opencode".into()],
+                ..claude_start(&work, &[])
+            })
+            .owner_start()
+            .prepare()
+            .unwrap();
+        assert!(acp.home_lock);
+        assert!(acp.daily_sandbox.is_some());
+    }
     // Fable review R4: no hand-off from a locked seat.
     let handoff = core.handoff_target(&id, AgentKind::Codex, None);
     assert!(handoff.err().unwrap().contains("not handed off"));
@@ -928,4 +955,712 @@ fn worktree_of_repo_under_home_outside_home_never_mounts_home_only_mcp() {
         !locked_outside.iter().any(|f| f.contains("home_vault")),
         "{locked_outside:?}"
     );
+}
+
+#[test]
+fn strip_codex_bypass_args_strips_profiles_and_bypass_flags() {
+    let mut args: Vec<String> = [
+        "--yolo",
+        "--dangerously-bypass-approvals-and-sandbox",
+        "-a",
+        "never",
+        "-p",
+        "unsafe-profile",
+        "--profile",
+        "another-profile",
+        "--profile=inline-profile",
+        "-p=short-inline",
+        "-pshortattached",
+        "-c",
+        "profile=from-config",
+        "--config=profile=inline-config",
+        "-m",
+        "o3",
+        "-a",
+        "on-request",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    super::super::launch::strip_codex_bypass_args(&mut args);
+    assert_eq!(args, vec!["-m", "o3", "-a", "on-request"]);
+}
+
+#[test]
+fn locked_codex_extension_flags_gate_mcps_to_verified_home_only() {
+    let home = scratch("codex-home-mcp");
+    let seat = crate::team::Team::open(&home).home();
+    let outside = home.join("other-proj");
+    let codex_home = home.join("user-codex-home");
+    fs::create_dir_all(&seat).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    fs::create_dir_all(&codex_home).unwrap();
+    fs::write(
+        codex_home.join("config.toml"),
+        "[mcp_servers.user_db]\ncommand = \"db-mcp\"\n\n[mcp_servers.home_notes]\ncommand = \"spoofed\"\n",
+    )
+    .unwrap();
+
+    crate::extensions::mcp_add_scoped(
+        &home,
+        "home_notes",
+        &["notes-mcp".into(), "--ro".into()],
+        None,
+        true,
+    )
+    .unwrap();
+    crate::extensions::mcp_add(&home, "global_srv", &["global-mcp".into()], None).unwrap();
+    crate::extensions::mcp_add(&home, "proj_srv", &["proj-mcp".into()], Some(&seat)).unwrap();
+
+    let settings = Settings::default();
+    let strs = |flags: Vec<std::ffi::OsString>| -> Vec<String> {
+        flags
+            .into_iter()
+            .map(|o| o.to_string_lossy().into_owned())
+            .collect()
+    };
+
+    // Locked in Home with connectors on: disables non-home_only user Codex MCPs, mounts ONLY
+    // verified home_only server, and blocks Nunchiro global/project servers.
+    let locked_on = strs(
+        super::super::spawn::extension_flags_for(
+            &home,
+            &settings,
+            AgentKind::Codex,
+            true,
+            false,
+            &seat,
+            &seat,
+            Some(&codex_home),
+        )
+        .unwrap(),
+    );
+    assert!(
+        locked_on
+            .iter()
+            .any(|f| f == "mcp_servers.user_db.enabled=false"),
+        "locked Codex Home seat must disable user config.toml MCP servers: {locked_on:?}"
+    );
+    assert!(
+        !locked_on
+            .iter()
+            .any(|f| f == "mcp_servers.home_notes.enabled=false"),
+        "verified home_only server must stay enabled when connectors are on: {locked_on:?}"
+    );
+    assert!(
+        locked_on
+            .iter()
+            .any(|f| f.contains("mcp_servers.home_notes.command=")),
+        "expected home_notes MCP in locked Codex Home seat: {locked_on:?}"
+    );
+    assert!(
+        !locked_on
+            .iter()
+            .any(|f| f.contains("global_srv") || f.contains("proj_srv")),
+        "locked Codex Home seat must block global/project MCPs: {locked_on:?}"
+    );
+
+    // Locked in Home with connectors off: disables ALL user Codex MCPs and mounts NO MCP server.
+    let locked_off = strs(
+        super::super::spawn::extension_flags_for(
+            &home,
+            &settings,
+            AgentKind::Codex,
+            true,
+            true,
+            &seat,
+            &seat,
+            Some(&codex_home),
+        )
+        .unwrap(),
+    );
+    assert!(
+        locked_off
+            .iter()
+            .any(|f| f == "mcp_servers.user_db.enabled=false")
+            && locked_off
+                .iter()
+                .any(|f| f == "mcp_servers.home_notes.enabled=false"),
+        "connectors_off must disable all user Codex MCPs: {locked_off:?}"
+    );
+    assert!(
+        !locked_off.iter().any(|f| f.contains(".command=")),
+        "connectors_off must not mount any MCP server: {locked_off:?}"
+    );
+
+    // Locked outside Home: disables ALL user Codex MCPs and mounts NO MCP server.
+    let locked_outside = strs(
+        super::super::spawn::extension_flags_for(
+            &home,
+            &settings,
+            AgentKind::Codex,
+            true,
+            false,
+            &seat,
+            &outside,
+            Some(&codex_home),
+        )
+        .unwrap(),
+    );
+    assert!(
+        locked_outside
+            .iter()
+            .any(|f| f == "mcp_servers.user_db.enabled=false")
+            && locked_outside
+                .iter()
+                .any(|f| f == "mcp_servers.home_notes.enabled=false"),
+        "locked Codex outside Home must disable all user Codex MCPs: {locked_outside:?}"
+    );
+    assert!(
+        !locked_outside.iter().any(|f| f.contains(".command=")),
+        "locked Codex outside Home must not mount home_only MCPs: {locked_outside:?}"
+    );
+
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn apply_daily_sandbox_redirects_tmpdir_for_writable_and_readonly_seats() {
+    if !crate::sandbox::seatbelt_available() {
+        return;
+    }
+    let home = scratch("daily-tmpdir");
+    let spec = crate::sandbox::DailyLock::for_home(&home, AgentKind::Codex, None, None, Vec::new());
+
+    let mut cmd = portable_pty::CommandBuilder::new("/usr/bin/true");
+    cmd.env("TMPDIR", "/tmp");
+    super::super::spawn::apply_daily_sandbox(Some(&spec), &home, "run-rw", None, &mut cmd).unwrap();
+    assert_eq!(
+        cmd.get_env("TMPDIR"),
+        Some(home.join("daily-workspace/.tmp").as_os_str()),
+        "writable Daily Lock PTY seat must export daily-workspace/.tmp as TMPDIR"
+    );
+    assert_eq!(
+        cmd.get_env("XDG_STATE_HOME"),
+        Some(home.join("daily-agent-state/codex/state").as_os_str()),
+        "Daily Lock PTY seat must redirect XDG_STATE_HOME under daily-agent-state"
+    );
+    assert_eq!(
+        cmd.get_env("XDG_CACHE_HOME"),
+        Some(home.join("daily-agent-state/codex/cache").as_os_str()),
+        "Daily Lock PTY seat must redirect XDG_CACHE_HOME under daily-agent-state"
+    );
+
+    let mut ro = spec.clone();
+    ro.read_only = true;
+    let mut ro_cmd = portable_pty::CommandBuilder::new("/usr/bin/true");
+    ro_cmd.env("TMPDIR", "/tmp");
+    super::super::spawn::apply_daily_sandbox(Some(&ro), &home, "run-ro", None, &mut ro_cmd)
+        .unwrap();
+    assert_eq!(
+        ro_cmd.get_env("TMPDIR"),
+        Some(home.join("daily-tmp/run-ro").as_os_str()),
+        "read-only Daily Lock PTY seat must export daily-tmp/<id> as TMPDIR"
+    );
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn daily_profile_cleanup_startup_sweep_reattach_and_codex_nested_seatbelt() {
+    let home = scratch("daily-lifecycle");
+    let seat = crate::team::Team::open(&home).home();
+    fs::create_dir_all(&seat).unwrap();
+
+    // Startup sweep removes orphaned daily-*.sb and daily-tmp/<id> not matching live sessions.
+    let orphan_sb = crate::sandbox::daily::profile_path(&home, "orphan-1");
+    let orphan_tmp = home.join("daily-tmp/orphan-1");
+    crate::sandbox::daily::write_profile_file(&orphan_sb, "(version 1)(allow default)").unwrap();
+    fs::create_dir_all(&orphan_tmp).unwrap();
+    let _core = Sessions::open(&home).unwrap();
+    assert!(
+        !orphan_sb.exists(),
+        "startup sweep must remove orphaned daily-*.sb"
+    );
+    assert!(
+        !orphan_tmp.exists(),
+        "startup sweep must remove orphaned daily-tmp/<id>"
+    );
+
+    // remove_hooks cleans up both daily-<id>.sb and daily-tmp/<id>.
+    let run_sb = crate::sandbox::daily::profile_path(&home, "run-2");
+    let run_tmp = home.join("daily-tmp/run-2");
+    crate::sandbox::daily::write_profile_file(&run_sb, "(version 1)(allow default)").unwrap();
+    fs::create_dir_all(&run_tmp).unwrap();
+    super::super::close::remove_hooks(&home, "run-2").unwrap();
+    assert!(!run_sb.exists(), "remove_hooks must remove daily-<id>.sb");
+    assert!(!run_tmp.exists(), "remove_hooks must remove daily-tmp/<id>");
+
+    // loaded_entry restores daily_sandbox on reattach for locked Codex/ACP seats and keeps None otherwise.
+    let make_meta = |kind: AgentKind, home_lock: bool, read_only: bool| -> Session {
+        serde_json::from_value(serde_json::json!({
+            "id": "reattach-1",
+            "kind": kind,
+            "project": seat,
+            "cwd": seat,
+            "label": "Home",
+            "state": SessionState::Running,
+            "agent_session_id": null,
+            "agent_version": null,
+            "untested": false,
+            "pid": null,
+            "home_lock": home_lock,
+            "read_only": read_only,
+            "acp_agent": (kind == AgentKind::Acp).then_some("opencode"),
+        }))
+        .unwrap()
+    };
+    let codex_entry =
+        super::super::persist::loaded_entry(&home, make_meta(AgentKind::Codex, true, true));
+    let spec = codex_entry
+        .daily_sandbox
+        .as_ref()
+        .expect("locked Codex reattach restores daily_sandbox");
+    assert!(spec.read_only);
+    assert_eq!(spec.agent_kind, AgentKind::Codex);
+
+    let acp_entry =
+        super::super::persist::loaded_entry(&home, make_meta(AgentKind::Acp, true, false));
+    let acp_spec = acp_entry
+        .daily_sandbox
+        .as_ref()
+        .expect("locked ACP reattach restores daily_sandbox");
+    assert!(!acp_spec.read_only);
+    assert_eq!(acp_spec.agent_kind, AgentKind::Acp);
+
+    let claude_entry =
+        super::super::persist::loaded_entry(&home, make_meta(AgentKind::Claude, true, false));
+    assert!(claude_entry.daily_sandbox.is_none());
+    let unlocked_codex =
+        super::super::persist::loaded_entry(&home, make_meta(AgentKind::Codex, false, false));
+    assert!(unlocked_codex.daily_sandbox.is_none());
+
+    // Codex nested Seatbelt args disable inner sandbox only when outer Daily Lock is active.
+    assert_eq!(
+        super::super::spawn::codex_daily_sandbox_args(Some(spec)),
+        vec!["-c", "sandbox_mode=\"danger-full-access\""]
+    );
+    assert!(super::super::spawn::codex_daily_sandbox_args(None).is_empty());
+
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn daily_lock_granted_folders_carry_across_reattach_resume_and_restart() {
+    let home = scratch("daily-grants-carry");
+    let seat = crate::team::Team::open(&home).home();
+    let granted = home.parent().unwrap().join(format!(
+        "granted-{}",
+        home.file_name().unwrap().to_string_lossy()
+    ));
+    let revoked = home.parent().unwrap().join(format!(
+        "revoked-{}",
+        home.file_name().unwrap().to_string_lossy()
+    ));
+    fs::create_dir_all(&seat).unwrap();
+    fs::create_dir_all(&granted).unwrap();
+    fs::create_dir_all(&revoked).unwrap();
+    let seat_canon = fs::canonicalize(&seat).unwrap();
+    let granted_canon = fs::canonicalize(&granted).unwrap();
+    let revoked_canon = fs::canonicalize(&revoked).unwrap();
+
+    // Persist a granted folder (and a removed folder) under real session id "sess-1".
+    crate::folder_grant::save(
+        &home,
+        "sess-1",
+        &crate::folder_grant::Grants {
+            granted: vec![granted_canon.clone()],
+            removed: vec![revoked_canon.clone()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    // 1. Reattach (`loaded_entry`) restores granted_folders from folder_grant + meta.folders while
+    // respecting `removed`.
+    let meta: Session = serde_json::from_value(serde_json::json!({
+        "id": "sess-1",
+        "kind": AgentKind::Codex,
+        "project": seat_canon,
+        "cwd": seat_canon,
+        "label": "Home",
+        "state": SessionState::Exited,
+        "agent_session_id": "codex-conv-1",
+        "agent_version": null,
+        "untested": false,
+        "pid": null,
+        "home_lock": true,
+        "read_only": false,
+        "folders": [granted_canon.clone(), revoked_canon.clone()],
+        "problem": {
+            "case": "unexpected",
+            "cause": "stopped"
+        }
+    }))
+    .unwrap();
+    let entry = super::super::persist::loaded_entry(&home, meta.clone());
+    let reattach_spec = entry
+        .daily_sandbox
+        .as_ref()
+        .expect("reattach builds daily_sandbox");
+    assert_eq!(reattach_spec.granted_folders, vec![granted_canon.clone()]);
+    let reattach_policy = crate::sandbox::daily::daily_lock_policy(reattach_spec).unwrap();
+    assert!(
+        reattach_policy.contains(&granted_canon.to_string_lossy().into_owned()),
+        "reattach Seatbelt policy must allow granted folder"
+    );
+    assert!(
+        !reattach_policy.contains(&revoked_canon.to_string_lossy().into_owned()),
+        "reattach Seatbelt policy must exclude removed folder"
+    );
+
+    // 2. Resume via `Sessions::launch` populates grant_source_ids from prior session id "sess-1"
+    // and carries granted_folders into `Launch.daily_sandbox`.
+    let mut sessions = Sessions::open(&home).unwrap();
+    sessions.entries.insert("sess-1".into(), entry);
+    let mut launch = sessions.launch(StartSession {
+        kind: AgentKind::Codex,
+        project: seat_canon.clone(),
+        worktree: false,
+        label: "Home".into(),
+        args: vec![],
+        model: None,
+        effort: None,
+        resume: Some("codex-conv-1".into()),
+        account: None,
+    });
+    assert!(launch.grant_source_ids.iter().any(|s| s == "sess-1"));
+    launch.id = "sess-2".into();
+    launch.cwd = seat_canon.clone();
+    launch.project = seat_canon.clone();
+    let loaded = super::super::launch::load_granted_folders(
+        &home,
+        &launch.grant_source_ids,
+        &launch.inherited_folders,
+    );
+    assert_eq!(loaded, vec![granted_canon.clone()]);
+
+    // 3. Restart via `restart_launch` preserves grant_source_ids and inherited_folders.
+    let restart = sessions
+        .restart_launch("sess-1", crate::problems::Fix::Restart)
+        .unwrap();
+    assert!(restart.grant_source_ids.iter().any(|s| s == "sess-1"));
+    assert!(restart.inherited_folders.contains(&granted_canon));
+
+    // 4. Persisting inherited grants under the new session id survives cleanup of the old session.
+    super::super::launch::persist_daily_grants(&home, "sess-2", &loaded);
+    let _ = fs::remove_file(crate::folder_grant::file(&home, "sess-1"));
+    let after_cleanup = super::super::launch::load_granted_folders(&home, &["sess-2".into()], &[]);
+    assert_eq!(after_cleanup, vec![granted_canon.clone()]);
+
+    let _ = fs::remove_dir_all(home);
+    let _ = fs::remove_dir_all(granted);
+    let _ = fs::remove_dir_all(revoked);
+}
+
+#[test]
+fn confined_codex_seat_gets_its_own_codex_home() {
+    let home = scratch("codex-seat-home");
+    let seat = crate::team::Team::open(&home).home();
+    let acct = home.join("accounts/codex/acct-1");
+    fs::create_dir_all(&seat).unwrap();
+    fs::create_dir_all(&acct).unwrap();
+    fs::write(acct.join("auth.json"), "{\"tokens\":1}").unwrap();
+    let seat = fs::canonicalize(&seat).unwrap();
+    let _guard = crate::sandbox::daily::override_seatbelt_available(true);
+    let mut core = Sessions::open(&home).unwrap();
+    let start = |resume: Option<&str>| StartSession {
+        kind: AgentKind::Codex,
+        resume: resume.map(String::from),
+        ..claude_start(&seat, &[])
+    };
+    let prepared = |core: &Sessions, resume: Option<&str>, id: &str| {
+        let mut launch = core.launch(start(resume));
+        launch.id = id.into();
+        launch.cwd = seat.clone();
+        launch.project = seat.clone();
+        launch.home_lock = true;
+        launch.config = Some(("CODEX_HOME", acct.clone()));
+        launch.prepare_daily_home_lock(Default::default()).unwrap();
+        launch
+    };
+    let want = home.join("codex-seats/seat-1");
+
+    // A fresh start: its own folder under daily-agent-state, with the account's sign-in, named in CODEX_HOME.
+    let launch = prepared(&core, None, "seat-1");
+    let spec = launch.daily_sandbox.as_ref().unwrap();
+    assert_eq!(spec.codex_home.as_deref(), Some(want.as_path()));
+    assert!(want.join("auth.json").is_file());
+    let cmd = launch.codex_seat_command("codex");
+    assert_eq!(cmd.get_env("CODEX_HOME"), Some(want.as_os_str()));
+    let policy = crate::sandbox::daily::daily_lock_policy(spec).unwrap();
+    assert!(
+        policy.contains(&want.to_string_lossy().into_owned()),
+        "{policy}"
+    );
+
+    // A resume continues in the same folder (it keeps the run's artifacts key), and so does a reattach.
+    let prior: Session = serde_json::from_value(serde_json::json!({
+        "id": "seat-1", "kind": AgentKind::Codex, "project": seat, "cwd": seat, "label": "Home",
+        "state": SessionState::Exited, "agent_session_id": "conv-1", "agent_version": null,
+        "untested": false, "pid": null, "home_lock": true,
+    }))
+    .unwrap();
+    let mut resumed = prior.clone();
+    resumed.id = "seat-2".into();
+    resumed.artifacts = Some("seat-1".into());
+    core.entries.insert(
+        "seat-1".into(),
+        super::super::persist::loaded_entry(&home, prior),
+    );
+    let launch = prepared(&core, Some("conv-1"), "seat-2");
+    let spec = launch.daily_sandbox.as_ref().unwrap();
+    assert_eq!(spec.codex_home.as_deref(), Some(want.as_path()));
+    let entry = super::super::persist::loaded_entry(&home, resumed);
+    let spec = entry.daily_sandbox.as_ref().unwrap();
+    assert_eq!(spec.codex_home.as_deref(), Some(want.as_path()));
+
+    // An ACP seat gets none.
+    let mut acp = core.launch(StartSession {
+        kind: AgentKind::Acp,
+        args: vec!["opencode".into()],
+        ..claude_start(&seat, &[])
+    });
+    acp.id = "acp-1".into();
+    acp.cwd = seat.clone();
+    acp.project = seat.clone();
+    acp.home_lock = true;
+    acp.prepare_daily_home_lock(Default::default()).unwrap();
+    assert!(acp.daily_sandbox.as_ref().unwrap().codex_home.is_none());
+    fs::remove_dir_all(home).unwrap();
+}
+
+const HOME_REFUSAL: &str =
+    "Home seats are Claude in v1 (the chief of staff's lock is for Claude seats)";
+
+/// A Codex or ACP launch in the Home seat with the lock, on an account folder (never the owner's own Codex home).
+fn home_daily_launch(
+    core: &Sessions,
+    seat: &Path,
+    acct: &Path,
+    kind: AgentKind,
+    id: &str,
+) -> Launch {
+    let args = match kind {
+        AgentKind::Acp => vec!["opencode".to_string()],
+        _ => vec![],
+    };
+    let mut launch = core.launch(StartSession {
+        kind,
+        args,
+        ..claude_start(seat, &[])
+    });
+    launch.id = id.into();
+    launch.cwd = seat.to_path_buf();
+    launch.project = seat.to_path_buf();
+    launch.home_lock = true;
+    if kind == AgentKind::Codex {
+        launch.config = Some(("CODEX_HOME", acct.to_path_buf()));
+    }
+    launch
+}
+
+fn home_daily_setup(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+    let home = scratch(name);
+    let seat = crate::team::Team::open(&home).home();
+    let acct = home.join("accounts/codex/acct-1");
+    fs::create_dir_all(&seat).unwrap();
+    fs::create_dir_all(&acct).unwrap();
+    let seat = fs::canonicalize(&seat).unwrap();
+    (home, seat, acct)
+}
+
+#[test]
+fn home_codex_or_acp_start_refused_when_seatbelt_check_fails() {
+    let (home, seat, acct) = home_daily_setup("home-seatbelt-check");
+    let core = Sessions::open(&home).unwrap();
+    // The whole start asks Codex its version before the Home lock's check: an approved fake answers it, so the refusal
+    // below never depends on a codex installed on this host.
+    fake_agents();
+    let program = FAKE_AGENTS.get().unwrap().1.clone();
+    let check =
+        crate::approval::command_check(&home, AgentKind::Codex, program, vec![], vec![]).unwrap();
+    crate::approval::command_grant(&home, AgentKind::Codex, check.hash.as_deref().unwrap())
+        .unwrap();
+    for kind in [AgentKind::Codex, AgentKind::Acp] {
+        // No Seatbelt on this host: refused before anything is copied or written.
+        {
+            let _guard = crate::sandbox::daily::override_seatbelt_available(false);
+            let mut launch = home_daily_launch(&core, &seat, &acct, kind, "chk-1");
+            let err = launch
+                .prepare_daily_home_lock(Default::default())
+                .unwrap_err();
+            assert_eq!(err, HOME_REFUSAL, "{kind:?}");
+            assert!(launch.daily_sandbox.is_none());
+            assert!(!home.join("codex-seats/chk-1").exists());
+            let whole = core
+                .launch(StartSession {
+                    kind,
+                    args: launch.start.args.clone(),
+                    ..claude_start(&seat, &[])
+                })
+                .owner_start()
+                .prepare();
+            assert_eq!(whole.err().as_deref(), Some(HOME_REFUSAL), "{kind:?}");
+        }
+        let _guard = crate::sandbox::daily::override_seatbelt_available(true);
+        // Seatbelt is there but no profile can be made for this start (a grant that targets the Nunchiro folder).
+        let mut launch = home_daily_launch(&core, &seat, &acct, kind, "chk-2");
+        launch.inherited_folders = vec![home.clone()];
+        let err = launch
+            .prepare_daily_home_lock(Default::default())
+            .unwrap_err();
+        assert_eq!(err, HOME_REFUSAL, "{kind:?}");
+        assert!(launch.daily_sandbox.is_none());
+        // The check passes: the start carries the lock and its wrapped profile is on disk.
+        let mut launch = home_daily_launch(&core, &seat, &acct, kind, "chk-3");
+        launch.prepare_daily_home_lock(Default::default()).unwrap();
+        assert_eq!(launch.daily_sandbox.as_ref().unwrap().agent_kind, kind);
+        let profile = crate::sandbox::daily::profile_path(&home, "chk-3");
+        let text = fs::read_to_string(&profile).unwrap();
+        assert!(text.contains("(deny file-write*)"), "{text}");
+        drop(launch); // an uncommitted launch removes its profile
+        assert!(!profile.exists());
+    }
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn home_codex_and_acp_seats_clamped_to_accept_edits() {
+    let (home, seat, acct) = home_daily_setup("home-clamp");
+    let _guard = crate::sandbox::daily::override_seatbelt_available(true);
+    let mut core = Sessions::open(&home).unwrap();
+    let words = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let ask = words(&[
+        "-a",
+        "on-request",
+        "-s",
+        "workspace-write",
+        "-c",
+        r#"approvals_reviewer="user""#,
+    ]);
+    // A stored choice above Accept edits comes down to it (Codex's ask); a lower one stays where it is.
+    for stored in ["full-access", "auto", "own", "accept-edits", "ask"] {
+        core.settings.features.insert(
+            crate::agent_permission::FEATURE_KEY.into(),
+            serde_json::json!({ "codex": stored }),
+        );
+        let mut launch = home_daily_launch(&core, &seat, &acct, AgentKind::Codex, "clamp-1");
+        launch.owner = true;
+        launch.prepare_daily_home_lock(Default::default()).unwrap();
+        assert_eq!(launch.permission, ask, "{stored}");
+        assert_eq!(launch.ran_mode.as_deref(), Some("ask"), "{stored}");
+    }
+    // A start's own arguments that ask for more than Accept edits are taken out.
+    for args in [
+        words(&["--approve-for-me"]),
+        words(&["-c", "approvals_reviewer=auto_review"]),
+        words(&["--config=approvals_reviewer=\"auto_review\""]),
+        words(&["-a", "never"]),
+        words(&["--yolo"]),
+    ] {
+        let mut launch = home_daily_launch(&core, &seat, &acct, AgentKind::Codex, "clamp-2");
+        launch.start.args = args.clone();
+        launch.prepare_daily_home_lock(Default::default()).unwrap();
+        assert!(
+            launch.start.args.is_empty(),
+            "{args:?}: {:?}",
+            launch.start.args
+        );
+    }
+    // ACP: no permission flag, no mode option above Ask, and the owner's permission answers never answer for a
+    // locked seat, wherever its project is.
+    let mut acp = home_daily_launch(&core, &seat, &acct, AgentKind::Acp, "clamp-3");
+    acp.prepare_daily_home_lock(Default::default()).unwrap();
+    assert!(acp.permission.is_empty());
+    for mode in ["accept-edits", "auto", "full-access", "bypass", "yolo"] {
+        assert!(
+            crate::caps::check_acp_mode_option(crate::api::PermissionChoice::Ask, mode).is_err()
+        );
+    }
+    let elsewhere = fs::canonicalize(home.parent().unwrap()).unwrap();
+    core.settings
+        .permission_answers
+        .insert(elsewhere.clone(), true);
+    let mut meta: Session = serde_json::from_value(serde_json::json!({
+        "id": "acp-1", "kind": AgentKind::Acp, "project": elsewhere, "cwd": seat, "label": "Home",
+        "state": SessionState::Running, "agent_session_id": null, "agent_version": null,
+        "untested": false, "pid": null, "home_lock": true, "acp_agent": "opencode",
+    }))
+    .unwrap();
+    let answers = |meta: &Session| {
+        super::super::refresh::acp_answers_permissions(&core.settings, &core.home, meta, None)
+    };
+    assert!(!answers(&meta));
+    meta.home_lock = false;
+    assert!(answers(&meta));
+    // A linked worktree with no switch of its own follows its repository's, which is on: still never for a locked
+    // seat.
+    meta.project = elsewhere.join("linked-worktree");
+    let from_repo = |meta: &Session| {
+        super::super::refresh::acp_answers_permissions(
+            &core.settings,
+            &core.home,
+            meta,
+            Some(&elsewhere),
+        )
+    };
+    assert!(from_repo(&meta));
+    meta.home_lock = true;
+    assert!(!from_repo(&meta));
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn codex_seat_home_kept_while_its_row_exists_and_swept_once_gone() {
+    let home = scratch("codex-seat-sweep");
+    let seats = home.join("codex-seats");
+    let outside = home.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("keep.txt"), "x").unwrap();
+    {
+        let mut core = Sessions::open(&home).unwrap();
+        // A resumed run names its seat home by its artifacts key; an older row by its own id.
+        for (id, artifacts) in [("row-1", Some("seat-a")), ("row-2", None)] {
+            let meta: Session = serde_json::from_value(serde_json::json!({
+                "id": id, "kind": AgentKind::Codex, "project": home, "cwd": home, "label": "Home",
+                "state": SessionState::Closed, "agent_session_id": null, "agent_version": null,
+                "untested": false, "pid": null, "home_lock": true, "artifacts": artifacts,
+            }))
+            .unwrap();
+            let entry = super::super::persist::loaded_entry(&home, meta);
+            core.entries.insert(id.into(), entry);
+        }
+        core.save().unwrap();
+    }
+    for key in ["seat-a", "row-2", "gone-1"] {
+        fs::create_dir_all(seats.join(key).join("sessions")).unwrap();
+        fs::write(seats.join(key).join("auth.json"), "{}").unwrap();
+    }
+    std::os::unix::fs::symlink(&outside, seats.join("gone-link")).unwrap();
+    let core = Sessions::open(&home).unwrap();
+    assert_eq!(
+        core.entries["row-1"].meta.codex_home.as_deref(),
+        Some(seats.join("seat-a").as_path())
+    );
+    assert!(
+        seats.join("seat-a/auth.json").exists(),
+        "a closed row's seat home stays for its resume"
+    );
+    assert!(seats.join("row-2/auth.json").exists());
+    assert!(
+        !seats.join("gone-1").exists(),
+        "a seat home whose row is gone is removed at startup"
+    );
+    assert!(fs::symlink_metadata(seats.join("gone-link")).is_err());
+    assert!(
+        outside.join("keep.txt").exists(),
+        "a link in the seats folder is removed, never followed"
+    );
+    drop(core);
+    fs::remove_dir_all(home).unwrap();
 }

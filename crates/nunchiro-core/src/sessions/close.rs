@@ -345,6 +345,7 @@ impl Sessions {
                 if let Err(error) = self.queue.close(&entry.meta.id, false) {
                     eprintln!("queue stop persistence: {error}");
                 }
+                crate::sandbox::daily::remove_daily_profile(&self.home, &entry.meta.id);
             }
         }
         // V2-1b: unattached holders too, and then every holder still listening in this data folder (socket scan),
@@ -365,6 +366,7 @@ impl Sessions {
             if let Err(error) = self.queue.close(&entry.meta.id, false) {
                 eprintln!("queue stop persistence: {error}");
             }
+            crate::sandbox::daily::remove_daily_profile(&self.home, &entry.meta.id);
         }
         for socket in crate::holder::sockets(&self.home) {
             if known.contains(&socket) {
@@ -673,5 +675,6 @@ pub(super) fn remove_hooks(home: &Path, id: &str) -> Result<(), String> {
             Err(e) => return Err(e.to_string()),
         }
     }
+    crate::sandbox::daily::remove_daily_profile(home, id);
     Ok(())
 }

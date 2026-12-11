@@ -1531,3 +1531,63 @@ fn browser_face_uses_authenticated_ws_and_refuses_http_route() {
         .unwrap();
     assert_eq!(reply(&mut b, 12)["Err"], "not allowed from the browser");
 }
+
+#[test]
+fn a_paired_browser_reads_only_its_own_projection() {
+    let c = core("asks");
+    let addr = c.enable();
+    let token = c.pair(addr, "the owner's phone");
+    c.registry
+        .lock()
+        .unwrap()
+        .queue
+        .ask_owner(
+            "s1",
+            crate::queue::OwnerAsk::Outward {
+                tool: "mcp__mail__send".into(),
+                args: serde_json::json!({"to": ["a@example.com"]}),
+                source: None,
+                new_domains: vec![],
+                from: "Chief".into(),
+                hash: "h-exact".into(),
+                yes_at: None,
+                lines: vec![],
+                effect: None,
+            },
+        )
+        .unwrap();
+    let mut b = browser_ws(addr, &token).unwrap();
+    b.send(tungstenite::Message::Text(
+        r#"{"id":1,"request":{"op":"snapshot"}}"#.into(),
+    ))
+    .unwrap();
+    // Both the reply to its own request and the pushed event: never a raw owner item, never the exact call.
+    let (mut replied, mut pushed) = (None, None);
+    // Each read waits at most the socket's 5 s read timeout (`ws`).
+    while replied.is_none() || pushed.is_none() {
+        if let tungstenite::Message::Text(t) = b.read().unwrap() {
+            let v: serde_json::Value = serde_json::from_str(&t).unwrap();
+            if v["id"] == 1 {
+                replied = Some(v["response"]["Ok"].clone());
+            } else if v["event"] == "snapshot" && v["asks"].is_array() {
+                pushed = Some(v);
+            }
+        }
+    }
+    for snapshot in [replied.unwrap(), pushed.unwrap()] {
+        let wire = snapshot.to_string();
+        assert!(
+            snapshot["owner_decisions"]
+                .as_array()
+                .is_none_or(|o| o.is_empty()),
+            "{wire}"
+        );
+        assert_eq!(
+            snapshot["asks"][0]["actions"],
+            serde_json::json!([{"type": "handle_on_mac"}])
+        );
+        for exact in ["h-exact", "mcp__mail__send", "\"args\""] {
+            assert!(!wire.contains(exact), "{exact}: {wire}");
+        }
+    }
+}

@@ -33,19 +33,23 @@ thread_local! {
 pub(crate) fn no_mcp_args(kind: AgentKind, config_dir: Option<&Path>) -> Vec<String> {
     match kind {
         AgentKind::Claude => vec!["--strict-mcp-config".into()],
-        AgentKind::Codex => {
-            #[cfg(test)]
-            let home = CODEX_HOME_IN_TEST.with_borrow(Clone::clone);
-            #[cfg(not(test))]
-            let home = None;
-            let home = home.or_else(|| crate::accounts::config_home(kind, config_dir));
-            codex_servers(home.as_deref())
-                .into_iter()
-                .flat_map(|name| ["-c".into(), format!("mcp_servers.{name}.enabled=false")])
-                .collect()
-        }
+        AgentKind::Codex => codex_user_mcp_names(config_dir)
+            .into_iter()
+            .flat_map(|name| ["-c".into(), format!("mcp_servers.{name}.enabled=false")])
+            .collect(),
         AgentKind::Shell | AgentKind::Acp => vec![],
     }
+}
+
+/// Returns MCP server names declared in the Codex `config.toml` that this seat reads
+/// (`config_dir` if set, else `$CODEX_HOME` or `~/.codex`).
+pub(crate) fn codex_user_mcp_names(config_dir: Option<&Path>) -> Vec<String> {
+    #[cfg(test)]
+    let home = CODEX_HOME_IN_TEST.with_borrow(Clone::clone);
+    #[cfg(not(test))]
+    let home = None;
+    let home = home.or_else(|| crate::accounts::config_home(AgentKind::Codex, config_dir));
+    codex_servers(home.as_deref())
 }
 
 /// An internal Codex start that states no permission (a seat the core staffs) asks as Claude's manual does: the Ask
@@ -60,10 +64,14 @@ fn codex_servers(home: Option<&Path>) -> Vec<String> {
     let Some(file) = home.map(|home| home.join("config.toml")) else {
         return vec![];
     };
-    let text = fs::metadata(&file)
+    // The opened file itself is checked (`open_checked`): a seat may swap a FIFO in at any time. A seat's own Codex home
+    // is the seat's to write, so a link there is never followed; the owner's config may be one.
+    let open = match crate::sandbox::daily::is_seat_codex_home(&file) {
+        true => crate::store::open_regular,
+        false => crate::store::open_regular_following,
+    };
+    let text = open(&file)
         .ok()
-        .filter(|meta| meta.is_file() && meta.len() <= SETTINGS_MAX)
-        .and_then(|_| crate::store::open_regular_following(&file).ok())
         .and_then(|f| crate::store::read_capped(f, SETTINGS_MAX).ok())
         .and_then(|bytes| String::from_utf8(bytes).ok());
     let Some(config) = text.and_then(|t| toml::from_str::<toml::Value>(&t).ok()) else {
@@ -354,7 +362,7 @@ pub(crate) fn capped_choice(access: MachineAccess, stored: PermissionChoice) -> 
 /// way. Attached short forms (`-anever`, `-sdanger-full-access`), a profile (it may carry its own policy) and a config
 /// override that names a permission key at all, whatever its value: past the cap, `on-request` is no safer a value to
 /// let through than `never`.
-fn codex_capped_stated(user: &[String]) -> bool {
+pub(crate) fn codex_capped_stated(user: &[String]) -> bool {
     let attached = |a: &str, short: &str| a.len() > 2 && a.starts_with(short);
     codex_stated(user)
         || [
@@ -380,6 +388,63 @@ fn codex_capped_stated(user: &[String]) -> bool {
                         .is_some_and(names_permission_key)
             }
         })
+}
+/// A Home Codex seat's permission, whoever starts it: Codex's ask (`codex_args` for Ask and Accept edits). The reviewer
+/// is set by a quoted value, so a copied `config.toml` that picks an automatic reviewer never decides.
+pub(crate) fn home_codex_args() -> Vec<String> {
+    [
+        "-a",
+        "on-request",
+        "-s",
+        "workspace-write",
+        "-c",
+        r#"approvals_reviewer="user""#,
+    ]
+    .map(String::from)
+    .to_vec()
+}
+/// Takes out every argument `codex_capped_stated` reads as stating a permission, with the value of a flag that takes
+/// one, so a Home Codex seat's own permission (`home_codex_args`) is the only one. A `-c` override is read as Codex
+/// reads it (`names_codex_key`: dotted, quoted or escaped keys, inline tables), failing closed.
+pub(crate) fn strip_codex_stated(args: &mut Vec<String>) {
+    let with_value = [
+        "-a",
+        "--ask-for-approval",
+        "-s",
+        "--sandbox",
+        "-p",
+        "--profile",
+    ];
+    let mut out = Vec::with_capacity(args.len());
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        let next = args.get(i + 1);
+        let skip = if matches!(a, "-c" | "--config") {
+            match next {
+                Some(kv) if names_permission_key(kv) => 2,
+                Some(kv) => {
+                    out.extend([args[i].clone(), kv.clone()]);
+                    i += 2;
+                    continue;
+                }
+                None => 1,
+            }
+        } else if with_value.contains(&a) {
+            2
+        } else if codex_capped_stated(std::slice::from_ref(&args[i])) {
+            1
+        } else {
+            0
+        };
+        if skip == 0 {
+            out.push(args[i].clone());
+            i += 1;
+        } else {
+            i += skip;
+        }
+    }
+    *args = out;
 }
 /// Config keys that set approvals, the sandbox or its reach, or pick a profile that may set them.
 pub(crate) const CODEX_PERMISSION_KEYS: [&str; 8] = [

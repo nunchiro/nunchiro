@@ -647,12 +647,18 @@ pub(super) fn close_queue(queue: &mut Queue, id: &str, failed: bool) {
             )
     };
     crate::browser::step::end(queue.home(), id);
+    let gone: Vec<queue::Decision> = queue
+        .owner_items()
+        .into_iter()
+        .filter(|i| seat_only(i))
+        .collect();
     if let Err(error) = queue
         .close(id, failed)
         .and_then(|()| queue.answer_owner(seat_only))
     {
         eprintln!("queue close persistence: {error}");
     }
+    crate::browser::step::drop_shots(queue, &gone);
 }
 pub(super) fn remove_hooks(home: &Path, id: &str) -> Result<(), String> {
     for path in [

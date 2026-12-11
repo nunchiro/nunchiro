@@ -36,6 +36,8 @@ pub const FIELDS_MAX: usize = 20;
 pub const SHOT_MAX: usize = 512 * 1024;
 const NOTE_MAX: usize = 200;
 const TEXT_MAX: usize = 200;
+/// The longest page address a card or link carries.
+const URL_MAX: usize = 1000;
 /// The folder of the Step cards' pictures, by their SHA-256.
 const SHOTS: &str = "browser-steps";
 
@@ -43,6 +45,9 @@ const SHOTS: &str = "browser-steps";
 pub const STEP_STALE: &str = "step_stale";
 pub const PAY_NO_YES: &str =
     "a payment has no yes in Nunchiro: pay by hand on the page, then close this card";
+/// A No with words on a Step, Lease or pay card: its words would reach no one, so it is refused, not dropped.
+pub const STEP_NO_TEXT: &str =
+    "this card's No takes no words: press its No, then tell the bot in its chat";
 pub const LEASE_UNBOUND: &str = "lease_not_needed: this seat's browser has no bound profile, so it acts without a lease; a commit still asks the owner";
 
 /// One plain field the app read on the page: its label and value as shown.
@@ -97,16 +102,32 @@ fn with_book<T>(home: &Path, f: impl FnOnce(&mut Book) -> T) -> T {
     f(&mut b)
 }
 
-/// A verb that changes the page (a commit among them); reading, scrolling and moving between pages are not.
+/// A verb that changes the page (a commit among them); reading, scrolling and moving between pages are not, but going
+/// to an address with a query is: a GET can confirm an action.
 pub fn acts(verb: &Verb) -> bool {
+    match verb {
+        Verb::Click { .. } | Verb::Fill { .. } | Verb::Select { .. } | Verb::Press { .. } => true,
+        Verb::Open { url } | Verb::Goto { url } => url.contains('?'),
+        _ => false,
+    }
+}
+
+/// A verb whose answer carries page content (each act answers with the page after it): its seat has read the web.
+pub(crate) fn reads(verb: &Verb) -> bool {
+    !matches!(verb, Verb::Lease { .. } | Verb::Handoff { .. })
+}
+
+/// A verb that leaves the page the owner saw.
+fn moves(verb: &Verb) -> bool {
     matches!(
         verb,
-        Verb::Click { .. } | Verb::Fill { .. } | Verb::Select { .. } | Verb::Press { .. }
+        Verb::Open { .. } | Verb::Goto { .. } | Verb::Tab { .. }
     )
 }
 
 /// What the core adds to `space`'s `verb` now: the state hash of the owner's yes to this exact verb (spent here, so
-/// it runs once), and the host of the lease in force (an acting verb spends one of its actions).
+/// it runs once), and the host of the lease in force. Any other acting or moving verb of the space voids its yes. A
+/// lease action is used only once the verb ran (`spend`).
 pub(crate) fn grant(
     home: &Path,
     space: &str,
@@ -121,16 +142,29 @@ pub(crate) fn grant(
             .iter()
             .position(|y| y.space == space && y.verb == *verb)
             .map(|at| b.yes.remove(at).state);
+        if acts(verb) || moves(verb) {
+            b.yes.retain(|y| y.space != space);
+        }
         let lease = b
             .leases
-            .iter_mut()
+            .iter()
             .find(|l| l.space == space && acts(verb))
-            .map(|l| {
-                l.left -= 1;
-                l.host.clone()
-            });
+            .map(|l| l.host.clone());
         (witness, lease)
     })
+}
+
+/// A non-commit acting `verb` of `space` ran: its lease has one action fewer. A commit that raised a card, a refusal
+/// and a hand-off use none.
+pub(crate) fn spend(home: &Path, space: &str, verb: &Verb) {
+    if !acts(verb) {
+        return;
+    }
+    with_book(home, |b| {
+        if let Some(l) = b.leases.iter_mut().find(|l| l.space == space) {
+            l.left = l.left.saturating_sub(1);
+        }
+    });
 }
 
 fn approve(home: &Path, space: &str, verb: &Verb, state: &str, now: u64) {
@@ -208,9 +242,14 @@ fn on_hosts(host: &str, hosts: &[String]) -> bool {
     })
 }
 
-/// The hand-off link: the page's `https` address with no query, fragment or user part, and only when its host is on
-/// the bound profile's list. Anything else gives no link (the owner still has the page on the Mac).
+/// The hand-off link: the page's `https` address with no query, fragment, user part or control character, at most
+/// `URL_MAX` long, and only when its host is on the bound profile's list. Anything else gives no link (the owner still
+/// has the page on the Mac).
 pub fn pay_link(url: &str, profile: Option<&ProfileRef>) -> Option<String> {
+    let url: String = url
+        .chars()
+        .filter(|c| !c.is_control() && !crate::board::rights::hidden(*c))
+        .collect();
     let rest = url.strip_prefix("https://")?;
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let host = &rest[..end];
@@ -221,7 +260,8 @@ pub fn pay_link(url: &str, profile: Option<&ProfileRef>) -> Option<String> {
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-')
         && on_hosts(host, hosts);
-    ok.then(|| format!("https://{host}{}", if path.is_empty() { "/" } else { path }))
+    let link = format!("https://{host}{}", if path.is_empty() { "/" } else { path });
+    (ok && link.len() <= URL_MAX).then_some(link)
 }
 
 fn host_of(url: &str) -> String {
@@ -258,6 +298,57 @@ pub fn shot_b64(home: &Path, sha: &str) -> Result<String, String> {
     let png = crate::store::read_regular(&home.join(SHOTS).join(format!("{sha}.png")))
         .map_err(|_| "no such picture")?;
     Ok(crate::images::encode(&png))
+}
+
+/// The picture a Step card shows.
+fn shot_of(d: &crate::queue::Decision) -> Option<&str> {
+    match &d.owner {
+        Some(OwnerAsk::Step { shot, .. }) => Some(shot),
+        _ => None,
+    }
+}
+
+/// The pictures the queue's cards still show.
+fn shown(queue: &crate::queue::Queue) -> std::collections::HashSet<String> {
+    queue
+        .owner_items()
+        .iter()
+        .filter_map(shot_of)
+        .map(String::from)
+        .collect()
+}
+
+/// The cards in `gone` left (answered, expired, their seat closed): each picture no other card shows is deleted.
+pub(crate) fn drop_shots(queue: &crate::queue::Queue, gone: &[crate::queue::Decision]) {
+    let kept = shown(queue);
+    for sha in gone.iter().filter_map(shot_of) {
+        if !kept.contains(sha) && sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+            let _ = std::fs::remove_file(queue.home().join(SHOTS).join(format!("{sha}.png")));
+        }
+    }
+}
+
+/// At core start: every picture no card shows is deleted (a card replaced by a newer one left its picture).
+pub(crate) fn prune_shots(queue: &crate::queue::Queue) {
+    let kept = shown(queue);
+    let Ok(dir) = std::fs::read_dir(queue.home().join(SHOTS)) else {
+        return;
+    };
+    for entry in dir.flatten() {
+        let name = entry.file_name();
+        let sha = name.to_str().and_then(|n| n.strip_suffix(".png"));
+        if sha.is_some_and(|sha| !kept.contains(sha)) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Whether `session` waits on its own Step, Lease or pay card: the owner's answer wakes it, so it is no stall.
+pub(crate) fn waiting(queue: &crate::queue::Queue, session: &str) -> bool {
+    queue
+        .owner_items()
+        .iter()
+        .any(|i| i.session_id == session && i.owner.as_ref().and_then(space_of).is_some())
 }
 
 /// The card the app's answer asks for: a Step for `{"step": ...}`, a pay hand-off for `{"pay": ...}`; `None` for any
@@ -303,7 +394,7 @@ pub(crate) fn card_of(
         verb: verb.clone(),
         label: s(&w["label"]),
         fields,
-        url: line(w["url"].as_str().unwrap_or_default(), 1000),
+        url: line(w["url"].as_str().unwrap_or_default(), URL_MAX),
         shot: keep_shot(home, w["png"].as_str().unwrap_or_default())?,
         state,
         note: note(said),
@@ -390,6 +481,7 @@ pub(crate) fn answer_card(
     };
     let yes = match answer {
         Answer::AllowOnce => true,
+        Answer::DenyWith { text } if !text.trim().is_empty() => return Err(STEP_NO_TEXT.into()),
         Answer::Deny | Answer::DenyWith { .. } => false,
         _ => return Err("this card takes allow_once or deny".into()),
     };
@@ -428,6 +520,7 @@ pub(crate) fn answer_card(
     };
     let space = space_of(ask).unwrap_or_default().to_string();
     sessions.queue.answer_owner(|i| i.id == id)?;
+    drop_shots(&sessions.queue, std::slice::from_ref(&item));
     if let Err(e) = sessions.memory_line(&space, said) {
         eprintln!("browser step: the seat did not hear the answer: {e}");
     }
@@ -442,6 +535,7 @@ pub(crate) fn expire_cards(sessions: &mut crate::sessions::Sessions, now: u64) {
         Ok(gone) => gone,
         Err(e) => return eprintln!("browser step: expired cards not dropped: {e}"),
     };
+    drop_shots(&sessions.queue, &gone);
     for item in gone {
         let Some(ask) = item.owner.as_ref() else {
             continue;

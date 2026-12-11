@@ -509,3 +509,69 @@ fn an_owner_card_says_what_its_seat_read_outside() {
         "only the snapshot's copy"
     );
 }
+
+/// A seat whose Step, Lease or pay card waits for the owner waits: the stall watch neither nudges nor replaces it, and
+/// auto-close leaves it (and so its card) alone until the owner answers.
+#[test]
+fn a_seat_with_a_step_card_waits_for_the_owner() {
+    let (mut core, _launches, [seat, other, ..]) = family("card-waits");
+    assert!(!core.seat_facts(&seat.id).waits);
+    let lease = crate::queue::OwnerAsk::Lease {
+        space: seat.id.clone(),
+        host: "example.com".into(),
+        note: None,
+    };
+    let id = core.queue.ask_owner(&seat.id, lease).unwrap();
+    assert!(
+        core.seat_facts(&seat.id).waits,
+        "the stall watch reads it as waiting"
+    );
+    let live = core.live_seat_facts(&seat.id);
+    assert!(live.waits);
+    let state = crate::liveness::state(&live.to_seat_facts(false), crate::queue::now_ms());
+    assert!(
+        !crate::liveness::may_auto_close(true, state, false),
+        "{state:?}: auto-close keeps a seat whose card waits"
+    );
+    assert!(
+        !core.seat_facts(&other.id).waits,
+        "another seat's card is not its"
+    );
+    core.handle(Request::Answer {
+        item: id,
+        answer: crate::queue::Answer::Deny,
+        confirmed: false,
+    })
+    .unwrap();
+    assert!(
+        !core.seat_facts(&seat.id).waits,
+        "answered: it no longer waits"
+    );
+}
+
+/// A seat that closes takes its Step cards and their pictures with it.
+#[test]
+fn a_closed_seat_s_step_pictures_go() {
+    let (mut core, _launches, [seat, ..]) = family("card-close-pictures");
+    let dir = core.home.join("browser-steps");
+    fs::create_dir_all(&dir).unwrap();
+    let sha = "ab".repeat(32);
+    fs::write(dir.join(format!("{sha}.png")), b"\x89PNG\r\n\x1a\nx").unwrap();
+    let step = crate::queue::OwnerAsk::Step {
+        space: seat.id.clone(),
+        verb: crate::browser::Verb::Click { index: 5 },
+        label: "Send".into(),
+        fields: vec![],
+        url: "https://mail.example.com/".into(),
+        shot: sha.clone(),
+        state: "cd".repeat(32),
+        note: None,
+    };
+    core.queue.ask_owner(&seat.id, step).unwrap();
+    crate::sessions::close::close_queue(&mut core.queue, &seat.id, false);
+    assert!(core.queue.owner_items().is_empty());
+    assert!(
+        !dir.join(format!("{sha}.png")).exists(),
+        "its picture goes with it"
+    );
+}

@@ -538,7 +538,8 @@ impl Sessions {
             working: s.attention.working,
             waits: s.attention.asking
                 || s.attention.mac_wait.is_some()
-                || crate::delivery::blocked(&s.pending),
+                || crate::delivery::blocked(&s.pending)
+                || crate::browser::step::waiting(&self.queue, id),
             last: s.attention.last_activity,
             since: s.attention.working_since,
             queued: e
@@ -564,7 +565,8 @@ impl Sessions {
             working: s.attention.working,
             waits: s.attention.asking
                 || s.attention.mac_wait.is_some()
-                || crate::delivery::blocked(&s.pending),
+                || crate::delivery::blocked(&s.pending)
+                || crate::browser::step::waiting(&self.queue, id),
             dialog,
             composer_draft: self.box_edited(id),
             quota: self.quota_until(id).is_some(),

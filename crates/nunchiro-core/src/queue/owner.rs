@@ -506,8 +506,9 @@ fn owner_text_more(ask: &OwnerAsk) -> String {
                 format!("Install template {name} ({job})?")
             }
         }
-        OwnerAsk::Step { verb, label, .. } => format!(
-            "let the bot {} \"{label}\" on this page",
+        // The core's words only: other agents read this text, so the page's label stays in the card's evidence.
+        OwnerAsk::Step { verb, .. } => format!(
+            "let the bot {} on this page",
             crate::browser::step::verb_words(verb)
         ),
         OwnerAsk::Lease { host, .. } => {

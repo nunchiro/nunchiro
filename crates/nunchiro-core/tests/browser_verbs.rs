@@ -313,7 +313,7 @@ fn browser_verb_without_session_refused() {
 }
 
 /// C2: every verb reaches the app as that verb in the caller's space and nothing else; the core's stored state
-/// (approvals, grants, settings, stores) is byte-identical before and after.
+/// (approvals, grants, settings, stores) is byte-identical before and after, apart from the seat's own web-read mark.
 #[test]
 fn browser_verbs_cannot_grant() {
     let core = home::spawn_serve(&home::short("bg"), &[]);
@@ -404,9 +404,15 @@ fn browser_verbs_cannot_grant() {
     assert_eq!(jobs.len(), verbs.len());
     assert!(jobs.iter().all(|j| j.space == id), "{jobs:?}");
     let after = state(&core.home);
+    // The one write a verb makes is its seat's own mark that it read the web, which takes rights away, never adds them.
+    let read_mark = core.home.join("memory-state/outside").join(&id);
+    assert!(
+        after.contains_key(&read_mark),
+        "a reading verb marks its seat"
+    );
     let changed: Vec<_> = after
         .iter()
-        .filter(|(p, b)| before.get(*p) != Some(*b))
+        .filter(|(p, b)| before.get(*p) != Some(*b) && **p != read_mark)
         .map(|(p, _)| p)
         .collect();
     assert!(

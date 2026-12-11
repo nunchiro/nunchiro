@@ -445,17 +445,27 @@ fn serve_inner(
             if check_disk_reach {
                 check_space_reach(home, &space)?;
             }
+            if step::reads(verb) {
+                crate::team::mark_outside(home, &space, crate::team::Source::Web)
+                    .map_err(|e| format!("the seat's web read was not marked, so nothing ran: {e}"))?;
+            }
             let card = match verb {
                 Verb::Lease { host } => {
                     step::lease_card(&space, host, note.as_deref(), profile.as_ref())?
                 }
                 _ => {
                     let granted = step::grant(home, &space, verb, crate::queue::now_ms());
+                    let yes = granted.0.is_some();
                     let result =
                         run_job(home, &space, verb.clone(), profile.clone(), granted, VERB_WAIT)?;
                     match step::card_of(home, &space, verb, note.as_deref(), profile.as_ref(), &result)? {
                         Some(card) => card,
-                        None => return Ok(Reply::Browser { result }),
+                        None => {
+                            if !yes {
+                                step::spend(home, &space, verb);
+                            }
+                            return Ok(Reply::Browser { result });
+                        }
                     }
                 }
             };

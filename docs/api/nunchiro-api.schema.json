@@ -5583,6 +5583,17 @@
           "minimum": 0,
           "type": "integer"
         },
+        "profile": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProfileRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Authoritative Named Bot Profile binding (`id`, monotonic `epoch`, normalized `hosts`) for bot-bound spaces."
+        },
         "queued": {
           "default": 0,
           "description": "V2.5-21 (WP3): when the agent sent it (microseconds since the Unix epoch). The app drops a job sent before the owner's\nlast Hand back of the space, so a verb queued before or during his takeover never runs on the page he changed.",
@@ -9904,6 +9915,31 @@
       "maxItems": 8,
       "minItems": 8,
       "type": "array"
+    },
+    "ProfileRef": {
+      "description": "Authoritative profile binding carried on browser verb jobs for bound bots.",
+      "properties": {
+        "epoch": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "hosts": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "epoch"
+      ],
+      "type": "object"
     },
     "Progress": {
       "properties": {
@@ -20715,6 +20751,15 @@
             }
           ]
         },
+        "browser_epoch": {
+          "description": "Monotonic bot browser profile epoch captured when this seat started under a Named Bot Profile binding.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "closed_at": {
           "description": "Ticket 621: when the row went Closed (epoch ms); only the newest closed rows are kept. Absent on rows closed\nbefore ticket 621, which count as the oldest.",
           "format": "uint64",
@@ -21054,6 +21099,10 @@
           },
           "readOnly": true,
           "type": "array"
+        },
+        "strict_mcp": {
+          "description": "The run started with `--strict-mcp-config` and only ordinary `--mcp-config` payloads, so the browser dispatch\nre-check skips the sources that flag turns off. Set by the core at start, never taken from a request.",
+          "type": "boolean"
         },
         "take_back": {
           "description": "Another sender's message sits in the agent's box waiting for its Enter (pasted, or left after a dropped Enter):\n`take_back` clears it and puts the row back. Set per snapshot, never saved.",

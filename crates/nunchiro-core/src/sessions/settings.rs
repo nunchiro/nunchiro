@@ -44,6 +44,24 @@ impl Sessions {
             return reply(&self.settings);
         }
         self.check_feature_patch(&patch)?;
+        let (rewritten_features, browser_bindings_changed) = match patch.features {
+            Some(ref feat_patch) => {
+                let (rewritten, changed) = crate::browser::prepare_browser_feature_patch(
+                    &self.settings.features,
+                    feat_patch,
+                )?;
+                for (k, v) in &rewritten {
+                    let size = serde_json::to_vec(v).map_err(|e| e.to_string())?.len();
+                    if size > FEATURE_VALUE_MAX {
+                        return Err(format!(
+                            "feature {k} is {size} bytes; a value may be at most {FEATURE_VALUE_MAX} bytes"
+                        ));
+                    }
+                }
+                (Some(rewritten), changed)
+            }
+            None => (None, false),
+        };
         let path = self.home.join("settings.json");
         let creating = !path.exists();
         let mut file = settings_file(&path)?;
@@ -121,7 +139,7 @@ impl Sessions {
             file["orchestration"] = serde_json::to_value(*o).map_err(|e| e.to_string())?;
         }
         // Ticket 250: `null` removes the key; the file's other feature keys stay as they are.
-        if let Some(patch) = patch.features {
+        if let Some(patch) = rewritten_features {
             let mut stored = match file.get("features") {
                 Some(serde_json::Value::Object(m)) => m.clone(),
                 _ => serde_json::Map::new(),
@@ -154,6 +172,9 @@ impl Sessions {
         store::write_capped(&path, &bytes, store::SETTINGS_READ_MAX)?;
         let masked = self.settings.history() == Some(true);
         self.settings = next;
+        if browser_bindings_changed {
+            self.notify_browser_bindings_changed();
+        }
         self.after_settings_saved(patch.keep_awake.is_some())?;
         // v1a-74: off takes effect once stored: every file under scrollback/ goes, never through a link.
         if self.settings.history().is_none() {

@@ -195,6 +195,26 @@ fn browser_verbs_use_session_caller() {
     );
 }
 
+/// With reach on, a shell the owner started keeps its browser verbs.
+#[test]
+fn browser_verbs_work_for_an_owner_shell_with_reach_on() {
+    let dir = home::short("br");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("settings.json"),
+        r#"{"features":{"life.reach":"on"}}"#,
+    )
+    .unwrap();
+    let core = home::spawn_serve(&dir, &[]);
+    let app = FakeApp::start(&core.home);
+    let id = session(&core.home, "a", "probe tabs \"$CLI\" browser tabs");
+    let text = out(&core.home, "tabs");
+    assert!(text.contains("exit=0"), "{text}");
+    let jobs = app.jobs.lock().unwrap();
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].space, id);
+}
+
 #[test]
 fn browser_verb_targets_own_space_only() {
     let core = home::spawn_serve(&home::short("bo"), &[]);

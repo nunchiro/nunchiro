@@ -27,7 +27,7 @@ pub use mode::{
 pub use own::resolve_own;
 pub use reach::{
     ProfileKey, REACH_KEY, Reach, ReachAsk, ReachCeiling, WebReach, clamp_reach, meet_parent_reach,
-    reach_enabled, reach_le, seat_profile_binding, web_le,
+    reach_enabled, reach_le, seat_profile_binding, shared_store_key, web_le,
 };
 pub(crate) use reach::{check_reach_flag, reach_summary};
 pub use widen::{names_reach_widening, names_widening};
@@ -222,7 +222,7 @@ impl std::fmt::Display for Refusal {
             Refusal::ReachConflict { reason } => write!(f, "{code}: {reason}"),
             Refusal::ReachDenied => write!(
                 f,
-                "{code}: this seat has no web reach; bind a named browser profile or start a separate research seat"
+                "{code}: browser access is disabled for this seat (it can load a connector or server that looks private or is unknown, or a named bot profile binding is used outside Home); for open web access, start a seat with no private connectors or servers, or with --no-mcp; or run the bot in Home with a named browser profile bound in Settings > Browser"
             ),
         }
     }
@@ -352,8 +352,8 @@ pub fn clamp(
     }
     if ask.owner_mcp == Some(true) && !parent.owner_mcp {
         return Err(Refusal::Escalation {
-            ceiling: "no owner MCP servers".into(),
-            next: "no MCP servers of the owner's".into(),
+            ceiling: "no private connectors or servers".into(),
+            next: "no private connector or server".into(),
         });
     }
     // 6. A value the agent does not offer steps down, never up.

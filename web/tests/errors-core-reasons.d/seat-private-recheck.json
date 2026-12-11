@@ -1,0 +1,6 @@
+{
+  "reach_denied: a private connector or server appeared since this seat started ({}); start a new seat": "agent: only an agent browser verb is checked again at dispatch; the window sends no browser verb for a seat",
+  "reach_denied: the agent browser now holds your logins, and this seat started with the sealed browser; start a new seat": "agent: only an agent browser verb is checked at dispatch against the agent browser setting; the window sends no browser verb for a seat",
+  "the login shell's HOME (a relative path cannot be checked)": "agent: a private source named inside a start or browser verb refusal, never a reason of its own",
+  "the agent's config folder (a relative path cannot be checked)": "agent: a private source named inside a start or browser verb refusal, never a reason of its own"
+}

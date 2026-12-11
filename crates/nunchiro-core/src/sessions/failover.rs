@@ -606,6 +606,7 @@ fn build_failover_launch(
     launch.keep_open = keep_open;
     launch.home_lock = meta.home_lock;
     launch.without_hooks = meta.without_hooks;
+    launch.teammate = meta.teammate.clone();
     launch.origin = meta.token_origin.clone();
     launch.permission = permission;
     launch.ran_mode = ran_mode;

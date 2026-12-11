@@ -133,7 +133,7 @@ pub(crate) fn problem_fix(
 
 impl Sessions {
     /// V2-5b: the launch that starts an ended session again, as the window's v1a-33 restart does.
-    pub(super) fn restart_launch(
+    pub(crate) fn restart_launch(
         &self,
         id: &str,
         fix: crate::problems::Fix,
@@ -170,7 +170,7 @@ impl Sessions {
         if resume.is_none() && meta.cwd != meta.project {
             return Err("this session ran in a worktree; start it again there by hand".into());
         }
-        Ok(self
+        let mut launch = self
             .launch(StartSession {
                 kind: meta.kind,
                 project: meta.project.clone(),
@@ -182,7 +182,11 @@ impl Sessions {
                 account: meta.account.clone().filter(|_| resume.is_none()),
                 resume,
             })
-            .owner_start())
+            .owner_start();
+        launch.teammate = meta.teammate.clone();
+        launch.home_lock |= meta.home_lock;
+        launch.no_mcp |= meta.no_mcp;
+        Ok(launch)
     }
     /// V2-5b: an owner's Start whose agent is missing still gets a tab: a failed session showing its card. Any other
     /// error is returned as it was.
@@ -244,7 +248,9 @@ impl Sessions {
             account_tab: false,
             home_lock: false, // ticket 1002: a failed start and an ACP session are never locked
             reach: None,
+            browser_epoch: None,
             no_mcp: false,
+            strict_mcp: false,
             read_only: false, // a failed start runs nothing
             home_mode: None,
             start_receipt: None,
@@ -319,6 +325,14 @@ fn failed_card(
 impl Sessions {
     /// The rows an ACP resume continues. Resumed only through `session/load` of a conversation this core recorded for
     /// the same agent.
+    /// The bot an ACP start runs as: its own, else the one the sessions it resumes ran as, so the seat keeps it.
+    fn acp_teammate(&self, launch: &Launch, prior: &[String]) -> Option<String> {
+        launch.teammate.clone().or_else(|| {
+            prior
+                .iter()
+                .find_map(|id| self.entries[id].meta.teammate.clone())
+        })
+    }
     fn acp_prior(&self, launch: &Launch, name: &str) -> Result<Vec<String>, String> {
         let start = &launch.start;
         Ok(match &start.resume {
@@ -441,7 +455,9 @@ impl Sessions {
             account_tab: false,
             home_lock: false, // ticket 1002: a failed start and an ACP session are never locked
             reach: None,
+            browser_epoch: None,
             no_mcp: launch.no_mcp,
+            strict_mcp: false,
             read_only: launch.read_only, // R2-MF-2: kept across a core restart
             home_mode: None,
             start_receipt: None,
@@ -457,7 +473,7 @@ impl Sessions {
             ran_mode: None,
             mode_state: None, // CHAT-MODELIST
             parent: None,     // V2.5-30
-            teammate: None,
+            teammate: self.acp_teammate(launch, &prior),
             resumed_from: vec![],
             owned_from: vec![],
             folders: vec![],

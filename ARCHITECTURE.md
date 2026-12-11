@@ -1,0 +1,85 @@
+# Nunchiro Architecture
+
+Nunchiro is a local-first macOS workspace for running coding agents in parallel. A single headless daemon (`nunchiro serve`) owns agent PTYs, session state, approval queues, and safety policy; every user surface is a thin client over its local IPC contract.
+
+## Bird's-Eye View
+
+- **Headless core (`crates/nunchiro-core`):** owns sessions, per-session PTY holders (`nunchiro hold`), transcript/screen observers, decision queues, domain stores, and access gates.
+- **CLI & MCP (`crates/nunchiro`):** same binary as the daemon; talks to `nunchiro serve` over a local Unix socket (`one request -> one reply`).
+- **Desktop shell (`app/src-tauri`):** thin Tauri 2 window (separate Cargo workspace) hosting the React/Vite UI (`web/`) over loopback HTTP/WebSocket with a per-start token and strict `Origin` checks.
+- **Local helper (`helper/`, planned):** thin desktop helper consuming the shared vocabulary and wire crates via path dependencies.
+
+## Target Crate DAG & Internal Layers
+
+```text
+                      nunchiro-vocab
+        (serde only; no fs/process/net/clock; IDs, AgentKind,
+         SessionState, PermissionChoice, caller classes, Access types,
+         Place/Seat views, Refusal value, normalize_host)
+                   /                       \
+                  /                         \
+        nunchiro-wire                  nunchiro-safety
+  (vocab + serde + serde_json;     (vocab + std only; pure decisions:
+   domain Request/Reply enums,      fn(facts) -> Result<Permit, Refusal>,
+   access rows beside variants,     authorize() -> Authorized<R>,
+   domain refusal codes, Envelope,  target-bound consuming permits;
+   Unknown { kind, raw } rule,      forbid(unsafe_code), Clippy I/O ban,
+   off-by-default `schema` feature) dependency-closure allow list)
+                   \                       /
+                    \                     /
+                         nunchiro-core
+        L5 transports   http, server (must not route on Request variants)
+        L4 dispatch     authorize -> route by Lock -> handler (target layer)
+        L3 registry     sessions (entries, PTYs, Delivery; one Mutex<Sessions>)
+        L2 domains      api, ledger, team, board, queue, machines, accounts,
+                        schedule, acp, browser, git/worktree, safety adapters
+                        (facts down, effects up; no call into L3)
+        L1 platform     store, process, dirfd, peer, logs, pty, holder,
+                        proc_id, identity, login_path, user_env, opener,
+                        keep_awake, stop, replay, scrollback, governor,
+                        start_secrets
+                             |
+                        nunchiro (CLI, serve entry, MCP)
+
+Separate workspaces (path dependencies only):
+  app/src-tauri -> vocab, wire, safety
+  helper/       -> vocab, wire
+
+Generated surfaces (never hand-edited once generated):
+  web/src/wire/<domain>.gen.ts, docs/api/schema/<domain>.json,
+  docs/api/access/<domain>.snap, docs/cli/<group>.md
+```
+
+**Current state vs. target:** Today the workspace has two Rust crates (`crates/nunchiro-core` and `crates/nunchiro`) plus the separate `app/src-tauri` workspace. `architecture/layers.toml` enforces the `L1`–`L5` boundaries inside `crates/nunchiro-core/src/` now; `nunchiro-vocab`, `nunchiro-wire`, and `nunchiro-safety` split out along these borders under the crate admission rule ([ADR 0003](docs/adr/0003-workspace-crate-admission.md)).
+
+## Absence Invariants
+
+| Invariant | Enforcer |
+|---|---|
+| Lower `nunchiro-core` layers never gain new upward imports (`L1`..`L5`) or new production `use super::*` | `scripts/arch-edges.py` + `architecture/layers.toml` + `architecture/back-edges.baseline` (CI `lint` via `.github/scripts/ratchets.py`) |
+| No new `Request::` routing in transports (`server/`, `http/`, `sessions.rs`), no spread of `Mutex<Sessions>`, no growth in `Sessions` surface, no new `include_str!(*.rs)` scans, no new hand-typed `op:` / `json!({"op"` copies, and no new external imports of `sessions::tests` | `scripts/arch-ratchet.py` + `architecture/metrics.baseline` (CI `lint`) |
+| Production source files stay `<= 2,000` lines; functions stay `<= 100` code lines keyed by `path::Type::name`; inline `#[cfg(test)]` stays `<= 50` lines in unlisted files; `#[path]` is restricted to `#[cfg(test)]` sibling `*_tests.rs` or `tests/fixtures/` | `.github/scripts/ratchets.py`, `scripts/file-size-ratchet.sh`, `scripts/fn-sizes.py`, `scripts/arch-ratchet.py` (`architecture/{fn-sizes,inline-tests,path-attr}.baseline`) |
+| No personal paths, personal emails, leaked secrets, or private work IDs enter tracked files or commit/PR messages | `scripts/check-personal-data.sh`, `scripts/check-messages.sh`, `gitleaks` (CI `lint`) |
+| Memory is context, never permission (safety gates cannot elevate authority from memory content) | `crates/nunchiro-core/src/gate_memory_tests.rs` (retired per gate only after pure `nunchiro-safety` proof) |
+| Refusal messages stay typed and mapped without uncoded regressions | `web/tests/core-reasons.spec.ts` (CI page-free `lint` + `web`) |
+| Pure `nunchiro-safety` crate cannot perform filesystem, process, network, env, or wall-clock I/O | `unenforced` (activates when `nunchiro-safety` crate lands: `#![forbid(unsafe_code)]`, Clippy `disallowed_methods`/`disallowed_types`, dependency-closure check) |
+| Every outward sink (seat text write, outbox emit, subprocess spawn) consumes a target-bound, non-`Clone` permit from `nunchiro-safety` | `unenforced` (activates with `Authorized<R>` and sink permits in `nunchiro-safety`) |
+| Exhaustive default-deny `Access` rows cover every `Request` variant with no `_` wildcard and fresh `docs/api/access/*.snap` | `unenforced` (activates with the access-table cutover, [ADR 0002](docs/adr/0002-default-deny-request-access.md)) |
+
+## Where Does X Go?
+
+1. **New request or command:** Define the request/reply types in `crates/nunchiro-core/src/api.rs` (moving to `nunchiro-wire/<domain>.rs` per [ADR 0004](docs/adr/0004-single-wire-contract-no-dto.md)), classify its caller access explicitly (default-deny for non-owner callers per [ADR 0002](docs/adr/0002-default-deny-request-access.md)), add handler logic in the owning `L2` domain module rather than expanding `server/` or `http/`, wire CLI parsing in `crates/nunchiro/src/`, and keep `docs/api/nunchiro-api.schema.json` and `docs/cli.md` updated.
+2. **New safety gate:** Split pure decision logic (`fn(facts) -> Result<Permit, Refusal>`) from OS/disk fact loading. Keep loaders in `L1`/`L2` audited adapters; never read memory files or `Sessions` inside a decision function. Add tests proving memory content cannot alter authorization.
+3. **New domain store:** Add an `L2` module under `crates/nunchiro-core/src/`, assign it to `L2` in `architecture/layers.toml`, use `L1` `store` helpers for persistence, and pass facts down / return effects up instead of importing `L3` (`sessions`).
+4. **New approval card or UI surface:** Extend the `queue` / `api` wire contract once (no separate DTO copy), render in `web/src/` using design tokens from `web/src/tokens.css` (zero new raw color/size literals), and avoid adding hand-typed `op: '...'` literals outside the wire client layer.
+5. **New test:** Small unit tests (`<= 50` lines) may sit inline beside pure code. Larger unit suites belong in a sibling `*_tests.rs` or `tests.rs` declared with `#[cfg(test)]`. Integration tests under `crates/*/tests/` must use `wait_until`/`wait_for` in `crates/nunchiro-core/tests/fixtures/home.rs` rather than hand-written `Instant::now() + ...` deadlines.
+
+## Machine-Readable Maps & ADRs
+
+- **Layer map & baselines:** [architecture/layers.toml](architecture/layers.toml), [architecture/back-edges.baseline](architecture/back-edges.baseline), [architecture/fn-sizes.baseline](architecture/fn-sizes.baseline), [architecture/inline-tests.baseline](architecture/inline-tests.baseline), [architecture/path-attr.baseline](architecture/path-attr.baseline), [architecture/metrics.baseline](architecture/metrics.baseline)
+- **Architecture Decision Records:**
+  - [ADR 0001: Founding decisions](docs/adr/0001-founding-decisions.md)
+  - [ADR 0002: Default-deny request access](docs/adr/0002-default-deny-request-access.md)
+  - [ADR 0003: Workspace crate admission](docs/adr/0003-workspace-crate-admission.md)
+  - [ADR 0004: Single wire contract, no DTO layer](docs/adr/0004-single-wire-contract-no-dto.md)
+  - [ADR 0005: Test layout and ratchets](docs/adr/0005-test-layout-and-ratchets.md)

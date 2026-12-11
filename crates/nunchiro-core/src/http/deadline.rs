@@ -337,16 +337,17 @@ mod echo_tests {
         wake.drain();
         let (replay, tail) = make_tail(10);
         let now = Instant::now();
-        // Use a long quiet window (40 ms) so an early echo wake vs a full quiet wait is unambiguous.
+        // The watch outlives both phases: a short `until` expired under CPU load and turned phase 2 into a plain
+        // quiet wait. Expiry has its own test (expired_echo_watch_is_cleared_and_keeps_standard_batch_quiet).
         let mut dl = Deadline {
             stream: server,
             until: None,
             first: None,
             wake: Some(wake),
-            quiet: Some(now + Duration::from_millis(40)),
+            quiet: None,
             echo: Some(EchoWatch {
                 id: "s-echo".into(),
-                until: now + ECHO_FLUSH,
+                until: now + Duration::from_secs(10),
                 cursor: 10,
                 tail: Some(tail),
             }),
@@ -361,20 +362,21 @@ mod echo_tests {
             thread::sleep(Duration::from_millis(5));
             crate::pty::wake_windows();
         });
-        let started = Instant::now();
+        // Set quiet right before the read and compare with it, not with a start time taken before the spawn.
+        let q = Instant::now() + Duration::from_millis(40);
+        dl.quiet = Some(q);
         let mut buf = [0u8; 8];
         let err = dl.read(&mut buf).unwrap_err();
         non_echo.join().unwrap();
         assert_eq!(err.kind(), std::io::ErrorKind::WouldBlock);
-        assert!(
-            started.elapsed() >= Duration::from_millis(30),
-            "non-echo wake broke BATCH quiet early: {:?}",
-            started.elapsed()
-        );
+        assert!(Instant::now() >= q, "non-echo wake broke BATCH quiet early");
         assert!(!dl.take_echo_only(), "non-echo wake must not set echo_only");
 
         // 2. An echo-session tail advance during quiet MUST wake immediately with echo_only=true and keep quiet.
-        dl.quiet = Some(Instant::now() + Duration::from_millis(80));
+        // A 10 s quiet proves the early return by state: only the echo path hands back this same `q`; a full quiet
+        // wait would replace it with a new BATCH deadline. No wall-clock bound, so a late wake thread cannot fail it.
+        let q = Instant::now() + Duration::from_secs(10);
+        dl.quiet = Some(q);
         dl.pending_wake = false;
         let replay_bg = replay.clone();
         let echo_wake = thread::spawn(move || {
@@ -382,19 +384,14 @@ mod echo_tests {
             replay_bg.lock().unwrap().end = 11;
             crate::pty::wake_windows();
         });
-        let started = Instant::now();
         let err = dl.read(&mut buf).unwrap_err();
         echo_wake.join().unwrap();
         assert_eq!(err.kind(), std::io::ErrorKind::WouldBlock);
-        assert!(
-            started.elapsed() < Duration::from_millis(40),
-            "echo wake waited for BATCH quiet: {:?}",
-            started.elapsed()
-        );
         assert!(dl.take_echo_only(), "echo wake must set echo_only");
-        assert!(
-            dl.quiet.is_some(),
-            "quiet deadline must be preserved for non-echo sessions"
+        assert_eq!(
+            dl.quiet,
+            Some(q),
+            "echo wake waited for BATCH quiet instead of returning early with quiet kept for non-echo sessions"
         );
         assert!(
             dl.pending_wake,

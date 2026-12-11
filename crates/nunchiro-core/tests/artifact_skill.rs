@@ -425,6 +425,29 @@ fn artifact_skill_permission_rule_is_scoped_to_the_session_folder() {
 }
 
 #[test]
+fn claude_hook_timeouts_leave_two_seconds_above_the_hook_bound() {
+    let core = Core::new("hookmargin", None, None);
+    let (_, argv, _) = core.start(AgentKind::Claude, None, &[]);
+    let hooks = claude_settings(&argv)["hooks"].clone();
+    let floor = nunchiro_core::queue::HOOK_BOUND_MS + 2_000;
+    let mut seen = 0;
+    for (event, groups) in hooks.as_object().unwrap() {
+        for group in groups.as_array().unwrap() {
+            for handler in group["hooks"].as_array().unwrap() {
+                let timeout = handler["timeout"].as_u64().unwrap();
+                assert!(
+                    timeout * 1_000 >= floor,
+                    "{event} hook timeout {timeout} s leaves less than 2 s above the {} ms hook bound",
+                    nunchiro_core::queue::HOOK_BOUND_MS
+                );
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen > 9, "{seen} hook handlers");
+}
+
+#[test]
 fn extensions_list_hooks_are_the_claude_launch_hooks() {
     let core = Core::new("hookview", None, None);
     let (_, argv, _) = core.start(AgentKind::Claude, None, &[]);
@@ -466,7 +489,7 @@ fn extensions_list_hooks_are_the_claude_launch_hooks() {
             let handler = if h.event == "PermissionRequest" {
                 json!({"type": "command", "command": format!("{} --hold", h.command), "timeout": nunchiro_core::queue::HOLD_MS / 1000 + 10})
             } else {
-                json!({"type": "command", "command": h.command, "timeout": 2})
+                json!({"type": "command", "command": h.command, "timeout": 5})
             };
             let block = if h.matcher.is_empty() {
                 json!([{"hooks": [handler]}])

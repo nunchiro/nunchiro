@@ -44,7 +44,7 @@ mod screen;
 mod seen;
 mod session_scope; // ticket 1030
 pub mod view;
-pub use hooks::{ELICITATION, HOLD_MS, SESSION_ALLOW};
+pub use hooks::{ELICITATION, HOLD_MS, HOOK_BOUND_MS, SESSION_ALLOW};
 use once::once_per_place;
 use owner::OWNER_KINDS;
 pub use owner::OwnerAsk;

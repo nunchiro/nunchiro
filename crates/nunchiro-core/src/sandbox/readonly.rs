@@ -15,7 +15,7 @@ use std::{
 };
 
 #[cfg(target_os = "macos")]
-const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+pub(super) const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 const GIT_DISCOVER_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// `settings.json` feature key gating live macOS Seatbelt wrapping of read-only seats (§1.4).
@@ -138,7 +138,7 @@ fn discover_git_toplevel(checkout: &Path) -> Option<PathBuf> {
     Some(canonical_or_parent(&abs))
 }
 
-fn sbpl_literal(path: &Path) -> Result<String, String> {
+pub(super) fn sbpl_literal(path: &Path) -> Result<String, String> {
     let text = path.to_str().ok_or("non-UTF-8 sandbox path")?;
     if text
         .chars()
@@ -149,7 +149,7 @@ fn sbpl_literal(path: &Path) -> Result<String, String> {
     Ok(format!("\"{text}\""))
 }
 
-fn canonical_or_parent(path: &Path) -> PathBuf {
+pub(super) fn canonical_or_parent(path: &Path) -> PathBuf {
     if let Ok(c) = fs::canonicalize(path) {
         return c;
     }

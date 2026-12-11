@@ -1855,7 +1855,11 @@ fn open_subagent(
     if let Some((meta, path)) = parent
         && let Some(file) = crate::chat::kids::child_transcript(meta, path, kid)?
     {
-        let (events, truncated) = crate::chat::kids::read_child(meta.kind, &file)?;
+        let (events, truncated) = crate::chat::kids::read_child(
+            meta.kind,
+            &file,
+            crate::waiting::transcript::in_seat(meta),
+        )?;
         return Ok(Opened {
             source: Source::Child,
             events,

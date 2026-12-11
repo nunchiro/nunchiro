@@ -150,6 +150,7 @@ impl ReadPlan {
                         chat.refresh_with(
                             self.meta.kind,
                             &path,
+                            transcript::in_seat(&self.meta),
                             store::valid_id(&self.meta.id).then_some(&ctx),
                         )?;
                     }

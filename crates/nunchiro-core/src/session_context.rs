@@ -29,6 +29,8 @@ pub(crate) struct Target {
     pub kind: AgentKind,
     pub agent_session_id: String,
     pub config_dir: Option<PathBuf>,
+    /// A confined Codex Home seat's own Codex home (`Session::codex_home`).
+    pub codex_home: Option<PathBuf>,
     pub cwd: PathBuf,
     /// The transcript the session's observer reads (it follows a linked `~/.codex/sessions`, which the confined
     /// read below refuses).
@@ -44,6 +46,24 @@ struct Context {
 type Seen = (String, Option<String>);
 /// B15 (ticket 991): the context fill when known, and the model the transcript last named either way.
 /// Ticket 1048: `told` is the window Claude Code's status line reported for this session; it wins over the table.
+/// The folder whose transcripts hold this session's context: a confined Codex Home seat's own Codex home, else the
+/// account folder (only one the registry names), else "Your own".
+fn context_folder(home: &Path, target: &Target) -> Option<PathBuf> {
+    if target.kind == AgentKind::Codex
+        && let Some(seat) = &target.codex_home
+    {
+        return Some(seat.clone());
+    }
+    let agent = accounts::agent_of(target.kind)?;
+    match target.config_dir.as_deref() {
+        None => accounts::config_home(target.kind, None),
+        Some(folder) => {
+            let real =
+                accounts::real_folder(home, agent, folder.file_name()?.to_str()?, false).ok()?;
+            (real == folder).then_some(real)
+        }
+    }
+}
 fn reply_of(value: Option<Context>, seen: Option<Seen>, told: Option<u64>) -> Reply {
     let (model, effort) = seen.map_or((None, None), |(m, e)| (Some(m), e));
     let value = value.and_then(|c| {
@@ -141,20 +161,9 @@ pub(crate) fn reply(home: &Path, registry: &Mutex<Sessions>, id: &str, refresh: 
     let observed = target
         .as_ref()
         .filter(|t| t.kind == AgentKind::Codex)
-        .and_then(|t| t.transcript.clone());
+        .and_then(|t| Some((t.transcript.clone()?, t.codex_home.is_some())));
     let value = target.and_then(|target| {
-        let agent = accounts::agent_of(target.kind)?;
-        let folder = match target.config_dir.as_deref() {
-            None => accounts::config_home(target.kind, None)?,
-            Some(folder) => {
-                let real = accounts::real_folder(home, agent, folder.file_name()?.to_str()?, false)
-                    .ok()?;
-                if real != folder {
-                    return None;
-                }
-                real
-            }
-        };
+        let folder = context_folder(home, &target)?;
         // Match the Claude adapter's cwd encoding; a UUID from another project is not this conversation.
         let project: String = target
             .cwd
@@ -175,7 +184,7 @@ pub(crate) fn reply(home: &Path, registry: &Mutex<Sessions>, id: &str, refresh: 
     let value = match value {
         Some((c, Some(m), b)) => Some((c, Some(m), b)),
         _ => observed
-            .and_then(|path| codex_tail(&path))
+            .and_then(|(path, seat)| codex_tail(&path, seat))
             .map(|(c, m)| (c, m, None))
             .or(value),
     };
@@ -211,13 +220,9 @@ fn sure(kind: AgentKind, told: Option<u64>, reply: Reply) -> Option<(u64, u64)> 
 }
 /// The context and model the last `TAIL` bytes of a Codex rollout name; a cut first line is skipped. The file itself is
 /// never a link and never a FIFO or device (it would block or point elsewhere); its folders may be links, as the
-/// owner's `~/.codex/sessions` is (security look, wave 8).
-fn codex_tail(path: &Path) -> Option<(Option<Context>, Option<Seen>)> {
-    let mut file = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
-        .open(path)
-        .ok()?;
+/// owner's `~/.codex/sessions` is (security look, wave 8), except in a confined seat's own Codex home (`seat`).
+fn codex_tail(path: &Path, seat: bool) -> Option<(Option<Context>, Option<Seen>)> {
+    let mut file = crate::waiting::transcript::open_transcript(path, seat).ok()?;
     let meta = file.metadata().ok()?;
     if !meta.is_file() {
         return None;
@@ -729,20 +734,27 @@ mod tests {
         let ctx = r#"{"type":"turn_context","payload":{"model":"gpt-6.1-sol","cwd":"/p"}}"#;
         fs::write(&file, format!("{{cut line\n{ctx}\n")).unwrap();
         assert_eq!(
-            codex_tail(&file).unwrap().1.map(|s| s.0).as_deref(),
+            codex_tail(&file, false).unwrap().1.map(|s| s.0).as_deref(),
             Some("gpt-6.1-sol")
         );
-        // A linked folder (the owner's ~/.codex/sessions) is followed; a linked file or a FIFO is refused.
+        // A linked folder (the owner's ~/.codex/sessions) is followed, never in a confined seat's own Codex home; a
+        // linked file or a FIFO is refused.
         let linked = dir.join("linked-dir");
         std::os::unix::fs::symlink(&dir, &linked).unwrap();
-        assert!(codex_tail(&linked.join("rollout.jsonl")).is_some());
+        assert!(codex_tail(&linked.join("rollout.jsonl"), false).is_some());
+        let real = fs::canonicalize(&file).unwrap();
+        assert!(codex_tail(&real, true).is_some());
+        let through = fs::canonicalize(&dir)
+            .unwrap()
+            .join("linked-dir/rollout.jsonl");
+        assert!(codex_tail(&through, true).is_none());
         let link = dir.join("link.jsonl");
         std::os::unix::fs::symlink(&file, &link).unwrap();
-        assert!(codex_tail(&link).is_none());
+        assert!(codex_tail(&link, false).is_none());
         let fifo = dir.join("fifo.jsonl");
         let c = CString::new(fifo.as_os_str().as_bytes()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
-        assert!(codex_tail(&fifo).is_none());
+        assert!(codex_tail(&fifo, false).is_none());
         fs::remove_dir_all(&dir).unwrap();
     }
     fn root() -> PathBuf {
@@ -1261,5 +1273,20 @@ mod tests {
             why(may_refresh(true, false, false, true)),
             "context breakdown not sent: words are typed in the terminal input"
         );
+    }
+    /// A confined Codex Home seat's context is read from its own Codex home, where its transcript is.
+    #[test]
+    fn confined_codex_seat_context_reads_its_own_codex_home() {
+        let home = root();
+        let seat = home.join("codex-seats/seat-1");
+        let target = Target {
+            kind: AgentKind::Codex,
+            agent_session_id: "0123456789abcdef0123456789abcdef".into(),
+            config_dir: Some(home.join("accounts/codex/a1")),
+            codex_home: Some(seat.clone()),
+            cwd: home.join("proj"),
+            transcript: None,
+        };
+        assert_eq!(context_folder(&home, &target), Some(seat));
     }
 }

@@ -57,7 +57,7 @@ fn detect_in(base: &Path, kind: AgentKind, text: &str) -> Vec<Value> {
         folder: &folder,
         artifacts: &artifacts,
     };
-    store.refresh_with(kind, &path, Some(&ctx)).unwrap();
+    store.refresh_with(kind, &path, false, Some(&ctx)).unwrap();
     events(&store, kind)
         .into_iter()
         .filter(|e| e["kind"] == "artifact")
@@ -342,7 +342,7 @@ fn artifact_cache_from_main_backfills_once() {
     };
     let mut store = Store::open(&home, "chat-1").unwrap();
     store
-        .refresh_with(AgentKind::Claude, &path, Some(&ctx))
+        .refresh_with(AgentKind::Claude, &path, false, Some(&ctx))
         .unwrap();
     assert_eq!(
         store.generation(),
@@ -364,7 +364,7 @@ fn artifact_cache_from_main_backfills_once() {
         (&json!("tool_result"), &json!("w-html"))
     );
     store
-        .refresh_with(AgentKind::Claude, &path, Some(&ctx))
+        .refresh_with(AgentKind::Claude, &path, false, Some(&ctx))
         .unwrap();
     assert_eq!(store.generation(), generation + 1, "and only once");
     fs::remove_dir_all(base).unwrap();
@@ -403,11 +403,11 @@ fn artifact_call_in_an_earlier_refresh_still_matches() {
     let mut store = Store::open(&base.join("home"), "chat-1").unwrap();
     fs::write(&path, format!("{}\n", lines[0])).unwrap();
     store
-        .refresh_with(AgentKind::Claude, &path, Some(&ctx))
+        .refresh_with(AgentKind::Claude, &path, false, Some(&ctx))
         .unwrap();
     fs::write(&path, format!("{}\n{}\n", lines[0], lines[1])).unwrap();
     store
-        .refresh_with(AgentKind::Claude, &path, Some(&ctx))
+        .refresh_with(AgentKind::Claude, &path, false, Some(&ctx))
         .unwrap();
     let found: Vec<_> = events(&store, AgentKind::Claude)
         .into_iter()

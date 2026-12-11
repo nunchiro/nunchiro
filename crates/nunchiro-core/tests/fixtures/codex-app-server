@@ -3,8 +3,9 @@
 # Codex start the core asks that same Codex which hooks it would run (`initialize`, then `hooks/list`) and starts it
 # only when Nunchiro's outward hook is listed, on and trusted; a fake that says nothing is refused like a real Codex.
 # These are the two answers of codex-cli 0.161.0 for that case, cut to what the core reads; it numbers its requests 1
-# and 2 itself. Then it reads until the core ends it.
+# and 2 itself. Then it reads until the core ends it. A confined Home seat's start also needs each of Nunchiro's other
+# hooks listed trusted (it runs without the bypass flag), so every one is listed.
 # A fake script carries one line for this (Rust: `home::CODEX_ASKED`; web: `CODEX_ASKED` of tests/fixtures.ts):
 #   [ "$1" != app-server ] || exec '<this file>'
-printf '%s\n' '{"id":1,"result":{}}' '{"id":2,"result":{"data":[{"hooks":[{"key":"/<session-flags>/config.toml:pre_tool_use:0:0","enabled":true,"trustStatus":"trusted"}]}]}}'
+printf '%s\n' '{"id":1,"result":{}}' '{"id":2,"result":{"data":[{"hooks":[{"key":"/<session-flags>/config.toml:pre_tool_use:0:0","enabled":true,"trustStatus":"trusted"},{"key":"/<session-flags>/config.toml:pre_tool_use:1:0","enabled":true,"trustStatus":"trusted"},{"key":"/<session-flags>/config.toml:session_start:0:0","enabled":true,"trustStatus":"trusted"},{"key":"/<session-flags>/config.toml:user_prompt_submit:0:0","enabled":true,"trustStatus":"trusted"},{"key":"/<session-flags>/config.toml:post_tool_use:0:0","enabled":true,"trustStatus":"trusted"},{"key":"/<session-flags>/config.toml:permission_request:0:0","enabled":true,"trustStatus":"trusted"},{"key":"/<session-flags>/config.toml:notification:0:0","enabled":true,"trustStatus":"trusted"},{"key":"/<session-flags>/config.toml:stop:0:0","enabled":true,"trustStatus":"trusted"},{"key":"/<session-flags>/config.toml:subagent_start:0:0","enabled":true,"trustStatus":"trusted"},{"key":"/<session-flags>/config.toml:subagent_stop:0:0","enabled":true,"trustStatus":"trusted"}]}]}}'
 exec cat >/dev/null

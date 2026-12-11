@@ -294,14 +294,16 @@ impl Store {
         f(slot.as_mut().unwrap())
     }
     pub fn refresh(&mut self, kind: AgentKind, path: &Path) -> Result<(), String> {
-        self.refresh_with(kind, path, None)
+        self.refresh_with(kind, path, false, None)
     }
     // v1b-06: with a context, artifact events follow the events that confirm them. A cache indexed without
     // artifacts (no `artifacts` key, as main wrote it) starts a new generation once, so its history backfills.
+    // `seat`: a confined seat's own transcript, opened with no link in any part of the path (`transcript::in_seat`).
     pub fn refresh_with(
         &mut self,
         kind: AgentKind,
         path: &Path,
+        seat: bool,
         artifacts: Option<&artifacts::Context>,
     ) -> Result<(), String> {
         // Ticket 383: a Codex cache indexed before injected blocks were dropped re-reads once, so a resumed chat loses them.
@@ -311,11 +313,7 @@ impl Store {
                 // Ticket 409: a cache that counted bookkeeping records as skipped re-reads once without them.
                 || (self.state.skipped > 0 && !self.state.extra.contains_key("skip_409")));
         // end v1b-06
-        let mut source = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(path)
-            .map_err(|e| e.to_string())?;
+        let mut source = transcript::open_transcript(path, seat).map_err(|e| e.to_string())?;
         let meta = source.metadata().map_err(|e| e.to_string())?;
         if !meta.is_file() {
             return Err("transcript is not a regular file".into());

@@ -18,9 +18,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    fs::OpenOptions,
     io::Read,
-    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     sync::{
         Mutex,
@@ -231,7 +229,8 @@ fn session(
         Some(Err((status, error))) => return Ok(Some(found(status, error))),
         Some(Ok(path)) => path,
     };
-    match scan(meta.kind, &path, needle, raw, cancel) {
+    let seat = transcript::in_seat(meta);
+    match scan(meta.kind, &path, seat, needle, raw, cancel) {
         // Ticket 438: a scan cut at its bound with nothing found yet still says the transcript was not read whole.
         Ok((hits, true)) if hits.is_empty() => Ok(Some(found(
             "error",
@@ -254,25 +253,32 @@ fn session(
 pub(crate) fn scan(
     kind: AgentKind,
     path: &Path,
+    seat: bool,
     needle: &str,
     raw: &[u8],
     cancel: &AtomicBool,
 ) -> Result<(Vec<Hit>, bool), String> {
-    scan_until(kind, path, needle, raw, cancel, Instant::now() + SCAN_TIME)
+    scan_until(
+        kind,
+        path,
+        seat,
+        needle,
+        raw,
+        cancel,
+        Instant::now() + SCAN_TIME,
+    )
 }
+/// `seat`: a confined seat's own transcript, opened with no link in any part of the path (`transcript::in_seat`).
 fn scan_until(
     kind: AgentKind,
     path: &Path,
+    seat: bool,
     needle: &str,
     raw: &[u8],
     cancel: &AtomicBool,
     until: Instant,
 ) -> Result<(Vec<Hit>, bool), String> {
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-        .map_err(|e| e.to_string())?;
+    let file = transcript::open_transcript(path, seat).map_err(|e| e.to_string())?;
     let meta = file.metadata().map_err(|e| e.to_string())?;
     if !meta.is_file() {
         return Err("transcript is not a regular file".into());
@@ -504,6 +510,7 @@ fn low_priority() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::OpenOptions;
     #[test]
     fn raw_needle_keeps_the_longest_unescaped_run() {
         assert_eq!(raw_needle("say \"retire now\" ok"), b"retire now");
@@ -583,17 +590,26 @@ mod tests {
         }));
         let (raw, never) = (raw_needle("zebra"), AtomicBool::new(false));
         let asked = Instant::now();
-        let first = scan(AgentKind::Claude, &path, "zebra", &raw, &never);
+        let first = scan(AgentKind::Claude, &path, false, "zebra", &raw, &never);
         let grew = std::fs::read_to_string(&path).unwrap();
-        let late = scan_until(AgentKind::Claude, &path, "zebra", &raw, &never, asked);
+        let late = scan_until(
+            AgentKind::Claude,
+            &path,
+            false,
+            "zebra",
+            &raw,
+            &never,
+            asked,
+        );
         let canceled = scan(
             AgentKind::Claude,
             &path,
+            false,
             "zebra",
             &raw,
             &AtomicBool::new(true),
         );
-        let next = scan(AgentKind::Claude, &path, "zebra", &raw, &never);
+        let next = scan(AgentKind::Claude, &path, false, "zebra", &raw, &never);
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(grew.contains("late zebra"), "the hook did not append");
         let (hits, more) = first.unwrap();

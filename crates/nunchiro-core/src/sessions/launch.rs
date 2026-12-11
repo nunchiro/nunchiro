@@ -129,6 +129,18 @@ pub struct Launch {
     pub(super) worktree_keys: BTreeMap<PathBuf, crate::ledger::CheckoutKey>,
     /// ORCH-2 Amendment 1 (§1.4): bounded macOS Seatbelt read-only checkout spec for read-only seats.
     pub(crate) readonly_sandbox: Option<crate::sandbox::ReadOnlyCheckout>,
+    /// Bounded macOS Seatbelt write-confinement spec for Codex and ACP seats running in Home.
+    pub(crate) daily_sandbox: Option<crate::sandbox::DailyLock>,
+    /// Existing session ids whose granted folders carry into this launch on resume or restart.
+    pub(super) grant_source_ids: Vec<String>,
+    /// Inherited granted folder paths from prior session metadata on resume or restart.
+    pub(super) inherited_folders: Vec<PathBuf>,
+    /// The artifacts key of the run a resume continues, which names a confined Codex seat's own Codex home.
+    pub(super) codex_seat_key: Option<String>,
+    /// A resume whose conversation still runs (`spawn` refuses it too); checked before anything is copied.
+    pub(super) conversation_running: bool,
+    /// The key of a seat Codex home this launch made (none was there): removed at once when the launch does not start.
+    pub(super) seat_home_made: Option<String>,
     /// Teammate (bot) id when this launch opens or resumes a bot seat, used to resolve Named Bot Profile bindings.
     pub(crate) teammate: Option<String>,
 }
@@ -478,16 +490,10 @@ impl Launch {
         // Settings > Assistants mode with the lock's deny list and hook, on every path (window, resume, schedule, lead,
         // a session's child). A resume takes the chosen mode, never the footer's last one.
         let in_home = crate::home_lock::in_home(&self.home, &self.cwd);
-        self.home_lock |= self.start.kind == AgentKind::Claude && in_home;
-        // Fable review R6: v1's Home seats are Claude only (a Codex or ACP seat there would sit unlocked in the locked
-        // seat's room). A shell (the owner's own terminal there) stays.
-        if in_home && matches!(self.start.kind, AgentKind::Codex | AgentKind::Acp) {
-            return Err(
-                "Home seats are Claude in v1 (the chief of staff's lock is for Claude seats)"
-                    .into(),
-            );
-        }
-        // Fable review R1a: every locked session is in the Home folder, so a child cannot edit a folder of its choice.
+        self.home_lock |= matches!(
+            self.start.kind,
+            AgentKind::Claude | AgentKind::Codex | AgentKind::Acp
+        ) && in_home;
         if self.home_lock && !in_home {
             return Err("a session the chief of staff starts stays in the Home folder".into());
         }
@@ -498,40 +504,7 @@ impl Launch {
             );
         }
         if self.home_lock {
-            if self.start.kind != AgentKind::Claude {
-                return Err("a Home seat starts only Claude sessions (they carry its lock)".into());
-            }
-            let side = self.start.args.iter().any(|a| a == SIDE_CHAT_ARG);
-            let approved = match &self.command {
-                Some(command) if self.owner && !side => command.args().to_vec(),
-                _ => vec![],
-            };
-            if let Some(flag) = crate::home_lock::widening(&approved)
-                .or_else(|| crate::home_lock::widening(&self.start.args).filter(|_| !side))
-            {
-                return Err(format!(
-                    "{flag}: a Home seat runs with the mode in Settings > Assistants and its lock; this argument is not taken"
-                ));
-            }
-            self.approved_args = approved;
-            let off = self
-                .settings
-                .features
-                .get(crate::home_lock::CONNECTORS_OFF_KEY)
-                .is_some_and(|v| !v.is_null() && v != &serde_json::Value::Bool(false)); // fail closed
-            let servers = home_deny_servers(&self.home, off);
-            let stored = self.settings.features.get(crate::home_lock::MODE_KEY);
-            let mode = match side {
-                true => crate::home_lock::Mode::Ask, // its plan mode stays
-                false => crate::home_lock::effective(crate::home_lock::mode(stored), self.owner),
-            };
-            let args = crate::home_lock::args(mode, &servers, off);
-            self.permission = if side { args[2..].to_vec() } else { args };
-            self.home_mode = Some(mode);
-            self.ran_mode = (!side)
-                .then(|| crate::agent_permission::claude_start_mode(&self.permission))
-                .flatten()
-                .map(String::from);
+            self.prepare_home_lock(limits)?;
         } else if self.owner || self.machine.is_some() {
             self.apply_permission(limits)?;
         }
@@ -540,6 +513,119 @@ impl Launch {
         self.ask_codex()?;
         self.prepare_checkout_keys();
         Ok(self)
+    }
+    fn prepare_home_lock(
+        &mut self,
+        limits: crate::agent_permission::ClaudeLimits,
+    ) -> Result<(), String> {
+        match self.start.kind {
+            AgentKind::Claude => self.prepare_claude_home_lock(),
+            AgentKind::Codex | AgentKind::Acp => self.prepare_daily_home_lock(limits),
+            AgentKind::Shell => Err(
+                "a Home seat starts only Claude, Codex, or ACP sessions (they carry its lock)"
+                    .into(),
+            ),
+        }
+    }
+    fn prepare_claude_home_lock(&mut self) -> Result<(), String> {
+        let side = self.start.args.iter().any(|a| a == SIDE_CHAT_ARG);
+        let approved = match &self.command {
+            Some(command) if self.owner && !side => command.args().to_vec(),
+            _ => vec![],
+        };
+        if let Some(flag) = crate::home_lock::widening(&approved)
+            .or_else(|| crate::home_lock::widening(&self.start.args).filter(|_| !side))
+        {
+            return Err(format!(
+                "{flag}: a Home seat runs with the mode in Settings > Assistants and its lock; this argument is not taken"
+            ));
+        }
+        self.approved_args = approved;
+        let off = self
+            .settings
+            .features
+            .get(crate::home_lock::CONNECTORS_OFF_KEY)
+            .is_some_and(|v| !v.is_null() && v != &serde_json::Value::Bool(false)); // fail closed
+        let servers = home_deny_servers(&self.home, off);
+        let stored = self.settings.features.get(crate::home_lock::MODE_KEY);
+        let mode = match side {
+            true => crate::home_lock::Mode::Ask, // its plan mode stays
+            false => crate::home_lock::effective(crate::home_lock::mode(stored), self.owner),
+        };
+        let args = crate::home_lock::args(mode, &servers, off);
+        self.permission = if side { args[2..].to_vec() } else { args };
+        self.home_mode = Some(mode);
+        self.ran_mode = (!side)
+            .then(|| crate::agent_permission::claude_start_mode(&self.permission))
+            .flatten()
+            .map(String::from);
+        Ok(())
+    }
+    /// A Home Codex seat's permission, approved and start arguments without any that states a permission.
+    fn strip_codex_stated_args(&mut self) {
+        for args in [
+            &mut self.permission,
+            &mut self.approved_args,
+            &mut self.start.args,
+        ] {
+            crate::agent_permission::strip_codex_stated(args);
+            strip_codex_bypass_args(args);
+            strip_codex_auto_args(args);
+        }
+    }
+    pub(super) fn prepare_daily_home_lock(
+        &mut self,
+        limits: crate::agent_permission::ClaudeLimits,
+    ) -> Result<(), String> {
+        // A resume of a conversation that still runs changes nothing, the seat's own Codex home included.
+        if self.conversation_running {
+            return Err("conversation is already running".into());
+        }
+        crate::sandbox::daily::require_daily_seatbelt().map_err(home_refusal)?;
+        if self.start.kind == AgentKind::Codex {
+            // Every stated permission goes, so none decides; then the seat's own, whoever starts it. An owner's start
+            // reads its approved arguments again (`apply_permission`), so they go once more after it.
+            self.strip_codex_stated_args();
+            if self.owner || self.machine.is_some() {
+                self.apply_permission(limits)?;
+                self.strip_codex_stated_args();
+            }
+            self.permission = crate::agent_permission::home_codex_args();
+            self.ran_mode = Some("ask".into());
+        }
+        let acp_agent = (self.start.kind == AgentKind::Acp)
+            .then(|| self.start.args.first().map(String::as_str))
+            .flatten();
+        let account_dir = self.config.as_ref().map(|(_, dir)| dir.as_path());
+        let granted =
+            load_granted_folders(&self.home, &self.grant_source_ids, &self.inherited_folders);
+        let mut spec = crate::sandbox::DailyLock::for_home(
+            &self.home,
+            self.start.kind,
+            acp_agent,
+            account_dir,
+            granted,
+        );
+        spec.read_only =
+            self.read_only || crate::caps::launched_read_only(self.start.kind, &self.start.args);
+        if self.start.kind == AgentKind::Codex {
+            // Codex opens its SQLite state, installation id and lock folders read-write at its home root, which the
+            // lock keeps closed for the shared home: the seat runs on its own copy of the sign-in and config.
+            let key = self.codex_seat_key.as_deref().unwrap_or(&self.id);
+            let made = crate::sandbox::daily::seat_codex_home(&self.home, key)
+                .is_some_and(|dir| fs::symlink_metadata(dir).is_err());
+            let source = crate::accounts::config_home(AgentKind::Codex, account_dir);
+            let made_home =
+                crate::sandbox::daily::prepare_seat_codex_home(&self.home, key, source.as_deref());
+            crate::sandbox::daily::empty_seat_trash(&self.home, key); // off the registry lock
+            spec.codex_home = Some(made_home.map_err(home_refusal)?);
+            self.seat_home_made = made.then(|| key.to_string());
+        }
+        // Fail closed off the registry lock: a start whose profile cannot be made or applied is refused.
+        crate::sandbox::daily::check_daily_start(&spec, &self.home, &self.id)
+            .map_err(home_refusal)?;
+        self.daily_sandbox = Some(spec);
+        Ok(())
     }
     /// ORCH-2 K4 (§3.4) & Amendment 1 (§1.4): computes checkout keys (for writers) or read-only
     /// Seatbelt checkout spec (for read-only seats) outside both registry and ledger locks.
@@ -550,6 +636,10 @@ impl Launch {
         let is_ro =
             self.read_only || crate::caps::launched_read_only(self.start.kind, &self.start.args);
         if is_ro {
+            if let Some(spec) = self.daily_sandbox.as_mut() {
+                spec.read_only = true;
+                return;
+            }
             if crate::sandbox::seatbelt_enabled(&self.settings.features) {
                 let canon_home = fs::canonicalize(&self.home).unwrap_or_else(|_| self.home.clone());
                 let canon_cwd = fs::canonicalize(&self.cwd).unwrap_or_else(|_| self.cwd.clone());
@@ -602,7 +692,13 @@ impl Launch {
         {
             self.approved_args = command.args().to_vec();
         }
-        let choice = crate::agent_permission::stored_choice(stored, agent);
+        let mut choice = crate::agent_permission::stored_choice(stored, agent);
+        // A Codex Home seat runs at Accept edits or lower: a stored Full access, Auto or Codex's own setting comes
+        // down to it; Ask stays Ask.
+        if self.home_lock && self.start.kind == AgentKind::Codex {
+            let cap = crate::machines::MachineAccess::AutoAcceptEdits;
+            choice = crate::agent_permission::capped_choice(cap, choice);
+        }
         let user = [&self.approved_args[..], &self.start.args[..]].concat();
         if let Some(access) = self.capped() {
             self.permission = crate::agent_permission::capped_args(
@@ -706,23 +802,29 @@ impl Launch {
             return Ok(());
         }
         let program = agent_program("codex", self.command.as_ref());
-        let by_owner = self.owner || self.owner_terminal;
-        let (config, kind) = (self.config.as_ref(), AgentKind::Codex);
-        let cmd = seat_command(
-            &self.settings,
-            &self.home,
-            &program,
-            kind,
-            false, // only a Claude start carries the Home seat lock
-            by_owner,
-            config,
-            &self.env,
-            &self.cwd,
-        );
-        let ask = codex_ask(&cmd, &program, &self.cwd)?;
+        let cmd = self.codex_seat_command(&program);
+        let daily = (self.daily_sandbox.as_ref()).map(|spec| (spec, self.home.as_path()));
+        let ask = codex_ask(&cmd, &program, &self.cwd, self.home_lock, daily)?;
         ask.runs_hook()?;
         self.codex_asked = Some(ask);
         Ok(())
+    }
+    /// The command a Codex start's Codex is asked as and started as (`spawn` builds the same one).
+    pub(super) fn codex_seat_command(&self, program: &str) -> portable_pty::CommandBuilder {
+        let by_owner = self.owner || self.owner_terminal;
+        let mut cmd = seat_command(
+            &self.settings,
+            &self.home,
+            program,
+            AgentKind::Codex,
+            self.home_lock,
+            by_owner,
+            self.config.as_ref(),
+            &self.env,
+            &self.cwd,
+        );
+        set_seat_codex_home(&mut cmd, self.daily_sandbox.as_ref());
+        cmd
     }
     /// Q9 en-b-J7-1: canonical path, ancestor stats and config reads; a hung mount must not hold the registry lock.
     pub(super) fn read_codex_sandbox(&mut self) {
@@ -737,7 +839,13 @@ impl Launch {
             self.codex_read_only = Some(crate::codex_sandbox::read_only(&args, &self.cwd, config));
             self.codex_listed = Some(crate::codex_sandbox::listed(&args, &self.cwd, config));
             self.codex_hooks_clear = (self.start.args.is_empty() && self.approved_args.is_empty())
-                .then(|| codex_hooks_exclusive(&self.cwd, &self.project, config));
+                .then(|| {
+                    let seat = self
+                        .daily_sandbox
+                        .as_ref()
+                        .and_then(|s| s.codex_home.as_deref());
+                    codex_hooks_exclusive(&self.cwd, &self.project, config, seat)
+                });
         }
     }
 }
@@ -751,6 +859,10 @@ impl Drop for Launch {
             return;
         }
         let _ = fs::remove_file(self.home.join(format!("hooks-{}.json", self.id)));
+        crate::sandbox::daily::remove_daily_profile(&self.home, &self.id);
+        if let Some(key) = &self.seat_home_made {
+            crate::sandbox::daily::remove_seat_codex_home(&self.home, key);
+        }
         if self.worktree_created {
             let cwd = self.cwd.to_string_lossy();
             let remove = ["worktree", "remove", "--force", "--", &cwd];
@@ -816,6 +928,100 @@ pub(super) fn reaches_skip(args: &[String]) -> bool {
             || a == "--permission-mode" && args.get(i + 1).is_some_and(|m| m == "bypassPermissions")
     })
 }
+/// Main's refusal of a Codex or ACP seat in Home, kept for a start whose Seatbelt check fails. The reason goes to the
+/// core's log only.
+pub(super) fn home_refusal(why: String) -> String {
+    eprintln!("Home seat not started, its Seatbelt check failed: {why}");
+    crate::sandbox::daily::HOME_REFUSAL.into()
+}
+/// A Home Codex seat runs at Accept edits or lower, so the arguments that ask Codex to approve for the person (Auto)
+/// go too: `--approve-for-me` and an `approvals_reviewer` override other than `user`.
+pub(super) fn strip_codex_auto_args(args: &mut Vec<String>) {
+    let auto = |kv: &str| {
+        kv.split_once('=').is_some_and(|(k, v)| {
+            k.trim() == "approvals_reviewer" && v.trim().trim_matches(['"', '\'']) != "user"
+        })
+    };
+    let mut out = Vec::with_capacity(args.len());
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        let next = args.get(i + 1).map(String::as_str);
+        let inline = a.strip_prefix("--config=").or_else(|| {
+            a.strip_prefix("-c")
+                .map(|v| v.strip_prefix('=').unwrap_or(v))
+        });
+        if a == "--approve-for-me" || inline.is_some_and(auto) {
+            i += 1;
+        } else if matches!(a, "-c" | "--config") && next.is_some_and(auto) {
+            i += 2;
+        } else {
+            out.push(args[i].clone());
+            i += 1;
+        }
+    }
+    *args = out;
+}
+/// Strips every Codex bypass/full-access argument spelling matching `reaches_codex_bypass`
+/// so a Home Codex seat never disables approvals or its sandbox via stored, approved, or typed flags.
+pub(super) fn strip_codex_bypass_args(args: &mut Vec<String>) {
+    let mut out = Vec::with_capacity(args.len());
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        let next = args.get(i + 1).map(String::as_str);
+        match a {
+            "--dangerously-bypass-approvals-and-sandbox"
+            | "--yolo"
+            | "--full-auto"
+            | "--ask-for-approval=never"
+            | "-a=never"
+            | "-anever"
+            | "--sandbox=danger-full-access"
+            | "-s=danger-full-access"
+            | "-sdanger-full-access" => {
+                i += 1;
+            }
+            "-a" | "--ask-for-approval" if next == Some("never") => {
+                i += 2;
+            }
+            "-s" | "--sandbox" if next == Some("danger-full-access") => {
+                i += 2;
+            }
+            "-p" | "--profile" => {
+                i += if next.is_some() { 2 } else { 1 };
+            }
+            other
+                if other.starts_with("--profile=")
+                    || (other.starts_with("-p") && other.len() > 2) =>
+            {
+                i += 1;
+            }
+            "-c" | "--config"
+                if next.is_some_and(|v| bypass_override(v) || is_codex_profile_override(v)) =>
+            {
+                i += 2;
+            }
+            other
+                if other
+                    .strip_prefix("--config=")
+                    .or_else(|| {
+                        other
+                            .strip_prefix("-c")
+                            .map(|v| v.strip_prefix('=').unwrap_or(v))
+                    })
+                    .is_some_and(|v| bypass_override(v) || is_codex_profile_override(v)) =>
+            {
+                i += 1;
+            }
+            _ => {
+                out.push(args[i].clone());
+                i += 1;
+            }
+        }
+    }
+    *args = out;
+}
 /// Ticket 362: the Codex half of `reaches_skip`: launch args that turn off its approvals or its sandbox.
 pub(super) fn reaches_codex_bypass(args: &[String]) -> bool {
     let next = |i: usize| args.get(i + 1).map(String::as_str);
@@ -871,6 +1077,18 @@ fn bypass_override(kv: &str) -> bool {
     let key = key.rsplit('.').next().unwrap_or_default();
     bypasses(key.trim().trim_matches(['"', '\'']), &value)
 }
+fn is_codex_profile_override(kv: &str) -> bool {
+    if kv
+        .parse::<toml::Table>()
+        .is_ok_and(|doc| doc.contains_key("profile"))
+    {
+        return true;
+    }
+    kv.split_once('=').is_some_and(|(key, _)| {
+        let key = key.trim().trim_matches(['"', '\'']);
+        key == "profile" || key.starts_with("profile.")
+    })
+}
 fn bypasses(key: &str, value: &toml::Value) -> bool {
     match value {
         toml::Value::String(v) => matches!(
@@ -879,6 +1097,57 @@ fn bypasses(key: &str, value: &toml::Value) -> bool {
         ),
         toml::Value::Table(table) => table.iter().any(|(k, v)| bypasses(k, v)),
         _ => false,
+    }
+}
+
+/// Loads active granted folders from one or more real session ids plus fallback metadata folders,
+/// excluding any folders marked removed in the grant store.
+pub(super) fn load_granted_folders(
+    home: &Path,
+    session_ids: &[String],
+    meta_folders: &[PathBuf],
+) -> Vec<PathBuf> {
+    let mut removed = Vec::new();
+    let mut granted = Vec::new();
+    for sid in session_ids {
+        let g = crate::folder_grant::load(home, sid);
+        for r in g.removed {
+            if !removed.contains(&r) {
+                removed.push(r);
+            }
+        }
+        for p in g.granted {
+            if !granted.contains(&p) {
+                granted.push(p);
+            }
+        }
+    }
+    for p in meta_folders {
+        if !granted.contains(p) {
+            granted.push(p.clone());
+        }
+    }
+    granted.retain(|p| !removed.contains(p));
+    granted
+}
+
+/// Persists inherited granted folders under the new run's session id so later restarts and core
+/// reattaches continue to include them in the Seatbelt profile.
+pub(super) fn persist_daily_grants(home: &Path, id: &str, granted: &[PathBuf]) {
+    if granted.is_empty() {
+        return;
+    }
+    let mut store = crate::folder_grant::load(home, id);
+    let mut changed = false;
+    for folder in granted {
+        if !store.granted.contains(folder) {
+            store.granted.push(folder.clone());
+            changed = true;
+        }
+    }
+    store.removed.retain(|r| !store.granted.contains(r));
+    if changed && let Err(e) = crate::folder_grant::save(home, id, &store) {
+        eprintln!("session {id}: failed to persist daily grants: {e}");
     }
 }
 

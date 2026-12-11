@@ -10,9 +10,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::{self, OpenOptions},
+    fs,
     io::{BufRead, BufReader, Seek, SeekFrom},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::Mutex,
     time::UNIX_EPOCH,
@@ -86,6 +86,8 @@ pub struct Source {
     pub kind: AgentKind,
     pub label: String,
     pub path: PathBuf,
+    /// A confined seat's own transcript, read with no link in any part of the path (`transcript::in_seat`).
+    pub seat: bool,
 }
 
 /// What the registry's lock is held for: the setting, the generation it was read in, and the listed sessions.
@@ -117,6 +119,7 @@ impl Plan {
             .into_iter()
             .filter_map(|s| match search::transcript_of(&s, None) {
                 Some(Ok(path)) => Some(Source {
+                    seat: crate::waiting::transcript::in_seat(&s),
                     id: s.id,
                     kind: s.kind,
                     label: s.label,
@@ -261,13 +264,10 @@ fn hash(line: &Line) -> String {
     store::token_sha256(&line.text)
 }
 /// The hash of the file's first `n` bytes, at most `HEAD`.
-fn head_of(path: &Path, n: u64) -> String {
+fn head_of(path: &Path, seat: bool, n: u64) -> String {
     use std::io::Read;
     let mut bytes = vec![];
-    let _ = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
+    let _ = crate::waiting::transcript::open_transcript(path, seat)
         .and_then(|f| f.take(n.min(HEAD)).read_to_end(&mut bytes));
     store::token_sha256(&String::from_utf8_lossy(&bytes))
 }
@@ -335,13 +335,13 @@ pub fn refresh(
             .sessions
             .get(&source.id)
             .filter(|e| e.path == source.path && e.inode == meta.ino())
-            .filter(|e| e.head == head_of(&source.path, e.read));
+            .filter(|e| e.head == head_of(&source.path, source.seat, e.read));
         if same.is_some_and(|e| e.mtime_ms == mtime_ms && e.read == meta.len()) {
             continue;
         }
         // Only a file that grew goes on from where it stopped.
         let from = same.filter(|e| e.read < meta.len()).map_or(0, |e| e.read);
-        let (new, read) = match extract(source.kind, &source.path, from) {
+        let (new, read) = match extract(source.kind, &source.path, source.seat, from) {
             Ok(r) => r,
             Err(e) => {
                 eprintln!("memory search: session {} not indexed: {e}", source.id);
@@ -365,7 +365,7 @@ pub fn refresh(
             Entry {
                 path: source.path.clone(),
                 inode: meta.ino(),
-                head: head_of(&source.path, from + read),
+                head: head_of(&source.path, source.seat, from + read),
                 read: from + read,
                 mtime_ms,
                 kind: source.kind,
@@ -390,14 +390,29 @@ pub fn refresh(
     store::atomic_write(&dir(home).join(MANIFEST), &bytes)
 }
 
+/// `extract`'s texts, for a test outside this module.
+#[cfg(test)]
+pub(crate) fn extracted_texts(
+    kind: AgentKind,
+    path: &Path,
+    seat: bool,
+) -> Result<Vec<String>, String> {
+    Ok(extract(kind, path, seat, 0)?
+        .0
+        .into_iter()
+        .map(|l| l.text)
+        .collect())
+}
 /// The user's and the agent's words in the transcript's whole lines after byte `from`, masked, and how many bytes
 /// those lines took (a half-written last line is the next refresh's).
-fn extract(kind: AgentKind, path: &Path, from: u64) -> Result<(Vec<Line>, u64), String> {
-    let mut file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-        .map_err(|e| e.to_string())?;
+fn extract(
+    kind: AgentKind,
+    path: &Path,
+    seat: bool,
+    from: u64,
+) -> Result<(Vec<Line>, u64), String> {
+    let mut file =
+        crate::waiting::transcript::open_transcript(path, seat).map_err(|e| e.to_string())?;
     if !file.metadata().map_err(|e| e.to_string())?.is_file() {
         return Err("transcript is not a regular file".into());
     }
@@ -536,7 +551,7 @@ pub fn forget(
         }
     } else {
         for source in sources {
-            if let Ok((lines, _)) = extract(source.kind, &source.path, 0) {
+            if let Ok((lines, _)) = extract(source.kind, &source.path, source.seat, 0) {
                 forgotten.extend(lines.iter().filter(|l| holds(l)).map(hash));
             }
         }

@@ -195,10 +195,136 @@ fn task_done(text: &str) -> Option<&str> {
     let id = tag(text, "task-id")?;
     matches!(tag(text, "status"), Some("completed" | "failed" | "killed")).then_some(id)
 }
+/// The folder the session's agent writes its transcripts in: a confined Codex Home seat's own Codex home (Codex runs
+/// there with a copy of the sign-in, never in the account folder), else the account folder, else "Your own".
+fn data_root(session: &Session) -> Option<PathBuf> {
+    match &session.codex_home {
+        Some(seat) if session.kind == AgentKind::Codex => Some(seat.clone()),
+        _ => crate::accounts::config_home(session.kind, session.config_dir.as_deref()), // v2-2b
+    }
+}
+/// A confined Codex seat's own Codex home, which the seat itself writes.
+fn seat_home(session: &Session) -> Option<&Path> {
+    (session.kind == AgentKind::Codex)
+        .then_some(session.codex_home.as_deref())
+        .flatten()
+}
+/// `path` when it is a file in a real folder under the seat's `sessions`, checked without following a link: the seat
+/// could plant one there to a transcript it may not read. The seat home itself is the core's (spelled as given or
+/// resolved, since Codex may report either).
+fn in_seat_sessions(seat: &Path, path: &Path) -> Result<PathBuf, String> {
+    let outside = || "transcript outside session data root".to_string();
+    let real = seat.canonicalize().map_err(|e| e.to_string())?;
+    let rel = [seat, real.as_path()]
+        .iter()
+        .find_map(|root| path.strip_prefix(root.join("sessions")).ok())
+        .ok_or_else(outside)?;
+    let parts: Vec<_> = rel.components().collect();
+    if parts.is_empty()
+        || parts
+            .iter()
+            .any(|c| !matches!(c, std::path::Component::Normal(_)))
+    {
+        return Err(outside());
+    }
+    let mut cur = real.join("sessions");
+    let real_dir = |p: &Path| fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
+    if !real_dir(&cur) {
+        return Err(outside());
+    }
+    for (i, part) in parts.iter().enumerate() {
+        cur.push(part);
+        let ok = match i + 1 == parts.len() {
+            true => fs::symlink_metadata(&cur).is_ok_and(|m| m.is_file()),
+            false => real_dir(&cur),
+        };
+        if !ok {
+            return Err(outside());
+        }
+    }
+    Ok(cur)
+}
+/// macOS refuses a link in any part of the path, the last one included, at the open itself (macOS 11 and later). It
+/// takes no `O_NOFOLLOW` beside it (EINVAL). Seat homes exist only under Seatbelt, so no other system reads one.
+#[cfg(target_os = "macos")]
+const NOFOLLOW_ANY: libc::c_int = libc::O_NOFOLLOW_ANY;
+#[cfg(not(target_os = "macos"))]
+const NOFOLLOW_ANY: libc::c_int = libc::O_NOFOLLOW;
+/// Opens a transcript to read, never through a link at its end and never blocking on a FIFO. In a seat home (`seat`) no
+/// part of the path may be a link either: a check before the open leaves a moment in which the seat swaps a folder for
+/// one, so the open itself refuses it. The path must then be the resolved one `validate_path` or `locate` returns.
+pub(crate) fn open_transcript(path: &Path, seat: bool) -> std::io::Result<fs::File> {
+    let nofollow = if seat { NOFOLLOW_ANY } else { libc::O_NOFOLLOW };
+    fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC | nofollow)
+        .open(path)
+}
+/// `open_transcript` for this session's own transcript.
+pub(crate) fn open_session(session: &Session, path: &Path) -> std::io::Result<fs::File> {
+    open_transcript(path, in_seat(session))
+}
+/// Whether the session's transcripts are in a confined seat's own Codex home, read with no link in any path part.
+pub(crate) fn in_seat(session: &Session) -> bool {
+    seat_home(session).is_some()
+}
+/// Whether a rollout's first line names conversation `id` run in `cwd`; None when it cannot be read.
+fn rollout_names(file: fs::File, id: &str, cwd: &Path) -> Option<bool> {
+    use std::io::BufRead;
+    let mut first = String::new();
+    std::io::BufReader::new(file.take(65536))
+        .read_line(&mut first)
+        .ok()?;
+    let v: Value = serde_json::from_str(&first).ok()?;
+    Some(
+        v["type"] == "session_meta"
+            && v["payload"]["id"] == id
+            && v["payload"]["cwd"].as_str().map(Path::new) == Some(cwd),
+    )
+}
+/// `locate` in a seat home, walked by folder descriptor: a folder the seat swaps for a link during the walk is never
+/// followed, and the first line read is the file opened. The path is built on the resolved seat home, so a later
+/// `open_transcript` with no link in any part reaches the same file or fails.
+fn locate_in_seat(seat: &Path, id: &str, cwd: &Path) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let root = seat.canonicalize().ok()?.join("sessions");
+    let top = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC | NOFOLLOW_ANY)
+        .open(&root)
+        .ok()?;
+    let wanted = format!("{id}.jsonl");
+    let mut dirs = vec![(top, root)];
+    let (mut found, mut visited) = (vec![], 0);
+    while let Some((dir, path)) = dirs.pop() {
+        for (name, kind) in crate::dirfd::entries(&dir, 20001, |_| true).ok()? {
+            visited += 1;
+            if visited > 20000 {
+                return None;
+            }
+            let matches = name.to_bytes().ends_with(wanted.as_bytes());
+            if !(kind == libc::DT_DIR
+                || kind == libc::DT_UNKNOWN
+                || (kind == libc::DT_REG && matches))
+            {
+                continue;
+            }
+            let file =
+                crate::dirfd::open_at(&dir, &name, libc::O_RDONLY | libc::O_NONBLOCK, 0).ok()?;
+            let ty = file.metadata().ok()?.file_type();
+            let here = path.join(std::ffi::OsStr::from_bytes(name.to_bytes()));
+            if ty.is_dir() {
+                dirs.push((file, here));
+            } else if ty.is_file() && matches && rollout_names(file, id, cwd)? {
+                found.push(here);
+            }
+        }
+    }
+    (found.len() == 1).then(|| found.remove(0))
+}
 pub fn locate(session: &Session) -> Option<PathBuf> {
     let id = session.agent_session_id.as_ref()?;
-    // v2-2b: the session's account folder, else "Your own".
-    let root = crate::accounts::config_home(session.kind, session.config_dir.as_deref())?;
+    let root = data_root(session)?;
     match session.kind {
         AgentKind::Claude => {
             let cwd = session
@@ -216,6 +342,10 @@ pub fn locate(session: &Session) -> Option<PathBuf> {
             Some(root.join("projects").join(cwd).join(format!("{id}.jsonl")))
         }
         AgentKind::Codex => {
+            // A seat writes its own Codex home: no link it plants there is ever walked.
+            if let Some(seat) = seat_home(session) {
+                return locate_in_seat(seat, id, &session.cwd);
+            }
             let mut dirs = vec![root.join("sessions")];
             let mut found = vec![];
             let mut visited = 0;
@@ -233,19 +363,9 @@ pub fn locate(session: &Session) -> Option<PathBuf> {
                             .file_name()
                             .to_str()
                             .is_some_and(|n| n.ends_with(&format!("{id}.jsonl")))
+                        && rollout_names(fs::File::open(entry.path()).ok()?, id, &session.cwd)?
                     {
-                        let mut first = String::new();
-                        use std::io::BufRead;
-                        std::io::BufReader::new(fs::File::open(entry.path()).ok()?.take(65536))
-                            .read_line(&mut first)
-                            .ok()?;
-                        let v: Value = serde_json::from_str(&first).ok()?;
-                        if v["type"] == "session_meta"
-                            && v["payload"]["id"] == *id
-                            && v["payload"]["cwd"].as_str().map(Path::new) == Some(&session.cwd)
-                        {
-                            found.push(entry.path());
-                        }
+                        found.push(entry.path());
                     }
                 }
             }
@@ -275,11 +395,32 @@ pub fn read_batch(
     offset: u64,
     discarding: bool,
 ) -> Result<Option<Batch>, String> {
-    let file = match fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
-        .open(path)
-    {
+    read_batch_at(path, false, previous_key, offset, discarding)
+}
+/// `read_batch` of this session's transcript: in a seat home through no link in any part of the path.
+pub(crate) fn read_session_batch(
+    session: &Session,
+    path: &Path,
+    previous_key: &str,
+    offset: u64,
+    discarding: bool,
+) -> Result<Option<Batch>, String> {
+    read_batch_at(
+        path,
+        seat_home(session).is_some(),
+        previous_key,
+        offset,
+        discarding,
+    )
+}
+fn read_batch_at(
+    path: &Path,
+    seat: bool,
+    previous_key: &str,
+    offset: u64,
+    discarding: bool,
+) -> Result<Option<Batch>, String> {
+    let file = match open_transcript(path, seat) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.to_string()),
@@ -358,8 +499,18 @@ pub fn validate_path(session: &Session, path: &Path) -> Result<PathBuf, String> 
     if !path.is_absolute() || path.extension().and_then(|s| s.to_str()) != Some("jsonl") {
         return Err("invalid transcript path".into());
     }
-    // v2-2b: the session's account folder, else "Your own" (a shell has none).
-    let root = crate::accounts::config_home(session.kind, session.config_dir.as_deref());
+    if let Some(seat) = seat_home(session) {
+        if !path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("rollout-") && n.ends_with(&format!("{id}.jsonl")))
+        {
+            return Err("transcript conversation mismatch".into());
+        }
+        return in_seat_sessions(seat, path);
+    }
+    // A shell has none.
+    let root = data_root(session);
     let expected =
         match session.kind {
             AgentKind::Claude => {
@@ -515,6 +666,37 @@ mod tests {
         fs::create_dir_all(other.parent().unwrap()).unwrap();
         fs::copy(&rollout, &other).unwrap();
         assert!(validate_path(&codex, &other).is_err());
+        fs::remove_dir_all(&root).unwrap();
+    }
+    // A confined Codex Home seat writes its transcripts in its own Codex home, never the account folder: lookup and
+    // the hook path check use that home only.
+    #[test]
+    fn confined_codex_seat_transcript_is_read_from_its_own_codex_home() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.scratch")
+            .join(format!("seat-transcript-{}", std::process::id()));
+        let cwd = root.join("proj");
+        fs::create_dir_all(&cwd).unwrap();
+        let (root, cwd) = (root.canonicalize().unwrap(), cwd.canonicalize().unwrap());
+        let account = root.join("accounts/codex/a1");
+        let seat = root.join("codex-seats/seat-1");
+        let id = "0123456789abcdef0123456789abcdef";
+        let meta = format!(
+            "{}\n",
+            json!({"type":"session_meta","payload":{"id":id,"cwd":cwd}})
+        );
+        let rollout = seat.join(format!("sessions/2026/12/10/rollout-x-{id}.jsonl"));
+        let in_account = account.join(format!("sessions/2026/12/10/rollout-x-{id}.jsonl"));
+        for path in [&rollout, &in_account] {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, &meta).unwrap();
+        }
+        let mut codex = session(AgentKind::Codex, &cwd, Some(account.clone()));
+        codex.home_lock = true;
+        codex.codex_home = Some(seat.clone());
+        assert_eq!(locate(&codex), Some(rollout.clone()));
+        assert_eq!(validate_path(&codex, &rollout).unwrap(), rollout);
+        assert!(validate_path(&codex, &in_account).is_err());
         fs::remove_dir_all(&root).unwrap();
     }
 }

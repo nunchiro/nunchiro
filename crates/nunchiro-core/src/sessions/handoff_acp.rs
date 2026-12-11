@@ -186,6 +186,16 @@ impl Sessions {
         launch.teammate = meta.teammate.clone();
         launch.home_lock |= meta.home_lock;
         launch.no_mcp |= meta.no_mcp;
+        if meta.home_lock {
+            if !launch.grant_source_ids.iter().any(|s| s == id) {
+                launch.grant_source_ids.push(id.to_string());
+            }
+            for folder in &meta.folders {
+                if !launch.inherited_folders.contains(folder) {
+                    launch.inherited_folders.push(folder.clone());
+                }
+            }
+        }
         Ok(launch)
     }
     /// V2-5b: an owner's Start whose agent is missing still gets a tab: a failed session showing its card. Any other
@@ -212,6 +222,7 @@ impl Sessions {
         let meta = Session {
             side_chat: start.args.iter().any(|arg| arg == SIDE_CHAT_ARG),
             stopped_sends: Vec::new(),
+            codex_home: None,
             send_waits: Default::default(),
             side_parent: side_parent(start),
             side_split: side_split(start),
@@ -246,7 +257,7 @@ impl Sessions {
             without_hooks: false,
             no_history: false,
             account_tab: false,
-            home_lock: false, // ticket 1002: a failed start and an ACP session are never locked
+            home_lock: false, // a failed start runs nothing
             reach: None,
             browser_epoch: None,
             no_mcp: false,
@@ -320,6 +331,44 @@ fn failed_card(
     (acp_agent, problem)
 }
 
+fn acp_entry(meta: Session, token: String, launch: &Launch, acp: crate::acp::Acp) -> Entry {
+    let linked = super::settings::linked_worktree::linked_parent(&launch.home, &meta.project);
+    Entry {
+        meta,
+        pty: None,
+        pty_size: None,
+        token_hash: Some(store::token_sha256(&token)),
+        token: Some(token),
+        stale: None,
+        observer: waiting::Observer::default(),
+        input: crate::delivery::Input::default(),
+        switch: None,
+        walk: None,
+        walk_error: None,
+        skip_chosen: false,
+        skip_hold: None,
+        args: None,
+        read_only: launch.read_only,
+        checkout_key: launch
+            .checkout_key
+            .as_ref()
+            .and_then(|r| r.as_ref().ok())
+            .cloned(),
+        readonly_sandbox: launch.readonly_sandbox.clone(),
+        daily_sandbox: launch.daily_sandbox.clone(),
+        permission: vec![],
+        bypass_disabled: false,
+        saved: Default::default(),
+        probe: None,
+        version_probe: None,
+        acp: Some(acp),
+        agent_ended: false,
+        card_due: None,
+        launch: None,
+        linked,
+    }
+}
+
 // V2-4a: ACP sessions. The agent is a stdio child of the core (no PTY, no holder); it launches only at the
 // `agents.toml` content a human approved, checked again right here under the lock that spawns it.
 impl Sessions {
@@ -387,6 +436,11 @@ impl Sessions {
         }
         let proof = crate::approval::check_agent(&self.home, name)?;
         let prior = self.acp_prior(launch, name)?;
+        let daily_run = self.prepare_daily_run(launch);
+        if launch.home_lock && daily_run.is_none() {
+            return Err("the Home seat lock is missing from this start".into());
+        }
+        let daily_arg = daily_run.as_ref().map(|(s, p)| (s, p.as_path()));
         let acp = crate::acp::Acp::spawn_with_readonly(
             &proof,
             &launch.cwd,
@@ -394,6 +448,7 @@ impl Sessions {
             start.resume.clone(),
             launch.read_only,
             launch.readonly_sandbox.as_ref(),
+            daily_arg,
         )?;
         let id = launch.id.clone();
         match prior.first() {
@@ -416,6 +471,7 @@ impl Sessions {
         let meta = Session {
             side_chat: start.args.iter().any(|arg| arg == SIDE_CHAT_ARG),
             stopped_sends: Vec::new(),
+            codex_home: None,
             send_waits: Default::default(),
             side_parent: side_parent(start),
             side_split: side_split(start),
@@ -453,7 +509,7 @@ impl Sessions {
             without_hooks: false, // V2-5b
             no_history: false,
             account_tab: false,
-            home_lock: false, // ticket 1002: a failed start and an ACP session are never locked
+            home_lock: launch.home_lock,
             reach: None,
             browser_epoch: None,
             no_mcp: launch.no_mcp,
@@ -476,7 +532,11 @@ impl Sessions {
             teammate: self.acp_teammate(launch, &prior),
             resumed_from: vec![],
             owned_from: vec![],
-            folders: vec![],
+            folders: launch
+                .daily_sandbox
+                .as_ref()
+                .map(|s| s.granted_folders.clone())
+                .unwrap_or_default(),
             level: None,
             schedule: None,
             token_origin: None, // ticket 573: an ACP agent or a failed start; `spawn_acp` refuses a token's
@@ -495,42 +555,9 @@ impl Sessions {
         if !prior.is_empty() {
             self.acp_loading.insert(id.clone(), prior);
         }
-        self.entries.insert(
-            id.clone(),
-            Entry {
-                meta: meta.clone(),
-                pty: None,
-                pty_size: None,
-                token_hash: Some(store::token_sha256(&token)),
-                token: Some(token),
-                stale: None,
-                observer: waiting::Observer::default(),
-                input: crate::delivery::Input::default(),
-                switch: None,
-                walk: None,
-                walk_error: None,
-                skip_chosen: false,
-                skip_hold: None,
-                args: None,
-                read_only: launch.read_only,
-                checkout_key: launch
-                    .checkout_key
-                    .as_ref()
-                    .and_then(|r| r.as_ref().ok())
-                    .cloned(),
-                readonly_sandbox: launch.readonly_sandbox.clone(),
-                permission: vec![],
-                bypass_disabled: false,
-                saved: Default::default(),
-                probe: None,
-                version_probe: None,
-                acp: Some(acp),
-                agent_ended: false,
-                card_due: None,
-                launch: None,
-                linked: super::settings::linked_worktree::linked_parent(&self.home, &meta.project),
-            },
-        );
+        super::launch::persist_daily_grants(&self.home, &id, &meta.folders);
+        self.entries
+            .insert(id.clone(), acp_entry(meta.clone(), token, launch, acp));
         if let Err(e) = self.save() {
             if let Some(mut entry) = self.entries.remove(&id)
                 && let Some(acp) = entry.acp.as_mut()
@@ -640,6 +667,20 @@ impl Sessions {
     }
 }
 
+impl Sessions {
+    fn prepare_daily_run(
+        &self,
+        launch: &Launch,
+    ) -> Option<(crate::sandbox::DailyLock, std::path::PathBuf)> {
+        launch.daily_sandbox.as_ref().map(|spec| {
+            (
+                spec.for_run(&self.home, &launch.id, None),
+                crate::sandbox::daily::profile_path(&self.home, &launch.id),
+            )
+        })
+    }
+}
+
 fn failed_entry(meta: Session, args: Vec<String>, read_only: bool) -> Entry {
     Entry {
         meta,
@@ -659,6 +700,7 @@ fn failed_entry(meta: Session, args: Vec<String>, read_only: bool) -> Entry {
         read_only,
         checkout_key: None,
         readonly_sandbox: None,
+        daily_sandbox: None,
         permission: vec![],
         bypass_disabled: false,
         saved: Default::default(),

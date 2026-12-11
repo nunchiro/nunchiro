@@ -534,6 +534,7 @@ fn chat_recovery_keeps_distinct_journal_stop_texts_without_turn_ids() {
             remote_worker: false,
             start_receipt: None,
             stopped_sends: Vec::new(),
+            codex_home: None,
             send_waits: Default::default(),
             side_parent: None,
             teammate: None,

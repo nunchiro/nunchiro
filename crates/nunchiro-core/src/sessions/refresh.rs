@@ -128,7 +128,7 @@ impl Sessions {
                 );
                 let linked = entry.linked.as_deref();
                 let auto_allow =
-                    acp_auto_allow(&self.settings, &self.home, &entry.meta.project, linked);
+                    acp_answers_permissions(&self.settings, &self.home, &entry.meta, linked);
                 let state = match acp.pump(&mut entry.meta, &mut self.queue, auto_allow)? {
                     Ok(true) => {
                         if acp.handshaken() && self.acp_loading.contains_key(&entry.meta.id) {
@@ -169,6 +169,7 @@ impl Sessions {
                     &entry.meta.id,
                     state == SessionState::Failed,
                 );
+                crate::sandbox::daily::remove_daily_profile(&self.home, &entry.meta.id);
                 changed = true;
                 continue;
             }
@@ -232,6 +233,7 @@ impl Sessions {
                 &entry.meta.id,
                 state == SessionState::Failed,
             );
+            crate::sandbox::daily::remove_daily_profile(&self.home, &entry.meta.id);
             changed = true;
         }
         for (id, bytes) in saves {
@@ -483,6 +485,9 @@ impl Sessions {
                     eprintln!("session {id}: ledger seat not moved: {e}");
                 }
                 for old in prior {
+                    if let Err(e) = remove_hooks(&self.home, &old) {
+                        eprintln!("old hook cleanup failed: {e}");
+                    }
                     self.entries.remove(&old);
                 }
                 changed = true;
@@ -535,4 +540,14 @@ pub(super) fn acp_auto_allow(
     linked: Option<&Path>,
 ) -> bool {
     settings.acp_auto_on(project, linked) && !crate::home_lock::in_home(home, project)
+}
+
+/// `acp_auto_allow` for a seat: never for a locked seat either, which runs at Accept edits or lower.
+pub(super) fn acp_answers_permissions(
+    settings: &Settings,
+    home: &Path,
+    meta: &Session,
+    linked: Option<&Path>,
+) -> bool {
+    acp_auto_allow(settings, home, &meta.project, linked) && !meta.home_lock
 }

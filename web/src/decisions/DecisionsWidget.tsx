@@ -387,7 +387,7 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
           ))}
           {replies.map((v) => (
             <div key={v.id} className="deccard hosted" data-reply-card>
-              <ReplyAsk v={v} t={t} />
+              <ReplyAsk v={v} t={t} send={(item, a) => core.answer(item, a, true)} />
             </div>
           ))}
           {proposals.map((d) => (

@@ -51,6 +51,7 @@ declare module '../index' {
     "decisions.whyScreen": true;
     "decisions.alsoInDecisions": true;
     "decisions.alsoInChat": true;
+    "decisions.answerInChat": true;
     "decisions.allowOnce": true;
     "decisions.focusEnter": true;
   }
@@ -104,6 +105,7 @@ export const en = {
   // Ticket 1030 (owner 11-21: English first; other languages fall back to these).
   "decisions.alsoInDecisions": "Also in Decisions until answered.",
   "decisions.alsoInChat": "Also shown in its chat.",
+  "decisions.answerInChat": "Answer it in its chat",
   "decisions.allowOnce": "Allow once",
   "decisions.focusEnter": "focus ⏎",
   // Ticket 1130 S1: the kind of an outward call, which asks in every session (English first).

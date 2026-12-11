@@ -1,7 +1,8 @@
 // What the window may send for a waiting item (ticket 08 answer rules, decisions.txt 21:08 and 20:46).
 // Permission: allow once or deny. Questions: the transient choices. Dialogs: decline only. Options that
 // persist to user config are text, never sendable. Restored items (not actionable) are never answerable.
-import { checking, type Decision, type Session } from '../types';
+import { checking, type AskView, type Decision, type Session } from '../types';
+import { askOf, takesWords } from '../ask/asks';
 import type { Key } from '../i18n';
 import { sessionName } from '../sessionNames';
 import { mcpLine, planTitle } from '../decisions/readable';
@@ -83,7 +84,7 @@ export const whoOf = (s: Session) => sessionName(s);
  *  the owner's card sends (the core refuses it from agents, the CLI and a paired browser). Its index, or -1. */
 export const trustYes = (d: Decision) => (d.kind === 'dialog' ? d.choices.findIndex((c) => c.label === 'Yes, I trust this folder') : -1);
 /** `t`: the window's language for the labels and notes (ticket 565). */
-export function plan(d: Decision, session: Session | undefined, t: T): Plan {
+export function plan(d: Decision, session: Session | undefined, t: T, v: AskView | undefined = askOf(d.id)): Plan {
   const persistent = d.choices.filter((c) => c.changes_settings).map((c) => c.label);
   // v1a-23: a human action a session asked for. A widget or integration source is reviewed in the permission sheet
   // (the strip's Review button; r2: sources too), so its card sends only Dismiss; verified yes is one click. Never
@@ -97,9 +98,9 @@ export function plan(d: Decision, session: Session | undefined, t: T): Plan {
     if (d.owner?.type === 'schedule') return { acts: [d.owner.change === 'failed' ? dismiss : { ...dismiss, label: t('lead.roleCard.notNow') }], terminal: [], note: t('schedule.card.onCard') };
     // Ticket 1113: the yes closes another session, so it is given only on the card, with the reason to read first.
     if (d.owner?.type === 'session_close') return { acts: [{ ...dismiss, label: t('lead.roleCard.notNow') }], terminal: [], note: t('sessionClose.onCard') };
-    // An item question is a reply in its conversation (option chips and own words), never a yes here; and no Not now:
-    // nothing here closes it, so it stays open until it is answered.
-    if (d.owner?.type === 'item_ask') return { acts: [], terminal: [], note: t('schedule.card.onCard') };
+    // A reply the core projected (option chips and own words) is answered in its conversation, never by a yes here; and
+    // no Not now: nothing here closes it, so it stays open until it is answered.
+    if (v && takesWords(v)) return { acts: [], terminal: [], note: t('decisions.answerInChat') };
     if (d.owner?.type === 'goal_end') return { acts: [{ ...dismiss, label: t('lead.roleCard.notNow') }], terminal: [], note: t('goal.end.onCard') };
     // Ticket 1003: an open loop's yes keeps or closes a row, so it is given only on the card, with the row to read first.
     if (d.owner?.type === 'loop') return { acts: [{ ...dismiss, label: t(d.owner.change === 'overdue' ? 'loops.act.open' : 'lead.roleCard.notNow') }], terminal: [], note: t('loops.onCard') };

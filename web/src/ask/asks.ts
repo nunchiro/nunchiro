@@ -10,6 +10,8 @@ export const setAsks = (list: AskView[]) => {
   asks = list;
   subs.forEach((f) => f());
 };
+/** The ask the core projected for item `id`, if any (read outside React, as `plan` does). */
+export const askOf = (id: string): AskView | undefined => asks.find((v) => v.id === id);
 export const useAsks = () => useSyncExternalStore((f) => (subs.add(f), () => void subs.delete(f)), () => asks);
 /** A reply that takes the owner's own words (an item question): answered in the conversation, never by a yes. */
 export const takesWords = (v: AskView) => v.shape === 'reply' && v.actions.some((a) => a.type === 'words');

@@ -397,7 +397,8 @@ export type TreeEdit =
  *  nothing. */
 export type AskShape = 'reply' | 'confirm' | 'handoff' | 'receipt' | 'unknown';
 export type AskAction =
-  | { type: 'yes' | 'no' | 'words' | 'undo' | 'done' | 'take_control' | 'handle_on_mac' | 'open_link' | 'unknown' }
+  | { type: 'yes' | 'no' | 'undo' | 'done' | 'take_control' | 'handle_on_mac' | 'open_link' | 'unknown' }
+  | { type: 'words'; index?: number }
   | { type: 'choose'; index: number; label: string };
 export interface AskView {
   v: number;

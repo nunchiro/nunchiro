@@ -29,7 +29,9 @@ import * as leadRules from '../src/i18n/areas/lead-rules'; // lead.rules.cardCha
 import * as goalRun from '../src/i18n/areas/goal-run'; // goal.card.*: the goal card's refusals
 import * as settings from '../src/i18n/areas/settings'; // settings.scope.err*: remote machine settings refusals
 import * as skillDiff from '../src/i18n/areas/skill-diff'; // skillDiff.err.*: the skill diff card's refusals
+import { setAsks } from '../src/ask/asks';
 import { plan } from '../src/queue/answer';
+import type { AskView } from '../src/types';
 import { hasCard, rowPlan } from '../src/tree/decisions';
 import { GAPS, INPUTS, LATER_MAX, ownerKinds, REPO, ROWS, YES_OFF_CARD } from './card-fidelity-rows';
 
@@ -58,10 +60,11 @@ test('card_fidelity_kinds: every kind of owner card has a row, and the kinds not
 // Kinds whose strip note says "Answer it on its card in Decisions" while the window has no card for them yet.
 const NO_CARD_YET_MAX = 0; // may only fall
 const NO_CARD_YET: Record<string, string> = {};
-// Kinds answered by a reply in their conversation (option chips and own words): the strip, a tree row and the chat card
-// offer no act at all, so no Not now can close the question; their note sends the user to its reply in Decisions (the
-// same reply as in the chat).
+// Kinds the core projects as a reply in their conversation (an AskView with option chips and own words): the strip, a
+// tree row and the chat card offer no act at all, so no Not now can close the question; their note sends the user to
+// the reply in the chat (the same reply is in Decisions). The window reads this from the AskView, never from the kind.
 const IN_CHAT = ['item_ask'];
+const reply = (id: string): AskView => ({ v: 1, id, shape: 'reply', tier: 'tap', title: id, bound: 'b', actions: [{ type: 'choose', index: 0, label: 'A' }, { type: 'words' }], who: { session: 's' }, kind: 'metrics only' });
 
 test('card_fidelity_strip_kinds: every kind of owner card is answered on its card; only the listed kinds keep a yes outside it', () => {
   const t = makeT('en', 'en');
@@ -71,11 +74,14 @@ test('card_fidelity_strip_kinds: every kind of owner card is answered on its car
   // The strip and the paired phone draw plan()'s acts; a new kind with no line of its own gets no yes.
   expect(kinds.filter((type) => plan(item(type), undefined, t).acts.some(approves))).toEqual(Object.keys(YES_OFF_CARD).sort());
   expect(plan(item('a_kind_added_later'), undefined, t).acts.some(approves)).toBe(false);
-  for (const type of IN_CHAT) {
-    expect(kinds, type).toContain(type);
-    expect(plan(item(type), undefined, t), type).toEqual({ acts: [], terminal: [], note: t('schedule.card.onCard') });
-    expect(hasCard(item(type)), `${type}: shown in Decisions too`).toBe(true);
+  // A kind added later that the core projects as a reply is one too: the window never lists reply kinds by name.
+  const later = { ...(item('a_kind_added_later') as object), id: 'later-reply' } as never;
+  setAsks([...IN_CHAT.map(reply), reply('later-reply')]);
+  for (const d of [...IN_CHAT.map(item), later]) {
+    expect(plan(d, undefined, t), (d as { id: string }).id).toEqual({ acts: [], terminal: [], note: t('decisions.answerInChat') });
+    expect(hasCard(d), `${(d as { id: string }).id}: shown in Decisions too`).toBe(true);
   }
+  for (const type of IN_CHAT) expect(kinds, type).toContain(type);
   for (const type of [...kinds, 'a_kind_added_later']) {
     if (type in YES_OFF_CARD || IN_CHAT.includes(type)) continue;
     const p = plan(item(type), undefined, t);

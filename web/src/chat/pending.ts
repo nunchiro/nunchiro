@@ -132,7 +132,8 @@ export function answer(boot: Boot, item: string, a: Answer): Promise<unknown> {
   // V2-8e: the same one-answer-per-item guard as the strip, the rows and the card.
   return answerOnce(item, () => connectAndAnswer(boot, item, withNote(item, a))) ?? Promise.reject(new Error('already answered'));
 }
-function connectAndAnswer(boot: Boot, item: string, a: Answer): Promise<unknown> {
+/** One answer over a short-lived socket; `confirmed`: the whole ask is on screen where it was given. */
+export function connectAndAnswer(boot: Boot, item: string, a: Answer, confirmed = false): Promise<unknown> {
   const c = new CoreClient(boot);
   return new Promise((resolve, reject) => {
     // A core that never replies must not leave the card busy or the socket open.
@@ -142,7 +143,7 @@ function connectAndAnswer(boot: Boot, item: string, a: Answer): Promise<unknown>
     reject = settle(reject);
     c.onStatus = (up) => {
       if (!up) return c.close(), reject(new Error('core disconnected'));
-      c.request({ op: 'answer', item, answer: a, confirmed: false })
+      c.request({ op: 'answer', item, answer: a, confirmed })
         .then(resolve, reject)
         .finally(() => c.close());
     };

@@ -78,7 +78,7 @@ test('card_fidelity_strip_kinds: every kind of owner card is answered on its car
   const later = { ...(item('a_kind_added_later') as object), id: 'later-reply' } as never;
   setAsks([...IN_CHAT.map(reply), reply('later-reply')]);
   for (const d of [...IN_CHAT.map(item), later]) {
-    expect(plan(d, undefined, t), (d as { id: string }).id).toEqual({ acts: [], terminal: [], note: t('decisions.answerInChat') });
+    expect(plan(d, undefined, t), (d as { id: string }).id).toEqual({ acts: [], terminal: [], note: t('decisions.alsoInChat') });
     expect(hasCard(d), `${(d as { id: string }).id}: shown in Decisions too`).toBe(true);
   }
   for (const type of IN_CHAT) expect(kinds, type).toContain(type);

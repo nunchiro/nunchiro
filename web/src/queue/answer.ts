@@ -100,7 +100,7 @@ export function plan(d: Decision, session: Session | undefined, t: T, v: AskView
     if (d.owner?.type === 'session_close') return { acts: [{ ...dismiss, label: t('lead.roleCard.notNow') }], terminal: [], note: t('sessionClose.onCard') };
     // A reply the core projected (option chips and own words) is answered in its conversation, never by a yes here; and
     // no Not now: nothing here closes it, so it stays open until it is answered.
-    if (v && takesWords(v)) return { acts: [], terminal: [], note: t('decisions.answerInChat') };
+    if (v && takesWords(v)) return { acts: [], terminal: [], note: t('decisions.alsoInChat') };
     if (d.owner?.type === 'goal_end') return { acts: [{ ...dismiss, label: t('lead.roleCard.notNow') }], terminal: [], note: t('goal.end.onCard') };
     // Ticket 1003: an open loop's yes keeps or closes a row, so it is given only on the card, with the row to read first.
     if (d.owner?.type === 'loop') return { acts: [{ ...dismiss, label: t(d.owner.change === 'overdue' ? 'loops.act.open' : 'lead.roleCard.notNow') }], terminal: [], note: t('loops.onCard') };

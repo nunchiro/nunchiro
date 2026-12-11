@@ -395,18 +395,13 @@ fn acp_auto_allow_in_linked_worktree_uses_parent_answers() {
     let repo = init_repo(&root.join("repo"));
     let wt = worktree(&repo, &root.join("wt"));
     let (mut core, id, log) = acp_seat(root, &repo, &wt, true);
-    let linked = linked_parent(&core.home, &wt);
-    let switch = crate::sessions::refresh::acp_auto_allow(
-        &core.settings,
-        &core.home,
-        &wt,
-        linked.as_deref(),
-    );
     let outcome = ask_outcome(&mut core, &id, &log);
     let _ = core.close(&id, true, true);
-    assert!(switch, "the repository's switch is the worktree's");
-    // The core cannot see an ACP agent's reads, so its seat counts as having read outside content: the owner answers.
-    assert_eq!(outcome, None, "the ask waits as a card");
+    assert_eq!(
+        outcome.as_deref(),
+        Some("once"),
+        "the repository's switch answers the worktree seat's ask"
+    );
 }
 
 #[test]
@@ -466,16 +461,6 @@ fn card(core: &mut Sessions, id: &str) -> String {
     });
     item.unwrap()
 }
-/// The owner allows the seat's waiting ask, so it takes its next prompt.
-fn owner_allows(core: &mut Sessions, id: &str) {
-    let item = card(core, id);
-    core.handle(Request::Answer {
-        item,
-        answer: crate::queue::Answer::AllowOnce,
-        confirmed: true,
-    })
-    .unwrap();
-}
 /// What a session caller in `project` gets for allow-once on `item`.
 fn agent_allows(core: &Sessions, id: &str, project: &Path, item: String) -> Result<(), String> {
     let caller = crate::grants::Caller {
@@ -502,18 +487,15 @@ fn old_permission_answers_setting_loads_as_both_new_meanings() {
     );
     let (id, log) = acp_start(&mut core, root, &project);
     let auto = ask_outcome(&mut core, &id, &log);
-    owner_allows(&mut core, &id);
     // An elicitation is never auto-allowed: it waits as a card an agent may answer.
     prompt(&mut core, &id, "elicit");
     let item = card(&mut core, &id);
     let answered = agent_allows(&core, &id, &project, item);
-    let switch =
-        crate::sessions::refresh::acp_auto_allow(&core.settings, &core.home, &project, None);
     let _ = core.close(&id, true, true);
-    assert!(switch, "the old setting turns ACP auto-allow on");
     assert_eq!(
-        auto, None,
-        "an ACP seat counts as having read outside content"
+        auto.as_deref(),
+        Some("once"),
+        "the ACP seat's ask is auto-allowed"
     );
     assert_ne!(
         answered,
@@ -533,17 +515,14 @@ fn agent_answers_off_blocks_card_answering_but_not_acp_auto() {
     let mut core = acp_core(root, settings);
     let (id, log) = acp_start(&mut core, root, &project);
     let auto = ask_outcome(&mut core, &id, &log);
-    owner_allows(&mut core, &id);
     prompt(&mut core, &id, "elicit");
     let item = card(&mut core, &id);
     let answered = agent_allows(&core, &id, &project, item);
-    let switch =
-        crate::sessions::refresh::acp_auto_allow(&core.settings, &core.home, &project, None);
     let _ = core.close(&id, true, true);
-    assert!(switch, "the ACP auto-allow is its own setting");
     assert_eq!(
-        auto, None,
-        "an ACP seat counts as having read outside content"
+        auto.as_deref(),
+        Some("once"),
+        "the ACP auto-allow is its own setting"
     );
     assert_eq!(answered, Err(DISABLED.into()));
 }

@@ -85,8 +85,9 @@ fn after_outside_content_only_the_owner_allows() {
     drop(launches);
 }
 
-/// The pass asks again each time, so a read in the middle of a session stops the next ask's auto-allow; a seat whose
-/// tool calls the core cannot see (an ACP agent) counts as one that read outside content.
+/// An ACP seat's permission answers follow its written marks: a clean seat answers, a mark on it or on a run it
+/// continues (a resume) stops it, and the pass asks again each time, so a read in the middle of a session stops the next
+/// ask's auto-allow. Its own reads are marked from its tool-call stream (`acp::auto_allow_tests`).
 #[test]
 fn acp_permission_answers_stop_after_outside_content() {
     let home = scratch("taint-acp");
@@ -96,21 +97,28 @@ fn acp_permission_answers_stop_after_outside_content() {
         .permission_answers
         .insert(project.clone(), true);
     let mut meta: Session = serde_json::from_value(serde_json::json!({
-        "id": "seat-1", "kind": AgentKind::Claude, "project": project, "cwd": project, "label": "seat",
+        "id": "seat-1", "kind": AgentKind::Acp, "project": project, "cwd": project, "label": "seat",
         "state": SessionState::Running, "agent_session_id": null, "agent_version": null,
-        "untested": false, "pid": null,
+        "untested": false, "pid": null, "acp_agent": "opencode",
     }))
     .unwrap();
     let answers = |meta: &Session| {
         super::super::refresh::acp_answers_permissions(&core.settings, &core.home, meta, None)
     };
-    assert!(answers(&meta));
+    assert!(answers(&meta), "a clean ACP seat answers");
     crate::team::mark_outside(&home, "seat-1", Source::Web).unwrap();
     assert!(!answers(&meta), "a read mid-session stops it");
     meta.id = "seat-2".into();
     assert!(answers(&meta));
-    meta.kind = AgentKind::Acp;
-    assert!(!answers(&meta), "the core cannot see an ACP agent's reads");
+    crate::team::mark_outside(&home, "seat-0", Source::Mail).unwrap();
+    meta.resumed_from = vec!["seat-0".into()];
+    assert!(!answers(&meta), "a mark on the run it continues stops it");
+    // Memory writes still fail closed for a seat whose reads the core cannot see in full.
+    meta.resumed_from.clear();
+    assert_eq!(
+        super::super::memory::seat_read_outside(&core.home, &core.settings, &meta),
+        Some(Source::Tool)
+    );
     drop(core);
     let _ = fs::remove_dir_all(home);
 }

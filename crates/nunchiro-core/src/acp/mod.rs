@@ -624,6 +624,9 @@ pub(crate) struct Acp {
     /// Open tool calls by id: whether the kind is `edit`, and the file and line count of a whole-file write its
     /// rawInput gave (OpenCode's write tool sends no diff item, only `{path, content}` before it completes).
     tools: BTreeMap<String, (bool, Option<(String, usize)>)>,
+    /// Tool calls by id that showed they read nothing from outside (`call_reads`); one that completes without showing
+    /// it marks the seat as having read another tool's results.
+    local: std::collections::BTreeSet<String>,
     /// Consecutive chunks of one kind, shown as one chat message once another kind or the turn's end arrives.
     chunk: Option<(&'static str, String, bool)>,
     prompting: bool,
@@ -717,6 +720,7 @@ impl Acp {
             feed: Default::default(),
             kids: Default::default(),
             tools: BTreeMap::new(),
+            local: Default::default(),
             chunk: None,
             prompting: false,
             exited: None,
@@ -799,8 +803,9 @@ impl Acp {
 
     /// Applies what the agent sent since the last pass. `Err` ends the session as failed; `Ok(false)` as exited.
     /// When `auto_allow` is true (owner enabled `permission_answers` on a non-Home project), non-outward
-    /// `session/request_permission` asks are answered with `allow_once`; outward, terminal, and elicitation asks
-    /// always remain card-gated.
+    /// `session/request_permission` asks are answered with `allow_once`, until the seat reads outside content (its own
+    /// tool calls and asks are marked as they arrive, and the mark is read again before each ask it would allow);
+    /// outward, terminal, and elicitation asks always remain card-gated.
     pub fn pump(
         &mut self,
         meta: &mut Session,
@@ -808,6 +813,7 @@ impl Acp {
         auto_allow: bool,
     ) -> Result<Result<bool, String>, String> {
         let id = meta.id.clone();
+        let runs = runs_of(meta);
         // Read before the events, so what the agent sent before it exited is still applied. Once it exited the whole
         // channel is drained (no per-pass cap: nothing refills it but the rest of its pipe), and the session ends on
         // the first pass that finds nothing more after EXIT_GRACE, so a final burst (its turn's end too) is kept.
@@ -848,7 +854,7 @@ impl Acp {
                     rpc,
                     method,
                     params,
-                } => self.handle_ask(&id, queue, rpc, method, params, auto_allow),
+                } => self.handle_ask(&id, &runs, queue, rpc, method, params, auto_allow),
                 Event::Update(update) => {
                     queue.activity(&id, queue::now_ms())?;
                     self.update(meta, &update);
@@ -904,9 +910,11 @@ impl Acp {
         let over = self.exited.is_some_and(|since| drain_over(since, quiet));
         Ok(Ok(!over))
     }
+    #[allow(clippy::too_many_arguments)]
     fn handle_ask(
         &mut self,
         id: &str,
+        runs: &[String],
         queue: &mut Queue,
         rpc: Value,
         method: String,
@@ -937,7 +945,24 @@ impl Acp {
                 Some(options),
             )
         };
+        // What the ask itself would read is marked first, and the mark is read again here, so a read earlier in this
+        // same pass (a tool call, an ask) stops the auto-allow at once, not on the next pass. An ask is a request, not
+        // a read: one that does not show what it reads is judged when its call completes (`note_outside`).
+        let reads = match &terminal {
+            Some(params) => crate::team::outside_of(
+                "Bash",
+                &json!({"command": crate::outward::acp_card(params)}),
+            ),
+            None if method == "session/request_permission" => {
+                call_reads(&params["toolCall"], is_truncated(&params)).0
+            }
+            None => None,
+        };
+        if let Some(source) = reads {
+            self.mark(id, source);
+        }
         if auto_allow
+            && crate::team::outside(&self.home, runs).is_none()
             && let Some(option_id) = options
                 .as_deref()
                 .and_then(|opts| auto_allow_option_with(&method, &params, opts, self.home_lock))
@@ -1032,6 +1057,7 @@ impl Acp {
             Some("tool_call" | "tool_call_update")
         ) {
             self.note_tool(u);
+            self.note_outside(&meta.id, u);
         }
         match u["sessionUpdate"].as_str().unwrap_or_default() {
             // V2-CF4: the association names the child in the body's own `sessionId`; it is kept for the tree, not as a
@@ -1084,6 +1110,28 @@ impl Acp {
         ) {
             let path = u["locations"][0]["path"].as_str().unwrap_or(path);
             tool.1 = Some((path.into(), content.lines().count()));
+        }
+    }
+
+    /// What a tool call's update tells about outside content: a read is marked at once; a call that completes without
+    /// ever showing it read nothing from outside (an unknown kind, a cut or unreadable input) marks another tool's results.
+    fn note_outside(&mut self, session: &str, u: &Value) {
+        let id = u["toolCallId"].as_str();
+        let (found, local) = call_reads(u, u["truncated"] == true);
+        if let Some(source) = found {
+            self.mark(session, source);
+        }
+        if let (true, Some(id)) = (local, id) {
+            self.local.insert(id.into());
+        }
+        let done = id.is_none_or(|_| matches!(u["status"].as_str(), Some("completed" | "failed")));
+        if done && !id.is_some_and(|id| self.local.remove(id)) && !local {
+            self.mark(session, crate::team::Source::Tool);
+        }
+    }
+    fn mark(&self, session: &str, source: crate::team::Source) {
+        if let Err(error) = crate::team::mark_outside(&self.home, session, source) {
+            eprintln!("acp outside mark of {session} failed: {error}");
         }
     }
 
@@ -1324,6 +1372,50 @@ fn ask_marks_with(
         .and_then(|t| crate::outward::kind(t, &call["rawInput"]))
         .unwrap_or(crate::outward::Kind::Post);
     (None, Some(kind.name().to_string()))
+}
+
+/// A seat and the runs it continues (a resume or an Undo gives a seat a new row): where its outside marks are read.
+pub(crate) fn runs_of(meta: &Session) -> Vec<String> {
+    std::iter::once(meta.id.clone())
+        .chain(meta.resumed_from.iter().cloned())
+        .collect()
+}
+
+/// What an ACP tool call (a `tool_call` update or an ask's `toolCall`) reads from outside, and whether it shows it
+/// reads nothing from outside. A `fetch` reads the web; a name, title or command `team::outside_of` knows tells its
+/// source; a call is local only by a local kind, or a readable command line, in an input the reader did not cut.
+/// ponytail: a name or title that says web or names a URL reads as web (a web search's `search` kind looks like a
+/// file search otherwise); upgrade to a table of each agent's tool names if one is missed.
+fn call_reads(call: &Value, truncated: bool) -> (Option<crate::team::Source>, bool) {
+    use crate::team::{Source, outside_of};
+    let raw = &call["rawInput"];
+    let (cmds, bad_shape) = extract_raw_commands(raw);
+    let bash = |c: &str| outside_of("Bash", &json!({ "command": c }));
+    let mut found = (call["kind"] == "fetch").then_some(Source::Web);
+    for name in ["title", "name", "toolName"]
+        .iter()
+        .filter_map(|k| call[*k].as_str())
+    {
+        let lower = name.to_lowercase();
+        let web = ["web", "http://", "https://"]
+            .iter()
+            .any(|w| lower.contains(w));
+        found = found
+            .max(outside_of(name, raw))
+            .max(bash(name))
+            .max(web.then_some(Source::Web));
+    }
+    for cmd in &cmds {
+        found = found.max(bash(cmd));
+    }
+    let local = !truncated
+        && !bad_shape
+        && match call["kind"].as_str() {
+            Some("read" | "edit" | "delete" | "move" | "search" | "think" | "switch_mode") => true,
+            Some("execute" | "other") | None => !cmds.is_empty(),
+            Some(_) => false,
+        };
+    (found, local && found.is_none())
 }
 
 /// Returns true when the reader marked `params` truncated (or carried a non-false `truncated` value).

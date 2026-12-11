@@ -19,14 +19,17 @@ pub(super) fn seat_read_outside(
 ) -> Option<Source> {
     let seen =
         meta.kind == AgentKind::Claude && !meta.without_hooks && !settings.disable_hook_injection;
-    let runs: Vec<String> = std::iter::once(meta.id.clone())
-        .chain(meta.resumed_from.iter().cloned())
-        .collect();
-    let marked = crate::team::outside(home, &runs);
+    let marked = seat_marked_outside(home, meta);
     match seen {
         true => marked,
         false => marked.max(Some(Source::Tool)),
     }
+}
+
+/// The marks written for a seat and the runs it continues, alone: for an ACP seat, whose core marks what its own
+/// tool-call stream reads (`acp::Acp::note_outside`), so a clean seat is not counted as one the core cannot see.
+pub(super) fn seat_marked_outside(home: &Path, meta: &Session) -> Option<Source> {
+    crate::team::outside(home, &crate::acp::runs_of(meta))
 }
 
 impl Sessions {

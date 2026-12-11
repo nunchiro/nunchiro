@@ -535,3 +535,82 @@ reach = { private = false, web = "none", hands = false }
     let _ = fs::remove_dir_all(&home);
     let _ = fs::remove_dir_all(&project);
 }
+
+/// A card a session stages after reading outside content starts with its bot and skills unticked, in the stored card and
+/// in a device's projection, so an answer that names no parts installs nothing; the owner's own card keeps its defaults.
+#[test]
+fn a_card_staged_after_outside_content_starts_unchecked() {
+    let home = scratch_dir("after-reading");
+    let mut sessions = Sessions::open(&home).unwrap();
+    let ticked = |sessions: &mut Sessions, item: &str| {
+        let Some(OwnerAsk::Install { parts, .. }) =
+            sessions.queue.owner_decision(item).unwrap().owner
+        else {
+            panic!("no Install card")
+        };
+        let Ok(Reply::Snapshot { asks, .. }) = sessions.handle(Request::List) else {
+            panic!("no snapshot")
+        };
+        let view = asks.iter().find(|a| a.id == item).unwrap();
+        let shown: Vec<bool> = view
+            .body
+            .iter()
+            .flat_map(|b| match b {
+                crate::queue::view::Block::Checks { checks } => {
+                    checks.iter().map(|c| c.checked).collect()
+                }
+                _ => vec![],
+            })
+            .collect();
+        let stored: Vec<(String, bool)> = parts
+            .iter()
+            .filter(|p| p.kind != InstallPartKind::Need)
+            .map(|p| (p.id.clone(), p.checked))
+            .collect();
+        (stored, shown)
+    };
+    let owner = stage_card(
+        &mut sessions,
+        Some("morning-chief".into()),
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    let (stored, shown) = ticked(&mut sessions, &owner.item_id);
+    for part in ["bot", "skill:brief-style"] {
+        assert!(stored.contains(&(part.into(), true)), "{part}: {stored:?}");
+    }
+    assert!(shown.contains(&true), "{shown:?}");
+    sessions
+        .handle(Request::Answer {
+            item: owner.item_id,
+            answer: Answer::Deny,
+            confirmed: false,
+        })
+        .unwrap();
+    // A session in Home, where the chief's template installs.
+    let place = Team::open(&home).home();
+    fs::create_dir_all(&place).unwrap();
+    let caller = Caller {
+        id: "sess-web".into(),
+        project: fs::canonicalize(&place).unwrap(),
+    };
+    crate::team::mark_outside(&home, &caller.id, crate::team::Source::Web).unwrap();
+    let staged = stage_card(
+        &mut sessions,
+        Some("morning-chief".into()),
+        None,
+        None,
+        Some(&caller),
+    )
+    .unwrap();
+    let (stored, shown) = ticked(&mut sessions, &staged.item_id);
+    assert!(stored.iter().all(|(_, on)| !on), "{stored:?}");
+    assert!(stored.iter().any(|(id, _)| id == "skill:brief-style"));
+    assert!(!shown.is_empty() && shown.iter().all(|on| !on), "{shown:?}");
+    let err = apply_card(&mut sessions, &staged.item_id, None).unwrap_err();
+    assert_eq!(err, "select at least one part to install");
+    assert!(Team::open(&home).list().unwrap().is_empty());
+    let _ = fs::remove_dir_all(&home);
+}

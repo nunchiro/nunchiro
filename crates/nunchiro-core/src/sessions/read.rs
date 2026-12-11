@@ -400,14 +400,15 @@ impl Sessions {
         entries.sort_by_key(|e| self.queue.registered(&e.meta.id));
         entries.into_iter()
     }
-    /// The owner items, each with what its asking session read from outside (a card of the core's own, whose
-    /// `session_id` names no session, has none).
+    /// The owner items, each with what its asking session read from outside. A session that has left keeps its written
+    /// marks; a card of the core's own or the owner's (`core`, `owner`: no session, so no mark) has none.
     fn owner_items_read(&self) -> Vec<queue::Decision> {
         let mut items = self.queue.owner_items();
         for i in &mut items {
-            if self.entries.contains_key(&i.session_id) {
-                i.after_reading = self.read_outside(&i.session_id);
-            }
+            i.after_reading = match self.entries.contains_key(&i.session_id) {
+                true => self.read_outside(&i.session_id),
+                false => crate::team::outside(&self.home, std::slice::from_ref(&i.session_id)),
+            };
         }
         items
     }

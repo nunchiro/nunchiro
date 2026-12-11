@@ -3,3 +3,4 @@
 - After outside content, a permission card no longer offers "Allow for this session", so a new rule can't be added without you seeing the request again.
 - The session permission card now says what was read too ("after reading: web"), like every owner card. The line is plain grey text, not a warning colour.
 - Across your Macs, a request forwarded from another Mac carries what its conversation read. A conversation that read nothing from outside can still allow a safe request on the other Mac with the switch on; one that read outside content forwards no allow, as an answer or as keys. A Mac on an older version counts as having read another tool's results.
+- A bot template card staged by a conversation that read outside content starts with nothing ticked: you pick each part, and an answer that names no parts installs nothing.

@@ -212,6 +212,19 @@ pub(crate) fn commit_stage(
             );
         }
     }
+    // A session that read outside content stages a card with nothing to install ticked: the owner picks each part, and
+    // an answer that names none (`selected: None`) installs nothing.
+    let mut parts = payload.checked.parts;
+    if let Some(c) = &payload.caller
+        && sessions.read_outside(&c.id).is_some()
+    {
+        for part in parts
+            .iter_mut()
+            .filter(|p| p.kind != crate::templates::InstallPartKind::Need)
+        {
+            part.checked = false;
+        }
+    }
     let (asker_id, staged_by_label) = match payload.caller {
         Some(c) => (c.id, Some(c.label)),
         None => ("owner".to_string(), None),
@@ -226,7 +239,7 @@ pub(crate) fn commit_stage(
         place: payload.place,
         hash: hash.clone(),
         source_dir: payload.source_dir,
-        parts: payload.checked.parts,
+        parts,
         reach: payload.checked.reach,
         staged_by_owner,
         staged_by_label,

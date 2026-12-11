@@ -10,6 +10,8 @@ if sys.argv[1:2] == ['app-server']:
     print('{"id":1,"result":{}}\n{"id":2,"result":{"data":[{"hooks":[{"key":"/<session-flags>/config.toml:pre_tool_use:0:0","enabled":true,"trustStatus":"trusted"}]}]}}', flush=True)
     sys.stdin.read()
     raise SystemExit
+if '--fixture-print-token' in sys.argv:  # a Claude coordinator: its token, as a shell coordinator prints it
+    print('TOKEN:'+os.environ.get('NUNCHIRO_TOKEN', ''), flush=True)
 if '--fixture-fail' in sys.argv:  # w73: Claude ends with exit code 3 and leaves its shell
     print('fixture failure', flush=True)
     sys.exit(3)

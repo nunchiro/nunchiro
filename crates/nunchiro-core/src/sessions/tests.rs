@@ -11119,8 +11119,8 @@ mod own_review_tests; // a builder's own review child is its own work
 mod pages_tests;
 mod proc_id_tests; // ORCH-2 O2-05: the store keeps the agent's ProcId
 mod shown_tests; // a screen that reads as a dialog outside the agent's own prompt region
-mod start_dialog_report_tests;
-mod taint_tests; // after outside content only the owner says yes // a terminal report never answers a dialog
+mod start_dialog_report_tests; // a terminal report never answers a dialog
+mod taint_tests; // after outside content only the owner says yes
 // Ticket 39: a core that starts stopping after the first decision (set by the hook) refuses the hand-off under
 // the lock, before it starts a target or writes any text, both when the target would be reused and when it
 // would start. (The check before the first decision: `http_handoff_refused_while_stopping`.)

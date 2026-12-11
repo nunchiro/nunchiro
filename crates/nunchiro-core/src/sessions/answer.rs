@@ -105,9 +105,9 @@ impl Sessions {
     /// from outside); without a session it stays risky.
     pub(super) fn annotated(&self, mut item: queue::Decision) -> queue::Decision {
         if let Some(entry) = self.entries.get(&item.session_id) {
-            item.after_reading = self.read_outside(&item.session_id);
+            let read = self.read_outside(&item.session_id);
             self.queue
-                .annotate(&mut item, &entry.meta.cwd, entry.meta.home_lock);
+                .annotate(&mut item, &entry.meta.cwd, entry.meta.home_lock, read);
         }
         item
     }

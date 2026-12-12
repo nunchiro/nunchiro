@@ -1520,12 +1520,15 @@ fn system_menu_wires_bar_view_edit_file_commands_without_accelerators() {
             ("session.stop", "Stop Session"),
         ]
     );
-    assert_eq!(EDIT_COMMANDS, [("search.open", "Find")]);
+    assert_eq!(
+        EDIT_COMMANDS,
+        [("chat.find", "Find"), ("search.open", "Find in Files…")]
+    );
     assert_eq!(
         VIEW_BARS,
         [
             ("sidebar.left.toggle", "Show/Hide Sidebar"),
-            ("titlebar.show", "Show/Hide Title Bar"),
+            ("titlebar.show", "Show Title Bar"),
             ("bars.toggle", "Show/Hide Toolbars"),
         ]
     );
@@ -1546,23 +1549,29 @@ fn system_menu_wires_bar_view_edit_file_commands_without_accelerators() {
     let commands_ts = read_rel("../../web/src/chrome/commands.ts");
     let worktrees_tsx = read_rel("../../web/src/tree/worktrees.tsx");
     let global_keys_ts = read_rel("../../web/src/chrome/useGlobalKeys.ts");
+    let menu_set_start = global_keys_ts
+        .find("const MENU_COMMANDS = new Set([")
+        .expect("MENU_COMMANDS set missing in useGlobalKeys.ts");
+    let menu_set_slice = &global_keys_ts[menu_set_start..];
+    let menu_set_body = &menu_set_slice[..menu_set_slice.find("]);").unwrap()];
     for id in VIEW_COMMANDS
         .iter()
         .map(|(id, _, _)| *id)
         .chain(TAB_JUMPS)
         .chain(no_key_ids.iter().copied())
     {
-        let defined = commands_ts.contains(&format!("'{id}'"))
-            || worktrees_tsx.contains(&format!("'{id}'"))
+        let defined = commands_ts.contains(&format!("id: '{id}'"))
+            || commands_ts.contains(&format!("['{id}',"))
+            || worktrees_tsx.contains(&format!("id: '{id}'"))
             || (id.starts_with("session.jump.")
                 && commands_ts.contains("id: `session.jump.${i + 1}`"));
         assert!(defined, "menu command {id} missing from commands.ts");
-        let bridged = global_keys_ts.contains(&format!("'{id}'"))
+        let bridged = menu_set_body.contains(&format!("'{id}'"))
             || (id.starts_with("session.jump.")
                 && global_keys_ts.contains("session\\.jump\\.[1-9]"));
         assert!(
             bridged,
-            "menu command {id} not accepted by useGlobalKeys.ts nunchiro:command bridge"
+            "menu command {id} not accepted by useGlobalKeys.ts MENU_COMMANDS allowlist"
         );
     }
     let main_src = read_rel("src/main.rs");
@@ -1585,71 +1594,37 @@ fn system_menu_wires_bar_view_edit_file_commands_without_accelerators() {
         "&HELP_COMMANDS",
     ] {
         assert!(
-            menus.contains(&format!("page({group})"))
-                || main_src.contains(&format!("page({group})")),
-            "expected {group} to be built with zero accelerators via page()"
+            menus.contains(&format!("page({group})")),
+            "expected {group} to be built with zero accelerators via page() inside menus()"
         );
     }
 }
 
 #[test]
 fn reduce_transparency_command_and_live_script() {
-    use serde_json::json;
-    use tauri::ipc::{CallbackFn, InvokeResponse, InvokeResponseBody};
-    use tauri::test::{INVOKE_KEY, mock_builder, mock_context, noop_assets};
-    use tauri::webview::{InvokeRequest, WebviewBuilder};
-    use tauri::{LogicalPosition, LogicalSize, Manager, WebviewUrl};
+    use tauri::Manager;
 
-    let app = mock_builder()
-        .invoke_handler(tauri::generate_handler![
-            crate::window_chrome::reduce_transparency
-        ])
-        .build(mock_context(noop_assets()))
-        .unwrap();
-    tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
-        .build()
-        .unwrap();
-    let child = app
-        .get_window("main")
-        .unwrap()
-        .add_child(
-            WebviewBuilder::new(
-                "browser-a",
-                WebviewUrl::External("https://example.com/".parse().unwrap()),
-            ),
-            LogicalPosition::new(0.0, 0.0),
-            LogicalSize::new(10.0, 10.0),
-        )
-        .unwrap();
-    let call = |view: tauri::Webview<tauri::test::MockRuntime>| {
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        view.on_message(
-            InvokeRequest {
-                cmd: "reduce_transparency".into(),
-                callback: CallbackFn(0),
-                error: CallbackFn(1),
-                url: "tauri://localhost".parse().unwrap(),
-                body: json!({}).into(),
-                headers: Default::default(),
-                invoke_key: INVOKE_KEY.into(),
-            },
-            Box::new(move |_, _, response, _, _| {
-                let _ = tx.send(match response {
-                    InvokeResponse::Ok(InvokeResponseBody::Json(s)) => Ok(s),
-                    InvokeResponse::Ok(InvokeResponseBody::Raw(b)) => {
-                        Ok(String::from_utf8_lossy(&b).into_owned())
-                    }
-                    InvokeResponse::Err(e) => Err(e.0),
-                });
-            }),
-        );
-        rx.recv().unwrap()
-    };
+    let app = crate::window_chrome::tests::app_with_browser_view();
+    let main = app.get_webview("main").unwrap();
+    let child = app.get_webview("browser-a").unwrap();
     assert_eq!(
-        call(app.get_webview("main").unwrap()),
-        Ok("false".to_string())
+        crate::window_chrome::tests::invoke(main, "reduce_transparency", serde_json::json!({})),
+        None
     );
-    assert_eq!(call(child), Err(json!("not allowed")));
+    assert_eq!(
+        crate::window_chrome::tests::invoke(
+            app.get_webview("browser-a").unwrap(),
+            "close_window",
+            serde_json::json!({})
+        )
+        .as_deref(),
+        Some("not allowed")
+    );
+    assert_eq!(
+        crate::window_chrome::tests::invoke(child, "reduce_transparency", serde_json::json!({}))
+            .as_deref(),
+        Some("not allowed")
+    );
     assert_eq!(
         crate::window_chrome::reduce_transparency_script(true),
         "window.dispatchEvent(new CustomEvent('nunchiro:reduce-transparency', { detail: true }));"
@@ -1672,13 +1647,11 @@ fn reduce_transparency_command_and_live_script() {
 
 #[test]
 fn traffic_light_position_centers_in_titlebar() {
-    assert_eq!(crate::window_chrome::TITLEBAR_HEIGHT, 38.0);
     let pos = crate::window_chrome::traffic_light_position();
+    // Measured on macOS 15 (Sequoia): 14px close button anchored 9px above titlebar bottom under wry's `close_h + y`.
+    // y = 20.0 yields center_from_top = (14 + 20) - 9 - 7 = 18.0 == 36 / 2.
     assert_eq!(pos.x, 12.0);
-    assert_eq!(pos.y, 21.0);
-    // macOS 14px close button anchored 9px above titlebar bottom under wry's `close_h + y`:
-    // center_from_top = (14 + y) - 9 - 7 = y - 2 == TITLEBAR_HEIGHT / 2.
-    assert_eq!(pos.y - 2.0, crate::window_chrome::TITLEBAR_HEIGHT / 2.0);
+    assert_eq!(pos.y, 20.0);
     let read_rel = |rel: &str| {
         std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)).unwrap()
     };
@@ -1689,6 +1662,11 @@ fn traffic_light_position_centers_in_titlebar() {
         build.contains(".traffic_light_position(window_chrome::traffic_light_position())"),
         "open_window must align macOS traffic lights"
     );
-    let tokens = read_rel("../../web/src/book-tokens.css");
-    assert!(tokens.contains("--titlebar-h: 38px;"));
+    let styles = read_rel("../../web/src/styles.css");
+    let title_rule = &styles[styles.find("\n.title {").expect(".title rule missing")..];
+    let title_block = &title_rule[..title_rule.find('}').unwrap()];
+    assert!(
+        title_block.contains("height: 36px;"),
+        "expected .title height to stay 36px in lockstep with TITLEBAR_HEIGHT"
+    );
 }

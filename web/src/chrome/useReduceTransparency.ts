@@ -11,16 +11,20 @@ export function applyReduceTransparency(on: boolean, root: HTMLElement = documen
 export function useReduceTransparency() {
   useEffect(() => {
     let alive = true;
+    let sawEvent = false;
     const onChange = (e: Event) => {
       const detail = (e as CustomEvent<unknown>).detail;
-      if (typeof detail === 'boolean') applyReduceTransparency(detail);
+      if (typeof detail === 'boolean') {
+        sawEvent = true;
+        applyReduceTransparency(detail);
+      }
     };
     window.addEventListener(REDUCE_TRANSPARENCY_EVENT, onChange);
     if ('__TAURI_INTERNALS__' in window) {
       void import('@tauri-apps/api/core')
         .then(({ invoke }) => invoke<boolean>('reduce_transparency'))
         .then((on) => {
-          if (alive && typeof on === 'boolean') applyReduceTransparency(on);
+          if (alive && !sawEvent && typeof on === 'boolean') applyReduceTransparency(on);
         })
         .catch(() => {});
     }

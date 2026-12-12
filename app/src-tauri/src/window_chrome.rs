@@ -7,14 +7,13 @@
 
 use tauri::{AppHandle, LogicalPosition, Manager, Runtime, Webview, Window};
 
-/// Logical height of `.title` (`--titlebar-h: 38px` in `web/src/book-tokens.css`).
-pub const TITLEBAR_HEIGHT: f64 = 38.0;
-/// Left inset of the macOS traffic-light cluster inside `.title` (12 px symmetric with the top/bottom inset and `padding: 0 12px 0 84px`).
+/// Left inset of the macOS traffic-light cluster inside `.title` (12 px left inset; the ~54 px cluster ends near 66 px inside `.title`'s 84 px left padding).
 pub const TRAFFIC_LIGHT_X: f64 = 12.0;
 /// Vertical inset passed to Tauri's `traffic_light_position` (`wry` sets the titlebar container height to
-/// `close_button_height + y`). On macOS with a 14 px close button anchored 9 px above the titlebar bottom,
-/// `y = TITLEBAR_HEIGHT / 2.0 + 2.0` (`21.0`) centers the cluster at `19.0 px` (`TITLEBAR_HEIGHT / 2`).
-pub const TRAFFIC_LIGHT_Y: f64 = TITLEBAR_HEIGHT / 2.0 + 2.0;
+/// `close_button_height + y`). Measured on macOS 15 (Sequoia): the 14 px close button sits 9 px above the titlebar bottom,
+/// so `y = 20.0` centers the cluster at `18.0 px` inside `.title { height: 36px; }` (`web/src/styles.css`, 11 px above and below).
+/// Note: `web/src/book-tokens.css` defines `--titlebar-h: 38px` for future adoption; keep this in lockstep with `.title`.
+pub const TRAFFIC_LIGHT_Y: f64 = 20.0;
 
 pub fn traffic_light_position() -> LogicalPosition<f64> {
     LogicalPosition::new(TRAFFIC_LIGHT_X, TRAFFIC_LIGHT_Y)
@@ -66,7 +65,10 @@ pub fn watch_reduce_transparency(app: &AppHandle) {
         });
         let center = NSWorkspace::sharedWorkspace().notificationCenter();
         let queue = NSOperationQueue::mainQueue();
-        // SAFETY: standard workspace display-options observer; block dispatches a fixed script to the main webview.
+        // SAFETY: `NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification` is a valid AppKit extern static
+        // notification name, `NSNotificationCenter` copies `block` (which captures only an owned `AppHandle` and runs
+        // on `NSOperationQueue::mainQueue()`), and `std::mem::forget(token)` intentionally keeps the observer registered
+        // for the lifetime of the app process.
         let token = unsafe {
             center.addObserverForName_object_queue_usingBlock(
                 Some(NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification),
@@ -140,17 +142,21 @@ pub fn window_buttons<R: tauri::Runtime>(webview: Webview<R>, shown: bool) -> Re
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{ask_page_to_close, close_window, show_main, window_buttons};
+pub(crate) mod tests {
+    use super::{ask_page_to_close, close_window, reduce_transparency, show_main, window_buttons};
     use tauri::ipc::{CallbackFn, InvokeResponse};
     use tauri::test::{INVOKE_KEY, MockRuntime, mock_builder, mock_context, noop_assets};
     use tauri::webview::{InvokeRequest, WebviewBuilder};
     use tauri::{App, LogicalPosition, LogicalSize, Manager, Webview, WebviewUrl};
 
     /// `main` with a browser pane attached, the way `browser::show` builds it.
-    fn app_with_browser_view() -> App<MockRuntime> {
+    pub(crate) fn app_with_browser_view() -> App<MockRuntime> {
         let app = mock_builder()
-            .invoke_handler(tauri::generate_handler![window_buttons, close_window])
+            .invoke_handler(tauri::generate_handler![
+                window_buttons,
+                close_window,
+                reduce_transparency
+            ])
             .build(mock_context(noop_assets()))
             .unwrap();
         tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
@@ -169,7 +175,11 @@ mod tests {
     }
 
     /// The command's error through the real IPC path, `None` when it answered.
-    fn invoke(view: Webview<MockRuntime>, cmd: &str, body: serde_json::Value) -> Option<String> {
+    pub(crate) fn invoke(
+        view: Webview<MockRuntime>,
+        cmd: &str,
+        body: serde_json::Value,
+    ) -> Option<String> {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         view.on_message(
             InvokeRequest {
@@ -208,15 +218,5 @@ mod tests {
         assert!(show_main(app.handle()).unwrap().is_ok());
         let main = app.get_webview("main").unwrap();
         assert_eq!(invoke(main, "close_window", serde_json::json!({})), None);
-    }
-
-    #[test]
-    fn close_window_refuses_a_browser_view() {
-        let app = app_with_browser_view();
-        let child = app.get_webview("browser-a").unwrap();
-        assert_eq!(
-            invoke(child, "close_window", serde_json::json!({})).as_deref(),
-            Some("not allowed")
-        );
     }
 }

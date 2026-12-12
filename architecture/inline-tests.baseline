@@ -19,7 +19,7 @@
 340 app/src-tauri/src/rc_update_controls.rs
 66 app/src-tauri/src/save.rs
 58 app/src-tauri/src/tray_watch.rs
-81 app/src-tauri/src/window_chrome.rs
+79 app/src-tauri/src/window_chrome.rs
 125 crates/nunchiro-core/src/account_carry.rs
 99 crates/nunchiro-core/src/account_near.rs
 325 crates/nunchiro-core/src/account_signin.rs

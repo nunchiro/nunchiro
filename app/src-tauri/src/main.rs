@@ -913,7 +913,7 @@ const FILE_COMMANDS: [(&str, &str); 6] = [
     ("tab.reopen", "Reopen Tab"),
     ("session.stop", "Stop Session"),
 ];
-const EDIT_COMMANDS: [(&str, &str); 1] = [("search.open", "Find")];
+const EDIT_COMMANDS: [(&str, &str); 2] = [("chat.find", "Find"), ("search.open", "Find in Files…")];
 const VIEW_PAGES: [(&str, &str); 5] = [
     ("palette.open", "Command Palette…"),
     ("files.quickOpen", "Go to File…"),
@@ -923,7 +923,7 @@ const VIEW_PAGES: [(&str, &str); 5] = [
 ];
 const VIEW_BARS: [(&str, &str); 3] = [
     ("sidebar.left.toggle", "Show/Hide Sidebar"),
-    ("titlebar.show", "Show/Hide Title Bar"),
+    ("titlebar.show", "Show Title Bar"),
     ("bars.toggle", "Show/Hide Toolbars"),
 ];
 const HELP_COMMANDS: [(&str, &str); 1] = [("keys.sheet", "Keyboard Shortcuts")]; // the whole sheet, as ⌘/
@@ -1312,38 +1312,41 @@ fn file_and_edit_menus(
     files: &[MenuItem<tauri::Wry>],
     edits: &[MenuItem<tauri::Wry>],
 ) -> tauri::Result<(Submenu<tauri::Wry>, Submenu<tauri::Wry>)> {
-    let file = Submenu::with_items(
-        app,
-        "File",
-        true,
-        &[
-            &files[0],
-            &files[1],
-            &files[2],
-            &PredefinedMenuItem::separator(app)?,
-            &files[3],
-            &files[4],
-            &PredefinedMenuItem::separator(app)?,
-            &files[5],
-        ],
-    )?;
+    let sep_a = PredefinedMenuItem::separator(app)?;
+    let sep_b = PredefinedMenuItem::separator(app)?;
+    let mut file_items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = Vec::new();
+    for (idx, item) in files.iter().enumerate() {
+        if idx == 3 {
+            file_items.push(&sep_a);
+        } else if idx == 5 {
+            file_items.push(&sep_b);
+        }
+        file_items.push(item);
+    }
+    let file = Submenu::with_items(app, "File", true, &file_items)?;
     // Without an Edit menu macOS drops Cmd+C/V/X/A/Z in the webview.
-    let edit = Submenu::with_items(
-        app,
-        "Edit",
-        true,
-        &[
-            &PredefinedMenuItem::undo(app, None)?,
-            &PredefinedMenuItem::redo(app, None)?,
-            &PredefinedMenuItem::separator(app)?,
-            &PredefinedMenuItem::cut(app, None)?,
-            &PredefinedMenuItem::copy(app, None)?,
-            &PredefinedMenuItem::paste(app, None)?,
-            &PredefinedMenuItem::select_all(app, None)?,
-            &PredefinedMenuItem::separator(app)?,
-            &edits[0],
-        ],
-    )?;
+    let undo = PredefinedMenuItem::undo(app, None)?;
+    let redo = PredefinedMenuItem::redo(app, None)?;
+    let sep_e1 = PredefinedMenuItem::separator(app)?;
+    let cut = PredefinedMenuItem::cut(app, None)?;
+    let copy = PredefinedMenuItem::copy(app, None)?;
+    let paste = PredefinedMenuItem::paste(app, None)?;
+    let select_all = PredefinedMenuItem::select_all(app, None)?;
+    let sep_e2 = PredefinedMenuItem::separator(app)?;
+    let mut edit_items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = vec![
+        &undo,
+        &redo,
+        &sep_e1,
+        &cut,
+        &copy,
+        &paste,
+        &select_all,
+        &sep_e2,
+    ];
+    for item in edits {
+        edit_items.push(item);
+    }
+    let edit = Submenu::with_items(app, "Edit", true, &edit_items)?;
     Ok((file, edit))
 }
 

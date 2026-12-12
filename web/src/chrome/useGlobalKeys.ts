@@ -185,6 +185,7 @@ export function useGlobalKeys({ editing, palette, finish, arrange, setMessage, d
       'tab.close',
       'tab.reopen',
       'session.stop',
+      'chat.find',
       'search.open',
       'palette.open',
       'files.quickOpen',

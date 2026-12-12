@@ -191,15 +191,17 @@ fn include(home: &Path, ssh: &Path, pattern: &str) -> Vec<PathBuf> {
     files.sort();
     files
 }
-/// The saved aliases: machines.json and settings.json machines.
+/// The saved aliases: machines.json, settings.json machines, and ReadOnly links in v2.
 pub(crate) fn listed(
     registry: &Mutex<Sessions>,
     nunchiro_home: &Path,
 ) -> Result<Vec<String>, String> {
-    Ok(registry
+    let mut aliases = registry
         .lock()
         .map_err(|_| "session registry unavailable")?
-        .remote_aliases(super::known(nunchiro_home)?))
+        .remote_aliases(super::known(nunchiro_home)?);
+    aliases.extend(super::policy::load_v2(nunchiro_home)?.read_only_aliases());
+    Ok(aliases)
 }
 pub(crate) fn reply(registry: &Mutex<Sessions>, nunchiro_home: &Path) -> Response {
     let listed = listed(registry, nunchiro_home)?;

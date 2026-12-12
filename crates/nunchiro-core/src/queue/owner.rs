@@ -661,10 +661,6 @@ fn same_owner_ask(i: &Decision, ask: &OwnerAsk, session: &str) -> bool {
                 name: n, revert: r, ..
             },
         ) => name == n && revert == r,
-        (
-            Some(OwnerAsk::MachinePolicy { target, .. }),
-            OwnerAsk::MachinePolicy { target: t, .. },
-        ) => target == t,
         (Some(a), b) => same_install_ask(a, b) || same_step_ask(a, b),
         _ => false,
     }
@@ -680,12 +676,20 @@ fn same_install_ask(a: &OwnerAsk, b: &OwnerAsk) -> bool {
     )
 }
 
-/// One Step, Lease or pay card per browser space: a newer one replaces it.
+/// One Step, Lease, pay, or machine-policy card per subject: a newer one replaces it.
 fn same_step_ask(a: &OwnerAsk, b: &OwnerAsk) -> bool {
     match (a, b) {
         (OwnerAsk::Step { space, .. }, OwnerAsk::Step { space: s, .. })
         | (OwnerAsk::Lease { space, .. }, OwnerAsk::Lease { space: s, .. })
         | (OwnerAsk::Handoff { space, .. }, OwnerAsk::Handoff { space: s, .. }) => space == s,
+        (
+            OwnerAsk::MachinePolicy { target, place, .. },
+            OwnerAsk::MachinePolicy {
+                target: t,
+                place: p,
+                ..
+            },
+        ) => target == t && place == p,
         _ => false,
     }
 }

@@ -4,12 +4,12 @@
 //! zero upward edges and `Sessions` method count does not grow.
 use super::Sessions;
 use crate::{
-    api::{Reply, Response},
+    api::{Reply, Request, Response},
     grants::Caller,
     machines::{
         ChannelState, Config, discovery, health, known, meta,
         policy::{
-            self, Action, FolderNote, FolderSource, LinkAccess, LinkView, PolicyPatch,
+            self, Action, FolderNote, FolderSource, LinkAccess, LinkView, MetaFileV2, PolicyPatch,
             ReadOnlyLink, WhenAction,
         },
         read_only, share, valid_alias,
@@ -98,16 +98,65 @@ pub(crate) fn link_views(
     Ok((from, views))
 }
 
-fn acquire_updating<'a>(
-    lock: &impl Fn() -> Result<MutexGuard<'a, Sessions>, String>,
-    alias: &str,
-) -> Result<(), String> {
-    {
-        let mut s = lock()?;
-        if !s.remote.updating_access.insert(alias.to_string()) {
-            return Err(format!("machine {alias} is already updating access"));
+/// RAII guard for `remote.updating_access`: guarantees cleanup even on panic or early return.
+struct UpdatingGuard<'a, 'b, F>
+where
+    F: Fn() -> Result<MutexGuard<'a, Sessions>, String>,
+{
+    lock: &'b F,
+    alias: String,
+}
+
+impl<'a, 'b, F> Drop for UpdatingGuard<'a, 'b, F>
+where
+    F: Fn() -> Result<MutexGuard<'a, Sessions>, String>,
+{
+    fn drop(&mut self) {
+        if let Ok(mut s) = (self.lock)() {
+            s.remote.updating_access.remove(&self.alias);
         }
     }
+}
+
+/// RAII guard for `remote.forgetting`: guarantees cleanup even on panic or early return.
+struct ForgettingGuard<'a, 'b, F>
+where
+    F: Fn() -> Result<MutexGuard<'a, Sessions>, String>,
+{
+    lock: &'b F,
+    alias: String,
+}
+
+impl<'a, 'b, F> Drop for ForgettingGuard<'a, 'b, F>
+where
+    F: Fn() -> Result<MutexGuard<'a, Sessions>, String>,
+{
+    fn drop(&mut self) {
+        if let Ok(mut s) = (self.lock)() {
+            s.remote.forgetting.remove(&self.alias);
+        }
+    }
+}
+
+fn acquire_updating<'a, 'b, F>(lock: &'b F, alias: &str) -> Result<UpdatingGuard<'a, 'b, F>, String>
+where
+    F: Fn() -> Result<MutexGuard<'a, Sessions>, String>,
+{
+    {
+        let mut s = lock()?;
+        if s.remote
+            .updating_access
+            .iter()
+            .any(|a| a.eq_ignore_ascii_case(alias))
+        {
+            return Err(format!("machine {alias} is already updating access"));
+        }
+        s.remote.updating_access.insert(alias.to_string());
+    }
+    let guard = UpdatingGuard {
+        lock,
+        alias: alias.to_string(),
+    };
     let deadline = Instant::now() + UPDATE_ACCESS_WAIT;
     loop {
         let busy = {
@@ -122,12 +171,9 @@ fn acquire_updating<'a>(
             muts + starts > 0
         };
         if !busy {
-            return Ok(());
+            return Ok(guard);
         }
         if Instant::now() >= deadline {
-            if let Ok(mut s) = lock() {
-                s.remote.updating_access.remove(alias);
-            }
             return Err(format!(
                 "in-flight requests on {alias} are still running; retry updating access"
             ));
@@ -136,10 +182,89 @@ fn acquire_updating<'a>(
     }
 }
 
-fn release_updating<'a>(lock: &impl Fn() -> Result<MutexGuard<'a, Sessions>, String>, alias: &str) {
-    if let Ok(mut s) = lock() {
-        s.remote.updating_access.remove(alias);
+fn tear_down_channel(s: &mut Sessions, home: &Path, alias: &str) {
+    if let Some(cancel) = s.remote.cancel.get(alias) {
+        cancel.store(true, std::sync::atomic::Ordering::SeqCst);
     }
+    s.remote.channels.remove(alias);
+    s.remote.cache.remove(alias);
+    s.remote.unseen_starts.remove(alias);
+    s.remote.answered.remove(alias);
+    s.remote.health.remove(alias);
+    if s.remote.routes.invalidate_machine(alias)
+        && let Err(e) = s.remote.routes.save(home)
+    {
+        eprintln!("remote routes invalidation not saved: {e}");
+    }
+}
+
+fn check_link_conflicts(
+    v2: &MetaFileV2,
+    writable_aliases: &[String],
+    to: &str,
+    host: Option<&str>,
+    access: LinkAccess,
+    was_read_only: bool,
+) -> Result<(), String> {
+    if let Some(other) = writable_aliases
+        .iter()
+        .find(|a| a.as_str() != to && a.eq_ignore_ascii_case(to))
+    {
+        return Err(format!(
+            "machine alias {to} collides with existing machine {other}"
+        ));
+    }
+    if let Some(other) = v2.read_only_key_ci(to).filter(|k| k.as_str() != to) {
+        return Err(format!(
+            "machine alias {to} collides with existing read-only machine {other}"
+        ));
+    }
+    if access.to_writable().is_some()
+        && let Some(conflict) = v2.read_only_conflict(to, host, was_read_only.then_some(to))
+    {
+        return Err(format!(
+            "machine {to} conflicts with read-only link {conflict}; change or unlink {conflict} first"
+        ));
+    }
+    Ok(())
+}
+
+fn preserve_folders_on_narrow(
+    entry: &mut policy::MachineEntry,
+    projects: &BTreeMap<PathBuf, PathBuf>,
+    ts: u64,
+) {
+    for (local_dir, remote_dir) in projects {
+        let canon = policy::canonical_local_path(local_dir);
+        let note = entry.folders.entry(canon).or_insert_with(|| FolderNote {
+            path: Some(remote_dir.clone()),
+            state: "ready".into(),
+            source: FolderSource::Manual,
+            checked_at_ms: ts,
+            extra: serde_json::Map::new(),
+        });
+        if note.source != FolderSource::Excluded {
+            note.path = Some(remote_dir.clone());
+            note.state = "ready".into();
+        }
+    }
+}
+
+fn restore_folders_on_widen(
+    entry: &policy::MachineEntry,
+    projects: &mut BTreeMap<PathBuf, PathBuf>,
+) -> Result<(), String> {
+    for (local_dir, note) in &entry.folders {
+        if note.source == FolderSource::Excluded {
+            continue;
+        }
+        let Some(remote_dir) = &note.path else {
+            continue;
+        };
+        let canon = policy::canonical_local_path(local_dir);
+        projects.entry(canon).or_insert_with(|| remote_dir.clone());
+    }
+    policy::check_machine_folders(projects)
 }
 
 fn read_settings_machines(
@@ -232,8 +357,8 @@ fn apply_link<'a>(
     if access == LinkAccess::FullAccess {
         policy::check_allow_full_access(home)?;
     }
-    acquire_updating(lock, &to)?;
-    let result = apply_link_locked(
+    let _updating = acquire_updating(lock, &to)?;
+    apply_link_locked(
         home,
         lock,
         &to,
@@ -243,9 +368,7 @@ fn apply_link<'a>(
         port,
         transport,
         &preview_folders,
-    );
-    release_updating(lock, &to);
-    result
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -261,84 +384,199 @@ fn apply_link_locked<'a>(
     preview_folders: &BTreeMap<PathBuf, Vec<PathBuf>>,
 ) -> Response {
     let mut s = lock()?;
-    if s.remote.forgetting.contains(to) {
+    if s.remote
+        .forgetting
+        .iter()
+        .any(|a| a.eq_ignore_ascii_case(to))
+    {
         return Err("machine is being forgotten".into());
     }
     let mut v2 = policy::load_v2(home)?;
-    let was_read_only = v2.is_read_only(to);
-    let was_writable = !was_read_only && s.remote_aliases(known(home)?).iter().any(|a| a == to);
+    let writable_aliases = s.remote_aliases(known(home)?);
+    let was_read_only = v2.machines.get(to).is_some_and(|e| e.read_only.is_some());
+    check_link_conflicts(
+        &v2,
+        &writable_aliases,
+        to,
+        host.as_deref(),
+        access,
+        was_read_only,
+    )?;
+    let was_writable = !was_read_only && writable_aliases.iter().any(|a| a == to);
     let is_new_link = !was_read_only && !was_writable;
 
     match access.to_writable() {
-        None => {
-            // Narrowing or creating ReadOnly: remove from BOTH v1 granting stores FIRST (fail-closed).
-            let prior = remove_from_v1_stores(&mut s, home, to)?;
-            let prev_ro = v2.machines.get(to).and_then(|e| e.read_only.clone());
-            let ro = ReadOnlyLink {
-                host: host
-                    .or_else(|| prior.as_ref().and_then(|c| c.host.clone()))
-                    .or_else(|| prev_ro.as_ref().and_then(|r| r.host.clone())),
-                user: user
-                    .or_else(|| prior.as_ref().and_then(|c| c.user.clone()))
-                    .or_else(|| prev_ro.as_ref().and_then(|r| r.user.clone())),
-                port: port
-                    .or_else(|| prior.as_ref().and_then(|c| c.port))
-                    .or_else(|| prev_ro.as_ref().and_then(|r| r.port)),
-                transport,
-                linked_at_ms: prev_ro
-                    .as_ref()
-                    .and_then(|r| r.linked_at_ms)
-                    .or_else(|| Some(now_ms())),
-                extra: prev_ro.map(|r| r.extra).unwrap_or_default(),
-            };
-            let entry = v2.machines.entry(to.to_string()).or_default();
-            entry.read_only = Some(ro);
-            policy::save_v2(home, &v2)?;
-            Ok(Reply::Ack)
-        }
-        Some(writable_access) => {
-            // Widening or creating Writable: write v2 FIRST (clearing read_only), write v1 granting store LAST.
-            let (settings_path, settings_file, mut machines) = read_settings_machines(home)?;
-            let prev_ro = v2.machines.get(to).and_then(|e| e.read_only.clone());
-            let old_cfg = machines.get(to).cloned().unwrap_or_default();
-            let mut projects = old_cfg.projects.clone();
-            let v2_backup = v2.clone();
-
-            let entry = v2.machines.entry(to.to_string()).or_default();
-            entry.read_only = None;
-            policy::apply_link_time_preview(
-                &mut v2,
-                to,
-                &mut projects,
-                preview_folders,
-                is_new_link,
-                true,
-                now_ms(),
-            )?;
-            policy::save_v2(home, &v2)?;
-
-            let next_cfg = Config {
-                projects,
-                host: host
-                    .or(old_cfg.host)
-                    .or_else(|| prev_ro.as_ref().and_then(|r| r.host.clone())),
-                user: user
-                    .or(old_cfg.user)
-                    .or_else(|| prev_ro.as_ref().and_then(|r| r.user.clone())),
-                port: port
-                    .or(old_cfg.port)
-                    .or_else(|| prev_ro.as_ref().and_then(|r| r.port)),
-                access: writable_access,
-            };
-            machines.insert(to.to_string(), next_cfg);
-            if let Err(e) = write_settings_machines(&settings_path, settings_file, &machines) {
-                let _ = policy::save_v2(home, &v2_backup);
-                return Err(e);
-            }
-            s.settings.machines = machines;
-            Ok(Reply::Ack)
-        }
+        None => apply_link_read_only(
+            &mut s,
+            home,
+            &mut v2,
+            to,
+            host,
+            user,
+            port,
+            transport,
+            !is_new_link,
+        ),
+        Some(writable_access) => apply_link_writable(
+            &mut s,
+            home,
+            &mut v2,
+            to,
+            writable_access,
+            host,
+            user,
+            port,
+            preview_folders,
+            was_read_only,
+            is_new_link,
+        ),
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_link_read_only(
+    s: &mut Sessions,
+    home: &Path,
+    v2: &mut MetaFileV2,
+    to: &str,
+    host: Option<String>,
+    user: Option<String>,
+    port: Option<u32>,
+    transport: String,
+    existing: bool,
+) -> Response {
+    // Fable S1: invalidate sticky routes BEFORE removing v1 stores so a crash mid-narrowing
+    // never leaves a sticky route that auto-remembers an unlisted alias as ApprovalRequired.
+    if s.remote.routes.invalidate_machine(to)
+        && let Err(e) = s.remote.routes.save(home)
+    {
+        eprintln!("remote routes invalidation not saved: {e}");
+    }
+    // Fable S2: clear any project default_machine pins pointing at this newly ReadOnly machine.
+    let _ = crate::ledger::Ledger::open(home).clear_default_machine(to)?;
+
+    // Narrowing or creating ReadOnly: remove from BOTH v1 granting stores FIRST (fail-closed).
+    let prior = remove_from_v1_stores(s, home, to)?;
+    let prev_ro = v2.machines.get(to).and_then(|e| e.read_only.clone());
+    let old_conn = (
+        prior
+            .as_ref()
+            .and_then(|c| c.host.clone())
+            .or_else(|| prev_ro.as_ref().and_then(|r| r.host.clone())),
+        prior
+            .as_ref()
+            .and_then(|c| c.user.clone())
+            .or_else(|| prev_ro.as_ref().and_then(|r| r.user.clone())),
+        prior
+            .as_ref()
+            .and_then(|c| c.port)
+            .or_else(|| prev_ro.as_ref().and_then(|r| r.port)),
+    );
+    let next_conn = (
+        host.or_else(|| old_conn.0.clone()),
+        user.or_else(|| old_conn.1.clone()),
+        port.or(old_conn.2),
+    );
+    let conn_changed = existing && next_conn != old_conn;
+    let ro = ReadOnlyLink {
+        host: next_conn.0,
+        user: next_conn.1,
+        port: next_conn.2,
+        transport,
+        linked_at_ms: prev_ro
+            .as_ref()
+            .and_then(|r| r.linked_at_ms)
+            .or_else(|| Some(now_ms())),
+        extra: prev_ro.map(|r| r.extra).unwrap_or_default(),
+    };
+    let entry = v2.machines.entry(to.to_string()).or_default();
+    // Fable S2: preserve mapped project folders in v2 so Manual -> ReadOnly -> Manual keeps them.
+    if let Some(cfg) = &prior {
+        preserve_folders_on_narrow(entry, &cfg.projects, now_ms());
+    }
+    entry.read_only = Some(ro);
+    policy::save_v2(home, v2)?;
+    if conn_changed {
+        tear_down_channel(s, home, to);
+    }
+    Ok(Reply::Ack)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_link_writable(
+    s: &mut Sessions,
+    home: &Path,
+    v2: &mut MetaFileV2,
+    to: &str,
+    writable_access: crate::machines::MachineAccess,
+    host: Option<String>,
+    user: Option<String>,
+    port: Option<u32>,
+    preview_folders: &BTreeMap<PathBuf, Vec<PathBuf>>,
+    was_read_only: bool,
+    is_new_link: bool,
+) -> Response {
+    // Widening or creating Writable: write v2 FIRST (clearing read_only), write v1 granting store LAST.
+    let (settings_path, settings_file, mut machines) = read_settings_machines(home)?;
+    let prev_ro = v2.machines.get(to).and_then(|e| e.read_only.clone());
+    let old_cfg = machines.get(to).cloned().unwrap_or_default();
+    let old_conn = (
+        old_cfg
+            .host
+            .clone()
+            .or_else(|| prev_ro.as_ref().and_then(|r| r.host.clone())),
+        old_cfg
+            .user
+            .clone()
+            .or_else(|| prev_ro.as_ref().and_then(|r| r.user.clone())),
+        old_cfg
+            .port
+            .or_else(|| prev_ro.as_ref().and_then(|r| r.port)),
+    );
+    let mut projects = old_cfg.projects.clone();
+    let v2_backup = v2.clone();
+
+    let entry = v2.machines.entry(to.to_string()).or_default();
+    entry.read_only = None;
+    if was_read_only {
+        restore_folders_on_widen(entry, &mut projects)?;
+    }
+    policy::apply_link_time_preview(
+        v2,
+        to,
+        &mut projects,
+        preview_folders,
+        is_new_link,
+        true,
+        now_ms(),
+    )?;
+    policy::save_v2(home, v2)?;
+
+    let next_conn = (
+        host.or_else(|| old_conn.0.clone()),
+        user.or_else(|| old_conn.1.clone()),
+        port.or(old_conn.2),
+    );
+    let conn_changed = !is_new_link && next_conn != old_conn;
+    let next_cfg = Config {
+        projects,
+        host: next_conn.0,
+        user: next_conn.1,
+        port: next_conn.2,
+        access: writable_access,
+    };
+    machines.insert(to.to_string(), next_cfg);
+    if let Err(e) = write_settings_machines(&settings_path, settings_file, &machines) {
+        if let Err(rb) = policy::save_v2(home, &v2_backup) {
+            return Err(format!("{e}; v2 rollback failed: {rb}; stores diverged"));
+        }
+        return Err(e);
+    }
+    s.settings.machines = machines;
+    if conn_changed {
+        tear_down_channel(s, home, to);
+    }
+    Ok(Reply::Ack)
 }
 
 fn apply_unlink<'a>(
@@ -349,10 +587,8 @@ fn apply_unlink<'a>(
 ) -> Response {
     policy::check_local_origin(home, from.as_deref())?;
     valid_alias(&to)?;
-    acquire_updating(lock, &to)?;
-    let res = apply_unlink_locked(home, lock, &to);
-    release_updating(lock, &to);
-    res
+    let _updating = acquire_updating(lock, &to)?;
+    apply_unlink_locked(home, lock, &to)
 }
 
 fn apply_unlink_locked<'a>(
@@ -360,34 +596,54 @@ fn apply_unlink_locked<'a>(
     lock: &impl Fn() -> Result<MutexGuard<'a, Sessions>, String>,
     to: &str,
 ) -> Response {
-    let mut s = lock()?;
-    let v2 = policy::load_v2(home)?;
-    let is_ro = v2.is_read_only(to);
-    let is_writable = s.remote_aliases(known(home)?).iter().any(|a| a == to);
-    if !is_ro && !is_writable {
-        return Err("machine alias is not listed".into());
-    }
-    // Fail-closed: remove from both v1 granting stores FIRST, then v2.
-    let _ = remove_from_v1_stores(&mut s, home, to)?;
-    let pin = share::known_hosts(home, to);
-    let _ = fs::remove_file(&pin);
-    if let Some(cancel) = s.remote.cancel.get(to) {
-        cancel.store(true, std::sync::atomic::Ordering::SeqCst);
-    }
-    s.remote.channels.remove(to);
-    s.remote.cache.remove(to);
-    s.remote.unseen_starts.remove(to);
-    s.remote.answered.remove(to);
-    s.remote.health.remove(to);
-    s.remote.children.retain(|(m, _), _| m != to);
-    if s.remote.routes.invalidate_machine(to)
-        && let Err(e) = s.remote.routes.save(home)
     {
-        eprintln!("remote routes invalidation not saved: {e}");
+        let mut s = lock()?;
+        super::machines::check_machine_forget_sessions(&s, to)?;
+        if s.remote
+            .forgetting
+            .iter()
+            .any(|a| a.eq_ignore_ascii_case(to))
+        {
+            return Err("machine is already being forgotten".into());
+        }
+        let v2 = policy::load_v2(home)?;
+        let is_ro = v2.read_only_key_ci(to).is_some();
+        let is_writable = s.remote_aliases(known(home)?).iter().any(|a| a == to);
+        if !is_ro && !is_writable {
+            return Err("machine alias is not listed".into());
+        }
+        s.remote.forgetting.insert(to.to_string());
+        if let Some(cancel) = s.remote.cancel.get(to) {
+            cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
     }
-    let cleared = crate::ledger::Ledger::open(home).clear_default_machine(to)?;
-    meta::remove_machine(home, to, cleared, now_ms())?;
-    Ok(Reply::Ack)
+    let _forgetting = ForgettingGuard {
+        lock,
+        alias: to.to_string(),
+    };
+    let until = Instant::now() + Duration::from_secs(3);
+    loop {
+        let mut s = lock()?;
+        if !s.remote.refreshing.contains(to) {
+            super::machines::check_machine_forget_sessions(&s, to)?;
+            let v2 = policy::load_v2(home)?;
+            let key = v2.read_only_key_ci(to).unwrap_or_else(|| to.to_string());
+            // Fail-closed: remove from both v1 granting stores FIRST, then v2.
+            let _ = remove_from_v1_stores(&mut s, home, &key)?;
+            let pin = share::known_hosts(home, &key);
+            let _ = fs::remove_file(&pin);
+            tear_down_channel(&mut s, home, &key);
+            s.remote.children.retain(|(m, _), _| m != &key);
+            let cleared = crate::ledger::Ledger::open(home).clear_default_machine(&key)?;
+            meta::remove_machine(home, &key, cleared, now_ms())?;
+            return Ok(Reply::Ack);
+        }
+        if Instant::now() >= until {
+            return Err("machine channel is still closing; retry removal".into());
+        }
+        drop(s);
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 fn ensure_known_target(s: &Sessions, home: &Path, target: &meta::MetaTarget) -> Result<(), String> {
@@ -470,6 +726,16 @@ fn apply_folder_set(
     remote_path: Option<PathBuf>,
 ) -> Response {
     valid_alias(&machine)?;
+    if s.remote
+        .updating_access
+        .iter()
+        .any(|a| a.eq_ignore_ascii_case(&machine))
+    {
+        return Err(read_only::updating_access_refusal(&machine));
+    }
+    policy::check_plain_folder_path(&project)?;
+    let canon = policy::canonical_local_path(&project);
+    policy::check_plain_folder_path(&canon)?;
     let mut v2 = policy::load_v2(home)?;
     if v2.is_read_only(&machine) {
         return Err(read_only::read_only_refusal(&machine));
@@ -480,13 +746,27 @@ fn apply_folder_set(
     let (settings_path, settings_file, mut machines) = read_settings_machines(home)?;
     let mut cfg = machines.get(&machine).cloned().unwrap_or_default();
     let ts = now_ms();
+    // Deduplicate any non-canonical aliases of the same folder before updating.
+    cfg.projects
+        .retain(|k, _| k != &project && policy::canonical_local_path(k) != canon);
+    let entry = v2.machines.entry(machine.clone()).or_default();
+    entry
+        .folders
+        .retain(|k, _| k == &canon || policy::canonical_local_path(k) != canon);
     match remote_path {
         Some(path) => {
-            cfg.projects.insert(project.clone(), path.clone());
+            cfg.projects.insert(canon.clone(), path.clone());
             policy::check_machine_folders(&cfg.projects)?;
-            let entry = v2.machines.entry(machine.clone()).or_default();
+            if entry.folders.len() >= policy::MAX_MACHINE_FOLDERS
+                && !entry.folders.contains_key(&canon)
+            {
+                return Err(format!(
+                    "at most {} project folders per machine",
+                    policy::MAX_MACHINE_FOLDERS
+                ));
+            }
             entry.folders.insert(
-                project,
+                canon,
                 FolderNote {
                     path: Some(path),
                     state: "ready".into(),
@@ -501,13 +781,19 @@ fn apply_folder_set(
             s.settings.machines = machines;
         }
         None => {
-            cfg.projects.remove(&project);
-            machines.insert(machine.clone(), cfg);
+            if entry.folders.len() >= policy::MAX_MACHINE_FOLDERS
+                && !entry.folders.contains_key(&canon)
+            {
+                return Err(format!(
+                    "at most {} project folders per machine",
+                    policy::MAX_MACHINE_FOLDERS
+                ));
+            }
+            machines.insert(machine, cfg);
             write_settings_machines(&settings_path, settings_file, &machines)?;
             s.settings.machines = machines;
-            let entry = v2.machines.entry(machine).or_default();
             entry.folders.insert(
-                project,
+                canon,
                 FolderNote {
                     path: None,
                     state: "removed".into(),
@@ -522,10 +808,42 @@ fn apply_folder_set(
     Ok(Reply::Ack)
 }
 
+fn check_propose_caller(
+    s: &Sessions,
+    token: &str,
+    req: &Request,
+) -> Result<(Caller, PathBuf), String> {
+    let caller = s.agent_caller(token)?;
+    s.check_token(&caller, req)?;
+    if s.token_of(&caller).is_some() {
+        return Err("operation not granted to a token".into());
+    }
+    if s.locked(&caller.id) {
+        s.check_locked(&caller, req)?;
+    }
+    if s.is_remote_session(&caller.id) {
+        return Err("machine policy proposals are local to this Mac".into());
+    }
+    if s.entries
+        .get(&caller.id)
+        .is_some_and(|e| e.meta.schedule.is_some())
+    {
+        return Err("a scheduled run cannot propose machine policy changes".into());
+    }
+    let who = s.task_caller(Some(&caller), None).map_err(|_| {
+        "only a project lead session may propose machine policy changes".to_string()
+    })?;
+    let Some(place) = who.place.filter(|_| who.decides) else {
+        return Err("only a project lead session may propose machine policy changes".into());
+    };
+    Ok((caller, place))
+}
+
 fn apply_propose(
     s: &mut Sessions,
     home: &Path,
     caller: &Caller,
+    place: PathBuf,
     target: meta::MetaTarget,
     patch: PolicyPatch,
     reason: String,
@@ -533,6 +851,13 @@ fn apply_propose(
     if patch.is_empty() {
         return Err("propose requires at least one policy change".into());
     }
+    if patch.fleet_runs_on.is_some() {
+        return Err(
+            "fleet-wide runs_on cannot be proposed from a machine proposal; ask the owner to change it directly"
+                .into(),
+        );
+    }
+    let patch = patch.normalized()?;
     ensure_known_target(s, home, &target)?;
     let v2 = policy::load_v2(home)?;
     let mut test_policy = v2.policy_for(&target);
@@ -555,7 +880,7 @@ fn apply_propose(
         reason,
         summary: format!("{target_label}: {summary}"),
         from,
-        place: caller.project.clone(),
+        place,
     };
     let id = s.queue.ask_owner(&caller.id, ask)?;
     s.changed();
@@ -582,12 +907,16 @@ pub(crate) fn dispatch_policy<'a>(
                 "machines propose is for session callers; use machines set directly".into(),
             );
         }
+        let req = Request::MachinePolicy {
+            action: Action::Propose {
+                target: target.clone(),
+                patch: patch.clone(),
+                reason: reason.clone(),
+            },
+        };
         let mut s = lock()?;
-        let caller = s.agent_caller(token)?;
-        if s.is_remote_session(&caller.id) {
-            return Err("machine policy proposals are local to this Mac".into());
-        }
-        return apply_propose(&mut s, home, &caller, target, patch, reason);
+        let (caller, place) = check_propose_caller(&s, token, &req)?;
+        return apply_propose(&mut s, home, &caller, place, target, patch, reason);
     }
     if !owner {
         return Err("operation not granted".into());

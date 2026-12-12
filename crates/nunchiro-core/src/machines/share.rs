@@ -291,7 +291,9 @@ pub(crate) fn commit(
     let s = registry
         .lock()
         .map_err(|_| "session registry unavailable")?;
-    refuse_saved(&s.remote_aliases(super::known(home)?), alias)?;
+    let mut listed = s.remote_aliases(super::known(home)?);
+    listed.extend(super::policy::load_v2(home)?.read_only_aliases());
+    refuse_saved(&listed, alias)?;
     record(home, alias, name, scanned, want)
 }
 /// Test of a pasted link: ssh-keyscan (no login) against the link's fingerprint; equal trusts it and runs the usual

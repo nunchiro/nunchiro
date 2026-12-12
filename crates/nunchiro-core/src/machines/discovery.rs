@@ -46,8 +46,9 @@ pub(crate) fn options(home: &Path, alias: &str) -> Result<Vec<OsString>, String>
     } else {
         super::policy::load_v2(home)?
             .machines
-            .get(alias)
-            .and_then(|e| e.read_only.as_ref())
+            .iter()
+            .find(|(k, e)| e.read_only.is_some() && k.eq_ignore_ascii_case(alias))
+            .and_then(|(_, e)| e.read_only.as_ref())
             .map(|ro| (ro.host.clone(), ro.user.clone(), ro.port))
     };
     if let Some((host_opt, user, port)) = conn {

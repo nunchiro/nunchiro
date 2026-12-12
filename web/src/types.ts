@@ -94,7 +94,9 @@ export type OwnerAsk =
   // A Lease: non-commit acting on `host` for at most 30 minutes and 20 actions; the card says the core's sentence.
   | { type: 'lease'; space: string; host: string; note?: string }
   // The owner's hand is on the real page (`reason` pay): no yes exists; `link` is the bare https page for a phone.
-  | { type: 'handoff'; space: string; reason: 'pay'; label: string; host: string; link?: string };
+  | { type: 'handoff'; space: string; reason: 'pay'; label: string; host: string; link?: string }
+  // A project lead proposes a machine policy change (`nunchiro machines propose`); nothing is written until Allow.
+  | { type: 'machine_policy'; target: { kind: 'this_mac' } | { kind: 'alias'; alias: string }; patch: Record<string, unknown>; reason: string; summary: string; from: string; place: string };
 
 /** The verb a Step card would run once (crates/nunchiro-core/src/browser/mod.rs `Verb`). */
 export type StepVerb = { verb: 'click'; index: number } | { verb: 'press'; key: string };

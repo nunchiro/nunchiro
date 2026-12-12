@@ -38,7 +38,7 @@ export interface MachinePolicyView {
 export interface FolderNoteView {
   path?: string | null;
   state: string;
-  source: 'auto' | 'manual' | 'excluded';
+  source: 'auto' | 'owner' | 'excluded';
   checked_at_ms: number;
 }
 

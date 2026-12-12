@@ -5273,7 +5273,7 @@
         },
         "source": {
           "$ref": "#/$defs/FolderSource",
-          "default": "manual"
+          "default": "owner"
         },
         "state": {
           "default": "",
@@ -5286,7 +5286,7 @@
       "description": "Folder note provenance in `machine-meta.v2.json`. Notes never grant starts (`Config.projects` does).",
       "enum": [
         "auto",
-        "manual",
+        "owner",
         "excluded"
       ],
       "type": "string"

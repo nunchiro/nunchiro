@@ -90,6 +90,8 @@ fn never(request: &Request) -> bool {
             | Request::OutboxStage { .. } // ticket 1002: a token never stages or spends an outward action
             | Request::OutboxSpend { .. }
             | Request::AgentFailover { .. } // ORCH-2 K2/K3: outside tokens never invoke agent failover
+            | Request::MachinePolicy { .. } // MACH-POL-01: machine policy/links/proposals never take an outside token
+            | Request::Links // window-only fleet topology; outside tokens never enumerate machine links
     )
 }
 pub(crate) fn is_token(caller: &crate::grants::Caller) -> bool {

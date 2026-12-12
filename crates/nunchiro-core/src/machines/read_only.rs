@@ -13,11 +13,11 @@ pub fn is_read(request: &Request) -> bool {
     use Request::*;
     match request {
         Health | Links | List | Snapshot | FolderProbe { .. }
-        | Read { .. } | AgentRead { .. } | AgentGet { .. } | AgentList { .. }
-        | DiffList { .. } | DiffFile { .. }
-        | FilesList { .. } | FileRead { .. } | FilesSearch { .. } => true,
+        | Read { .. } | AgentRead { .. } | AgentGet { .. } | AgentList { .. } => true,
         Forwarded { request, .. } => is_read(request),
-        RemoteService { .. } | Remote { .. } | AddMachine { .. } | ForgetMachine { .. }
+        DiffList { .. } | DiffFile { .. }
+        | FilesList { .. } | FileRead { .. } | FilesSearch { .. }
+        | RemoteService { .. } | Remote { .. } | AddMachine { .. } | ForgetMachine { .. }
         | MachineSet { .. } | MachineList | MachineMetaSet { .. } | MachinePolicy { .. }
         | MachineStart { .. } | MachineSettings { .. } | Admit { .. }
         | MachineDetails { .. } | MachineAliases | MachineProbe { .. }
@@ -84,7 +84,7 @@ pub fn is_read(request: &Request) -> bool {
 
 pub fn read_only_refusal(alias: &str) -> String {
     RefusalCode::ReadOnlyLink.format(&format!(
-        "The link to {alias} is Read only. Change it in Settings > Machines."
+        "The link to {alias} is Read only. Change it with `nunchiro machines link {alias} --access manual` or in Settings > Machines."
     ))
 }
 

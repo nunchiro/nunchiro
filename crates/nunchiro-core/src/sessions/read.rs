@@ -345,7 +345,8 @@ impl Sessions {
                     | queue::OwnerAsk::Install { place, .. }
                     | queue::OwnerAsk::Trigger { place, .. }
                     | queue::OwnerAsk::SessionClose { place, .. } // ticket 1113
-                    | queue::OwnerAsk::ItemAsk { place, .. },
+                    | queue::OwnerAsk::ItemAsk { place, .. }
+                    | queue::OwnerAsk::MachinePolicy { place, .. },
                 ) => place.clone(),
                 _ => continue,
             };

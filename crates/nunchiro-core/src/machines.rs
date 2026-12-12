@@ -225,7 +225,7 @@ fn remember(home: &Path, alias: &str) -> Result<(), String> {
         return Ok(());
     }
     let mut machines = known(home)?;
-    if !machines.iter().any(|m| m == alias) {
+    if !machines.iter().any(|m| m.eq_ignore_ascii_case(alias)) {
         machines.push(alias.into());
         store::write_capped(
             &home.join("machines.json"),
@@ -501,6 +501,31 @@ impl Drop for DispatchGuard<'_> {
     }
 }
 
+fn check_alias_transition(
+    sessions: &Sessions,
+    alias: &str,
+    is_mutation: bool,
+) -> Result<(), String> {
+    if sessions
+        .remote
+        .forgetting
+        .iter()
+        .any(|a| a.eq_ignore_ascii_case(alias))
+    {
+        return Err("machine is being forgotten".into());
+    }
+    if is_mutation
+        && sessions
+            .remote
+            .updating_access
+            .iter()
+            .any(|a| a.eq_ignore_ascii_case(alias))
+    {
+        return Err(read_only::updating_access_refusal(alias));
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn dispatch_resolved(
     registry: &Mutex<Sessions>,
@@ -528,9 +553,12 @@ fn dispatch_resolved(
     }
     read_only::check_read_only_send(home, &alias, &request)?;
     let is_mutation = read_only::blocks_during_access_update(&request);
-    // Load origin alias cap off-lock before acquiring Mutex<Sessions> (fail-closed on corrupt sidecar).
+    // Load origin alias cap from v2 off-lock before acquiring Mutex<Sessions> (fail-closed; preserves caps > 64).
     let alias_cap = if matches!(request, Request::Start { .. } | Request::StartAnyway { .. }) {
-        meta::load(home)?.for_alias(&alias).max_workers
+        policy::load_v2(home)?
+            .machines
+            .get(&alias)
+            .and_then(|e| e.policy.max_workers)
     } else {
         None
     };
@@ -538,12 +566,7 @@ fn dispatch_resolved(
         let mut sessions = registry
             .lock()
             .map_err(|_| "session registry unavailable")?;
-        if sessions.remote.forgetting.contains(&alias) {
-            return Err("machine is being forgotten".into());
-        }
-        if is_mutation && sessions.remote.updating_access.contains(&alias) {
-            return Err(read_only::updating_access_refusal(&alias));
-        }
+        check_alias_transition(&sessions, &alias, is_mutation)?;
         let delegated = sessions.remote_authorize(caller.as_ref(), &alias, alias_cap, &request)?;
         // Every fallible step before an answer's item is taken (r2): an error must not hide a pending item.
         remember(home, &alias)?;
@@ -881,6 +904,46 @@ fn forwarded_start<'a>(
     crate::server::record_started_worktree(registry, worktree, &session);
     Ok(Reply::Started { session })
 }
+fn retry_machine_channel<'a>(
+    lock: impl Fn() -> Result<std::sync::MutexGuard<'a, Sessions>, String>,
+    home: &Path,
+    alias: &str,
+) -> Result<(), String> {
+    valid_alias(alias)?;
+    let mut s = lock()?;
+    if !s.remote_aliases(known(home)?).iter().any(|a| a == alias)
+        && !policy::load_v2_or_default(home).is_read_only(alias)
+    {
+        return Err("machine alias is not listed".into());
+    }
+    if s.remote
+        .channels
+        .get(alias)
+        .is_some_and(|c| !matches!(c.state, ChannelState::Up | ChannelState::Connecting))
+        && let Some(wake) = s.remote.retry.get(alias)
+    {
+        wake.store(true, Ordering::SeqCst);
+        if let Some(c) = s.remote.channels.get_mut(alias) {
+            c.state = ChannelState::Connecting;
+            c.since_ms = crate::queue::now_ms();
+        }
+        drop(s);
+        let until = std::time::Instant::now() + Duration::from_secs(3);
+        while std::time::Instant::now() < until {
+            if lock()?
+                .remote
+                .channels
+                .get(alias)
+                .is_none_or(|c| c.state != ChannelState::Connecting)
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn status(
     registry: &Mutex<Sessions>,
     home: &Path,
@@ -889,54 +952,35 @@ pub(crate) fn status(
 ) -> Response {
     if retry {
         let alias = label.as_ref().ok_or("retry needs a listed machine alias")?;
-        valid_alias(alias)?;
-        let mut s = registry
-            .lock()
-            .map_err(|_| "session registry unavailable")?;
-        if !s.remote_aliases(known(home)?).contains(alias) {
-            return Err("machine alias is not listed".into());
-        }
-        if s.remote
-            .channels
-            .get(alias)
-            .is_some_and(|c| !matches!(c.state, ChannelState::Up | ChannelState::Connecting))
-            && let Some(wake) = s.remote.retry.get(alias)
-        {
-            wake.store(true, Ordering::SeqCst);
-            if let Some(c) = s.remote.channels.get_mut(alias) {
-                c.state = ChannelState::Connecting;
-                c.since_ms = crate::queue::now_ms();
-            }
-            drop(s);
-            let until = std::time::Instant::now() + Duration::from_secs(3);
-            while std::time::Instant::now() < until {
-                if registry
+        retry_machine_channel(
+            || {
+                registry
                     .lock()
-                    .map_err(|_| "session registry unavailable")?
-                    .remote
-                    .channels
-                    .get(alias)
-                    .is_none_or(|c| c.state != ChannelState::Connecting)
-                {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        }
+                    .map_err(|_| "session registry unavailable".into())
+            },
+            home,
+            alias,
+        )?;
     }
     let unfiltered = label.is_none();
-    let meta_file = meta::load_or_default(home);
+    let v2 = policy::load_v2_or_default(home);
+    let meta_file = v2.to_v1_shadow();
     let (local, local_counts, alias_data) = {
         let s = registry
             .lock()
             .map_err(|_| "session registry unavailable")?;
-        let aliases = if let Some(alias) = label {
+        let aliases: Vec<String> = if let Some(alias) = label {
             valid_alias(&alias)?;
             vec![alias]
         } else {
-            s.remote_aliases(known(home)?)
+            let mut set: BTreeSet<String> = s.remote_aliases(known(home)?).into_iter().collect();
+            set.extend(v2.read_only_aliases());
+            set.into_iter().collect()
         };
-        let local = unfiltered.then(|| s.local_machine(&meta_file));
+        let mut local = unfiltered.then(|| s.local_machine(&meta_file));
+        if let Some(l) = &mut local {
+            l.max_workers = v2.this_machine.max_workers;
+        }
         let counts = (
             s.local_active_workers(),
             s.worker_slots.live_count_now(Instant::now()) as u32,
@@ -950,6 +994,7 @@ pub(crate) fn status(
                     s.machine_config(m),
                     s.remote_active_workers(m),
                     s.remote.health.get(m).cloned(),
+                    s.remote.updating_access.contains(m),
                 )
             })
             .collect();
@@ -957,21 +1002,24 @@ pub(crate) fn status(
     };
     let machines: Vec<Status> = alias_data
         .into_iter()
-        .map(|(machine, channel, config, active_workers, health)| {
-            status_for_alias(
-                home,
-                &meta_file,
-                machine,
-                channel,
-                config,
-                active_workers,
-                health,
-            )
-        })
+        .map(
+            |(machine, channel, config, active_workers, health, updating_access)| {
+                status_for_alias(
+                    home,
+                    &meta_file,
+                    &v2,
+                    machine,
+                    channel,
+                    config,
+                    active_workers,
+                    health,
+                    updating_access,
+                )
+            },
+        )
         .collect::<Result<Vec<_>, String>>()?;
     let local_health =
         unfiltered.then(|| health::collect_counts(home, local_counts.0, local_counts.1));
-    let v2 = policy::load_v2_or_default(home);
     let totals = unfiltered
         .then(|| policy::compute_fleet_totals(local.as_ref(), local_health.as_ref(), &machines));
     Ok(Reply::Machines {
@@ -983,14 +1031,17 @@ pub(crate) fn status(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn status_for_alias(
     home: &Path,
     meta_file: &meta::MetaFile,
+    v2: &policy::MetaFileV2,
     machine: String,
     channel: Option<Channel>,
     config: Config,
     active_workers: Option<u32>,
     health: Option<health::Snapshot>,
+    updating_access: bool,
 ) -> Result<Status, String> {
     // V2-12m-a: a running channel answers without another SSH request.
     let error = match &channel {
@@ -1005,9 +1056,9 @@ fn status_for_alias(
         _ => "unreachable",
     };
     let m = meta_file.for_alias(&machine);
-    let v2 = policy::load_v2_or_default(home);
     let entry = v2.machines.get(&machine);
-    let access = if entry.is_some_and(|e| e.read_only.is_some()) {
+    let is_ro = entry.is_some_and(|e| e.read_only.is_some());
+    let access = if is_ro {
         LinkAccess::ReadOnly
     } else {
         LinkAccess::from(config.access)
@@ -1018,14 +1069,24 @@ fn status_for_alias(
         error,
         channel,
         access,
-        projects: config.projects,
-        role_note: m.role_note,
-        max_workers: m.max_workers,
+        projects: if is_ro {
+            BTreeMap::new()
+        } else {
+            config.projects
+        },
+        role_note: entry
+            .and_then(|e| e.policy.role_note.clone())
+            .or(m.role_note),
+        max_workers: if is_ro {
+            None
+        } else {
+            entry.and_then(|e| e.policy.max_workers).or(m.max_workers)
+        },
         active_workers,
         health,
         policy: entry.map(|e| e.policy.clone()),
         folders: entry.map(|e| e.folders.clone()).unwrap_or_default(),
-        updating_access: false,
+        updating_access,
     })
 }
 
@@ -1079,14 +1140,25 @@ pub(crate) fn check_route_mismatch(
 }
 
 /// Resolve durable sticky route for follow-up commands without an explicit `--machine`.
+/// Never routes to an unlisted alias left stranded by a crash between narrowing writes (Fable S1).
 pub(crate) fn sticky_route_target(s: &Sessions, request: &Request) -> Option<String> {
-    if let Some(id) = crate::grants::request_target(request) {
-        return holder(s, id);
+    let target = if let Some(id) = crate::grants::request_target(request) {
+        holder(s, id)
+    } else if let Request::Answer { item, .. } = request {
+        item_holder(s, item)
+    } else {
+        None
+    }?;
+    let home = s.remote_home();
+    let v2 = policy::load_v2_or_default(&home);
+    if v2.is_read_only(&target) {
+        return Some(target);
     }
-    if let Request::Answer { item, .. } = request {
-        return item_holder(s, item);
-    }
-    None
+    let listed = s.remote_aliases(known(&home).unwrap_or_default());
+    listed
+        .iter()
+        .any(|a| a.eq_ignore_ascii_case(&target))
+        .then_some(target)
 }
 
 pub(crate) enum PreLockRoute {
@@ -1172,7 +1244,11 @@ pub(crate) fn classify_pre_lock(
 
 pub(crate) fn check_links_caller(s: &Sessions, token: &str) -> Result<(), String> {
     let caller = s.agent_caller(token)?;
-    s.check_agent(&caller, &Request::Links)
+    s.check_agent(&caller, &Request::Links)?;
+    if s.is_remote_session(&caller.id) {
+        return Err("links list is local to this Mac".into());
+    }
+    Ok(())
 }
 
 pub(crate) fn check_read_only_caller(
@@ -1232,7 +1308,10 @@ pub(crate) fn list_cached_snapshot(
 ) -> Result<CachedMachineList, String> {
     let home = sessions.remote_home();
     let v2 = policy::load_v2_or_default(&home);
-    let local = Some(sessions.local_machine(meta_file));
+    let mut local = Some(sessions.local_machine(meta_file));
+    if let Some(l) = &mut local {
+        l.max_workers = v2.this_machine.max_workers;
+    }
     let mut aliases: BTreeSet<String> =
         sessions.remote_aliases(known(&home)?).into_iter().collect();
     for ro in v2.read_only_aliases() {
@@ -1299,10 +1378,19 @@ pub(crate) fn list_cached_snapshot(
                 active_workers: sessions.remote_active_workers(&machine),
                 health: sessions.remote.health.get(&machine).cloned(),
                 policy: pol,
-                folders: if canon_caller.is_some() {
-                    BTreeMap::new()
-                } else {
-                    entry.map(|e| e.folders.clone()).unwrap_or_default()
+                folders: match &canon_caller {
+                    Some(project) => entry
+                        .map(|e| {
+                            e.folders
+                                .iter()
+                                .filter(|(local_dir, _)| {
+                                    policy::canonical_local_path(local_dir) == *project
+                                })
+                                .map(|(k, v)| (k.clone(), v.clone()))
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                    None => entry.map(|e| e.folders.clone()).unwrap_or_default(),
                 },
                 updating_access: sessions.remote.updating_access.contains(&machine),
             }

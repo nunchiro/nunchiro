@@ -13,6 +13,7 @@ struct CoreProc {
     home: PathBuf,
     remote_home: Option<PathBuf>,
     bin: PathBuf,
+    peer_bin: Option<PathBuf>,
     core: Option<Child>,
 }
 
@@ -23,8 +24,9 @@ impl CoreProc {
         settings: Option<Value>,
         remote: Option<&PathBuf>,
     ) -> Self {
-        Self::spawn_with_bin(
+        Self::spawn_with_bins(
             PathBuf::from(env!("CARGO_BIN_EXE_nunchiro")),
+            None,
             home,
             shim,
             settings,
@@ -34,6 +36,17 @@ impl CoreProc {
 
     fn spawn_with_bin(
         bin: PathBuf,
+        home: PathBuf,
+        shim: &str,
+        settings: Option<Value>,
+        remote: Option<&PathBuf>,
+    ) -> Self {
+        Self::spawn_with_bins(bin, None, home, shim, settings, remote)
+    }
+
+    fn spawn_with_bins(
+        bin: PathBuf,
+        peer_bin: Option<PathBuf>,
         home: PathBuf,
         shim: &str,
         settings: Option<Value>,
@@ -50,6 +63,7 @@ impl CoreProc {
             home,
             remote_home: remote.cloned(),
             bin,
+            peer_bin,
             core: None,
         };
         proc.start_core();
@@ -61,7 +75,7 @@ impl CoreProc {
         if let Some(remote) = &self.remote_home {
             command
                 .env("NUNCHIRO_FAKE_REMOTE_HOME", remote)
-                .env("NUNCHIRO_BIN", &self.bin);
+                .env("NUNCHIRO_BIN", self.peer_bin.as_ref().unwrap_or(&self.bin));
         }
         command
             .env("CLAUDE_CONFIG_DIR", self.home.join("claude-data"))
@@ -469,7 +483,7 @@ fn excluded_folder_is_never_remapped() {
             .unwrap();
     assert_eq!(
         v2_after["machines"]["studio"]["folders"][proj.to_str().unwrap()]["source"],
-        "manual"
+        "owner"
     );
 }
 
@@ -551,9 +565,17 @@ fn session_cannot_write_policy_or_links() {
                 "non-owner caller must be refused for {req}"
             );
         }
-        // Read-only Request::Links is allowed for a session caller (and unscoped full token).
-        let links = h.call(Some(token), json!({"op": "links"})).unwrap();
-        assert!(links["links"].is_array());
+        if token == &session_token {
+            // Read-only Request::Links is allowed for a local session caller.
+            let links = h.call(Some(token), json!({"op": "links"})).unwrap();
+            assert!(links["links"].is_array());
+        } else {
+            // Outside tokens (even full scope) cannot enumerate fleet links (window-only).
+            assert!(
+                h.call(Some(token), json!({"op": "links"})).is_err(),
+                "outside token must be refused for Request::Links"
+            );
+        }
     }
 }
 
@@ -578,68 +600,175 @@ fn old_binary_never_widens_read_only() {
     assert!(!v1_stores_contain(&shared_home, "narrowed"));
     assert!(v1_stores_contain(&shared_home, "studio"));
 
-    // When a real older binary is available (NUNCHIRO_OLD_BIN or installed ~/.local/bin/nunchiro
-    // with an older version), run it as BOTH origin and peer in isolated temp homes.
-    let candidate = std::env::var_os("NUNCHIRO_OLD_BIN")
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .map(|h| PathBuf::from(h).join(".local/bin/nunchiro"))
-                .filter(|p| p.exists())
-        });
-    if let Some(old_bin) = candidate {
-        let help_out = home::git_env::scrubbed(&old_bin).arg("--help").output();
-        let is_older = help_out.ok().is_some_and(|o| {
-            o.status.success() && !String::from_utf8_lossy(&o.stdout).contains("nunchiro machines ")
-        });
-        if is_older {
-            // 1. Older binary as ORIGIN reading shared_home: vps and narrowed must NOT appear.
-            let old_origin = CoreProc::spawn_with_bin(
-                old_bin.clone(),
-                shared_home.clone(),
-                "exit 1",
-                None,
-                None,
-            );
-            let listed = old_origin
-                .call(None, json!({"op": "machine_list"}))
-                .unwrap();
-            let names: Vec<&str> = listed["machines"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter_map(|m| m["machine"].as_str())
-                .collect();
-            assert!(!names.contains(&"vps"), "old origin widened vps: {names:?}");
-            assert!(
-                !names.contains(&"narrowed"),
-                "old origin widened narrowed: {names:?}"
-            );
-            assert!(
-                names.contains(&"studio"),
-                "old origin lost studio: {names:?}"
-            );
-            drop(old_origin);
+    // Resolve real older binary:
+    // - If NUNCHIRO_OLD_BIN is set -> FAIL HARD if invalid/missing/not older (never silently skip!).
+    // - Else when CI is unset -> check pinned pre-SP2c binary or ~/.local/bin/nunchiro.
+    let explicit_old = std::env::var_os("NUNCHIRO_OLD_BIN").map(PathBuf::from);
+    let is_older_bin = |bin: &Path| -> Result<bool, String> {
+        if !bin.exists() {
+            return Err(format!(
+                "NUNCHIRO_OLD_BIN does not exist: {}",
+                bin.display()
+            ));
+        }
+        let out = home::git_env::scrubbed(bin)
+            .arg("--help")
+            .output()
+            .map_err(|e| format!("failed to execute {}: {e}", bin.display()))?;
+        if !out.status.success() {
+            return Err(format!(
+                "{} --help exited with {}",
+                bin.display(),
+                out.status
+            ));
+        }
+        Ok(!String::from_utf8_lossy(&out.stdout).contains("nunchiro machines "))
+    };
+    let old_bin = if let Some(bin) = explicit_old {
+        let older = is_older_bin(&bin).unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            older,
+            "NUNCHIRO_OLD_BIN={} is not an older pre-SP2c binary",
+            bin.display()
+        );
+        Some(bin)
+    } else if std::env::var_os("CI").is_none() {
+        std::env::var_os("HOME")
+            .map(|h| PathBuf::from(h).join(".local/bin/nunchiro"))
+            .filter(|p| is_older_bin(p).unwrap_or(false))
+    } else {
+        eprintln!("CI without NUNCHIRO_OLD_BIN: running deterministic v1-store checks only");
+        None
+    };
 
-            // 2. Older binary as PEER behind a ReadOnly link from the new origin core:
-            //    non-read request is refused with read_only_link BEFORE touching the older peer.
-            let peer_home = home::short("pol-oldp");
-            let old_peer =
-                CoreProc::spawn_with_bin(old_bin, peer_home.clone(), "exit 1", None, None);
-            let new_origin = CoreProc::spawn_in(
-                home::short("pol-newo"),
-                relay_shim(),
+    if let Some(old_bin) = old_bin {
+        // Part 1: Older binary as ORIGIN reading shared_home:
+        //   - vps and narrowed must NOT appear, remote details/set refused, studio cap 8 preserved.
+        //   - Old-origin writes (add_machine + machine_meta_set) survive new-core reload without widening ReadOnly!
+        let old_origin =
+            CoreProc::spawn_with_bin(old_bin.clone(), shared_home.clone(), "exit 1", None, None);
+        let listed = old_origin
+            .call(None, json!({"op": "machine_list"}))
+            .unwrap();
+        let rows = listed["machines"].as_array().unwrap();
+        let names: Vec<&str> = rows.iter().filter_map(|m| m["machine"].as_str()).collect();
+        assert!(!names.contains(&"vps"), "old origin widened vps: {names:?}");
+        assert!(
+            !names.contains(&"narrowed"),
+            "old origin widened narrowed: {names:?}"
+        );
+        let studio_row = rows
+            .iter()
+            .find(|m| m["machine"] == "studio")
+            .expect("old origin lost studio");
+        assert_eq!(studio_row["max_workers"], 8, "old origin lost studio cap 8");
+        assert!(
+            old_origin
+                .call(None, json!({"op": "machine_details", "alias": "vps"}))
+                .is_err(),
+            "old origin must not list vps"
+        );
+        assert!(
+            old_origin
+                .call(None, json!({"op": "machine_details", "alias": "narrowed"}))
+                .is_err(),
+            "old origin must not list narrowed"
+        );
+
+        // Old-origin writes followed by new-core reload round-trip.
+        old_origin
+            .call(
                 None,
-                Some(&peer_home),
-            );
-            assert_ok(&new_origin.cli(&["machines", "link", "oldpeer", "--access", "read-only"]));
+                json!({
+                    "op": "add_machine",
+                    "alias": "oldbox",
+                    "host": "oldbox.local",
+                    "user": null,
+                    "port": null,
+                    "replace": false
+                }),
+            )
+            .unwrap();
+        old_origin
+            .call(
+                None,
+                json!({
+                    "op": "machine_meta_set",
+                    "target": {"kind": "alias", "alias": "studio"},
+                    "role_note": "Edited on old",
+                    "max_workers": 6
+                }),
+            )
+            .unwrap();
+        old_origin.stop_without_removing();
+
+        // Reload shared_home on the NEW core: vps & narrowed stay ReadOnly, oldbox & studio edits survive!
+        let new_reloaded = CoreProc::spawn_in(shared_home.clone(), "exit 1", None, None);
+        let reloaded = new_reloaded
+            .call(None, json!({"op": "machine_list"}))
+            .unwrap();
+        let reloaded_rows = reloaded["machines"].as_array().unwrap();
+        for ro in ["vps", "narrowed"] {
+            let row = reloaded_rows
+                .iter()
+                .find(|m| m["machine"] == ro)
+                .unwrap_or_else(|| panic!("new core lost read-only machine {ro}"));
+            assert_eq!(row["access"], "read-only", "{ro} widened after reload");
+            assert!(!v1_stores_contain(&shared_home, ro));
+        }
+        let oldbox = reloaded_rows
+            .iter()
+            .find(|m| m["machine"] == "oldbox")
+            .expect("old-origin added machine must survive reload");
+        assert_eq!(oldbox["access"], "approval-required");
+        let studio_reloaded = reloaded_rows
+            .iter()
+            .find(|m| m["machine"] == "studio")
+            .expect("studio must survive reload");
+        assert_eq!(studio_reloaded["role_note"], "Edited on old");
+        assert_eq!(studio_reloaded["max_workers"], 6);
+        drop(new_reloaded);
+
+        // Part 2: Older binary as PEER behind a ReadOnly link from the new origin core:
+        //   - Allowed read (`List`) succeeds with a real reply from `old_peer` over `relay_shim`!
+        //   - Non-read mutations (`Close` and `Start`) are refused with `read_only_link:` BEFORE touching `old_peer`.
+        let peer_home = home::short("pol-oldp");
+        let old_peer =
+            CoreProc::spawn_with_bin(old_bin.clone(), peer_home.clone(), "exit 1", None, None);
+        let new_origin = CoreProc::spawn_with_bins(
+            PathBuf::from(env!("CARGO_BIN_EXE_nunchiro")),
+            Some(old_bin),
+            home::short("pol-newo"),
+            relay_shim(),
+            None,
+            Some(&peer_home),
+        );
+        assert_ok(&new_origin.cli(&["machines", "link", "oldpeer", "--access", "read-only"]));
+        let list_reply = new_origin
+            .call(
+                None,
+                json!({
+                    "op": "remote",
+                    "machine": "oldpeer",
+                    "request": {"op": "list"}
+                }),
+            )
+            .expect("allowed read (List) against real old peer must succeed");
+        assert!(
+            list_reply["sessions"].is_array(),
+            "expected real List reply from old peer: {list_reply}"
+        );
+        for req in [
+            json!({"op": "close", "id": "nonexistent"}),
+            json!({"op": "start", "session": {"kind": "shell", "project": peer_home, "args": ["/bin/sh", "-c", "exit 0"]}}),
+        ] {
             let err = new_origin
                 .call(
                     None,
                     json!({
                         "op": "remote",
                         "machine": "oldpeer",
-                        "request": {"op": "close", "id": "nonexistent"}
+                        "request": req
                     }),
                 )
                 .unwrap_err();
@@ -647,13 +776,72 @@ fn old_binary_never_widens_read_only() {
                 err.starts_with("read_only_link: "),
                 "expected read_only_link refusal against old peer, got: {err}"
             );
-            drop(new_origin);
-            drop(old_peer);
-            return;
         }
+        drop(new_origin);
+        drop(old_peer);
+        return;
     }
 
     let _ = fs::remove_dir_all(&shared_home);
+}
+
+fn start_token_session(
+    h: &CoreProc,
+    kind: &str,
+    project: &Path,
+    extra_args: &[&str],
+) -> (String, String) {
+    let tok_file = h.home.join(format!(
+        "tok-{}.txt",
+        project.file_name().unwrap_or_default().to_string_lossy()
+    ));
+    let _ = fs::remove_file(&tok_file);
+    let session = if kind == "shell" {
+        let script = format!("printf '%s' \"$NUNCHIRO_TOKEN\" > {:?}; exec cat", tok_file);
+        json!({
+            "kind": "shell",
+            "project": project,
+            "args": ["/bin/sh", "-c", script]
+        })
+    } else {
+        json!({
+            "kind": kind,
+            "project": project,
+            "args": extra_args
+        })
+    };
+    let started = h
+        .call(None, json!({"op": "start", "session": session}))
+        .unwrap();
+    let sid = started["session"]["id"].as_str().unwrap().to_string();
+    let token = if kind == "shell" {
+        home::wait_for("shell session token", Duration::from_secs(10), || {
+            fs::read_to_string(&tok_file)
+                .ok()
+                .is_some_and(|s| !s.trim().is_empty())
+        });
+        fs::read_to_string(&tok_file).unwrap().trim().to_string()
+    } else {
+        let mut found = String::new();
+        home::wait_for("claude session token", Duration::from_secs(10), || {
+            let Ok(out) = h.call(
+                None,
+                json!({"op": "agent_read", "id": sid, "source": "screen", "lines": 40}),
+            ) else {
+                return false;
+            };
+            let text = out["text"].as_str().unwrap_or("");
+            if let Some(line) = text.lines().find_map(|l| l.strip_prefix("TOKEN:"))
+                && !line.trim().is_empty()
+            {
+                found = line.trim().to_string();
+                return true;
+            }
+            false
+        });
+        found
+    };
+    (sid, token)
 }
 
 #[test]
@@ -661,14 +849,116 @@ fn propose_raises_needs_you_card_and_writes_nothing_until_approved() {
     let h = CoreProc::spawn_in(home::short("pol-prop"), "exit 1", None, None);
     let proj = h.home.join("proj");
     fs::create_dir_all(&proj).unwrap();
-    let tok_reply = h
-        .call(
-            None,
-            json!({"op": "token_create", "scope": "full", "project": proj}),
-        )
-        .unwrap();
-    let session_token = tok_reply["secret"].as_str().unwrap().to_string();
 
+    // 1. ALL outside tokens (read, trigger, supervised, full) MUST be refused!
+    for scope in ["read", "trigger", "supervised", "full"] {
+        let tok_reply = h
+            .call(
+                None,
+                json!({"op": "token_create", "scope": scope, "project": proj}),
+            )
+            .unwrap();
+        let outside_tok = tok_reply["secret"].as_str().unwrap();
+        let err = h
+            .call(
+                Some(outside_tok),
+                json!({
+                    "op": "machine_policy",
+                    "action": {
+                        "op": "propose",
+                        "target": {"kind": "this_mac"},
+                        "max_workers": 6,
+                        "reason": "Outside token attempt"
+                    }
+                }),
+            )
+            .unwrap_err();
+        assert!(
+            !err.is_empty(),
+            "outside {scope} token must be refused for machine_policy propose"
+        );
+    }
+
+    // 2. Non-Lead worker session MUST be refused!
+    let (_worker_id, worker_token) = start_token_session(&h, "shell", &proj, &[]);
+    let worker_err = h
+        .call(
+            Some(&worker_token),
+            json!({
+                "op": "machine_policy",
+                "action": {
+                    "op": "propose",
+                    "target": {"kind": "this_mac"},
+                    "max_workers": 6,
+                    "reason": "Worker attempt"
+                }
+            }),
+        )
+        .unwrap_err();
+    assert!(
+        worker_err.contains("lead"),
+        "non-lead worker must be refused: {worker_err}"
+    );
+
+    // 3. Locked Home/Chief seat MUST be refused (ticket 1002 seat lock)!
+    let home_folder = h.home.join("team/home");
+    fs::create_dir_all(&home_folder).unwrap();
+    let (_home_id, home_token) =
+        start_token_session(&h, "claude", &home_folder, &["--fixture-print-token"]);
+    let locked_err = h
+        .call(
+            Some(&home_token),
+            json!({
+                "op": "machine_policy",
+                "action": {
+                    "op": "propose",
+                    "target": {"kind": "this_mac"},
+                    "max_workers": 6,
+                    "reason": "Locked home seat attempt"
+                }
+            }),
+        )
+        .unwrap_err();
+    assert!(
+        locked_err.contains("seat lock") || locked_err.contains("chief of staff"),
+        "locked home seat must be refused: {locked_err}"
+    );
+
+    // 4. Real running Project Lead seat (named coordinator for `proj`):
+    let (lead_id, lead_token) =
+        start_token_session(&h, "claude", &proj, &["--fixture-print-token"]);
+    h.call(
+        None,
+        json!({
+            "op": "task",
+            "operation": "coordinator",
+            "project": proj,
+            "text": lead_id
+        }),
+    )
+    .unwrap();
+
+    // Carbon S3: Lead cannot bundle fleet_runs_on inside a machine proposal.
+    let fleet_err = h
+        .call(
+            Some(&lead_token),
+            json!({
+                "op": "machine_policy",
+                "action": {
+                    "op": "propose",
+                    "target": {"kind": "this_mac"},
+                    "fleet_runs_on": "any",
+                    "reason": "Try fleet toggle"
+                }
+            }),
+        )
+        .unwrap_err();
+    assert!(
+        fleet_err.contains("fleet-wide"),
+        "fleet_runs_on must be refused in propose: {fleet_err}"
+    );
+
+    // Valid Lead proposal succeeds, writes NOTHING until approved!
     let out = h.cli_env(
         &[
             "machines",
@@ -678,10 +968,12 @@ fn propose_raises_needs_you_card_and_writes_nothing_until_approved() {
             "6",
             "--placement",
             "avoid",
+            "--role-note",
+            "Laptop\u{E0041}quiet",
             "--reason",
             "Heavy local builds",
         ],
-        &[("NUNCHIRO_TOKEN", &session_token)],
+        &[("NUNCHIRO_TOKEN", &lead_token)],
     );
     let stdout = assert_ok(&out);
     assert!(stdout.contains("proposed"), "{stdout}");
@@ -692,13 +984,14 @@ fn propose_raises_needs_you_card_and_writes_nothing_until_approved() {
         "propose must not write policy before owner approval"
     );
 
-    // Exactly one Needs you card exists in snapshot.
+    // Exactly one Needs you card exists in snapshot, with invisible Unicode stripped.
     let snap = h.call(None, json!({"op": "snapshot"})).unwrap();
     let owner_items = snap["owner_decisions"].as_array().unwrap();
     let card = owner_items
         .iter()
         .find(|d| d["owner"]["type"] == "machine_policy")
         .expect("expected machine_policy Needs you card");
+    assert_eq!(card["owner"]["patch"]["role_note"], "Laptopquiet");
     let card_id = card["id"].as_str().unwrap();
 
     // Owner approves the card -> policy is now written.
@@ -712,6 +1005,7 @@ fn propose_raises_needs_you_card_and_writes_nothing_until_approved() {
             .unwrap();
     assert_eq!(v2["this_machine"]["max_workers"], 6);
     assert_eq!(v2["this_machine"]["placement"], "avoid");
+    assert_eq!(v2["this_machine"]["role_note"], "Laptopquiet");
 }
 
 #[test]

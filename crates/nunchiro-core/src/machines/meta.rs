@@ -91,11 +91,25 @@ pub struct LocalMachine {
     pub active_workers: u32,
 }
 
+/// Invisible Unicode format, Tag, zero-width, line-separator, and BiDi override characters.
+pub(crate) fn is_hidden_unicode(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{2028}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{FEFF}'
+            | '\u{E0000}'..='\u{E007F}'
+    )
+}
+
 pub fn validate_role_note(raw: &str) -> Result<Option<String>, String> {
     if raw.chars().any(char::is_control) {
         return Err("role note cannot contain control characters".into());
     }
-    let trimmed = raw.trim();
+    let cleaned: String = raw.chars().filter(|&c| !is_hidden_unicode(c)).collect();
+    let trimmed = cleaned.trim();
     if trimmed.is_empty() {
         return Ok(None);
     }

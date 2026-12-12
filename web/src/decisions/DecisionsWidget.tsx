@@ -309,6 +309,47 @@ function SetupCard({ d, core, onAnswer, t }: { d: Decision; core: CoreClient; on
   );
 }
 
+/** A project lead's machine policy proposal (`nunchiro machines propose`): shows the validated summary and reason
+ *  apart, and applies the patch only when the owner clicks Allow (confirmed = true). */
+function MachinePolicyCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer; t: T }) {
+  const [err, setErr] = useState('');
+  const [done, setDone] = useState(false);
+  if (d.owner?.type !== 'machine_policy') return null;
+  const { from, summary, reason } = d.owner;
+  const who = plain(from);
+  const what = plain(summary);
+  const send = (yes: boolean) => {
+    const p = onAnswer(d, { type: yes ? 'allow_once' : 'deny' }, yes);
+    if (!p) return;
+    setDone(true);
+    p.then(
+      () => {},
+      (e: Error) => (setErr(rawError(e)), setDone(false)),
+    );
+  };
+  return (
+    <div className="deccard hosted" role="group" aria-label={what} data-item={d.id} data-machine-policy>
+      <div className="dwh">
+        <b>{who}</b>
+        <span className="tm">{age(t, Date.now() - d.observed_at)}</span>
+      </div>
+      <div className="dc-item">
+        <p className="dc-what">{what}</p>
+        {reason && <p className="dc-why">{plain(reason)}</p>}
+        <ErrorLine t={t} error={err} className="dc-hint err" />
+        <div className="dc-btns">
+          <button type="button" className="b y" data-act="allow" disabled={done} onClick={() => send(true)}>
+            {t('decisions.allow')}
+          </button>
+          <button type="button" className="b d" data-act="deny" disabled={done} onClick={() => send(false)}>
+            {t('decisions.deny')}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, onAnswered, t = tEn, owner = [], core, home, front }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const projected = useAsks();
@@ -343,6 +384,7 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
   const proposals = owner.filter((d) => d.owner?.type === 'session_close' || d.owner?.type === 'playbook' || d.owner?.type === 'goal_end'); // ticket 1113; the playbook card
   const setups = owner.filter((d) => d.owner?.type === 'setup');
   const steps = owner.filter((d) => d.owner?.type === 'step' || d.owner?.type === 'lease' || d.owner?.type === 'handoff');
+  const machinePolicies = owner.filter((d) => d.owner?.type === 'machine_policy');
   const count = waitingCount(sessions, owner);
   // Every owner card says what its session read from outside first ("after reading: web").
   const read = (d: Decision, card: ReactElement) => (
@@ -434,6 +476,12 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
             read(
               d,
               <ProposalCard d={d} sessions={sessions} onAnswer={onAnswer} t={t} />,
+            ),
+          )}
+          {machinePolicies.map((d) =>
+            read(
+              d,
+              <MachinePolicyCard d={d} onAnswer={onAnswer} t={t} />,
             ),
           )}
           {sealBrowser.map((d) =>

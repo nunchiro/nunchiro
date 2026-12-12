@@ -22,7 +22,7 @@ impl TempHome {
             .join("../../.scratch")
             .join(format!("{tag}-{}", crate::store::new_id().unwrap()));
         fs::create_dir_all(&dir).unwrap();
-        Self(dir)
+        Self(fs::canonicalize(&dir).unwrap_or(dir))
     }
     fn path(&self) -> &Path {
         &self.0
@@ -166,8 +166,9 @@ fn when_rows_only_narrow() {
     assert_eq!(defaults[1].r#if, "disk_low");
     assert_eq!(defaults[1].set.placement, Some(Placement::Avoid));
 
-    let eff_batt = effective_policy(&default_pol, &BTreeSet::from(["on_battery".into()]));
+    let eff_batt = effective_policy(&default_pol, &BTreeSet::from(["on_battery".into()]), 2);
     assert_eq!(eff_batt.placement, Placement::Avoid);
+    assert_eq!(eff_batt.heavy_jobs, 2);
 
     // 2. Trying to widen via when rows (Prefer on Avoid base, higher max_workers/heavy_jobs) NEVER widens.
     let strict_base = MachinePolicy {
@@ -213,25 +214,61 @@ fn when_rows_only_narrow() {
     let eff1 = effective_policy(
         &strict_base,
         &BTreeSet::from(["on_battery".into(), "unknown_future_signal".into()]),
+        2,
     );
     assert_eq!(eff1.placement, Placement::Avoid);
     assert_eq!(eff1.max_workers, Some(4));
-    assert_eq!(eff1.heavy_jobs, Some(2));
+    assert_eq!(eff1.heavy_jobs, 2);
     assert_eq!(eff1.applied_conditions, vec!["on_battery"]);
 
     // Order independence when both on_battery and disk_low are active -> strict minimum wins.
     let both = BTreeSet::from(["on_battery".into(), "disk_low".into()]);
-    let eff2 = effective_policy(&strict_base, &both);
+    let eff2 = effective_policy(&strict_base, &both, 2);
     assert_eq!(eff2.placement, Placement::Off);
     assert_eq!(eff2.max_workers, Some(2));
-    assert_eq!(eff2.heavy_jobs, Some(1));
+    assert_eq!(eff2.heavy_jobs, 1);
 
     let mut reversed = strict_base.clone();
     reversed.when.as_mut().unwrap().reverse();
-    let eff2_rev = effective_policy(&reversed, &both);
+    let eff2_rev = effective_policy(&reversed, &both, 2);
     assert_eq!(eff2.placement, eff2_rev.placement);
     assert_eq!(eff2.max_workers, eff2_rev.max_workers);
     assert_eq!(eff2.heavy_jobs, eff2_rev.heavy_jobs);
+
+    // C3 / Fable S3: Automatic (`heavy_jobs: None`) must NEVER be widened by a `when` rule!
+    let auto_heavy = MachinePolicy {
+        heavy_jobs: None,
+        when: Some(vec![When {
+            r#if: "on_battery".into(),
+            set: Adjust {
+                heavy_jobs: Some(64),
+                ..Default::default()
+            },
+            ..Default::default()
+        }]),
+        ..Default::default()
+    };
+    let eff_auto = effective_policy(&auto_heavy, &BTreeSet::from(["on_battery".into()]), 2);
+    assert_eq!(
+        eff_auto.heavy_jobs, 2,
+        "Automatic heavy_jobs (auto_slots=2) must never widen to 64"
+    );
+    let auto_narrow = MachinePolicy {
+        heavy_jobs: None,
+        when: Some(vec![When {
+            r#if: "on_battery".into(),
+            set: Adjust {
+                heavy_jobs: Some(1),
+                ..Default::default()
+            },
+            ..Default::default()
+        }]),
+        ..Default::default()
+    };
+    assert_eq!(
+        effective_policy(&auto_narrow, &BTreeSet::from(["on_battery".into()]), 2).heavy_jobs,
+        1
+    );
 
     // effective_heavy_slots never widens above automatic baseline either.
     assert_eq!(
@@ -239,6 +276,86 @@ fn when_rows_only_narrow() {
         2
     );
     assert_eq!(effective_heavy_slots(&strict_base, &both, 2), 1);
+    assert_eq!(
+        effective_heavy_slots(&auto_heavy, &BTreeSet::from(["on_battery".into()]), 2),
+        2
+    );
+}
+
+fn synth_schema_value(
+    node: &serde_json::Value,
+    defs: &serde_json::Map<String, serde_json::Value>,
+    depth: usize,
+) -> serde_json::Value {
+    if depth > 16 {
+        return serde_json::json!({"op": "list"});
+    }
+    if let Some(c) = node.get("const") {
+        return c.clone();
+    }
+    if let Some(arr) = node.get("enum").and_then(serde_json::Value::as_array)
+        && let Some(first) = arr.first()
+    {
+        return first.clone();
+    }
+    if let Some(r) = node.get("$ref").and_then(serde_json::Value::as_str) {
+        let name = r.trim_start_matches("#/$defs/");
+        if name == "Request" {
+            return serde_json::json!({"op": "list"});
+        }
+        if let Some(target) = defs.get(name) {
+            return synth_schema_value(target, defs, depth + 1);
+        }
+    }
+    if let Some(arr) = node
+        .get("oneOf")
+        .or_else(|| node.get("anyOf"))
+        .and_then(serde_json::Value::as_array)
+    {
+        for opt in arr {
+            if opt.get("type").and_then(serde_json::Value::as_str) == Some("null") {
+                continue;
+            }
+            return synth_schema_value(opt, defs, depth + 1);
+        }
+        return serde_json::Value::Null;
+    }
+    let ty = node.get("type");
+    let primary = match ty {
+        Some(serde_json::Value::String(s)) => Some(s.as_str()),
+        Some(serde_json::Value::Array(a)) => a
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .find(|&t| t != "null"),
+        _ => None,
+    };
+    match primary {
+        Some("string") => serde_json::json!("s"),
+        Some("integer") | Some("number") => serde_json::json!(1),
+        Some("boolean") => serde_json::json!(false),
+        Some("array") => serde_json::json!([]),
+        Some("null") => serde_json::Value::Null,
+        Some("object") | None => {
+            let mut obj = serde_json::Map::new();
+            let req_keys: BTreeSet<&str> = node
+                .get("required")
+                .and_then(serde_json::Value::as_array)
+                .map(|a| a.iter().filter_map(serde_json::Value::as_str).collect())
+                .unwrap_or_default();
+            if let Some(props) = node
+                .get("properties")
+                .and_then(serde_json::Value::as_object)
+            {
+                for (k, v) in props {
+                    if req_keys.contains(k.as_str()) || v.get("const").is_some() {
+                        obj.insert(k.clone(), synth_schema_value(v, defs, depth + 1));
+                    }
+                }
+            }
+            serde_json::Value::Object(obj)
+        }
+        _ => serde_json::Value::Null,
+    }
 }
 
 #[test]
@@ -246,40 +363,89 @@ fn read_only_link_refuses_every_non_read_request() {
     let h = TempHome::new("pol-ro-all4");
     seed_read_only(h.path(), "vps");
 
-    // Exhaustive check over every Request variant in the wire schema (every op tag).
+    // Exhaustive check over EVERY SINGLE Request op in the wire schema (no untested ops_seen!).
     let schema: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../docs/api/nunchiro-api.schema.json"
     ))
     .unwrap();
+    let defs = schema["$defs"].as_object().unwrap();
+    let allowed_read_ops: BTreeSet<&str> = BTreeSet::from([
+        "health",
+        "links",
+        "list",
+        "snapshot",
+        "folder_probe",
+        "read",
+        "agent_read",
+        "agent_get",
+        "agent_list",
+    ]);
     let mut ops_seen = BTreeSet::new();
+    let mut tested_ops = BTreeSet::new();
     for variant in schema["$defs"]["Request"]["oneOf"].as_array().unwrap() {
-        if let Some(op) = variant["properties"]["op"]["const"].as_str() {
-            ops_seen.insert(op.to_string());
+        let Some(op) = variant["properties"]["op"]["const"].as_str() else {
+            continue;
+        };
+        ops_seen.insert(op.to_string());
+        if op == "forwarded" {
+            // Test BOTH a forwarded read (allowed) and a forwarded mutation (refused).
+            let fwd_read = Request::Forwarded {
+                caller: machines::Caller {
+                    id: "c1".into(),
+                    project: PathBuf::from("/p"),
+                    permission_answers: false,
+                    after_reading: None,
+                },
+                request: Box::new(Request::List),
+            };
+            assert!(read_only::is_read(&fwd_read));
+            assert!(read_only::check_read_only_send(h.path(), "vps", &fwd_read).is_ok());
+
+            let fwd_mut = Request::Forwarded {
+                caller: machines::Caller {
+                    id: "c1".into(),
+                    project: PathBuf::from("/p"),
+                    permission_answers: false,
+                    after_reading: None,
+                },
+                request: Box::new(Request::Close { id: "s1".into() }),
+            };
+            assert!(!read_only::is_read(&fwd_mut));
+            let err = read_only::check_read_only_send(h.path(), "vps", &fwd_mut).unwrap_err();
+            assert_eq!(RefusalCode::parse(&err), Some(RefusalCode::ReadOnlyLink));
+            tested_ops.insert(op.to_string());
+            continue;
         }
+        let sample_val = synth_schema_value(variant, defs, 0);
+        let req: Request = serde_json::from_value(sample_val.clone()).unwrap_or_else(|e| {
+            panic!("failed to synthesize Request for op {op:?} from {sample_val}: {e}")
+        });
+        if allowed_read_ops.contains(op) {
+            assert!(read_only::is_read(&req), "expected read op {op:?}");
+            assert!(
+                read_only::check_read_only_send(h.path(), "vps", &req).is_ok(),
+                "expected read op {op:?} to pass check_read_only_send"
+            );
+        } else {
+            assert!(!read_only::is_read(&req), "op {op:?} must NOT be a read");
+            let err = read_only::check_read_only_send(h.path(), "vps", &req)
+                .expect_err(&format!("op {op:?} must be refused on ReadOnly link"));
+            assert_eq!(
+                RefusalCode::parse(&err),
+                Some(RefusalCode::ReadOnlyLink),
+                "op {op:?} returned wrong refusal: {err}"
+            );
+        }
+        tested_ops.insert(op.to_string());
     }
     assert!(ops_seen.len() > 100);
+    assert_eq!(
+        tested_ops, ops_seen,
+        "every single op in nunchiro-api.schema.json must be exercised"
+    );
 
-    // Explicitly verify every allowed read request passes `is_read` and `check_read_only_send`.
-    let allowed_reads: Vec<Request> = vec![
-        Request::Health,
-        Request::Links,
-        Request::List,
-        Request::Snapshot,
-        Request::FolderProbe {
-            repos: vec![],
-            hints: vec![],
-        },
-        Request::Read {
-            id: "s1".into(),
-            after: 0,
-        },
-        Request::AgentRead {
-            id: "s1".into(),
-            source: "screen".into(),
-            lines: 20,
-        },
-        Request::AgentGet { id: "s1".into() },
-        Request::AgentList { mine: false },
+    // Fable S8 + Carbon S5: project/data file reads and diff reads MUST be refused on ReadOnly links!
+    for file_req in [
         Request::DiffList {
             session: "s1".into(),
             scope: Default::default(),
@@ -292,11 +458,11 @@ fn read_only_link_refuses_every_non_read_request() {
             scope: Default::default(),
         },
         Request::FilesList {
-            root: "s1".into(),
+            root: "data".into(),
             path: String::new(),
         },
         Request::FileRead {
-            root: "s1".into(),
+            root: "data".into(),
             path: "a.rs".into(),
         },
         Request::FilesSearch {
@@ -305,26 +471,17 @@ fn read_only_link_refuses_every_non_read_request() {
             path: String::new(),
             names: false,
         },
-        Request::Forwarded {
-            caller: machines::Caller {
-                id: "c1".into(),
-                project: PathBuf::from("/p"),
-                permission_answers: false,
-                after_reading: None,
-            },
-            request: Box::new(Request::AgentRead {
-                id: "s1".into(),
-                source: "screen".into(),
-                lines: 10,
-            }),
-        },
-    ];
-    for req in &allowed_reads {
-        assert!(read_only::is_read(req), "expected read: {req:?}");
-        assert!(read_only::check_read_only_send(h.path(), "vps", req).is_ok());
+    ] {
+        assert!(!read_only::is_read(&file_req), "must refuse {file_req:?}");
+        let err = read_only::check_read_only_send(h.path(), "vps", &file_req).unwrap_err();
+        assert_eq!(RefusalCode::parse(&err), Some(RefusalCode::ReadOnlyLink));
+        assert!(
+            err.contains("nunchiro machines link"),
+            "refusal should mention CLI recovery path: {err}"
+        );
     }
 
-    // Representative non-read requests across every category MUST return false & `read_only_link:`.
+    // Representative non-read requests across all 4 send paths.
     let start_req: Request = serde_json::from_value(serde_json::json!({
         "op": "start",
         "session": { "kind": "claude", "project": "/p", "label": "w" }
@@ -675,4 +832,355 @@ fn updating_access_blocks_start_and_steer() {
             .contains("studio")
     );
     let _ = stopping.load(Ordering::SeqCst);
+}
+
+#[test]
+fn c2_case_insensitive_and_host_alias_read_only_and_trust_pin_protection() {
+    let h = TempHome::new("pol-c2");
+    seed_read_only(h.path(), "vps");
+    let v2 = load_v2(h.path()).unwrap();
+
+    // Case-insensitive match on alias AND on ReadOnlyLink.host.
+    assert!(v2.is_read_only("vps"));
+    assert!(v2.is_read_only("VPS"));
+    assert!(v2.is_read_only("Vps"));
+    assert!(v2.is_read_only("vps.local"));
+    assert!(v2.is_read_only("VPS.local"));
+    assert!(v2.is_read_only("VPS.LOCAL"));
+
+    // check_read_only_send refuses dialing mixed-case alias OR ro.host directly!
+    for target in ["vps", "VPS", "vps.local", "VPS.local"] {
+        let err =
+            read_only::check_read_only_send(h.path(), target, &Request::Close { id: "s1".into() })
+                .unwrap_err();
+        assert_eq!(
+            RefusalCode::parse(&err),
+            Some(RefusalCode::ReadOnlyLink),
+            "target {target} must be refused"
+        );
+    }
+
+    // AddMachine refuses case-colliding alias and host matching a ReadOnly peer.
+    let sessions = Arc::new(Mutex::new(Sessions::open(h.path()).unwrap()));
+    {
+        let mut s = sessions.lock().unwrap();
+        let err_alias = s
+            .handle(Request::AddMachine {
+                alias: "VPS".into(),
+                host: "other.local".into(),
+                user: None,
+                port: None,
+                replace: false,
+            })
+            .unwrap_err();
+        assert!(err_alias.contains("read-only"), "{err_alias}");
+
+        let err_host = s
+            .handle(Request::AddMachine {
+                alias: "sneaky".into(),
+                host: "VPS.local".into(),
+                user: None,
+                port: None,
+                replace: false,
+            })
+            .unwrap_err();
+        assert!(err_host.contains("read-only"), "{err_host}");
+    }
+
+    // apply_link refuses creating a writable alias colliding with ReadOnly alias/host.
+    let link_err = crate::sessions::machine_links::dispatch_policy(
+        h.path(),
+        true,
+        "",
+        Action::Link {
+            from: None,
+            to: "VPS".into(),
+            access: LinkAccess::Manual,
+            host: Some("other.local".into()),
+            user: None,
+            port: None,
+            transport: None,
+            preview_folders: BTreeMap::new(),
+        },
+        || sessions.lock().map_err(|_| "lock".into()),
+    )
+    .unwrap_err();
+    assert!(link_err.contains("collides"), "{link_err}");
+
+    let host_err = crate::sessions::machine_links::dispatch_policy(
+        h.path(),
+        true,
+        "",
+        Action::Link {
+            from: None,
+            to: "bypass".into(),
+            access: LinkAccess::Manual,
+            host: Some("VPS.local".into()),
+            user: None,
+            port: None,
+            transport: None,
+            preview_folders: BTreeMap::new(),
+        },
+        || sessions.lock().map_err(|_| "lock".into()),
+    )
+    .unwrap_err();
+    assert!(host_err.contains("conflicts"), "{host_err}");
+
+    // MachineTrust (`share::trust` and `share::commit`) refuses overwriting `known_hosts.d/<ro_alias>` in any case!
+    let pin = machines::share::known_hosts(h.path(), "vps");
+    fs::create_dir_all(pin.parent().unwrap()).unwrap();
+    fs::write(&pin, "vps.local ssh-ed25519 ORIGINAL\n").unwrap();
+    let blob = "AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
+    let fp = "SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU";
+    let link = format!("nunchiro-machine:v1?host=vps.local&user=me&port=22&hostkey={fp}&label=vps");
+    for alias in ["vps", "VPS"] {
+        let trust_err = machines::share::trust(&sessions, h.path(), alias, &link).unwrap_err();
+        assert!(trust_err.contains("already named"), "{trust_err}");
+        let commit_err = machines::share::commit(
+            &sessions,
+            h.path(),
+            alias,
+            "vps.local",
+            &format!("vps.local ssh-ed25519 {blob}\n"),
+            fp,
+        )
+        .unwrap_err();
+        assert!(commit_err.contains("already named"), "{commit_err}");
+    }
+    assert_eq!(
+        fs::read_to_string(&pin).unwrap(),
+        "vps.local ssh-ed25519 ORIGINAL\n"
+    );
+}
+
+#[test]
+fn mf2_labels_remove_sanitized_bounded_and_fleet_first_in_summary() {
+    let bad = PolicyPatch {
+        labels_remove: vec!["BAD LABEL\nINJECT".into()],
+        ..Default::default()
+    };
+    assert!(bad.normalized().is_err());
+
+    let too_many = PolicyPatch {
+        labels_remove: (0..=LABELS_REMOVE_MAX).map(|i| format!("l{i}")).collect(),
+        ..Default::default()
+    };
+    assert!(too_many.normalized().is_err());
+
+    let big = PolicyPatch {
+        fleet_runs_on: Some(FleetRunsOn::Any),
+        role_note: Some(Some("Build box".into())),
+        labels_add: (0..16).map(|i| format!("gpu-worker-{i:02}")).collect(),
+        labels_remove: (0..32).map(|i| format!("old-label-{i:02}")).collect(),
+        ..Default::default()
+    }
+    .normalized()
+    .unwrap();
+    let summary = big.summarize();
+    assert!(
+        summary.starts_with("fleet.runs_on=any"),
+        "fleet change must appear FIRST: {summary}"
+    );
+    assert!(
+        summary.chars().count() <= SUMMARY_LEN_MAX,
+        "summary exceeded cap: {}",
+        summary.chars().count()
+    );
+}
+
+#[test]
+fn c5_symlink_cannot_bypass_excluded_and_preview_folders_bounded_in_all_arms() {
+    let h = TempHome::new("pol-c5");
+    let real_dir = h.path().join("real-proj");
+    fs::create_dir_all(&real_dir).unwrap();
+    let canon_dir = fs::canonicalize(&real_dir).unwrap();
+    let sym_dir = h.path().join("sym-proj");
+    std::os::unix::fs::symlink(&real_dir, &sym_dir).unwrap();
+
+    let mut v2 = MetaFileV2::new();
+    v2.machines
+        .entry("studio".into())
+        .or_default()
+        .folders
+        .insert(
+            canon_dir.clone(),
+            FolderNote {
+                path: None,
+                state: "removed".into(),
+                source: FolderSource::Excluded,
+                checked_at_ms: 1,
+                extra: serde_json::Map::new(),
+            },
+        );
+
+    // Passing the symlink path in preview_folders must match the canonical Excluded tombstone!
+    let mut projects = BTreeMap::new();
+    let mut preview = BTreeMap::new();
+    preview.insert(sym_dir.clone(), vec![PathBuf::from("/remote/proj")]);
+    apply_link_time_preview(&mut v2, "studio", &mut projects, &preview, true, true, 2).unwrap();
+    assert!(
+        projects.is_empty(),
+        "symlink path must NOT bypass Excluded tombstone: {projects:?}"
+    );
+
+    // Bad paths in 0-match and multi-match arms must be rejected.
+    for candidates in [vec![], vec![PathBuf::from("/r/a"), PathBuf::from("/r/b")]] {
+        let mut bad_preview = BTreeMap::new();
+        bad_preview.insert(PathBuf::from("/ok/../escape"), candidates);
+        assert!(
+            apply_link_time_preview(
+                &mut v2,
+                "studio",
+                &mut projects,
+                &bad_preview,
+                true,
+                true,
+                3
+            )
+            .is_err(),
+            "bad path in non-1 arm must fail"
+        );
+    }
+
+    // Oversized (> 64) 0-match preview_folders must be refused.
+    let mut huge_preview = BTreeMap::new();
+    for i in 0..=MAX_MACHINE_FOLDERS {
+        huge_preview.insert(PathBuf::from(format!("/proj/{i}")), vec![]);
+    }
+    assert!(
+        apply_link_time_preview(
+            &mut v2,
+            "studio",
+            &mut projects,
+            &huge_preview,
+            true,
+            true,
+            4
+        )
+        .is_err(),
+        "oversized 0-match preview_folders must be refused"
+    );
+}
+
+#[test]
+fn s2_s4_s1_narrow_widen_preserves_folders_caps_over_64_and_legacy_forget_read_only() {
+    let h = TempHome::new("pol-s24");
+    let proj = h.path().join("proj");
+    fs::create_dir_all(&proj).unwrap();
+    let canon_proj = fs::canonicalize(&proj).unwrap();
+    let sessions = Arc::new(Mutex::new(Sessions::open(h.path()).unwrap()));
+
+    // Link studio as Manual, map a folder, narrow to ReadOnly, then re-widen to Manual -> folder preserved!
+    crate::sessions::machine_links::dispatch_policy(
+        h.path(),
+        true,
+        "",
+        Action::Link {
+            from: None,
+            to: "studio".into(),
+            access: LinkAccess::Manual,
+            host: Some("studio.local".into()),
+            user: None,
+            port: None,
+            transport: None,
+            preview_folders: BTreeMap::new(),
+        },
+        || sessions.lock().map_err(|_| "lock".into()),
+    )
+    .unwrap();
+    crate::sessions::machine_links::dispatch_policy(
+        h.path(),
+        true,
+        "",
+        Action::FolderSet {
+            machine: "studio".into(),
+            project: canon_proj.clone(),
+            remote_path: Some(PathBuf::from("/remote/proj")),
+        },
+        || sessions.lock().map_err(|_| "lock".into()),
+    )
+    .unwrap();
+    crate::sessions::machine_links::dispatch_policy(
+        h.path(),
+        true,
+        "",
+        Action::Link {
+            from: None,
+            to: "studio".into(),
+            access: LinkAccess::ReadOnly,
+            host: None,
+            user: None,
+            port: None,
+            transport: None,
+            preview_folders: BTreeMap::new(),
+        },
+        || sessions.lock().map_err(|_| "lock".into()),
+    )
+    .unwrap();
+    assert!(is_read_only(h.path(), "studio").unwrap());
+    crate::sessions::machine_links::dispatch_policy(
+        h.path(),
+        true,
+        "",
+        Action::Link {
+            from: None,
+            to: "studio".into(),
+            access: LinkAccess::Manual,
+            host: None,
+            user: None,
+            port: None,
+            transport: None,
+            preview_folders: BTreeMap::new(),
+        },
+        || sessions.lock().map_err(|_| "lock".into()),
+    )
+    .unwrap();
+    assert_eq!(
+        sessions
+            .lock()
+            .unwrap()
+            .machine_config("studio")
+            .projects
+            .get(&canon_proj),
+        Some(&PathBuf::from("/remote/proj"))
+    );
+
+    // Fable S4: v2 cap > 64 is preserved by admission::effective_cap!
+    let mut v2 = load_v2(h.path()).unwrap();
+    v2.this_machine.max_workers = Some(96);
+    save_v2(h.path(), &v2).unwrap();
+    assert_eq!(
+        machines::admission::effective_cap(h.path(), None).unwrap(),
+        Some(96)
+    );
+
+    // Carbon N3 & C4: validate_role_note strips invisible Unicode Tag/BiDi/zero-width chars;
+    // validate_v2 rejects raw hidden chars on disk + bad display_name + bad ro.transport.
+    assert_eq!(
+        meta::validate_role_note(
+            "GPU\u{202E}box\u{E0041}\u{200B}\u{FEFF}\u{061C}\u{2060}\u{2028}\u{2029}"
+        )
+        .unwrap(),
+        Some("GPUbox".into())
+    );
+    assert_eq!(meta::validate_role_note("\u{200B}\u{E0041}").unwrap(), None);
+    let mut bad_v2 = load_v2(h.path()).unwrap();
+    bad_v2
+        .machines
+        .entry("studio".into())
+        .or_default()
+        .display_name = Some("bad\u{E0041}name".into());
+    assert!(save_v2(h.path(), &bad_v2).is_err());
+    let mut bad_tr = load_v2(h.path()).unwrap();
+    bad_tr.machines.entry("ro-tr".into()).or_default().read_only = Some(ReadOnlyLink {
+        transport: "exec;rm".into(),
+        ..Default::default()
+    });
+    assert!(save_v2(h.path(), &bad_tr).is_err());
+
+    // Carbon S4: legacy ForgetMachine cleanly removes a ReadOnly machine.
+    seed_read_only(h.path(), "robox");
+    assert!(is_read_only(h.path(), "robox").unwrap());
+    crate::sessions::forget_machine(&sessions, "robox").unwrap();
+    assert!(!is_read_only(h.path(), "robox").unwrap());
 }

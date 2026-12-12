@@ -11,13 +11,15 @@ import type { CoreClient } from '../api';
 import type { T } from '../i18n';
 import { AGENTS_OFF } from '../settings/agents/newDefaults';
 import { useFeatureSetting } from '../settings/useFeatureSetting';
+import { PTY } from './store';
 
-export type Choice = 'claude' | 'codex' | 'shell' | string;
+export type Choice = 'claude' | 'codex' | 'shell' | 'pty' | string;
 const choices = (t: T): { id: Choice; icon: string; title: string; note: string }[] => [
   { id: 'claude', icon: 'agents', title: 'Claude', note: t('rest.st.noteAgent') },
   { id: 'codex', icon: 'agents', title: 'Codex', note: t('rest.st.noteAgent') },
   { id: 'shell', icon: 'terminal', title: t('rest.st.terminal'), note: t('rest.st.noteShell') },
-  ...ENTRIES.map((e) => ({ id: e.kind, icon: e.kind, ...widgetText(t, e) })),
+  { id: PTY, icon: 'terminal', title: 'Agent terminal (PTY)', note: 'this session’s own terminal' },
+  ...ENTRIES.filter((e) => e.kind !== 'terminal').map((e) => ({ id: e.kind, icon: e.kind, ...widgetText(t, e) })),
 ];
 
 export function Chooser({ t, core, onPick, onClose }: { t: T; core: CoreClient; onPick: (c: Choice) => void; onClose: () => void }) {

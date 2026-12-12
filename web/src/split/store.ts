@@ -1,7 +1,7 @@
 // SPLITS (PEEKSPLIT amend, SPLITKEYS): split panes beside a session's chat. A split stays until the user closes it, per
-// session, across session switches and restarts (this window's storage, keyed by session id); a broken store is ignored,
-// never partially trusted, and a closed session's splits are dropped. Splits are never written into the layout preset:
-// 📌 hands the widget to the layout (App) and the split goes.
+// session, across session switches and restarts (this window's storage, keyed by session id); bad entries are dropped
+// individually while valid splits stay, and a closed session's splits are dropped. Splits are never written into the
+// layout preset: 📌 hands the widget to the layout (App) and the split goes.
 import { useSyncExternalStore } from 'react';
 import { isKind, kindOf, type Dir } from '../layout/model';
 
@@ -16,22 +16,47 @@ export interface Split {
 }
 export const CHOOSER = 'chooser';
 export const SIDE_START = 'side-start';
+export const BROWSER = 'browser';
+export const PTY = 'pty';
 export const sessionOf = (w: What): string | null => (w.startsWith('session:') ? w.slice(8) : null);
 
 const KEY = 'nunchiro.splits.v1';
 const SIDES: Dir[] = ['left', 'right', 'up', 'down'];
 const ok = (s: unknown): s is Split => {
   const x = s as Record<string, unknown> | null;
-  return !!x && typeof x.id === 'string' && x.id.length > 0 && SIDES.includes(x.side as Dir) && typeof x.what === 'string' && (x.what === CHOOSER || x.what === SIDE_START || /^session:.+/.test(x.what) || isKind(kindOf(x.what)));
+  return (
+    !!x &&
+    typeof x === 'object' &&
+    !Array.isArray(x) &&
+    typeof x.id === 'string' &&
+    x.id.length > 0 &&
+    SIDES.includes(x.side as Dir) &&
+    typeof x.what === 'string' &&
+    (x.what === CHOOSER || x.what === SIDE_START || x.what === BROWSER || x.what === PTY || /^session:.+/.test(x.what) || isKind(kindOf(x.what)))
+  );
 };
 export function parse(v: unknown): Record<string, Split[]> {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
-  const all = Object.values(v as Record<string, unknown>);
-  if (!Object.entries(v).every(([k, l]) => Array.isArray(l) && l.every((x) => ok(x) && x.what !== `session:${k}`))) return {};
-  // A split id, or a session started for a split, appears once in the whole store.
-  const flat = (all as Split[][]).flat();
-  const once = (l: string[]) => new Set(l).size === l.length;
-  return once(flat.map((s) => s.id)) && once(flat.map((s) => s.what).filter((w) => w.startsWith('session:'))) ? (v as Record<string, Split[]>) : {};
+  const out: Record<string, Split[]> = {};
+  const seenIds = new Set<string>();
+  const seenSessions = new Set<string>();
+  for (const [k, l] of Object.entries(v as Record<string, unknown>)) {
+    if (!Array.isArray(l)) continue;
+    const kept: Split[] = [];
+    for (const x of l) {
+      if (!ok(x) || x.what === `session:${k}`) continue;
+      // A split id, or a session started for a split, appears once in the whole store; the first one stays.
+      const sid = sessionOf(x.what);
+      if (seenIds.has(x.id) || (sid !== null && seenSessions.has(sid))) continue;
+      seenIds.add(x.id);
+      if (sid !== null) seenSessions.add(sid);
+      // A stored `'terminal'` split maps to `'pty'` at read time so nothing is lost.
+      const what = kindOf(x.what) === 'terminal' ? PTY : x.what;
+      kept.push({ id: x.id, side: x.side, what, ...(x.tab === true ? { tab: true } : {}) });
+    }
+    if (kept.length) out[k] = kept;
+  }
+  return out;
 }
 const read = (): unknown => {
   try {
@@ -55,8 +80,8 @@ function set(next: Record<string, Split[]>) {
       if (state[k]) merged[k] = state[k];
       else delete merged[k];
     }
-    // A merge that breaks the store's rules (an id twice) is not trusted: this window's own splits are written.
-    localStorage.setItem(KEY, JSON.stringify(Object.keys(parse(merged)).length === Object.keys(merged).length ? merged : state));
+    // Clean the merged store with the same per-entry rule so one bad/colliding entry never drops other windows' splits.
+    localStorage.setItem(KEY, JSON.stringify(parse(merged)));
   } catch {
     // Storage blocked: the splits last for this window run.
   }
@@ -93,8 +118,10 @@ export function prune(live: { id: string; state: string }[]): { session: string;
 }
 /** Sessions shown in a split (started for one): they are not also window tabs. */
 export const splitSessions = (s = state): string[] => Object.values(s).flat().map((x) => sessionOf(x.what)).filter((x): x is string => !!x);
-/** The session's own PTY is shown in one of its splits (the Terminal widget): the side pane shows it there instead. */
-export const ptyInSplit = (session: string, s = state) => (s[session] ?? []).some((x) => kindOf(x.what) === 'terminal');
+/** The session's own PTY is shown in one of its splits: the side pane shows it there instead. */
+export const ptyInSplit = (session: string, s = state) => (s[session] ?? []).some((x) => x.what === PTY);
+/** The session's own Browser is shown in one of its splits: the side pane shows it there instead. */
+export const browserInSplit = (session: string, s = state) => (s[session] ?? []).some((x) => x.what === BROWSER);
 
 /** A split is reserved before Start. */
 export function bindSideSplit(parent: string, slot: string, session: string): boolean {

@@ -10,7 +10,7 @@ import { resizing } from '../layout/resizing';
 import { BrowserSpaces } from './browser/view/BrowserView';
 import { sessionName } from '../Sidebar';
 import { terminals } from '../Terminal';
-import { ptyInSplit, useSplits } from '../split/store';
+import { browserInSplit, ptyInSplit, useSplits } from '../split/store';
 import type { Session } from '../types';
 import { CHAT_MIN, FOCUS_FRESH_MS, PANE_MIN, PANE_SHARE, addShell, blocked, clearFocus, isOpen, removeShell, select, setWidth, openNow, shellsOf, show, tabKey, tabNow, tabOf, toggle as paneToggle, usePane, widthKey, type PaneTab } from './store';
 import { keepComposerClear } from './composerRoom';
@@ -67,8 +67,10 @@ const same = (a: PaneTab, b: PaneTab) => tabKey(a) === tabKey(b);
 
 export function SidePane({ core, session, all, term, insert, t }: Props) {
   const st = usePane();
-  // One live view per PTY: the session's PTY shown in a split leaves the pane until that split closes.
-  const moved = ptyInSplit(session.id, useSplits());
+  // One live view per PTY / Browser space: a view shown in a split leaves the pane until that split closes.
+  const splits = useSplits();
+  const moved = ptyInSplit(session.id, splits);
+  const browserMoved = browserInSplit(session.id, splits);
   const open = isOpen(st, session.id) && session.state === 'running';
   const tab = tabOf(st, session.id);
   const max = !!st.max[session.id];
@@ -80,7 +82,7 @@ export function SidePane({ core, session, all, term, insert, t }: Props) {
   const [aside, setAside] = useState<HTMLElement | null>(null);
   // Ticket 997 (look v20): a maximised Browser shows the mockup's two rows over the page and nothing else; pane.css hides the session
   // header and the composer while this is set (the page then gets the room and the app fits it only when it must).
-  const full = open && max && shown === 'browser';
+  const full = open && max && shown === 'browser' && !browserMoved;
   useEffect(() => {
     if (!full) return;
     document.documentElement.setAttribute('data-browser-full', '');
@@ -219,7 +221,7 @@ export function SidePane({ core, session, all, term, insert, t }: Props) {
           ) : null}
           {terms.filter((id) => !gridded || (id !== grid.a && id !== grid.b)).map((id) => term(id, !gridded && id === shownTerm))}
           {shown === 'pty' && moved && <div className="empty">{t('sidePane.termInSplit')}</div>}
-          {shown === 'browser' && <BrowserSpaces initial={session.id} own={session.id} sessions={all} insert={insert} to={label} t={t} />}
+          {shown === 'browser' && (browserMoved ? <div className="empty">This session’s browser is in a split</div> : <BrowserSpaces initial={session.id} own={session.id} sessions={all} insert={insert} to={label} t={t} />)}
           {shown === 'preview' && (
             <div className="pprev">
               <Preview

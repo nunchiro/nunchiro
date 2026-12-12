@@ -35,7 +35,7 @@ import { Icon } from './icons/Icon';
 import { Library } from './layout/Library';
 import { useArrange } from './layout/useArrange';
 import { LayoutView, type WidgetCtx } from './layout/LayoutView';
-import { find, isLeaf, kindOf, type Item, type Kind, type Op } from './layout/model';
+import { find, isLeaf, kindOf, type Dir, type Item, type Kind, type Op } from './layout/model';
 import { renderWidget, type WindowCtx } from './layout/windows'; // v1b-28
 /* layout-b */ import { useNest } from './layout/nest'; /* end layout-b */
 import { count, LayoutStore } from './layout/store';
@@ -513,7 +513,8 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   /* end layout-b */
   // v25-shell-chrome (ticket 283): a dot on the icon of a widget that holds something waiting: Decisions (a pending ask), Board (a board or owner item).
   const waitingOn = (w: string) => (kindOf(w) === 'decisions' ? deciding.some((s) => asks(s.pending).length > 0) || ownerList.some(hasCard) : kindOf(w) === 'board' ? waitingOrder(ordered, board, ownerList).some((d) => !d.session_id) : false);
-  const { moved1, openCmd, moveIcon, removeIcon, otherBar, toggleSide, land, hidden, grab, drag, setDrag, peek, dropSplit, barHint, endPeek, sidebar, iconBar, stepSidebarW } = useRails({ waiting: waitingOn, focusSearch: () => setSearchFocus((n) => n + 1), store, layout, editing, bars, layoutSeen, setSettings, open, finish, arrange, runOp, paneSession, paneState, showWidget, fold, foldOf, toggleBoard, showDecisions, t, overlay, toggleSettings, current, nest, windowCtx, core, sessions, deciding, filesSession, owner: ownerList, active, project: pj.selected && projectPaths.includes(pj.selected) ? pj.selected : null /* look 1117 v13 A NEW-S3-D: a removed project stays selected */ });
+  const { moved1, openCmd, moveIcon, removeIcon, otherBar, toggleSide, land, hidden, grab, drag, setDrag, peek, barHint, endPeek, sidebar, iconBar, stepSidebarW } = useRails({ waiting: waitingOn, focusSearch: () => setSearchFocus((n) => n + 1), store, layout, editing, bars, layoutSeen, setSettings, open, finish, arrange, runOp, paneSession, paneState, showWidget, fold, foldOf, toggleBoard, showDecisions, t, overlay, toggleSettings, current, nest, windowCtx, core, sessions, deciding, filesSession, owner: ownerList, active, project: pj.selected && projectPaths.includes(pj.selected) ? pj.selected : null /* look 1117 v13 A NEW-S3-D: a removed project stays selected */ });
+  const dropSplit = useCallback((side: Dir) => peek && splitRef.current.drop(side, peek), [peek, splitRef]);
   const { reveal, headRef, hint, setHint } = useTitleBar(settings, update, palette); // A30-A32, moved out with ticket 1030
   // Ticket 570 and 377 (F4): while the modifiers of a jump key are held for 200 ms, the tabs and tree rows show ⌘1-9 and the project rows ⌃1-9 (the real bindings).
   useHeldKeys(bindings);

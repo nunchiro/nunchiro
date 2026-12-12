@@ -10,7 +10,7 @@ import { add as addSplit, CHOOSER, prune as pruneSplits, remove as removeSplit, 
 import { measureDom } from '../layout/DragLayer';
 import { where, without, WIDGET_LABEL, type Bars } from '../layout/bars';
 import { useArrange } from '../layout/useArrange';
-import { defaultZone, type Dir, type Layout, type Op } from '../layout/model';
+import { defaultZone, kindOf, type Dir, type Layout, type Op } from '../layout/model';
 import { LayoutStore } from '../layout/store';
 import type { AgentKind, Session } from '../types';
 import { agentName } from '../chat/conversation';
@@ -155,7 +155,14 @@ export function useSplitGlue({ core, connected, sessions, byId, ordered, current
     // A widget lives in one place: a bar widget placed in the main area leaves its bar in the same step (as a drag does).
     void arrange.commit(`${WIDGET_LABEL(sp.what)} kept in the layout`, { zone: () => store.run(op, measureDom), bars: where(bars, sp.what) ? without(bars, sp.what) : undefined }).then((ok) => ok && removeSplit(at.id, sp.id));
   };
-  const splitRef = useRef({ split: splitPane, close: () => {} });
+  /** A bar icon dropped on the session view (or opened as a split): Terminal starts a shell split (matching an icon click). */
+  const dropSplit = (side: Dir, widget: string) => {
+    const at = current;
+    if (!at) return;
+    if (kindOf(widget) !== 'terminal') return void addSplit(at.id, side, widget);
+    void startFor(at, 'shell', (n) => (addSplit(at.id, side, `session:${n.id}`), focusShell(n)));
+  };
+  const splitRef = useRef({ split: splitPane, close: () => {}, drop: dropSplit });
   splitRef.current = {
     split: splitPane,
     close: () => {
@@ -163,6 +170,7 @@ export function useSplitGlue({ core, connected, sessions, byId, ordered, current
       const sp = current && splitsOf(current.id).find((x) => x.id === id);
       if (sp) closeSplit(sp);
     },
+    drop: dropSplit,
   };
   return { splitState, accountsP, readAccounts, pickSplit, closeSplit, pinSplit, splitRef };
 }

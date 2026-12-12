@@ -12,7 +12,7 @@ import { kindOf } from '../layout/model';
 import { sessionName } from '../Sidebar';
 import type { Session } from '../types';
 import { Chooser, type Choice } from './Chooser';
-import { CHOOSER, SIDE_START, RATIO, ratioOf, sessionOf, setRatio, useRatios, useSplits, type Split } from './store';
+import { BROWSER, CHOOSER, PTY, SIDE_START, RATIO, ratioOf, sessionOf, setRatio, useRatios, useSplits, type Split } from './store';
 import { keepComposerClear } from '../pane/composerRoom';
 import './split.css';
 
@@ -22,6 +22,7 @@ interface Props {
   all: Session[];
   children: ReactNode;
   widget: (item: string) => ReactNode;
+  browser: (s: Session) => ReactNode;
   term: (id: string) => ReactNode;
   chat: (s: Session) => ReactNode;
   /** The window's composer bound to a split's agent session (its own send path, unchanged). */
@@ -99,8 +100,23 @@ export function SplitHost(p: Props) {
     const sid = sessionOf(s.what);
     const started = sid ? p.all.find((x) => x.id === sid) : undefined;
     const kind = kindOf(s.what);
-    const name = s.what === SIDE_START ? p.t('chat.side.title') : s.what === CHOOSER ? p.t('rest.st.newSplit') : started ? sessionName(started) : sid ? p.t('rest.st.ended') : `${WIDGET_LABEL(s.what)}${p.session ? ` · ${sessionName(p.session)}` : ''}`;
-    const icon = s.what === SIDE_START ? 'agents' : s.what === CHOOSER ? 'layout' : started ? (started.kind === 'shell' ? 'terminal' : 'agents') : sid ? '' : kind;
+    const pty = s.what === PTY;
+    const firstPty = mine.find((x) => x.what === PTY)?.id === s.id;
+    const browser = s.what === BROWSER;
+    const firstBrowser = mine.find((x) => x.what === BROWSER)?.id === s.id;
+    const name =
+      s.what === SIDE_START
+        ? p.t('chat.side.title')
+        : s.what === CHOOSER
+          ? p.t('rest.st.newSplit')
+          : s.what === PTY
+            ? `Agent terminal (PTY)${p.session ? ` · ${sessionName(p.session)}` : ''}`
+            : started
+              ? sessionName(started)
+              : sid
+                ? p.t('rest.st.ended')
+                : `${WIDGET_LABEL(s.what)}${p.session ? ` · ${sessionName(p.session)}` : ''}`;
+    const icon = s.what === SIDE_START ? 'agents' : s.what === CHOOSER ? 'layout' : s.what === PTY ? 'terminal' : started ? (started.kind === 'shell' ? 'terminal' : 'agents') : sid ? '' : kind;
     const body =
       s.what === SIDE_START ? <><SideChat id={s.id} t={p.t} /><div className="empty">{p.t('chat.side.starting')}</div></> : s.what === CHOOSER ? (
         <Chooser t={p.t} core={p.core} onPick={(c) => p.onPick(s, c)} onClose={() => p.onClose(s)} />
@@ -113,8 +129,10 @@ export function SplitHost(p: Props) {
             {p.composer(started)}
           </div>
         )) : <div className="empty">{started ? p.t('rest.st.isState', { name, state: started.state }) : p.t('rest.st.gone')}</div>
-      ) : kind === 'terminal' && p.session ? (
-        p.term(p.session.id)
+      ) : pty && p.session ? (
+        firstPty ? p.term(p.session.id) : <div className="empty">{p.t('sidePane.termInSplit')}</div>
+      ) : browser && p.session ? (
+        firstBrowser ? p.browser(p.session) : <div className="empty">This session’s browser is in a split</div>
       ) : (
         p.widget(s.what)
       );
@@ -135,8 +153,8 @@ export function SplitHost(p: Props) {
           <b data-tip-clip="" data-tip={name}>{name}</b>
           <span className="chipt" data-tip={p.t('rest.st.temporaryTip')}>{p.t('rest.st.temporary')}</span>
           <span className="sp" />
-          {/* The session's own terminal is the centre zone already: it has nothing to pin. */}
-          {!sid && s.what !== CHOOSER && s.what !== SIDE_START && kind !== 'terminal' && (
+          {/* Pseudo splits (browser, agent PTY, terminal) and sessions are not layout widget kinds: nothing to pin. */}
+          {!sid && s.what !== CHOOSER && s.what !== SIDE_START && !browser && !pty && (
             <button className="lx" aria-label={p.t('rest.st.keep')} data-tip={p.t('rest.st.keepTip')} onClick={() => p.onPin(s)}>
               📌
             </button>

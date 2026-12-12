@@ -20,6 +20,8 @@ import { groupLine, inputText, isMemorySearch, outputText, plain, shownOutput, s
 import { fileOf, mdSource, nameOf, PathChip, savedPaths, Thumbnail } from '../images/Thumbnail'; // v1b-05, V2-10a: fileOf, mdSource, PathChip; V2-10b: nameOf
 
 export const CAP = 200;
+/** CMD-CHAT-01: a context size as the ring writes it (205k). */
+const tokenCount = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
 import { Icon } from '../icons/Icon';
 import { tilde } from '../settings/shell/Row';
 import { ClaudeLinkCards } from './ClaudeLink'; // needs 117
@@ -833,6 +835,32 @@ function RowBody({ row, session, control = false }: { row: Row; session: string;
           {row.output && <Capped id={row.key} text={plain(row.output)} />}
         </div>
       );
+    case 'command': // CMD-CHAT-01
+      return (
+        <div className="cmdrow">
+          {row.name && (
+            <div className="cmdc">
+              <span className="cmdn">{row.name}</span>
+              {row.args && <span className="cmda">{row.args}</span>}
+            </div>
+          )}
+          {row.output && <Capped id={row.key} text={plain(row.output)} className={row.error ? 'cmdo err' : 'cmdo'} />}
+        </div>
+      );
+    case 'boundary': {
+      // CMD-CHAT-01: counts only when the core gave both; a rule with the label centred on it.
+      const label =
+        row.reason === 'cleared'
+          ? t('chat.boundary.cleared')
+          : row.before !== undefined && row.after !== undefined
+            ? t('chat.boundary.compactedCounts', { before: tokenCount(row.before), after: tokenCount(row.after) })
+            : t('chat.boundary.compacted');
+      return (
+        <div className="bndry" role="separator" aria-label={label}>
+          <span>{label}</span>
+        </div>
+      );
+    }
     case 'artifact': // v1b-06
       return <ArtifactCard session={session} data={row.data} newest={!row.older} />;
     case 'summary':

@@ -7,8 +7,6 @@ import { agentState, type Session } from '../types';
 import { asks } from './held';
 
 const KEY = 'nunchiro.composer.queue.v1';
-/** A release that starts no turn (a slash command, say) must not stall the list: an idle session frees it after this. */
-const GATE_MS = 15_000;
 /** A window that died during a send-now must not hold its row for good. */
 const BUSY_MS = 30_000;
 
@@ -16,8 +14,9 @@ const BUSY_MS = 30_000;
 /** `base`: how many user messages with this text the transcript held before the send (an older "yes" is not this one). */
 export type Sent = { send: string; seq: number; at: number; base?: number };
 export type Row = { id: string; text: string; sent?: Sent };
-/** A row just went in, so the next waits for that turn to finish: `seq` is the session's completion count at the send. */
-type Gate = { seq: number; at: number };
+/** A row just went in, so the next waits for that turn to finish: `seq` is the session's completion count at the send.
+ *  A local command ends in the core too (its answer counts as a completion), so no timer frees the list. */
+type Gate = { seq: number };
 export type Queue = { rows: Row[]; paused?: boolean; gate?: Gate; busy?: { row: string; at: number } };
 type Store = Record<string, Queue>;
 
@@ -129,7 +128,7 @@ export const enqueue = (s: Session, text: string) => change(s.id, (q) => ({ ...q
 export function takeRow(id: string, rowId: string, sentAt?: Session): Row | undefined {
   const row = read()[id]?.rows.find((r) => r.id === rowId);
   if (!row) return undefined;
-  const done = change(id, (q) => ({ ...q, rows: without(q, rowId), ...(sentAt ? { gate: { seq: seqOf(sentAt), at: Date.now() } } : {}) }));
+  const done = change(id, (q) => ({ ...q, rows: without(q, rowId), ...(sentAt ? { gate: { seq: seqOf(sentAt) } } : {}) }));
   return done ? row : undefined;
 }
 
@@ -156,7 +155,7 @@ export function claimSteer(id: string, rowId: string): Row | undefined {
 export const unclaimSteer = (id: string) => void (read()[id] && change(id, ({ busy: _, ...q }) => q));
 /** The core accepted a send-now: the row goes, and the next waits for the turn it started. */
 export const finishSteer = (id: string, rowId: string, s: Session) =>
-  void change(id, ({ busy: _, ...q }) => ({ ...q, rows: without(q, rowId), gate: { seq: seqOf(s), at: Date.now() } }));
+  void change(id, ({ busy: _, ...q }) => ({ ...q, rows: without(q, rowId), gate: { seq: seqOf(s) } }));
 
 /** Ticket 1056: Claude took the send-now into its running turn: the row stays, marked as sent, until the transcript shows it. */
 export const markSent = (id: string, rowId: string, sent: Sent) =>
@@ -172,10 +171,9 @@ export function nextRow(s: Session): { row?: Row; retryIn?: number } {
   let q = read()[s.id];
   if (!q) return {};
   if (q.gate) {
-    const left = q.gate.at + GATE_MS - Date.now();
     // Not lifted by merely seeing "working": another window's snapshot can be older than the gate and still say so.
-    const lifted = seqOf(s) > q.gate.seq || (!s.attention.working && left <= 0);
-    if (!lifted) return s.attention.working ? {} : { retryIn: Math.max(left, 50) };
+    // The next snapshot after the completion count passes the gate's runs this again, so no retry timer is needed.
+    if (seqOf(s) <= q.gate.seq) return {};
     change(s.id, ({ gate: _, ...rest }) => rest);
     q = read()[s.id];
     if (!q) return {};

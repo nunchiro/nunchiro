@@ -32,6 +32,8 @@ export type Row =
   | { kind: 'orphan'; key: number; output: unknown; is_error: boolean }
   | { kind: 'interrupted'; key: number }
   | { kind: 'shell'; key: number; command: string; output?: string } // ticket 1087
+  | { kind: 'command'; key: number; name: string; args?: string; output?: string; error?: boolean } // CMD-CHAT-01
+  | { kind: 'boundary'; key: number; reason: 'compacted' | 'cleared'; before?: number; after?: number } // CMD-CHAT-01
   | { kind: 'turnfiles'; key: number; files: string[] } // ticket 222: a finished turn's written files (core turn_files.rs)
   | { kind: 'artifact'; key: number; data: Of<'artifact'>; older?: true } // v1b-06; ticket 1057: an earlier card of a file written again
   // CHROME: the Normal and Thinking views fold a turn's tool calls into `summary` and its finished edits into `changes`.
@@ -199,6 +201,18 @@ export function buildRows(events: ChatEvent[]): Row[] {
         else rows.push({ kind: 'shell', key, command: d.command ?? '', output: d.output });
         break;
       }
+      case 'command': {
+        // CMD-CHAT-01: Claude writes a command's answer as the record after it; it joins that command's row.
+        const prev = last();
+        if (d.name === undefined && prev?.kind === 'command' && prev.output === undefined) {
+          prev.output = d.output;
+          prev.error = d.error;
+        } else rows.push({ kind: 'command', key, name: d.name ?? '', args: d.args, output: d.output, error: d.error });
+        break;
+      }
+      case 'boundary':
+        rows.push({ kind: 'boundary', key, reason: d.reason, before: d.before, after: d.after });
+        break;
       // task_result joins its Task row; skipped and version_banner are shown outside the list.
     }
   }

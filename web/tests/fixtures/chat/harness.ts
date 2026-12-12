@@ -86,6 +86,11 @@ export const rec = {
     message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: tool_id, content, is_error }] },
     ...extra,
   }),
+  /** CMD-CHAT-01: today's Claude writes a slash command and its local answer as system `local_command` records. */
+  command: (name: string, args = '') => ({ type: 'system', subtype: 'local_command', uuid: id(), content: `<command-name>${name}</command-name>\n<command-message>${name.replace(/^\//, '')}</command-message>\n<command-args>${args}</command-args>` }),
+  commandOut: (text: string, stream: 'stdout' | 'stderr' = 'stdout') => ({ type: 'system', subtype: 'local_command', uuid: id(), content: `<local-command-${stream}>${text}</local-command-${stream}>` }),
+  /** A compaction's boundary record (`compactMetadata` as Claude 2.1.299 to 2.1.333 writes it). */
+  compact: (meta: Record<string, unknown> = {}) => ({ type: 'system', subtype: 'compact_boundary', uuid: id(), content: 'Conversation compacted', compactMetadata: meta }),
   /** Claude's turn-end record: the turn's changed-files card shows only once the turn ends (#117). */
   end: () => ({ type: 'system', subtype: 'turn_duration', uuid: id(), durationMs: 10 }),
   /** An Edit call and its result with the structured patch the diff card renders. */

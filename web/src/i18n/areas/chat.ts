@@ -2,6 +2,11 @@
 declare module '../index' {
   interface AreaKeys {
     'chat.v25.working': true;
+    // CMD-CHAT-01: the line while a compaction runs, and the rule a compaction or /clear leaves in the chat.
+    'chat.command.compacting': true;
+    'chat.boundary.compacted': true;
+    'chat.boundary.compactedCounts': true;
+    'chat.boundary.cleared': true;
     'chat.v25.workingFor': true;
     // ticket 212 (needs 178): the row while a decision waits, and the line for a working session with no transcript.
     'chat.v25.waitingForYou': true;
@@ -106,6 +111,8 @@ export const en = {
   'chat.row.gitignored': 'Gitignored',
   'chat.row.gitignoredTip': 'Gitignored — inside the session folder, not tracked by git',
   'chat.strip.next': 'Show the next waiting item',
+  'chat.command.compacting': 'Compacting…', 'chat.boundary.compacted': 'Conversation compacted',
+  'chat.boundary.compactedCounts': 'Conversation compacted · {before} → {after}', 'chat.boundary.cleared': 'Conversation cleared',
 };
 export const ko = {
   'chat.held.second': '이미 보낼 메시지가 하나 기다리는 중입니다. 입력한 내용은 입력창에 남아 있습니다.',
@@ -157,6 +164,8 @@ export const ko = {
   'chat.held.stopped': '에이전트가 받지 않았고 다시 붙여 넣지 않습니다. 보내기 취소를 누르면 입력창으로 돌아옵니다:',
   'chat.held.stuck': '전달되지 않음: 에이전트가 멈췄습니다. 에이전트가 다시 실행되면 전달되며, 보내기 취소를 누르면 입력창으로 돌아옵니다:',
   'knock.why.stuck': '전달되지 않음: 에이전트가 멈췄습니다. 에이전트가 다시 실행되면 전달됩니다.',
+  'chat.command.compacting': '압축 중…', 'chat.boundary.compacted': '대화가 압축되었습니다',
+  'chat.boundary.compactedCounts': '대화가 압축되었습니다 · {before} → {after}', 'chat.boundary.cleared': '대화가 지워졌습니다',
 };
 export const ja = {
   'chat.held.second': 'すでに 1 件のメッセージが待機中です。入力内容は入力欄に残っています。',
@@ -208,6 +217,8 @@ export const ja = {
   'chat.held.stopped': 'エージェントは受け取らず、もう貼り付けられません。「送信を取り消す」で入力欄に戻せます：',
   'chat.held.stuck': '未配信：エージェントが停滞しています。エージェントが再び動き出すと配信されます。「送信を取り消す」で入力欄に戻せます：',
   'knock.why.stuck': '未配信：エージェントが停滞しています。エージェントが再び動き出すと配信されます。',
+  'chat.command.compacting': '圧縮中…', 'chat.boundary.compacted': '会話を圧縮しました',
+  'chat.boundary.compactedCounts': '会話を圧縮しました · {before} → {after}', 'chat.boundary.cleared': '会話をクリアしました',
 };
 export const zhHans = {
   'chat.held.second': '已有一条消息在等待发送；你输入的内容保留在输入框中。',
@@ -259,6 +270,8 @@ export const zhHans = {
   'chat.held.stopped': '代理没有接收，也不会再次粘贴。“取消发送”会把它放回输入框：',
   'chat.held.stuck': '未送达：代理已停滞。代理再次运行时会送达；“取消发送”会把它放回输入框：',
   'knock.why.stuck': '未送达：代理已停滞。代理再次运行时会送达。',
+  'chat.command.compacting': '正在压缩…', 'chat.boundary.compacted': '对话已压缩',
+  'chat.boundary.compactedCounts': '对话已压缩 · {before} → {after}', 'chat.boundary.cleared': '对话已清除',
 };
 export const zhHant = {
   'chat.held.second': '已有一則訊息在等待傳送；你輸入的內容保留在輸入框中。',
@@ -310,6 +323,8 @@ export const zhHant = {
   'chat.held.stopped': '代理沒有接收，也不會再貼上。「取消傳送」會把它放回輸入框：',
   'chat.held.stuck': '尚未送達：代理已停滯。代理再次執行時會送達；「取消傳送」會把它放回輸入框：',
   'knock.why.stuck': '尚未送達：代理已停滯。代理再次執行時會送達。',
+  'chat.command.compacting': '正在壓縮…', 'chat.boundary.compacted': '對話已壓縮',
+  'chat.boundary.compactedCounts': '對話已壓縮 · {before} → {after}', 'chat.boundary.cleared': '對話已清除',
 };
 export const es = {
   'chat.held.second': 'Ya hay un mensaje en espera; el tuyo se queda en el cuadro.',
@@ -361,6 +376,8 @@ export const es = {
   'chat.held.stopped': 'El agente no lo tomó y no se volverá a pegar. Cancelar el envío lo devuelve al cuadro:',
   'chat.held.stuck': 'No entregado: el agente está atascado. Se entregará en cuanto el agente se reanude; Cancelar el envío lo devuelve al cuadro:',
   'knock.why.stuck': 'No entregado: el agente está atascado. Se entregará en cuanto el agente se reanude.',
+  'chat.command.compacting': 'Compactando…', 'chat.boundary.compacted': 'Conversación compactada',
+  'chat.boundary.compactedCounts': 'Conversación compactada · {before} → {after}', 'chat.boundary.cleared': 'Conversación borrada',
 };
 export const fr = {
   'chat.held.second': 'Un message attend déjà ; le vôtre reste dans la zone de saisie.',
@@ -412,6 +429,8 @@ export const fr = {
   'chat.held.stopped': 'L’agent ne l’a pas pris et il ne sera plus collé. Annuler l’envoi le remet dans la zone :',
   'chat.held.stuck': 'Non remis : l’agent est bloqué. Il sera remis quand l’agent reprendra ; Annuler l’envoi le remet dans la zone :',
   'knock.why.stuck': 'Non remis : l’agent est bloqué. Il sera remis quand l’agent reprendra.',
+  'chat.command.compacting': 'Compactage…', 'chat.boundary.compacted': 'Conversation compactée',
+  'chat.boundary.compactedCounts': 'Conversation compactée · {before} → {after}', 'chat.boundary.cleared': 'Conversation effacée',
 };
 export const pt = {
   'chat.held.second': 'Já há uma mensagem aguardando; a sua fica na caixa.',
@@ -463,4 +482,6 @@ export const pt = {
   'chat.held.stopped': 'O agente não a recebeu e ela não será colada de novo. Cancelar envio a devolve à caixa:',
   'chat.held.stuck': 'Não entregue: o agente está sem progresso. Ela será entregue quando o agente rodar de novo; Cancelar envio a devolve à caixa:',
   'knock.why.stuck': 'Não entregue: o agente está sem progresso. Ela será entregue quando o agente rodar de novo.',
+  'chat.command.compacting': 'Compactando…', 'chat.boundary.compacted': 'Conversa compactada',
+  'chat.boundary.compactedCounts': 'Conversa compactada · {before} → {after}', 'chat.boundary.cleared': 'Conversa limpa',
 };

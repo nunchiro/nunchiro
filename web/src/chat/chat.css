@@ -1059,6 +1059,41 @@
   background: var(--control-quiet-bg);
   color: var(--muted);
 }
+/* CMD-CHAT-01: a slash command and its local answer, one quiet row like the shell row; an answer on stderr takes the error tone. */
+.cmdrow {
+  color: var(--muted);
+  font-size: var(--fs-12);
+}
+.cmdrow .cmdc {
+  font-family: var(--font-code);
+  color: var(--text);
+}
+.cmdrow .cmda {
+  margin-left: 6px;
+  color: var(--muted);
+}
+.cmdrow pre {
+  margin: 4px 0 0;
+  font-family: var(--font-code);
+  white-space: pre-wrap;
+}
+.cmdrow pre.err {
+  color: var(--bad-text);
+}
+/* CMD-CHAT-01: a compaction or clear: a hairline across the chat with its label centred on it. */
+.bndry {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+  font-size: var(--fs-12);
+}
+.bndry::before,
+.bndry::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--line);
+}
 /* Ticket 1087: a "!" command the person ran, one quiet row: the mark, the command in the mono face, its result as given. */
 .shellrow {
   color: var(--muted);

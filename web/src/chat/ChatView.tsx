@@ -136,6 +136,16 @@ function Working({ t, since }: { t: T; since?: number }) {
   );
 }
 
+/** CMD-CHAT-01: the line while the core says a compaction runs (`attention.compacting`), in the working row's place. */
+function Compacting({ t }: { t: T }) {
+  return (
+    <div className="wline">
+      <RowIcon kind="work" />
+      <span>{t('chat.command.compacting')}</span>
+    </div>
+  );
+}
+
 /** Pixels from the end that still count as "at the bottom" (rounding and sub-pixel scroll positions). */
 const BOTTOM = 8;
 /** Quiet time after the last tool result before the PR chip is fetched again. */
@@ -197,6 +207,7 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, t }: { t: 
   const asks = main && !readOnly && session.state === 'running' && session.pending.some((d) => d.kind !== 'stale' && d.kind !== 'background');
   // Look 1117 v13 B N13-S3-1: a turn blocked in `agent ask --wait` waits for an answer, as the tab and header say: no timer either.
   const working = main && !readOnly && session.attention.working && !session.attention.asking && session.state === 'running' && !asks;
+  const compacting = main && !readOnly && !!session.attention.compacting && session.state === 'running';
   const pending = useMemo(() => ({ session, boot, matched: matches(built, session.pending) }), [session, boot, built]);
   const was = kept.get(session.id);
   const follow = useRef(was?.follow ?? true);
@@ -297,7 +308,7 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, t }: { t: 
       lastTop.current = el.scrollTop;
       lastHeight.current = el.scrollHeight;
     }
-  }, [rows, total, v, catchUp, working]);
+  }, [rows, total, v, catchUp, working, compacting]);
 
   // The frame that first shows the newest row inside the view after this chat opened: the long-chat open figure reads this mark (scripts/measure/measurelib.py chat_open).
   // Checked once a frame for 5 s at most (a reader scrolled up in a kept chat never shows it).
@@ -474,7 +485,7 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, t }: { t: 
       {main && !readOnly && <ReplyAsks t={t} session={session} boot={boot} />}
       {/* Always present, so a screen reader hears the row that appears in it (a live region added with its text is often skipped). */}
       <div className="wlive" role="status">
-        {working && !emptyChat && <Working key={session.attention.working_since ?? 0} t={t} since={session.attention.working_since} />}
+        {compacting ? <Compacting t={t} /> : working && !emptyChat && <Working key={session.attention.working_since ?? 0} t={t} since={session.attention.working_since} />}
       </div>
       {notranscript && (
         <div className="wline notrans" role="status">

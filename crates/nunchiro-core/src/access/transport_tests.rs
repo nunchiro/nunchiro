@@ -201,7 +201,39 @@ fn real_socket_enforces_deny_at_transport_revocation_and_nested_envelopes() {
         "StartOrWait must be refused on owner socket (WindowOnly)"
     );
 
-    // 4. Token revocation immediately refuses previously allowed `List` with `"unauthorized"`.
+    // 4. Hook own-id vs foreign-id and empty/invalid tokens on the live Unix socket.
+    let own_hook = Request::Hook {
+        id: "local-sess-1".into(),
+        event: "Stop".into(),
+        payload: serde_json::json!({}),
+    };
+    let foreign_hook = Request::Hook {
+        id: "other-session".into(),
+        event: "Stop".into(),
+        payload: serde_json::json!({}),
+    };
+    assert!(
+        crate::server::call_with_token(&home.path, session_secret, own_hook).is_ok(),
+        "live socket must allow a session's own Hook via authorize_hook"
+    );
+    assert_eq!(
+        crate::server::call_with_token(&home.path, session_secret, foreign_hook)
+            .err()
+            .as_deref(),
+        Some("operation not granted"),
+        "live socket must refuse a session's Hook targeting another session"
+    );
+    for bad_token in ["", "not-a-valid-token"] {
+        assert_eq!(
+            crate::server::call_with_token(&home.path, bad_token, Request::List)
+                .err()
+                .as_deref(),
+            Some("unauthorized"),
+            "live socket must refuse empty/invalid token {bad_token:?}"
+        );
+    }
+
+    // 5. Token revocation immediately refuses previously allowed `List` with `"unauthorized"`.
     crate::tokens::revoke(&home.path, &read_tok.id).unwrap();
     let revoked_res = crate::server::call_with_token(&home.path, &read_secret, Request::List);
     assert_eq!(revoked_res.err().as_deref(), Some("unauthorized"));

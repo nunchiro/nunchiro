@@ -93,7 +93,7 @@
 223 crates/nunchiro-core/src/proc_id.rs
 1189 crates/nunchiro-core/src/process.rs
 559 crates/nunchiro-core/src/projects/clone.rs
-321 crates/nunchiro-core/src/projects/mod.rs
+319 crates/nunchiro-core/src/projects/mod.rs
 946 crates/nunchiro-core/src/pty.rs
 364 crates/nunchiro-core/src/queue/risk.rs
 55 crates/nunchiro-core/src/queue/seen.rs

@@ -987,7 +987,8 @@ fn browser_role_refuses_schedule() {
             command: "true".into(),
         },
     ] {
-        assert!(!crate::http::browser::request_allowed(&r), "{r:?}");
+        let frame = serde_json::json!({ "id": 1, "request": &r }).to_string();
+        assert!(crate::http::browser::allowed(&frame).is_err(), "{r:?}");
     }
 }
 

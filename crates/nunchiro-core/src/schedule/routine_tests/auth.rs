@@ -73,8 +73,9 @@ fn owner_can_set_list_status_clear_while_browser_remote_and_tokens_are_refused()
         set_req(&entry.id),
         clear_req(&entry.id),
     ] {
+        let frame = serde_json::json!({ "id": 1, "request": &r }).to_string();
         assert!(
-            !crate::http::browser::request_allowed(&r),
+            crate::http::browser::allowed(&frame).is_err(),
             "browser allowed {r:?}"
         );
     }

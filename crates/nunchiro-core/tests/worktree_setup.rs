@@ -439,12 +439,16 @@ fn setup_grant_refused_from_agent_and_browser_role() {
     assert_eq!(text.matches("operation not granted").count(), 2, "{text}");
     assert!(!path.join("ran.txt").exists());
     assert_eq!(core.status(&path)["view"]["state"], "unapproved");
-    // A paired browser: both ops are in its refused list (the socket test is http/browser_tests.rs
-    // `browser_role_refuses_setup_ops`).
-    let browser = include_str!("../src/http/browser.rs");
-    let browser = &browser[browser.find("pub(crate) fn request_allowed").unwrap()..];
-    let refused = &browser[browser.find("// Refused").unwrap()..browser.find("=> false,").unwrap()];
-    assert!(refused.contains("SetupStatus") && refused.contains("SetupGrant"));
+    // A paired browser: both ops are `browser=deny` in the live access table snapshot (the socket
+    // test is http/browser_tests.rs `browser_role_refuses_setup_ops`).
+    let snap = include_str!("../../../docs/api/access/requests.snap");
+    for op in ["SetupStatus", "SetupGrant"] {
+        let row = snap
+            .lines()
+            .find(|l| l.starts_with(&format!("{op} | ")))
+            .unwrap_or_else(|| panic!("{op} missing from requests.snap"));
+        assert!(row.contains("browser=deny"), "{op}: {row}");
+    }
 }
 
 // Codex look 11-15: the owner's scripts run as an unrestricted owner shell, so an outside token's create or remove

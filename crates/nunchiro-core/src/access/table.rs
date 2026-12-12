@@ -1,10 +1,9 @@
-//! Exhaustive shadow access table over all 241 `Request` variants (ADR 0002).
+//! Exhaustive default-deny request access table over all 241 `Request` variants (ADR 0002).
 //!
-//! Shadow mode only: legacy gates (`sessions/agent_calls.rs`, `sessions/tokens.rs`,
-//! `http/browser.rs`, `machines/read_only.rs`, `server/remote.rs`, `server/cadence.rs`,
-//! `sessions.rs`) remain the production authority in Part 1. The differential oracle tests
-//! assert 100% agreement between `access_row()` and every legacy gate across all 241 variants
-//! and dynamic/nested cases.
+//! Single live authority for session-agent (`sessions/agent_calls.rs`), outside-token
+//! (`sessions/tokens.rs`), Home-lock (`sessions/agent_calls.rs::check_locked`), paired-browser
+//! (`http/browser.rs`), peer-machine (`machines/read_only.rs`, `server/remote.rs`), cadence
+//! (`server/cadence.rs`), and idle-read (`sessions.rs`) gates.
 //!
 //! Invariants:
 //! - NO `_` wildcard arm in `access_row` or `variant_name`.
@@ -1314,10 +1313,10 @@ fn row_worktree(operation: &str) -> AccessRow {
 }
 
 // ---------------------------------------------------------------------------
-// Exhaustive sorted shadow access table (241 variants, NO `_` wildcard arm)
+// Exhaustive sorted live access table (241 variants, NO `_` wildcard arm)
 // ---------------------------------------------------------------------------
 
-/// Exhaustive shadow access classification for every `Request` variant in strict
+/// Exhaustive access classification for every `Request` variant in strict
 /// alphabetical order (`AccountAdd` .. `Worktree`). No `_` wildcard arm exists:
 /// adding a new `Request` variant fails to compile until explicitly classified here.
 #[rustfmt::skip]
@@ -1409,7 +1408,8 @@ pub(crate) fn access_row(req: &Request) -> AccessRow {
 }
 
 /// Exhaustive canonical PascalCase variant name for every `Request` (no `_` wildcard arm,
-/// strict alphabetical order). Used for snapshot generation and differential oracle diagnostics.
+/// strict alphabetical order). Used for snapshot generation and access-table test diagnostics.
+#[cfg_attr(not(test), allow(dead_code))]
 #[rustfmt::skip]
 pub(crate) fn variant_name(req: &Request) -> &'static str {
     use Request::*;

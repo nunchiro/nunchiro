@@ -1,0 +1,1 @@
+- **New tab popover:** Remember approved ACP agents from the previous opening so they appear immediately while the core re-detects them.

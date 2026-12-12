@@ -237,6 +237,68 @@ test('plus_acp_rows_remembered: a reopened popover shows the last known ACP agen
   await expect(pop(app)).not.toContainText('first');
 });
 
+test('plus_acp_stale_reply_and_error_keep_newer_cache: a late older reply or transient error never clobbers the newer cached ACP rows', async ({ app, core }) => {
+  const grant = (name: string) => {
+    fs.writeFileSync(agentsToml(core), tomlEntry(name, fakeAcp(core, name, `${name} 1.0`), [], []));
+    ownerOk(core, { op: 'acp_agent_grant', name, hash: ownerOk(core, { op: 'acp_agent_status', name }).view.hash });
+  };
+  let mode: 'hold-reply' | 'pass' | 'hold-req' | 'err' = 'hold-reply';
+  let staleId: string | number | null = null;
+  const heldReplies: (() => void)[] = [];
+  const heldReqs: (() => void)[] = [];
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      const msg = typeof m === 'string' ? JSON.parse(m) : null;
+      if (msg?.request?.op === 'acp_agents') {
+        if (mode === 'hold-reply') staleId = msg.id;
+        if (mode === 'hold-req') return void heldReqs.push(() => server.send(m));
+        if (mode === 'err') return void ws.send(JSON.stringify({ id: msg.id, error: 'transient probe error' }));
+      }
+      server.send(m);
+    });
+    server.onMessage((m) => {
+      const msg = typeof m === 'string' ? JSON.parse(m) : null;
+      if (staleId !== null && msg?.id === staleId) {
+        staleId = null;
+        return void heldReplies.push(() => ws.send(m));
+      }
+      ws.send(m);
+    });
+  });
+  grant('first');
+  await open(app, core);
+  const acp = pop(app).getByRole('option').filter({ hasText: 'ACP agent' });
+  // Opening #1: server answers `first`, but we hold the reply in flight and close the popover.
+  await plus(app).click();
+  await expect.poll(() => heldReplies.length).toBe(1);
+  await app.keyboard.press('Escape');
+  await expect(pop(app)).toHaveCount(0);
+  // Opening #2: core now has `second`, which resolves immediately and populates the cache.
+  mode = 'pass';
+  grant('second');
+  await plus(app).click();
+  await expect(acp).toHaveCount(1);
+  await expect(acp).toContainText('second');
+  await app.keyboard.press('Escape');
+  await expect(pop(app)).toHaveCount(0);
+  // Now release the late reply from opening #1 (`first`); it must not overwrite `second`.
+  heldReplies.splice(0).forEach((send) => send());
+  // Opening #3: hold the new request so we observe the cached value.
+  mode = 'hold-req';
+  await plus(app).click();
+  await expect.poll(() => heldReqs.length).toBe(1);
+  await expect(acp).toHaveCount(1);
+  await expect(acp).toContainText('second');
+  await app.keyboard.press('Escape');
+  await expect(pop(app)).toHaveCount(0);
+  // Opening #4: a transient error reply must preserve the remembered `second` row instead of wiping it.
+  mode = 'err';
+  await plus(app).click();
+  await expect(acp).toHaveCount(1);
+  await expect(acp).toContainText('second');
+});
+
 const fakeApp = (page: Page) =>
   page.addInitScript(() => {
     const w = window as unknown as { __calls: [string, Record<string, unknown>][]; __TAURI_INTERNALS__: unknown };

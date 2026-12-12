@@ -148,6 +148,7 @@ type Entry = {
 /** The approved ACP agents the last opening saw, for the core that told it: the next opening shows them while the core's detect
  *  and version probes (seconds) answer again. Another core never sees them. */
 let lastAcp: { core: CoreClient; rows: AcpRow[] } | undefined;
+let acpSeq = 0;
 const rememberedAcp = (core: CoreClient) => (lastAcp?.core === core ? lastAcp.rows : []);
 
 const MAX_EACH = 6;
@@ -219,14 +220,15 @@ export function NewSession({ core, ordered, current, project, machine, prefer, g
       () => (setAccounts([]), setListed(true)),
     );
     let live = true;
+    const seq = ++acpSeq;
     const keep = (rows: AcpRow[]) => {
-      lastAcp = { core, rows };
+      if (seq === acpSeq) lastAcp = { core, rows };
       if (live) setAcp(rows);
     };
     setAcp(rememberedAcp(core));
     core.acpAgents().then(
       (r) => keep(r.acp.filter((x) => x.acp && x.state === 'approved')),
-      () => keep([]),
+      () => {},
     );
     core.request({ op: 'machine_status' }).then(
       (r) => setHosts((r as { machines: RunOn[] }).machines),

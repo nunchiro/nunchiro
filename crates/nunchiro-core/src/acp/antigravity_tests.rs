@@ -517,10 +517,11 @@ fn session_env_passes_safe_shell_vars_for_managed_runtime_without_duplicates() {
         display: None,
     };
     // Non-antigravity and non-runtime CLI entries get nothing.
-    assert!(session_env(&entry("other", vec![]), &par).is_empty());
-    assert!(session_env(&entry(NAME, vec![]), &cli).is_empty());
+    let home = root.join("home");
+    assert!(session_env(&home, &entry("other", vec![]), &par).is_empty());
+    assert!(session_env(&home, &entry(NAME, vec![]), &cli).is_empty());
     // Managed Antigravity runtime gets HOME/PATH when present, skipping names already in entry.env.
-    let all = session_env(&entry(NAME, vec![]), &par);
+    let all = session_env(&home, &entry(NAME, vec![]), &par);
     let keys: Vec<&str> = all.iter().map(|(k, _)| k.as_str()).collect();
     if std::env::var("HOME").is_ok() {
         assert!(keys.contains(&"HOME"), "HOME missing from {keys:?}");
@@ -531,7 +532,7 @@ fn session_env_passes_safe_shell_vars_for_managed_runtime_without_duplicates() {
     for k in &keys {
         assert!(SESSION_ENV.contains(k), "unexpected var {k}");
     }
-    let dedup = session_env(&entry(NAME, vec!["HOME", "PATH"]), &par);
+    let dedup = session_env(&home, &entry(NAME, vec!["HOME", "PATH"]), &par);
     assert!(!dedup.iter().any(|(k, _)| k == "HOME" || k == "PATH"));
     std::fs::remove_dir_all(&root).unwrap();
 }
@@ -591,5 +592,209 @@ fn managed_runtime_check_drops_terminal_login_and_isolates_version() {
         ["oauth-personal"],
         "managed runtime must drop terminal-login"
     );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn renamed_entry_pointing_at_managed_runtime_gets_isolation_env() {
+    let id = crate::store::new_id().unwrap();
+    let root = std::env::temp_dir().join(format!("nunchiro-agy-rename-{}", &id[..8]));
+    let home = root.join("home");
+    let rt_dir = home
+        .join("providers/antigravity/runtime")
+        .join("b".repeat(64));
+    let exe = installed(&rt_dir, "1.5.28", &[("antigravity", "#!/bin/sh\n")]).remove(0);
+    let renamed = Entry {
+        name: "custom-agy".into(),
+        command: exe.display().to_string(),
+        args: vec![],
+        env: vec![],
+        display: None,
+    };
+    let vars = env(&home, &renamed, &exe, None).unwrap();
+    assert!(
+        vars.iter()
+            .any(|(k, v)| k == "AGY_CLI_FORCE_FILE_TOKEN_STORAGE" && v == "1"),
+        "renamed managed runtime entry must get AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1: {vars:?}"
+    );
+    assert!(
+        vars.iter()
+            .any(|(k, v)| k == "AGY_CLI_DISABLE_AUTO_UPDATE" && v == "true"),
+        "renamed managed runtime entry must get AGY_CLI_DISABLE_AUTO_UPDATE=true: {vars:?}"
+    );
+    assert!(
+        vars.iter().any(|(k, _)| k == "GEMINI_HOME"),
+        "renamed managed runtime entry must get GEMINI_HOME: {vars:?}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn seed_profile_guards_skip_fifo_and_oversized_and_enforce_caps() {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let id = crate::store::new_id().unwrap();
+    let root = std::env::temp_dir().join(format!("nunchiro-agy-guards-{}", &id[..8]));
+
+    // 1. FIFO is skipped cleanly without hanging; sibling valid seed file is copied.
+    let fifo_src = root.join("fifo-src");
+    let fifo_dst = root.join("fifo-dst");
+    std::fs::create_dir_all(&fifo_src).unwrap();
+    std::fs::create_dir_all(&fifo_dst).unwrap();
+    let fifo_path = fifo_src.join("token.json");
+    let c_fifo = CString::new(fifo_path.as_os_str().as_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+    std::fs::write(fifo_src.join("signed-in"), "ok").unwrap();
+    seed_profile(&fifo_src, &fifo_dst).expect("FIFO must be skipped cleanly");
+    assert!(!fifo_dst.join("token.json").exists());
+    assert!(fifo_dst.join("signed-in").is_file());
+
+    // 2. > 1 MiB file is skipped cleanly; sibling valid seed file is copied.
+    let big_src = root.join("big-src");
+    let big_dst = root.join("big-dst");
+    std::fs::create_dir_all(&big_src).unwrap();
+    std::fs::create_dir_all(&big_dst).unwrap();
+    std::fs::write(
+        big_src.join("oversized.json"),
+        vec![b'a'; (SEED_FILE_MAX + 1) as usize],
+    )
+    .unwrap();
+    std::fs::write(big_src.join("signed-in"), "ok").unwrap();
+    seed_profile(&big_src, &big_dst).expect("> 1 MiB file must be skipped cleanly");
+    assert!(
+        !big_dst.join("oversized.json").exists(),
+        "> 1 MiB file must not be copied"
+    );
+    assert!(big_dst.join("signed-in").is_file());
+
+    // 3. > 64 seed files hits SEED_FILES_MAX cleanly.
+    let many_files_src = root.join("many-files-src");
+    let many_files_dst = root.join("many-files-dst");
+    std::fs::create_dir_all(&many_files_src).unwrap();
+    std::fs::create_dir_all(&many_files_dst).unwrap();
+    for i in 0..=SEED_FILES_MAX {
+        std::fs::write(many_files_src.join(format!("f{i:03}.json")), "{}").unwrap();
+    }
+    let err = seed_profile(&many_files_src, &many_files_dst)
+        .expect_err("> 64 seed files must hit SEED_FILES_MAX");
+    assert!(err.contains("too many files"), "{err}");
+
+    // 4. > 128 entries hits SEED_ENTRIES_MAX cleanly.
+    let many_entries_src = root.join("many-entries-src");
+    let many_entries_dst = root.join("many-entries-dst");
+    std::fs::create_dir_all(&many_entries_src).unwrap();
+    std::fs::create_dir_all(&many_entries_dst).unwrap();
+    for i in 0..=SEED_ENTRIES_MAX {
+        std::fs::write(many_entries_src.join(format!("e{i:03}.txt")), "x").unwrap();
+    }
+    let err = seed_profile(&many_entries_src, &many_entries_dst)
+        .expect_err("> 128 entries must hit SEED_ENTRIES_MAX");
+    assert!(err.contains("too many entries"), "{err}");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn readonly_checkout_policy_refuses_symlink_in_antigravity_seats() {
+    let id = crate::store::new_id().unwrap();
+    let root = std::env::temp_dir().join(format!("nunchiro-agy-rosym-{}", &id[..8]));
+    let repo = root.join("repo");
+    let home = root.join("home");
+    let rt_dir = home
+        .join("providers/antigravity/runtime")
+        .join("a".repeat(64));
+    let seats = home.join("antigravity-seats");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(&rt_dir).unwrap();
+    std::fs::create_dir_all(&seats).unwrap();
+    let sym_seat = seats.join("profile-race");
+    std::os::unix::fs::symlink(&rt_dir, &sym_seat).unwrap();
+
+    let mut ro = crate::sandbox::ReadOnlyCheckout::discover(&repo, &home, None);
+    ro.home_writable.push(sym_seat);
+    let res = crate::sandbox::readonly_checkout_policy(&ro);
+    assert!(
+        res.is_err(),
+        "ReadOnlyCheckout must refuse a symlink under nunchiro home instead of widening writes to runtime: {res:?}"
+    );
+    // Parent <home>/antigravity-seats itself must also be refused by ReadOnlyCheckout and DailyLock.
+    let mut ro_parent = crate::sandbox::ReadOnlyCheckout::discover(&repo, &home, None);
+    ro_parent.home_writable.push(seats.clone());
+    assert!(
+        crate::sandbox::readonly_checkout_policy(&ro_parent).is_err(),
+        "ReadOnlyCheckout must refuse <home>/antigravity-seats parent as writable"
+    );
+    let mut daily_parent = crate::sandbox::DailyLock::for_home(
+        &home,
+        crate::api::AgentKind::Acp,
+        Some("antigravity"),
+        None,
+        vec![],
+    );
+    daily_parent.antigravity_seat_dir = Some(seats.clone());
+    assert!(
+        crate::sandbox::daily_lock_policy(&daily_parent).is_err(),
+        "DailyLock must refuse <home>/antigravity-seats parent as antigravity_seat_dir"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn prepare_confined_seat_fails_closed_when_leaf_seat_path_is_symlink() {
+    let id = crate::store::new_id().unwrap();
+    let root = std::env::temp_dir().join(format!("nunchiro-agy-leafsym-{}", &id[..8]));
+    let home = root.join("home");
+    let repo = root.join("repo");
+    let rt_dir = home
+        .join("providers/antigravity/runtime")
+        .join("c".repeat(64));
+    let exe = installed(&rt_dir, "1.5.28", &[("antigravity", "#!/bin/sh\n")]).remove(0);
+    let seats = home.join("antigravity-seats");
+    std::fs::create_dir_all(&repo).unwrap();
+    std::fs::create_dir_all(&seats).unwrap();
+    let planted = seats.join("profile-fixed1");
+    std::os::unix::fs::symlink(&rt_dir, &planted).unwrap();
+
+    let ro = crate::sandbox::ReadOnlyCheckout::discover(&repo, &home, None);
+    let orig_ro_len = ro.home_writable.len();
+    let mut args = runtime::acp_args(&home.join("providers/antigravity/profile"));
+    let mut env_vars = vec![];
+    let ro_res = prepare_confined_seat_with_id(
+        &home,
+        &exe,
+        "fixed1",
+        &mut args,
+        &mut env_vars,
+        Some(&ro),
+        None,
+    );
+    assert!(
+        ro_res.is_err(),
+        "symlink planted at expected seat path must fail closed under ReadOnlyCheckout"
+    );
+    assert_eq!(ro.home_writable.len(), orig_ro_len);
+
+    let daily = crate::sandbox::DailyLock::for_home(
+        &home,
+        crate::api::AgentKind::Acp,
+        Some("antigravity"),
+        None,
+        vec![],
+    );
+    let daily_res = prepare_confined_seat_with_id(
+        &home,
+        &exe,
+        "fixed1",
+        &mut args,
+        &mut env_vars,
+        None,
+        Some(&daily),
+    );
+    assert!(
+        daily_res.is_err(),
+        "symlink planted at expected seat path must fail closed under DailyLock"
+    );
+    assert!(daily.antigravity_seat_dir.is_none());
     let _ = std::fs::remove_dir_all(&root);
 }

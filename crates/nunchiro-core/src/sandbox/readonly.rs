@@ -203,6 +203,64 @@ fn collect_denied_paths(spec: &ReadOnlyCheckout) -> Result<Vec<PathBuf>, String>
     Ok(set.into_iter().collect())
 }
 
+/// Resolves a writable allow path for `ReadOnlyCheckout`: paths under `nunchiro_home` never follow a leaf or
+/// intermediate symlink, and `<home>/antigravity-seats` itself can never be made writable (only a `profile-*` child).
+fn resolve_readonly_writable(
+    dir: &Path,
+    homes: &BTreeSet<PathBuf>,
+    ag_seats: &BTreeSet<PathBuf>,
+) -> Result<(PathBuf, bool), String> {
+    let in_home = homes.iter().any(|h| dir.starts_with(h));
+    let resolved = if in_home {
+        if fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(format!(
+                "read-only sandbox writable path {} under nunchiro home must not be a symlink",
+                dir.display()
+            ));
+        }
+        for h in homes {
+            if let Ok(rel) = dir.strip_prefix(h) {
+                let mut cur = h.clone();
+                for comp in rel.components() {
+                    cur.push(comp);
+                    if fs::symlink_metadata(&cur).is_ok_and(|m| m.file_type().is_symlink()) {
+                        return Err(format!(
+                            "read-only sandbox writable path {} under nunchiro home must not be a symlink",
+                            dir.display()
+                        ));
+                    }
+                }
+            }
+        }
+        match (dir.parent(), dir.file_name()) {
+            (Some(parent), Some(name)) => fs::canonicalize(parent)
+                .unwrap_or_else(|_| parent.to_path_buf())
+                .join(name),
+            _ => dir.to_path_buf(),
+        }
+    } else {
+        canonical_or_parent(dir)
+    };
+    if ag_seats.contains(&resolved) {
+        return Err("read-only sandbox cannot allow writes to antigravity-seats parent".into());
+    }
+    let is_ag_seat = ag_seats.iter().any(|s| resolved.starts_with(s));
+    if is_ag_seat {
+        let valid = resolved.parent().is_some_and(|p| ag_seats.contains(p))
+            && resolved
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("profile-"));
+        if !valid {
+            return Err(format!(
+                "read-only sandbox antigravity seat path {} must be a direct profile-* folder",
+                dir.display()
+            ));
+        }
+    }
+    Ok((resolved, is_ag_seat))
+}
+
 /// Builds a macOS Seatbelt (SBPL) profile that denies `file-write*` on the canonical checkout and
 /// any distinct `.git` / common git directories while allowing `/tmp`, `CARGO_TARGET_DIR` (when
 /// outside the denied paths), agent config directories, and `core.sock`.
@@ -238,9 +296,17 @@ pub fn readonly_checkout_policy(spec: &ReadOnlyCheckout) -> Result<String, Strin
             allow_subpaths.insert(canon);
         }
     }
+    let ag_seats: BTreeSet<PathBuf> = homes
+        .iter()
+        .map(|h| h.join(super::daily::ANTIGRAVITY_SEATS_DIR))
+        .collect();
+    let mut ag_seat_literals: BTreeSet<PathBuf> = BTreeSet::new();
     for dir in spec.agent_config_dirs.iter().chain(&spec.home_writable) {
-        let canon = canonical_or_parent(dir);
+        let (canon, is_ag_seat) = resolve_readonly_writable(dir, &homes, &ag_seats)?;
         if !overlaps_denied(&canon, &denied) && !holds_home(&canon) {
+            if is_ag_seat {
+                ag_seat_literals.insert(canon.clone());
+            }
             allow_subpaths.insert(canon);
         }
     }
@@ -286,6 +352,12 @@ pub fn readonly_checkout_policy(spec: &ReadOnlyCheckout) -> Result<String, Strin
         sbpl.push_str(&format!(
             "(deny file-write-unlink (literal {}))\n",
             sbpl_literal(a)?
+        ));
+    }
+    for p in ag_seats.iter().chain(&ag_seat_literals) {
+        let q = sbpl_literal(p)?;
+        sbpl.push_str(&format!(
+            "(deny file-write-unlink (literal {q}))\n(deny file-write-create (literal {q}))\n"
         ));
     }
     for dir in &denied {

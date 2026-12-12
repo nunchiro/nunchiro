@@ -588,3 +588,55 @@ fn live_codex_seat_cannot_move_seat_folders_or_reach_another_seats_sign_in() {
     assert_eq!(kept, "other-seat-secret");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn live_daily_lock_denies_other_seat_reading_antigravity_seats() {
+    if !super::super::seatbelt_available() {
+        return;
+    }
+    let root = scratch_live("agyseats");
+    let home = root.join("home");
+    let fake_user = root.join("fake-user");
+    let seats = home.join("antigravity-seats");
+    let live_seat = seats.join("profile-live1");
+    fs::create_dir_all(&live_seat).unwrap();
+    fs::create_dir_all(&fake_user).unwrap();
+    fs::write(live_seat.join("acp_token.json"), "agy-live-secret-token").unwrap();
+
+    let mut spec = DailyLock::for_home(&home, AgentKind::Codex, None, None, vec![]);
+    spec.user_home = Some(fake_user.clone());
+    spec.ensure_workspace().unwrap();
+    let ws = spec.workspace.clone();
+    let q = |p: &Path| format!("'{}'", p.display());
+    let script = format!(
+        "cat {s}/acp_token.json\nls {p}\nln {s}/acp_token.json {w}/hard; cat {w}/hard\ncp -c {s}/acp_token.json {w}/clone; cat {w}/clone\nmv {s} {w}/moved\necho bad > {p}/injected\nexit 0\n",
+        s = q(&live_seat),
+        p = q(&seats),
+        w = q(&ws),
+    );
+    let prof = profile_path(&home, "agyseats1");
+    let mut cmd = wrap_daily_command(&spec, &prof, "/bin/sh", &["-c".into(), script]).unwrap();
+    let out = cmd
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", &fake_user)
+        .current_dir(&ws)
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !text.contains("agy-live-secret-token"),
+        "other Daily Lock seat must not read live antigravity seat profile: {text}"
+    );
+    assert!(
+        !seats.join("injected").exists() && live_seat.is_dir(),
+        "other Daily Lock seat must not write or move antigravity-seats: {text}"
+    );
+    remove_daily_profile(&home, "agyseats1");
+    let _ = fs::remove_dir_all(&root);
+}

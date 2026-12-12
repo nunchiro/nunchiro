@@ -25,13 +25,20 @@
   "no helper folder": "internal: the sign-in helper path is always <attempt folder>/bin/open, so it always has a parent and no window request returns this text",
   "could not write Antigravity install record: {}": "internal: background Antigravity runtime install job error stored in agent_update_state View.text, shown directly on the runtime row",
   "could not publish Antigravity runtime: {}": "internal: background Antigravity runtime install job error stored in agent_update_state View.text, shown directly on the runtime row",
-  "daily sandbox has no agent state folder for Antigravity": "internal: DailyLock::for_home always populates daily-agent-state for ACP seats; only a malformed internal spec hits this",
+  "invalid Antigravity seat id \"{}\"": "internal: seat_id comes from store::new_id() and is always a valid id; only a malformed internal call hits this",
+  "Antigravity seats dir must be a real directory": "guard: core-owned antigravity-seats parent was replaced with a non-directory; spawn fails closed and raw details show under Details",
+  "Antigravity seats dir: {}": "internal: OS filesystem error reading or canonicalizing core-owned antigravity-seats parent; raw OS details show under Details",
+  "Antigravity seat profile {} already exists": "guard: per-seat profile path already existed or was planted before creation; spawn fails closed and raw details show under Details",
   "could not create Antigravity seat profile: {}": "internal: OS filesystem error creating the per-seat Antigravity profile folder under Seatbelt confinement; raw OS details show under Details",
+  "Antigravity seat profile is not a real directory: {}": "guard: O_DIRECTORY | O_NOFOLLOW verification failed on the created per-seat profile folder; spawn fails closed and raw details show under Details",
+  "Antigravity seat profile failed directory ownership verification": "guard: per-seat profile directory failed inode or owner verification; spawn fails closed and raw details show under Details",
+  "daily sandbox antigravity seat profile {} must be a profile-* folder under antigravity-seats": "internal: DailyLock Seatbelt policy guard rejecting a seat profile outside core-owned antigravity-seats; only a malformed internal spec hits this",
+  "read-only sandbox cannot allow writes to antigravity-seats parent": "internal: ReadOnlyCheckout Seatbelt policy guard refusing to open the antigravity-seats parent folder for writes; only a malformed internal spec hits this",
+  "read-only sandbox antigravity seat path {} must be a direct profile-* folder": "internal: ReadOnlyCheckout Seatbelt policy guard rejecting a non-profile path under antigravity-seats; only a malformed internal spec hits this",
   "Antigravity profile: {}": "internal: OS filesystem error reading the Antigravity profile folder while seeding a confined seat; raw OS details show under Details",
   "Antigravity profile is not a directory": "guard: Antigravity profile path was replaced with a non-directory; seeding fails closed and raw details show under Details",
   "Antigravity profile {}: {}": "internal: OS filesystem error reading an Antigravity profile entry while seeding a confined seat; raw OS details show under Details",
   "too many entries in Antigravity profile": "guard: Antigravity profile exceeds the bounded entry count for per-seat seeding; fails closed and raw details show under Details",
   "too many files in Antigravity profile": "guard: Antigravity profile exceeds the bounded file count for per-seat seeding; fails closed and raw details show under Details",
-  "cannot seed {}: {}": "internal: OS error opening a profile file with O_NOFOLLOW while seeding a confined seat; raw OS details show under Details",
-  "Antigravity profile {} must be a regular file of at most 1 MiB": "guard: Antigravity profile file exceeds the 1 MiB bound or is not a regular file; seeding fails closed and raw details show under Details"
+  "cannot seed {}: {}": "internal: OS error opening a profile file with O_NOFOLLOW while seeding a confined seat; raw OS details show under Details"
 }

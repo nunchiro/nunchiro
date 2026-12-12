@@ -960,3 +960,95 @@ fn sweep_unused_keeps_runtime_referenced_by_non_antigravity_entry() {
     );
     let _ = fs::remove_dir_all(&home);
 }
+
+#[test]
+fn sweep_at_start_removes_leftover_antigravity_seat_profiles_without_following_symlinks() {
+    let home = temp_home("sweep-seats");
+    let seats = home.join("antigravity-seats");
+    let leftover = seats.join("profile-crash1");
+    fs::create_dir_all(leftover.join("antigravity-acp")).unwrap();
+    fs::write(leftover.join("signed-in"), b"ok").unwrap();
+    let keep_other = seats.join("unrelated");
+    fs::create_dir_all(&keep_other).unwrap();
+    let outside = temp_home("sweep-seats-outside");
+    fs::write(outside.join("keep.txt"), b"keep").unwrap();
+    let sym_profile = seats.join("profile-sym1");
+    std::os::unix::fs::symlink(&outside, &sym_profile).unwrap();
+
+    sweep_at_start(&home);
+
+    assert!(
+        !leftover.exists(),
+        "sweep_at_start must remove leftover profile-* folder under antigravity-seats"
+    );
+    assert!(
+        outside.join("keep.txt").is_file(),
+        "sweep_at_start must never follow a symlinked profile-*"
+    );
+    assert!(
+        keep_other.is_dir(),
+        "sweep_at_start must leave non-profile entries alone"
+    );
+
+    // A symlink in place of antigravity-seats itself must never be walked.
+    fs::remove_dir_all(&seats).unwrap();
+    fs::create_dir_all(outside.join("profile-victim")).unwrap();
+    fs::write(outside.join("profile-victim/keep.txt"), b"keep").unwrap();
+    std::os::unix::fs::symlink(&outside, &seats).unwrap();
+
+    sweep_at_start(&home);
+    assert!(
+        outside.join("profile-victim/keep.txt").is_file(),
+        "sweep_at_start must never walk a symlinked antigravity-seats directory"
+    );
+
+    let _ = fs::remove_dir_all(&home);
+    let _ = fs::remove_dir_all(&outside);
+}
+
+#[test]
+fn acp_rows_returns_managed_runtime_version_without_executing_binary() {
+    let home = temp_home("rows-noexec");
+    let canon_home = fs::canonicalize(&home).unwrap();
+    let marker = canon_home.join("binary-was-executed");
+    let script = format!(
+        "#!/bin/sh\necho ran > '{}'\necho 'ran-binary 0.0.0'\n",
+        marker.display()
+    );
+    let dir = runtime_root(&canon_home).join("a".repeat(64));
+    let exe = published(&dir, VERSION, &[(EXECUTABLE, script.as_bytes())]);
+
+    for name in [antigravity::NAME, "my-agy"] {
+        add::add(
+            &home,
+            Entry {
+                name: name.into(),
+                command: exe.display().to_string(),
+                args: acp_args(&canon_home.join("providers/antigravity/profile")),
+                env: vec![],
+                display: None,
+            },
+        )
+        .unwrap();
+        let view = crate::approval::agent_status(&home, name).unwrap();
+        crate::approval::grant_agent(&home, name, &view.hash).unwrap();
+    }
+
+    let rows = super::super::rows(&home).unwrap();
+    assert!(
+        !marker.exists(),
+        "acp::rows must not execute the managed Antigravity runtime binary for --version"
+    );
+    for name in [antigravity::NAME, "my-agy"] {
+        let row = rows
+            .iter()
+            .find(|r| r.name == name)
+            .unwrap_or_else(|| panic!("missing row for {name}"));
+        assert_eq!(
+            row.version.as_deref(),
+            Some(VERSION),
+            "acp::rows must return recorded version for {name}"
+        );
+    }
+    let _ = fs::remove_dir_all(&home);
+}

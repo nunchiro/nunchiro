@@ -674,3 +674,168 @@ fn antigravity_seat_profile_seeding_refuses_symlinks() {
     );
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn antigravity_confined_seat_profile_lives_in_closed_seats_dir_unreadable_by_other_daily_seats() {
+    if !crate::sandbox::seatbelt_available() {
+        return;
+    }
+    let (base, home, profile, proof) = setup_antigravity_seatbelt_fixture("closed");
+    std::fs::write(profile.join("acp_token.json"), "agy-seat-secret-token").unwrap();
+    let root = home.join("team/home");
+    std::fs::create_dir_all(&root).unwrap();
+    let spec = crate::sandbox::DailyLock::for_home(
+        &home,
+        crate::api::AgentKind::Acp,
+        Some("antigravity"),
+        None,
+        vec![],
+    )
+    .for_run(&home, "agy-closed-1", None);
+    let sb_profile = crate::sandbox::daily::profile_path(&home, "agy-closed-1");
+    let mut acp = super::super::Acp::spawn_with_readonly(
+        &proof,
+        &root,
+        &home,
+        None,
+        false,
+        None,
+        Some((&spec, &sb_profile)),
+    )
+    .expect("spawn under DailyLock");
+    let ready = wait_acp_ready(&mut acp);
+    assert!(ready.is_ok(), "handshake failed: {ready:?}");
+
+    let seats_dir = home.join("antigravity-seats");
+    let seat_profiles: Vec<PathBuf> = std::fs::read_dir(&seats_dir)
+        .expect("confined Antigravity seat profile must live under <home>/antigravity-seats/")
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("profile-"))
+        })
+        .collect();
+    assert_eq!(
+        seat_profiles.len(),
+        1,
+        "expected exactly one live profile-* under antigravity-seats"
+    );
+    let live_profile = &seat_profiles[0];
+    assert!(live_profile.join("acp_token.json").is_file());
+
+    // sweep_at_start while a seat is live removes stale profile-* folders while preserving the live seat profile.
+    let stale_profile = seats_dir.join("profile-stale1");
+    std::fs::create_dir_all(&stale_profile).unwrap();
+    super::super::antigravity_runtime::sweep_at_start(&home);
+    assert!(
+        live_profile.is_dir(),
+        "sweep_at_start must preserve live Antigravity seat profile"
+    );
+    assert!(
+        !stale_profile.exists(),
+        "sweep_at_start must remove stale Antigravity seat profile"
+    );
+
+    // A non-Antigravity Daily Lock seat under real macOS sandbox-exec MUST NOT read, list, link, clone, or move it.
+    let other_spec = crate::sandbox::DailyLock::for_home(
+        &home,
+        crate::api::AgentKind::Acp,
+        Some("other"),
+        None,
+        vec![],
+    )
+    .for_run(&home, "other-closed-1", None);
+    let other_sb = crate::sandbox::daily::profile_path(&home, "other-closed-1");
+    let script = format!(
+        "cat '{0}/acp_token.json'\nls '{1}'\nln '{0}/acp_token.json' '{2}/hard'; cat '{2}/hard'\ncp -c '{0}/acp_token.json' '{2}/clone'; cat '{2}/clone'\nexit 0\n",
+        live_profile.display(),
+        seats_dir.display(),
+        other_spec.workspace.display(),
+    );
+    let mut cmd = crate::sandbox::daily::wrap_daily_command(
+        &other_spec,
+        &other_sb,
+        "/bin/sh",
+        &["-c".into(), script],
+    )
+    .unwrap();
+    let out = cmd.current_dir(&other_spec.workspace).output().unwrap();
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !combined.contains("agy-seat-secret-token"),
+        "non-Antigravity Daily Lock seat read live seat token: {combined}"
+    );
+
+    acp.stop();
+    drop(acp);
+    assert!(
+        !live_profile.exists(),
+        "live seat profile must be cleaned up on drop"
+    );
+    crate::sandbox::daily::remove_daily_profile(&home, "agy-closed-1");
+    crate::sandbox::daily::remove_daily_profile(&home, "other-closed-1");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn antigravity_spawn_fails_closed_when_seats_parent_is_symlink() {
+    if !crate::sandbox::seatbelt_available() {
+        return;
+    }
+    let (base, home, _profile, proof) = setup_antigravity_seatbelt_fixture("seatsym");
+    let rt_dir = home
+        .join("providers/antigravity/runtime")
+        .join("a".repeat(64));
+    std::os::unix::fs::symlink(&rt_dir, home.join("antigravity-seats")).unwrap();
+
+    let repo = base.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let ro_spec = crate::sandbox::ReadOnlyCheckout::discover(&repo, &home, None);
+    let ro_res = super::super::Acp::spawn_with_readonly(
+        &proof,
+        &repo,
+        &home,
+        None,
+        true,
+        Some(&ro_spec),
+        None,
+    );
+    assert!(
+        ro_res.is_err(),
+        "ReadOnlyCheckout spawn must fail closed when <home>/antigravity-seats is a symlink"
+    );
+
+    let root = home.join("team/home");
+    std::fs::create_dir_all(&root).unwrap();
+    let daily_spec = crate::sandbox::DailyLock::for_home(
+        &home,
+        crate::api::AgentKind::Acp,
+        Some("antigravity"),
+        None,
+        vec![],
+    )
+    .for_run(&home, "agy-seatsym-1", None);
+    let sb_profile = crate::sandbox::daily::profile_path(&home, "agy-seatsym-1");
+    let daily_res = super::super::Acp::spawn_with_readonly(
+        &proof,
+        &root,
+        &home,
+        None,
+        false,
+        None,
+        Some((&daily_spec, &sb_profile)),
+    );
+    assert!(
+        daily_res.is_err(),
+        "DailyLock spawn must fail closed when <home>/antigravity-seats is a symlink"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}

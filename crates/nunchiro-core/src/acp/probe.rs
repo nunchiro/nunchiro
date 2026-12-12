@@ -228,7 +228,9 @@ fn check_with(home: &Path, entry: &Entry, full: bool) -> Result<Check, String> {
         }
         handshake(entry, &path, &folder, extra, full, &mut out)
     });
-    if entry.name == super::antigravity::NAME {
+    if entry.name == super::antigravity::NAME
+        || super::antigravity_runtime::is_in_runtime(home, &entry.command)
+    {
         super::antigravity::offered(&mut out.auth_methods, &path);
     }
     if let Err(e) = result {

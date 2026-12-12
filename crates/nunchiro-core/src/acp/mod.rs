@@ -374,10 +374,10 @@ pub(crate) fn rows(home: &Path) -> Result<Vec<AcpRow>, String> {
                 // (the sheet's check, which the user starts, shows its version).
                 let may_run = (!listed || row.state == Some(crate::approval::State::Approved))
                     && antigravity_runtime::verify_command(home, &row.command).is_ok();
-                row.version = path
-                    .as_deref()
-                    .filter(|_| may_run)
-                    .and_then(crate::firstrun::version);
+                row.version = path.as_deref().filter(|_| may_run).and_then(|p| {
+                    antigravity_runtime::row_version(home, &row.command, p)
+                        .unwrap_or_else(|| crate::firstrun::version(p))
+                });
                 row.found_path = path.map(|p| p.display().to_string());
                 row.diagnostics = diagnostics(row);
             });
@@ -689,7 +689,7 @@ impl Acp {
         let mut env = client::allowed_env(&entry.env);
         let resolved = found(&entry.command);
         if let Some(path) = &resolved {
-            env.extend(antigravity::session_env(entry, path));
+            env.extend(antigravity::session_env(home, entry, path));
             env.extend(antigravity::env(home, entry, path, None)?);
         }
         let confined = match resolved.as_deref() {

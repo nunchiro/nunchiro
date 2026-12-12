@@ -254,6 +254,24 @@ pub(crate) fn is_in_runtime(home: &Path, command: &str) -> bool {
     strip_runtime_root(home, command).is_some()
 }
 
+/// Returns the recorded version when `command` (or its resolved `path`) is a managed Antigravity runtime, without
+/// executing the binary (`Some(None)` if under runtime root but invalid; `None` for any other command).
+pub(crate) fn row_version(home: &Path, command: &str, path: &Path) -> Option<Option<String>> {
+    if let Some((root, rel)) = strip_runtime_root(home, command) {
+        return Some(recorded_command(&root, &rel).ok().map(|r| r.version));
+    }
+    if let Ok(real) = fs::canonicalize(path)
+        && let Some(dir) = real.parent()
+        && let Ok(rec) = validate_dir(dir, None)
+        && rec
+            .command_name()
+            .is_some_and(|n| real.file_name() == Some(n.as_ref()))
+    {
+        return Some(Some(rec.version));
+    }
+    None
+}
+
 /// Before every run of a command inside `providers/antigravity/runtime/`: verifies the exact layout,
 /// `.install-complete.json` (one of the two known records), and regular-file sizes. Any other command is untouched.
 // shortcut: sizes, not a hash, are checked at each start; hash at start if this folder becomes writable by other programs.
@@ -322,11 +340,12 @@ fn validate_dir(dir: &Path, asset: Option<&Asset>) -> Result<CompleteRecord, Str
     Ok(record)
 }
 
-/// At core start, before any run is live: the staging a stopped install left, and every runtime folder the entry
-/// does not name.
+/// At core start, before any run is live: the staging a stopped install left, every runtime folder the entry
+/// does not name, and any leftover per-seat profile folders under `<home>/antigravity-seats/`.
 pub(crate) fn sweep_at_start(home: &Path) {
     sweep_staging(home);
     sweep_unused(home);
+    antigravity::sweep_seat_profiles(home);
 }
 
 /// Sweeps stale `.install-*` staging directories inside `providers/antigravity/runtime/` without following symlinks.

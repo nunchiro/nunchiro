@@ -15,6 +15,7 @@ use std::{
     io::{Read, Write},
     net::{Ipv4Addr, SocketAddrV4, TcpStream},
     path::{Path, PathBuf},
+    sync::Mutex,
     time::{Duration, Instant},
 };
 
@@ -247,9 +248,18 @@ pub(super) fn runtime_env(
 /// this; Seatbelt `(deny lsopen)` applies to home-lock (`DailyLock`) seats.
 const SESSION_ENV: &[&str] = &["HOME", "PATH", "TMPDIR", "USER", "SHELL", "LANG"];
 
+/// True when `entry` or `command` targets Antigravity or a managed Antigravity runtime under `home`.
+fn applies(home: &Path, entry: &Entry, command: &Path) -> bool {
+    entry.name == NAME
+        || runtime::is_in_runtime(home, &entry.command)
+        || command
+            .to_str()
+            .is_some_and(|c| runtime::is_in_runtime(home, c))
+}
+
 /// Safe shell variables for a live managed Antigravity session, skipping any name already passed via `entry.env`.
-pub(super) fn session_env(entry: &Entry, command: &Path) -> Vec<(String, String)> {
-    if entry.name != NAME || !is_runtime(command) {
+pub(super) fn session_env(home: &Path, entry: &Entry, command: &Path) -> Vec<(String, String)> {
+    if !applies(home, entry, command) || !is_runtime(command) {
         return vec![];
     }
     SESSION_ENV
@@ -260,20 +270,23 @@ pub(super) fn session_env(entry: &Entry, command: &Path) -> Vec<(String, String)
 }
 
 /// The closed list of fixed variables an Antigravity run gets beside the entry's allowed names; none for any other
-/// entry. `helper` is the sign-in run's helper (`BROWSER` and the only `open` on its `PATH`). The CLI's other runs
-/// get nothing new. Confined install/sign-in runs omit HOME and TMPDIR, and PATH outside a sign-in; live sessions get
-/// them via `session_env`.
+/// entry (except a renamed entry pointing at a managed Antigravity runtime). `helper` is the sign-in run's helper
+/// (`BROWSER` and the only `open` on its `PATH`). The CLI's other runs get nothing new. Confined install/sign-in runs
+/// omit HOME and TMPDIR, and PATH outside a sign-in; live sessions get them via `session_env`.
 pub(super) fn env(
     home: &Path,
     entry: &Entry,
     command: &Path,
     helper: Option<&Path>,
 ) -> Result<Vec<(String, String)>, String> {
-    if entry.name != NAME {
+    if !applies(home, entry, command) {
         return Ok(vec![]);
     }
     if let Some(layout) = runtime::layout(command) {
         return runtime_env(&layout, &profile(home)?, helper);
+    }
+    if entry.name != NAME {
+        return Ok(vec![]);
     }
     match helper {
         Some(h) => Ok(vec![
@@ -310,14 +323,62 @@ const SEED_FILE_MAX: u64 = 1024 * 1024;
 const SEED_FILES_MAX: usize = 64;
 const SEED_ENTRIES_MAX: usize = 128;
 
+static LIVE_SEAT_PROFILES: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
 /// Per-seat Antigravity profile directory removed on drop (after the child exits) without following symlinks.
 pub(super) struct SeatProfile(PathBuf);
+impl SeatProfile {
+    fn track(path: PathBuf) -> Self {
+        if let Ok(mut live) = LIVE_SEAT_PROFILES.lock() {
+            live.push(path.clone());
+        }
+        Self(path)
+    }
+}
 impl Drop for SeatProfile {
     fn drop(&mut self) {
         if std::fs::symlink_metadata(&self.0).is_ok_and(|m| m.file_type().is_dir()) {
             let _ = std::fs::remove_dir_all(&self.0);
         } else {
             let _ = std::fs::remove_file(&self.0);
+        }
+        if let Ok(mut live) = LIVE_SEAT_PROFILES.lock()
+            && let Some(i) = live.iter().position(|p| p == &self.0)
+        {
+            live.swap_remove(i);
+        }
+    }
+}
+
+/// Removes leftover `profile-*` folders under `<home>/antigravity-seats/` at core start, skipping live seats and
+/// never following symlinks (neither the parent nor any entry).
+pub(super) fn sweep_seat_profiles(home: &Path) {
+    let seats = crate::sandbox::daily::antigravity_seats_dir(home);
+    if reject_symlinks_under(home, &seats).is_err()
+        || !std::fs::symlink_metadata(&seats).is_ok_and(|m| m.file_type().is_dir())
+    {
+        return;
+    }
+    let Ok(canon) = std::fs::canonicalize(&seats) else {
+        return;
+    };
+    let Ok(live) = LIVE_SEAT_PROFILES.lock() else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(&canon) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if !name.to_str().is_some_and(|n| n.starts_with("profile-")) {
+            continue;
+        }
+        let path = canon.join(&name);
+        if live.iter().any(|p| p == &path) {
+            continue;
+        }
+        if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_dir()) {
+            let _ = std::fs::remove_dir_all(&path);
         }
     }
 }
@@ -330,9 +391,57 @@ pub(super) struct ConfinedSeat {
     pub(super) guard: Option<SeatProfile>,
 }
 
+/// Creates a fresh `profile-<seat_id>` directory under core-owned `<home>/antigravity-seats/` (`0o700`), canonicalizing
+/// the core-owned parent ONCE (never `seat_dir`) and verifying the created directory with `O_DIRECTORY | O_NOFOLLOW`.
+fn create_seat_dir(home: &Path, seat_id: &str) -> Result<(PathBuf, SeatProfile), String> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+    if !store::valid_id(seat_id) {
+        return Err(format!("invalid Antigravity seat id {seat_id:?}"));
+    }
+    if std::fs::symlink_metadata(home).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(format!("{} must not be a symlink", home.display()));
+    }
+    let seats_parent = crate::sandbox::daily::antigravity_seats_dir(home);
+    reject_symlinks_under(home, &seats_parent)?;
+    store::private_dir(&seats_parent)?;
+    if !std::fs::symlink_metadata(&seats_parent).is_ok_and(|m| m.file_type().is_dir()) {
+        return Err("Antigravity seats dir must be a real directory".into());
+    }
+    let canon_parent =
+        std::fs::canonicalize(&seats_parent).map_err(|e| format!("Antigravity seats dir: {e}"))?;
+    let seat_dir = canon_parent.join(format!("profile-{seat_id}"));
+    if std::fs::symlink_metadata(&seat_dir).is_ok() {
+        return Err(format!(
+            "Antigravity seat profile {} already exists",
+            seat_dir.display()
+        ));
+    }
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&seat_dir)
+        .map_err(|e| format!("could not create Antigravity seat profile: {e}"))?;
+    let fd = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(&seat_dir)
+        .map_err(|e| format!("Antigravity seat profile is not a real directory: {e}"))?;
+    let fd_meta = fd.metadata().map_err(|e| e.to_string())?;
+    let link_meta = std::fs::symlink_metadata(&seat_dir).map_err(|e| e.to_string())?;
+    let uid = unsafe { libc::geteuid() };
+    if !link_meta.file_type().is_dir()
+        || fd_meta.dev() != link_meta.dev()
+        || fd_meta.ino() != link_meta.ino()
+        || fd_meta.uid() != uid
+    {
+        return Err("Antigravity seat profile failed directory ownership verification".into());
+    }
+    let guard = SeatProfile::track(seat_dir.clone());
+    Ok((seat_dir, guard))
+}
+
 /// For a managed Antigravity runtime running under `DailyLock` or `ReadOnlyCheckout`, redirects `--gemini-dir` and
-/// `GEMINI_HOME` to a fresh per-seat Seatbelt-writable directory seeded with auth/config files from
-/// `<home>/providers/antigravity/profile` (refusing symlinks), keeping `<home>/providers` strictly non-writable.
+/// `GEMINI_HOME` to a fresh per-seat folder under core-owned `<home>/antigravity-seats/` seeded with auth/config files
+/// from `<home>/providers/antigravity/profile` (refusing symlinks), keeping `<home>/providers` strictly non-writable.
 pub(super) fn prepare_confined_seat(
     home: &Path,
     entry: &Entry,
@@ -342,32 +451,37 @@ pub(super) fn prepare_confined_seat(
     readonly_sandbox: Option<&crate::sandbox::ReadOnlyCheckout>,
     daily_sandbox: Option<&crate::sandbox::DailyLock>,
 ) -> Result<ConfinedSeat, String> {
-    if entry.name != NAME
+    if !applies(home, entry, command)
         || !is_runtime(command)
         || (daily_sandbox.is_none() && readonly_sandbox.is_none())
     {
         return Ok(ConfinedSeat::default());
     }
-    let state_base = if let Some(spec) = daily_sandbox {
+    let seat_id = store::new_id()?;
+    prepare_confined_seat_with_id(
+        home,
+        command,
+        &seat_id,
+        args,
+        env,
+        readonly_sandbox,
+        daily_sandbox,
+    )
+}
+
+fn prepare_confined_seat_with_id(
+    home: &Path,
+    command: &Path,
+    seat_id: &str,
+    args: &mut [String],
+    env: &mut Vec<(String, String)>,
+    readonly_sandbox: Option<&crate::sandbox::ReadOnlyCheckout>,
+    daily_sandbox: Option<&crate::sandbox::DailyLock>,
+) -> Result<ConfinedSeat, String> {
+    if let Some(spec) = daily_sandbox {
         spec.ensure_workspace()?;
-        spec.agent_config_dirs
-            .first()
-            .cloned()
-            .ok_or_else(|| "daily sandbox has no agent state folder for Antigravity".to_string())?
-    } else {
-        let base = home
-            .join(crate::sandbox::daily::DAILY_AGENT_STATE_DIR)
-            .join("acp-antigravity");
-        ensure_private_no_symlink(home, &base)?;
-        base
-    };
-    reject_symlinks_under(home, &state_base)?;
-    let seat_dir = state_base.join(format!("profile-{}", store::new_id()?));
-    std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
-        .create(&seat_dir)
-        .map_err(|e| format!("could not create Antigravity seat profile: {e}"))?;
-    let guard = SeatProfile(seat_dir.clone());
-    let seat_dir = std::fs::canonicalize(&seat_dir).map_err(|e| e.to_string())?;
+    }
+    let (seat_dir, guard) = create_seat_dir(home, seat_id)?;
 
     let source = home.join("providers").join(NAME).join("profile");
     reject_symlinks_under(home, &source)?;
@@ -379,6 +493,7 @@ pub(super) fn prepare_confined_seat(
 
     let daily = daily_sandbox.map(|spec| {
         let mut cloned = spec.clone();
+        cloned.antigravity_seat_dir = Some(seat_dir.clone());
         if cloned.account_dir.is_none()
             && let Ok(real_cmd) = std::fs::canonicalize(command)
             && let Some(rt_dir) = real_cmd.parent()
@@ -435,19 +550,6 @@ fn reject_symlinks_under(home: &Path, target: &Path) -> Result<(), String> {
                 return Err(format!("{} must not be a symlink", cur.display()));
             }
         }
-    }
-    Ok(())
-}
-
-fn ensure_private_no_symlink(home: &Path, target: &Path) -> Result<(), String> {
-    reject_symlinks_under(home, target)?;
-    let Ok(rel) = target.strip_prefix(home) else {
-        return store::private_dir(target);
-    };
-    let mut cur = home.to_path_buf();
-    for comp in rel.components() {
-        cur.push(comp);
-        store::private_dir(&cur)?;
     }
     Ok(())
 }
@@ -530,7 +632,7 @@ fn seed_profile_dir(src_dir: &Path, dst_dir: &Path, copied: &mut usize) -> Resul
                 path.display()
             ));
         }
-        if !meta.file_type().is_file() {
+        if !meta.file_type().is_file() || meta.len() > SEED_FILE_MAX {
             continue;
         }
         let Some(name) = entry.file_name().to_str().map(String::from) else {
@@ -543,39 +645,33 @@ fn seed_profile_dir(src_dir: &Path, dst_dir: &Path, copied: &mut usize) -> Resul
         if *copied > SEED_FILES_MAX {
             return Err("too many files in Antigravity profile".into());
         }
-        store::private_dir(dst_dir)?;
-        copy_seed_file(&path, &dst_dir.join(name))?;
+        copy_seed_file(&path, dst_dir, &name)?;
     }
     Ok(())
 }
 
-fn copy_seed_file(src: &Path, dst: &Path) -> Result<(), String> {
+fn copy_seed_file(src: &Path, dst_dir: &Path, name: &str) -> Result<(), String> {
     use std::os::unix::fs::OpenOptionsExt;
     let file = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(src)
         .map_err(|e| format!("cannot seed {}: {e}", src.display()))?;
-    if !file
-        .metadata()
-        .is_ok_and(|m| m.is_file() && m.len() <= SEED_FILE_MAX)
-    {
-        return Err(format!(
-            "Antigravity profile {} must be a regular file of at most 1 MiB",
-            src.display()
-        ));
+    let Ok(meta) = file.metadata() else {
+        return Ok(());
+    };
+    if !meta.is_file() || meta.len() > SEED_FILE_MAX {
+        return Ok(());
     }
     let mut bytes = Vec::new();
     file.take(SEED_FILE_MAX + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
     if bytes.len() as u64 > SEED_FILE_MAX {
-        return Err(format!(
-            "Antigravity profile {} must be a regular file of at most 1 MiB",
-            src.display()
-        ));
+        return Ok(());
     }
-    store::atomic_write(dst, &bytes)
+    store::private_dir(dst_dir)?;
+    store::atomic_write(&dst_dir.join(name), &bytes)
 }
 
 #[cfg(test)]

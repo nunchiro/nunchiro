@@ -1,4 +1,4 @@
-/* Nunchiro design book tokens, v0.1 draft (design-book/index.html is the picture of every value here).
+/* Nunchiro design book tokens, v0.5 (design-book/index.html is the picture of every value here).
    Concept 4, the recommended blend: 눈치 (quiet surfaces, one warm signal), precision-instrument figures and gauges,
    Liquid Glass on the outer chrome only.
 
@@ -27,10 +27,10 @@
   --stone-600: #51585d;
   --stone-900: #23272b;
   /* Nunchiro dark neutrals (graphite) */
-  --graphite-950: #15171a;
-  --graphite-900: #1b1e21;
-  --graphite-850: #22262a;
-  --graphite-800: #2b2f33;
+  --graphite-950: #101114;
+  --graphite-900: #16181c;
+  --graphite-850: #1d2026;
+  --graphite-800: #262a32;
   --graphite-500: #6e757b;
   --graphite-400: #a5acb1;
   --graphite-100: #e5e7e8;
@@ -59,6 +59,15 @@
   --berry-500: #8a3b6f;
   --sea-300: #8fb8dc;
   --sea-500: #2f5e8a;
+  /* Tool-symbol hues (300 = dark, 600 = light; 3:1 marks on every surface) */
+  --indigo-300: #818cf8;
+  --indigo-600: #4f46e5;
+  --terracotta-300: #d97757;
+  --terracotta-600: #b85030;
+  --teal-300: #14b8a6;
+  --teal-600: #0f766e;
+  --violet-300: #a78bfa;
+  --violet-600: #7c3aed;
   --moss-50: #edf5ef;
   --moss-950: #1e2b23;
   --rose-50: #f8ecea;
@@ -131,18 +140,22 @@
   --glass-float: rgb(255 255 255 / 0.82); /* menus, tooltips, popovers */
   --glass-hi: rgb(255 255 255 / 0.7); /* the glass rim */
   --accent: var(--tide-550); /* focus ring, 3:1 */
-  --light-run: var(--tide-500); /* working dot, 3:1 */
-  --light-you: var(--ember-500); /* needs-you dot and ring, 3:1 */
+  --light-run: var(--tide-500); /* working mark and bar, 3:1 */
+  --light-you: var(--ember-500); /* needs-you mark, bar and ring, 3:1 */
   --you-glow: var(--ember-400); /* needs-you glow and wash: decoration only */
   --you-text: var(--ember-700); /* needs-you words, 4.5:1 incl. the wash */
   --primary: var(--ember-700); /* the one warm button */
   --on-primary: var(--stone-0);
-  --light-bad: var(--rose-500); /* failed dot, 3:1 */
+  --light-bad: var(--rose-500); /* failed mark and bar, 3:1 */
   --bad-text: var(--rose-600); /* failed words, destructive labels, 4.5:1 */
-  --light-done: var(--moss-500); /* done ring, 3:1 */
+  --light-done: var(--moss-500); /* done check and bar, 3:1 */
   --ok-text: var(--moss-650); /* done and added words, 4.5:1 */
   --light-warn: var(--amber-500); /* near a limit: arc, ring, redline, 3:1 */
   --warn-text: var(--amber-700); /* near-limit figure, 4.5:1 */
+  --tool-cmd: var(--indigo-600); /* command symbol (>_), 3:1 */
+  --tool-skill: var(--terracotta-600); /* skill symbol (open playbook), 3:1 */
+  --tool-plugin: var(--teal-600); /* plugin symbol (diagonal plug), 3:1 */
+  --tool-mcp: var(--violet-600); /* MCP symbol (interlocking arc), 3:1 */
   --chat-code: var(--plum-500);
   --syn-keyword: var(--berry-500);
   --syn-string: var(--sea-500);
@@ -170,8 +183,8 @@
     --tint-1: rgb(255 255 255 / 0.05);
     --tint-2: rgb(255 255 255 / 0.09);
     --tint-3: rgb(255 255 255 / 0.13);
-    --glass-chrome: rgb(24 26 29 / 0.6);
-    --glass-float: rgb(34 38 42 / 0.8);
+    --glass-chrome: rgb(16 17 20 / 0.6);
+    --glass-float: rgb(29 32 38 / 0.8);
     --glass-hi: rgb(255 255 255 / 0.07);
     --accent: var(--tide-300);
     --light-run: var(--tide-300);
@@ -186,6 +199,10 @@
     --ok-text: var(--moss-300);
     --light-warn: var(--amber-300);
     --warn-text: var(--amber-300);
+    --tool-cmd: var(--indigo-300);
+    --tool-skill: var(--terracotta-300);
+    --tool-plugin: var(--teal-300);
+    --tool-mcp: var(--violet-300);
     --chat-code: var(--plum-300);
     --syn-keyword: var(--berry-300);
     --syn-string: var(--sea-300);
@@ -210,8 +227,8 @@
   --tint-1: rgb(255 255 255 / 0.05);
   --tint-2: rgb(255 255 255 / 0.09);
   --tint-3: rgb(255 255 255 / 0.13);
-  --glass-chrome: rgb(24 26 29 / 0.6);
-  --glass-float: rgb(34 38 42 / 0.8);
+  --glass-chrome: rgb(16 17 20 / 0.6);
+  --glass-float: rgb(29 32 38 / 0.8);
   --glass-hi: rgb(255 255 255 / 0.07);
   --accent: var(--tide-300);
   --light-run: var(--tide-300);
@@ -226,6 +243,10 @@
   --ok-text: var(--moss-300);
   --light-warn: var(--amber-300);
   --warn-text: var(--amber-300);
+  --tool-cmd: var(--indigo-300);
+  --tool-skill: var(--terracotta-300);
+  --tool-plugin: var(--teal-300);
+  --tool-mcp: var(--violet-300);
   --chat-code: var(--plum-300);
   --syn-keyword: var(--berry-300);
   --syn-string: var(--sea-300);
@@ -309,6 +330,11 @@
   --proj-h: 28px;
   --dot: 8px;
   --pip: 6px;
+  --status-mark: 14px; /* tabular right-column static icon slot on TreeView and Lineage rows */
+  --bar-urgent: 3.5px; /* Needs-you / Failed left status bar */
+  --bar-work: 2.5px; /* Working left status bar */
+  --bar-calm: 2px; /* Recent Done / calm history left status bar */
+  --streamline-h: 1.5px; /* Working bottom streamline */
   --opt-h: 32px;
   /* tabs (share the strip 180 to 68, open tab whole) */
   --tab-h: 30px;
@@ -367,7 +393,7 @@
     --dur-fade: 0s;
     --dur-gauge: 0s;
     --lift: 0px;
-    /* parts also set animation: none on the breathing dot, the swell and spinners (dots still, glow at its peak) */
+    /* parts also set animation: none on PlanStrip arcspin, the permission-card swell and spinners (TreeView/Lineage working marks are always static; glow holds at peak) */
   }
 }
 @media (prefers-reduced-transparency: reduce) {

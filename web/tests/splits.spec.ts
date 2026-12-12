@@ -278,12 +278,22 @@ test('one_view_per_pty', async ({ app, core }) => {
   await chooser(app).getByRole('option', { name: /Agent terminal \(PTY\)/ }).click();
   await expect(splits(app).locator(`.term[data-session="${a.id}"]`)).toBeVisible();
   await expect(app.locator(`.term[data-session="${a.id}"]`)).toHaveCount(1);
+  // Opening a second Agent terminal (PTY) split must not mount the same PTY twice.
+  await app.locator('.cbox textarea').focus();
+  await app.keyboard.press('Meta+KeyD');
+  await chooser(app).getByRole('option', { name: /Agent terminal \(PTY\)/ }).click();
+  await expect(splits(app)).toHaveCount(2);
+  await expect(app.locator(`.term[data-session="${a.id}"]`)).toHaveCount(1);
+  await expect(splits(app).locator('.empty')).toContainText('in a split');
   const ptyTab = app.locator(SIDE).getByRole('tab', { name: /PTY/ });
   await expect(ptyTab).toContainText('Shown in a split');
   await ptyTab.click();
   await expect(splits(app).locator('.xterm-helper-textarea')).toBeFocused();
   await app.keyboard.type('hi');
   await expect.poll(async () => (await sent(app, 'send_text')).filter((r) => r.id === a.id).map((r) => r.text).join('')).toBe('hi');
+  await splits(app).nth(1).getByRole('button', { name: 'Close split' }).click();
+  await expect(splits(app)).toHaveCount(1);
+  await expect(app.locator(`.term[data-session="${a.id}"]`)).toHaveCount(1);
   await splits(app).getByRole('button', { name: 'Close split' }).click();
   await expect(app.locator(`${SIDE} .term[data-session="${a.id}"]`)).toBeVisible();
   await expect(ptyTab).toHaveCount(0); // the slim tab row only shows while the PTY is in a split (the pane's strip is gone, ticket 284 item 4)
@@ -535,9 +545,37 @@ test('browser_space_is_mounted_in_one_place', async ({ app, core }) => {
   await expect(app.locator(`${SIDE} .bspaces`)).toHaveCount(0);
   await expect(app.locator('.bspaces')).toHaveCount(1);
   await expect(app.locator(`${SIDE} .empty`)).toContainText('in a split');
+  // A second Browser split keeps the single mounted space in the first split and shows a note in the second.
+  await dropOn(app, 'Browser', 'left');
+  await expect(splits(app)).toHaveCount(2);
+  await expect(app.locator('.bspaces')).toHaveCount(1);
+  const secondBrowser = splits(app).filter({ hasText: 'in a split' });
+  await expect(secondBrowser).toHaveCount(1);
+  await expect(secondBrowser.locator('.empty')).toContainText('in a split');
+  await secondBrowser.getByRole('button', { name: 'Close split' }).click();
+  await expect(splits(app)).toHaveCount(1);
+  await expect(splits(app).locator('.bspaces')).toHaveCount(1);
   await splits(app).getByRole('button', { name: 'Close split' }).click();
   await expect(splits(app)).toHaveCount(0);
   await expect(app.locator(`${SIDE} .bspaces`)).toHaveCount(1);
+});
+
+test('icon_split_context_menu_handles_terminal_and_browser', async ({ app, core }) => {
+  const a = agent(core, 'a');
+  await record(app);
+  await openWindow(app, {}, core);
+  await open(app, a.id);
+  await icon(app, 'right', 'Terminal').click({ button: 'right' });
+  await app.getByRole('menuitem', { name: 'Open as split' }).click();
+  await expect.poll(async () => (await sent(app, 'start')).filter((r) => r.session?.kind === 'shell').length).toBe(1);
+  await expect.poll(() => snap(core).filter((s) => s.kind === 'shell' && s.state === 'running').length).toBe(1);
+  const sh = snap(core).find((s) => s.kind === 'shell')!;
+  await expect(splits(app).locator(`.term[data-session="${sh.id}"]`)).toBeVisible();
+  await expect(splits(app).locator(`.term[data-session="${a.id}"]`)).toHaveCount(0);
+  await icon(app, 'right', 'Browser').click({ button: 'right' });
+  await app.getByRole('menuitem', { name: 'Open as split' }).click();
+  await expect(splits(app).locator('.bspaces')).toHaveCount(1);
+  await expect(splits(app)).toHaveCount(2);
 });
 
 test('terminal_icon_drop_starts_a_shell_split', async ({ app, core }) => {

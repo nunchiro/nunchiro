@@ -100,7 +100,8 @@ export function SplitHost(p: Props) {
     const sid = sessionOf(s.what);
     const started = sid ? p.all.find((x) => x.id === sid) : undefined;
     const kind = kindOf(s.what);
-    const pty = s.what === PTY || kind === 'terminal';
+    const pty = s.what === PTY;
+    const firstPty = mine.find((x) => x.what === PTY)?.id === s.id;
     const browser = s.what === BROWSER;
     const firstBrowser = mine.find((x) => x.what === BROWSER)?.id === s.id;
     const name =
@@ -129,7 +130,7 @@ export function SplitHost(p: Props) {
           </div>
         )) : <div className="empty">{started ? p.t('rest.st.isState', { name, state: started.state }) : p.t('rest.st.gone')}</div>
       ) : pty && p.session ? (
-        p.term(p.session.id)
+        firstPty ? p.term(p.session.id) : <div className="empty">{p.t('sidePane.termInSplit')}</div>
       ) : browser && p.session ? (
         firstBrowser ? p.browser(p.session) : <div className="empty">This session’s browser is in a split</div>
       ) : (

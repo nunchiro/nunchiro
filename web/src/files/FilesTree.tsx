@@ -9,6 +9,7 @@ import './files.css';
 import { buildDirGitMarks, isGone, listDir, searchFileNames, type DirListing, type Entry } from './api';
 import { ensureSprite, folderTier, iconFor, iconTone } from './icons';
 import { FOLDER_STYLE } from './folderStyle';
+import { outsideRoot } from '../artifacts/host';
 import { openFileAt, type FileRef } from './open';
 import { Icon } from '../icons/Icon';
 import { atPath } from '../images/nativeDrop';
@@ -137,7 +138,8 @@ export function FilesTree({ core, connected, session: focused, expanded: allExpa
   const map = dirs.root === root ? dirs.map : new Map<string, Listing>();
   const [active, setActive] = useState(0);
   const [query, setQuery] = useState('');
-  const [quickLook, setQuickLook] = useState(false);
+  // The path Quick Look shows, or null: it follows the file, not a row index, so a refresh that adds files cannot swap it.
+  const [quickLook, setQuickLook] = useState<string | null>(null);
   const [searchHits, setSearchHits] = useState<{ root: string | null; q: string; paths: string[] }>({ root: null, q: '', paths: [] });
   const [folderStyle, setFolderStyle] = useFeatureSetting(FOLDER_STYLE);
   const scroller = useRef<HTMLDivElement>(null);
@@ -243,11 +245,12 @@ export function FilesTree({ core, connected, session: focused, expanded: allExpa
   const dirGitMarks = useMemo(() => buildDirGitMarks(map), [map]);
 
   const v = useVirtualizer({ count: rows.length, getScrollElement: () => scroller.current, estimateSize: rowPx, overscan: 12 });
-  const at = Math.min(active, Math.max(0, rows.length - 1));
-  // Quick Look follows the focused row; it ends when that row is a folder or gone, or the session is another one.
-  const lookRow = quickLook && rows[at]?.entry.kind !== 'dir' ? rows[at] : undefined;
-  useEffect(() => void (quickLook && !lookRow && setQuickLook(false)), [quickLook, lookRow]);
-  useEffect(() => setQuickLook(false), [root]);
+  const lookAt = quickLook ? (rows[active]?.path === quickLook ? active : rows.findIndex((x) => x.path === quickLook)) : -1;
+  const at = lookAt >= 0 ? lookAt : Math.min(active, Math.max(0, rows.length - 1));
+  // Quick Look ends when its file is gone from the tree, or the session shown (or focused: ⌘1..9) is another one.
+  const lookRow = lookAt >= 0 ? rows[lookAt] : undefined;
+  useEffect(() => void (quickLook && !lookRow && setQuickLook(null)), [quickLook, lookRow]);
+  useEffect(() => setQuickLook(null), [root, focused?.id]);
 
   const toggle = (path: string) => {
     if (!root) return;
@@ -270,7 +273,8 @@ export function FilesTree({ core, connected, session: focused, expanded: allExpa
     requestAnimationFrame(() => scroller.current?.querySelector<HTMLElement>(`[data-index="${i}"]`)?.focus());
   };
   const closeQuickLook = (refocus: boolean) => {
-    setQuickLook(false);
+    setQuickLook(null);
+    setActive(at);
     if (refocus) focusRow(at);
   };
   const onKey = (e: KeyboardEvent) => {
@@ -278,15 +282,18 @@ export function FilesTree({ core, connected, session: focused, expanded: allExpa
     const r = rows[at];
     if (!r || e.nativeEvent.isComposing) return;
     const go = (i: number) => (e.preventDefault(), focusRow(Math.max(0, Math.min(rows.length - 1, i))));
-    // Quick Look (Space) steps over folders: Up and Down go to the next file.
-    const step = (by: 1 | -1) => {
+    // Quick Look (Space) shows files only: Up and Down step over folders, Home and End go to the first and last file.
+    const seek = (from: number, by: 1 | -1) => {
       e.preventDefault();
-      for (let i = at + by; i >= 0 && i < rows.length; i += by) if (rows[i].entry.kind !== 'dir') return focusRow(i);
+      for (let i = from; i >= 0 && i < rows.length; i += by)
+        if (rows[i].entry.kind !== 'dir') return (setQuickLook(rows[i].path), focusRow(i));
     };
-    if (quickLook && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) step(e.key === 'ArrowDown' ? 1 : -1);
+    if (quickLook && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) seek(at + (e.key === 'ArrowDown' ? 1 : -1), e.key === 'ArrowDown' ? 1 : -1);
+    else if (quickLook && (e.key === 'Home' || e.key === 'End')) seek(e.key === 'Home' ? 0 : rows.length - 1, e.key === 'Home' ? 1 : -1);
+    else if (quickLook && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) e.preventDefault();
     else if (e.key === ' ' && (e.ctrlKey || e.metaKey || e.altKey)) return;
     else if (e.key === ' ' && quickLook) (e.preventDefault(), closeQuickLook(true));
-    else if (e.key === ' ' && r.entry.kind !== 'dir') (e.preventDefault(), setQuickLook(true));
+    else if (e.key === ' ' && r.entry.kind !== 'dir') (e.preventDefault(), setQuickLook(r.path));
     else if (e.key === 'Escape' && quickLook) (e.preventDefault(), e.stopPropagation(), closeQuickLook(true));
     else if (e.key === 'ArrowDown') go(at + 1);
     else if (e.key === 'ArrowUp') go(at - 1);
@@ -302,7 +309,9 @@ export function FilesTree({ core, connected, session: focused, expanded: allExpa
       else if (r.depth > 0) focusRow(rows.findIndex((x) => x.path === parentOf(r.path)));
     } else if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
-      setQuickLook(false);
+      if (quickLook && outsideRoot(r.path)) return; // the card's "Open in tab" is off for it too
+      setQuickLook(null);
+      setActive(at);
       activate(r);
     }
   };
@@ -481,10 +490,10 @@ export function FilesTree({ core, connected, session: focused, expanded: allExpa
           path={lookRow.path}
           cwd={session?.cwd}
           machine={machine}
-          n={rows.slice(0, at + 1).filter((x) => x.entry.kind !== 'dir').length}
+          n={rows.slice(0, lookAt + 1).filter((x) => x.entry.kind !== 'dir').length}
           total={rows.filter((x) => x.entry.kind !== 'dir').length}
           onClose={closeQuickLook}
-          onOpen={() => (setQuickLook(false), activate(lookRow))}
+          onOpen={() => (setQuickLook(null), setActive(at), activate(lookRow))}
           onKeyDown={onKey}
         />
       )}

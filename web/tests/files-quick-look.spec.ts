@@ -5,8 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test } from './fixtures';
-import { row, setup, view } from './fixtures/files/harness';
-import { clampPx, MIN_H, MIN_W, parsePref, presetOf, sizePx } from '../src/files/quickLookSize';
+import { openFile, row, setup, view } from './fixtures/files/harness';
+import { clampPx, MIN_H, MIN_W, parsePref, presetOf, ratioOf, sizePx } from '../src/files/quickLookSize';
 
 const KEY = 'nunchiro.quicklook.size';
 const ql = (page: Page) => page.getByRole('dialog', { name: /^Quick Look / });
@@ -15,10 +15,12 @@ const size = async (page: Page) => {
   const b = (await ql(page).boundingBox())!;
   return { w: Math.round(b.width), h: Math.round(b.height) };
 };
-/** Focus the first row, then walk down to `p` with the arrow keys: the tree's own roving focus. */
+/** Focus the first row (Home), then walk down to `p` with the arrow keys: the tree's own roving focus. */
 async function focusRow(page: Page, p: string) {
   const all = await page.locator('.frow').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.path!));
   await page.locator('.frow').first().focus();
+  await page.keyboard.press('Home'); // the tree's active row is where the last key left it: start from the top again
+  await expect(page.locator('.frow').first()).toBeFocused();
   for (const next of all.slice(1, all.indexOf(p) + 1)) {
     await page.keyboard.press('ArrowDown');
     await expect(row(page, next)).toBeFocused();
@@ -257,4 +259,182 @@ test('quick_look_size_maths', () => {
   expect(parsePref({ w: 3, h: 0.5, locked: true })).toEqual({ w: 0.92, h: 0.5, locked: true });
   expect(presetOf({ w: 0.82, h: 0.84, locked: false })).toBe('large');
   expect(presetOf({ w: 0.7, h: 0.84, locked: false })).toBeNull();
+});
+
+// Review R1 (UX-QUICKLOOK-01 fix 1).
+test('quick_look_of_a_file_with_unsaved_edits_in_a_tab_keeps_the_tab_close_guard', async ({ app, core }) => {
+  await setup(app, core);
+  await openFile(app, 'hello.ts');
+  const v = view(app, 'hello.ts');
+  await v.getByRole('button', { name: 'Edit', exact: true }).click();
+  await v.locator('.cm-content .cm-line').first().click();
+  await app.keyboard.type('x');
+  await expect(v.locator('[data-state="unsaved"]')).toBeVisible();
+  // Look at the same file, step off it and close the card: the tab's own edits are still guarded.
+  await focusRow(app, 'hello.ts');
+  await app.keyboard.press('Space');
+  await expect(ql(app)).toHaveAttribute('data-path', 'hello.ts');
+  await app.keyboard.press('ArrowDown');
+  await app.keyboard.press('Escape');
+  await expect(ql(app)).toHaveCount(0);
+  await app.locator('[aria-label="Close tab hello.ts"]').click({ force: true });
+  await expect(app.getByText('Save or revert your edits first').first()).toBeVisible();
+  await expect(v).toHaveCount(1);
+});
+
+test('quick_look_esc_closes_the_find_bar_first_and_closes_even_when_focus_is_nowhere', async ({ app, core }) => {
+  await setup(app, core);
+  await focusRow(app, 'hello.ts');
+  await app.keyboard.press('Space');
+  const d = ql(app);
+  await d.locator('.cm-content').click();
+  await app.keyboard.press('ControlOrMeta+f');
+  await expect(d.locator('.fv-find')).toBeVisible();
+  await app.keyboard.press('Escape');
+  await expect(d.locator('.fv-find')).toHaveCount(0);
+  await expect(d).toBeVisible();
+  await app.keyboard.press('Escape');
+  await expect(d).toHaveCount(0);
+
+  // WebKit gives a clicked button no focus: with the focus on nothing, Esc still closes.
+  await focusRow(app, 'hello.ts');
+  await app.keyboard.press('Space');
+  await d.getByRole('button', { name: 'Large' }).click();
+  await app.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await expect(app.locator('body')).toBeFocused();
+  await app.keyboard.press('Escape');
+  await expect(d).toHaveCount(0);
+});
+
+test('quick_look_header_buttons_keep_the_focus_so_space_arrows_and_enter_still_work', async ({ app, core }) => {
+  await setup(app, core);
+  const list = await paths(app);
+  const i = list.indexOf('hello.ts');
+  await focusRow(app, 'hello.ts');
+  await app.keyboard.press('Space');
+  const d = ql(app);
+  await d.getByRole('button', { name: 'Large' }).click();
+  await expect(row(app, 'hello.ts')).toBeFocused();
+  await d.getByRole('button', { name: 'Lock size' }).click();
+  await app.keyboard.press('ArrowDown');
+  await expect(d).toHaveAttribute('data-path', list[i + 1]);
+  await app.keyboard.press('Space');
+  await expect(d).toHaveCount(0);
+  await expect(row(app, list[i + 1])).toBeFocused();
+});
+
+test('quick_look_resize_release_writes_the_final_size_and_a_lost_button_ends_the_drag', async ({ app, core }) => {
+  await setup(app, core);
+  await focusRow(app, 'hello.ts');
+  await app.keyboard.press('Space');
+  const b = (await app.locator('.ql .qrz[data-edge="e"]').boundingBox())!;
+  const x = b.x + b.width / 2;
+  const y = b.y + b.height / 2;
+  // One move and the release in the same task, so no render comes between them: the saved share is the moved one, not the one before.
+  await app.mouse.move(x, y);
+  await app.mouse.down();
+  await app.locator('.ql .qrz[data-edge="e"]').evaluate((el, [cx, cy]) => {
+    const init = { bubbles: true, pointerId: 1, button: 0, clientX: cx, clientY: cy };
+    el.dispatchEvent(new PointerEvent('pointermove', { ...init, buttons: 1 }));
+    el.dispatchEvent(new PointerEvent('pointerup', { ...init, buttons: 0 }));
+  }, [x + 50, y]);
+  await app.mouse.up();
+  const saved = JSON.parse((await app.evaluate((k) => localStorage.getItem(k), KEY))!);
+  near(saved.w * 1440, 806 + 100);
+
+  // The button came up where the page saw nothing: a move without it ends the drag, and later moves do nothing.
+  const e = (await app.locator('.ql .qrz[data-edge="e"]').boundingBox())!;
+  const before = await size(app);
+  await app.mouse.move(e.x + 2, e.y + 20);
+  await app.mouse.down();
+  await app.locator('.ql .qrz[data-edge="e"]').dispatchEvent('pointermove', { pointerId: 1, buttons: 0, clientX: e.x + 120, clientY: e.y + 20 });
+  await app.mouse.move(e.x + 80, e.y + 20);
+  expect(await size(app)).toEqual(before);
+  await app.mouse.up();
+});
+
+test('quick_look_close_button_does_not_sit_under_the_corner_handle', async ({ app, core }) => {
+  await setup(app, core);
+  await focusRow(app, 'hello.ts');
+  await app.keyboard.press('Space');
+  const x = (await app.locator('.ql .qx').boundingBox())!;
+  const c = (await app.locator('.ql .qrz[data-edge="ne"]').boundingBox())!;
+  expect(c.x + c.width <= x.x || x.x + x.width <= c.x || c.y + c.height <= x.y || x.y + x.height <= c.y).toBe(true);
+});
+
+test('quick_look_ends_on_a_session_switch_and_keeps_its_file_when_the_tree_gains_files', async ({ app, core }) => {
+  const { dir } = await setup(app, core);
+  core.shell(dir, 'second'); // a second session in the same project: its tab is ⌘2
+  await focusRow(app, 'hello.ts');
+  await app.keyboard.press('Space');
+  const d = ql(app);
+  await expect(d).toBeVisible();
+  // A file that sorts before the one shown arrives while the focus is elsewhere (the tree reloads then): the card stays on its file.
+  await app.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await app.mouse.move(2, 2);
+  fs.writeFileSync(path.join(dir, '0-new.txt'), 'new\n');
+  await expect(row(app, '0-new.txt')).toBeVisible({ timeout: 15_000 });
+  await expect(d).toHaveAttribute('data-path', 'hello.ts');
+  await expect(d).toContainText('hello.ts');
+  // ⌘1..9 while the tree holds its session: the card does not stay up over the old one.
+  await row(app, 'hello.ts').focus();
+  await app.keyboard.press('Meta+Digit1');
+  await app.keyboard.press('Meta+Digit2');
+  await expect(d).toHaveCount(0);
+});
+
+test('quick_look_home_and_end_jump_to_files_and_left_right_are_ignored', async ({ app, core }) => {
+  await setup(app, core, { extra: (dir) => (fs.mkdirSync(path.join(dir, 'adir')), fs.mkdirSync(path.join(dir, 'zdir')), fs.writeFileSync(path.join(dir, 'adir/in.txt'), 'a\n')) });
+  const list = await paths(app);
+  await focusRow(app, 'hello.ts');
+  await app.keyboard.press('Space');
+  const d = ql(app);
+  await app.keyboard.press('ArrowLeft');
+  await app.keyboard.press('ArrowRight');
+  await expect(d).toHaveAttribute('data-path', 'hello.ts');
+  await app.keyboard.press('End');
+  await expect(d).toHaveAttribute('data-path', list[list.length - 1]);
+  await app.keyboard.press('Home');
+  await expect(d).toHaveAttribute('data-path', list[0]);
+  await expect(row(app, list[0])).toBeFocused();
+});
+
+test('quick_look_arrow_steps_over_a_folder_between_two_files', async ({ app, core }) => {
+  await setup(app, core, {
+    extra: (dir) => {
+      for (const n of ['adir', 'bdir']) (fs.mkdirSync(path.join(dir, n)), fs.writeFileSync(path.join(dir, n, 'f.txt'), `${n}\n`));
+    },
+  });
+  await focusRow(app, 'adir');
+  await app.keyboard.press('Space');
+  await expect(row(app, 'adir/f.txt')).toBeVisible();
+  await focusRow(app, 'bdir');
+  await app.keyboard.press('Space');
+  await expect(row(app, 'bdir/f.txt')).toBeVisible();
+  // adir/f.txt, then the folder bdir, then bdir/f.txt.
+  await focusRow(app, 'adir/f.txt');
+  await app.keyboard.press('Space');
+  const d = ql(app);
+  await expect(d).toHaveAttribute('data-path', 'adir/f.txt');
+  await app.keyboard.press('ArrowDown');
+  await expect(d).toHaveAttribute('data-path', 'bdir/f.txt');
+  await expect(row(app, 'bdir/f.txt')).toBeFocused();
+  await app.keyboard.press('ArrowUp');
+  await expect(d).toHaveAttribute('data-path', 'adir/f.txt');
+});
+
+test('quick_look_a_damaged_saved_size_falls_back_to_the_default', async ({ app, core }) => {
+  await setup(app, core);
+  for (const bad of ['{bad', '']) {
+    await app.evaluate(([k, v]) => localStorage.setItem(k, v), [KEY, bad]);
+    await focusRow(app, 'hello.ts');
+    await app.keyboard.press('Space');
+    const s = await size(app);
+    near(s.w, 806);
+    near(s.h, 612);
+    await app.keyboard.press('Escape');
+    await expect(ql(app)).toHaveCount(0);
+  }
+  expect(ratioOf(300, 0)).toBeGreaterThan(0);
+  expect(Number.isFinite(ratioOf(300, 0))).toBe(true);
 });

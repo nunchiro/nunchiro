@@ -21,7 +21,7 @@ const KEY = 'nunchiro.quicklook.size';
 export const clampPx = (ratio: number, view: number, min: number) => Math.round(Math.min(view * MAX_RATIO, Math.max(min, ratio * view)));
 export const sizePx = (p: Pick<QlPref, 'w' | 'h'>, vw: number, vh: number) => ({ w: clampPx(p.w, vw, MIN_W), h: clampPx(p.h, vh, MIN_H) });
 /** A side in pixels back to its share of the window. */
-export const ratioOf = (px: number, view: number) => Math.min(MAX_RATIO, Math.max(0.01, px / view));
+export const ratioOf = (px: number, view: number) => Math.min(MAX_RATIO, Math.max(0.01, view > 0 ? px / view : 0));
 
 export function parsePref(raw: unknown): QlPref {
   const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;

@@ -1,0 +1,13 @@
+[package]
+name = "nunchiro-vocab"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# Off-by-default schema derivation used only by tests (ADR 0003), so release binaries link no schema crate.
+schema = ["dep:schemars"]
+
+[dependencies]
+serde.workspace = true
+schemars = { version = "1.2", optional = true }

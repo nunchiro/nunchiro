@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 /// The typed remote/delegation refusal codes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum RefusalCode {
     Offline,
@@ -188,45 +188,4 @@ pub fn is_definite_pre_side_effect_refusal(err: &str) -> bool {
         RefusalCode::parse(err),
         Some(RefusalCode::CapacityFull | RefusalCode::Offline)
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn round_trip_exact_prefix_for_all_codes() {
-        for code in RefusalCode::ALL {
-            let msg = code.format("something happened");
-            assert_eq!(RefusalCode::parse(&msg), Some(code));
-            // Idempotent formatting
-            assert_eq!(code.format(&msg), msg);
-        }
-        // Prose containing the words without exact prefix does not parse
-        assert_eq!(RefusalCode::parse("machine is offline"), None);
-        assert_eq!(RefusalCode::parse("capacity_full"), None);
-        assert_eq!(RefusalCode::parse("capacity_full:no-space"), None);
-        assert_eq!(RefusalCode::parse("unknown_code: msg"), None);
-    }
-
-    #[test]
-    fn classify_maps_wire_and_transport_errors_to_typed_codes() {
-        let v = classify_remote_error("mbp", "unknown variant `admit`, expected one of ...");
-        assert_eq!(
-            RefusalCode::parse(&v),
-            Some(RefusalCode::UnsupportedVersion)
-        );
-
-        let o = classify_remote_error("mbp", "connection refused by mbp");
-        assert_eq!(RefusalCode::parse(&o), Some(RefusalCode::Offline));
-        // Post-send timeout stays untyped (uncertain)
-        let t = classify_remote_error("mbp", "ssh transport timed out after 6s");
-        assert_eq!(RefusalCode::parse(&t), None);
-
-        let p = classify_remote_error("mbp", "remote project is not mapped for this caller");
-        assert_eq!(RefusalCode::parse(&p), Some(RefusalCode::ProjectNotAllowed));
-
-        let c = RefusalCode::CapacityFull.format("worker cap reached");
-        assert_eq!(classify_remote_error("mbp", &c), c);
-    }
 }

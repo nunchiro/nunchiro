@@ -313,6 +313,8 @@ version = "0.1.101"
 dependencies = [
  "ignore",
  "libc",
+ "nunchiro-vocab",
+ "nunchiro-wire",
  "portable-pty",
  "regex-syntax",
  "schemars",
@@ -322,6 +324,24 @@ dependencies = [
  "toml",
  "toml_edit",
  "tungstenite",
+]
+
+[[package]]
+name = "nunchiro-vocab"
+version = "0.1.101"
+dependencies = [
+ "schemars",
+ "serde",
+]
+
+[[package]]
+name = "nunchiro-wire"
+version = "0.1.101"
+dependencies = [
+ "nunchiro-vocab",
+ "schemars",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 /// V2-8a: a snapshot at list time. With no upstream, `unpushed` counts the commits not on the project's HEAD.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct WorktreeFacts {
     pub uncommitted: u32,
     pub unpushed: u32,
@@ -17,7 +17,7 @@ pub struct WorktreeFacts {
 /// `ignored`: git-ignored files a remove deletes too (`.env`, local config), less the build output `worktree_clean`
 /// names (`target/`, `node_modules/`, ...), which can be rebuilt.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(default, deny_unknown_fields)]
 pub struct WorktreeLoss {
     pub uncommitted: Vec<String>,
@@ -39,7 +39,7 @@ pub struct WorktreeLoss {
 /// `branch` the branch name create takes (a remote ref's name after its remote, `team/up/x` is `x`); `in_worktree`: a
 /// worktree (the main checkout too) has it checked out. No path is ever carried.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct BranchRef {
     pub name: String,
     pub branch: String,
@@ -49,7 +49,7 @@ pub struct BranchRef {
 
 /// V2-8a: one auto-clean removal; the branch is kept, so `restore` with these fields is its Undo.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct WorktreeCleaned {
     pub id: u64,
     pub project: PathBuf,
@@ -60,7 +60,7 @@ pub struct WorktreeCleaned {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Worktree {
     pub project: PathBuf,

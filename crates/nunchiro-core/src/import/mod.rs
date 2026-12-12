@@ -7,7 +7,9 @@ use crate::{
     accounts::{Agent, agent_name, variable},
     api::{AgentKind, Reply},
     chat::{after_codex_context, project, search},
-    store, usage,
+    store,
+    transcript_record::{Kind as Record, classify},
+    usage,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -330,7 +332,7 @@ fn files(roots: &Roots, agent: Agent) -> Vec<PathBuf> {
 }
 
 /// Project folder, title and conversation id from the head of a transcript: one bounded read, never the whole file.
-fn head(agent: Agent, path: &Path) -> Option<(String, String)> {
+pub(crate) fn head(agent: Agent, path: &Path) -> Option<(String, String)> {
     let mut file = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -363,8 +365,7 @@ fn head(agent: Agent, path: &Path) -> Option<(String, String)> {
             let own = match agent {
                 Agent::Claude
                     if record["isMeta"] == true
-                        || record["isCompactSummary"] == true
-                        || text.trim_start().starts_with("<command-")
+                        || classify(kind(agent), &record) != Record::Prompt
                         || text.trim_start().starts_with(CONTINUED) =>
                 {
                     ""

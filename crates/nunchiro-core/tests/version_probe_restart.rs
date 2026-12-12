@@ -123,7 +123,7 @@ fn agent_version_filled_after_restart_mid_probe() {
             },
         },
     ) {
-        Ok(Reply::Started { session }) => session,
+        Ok(Reply::Started { session, .. }) => session,
         other => panic!("start failed: {other:?}"),
     };
     assert_eq!(s.agent_version, None, "Start waited for the probe");

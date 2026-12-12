@@ -187,7 +187,10 @@ fn start_tab(
     }
     let session = sessions.start(&launch)?;
     launch.committed = true;
-    Ok(Reply::Started { session })
+    Ok(Reply::Started {
+        session,
+        placed: None,
+    })
 }
 
 /// One thread per CLI, so one that hangs costs its own timeouts only. `env` is the core's environment.

@@ -58,7 +58,7 @@ fn a_clean_exit_saves_the_streamed_activity_time() {
             },
         },
     ) {
-        Ok(Reply::Started { session }) => session,
+        Ok(Reply::Started { session, .. }) => session,
         other => panic!("{other:?}"),
     };
     wait("streamed", || {

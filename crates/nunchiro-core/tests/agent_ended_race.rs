@@ -71,7 +71,7 @@ fn start(home: &Path) -> Session {
             },
         },
     ) {
-        Ok(Reply::Started { session }) => session,
+        Ok(Reply::Started { session, .. }) => session,
         other => panic!("{other:?}"),
     }
 }

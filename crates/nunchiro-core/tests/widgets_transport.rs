@@ -97,7 +97,7 @@ fn widgets_owner_runs_and_session_token_is_refused() {
     widget(&core.home);
     let project = core.home.join("proj");
     fs::create_dir_all(&project).unwrap();
-    let Reply::Started { session } = core
+    let Reply::Started { session, .. } = core
         .owner(Request::Start {
             receipt: None,
             env: Default::default(),

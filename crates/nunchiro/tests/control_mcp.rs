@@ -1696,6 +1696,10 @@ fn mcp_agent_start_accepts_machine_and_needs() {
         tools.iter().any(|t| t["name"] == "machines_list"),
         "machines_list tool missing from tools/list"
     );
+    assert!(
+        tools.iter().any(|t| t["name"] == "place_explain"),
+        "place_explain tool missing from tools/list"
+    );
 
     let list_res = mcp.tool("machines_list", json!({}));
     assert_eq!(list_res["isError"], false, "{list_res}");
@@ -1705,6 +1709,20 @@ fn mcp_agent_start_accepts_machine_and_needs() {
     );
 
     let home = h.project.to_str().unwrap();
+    let explain_res = mcp.tool(
+        "place_explain",
+        json!({
+            "project": home,
+            "machine": "auto",
+            "needs": [format!("os:{}", std::env::consts::OS)]
+        }),
+    );
+    assert_eq!(explain_res["isError"], false, "{explain_res}");
+    assert_eq!(
+        explain_res["structuredContent"]["result"]["decision"]["rule"], "balanced",
+        "place_explain must resolve balanced decision: {explain_res}"
+    );
+
     let auto_res = mcp.tool(
         "agent_start",
         json!({
@@ -1712,37 +1730,34 @@ fn mcp_agent_start_accepts_machine_and_needs() {
             "project": home,
             "kind": "shell",
             "machine": "auto",
-            "needs": ["os:macos"],
+            "needs": [format!("os:{}", std::env::consts::OS)],
             "args": ["/bin/cat"]
         }),
     );
-    assert_eq!(auto_res["isError"], true, "{auto_res}");
-    assert!(
-        auto_res["structuredContent"]["error"]
-            .as_str()
-            .unwrap_or("")
-            .contains("not available yet"),
-        "machine=auto must reply 'not available yet': {auto_res}"
+    assert_eq!(auto_res["isError"], false, "{auto_res}");
+    assert_eq!(
+        auto_res["structuredContent"]["result"]["placed"]["rule"], "balanced",
+        "agent_start machine=auto must carry placed.rule=balanced: {auto_res}"
     );
 
-    let needs_res = mcp.tool(
+    let unmet_res = mcp.tool(
         "agent_start",
         json!({
-            "name": "needs-seat",
+            "name": "unmet-seat",
             "project": home,
             "kind": "shell",
             "machine": "local",
-            "needs": ["os:macos"],
+            "needs": ["label:nonexistent-gpu"],
             "args": ["/bin/cat"]
         }),
     );
-    assert_eq!(needs_res["isError"], true, "{needs_res}");
+    assert_eq!(unmet_res["isError"], true, "{unmet_res}");
     assert!(
-        needs_res["structuredContent"]["error"]
+        unmet_res["structuredContent"]["error"]
             .as_str()
             .unwrap_or("")
-            .contains("not available yet"),
-        "non-empty needs must reply 'not available yet': {needs_res}"
+            .starts_with("needs_unmet: "),
+        "unmet needs must refuse with needs_unmet: {unmet_res}"
     );
 
     let local_res = mcp.tool(
@@ -1756,4 +1771,8 @@ fn mcp_agent_start_accepts_machine_and_needs() {
         }),
     );
     assert_eq!(local_res["isError"], false, "{local_res}");
+    assert_eq!(
+        local_res["structuredContent"]["result"]["placed"]["rule"], "named",
+        "agent_start machine=local must carry placed.rule=named: {local_res}"
+    );
 }

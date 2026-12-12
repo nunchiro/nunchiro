@@ -130,7 +130,7 @@ fn item_op(
     let reply =
         crate::ledger::item_ops::serve_item_op(registry, by, ask_for(operation, task, text))?;
     Ok(match reply {
-        crate::api::Reply::Started { session } => format!("started {}", session.id),
+        crate::api::Reply::Started { session, .. } => format!("started {}", session.id),
         _ => format!("{operation} done"),
     })
 }
@@ -379,7 +379,7 @@ fn failover(
         ));
     };
     match crate::sessions::failover::run_policy(registry, &task.place, &w.session, &next_account) {
-        Ok(crate::api::Reply::Started { session }) => Ok(Did::Done(format!(
+        Ok(crate::api::Reply::Started { session, .. }) => Ok(Did::Done(format!(
             "failed over {} to account {next_account} as {}",
             w.name, session.id
         ))),

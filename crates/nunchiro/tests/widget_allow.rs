@@ -184,7 +184,7 @@ fn in_session(h: &Home, script: &str) -> String {
         },
     )
     .unwrap();
-    let Reply::Started { session } = started else {
+    let Reply::Started { session, .. } = started else {
         panic!()
     };
     let until = Instant::now() + Duration::from_secs(10);

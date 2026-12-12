@@ -68,12 +68,9 @@ fn relay(home: &Path) -> Result<(), String> {
         serde_json::from_value(value["request"].clone()).map_err(|e| e.to_string())?;
     if matches!(
         request,
-        Request::Remote { .. }
-            | Request::MachineStatus { .. }
-            | Request::MachineMetaSet { .. }
-            | Request::MachinePolicy { .. }
-            | Request::MachineList
-    ) || matches!(&request, Request::MachineSettings { machine, .. } if !machine.is_empty())
+        Request::Remote { .. } | Request::MachineStatus { .. }
+    ) || (machines::is_local_only_machine_request(&request)
+        && !matches!(&request, Request::MachineSettings { machine, .. } if machine.is_empty()))
     {
         return Err("nested remote request refused".into());
     }

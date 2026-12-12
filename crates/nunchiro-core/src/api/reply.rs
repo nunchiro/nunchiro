@@ -87,6 +87,9 @@ pub enum Reply {
     FolderProbe {
         probe: crate::machines::folder_probe::ProbeResult,
     },
+    PlaceExplain {
+        explain: crate::machines::place::ExplainResult,
+    },
     // v1b-02
     ChatPage {
         session: String,
@@ -355,6 +358,8 @@ pub enum Reply {
     },
     Started {
         session: Session,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        placed: Option<crate::machines::place::PlacedReply>,
     },
     Snapshot {
         sessions: Vec<Session>,
@@ -861,6 +866,15 @@ pub enum Reply {
     ImportProjects {
         projects: std::collections::BTreeMap<String, Vec<crate::import::Item>>,
     },
+}
+
+impl Reply {
+    pub fn started(session: Session) -> Self {
+        Self::Started {
+            session,
+            placed: None,
+        }
+    }
 }
 
 pub type Response = Result<Reply, String>;

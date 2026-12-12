@@ -381,8 +381,15 @@ fn connection(
                     )?;
                     drop(sessions);
                     check_request(home, Asker::Agent, &caller_id, &mut request, true)?;
-                    return crate::grants::dispatch_remote(
-                        registry, &env.token, machine, request, stopping,
+                    return remote::with_named_placed(
+                        crate::grants::dispatch_remote(
+                            registry,
+                            &env.token,
+                            machine.clone(),
+                            request,
+                            stopping,
+                        ),
+                        machine,
                     );
                 }
                 std::ops::ControlFlow::Continue(req) => env.request = req,
@@ -722,23 +729,12 @@ fn connection(
                 .lock()
                 .map_err(|_| "session registry unavailable")?;
         }
-        if let Request::Start {
-            session,
-            folder,
-            env: start_env,
-            receipt,
-        } = env.request
-        {
-            return handle_start(
-                registry,
-                sessions,
-                home,
-                &env.token,
-                caller.as_ref(),
-                stopping,
-                start_flags,
-                (session, folder, start_env, receipt),
-            );
+        match crate::machines::admission::split_start_request(env.request, owner)? {
+            std::ops::ControlFlow::Break(s) => {
+                let ctx = (home, env.token.as_str(), caller.as_ref(), stopping.as_ref());
+                return handle_start(registry, sessions, ctx, start_flags, s);
+            }
+            std::ops::ControlFlow::Continue(req) => env.request = req,
         }
         if let Request::Layout { args } = env.request {
             drop(sessions);

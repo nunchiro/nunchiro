@@ -562,7 +562,7 @@ fn account_usage_is_window_only() {
     );
 
     // A session agent holds a token, not the window's: refused.
-    let Reply::Started { session } = call(
+    let Reply::Started { session, .. } = call(
         &core.home,
         Request::Start {
             receipt: None,

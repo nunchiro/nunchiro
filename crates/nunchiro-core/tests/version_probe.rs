@@ -77,7 +77,7 @@ impl Core {
                 },
             },
         ) {
-            Ok(Reply::Started { session }) => session,
+            Ok(Reply::Started { session, .. }) => session,
             other => panic!("start failed: {other:?}"),
         }
     }

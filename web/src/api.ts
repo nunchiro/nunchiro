@@ -2,8 +2,64 @@
 // The token arrives at launch in window.__NUNCHIRO__ (Tauri page-load script, or the test harness)
 // and travels only in the WebSocket subprotocol header, never in a URL or a log line.
 /** Typed remote/delegation refusal codes (`crates/nunchiro-core/src/api/refusal.rs`). */
-export type RefusalCode = 'offline' | 'unsupported_version' | 'project_not_allowed' | 'approval_required' | 'capacity_full' | 'read_only_link';
-const REFUSAL_CODES: readonly RefusalCode[] = ['offline', 'unsupported_version', 'project_not_allowed', 'approval_required', 'capacity_full', 'read_only_link'];
+export type RefusalCode =
+  | 'offline'
+  | 'unsupported_version'
+  | 'project_not_allowed'
+  | 'approval_required'
+  | 'capacity_full'
+  | 'read_only_link'
+  | 'local_only'
+  | 'no_ready_machine'
+  | 'needs_unmet'
+  | 'start_outcome_unknown';
+const REFUSAL_CODES: readonly RefusalCode[] = [
+  'offline',
+  'unsupported_version',
+  'project_not_allowed',
+  'approval_required',
+  'capacity_full',
+  'read_only_link',
+  'local_only',
+  'no_ready_machine',
+  'needs_unmet',
+  'start_outcome_unknown',
+];
+
+export interface TriedAttempt {
+  machine: string;
+  code: RefusalCode;
+  message: string;
+}
+
+export interface PlacedReply {
+  machine: string;
+  rule: string;
+  because: string[];
+  tried: TriedAttempt[];
+}
+
+export interface PlaceCandidate {
+  machine: { kind: 'local' } | { kind: 'alias'; alias: string };
+  eligible: boolean;
+  blocked_by: string[];
+  tier: number;
+  demoted_by: string[];
+  applied_conditions?: string[];
+  free_share: number;
+  active?: number | null;
+  starting?: number | null;
+  owner_max?: number | null;
+  suggested?: number | null;
+  missing_needs?: string[];
+}
+
+export interface PlaceExplainResult {
+  decision?: { machine: PlaceCandidate['machine']; rule: string; candidates: PlaceCandidate[] } | null;
+  refusal?: { code: RefusalCode; message: string; candidates: PlaceCandidate[] } | null;
+  candidates: PlaceCandidate[];
+  reason_texts: Record<string, string>;
+}
 
 export type LinkAccess = 'read-only' | 'approval-required' | 'auto-accept-edits' | 'auto' | 'full-access';
 

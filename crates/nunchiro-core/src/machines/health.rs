@@ -224,6 +224,14 @@ pub(crate) fn collect(home: &Path, facts: LocalFacts) -> Snapshot {
         reasons.push("full".into());
     }
 
+    let mut provides = detect_provides();
+    for label in &v2.this_machine.labels {
+        let tag = format!("label:{label}");
+        if !provides.contains(&tag) {
+            provides.push(tag);
+        }
+    }
+
     Snapshot {
         v: SCHEMA_VERSION,
         at_ms: crate::queue::now_ms(),
@@ -263,7 +271,7 @@ pub(crate) fn collect(home: &Path, facts: LocalFacts) -> Snapshot {
             power,
             signals: BTreeMap::new(),
         },
-        provides: detect_provides(),
+        provides,
         accepts: Accepts {
             new_workers: reasons.is_empty(),
             reasons,

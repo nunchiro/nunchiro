@@ -3,46 +3,84 @@ use super::*;
 
 /// A new seat's start over the socket, past its memory check: the owner's (`caller` none) or a session's, which is
 /// checked again by its token at the start. `machine`: another Mac's owner sent it under that machine's access.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn handle_start<'a>(
     registry: &'a Mutex<Sessions>,
-    mut sessions: std::sync::MutexGuard<'a, Sessions>,
-    home: &Path,
-    req_token: &str,
-    caller: Option<&crate::grants::Caller>,
-    stopping: &AtomicBool,
-    flags: crate::machines::admission::StartFlags,
-    args: (
-        StartSession,
-        Option<std::path::PathBuf>,
-        std::collections::BTreeMap<String, String>,
-        Option<String>,
-    ),
+    sessions: std::sync::MutexGuard<'a, Sessions>,
+    ctx: (&Path, &str, Option<&crate::grants::Caller>, &AtomicBool),
+    mut flags: crate::machines::admission::StartFlags,
+    req: crate::machines::admission::StartRequest,
 ) -> Response {
-    let (session, folder, start_env, receipt) = args;
-    if !flags.from_admit
-        && flags.machine.is_none()
-        && !flags.explicit_local
-        && let Some(c) = caller
-        && crate::machines::admission::is_worker_start(&session, Some(c), false)
-    {
-        match crate::machines::admission::try_route_default_start(
-            registry,
-            sessions,
-            home,
-            req_token,
-            c,
-            stopping,
-            &session,
-            folder.as_ref(),
-            &start_env,
-            receipt.as_deref(),
-            flags.anyway,
-        ) {
-            crate::machines::admission::RouteOrLock::Continue(s) => sessions = s,
-            crate::machines::admission::RouteOrLock::Routed(resp) => return *resp,
-        }
+    let (home, req_token, caller, stopping) = ctx;
+    if req.anyway {
+        flags.anyway = true;
     }
+    let home_origin = !flags.from_admit && flags.machine.is_none();
+    if home_origin && (req.from_place_start || flags.explicit_local || caller.is_some()) {
+        drop(sessions);
+        let lock = || {
+            registry
+                .lock()
+                .map_err(|_| "session registry unavailable".to_string())
+        };
+        return crate::sessions::placement::execute_placed_start(
+            home,
+            caller,
+            &req,
+            &flags,
+            lock,
+            |s| run_local_start(registry, s, ctx, &flags, &req),
+            |alias, remote_req| {
+                if caller.is_some() {
+                    crate::grants::dispatch_remote(
+                        registry,
+                        req_token,
+                        alias.to_string(),
+                        remote_req,
+                        stopping,
+                    )
+                } else {
+                    crate::machines::dispatch(
+                        registry,
+                        home,
+                        true,
+                        req_token,
+                        alias.to_string(),
+                        remote_req,
+                        stopping,
+                    )
+                }
+            },
+        );
+    }
+    let reply = run_local_start(registry, sessions, ctx, &flags, &req);
+    if home_origin {
+        crate::sessions::placement::attach_placed(
+            reply,
+            crate::machines::place::PlacedReply::simple(
+                &crate::machines::place::MachineRef::Local,
+                "default_local",
+                vec![],
+            ),
+        )
+    } else {
+        reply
+    }
+}
+
+fn run_local_start<'a>(
+    registry: &'a Mutex<Sessions>,
+    mut sessions: std::sync::MutexGuard<'a, Sessions>,
+    ctx: (&Path, &str, Option<&crate::grants::Caller>, &AtomicBool),
+    flags: &crate::machines::admission::StartFlags,
+    req: &crate::machines::admission::StartRequest,
+) -> Response {
+    let (home, req_token, caller, stopping) = ctx;
+    let (session, folder, start_env, receipt) = (
+        req.session.clone(),
+        req.folder.clone(),
+        req.env.clone(),
+        req.receipt.clone(),
+    );
     sessions = crate::machines::admission::check_start_plugin(
         registry,
         sessions,
@@ -52,7 +90,7 @@ pub(super) fn handle_start<'a>(
         flags.anyway,
     )?;
     if let Some(access) = flags.machine {
-        crate::machines::admission::check_access_ceiling(access, &session)?;
+        crate::machines::admission::check_access_ceiling(access, true, &session)?;
     }
     let mut claim = crate::machines::admission::ReceiptClaim::empty();
     if let Some(ref r) = receipt {
@@ -86,6 +124,7 @@ pub(super) fn handle_start<'a>(
             start_env,
         ));
     }
+    let remote_origin = flags.from_admit || flags.machine.is_some();
     let held_slot = crate::machines::admission::reserve_start_slot(
         registry,
         sessions,
@@ -94,7 +133,7 @@ pub(super) fn handle_start<'a>(
         caller,
         flags.admit_cap,
         receipt.clone(),
-        flags.from_admit,
+        remote_origin,
     )?;
     let had_slot = held_slot.is_some();
     let reply = start_seat(
@@ -111,7 +150,7 @@ pub(super) fn handle_start<'a>(
         &mut claim,
         had_slot,
         receipt,
-        flags.from_admit,
+        remote_origin,
         &reply,
     );
     reply
@@ -245,7 +284,7 @@ fn hold_session_start(
                         )
                     })
                     .and_then(|reply| match reply {
-                        Reply::Started { session } => Ok(session.id),
+                        Reply::Started { session, .. } => Ok(session.id),
                         _ => Err("the core started nothing".to_string()),
                     })
             }

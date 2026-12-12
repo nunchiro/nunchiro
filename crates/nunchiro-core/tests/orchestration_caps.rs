@@ -71,7 +71,7 @@ impl Core {
                 session: Self::session(kind, &self.home, label, args),
             },
         ) {
-            Ok(Reply::Started { session }) => session.id,
+            Ok(Reply::Started { session, .. }) => session.id,
             other => panic!("{other:?}"),
         }
     }
@@ -125,7 +125,7 @@ impl Core {
                 session,
             },
         ) {
-            Ok(Reply::Started { session }) => Ok(session.id),
+            Ok(Reply::Started { session, .. }) => Ok(session.id),
             Ok(other) => panic!("{other:?}"),
             Err(e) => Err(e),
         }

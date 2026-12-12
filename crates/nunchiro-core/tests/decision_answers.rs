@@ -81,7 +81,7 @@ home::FAKE_INPUT_RAW),
             })
             .unwrap()
         {
-            Reply::Started { session } => session,
+            Reply::Started { session, .. } => session,
             _ => panic!(),
         }
     }

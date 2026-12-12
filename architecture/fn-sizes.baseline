@@ -2,9 +2,9 @@
 # Numbers may only fall; split long functions and tighten entries when they shrink.
 1111 crates/nunchiro-core/src/ledger/ops.rs::serve
 878 crates/nunchiro-core/src/http/mod.rs::serve
-836 crates/nunchiro-core/src/server.rs::connection
+831 crates/nunchiro-core/src/server.rs::connection
 821 crates/nunchiro-core/src/sessions/answer.rs::Sessions::answer_inner
-699 crates/nunchiro-core/src/sessions.rs::Sessions::handle
+698 crates/nunchiro-core/src/sessions.rs::Sessions::handle
 606 crates/nunchiro-core/src/sessions/spawn.rs::Sessions::spawn
 363 crates/nunchiro-core/src/sessions/persist.rs::Sessions::open
 354 crates/nunchiro/src/main.rs::run
@@ -28,7 +28,7 @@
 201 crates/nunchiro-core/src/team/turnover.rs::turn_over
 195 crates/nunchiro-core/src/sessions/launch.rs::Launch::prepare
 192 crates/nunchiro-core/src/sessions/settings.rs::Sessions::quit_settings
-191 crates/nunchiro-core/src/sessions/agent_calls.rs::Sessions::check_agent
+188 crates/nunchiro-core/src/sessions/agent_calls.rs::Sessions::check_agent
 186 crates/nunchiro-core/src/sessions/room.rs::Sessions::room
 182 crates/nunchiro-core/src/team.rs::window
 177 crates/nunchiro-core/src/holder/local.rs::Local::spawn
@@ -48,7 +48,6 @@
 139 crates/nunchiro-core/src/sandbox/proxy.rs::connect
 137 crates/nunchiro-core/src/process.rs::run_capped
 134 crates/nunchiro-core/src/http/browser.rs::connection
-122 crates/nunchiro-core/src/server/remote.rs::remote_from_owner
 131 crates/nunchiro/src/main.rs::parse
 130 crates/nunchiro-core/src/chat/legacy.rs::migrate
 129 crates/nunchiro-core/src/sessions/claude_modes.rs::Sessions::restart_resumed

@@ -1416,7 +1416,7 @@ impl Core {
             .to_string()
     }
     fn session_token(&self) -> String {
-        let Reply::Started { session } = call(
+        let Reply::Started { session, .. } = call(
             &self.home,
             Request::Start {
                 receipt: None,

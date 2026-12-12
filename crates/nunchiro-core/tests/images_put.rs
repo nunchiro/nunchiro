@@ -320,7 +320,7 @@ fn images_put_over_the_socket_needs_a_known_session_and_the_owner() {
         sha256: hex(&bytes),
     };
     assert_eq!(call(&home, req("nope")).unwrap_err(), "session not found");
-    let Reply::Started { session } = call(
+    let Reply::Started { session, .. } = call(
         &home,
         Request::Start {
             receipt: None,

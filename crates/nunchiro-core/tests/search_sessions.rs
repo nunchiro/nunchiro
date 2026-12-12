@@ -94,7 +94,7 @@ impl Core {
         )
         .unwrap()
         {
-            Reply::Started { session } => session,
+            Reply::Started { session, .. } => session,
             r => panic!("{r:?}"),
         }
     }

@@ -255,7 +255,7 @@ pub fn print_m2_reply(
         return Ok(());
     }
     match reply {
-        Reply::Started { session } => {
+        Reply::Started { session, .. } => {
             println!("started {} ({})", session.label, session.id);
         }
         Reply::Text { text } => println!("{text}"),

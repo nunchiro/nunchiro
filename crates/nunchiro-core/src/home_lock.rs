@@ -146,12 +146,17 @@ pub(crate) fn check(value: &Value) -> Result<(), String> {
 
 /// Resolves `path` by canonicalizing its nearest existing ancestor and re-joining remaining normal components.
 /// Refuses relative paths, `..` in the non-existent tail, and broken or unreadable tail entries.
+/// On macOS, folds a leading `/System/Volumes/Data` APFS firmlink prefix so firmlink spellings match `/Users/...`.
 pub(crate) fn canonical_ancestor(path: &Path) -> Option<std::path::PathBuf> {
     if !path.is_absolute() {
         return None;
     }
     for ancestor in path.ancestors() {
         if let Ok(mut canon) = std::fs::canonicalize(ancestor) {
+            #[cfg(target_os = "macos")]
+            if let Ok(rest) = canon.strip_prefix("/System/Volumes/Data") {
+                canon = Path::new("/").join(rest);
+            }
             let tail = path.strip_prefix(ancestor).ok()?;
             for comp in tail.components() {
                 match comp {

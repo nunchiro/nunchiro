@@ -17,7 +17,8 @@ fn forwarded_acp_transcript_read_skips_jsonl_plan() {
         effort: None,
         resume: None,
     };
-    let Ok(Reply::Started { session }) = core.start_failed(&start, "acp agent gone".into()) else {
+    let Ok(Reply::Started { session, .. }) = core.start_failed(&start, "acp agent gone".into())
+    else {
         panic!("no failed row")
     };
     // The forwarded caller started it: the read passes its grant check.
@@ -33,6 +34,7 @@ fn forwarded_acp_transcript_read_skips_jsonl_plan() {
             project: home.clone(),
             permission_answers: false,
             after_reading: None,
+            access: None,
         },
         Request::AgentRead {
             id: session.id,
@@ -108,6 +110,7 @@ fn forwarded_read_of_live_acp_seat_returns_chat_and_marks_remote_caller() {
                 project: project.clone(),
                 permission_answers: false,
                 after_reading: None,
+                access: None,
             },
             Request::AgentRead {
                 id: seat.id.clone(),

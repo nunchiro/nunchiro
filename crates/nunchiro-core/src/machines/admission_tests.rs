@@ -12,10 +12,67 @@ use crate::{
 };
 use std::{
     collections::BTreeMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Barrier, Mutex},
     time::Instant,
 };
+
+fn project_default_machine(home: &Path, project: &Path) -> Result<Option<String>, String> {
+    let canonical = std::fs::canonicalize(project).unwrap_or_else(|_| project.to_path_buf());
+    Ok(crate::ledger::Ledger::open(home)
+        .try_place(&canonical)?
+        .default_machine)
+}
+
+fn default_remote_start(
+    sessions: &Sessions,
+    home: &Path,
+    session: &StartSession,
+    folder: Option<&PathBuf>,
+    start_env: &BTreeMap<String, String>,
+    receipt: Option<&str>,
+    anyway: bool,
+) -> Result<Option<(String, Request)>, String> {
+    if folder.is_some() {
+        return Ok(None);
+    }
+    let Some(alias) = project_default_machine(home, &session.project)? else {
+        return Ok(None);
+    };
+    let aliases = sessions.remote_aliases(crate::machines::known(home)?);
+    if !aliases.iter().any(|a| a == &alias) {
+        return Err(RefusalCode::Offline
+            .format(&format!("project default machine {alias:?} is not paired")));
+    }
+    let canonical =
+        std::fs::canonicalize(&session.project).unwrap_or_else(|_| session.project.clone());
+    let cfg = sessions.machine_config(&alias);
+    let mapped = cfg
+        .projects
+        .get(&canonical)
+        .or_else(|| cfg.projects.get(&session.project))
+        .ok_or_else(|| {
+            RefusalCode::ProjectNotAllowed.format(&format!(
+                "project default machine {alias:?} has no folder mapping for this project"
+            ))
+        })?;
+    let mut remote_session = session.clone();
+    remote_session.project = mapped.clone();
+    let start = Request::Start {
+        session: remote_session,
+        folder: None,
+        env: start_env.clone(),
+        receipt: receipt.map(str::to_string),
+    };
+    let routed = if anyway {
+        Request::StartAnyway {
+            start: Box::new(start),
+        }
+    } else {
+        start
+    };
+    Ok(Some((alias, routed)))
+}
 
 fn temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
@@ -350,6 +407,7 @@ fn staff_seat_up_emits_non_empty_core_receipt_on_start() {
             seen_receipt = receipt;
             Ok(Reply::Started {
                 session: fake_session.clone(),
+                placed: None,
             })
         }
         _ => Ok(Reply::Ack),
@@ -647,7 +705,7 @@ fn same_epoch_receipt_match_takes_precedence_over_cross_epoch_stale_check() {
     )
     .expect("same-epoch match must return the current-epoch session cleanly");
     match hit {
-        Some(Reply::Started { session }) => assert_eq!(session.id, "current-epoch-worker"),
+        Some(Reply::Started { session, .. }) => assert_eq!(session.id, "current-epoch-worker"),
         other => panic!("expected Started for current-epoch-worker, got: {other:?}"),
     }
 }
@@ -697,7 +755,7 @@ fn default_remote_start_routes_mapped_project_and_refuses_unmapped_without_fallb
     // Mapped project -> rewritten to remote project path with receipt preserved.
     let mut start = dummy_start(local_proj.clone(), AgentKind::Claude);
     start.worktree = true;
-    let routed = admission::default_remote_start(
+    let routed = default_remote_start(
         &sessions,
         &dir,
         &start,
@@ -726,9 +784,8 @@ fn default_remote_start_routes_mapped_project_and_refuses_unmapped_without_fallb
 
     // Unmapped project -> fails closed with project_not_allowed (zero silent local fallback).
     let unmapped_start = dummy_start(unmapped_proj, AgentKind::Claude);
-    let err =
-        admission::default_remote_start(&sessions, &dir, &unmapped_start, None, &env, None, false)
-            .unwrap_err();
+    let err = default_remote_start(&sessions, &dir, &unmapped_start, None, &env, None, false)
+        .unwrap_err();
     assert_eq!(
         RefusalCode::parse(&err),
         Some(RefusalCode::ProjectNotAllowed)
@@ -790,8 +847,7 @@ fn default_remote_start_ignores_corrupt_machines_json_when_project_has_no_defaul
     let core = Sessions::open(&dir).unwrap();
     let start = dummy_start(canon, AgentKind::Claude);
     let routed =
-        admission::default_remote_start(&core, &dir, &start, None, &BTreeMap::new(), None, false)
-            .unwrap();
+        default_remote_start(&core, &dir, &start, None, &BTreeMap::new(), None, false).unwrap();
     assert!(routed.is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -804,7 +860,7 @@ fn access_ceiling_catches_equals_and_flag_pair_forms_without_false_positive() {
     eq_perm.args = vec!["--permission-mode=bypassPermissions".into()];
     assert_eq!(
         RefusalCode::parse(
-            &admission::check_access_ceiling(MachineAccess::ApprovalRequired, &eq_perm)
+            &admission::check_access_ceiling(MachineAccess::ApprovalRequired, true, &eq_perm)
                 .unwrap_err()
         ),
         Some(RefusalCode::ApprovalRequired)
@@ -814,7 +870,7 @@ fn access_ceiling_catches_equals_and_flag_pair_forms_without_false_positive() {
     pair_never.args = vec!["-a".into(), "never".into()];
     assert_eq!(
         RefusalCode::parse(
-            &admission::check_access_ceiling(MachineAccess::ApprovalRequired, &pair_never)
+            &admission::check_access_ceiling(MachineAccess::ApprovalRequired, true, &pair_never)
                 .unwrap_err()
         ),
         Some(RefusalCode::ApprovalRequired)
@@ -830,7 +886,8 @@ fn access_ceiling_catches_equals_and_flag_pair_forms_without_false_positive() {
         s.args = extra.into_iter().map(str::to_string).collect();
         assert_eq!(
             RefusalCode::parse(
-                &admission::check_access_ceiling(MachineAccess::ApprovalRequired, &s).unwrap_err()
+                &admission::check_access_ceiling(MachineAccess::ApprovalRequired, true, &s)
+                    .unwrap_err()
             ),
             Some(RefusalCode::ApprovalRequired)
         );
@@ -838,7 +895,10 @@ fn access_ceiling_catches_equals_and_flag_pair_forms_without_false_positive() {
 
     let mut prose_never = base;
     prose_never.args = vec!["never".into()];
-    assert!(admission::check_access_ceiling(MachineAccess::ApprovalRequired, &prose_never).is_ok());
+    assert!(
+        admission::check_access_ceiling(MachineAccess::ApprovalRequired, true, &prose_never)
+            .is_ok()
+    );
 }
 
 #[test]
@@ -861,7 +921,7 @@ fn default_remote_start_preserves_local_worktree_and_fails_closed_on_corrupt_led
     let start = dummy_start(canon.clone(), AgentKind::Claude);
     // When an explicit local worktree folder is provided, stay on This Mac (never drop folder).
     let wt_dir = dir.join("wt-1");
-    let routed = admission::default_remote_start(
+    let routed = default_remote_start(
         &core,
         &dir,
         &start,
@@ -878,7 +938,7 @@ fn default_remote_start_preserves_local_worktree_and_fails_closed_on_corrupt_led
 
     // Corrupt ledger.json must fail closed (Err), never silently fall back to local.
     std::fs::write(dir.join("ledger.json"), b"{corrupt").unwrap();
-    assert!(admission::project_default_machine(&dir, &canon).is_err());
+    assert!(project_default_machine(&dir, &canon).is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1115,6 +1175,7 @@ fn a_caller_that_read_outside_content_forwards_no_yes_to_a_peer() {
             project: local_proj.clone(),
             permission_answers: true,
             after_reading: None,
+            access: None,
         },
     );
     sessions.remote.children.insert(

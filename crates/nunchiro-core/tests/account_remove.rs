@@ -142,7 +142,7 @@ impl Core {
                 },
             },
         ) {
-            Ok(Reply::Started { session }) => {
+            Ok(Reply::Started { session, .. }) => {
                 self.wait(&format!("env-{}", session.id));
                 session
             }
@@ -875,7 +875,7 @@ fn start_refused_while_account_logs_out() {
             },
         },
     ) {
-        Ok(Reply::Started { session }) => session,
+        Ok(Reply::Started { session, .. }) => session,
         other => panic!("{other:?}"),
     };
     let err = core.remove(&account, RemoveStep::Move, true).unwrap_err();

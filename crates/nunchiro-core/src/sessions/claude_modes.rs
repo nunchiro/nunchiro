@@ -897,7 +897,10 @@ impl Sessions {
             &result_text,
         );
         result
-            .map(|session| Reply::Started { session })
+            .map(|session| Reply::Started {
+                session,
+                placed: None,
+            })
             .map_err(|e| {
                 format!("{name} stopped and did not restart ({e}); resume it from the session")
             })

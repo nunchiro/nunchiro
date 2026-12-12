@@ -108,7 +108,7 @@ impl Core {
                 },
             },
         ) {
-            Ok(Reply::Started { session }) => session.id,
+            Ok(Reply::Started { session, .. }) => session.id,
             other => panic!("{other:?}"),
         };
         let first = screen.lines().next().unwrap_or_default().to_string();

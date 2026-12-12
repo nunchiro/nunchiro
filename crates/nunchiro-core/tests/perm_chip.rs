@@ -85,7 +85,7 @@ impl Core {
                 resume: resume.map(str::to_string),
             },
         }) {
-            Ok(Reply::Started { session }) => session,
+            Ok(Reply::Started { session, .. }) => session,
             other => panic!("start failed: {other:?}"),
         }
     }
@@ -536,7 +536,7 @@ fn default_launch_carries_full_access_and_the_setting_changes_the_next_launch() 
             },
         },
     ) {
-        Ok(Reply::Started { session }) => session.id,
+        Ok(Reply::Started { session, .. }) => session.id,
         other => panic!("{other:?}"),
     };
     core.wait("manual", || core.mode(&child).as_deref() == Some("manual"));

@@ -218,7 +218,7 @@ impl Core {
         )
         .unwrap()
         {
-            Reply::Started { session } => session,
+            Reply::Started { session, .. } => session,
             _ => panic!(),
         }
     }
@@ -1178,7 +1178,7 @@ fn claude_on(core: &Core, account: Option<&str>, resume: Option<String>) -> Resp
 }
 fn started_on(core: &Core, account: Option<&str>, resume: Option<String>) -> Session {
     match claude_on(core, account, resume) {
-        Ok(Reply::Started { session }) => session,
+        Ok(Reply::Started { session, .. }) => session,
         other => panic!("{other:?}"),
     }
 }

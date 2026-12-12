@@ -85,7 +85,7 @@ impl Harness {
                 resume: None,
             },
         }) {
-            Reply::Started { session } => session,
+            Reply::Started { session, .. } => session,
             _ => panic!("wrong reply"),
         }
     }
@@ -178,7 +178,7 @@ fn restart_retains_agent_ids_and_marks_unknown_versions_untested() {
                 resume: None,
             },
         }) {
-            Reply::Started { session } => session,
+            Reply::Started { session, .. } => session,
             _ => panic!(),
         };
         h.wait_text(&s.id, "READY");
@@ -263,7 +263,7 @@ fn sessions_start_in_project_or_isolated_worktree() {
                 resume: None,
             },
         }) {
-            Reply::Started { session } => session,
+            Reply::Started { session, .. } => session,
             _ => panic!(),
         };
         let expected = if worktree {
@@ -517,7 +517,7 @@ fn codex_hook_policy_and_injection_opt_out_preserve_user_config() {
                     resume: None,
                 },
             }) {
-                Reply::Started { session } => session,
+                Reply::Started { session, .. } => session,
                 _ => panic!(),
             };
             h.wait_text(&s.id, "READY");
@@ -680,7 +680,7 @@ fn codex_identity_survives_restart_with_hook_injection_disabled() {
             resume: None,
         },
     }) {
-        Reply::Started { session } => session,
+        Reply::Started { session, .. } => session,
         _ => panic!(),
     };
     h.wait_text(&s.id, "READY");
@@ -1072,7 +1072,7 @@ fn claude_env(account: bool) -> (Harness, Option<PathBuf>, String) {
             resume: None,
         },
     }) {
-        Reply::Started { session } => session,
+        Reply::Started { session, .. } => session,
         _ => panic!("wrong reply"),
     };
     let path = h.home.join(format!("env-{}", session.id));
@@ -1260,7 +1260,7 @@ fn resume_replaces_the_old_row_and_preserves_identity_after_stop() {
             resume,
         },
     }) {
-        Reply::Started { session } => session,
+        Reply::Started { session, .. } => session,
         _ => panic!(),
     };
     let first = start(&h, None);
@@ -1328,7 +1328,7 @@ fn close_removes_only_its_own_hook_settings() {
                 resume: None,
             },
         }) {
-            Reply::Started { session } => session,
+            Reply::Started { session, .. } => session,
             _ => panic!(),
         };
         h.wait_text(&session.id, "READY");
@@ -1455,7 +1455,7 @@ fn naturally_exited_agent_can_resume_without_an_intervening_snapshot() {
             resume,
         },
     }) {
-        Reply::Started { session } => session,
+        Reply::Started { session, .. } => session,
         _ => panic!(),
     };
     let first = start(vec!["--fixture-exit".into()], None);
@@ -1560,7 +1560,7 @@ fn codex_trust_only_config_keeps_injected_hooks() {
                 resume: None,
             },
         }) {
-            Reply::Started { session } => session,
+            Reply::Started { session, .. } => session,
             _ => panic!(),
         };
         h.wait_text(&session.id, "READY");
@@ -1750,7 +1750,7 @@ fn codex_unapproved_sources_disable_injected_hooks_and_bypass() {
                 resume: None,
             },
         }) {
-            Reply::Started { session } => session,
+            Reply::Started { session, .. } => session,
             _ => panic!(),
         };
         h.wait_text(&session.id, "READY");
@@ -1883,7 +1883,7 @@ fn t1150_codex_that_will_not_run_the_outward_hook_is_not_started() {
     assert!(sessions.is_empty(), "a refused start left a session");
     // Listed, on and trusted: it starts, with the hook.
     answers(listed("trusted", true), serde_json::Value::Null);
-    let Ok(Reply::Started { session }) = start_codex(&h) else {
+    let Ok(Reply::Started { session, .. }) = start_codex(&h) else {
         panic!("a Codex that runs the hook did not start");
     };
     h.wait_text(&session.id, "READY");
@@ -1922,7 +1922,7 @@ fn t1150_codex_that_does_not_answer_is_not_started() {
         serde_json::json!({"behave": 5.5, "initialize": {}, "hooks/list": {"data": [{"hooks": [{
             "key": "/<session-flags>/config.toml:pre_tool_use:0:0", "enabled": true, "trustStatus": "trusted"}]}]}}),
     );
-    let Ok(Reply::Started { session }) = start_codex(&h) else {
+    let Ok(Reply::Started { session, .. }) = start_codex(&h) else {
         panic!("a Codex that answers late did not start");
     };
     h.request(Request::Close { id: session.id });
@@ -1950,7 +1950,7 @@ fn t1150_asking_codex_does_not_hold_the_registry_lock() {
             "the snapshot came back only after the ask had ended"
         );
         parked.release();
-        let Ok(Ok(Reply::Started { session })) = start.join() else {
+        let Ok(Ok(Reply::Started { session, .. })) = start.join() else {
             panic!("the held Codex did not start once released");
         };
         h.request(Request::Close { id: session.id });
@@ -2033,7 +2033,7 @@ fn a_slow_codex_worktree_start_is_answered_to_its_caller() {
         },
     );
     let took = started.elapsed();
-    let Ok(Reply::Started { session }) = reply else {
+    let Ok(Reply::Started { session, .. }) = reply else {
         panic!("after {took:?}: {reply:?}");
     };
     assert!(
@@ -2076,7 +2076,7 @@ fn a_new_seat_is_held_under_memory_pressure() {
     // Normal pressure, and a reading that failed, start it.
     for level in ["1", "fail"] {
         let h = under_pressure(level);
-        let Ok(Reply::Started { session }) = start_codex(&h) else {
+        let Ok(Reply::Started { session, .. }) = start_codex(&h) else {
             panic!("level {level}: a seat was held");
         };
         h.request(Request::Close { id: session.id });
@@ -2111,7 +2111,7 @@ fn only_the_owner_starts_a_held_seat_anyway() {
             false => start,
         }
     };
-    let Ok(Reply::Started { session }) = call(&h.home, start(true)) else {
+    let Ok(Reply::Started { session, .. }) = call(&h.home, start(true)) else {
         panic!("the owner's start anyway was held");
     };
     h.request(Request::Close { id: session.id });
@@ -2477,7 +2477,7 @@ fn resuming_a_saved_session_is_not_held() {
             },
         },
     );
-    let Ok(Reply::Started { session }) = reply else {
+    let Ok(Reply::Started { session, .. }) = reply else {
         panic!("a resume was held: {reply:?}");
     };
     h.request(Request::Close { id: session.id });
@@ -2487,7 +2487,7 @@ fn resuming_a_saved_session_is_not_held() {
 #[test]
 fn a_core_restart_under_memory_pressure_brings_every_session_back() {
     let mut h = under_pressure("1");
-    let Ok(Reply::Started { session }) = start_codex(&h) else {
+    let Ok(Reply::Started { session, .. }) = start_codex(&h) else {
         panic!("no seat");
     };
     let _ = call(&h.home, Request::Exit);
@@ -2597,7 +2597,7 @@ fn a_worktree_session_resumes_in_its_own_folder() {
             resume,
         },
     }) {
-        Reply::Started { session } => session,
+        Reply::Started { session, .. } => session,
         _ => panic!(),
     };
     let first = start(&h, true, None);
@@ -2706,7 +2706,7 @@ fn scrollback_survives_a_core_restart_and_seeds_the_resumed_session() {
             resume,
         },
     }) {
-        Reply::Started { session } => session,
+        Reply::Started { session, .. } => session,
         _ => panic!(),
     };
     let first = start(&h, None);
@@ -2920,7 +2920,7 @@ fn close_deletes_agent_scrollback() {
             resume: None,
         },
     }) {
-        Reply::Started { session } => session,
+        Reply::Started { session, .. } => session,
         _ => panic!(),
     };
     h.wait_text(&s.id, "READY");
@@ -2980,7 +2980,7 @@ fn a_run_that_exited_in_this_core_seeds_its_resume() {
             resume,
         },
     }) {
-        Reply::Started { session } => session,
+        Reply::Started { session, .. } => session,
         _ => panic!(),
     };
     let first = start(vec!["--fixture-exit".into()], None);
@@ -3505,7 +3505,7 @@ fn agent_start_env_reaches_the_agent_and_refused_keys_start_nothing() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let Reply::Started { session } = serde_json::from_slice(&out.stdout).unwrap() else {
+    let Reply::Started { session, .. } = serde_json::from_slice(&out.stdout).unwrap() else {
         panic!("not started");
     };
     h.wait_text(&session.id, "TASK:five=5 EMPTY:.");

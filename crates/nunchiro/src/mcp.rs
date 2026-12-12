@@ -70,8 +70,8 @@ fn agent_start() -> Tool {
                     "kind": {"type": "string", "enum": ["claude", "codex", "shell"]},
                     "agent": {"type": "string", "description": "acp:<name>, an approved ACP agent (in place of kind)"},
                     "worktree": {"type": "boolean"},
-                    "machine": {"type": "string", "description": "target machine alias, \"local\", or \"auto\" (\"auto\" replies \"not available yet\" until automatic placement ships)"},
-                    "needs": {"type": "array", "items": {"type": "string"}, "description": "capabilities the target machine must provide (non-empty replies \"not available yet\" until automatic placement ships)"},
+                    "machine": {"type": "string", "description": "target machine alias, \"local\", or \"auto\" (opt-in balanced placement)"},
+                    "needs": {"type": "array", "items": {"type": "string"}, "description": "capabilities the target machine must provide (e.g. \"os:macos\", \"label:gpu\")"},
                     "model": {"type": "string"},
                     "effort": {"type": "string"},
                     "env": {"type": "object", "additionalProperties": {"type": "string"}},
@@ -423,12 +423,46 @@ fn item_tools() -> Vec<Tool> {
 }
 
 fn machine_tools() -> Vec<Tool> {
-    vec![Tool {
-        name: "machines_list",
-        description: "List This Mac and linked machines with cached health, capacity, and role notes (nunchiro machine list --json).",
-        schema: || schema(&[], json!({})),
-        build: |_| Ok(vec!["machine".into(), "list".into(), "--json".into()]),
-    }]
+    vec![
+        Tool {
+            name: "machines_list",
+            description: "List This Mac and linked machines with cached health, capacity, and role notes (nunchiro machine list --json).",
+            schema: || schema(&[], json!({})),
+            build: |_| Ok(vec!["machine".into(), "list".into(), "--json".into()]),
+        },
+        Tool {
+            name: "place_explain",
+            description: "Read-only dry run of placement (nunchiro place explain --json). Starts nothing; returns the decision and every candidate with its reasons.",
+            schema: || {
+                schema(
+                    &["project"],
+                    json!({
+                        "project": {"type": "string", "description": "project folder"},
+                        "machine": {"type": "string", "description": "optional target machine alias, \"local\", or \"auto\""},
+                        "needs": {"type": "array", "items": {"type": "string"}, "description": "capabilities the machine must provide"},
+                        "mode": {"type": "string", "enum": ["manual", "accept-edits", "auto", "full-access"]},
+                        "continues": {"type": "string", "description": "optional session id whose durable route should be followed"}
+                    }),
+                )
+            },
+            build: |v| {
+                let mut a = vec![
+                    "place".into(),
+                    "explain".into(),
+                    "--project".into(),
+                    text(v, "project")?,
+                ];
+                opt(v, "machine", "--machine", &mut a);
+                for need in strings(v, "needs") {
+                    a.extend(["--needs".into(), need]);
+                }
+                opt(v, "mode", "--mode", &mut a);
+                opt(v, "continues", "--continues", &mut a);
+                a.push("--json".into());
+                Ok(a)
+            },
+        },
+    ]
 }
 
 fn all_tools() -> Vec<Tool> {

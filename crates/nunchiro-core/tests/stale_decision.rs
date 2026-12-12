@@ -61,7 +61,7 @@ fn serve(home: &Path) -> home::ServeGuard {
     )
 }
 fn start(home: &Path, kind: AgentKind) -> Session {
-    let Reply::Started { session } = call(
+    let Reply::Started { session, .. } = call(
         home,
         Request::Start {
             receipt: None,

@@ -330,7 +330,7 @@ fn board_queue_resolve_refuses_a_session_token() {
     core.config(&["roadmap"]);
     core.cards("roadmap", json!([flagged("a", 1, "Owner only?")]));
     core.within_1s("raised", |d| d.len() == 1);
-    let Reply::Started { session } = core
+    let Reply::Started { session, .. } = core
         .call(Request::Start {
             receipt: None,
             env: Default::default(),

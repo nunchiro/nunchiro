@@ -47,6 +47,7 @@ mod mac; // the Mac's line for heavy work
 pub(crate) mod machine_links;
 mod machines;
 pub(crate) mod memory;
+pub(crate) mod placement;
 use send::retire_send;
 mod model_mode;
 mod observe;
@@ -553,18 +554,17 @@ impl Sessions {
             self.refresh()?;
             self.observe()?;
         }
+        type Req = Request;
         match request {
             r @ (Request::AddMachine { .. } | Request::MachineSet { .. } | Request::MachineMetaSet { .. } | Request::Links) => self.machine_request(r),
             Request::MachineList => crate::machines::list_cached(self, None),
             Request::ForgetMachine { .. } => Err("machine removal requires unlocked owner dispatch".into()),
             Request::MachineDetails { .. } | Request::MachineAliases | Request::MachineProbe { .. } | Request::MachineShare | Request::MachineTrust { .. } => Err("machine discovery requires unlocked owner dispatch".into()),
-            Request::RemoteService { .. } | Request::Remote { .. } | Request::Forwarded { .. } | Request::MachineStatus { .. } | Request::Health | Request::FolderProbe { .. } | Request::MachinePolicy { .. } => Err("transport requires owner dispatch".into()),
+            Request::RemoteService { .. } | Request::Remote { .. } | Request::Forwarded { .. } | Request::MachineStatus { .. } | Request::Health | Request::FolderProbe { .. } | Request::MachinePolicy { .. } | Req::PlaceExplain { .. } | Req::PlaceStart { .. } => Err("transport requires owner dispatch".into()),
             // v1a-13: answered by the socket server after its owner peer check.
             Request::WindowAuth => Err("window auth requires owner dispatch".into()),
             // V2.5-20: only the owner socket serves these (`browser::serve`); the window drives its view directly.
-            Request::Browser { .. } | Request::BrowserNext | Request::BrowserDone { .. } => {
-                Err("browser verbs run only on the owner socket".into())
-            }
+            Request::Browser { .. } | Request::BrowserNext | Request::BrowserDone { .. } => Err("browser verbs run only on the owner socket".into()),
             Request::BrowserTaken { .. } | Request::StepShot { .. } => Err("served before dispatch".into()),
             Request::ChatPage { .. } => Err("chat requires unlocked transport dispatch".into()), // v1b-02
             Request::HandoffPreview { .. } | Request::HandoffSend { .. } => {

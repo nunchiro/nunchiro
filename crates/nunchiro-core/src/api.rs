@@ -560,6 +560,31 @@ pub enum Request {
     MachinePolicy {
         action: crate::machines::policy::Action,
     },
+    /// Read-only placement dry run (`nunchiro place explain`, MCP `place_explain`). Starts nothing.
+    PlaceExplain {
+        project: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        machine: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        needs: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mode: Option<crate::machines::place::PermissionMode>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<AgentKind>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        continues: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        class: Option<crate::machines::place::SeatClass>,
+    },
+    /// Opt-in placement wrapper for a start carrying `--machine <m|auto|local>` and `--needs`.
+    /// Unwrapped on the Home core; never sent over SSH to a peer.
+    PlaceStart {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        machine: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        needs: Vec<String>,
+        start: Box<Request>,
+    },
     /// Read-only bounded folder discovery on the destination core by normalized origin URL.
     FolderProbe {
         repos: Vec<String>,

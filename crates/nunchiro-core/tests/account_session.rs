@@ -142,7 +142,7 @@ impl Core {
     }
     fn started(&self, kind: AgentKind, account: Option<&str>) -> Session {
         match self.start(kind, account, None, &[]) {
-            Ok(Reply::Started { session }) => session,
+            Ok(Reply::Started { session, .. }) => session,
             other => panic!("{other:?}"),
         }
     }
@@ -445,7 +445,7 @@ fn account_session_env() {
             "env > \"$NUNCHIRO_HOME/env-$NUNCHIRO_SESSION\"; exec cat",
         ],
     ) {
-        Ok(Reply::Started { session }) => session,
+        Ok(Reply::Started { session, .. }) => session,
         other => panic!("{other:?}"),
     };
     assert_eq!(shell.config_dir, None);
@@ -470,7 +470,7 @@ fn account_session_env() {
         "{missing:?}"
     );
     let resumed = match core.start(AgentKind::Claude, None, conversation.clone(), &[]) {
-        Ok(Reply::Started { session }) => session,
+        Ok(Reply::Started { session, .. }) => session,
         other => panic!("{other:?}"),
     };
     assert_eq!(resumed.config_dir.as_ref(), Some(&claude_work));
@@ -493,7 +493,7 @@ fn account_session_env() {
     std::fs::create_dir_all(record.parent().unwrap()).unwrap();
     std::fs::write(&record, "{\"type\":\"user\"}\n").unwrap();
     let moved = match core.start(AgentKind::Claude, Some("other"), conversation.clone(), &[]) {
-        Ok(Reply::Started { session }) => session,
+        Ok(Reply::Started { session, .. }) => session,
         other => panic!("{other:?}"),
     };
     assert_eq!(moved.account.as_deref(), Some("other"));
@@ -521,7 +521,7 @@ fn account_session_env() {
     );
     std::fs::create_dir_all(core.home.join("u/.claude")).unwrap();
     let own_again = match core.start(AgentKind::Claude, Some(""), conversation, &[]) {
-        Ok(Reply::Started { session }) => session,
+        Ok(Reply::Started { session, .. }) => session,
         other => panic!("{other:?}"),
     };
     assert_eq!(own_again.config_dir, None);
@@ -652,7 +652,7 @@ fn account_kept_across_codex_model_switch() {
             },
         },
     ) {
-        Ok(Reply::Started { session }) => session,
+        Ok(Reply::Started { session, .. }) => session,
         other => panic!("{other:?}"),
     };
     let screen = |id: &str| match call(
@@ -702,7 +702,7 @@ fn account_kept_across_codex_model_switch() {
             ultracode: None,
         },
     ) {
-        Ok(Reply::Started { session }) => session,
+        Ok(Reply::Started { session, .. }) => session,
         other => panic!("{other:?}"),
     };
     assert_ne!(switched.id, old.id);
@@ -942,6 +942,7 @@ fn remote_caller_never_inherits_a_local_account() {
                     project: core.project.clone(),
                     permission_answers: false,
                     after_reading: None,
+                    access: None,
                 },
                 request: Box::new(Request::Start {
                     receipt: None,
@@ -970,7 +971,7 @@ fn remote_caller_never_inherits_a_local_account() {
     );
     assert_eq!(new_sessions(&core, &before).len(), 0);
     let child = match forward(None) {
-        Ok(Reply::Started { session }) => session,
+        Ok(Reply::Started { session, .. }) => session,
         other => panic!("{other:?}"),
     };
     assert_eq!((child.account, child.config_dir), (None, None));
@@ -1247,6 +1248,7 @@ fn remote_mark_is_per_request() {
                 project: core.project.clone(),
                 permission_answers: false,
                 after_reading: None,
+                access: None,
             },
             request: Box::new(Request::Start {
                 receipt: None,
@@ -1267,7 +1269,7 @@ fn remote_mark_is_per_request() {
         },
     );
     let remote = match forwarded {
-        Ok(Reply::Started { session }) => session,
+        Ok(Reply::Started { session, .. }) => session,
         other => panic!("{other:?}"),
     };
     assert_eq!((remote.account, remote.config_dir), (None, None));

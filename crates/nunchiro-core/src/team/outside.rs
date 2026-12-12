@@ -33,7 +33,7 @@ pub fn outside_of_argv(argv: &[String], home_lock: bool) -> Option<Source> {
     }
     let total: usize = argv.iter().map(String::len).sum::<usize>() + argv.len().saturating_sub(1);
     if total > MAX_SHELL_SCAN_BYTES {
-        return argv.iter().filter_map(|a| whole_text_outside(a)).max();
+        return whole_text_outside(&argv.join(" "));
     }
     let raw = argv.join(" ");
     segment_outside(argv, 0, !home_lock, &raw)
@@ -210,18 +210,25 @@ fn whole_text_words_outside(text: &str) -> Option<Source> {
         .filter(|w| !w.is_empty())
         .map(|w| w.rsplit('/').next().unwrap_or(w).to_ascii_lowercase())
         .collect();
-    let fetches = words.iter().enumerate().any(|(i, w)| {
-        matches!(w.as_str(), "curl" | "wget" | "gh")
-            || (w == "nunchiro" && words[i + 1..].iter().any(|next| next == "browser"))
-            || (w == "git"
-                && words[i + 1..].iter().any(|next| {
-                    matches!(
-                        next.as_str(),
-                        "clone" | "pull" | "fetch" | "ls-remote" | "submodule"
-                    )
-                }))
-    });
-    fetches.then_some(Source::Web)
+    let (mut seen_browser, mut seen_git_fetch) = (false, false);
+    for w in words.iter().rev() {
+        if matches!(w.as_str(), "curl" | "wget" | "gh")
+            || (w == "nunchiro" && seen_browser)
+            || (w == "git" && seen_git_fetch)
+        {
+            return Some(Source::Web);
+        }
+        if w == "browser" {
+            seen_browser = true;
+        }
+        if matches!(
+            w.as_str(),
+            "clone" | "pull" | "fetch" | "ls-remote" | "submodule"
+        ) {
+            seen_git_fetch = true;
+        }
+    }
+    None
 }
 
 /// Whole-text fallback scan used whenever shell tokenization fails or a dynamic wrapper (`xargs`, `eval`,
@@ -650,33 +657,50 @@ fn unknown_program_outside(rest: &[String], depth: usize, raw_command: &str) -> 
         .iter()
         .map(|w| w.rsplit('/').next().unwrap_or(w).to_ascii_lowercase())
         .collect();
-    let risky = bases.iter().enumerate().any(|(i, w)| {
-        matches!(w.as_str(), "curl" | "wget" | "gh")
-            || (w == "git"
-                && bases[i + 1..].iter().any(|next| {
-                    matches!(
-                        next.as_str(),
-                        "clone" | "pull" | "fetch" | "ls-remote" | "submodule"
-                    )
-                }))
-    });
-    let mut found = risky.then_some(Source::Web);
-    if found == Some(Source::Web) {
-        return found;
+    let mut seen_git_fetch = false;
+    for w in bases.iter().rev() {
+        if matches!(w.as_str(), "curl" | "wget" | "gh") || (w == "git" && seen_git_fetch) {
+            return Some(Source::Web);
+        }
+        if matches!(
+            w.as_str(),
+            "clone" | "pull" | "fetch" | "ls-remote" | "submodule"
+        ) {
+            seen_git_fetch = true;
+        }
     }
+    let mut found = None;
     let mut heads = bases
         .iter()
         .enumerate()
-        .filter(|(j, base)| *j + 1 < rest.len() && is_nested_exec_head(base))
-        .map(|(j, _)| j);
-    if let Some(first) = heads.next() {
-        let has_more = heads.next().is_some();
-        let nested = if depth >= MAX_SHELL_DEPTH {
-            whole_text_outside(raw_command)
-        } else {
-            segment_outside(&rest[first..], depth + 1, false, raw_command)
+        .filter(|(j, base)| *j + 1 < rest.len() && is_nested_exec_head(base));
+    if let Some((first, _)) = heads.next() {
+        let mut has_more = false;
+        let mut later_shell = None;
+        for (j, base) in heads {
+            has_more = true;
+            if later_shell.is_none()
+                && matches!(
+                    base.as_str(),
+                    "bash" | "sh" | "zsh" | "dash" | "ksh" | "eval"
+                )
+            {
+                later_shell = Some(j);
+            }
+        }
+        let recurse = |idx: usize| {
+            if depth >= MAX_SHELL_DEPTH {
+                whole_text_outside(raw_command)
+            } else {
+                segment_outside(&rest[idx..], depth + 1, false, raw_command)
+            }
         };
-        found = found.max(nested);
+        found = found.max(recurse(first));
+        if found != Some(Source::Web)
+            && let Some(shell_idx) = later_shell
+        {
+            found = found.max(recurse(shell_idx));
+        }
         if found != Some(Source::Web) && has_more {
             found = found.max(whole_text_outside(raw_command));
         }

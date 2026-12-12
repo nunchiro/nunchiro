@@ -180,7 +180,7 @@ ProjectLocate | owner=any agent=deny token=never home_lock=deny browser=deny pee
 QueueConnect | owner=any agent=deny token=never home_lock=deny browser=deny peer=writable_only route=forwardable lock=locked nested=none filter=none idle_read=true holds_active=false
 QuitSettings | owner=any agent=deny token=never home_lock=deny browser=deny peer=writable_only route=forwardable lock=locked nested=none filter=none idle_read=false holds_active=true
 Read | owner=any agent=allow token=read home_lock=allow_check browser=watch peer=read_only route=forwardable lock=locked nested=none filter=none idle_read=false holds_active=false
-Remote | owner=any agent=deny token=never home_lock=deny browser=deny peer=writable_only route=envelope lock=pre_lock nested=remote_inner filter=none idle_read=false holds_active=false
+Remote | owner=any agent=allow_check token=never home_lock=deny browser=deny peer=writable_only route=envelope lock=pre_lock nested=remote_inner filter=none idle_read=false holds_active=false
 RemoteService | owner=relay_only agent=deny token=never home_lock=deny browser=deny peer=writable_only route=relay_only lock=pre_lock nested=none filter=none idle_read=false holds_active=true
 Resize | owner=any agent=allow token=full home_lock=deny browser=deny peer=writable_only route=forwardable lock=locked nested=none filter=none idle_read=false holds_active=true
 Role | owner=any agent=allow_check token=never home_lock=allow browser=deny peer=local_only route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
@@ -260,6 +260,7 @@ FilesList[root=data] | owner=any agent=deny token=never home_lock=deny browser=d
 FilesSearch[root=data] | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
 Forwarded[Browser] | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only route=envelope lock=pre_lock nested=forwarded_inner filter=none idle_read=false holds_active=true
 Forwarded[Start] | owner=any agent=deny token=never home_lock=deny browser=deny peer=writable_only route=envelope lock=pre_lock nested=forwarded_inner filter=none idle_read=false holds_active=true
+Forwarded[TokenCreate] | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only route=envelope lock=pre_lock nested=forwarded_inner filter=none idle_read=false holds_active=true
 MachinePolicy[Propose] | owner=session_only agent=allow_check token=never home_lock=deny browser=deny peer=local_only route=local_only lock=pre_lock nested=none filter=none idle_read=false holds_active=true
 PermissionAnswers[on=true] | owner=any agent=ask_owner token=never home_lock=deny browser=deny peer=writable_only route=forwardable lock=locked nested=none filter=none idle_read=false holds_active=true
 QuitSettings[asks_leads_any] | owner=any agent=ask_owner token=never home_lock=deny browser=deny peer=writable_only route=forwardable lock=locked nested=none filter=none idle_read=false holds_active=true

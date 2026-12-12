@@ -33,6 +33,8 @@ use listen::{exit_on_signal, flock_failure, serve_locked};
 pub use listen::{serve, serve_recording};
 mod peer;
 mod remote;
+#[cfg(test)]
+pub(crate) use remote::check_session_remote_caller;
 use remote::inside_token;
 pub(crate) use remote::{remote_from_owner, token_equal};
 mod reply;

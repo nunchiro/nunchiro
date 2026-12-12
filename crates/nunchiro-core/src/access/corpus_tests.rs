@@ -1657,6 +1657,17 @@ pub(super) fn dynamic_corpus() -> Vec<(&'static str, Request)> {
             },
         ),
         (
+            "Forwarded[TokenCreate]",
+            Request::Forwarded {
+                caller: sample_remote_caller(),
+                request: Box::new(Request::TokenCreate {
+                    scope: crate::tokens::Scope::Read,
+                    project: None,
+                    expires_in_ms: None,
+                }),
+            },
+        ),
+        (
             "MachinePolicy[Propose]",
             Request::MachinePolicy {
                 action: crate::machines::policy::Action::Propose {
@@ -1807,20 +1818,12 @@ fn corpus_covers_every_request_variant_exhaustively_and_round_trips_json() {
         assert_eq!(variant_name(&back), actual_name);
     }
 
-    // Compiler-checked exhaustive proof: every Request variant maps to a unique index
-    // and must be present in `seen` (adding a Request variant without updating this test
-    // and `canonical_corpus` is a compile error!).
-    let mut expected_count = 0usize;
-    let check_seen = |r: &Request, count: &mut usize| {
-        let name = variant_name(r);
-        assert!(seen.contains(name), "missing variant {name} in corpus");
-        *count += 1;
-    };
-    for (_, req) in &corpus {
-        check_seen(req, &mut expected_count);
-    }
-    // Cross-check against the generated JSON Schema `Request.oneOf` count so no variant
-    // can silently slip out of both `canonical_corpus` and the schema.
+    // Soundness proof of full Request coverage:
+    // 1. `access_row` and `variant_name` match every `Request` variant exhaustively with no `_`
+    //    wildcard arm, so adding a variant fails to compile until classified.
+    // 2. The loop above verifies every `canonical_corpus` entry maps to a unique `variant_name`.
+    // 3. `seen.len()` must match both the generated JSON Schema `Request.oneOf` count and the
+    //    pinned 241 variant count so no variant can silently slip out of corpus and schema.
     let schema: serde_json::Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../docs/api/nunchiro-api.schema.json"
@@ -1836,7 +1839,7 @@ fn corpus_covers_every_request_variant_exhaustively_and_round_trips_json() {
         "corpus variant count ({}) must equal schema Request.oneOf count ({schema_variants})",
         seen.len()
     );
-    assert_eq!(expected_count, 241, "expected 241 Request variants at SP2c");
+    assert_eq!(seen.len(), 241, "expected 241 Request variants at SP2c");
 
     // Verify dynamic sub-cases are sorted and round-trip cleanly too.
     let mut prev_dyn: Option<&str> = None;

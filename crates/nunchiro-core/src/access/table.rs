@@ -1060,7 +1060,7 @@ const ENV_PLACE_START: AccessRow = row(
 );
 const ENV_REMOTE: AccessRow = row(
     Ow::Any,
-    Ag::Deny,
+    Ag::AllowWithCheck,
     Tk::Never,
     Hl::Deny,
     Br::Deny,
@@ -1185,19 +1185,7 @@ fn row_file_write(root: &str, path: &str) -> AccessRow {
 }
 
 fn row_forwarded(inner: &Request) -> AccessRow {
-    let peer = if matches!(
-        inner,
-        Request::Browser { .. }
-            | Request::BrowserNext
-            | Request::BrowserDone { .. }
-            | Request::BrowserTaken { .. }
-    ) {
-        Pr::LocalOnly
-    } else if access_row(inner).peer_machine == Pr::ReadOnly {
-        Pr::ReadOnly
-    } else {
-        Pr::WritableOnly
-    };
+    let peer = access_row(inner).peer_machine;
     row(
         Ow::Any,
         Ag::Deny,
@@ -1215,8 +1203,9 @@ fn row_forwarded(inner: &Request) -> AccessRow {
 }
 
 fn row_machine_policy(action: &crate::machines::policy::Action) -> AccessRow {
+    use crate::machines::policy::Action;
     match action {
-        crate::machines::policy::Action::Propose { .. } => row(
+        Action::Propose { .. } => row(
             Ow::SessionOnly,
             Ag::AllowWithCheck,
             Tk::Never,
@@ -1230,7 +1219,11 @@ fn row_machine_policy(action: &crate::machines::policy::Action) -> AccessRow {
             false,
             true,
         ),
-        _ => OWNER_LOCAL_PRELOCK,
+        Action::Set { .. }
+        | Action::When { .. }
+        | Action::Link { .. }
+        | Action::Unlink { .. }
+        | Action::FolderSet { .. } => OWNER_LOCAL_PRELOCK,
     }
 }
 
@@ -1301,6 +1294,7 @@ fn row_worktree(operation: &str) -> AccessRow {
     let token = match operation {
         "list" => Tk::Read,
         "open" => Tk::Never,
+        // `operation` is an open `String`; matches legacy `!tokens::never` + `check_token_reach`.
         _ => Tk::Full,
     };
     row(

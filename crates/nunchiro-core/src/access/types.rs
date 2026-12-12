@@ -94,6 +94,12 @@ impl TokenAccess {
 }
 
 /// Home-locked seat access (`sessions/agent_calls.rs::check_locked`).
+///
+/// Caller columns combine with **logical AND**: a Home-locked seat is a session caller first, so
+/// a request is permitted only when it passes BOTH `agent_session` (plus any transport/handler
+/// gate) AND `home_locked`. For example, `RoomRead` and `RoomPin` are listed in
+/// `check_locked::OPS` (`home_locked: Allow`), yet remain refused to Home-locked seats because
+/// `agent_session` is `DenyAtTransport` and `sessions::room` refuses non-owner callers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum HomeLockedAccess {
     /// Allowed for a Home-locked seat (listed in `check_locked::OPS`).
@@ -288,6 +294,12 @@ impl ResponseFilter {
 }
 
 /// Complete static authority and routing row for one `Request`.
+///
+/// Caller columns combine with **logical AND** whenever multiple caller dimensions apply to one
+/// caller:
+/// - A Home-locked seat must pass both `agent_session` (including any transport/handler gate for
+///   `DenyAtTransport`) and `home_locked`.
+/// - An outside token must pass both `token_session` and `agent_session`.
 ///
 /// Intentionally does NOT implement `Default` (ADR 0002): every new variant must specify
 /// every column explicitly (or start from `HUMAN_ONLY`).

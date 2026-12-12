@@ -1,14 +1,15 @@
-//! Real-transport differential tests (verdict-fable G5):
+//! Real-transport differential tests:
 //! exercises live Unix socket (`server::serve`) and paired browser WebSocket gate
 //! (`http::browser::Role::check`) for:
-//! - all 10 `DenyAtTransport` variants refused to outside tokens on the real socket,
+//! - all 10 `DenyAtTransport` variants refused to both a real local session caller and a `Full`
+//!   outside token on the live Unix socket,
 //! - token revocation turning previously allowed requests into `"unauthorized"`,
 //! - nested envelopes (`Admit`, `MachineStart`, `MachineSettings`, `StartAnyway`, `StartOrWait`),
 //! - paired browser `Watch` / `Answer` (agent vs owner card) / `Reply` (plain, lone ESC, Shift+Tab)
 //!   / `BotFaceGet` / `SessionContext`.
 
 use super::corpus_tests::sample_start_req;
-use super::oracle_tests::TempHome;
+use super::oracle_tests::{FakeSessionHolder, SeededSessionSpec, TempHome};
 use super::*;
 use crate::api::{AgentKind, Reply, Request};
 use crate::sessions::Sessions;
@@ -29,9 +30,96 @@ fn wait_for_socket(home: &Path) {
     panic!("core socket did not become ready at {}", home.display());
 }
 
+fn deny_at_transport_cases(home: &Path) -> Vec<(&'static str, Request, &'static str)> {
+    vec![
+        ("BrowserNext", Request::BrowserNext, "operation not granted"),
+        (
+            "BrowserDone",
+            Request::BrowserDone {
+                id: 1,
+                result: Ok(serde_json::json!({})),
+            },
+            "operation not granted",
+        ),
+        (
+            "LibsResolve",
+            Request::LibsResolve {
+                urls: vec![],
+                requester: String::new(),
+            },
+            "operation not granted",
+        ),
+        (
+            "LibsEntry",
+            Request::LibsEntry {
+                sha384: "abc".into(),
+            },
+            "operation not granted",
+        ),
+        (
+            "StartAnyway",
+            Request::StartAnyway {
+                start: Box::new(sample_start_req(AgentKind::Claude)),
+            },
+            "Only you can start a session anyway; a session cannot",
+        ),
+        (
+            "Trigger",
+            Request::Trigger {
+                action: crate::schedule::triggers::Action::List,
+            },
+            "operation not granted",
+        ),
+        (
+            "FolderOffer",
+            Request::FolderOffer {
+                id: "s1".into(),
+                text: "check /tmp".into(),
+            },
+            "folder access is given and removed in the Nunchiro window only",
+        ),
+        (
+            "FolderRemove",
+            Request::FolderRemove {
+                id: "s1".into(),
+                folder: home.to_path_buf(),
+            },
+            "folder access is given and removed in the Nunchiro window only",
+        ),
+        (
+            "RoomRead",
+            Request::RoomRead {
+                project: Some(home.to_path_buf()),
+                since: None,
+                log: None,
+            },
+            "the whole room is the owner's to read",
+        ),
+        (
+            "RoomPin",
+            Request::RoomPin {
+                project: Some(home.to_path_buf()),
+                message: "m1".into(),
+                pinned: true,
+            },
+            "the whole room is the owner's to read",
+        ),
+    ]
+}
+
 #[test]
 fn real_socket_enforces_deny_at_transport_revocation_and_nested_envelopes() {
-    let home = TempHome::new("socket-diff");
+    let home = TempHome::new("sock");
+    let session_secret = "local-session-secret";
+    let _holder = FakeSessionHolder::seed(
+        &home.path,
+        &[SeededSessionSpec {
+            id: "local-sess-1",
+            token: session_secret,
+            project: &home.path,
+            home_lock: false,
+        }],
+    );
     let serve_home = home.path.clone();
     let handle = std::thread::spawn(move || {
         let _ = crate::server::serve(&serve_home);
@@ -43,89 +131,37 @@ fn real_socket_enforces_deny_at_transport_revocation_and_nested_envelopes() {
     let (full_tok, full_secret) =
         crate::tokens::create(&home.path, Scope::Full, None, None).unwrap();
 
-    // 1. Read token succeeds on `List` (Read) and is refused on `TokenList` (Never).
+    // 1. Read token and real local session token both authenticate and succeed on `List`;
+    // `TokenList` (Never) is refused.
     assert!(matches!(
         crate::server::call_with_token(&home.path, &read_secret, Request::List),
         Ok(Reply::Snapshot { .. })
     ));
+    assert!(matches!(
+        crate::server::call_with_token(&home.path, session_secret, Request::List),
+        Ok(Reply::Snapshot { .. })
+    ));
     assert!(crate::server::call_with_token(&home.path, &read_secret, Request::TokenList).is_err());
 
-    // 2. All 10 `DenyAtTransport` variants are refused for a `Full` token over the real socket.
-    let deny_at_transport = [
-        ("BrowserNext", Request::BrowserNext),
-        (
-            "BrowserDone",
-            Request::BrowserDone {
-                id: 1,
-                result: Ok(serde_json::json!({})),
-            },
-        ),
-        (
-            "LibsResolve",
-            Request::LibsResolve {
-                urls: vec![],
-                requester: String::new(),
-            },
-        ),
-        (
-            "LibsEntry",
-            Request::LibsEntry {
-                sha384: "abc".into(),
-            },
-        ),
-        (
-            "StartAnyway",
-            Request::StartAnyway {
-                start: Box::new(sample_start_req(AgentKind::Claude)),
-            },
-        ),
-        (
-            "Trigger",
-            Request::Trigger {
-                action: crate::schedule::triggers::Action::List,
-            },
-        ),
-        (
-            "FolderOffer",
-            Request::FolderOffer {
-                id: "s1".into(),
-                text: "check /tmp".into(),
-            },
-        ),
-        (
-            "FolderRemove",
-            Request::FolderRemove {
-                id: "s1".into(),
-                folder: home.path.clone(),
-            },
-        ),
-        (
-            "RoomRead",
-            Request::RoomRead {
-                project: None,
-                since: None,
-                log: None,
-            },
-        ),
-        (
-            "RoomPin",
-            Request::RoomPin {
-                project: None,
-                message: "m1".into(),
-                pinned: true,
-            },
-        ),
-    ];
-    for (label, req) in deny_at_transport {
+    // 2. All 10 `DenyAtTransport` variants are refused over the live Unix socket for BOTH
+    // a real local session caller token (proving transport/handler refusal, not `tokens::never`)
+    // and a `Full` outside token.
+    for (label, req, expected_session_err) in deny_at_transport_cases(&home.path) {
         assert_eq!(
             access_row(&req).agent_session,
             AgentAccess::DenyAtTransport,
             "expected DenyAtTransport on {label}"
         );
-        let res = crate::server::call_with_token(&home.path, &full_secret, req);
+        let session_res = crate::server::call_with_token(&home.path, session_secret, req.clone());
+        assert_eq!(
+            session_res.err().as_deref(),
+            Some(expected_session_err),
+            "real socket must refuse DenyAtTransport variant {label} for real local session caller with exact transport/handler error"
+        );
+        let tok_res = crate::server::call_with_token(&home.path, &full_secret, req);
         assert!(
-            res.is_err(),
-            "real socket must refuse DenyAtTransport variant {label} for Full token, got {res:?}"
+            tok_res.is_err(),
+            "real socket must refuse DenyAtTransport variant {label} for Full token, got {tok_res:?}"
         );
     }
 

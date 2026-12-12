@@ -41,5 +41,6 @@
   "operation not granted to a token": "guard: refuses outside tokens and token-origin sessions on session-only machines propose",
   "a scheduled run cannot propose machine policy changes": "guard: refuses unattended scheduled runs on session-only machines propose",
   "only a project lead session may propose machine policy changes": "guard: refuses non-lead worker sessions on session-only machines propose",
-  "fleet-wide runs_on cannot be proposed from a machine proposal; ask the owner to change it directly": "cli: refuses fleet.runs_on inside per-machine session proposals"
+  "fleet-wide runs_on cannot be proposed from a machine proposal; ask the owner to change it directly": "cli: refuses fleet.runs_on inside per-machine session proposals",
+  "policy proposal summary exceeds {} characters; split into smaller proposals": "cli: validated on session-only machines propose; window never sends propose"
 }

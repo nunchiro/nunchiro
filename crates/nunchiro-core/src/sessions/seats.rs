@@ -122,7 +122,8 @@ impl Sessions {
         if entry.meta.kind != AgentKind::Claude {
             return false;
         }
-        entry.meta.parent.is_some()
+        !super::settings::allow_full_access(&self.settings, &self.home)
+            || entry.meta.parent.is_some()
             || entry.meta.no_mcp
             || self.launched_read_only(id)
             || crate::ledger::Ledger::open(&self.home).seats_read_only(&[id.to_string()])

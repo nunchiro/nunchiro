@@ -134,7 +134,15 @@ function AssistantsPage({ core, t, reveal, closeSettings }: Pick<PageContext, 'c
           }
           control={
             <fieldset disabled={!claude} style={{ border: 0, margin: 0, padding: 0 }}>
-              <Seg name="home-chief-mode" setting="homeChief" label={t('assistants.mode')} value={value} options={options} onChange={(v) => void setMode(v === 'ask' ? null : v)} />
+              <Seg
+                name="home-chief-mode"
+                setting="homeChief"
+                label={t('assistants.mode')}
+                value={value}
+                options={options}
+                disabledOptions={!allowFull ? new Set<Mode>(['full-access', 'full-access-shell']) : undefined}
+                onChange={(v) => void setMode(v === 'ask' ? null : v)}
+              />
             </fieldset>
           }
         />

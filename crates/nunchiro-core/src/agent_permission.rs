@@ -107,12 +107,7 @@ pub(crate) fn agent_key(kind: AgentKind) -> Option<&'static str> {
 }
 
 fn valid_acp_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 64
-        && !matches!(name, "claude" | "codex" | "shell" | "acp")
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+    crate::approval::valid_name(name) && !matches!(name, "claude" | "codex" | "shell" | "acp")
 }
 
 /// Resolves the `agents.permission` map key for Claude, Codex, generic ACP (`"acp"`),
@@ -151,7 +146,13 @@ pub(crate) fn stored_choice(stored: Option<&Value>, agent: &str) -> PermissionCh
     }
 }
 
-/// Stored startup permission for an ACP agent: checks `acp:<name>`, then `<name>`, then generic `acp`,
+/// Whether `agents.permission` has an explicit entry stored for `agent` (distinguishing explicit
+/// `"full-access"` from the absent default when `Allow Full access` is turned off).
+pub(crate) fn has_stored_choice(stored: Option<&Value>, agent: &str) -> bool {
+    matches!(stored, Some(Value::Object(map)) if map.contains_key(agent))
+}
+
+/// Stored startup permission for an ACP agent: checks `acp:<name>`, then generic `acp`,
 /// defaulting to `Own` (never widening unconfigured ACP agents).
 pub(crate) fn stored_acp_choice(stored: Option<&Value>, acp_agent: &str) -> PermissionChoice {
     let Some(Value::Object(map)) = stored else {
@@ -159,7 +160,6 @@ pub(crate) fn stored_acp_choice(stored: Option<&Value>, acp_agent: &str) -> Perm
     };
     let prefixed = format!("acp:{acp_agent}");
     map.get(&prefixed)
-        .or_else(|| map.get(acp_agent))
         .or_else(|| map.get("acp"))
         .map_or(PermissionChoice::Own, PermissionChoice::deserialize_or_own)
 }
@@ -181,15 +181,19 @@ pub(crate) fn stored_acp_agents(
 
 /// Startup CLI arguments an ACP agent receives for its stored permission choice.
 /// Leaves existing explicit `--mode` / `--dangerously-skip-permissions` flags untouched;
-/// `Auto` uses Nunchiro's `permission_answers` auto-allow rather than a bypass flag.
-pub(crate) fn acp_launch_args(choice: PermissionChoice, existing: &[String]) -> Vec<String> {
+/// never injects `--mode accept-edits` (which `acp` subcommands reject); only emits
+/// `--dangerously-skip-permissions` when `supports_skip` is true (Antigravity 1.5+).
+pub(crate) fn acp_launch_args(
+    choice: PermissionChoice,
+    existing: &[String],
+    supports_skip: bool,
+) -> Vec<String> {
     if names(existing, "--mode") || names(existing, START_IN_SKIP) {
         return vec![];
     }
     match choice {
-        PermissionChoice::Own | PermissionChoice::Ask | PermissionChoice::Auto => vec![],
-        PermissionChoice::AcceptEdits => vec!["--mode".into(), "accept-edits".into()],
-        PermissionChoice::FullAccess => vec![START_IN_SKIP.into()],
+        PermissionChoice::FullAccess if supports_skip => vec![START_IN_SKIP.into()],
+        _ => vec![],
     }
 }
 
@@ -204,8 +208,72 @@ pub(crate) fn acp_mode_name(choice: PermissionChoice) -> Option<&'static str> {
     }
 }
 
+/// Strips any `--mode <v>` / `--mode=<v>` argument whose canonical choice exceeds `ceiling`
+/// (failing closed on unknown mode values).
+fn strip_acp_mode_above(args: &mut Vec<String>, ceiling: PermissionChoice) {
+    let ceiling_rank = crate::caps::rank(ceiling);
+    let mut kept = Vec::with_capacity(args.len());
+    let mut i = 0;
+    while i < args.len() {
+        let bare = args[i].trim().trim_matches(['"', '\'']);
+        if bare.eq_ignore_ascii_case("--mode") {
+            let val = args.get(i + 1).map(|v| v.trim().trim_matches(['"', '\'']));
+            let resolved = val
+                .and_then(|v| crate::caps::canonical::from_native(AgentKind::Acp, v))
+                .map_or(PermissionChoice::FullAccess, crate::caps::canonical::to_choice);
+            if crate::caps::rank(resolved) > ceiling_rank {
+                i += if val.is_some() { 2 } else { 1 };
+                continue;
+            }
+        } else if let Some(val) = bare
+            .get(..7)
+            .filter(|head| head.eq_ignore_ascii_case("--mode="))
+            .map(|_| bare[7..].trim().trim_matches(['"', '\'']))
+        {
+            let resolved = crate::caps::canonical::from_native(AgentKind::Acp, val)
+                .map_or(PermissionChoice::FullAccess, crate::caps::canonical::to_choice);
+            if crate::caps::rank(resolved) > ceiling_rank {
+                i += 1;
+                continue;
+            }
+        }
+        kept.push(args[i].clone());
+        i += 1;
+    }
+    *args = kept;
+}
+
+/// Derives the effective `ran_mode` string from the final spawned ACP argv when explicit mode/skip
+/// flags are present in the entry's args, falling back to the stored `fallback` choice.
+pub(crate) fn acp_effective_ran_mode(args: &[String], fallback: Option<&str>) -> Option<String> {
+    if names(args, START_IN_SKIP) {
+        return Some("full-access".into());
+    }
+    let mut i = 0;
+    while i < args.len() {
+        let bare = args[i].trim().trim_matches(['"', '\'']);
+        let val = if bare.eq_ignore_ascii_case("--mode") {
+            args.get(i + 1).map(|v| v.trim().trim_matches(['"', '\'']))
+        } else if bare
+            .get(..7)
+            .is_some_and(|head| head.eq_ignore_ascii_case("--mode="))
+        {
+            Some(bare[7..].trim().trim_matches(['"', '\'']))
+        } else {
+            None
+        };
+        if let Some(v) = val {
+            return crate::caps::canonical::from_native(AgentKind::Acp, v)
+                .and_then(|c| crate::caps::canonical::to_native(AgentKind::Acp, c))
+                .map(String::from);
+        }
+        i += 1;
+    }
+    fallback.map(String::from)
+}
+
 /// Applies ACP startup permission flags to `args` while enforcing `Allow Full access`,
-/// read-only seats, and the Home lock (refuses bypass flags when locked, strips below FullAccess).
+/// read-only seats (`<= Ask`), and the Home lock (`<= AcceptEdits`), failing closed on unknown `--mode`.
 pub(crate) fn apply_acp_spawn_args(
     home: &Path,
     args: &mut Vec<String>,
@@ -214,14 +282,24 @@ pub(crate) fn apply_acp_spawn_args(
     home_lock: bool,
 ) -> Result<(), String> {
     let allow_full = crate::machines::policy::allow_full_access_unlocked(home);
-    if !allow_full && crate::caps::names_bypass(args).is_some() {
+    if !allow_full
+        && (crate::caps::names_bypass(args).is_some()
+            || crate::caps::names_widening(AgentKind::Acp, PermissionChoice::Auto, args).is_some())
+    {
         return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
     }
     if !extra.is_empty() && !names(args, "--mode") && !names(args, START_IN_SKIP) {
         args.extend(extra.iter().cloned());
     }
-    if read_only || home_lock || !allow_full {
+    if read_only {
+        crate::caps::strip_bypass(args, PermissionChoice::Ask);
+        strip_acp_mode_above(args, PermissionChoice::Ask);
+    } else if home_lock {
         crate::caps::strip_bypass(args, PermissionChoice::AcceptEdits);
+        strip_acp_mode_above(args, PermissionChoice::AcceptEdits);
+    } else if !allow_full {
+        crate::caps::strip_bypass(args, PermissionChoice::Auto);
+        strip_acp_mode_above(args, PermissionChoice::Auto);
     }
     Ok(())
 }
@@ -236,8 +314,7 @@ pub(crate) fn check_feature_value(value: &Value, allow_full_access: bool) -> Res
     };
     for (k, v) in map {
         let valid_key = matches!(k.as_str(), "claude" | "codex" | "acp")
-            || k.strip_prefix("acp:").is_some_and(valid_acp_name)
-            || valid_acp_name(k);
+            || k.strip_prefix("acp:").is_some_and(valid_acp_name);
         if !valid_key {
             return Err(format!("{FEATURE_KEY}: invalid agent key {k:?}"));
         }

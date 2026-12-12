@@ -191,15 +191,18 @@ export function Switch({ checked, onChange, label, setting, disabled, describedB
 }
 
 /** Two to four choices in one line (final.html `seg`): native radios, so arrow keys move the choice. */
-export function Seg<V extends string>({ name, value, options, onChange, label, setting, disabled }: { name: string; value: V | null; options: [V, ReactNode][]; onChange: (v: V) => void; label: string; setting?: string; disabled?: boolean }) {
+export function Seg<V extends string>({ name, value, options, onChange, label, setting, disabled, disabledOptions }: { name: string; value: V | null; options: [V, ReactNode][]; onChange: (v: V) => void; label: string; setting?: string; disabled?: boolean; disabledOptions?: ReadonlySet<V> }) {
   return (
     <div className="sseg" role="radiogroup" aria-label={label} aria-disabled={disabled || undefined}>
-      {options.map(([v, text]) => (
-        <label key={v}>
-          <input type="radio" name={name} value={v} data-setting={setting} checked={value === v} disabled={disabled} onChange={() => !disabled && onChange(v)} />
-          <span>{text}</span>
-        </label>
-      ))}
+      {options.map(([v, text]) => {
+        const optDisabled = disabled || !!disabledOptions?.has(v);
+        return (
+          <label key={v}>
+            <input type="radio" name={name} value={v} data-setting={setting} checked={value === v} disabled={optDisabled} onChange={() => !optDisabled && onChange(v)} />
+            <span>{text}</span>
+          </label>
+        );
+      })}
     </div>
   );
 }

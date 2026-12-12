@@ -451,7 +451,7 @@ impl Sessions {
             take_back: false,
             turnover: None,
             design_first: false,
-            ran_mode: launch.ran_mode.clone(),
+            ran_mode: acp.effective_ran_mode(launch.ran_mode.as_deref()),
             mode_state: None, // CHAT-MODELIST
             parent: None,     // V2.5-30
             teammate: self.acp_teammate(launch, &prior),

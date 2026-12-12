@@ -148,7 +148,10 @@ export function PermChip({ core, session, connected, t, sideChat = false, typed 
               onClick={() => pick(i)}
             >
               <span className="ck">{r.current && <Icon name="check" size={14} />}</span>
-              <span className="nm">{name(r.mode)}</span>
+              <span className="nm-col">
+                <span className="nm">{name(r.mode)}</span>
+                {isSkip(r.mode) && <span className="sub">{t('mode.fullSubtitle')}</span>}
+              </span>
               {r.current && <span className="d">{t('mode.current')}</span>}
             </button>
           ))}

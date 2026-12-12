@@ -30,6 +30,27 @@ const RETIRED_PATTERNS: { name: string; re: RegExp; allowKeys?: Set<string> }[] 
     name: 'Ask first',
     re: /^ask first$/i,
   },
+  {
+    name: 'Edit files',
+    re: /^edit files$/i,
+  },
+  {
+    name: 'Normal (permission mode)',
+    re: /^normal$/i,
+    // Non-permission settings such as placement priority, chat view/type, or font weight may still use "Normal".
+    allowKeys: new Set([
+      'chat.view.normal',
+      'chatType.normal',
+      'machines.placement.normal',
+      'settings.density.normal',
+      'settings.fontWeight.normal',
+      'theme.normal',
+    ]),
+  },
+  {
+    name: 'YOLO',
+    re: /\byolo\b/i,
+  },
 ];
 
 async function loadAllEnglishStrings(): Promise<{ file: string; key: string; text: string }[]> {

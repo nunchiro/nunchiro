@@ -39,7 +39,6 @@
 143 crates/nunchiro-core/src/ledger/view.rs::views
 142 crates/nunchiro-core/src/widgets/act.rs::handle
 135 crates/nunchiro-core/src/sessions/handoff_acp.rs::Sessions::spawn_acp
-134 crates/nunchiro-core/src/sessions/read.rs::Sessions::snapshot_session
 140 crates/nunchiro-core/src/queue/screen.rs::own_request
 139 crates/nunchiro-core/src/holder/mod.rs::serve
 139 crates/nunchiro-core/src/http/remote_tab.rs::run

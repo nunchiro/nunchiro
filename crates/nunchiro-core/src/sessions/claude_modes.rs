@@ -632,13 +632,28 @@ impl Sessions {
         cwd: &Path,
     ) -> Result<RestartLaunch, String> {
         let entry = self.entries.get(id).ok_or("session not found")?;
+        let allow_full = super::settings::allow_full_access(&self.settings, &self.home);
+        if !allow_full {
+            let bypass_in_args = crate::caps::names_bypass(&args).is_some()
+                || crate::caps::names_bypass(&approved).is_some()
+                || crate::caps::names_bypass(&entry.permission).is_some();
+            let widening_in_args = super::launch::widens_above_auto(entry.meta.kind, &args)
+                || super::launch::widens_above_auto(entry.meta.kind, &approved);
+            let full_ran = matches!(
+                entry.meta.ran_mode.as_deref(),
+                Some("bypass permissions" | "full-access")
+            );
+            if bypass_in_args || widening_in_args || full_ran {
+                return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
+            }
+        }
         if entry.meta.kind != AgentKind::Claude {
             return Ok(RestartLaunch {
                 args,
                 approved,
                 permission: entry.permission.clone(),
                 ran_mode: None,
-                bypass_disabled: entry.bypass_disabled,
+                bypass_disabled: entry.bypass_disabled || !allow_full,
             });
         }
         // Fable SHOULD 1 (round 6): Skip permissions comes back only for a session given it at its start (its own
@@ -676,7 +691,7 @@ impl Sessions {
             approved: without_permission_flags(&approved),
             permission,
             ran_mode: entry.meta.ran_mode.clone(),
-            bypass_disabled: limits.bypass_disabled,
+            bypass_disabled: limits.bypass_disabled || !allow_full,
         })
     }
 

@@ -428,9 +428,16 @@ impl Sessions {
         if self.left {
             return Err("core is stopping".into());
         }
+        let has_live_claude = self.entries.values().any(|e| {
+            e.meta.kind == AgentKind::Claude
+                && e.meta.state == SessionState::Running
+                && !(e.agent_ended && e.card_due.is_none())
+        });
+        let allow_full = has_live_claude
+            .then(|| super::settings::allow_full_access(&self.settings, &self.home));
         let sessions: Vec<Session> = self
             .started_order()
-            .map(|e| self.snapshot_session(&e.meta))
+            .map(|e| self.snapshot_session_with(&e.meta, allow_full))
             .collect();
         let owner_decisions = self.owner_items_read(); // v1a-23
         let asks = queue::view::all(&sessions, &owner_decisions, dev);
@@ -482,7 +489,60 @@ impl Sessions {
                 .is_some_and(|p| crate::project_notes::undo_open(&self.home, p));
         }
     }
+    fn snapshot_mode_fields(&self, meta: &mut Session, live: bool, allow_full: Option<bool>) {
+        // CHAT-PERMCHIP: read from the live screen, never stored. S9: read once per screen change, not per snapshot.
+        let observer = self
+            .entries
+            .get(&meta.id)
+            .filter(|_| live)
+            .map(|e| &e.observer);
+        meta.starting = observer.is_some_and(|o| o.starting());
+        meta.start_held = observer.is_some_and(|o| o.start_holds());
+        meta.permission_mode = self
+            .entries
+            .get(&meta.id)
+            .filter(|_| live && meta.kind == AgentKind::Claude)
+            .and_then(|e| {
+                e.observer
+                    .screen
+                    .read_once(|screen| permission_mode(screen, meta.kind))
+            })
+            // Look 11-17 v3 P5: a resume, before this core read any footer of it, shows the mode it ran in. From the first
+            // footer on, a screen without one (a dialog over it) gives none, as before.
+            .or_else(|| {
+                meta.ran_mode.clone().filter(|_| {
+                    live && meta.kind == AgentKind::Claude
+                        && self
+                            .entries
+                            .get(&meta.id)
+                            .is_some_and(|e| !e.observer.footer_seen)
+                })
+            })
+            // Ticket 991 (B6 chip): Codex cannot change its mode in a running session; its chip reads the mode this
+            // start gave it (`agent_permission::codex_mode`, the names of Settings > Providers).
+            .or_else(|| {
+                meta.ran_mode
+                    .clone()
+                    .filter(|_| live && meta.kind == AgentKind::Codex)
+            });
+        meta.canonical_mode = canonical_mode_of(meta, live);
+        meta.modes = self.shown_modes(meta, live); // W35
+        meta.mode_state = snapshot_mode_state(
+            self.entries.get(&meta.id),
+            meta,
+            live,
+            self.claude_asks(),
+            || {
+                allow_full.unwrap_or_else(|| {
+                    super::settings::allow_full_access(&self.settings, &self.home)
+                })
+            },
+        ); // CHAT-MODELIST
+    }
     pub(super) fn snapshot_session(&self, meta: &Session) -> Session {
+        self.snapshot_session_with(meta, None)
+    }
+    fn snapshot_session_with(&self, meta: &Session, allow_full: Option<bool>) -> Session {
         #[cfg(test)]
         self.snapshots
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -537,47 +597,7 @@ impl Sessions {
             .is_some_and(|e| e.agent_ended && e.card_due.is_none());
         meta.agent_ended = shell_left;
         let live = meta.state == SessionState::Running && !shell_left;
-        // CHAT-PERMCHIP: read from the live screen, never stored. S9: read once per screen change, not per snapshot.
-        let observer = self.entries.get(&meta.id).filter(|_| live);
-        let observer = observer.map(|e| &e.observer);
-        meta.starting = observer.is_some_and(|o| o.starting());
-        meta.start_held = observer.is_some_and(|o| o.start_holds());
-        meta.permission_mode = self
-            .entries
-            .get(&meta.id)
-            .filter(|_| live && meta.kind == AgentKind::Claude)
-            .and_then(|e| {
-                e.observer
-                    .screen
-                    .read_once(|screen| permission_mode(screen, meta.kind))
-            })
-            // Look 11-17 v3 P5: a resume, before this core read any footer of it, shows the mode it ran in. From the first
-            // footer on, a screen without one (a dialog over it) gives none, as before.
-            .or_else(|| {
-                meta.ran_mode.clone().filter(|_| {
-                    live && meta.kind == AgentKind::Claude
-                        && self
-                            .entries
-                            .get(&meta.id)
-                            .is_some_and(|e| !e.observer.footer_seen)
-                })
-            })
-            // Ticket 991 (B6 chip): Codex cannot change its mode in a running session; its chip reads the mode this
-            // start gave it (`agent_permission::codex_mode`, the names of Settings > Providers).
-            .or_else(|| {
-                meta.ran_mode
-                    .clone()
-                    .filter(|_| live && meta.kind == AgentKind::Codex)
-            });
-        meta.canonical_mode = canonical_mode_of(&meta, live);
-        meta.modes = self.shown_modes(&meta, live); // W35
-        meta.mode_state = snapshot_mode_state(
-            self.entries.get(&meta.id),
-            &meta,
-            live,
-            self.claude_asks(),
-            super::settings::allow_full_access(&self.settings, &self.home),
-        ); // CHAT-MODELIST
+        self.snapshot_mode_fields(&mut meta, live, allow_full);
         meta.limit = self.session_limit(&meta.id, live, queue::now_ms() as i64 / 1000); // ticket 372
         // Look 1117 v13 (Home S3-5): only an ended local row is looked at, so a live one costs no stat per snapshot.
         meta.folder_gone = !live
@@ -748,11 +768,11 @@ fn snapshot_mode_state(
     meta: &Session,
     live: bool,
     asks: bool,
-    allow_full: bool,
+    allow_full: impl FnOnce() -> bool,
 ) -> Option<ModeState> {
     let e = entry.filter(|_| live && meta.kind == AgentKind::Claude)?;
     Some(ModeState {
-        skip: skip_state(e, meta.permission_mode.as_deref(), asks, allow_full),
+        skip: skip_state(e, meta.permission_mode.as_deref(), asks, allow_full()),
         walk: e
             .walk
             .as_ref()

@@ -639,6 +639,8 @@ pub(crate) struct Acp {
     exited: Option<std::time::Instant>,
     /// The turn ended while a request of it was still open: done once the last one is answered.
     ended: bool,
+    /// Effective argv passed to the spawned ACP subprocess (for deriving accurate `ran_mode`).
+    spawned_args: Vec<String>,
     /// Per-seat Antigravity profile directory (removed on drop after `client` exits).
     _seat_profile: Option<antigravity::SeatProfile>,
     /// Last, so a runtime folder stays until the agent above is gone (`antigravity_runtime::sweep_unused`).
@@ -673,15 +675,10 @@ impl Acp {
         let in_use = antigravity_runtime::in_use(Path::new(&entry.command));
         antigravity_runtime::verify_command(home, &entry.command)?;
         let mut args = entry.args.clone();
-        crate::agent_permission::apply_acp_spawn_args(
-            home,
-            &mut args,
-            extra_permission_args,
-            read_only,
-            daily_sandbox.is_some(),
-        )?;
-        let mut env = client::allowed_env(&entry.env);
         let resolved = found(&entry.command);
+        let extra = antigravity::filter_permission_args(home, entry, resolved.as_deref(), extra_permission_args);
+        crate::agent_permission::apply_acp_spawn_args(home, &mut args, &extra, read_only, daily_sandbox.is_some())?;
+        let mut env = client::allowed_env(&entry.env);
         if let Some(path) = &resolved {
             env.extend(antigravity::session_env(home, entry, path));
             env.extend(antigravity::env(home, entry, path, None)?);
@@ -730,9 +727,14 @@ impl Acp {
             prompting: false,
             exited: None,
             ended: false,
+            spawned_args: args,
             _seat_profile: confined.guard,
             _in_use: in_use,
         })
+    }
+    /// Effective `ran_mode` derived from the spawned ACP argv when explicit mode/skip flags are present.
+    pub fn effective_ran_mode(&self, fallback: Option<&str>) -> Option<String> {
+        crate::agent_permission::acp_effective_ran_mode(&self.spawned_args, fallback)
     }
     /// The handshake finished (a session exists): what ends the agent after this is not "no ACP answer".
     pub fn handshaken(&self) -> bool {

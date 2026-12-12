@@ -218,7 +218,9 @@ impl Sessions {
             .as_ref()
             .and_then(|m| m.get(crate::caps::ALLOW_FULL_ACCESS_KEY))
             .map(|v| match v {
-                serde_json::Value::Null => true,
+                serde_json::Value::Null => {
+                    crate::machines::policy::legacy_allow_full_access(&self.home)
+                }
                 serde_json::Value::Bool(b) => *b,
                 _ => false,
             })
@@ -563,7 +565,7 @@ pub(super) fn handle_agent_permission(sessions: &mut Sessions, req: Request) -> 
 pub(super) fn allow_full_access(settings: &Settings, home: &Path) -> bool {
     match settings.features.get(crate::caps::ALLOW_FULL_ACCESS_KEY) {
         None | Some(serde_json::Value::Null) => {
-            crate::machines::policy::allow_full_access_unlocked(home)
+            crate::machines::policy::legacy_allow_full_access(home)
         }
         Some(serde_json::Value::Bool(b)) => *b,
         Some(_) => false,

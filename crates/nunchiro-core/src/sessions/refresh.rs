@@ -552,9 +552,14 @@ pub(super) fn acp_answers_permissions(
     meta: &Session,
     linked: Option<&Path>,
 ) -> bool {
+    if meta.read_only
+        || meta.home_lock
+        || crate::ledger::Ledger::open(home).seats_read_only(std::slice::from_ref(&meta.id))
+    {
+        return false;
+    }
     let by_mode =
         meta.ran_mode.as_deref() == Some("auto") && !crate::home_lock::in_home(home, &meta.project);
     (acp_auto_allow(settings, home, &meta.project, linked) || by_mode)
-        && !meta.home_lock
         && super::memory::seat_marked_outside(home, meta).is_none()
 }

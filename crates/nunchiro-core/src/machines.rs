@@ -915,8 +915,13 @@ fn forwarded_start<'a>(
     stopping: &AtomicBool,
     admit_cap: Option<u32>,
 ) -> Response {
-    if let Some(access) = caller_access {
-        admission::check_access_ceiling(access, true, &session)?;
+    let allow_full = policy::allow_full_access_unlocked(home);
+    if caller_access.is_some() || !allow_full {
+        admission::check_access_ceiling(
+            caller_access.unwrap_or(MachineAccess::FullAccess),
+            allow_full,
+            &session,
+        )?;
     }
     let mut claim = admission::ReceiptClaim::empty();
     if let Some(ref r) = receipt {
@@ -942,7 +947,11 @@ fn forwarded_start<'a>(
         None
     };
     let worktree = session.worktree;
-    let capped_access = caller_access.filter(|a| *a != MachineAccess::FullAccess);
+    let capped_access = match caller_access {
+        Some(MachineAccess::FullAccess) | None if !allow_full => Some(MachineAccess::Auto),
+        Some(a) if a != MachineAccess::FullAccess => Some(a),
+        _ => None,
+    };
     let (launch, slot_token) = {
         let mut sessions = registry
             .lock()

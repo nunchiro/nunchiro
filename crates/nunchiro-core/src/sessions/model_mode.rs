@@ -831,10 +831,10 @@ pub(super) fn skip_state(
     // and the walk finds out from the footer, one key at a time (it stops with a reason when the cycle has none).
     let lists = |args: &[String]| args.iter().any(|a| a == ALLOW_SKIP || a == START_IN_SKIP);
     let launched = entry.args.as_deref().is_none_or(lists) || lists(&entry.permission);
-    if current == Some(BYPASS) {
-        SkipPermissions::Available
-    } else if !allow_full_access {
+    if !allow_full_access {
         SkipPermissions::Locked
+    } else if current == Some(BYPASS) {
+        SkipPermissions::Available
     } else if entry.bypass_disabled {
         SkipPermissions::Disabled
     } else if launched {

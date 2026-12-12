@@ -85,7 +85,7 @@ fn agents_permission_accepts_acp_and_applies_at_session_start() {
         .owner_start()
         .prepare()
         .unwrap();
-    assert_eq!(launch.permission, vec!["--mode", "accept-edits"]);
+    assert!(launch.permission.is_empty());
     assert_eq!(launch.ran_mode.as_deref(), Some("accept-edits"));
 
     // Per-ACP-agent override (`acp:antigravity`) takes precedence over generic `acp`.
@@ -368,7 +368,7 @@ fn dl_a7_home_lock_keeps_acp_home_seats_at_or_below_accept_edits_when_unlocked()
         .owner_start();
     launch.home_lock = true;
     launch.apply_acp_permission().unwrap();
-    assert_eq!(launch.permission, vec!["--mode", "accept-edits"]);
+    assert!(launch.permission.is_empty());
     assert_eq!(launch.ran_mode.as_deref(), Some("accept-edits"));
     assert!(
         crate::caps::names_bypass(&launch.permission).is_none(),

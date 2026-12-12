@@ -61,7 +61,7 @@ export const en = {
   "assistants.editJob": "Edit job…",
   "assistants.claudeOnly": "Mail and calendar locks are for Claude seats in v1",
   "assistants.mode": "Mode",
-  "assistants.modeDesc": "On a Home seat, Full access still asks before shell commands unless the chief mode is full-access-shell. Outward actions always need an Outbox card, in every mode.",
+  "assistants.modeDesc": "On a Home seat, Full access still asks before shell commands unless the chief mode is full-access-shell. The two setup steps of its brief (its task list and its SOUL file) run without asking. Outward actions always need an Outbox card, in every mode.",
   "assistants.applies": "Applies the next time the seat starts.",
   "assistants.recommended": "Recommended",
   "assistants.briefs": "Brief schedules",

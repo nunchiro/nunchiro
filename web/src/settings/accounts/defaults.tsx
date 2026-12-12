@@ -277,6 +277,7 @@ export function NewSessionsCard({
   const fullLocked = perms?.allow_full_access === false;
   const claudeBlocked = cli === 'claude' && !!perms?.claude_bypass_disabled;
   const bypassBlocked = fullLocked || claudeBlocked;
+  const whyText = fullLocked ? t('providersManage.fullLocked') : claudeBlocked ? t('providersManage.bypassOff') : '';
   const permValue = cli && perms ? (!canAcceptEdits && perms[cli] === 'accept-edits' ? 'ask' : perms[cli]) : '';
   const writePerm = (choice: string) => {
     if (!cli) return;
@@ -437,7 +438,7 @@ export function NewSessionsCard({
               <span className="ssrc" data-source="all">{t('shell.scope.all')}</span>
             ) : undefined
           }
-          why={bypassBlocked ? <Why id="why-new-bypass" reason={t('providersManage.bypassOff')} /> : undefined}
+          why={whyText ? <Why id="why-new-bypass" reason={whyText} /> : undefined}
           reset={
             perms && !isRemote && !machineReadOnly ? (
               <Reset

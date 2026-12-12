@@ -11128,6 +11128,7 @@ mod o2_10_tests; // ORCH-2 O2-10: live switch, 3-strike breaker, depth fence, ag
 mod own_review_tests; // a builder's own review child is its own work
 mod pages_tests;
 mod perm_canon_tests; // Canonical 5 modes, ACP storage slice, Allow Full access master lock
+mod perm_canon_r1_tests; // R1 security closure tests for PERM-CANON-01
 mod proc_id_tests; // ORCH-2 O2-05: the store keeps the agent's ProcId
 mod shown_tests; // a screen that reads as a dialog outside the agent's own prompt region
 mod start_dialog_report_tests; // a terminal report never answers a dialog

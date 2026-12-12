@@ -792,7 +792,8 @@ fn open_window(app: &AppHandle) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     let window = window
         .title_bar_style(tauri::TitleBarStyle::Overlay)
-        .hidden_title(true);
+        .hidden_title(true)
+        .traffic_light_position(window_chrome::traffic_light_position());
     #[cfg(target_os = "macos")]
     let window = if gate_run() {
         window.focused(false).data_store_identifier(GATE_STORE)
@@ -904,17 +905,26 @@ const VIEW_COMMANDS: [(&str, &str, &str); 3] = [
 /// Ticket 1099 (feature cohesion): File, View and Help items that run a page command and carry no key of their own. The
 /// page's keys are the user's (Settings > Keyboard); a menu accelerator would answer first and ignore a rebind. The ⌘/
 /// sheet (Help > Keyboard Shortcuts) lists the live keys.
-const FILE_COMMANDS: [(&str, &str); 3] = [
+const FILE_COMMANDS: [(&str, &str); 6] = [
     ("session.new", "New Session…"),
     ("worktree.create", "New Worktree…"),
     ("tab.new.browser", "New Browser Tab"),
+    ("tab.close", "Close Tab"),
+    ("tab.reopen", "Reopen Tab"),
+    ("session.stop", "Stop Session"),
 ];
+const EDIT_COMMANDS: [(&str, &str); 1] = [("search.open", "Find")];
 const VIEW_PAGES: [(&str, &str); 5] = [
     ("palette.open", "Command Palette…"),
     ("files.quickOpen", "Go to File…"),
     ("decisions.open", "Decisions"),
     ("history.open", "History"),
     ("schedules.open", "Schedules"),
+];
+const VIEW_BARS: [(&str, &str); 3] = [
+    ("sidebar.left.toggle", "Show/Hide Sidebar"),
+    ("titlebar.show", "Show/Hide Title Bar"),
+    ("bars.toggle", "Show/Hide Toolbars"),
 ];
 const HELP_COMMANDS: [(&str, &str); 1] = [("keys.sheet", "Keyboard Shortcuts")]; // the whole sheet, as ⌘/
 /// The "Go to Tab" items: session.jump.1..9 on CmdOrCtrl+1..9.
@@ -965,7 +975,9 @@ fn menu_act(id: &str) -> Option<MenuAct> {
             .chain(
                 FILE_COMMANDS
                     .iter()
+                    .chain(&EDIT_COMMANDS)
                     .chain(&VIEW_PAGES)
+                    .chain(&VIEW_BARS)
                     .chain(&HELP_COMMANDS)
                     .map(|(c, _)| *c),
             )
@@ -1295,11 +1307,51 @@ fn set_start_at_login<R: tauri::Runtime>(
     )
 }
 
+fn file_and_edit_menus(
+    app: &AppHandle,
+    files: &[MenuItem<tauri::Wry>],
+    edits: &[MenuItem<tauri::Wry>],
+) -> tauri::Result<(Submenu<tauri::Wry>, Submenu<tauri::Wry>)> {
+    let file = Submenu::with_items(
+        app,
+        "File",
+        true,
+        &[
+            &files[0],
+            &files[1],
+            &files[2],
+            &PredefinedMenuItem::separator(app)?,
+            &files[3],
+            &files[4],
+            &PredefinedMenuItem::separator(app)?,
+            &files[5],
+        ],
+    )?;
+    // Without an Edit menu macOS drops Cmd+C/V/X/A/Z in the webview.
+    let edit = Submenu::with_items(
+        app,
+        "Edit",
+        true,
+        &[
+            &PredefinedMenuItem::undo(app, None)?,
+            &PredefinedMenuItem::redo(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::cut(app, None)?,
+            &PredefinedMenuItem::copy(app, None)?,
+            &PredefinedMenuItem::paste(app, None)?,
+            &PredefinedMenuItem::select_all(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &edits[0],
+        ],
+    )?;
+    Ok((file, edit))
+}
+
 fn menus(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let quit_all = MenuItem::with_id(
         app,
         "quit_all",
-        "Quit and stop all agents",
+        "Quit and Stop All Agents",
         true,
         Some(QUIT_ALL_ACCELERATOR),
     )?;
@@ -1324,21 +1376,6 @@ fn menus(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         true,
         &[
             &about, &sep0, &settings, &sep1, &hide, &sep, &quit_all, &quit,
-        ],
-    )?;
-    // Without an Edit menu macOS drops Cmd+C/V/X/A/Z in the webview.
-    let edit = Submenu::with_items(
-        app,
-        "Edit",
-        true,
-        &[
-            &PredefinedMenuItem::undo(app, None)?,
-            &PredefinedMenuItem::redo(app, None)?,
-            &PredefinedMenuItem::separator(app)?,
-            &PredefinedMenuItem::cut(app, None)?,
-            &PredefinedMenuItem::copy(app, None)?,
-            &PredefinedMenuItem::paste(app, None)?,
-            &PredefinedMenuItem::select_all(app, None)?,
         ],
     )?;
     let window = Submenu::with_items(
@@ -1380,18 +1417,20 @@ fn menus(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let jump_refs: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> =
         jumps.iter().map(|m| m as _).collect();
     let go_to_tab = Submenu::with_items(app, "Go to Tab", true, &jump_refs)?;
-    // Ticket 1099: page commands without a menu key (FILE_COMMANDS, VIEW_PAGES, HELP_COMMANDS).
+    // Ticket 1099: page commands without a menu key (FILE_COMMANDS, EDIT_COMMANDS, VIEW_PAGES, VIEW_BARS, HELP_COMMANDS).
     let page = |list: &[(&str, &str)]| {
         list.iter()
             .map(|(id, title)| MenuItem::with_id(app, *id, *title, true, None::<&str>))
             .collect::<tauri::Result<Vec<_>>>()
     };
-    let (files, pages, helps) = (
+    let (files, edits, pages, bars, helps) = (
         page(&FILE_COMMANDS)?,
+        page(&EDIT_COMMANDS)?,
         page(&VIEW_PAGES)?,
+        page(&VIEW_BARS)?,
         page(&HELP_COMMANDS)?,
     );
-    let file = Submenu::with_items(app, "File", true, &[&files[0], &files[1], &files[2]])?;
+    let (file, edit) = file_and_edit_menus(app, &files, &edits)?;
     let view = Submenu::with_items(
         app,
         "View",
@@ -1403,6 +1442,10 @@ fn menus(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &pages[2],
             &pages[3],
             &pages[4],
+            &PredefinedMenuItem::separator(app)?,
+            &bars[0],
+            &bars[1],
+            &bars[2],
             &PredefinedMenuItem::separator(app)?,
             &zoom[0],
             &zoom[1],
@@ -1473,7 +1516,7 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
     let quit_all = MenuItem::with_id(
         app,
         "quit_all",
-        "Quit and stop all agents",
+        "Quit and Stop All Agents",
         true,
         None::<&str>,
     )?;
@@ -1674,6 +1717,24 @@ fn refuse_web_override() {
     }
 }
 
+fn handle_menu_event(app: &AppHandle, id: &str) {
+    match menu_act(id) {
+        Some(MenuAct::Open) => {
+            let _ = open_window(app);
+        }
+        Some(MenuAct::QuitAll) => ask_quit(app),
+        Some(MenuAct::Quit) => quit_key(app),
+        Some(MenuAct::CloseMain) => close_main(app),
+        Some(MenuAct::About) => show_page(app, ABOUT_SCRIPT),
+        Some(MenuAct::Settings) => show_page(app, SETTINGS_SCRIPT),
+        Some(MenuAct::Waiting) => show_page(app, WAITING_SCRIPT),
+        Some(MenuAct::Page(id)) => show_page(app, &command_script(id)),
+        #[cfg(all(debug_assertions, dev))]
+        None if id == dev_load::RELOAD => dev_load::reload(app),
+        None => {}
+    }
+}
+
 fn main() {
     let login = std::env::args().any(|a| a == "--login");
     #[allow(unused_mut)]
@@ -1818,9 +1879,10 @@ fn main() {
             rc_update::rc_update_details,
             rc_update::rc_update_install,
             rc_update::update_auto_check,
-            rc_update::update_source,      // ticket 1082
-            window_chrome::window_buttons, // v25f-title-hidden
-            startup_drawn,                 // ticket 549
+            rc_update::update_source,           // ticket 1082
+            window_chrome::window_buttons,      // v25f-title-hidden
+            window_chrome::reduce_transparency, // macOS Reduce Transparency accessibility bridge
+            startup_drawn,                      // ticket 549
             idle_park::park_focus,
             tray_watch::core_changed
         ])
@@ -1860,21 +1922,8 @@ fn main() {
             })?;
             handle.set_menu(menus(handle)?)?;
             tray(handle)?;
-            handle.on_menu_event(|app, event| match menu_act(event.id().as_ref()) {
-                Some(MenuAct::Open) => {
-                    let _ = open_window(app);
-                }
-                Some(MenuAct::QuitAll) => ask_quit(app),
-                Some(MenuAct::Quit) => quit_key(app),
-                Some(MenuAct::CloseMain) => close_main(app),
-                Some(MenuAct::About) => show_page(app, ABOUT_SCRIPT),
-                Some(MenuAct::Settings) => show_page(app, SETTINGS_SCRIPT),
-                Some(MenuAct::Waiting) => show_page(app, WAITING_SCRIPT),
-                Some(MenuAct::Page(id)) => show_page(app, &command_script(id)),
-                #[cfg(all(debug_assertions, dev))]
-                None if event.id().as_ref() == dev_load::RELOAD => dev_load::reload(app),
-                None => {}
-            });
+            handle.on_menu_event(|app, event| handle_menu_event(app, event.id().as_ref()));
+            window_chrome::watch_reduce_transparency(handle);
             watch_core(handle.clone());
             rc_update::start(handle, identifier())?; // ticket 1082: returns at once outside an installed Nunchiro.app
             if login {

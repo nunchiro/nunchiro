@@ -171,13 +171,34 @@ export function useGlobalKeys({ editing, palette, finish, arrange, setMessage, d
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, []);
-  // Ticket 1071: the native View menu (main.rs VIEW_COMMANDS and TAB_JUMPS) runs these page commands; its keys reach the window even
-  // while the in-app browser view holds the keyboard, which the page's own bindings never see.
+  // Native system menu commands (main.rs FILE_COMMANDS, EDIT_COMMANDS, VIEW_PAGES, VIEW_BARS, VIEW_COMMANDS, TAB_JUMPS,
+  // HELP_COMMANDS) dispatch `nunchiro:command`; keeping an explicit allowlist prevents arbitrary event dispatch.
   const runRef = useRef(run);
   useEffect(() => {
+    const MENU_COMMANDS = new Set([
+      'zoom.in',
+      'zoom.out',
+      'zoom.reset',
+      'session.new',
+      'worktree.create',
+      'tab.new.browser',
+      'tab.close',
+      'tab.reopen',
+      'session.stop',
+      'search.open',
+      'palette.open',
+      'files.quickOpen',
+      'decisions.open',
+      'history.open',
+      'schedules.open',
+      'sidebar.left.toggle',
+      'titlebar.show',
+      'bars.toggle',
+      'keys.sheet',
+    ]);
     const on = (e: Event) => {
       const id = (e as CustomEvent<unknown>).detail;
-      if (typeof id === 'string' && /^(zoom\.(in|out|reset)|session\.jump\.[1-9])$/.test(id)) runRef.current(id);
+      if (typeof id === 'string' && (MENU_COMMANDS.has(id) || /^session\.jump\.[1-9]$/.test(id))) runRef.current(id);
     };
     window.addEventListener('nunchiro:command', on);
     return () => window.removeEventListener('nunchiro:command', on);

@@ -5,7 +5,81 @@
 //! `WebviewWindow`: `get_webview_window` returns `None` and a `WebviewWindow` command argument is refused. The main
 //! window goes through `get_window` and its page through `get_webview`, which hold with or without a child.
 
-use tauri::{AppHandle, Manager, Runtime, Webview, Window};
+use tauri::{AppHandle, LogicalPosition, Manager, Runtime, Webview, Window};
+
+/// Logical height of `.title` (`--titlebar-h: 38px` in `web/src/book-tokens.css`).
+pub const TITLEBAR_HEIGHT: f64 = 38.0;
+/// Left inset of the macOS traffic-light cluster inside `.title` (12 px symmetric with the top/bottom inset and `padding: 0 12px 0 84px`).
+pub const TRAFFIC_LIGHT_X: f64 = 12.0;
+/// Vertical inset passed to Tauri's `traffic_light_position` (`wry` sets the titlebar container height to
+/// `close_button_height + y`). On macOS with a 14 px close button anchored 9 px above the titlebar bottom,
+/// `y = TITLEBAR_HEIGHT / 2.0 + 2.0` (`21.0`) centers the cluster at `19.0 px` (`TITLEBAR_HEIGHT / 2`).
+pub const TRAFFIC_LIGHT_Y: f64 = TITLEBAR_HEIGHT / 2.0 + 2.0;
+
+pub fn traffic_light_position() -> LogicalPosition<f64> {
+    LogicalPosition::new(TRAFFIC_LIGHT_X, TRAFFIC_LIGHT_Y)
+}
+
+/// Reads macOS Accessibility > Display > Reduce Transparency (`false` outside macOS and in unit tests).
+pub fn reduce_transparency_enabled() -> bool {
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceTransparency()
+    }
+    #[cfg(not(all(target_os = "macos", not(test))))]
+    {
+        false
+    }
+}
+
+/// Page event notifying the webview of a live macOS Reduce Transparency change.
+pub fn reduce_transparency_script(enabled: bool) -> &'static str {
+    if enabled {
+        "window.dispatchEvent(new CustomEvent('nunchiro:reduce-transparency', { detail: true }));"
+    } else {
+        "window.dispatchEvent(new CustomEvent('nunchiro:reduce-transparency', { detail: false }));"
+    }
+}
+
+/// Returns the current macOS Reduce Transparency accessibility setting for the main webview.
+#[tauri::command]
+pub fn reduce_transparency<R: Runtime>(webview: Webview<R>) -> Result<bool, String> {
+    crate::cli_install::main_only(&webview)?;
+    Ok(reduce_transparency_enabled())
+}
+
+/// Observes `NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification` so toggling macOS Reduce Transparency
+/// updates `<html data-reduce-transparency>` live. The observer lives as long as the app.
+pub fn watch_reduce_transparency(app: &AppHandle) {
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        use objc2_app_kit::{
+            NSWorkspace, NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
+        };
+        use objc2_foundation::{NSNotification, NSOperationQueue};
+        let handle = app.clone();
+        let block = block2::RcBlock::new(move |_: std::ptr::NonNull<NSNotification>| {
+            let enabled = reduce_transparency_enabled();
+            if let Some(page) = handle.get_webview("main") {
+                let _ = page.eval(reduce_transparency_script(enabled));
+            }
+        });
+        let center = NSWorkspace::sharedWorkspace().notificationCenter();
+        let queue = NSOperationQueue::mainQueue();
+        // SAFETY: standard workspace display-options observer; block dispatches a fixed script to the main webview.
+        let token = unsafe {
+            center.addObserverForName_object_queue_usingBlock(
+                Some(NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification),
+                None,
+                Some(&queue),
+                &block,
+            )
+        };
+        std::mem::forget(token);
+    }
+    #[cfg(not(all(target_os = "macos", not(test))))]
+    let _ = app;
+}
 
 /// Shows the main window again; `None` when it does not exist and has to be built.
 pub fn show_main<R: Runtime>(app: &AppHandle<R>) -> Option<tauri::Result<()>> {

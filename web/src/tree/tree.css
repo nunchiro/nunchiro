@@ -1204,9 +1204,9 @@
   top: 14px;
   width: 10px;
   height: 10px;
-  background: var(--glass-bg);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
+  background: var(--glass-fill);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
   clip-path: polygon(0 0, 0 100%, 100% 100%);
   transform: rotate(45deg);
 }

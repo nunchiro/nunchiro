@@ -1,0 +1,2 @@
+- macOS: follow System Settings > Accessibility > Display > Reduce Transparency live across translucent surfaces and menus.
+- macOS: add File (Close Tab, Reopen Tab, Stop Session), Edit (Find), and View (Show/Hide Sidebar, Show/Hide Title Bar, Show/Hide Toolbars) system menu bar items without overriding custom shortcuts, title-case Quit and Stop All Agents, and vertically center window traffic lights in the title bar.

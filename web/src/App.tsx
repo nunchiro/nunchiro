@@ -56,6 +56,7 @@ import { agentState, type BoardDecision, type Decision, type Session } from './t
 import { DecisionsWidget } from './decisions/DecisionsWidget'; // V2-8e
 import { focusCard } from './chat/DecisionCard'; // ticket 1030
 import { useTitleBar } from './chrome/useTitleBar';
+import { useReduceTransparency } from './chrome/useReduceTransparency';
 import { answerOnce, withNote } from './queue/answer'; // V2-8e
 import type { OnAnswer } from './tree/DecisionLine'; // V2-8e
 // v1a-08: answer strip, notification level, queue presence
@@ -515,6 +516,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   const waitingOn = (w: string) => (kindOf(w) === 'decisions' ? deciding.some((s) => asks(s.pending).length > 0) || ownerList.some(hasCard) : kindOf(w) === 'board' ? waitingOrder(ordered, board, ownerList).some((d) => !d.session_id) : false);
   const { moved1, openCmd, moveIcon, removeIcon, otherBar, toggleSide, land, hidden, grab, drag, setDrag, peek, dropSplit, barHint, endPeek, sidebar, iconBar, stepSidebarW } = useRails({ waiting: waitingOn, focusSearch: () => setSearchFocus((n) => n + 1), store, layout, editing, bars, layoutSeen, setSettings, open, finish, arrange, runOp, paneSession, paneState, showWidget, fold, foldOf, toggleBoard, showDecisions, t, overlay, toggleSettings, current, nest, windowCtx, core, sessions, deciding, filesSession, owner: ownerList, active, project: pj.selected && projectPaths.includes(pj.selected) ? pj.selected : null /* look 1117 v13 A NEW-S3-D: a removed project stays selected */ });
   const { reveal, headRef, hint, setHint } = useTitleBar(settings, update, palette); // A30-A32, moved out with ticket 1030
+  useReduceTransparency();
   // Ticket 570 and 377 (F4): while the modifiers of a jump key are held for 200 ms, the tabs and tree rows show ⌘1-9 and the project rows ⌃1-9 (the real bindings).
   useHeldKeys(bindings);
   const registryVersion = useRegistry(); // ticket 170: a page registered later adds its palette entries

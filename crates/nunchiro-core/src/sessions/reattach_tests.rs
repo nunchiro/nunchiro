@@ -433,6 +433,7 @@ fn recorded(name: &str, version: u16) -> (PathBuf, std::process::Child, Fake, St
         past_start: false,
         agent_pid: None,
         proc_id: None,
+        hook_hold_ms: None,
     };
     store::save(&home, vec![row], BTreeMap::from([(id.clone(), live)])).unwrap();
     (home, agent, fake, id)
@@ -888,6 +889,7 @@ fn a_pre_lock_home_seat_behind_a_refusing_holder_ends_at_start() {
         past_start: false,
         agent_pid: None,
         proc_id: None,
+        hook_hold_ms: None,
     };
     store::save(&home, vec![row], BTreeMap::from([(id.clone(), live)])).unwrap();
     let mut core = Sessions::open(&home).unwrap();
@@ -953,6 +955,7 @@ fn policy_mf3_startup_pauses_lost_scheduled_runs_before_any_event() {
         past_start: false,
         agent_pid: None,
         proc_id: None,
+        hook_hold_ms: None,
     };
     store::save(
         &home,
@@ -1008,5 +1011,88 @@ fn policy_mf3_startup_pauses_lost_scheduled_runs_before_any_event() {
     );
     let _ = core.handle(Request::Stop);
     drop(core);
+    let _ = fs::remove_dir_all(home);
+}
+
+/// HOLD-CAP-01 R1 MF1: a Codex session started by an older core keeps `timeout=1810` for its whole life. When a newer
+/// core reattaches it from a `sessions.json` `Live` record without `hook_hold_ms`, the core must clamp its hook hold
+/// to `LEGACY_HOLD_MS` (30 min) so the core ends the hold and the hook denies before Codex's 1,810 s timeout lets an
+/// unanswered outward call run. A session started by this build persists `HOLD_MS` (12 h) across a core restart.
+#[test]
+fn reattached_legacy_codex_session_caps_hook_hold_at_thirty_minutes() {
+    let home = scratch("lhold");
+    let id = store::new_id().unwrap();
+    let mut agent = std::process::Command::new("/bin/sleep")
+        .arg("30")
+        .spawn()
+        .unwrap();
+    let started = crate::peer::started(agent.id()).unwrap();
+    fs::create_dir_all(home.join("holders")).unwrap();
+    let socket = home.join("holders/old.sock");
+    let fake = fake_holder(&socket, crate::holder::frame::PROTOCOL, agent.id());
+    let mut row: Session = serde_json::from_value(serde_json::json!({
+        "id": id, "kind": "codex", "project": home, "cwd": home, "label": "old-codex", "state": "running",
+        "agent_session_id": null, "agent_version": null, "untested": false, "pid": agent.id(),
+    }))
+    .unwrap();
+    row.state = SessionState::Running;
+    let me = std::process::id();
+    // Simulate a pre-HOLD-CAP-01 `sessions.json` whose `Live` JSON has no `hook_hold_ms` field.
+    let raw_live: store::Live = serde_json::from_value(serde_json::json!({
+        "token_sha256": store::token_sha256("agent-token"),
+        "holder": {
+            "socket": socket,
+            "protocol": crate::holder::frame::PROTOCOL,
+            "pid": me,
+            "started": crate::peer::started(me).unwrap(),
+        },
+        "agent_started": started,
+        "run_start": 0,
+        "launch_args": null,
+        "past_start": false,
+    }))
+    .unwrap();
+    assert_eq!(raw_live.hook_hold_ms, None);
+    store::save(&home, vec![row], BTreeMap::from([(id.clone(), raw_live)])).unwrap();
+
+    let mut core = Sessions::open(&home).unwrap();
+    assert_eq!(core.queue.hold_cap(&id), queue::LEGACY_HOLD_MS);
+    let t0 = 10_000;
+    let ask = serde_json::json!({
+        "tool_name": "Bash",
+        "tool_use_id": "tu-legacy",
+        "tool_input": {"command": "npm publish"},
+        "nunchiro_event_id": "ev-legacy"
+    });
+    core.queue
+        .observe(&id, "PermissionRequest", &ask, "hook", t0)
+        .unwrap();
+    core.queue.connect(t0);
+    assert!(core.queue.begin_hook("ev-legacy", t0));
+    assert!(core.queue.hold_hook_for(Some(&id), "ev-legacy", t0));
+    // Still held right before 30 min, ended at exactly 30 min (10 s before Codex's 1,810 s timeout).
+    let before = t0 + queue::LEGACY_HOLD_MS - 1;
+    core.queue.connect(before - 1_000);
+    assert!(core.queue.hook_waits("ev-legacy", before));
+    let at_legacy_cap = t0 + queue::LEGACY_HOLD_MS;
+    core.queue.connect(at_legacy_cap - 1_000);
+    assert!(
+        !core.queue.hook_waits("ev-legacy", at_legacy_cap),
+        "reattached legacy Codex session must not hold past 30 minutes"
+    );
+
+    // A fresh session started by this build gets HOLD_MS (12 h) and keeps it across core restart.
+    let fresh = shell(&mut core, &home, &["/bin/sh", "-c", "exec /bin/cat"]);
+    assert_eq!(core.queue.hold_cap(&fresh.id), queue::HOLD_MS);
+    core.leave().unwrap();
+    drop(core);
+    let mut core2 = Sessions::open(&home).unwrap();
+    assert_eq!(core2.queue.hold_cap(&fresh.id), queue::HOLD_MS);
+    assert_eq!(core2.queue.hold_cap(&id), queue::LEGACY_HOLD_MS);
+    let _ = core2.handle(Request::Stop);
+    drop(core2);
+    drop(fake);
+    let _ = agent.kill();
+    let _ = agent.wait();
     let _ = fs::remove_dir_all(home);
 }

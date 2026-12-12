@@ -2,11 +2,11 @@
 # Numbers may only fall; split long functions and tighten entries when they shrink.
 1111 crates/nunchiro-core/src/ledger/ops.rs::serve
 878 crates/nunchiro-core/src/http/mod.rs::serve
-847 crates/nunchiro-core/src/server.rs::connection
+836 crates/nunchiro-core/src/server.rs::connection
 821 crates/nunchiro-core/src/sessions/answer.rs::Sessions::answer_inner
 699 crates/nunchiro-core/src/sessions.rs::Sessions::handle
 606 crates/nunchiro-core/src/sessions/spawn.rs::Sessions::spawn
-365 crates/nunchiro-core/src/sessions/persist.rs::Sessions::open
+363 crates/nunchiro-core/src/sessions/persist.rs::Sessions::open
 354 crates/nunchiro/src/main.rs::run
 344 crates/nunchiro-core/src/sessions/worktrees.rs::WorktreePlan::run_waiting
 278 crates/nunchiro-core/src/chat/mod.rs::project_record

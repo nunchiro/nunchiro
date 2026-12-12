@@ -927,7 +927,7 @@ pub fn codex_args_trusting(
     trusted: Option<&[(String, String)]>,
 ) -> Vec<String> {
     let text = |s: &str| serde_json::to_string(s).unwrap();
-    let timeout = crate::queue::HOLD_MS / 1000 + 10;
+    let timeout = crate::queue::HOLD_HOOK_TIMEOUT_SECS;
     let general_group = general
         .map(|g| {
             format!(
@@ -1356,21 +1356,21 @@ mod tests {
         assert_eq!(mcp("mcp__calendar__list_events"), None);
     }
 
-    /// Ticket 1149: the Codex arguments trust the outward hook alone, by the hash the real codex-cli 0.161.0 reports
-    /// for this hook (`codex app-server` `hooks/list` with these same arguments, probe 2026-11-26), and keep it on.
+    /// Ticket 1149 / HOLD-CAP-01: the Codex arguments trust the outward hook alone, by the hash real codex-cli 0.174.0
+    /// reports for `timeout=43210` (`codex app-server` `hooks/list`, probe 2026-12-12), and keep it on.
     #[test]
     fn t1149_codex_args_trust_only_the_outward_hook() {
         let args = codex_args("/opt/n/nunchiro hook outward --codex", None);
         assert_eq!(args[..3], ["-c", "features.hooks=true", "-c"]);
         assert_eq!(
             args[3],
-            r#"hooks.PreToolUse=[{matcher="Bash|mcp__.*",hooks=[{type="command",command="/opt/n/nunchiro hook outward --codex",timeout=1810}]}]"#
+            r#"hooks.PreToolUse=[{matcher="Bash|mcp__.*",hooks=[{type="command",command="/opt/n/nunchiro hook outward --codex",timeout=43210}]}]"#
         );
         assert_eq!(
             args[4..],
             [
                 "-c",
-                r#"hooks.state={"/<session-flags>/config.toml:pre_tool_use:0:0"={trusted_hash="sha256:67a388217042691eac7af4d870fbd5612d3a1a4eaa514dd7b057a8af505908b2",enabled=true}}"#
+                r#"hooks.state={"/<session-flags>/config.toml:pre_tool_use:0:0"={trusted_hash="sha256:cb24ea124e0bc36cd068893dc0f95cbabd8538103015785031be55b9b2e8b8fe",enabled=true}}"#
             ]
         );
         assert!(!args.iter().any(|a| a.contains("bypass")));
@@ -1380,7 +1380,7 @@ mod tests {
             Some("n hook PreToolUse"),
         );
         assert!(
-            both[3].ends_with(r#"timeout=1810}]},{hooks=[{type="command",command="n hook PreToolUse",timeout=2}]}]"#),
+            both[3].ends_with(r#"timeout=43210}]},{hooks=[{type="command",command="n hook PreToolUse",timeout=2}]}]"#),
             "{}",
             both[3]
         );
@@ -1396,7 +1396,7 @@ mod tests {
         let hook = |key: &str, enabled: bool, trust: &str| {
             json!({"key": key, "eventName": "preToolUse", "handlerType": "command",
                 "command": "'/opt/n/nunchiro' hook outward --codex || exit 2", "async": false,
-                "matcher": "Bash|mcp__.*", "timeoutSec": 1810, "statusMessage": null,
+                "matcher": "Bash|mcp__.*", "timeoutSec": 43210, "statusMessage": null,
                 "additionalContextLimit": null, "sourcePath": "/<session-flags>/config.toml",
                 "source": "sessionFlags", "pluginId": null, "displayOrder": 0, "enabled": enabled,
                 "isManaged": false, "currentHash": "sha256:5ab8", "trustStatus": trust})
@@ -1435,17 +1435,17 @@ mod tests {
         }
     }
 
-    /// The trust hashes Codex 0.174.0 itself reported (`hooks/list` `currentHash`, probe 2026-12-10) for these hooks: a
-    /// group with a matcher, the second PreToolUse group and two events with none.
+    /// The trust hashes Codex 0.174.0 itself reported (`hooks/list` `currentHash`, probes 2026-12-10 and 2026-12-12 for
+    /// `timeout=43210`) for these hooks: a group with a matcher, the second PreToolUse group and two events with none.
     #[test]
     fn codex_trust_hashes_match_the_ones_codex_reports() {
         let cases = [
             (
                 "PreToolUse",
                 "/x/nunchiro hook outward --codex",
-                1810,
+                43210,
                 Some("Bash|mcp__.*"),
-                "4ebeac431f4669ac447aadd46256749390ef0b15a30a6a2c83b0d26dec2fb044",
+                "6831ae3a22716fb730fb9077547c9eb6b483402bc0a1612602c2a3208d5ff66c",
             ),
             (
                 "PreToolUse",

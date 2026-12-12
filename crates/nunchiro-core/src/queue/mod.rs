@@ -44,7 +44,9 @@ mod screen;
 mod seen;
 mod session_scope; // ticket 1030
 pub mod view;
-pub use hooks::{ELICITATION, HOLD_MS, HOOK_BOUND_MS, SESSION_ALLOW};
+pub use hooks::{
+    ELICITATION, HOLD_HOOK_TIMEOUT_SECS, HOLD_MS, HOOK_BOUND_MS, LEGACY_HOLD_MS, SESSION_ALLOW,
+};
 use once::once_per_place;
 use owner::OWNER_KINDS;
 pub use owner::OwnerAsk;
@@ -410,6 +412,8 @@ pub struct Queue {
     revision: std::sync::atomic::AtomicU64,
     /// Shown-only compaction state (`(compacting, event_ms)`), memory only; never persisted.
     compacting: BTreeMap<String, (bool, u64)>,
+    /// HOLD-CAP-01: per-session hook hold cap (ms), memory only; restored from `store::Live.hook_hold_ms` on open.
+    hold_caps: BTreeMap<String, u64>,
 }
 /// v1b-40 r2: the integer `version` of an over-cap queue file, streamed without keeping the rest; `None` unless the
 /// file is one JSON object (as the in-cap path requires).
@@ -808,6 +812,7 @@ impl Queue {
         if !store::valid_id(id) {
             return Err("invalid session id".into());
         }
+        self.hold_caps.insert(id.into(), HOLD_MS);
         if self.disk.sessions.contains_key(id) {
             return Ok(());
         }
@@ -873,6 +878,7 @@ impl Queue {
         // shortcut: old mappings count toward store limits; prune them with a coordinated metadata/queue retention operation.
         self.change(|q| {
             q.disk.sessions.insert(new.into(), state);
+            q.hold_caps.insert(new.into(), HOLD_MS);
             Ok(())
         })
     }

@@ -676,16 +676,12 @@ fn unknown_program_outside(rest: &[String], depth: usize, raw_command: &str) -> 
         .filter(|(j, base)| *j + 1 < rest.len() && is_nested_exec_head(base));
     if let Some((first, _)) = heads.next() {
         let mut has_more = false;
-        let mut later_shell = None;
+        let mut later_exec = None;
         for (j, base) in heads {
             has_more = true;
-            if later_shell.is_none()
-                && matches!(
-                    base.as_str(),
-                    "bash" | "sh" | "zsh" | "dash" | "ksh" | "eval"
-                )
+            if later_exec.is_none() && !matches!(base.as_str(), "git" | "nunchiro" | "find" | "rg")
             {
-                later_shell = Some(j);
+                later_exec = Some(j);
             }
         }
         let recurse = |idx: usize| {
@@ -697,9 +693,9 @@ fn unknown_program_outside(rest: &[String], depth: usize, raw_command: &str) -> 
         };
         found = found.max(recurse(first));
         if found != Some(Source::Web)
-            && let Some(shell_idx) = later_shell
+            && let Some(exec_idx) = later_exec
         {
-            found = found.max(recurse(shell_idx));
+            found = found.max(recurse(exec_idx));
         }
         if found != Some(Source::Web) && has_more {
             found = found.max(whole_text_outside(raw_command));

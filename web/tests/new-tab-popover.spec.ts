@@ -200,6 +200,43 @@ test('plus_acp_agent_row: an approved ACP agent has a row with its mark and star
   await expect.poll(() => snap(core).filter((s) => s.kind === 'acp').map((s) => s.project)).toEqual([alpha]);
 });
 
+test('plus_acp_rows_remembered: a reopened popover shows the last known ACP agents at once, then follows the slow reply', async ({ app, core }) => {
+  const grant = (name: string) => {
+    fs.writeFileSync(agentsToml(core), tomlEntry(name, fakeAcp(core, name, `${name} 1.0`), [], []));
+    ownerOk(core, { op: 'acp_agent_grant', name, hash: ownerOk(core, { op: 'acp_agent_status', name }).view.hash });
+  };
+  // `acp_agents` asks sent once `hold` is set wait here (the core's detect and version probes can take seconds) until released.
+  const held: (() => void)[] = [];
+  let hold = false;
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      const msg = typeof m === 'string' ? JSON.parse(m) : null;
+      if (hold && msg?.request?.op === 'acp_agents') return void held.push(() => server.send(m));
+      server.send(m);
+    });
+    server.onMessage((m) => ws.send(m));
+  });
+  grant('first');
+  await open(app, core);
+  const acp = pop(app).getByRole('option').filter({ hasText: 'ACP agent' });
+  await plus(app).click();
+  await expect(acp).toHaveCount(1);
+  await expect(acp).toContainText('first');
+  await app.keyboard.press('Escape');
+  await expect(pop(app)).toHaveCount(0);
+  hold = true;
+  grant('second'); // the core now answers differently: `first` is gone, `second` is new
+  await plus(app).click();
+  await expect.poll(() => held.length).toBeGreaterThan(0);
+  await expect(acp).toHaveCount(1); // the remembered row, while the reply is still out
+  await expect(acp).toContainText('first');
+  hold = false;
+  held.splice(0).forEach((send) => send());
+  await expect(acp).toContainText('second'); // the reply replaces what was remembered
+  await expect(pop(app)).not.toContainText('first');
+});
+
 const fakeApp = (page: Page) =>
   page.addInitScript(() => {
     const w = window as unknown as { __calls: [string, Record<string, unknown>][]; __TAURI_INTERNALS__: unknown };

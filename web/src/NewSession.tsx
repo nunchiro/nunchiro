@@ -145,6 +145,11 @@ type Entry = {
   run: () => void | Promise<void>;
 };
 
+/** The approved ACP agents the last opening saw, for the core that told it: the next opening shows them while the core's detect
+ *  and version probes (seconds) answer again. Another core never sees them. */
+let lastAcp: { core: CoreClient; rows: AcpRow[] } | undefined;
+const rememberedAcp = (core: CoreClient) => (lastAcp?.core === core ? lastAcp.rows : []);
+
 const MAX_EACH = 6;
 const FOLDER_ROW = 'choose-folder';
 const WIDTH = 360; // the popover's width (newtab.css)
@@ -186,7 +191,7 @@ export function NewSession({ core, ordered, current, project, machine, prefer, g
   const [held, setHeld] = useState<{ line: string; run: () => void } | null>(null); // a low-memory hold's line and its Start anyway
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [listed, setListed] = useState(false); // the account list came back (or failed): a `go` start picks its account then
-  const [acp, setAcp] = useState<AcpRow[]>([]);
+  const [acp, setAcp] = useState<AcpRow[]>(() => rememberedAcp(core));
   const [files, setFiles] = useState<string[]>([]);
   // Q7 point 1: start in the project's checkout, or in a new worktree of it (the core's worktree create, as the tree's card).
   // Look 1117 v7 (S2-2): or in the worktree the popover was asked for (`given`), while the folder is still its project.
@@ -213,14 +218,21 @@ export function NewSession({ core, ordered, current, project, machine, prefer, g
       (r) => (setAccounts(r.accounts), setListed(true)),
       () => (setAccounts([]), setListed(true)),
     );
+    let live = true;
+    const keep = (rows: AcpRow[]) => {
+      lastAcp = { core, rows };
+      if (live) setAcp(rows);
+    };
+    setAcp(rememberedAcp(core));
     core.acpAgents().then(
-      (r) => setAcp(r.acp.filter((x) => x.acp && x.state === 'approved')),
-      () => setAcp([]),
+      (r) => keep(r.acp.filter((x) => x.acp && x.state === 'approved')),
+      () => keep([]),
     );
     core.request({ op: 'machine_status' }).then(
       (r) => setHosts((r as { machines: RunOn[] }).machines),
       () => setHosts([]),
     );
+    return () => void (live = false);
   }, [core]);
   // A machine starts in the current project's bound folder there; with none, the folder row asks for one (a typed `/` path).
   const runOn = (alias: string) => {

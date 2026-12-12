@@ -1198,12 +1198,13 @@ fn o2_10_u_mf_11_three_account_cycling_and_real_quota_held_single_wake() {
     core.queue.acp_turn(&parent, true).unwrap();
     // Trigger live quota limit on child via `usage::observe_limit`.
     let now_s = queue::now_ms() as i64 / 1000;
+    let limit_line = future_utc_claude_limit_line(now_s);
     crate::usage::observe_limit(
         &home,
         &child,
         AgentKind::Claude,
         None,
-        "You've hit your 5-hour limit \u{b7} resets 11pm (UTC)",
+        &limit_line,
         now_s,
         &|_| 0,
     );
@@ -1227,5 +1228,62 @@ fn o2_10_u_mf_11_three_account_cycling_and_real_quota_held_single_wake() {
 
     let _ = fs::write(home.join("stop"), "");
     let _ = core.handle(Request::Stop);
+    let _ = fs::remove_dir_all(&home);
+}
+
+/// Format a guaranteed-future Claude UTC reset line two hours ahead of `now_s`
+/// (`12am`, `1am`, ..., `11pm (UTC)`), so `usage::observe_limit(..., now_s, &|_| 0)`
+/// always resolves `until > now_s` regardless of which UTC hour the test runs in.
+fn future_utc_claude_limit_line(now_s: i64) -> String {
+    let hour = (now_s.div_euclid(3600).rem_euclid(24) + 2) % 24;
+    let (hour12, suffix) = match hour {
+        0 => (12, "am"),
+        1..=11 => (hour, "am"),
+        12 => (12, "pm"),
+        _ => (hour - 12, "pm"),
+    };
+    format!("You've hit your 5-hour limit \u{b7} resets {hour12}{suffix} (UTC)")
+}
+
+#[test]
+fn o2_10_quota_limit_helper_is_future_across_all_24_utc_hours() {
+    let home = short_home("utc-24h");
+    let core = Sessions::open(&home).unwrap();
+    let day_start = crate::usage::days_from_civil(2026, 12, 12) * 86_400;
+
+    // Prove why hardcoded "resets 11pm (UTC)" flaked during 23:00..23:59 UTC:
+    // at 23:30 UTC, 11pm UTC is 30 minutes in the past (within the 1h rollover grace), so
+    // `observe_limit` rejects it and `session_limit` / `quota_until` returns `None`.
+    let ts_2330 = day_start + 23 * 3600 + 30 * 60;
+    crate::usage::observe_limit(
+        &home,
+        "stale-2330",
+        AgentKind::Claude,
+        None,
+        "You've hit your 5-hour limit \u{b7} resets 11pm (UTC)",
+        ts_2330,
+        &|_| 0,
+    );
+    assert!(
+        core.session_limit("stale-2330", true, ts_2330).is_none(),
+        "hardcoded 11pm (UTC) must parse into the past at 23:30 UTC"
+    );
+
+    // With the helper, every UTC hour 0..=23 (across start, middle, and end of the hour)
+    // yields an active quota limit strictly ahead of `now_s`.
+    for hour in 0..24 {
+        for minute in [0, 30, 59] {
+            let now_s = day_start + hour * 3600 + minute * 60;
+            let sid = format!("utc-{hour:02}-{minute:02}");
+            let line = future_utc_claude_limit_line(now_s);
+            crate::usage::observe_limit(&home, &sid, AgentKind::Claude, None, &line, now_s, &|_| 0);
+            let limit = core.session_limit(&sid, true, now_s);
+            assert!(
+                matches!(limit, Some(ref l) if l.until > now_s),
+                "expected active future quota limit at {hour:02}:{minute:02} UTC for `{line}`, got {limit:?}"
+            );
+        }
+    }
+
     let _ = fs::remove_dir_all(&home);
 }

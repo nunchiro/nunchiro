@@ -9,11 +9,15 @@ pub const SESSION_ALLOW: &str = "Yes, allow for this session";
 pub const ELICITATION: &str = "acp:elicitation";
 
 /// Ticket 991 B3: see `Queue::hold_hook`.
-/// Look 11-17 v4f Home S2-8: 30 minutes. A Write card answered after the 5 minutes this was before went through the
-/// screen, whose proof fails for a long body, and was refused. The hook names its own request, so the card answers
-/// it however long it waited; the screen never has to prove a file prompt (rather than widening what the screen may
-/// answer). The hold still ends when the window goes (`hook_waits`) or the terminal answers (`peer_gone`).
-pub const HOLD_MS: u64 = 1_800_000;
+/// 12 hours (`43_200_000` ms). A permission card answered after the previous 30-minute hold expired went through the
+/// screen, whose proof fails for long or multi-line prompts (`v1b-30`), leaving an unanswerable card. The hook names
+/// its own request, so the card answers it however long it waited; the screen never has to prove a prompt (rather than
+/// widening what the screen may answer). The hold still ends when the window goes (`hook_waits`) or the terminal
+/// answers (`peer_gone`).
+pub const HOLD_MS: u64 = 12 * 60 * 60 * 1_000;
+/// Agent-side hook command timeout in seconds for `--hold` / Codex outward hooks (`HOLD_MS` + 10 s margin).
+/// Verified against Claude Code 2.1.346 (`PermissionRequest`) and Codex CLI 0.174.0 (`PreToolUse`): both accept 43210 s.
+pub const HOLD_HOOK_TIMEOUT_SECS: u64 = HOLD_MS / 1_000 + 10;
 /// How long `nunchiro hook` waits for the core without `--hold`. An agent's timeout on such a hook must leave room
 /// above it for process start and the stdin read under load: an agent that kills the hook first refuses the tool call.
 pub const HOOK_BOUND_MS: u64 = 1_800;

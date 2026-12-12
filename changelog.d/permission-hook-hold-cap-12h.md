@@ -1,0 +1,1 @@
+- Permission cards now stay answerable through the held hook for up to 12 hours instead of expiring after 30 minutes.

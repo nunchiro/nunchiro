@@ -533,7 +533,7 @@ Ticket 1149: Codex and ACP sessions ask too.
   Nunchiro's hook is never a reason to run them unreviewed. Codex has no "ask" answer for a hook (live Codex 0.161.0:
   only `deny` or exit 2 stops a tool; `ask`, `allow`, a failed hook and a timed-out hook all let it run), so the hook
   holds the call, Nunchiro shows its own card ("Publish", "Send or post"), and the call runs only on your Allow. A
-  deny, no window to ask, no answer in 30 minutes, a core that is down or any error refuses the call. The card has no
+  deny, no window to ask, no answer in 12 hours, a core that is down or any error refuses the call. The card has no
   "always allow". The card shows the call's whole input; a call too large for a card (64 KiB) or with a field the
   card would leave out (one named like a secret: `token`, `password`, `auth`) is refused, not asked. A start whose
   Codex arguments name hooks in a config or feature flag (`-c hooks...`,
@@ -544,8 +544,8 @@ Ticket 1149: Codex and ACP sessions ask too.
   Codex 0.161's rule; if a later Codex changes it, the hook reads as untrusted and does not run until Nunchiro follows.
   When Codex's own approval mode also asks for the same call, you are asked twice. Codex has no fail-closed setting for a hook, so the hook command ends with
   `|| exit 2`: if Nunchiro's program cannot run (it was replaced by an update while the session runs), shell commands
-  and MCP calls of that session are refused until you restart it. A hook Codex itself stops at its time limit (30
-  minutes and 10 seconds; the hook gives up and refuses before that) would let the call run.
+  and MCP calls of that session are refused until you restart it. A hook Codex itself stops at its time limit (12
+  hours and 10 seconds; the hook gives up and refuses before that) would let the call run.
   Ticket 1150: a Codex that will not run the hook is not started. Managed Codex settings can allow managed hooks
   only (`allow_managed_hooks_only` in `/etc/codex/requirements.toml`, a device profile or the workspace's cloud
   policy); live Codex 0.161.0 then leaves Nunchiro's hook out and runs outward actions with no card. So before every

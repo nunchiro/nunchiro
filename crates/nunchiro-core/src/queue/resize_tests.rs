@@ -37,6 +37,70 @@ fn s2_8_a_held_hook_still_waits_at_ten_minutes() {
     );
     fs::remove_dir_all(home).unwrap();
 }
+/// HOLD-CAP-01: permission hook holds last 12 hours (`43_200_000` ms) so multi-line Bash cards stay answerable after
+/// extended away periods, while expiring cleanly once past `HOLD_MS`; derived agent hook timeouts keep >= 10 s margin.
+#[test]
+fn hold_cap_01_permission_hook_hold_is_twelve_hours_and_expires_past_cap() {
+    const TWELVE_HOURS_MS: u64 = 12 * 60 * 60 * 1_000;
+    assert_eq!(HOLD_MS, TWELVE_HOURS_MS);
+    let agent_timeout_secs = HOLD_HOOK_TIMEOUT_SECS;
+    assert!(agent_timeout_secs * 1_000 >= HOLD_MS + 10_000);
+    let codex_args = crate::outward::codex_args("/opt/n/nunchiro hook outward --codex", None);
+    let expected_timeout = format!("timeout={agent_timeout_secs}");
+    assert!(
+        codex_args[3].contains(&expected_timeout),
+        "expected {expected_timeout} in {}",
+        codex_args[3]
+    );
+
+    let (home, mut q) = queue("hold-cap-12h");
+    let t0 = 1_000;
+    let ask = serde_json::json!({
+        "tool_name": "Bash",
+        "tool_use_id": "tu-1",
+        "tool_input": {"command": "echo line1\necho line2"},
+        "nunchiro_event_id": "ev-live"
+    });
+    q.observe("s", "PermissionRequest", &ask, "hook", t0)
+        .unwrap();
+    q.connect(t0);
+    assert!(q.begin_hook("ev-live", t0));
+    assert!(q.hold_hook("ev-live", t0));
+    let item = q
+        .items()
+        .into_iter()
+        .find(|i| i.hook_event_id.as_deref() == Some("ev-live"))
+        .unwrap();
+
+    for offset in [
+        60 * 60 * 1_000,     // 1 hour
+        6 * 60 * 60 * 1_000, // 6 hours
+        TWELVE_HOURS_MS - 1, // last ms before cap
+    ] {
+        let now = t0 + offset;
+        q.connect(now - 1_000);
+        assert!(q.hook_waits("ev-live", now), "still waiting at +{offset}ms");
+        assert!(q.hook_live(&item, now), "still live at +{offset}ms");
+    }
+
+    // Past HOLD_MS: expires cleanly and cannot be answered through the hook.
+    let expired = t0 + TWELVE_HOURS_MS;
+    q.connect(expired - 1_000);
+    assert!(!q.hook_waits("ev-live", expired));
+    assert!(!q.hook_live(&item, expired));
+    assert!(!q.answer_hook(&item, true, expired).unwrap());
+
+    // Answering a 6-hour-old held permission card succeeds through the hook.
+    let six_hours = t0 + 6 * 60 * 60 * 1_000;
+    q.connect(six_hours - 1_000);
+    assert!(q.answer_hook(&item, true, six_hours).unwrap());
+    let resp = q.hook_response("ev-live").expect("allow response");
+    assert_eq!(
+        resp["hookSpecificOutput"]["decision"]["behavior"],
+        serde_json::json!("allow")
+    );
+    fs::remove_dir_all(home).unwrap();
+}
 /// A Codex approval prompt is read from the screen only, so its card stays risky whatever command it shows.
 #[test]
 fn w10_codex_prompt_stays_risky() {
@@ -698,7 +762,7 @@ fn a_dropped_mark_spends_its_items() {
 
 /// BUG-DF-3: when parallel `PermissionRequest --hold` hooks arrive for the same session/scope, replacing the
 /// pending item's `hook_event_id` must immediately end the displaced hook's hold so it neither blocks the agent
-/// for 30 minutes nor leaks slots against `HOLDS = 8`. Likewise, clearing/removing a held item (e.g. PostToolUse
+/// for `HOLD_MS` nor leaks slots against `HOLDS = 8`. Likewise, clearing/removing a held item (e.g. PostToolUse
 /// or Stop) must release its hold.
 #[test]
 fn replaced_or_cleared_permission_hook_ends_its_hold_and_frees_holds_cap() {

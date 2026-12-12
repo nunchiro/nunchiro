@@ -493,7 +493,7 @@ fn extensions_list_hooks_are_the_claude_launch_hooks() {
         .map(|h| {
             // Ticket 991 B3: Claude's permission hook waits for the card's answer.
             let handler = if h.event == "PermissionRequest" {
-                json!({"type": "command", "command": format!("{} --hold", h.command), "timeout": nunchiro_core::queue::HOLD_MS / 1000 + 10})
+                json!({"type": "command", "command": format!("{} --hold", h.command), "timeout": nunchiro_core::queue::HOLD_HOOK_TIMEOUT_SECS})
             } else {
                 json!({"type": "command", "command": h.command, "timeout": 5})
             };
@@ -506,6 +506,11 @@ fn extensions_list_hooks_are_the_claude_launch_hooks() {
         })
         .collect();
     assert_eq!(Value::Object(shown), launched);
+    let perm_timeout = launched["PermissionRequest"][0]["hooks"][0]["timeout"]
+        .as_u64()
+        .expect("PermissionRequest timeout");
+    assert_eq!(perm_timeout, 12 * 60 * 60 + 10);
+    assert!(perm_timeout * 1_000 >= nunchiro_core::queue::HOLD_MS + 10_000);
 }
 
 #[test]

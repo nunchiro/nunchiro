@@ -927,7 +927,7 @@ pub fn codex_args_trusting(
     trusted: Option<&[(String, String)]>,
 ) -> Vec<String> {
     let text = |s: &str| serde_json::to_string(s).unwrap();
-    let timeout = crate::queue::HOLD_MS / 1000 + 10;
+    let timeout = crate::queue::HOLD_HOOK_TIMEOUT_SECS;
     let general_group = general
         .map(|g| {
             format!(
@@ -1364,13 +1364,13 @@ mod tests {
         assert_eq!(args[..3], ["-c", "features.hooks=true", "-c"]);
         assert_eq!(
             args[3],
-            r#"hooks.PreToolUse=[{matcher="Bash|mcp__.*",hooks=[{type="command",command="/opt/n/nunchiro hook outward --codex",timeout=1810}]}]"#
+            r#"hooks.PreToolUse=[{matcher="Bash|mcp__.*",hooks=[{type="command",command="/opt/n/nunchiro hook outward --codex",timeout=43210}]}]"#
         );
         assert_eq!(
             args[4..],
             [
                 "-c",
-                r#"hooks.state={"/<session-flags>/config.toml:pre_tool_use:0:0"={trusted_hash="sha256:67a388217042691eac7af4d870fbd5612d3a1a4eaa514dd7b057a8af505908b2",enabled=true}}"#
+                r#"hooks.state={"/<session-flags>/config.toml:pre_tool_use:0:0"={trusted_hash="sha256:cb24ea124e0bc36cd068893dc0f95cbabd8538103015785031be55b9b2e8b8fe",enabled=true}}"#
             ]
         );
         assert!(!args.iter().any(|a| a.contains("bypass")));
@@ -1380,7 +1380,7 @@ mod tests {
             Some("n hook PreToolUse"),
         );
         assert!(
-            both[3].ends_with(r#"timeout=1810}]},{hooks=[{type="command",command="n hook PreToolUse",timeout=2}]}]"#),
+            both[3].ends_with(r#"timeout=43210}]},{hooks=[{type="command",command="n hook PreToolUse",timeout=2}]}]"#),
             "{}",
             both[3]
         );
@@ -1396,7 +1396,7 @@ mod tests {
         let hook = |key: &str, enabled: bool, trust: &str| {
             json!({"key": key, "eventName": "preToolUse", "handlerType": "command",
                 "command": "'/opt/n/nunchiro' hook outward --codex || exit 2", "async": false,
-                "matcher": "Bash|mcp__.*", "timeoutSec": 1810, "statusMessage": null,
+                "matcher": "Bash|mcp__.*", "timeoutSec": 43210, "statusMessage": null,
                 "additionalContextLimit": null, "sourcePath": "/<session-flags>/config.toml",
                 "source": "sessionFlags", "pluginId": null, "displayOrder": 0, "enabled": enabled,
                 "isManaged": false, "currentHash": "sha256:5ab8", "trustStatus": trust})
@@ -1443,9 +1443,9 @@ mod tests {
             (
                 "PreToolUse",
                 "/x/nunchiro hook outward --codex",
-                1810,
+                43210,
                 Some("Bash|mcp__.*"),
-                "4ebeac431f4669ac447aadd46256749390ef0b15a30a6a2c83b0d26dec2fb044",
+                "6831ae3a22716fb730fb9077547c9eb6b483402bc0a1612602c2a3208d5ff66c",
             ),
             (
                 "PreToolUse",

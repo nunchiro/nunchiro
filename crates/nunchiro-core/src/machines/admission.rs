@@ -39,6 +39,10 @@ impl SlotTable {
         self.slots.len()
     }
 
+    pub(crate) fn live_count_now(&self, now: Instant) -> usize {
+        self.slots.values().filter(|r| r.expires_at > now).count()
+    }
+
     pub(crate) fn reserve(
         &mut self,
         active: usize,
@@ -274,7 +278,9 @@ pub(crate) fn unwrap_explicit_local(
     let Request::Remote { machine, request } = request else {
         return Ok((request, false));
     };
-    if !machine.eq_ignore_ascii_case("this-mac")
+    let is_local_name =
+        machine.eq_ignore_ascii_case("this-mac") || machine.eq_ignore_ascii_case("local");
+    if !is_local_name
         || !matches!(
             *request,
             Request::Start { .. } | Request::StartAnyway { .. }

@@ -488,34 +488,68 @@ pub(super) fn cleanup(
 /// once in four hours per place.
 #[test]
 fn the_context_handover_rule() {
+    use crate::session_context::Fill;
+    let fill = |used, window| Fill {
+        used,
+        window,
+        used_percentage: None,
+    };
     let hour = 60 * 60 * 1000;
     let now = 100 * hour;
     assert_eq!(
-        turnover::context_ready(160_000, 200_000, 80, None, now),
+        turnover::context_ready(fill(160_000, 200_000), 80, None, now),
         Some(80)
     );
     assert_eq!(
-        turnover::context_ready(150_000, 200_000, 80, None, now),
+        turnover::context_ready(fill(150_000, 200_000), 80, None, now),
         None,
         "75%"
     );
     assert_eq!(
-        turnover::context_ready(190_000, 200_000, 0, None, now),
+        turnover::context_ready(
+            Fill {
+                used: 320_000,
+                window: 1_000_000,
+                used_percentage: Some(80.0),
+            },
+            80,
+            None,
+            now
+        ),
+        Some(80),
+        "used_percentage drives handover even when used / window is 32%"
+    );
+    assert_eq!(
+        turnover::context_ready(
+            Fill {
+                used: 320_000,
+                window: 1_000_000,
+                used_percentage: Some(79.9),
+            },
+            80,
+            None,
+            now
+        ),
+        None,
+        "below threshold"
+    );
+    assert_eq!(
+        turnover::context_ready(fill(190_000, 200_000), 0, None, now),
         None,
         "off"
     );
     assert_eq!(
-        turnover::context_ready(10, 0, 80, None, now),
+        turnover::context_ready(fill(10, 0), 80, None, now),
         None,
         "no window"
     );
     assert_eq!(
-        turnover::context_ready(190_000, 200_000, 90, Some(now - 3 * hour), now),
+        turnover::context_ready(fill(190_000, 200_000), 90, Some(now - 3 * hour), now),
         None,
         "3 h since"
     );
     assert_eq!(
-        turnover::context_ready(190_000, 200_000, 90, Some(now - 4 * hour), now),
+        turnover::context_ready(fill(190_000, 200_000), 90, Some(now - 4 * hour), now),
         Some(95)
     );
     assert!(turnover::context_choice("75").is_err());
@@ -609,7 +643,18 @@ fn a_context_handover_that_stopped_after_its_ask_backs_off() {
             run.join().unwrap();
         });
         let now = crate::queue::now_ms();
-        let ready = |at: u64| turnover::context_ready(190_000, 200_000, 90, stamp(None), at);
+        let ready = |at: u64| {
+            turnover::context_ready(
+                crate::session_context::Fill {
+                    used: 190_000,
+                    window: 200_000,
+                    used_percentage: None,
+                },
+                90,
+                stamp(None),
+                at,
+            )
+        };
         assert_eq!(ready(now), None, "not again on the next pass");
         assert_eq!(ready(now + 11 * 60 * 1000), Some(95), "again in 10 minutes");
         let said = room()[lines..].join("\n");
@@ -643,7 +688,13 @@ fn a_full_context_hands_the_coordinator_over_with_its_work() {
                 &reg.lock().unwrap(),
                 &places,
                 |_| 80,
-                |_| Some(fill),
+                |_| {
+                    Some(crate::session_context::Fill {
+                        used: fill.0,
+                        window: fill.1,
+                        used_percentage: None,
+                    })
+                },
                 |_| None,
                 1,
             )

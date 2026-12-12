@@ -1671,3 +1671,89 @@ fn own_worktrees(home: &std::path::Path) -> std::path::PathBuf {
     );
     home.with_file_name(name).join("nunchiro/worktrees")
 }
+
+#[test]
+fn mcp_agent_start_accepts_machine_and_needs() {
+    let h = Harness::new();
+    let owner = h.owner_token();
+    let mut mcp = Mcp::new(&h, &owner);
+    let listed = mcp.request("tools/list", json!({}));
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    let start_tool = tools
+        .iter()
+        .find(|t| t["name"] == "agent_start")
+        .expect("agent_start tool");
+    let props = &start_tool["inputSchema"]["properties"];
+    assert!(
+        props.get("machine").is_some(),
+        "agent_start schema missing machine: {props}"
+    );
+    assert!(
+        props.get("needs").is_some(),
+        "agent_start schema missing needs: {props}"
+    );
+    assert!(
+        tools.iter().any(|t| t["name"] == "machines_list"),
+        "machines_list tool missing from tools/list"
+    );
+
+    let list_res = mcp.tool("machines_list", json!({}));
+    assert_eq!(list_res["isError"], false, "{list_res}");
+    assert!(
+        list_res["structuredContent"]["result"]["local"].is_object(),
+        "machines_list missing local entry: {list_res}"
+    );
+
+    let home = h.project.to_str().unwrap();
+    let auto_res = mcp.tool(
+        "agent_start",
+        json!({
+            "name": "auto-seat",
+            "project": home,
+            "kind": "shell",
+            "machine": "auto",
+            "needs": ["os:macos"],
+            "args": ["/bin/cat"]
+        }),
+    );
+    assert_eq!(auto_res["isError"], true, "{auto_res}");
+    assert!(
+        auto_res["structuredContent"]["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("not available yet"),
+        "machine=auto must reply 'not available yet': {auto_res}"
+    );
+
+    let needs_res = mcp.tool(
+        "agent_start",
+        json!({
+            "name": "needs-seat",
+            "project": home,
+            "kind": "shell",
+            "machine": "local",
+            "needs": ["os:macos"],
+            "args": ["/bin/cat"]
+        }),
+    );
+    assert_eq!(needs_res["isError"], true, "{needs_res}");
+    assert!(
+        needs_res["structuredContent"]["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("not available yet"),
+        "non-empty needs must reply 'not available yet': {needs_res}"
+    );
+
+    let local_res = mcp.tool(
+        "agent_start",
+        json!({
+            "name": "local-seat",
+            "project": home,
+            "kind": "shell",
+            "machine": "local",
+            "args": ["/bin/cat"]
+        }),
+    );
+    assert_eq!(local_res["isError"], false, "{local_res}");
+}

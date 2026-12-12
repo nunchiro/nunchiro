@@ -681,6 +681,7 @@ fn accept(registry: &Mutex<Sessions>, alias: &str, stopping: &Stop, line: &[u8])
     };
     let mut rows = clean(alias, sessions);
     let mut wake = false;
+    let mut routes_to_save = None;
     if let Ok(mut s) = registry.lock()
         && !stopping.stopped()
     {
@@ -717,6 +718,20 @@ fn accept(registry: &Mutex<Sessions>, alias: &str, stopping: &Stop, line: &[u8])
         for row in &mut rows {
             row.pending.retain(|d| !answered.contains_key(&d.id));
         }
+        let now_ms = crate::queue::now_ms();
+        let mut routes_changed = false;
+        for row in &rows {
+            if !s.is_local(&row.id)
+                && s.remote
+                    .routes
+                    .record(&row.id, alias, None, Some(row.project.clone()), now_ms)
+            {
+                routes_changed = true;
+            }
+        }
+        if routes_changed {
+            routes_to_save = Some((s.remote_home(), s.remote.routes.clone()));
+        }
         let rows_changed = match s.remote.cache.get(alias) {
             Some(prev) => serde_json::to_vec(prev).ok() != serde_json::to_vec(&rows).ok(),
             None => true,
@@ -735,6 +750,11 @@ fn accept(registry: &Mutex<Sessions>, alias: &str, stopping: &Stop, line: &[u8])
             s.changed(); // the window's machine rows
             wake = true;
         }
+    }
+    if let Some((home, store)) = routes_to_save
+        && let Err(e) = store.save(&home)
+    {
+        eprintln!("remote routes not saved yet: {e}");
     }
     if wake {
         crate::pty::wake_windows();

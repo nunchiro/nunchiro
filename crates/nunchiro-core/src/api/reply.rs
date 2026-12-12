@@ -17,6 +17,9 @@ pub enum Reply {
     SessionContext {
         used: u64,
         window: u64,
+        // Claude's status-line fill percentage against its auto-compact window (0..=100); omitted when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        used_percentage: Option<f64>,
         // B15 (ticket 991): the model the agent last reported in its transcript; omitted when none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
@@ -67,6 +70,14 @@ pub enum Reply {
         machines: Vec<crate::machines::Status>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         local: Option<crate::machines::meta::LocalMachine>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        health: Option<crate::machines::health::Snapshot>,
+    },
+    Health {
+        health: crate::machines::health::Snapshot,
+    },
+    FolderProbe {
+        probe: crate::machines::folder_probe::ProbeResult,
     },
     // v1b-02
     ChatPage {

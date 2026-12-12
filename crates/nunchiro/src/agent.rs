@@ -95,11 +95,12 @@ fn read_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
     }
 }
 
+fn is_id_shape(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 80 && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+}
+
 fn can_direct_id(id: &str) -> bool {
-    std::env::var_os("NUNCHIRO_TOKEN").is_none()
-        && !id.is_empty()
-        && id.len() <= 80
-        && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+    std::env::var_os("NUNCHIRO_TOKEN").is_none() && is_id_shape(id)
 }
 
 fn dispatch_prompt(
@@ -180,9 +181,23 @@ fn resolve(home: &Path, name: &str) -> Result<Session, String> {
     if sessions.len() > 1 {
         return Err("ambiguous agent label; use session id".into());
     }
-    sessions
-        .pop()
-        .ok_or_else(|| "agent not found in grants".into())
+    if let Some(found) = sessions.pop() {
+        return Ok(found);
+    }
+    // Durable sticky routes survive a core restart before the first remote push populates Snapshot.
+    if is_id_shape(name) {
+        return match get(home, name) {
+            Ok(session) => Ok(session),
+            Err(e)
+                if (e.starts_with("session ") && e.contains(" is on "))
+                    || e.starts_with("machine ") =>
+            {
+                Err(e)
+            }
+            Err(_) => Err("agent not found in grants".into()),
+        };
+    }
+    Err("agent not found in grants".into())
 }
 fn get(home: &Path, id: &str) -> Result<Session, String> {
     match super::call(home, Request::AgentGet { id: id.into() })? {
@@ -420,8 +435,8 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
 /// `nunchiro agent`, `agent --help` and `agent <verb> ... --help` print this (look v10 Home S2-3: a lead's
 /// `agent reply --help` failed with "unknown option --help", so it took its own working reply for a failure too and
 /// answered by typing into the worker's terminal instead).
-pub const USAGE: &str = "nunchiro agent start <name> --kind claude|codex --project <dir> [--worktree] [--item <id>|new:\"<outcome>\"] [--read-only] [--preset <name>] [--follows <session>] [--keep-open] [--prompt \"<text>\"] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]
-nunchiro agent start <name> --agent acp:<name> --project <dir> [--worktree] [--model <m>] [--effort <level>] [--receipt <id>]
+pub const USAGE: &str = "nunchiro agent start <name> --kind claude|codex --project <dir> [--worktree] [--machine <m>|local] [--needs <x,y>] [--item <id>|new:\"<outcome>\"] [--read-only] [--preset <name>] [--follows <session>] [--keep-open] [--prompt \"<text>\"] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]
+nunchiro agent start <name> --agent acp:<name> --project <dir> [--worktree] [--machine <m>|local] [--needs <x,y>] [--model <m>] [--effort <level>] [--receipt <id>]
 nunchiro agent failover <seat> [--account <label>] [--model <m>]
 nunchiro agent prompt <agent> <text> [--wait] [--until done|idle|blocked]... [--timeout <ms>]
 nunchiro agent send <agent> <text> [--wait] [--until ...] [--timeout <ms>]   (types the text into the agent's terminal)
@@ -429,6 +444,7 @@ nunchiro agent wait <agent> --until working|done|idle|blocked|failed|exited [--t
 nunchiro agent read <agent> [--lines <n>] [--source screen|transcript]
 nunchiro agent get <agent> --json
 nunchiro agent list [--mine] [--json]
+nunchiro agent close <agent>
 nunchiro agent send-keys <agent> <key>...
 nunchiro agent cancel <agent> <send-id>
 The room (one quoted body after the options; `--` ends the options):
@@ -521,6 +537,7 @@ fn verb(home: &Path, args: &[String]) -> Result<(), String> {
             Ok(())
         }
         ["read", name, tail @ ..] => read_agent(home, name, tail),
+        ["close", name] => close_agent(home, name),
         ["send-keys", name, keys @ ..] if !keys.is_empty() => {
             let session = resolve(home, name)?;
             let reply = super::call(
@@ -536,17 +553,7 @@ fn verb(home: &Path, args: &[String]) -> Result<(), String> {
             );
             Ok(())
         }
-        ["cancel", name, send] => {
-            let session = resolve(home, name)?;
-            super::call(
-                home,
-                Request::CancelSend {
-                    id: session.id,
-                    send: (*send).into(),
-                },
-            )?;
-            Ok(())
-        }
+        ["cancel", name, send] => cancel_agent(home, name, send),
         ["wait", name, tail @ ..] => {
             let (_, until, timeout) =
                 options(&tail.iter().map(|s| (*s).into()).collect::<Vec<_>>())?;
@@ -688,7 +695,51 @@ struct StartM2 {
     follows: Option<String>,
     keep_open: bool,
     prompt: Option<String>,
+    machine: Option<String>,
+    needs: Vec<String>,
     tail: Vec<String>,
+}
+
+fn cancel_agent(home: &Path, name: &str, send: &str) -> Result<(), String> {
+    let session = resolve(home, name)?;
+    super::call(
+        home,
+        Request::CancelSend {
+            id: session.id,
+            send: send.into(),
+        },
+    )?;
+    Ok(())
+}
+
+fn close_agent(home: &Path, name: &str) -> Result<(), String> {
+    let call_close = |id: String| super::call(home, Request::Close { id });
+    if can_direct_id(name) {
+        match call_close(name.into()) {
+            Err(e) if e == "session not found" => {
+                call_close(resolve(home, name)?.id)?;
+            }
+            other => {
+                other?;
+            }
+        }
+    } else {
+        call_close(resolve(home, name)?.id)?;
+    }
+    Ok(())
+}
+
+fn validate_need(tag: &str) -> Result<String, String> {
+    let trimmed = tag.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 64
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b":._-".contains(&b))
+    {
+        return Err(format!("invalid --needs capability: {tag}"));
+    }
+    Ok(trimmed.to_string())
 }
 
 fn parse_start_m2(tail: &[&str]) -> Result<StartM2, String> {
@@ -702,7 +753,7 @@ fn parse_start_m2(tail: &[&str]) -> Result<StartM2, String> {
             }
             "--read-only" => out.read_only = true,
             "--keep-open" => out.keep_open = true,
-            flag @ ("--item" | "--preset" | "--follows" | "--prompt") => {
+            flag @ ("--item" | "--preset" | "--follows" | "--prompt" | "--machine" | "--needs") => {
                 i += 1;
                 let val = *tail
                     .get(i)
@@ -712,12 +763,21 @@ fn parse_start_m2(tail: &[&str]) -> Result<StartM2, String> {
                     "--preset" => out.preset = Some(val.into()),
                     "--follows" => out.follows = Some(val.into()),
                     "--prompt" => out.prompt = Some(val.into()),
+                    "--machine" => out.machine = Some(val.into()),
+                    "--needs" => {
+                        for part in val.split(',') {
+                            out.needs.push(validate_need(part)?);
+                        }
+                    }
                     _ => unreachable!(),
                 }
             }
             other => out.tail.push(other.to_string()),
         }
         i += 1;
+    }
+    if out.needs.len() > 16 {
+        return Err("at most 16 --needs capabilities are allowed".into());
     }
     Ok(out)
 }
@@ -728,7 +788,7 @@ fn apply_preset(
     m2: &mut StartM2,
     args: &mut Vec<String>,
 ) -> Result<(), String> {
-    let Reply::Roles { roles } = super::call(
+    let Reply::Roles { roles } = super::call_local(
         home,
         Request::Role {
             operation: "list".into(),
@@ -794,8 +854,48 @@ fn inject_start_flags(
     Some(start.project.clone())
 }
 
+fn rewrite_remote_project(home: &Path, alias: &str, req: &mut Request) {
+    let start = match req {
+        Request::Start { session, .. } => session,
+        Request::StartAnyway { start } => match start.as_mut() {
+            Request::Start { session, .. } => session,
+            _ => return,
+        },
+        _ => return,
+    };
+    let Ok(Reply::Machines { machines, .. }) = super::call_local(home, Request::MachineList) else {
+        return;
+    };
+    let Some(m) = machines.iter().find(|m| m.machine == alias) else {
+        return;
+    };
+    let canon = std::fs::canonicalize(&start.project).unwrap_or_else(|_| start.project.clone());
+    if let Some(mapped) = m
+        .projects
+        .get(&canon)
+        .or_else(|| m.projects.get(&start.project))
+    {
+        start.project = mapped.clone();
+    }
+}
+
 fn start_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
     let mut m2 = parse_start_m2(tail)?;
+    if !m2.needs.is_empty() {
+        return Err("not available yet".into());
+    }
+    let target_machine = m2
+        .machine
+        .clone()
+        .or_else(|| std::env::var("NUNCHIRO_MACHINE").ok());
+    if let Some(ref m) = target_machine {
+        if m.eq_ignore_ascii_case("auto") {
+            return Err("not available yet".into());
+        }
+        if !m.eq_ignore_ascii_case("local") && !m.eq_ignore_ascii_case("this-mac") {
+            nunchiro_core::machines::valid_alias(m)?;
+        }
+    }
     let mut args = vec![
         "session".into(),
         "start".into(),
@@ -819,12 +919,30 @@ fn start_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
         }
     };
     let mut req = super::parse(&args)?;
-    let project = inject_start_flags(&mut req, m2.read_only, m2.keep_open);
-    let item_id = resolve_start_item(home, m2.item.as_deref(), project.clone(), &receipt)?;
-    let reply = super::call(home, req)?;
+    let home_project = inject_start_flags(&mut req, m2.read_only, m2.keep_open);
+    let item_id = resolve_start_item(home, m2.item.as_deref(), home_project.clone(), &receipt)?;
+    let start_req = match target_machine {
+        Some(alias)
+            if alias.eq_ignore_ascii_case("local") || alias.eq_ignore_ascii_case("this-mac") =>
+        {
+            Request::Remote {
+                machine: alias,
+                request: Box::new(req),
+            }
+        }
+        Some(alias) => {
+            rewrite_remote_project(home, &alias, &mut req);
+            Request::Remote {
+                machine: alias,
+                request: Box::new(req),
+            }
+        }
+        None => req,
+    };
+    let reply = super::call_local(home, start_req)?;
     if let Reply::Started { ref session } = reply {
         if let Some(ref tid) = item_id {
-            link_started_seat(home, tid, session, &m2).map_err(|e| {
+            link_started_seat(home, tid, home_project.as_deref(), session, &m2).map_err(|e| {
                 format!(
                     "started session {} ({}), but assigning to item {tid} failed: {e}",
                     session.id, session.label
@@ -832,7 +950,7 @@ fn start_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
             })?;
         }
         if let Some(text) = m2.prompt {
-            super::call(
+            super::call_local(
                 home,
                 Request::AgentPrompt {
                     id: session.id.clone(),
@@ -907,7 +1025,7 @@ fn resolve_start_item(
     };
     if let Some(outcome) = spec.strip_prefix("new:") {
         let outcome = outcome.trim().trim_matches('"');
-        let reply = super::call(
+        let reply = super::call_local(
             home,
             Request::Task {
                 operation: "new".into(),
@@ -945,18 +1063,22 @@ fn resolve_start_item(
 fn link_started_seat(
     home: &Path,
     item_id: &str,
+    home_project: Option<&Path>,
     session: &Session,
     m2: &StartM2,
 ) -> Result<(), String> {
-    if session.cwd != session.project {
-        let _ = super::call(
+    let ledger_project = home_project
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| session.project.clone());
+    if session.machine.is_none() && session.cwd != session.project {
+        let _ = super::call_local(
             home,
             Request::Task {
                 operation: "attach".into(),
                 id: Some(item_id.into()),
                 text: String::new(),
                 accept: vec![],
-                project: Some(session.project.clone()),
+                project: Some(ledger_project.clone()),
                 path: Some(session.cwd.clone()),
                 session: None,
                 cites: None,
@@ -973,14 +1095,14 @@ fn link_started_seat(
             },
         );
     }
-    super::call(
+    super::call_local(
         home,
         Request::Task {
             operation: "assign".into(),
             id: Some(item_id.into()),
             text: String::new(),
             accept: vec![],
-            project: Some(session.project.clone()),
+            project: Some(ledger_project),
             path: None,
             session: Some(session.id.clone()),
             cites: None,
@@ -1070,3 +1192,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "agent_tests.rs"]
+mod extra_tests;

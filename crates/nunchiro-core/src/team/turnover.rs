@@ -62,16 +62,16 @@ pub(crate) fn context_choice(text: &str) -> Result<u32, String> {
             "the coordinator's context handover is at 70, 80 or 90 percent, or none".into()
         })
 }
-/// The context rule: the percent of its window a coordinator has used (`used` of `window` tokens), when that is at
-/// or past `at` (0: off) and the place's last context handover (`last`, ms) is `CONTEXT_EVERY_MS` before `now`.
+/// The context rule: the percent of its window a coordinator has used (`used_percentage` when the agent reported it,
+/// else `used` of `window` tokens), when that is at or past `at` (0: off) and the place's last context handover
+/// (`last`, ms) is `CONTEXT_EVERY_MS` before `now`.
 pub(crate) fn context_ready(
-    used: u64,
-    window: u64,
+    fill: crate::session_context::Fill,
     at: u32,
     last: Option<u64>,
     now: u64,
 ) -> Option<u64> {
-    let pct = (used.saturating_mul(100)).checked_div(window)?;
+    let pct = fill.percent()?;
     let rested = last.is_none_or(|l| now.saturating_sub(l) >= CONTEXT_EVERY_MS);
     (at > 0 && pct >= u64::from(at) && rested).then_some(pct)
 }
@@ -441,21 +441,20 @@ pub(crate) fn context_candidates(
         .collect()
 }
 
-/// Of `context_candidates`, those whose context (`fill`: used and window tokens, by seat) is at or past their place's
-/// `context_handover` and whose place last handed over on its context (`last`) long enough ago: (place, seat, percent).
+/// Of `context_candidates`, those whose context (`fill`, by seat) is at or past their place's `context_handover` and
+/// whose place last handed over on its context (`last`) long enough ago: (place, seat, percent).
 pub(crate) fn context_due(
     sessions: &crate::sessions::Sessions,
     places: &[PathBuf],
     at: impl Fn(&Path) -> u32,
-    fill: impl Fn(&str) -> Option<(u64, u64)>,
+    fill: impl Fn(&str) -> Option<crate::session_context::Fill>,
     last: impl Fn(&Path) -> Option<u64>,
     now: u64,
 ) -> Vec<(PathBuf, String, u64)> {
     context_candidates(sessions, places, &at)
         .into_iter()
         .filter_map(|(place, seat)| {
-            let (used, window) = fill(&seat)?;
-            let pct = context_ready(used, window, at(&place), last(&place), now)?;
+            let pct = context_ready(fill(&seat)?, at(&place), last(&place), now)?;
             Some((place, seat, pct))
         })
         .collect()
@@ -520,7 +519,7 @@ fn watch_context(
         Ok(s) => context_candidates(&s, places, at),
         Err(_) => return,
     };
-    let fills: BTreeMap<String, (u64, u64)> = seats
+    let fills: BTreeMap<String, crate::session_context::Fill> = seats
         .into_iter()
         .filter_map(|(_, seat)| {
             let fill = crate::session_context::sure_fill(home, registry, &seat)?;

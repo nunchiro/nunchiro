@@ -20,6 +20,47 @@ export interface LocalMachineInfo {
   active_workers?: number;
 }
 
+export interface HealthSnapshot {
+  v: number;
+  at_ms: number;
+  machine: {
+    id: string;
+    name: string;
+    form: string;
+    os: string;
+    os_version: string;
+    arch: string;
+    nunchiro: string;
+    protocol: number;
+  };
+  hw: { cores: number; ram_gb?: number | null };
+  capacity: {
+    limit: number;
+    limit_reason: string;
+    owner_max: number | null;
+    suggested: number;
+    active: number;
+    starting: number;
+    held: number;
+  };
+  heavy: { slots: number; source: string; running: number; waiting: number };
+  health: {
+    memory: { level: string; free_pct?: number | null };
+    cpu: { load1?: number | null; idle_cores?: number | null };
+    disk: Array<{ role: string; free_gb?: number | null; total_gb?: number | null; level: string }>;
+    power?: { source: string; pct?: number | null; low_power?: boolean | null } | null;
+    signals: Record<string, unknown>;
+  };
+  provides: string[];
+  accepts: { new_workers: boolean; reasons: string[] };
+}
+
+export interface FolderProbeResult {
+  matches: Record<string, string[]>;
+  dirs_scanned: number;
+  truncated: boolean;
+}
+
 export class ScopedClientError extends Error {
   constructor(message = 'not available on a remote machine') {
     super(message);
@@ -114,7 +155,7 @@ export type AccountAgent = 'claude' | 'codex';
  *  Ticket 994: `effort` is what that model's last request ran at, when the agent wrote one. */
 /** Ticket 1059: Claude's /context "Estimated usage by category" table; no rows: the record was there but did not read. */
 export type ContextBreakdown = { at: number; rows: { label: string; tokens: number; pct: number }[] };
-export type SessionContext = { type: 'session_context'; used: number; window: number; model?: string; effort?: string; breakdown?: ContextBreakdown } | { type: 'session_model'; model: string; effort?: string } | { type: 'unknown' };
+export type SessionContext = { type: 'session_context'; used: number; window: number; used_percentage?: number; model?: string; effort?: string; breakdown?: ContextBreakdown } | { type: 'session_model'; model: string; effort?: string } | { type: 'unknown' };
 
 /** V2-2c: tokens (input + output + cache read + cache write) for the local day and the last 7 local days. */
 export interface AccountUsage {

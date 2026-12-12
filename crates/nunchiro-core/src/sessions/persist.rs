@@ -418,6 +418,17 @@ impl Sessions {
         self.drop_orphan_asides(); // a closed session's words that never came home
         self.sweep_orphan_face_stages();
         self.init_agent_browser_default(existing_install);
+        self.load_remote_routes();
+    }
+    fn load_remote_routes(&mut self) {
+        if !crate::machines::routes::RouteStore::path(&self.home).exists() {
+            return;
+        }
+        let known = crate::machines::known(&self.home).unwrap_or_default();
+        let aliases = self.remote_aliases(known);
+        // Persist owner sticky routing (`session_id -> machine`) across restarts without restoring
+        // `remote.children` delegated grants (DF-01: local core restart drops remote child authority).
+        self.remote.routes = crate::machines::routes::RouteStore::load(&self.home, &aliases);
     }
     fn init_agent_browser_default(&mut self, existing_install: bool) {
         let key = crate::browser::AGENT_DEFAULT_KEY;

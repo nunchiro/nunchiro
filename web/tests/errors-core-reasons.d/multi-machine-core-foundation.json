@@ -1,0 +1,4 @@
+{
+  "session {} is on {}": "cli: returned when an explicit --machine target in CLI or MCP follow-ups disagrees with the session's routed machine; the window routes by holder without an explicit override",
+  "session {} is on local": "cli: returned when an explicit --machine target names a remote machine for a session running locally; the window dispatches local sessions without Request::Remote"
+}

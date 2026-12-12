@@ -87,7 +87,7 @@
 315 crates/nunchiro-core/src/pr/issues.rs
 125 crates/nunchiro-core/src/pr/mod.rs
 97 crates/nunchiro-core/src/pr_live.rs
-79 crates/nunchiro-core/src/pressure.rs
+57 crates/nunchiro-core/src/pressure.rs
 192 crates/nunchiro-core/src/pressure/wait.rs
 303 crates/nunchiro-core/src/problems.rs
 223 crates/nunchiro-core/src/proc_id.rs
@@ -111,7 +111,6 @@
 273 crates/nunchiro-core/src/scrollback.rs
 521 crates/nunchiro-core/src/send_command.rs
 66 crates/nunchiro-core/src/server/reply.rs
-602 crates/nunchiro-core/src/session_context.rs
 174 crates/nunchiro-core/src/sessions/answer.rs
 418 crates/nunchiro-core/src/sessions/claude_modes.rs
 118 crates/nunchiro-core/src/sessions/locate.rs

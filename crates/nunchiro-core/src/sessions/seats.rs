@@ -720,6 +720,18 @@ impl Sessions {
             })
             .map_or(id, |(next, _)| next.as_str());
         let Some(e) = self.entries.get(id) else {
+            if let Some(row) = self.remote.cache.values().flatten().find(|r| r.id == id) {
+                let live = row.state == SessionState::Running && !row.agent_ended;
+                return crate::ledger::SeatNow {
+                    live,
+                    state: crate::events::state(
+                        row.state,
+                        row.agent_ended,
+                        live && row.attention.working,
+                        row.pending.iter().map(|i| &i.kind),
+                    ),
+                };
+            }
             return Default::default();
         };
         let live = e.agent_live();

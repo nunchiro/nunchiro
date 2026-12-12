@@ -752,7 +752,7 @@ pub(crate) fn request_allowed(request: &Request) -> bool {
         | TriggerPropose { .. } | BotMemory { .. } | PageList | PageGet { .. } | PagePut { .. } | PageAsk { .. } // a lead/bot seat or the Mac window only
         | OutboxStage { .. } | OutboxSpend { .. } | BotTemplates | BotTemplateInstall { .. } | BotExport { .. }
         | SessionTidy { .. } => false, // ticket 1113: local lead CLI only
-        AgentFailover { .. } | FolderOffer { .. } | FolderRemove { .. } | MacRunNow { .. } | GitCommit { .. } | CommitDraft { .. } | MachineSet { .. } | MachineMetaSet { .. } | MachineList | MachineStart { .. } | Admit { .. } | MachineSettings { .. } | WindowAnswer { .. } => false, // the app's window only; machine_start/window_answer: this core's
+        AgentFailover { .. } | FolderOffer { .. } | FolderRemove { .. } | MacRunNow { .. } | GitCommit { .. } | CommitDraft { .. } | MachineSet { .. } | MachineMetaSet { .. } | MachineList | MachineStart { .. } | Admit { .. } | MachineSettings { .. } | WindowAnswer { .. } | Health | FolderProbe { .. } => false, // the app's window only; machine_start/window_answer: this core's
     }
 }
 

@@ -70,11 +70,31 @@ impl Sessions {
     }
     /// Ticket 990 slice g: a session a lead puts on a task: its name and folder, when it is in the task's place.
     pub(crate) fn seat_place(&self, id: &str, place: &Path) -> Result<(String, PathBuf), String> {
-        let meta = &self.entries.get(id).ok_or("unknown session")?.meta;
-        if self.room_project(id).as_deref() != Some(place) && meta.project != place {
-            return Err("that session is outside this task's place".into());
+        if let Some(entry) = self.entries.get(id) {
+            let meta = &entry.meta;
+            if self.room_project(id).as_deref() != Some(place) && meta.project != place {
+                return Err("that session is outside this task's place".into());
+            }
+            return Ok((meta.label.clone(), meta.cwd.clone()));
         }
-        Ok((meta.label.clone(), meta.cwd.clone()))
+        // Remote seat in cached rows: match its mapped Home project key against `place`.
+        for (alias, rows) in &self.remote.cache {
+            if let Some(row) = rows.iter().find(|r| r.id == id) {
+                let home_proj = crate::machines::home_project_for(self, alias, &row.project);
+                let canon_place =
+                    std::fs::canonicalize(place).unwrap_or_else(|_| place.to_path_buf());
+                let matches = home_proj.as_deref().is_some_and(|hp| {
+                    hp == place
+                        || std::fs::canonicalize(hp).unwrap_or_else(|_| hp.to_path_buf())
+                            == canon_place
+                }) || row.project == place;
+                if !matches {
+                    return Err("that session is outside this task's place".into());
+                }
+                return Ok((row.label.clone(), row.cwd.clone()));
+            }
+        }
+        Err("unknown session".into())
     }
     /// Unaddressed goes to the lead: the sender's parent when it shares the room; else, for a teammate's seat, the live
     /// seat of its place's lead (ticket 990); else the person.

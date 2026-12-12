@@ -188,3 +188,113 @@ pub(crate) fn token_equal(a: &[u8], b: &[u8]) -> bool {
     }
     a.iter().zip(b).fold(0u8, |diff, (x, y)| diff | (x ^ y)) == 0
 }
+
+/// Dispatch pre-lock machine/health/folder-probe/sticky-route requests without growing `server.rs::connection`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn dispatch_pre_lock_machine<'a>(
+    home: &Path,
+    owner: bool,
+    token: &str,
+    request: Request,
+    admit_cap: Option<u32>,
+    lock: impl Fn() -> Result<std::sync::MutexGuard<'a, Sessions>, String>,
+    on_owner_remote: impl FnOnce(String, Request) -> Response,
+    on_status: impl FnOnce(Option<String>, bool) -> Response,
+    on_forwarded: impl FnOnce(crate::machines::Caller, Request, Option<u32>) -> Response,
+) -> std::ops::ControlFlow<Response, Request> {
+    use crate::machines::PreLockRoute;
+    use std::ops::ControlFlow;
+    match crate::machines::classify_pre_lock(owner, request, |req| {
+        lock()
+            .ok()
+            .and_then(|s| crate::machines::sticky_route_target(&s, req))
+    }) {
+        PreLockRoute::LocalHealth => {
+            let counts = lock().and_then(|s| {
+                if !owner {
+                    crate::machines::check_read_only_caller(&s, token, None)?;
+                }
+                Ok((
+                    s.local_active_workers(),
+                    s.worker_slots.live_count_now(std::time::Instant::now()) as u32,
+                ))
+            });
+            ControlFlow::Break(counts.map(|(active, starting)| Reply::Health {
+                health: crate::machines::health::collect_counts(home, active, starting),
+            }))
+        }
+        PreLockRoute::MachineList => {
+            let meta_file = crate::machines::meta::load_or_default(home);
+            let snap = lock().and_then(|s| {
+                let caller_project = if !owner {
+                    Some(crate::machines::check_machine_list_caller(&s, token)?)
+                } else {
+                    None
+                };
+                crate::machines::list_cached_snapshot(&s, &meta_file, caller_project.as_deref())
+            });
+            ControlFlow::Break(snap.map(crate::machines::finish_list_cached))
+        }
+        PreLockRoute::FolderProbe { repos, hints } => {
+            if !owner
+                && let Err(e) = lock().and_then(|s| {
+                    crate::machines::check_read_only_caller(&s, token, Some((&repos, &hints)))
+                })
+            {
+                return ControlFlow::Break(Err(e));
+            }
+            ControlFlow::Break(crate::machines::folder_probe(repos, hints))
+        }
+        PreLockRoute::OwnerRemote {
+            machine,
+            request,
+            check_mismatch,
+        } => {
+            if check_mismatch {
+                let checked = lock()
+                    .and_then(|s| crate::machines::check_route_mismatch(&s, &machine, &request));
+                if let Err(e) = checked {
+                    return ControlFlow::Break(Err(e));
+                }
+            }
+            ControlFlow::Break(on_owner_remote(machine, request))
+        }
+        PreLockRoute::MachineStatus { label, retry } => ControlFlow::Break(on_status(label, retry)),
+        PreLockRoute::Forwarded {
+            caller,
+            mut request,
+        } => {
+            if let Err(e) = check_request(home, Asker::Agent, "", &mut request, true) {
+                return ControlFlow::Break(Err(e));
+            }
+            ControlFlow::Break(on_forwarded(caller, request, admit_cap))
+        }
+        PreLockRoute::Unhandled(req) => ControlFlow::Continue(req),
+    }
+}
+
+/// Check a session caller's remote eligibility under an already-held `&Sessions`.
+pub(crate) fn check_session_remote_caller(
+    sessions: &Sessions,
+    token: &str,
+    machine: &str,
+    request: &Request,
+    check_mismatch: bool,
+) -> Result<String, String> {
+    if check_mismatch {
+        crate::machines::check_route_mismatch(sessions, machine, request)?;
+    }
+    if sessions
+        .agent_caller(token)
+        .is_ok_and(|c| sessions.locked(&c.id))
+    {
+        return Err("the chief of staff's seat works on this Mac only".into());
+    }
+    if sessions
+        .agent_caller(token)
+        .is_ok_and(|c| sessions.token_of(&c).is_some())
+    {
+        return Err("operation not granted to a token on another machine".into());
+    }
+    Ok(sessions.agent_caller(token)?.id)
+}

@@ -2896,6 +2896,56 @@
       ],
       "type": "object"
     },
+    "CanonicalMode": {
+      "description": "The Canonical 5 permission modes shared across Claude, Codex, and Antigravity / ACP.",
+      "enum": [
+        "manual",
+        "accept-edits",
+        "plan",
+        "auto",
+        "full-access"
+      ],
+      "type": "string"
+    },
+    "CanonicalModeInfo": {
+      "properties": {
+        "acp": {
+          "$ref": "#/$defs/RuntimeModeSpec"
+        },
+        "claude": {
+          "$ref": "#/$defs/RuntimeModeSpec"
+        },
+        "codex": {
+          "$ref": "#/$defs/RuntimeModeSpec"
+        },
+        "home_note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "$ref": "#/$defs/CanonicalMode"
+        },
+        "label": {
+          "type": "string"
+        },
+        "subtitle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "claude",
+        "codex",
+        "acp"
+      ],
+      "type": "object"
+    },
     "Capacity": {
       "properties": {
         "active": {
@@ -13587,6 +13637,32 @@
         },
         {
           "properties": {
+            "acp": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/PermissionChoice"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "acp_agents": {
+              "additionalProperties": {
+                "$ref": "#/$defs/PermissionChoice"
+              },
+              "type": "object"
+            },
+            "allow_full_access": {
+              "default": true,
+              "type": "boolean"
+            },
+            "canonical": {
+              "items": {
+                "$ref": "#/$defs/CanonicalModeInfo"
+              },
+              "type": "array"
+            },
             "claude": {
               "$ref": "#/$defs/PermissionChoice"
             },
@@ -19638,6 +19714,12 @@
         },
         {
           "properties": {
+            "acp_agent": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "agent": {
               "$ref": "#/$defs/AgentKind"
             },
@@ -22190,6 +22272,29 @@
       ],
       "type": "object"
     },
+    "RuntimeModeSpec": {
+      "properties": {
+        "native": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "native_detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "supported": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "supported"
+      ],
+      "type": "object"
+    },
     "Saved": {
       "description": "What settings.json holds for the alias, without what `ssh -G` adds: the Edit form starts from these.",
       "properties": {
@@ -22637,6 +22742,18 @@
             "integer",
             "null"
           ]
+        },
+        "canonical_mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CanonicalMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Canonical 5 permission mode derived by core (`caps::canonical::from_native`), snapshot-only.",
+          "readOnly": true
         },
         "closed_at": {
           "description": "Ticket 621: when the row went Closed (epoch ms); only the newest closed rows are kept. Absent on rows closed\nbefore ticket 621, which count as the oldest.",
@@ -23424,12 +23541,13 @@
       "type": "object"
     },
     "SkipPermissions": {
-      "description": "Bypass permissions (Claude `bypassPermissions`) for one session. `Unavailable`: Claude's Shift+Tab cycle has no such\nmode (the session was not launched with the flags that list it); `Available`: pickable; `Disabled`: Claude's own\nsettings turn it off (`permissions.disableBypassPermissionsMode`); `NeedsSetting`: not in this session's cycle and the\nstored choice is Ask, so a new session would not have it either.",
+      "description": "Full access (Claude `bypassPermissions`) for one session. `Unavailable`: Claude's Shift+Tab cycle has no such\nmode (the session was not launched with the flags that list it); `Available`: pickable; `Disabled`: Claude's own\nsettings turn it off (`permissions.disableBypassPermissionsMode`); `NeedsSetting`: not in this session's cycle and the\nstored choice is Ask, so a new session would not have it either; `Locked`: Nunchiro's synced `Allow Full access`\nmaster switch is off.",
       "enum": [
         "unavailable",
         "available",
         "disabled",
-        "needs_setting"
+        "needs_setting",
+        "locked"
       ],
       "type": "string"
     },

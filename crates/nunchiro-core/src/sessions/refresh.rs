@@ -545,13 +545,16 @@ pub(super) fn acp_auto_allow(
 /// `acp_auto_allow` for a seat: never for a locked seat either, which runs at Accept edits or lower, nor for one marked
 /// as having read outside content (`seat_marked_outside`: the core marks what the seat's own tool calls read, and the
 /// pump asks again before each ask it would allow, so a read mid-session stops it at once).
+/// Also honors an owner-configured ACP startup mode of `Auto` (`ran_mode == Some("auto")`) on non-Home, untainted seats.
 pub(super) fn acp_answers_permissions(
     settings: &Settings,
     home: &Path,
     meta: &Session,
     linked: Option<&Path>,
 ) -> bool {
-    acp_auto_allow(settings, home, &meta.project, linked)
+    let by_mode =
+        meta.ran_mode.as_deref() == Some("auto") && !crate::home_lock::in_home(home, &meta.project);
+    (acp_auto_allow(settings, home, &meta.project, linked) || by_mode)
         && !meta.home_lock
         && super::memory::seat_marked_outside(home, meta).is_none()
 }

@@ -657,6 +657,7 @@ impl Acp {
         read_only: bool,
         readonly_sandbox: Option<&crate::sandbox::ReadOnlyCheckout>,
         daily_sandbox: Option<(&crate::sandbox::DailyLock, &Path)>,
+        extra_permission_args: &[String],
     ) -> Result<Self, String> {
         let entry = proof.entry();
         let user = std::env::var_os("HOME").map(PathBuf::from);
@@ -668,26 +669,17 @@ impl Acp {
                 "an ACP agent cannot run in your home folder itself; pick a project folder".into(),
             );
         }
-        let mut denied = vec![home.to_path_buf()];
-        if let Some(user) = &user {
-            denied.extend([
-                user.join(".claude"),
-                user.join(".codex"),
-                user.join(".nunchiro"),
-            ]);
-        }
-        denied.extend(
-            ["CLAUDE_CONFIG_DIR", "CODEX_HOME"]
-                .iter()
-                .filter_map(|v| std::env::var_os(v).map(PathBuf::from)),
-        );
-        let denied = denied
-            .into_iter()
-            .flat_map(|d| std::fs::canonicalize(&d).into_iter().chain([d]))
-            .collect();
+        let denied = outside::denied_paths(home, user.as_deref());
         let in_use = antigravity_runtime::in_use(Path::new(&entry.command));
         antigravity_runtime::verify_command(home, &entry.command)?;
         let mut args = entry.args.clone();
+        crate::agent_permission::apply_acp_spawn_args(
+            home,
+            &mut args,
+            extra_permission_args,
+            read_only,
+            daily_sandbox.is_some(),
+        )?;
         let mut env = client::allowed_env(&entry.env);
         let resolved = found(&entry.command);
         if let Some(path) = &resolved {

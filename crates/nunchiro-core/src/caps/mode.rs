@@ -1,9 +1,10 @@
 //! K3 step 5, inside a session: a mode change passes the same ceiling as the start (`sessions/model_mode.rs` for
 //! Claude's cycle, `acp/client.rs` for an ACP mode option), so a child cannot widen itself after it starts.
 use super::{
-    Reach, ReachAsk, ReachCeiling, Refusal, ceiling, clamp_reach, meet, name, rank, resolve,
+    Reach, ReachAsk, ReachCeiling, Refusal, canonical, ceiling, clamp_reach, meet, name, rank,
+    resolve,
 };
-use crate::api::PermissionChoice;
+use crate::api::{AgentKind, PermissionChoice};
 
 fn above(ceiling: PermissionChoice) -> Refusal {
     Refusal::Escalation {
@@ -33,24 +34,19 @@ pub fn check_claude_mode_switch(
     Ok(asked)
 }
 
-/// An ACP mode option value under `ceiling`. A value this build does not know passes only at full access: an agent
-/// names its modes as it likes, and an unknown one may be its bypass.
+/// An ACP mode option value under `ceiling`. Delegates to `caps::canonical::from_native` (including `request-review`
+/// and `turbo` aliases). A value this build does not know passes only at full access: an agent names its modes as it
+/// likes, and an unknown one may be its bypass.
 pub fn check_acp_mode_option(
     ceiling: PermissionChoice,
     value: &str,
 ) -> Result<PermissionChoice, Refusal> {
     use PermissionChoice::*;
     let ceiling = resolve(ceiling, None);
-    let asked = match value.trim().to_ascii_lowercase().replace('_', "-").as_str() {
-        "ask" | "manual" | "default" | "plan" | "read-only" | "readonly" | "approval-required" => {
-            Ask
-        }
-        "accept-edits" | "acceptedits" | "auto-accept-edits" => AcceptEdits,
-        "auto" | "approve-for-me" => Auto,
-        "full-access" | "fullaccess" | "bypass" | "bypass-permissions" | "bypasspermissions"
-        | "yolo" | "danger-full-access" | "dontask" | "dont-ask" => FullAccess,
-        _ if ceiling == FullAccess => FullAccess,
-        _ => return Err(above(ceiling)),
+    let asked = match canonical::from_native(AgentKind::Acp, value) {
+        Some(mode) => canonical::to_choice(mode),
+        None if ceiling == FullAccess => FullAccess,
+        None => return Err(above(ceiling)),
     };
     if rank(asked) > rank(ceiling) {
         return Err(above(ceiling));
@@ -92,14 +88,14 @@ pub fn session_ceiling(
     parent.map_or(cap, |p| meet(cap, p))
 }
 
-/// The choice a session's stored mode (`Session.ran_mode`) stands for: Claude's footer name or Codex's stored
-/// choice. None, or a name this build does not know, is `Ask` (fail closed).
+/// The choice a session's stored mode (`Session.ran_mode`) stands for: Claude's footer name, Codex's stored
+/// choice, or ACP's canonical/native mode. None, or a name this build does not know, is `Ask` (fail closed).
 pub fn ran_choice(ran_mode: Option<&str>) -> PermissionChoice {
     use PermissionChoice::*;
     match ran_mode.map(str::trim) {
-        Some("accept edits") => AcceptEdits,
+        Some("accept edits" | "accept-edits") => AcceptEdits,
         Some("auto") => Auto,
-        Some("bypass permissions" | "full-access") => FullAccess,
+        Some("bypass permissions" | "full-access" | "turbo") => FullAccess,
         _ => Ask,
     }
 }

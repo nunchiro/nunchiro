@@ -13,8 +13,8 @@ test('access_pill_and_control_send_machine_set', async ({ app }) => {
   await expect(pill).toHaveText('Auto');
   await card(app, 'macbook').locator('.machine-row').click();
   await expect(level('macbook', app).getByRole('radio', { name: 'Auto', exact: true })).toBeChecked();
-  await level('macbook', app).locator('label', { hasText: 'Auto-accept edits' }).click();
-  await expect(pill).toHaveText('Auto-accept edits');
+  await level('macbook', app).locator('label', { hasText: 'Accept edits' }).click();
+  await expect(pill).toHaveText('Accept edits');
   expect(sets(sent)).toEqual([{ op: 'machine_set', alias: 'macbook', access: 'auto-accept-edits' }]);
 });
 
@@ -35,8 +35,8 @@ test('full_access_asks_once_in_the_row', async ({ app }) => {
   await expect(card(app, 'macbook').locator('.machine-row .machine-access')).toHaveText('Full access');
   expect(sets(sent)).toEqual([{ op: 'machine_set', alias: 'macbook', access: 'full-access' }]);
   // Going down asks nothing.
-  await level('macbook', app).locator('label', { hasText: 'Approval required' }).click();
-  await expect(card(app, 'macbook').locator('.machine-row .machine-access')).toHaveText('Approval required');
+  await level('macbook', app).locator('label', { hasText: 'Manual' }).click();
+  await expect(card(app, 'macbook').locator('.machine-row .machine-access')).toHaveText('Manual');
   await expect(ask).toHaveCount(0);
   expect(sets(sent).at(-1)).toEqual({ op: 'machine_set', alias: 'macbook', access: 'approval-required' });
 });
@@ -44,12 +44,12 @@ test('full_access_asks_once_in_the_row', async ({ app }) => {
 test('missing_access_reads_approval_required', async ({ app }) => {
   await mockMachines(app, [row('studio', 'down'), row('odd', 'down', { access: 'everything' })]);
   await openPage(app, 'SSH machines');
-  await expect(card(app, 'studio').locator('.machine-row .machine-access')).toHaveText('Approval required');
+  await expect(card(app, 'studio').locator('.machine-row .machine-access')).toHaveText('Manual');
   // A value that is no known level fails closed, as the core reads it.
-  await expect(card(app, 'odd').locator('.machine-row .machine-access')).toHaveText('Approval required');
+  await expect(card(app, 'odd').locator('.machine-row .machine-access')).toHaveText('Manual');
   await expect(card(app, 'studio').locator('.machine-row')).toContainText('Folders: 0');
   await card(app, 'studio').locator('.machine-row').click();
-  await expect(level('studio', app).getByRole('radio', { name: 'Approval required', exact: true })).toBeChecked();
+  await expect(level('studio', app).getByRole('radio', { name: 'Manual', exact: true })).toBeChecked();
   await expect(card(app, 'studio')).toContainText('No project folders. A session there starts in a folder you type.');
 });
 

@@ -215,6 +215,8 @@ export interface Session {
   start_commit?: { kind: 'commit' | 'no_commits' | 'not_git' };
   /** CHAT-PERMCHIP: Claude's permission mode as the footer on its screen shows it; absent when unknown. */
   permission_mode?: string;
+  /** Canonical 5 permission mode derived by core (`caps::canonical`), snapshot-only. */
+  canonical_mode?: CanonicalMode;
   /** CHAT-MODELIST (ticket 285): what the mode list may offer a Claude session and how a walk to a picked mode stands
    * (crates/nunchiro-core/src/api.rs `ModeState`); absent for other kinds. */
   mode_state?: ModeState;
@@ -286,9 +288,27 @@ export type SendRow = { id: string; sender: string; at: number; content: string;
  *  (look 1117 v13 Home S3-5: a removed project folder read "harbor / main"): it has no checkout to name. */
 export const noCheckout = (s: Session) => s.start_commit?.kind === 'not_git' || !!s.folder_gone;
 
-/** `unavailable`: Claude's Shift+Tab cycle has no Bypass permissions for this session; `available`: pickable;
- * `disabled`: Claude's own settings turn it off; `needs_setting`: the stored choice is Ask, so a new session would not list it. */
-export type SkipPermissions = 'unavailable' | 'available' | 'disabled' | 'needs_setting';
+/** Canonical 5 permission modes shared across Claude, Codex, and Antigravity / ACP (core `caps::canonical()`). */
+export type CanonicalMode = 'manual' | 'accept-edits' | 'plan' | 'auto' | 'full-access';
+export interface RuntimeModeSpec {
+  supported: boolean;
+  native?: string;
+  native_detail?: string;
+}
+export interface CanonicalModeInfo {
+  id: CanonicalMode;
+  label: string;
+  subtitle?: string;
+  home_note?: string;
+  claude: RuntimeModeSpec;
+  codex: RuntimeModeSpec;
+  acp: RuntimeModeSpec;
+}
+
+/** `unavailable`: Claude's Shift+Tab cycle has no Full access for this session; `available`: pickable;
+ * `disabled`: Claude's own settings turn it off; `needs_setting`: the stored choice is Manual, so a new session would not list it;
+ * `locked`: synced core `Allow Full access` master unlock is off. */
+export type SkipPermissions = 'unavailable' | 'available' | 'disabled' | 'needs_setting' | 'locked';
 export interface ModeState {
   skip: SkipPermissions;
   /** A walk to a picked mode: `error` is absent while it runs and the reason once it stopped short. */

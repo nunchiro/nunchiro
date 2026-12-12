@@ -413,6 +413,10 @@ impl Sessions {
         if meta.kind != AgentKind::Claude {
             return Err("only Claude sessions have a live permission-mode cycle".into());
         }
+        // Synced core Allow Full access master lock refuses Full access before any key or composer check.
+        if mode == BYPASS && !super::settings::allow_full_access(&self.settings, &self.home) {
+            return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
+        }
         // ORCH-2 K3 step 5: a session the core or another session started stays under its place's ceiling, a
         // read-only one (its launch or its seat) under `Ask`, and a child under its parent's mode.
         let ledger = crate::ledger::Ledger::open(&self.home);
@@ -460,7 +464,11 @@ impl Sessions {
         }
         if mode == BYPASS {
             let asks = self.claude_asks();
-            let what = match skip_state(self.entry(id)?, Some(&current), asks) {
+            let allow_full = super::settings::allow_full_access(&self.settings, &self.home);
+            let what = match skip_state(self.entry(id)?, Some(&current), asks, allow_full) {
+                SkipPermissions::Locked => {
+                    return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
+                }
                 SkipPermissions::Unavailable => "start a new session to use it",
                 SkipPermissions::NeedsSetting => {
                     "change the permission setting and start a new session"
@@ -813,13 +821,20 @@ fn finish_walk(entry: &mut Entry) {
 }
 /// CHAT-MODELIST: Claude puts `bypass permissions` into its Shift+Tab cycle only for a session launched with
 /// `--allow-dangerously-skip-permissions` (or in it already, `--dangerously-skip-permissions`). `current` is the footer.
-pub(super) fn skip_state(entry: &Entry, current: Option<&str>, asks: bool) -> SkipPermissions {
+pub(super) fn skip_state(
+    entry: &Entry,
+    current: Option<&str>,
+    asks: bool,
+    allow_full_access: bool,
+) -> SkipPermissions {
     // A resumed or restored session has no launch args (`None`): its cycle may hold Skip permissions, so it is offered
     // and the walk finds out from the footer, one key at a time (it stops with a reason when the cycle has none).
     let lists = |args: &[String]| args.iter().any(|a| a == ALLOW_SKIP || a == START_IN_SKIP);
     let launched = entry.args.as_deref().is_none_or(lists) || lists(&entry.permission);
     if current == Some(BYPASS) {
         SkipPermissions::Available
+    } else if !allow_full_access {
+        SkipPermissions::Locked
     } else if entry.bypass_disabled {
         SkipPermissions::Disabled
     } else if launched {

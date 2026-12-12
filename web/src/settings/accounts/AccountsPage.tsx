@@ -168,8 +168,13 @@ export function AccountsPage({
     return () => void (live = false);
   }, [core, movingPerms]);
   const setPermission = useCallback(
-    async (agent: AgentCli, choice: string) => {
-      const next = (await core.request({ op: 'agent_permission_set', agent, choice })) as AgentPermissions;
+    async (agent: AgentCli | 'acp', choice: string, acpAgent?: string) => {
+      const next = (await core.request({
+        op: 'agent_permission_set',
+        agent,
+        choice,
+        ...(acpAgent ? { acp_agent: acpAgent } : {}),
+      })) as AgentPermissions;
       setPerms(next);
       setPermLoadError('');
     },

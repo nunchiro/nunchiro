@@ -9,7 +9,7 @@ import { Icon } from '../icons/Icon';
 import type { T } from '../i18n';
 import { plainError, rawError } from '../errors';
 import type { Session } from '../types';
-import { chipDisabled, chipShown, CODEX_MODES, codexMode, isSkip, modeRows, type Mode } from './perm-chip';
+import { CANONICAL_KEYS, chipDisabled, chipShown, CODEX_MODES, codexMode, isSkip, modeRows, type Mode } from './perm-chip';
 import './perm-chip.css';
 
 export function PermChip({ core, session, connected, t, sideChat = false, typed = false }: { sideChat?: boolean; core: CoreClient; session: Session | null; connected: boolean; t: T; typed?: boolean }) {
@@ -65,7 +65,7 @@ export function PermChip({ core, session, connected, t, sideChat = false, typed 
   // is the stored choice of Settings > Providers, and nothing here can change it in a running session.
   const started = codexMode(session);
   if (started) {
-    const word = t(CODEX_MODES[started]);
+    const word = session?.canonical_mode ? t(CANONICAL_KEYS[session.canonical_mode]) : t(CODEX_MODES[started]);
     const tip = t('mode.codexStart', { mode: word });
     return (
       <span className="perm-wrap">

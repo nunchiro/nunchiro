@@ -569,22 +569,15 @@ impl Sessions {
                     .clone()
                     .filter(|_| live && meta.kind == AgentKind::Codex)
             });
+        meta.canonical_mode = canonical_mode_of(&meta, live);
         meta.modes = self.shown_modes(&meta, live); // W35
-        meta.mode_state = self
-            .entries
-            .get(&meta.id)
-            .filter(|_| live && meta.kind == AgentKind::Claude)
-            .map(|e| ModeState {
-                skip: skip_state(e, meta.permission_mode.as_deref(), self.claude_asks()),
-                walk: e
-                    .walk
-                    .as_ref()
-                    .map(|w| ModeWalk {
-                        target: w.target.clone(),
-                        error: None,
-                    })
-                    .or_else(|| e.walk_error.clone()),
-            }); // CHAT-MODELIST
+        meta.mode_state = snapshot_mode_state(
+            self.entries.get(&meta.id),
+            &meta,
+            live,
+            self.claude_asks(),
+            super::settings::allow_full_access(&self.settings, &self.home),
+        ); // CHAT-MODELIST
         meta.limit = self.session_limit(&meta.id, live, queue::now_ms() as i64 / 1000); // ticket 372
         // Look 1117 v13 (Home S3-5): only an ended local row is looked at, so a live one costs no stat per snapshot.
         meta.folder_gone = !live
@@ -750,6 +743,36 @@ pub(crate) struct DigestFacts {
     pub seats_failed: std::collections::BTreeSet<String>,
     pub seats_live: std::collections::BTreeSet<String>,
 }
+fn snapshot_mode_state(
+    entry: Option<&Entry>,
+    meta: &Session,
+    live: bool,
+    asks: bool,
+    allow_full: bool,
+) -> Option<ModeState> {
+    let e = entry.filter(|_| live && meta.kind == AgentKind::Claude)?;
+    Some(ModeState {
+        skip: skip_state(e, meta.permission_mode.as_deref(), asks, allow_full),
+        walk: e
+            .walk
+            .as_ref()
+            .map(|w| ModeWalk {
+                target: w.target.clone(),
+                error: None,
+            })
+            .or_else(|| e.walk_error.clone()),
+    })
+}
+
+fn canonical_mode_of(meta: &Session, live: bool) -> Option<crate::api::CanonicalMode> {
+    let raw = meta.permission_mode.as_deref().or_else(|| {
+        (live && meta.kind == AgentKind::Acp)
+            .then_some(meta.ran_mode.as_deref())
+            .flatten()
+    })?;
+    crate::caps::canonical::from_native(meta.kind, raw)
+}
+
 pub(super) fn project_set(entries: &BTreeMap<String, Entry>) -> std::collections::BTreeSet<String> {
     entries
         .values()

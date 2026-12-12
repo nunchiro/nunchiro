@@ -155,7 +155,7 @@ export const en = {
   "onboarding.quick.notify": "Notifications",
   "onboarding.quick.notifyValue": "When an agent finishes or needs you. Quiet for the session you are looking at.",
   "onboarding.quick.perm": "Permissions",
-  "onboarding.quick.permValue": "Applies to Claude and Codex from the next new session. Full access runs commands without asking.",
+  "onboarding.quick.permValue": "Applies to Claude and Codex from the next new session. Full access: no session prompts when unlocked · Pay & Mac grants stay gated.",
   "onboarding.quick.permFull": "Full access",
   "onboarding.quick.where": "New sessions",
   "onboarding.quick.whereValue": "In the project folder; a worktree when you ask for one",

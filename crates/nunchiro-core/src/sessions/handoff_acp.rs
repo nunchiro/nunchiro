@@ -261,6 +261,16 @@ fn failed_card(
     (acp_agent, problem)
 }
 
+fn clear_acp_prior(queue: &mut queue::Queue, old: &str, id: &str) -> Result<(), String> {
+    queue.prepare_resume(old, id)?;
+    for item in queue.items_of(id) {
+        if item.scope == "acp" {
+            queue.remove(&item.id)?;
+        }
+    }
+    Ok(())
+}
+
 fn acp_entry(meta: Session, token: String, launch: &Launch, acp: crate::acp::Acp) -> Entry {
     let linked = super::settings::linked_worktree::linked_parent(&launch.home, &meta.project);
     Entry {
@@ -363,7 +373,6 @@ impl Sessions {
         if launch.home_lock && daily_run.is_none() {
             return Err("the Home seat lock is missing from this start".into());
         }
-        let daily_arg = daily_run.as_ref().map(|(s, p)| (s, p.as_path()));
         let acp = crate::acp::Acp::spawn_with_readonly(
             &proof,
             &launch.cwd,
@@ -371,21 +380,12 @@ impl Sessions {
             start.resume.clone(),
             launch.read_only,
             launch.readonly_sandbox.as_ref(),
-            daily_arg,
+            daily_run.as_ref().map(|(s, p)| (s, p.as_path())),
+            &launch.permission,
         )?;
         let id = launch.id.clone();
         match prior.first() {
-            Some(old) => {
-                self.queue.prepare_resume(old, &id)?;
-                // Ticket 1130 B-L3 round 3: an ACP agent's asks die with its process (an answer is a reply to that
-                // run's own request). Carried over, the permission a stopped turn waited at blocked every prompt to
-                // the resumed run (`delivery::blocked`), and nothing could answer it.
-                for item in self.queue.items_of(&id) {
-                    if item.scope == "acp" {
-                        self.queue.remove(&item.id)?;
-                    }
-                }
-            }
+            Some(old) => clear_acp_prior(&mut self.queue, old, &id)?,
             None => self.queue.register(&id, AgentKind::Acp, queue::now_ms())?,
         }
         // In memory only: the agent never sees it (its env is the allowed names); an inside peer's owner token is
@@ -442,7 +442,8 @@ impl Sessions {
             home_mode: None,
             start_receipt: None,
             remote_worker: false,
-            permission_mode: None, // CHAT-PERMCHIP
+            permission_mode: None,
+            canonical_mode: None,
             starting: false,
             start_held: false,
             at_box: false,
@@ -450,7 +451,7 @@ impl Sessions {
             take_back: false,
             turnover: None,
             design_first: false,
-            ran_mode: None,
+            ran_mode: launch.ran_mode.clone(),
             mode_state: None, // CHAT-MODELIST
             parent: None,     // V2.5-30
             teammate: self.acp_teammate(launch, &prior),
@@ -663,6 +664,7 @@ fn failed_session_meta(
         start_receipt: None,
         remote_worker: false,
         permission_mode: None, // CHAT-PERMCHIP
+        canonical_mode: None,
         starting: false,
         start_held: false,
         at_box: false,

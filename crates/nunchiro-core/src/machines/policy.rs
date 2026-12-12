@@ -97,10 +97,20 @@ impl From<MachineAccess> for LinkAccess {
     }
 }
 
-/// Interim core helper for the synced `Allow Full access` unlock: defaults to `true` until the
-/// stored master setting is wired in a later wave, and honors an explicit `fleet.allow_full_access`
-/// boolean in `machines.meta.json` when present.
+/// Reads the synced `Allow Full access` master unlock:
+/// 1. Primary source: `settings.json` `features["permissions.allow_full_access"]` (fail-closed `false` on malformed non-boolean).
+/// 2. Legacy fallback: `machines.meta.json` `fleet.allow_full_access` when set.
+/// 3. Absent/null defaults to `true` (preserving existing Desktop users on update).
 pub fn allow_full_access_unlocked(home: &Path) -> bool {
+    if let Ok(bytes) = crate::store::read_settings(&home.join("settings.json"))
+        && let Ok(doc) = serde_json::from_slice::<serde_json::Value>(&bytes)
+        && let Some(val) = doc
+            .get("features")
+            .and_then(|f| f.get(crate::caps::ALLOW_FULL_ACCESS_KEY))
+        && !val.is_null()
+    {
+        return matches!(val, serde_json::Value::Bool(true));
+    }
     load_v2_or_default(home)
         .fleet
         .extra
@@ -113,7 +123,7 @@ pub fn check_allow_full_access(home: &Path) -> Result<(), String> {
     if allow_full_access_unlocked(home) {
         Ok(())
     } else {
-        Err("Allow Full access is off; turn it on in Permissions & Approvals".into())
+        Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into())
     }
 }
 

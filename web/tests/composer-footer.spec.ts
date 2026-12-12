@@ -101,13 +101,13 @@ test('composer_chip_words_never_change_the_row_at_any_width', async ({ page, cha
     // the walk covers the widths where both labels fit one line (the whole-word rule is layout-clip-languages.spec.ts).
     for (let w = 720; w >= 600; w -= 2) {
       cbox.style.cssText = `width:${w}px;max-width:${w}px`;
-      const [a, b] = [at('Auto'), at('Bypass permissions')];
+      const [a, b] = [at('Auto'), at('Full access')];
       if (a !== b) out.push(`${w}px: ${a} vs ${b}`);
     }
     // A wide composer has room for the whole label. Look 1117 v3: at 700 px the model and effort chips keep their words (B8),
     // so the longest mode may be cut there (its full text is the tooltip); the row still holds one line.
     cbox.style.cssText = 'width:760px;max-width:760px';
-    words.textContent = 'Bypass permissions';
+    words.textContent = 'Full access';
     return { moved: out, clipped: words.scrollWidth > words.clientWidth };
   });
   expect(moved).toEqual([]);

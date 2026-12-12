@@ -1,7 +1,7 @@
 // CHAT-PERMCHIP: when the permission-mode chip shows and when a click is allowed (the core re-checks every press).
 // CHAT-MODELIST (ticket 285): the rows of the mode list. Order is least to most access, as Orca's picker orders its
 // permission modes (MIT, orca-src/orca/src/shared/agent-chat-permission-mode.ts `AGENT_CHAT_PERMISSION_MODES`).
-import type { Session } from '../types';
+import type { CanonicalMode, Session } from '../types';
 
 /** Claude sessions of this Mac that run. A remote session's keys reach its core as a forwarded caller, never the user,
  *  so the core there refuses Shift+Tab: no chip rather than one that always fails. */
@@ -26,21 +26,39 @@ export type Mode = (typeof MODES)[number];
 export const SKIP: Mode = 'bypass permissions';
 export const isSkip = (mode?: string) => mode === SKIP;
 
+/** Translates a core-derived `CanonicalMode` into its i18n key (single source of truth in core `caps::canonical`). */
+export const CANONICAL_KEYS: Record<CanonicalMode, 'mode.manual' | 'mode.accept edits' | 'mode.plan' | 'mode.auto' | 'mode.bypass permissions'> = {
+  manual: 'mode.manual',
+  'accept-edits': 'mode.accept edits',
+  plan: 'mode.plan',
+  auto: 'mode.auto',
+  'full-access': 'mode.bypass permissions',
+};
+
 export interface ModeRow {
   mode: Mode;
   current: boolean;
   /** Listed but not pickable: the reason is a catalogue key. */
-  disabled?: 'mode.skipUnavailable' | 'mode.skipDisabled' | 'mode.skipSetting';
+  disabled?: 'mode.skipUnavailable' | 'mode.skipDisabled' | 'mode.skipSetting' | 'mode.skipLocked';
 }
 
-/** Every mode of a Claude session, current marked. Bypass permissions goes last and is disabled when this session's
- *  Shift+Tab cycle does not contain it or Claude's settings turn it off; nothing here ever picks it (a pick is the user's click). */
+/** Every mode of a Claude session, current marked. Full access goes last and is disabled when this session's
+ *  Shift+Tab cycle does not contain it, Claude's settings turn it off, or synced `Allow Full access` is off. */
 export function modeRows(s: Session): ModeRow[] {
   const skip = s.mode_state?.skip ?? 'unavailable';
   return MODES.map((mode) => ({
     mode,
     current: s.permission_mode === mode,
-    disabled: mode !== SKIP || s.permission_mode === SKIP || skip === 'available' ? undefined : skip === 'disabled' ? 'mode.skipDisabled' : skip === 'needs_setting' ? 'mode.skipSetting' : 'mode.skipUnavailable',
+    disabled:
+      mode !== SKIP || s.permission_mode === SKIP || skip === 'available'
+        ? undefined
+        : skip === 'locked'
+          ? 'mode.skipLocked'
+          : skip === 'disabled'
+            ? 'mode.skipDisabled'
+            : skip === 'needs_setting'
+              ? 'mode.skipSetting'
+              : 'mode.skipUnavailable',
   }));
 }
 

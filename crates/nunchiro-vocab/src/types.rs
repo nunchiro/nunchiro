@@ -33,10 +33,11 @@ pub enum SessionState {
     Closed,
 }
 
-/// Bypass permissions (Claude `bypassPermissions`) for one session. `Unavailable`: Claude's Shift+Tab cycle has no such
+/// Full access (Claude `bypassPermissions`) for one session. `Unavailable`: Claude's Shift+Tab cycle has no such
 /// mode (the session was not launched with the flags that list it); `Available`: pickable; `Disabled`: Claude's own
 /// settings turn it off (`permissions.disableBypassPermissionsMode`); `NeedsSetting`: not in this session's cycle and the
-/// stored choice is Ask, so a new session would not have it either.
+/// stored choice is Ask, so a new session would not have it either; `Locked`: Nunchiro's synced `Allow Full access`
+/// master switch is off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -45,6 +46,19 @@ pub enum SkipPermissions {
     Available,
     Disabled,
     NeedsSetting,
+    Locked,
+}
+
+/// The Canonical 5 permission modes shared across Claude, Codex, and Antigravity / ACP.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum CanonicalMode {
+    Manual,
+    AcceptEdits,
+    Plan,
+    Auto,
+    FullAccess,
 }
 
 /// Ticket 362 (owner 11-09): an agent's stored permission for the sessions the owner starts. `Own` adds no flag and leaves

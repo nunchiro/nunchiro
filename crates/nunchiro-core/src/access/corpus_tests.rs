@@ -290,6 +290,7 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
             Request::AgentPermissionSet {
                 agent: AgentKind::Claude,
                 choice: PermissionChoice::Ask,
+                acp_agent: None,
             },
         ),
         (

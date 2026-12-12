@@ -584,6 +584,7 @@ fn chat_recovery_keeps_distinct_journal_stop_texts_without_turn_ids() {
             strict_mcp: false,
             home_mode: None,
             permission_mode: None,
+            canonical_mode: None,
             starting: false,
             start_held: false,
             at_box: false,

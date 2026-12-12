@@ -10097,6 +10097,7 @@ fn mode_request_refused_to_session_callers() {
         Request::AgentPermissionSet {
             agent: AgentKind::Claude,
             choice: PermissionChoice::FullAccess,
+            acp_agent: None,
         },
     ] {
         assert_eq!(
@@ -10996,8 +10997,12 @@ fn b6_codex_snapshot_carries_the_mode_it_started_in() {
     ] {
         if let Some(choice) = choice {
             let agent = AgentKind::Codex;
-            core.handle(Request::AgentPermissionSet { agent, choice })
-                .unwrap();
+            core.handle(Request::AgentPermissionSet {
+                agent,
+                choice,
+                acp_agent: None,
+            })
+            .unwrap();
         }
         let mut launch = core.launch(codex(&[])).owner_start().prepare().unwrap();
         let session = core.start(&launch).unwrap();
@@ -11049,8 +11054,12 @@ fn b6_codex_snapshot_carries_the_mode_it_started_in() {
     assert_eq!(session.permission_mode, None, "not the owner's start");
     // A resume is a new start: it takes the choice stored then, not the earlier run's.
     let agent = AgentKind::Codex;
-    core.handle(Request::AgentPermissionSet { agent, choice: Ask })
-        .unwrap();
+    core.handle(Request::AgentPermissionSet {
+        agent,
+        choice: Ask,
+        acp_agent: None,
+    })
+    .unwrap();
     let conversation = store::new_id().unwrap();
     let entry = core.entries.get_mut(&session.id).unwrap();
     entry.meta.agent_session_id = Some(conversation.clone());
@@ -11118,6 +11127,7 @@ mod o2_10_r1_tests; // ORCH-2 O2-10 R1: regression tests for U-MF-1..U-MF-11
 mod o2_10_tests; // ORCH-2 O2-10: live switch, 3-strike breaker, depth fence, agent failover
 mod own_review_tests; // a builder's own review child is its own work
 mod pages_tests;
+mod perm_canon_tests; // Canonical 5 modes, ACP storage slice, Allow Full access master lock
 mod proc_id_tests; // ORCH-2 O2-05: the store keeps the agent's ProcId
 mod shown_tests; // a screen that reads as a dialog outside the agent's own prompt region
 mod start_dialog_report_tests; // a terminal report never answers a dialog

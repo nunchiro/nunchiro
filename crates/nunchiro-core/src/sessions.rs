@@ -1267,9 +1267,8 @@ impl Sessions {
             // CHAT-MODELIST: the window's mode list; the owner path only (see `check_agent`).
             Request::SetMode { id, mode } => self.set_mode("user", &id, &mode),
             // Ticket 362: owner only (`check_agent`, the browser's list).
-            Request::AgentPermissionGet => Ok(self.agent_permissions()),
-            Request::AgentPermissionSet { agent, choice } => {
-                self.set_agent_permission(agent, choice)
+            req @ (Request::AgentPermissionGet | Request::AgentPermissionSet { .. }) => {
+                settings::handle_agent_permission(self, req)
             }
             // Ticket 358: owner only (`check_agent`, the browser's list, never forwarded). The grant and reset run here so
             // `approvals.json` keeps one writer and a start re-reading under this lock sees a whole change.

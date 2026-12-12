@@ -86,8 +86,8 @@ test('question_text_model: first question, trimmed and cut; screen text keeps it
 test('skip_badge_named: the "!" badge names what it means, and the row it sits in says it too', async ({ page }) => {
   await show(page, row(ask('question', JSON_Q), { permission_mode: 'bypass permissions' } as Partial<Session>));
   const button = page.getByRole('button', { name: /^fix-a, Question · Which branch/ });
-  await expect(button).toHaveAccessibleName(/Bypass permissions on$/);
-  await expect(button.locator('.skipm')).toHaveAccessibleName('Bypass permissions on');
+  await expect(button).toHaveAccessibleName(/Full access on$/);
+  await expect(button.locator('.skipm')).toHaveAccessibleName('Full access on');
 });
 
 // Ticket 991: a Codex session started in YOLO mode wears the same mark; it is named by the one word for full access (look v9 B N-S3-1: Claude's),
@@ -95,13 +95,13 @@ test('skip_badge_named: the "!" badge names what it means, and the row it sits i
 test('skip_badge_named_codex: a Codex YOLO row has the "!" badge, named "Bypass permissions" in the badge, its tooltip and the row', async ({ page }) => {
   await show(page, row(ask('question', JSON_Q), { kind: 'codex', permission_mode: 'full-access' } as Partial<Session>));
   const button = page.getByRole('button', { name: /^fix-a, Question · Which branch/ });
-  await expect(button).toHaveAccessibleName(/Bypass permissions$/);
+  await expect(button).toHaveAccessibleName(/Full access$/);
   await expect(button).toHaveAttribute('data-skip', 'true');
   const mark = button.locator('.skipm');
   await expect(mark).toHaveText('!');
-  await expect(mark).toHaveAccessibleName('Bypass permissions');
-  await expect(mark).toHaveAttribute('title', 'Bypass permissions');
-  expect(await button.locator('.tip').innerText()).toContain('Bypass permissions');
+  await expect(mark).toHaveAccessibleName('Full access');
+  await expect(mark).toHaveAttribute('title', 'Full access');
+  expect(await button.locator('.tip').innerText()).toContain('Full access');
   // f51512194 (ko native read): Claude's own Korean word for the mode (`mode.bypass permissions`), no longer "YOLO 모드".
   expect(makeT('ko', 'ko')('agents.new.permYolo')).toBe('권한 우회');
   for (const over of [{ kind: 'codex', permission_mode: 'ask' }, { kind: 'codex', permission_mode: 'auto' }, { kind: 'codex', permission_mode: 'own' }, { kind: 'codex', permission_mode: 'full-access', state: 'exited' }, { kind: 'claude', permission_mode: 'full-access' }]) {

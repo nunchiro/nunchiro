@@ -8,7 +8,7 @@ import type { Key } from '../../i18n';
 import { Icon } from '../../icons/Icon';
 import { modelsRead, subscribeModels } from '../../picker/catalog';
 import { openSession } from '../../tree';
-import { agentState, type Session } from '../../types';
+import { agentState, type CanonicalModeInfo, type Session } from '../../types';
 import { ACP_NEW_DEFAULTS, AGENTS_OFF, cleanCustomModels, CUSTOM_MODELS, MODEL_NAME, modelChoices, MODELS_OFF, NEW_DEFAULTS, validName, withoutDefaultModel, type AgentChoice, type AgentCli, type CustomModel } from '../agents/newDefaults';
 import { joinWords } from '../agents/words';
 import { Reset, Select, Switch, Why, WhyFix } from '../shell/Row';
@@ -390,21 +390,35 @@ export function UseSwitch({ t, agent, name, onOff }: { t: T; agent: AgentCli; na
 
 /** What a new session starts with when nothing is stored (agent_permission.rs `stored_choice`). */
 const DEFAULT_PERMISSION = 'full-access';
-export type AgentPermissions = Record<AgentCli, AgentChoice> & { claude_bypass_disabled?: boolean };
+export type AgentPermissions = Record<AgentCli, AgentChoice> & {
+  acp?: AgentChoice;
+  acp_agents?: Record<string, AgentChoice>;
+  claude_bypass_disabled?: boolean;
+  allow_full_access?: boolean;
+  canonical?: CanonicalModeInfo[];
+};
 
-/** 권한 (ticket 358): the existing per-agent setting; it applies from the next new session. Only what the agent has is listed:
- *  Codex has no accept-edits, and its launch treats a stored one as ask (agent_permission.rs `codex_args`).
- *  Shared `perms` state is lifted to AccountsPage so edits here and in New sessions stay live-synced. */
+/** Reads whether `runtime` supports `accept-edits` from core's `caps::canonical()` reply (fallback: Codex lacks it). */
+export function supportsAcceptEdits(perms: AgentPermissions | null, runtime: AgentCli | 'acp'): boolean {
+  const row = perms?.canonical?.find((m) => m.id === 'accept-edits');
+  if (row) return row[runtime].supported;
+  return runtime !== 'codex';
+}
+
+/** 권한 (ticket 358): per-agent startup permission; applies from the next new session.
+ *  Mode support and `Allow Full access` lock state come from core (`caps::canonical()`). */
 export function PermissionRow({
   t,
   agent,
+  acpAgent,
   name,
   perms,
   loadError,
   onSet,
 }: {
   t: T;
-  agent: AgentCli;
+  agent: AgentCli | 'acp';
+  acpAgent?: string;
   name: string;
   perms: AgentPermissions | null;
   loadError?: unknown;
@@ -416,11 +430,22 @@ export function PermissionRow({
     setError('');
     void onSet(choice).catch(setError);
   };
-  const codex = agent === 'codex';
-  const blocked = !codex && !!perms?.claude_bypass_disabled;
-  const shown = perms ? (codex && perms.codex === 'accept-edits' ? 'ask' : perms[agent]) : '';
+  const isAcp = agent === 'acp';
+  const canAcceptEdits = supportsAcceptEdits(perms, agent);
+  const fullLocked = perms?.allow_full_access === false;
+  const claudeBlocked = agent === 'claude' && !!perms?.claude_bypass_disabled;
+  const blocked = fullLocked || claudeBlocked;
+  const defaultPerm: AgentChoice = isAcp ? 'own' : DEFAULT_PERMISSION;
+  const rawChoice: AgentChoice | '' = perms
+    ? isAcp
+      ? (acpAgent ? perms.acp_agents?.[acpAgent] : undefined) ?? perms.acp ?? 'own'
+      : perms[agent]
+    : '';
+  const shown = !canAcceptEdits && rawChoice === 'accept-edits' ? 'ask' : rawChoice;
+  const fieldAgent = isAcp && acpAgent ? `acp:${acpAgent}` : agent;
+  const whyText = fullLocked ? t('providersManage.fullLocked') : claudeBlocked ? t('providersManage.bypassOff') : '';
   return (
-    <div className="prv-rule" data-field="permission" data-agent={agent}>
+    <div className="prv-rule" data-field="permission" data-agent={fieldAgent}>
       <Ln
         k={t('providersManage.permission')}
         reset={
@@ -428,8 +453,8 @@ export function PermissionRow({
             <Reset
               t={t}
               label={`${t('providersManage.permission')} · ${name}`}
-              show={!blocked && shown !== DEFAULT_PERMISSION}
-              run={() => set(DEFAULT_PERMISSION)}
+              show={!(blocked && defaultPerm === 'full-access') && shown !== defaultPerm}
+              run={() => set(defaultPerm)}
             />
           )
         }
@@ -437,22 +462,21 @@ export function PermissionRow({
         {perms && (
           <Select
             label={`${t('providersManage.permission')} · ${name}`}
-            describedBy={blocked ? `why-bypass-${agent}` : undefined}
+            describedBy={blocked ? `why-bypass-${fieldAgent}` : undefined}
             value={shown}
             disabled={isRemote || machineReadOnly}
             onChange={set}
           >
             <option value="own">{t('agents.new.permOwn')}</option>
             <option value="ask">{t('agents.new.permAsk')}</option>
-            {!codex && <option value="accept-edits">{t('agents.new.permEdits')}</option>}
+            {canAcceptEdits && <option value="accept-edits">{t('agents.new.permEdits')}</option>}
             <option value="auto">{t('mode.auto')}</option>
             <option value="full-access" disabled={blocked}>
-              {t(codex ? 'agents.new.permYolo' : 'mode.bypass permissions')}
+              {t('agents.new.permYolo')}
             </option>
           </Select>
         )}
-        {/* Ticket 475: Claude's own settings turn it off, so no fix here; the reason says what happens instead. */}
-        {blocked ? <Why id={`why-bypass-${agent}`} reason={t('providersManage.bypassOff')} /> : <small>{t('providersManage.permissionNote')}</small>}
+        {blocked ? <Why id={`why-bypass-${fieldAgent}`} reason={whyText} /> : <small>{t('providersManage.permissionNote')}</small>}
       </Ln>
       <ErrorLine t={t} error={error || loadError} />
     </div>

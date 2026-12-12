@@ -15,11 +15,18 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 mod bypass;
+pub mod canonical;
 mod mode;
 mod own;
 mod reach;
 mod widen;
+pub use crate::api::CanonicalMode;
 pub use bypass::{names_bypass, strip_bypass};
+pub(crate) use canonical::check_allow_full_access_flag;
+pub use canonical::{
+    ALLOW_FULL_ACCESS_KEY, ALLOW_FULL_ACCESS_REFUSAL, CanonicalModeInfo, FULL_ACCESS_HOME_NOTE,
+    FULL_ACCESS_SUBTITLE, RuntimeModeSpec, allow_full_access_from_features, canonical,
+};
 pub use mode::{
     check_acp_mode_option, check_claude_mode_switch, check_reach_change, is_acp_mode_config_id,
     ran_choice, session_ceiling,
@@ -571,6 +578,8 @@ fn sandbox_config(v: &str) -> Option<&str> {
     }
 }
 
+#[cfg(test)]
+mod canonical_tests;
 #[cfg(test)]
 mod reach_lineage_tests;
 #[cfg(test)]

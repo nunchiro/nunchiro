@@ -33,11 +33,11 @@ test('mode_picker_opens_full_list: a session tab, then the chip (2 clicks) opens
   await expect(chip).toHaveAttribute('data-mode', 'manual');
   await chip.click(); // click 2
   const menu = app.getByRole('menu', { name: 'Permission modes' });
-  await expect(menu.getByRole('menuitemradio')).toHaveText([/Normal/, /Accept edits/, /Plan/, /Auto/, /Bypass permissions/]);
-  await expect(menu.getByRole('menuitemradio', { name: /Normal/ })).toHaveAttribute('aria-checked', 'true');
+  await expect(menu.getByRole('menuitemradio')).toHaveText([/Manual/, /Accept edits/, /Plan/, /Auto/, /Full access/]);
+  await expect(menu.getByRole('menuitemradio', { name: /Manual/ })).toHaveAttribute('aria-checked', 'true');
   await expect(menu.locator('[aria-checked="true"]')).toHaveCount(1);
   // A CLI start has no launch flag: this session's cycle has no Skip permissions. Listed last, disabled, with what to do.
-  const skip = menu.getByRole('menuitemradio', { name: /Bypass permissions/ });
+  const skip = menu.getByRole('menuitemradio', { name: /Full access/ });
   await expect(skip).toHaveAttribute('aria-disabled', 'true');
   await expect(menu).toContainText('Start a new session');
   await skip.click({ force: true }); // Playwright reads aria-disabled as not clickable; a real click is what a user makes
@@ -121,10 +121,10 @@ test('skip_permissions_chip_warns: in Skip permissions the chip and the tree row
   expect(await chip.evaluate((el) => getComputedStyle(el).color)).toBe(warn);
   const mark = app.locator('.row.wt2[data-skip="true"] .skipm').first();
   await expect(mark).toBeVisible();
-  await expect(mark).toHaveAccessibleName('Bypass permissions on');
+  await expect(mark).toHaveAccessibleName('Full access on');
   expect(await mark.evaluate((el) => getComputedStyle(el).color)).toBe(warn);
   // Look 1117 (S3): the row's own hover tip says what the "!" means (a child's title never shows over the row's tip).
-  await expect(app.locator('.row.wt2[data-skip="true"] .tip').first()).toContainText('Bypass permissions on');
+  await expect(app.locator('.row.wt2[data-skip="true"] .tip').first()).toContainText('Full access on');
 });
 
 // The window's rules as pure functions: Bypass permissions is last and disabled without the launch flag or when Claude's settings turn it off.
@@ -136,6 +136,7 @@ test('mode_rows_rules: order, current mark, disabled Bypass permissions and why'
   expect(pc.modeRows(claude()).at(-1)?.disabled).toBe('mode.skipUnavailable');
   expect(pc.modeRows(claude({ mode_state: { skip: 'available' } })).at(-1)?.disabled).toBeUndefined();
   expect(pc.modeRows(claude({ mode_state: { skip: 'disabled' } })).at(-1)?.disabled).toBe('mode.skipDisabled');
+  expect(pc.modeRows(claude({ mode_state: { skip: 'locked' } })).at(-1)?.disabled).toBe('mode.skipLocked');
   expect(pc.modeRows(claude({ mode_state: { skip: 'needs_setting' } })).at(-1)?.disabled).toBe('mode.skipSetting');
   expect(pc.modeRows(claude({ permission_mode: 'bypass permissions', mode_state: { skip: 'unavailable' } })).at(-1)?.disabled).toBeUndefined();
 });

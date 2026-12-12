@@ -128,7 +128,7 @@ export const en = {
   "searchWords.orchEnabled": "orchestration, subagents, multi agent, workers",
   "searchWords.newDefaultAgent": "default agent, which agent, claude or codex",
   "searchWords.newDefaultModel": "default model, effort, thinking, opus, sonnet",
-  "searchWords.newDefaultPermissions": "permissions, approve, allow edits, yolo, bypass",
+  "searchWords.newDefaultPermissions": "permissions, manual, accept edits, plan, auto, full access",
   "searchWords.browserEngine": "search engine, google, duckduckgo, web search",
   "searchWords.browserHome": "home page, start page, new tab page",
   "searchWords.browserZoom": "zoom, page zoom, bigger page",

@@ -4,6 +4,30 @@ use super::{Acp, CMD_KEYS, is_truncated};
 use crate::api::Session;
 use serde_json::{Value, json};
 
+/// Paths an ACP agent's file capabilities may never touch: Nunchiro's home and agent config folders.
+pub(super) fn denied_paths(
+    home: &std::path::Path,
+    user: Option<&std::path::Path>,
+) -> Vec<std::path::PathBuf> {
+    let mut denied = vec![home.to_path_buf()];
+    if let Some(user) = user {
+        denied.extend([
+            user.join(".claude"),
+            user.join(".codex"),
+            user.join(".nunchiro"),
+        ]);
+    }
+    denied.extend(
+        ["CLAUDE_CONFIG_DIR", "CODEX_HOME"]
+            .iter()
+            .filter_map(|v| std::env::var_os(v).map(std::path::PathBuf::from)),
+    );
+    denied
+        .into_iter()
+        .flat_map(|d| std::fs::canonicalize(&d).into_iter().chain([d]))
+        .collect()
+}
+
 impl Acp {
     /// What a tool call's update tells about outside content: a read is marked at once; a call that completes without
     /// ever showing it read nothing from outside (an unknown kind, a cut or unreadable input) marks another tool's results.

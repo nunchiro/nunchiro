@@ -40,7 +40,7 @@ test('run_on_lists_this_mac_and_machines_with_down_ones_disabled', async ({ app,
   core.shell(core.project('local'), 'alpha');
   const { list, runOn } = await wire(app, core, PAIRED);
   await expect(runOn).toHaveValue('');
-  await expect(runOn.locator('option')).toHaveText(['This Mac', 'macbook · Auto', 'studio · Approval required (not connected)']);
+  await expect(runOn.locator('option')).toHaveText(['This Mac', 'macbook · Auto', 'studio · Manual (not connected)']);
   await expect(runOn.locator('option[value="studio"]')).toHaveJSProperty('disabled', true);
   await expect(runOn.locator('option[value="macbook"]')).toHaveJSProperty('disabled', false);
   await expect(list.locator('.nt-in')).toHaveText('in local');
@@ -63,7 +63,7 @@ test('picking_a_machine_uses_the_bound_folder_and_sends_remote_start', async ({ 
 test('no_binding_asks_for_a_folder', async ({ app, core }) => {
   core.shell(core.project('local'), 'alpha');
   const { sent, list, runOn } = await wire(app, core, () => [{ machine: 'mini', status: 'x', channel: up }]);
-  await expect(runOn.locator('option[value="mini"]')).toHaveText('mini · Approval required');
+  await expect(runOn.locator('option[value="mini"]')).toHaveText('mini · Manual');
   await runOn.selectOption('mini');
   await expect(list.locator('.nt-in')).toHaveText('No folder yet. Choose one to start an agent.');
   await list.getByRole('option', { name: 'Claude', exact: true }).click();

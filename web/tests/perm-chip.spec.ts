@@ -117,8 +117,8 @@ test('codex_chip_says_the_start_mode_read_only: the stored choice at each start,
   expect(codexRows(core).find((x) => x.id === old.id)?.permission_mode).toBeUndefined();
   const first = codexRows(core).find((x) => x.id !== old.id)!.id;
   await app.locator(`.tab[data-tab="${first}"]`).click();
-  const chip = app.locator('.composer .chips').getByRole('button', { name: 'Permission mode · Bypass permissions', exact: true });
-  await expect(chip).toHaveText('Bypass permissions');
+  const chip = app.locator('.composer .chips').getByRole('button', { name: 'Permission mode · Full access', exact: true });
+  await expect(chip).toHaveText('Full access');
   await expect(chip).toHaveAttribute('data-mode', 'full-access');
   await expect(chip).toHaveClass(/\bch perm ro skip\b/); // Claude's chip, in the warning look its Bypass permissions wears
   await expect(app.locator('.composer .chips .perm-wrap')).toHaveCount(1); // the same slot of the chips row
@@ -131,7 +131,7 @@ test('codex_chip_says_the_start_mode_read_only: the stored choice at each start,
   await chip.click({ force: true });
   await expect(app.getByRole('menu')).toHaveCount(0);
   expect(frames.filter((f) => f.includes('set_mode'))).toEqual([]);
-  const tip = 'Permission at start: Bypass permissions. Set in Settings > Providers for new sessions.';
+  const tip = 'Permission at start: Full access. Set in Settings > Providers for new sessions.';
   await expect(chip).toHaveAttribute('title', tip);
   expect(await chip.evaluate((e) => document.getElementById(e.getAttribute('aria-describedby')!)?.textContent)).toBe(tip);
   expect(await chip.evaluate((e) => getComputedStyle(e).cursor)).toBe('default');
@@ -141,7 +141,7 @@ test('codex_chip_says_the_start_mode_read_only: the stored choice at each start,
   await startCodex(app, folder);
   await expect.poll(modes).toEqual(['ask', 'full-access', 'none']);
   await app.locator(`.tab[data-tab="${codexRows(core).find((x) => x.permission_mode === 'ask')!.id}"]`).click();
-  const asks = app.locator('.composer .chips').getByRole('button', { name: 'Permission mode · Ask every time', exact: true });
+  const asks = app.locator('.composer .chips').getByRole('button', { name: 'Permission mode · Manual', exact: true });
   await expect(asks).toHaveAttribute('data-mode', 'ask');
   await expect(asks).not.toHaveClass(/skip/);
   await app.locator(`.tab[data-tab="${first}"]`).click();

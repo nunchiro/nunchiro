@@ -9,6 +9,9 @@ fn is_zero(v: &usize) -> bool {
 fn is_false(v: &bool) -> bool {
     !*v
 }
+fn default_true() -> bool {
+    true
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -394,9 +397,19 @@ pub enum Reply {
     AgentPermission {
         claude: PermissionChoice,
         codex: PermissionChoice,
-        // Ticket 358: Claude's own settings turn Bypass permissions off, so Settings says why it cannot be used.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        acp: Option<PermissionChoice>,
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        acp_agents: std::collections::BTreeMap<String, PermissionChoice>,
+        // Ticket 358: Claude's own settings turn Full access off, so Settings says why it cannot be used.
         #[serde(default)]
         claude_bypass_disabled: bool,
+        // Synced core master unlock for Full access.
+        #[serde(default = "default_true")]
+        allow_full_access: bool,
+        // Single authoritative Canonical 5 mapping from `caps::canonical()`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        canonical: Vec<crate::caps::CanonicalModeInfo>,
     },
     // v1b-18
     BoardDecisions {

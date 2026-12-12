@@ -552,14 +552,14 @@ pub(super) fn acp_answers_permissions(
     meta: &Session,
     linked: Option<&Path>,
 ) -> bool {
-    if meta.read_only
-        || meta.home_lock
-        || crate::ledger::Ledger::open(home).seats_read_only(std::slice::from_ref(&meta.id))
-    {
+    if meta.read_only || meta.home_lock {
         return false;
     }
+    // `ran_mode` is the stored (capped) choice, never raised by entry arguments (`acp_capped_ran_mode`).
     let by_mode =
         meta.ran_mode.as_deref() == Some("auto") && !crate::home_lock::in_home(home, &meta.project);
+    // The cheap checks first: the seat ledger is read only when the answer would otherwise be yes.
     (acp_auto_allow(settings, home, &meta.project, linked) || by_mode)
         && super::memory::seat_marked_outside(home, meta).is_none()
+        && !crate::ledger::Ledger::open(home).seats_read_only(std::slice::from_ref(&meta.id))
 }

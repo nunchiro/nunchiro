@@ -433,8 +433,8 @@ impl Sessions {
                 && e.meta.state == SessionState::Running
                 && !(e.agent_ended && e.card_due.is_none())
         });
-        let allow_full = has_live_claude
-            .then(|| super::settings::allow_full_access(&self.settings, &self.home));
+        let allow_full =
+            has_live_claude.then(|| super::settings::allow_full_access(&self.settings, &self.home));
         let sessions: Vec<Session> = self
             .started_order()
             .map(|e| self.snapshot_session_with(&e.meta, allow_full))

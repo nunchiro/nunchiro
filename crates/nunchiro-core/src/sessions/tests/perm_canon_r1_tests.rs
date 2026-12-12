@@ -2,7 +2,7 @@
 //! - Carbon #1 / Fable S5: raw Shift+Tab (`SendKeys`/`SendText`) blocked when Allow Full access is off, `skip_state` reports `Locked`.
 //! - Carbon #2 / Fable S5: `restart_permission` / `restart_resumed` / `failover` / `Launch::check_start_args` refuse Full access when off.
 //! - Carbon #3 / Fable N5 / Fable S8: preserved `FullAccess` machine link on disk loses `permission_answers` & destination bypasses when off; real link-set refuses `FullAccess`.
-//! - Carbon #4 / Fable M2: `--mode turbo` / `--mode=full-access` / unknown `--mode` refused when off and stripped on Home/read-only seats; widening flags (`--settings`, `--profile`) & `Own` resolving to `FullAccess` refused when off.
+//! - Carbon #4 / Fable M2: `--mode turbo` / `--mode=full-access` / unknown `--mode` refused when off and stripped on Home/read-only seats; widening flags (`--settings`, `--profile`) refused when off; `Own` steps down to explicit Auto (R2).
 //! - Carbon #5 / Fable S6: ACP never injects `--mode accept-edits`; only Antigravity 1.5+ gets `--dangerously-skip-permissions`.
 //! - Carbon #6 / Fable S4: non-owner / read-only ACP resume clears `ran_mode` and `acp_answers_permissions` stays false for `read_only`; `acp_effective_ran_mode` honors entry args.
 //! - Fable S1: default-absent `agents.permission` steps down cleanly to `Auto` when locked, while explicit `FullAccess` is refused.
@@ -282,7 +282,8 @@ fn fable_m2_and_carbon_m4_own_widening_flags_and_acp_mode_turbo() {
         "Codex --profile must be refused when Allow Full access is OFF"
     );
 
-    // 2. `Own` resolving to `FullAccess` via Claude project `.claude/settings.json` is refused when locked.
+    // 2. `Own` resolving to `FullAccess` via Claude project `.claude/settings.json` steps down to explicit Auto when
+    // locked (R2: `Own` never relies on `resolve_own` while locked).
     fs::write(
         project.join(".claude/settings.json"),
         r#"{"permissions":{"defaultMode":"bypassPermissions"}}"#,
@@ -303,13 +304,10 @@ fn fable_m2_and_carbon_m4_own_widening_flags_and_acp_mode_turbo() {
             resume: None,
         })
         .owner_start()
-        .prepare();
-    assert!(
-        claude_own
-            .err()
-            .is_some_and(|e| e.contains("Allow Full access")),
-        "Own resolving to bypassPermissions must be refused when Allow Full access is OFF"
-    );
+        .prepare()
+        .unwrap();
+    assert_eq!(claude_own.permission, ["--permission-mode", "auto"]);
+    assert_eq!(claude_own.ran_mode.as_deref(), Some("auto"));
 
     // 3. ACP `--mode turbo`, `--mode=full-access`, and unknown `--mode custom` caught by names_bypass / apply_acp_spawn_args.
     assert!(crate::caps::names_bypass(&["--mode".into(), "turbo".into()]).is_some());
@@ -320,8 +318,9 @@ fn fable_m2_and_carbon_m4_own_widening_flags_and_acp_mode_turbo() {
         vec!["--mode".into(), "mystery-mode".into()],
     ] {
         let mut args = bad.clone();
-        let err = crate::agent_permission::apply_acp_spawn_args(&home, &mut args, &[], false, false)
-            .unwrap_err();
+        let err =
+            crate::agent_permission::apply_acp_spawn_args(&home, &mut args, &[], false, false)
+                .unwrap_err();
         assert!(err.contains("Allow Full access"), "{bad:?}: {err}");
     }
 

@@ -590,6 +590,8 @@ impl Sessions {
         {
             self.changed();
         }
+        let (settings, home) = (&self.settings, &self.home);
+        let mut allow_full = None;
         for entry in self.entries.values_mut() {
             let reached = entry.walk.as_ref().is_some_and(|w| {
                 entry.agent_live()
@@ -607,9 +609,12 @@ impl Sessions {
                 let seen = (!entry.observer.behind)
                     .then(|| permission_mode(&entry.observer.screen.text(), entry.meta.kind))
                     .flatten();
-                let over = !entry.agent_live()
-                    || entry.skip_chosen
-                    || seen.as_deref().is_some_and(|m| m != BYPASS);
+                // An earlier pick of Skip permissions counts only while Allow Full access is on.
+                let skip_ok = entry.skip_chosen
+                    && *allow_full
+                        .get_or_insert_with(|| super::settings::allow_full_access(settings, home));
+                let over =
+                    !entry.agent_live() || skip_ok || seen.as_deref().is_some_and(|m| m != BYPASS);
                 if over {
                     entry.skip_hold = None;
                 } else if let Some(hold) = entry.skip_hold.as_mut() {
@@ -632,14 +637,16 @@ impl Sessions {
     /// by the walk it ends; the hold stays until the footer has left Skip permissions). If even that press fails, the
     /// reason says where the session is left.
     fn end_walk(&mut self, id: &str, seen: Option<String>, error: String) {
+        let allow_full = super::settings::allow_full_access(&self.settings, &self.home);
         let Some(entry) = self.entries.get_mut(id) else {
             return;
         };
         let walk = entry.walk.take().unwrap();
-        let in_skip = seen.as_deref() == Some(BYPASS) && !entry.skip_chosen;
+        // An earlier pick of Skip permissions counts only while Allow Full access is on.
+        let skip_ok = entry.skip_chosen && allow_full;
+        let in_skip = seen.as_deref() == Some(BYPASS) && !skip_ok;
         // Last read in Skip permissions and now unreadable: it may still be there. Hold either way.
-        let maybe_in_skip =
-            in_skip || (seen.is_none() && walk.before == BYPASS && !entry.skip_chosen);
+        let maybe_in_skip = in_skip || (seen.is_none() && walk.before == BYPASS && !skip_ok);
         if maybe_in_skip {
             entry.skip_hold = Some(SkipHold {
                 unreadable_since: None,

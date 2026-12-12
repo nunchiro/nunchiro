@@ -220,7 +220,10 @@ fn strip_acp_mode_above(args: &mut Vec<String>, ceiling: PermissionChoice) {
             let val = args.get(i + 1).map(|v| v.trim().trim_matches(['"', '\'']));
             let resolved = val
                 .and_then(|v| crate::caps::canonical::from_native(AgentKind::Acp, v))
-                .map_or(PermissionChoice::FullAccess, crate::caps::canonical::to_choice);
+                .map_or(
+                    PermissionChoice::FullAccess,
+                    crate::caps::canonical::to_choice,
+                );
             if crate::caps::rank(resolved) > ceiling_rank {
                 i += if val.is_some() { 2 } else { 1 };
                 continue;
@@ -230,8 +233,10 @@ fn strip_acp_mode_above(args: &mut Vec<String>, ceiling: PermissionChoice) {
             .filter(|head| head.eq_ignore_ascii_case("--mode="))
             .map(|_| bare[7..].trim().trim_matches(['"', '\'']))
         {
-            let resolved = crate::caps::canonical::from_native(AgentKind::Acp, val)
-                .map_or(PermissionChoice::FullAccess, crate::caps::canonical::to_choice);
+            let resolved = crate::caps::canonical::from_native(AgentKind::Acp, val).map_or(
+                PermissionChoice::FullAccess,
+                crate::caps::canonical::to_choice,
+            );
             if crate::caps::rank(resolved) > ceiling_rank {
                 i += 1;
                 continue;
@@ -270,6 +275,21 @@ pub(crate) fn acp_effective_ran_mode(args: &[String], fallback: Option<&str>) ->
         i += 1;
     }
     fallback.map(String::from)
+}
+
+/// The `ran_mode` an ACP seat records: its stored (capped) choice, which an explicit `--mode` / skip flag in the
+/// spawned argv may lower but never raise, so entry arguments cannot turn on `by_mode` auto-answers above it. None
+/// (`Own`, or a start that is not the owner's) stays None.
+pub(crate) fn acp_capped_ran_mode(args: &[String], stored: Option<&str>) -> Option<String> {
+    let rank = |m: &str| {
+        crate::caps::canonical::from_native(AgentKind::Acp, m)
+            .and_then(|c| crate::caps::rank(crate::caps::canonical::to_choice(c)))
+    };
+    let stored = stored?;
+    match acp_effective_ran_mode(args, None) {
+        Some(a) if rank(&a).zip(rank(stored)).is_some_and(|(a, s)| a <= s) => Some(a),
+        _ => Some(stored.into()),
+    }
 }
 
 /// Applies ACP startup permission flags to `args` while enforcing `Allow Full access`,

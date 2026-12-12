@@ -294,8 +294,7 @@ impl Launch {
             {
                 return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
             }
-            let side = self.start.args.iter().any(|arg| arg == SIDE_CHAT_ARG);
-            if !side && widens_above_auto(self.start.kind, &self.start.args) {
+            if widens_above_auto(self.start.kind, &self.start.args) {
                 return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
             }
             if widens_above_auto(self.start.kind, &self.approved_args) {
@@ -807,12 +806,9 @@ impl Launch {
                 // Absent stored choice defaults to Full access when unlocked; step down cleanly to Auto when locked.
                 choice = PermissionChoice::Auto;
             } else if choice == PermissionChoice::Own {
-                let config = self.config.as_ref().map(|(_, folder)| folder.as_path());
-                if crate::caps::resolve_own(self.start.kind, config, Some(&self.cwd))
-                    == PermissionChoice::FullAccess
-                {
-                    return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
-                }
+                // Own passes no flag, so the agent's own config decides; `resolve_own` reads `Ask` on any doubt (a
+                // profile, `dontAsk`, an unreadable layer), which fails open here. Explicit Auto flags instead.
+                choice = PermissionChoice::Auto;
             }
             // Keep `--allow-dangerously-skip-permissions` out of Claude's cycle while Allow Full access is off.
             limits.bypass_disabled = true;

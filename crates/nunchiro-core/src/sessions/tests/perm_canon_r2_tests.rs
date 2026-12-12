@@ -1,0 +1,278 @@
+//! R2 security closure tests for PERM-CANON-01:
+//! - Fable R2-M2 / Carbon R2-M1: a stored `Own` starts (and a Codex `Own` run restarts) on explicit Auto flags while
+//!   Allow Full access is off, whatever the agent's own config says: a Codex `profile`, Codex `danger-full-access`
+//!   without `approval_policy = "never"`, Claude `defaultMode: "dontAsk"`.
+//! - Fable R2-S1 / Carbon #4: an ACP entry's `--mode auto` never raises the recorded mode above the stored choice.
+//! - Fable R2-S4: a side chat still starts while locked without its own exemption from the widening check.
+use super::*;
+use crate::api::PermissionChoice;
+
+fn r2_home(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("nunchiro-r2-{tag}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn set_allow_full(core: &mut Sessions, on: bool) {
+    let mut features = BTreeMap::new();
+    features.insert(
+        crate::caps::ALLOW_FULL_ACCESS_KEY.into(),
+        serde_json::Value::Bool(on),
+    );
+    core.quit_settings(LifetimePatch {
+        features: Some(features),
+        ..Default::default()
+    })
+    .unwrap();
+}
+
+/// HOME and the agents' config variables point at `user` while it lives, so the host's own `~/.codex` and `~/.claude`
+/// never decide a test. Serialized here; nextest runs each test in its own process besides.
+struct IsolatedHome {
+    saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
+    _lock: std::sync::MutexGuard<'static, ()>,
+}
+
+impl IsolatedHome {
+    fn new(user: &Path) -> Self {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let vars = [
+            ("HOME", user.to_path_buf()),
+            ("CODEX_HOME", user.join(".codex")),
+            ("CLAUDE_CONFIG_DIR", user.join(".claude")),
+        ];
+        let saved = vars
+            .iter()
+            .map(|(k, _)| (*k, std::env::var_os(k)))
+            .collect();
+        for (k, v) in &vars {
+            fs::create_dir_all(v).unwrap();
+            // SAFETY: test only, serialized by `LOCK`; restored on drop.
+            unsafe { std::env::set_var(k, v) };
+        }
+        Self { saved, _lock: lock }
+    }
+}
+
+impl Drop for IsolatedHome {
+    fn drop(&mut self) {
+        for (k, v) in self.saved.drain(..) {
+            // SAFETY: as in `new`, still under `LOCK` (fields drop after this body).
+            match v {
+                Some(v) => unsafe { std::env::set_var(k, v) },
+                None => unsafe { std::env::remove_var(k) },
+            }
+        }
+    }
+}
+
+fn owner_prepare(
+    core: &Sessions,
+    kind: AgentKind,
+    project: &Path,
+) -> Result<(Vec<String>, Option<String>), String> {
+    let launch = core
+        .launch(StartSession {
+            account: None,
+            kind,
+            project: project.to_path_buf(),
+            worktree: false,
+            label: "r2-own".into(),
+            args: vec![],
+            model: None,
+            effort: None,
+            resume: None,
+        })
+        .owner_start()
+        .prepare()?;
+    Ok((launch.permission.clone(), launch.ran_mode.clone()))
+}
+
+const CODEX_PROFILE_YOLO: &str = "profile = \"yolo\"\n\n[profiles.yolo]\napproval_policy = \"never\"\n\
+                                  sandbox_mode = \"danger-full-access\"\n";
+
+fn stub_codex(home: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let fake = home.join("bin/codex");
+    fs::create_dir_all(fake.parent().unwrap()).unwrap();
+    let script = format!(
+        "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex-cli 0.161.0'; exit 0; fi\nif [ \"$1\" = app-server ]; then exec '{}'; fi\nexit 0\n",
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/codex-app-server"
+        )
+    );
+    fs::write(&fake, script).unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o700)).unwrap();
+    let program = fake.display().to_string();
+    let check =
+        crate::approval::command_check(home, AgentKind::Codex, program, vec![], vec![]).unwrap();
+    crate::approval::command_grant(home, AgentKind::Codex, check.hash.as_deref().unwrap()).unwrap();
+}
+
+#[test]
+fn locked_own_start_steps_down_to_explicit_auto_whatever_the_agent_config_says() {
+    let home = r2_home("own-start");
+    stub_codex(&home);
+    let user = home.join("user");
+    let project = home.join("proj");
+    fs::create_dir_all(project.join(".claude")).unwrap();
+    let _env = IsolatedHome::new(&user);
+    let mut core = Sessions::open(&home).unwrap();
+    core.set_agent_permission(AgentKind::Codex, PermissionChoice::Own, None)
+        .unwrap();
+    core.set_agent_permission(AgentKind::Claude, PermissionChoice::Own, None)
+        .unwrap();
+    let auto_codex = (
+        vec!["--approve-for-me".to_string()],
+        Some("auto".to_string()),
+    );
+
+    // Unlocked, Own still passes no flag: the agent's own config decides.
+    let (permission, ran) = owner_prepare(&core, AgentKind::Codex, &project).unwrap();
+    assert!(permission.is_empty(), "{permission:?}");
+    assert_eq!(ran.as_deref(), Some("own"));
+
+    set_allow_full(&mut core, false);
+
+    // (a) Codex `config.toml` with a top-level `profile` (`resolve_own` reads it as Ask).
+    fs::write(user.join(".codex/config.toml"), CODEX_PROFILE_YOLO).unwrap();
+    assert_eq!(
+        owner_prepare(&core, AgentKind::Codex, &project).unwrap(),
+        auto_codex,
+        "Codex Own with a profile must start on explicit Auto while locked"
+    );
+
+    // (b) Codex `sandbox_mode = "danger-full-access"` without `approval_policy = "never"`.
+    fs::write(
+        user.join(".codex/config.toml"),
+        "sandbox_mode = \"danger-full-access\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        owner_prepare(&core, AgentKind::Codex, &project).unwrap(),
+        auto_codex,
+        "Codex Own with danger-full-access must start on explicit Auto while locked"
+    );
+
+    // (c) Claude `defaultMode: "dontAsk"`, in the user's and in the project's settings.
+    let dont_ask = r#"{"permissions":{"defaultMode":"dontAsk"}}"#;
+    fs::write(user.join(".claude/settings.json"), dont_ask).unwrap();
+    fs::write(project.join(".claude/settings.json"), dont_ask).unwrap();
+    let (permission, ran) = owner_prepare(&core, AgentKind::Claude, &project).unwrap();
+    assert_eq!(permission, ["--permission-mode", "auto"], "{permission:?}");
+    assert_eq!(ran.as_deref(), Some("auto"));
+    assert!(crate::caps::names_bypass(&permission).is_none());
+}
+
+#[test]
+fn locked_codex_own_restart_steps_down_to_explicit_auto() {
+    let mut f = footer_session("perm-r2-codex-own", "\u{23f5}\u{23f5} accept edits on");
+    let user = f.home.join("user");
+    let project = f.home.join("proj");
+    fs::create_dir_all(&project).unwrap();
+    let _env = IsolatedHome::new(&user);
+    fs::write(user.join(".codex/config.toml"), CODEX_PROFILE_YOLO).unwrap();
+    {
+        let entry = f.core.entries.get_mut(&f.id).unwrap();
+        entry.meta.kind = AgentKind::Codex;
+        entry.meta.ran_mode = Some("own".into());
+        entry.permission = vec![];
+    }
+
+    // Unlocked, the Own run restarts as it ran: no flag.
+    let r = f
+        .core
+        .restart_permission(&f.id, vec![], vec![], None, &project)
+        .unwrap();
+    assert!(r.permission.is_empty(), "{:?}", r.permission);
+
+    // (d) Locked: the restart (`restart_resumed` builds on `restart_permission`) states explicit Auto.
+    set_allow_full(&mut f.core, false);
+    let r = f
+        .core
+        .restart_permission(&f.id, vec![], vec![], None, &project)
+        .unwrap();
+    assert_eq!(r.permission, ["--approve-for-me"]);
+    assert!(r.bypass_disabled);
+    let words = f.core.restart_words(&f.id, &project).unwrap();
+    assert_eq!(
+        words.first().map(String::as_str),
+        Some("--approve-for-me"),
+        "{words:?}"
+    );
+
+    // A carried argument that already states a mode at or below Auto is kept as is, with nothing added.
+    let stated = vec!["--approve-for-me".to_string()];
+    let r = f
+        .core
+        .restart_permission(&f.id, stated.clone(), vec![], None, &project)
+        .unwrap();
+    assert!(r.permission.is_empty(), "{:?}", r.permission);
+    assert_eq!(r.args, stated);
+}
+
+#[test]
+fn acp_entry_mode_never_raises_the_recorded_mode_above_the_stored_choice() {
+    use crate::agent_permission::acp_capped_ran_mode as capped;
+    let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let auto = args(&["acp", "--mode", "auto"]);
+    // Stored Manual: an entry's `--mode auto` does not turn on `by_mode`.
+    assert_eq!(capped(&auto, Some("manual")).as_deref(), Some("manual"));
+    assert_eq!(
+        capped(
+            &args(&["acp", "--mode=approve-for-me"]),
+            Some("accept-edits")
+        )
+        .as_deref(),
+        Some("accept-edits")
+    );
+    // A start that is not the owner's (and Own) records no stored mode: the entry's args never add one.
+    assert_eq!(capped(&auto, None), None);
+    // Lowering is kept; the stored mode stands when the argv names none.
+    assert_eq!(
+        capped(&args(&["acp", "--mode", "plan"]), Some("auto")).as_deref(),
+        Some("plan")
+    );
+    assert_eq!(
+        capped(&args(&["acp"]), Some("auto")).as_deref(),
+        Some("auto")
+    );
+    assert_eq!(capped(&auto, Some("auto")).as_deref(), Some("auto"));
+}
+
+#[test]
+fn locked_side_chat_starts_without_an_exemption() {
+    let home = r2_home("side-chat");
+    stub_codex(&home);
+    let mut core = Sessions::open(&home).unwrap();
+    set_allow_full(&mut core, false);
+    for (kind, first) in [
+        (AgentKind::Claude, ["--permission-mode", "plan"]),
+        (AgentKind::Codex, ["--sandbox", "read-only"]),
+    ] {
+        let launch = core
+            .launch(StartSession {
+                account: None,
+                kind,
+                project: home.clone(),
+                worktree: false,
+                label: String::new(),
+                args: args_of(&[first[0], first[1], SIDE_CHAT_ARG]),
+                model: None,
+                effort: None,
+                resume: None,
+            })
+            .owner_start()
+            .prepare();
+        if let Err(e) = launch {
+            assert!(!e.contains("Allow Full access"), "{kind:?}: {e}");
+        }
+    }
+}
+
+fn args_of(v: &[&str]) -> Vec<String> {
+    v.iter().map(|s| s.to_string()).collect()
+}

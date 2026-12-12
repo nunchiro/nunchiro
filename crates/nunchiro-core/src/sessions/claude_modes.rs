@@ -648,10 +648,24 @@ impl Sessions {
             }
         }
         if entry.meta.kind != AgentKind::Claude {
+            let mut permission = entry.permission.clone();
+            // A Codex run in Own states no permission, so its own config would decide again: explicit Auto while
+            // locked, as `Launch::apply_permission` does (empty when a carried flag already states the mode).
+            if !allow_full && entry.meta.kind == AgentKind::Codex {
+                let stated = [&permission[..], &args[..], &approved[..]].concat();
+                let auto = crate::agent_permission::launch_args(
+                    AgentKind::Codex,
+                    crate::api::PermissionChoice::Auto,
+                    &stated,
+                    false,
+                    Default::default(),
+                );
+                permission.extend(auto);
+            }
             return Ok(RestartLaunch {
                 args,
                 approved,
-                permission: entry.permission.clone(),
+                permission,
                 ran_mode: None,
                 bypass_disabled: entry.bypass_disabled || !allow_full,
             });

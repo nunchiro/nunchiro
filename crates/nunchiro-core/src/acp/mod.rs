@@ -676,8 +676,10 @@ impl Acp {
         antigravity_runtime::verify_command(home, &entry.command)?;
         let mut args = entry.args.clone();
         let resolved = found(&entry.command);
-        let extra = antigravity::filter_permission_args(home, entry, resolved.as_deref(), extra_permission_args);
-        crate::agent_permission::apply_acp_spawn_args(home, &mut args, &extra, read_only, daily_sandbox.is_some())?;
+        let path = resolved.as_deref();
+        let extra = antigravity::filter_permission_args(home, entry, path, extra_permission_args);
+        let daily = daily_sandbox.is_some();
+        crate::agent_permission::apply_acp_spawn_args(home, &mut args, &extra, read_only, daily)?;
         let mut env = client::allowed_env(&entry.env);
         if let Some(path) = &resolved {
             env.extend(antigravity::session_env(home, entry, path));
@@ -732,9 +734,9 @@ impl Acp {
             _in_use: in_use,
         })
     }
-    /// Effective `ran_mode` derived from the spawned ACP argv when explicit mode/skip flags are present.
-    pub fn effective_ran_mode(&self, fallback: Option<&str>) -> Option<String> {
-        crate::agent_permission::acp_effective_ran_mode(&self.spawned_args, fallback)
+    /// `ran_mode` for the stored (capped) mode: the spawned argv's explicit mode may lower it, never raise it.
+    pub fn effective_ran_mode(&self, stored: Option<&str>) -> Option<String> {
+        crate::agent_permission::acp_capped_ran_mode(&self.spawned_args, stored)
     }
     /// The handshake finished (a session exists): what ends the agent after this is not "no ACP answer".
     pub fn handshaken(&self) -> bool {

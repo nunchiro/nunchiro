@@ -46,7 +46,7 @@ pub(super) fn answer(
             return Ok(Reply::Ack);
         }
         // The window is the owner, so its "Start anyway" passes a memory hold; a paired page never sends it
-        // (`browser::request_allowed`).
+        // (`access::access_row`).
         let request = frame.request.ok_or("frame has no request")?;
         let (request, anyway) = crate::pressure::unwrap_anyway(request, true)?;
         match request {
@@ -104,7 +104,7 @@ pub(super) fn answer(
                 env,
             } => crate::approval::command_check(home, agent, path, args, env)
                 .map(|check| Reply::CommandCheck { check }),
-            // Ticket 276: the window's extensions requests (the browser role refuses them in `request_allowed`).
+            // Ticket 276: the window's extensions requests (the browser role refuses them via `access::access_row`).
             request @ (Request::ExtensionsList
             | Request::ExtensionsMcpAdd { .. }
             | Request::ExtensionsMcpRemove { .. }

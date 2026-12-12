@@ -448,18 +448,19 @@ fn session_and_remote_browser_cannot_apply_skill_diff_or_undo() {
     assert_eq!(undo_err, "operation not granted");
 
     // Remote paired browser cannot invoke SkillPropose or SkillUndo.
-    assert!(!crate::http::browser::request_allowed(
-        &Request::SkillPropose {
+    for req in [
+        Request::SkillPropose {
             name: "review".into(),
             content: md,
             item: None,
-        }
-    ));
-    assert!(!crate::http::browser::request_allowed(
-        &Request::SkillUndo {
+        },
+        Request::SkillUndo {
             name: "review".into(),
-        }
-    ));
+        },
+    ] {
+        let frame = serde_json::json!({ "id": 1, "request": &req }).to_string();
+        assert!(crate::http::browser::allowed(&frame).is_err());
+    }
     let _: Option<Session> = None;
     let _ = fs::remove_dir_all(&home);
 }

@@ -104,3 +104,25 @@ fn wire_envelope_response_and_types_round_trip() {
         serde_json::from_value(serde_json::to_value(&unknown).unwrap()).unwrap();
     assert_eq!(decoded, unknown);
 }
+
+#[test]
+fn wire_envelope_debug_redacts_caller_token() {
+    let secret = "nch_super_secret_caller_token_987654321";
+    let env = WireEnvelope {
+        token: secret.into(),
+        request: "list",
+    };
+    let dbg = format!("{env:?}");
+    assert!(
+        !dbg.contains(secret),
+        "WireEnvelope Debug output leaked token: {dbg}"
+    );
+    assert!(
+        dbg.contains("<redacted>"),
+        "WireEnvelope Debug output missing redaction marker: {dbg}"
+    );
+    assert!(
+        dbg.contains("list"),
+        "WireEnvelope Debug output should still include request payload: {dbg}"
+    );
+}

@@ -1,101 +1,11 @@
 //! Ticket 573 slice 3: what an outside token (`crate::tokens`) may ask. It runs the session-caller path, so every
 //! `check_agent` rule holds (a caller closes only the sessions it started, no Skip permissions, the window's features
-//! stay the window's); this adds the scope and the project. Peer: T3 Code's MCP grant is read-only or a ceiling, not a
-//! scope list, and a read-only grant passes only the tools declared as reads (`McpToolAccess`).
+//! stay the window's); static scope eligibility comes from `access::access_row(request).token_session` (ADR 0002),
+//! and this adds project and reach checks.
 use super::*;
+use crate::access::{TokenAccess, access_row};
 use crate::tokens::{CALLER, Scope};
 
-fn reads(request: &Request) -> bool {
-    match request {
-        Request::Worktree { operation, .. } => operation == "list",
-        request => matches!(
-            request,
-            Request::List
-                | Request::Snapshot
-                | Request::Events { .. } // round 3: a project token's are filtered in `server`
-                | Request::AgentList { .. }
-                | Request::AgentGet { .. }
-                | Request::AgentRead { .. }
-                | Request::Read { .. }
-                | Request::RoomCheck { .. }
-                | Request::RoomThread { .. }
-                | Request::RoomAnswer { .. }
-        ),
-    }
-}
-fn supervises(request: &Request) -> bool {
-    matches!(
-        request,
-        Request::Start { .. }
-            | Request::AgentPrompt { .. }
-            | Request::AgentSend { .. }
-            | Request::SendText { .. }
-            | Request::CancelSend { .. }
-            | Request::RoomSend { .. }
-            | Request::RoomReply { .. }
-            | Request::Close { .. }
-    )
-}
-/// No scope answers a permission or a dialog, types keys (Esc, a digit, Enter can pick a dialog option), or changes a
-/// setting; the rest a session caller may not do either is refused by `check_agent`.
-fn never(request: &Request) -> bool {
-    matches!(
-        request,
-        Request::Answer { .. }
-            | Request::WindowAnswer { .. }
-            | Request::SendKeys { .. }
-            | Request::AgentKeys { .. }
-            | Request::SteerNow { .. }
-            | Request::PermissionAnswers { .. }
-            | Request::ApprovalGrant { .. }
-            | Request::BoardSourceGrant { .. }
-            | Request::SetupGrant { .. } // ticket 259
-            | Request::Typing { .. } // the owner's own typing and choices on a waiting message
-            | Request::SendNow { .. }
-            | Request::SendLater { .. }
-            | Request::SendAttach { .. }
-            | Request::SendDetach { .. }
-            | Request::Direct { .. }
-            | Request::DraftTaken { .. }
-            | Request::DraftPutBack { .. }
-            | Request::TakeBack { .. }
-            | Request::CodexResetUse { .. }
-            | Request::BoardSelf
-            | Request::Browser { .. }
-            | Request::BrowserNext
-            | Request::BrowserDone { .. }
-            | Request::BrowserTaken { .. } | Request::StepShot { .. } // the app's and the owner window's
-            | Request::RoomRead { .. } // round 3: the whole room is the person's view
-            | Request::RoomPin { .. } // ticket 593: as RoomRead
-            | Request::Stop // round 4 (security NOTE 5): the core and every agent are the owner's to stop
-            | Request::Exit
-            | Request::Layout { .. } // the whole window's layout, not one session's
-            | Request::Task { .. } // ticket 990 slice g: the ledger is the owner's and its leads'
-            | Request::Note { .. } // ticket 990 slice h: the user's notes
-            | Request::Role { .. } // ticket 990 slice i: the user's roles
-            | Request::ScheduleList | Request::Routine { .. }
-            | Request::SchedulePropose { .. }
-            | Request::ScheduleChange { .. }
-            | Request::SkillPropose { .. } // managed skills are proposed locally, never by a token
-            | Request::SkillUndo { .. } // restoring a skill backup is owner-only
-            | Request::BotOffer { .. } // a bot's seat offers a bot, never a token
-            | Request::BotFaceSet { .. } | Request::BotFaceClear { .. } | Request::BotFaceUpload { .. } | Request::BotFaceGet { .. } | Request::BotFacePropose { .. }
-            | Request::BotTemplates
-            | Request::BotTemplateInstall { .. }
-            | Request::BotExport { .. }
-            | Request::TriggerPropose { .. } // a lead's seat proposes a trigger, never a token
-            | Request::BotMemory { .. } // a bot's seat writes its memory, never a token
-            | Request::PageList | Request::PageGet { .. } | Request::PagePut { .. } | Request::PageAsk { .. } // the owner's and its bots'
-            | Request::WidgetPageData { .. } // the owner's window, for its approved web widget
-            | Request::OutboxStage { .. } // ticket 1002: a token never stages or spends an outward action
-            | Request::OutboxSpend { .. }
-            | Request::AgentFailover { .. } // ORCH-2 K2/K3: outside tokens never invoke agent failover
-            | Request::MachinePolicy { .. } // MACH-POL-01: machine policy/links/proposals never take an outside token
-            | Request::PlaceExplain { .. } // MACH-LB-01: fleet placement topology never takes an outside token
-            | Request::PlaceStart { .. } // MACH-LB-01: remote/balanced placement never takes an outside token
-            | Request::Links // window-only fleet topology; outside tokens never enumerate machine links
-    )
-}
 pub(crate) fn is_token(caller: &crate::grants::Caller) -> bool {
     caller.id.starts_with(CALLER)
 }
@@ -112,14 +22,23 @@ impl Sessions {
             return Ok(());
         };
         let token = crate::tokens::by_caller(&self.home, &token_id).ok_or("unauthorized")?;
-        let allowed = match token.scope {
-            Scope::Read => reads(request),
-            Scope::Supervised => reads(request) || supervises(request),
-            Scope::Full => !never(request),
+        let token_access = access_row(request).token_session;
+        let allowed = match (token.scope, token_access) {
+            (Scope::Read, TokenAccess::Read) => true,
+            (Scope::Supervised, TokenAccess::Read | TokenAccess::Supervised) => true,
+            (Scope::Full, TokenAccess::Read | TokenAccess::Supervised | TokenAccess::Full) => true,
             // A trigger token fires triggers (the server answers that before any session check) and nothing else.
-            Scope::Trigger => false,
+            (Scope::Trigger, _) => false,
+            _ => false,
         };
         if !allowed {
+            if token.scope == Scope::Full
+                && matches!(request, Request::Worktree { operation, .. } if operation == "open")
+            {
+                return Err(
+                    "operation not granted: a token starts no shell (worktree open)".into(),
+                );
+            }
             return Err(format!(
                 "operation not granted to a {} token",
                 serde_json::to_value(token.scope)
@@ -269,7 +188,7 @@ impl Sessions {
             }
             // Round 4 (security NOTE 5): cancel, close, label and resize act only on the token's own sessions.
             request => match crate::grants::request_target(request) {
-                Some(id) if !reads(request) => {
+                Some(id) if access_row(request).token_session != TokenAccess::Read => {
                     let target = &self.entries.get(id).ok_or("session not found")?.meta;
                     self.check_started(caller, target)
                 }

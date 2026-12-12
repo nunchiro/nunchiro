@@ -465,25 +465,24 @@ fn extension_ops_refused_from_agent_remote_and_widget() {
         let frame = format!(r#"{{"id":1,"request":{op}}}"#);
         assert!(crate::http::browser::allowed(&frame).is_err(), "{frame}");
     }
-    // Remote: the ops sit in server/remote.rs's local owner-only list, so they are never forwarded to another machine.
+    // Remote: all extensions ops are `PeerAccess::LocalOnly` in the live access table, so
+    // `server/remote.rs::remote_from_owner` never forwards them to another machine.
     // The agent half (`check_agent`) is `sessions::tests::extension_ops_refused_to_session_callers`.
-    let server = include_str!("../server/remote.rs");
-    let local = &server[..server
-        .find("operation is local owner-only; remote forwarding is not permitted")
-        .unwrap()];
     for op in [
-        "Request::ExtensionsList",
-        "Request::ExtensionsMcpAdd",
-        "Request::ExtensionsMcpRemove",
-        "Request::ExtensionsItemFiles",
-        "Request::ExtensionsItemRead",
-        "Request::ExtensionsItemSave",
-        "Request::ExtensionsSkillNew",
-        "Request::ExtensionsItemRemove",
+        r#"{"op":"extensions_list"}"#,
+        r#"{"op":"extensions_mcp_add","name":"x","command":["x"]}"#,
+        r#"{"op":"extensions_mcp_remove","name":"x"}"#,
+        r#"{"op":"extensions_item_files","id":"nunchiro"}"#,
+        r#"{"op":"extensions_item_read","id":"nunchiro","path":"x"}"#,
+        r#"{"op":"extensions_item_save","id":"custom:x","path":"x","text":"x"}"#,
+        r#"{"op":"extensions_skill_new","name":"x","description":"x"}"#,
+        r#"{"op":"extensions_item_remove","id":"custom:x"}"#,
     ] {
-        assert!(
-            local.contains(op),
-            "{op} is not in the local owner-only list"
+        let req: Request = serde_json::from_str(op).unwrap();
+        assert_eq!(
+            crate::access::access_row(&req).peer_machine,
+            crate::access::PeerAccess::LocalOnly,
+            "{op} must stay PeerAccess::LocalOnly"
         );
     }
     // Widget: the web widget bridge serves read data only; no extensions op is reachable from it.

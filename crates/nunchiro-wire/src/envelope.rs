@@ -1,13 +1,25 @@
 //! Transport-agnostic wire envelope, response contract, and forward-compatible unknown variant
 //! building blocks (ADR 0004).
 use serde::{Deserialize, Serialize};
+use std::fmt;
 
 /// Authenticated IPC request envelope carrying a caller token and a typed request payload.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// Implements a custom `Debug` that redacts `token` so `{:?}` logs can never leak caller secrets.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct WireEnvelope<R> {
     pub token: String,
     pub request: R,
+}
+
+impl<R: fmt::Debug> fmt::Debug for WireEnvelope<R> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WireEnvelope")
+            .field("token", &"<redacted>")
+            .field("request", &self.request)
+            .finish()
+    }
 }
 
 /// Wire response contract across every transport (ADR 0004): `Result<R, String>` where error

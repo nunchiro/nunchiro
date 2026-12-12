@@ -2,7 +2,7 @@
 use super::*;
 
 /// The owner's request for another machine (the CLI's `--machine`, the window's New session on one; ticket 980).
-/// A local owner-only operation is never forwarded; the window/owner APIs below stay local (v1a-06 merge).
+/// Local-only operations (`access::PeerAccess::LocalOnly`) are never forwarded (ADR 0002).
 pub(crate) fn remote_from_owner(
     sessions: &Arc<Mutex<Sessions>>,
     home: &Path,
@@ -11,96 +11,7 @@ pub(crate) fn remote_from_owner(
     request: Request,
     stopping: &Arc<AtomicBool>,
 ) -> Response {
-    if matches!(
-        request,
-        Request::ChatPage { .. }
-            | Request::StartOrWait { .. } // the starts waiting for memory: this Mac's own
-            | Request::MemoryWaitList
-            | Request::MemoryWaitGo { .. }
-            | Request::MemoryWaitCancel { .. }
-            | Request::HandoffPreview { .. } // v2-3b
-            | Request::HandoffSend { .. }
-            | Request::PrChip { .. } // v2-8b
-            | Request::PrLive { .. } // v2-8c
-            | Request::PrLiveSet { .. }
-            | Request::PrWatch { .. }
-            | Request::PrFront { .. }
-            | Request::PrView { .. } // V2.5-8/9
-            | Request::PrList { .. }
-            | Request::PrMerge { .. }
-            | Request::PrBranch { .. } // ticket 373
-            | Request::ApprovalStatus { .. }
-            | Request::ApprovalGrant { .. }
-            | Request::SetupStatus { .. } // ticket 259: this Mac's worktrees and approvals
-            | Request::SetupGrant { .. }
-            | Request::AgentCommandStatus { .. } // ticket 358: this Mac's own command
-            | Request::AgentCommandCheck { .. }
-            | Request::AgentCommandGrant { .. }
-            | Request::AgentCommandReset { .. }
-            | Request::AcpAgentStatus { .. } | Request::AcpAgentGrant { .. } // V2-4a: approving an agent is local and human-only
-            | Request::AcpAgents | Request::AcpAgentCheck { .. } | Request::AcpAgentAdd { .. } // V2-4b: setup requests are local
-            | Request::AcpAgentLogin { .. } | Request::AcpAgentSignIn { .. } | Request::AcpAgentSignInState { .. }
-            | Request::AcpAgentSignInCancel { .. } | Request::AcpAgentSignOut { .. } | Request::AcpAgentTry { .. }
-            | Request::AgentUpdateStart { .. } | Request::AgentUpdateCancel { .. } | Request::AgentUpdateState // ticket 358
-            | Request::ExtensionsList | Request::ExtensionsMcpAdd { .. } | Request::ExtensionsMcpRemove { .. } // ticket 276
-            | Request::ExtensionsItemFiles { .. } | Request::ExtensionsItemRead { .. } | Request::ExtensionsItemSave { .. }
-            | Request::ExtensionsSkillNew { .. } | Request::ExtensionsItemRemove { .. }
-            | Request::BoardResolve { .. } | Request::WidgetList | Request::WidgetRun { .. } | Request::WidgetAct { .. }
-            | Request::WidgetPage { .. } | Request::WidgetPageData { .. } | Request::Plugin { .. } | Request::ImagePut { .. }
-            | Request::AccountList | Request::AccountCheck { .. } | Request::AccountAdd { .. } | Request::AccountRemove { .. }
-            | Request::AccountRename { .. } | Request::AccountSignIn { .. } | Request::AccountSignInCode { .. }
-            | Request::AccountSignInCancel { .. } | Request::AccountSignInState { .. }
-            | Request::SessionContext { .. } | Request::Subagents { .. } | Request::AccountUsage { .. } | Request::UsageDetail { .. }
-            | Request::CodexResetRead { .. } | Request::CodexResetUse { .. } | Request::CodexResetLog // needs 225
-            | Request::UserCommands { .. } // ticket-98
-            | Request::FirstRun // v2-5a
-            | Request::GitProviders { .. } // v25f: the CLI logins of this Mac
-            | Request::ProjectCreate { .. } // ticket 370: makes a folder at a typed location
-            | Request::OpenInEditor { .. } // V2.5-15: an editor opens on this Mac only
-            | Request::EditorApps // ticket 375: this Mac's apps
-            | Request::ProblemFix { .. } // v2-5b
-            | Request::LimitResume { .. } // ticket 372: a timer that types into a local session
-            | Request::Typing { .. } // the owner's typing and his choices on a waiting message stay local
-            | Request::SendNow { .. }
-            | Request::SendLater { .. }
-            | Request::SendAttach { .. }
-            | Request::SendDetach { .. }
-            | Request::Direct { .. }
-            | Request::DraftTaken { .. }
-            | Request::DraftPutBack { .. }
-            | Request::TakeBack { .. }
-            | Request::TeamOpen { .. } // ticket 990: a seat opens on this Mac, for its own lead
-            | Request::Task { .. } // ticket 990 slice g: the ledger is this core's
-            | Request::Note { .. } // ticket 990 slice h
-            | Request::Role { .. } // ticket 990 slice i
-            | Request::CloseUndo { .. } // V2-6d
-            | Request::CloseIdle { .. } // ticket 1130: the window's restart for a new MCP server
-            | Request::ScheduleList // V2.5-11: a timer that starts agent work stays local
-            | Request::ScheduleAdd { .. } | Request::ScheduleRemove { .. }
-            | Request::ScheduleRunNow { .. } // ticket 993
-            | Request::SchedulePause { .. }
-            | Request::SchedulePrecheck { .. } // ORCH-2 U4
-            | Request::Routine { .. }
-            | Request::SchedulePropose { .. } | Request::ScheduleChange { .. } // schedules stay local
-            | Request::SkillPropose { .. } | Request::SkillUndo { .. } // managed skills stay local
-            | Request::BotOffer { .. } | Request::BotFaceSet { .. } | Request::BotFaceClear { .. } | Request::BotFaceUpload { .. } | Request::BotFaceGet { .. } | Request::BotFacePropose { .. } | Request::BotTemplates | Request::BotTemplateInstall { .. } | Request::BotExport { .. } | Request::TriggerPropose { .. } // made on this Mac
-            | Request::BotMemory { .. } | Request::PageList | Request::PageGet { .. } | Request::PagePut { .. } | Request::PageAsk { .. } // a bot's memory and pages are this Mac's
-            | Request::OutboxStage { .. } | Request::OutboxSpend { .. } | Request::StepShot { .. } | Request::BrowserTaken { .. } // the Outbox and the browser's Step pictures are this Mac's
-            | Request::LibsResolve { .. } // v2-10c
-            | Request::LibsEntry { .. }
-            | Request::TokenCreate { .. } // ticket 573: a token is for this core only
-            | Request::TokenList
-            | Request::TokenRevoke { .. }
-            | Request::WindowAuth // v1a-13: the window token never leaves this machine
-            | Request::WindowAnswer { .. } // DF-02: made only by the owner-window RemoteTab route, never via Remote
-    ) || crate::machines::is_local_only_machine_request(&request)
-        || crate::git_write::form_op(&request) // the Diff panel's git ops: this Mac's folder
-        // Integrations M1: a session's files are read on its Mac, which confines them itself; Nunchiro's data stays here.
-        || matches!(&request, Request::FilesList { root, .. } | Request::FileRead { root, .. } | Request::FilesSearch { root, .. } | Request::FileWrite { root, .. } if root == "data")
-        // Phase 4 M1: the other Mac's `files::write` confines the save and refuses Nunchiro's own files by their real
-        // path; this typed-path check only answers early.
-        || matches!(&request, Request::FileWrite { path, .. } if crate::files::touches_nunchiro(Path::new(path)))
-    {
+    if crate::access::access_row(&request).peer_machine == crate::access::PeerAccess::LocalOnly {
         return Err("operation is local owner-only; remote forwarding is not permitted".into());
     }
     if let Some(start) = crate::sessions::placement::inner_start_session(&request) {

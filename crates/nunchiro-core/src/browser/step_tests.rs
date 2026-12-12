@@ -777,9 +777,15 @@ fn step_pictures_and_take_control_are_the_owner_s_only() {
             err.starts_with("operation not granted"),
             "token: {request:?}: {err}"
         );
-        assert!(
-            !crate::http::browser::request_allowed(&request),
+        assert_eq!(
+            crate::access::access_row(&request).paired_browser,
+            crate::access::BrowserAccess::Deny,
             "paired browser: {request:?}"
+        );
+        let frame = serde_json::json!({ "id": 1, "request": &request }).to_string();
+        assert!(
+            crate::http::browser::allowed(&frame).is_err(),
+            "paired browser live gate: {request:?}"
         );
     }
     let _ = core.handle(Request::Stop);

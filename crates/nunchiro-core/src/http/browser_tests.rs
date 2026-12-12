@@ -541,8 +541,8 @@ fn browser_role_allowlist_table() {
             "{f}"
         );
     }
-    // Every request variant by name: the exhaustive match in `request_allowed` makes a new variant a compile
-    // error until classified, and this list pins each classification.
+    // Every request variant by name: the exhaustive live `access::access_row` table makes a new
+    // variant a compile error until classified, and `docs/api/access/requests.snap` pins each row.
     let watch_and_answer = [
         "List",
         "Snapshot",
@@ -561,23 +561,28 @@ fn browser_role_allowlist_table() {
         "SendText",
         "BotFaceGet",
     ];
-    let source = include_str!("browser.rs");
-    let body = &source[source.find("pub(crate) fn request_allowed").unwrap()..];
-    let body = &body[..body.find("\n}\n").unwrap()];
-    let (yes, no) = body.split_once("=> true,\n        // Refused").unwrap();
-    let names = |s: &str| -> Vec<String> {
-        s.split(|c: char| !c.is_ascii_alphanumeric())
-            .filter(|w| w.chars().next().is_some_and(|c| c.is_ascii_uppercase()))
-            .filter(|w| !["Watch", "Answer.", "Request", "Refused"].contains(w))
-            .map(String::from)
-            .collect()
-    };
-    let mut yes = names(yes);
-    yes.dedup();
+    let snap = include_str!("../../../../docs/api/access/requests.snap");
+    let canonical = snap
+        .split("# Dynamic")
+        .next()
+        .expect("canonical section in requests.snap");
+    let mut yes = Vec::new();
+    let mut no = Vec::new();
+    for line in canonical.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (variant, cols) = line.split_once(" | ").expect("valid snapshot row");
+        if cols.contains("browser=deny") {
+            no.push(variant.to_string());
+        } else {
+            yes.push(variant.to_string());
+        }
+    }
     let mut want: Vec<String> = watch_and_answer.iter().map(|s| s.to_string()).collect();
     want.sort();
     yes.sort();
-    yes.dedup();
     assert_eq!(yes, want);
     for refused in [
         "Start",
@@ -674,10 +679,7 @@ fn browser_role_allowlist_table() {
         "GitCommit",
         "CommitDraft",
     ] {
-        assert!(
-            names(no).iter().any(|n| n == refused),
-            "{refused} is refused"
-        );
+        assert!(no.iter().any(|n| n == refused), "{refused} is refused");
     }
 }
 
@@ -1297,27 +1299,19 @@ fn threat_note_sendtext() {
     );
 }
 
-/// Ticket 358, whole bundle: every op the eight lanes added is in all three owner-only lists (a session caller, a remote
-/// caller, a browser). The agent half runs over the socket too: `bundle_358_ops_are_refused_to_a_session` in tests/acp.rs.
+/// Ticket 358, whole bundle: every op the eight lanes added is owner-only across every non-owner
+/// dimension in the live access table (session caller, outside token, Home lock, remote peer,
+/// paired browser). The agent half runs over the socket too: `bundle_358_ops_are_refused_to_a_session` in tests/acp.rs.
 #[test]
 fn bundle_358_ops_are_in_every_owner_only_list() {
-    let sessions = include_str!("../sessions/agent_calls.rs");
-    let agent = &sessions[sessions.find("pub(crate) fn check_agent").unwrap()..];
-    let agent = &agent[..agent.find("Request::Close { id }").unwrap()];
-    // Only the `matches!` that refuses forwarding: from the Remote arm to its refusal.
-    let server = include_str!("../server/remote.rs");
-    let remote = &server[server.find("pub(crate) fn remote_from_owner").unwrap()..];
-    let remote = &remote[remote.find("matches!(").unwrap()
-        ..remote
-            .find("operation is local owner-only; remote forwarding is not permitted")
-            .unwrap()];
-    let source = include_str!("browser.rs");
-    let browser = &source[source.find("pub(crate) fn request_allowed").unwrap()..];
-    let browser = &browser[browser.find("// Refused").unwrap()..browser.find("=> false,").unwrap()];
-    let has = |list: &str, op: &str| {
-        list.split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|word| word == op)
-    };
+    let snap = include_str!("../../../../docs/api/access/requests.snap");
+    let rows: std::collections::BTreeMap<&str, &str> = snap
+        .split("# Dynamic")
+        .next()
+        .expect("canonical section in requests.snap")
+        .lines()
+        .filter_map(|line| line.trim().split_once(" | "))
+        .collect();
     for op in [
         "AccountRename",
         "AgentUpdateStart",
@@ -1333,9 +1327,23 @@ fn bundle_358_ops_are_in_every_owner_only_list() {
         "AgentCommandGrant",
         "AgentCommandReset",
     ] {
-        assert!(has(agent, op), "{op}: session list");
-        assert!(has(remote, op), "{op}: remote list");
-        assert!(has(browser, op), "{op}: browser list");
+        let cols = rows
+            .get(op)
+            .unwrap_or_else(|| panic!("{op} missing from requests.snap"));
+        assert!(cols.contains("agent=deny"), "{op}: session access ({cols})");
+        assert!(cols.contains("token=never"), "{op}: token access ({cols})");
+        assert!(
+            cols.contains("home_lock=deny"),
+            "{op}: home_lock access ({cols})"
+        );
+        assert!(
+            cols.contains("peer=local_only"),
+            "{op}: remote access ({cols})"
+        );
+        assert!(
+            cols.contains("browser=deny"),
+            "{op}: browser access ({cols})"
+        );
     }
 }
 
@@ -1378,13 +1386,17 @@ fn browser_role_refuses_pr_branch() {
     assert_eq!(reply(&mut b, 11)["Err"], "not allowed from the browser");
 }
 
-/// Ticket 372 threat 2: a paired browser cannot arm or cancel a resume at reset; it is in the browser's refused list.
+/// Ticket 372 threat 2: a paired browser cannot arm or cancel a resume at reset; it is denied by `access_row`.
 #[test]
 fn browser_role_refuses_limit_resume() {
-    let source = include_str!("browser.rs");
-    let browser = &source[source.find("pub(crate) fn request_allowed").unwrap()..];
-    let browser = &browser[browser.find("// Refused").unwrap()..browser.find("=> false,").unwrap()];
-    assert!(browser.contains("LimitResume"), "browser list");
+    assert_eq!(
+        crate::access::access_row(&crate::api::Request::LimitResume {
+            id: "x".into(),
+            on: true,
+        })
+        .paired_browser,
+        crate::access::BrowserAccess::Deny
+    );
     let c = core("limit372");
     let addr = c.enable();
     let token = c.pair(addr, "Phone");

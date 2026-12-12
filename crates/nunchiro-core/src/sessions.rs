@@ -520,22 +520,8 @@ impl Sessions {
     }
     pub fn handle(&mut self, request: Request) -> Response {
         // Any request may change what the snapshot reads without a save (an Outbox yes, a draft brought home, a
-        // setting); only the reads a window repeats while idle are left out.
-        if !matches!(
-            request,
-            Request::Snapshot
-                | Request::List
-                | Request::AgentList { .. }
-                | Request::QueueConnect
-                | Request::BoardSnapshot
-                | Request::TreeGet
-                | Request::DiffList { .. }
-                | Request::PrBranch { .. }
-                | Request::WidgetList
-                | Request::ScheduleList
-                | Request::RoomRead { .. }
-                | Request::ChatPage { .. }
-        ) {
+        // setting); only the reads a window repeats while idle (`access_row(&request).idle_read`) are left out.
+        if !crate::access::access_row(&request).idle_read {
             self.changed();
         }
         if self.left {

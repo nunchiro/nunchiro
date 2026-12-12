@@ -539,14 +539,14 @@ mod tests {
     #[test]
     fn a_paired_browser_is_refused_share_and_trust() {
         use crate::api::Request;
-        assert!(!crate::http::browser::request_allowed(
-            &Request::MachineShare
-        ));
         let trust = Request::MachineTrust {
             alias: "s".into(),
             link: link(&good()),
         };
-        assert!(!crate::http::browser::request_allowed(&trust));
+        for req in [Request::MachineShare, trust] {
+            let frame = serde_json::json!({ "id": 1, "request": &req }).to_string();
+            assert!(crate::http::browser::allowed(&frame).is_err());
+        }
     }
     fn registry(h: &Path) -> Mutex<Sessions> {
         Mutex::new(Sessions::open(h).unwrap())

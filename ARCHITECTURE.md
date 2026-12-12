@@ -64,7 +64,7 @@ Generated surfaces (never hand-edited once generated):
 | Refusal messages stay typed and mapped without uncoded regressions | `web/tests/errors-core-reasons.spec.ts` (with `web/tests/core-reasons.ts`; CI page-free `lint` + `web`) |
 | Pure `nunchiro-safety` crate cannot perform filesystem, process, network, env, or wall-clock I/O | `unenforced` (activates when `nunchiro-safety` crate lands: `#![forbid(unsafe_code)]`, Clippy `disallowed_methods`/`disallowed_types`, dependency-closure check) |
 | Every outward sink (seat text write, outbox emit, subprocess spawn) consumes a target-bound, non-`Clone` permit from `nunchiro-safety` | `unenforced` (activates with `Authorized<R>` and sink permits in `nunchiro-safety`) |
-| Exhaustive default-deny `Access` rows cover every `Request` variant with no `_` wildcard and fresh `docs/api/access/*.snap` | `unenforced` (activates with the access-table cutover, [ADR 0002](docs/adr/0002-default-deny-request-access.md)) |
+| Exhaustive default-deny `Access` rows cover every `Request` variant with no `_` wildcard and fresh `docs/api/access/*.snap` | `crates/nunchiro-core/src/access/{table,corpus_tests,oracle_tests,transport_tests}.rs` + `docs/api/access/requests.snap` ([ADR 0002](docs/adr/0002-default-deny-request-access.md)) |
 
 ## Where Does X Go?
 

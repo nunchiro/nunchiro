@@ -48,26 +48,7 @@ impl FastWindow {
 /// L6-3 & NT-07: pure read-only polls and `Remote` relays do not hold the local `FastWindow` at `ACTIVE`,
 /// so remote SSH `relay --stream` (`Request::List` at 5 Hz) and CLI read polls never pin an idle core at `TICK`.
 pub(crate) fn holds_active(req: &crate::api::Request) -> bool {
-    use crate::api::Request;
-    !matches!(
-        req,
-        Request::List
-            | Request::Snapshot
-            | Request::QueueConnect
-            | Request::AgentRead { .. }
-            | Request::AgentGet { .. }
-            | Request::AgentList { .. }
-            | Request::Read { .. }
-            | Request::Events { .. }
-            | Request::MachineList
-            | Request::MachineStatus { .. }
-            | Request::MachineDetails { .. }
-            | Request::WindowAuth
-            | Request::TokenList
-            | Request::ChatPage { .. }
-            | Request::MemoryWaitList
-            | Request::Remote { .. }
-    )
+    crate::access::access_row(req).holds_active
 }
 
 /// Holds `FastWindow` at `ACTIVE` when `req` is mutating, waking the core loop only on idle-to-active transitions.

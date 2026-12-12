@@ -585,8 +585,8 @@ mod tests {
             r#"{"op":"project_clone_state","job":"j"}"#,
             r#"{"op":"project_clone_cancel","job":"j"}"#,
         ] {
-            let request = serde_json::from_str(op).unwrap();
-            assert!(!crate::http::browser::request_allowed(&request), "{op}");
+            let frame = format!(r#"{{"id":1,"request":{op}}}"#);
+            assert!(crate::http::browser::allowed(&frame).is_err(), "{op}");
         }
     }
 
@@ -691,12 +691,10 @@ mod tests {
 
     #[test]
     fn project_create_is_never_forwarded_to_a_paired_machine() {
-        assert!(
-            include_str!("../server/remote.rs")
-                .split("operation is local owner-only")
-                .next()
-                .unwrap()
-                .contains("Request::ProjectCreate")
+        let req = serde_json::from_str(r#"{"op":"project_create","name":"x"}"#).unwrap();
+        assert_eq!(
+            crate::access::access_row(&req).peer_machine,
+            crate::access::PeerAccess::LocalOnly
         );
     }
 

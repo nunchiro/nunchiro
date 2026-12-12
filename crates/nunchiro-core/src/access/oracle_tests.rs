@@ -1,8 +1,10 @@
-//! Differential oracle tests comparing `access::access_row()` against EVERY real legacy
-//! permission gate in `nunchiro-core` across all 241 `Request` variants plus dynamic and
+//! Live authorization matrix tests verifying that EVERY production gate in `nunchiro-core`
+//! enforces `access::access_row()` across all 241 `Request` variants plus dynamic and
 //! nested-envelope cases.
 //!
-//! Any mismatch between the shadow table and a real legacy gate fails the test immediately.
+//! Covers paired-browser HTTP/WS, `Read only` links, peer local-only forwarding, cadence,
+//! idle-read revision skip, local session agents + all `server.rs` bypass routes, Home-locked
+//! seats, outside-token scopes, and all 8 nested `Box<Request>` envelopes.
 
 use super::corpus_tests::{
     canonical_corpus, dynamic_corpus, sample_leads_any_patch, sample_remote_caller, sample_start,
@@ -174,45 +176,44 @@ fn all_corpus() -> Vec<(&'static str, Request)> {
     items
 }
 
-/// 1. Differential oracle: paired browser gate (`http/browser.rs::request_allowed` + `allowed`).
+/// 1. Live paired browser gate (`http/browser.rs::allowed`) enforces `access_row().paired_browser`.
 #[test]
 fn oracle_paired_browser_matches_legacy_gate_on_all_variants() {
     for (label, req) in all_corpus() {
         let row = access_row(&req);
         let frame_json = serde_json::json!({ "id": 1, "request": &req }).to_string();
-        let legacy_frame = crate::http::browser::allowed(&frame_json);
-        let legacy_allowed = legacy_frame.is_ok();
-        let legacy_action = legacy_frame.ok().flatten();
+        let gate_frame = crate::http::browser::allowed(&frame_json);
+        let gate_allowed = gate_frame.is_ok();
+        let gate_action = gate_frame.ok().flatten();
 
-        let shadow_allowed = row.paired_browser != BrowserAccess::Deny;
+        let table_allowed = row.paired_browser != BrowserAccess::Deny;
         assert_eq!(
-            shadow_allowed,
-            legacy_allowed,
-            "paired_browser mismatch on {label}: shadow={:?}, legacy allowed()={:?}, request_allowed={}",
+            table_allowed,
+            gate_allowed,
+            "paired_browser mismatch on {label}: row={:?}, allowed()={:?}",
             row.paired_browser,
             crate::http::browser::allowed(&frame_json),
-            crate::http::browser::request_allowed(&req),
         );
 
         match row.paired_browser {
             BrowserAccess::Watch => assert_eq!(
-                legacy_action, None,
+                gate_action, None,
                 "paired_browser Watch should emit no notice action on {label}"
             ),
             BrowserAccess::Answer => assert_eq!(
-                legacy_action,
+                gate_action,
                 Some("answer"),
                 "paired_browser Answer notice mismatch on {label}"
             ),
             BrowserAccess::Reply => assert_eq!(
-                legacy_action,
+                gate_action,
                 Some("reply"),
                 "paired_browser Reply notice mismatch on {label}"
             ),
-            BrowserAccess::Deny => assert!(!legacy_allowed),
+            BrowserAccess::Deny => assert!(!gate_allowed),
             BrowserAccess::Outbox | BrowserAccess::Ask => {
                 panic!(
-                    "reserved future phone scope should not be assigned in shadow table on {label}"
+                    "reserved future phone scope should not be assigned in live access table on {label}"
                 )
             }
         }
@@ -573,9 +574,19 @@ fn oracle_agent_session_matches_legacy_check_agent_and_ask_owner_on_all_variants
             }
             AgentAccess::DenyAtTransport => {
                 assert!(!legacy_ask);
-                assert!(
-                    legacy_check.is_ok(),
-                    "DenyAtTransport variant {label} should pass legacy check_agent wildcard, got {legacy_check:?}"
+                let expected = match &req {
+                    Request::FolderOffer { .. } | Request::FolderRemove { .. } => {
+                        "folder access is given and removed in the Nunchiro window only"
+                    }
+                    Request::RoomRead { .. } | Request::RoomPin { .. } => {
+                        "the whole room is the owner's to read"
+                    }
+                    _ => "operation not granted",
+                };
+                assert_eq!(
+                    legacy_check.as_ref().err().map(String::as_str),
+                    Some(expected),
+                    "DenyAtTransport variant {label} must fail closed inside check_agent too, got {legacy_check:?}"
                 );
             }
             AgentAccess::Allow => {
@@ -846,9 +857,14 @@ fn oracle_home_locked_matches_legacy_check_locked_on_all_variants() {
         let legacy_locked = core.check_locked(&caller, &req);
 
         // `Browser` is handled pre-lock by `authorize_browser_caller` (which has its own
-        // Home-locked Reach + Named Bot Profile check, separate from `check_locked::OPS`).
+        // Home-locked Reach + Named Bot Profile check); direct `check_locked` fails closed.
         if matches!(&req, Request::Browser { .. }) {
             assert_eq!(row.home_locked, HomeLockedAccess::AllowWithCheck);
+            assert!(
+                legacy_locked.as_ref().is_err_and(|msg| msg
+                    .ends_with(": not for the chief of staff's seat (ticket 1002 seat lock)")),
+                "Browser reaching check_locked directly must fail closed: {legacy_locked:?}"
+            );
             continue;
         }
         // `Start`, `PlaceStart`, and session-targeted ops (`AgentSend`, `AgentPrompt`, `SteerNow`,
@@ -933,39 +949,17 @@ fn oracle_home_locked_matches_legacy_check_locked_on_all_variants() {
             HomeLockedAccess::Deny => {
                 // Assert the exact refusal reason (never bare `.is_err()`, so `"session not found"`
                 // cannot falsely satisfy a Home-lock refusal).
-                let is_bot_template_owner_mode = matches!(
-                    &req,
-                    Request::BotTemplateInstall { item: Some(_), .. }
-                        | Request::BotTemplateInstall {
-                            confirmed: true,
-                            ..
-                        }
-                        | Request::BotTemplateInstall {
-                            review_all: true,
-                            ..
-                        }
+                let chief_local_only = crate::machines::place::local_only_refusal(
+                    crate::machines::place::SeatClass::ChiefOfStaff,
                 );
-                if is_bot_template_owner_mode {
-                    // Passes `check_locked::OPS` by op name, then refused by `check_agent`
-                    // (logical AND of `home_locked` and `agent_session`).
-                    assert_eq!(
-                        core.check_agent(&caller, &req),
-                        Err("operation not granted".into()),
-                        "HomeLocked Deny on {label} must be refused by check_agent"
-                    );
-                } else {
-                    let chief_local_only = crate::machines::place::local_only_refusal(
-                        crate::machines::place::SeatClass::ChiefOfStaff,
-                    );
-                    let lock_refused = legacy_locked.as_ref().is_err_and(|msg| {
-                        msg.ends_with(": not for the chief of staff's seat (ticket 1002 seat lock)")
-                            || msg == &chief_local_only
-                    });
-                    assert!(
-                        lock_refused,
-                        "HomeLocked Deny mismatch on {label}: expected seat-lock refusal, got {legacy_locked:?}"
-                    );
-                }
+                let lock_refused = legacy_locked.as_ref().is_err_and(|msg| {
+                    msg.ends_with(": not for the chief of staff's seat (ticket 1002 seat lock)")
+                        || msg == &chief_local_only
+                });
+                assert!(
+                    lock_refused,
+                    "HomeLocked Deny mismatch on {label}: expected seat-lock refusal, got {legacy_locked:?}"
+                );
             }
         }
     }
@@ -1066,20 +1060,32 @@ fn oracle_outside_tokens_match_legacy_check_token_and_check_agent_on_all_variant
                     row.token_session
                 );
             } else {
-                // `DenyAtTransport` variants (Libs*, StartAnyway, FolderOffer/Remove) pass `check_token(Full)`
-                // only because server/handler refuses non-owner before/at dispatch (tested in transport_tests).
-                if *scope == Scope::Full && row.agent_session == AgentAccess::DenyAtTransport {
-                    continue;
-                }
-                // Assert an actual scope/permission refusal reason (never bare `.is_err()`, so
-                // `"session not found"` or `"item not found"` cannot falsely pass).
+                // Assert an actual scope/permission refusal reason in BOTH `check_token` and
+                // `check_agent` (including all `DenyAtTransport` variants and `Worktree[open]`).
+                assert!(
+                    legacy_tok
+                        .as_ref()
+                        .is_err_and(|msg| msg.starts_with("operation not granted")),
+                    "token {scope:?} should refuse {label} in check_token per {:?}, got {legacy_tok:?}",
+                    row.token_session
+                );
                 assert!(
                     legacy_agent
                         .as_ref()
                         .is_err_and(|msg| msg.starts_with("operation not granted")),
-                    "token {scope:?} should refuse {label} with an operation-not-granted error per shadow {:?}, got check_agent={legacy_agent:?} (check_token={legacy_tok:?})",
+                    "token {scope:?} should refuse {label} with an operation-not-granted error per {:?}, got check_agent={legacy_agent:?} (check_token={legacy_tok:?})",
                     row.token_session
                 );
+                if *scope == Scope::Full
+                    && matches!(&req, Request::Worktree { operation, .. } if operation == "open")
+                {
+                    assert!(
+                        legacy_tok
+                            .as_ref()
+                            .is_err_and(|msg| msg.contains("no shell")),
+                        "Full token Worktree[open] must preserve no-shell refusal: {legacy_tok:?}"
+                    );
+                }
             }
         }
     }

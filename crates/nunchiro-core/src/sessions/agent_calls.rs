@@ -67,10 +67,11 @@ impl Sessions {
             session.effort.as_deref(),
         )
     }
-    /// v1a-23 (needs 47): a session caller runs the owner commands (sessions in any project, serve, layout,
-    /// worktrees). This keeps what stays the user's: the window's own features, dialog and permission answers (Esc/deny, a verified yes only when the target project's verified-yes option is
-    /// on), the launch model check, no hook intake for another session, no window token or transport, and no
-    /// approval or verified-yes switch (`ask_owner` turns those into waiting items before this check).
+    /// v1a-23 (needs 47): a session caller runs the owner commands allowed by `access::access_row`,
+    /// subject to dynamic per-request checks (launch model/skip-permissions, answer risk, close
+    /// ownership, remote origin, place-start, and schedule reach). Static denials (`Deny`,
+    /// `AskOwner`, `DenyAtTransport`) and pre-`check_agent` bypass routes (`Hook`, `Remote`,
+    /// `MachinePolicy`) fail closed here.
     pub(crate) fn check_agent(
         &self,
         caller: &crate::grants::Caller,
@@ -84,12 +85,36 @@ impl Sessions {
             self.check_locked(caller, request)?; // ticket 1002 lane 1
         }
         self.check_locked_input(caller, request)?; // look v20 S2
+        match crate::access::access_row(request).agent_session {
+            crate::access::AgentAccess::Deny | crate::access::AgentAccess::AskOwner => {
+                return Err("operation not granted".into());
+            }
+            crate::access::AgentAccess::DenyAtTransport => {
+                return Err(match request {
+                    Request::FolderOffer { .. } | Request::FolderRemove { .. } => {
+                        "folder access is given and removed in the Nunchiro window only".into()
+                    }
+                    Request::RoomRead { .. } | Request::RoomPin { .. } => {
+                        "the whole room is the owner's to read".into()
+                    }
+                    _ => "operation not granted".into(),
+                });
+            }
+            crate::access::AgentAccess::Allow | crate::access::AgentAccess::AllowWithCheck => {}
+        }
         match request {
+            // Pre-`check_agent` bypass routes (`authorize_hook`, `split_session_remote`,
+            // `dispatch_policy`): if they reach `check_agent` directly (e.g. a foreign-id `Hook`
+            // that failed `authorize_hook`, or a `Forwarded` inner request), fail closed here.
+            Request::Hook { .. } | Request::Remote { .. } | Request::MachinePolicy { .. } => {
+                Err("operation not granted".into())
+            }
             // Ticket 362: a session caller's child never has Skip permissions (or Codex's bypass) in reach, whatever it
             // asks for.
             Request::Start { session, .. }
                 if (session.kind == AgentKind::Claude && reaches_skip(&session.args))
-                    || (session.kind == AgentKind::Codex && reaches_codex_bypass(&session.args)) =>
+                    || (session.kind == AgentKind::Codex
+                        && reaches_codex_bypass(&session.args)) =>
             {
                 Err("operation not granted".into())
             }
@@ -103,172 +128,16 @@ impl Sessions {
                     self.answers_on(&decision.session_id),
                 )
             }
-            // The window's own features stay the owner's and the window's, as before v1a-23: they were never agent
-            // CLI commands (ticket 23 opens the owner commands: sessions, serve, layout, worktrees).
-            Request::FilesList { .. }
-            | Request::FileRead { .. }
-            | Request::FileWrite { .. } // ticket 820: the window's file write is never an agent's
-            | Request::FilesSearch { .. }
-            | Request::DiffList { .. }
-            | Request::DiffFile { .. }
-            | Request::ChatPage { .. }
-            | Request::HandoffPreview { .. } // v2-3a: transcript text
-            | Request::HandoffSend { .. } // v2-3b: starts a session and types into it
-            | Request::PrChip { .. } // v2-8b: transcript-derived
-            | Request::Subagents { .. } // V2-CF4: transcript-derived, read-only
-            | Request::PrLive { .. } // v2-8c: runs the user's gh; the window's own setting
-            | Request::PrLiveSet { .. }
-            | Request::PrWatch { .. }
-            | Request::PrFront { .. }
-            | Request::PrView { .. } // V2.5-8/9: runs the user's gh; PrMerge merges as the user
-            | Request::PrList { .. }
-            | Request::PrMerge { .. }
-            | Request::PrBranch { .. } // ticket 373: runs the user's gh in a worktree folder
-            | Request::GitPush { .. } // pushes as the user after the window's confirm
-            | Request::PrDraft { .. }
-            | Request::PrCreate { .. } // pushes and runs the user's gh after the window's form
-            | Request::PrWrite { .. } // runs the agent CLI on the session's account
-            | Request::PrWriteCancel { .. }
-            | Request::GitCommit { .. } // commits as the user after the window's form
-            | Request::CommitDraft { .. }
-            | Request::AccountList // v2-2a: agent config folders and their login
-            | Request::AccountCheck { .. }
-            | Request::AccountAdd { .. }
-            | Request::AccountRemove { .. } // v2-2d: moves an account folder away
-            | Request::AccountRename { .. } // ticket 358: changes what sessions resolve an account by
-            | Request::AccountSignIn { .. } // ticket 178 finding 20: browser sign-in, its code, its state
-            | Request::AccountSignInCode { .. }
-            | Request::AccountSignInCancel { .. }
-            | Request::AccountSignInState { .. }
-            | Request::AcpAgentSignIn { .. }
-            | Request::AcpAgentSignInState { .. }
-            | Request::AcpAgentSignInCancel { .. }
-            | Request::AcpAgentSignOut { .. }
-            | Request::AgentUpdateStart { .. } // ticket 358: runs an installer as the user
-            | Request::AgentUpdateCancel { .. }
-            | Request::AgentUpdateState
-            | Request::SessionContext { .. }
-            | Request::AddMachine { .. } | Request::MachineSet { .. }
-            | Request::MachineMetaSet { .. } | Request::MachinePolicy { .. } | Request::MachineStart { .. } | Request::Admit { .. } | Request::MachineSettings { .. } | Request::WindowAnswer { .. }
-            | Request::ForgetMachine { .. }
-            | Request::MachineDetails { .. }
-            | Request::MachineAliases // v25f: reads the owner's ~/.ssh, runs ssh
-            | Request::MachineProbe { .. }
-            | Request::MachineShare // ticket 1050: reads this Mac's host key; Test writes a known_hosts line
-            | Request::MachineTrust { .. }
-            | Request::AccountUsage { .. } // v2-2c: transcript totals
-            | Request::UsageDetail { .. } // v4 Usage page: transcript totals, as AccountUsage
-            | Request::CodexResetRead { .. } // needs 225: the owner's Refresh and log; a session only asks to use one
-            | Request::CodexResetLog
-            | Request::UserCommands { .. } // ticket-98: reads the user's agent config folders
-            | Request::ProjectCreate { .. } // V2.5-15: makes a folder, opens an editor, stores an icon
-            | Request::ProjectClone { .. } // ticket 370: network I/O from a typed URL, deletes the folder it claimed
-            | Request::ProjectCloneState { .. }
-            | Request::ProjectCloneCancel { .. }
-            | Request::OpenInEditor { .. }
-            | Request::EditorApps // ticket 375: reads the owner's Applications folders
-            | Request::ProjectIconSet { .. } | Request::ProjectIconGet { .. } // icons
-            | Request::BotFaceSet { .. } | Request::BotFaceClear { .. } | Request::BotFaceUpload { .. } | Request::BotFaceGet { .. } | Request::BotTemplateInstall { item: Some(_), .. } | Request::BotTemplateInstall { confirmed: true, .. } | Request::BotTemplateInstall { review_all: true, .. } | Request::BotExport { with_memory: true, .. } | Request::StepShot { .. } | Request::BrowserTaken { .. } // owner portraits, installs, memory export, Step pictures and the app's take-control note
-            | Request::PageAsk { .. } // the owner's own words to a page's bot
-            | Request::ProjectFolders // ticket 1040: stats the owner's folders
-            | Request::ProjectLocate { .. } // ticket 1040: moves a project's stored records
-            | Request::FirstRun // v2-5a: agent detection
-            | Request::ProblemFix { .. } // v2-5b: restarts a session, or starts it without hooks
-            | Request::LimitResume { .. } // ticket 372: types the fixed continue text into a session at its reset
-            | Request::StartOrWait { .. } // the starts waiting for memory: only the owner starts or cancels one
-            | Request::MemoryWaitList
-            | Request::MemoryWaitGo { .. }
-            | Request::MemoryWaitCancel { .. }
-            | Request::MacRunNow { .. } // the user's alone: an agent never jumps the Mac's line
-            | Request::Typing { .. } // the owner's typing and his choices on a waiting message are his alone
-            | Request::SendNow { .. }
-            | Request::SendLater { .. }
-            | Request::SendAttach { .. }
-            | Request::SendDetach { .. }
-            | Request::Direct { .. }
-            | Request::DraftTaken { .. }
-            | Request::DraftPutBack { .. }
-            | Request::TakeBack { .. }
-            | Request::ImagePut { .. }
-            | Request::WidgetList
-            | Request::WidgetRun { .. }
-            | Request::WidgetAct { .. }
-            | Request::WidgetPage { .. } | Request::WidgetPageData { .. }
-            | Request::Plugin { .. } // an agent writes a plugin's files; only the owner turns it on or runs it
-            // V2.5-35 (ticket 183): BoardSnapshot, BoardPut, BoardMove, BoardTaskPut, BoardDone, BoardAdd, BoardSelf reach
-            // `board::rights::serve` with the caller; the window's own board edits stay the owner's.
-            | Request::BoardSeen { .. }
-            | Request::BoardDelete { .. }
-            | Request::BoardColumnsPut { .. }
-            | Request::BoardSettingsPut { .. } // V2.5-38: like the columns, the owner's and the window's
-            | Request::BoardUndo { .. }
-            | Request::BoardResolve { .. }
-            | Request::BoardSourceStatus { .. }
-            | Request::BoardSourceMove { .. }
-            | Request::TreeGet // v2-9a
-            | Request::TreeEdit { .. }
-            | Request::QuitSettings { .. }
-            | Request::GitProviders { .. } // v25f: starts a login tab, and reports the owner's CLI logins
-            | Request::QueueConnect
-            | Request::SwitchModel { .. }
-            | Request::SetMode { .. } // CHAT-MODELIST: a mode change is a person's click, never an agent's
-            | Request::AgentPermissionGet // ticket 362: the owner's setting
-            | Request::AgentPermissionSet { .. }
-            | Request::AgentCommandStatus { .. } // ticket 358: what the owner's sessions run
-            | Request::AgentCommandCheck { .. }
-            | Request::AgentCommandGrant { .. }
-            | Request::AgentCommandReset { .. }
-            | Request::CloseUndo { .. } // V2-6d: the window's Undo, as the owner's
-            | Request::CloseIdle { .. } // ticket 1130: the composer's restart for a new MCP server
-            // V2.5-11: a schedule starts agent work later with the owner's authority, so only the owner makes one.
-            | Request::ScheduleAdd { .. }
-            | Request::ScheduleRemove { .. }
-            | Request::ScheduleRunNow { .. } // ticket 993
-            | Request::SchedulePause { .. } | Request::SchedulePrecheck { .. } // ORCH-2 U4: the precheck too
-            // V2-1b r3 (S1): only the owner makes the core exit and leave its holders without a core for anyone to
-            // attach. `stop` stays a session's (v1a-23, OWNERC D'): it ends every holder with the core.
-            | Request::Exit
-            | Request::ExitIfIdle { .. }
-            | Request::ExitBlockers { .. } // ticket 1130 A-D3: the owner's update asks
-            // Ticket 573: tokens are the owner's to make (the server refuses them first).
-            | Request::TokenCreate { .. } | Request::TokenList | Request::TokenRevoke { .. }
-            | Request::SkillUndo { .. } => Err("operation not granted".into()),
-            // Needs 225 & managed skills: remote sessions never propose skills or use Codex resets; resets are own-account only.
+            // Needs 225 & managed skills: remote sessions never propose skills or use Codex resets;
+            // explicit-account Codex resets are already `AgentAccess::Deny` in `access_row`.
             Request::SkillPropose { .. } | Request::CodexResetUse { .. }
-                if matches!(request, Request::CodexResetUse { account: Some(_), .. }) || self.grants.remote.contains(&caller.id) => Err("operation not granted".into()),
+                if self.grants.remote.contains(&caller.id) =>
+            {
+                Err("operation not granted".into())
+            }
             Request::PlaceStart { machine, start, .. } => {
                 self.check_place_start_agent(caller, machine.as_deref(), start)
             }
-            Request::Hook { .. }
-            | Request::WindowAuth
-            | Request::Remote { .. }
-            | Request::RemoteService { .. }
-            | Request::Forwarded { .. }
-            | Request::MachineStatus { .. }
-            | Request::ApprovalGrant { .. }
-            | Request::BoardSourceGrant { .. }
-            // Ticket 259: a setup script is approved by a person in the window (the server refuses these first).
-            | Request::SetupStatus { .. }
-            | Request::SetupGrant { .. }
-            // V2-4a: approving an agent is human-only; never asked of the owner from a session either.
-            | Request::AcpAgentStatus { .. }
-            | Request::AcpAgentGrant { .. }
-            // V2-4b: so are the setup requests (they run the typed command, write agents.toml, open a login tab).
-            | Request::AcpAgents
-            | Request::AcpAgentCheck { .. }
-            | Request::AcpAgentAdd { .. }
-            | Request::AcpAgentLogin { .. }
-            | Request::AcpAgentTry { .. }
-            // Ticket 276: an agent may not list, add or remove extensions.
-            | Request::ExtensionsList
-            | Request::ExtensionsMcpAdd { .. }
-            | Request::ExtensionsMcpRemove { .. }
-            | Request::ExtensionsItemFiles { .. }
-            | Request::ExtensionsItemRead { .. }
-            | Request::ExtensionsItemSave { .. }
-            | Request::ExtensionsSkillNew { .. }
-            | Request::ExtensionsItemRemove { .. }
-            | Request::PermissionAnswers { on: true, .. } => Err("operation not granted".into()),
             // Ticket 286 r6 (Codex security review of 1a7025d4): a session caller closes only itself and the sessions
             // it started (their stored `parent`, which outlives a core restart, or a run it resumed: `started_by`); a
             // user tab or another parent's worker stays the owner's to close. Remote callers already passed
@@ -309,53 +178,13 @@ impl Sessions {
         self.entries.get(id).is_some_and(|e| e.meta.home_lock)
     }
     /// Ticket 1002 lane 1 (Fable check M5): what a locked session (the Home seat and what it started) may ask the core:
-    /// its own work only, by op name (lane 2's outbox ops are named here before they exist on this branch). No shell,
-    /// Codex or ACP child, no typed keys, no other machine, no browser, nothing sent to a session it did not start.
+    /// static eligibility comes from `access::access_row(request).home_locked` (ADR 0002), followed by dynamic checks
+    /// (plain Claude in Home, own/locked-child targets, and local-only placement).
     pub(crate) fn check_locked(
         &self,
         caller: &crate::grants::Caller,
         request: &Request,
     ) -> Result<(), String> {
-        const OPS: &[&str] = &[
-            "hook",
-            "task",
-            "role",
-            "note",
-            "schedule_list",
-            "routine",
-            "schedule_propose",
-            "schedule_change",
-            "bot_offer",
-            "bot_templates",
-            "bot_template_install",
-            "bot_memory",
-            "page_list",
-            "page_get",
-            "page_put",
-            "room_send",
-            "room_reply",
-            "room_check",
-            "room_thread",
-            "room_read",
-            "room_pin",
-            "room_answer",
-            "outbox_stage",
-            "outbox_spend",
-            "agent_list",
-            "list",
-            "events",
-            "start",
-            "team_open",
-            "close",
-            "session_tidy",
-            "agent_send",
-            "agent_prompt",
-            "steer_now",
-            "cancel_send",
-            "agent_read",
-            "agent_get",
-            "read",
-        ];
         let op = serde_json::to_value(request)
             .ok()
             .and_then(|v| Some(v.get("op")?.as_str()?.to_string()))
@@ -378,8 +207,13 @@ impl Sessions {
             Request::Remote { .. } | Request::PlaceStart { .. } => {
                 check_locked_remote(self, caller, request, refused)
             }
-            _ if !OPS.contains(&op.as_str()) => refused(),
-            Request::Routine { action } if action.is_mutation() => refused(),
+            // `Browser` is authorized pre-lock by `authorize_browser_caller`; refuse if it reaches `check_locked`.
+            Request::Browser { .. } => refused(),
+            _ if crate::access::access_row(request).home_locked
+                == crate::access::HomeLockedAccess::Deny =>
+            {
+                refused()
+            }
             // A child is a Claude start in the Home folder itself (Fable review R1a, final S6: not a subfolder, whose
             // own `.claude` the parent could have written) with no arguments, env, folder or worktree;
             // `launch_as` locks it.
@@ -471,6 +305,10 @@ impl Sessions {
         caller: &crate::grants::Caller,
         request: &Request,
     ) -> Option<Response> {
+        if crate::access::access_row(request).agent_session != crate::access::AgentAccess::AskOwner
+        {
+            return None;
+        }
         use crate::approval::SubjectKind;
         let approval =
             |subject, name: &String, level, view: Result<crate::approval::View, String>| {

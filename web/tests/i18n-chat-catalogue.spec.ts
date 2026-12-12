@@ -291,6 +291,7 @@ const BEFORE: Record<string, string> = {
   'composer.mcp.listed': 'Listed in Settings > Skills & hooks, where you can remove it.',
   'composer.folder.given': '{folder} · read and write for this conversation',
   'composer.folder.remove': 'Remove',
+  'chat.remote.olderProtocol': 'Older Nunchiro on {machine} does not support chat yet. Showing raw terminal.',
 };
 
 const src = path.resolve(import.meta.dirname, '../src');

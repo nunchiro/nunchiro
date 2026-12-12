@@ -37,6 +37,7 @@ mod remote;
 pub(crate) use remote::check_session_remote_caller;
 use remote::inside_token;
 pub(crate) use remote::{remote_from_owner, token_equal};
+pub(super) type Registry = Arc<Mutex<Sessions>>;
 mod reply;
 mod start;
 use start::{drop_and_wake, handle_start};
@@ -655,18 +656,9 @@ fn connection(
             drop(sessions);
             return crate::extensions::owner(home, env.request);
         }
-        // v1b-02: authorization above is unchanged; no chat I/O under the registry lock.
-        if let Request::ChatPage { id, before, after } = &env.request {
-            let id = id.clone();
-            // V2-4a: an ACP chat is the agent's `session/update`s, held in memory.
-            if let Some(page) = sessions.acp_chat(&id, *before, *after) {
-                return page.map(|page| Reply::ChatPage { session: id, page });
-            }
-            let plan = sessions.chat_plan(&id, *before, *after)?;
-            drop(sessions);
-            return plan
-                .read()
-                .map(|page| Reply::ChatPage { session: id, page });
+        // v1b-02 / REMOTE-CHAT-01: authorization above is unchanged; no chat/context/PR-badge I/O under the registry lock.
+        if let Some(read) = crate::machines::chat_relay::classify_owner_chat_read(&env.request) {
+            return remote::run_owner_chat_read(sessions, home, registry, read);
         }
         // The starts waiting for memory: the owner's alone (`check_agent` refuses a session caller too).
         if let Request::MemoryWaitList

@@ -3,6 +3,7 @@ import { errorNote, heldNote, notePlain, startOp, type Note } from '../errors';
 import { agentName } from './conversation';
 import { useEffect, useRef, useState } from 'react';
 import { CoreClient } from '../api';
+import { on as onMachine } from '../files/api';
 import { sideChatShown, readSideChats, rememberSideChats, SIDE_CHAT_KEY } from './SideChat';
 import { add as addSplit, bindSideSplit, SIDE_START, remove as removeSplit, splitsOf } from '../split/store';
 import type { Session } from '../types';
@@ -37,7 +38,8 @@ export function useSideChats({ core, sessions, t, setPaneNote }: Deps) {
       const preview = (await core.request({ op: 'handoff_preview', id: source.id, last_five: true })) as Preview;
       slot = addSplit(source.id, 'right', SIDE_START);
       const args = [...(source.kind === 'claude' ? ['--permission-mode', 'plan'] : ['--sandbox', 'read-only']), '--nunchiro-side-chat', source.id, slot];
-      const reply = (await core.request(startOp({ op: 'start', session: { kind: source.kind, project: source.cwd, args, label: 'Side chat', resume: null, ...(source.account ? { account: source.account } : {}) } }, anyway))) as { session: Session };
+      const startReq = startOp({ op: 'start', session: { kind: source.kind, project: source.cwd, args, label: 'Side chat', resume: null, ...(source.account ? { account: source.account } : {}) } }, anyway);
+      const reply = (await core.request(onMachine(source.machine, startReq))) as { session: Session };
       const id = reply.session.id;
       if (!bindSideSplit(source.id, slot, id)) {
         await core.request({ op: 'close', id });

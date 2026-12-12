@@ -5,17 +5,17 @@ import { claimReturn, seenCursor, STOP_RETURN_EVENT, stoppedAt } from './stopped
 import { claimControls } from './commandRecord';
 import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
-import type { Boot } from '../api';
+import { parseRefusalCode, type Boot } from '../api';
 import { Tr, type T } from '../i18n';
 import { ErrorDetails, plainError, rawError } from '../errors';
 import { agentState, status as stateOf, type Session } from '../types';
 
-/** Agent sessions have a transcript: a running one has a live chat and a side pane, an ended or closed one shows its chat read-only (V1A-59). */
-// Q10: an agent on an SSH machine has no chat here (a chat page is local-only): its tab shows its terminal, as a shell's.
-export const hasTranscript = (s: Session | null | undefined): boolean => !!s && s.kind !== 'shell' && !s.machine;
+/** Agent sessions have a transcript (local or remote over the owner's SSH relay): a running one has a live chat and side pane, an ended or closed one shows its chat read-only (V1A-59, REMOTE-CHAT-01). */
+export const hasTranscript = (s: Session | null | undefined): boolean => !!s && s.kind !== 'shell';
 const isLive = (s: Session | null | undefined): s is Session => !!s && hasTranscript(s) && agentState(s) === 'running'; // ticket 286: read-only once the agent ends
 import { chatFeed, type ChatEvent, type ChatFeed, type Page, type PageKind } from './feed';
-import { buildRows, mergeEvents, viewRows } from './model';
+import { buildRows, countUnknownKinds, mergeEvents, viewRows } from './model';
+import { markOlderRemoteChat, useOlderRemoteChat } from './remoteFallback';
 import { cycleView, useView, VIEW_LABEL } from './view'; // CHROME
 import { PlanStrip } from './PlanStrip'; // needs 168
 import { matches, Pending } from './pending'; // v1b-12; ticket 212
@@ -154,6 +154,13 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, t }: { t: 
     if (el && el.scrollTop !== lastTop.current) el.dispatchEvent(new Event('scroll'));
   }, []);
   const { state, older } = useChat(feed, session.id, catchUp);
+  // REMOTE-CHAT-01: typed unsupported_version from an older remote host falls back cleanly to raw PTY (never loops).
+  useEffect(() => {
+    if (session.machine && state.error && parseRefusalCode(state.error) === 'unsupported_version') {
+      markOlderRemoteChat(session.id);
+    }
+  }, [session.id, session.machine, state.error]);
+  const skipped = useMemo(() => state.skipped + countUnknownKinds(state.events), [state.skipped, state.events]);
   const built = useMemo(() => buildRows(state.events), [state.events]);
   useEffect(() => publishPrompts(session.id, built), [session.id, built]); // ticket 371: the composer's Up and Down read these
   useEffect(() => claimControls(session.id, built), [session.id, built]); // ticket 1019: the picker's own commands
@@ -391,7 +398,7 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, t }: { t: 
             <b>
               {banner.agent} {banner.version}
             </b>{' '}
-            {t('chat.banner.tail', { extra: state.skipped ? ` · ${t('chat.skipped')}` : '' })}
+            {t('chat.banner.tail', { extra: skipped ? ` · ${t('chat.skipped')}` : '' })}
           </span>
           {!readOnly && (
             <button className="btn p" onClick={() => paneShow(session.id, 'pty', true)}>
@@ -403,7 +410,7 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, t }: { t: 
       <PrChip chip={prChip} now={Date.now()} from={{ id: session.id, shell: session.kind === 'shell' }} t={t} />
       {main && (
       <div className="cview">
-        {!banner && state.skipped > 0 && <span className="skipped dim">{t('chat.skipped')}</span>}
+        {!banner && skipped > 0 && <span className="skipped dim">{t('chat.skipped')}</span>}
         {/* Ticket 473: a session with no transcript has nothing to view in another way, so the view switch is not shown. */}
         {built.length > 0 && (
           <button className="btn" aria-label={t('chat.view.aria', { view: t(VIEW_LABEL[view]) })} data-tip={t('chat.view.tip', { key: keyText('chat.cycleView') })} onClick={cycleView}>
@@ -415,7 +422,7 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, t }: { t: 
       </div>
       )}
       {head /* v2-3b */}
-      {!main && !banner && state.skipped > 0 && <div className="skipped dim">{t('chat.skipped')}</div>}
+      {!main && !banner && skipped > 0 && <div className="skipped dim">{t('chat.skipped')}</div>}
       {state.error && (
         <div className="chaterr light-bad light-edge" role="alert">
           <span>{t(state.older ? 'err.olderNotLoaded' : 'chat.error', { error: plainError(t, state.error) })}</span>
@@ -496,12 +503,14 @@ function ChatList({ boot, feed, session, shown, readOnly, head, main, t }: { t: 
 /** Mounted per open agent tab: its chat (kept, hidden, for 30 s after it was shown, then dropped; pages, expanded rows and place are kept in `kept`). An
  * ended session has no terminal: its chat is all there is, read-only, and App disables the composer with a reason (V1A-59). */
 function ChatPane({ boot, session, active, all, t }: { t: T; boot: Boot; session: Session; active: boolean; all: Session[] }) {
+  const olderRemote = useOlderRemoteChat(session.id);
   const live = isLive(session);
-  const warm = useWarm(active);
+  const warm = useWarm(active && !olderRemote);
+  const why = useId(); // Ticket 412: a disabled control names its reason to screen readers too (aria-describedby to a hidden span), not only in its tooltip.
+  if (olderRemote) return null;
   const shown = active;
   const links = chain(session, all);
   const earlier = links.at(-2);
-  const why = useId(); // Ticket 412: a disabled control names its reason to screen readers too (aria-describedby to a hidden span), not only in its tooltip.
   // v2-3b: the chain "Claude 14 turns › Codex"; an earlier link hands the conversation back (on Enter, to that same
   // session). The session switched from stays above the divider, read-only.
   const head = earlier && (

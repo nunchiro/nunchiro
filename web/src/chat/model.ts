@@ -39,6 +39,36 @@ export type Row =
   // Ticket 1086: `artifact` is the Markdown or image card of that file's write, drawn as Open on the row instead of its own card.
   | { kind: 'changes'; key: number; files: { path: string; added: number; removed: number; artifact?: Of<'artifact'> }[]; added: number; removed: number; turn?: string[] };
 
+export const KNOWN_KINDS = new Set<string>([
+  'message',
+  'image',
+  'thinking',
+  'tool_use',
+  'tool_result',
+  'edit',
+  'task_result',
+  'turn',
+  'skipped',
+  'version_banner',
+  'final_text',
+  'shell',
+  'artifact',
+]);
+
+/** Forward-compatibility (REMOTE-CHAT-01): events whose `data.kind` this window does not know count as `skipped`. */
+export function isKnownFeedKind(kind: unknown): boolean {
+  return typeof kind === 'string' && KNOWN_KINDS.has(kind);
+}
+
+export function countUnknownKinds(events: ChatEvent[]): number {
+  let n = 0;
+  for (const e of events) {
+    const kind = e.data && typeof e.data === 'object' ? (e.data as { kind?: unknown }).kind : undefined;
+    if (!isKnownFeedKind(kind)) n += 1;
+  }
+  return n;
+}
+
 const READS = new Set(['Read', 'Grep', 'Glob', 'LS', 'NotebookRead']);
 const SEARCHES = new Set(['Grep', 'Glob']);
 const TASKS = new Set(['Task', 'Agent', 'spawn_agent']);
@@ -199,7 +229,9 @@ export function buildRows(events: ChatEvent[]): Row[] {
         else rows.push({ kind: 'shell', key, command: d.command ?? '', output: d.output });
         break;
       }
-      // task_result joins its Task row; skipped and version_banner are shown outside the list.
+      // task_result joins its Task row; skipped, version_banner, and any unknown future kind render outside the list as skipped.
+      default:
+        break;
     }
   }
   // Ticket 1057: only a file's newest card draws the frame; the earlier ones are one line.

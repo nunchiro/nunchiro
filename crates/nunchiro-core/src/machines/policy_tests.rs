@@ -379,6 +379,9 @@ fn read_only_link_refuses_every_non_read_request() {
         "agent_read",
         "agent_get",
         "agent_list",
+        "chat_page",
+        "session_context",
+        "pr_chip",
     ]);
     let mut ops_seen = BTreeSet::new();
     let mut tested_ops = BTreeSet::new();
@@ -562,6 +565,15 @@ fn read_only_link_refuses_every_non_read_request() {
         Request::SetMode {
             id: "s1".into(),
             mode: "auto".into(),
+        },
+        Request::SessionContext {
+            id: "s1".into(),
+            refresh: true,
+        },
+        Request::HandoffPreview {
+            id: "s1".into(),
+            through: None,
+            last_five: true,
         },
         Request::Answer {
             item: "i1".into(),

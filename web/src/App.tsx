@@ -7,6 +7,7 @@ import { usePluginCommands, withPluginKeys } from './plugins/commands';
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { CoreClient, type Boot } from './api';
 import { hasTranscript } from './chat/ChatView'; // v1b-03
+import { useOlderRemoteChats } from './chat/remoteFallback';
 import { bindCore } from './artifacts/host'; // v1b-06
 import { select, setDock, useDock } from './artifacts/store'; // v1b-06; `dock` is the request "open Preview" (AGENTVIEW: the session's pane)
 import { useAutoOpen } from './pane/auto';
@@ -266,7 +267,8 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   const setupSeen = useRef(new Set<string>()); // the effect is after `wt`, which knows what this window made
   const current = active ? byId.get(active) ?? null : null;
   // AGENTVIEW: the Terminal icon is the current agent session's side pane, not a sidebar.
-  const paneSession = current && hasTranscript(current) && current.state === 'running' ? current : null;
+  const olderRemote = useOlderRemoteChats();
+  const paneSession = current && hasTranscript(current) && !olderRemote.has(current.id) && current.state === 'running' ? current : null;
   // Selecting an artifact asks for Preview (artifacts/store.ts `dock`): the session's side pane opens on its Preview tab
   // (owner RIGHTBAR: Preview has no bar of its own) and the request is spent.
   useEffect(() => {

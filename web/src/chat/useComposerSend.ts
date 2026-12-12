@@ -3,6 +3,7 @@ import { markStopped, STOP_RETURN_EVENT } from './stopped';
 import { errorNote, heldNote, notePlain, plainError, rawError, startOp, type Note } from '../errors';
 import { useEffect, useRef, useState } from 'react';
 import { AGENT_ENDED, CoreRefusal, CoreClient, NO_INTERRUPT, UNCERTAIN, type Account } from '../api';
+import { on as onMachine } from '../files/api';
 import { sessionName } from '../Sidebar';
 import { bracketedPaste } from '../Terminal';
 import { getDraft, setDraft } from '../composer-drafts';
@@ -97,7 +98,8 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       forking.current = true;
       try {
         const preview = (await core.request({ op: 'handoff_preview', id: from, through })) as Preview;
-        const reply = (await core.request(startOp({ op: 'start', session: { kind: s.kind, project: s.cwd, resume: null, ...(s.account ? { account: s.account } : {}), ...(s.acp_agent ? { args: [s.acp_agent] } : {}) } }, anyway))) as { session: Session };
+        const startReq = startOp({ op: 'start', session: { kind: s.kind, project: s.cwd, resume: null, ...(s.account ? { account: s.account } : {}), ...(s.acp_agent ? { args: [s.acp_agent] } : {}) } }, anyway);
+        const reply = (await core.request(onMachine(s.machine, startReq))) as { session: Session };
         setHandoff({ from, fromKind: s.kind, to: s.kind, preview, text: preview.text, error: null, fork: { id: reply.session.id, through } });
         open(reply.session.id);
       } catch (err) {

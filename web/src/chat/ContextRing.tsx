@@ -76,8 +76,8 @@ export function useSessionContext(core: CoreClient, session: Session | null, act
   const current = useRef<{ core: CoreClient; id: string | undefined } | null>(null);
   const before = useRef<{ id: string | undefined; eligible: boolean; working: boolean } | null>(null);
   const id = session?.id;
-  const local = !!session && !session.machine && (session.kind === 'claude' || session.kind === 'codex');
-  const eligible = local && active && connected && visible;
+  const supported = !!session && (session.kind === 'claude' || session.kind === 'codex');
+  const eligible = supported && active && connected && visible;
   const activity = session ? status(session) : null;
   const working = activity === 'working';
   useEffect(() => {
@@ -108,7 +108,7 @@ export function useSessionContext(core: CoreClient, session: Session | null, act
     }, REFRESH_MS);
     return () => window.clearInterval(timer);
   }, [core, id, eligible, working]);
-  return local && active && result && result.id === id ? result.value : null;
+  return supported && active && result && result.id === id ? result.value : null;
 }
 
 export function ContextRing({ value, t }: { value: SessionContext | null; t: T }) {

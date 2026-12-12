@@ -209,3 +209,36 @@ pub(crate) fn check_session_remote_caller(
     }
     Ok(caller.id)
 }
+
+/// Off-lock owner chat/context/PR-badge reads on `core.sock` (used by local CLI and verified SSH relays).
+/// `SessionContext { refresh: true }` is intentionally NOT handled here and remains local window-only.
+pub(crate) fn run_owner_chat_read(
+    mut sessions: std::sync::MutexGuard<'_, Sessions>,
+    home: &Path,
+    registry: &crate::server::Registry,
+    read: crate::machines::chat_relay::OwnerChatRead<'_>,
+) -> Response {
+    use crate::machines::chat_relay::OwnerChatRead;
+    match read {
+        OwnerChatRead::ChatPage { id, before, after } => {
+            let id = id.to_string();
+            if let Some(page) = sessions.acp_chat(&id, before, after) {
+                return page.map(|page| Reply::ChatPage { session: id, page });
+            }
+            let plan = sessions.chat_plan(&id, before, after)?;
+            drop(sessions);
+            plan.read()
+                .map(|page| Reply::ChatPage { session: id, page })
+        }
+        OwnerChatRead::SessionContext { id } => {
+            let id = id.to_string();
+            drop(sessions);
+            crate::session_context::reply(home, registry, &id, false)
+        }
+        OwnerChatRead::PrChip { id } => {
+            let id = id.to_string();
+            drop(sessions);
+            crate::http::read_pr_chip(registry, &id)
+        }
+    }
+}

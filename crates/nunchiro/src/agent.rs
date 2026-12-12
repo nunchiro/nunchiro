@@ -881,6 +881,9 @@ fn rewrite_remote_project(home: &Path, alias: &str, req: &mut Request) {
 
 fn start_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
     let mut m2 = parse_start_m2(tail)?;
+    if !m2.needs.is_empty() {
+        return Err("not available yet".into());
+    }
     let target_machine = m2
         .machine
         .clone()
@@ -1189,3 +1192,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "agent_tests.rs"]
+mod extra_tests;

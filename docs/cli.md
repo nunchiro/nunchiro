@@ -325,7 +325,7 @@ from warning: a due schedule (its run reads "held", not failed, with the reason)
 again on a later pass), a lead's `team open`, and a session's start from another Mac. Each hold writes one line to the
 core's log. A session's held start waits and goes by itself, but only the start is kept: the seat starts with no first
 prompt (a `task staff --prompt` included), and the session's line names the seat's id to send it one.
-Starts a session labeled `<name>`; a name that starts with `-` is refused with a usage error (`agent start --help` prints the usage and starts nothing). (`--agent acp:<name>` in place of `--kind` starts an ACP agent, with `--model` and `--effort` as in `session start`). Same options and reply as `session start`, in any project, from inside a session
+Starts a session labeled `<name>`; a name that starts with `-` is refused with a usage error (`agent start --help` prints the usage and starts nothing). (`--agent acp:<name>` in place of `--kind` starts an ACP agent, with `--model` and `--effort` as in `session start`). `--machine auto` and non-empty `--needs` reply `not available yet` until automatic placement ships. Same options and reply as `session start`, in any project, from inside a session
 too. The reply carries a `receipt` (24 hex characters, made up when `--receipt` is not given). A receipt is 1-128
 printable ASCII characters without spaces; any other value (an empty one too) is refused with `start_receipt_invalid`.
 A caller that may retry should pass its own `--receipt`: a first call that times out never shows the made-up one. A start retried with
@@ -1774,9 +1774,9 @@ Reports `reachable`, `unreachable` or `version_mismatch` (with an error) for the
 remembered alias when no label is given.
 
 ### `nunchiro projects folders [<project>] [--find] [--json]`
-Lists mapped project folders on linked machines. With `--find`, runs read-only, bounded remote discovery (`FolderProbe`,
+Lists mapped project folders on linked machines (unmapped folders show as `unchecked` without `--find`). With `--find`, runs read-only, bounded remote discovery (`FolderProbe`,
 5 s and 2,000-directory limit, no shell commands, never clones or writes) by normalized `origin` URL. Matches are shown
-as `Found` and are never mapped automatically without explicit owner confirmation.
+as `Found` (or `truncated` if the search hit its bound before matching) and are never mapped automatically without explicit owner confirmation.
 
 ### `nunchiro --version`
 Prints `nunchiro <version>`.

@@ -48,7 +48,7 @@ export interface HealthSnapshot {
     memory: { level: string; free_pct?: number | null };
     cpu: { load1?: number | null; idle_cores?: number | null };
     disk: Array<{ role: string; free_gb?: number | null; total_gb?: number | null; level: string }>;
-    power?: { source: string; pct?: number | null; low_power: boolean } | null;
+    power?: { source: string; pct?: number | null; low_power?: boolean | null } | null;
     signals: Record<string, unknown>;
   };
   provides: string[];

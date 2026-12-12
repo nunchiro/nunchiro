@@ -10018,7 +10018,10 @@
     "PowerHealth": {
       "properties": {
         "low_power": {
-          "type": "boolean"
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "pct": {
           "format": "uint8",
@@ -10034,8 +10037,7 @@
         }
       },
       "required": [
-        "source",
-        "low_power"
+        "source"
       ],
       "type": "object"
     },

@@ -1725,6 +1725,26 @@ fn mcp_agent_start_accepts_machine_and_needs() {
         "machine=auto must reply 'not available yet': {auto_res}"
     );
 
+    let needs_res = mcp.tool(
+        "agent_start",
+        json!({
+            "name": "needs-seat",
+            "project": home,
+            "kind": "shell",
+            "machine": "local",
+            "needs": ["os:macos"],
+            "args": ["/bin/cat"]
+        }),
+    );
+    assert_eq!(needs_res["isError"], true, "{needs_res}");
+    assert!(
+        needs_res["structuredContent"]["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("not available yet"),
+        "non-empty needs must reply 'not available yet': {needs_res}"
+    );
+
     let local_res = mcp.tool(
         "agent_start",
         json!({
@@ -1732,7 +1752,6 @@ fn mcp_agent_start_accepts_machine_and_needs() {
             "project": home,
             "kind": "shell",
             "machine": "local",
-            "needs": ["os:macos"],
             "args": ["/bin/cat"]
         }),
     );

@@ -289,6 +289,8 @@ impl Sessions {
         if replace && (old.host.as_ref(), &old.user, old.port) == (Some(&host), &user, port) {
             return Ok(Reply::Ack);
         }
+        let host_changed = replace && old.host.as_deref() != Some(host.as_str());
+        let alias_key = alias.clone();
         machines.insert(
             alias,
             crate::machines::Config {
@@ -299,7 +301,14 @@ impl Sessions {
                 access: old.access,
             },
         );
-        self.save_machines(&path, file, machines)
+        let reply = self.save_machines(&path, file, machines)?;
+        if host_changed
+            && self.remote.routes.invalidate_machine(&alias_key)
+            && let Err(e) = self.remote.routes.save(&self.home)
+        {
+            eprintln!("remote routes invalidation not saved: {e}");
+        }
+        Ok(reply)
     }
     /// settings.json and the machines block it holds, read for one change.
     fn saved_machines(

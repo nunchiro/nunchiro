@@ -14,6 +14,7 @@ use std::{
 pub const MAX_DIRS: usize = 2_000;
 pub const MAX_DURATION: Duration = Duration::from_secs(5);
 pub const MAX_DEPTH: usize = 3;
+pub const MAX_ENTRIES_PER_DIR: usize = 4_096;
 const MAX_REPOS: usize = 128;
 const MAX_HINTS: usize = 128;
 const GIT_CONFIG_MAX: u64 = 64 * 1024;
@@ -26,6 +27,7 @@ pub struct ProbeLimits {
     pub max_dirs: usize,
     pub max_duration: Duration,
     pub max_depth: usize,
+    pub max_entries_per_dir: usize,
 }
 
 impl Default for ProbeLimits {
@@ -34,6 +36,7 @@ impl Default for ProbeLimits {
             max_dirs: MAX_DIRS,
             max_duration: MAX_DURATION,
             max_depth: MAX_DEPTH,
+            max_entries_per_dir: MAX_ENTRIES_PER_DIR,
         }
     }
 }
@@ -181,6 +184,14 @@ pub fn probe(
         };
     }
 
+    let Ok(home_canon) = fs::canonicalize(home_dir) else {
+        return ProbeResult {
+            matches: BTreeMap::new(),
+            dirs_scanned: 0,
+            truncated: false,
+        };
+    };
+
     let started = Instant::now();
     let mut visited: BTreeSet<PathBuf> = BTreeSet::new();
     let mut dirs_scanned = 0usize;
@@ -197,7 +208,12 @@ pub fn probe(
         if !meta.file_type().is_dir() {
             return false;
         }
-        let canon = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        let Ok(canon) = fs::canonicalize(dir) else {
+            return false;
+        };
+        if !canon.starts_with(&home_canon) {
+            return false;
+        }
         if !visited.insert(canon.clone()) {
             return false;
         }
@@ -236,25 +252,10 @@ pub fn probe(
             if !descend || depth >= limits.max_depth || truncated {
                 continue;
             }
-            let Ok(entries) = fs::read_dir(&dir) else {
-                continue;
-            };
-            let mut children: Vec<PathBuf> = entries
-                .flatten()
-                .filter_map(|e| {
-                    let name = e.file_name();
-                    let name_str = name.to_string_lossy();
-                    if name_str.starts_with('.') || SKIP_DIRS.contains(&name_str.as_ref()) {
-                        return None;
-                    }
-                    let path = e.path();
-                    fs::symlink_metadata(&path)
-                        .ok()
-                        .is_some_and(|m| m.file_type().is_dir())
-                        .then_some(path)
-                })
-                .collect();
-            children.sort();
+            let children = collect_dir_children(&dir, started, limits, &mut truncated);
+            if truncated {
+                break;
+            }
             for child in children {
                 queue.push_back((child, depth + 1));
             }
@@ -271,104 +272,46 @@ pub fn probe(
     }
 }
 
+fn collect_dir_children(
+    dir: &Path,
+    started: Instant,
+    limits: ProbeLimits,
+    truncated: &mut bool,
+) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut children = Vec::new();
+    for (entries_seen, entry) in entries.enumerate() {
+        if started.elapsed() >= limits.max_duration || entries_seen >= limits.max_entries_per_dir {
+            *truncated = true;
+            break;
+        }
+        let Ok(e) = entry else {
+            continue;
+        };
+        let name = e.file_name();
+        let name_str = name.to_string_lossy();
+        if name_str.starts_with('.') || SKIP_DIRS.contains(&name_str.as_ref()) {
+            continue;
+        }
+        let path = e.path();
+        if fs::symlink_metadata(&path)
+            .ok()
+            .is_some_and(|m| m.file_type().is_dir())
+        {
+            children.push(path);
+        }
+    }
+    children.sort();
+    children
+}
+
 /// Default destination home directory for `Request::FolderProbe` (respects `HOME`).
 pub fn destination_home() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::store;
-
-    fn mk_repo(path: &Path, url: &str) {
-        fs::create_dir_all(path.join(".git")).unwrap();
-        fs::write(
-            path.join(".git/config"),
-            format!("[remote \"origin\"]\n\turl = {url}\n"),
-        )
-        .unwrap();
-    }
-
-    #[test]
-    fn normalize_origin_handles_https_ssh_scp_case_and_git_suffix() {
-        for raw in [
-            "https://github.com/Acme/App.git",
-            "https://user@GitHub.COM:443/Acme/App.git/",
-            "ssh://git@github.com:22/Acme/App.git",
-            "git@GitHub.com:Acme/App.git",
-            "git://github.com/Acme/App",
-            "github.com/Acme/App",
-        ] {
-            assert_eq!(
-                normalize_origin(raw).as_deref(),
-                Some("github.com/Acme/App"),
-                "raw={raw}"
-            );
-        }
-        assert_eq!(normalize_origin(""), None);
-        assert_eq!(normalize_origin("https://github.com/"), None);
-    }
-
-    #[test]
-    fn probe_discovers_by_hint_and_roots_without_writing_and_respects_dir_bound() {
-        let dir = std::env::temp_dir().join(format!("ns-fprobe-{}", store::new_id().unwrap()));
-        fs::create_dir_all(&dir).unwrap();
-        let repo_a = dir.join("Projects/alpha");
-        let repo_b = dir.join("work/nested/beta");
-        mk_repo(&repo_a, "git@GitHub.com:org/alpha.git");
-        mk_repo(&repo_b, "https://github.com/org/beta.git");
-
-        let res = probe(
-            &dir,
-            &[
-                "https://github.com/org/alpha.git".into(),
-                "github.com/org/beta".into(),
-            ],
-            &["Projects/alpha".into(), "../escape".into()],
-            ProbeLimits::default(),
-        );
-        assert!(!res.truncated);
-        assert_eq!(
-            res.matches.get("github.com/org/alpha").unwrap(),
-            &vec![fs::canonicalize(&repo_a).unwrap()]
-        );
-        assert_eq!(
-            res.matches.get("github.com/org/beta").unwrap(),
-            &vec![fs::canonicalize(&repo_b).unwrap()]
-        );
-
-        // Enforce tight directory bound: scanning stops cleanly with truncated=true.
-        for i in 0..25 {
-            fs::create_dir_all(dir.join(format!("src/d{i:02}"))).unwrap();
-        }
-        let bounded = probe(
-            &dir,
-            &["github.com/org/never".into()],
-            &[],
-            ProbeLimits {
-                max_dirs: 5,
-                max_duration: Duration::from_secs(5),
-                max_depth: 3,
-            },
-        );
-        assert!(bounded.truncated);
-        assert_eq!(bounded.dirs_scanned, 5);
-
-        // Enforce tight time bound: zero duration truncates immediately without scanning.
-        let timed = probe(
-            &dir,
-            &["github.com/org/never".into()],
-            &[],
-            ProbeLimits {
-                max_dirs: 2000,
-                max_duration: Duration::ZERO,
-                max_depth: 3,
-            },
-        );
-        assert!(timed.truncated);
-        assert_eq!(timed.dirs_scanned, 0);
-
-        let _ = fs::remove_dir_all(&dir);
-    }
-}
+#[path = "folder_probe_tests.rs"]
+mod tests;

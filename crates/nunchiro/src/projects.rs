@@ -164,14 +164,14 @@ fn render(
         }
         for m in machines {
             let mapped = m.projects.get(project).cloned();
-            let (state, path, candidates, note) =
+            let (state, path, candidates, truncated, note) =
                 classify(mapped, repo.as_deref(), probes.get(&m.machine), find);
             if !json_out {
                 let detail = path
                     .as_ref()
                     .map(|p| format!(" ({})", p.display()))
                     .unwrap_or_default();
-                let suffix = note.as_deref().map_or(String::new(), |n| format!(" — {n}"));
+                let suffix = note.as_deref().map_or(String::new(), |n| format!(" - {n}"));
                 println!("  {}\t{state}{detail}{suffix}", m.machine);
             }
             by_machine.insert(
@@ -181,6 +181,7 @@ fn render(
                     "path": path,
                     "candidates": candidates,
                     "mapped": state == "ready",
+                    "truncated": truncated,
                 }),
             );
         }
@@ -201,36 +202,61 @@ fn classify(
     repo: Option<&str>,
     probe: Option<&Result<folder_probe::ProbeResult, String>>,
     find: bool,
-) -> (&'static str, Option<PathBuf>, Vec<PathBuf>, Option<String>) {
+) -> (
+    &'static str,
+    Option<PathBuf>,
+    Vec<PathBuf>,
+    bool,
+    Option<String>,
+) {
     if let Some(path) = mapped {
-        return ("ready", Some(path), vec![], None);
+        return ("ready", Some(path), vec![], false, None);
     }
     if !find {
-        return ("not_found", None, vec![], None);
+        return ("unchecked", None, vec![], false, None);
     }
     let Some(repo) = repo else {
-        return ("not_found", None, vec![], Some("no git origin".into()));
+        return (
+            "not_found",
+            None,
+            vec![],
+            false,
+            Some("no git origin".into()),
+        );
     };
     match probe {
         Some(Ok(res)) => {
             let hits = res.matches.get(repo).cloned().unwrap_or_default();
             match hits.len() {
-                0 => ("not_found", None, vec![], None),
+                0 if res.truncated => (
+                    "truncated",
+                    None,
+                    vec![],
+                    true,
+                    Some("search stopped at limit before finding a match".into()),
+                ),
+                0 => ("not_found", None, vec![], false, None),
                 1 => (
                     "found",
                     Some(hits[0].clone()),
                     hits,
-                    Some("Found (not mapped — confirm with Use this folder)".into()),
+                    res.truncated,
+                    Some("Found (not mapped; confirm with Use this folder)".into()),
                 ),
                 _ => (
                     "several",
                     None,
                     hits,
-                    Some("Several found — choose one".into()),
+                    res.truncated,
+                    Some("Several found; choose one".into()),
                 ),
             }
         }
-        Some(Err(e)) => ("unchecked", None, vec![], Some(e.clone())),
-        None => ("unchecked", None, vec![], None),
+        Some(Err(e)) => ("unchecked", None, vec![], false, Some(e.clone())),
+        None => ("unchecked", None, vec![], false, None),
     }
 }
+
+#[cfg(test)]
+#[path = "projects_tests.rs"]
+mod tests;

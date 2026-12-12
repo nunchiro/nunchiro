@@ -571,3 +571,49 @@ fn forwarded_worker_cannot_coordinate_and_remote_caller_cannot_list_machines() {
         "expected remote coordinator refusal, got: {err}"
     );
 }
+
+#[test]
+fn add_machine_replace_with_changed_host_invalidates_routes() {
+    let home = TempHome::new("replace-host-invalidates-routes");
+    let mut core = Sessions::open(home.path()).unwrap();
+    core.handle_heard(Request::AddMachine {
+        alias: "macbook".into(),
+        host: "old.local".into(),
+        user: Some("alice".into()),
+        port: None,
+        replace: false,
+    })
+    .unwrap();
+    assert!(
+        core.remote
+            .routes
+            .record("sess-1", "macbook", None, None, 100)
+    );
+    core.remote.routes.save(home.path()).unwrap();
+    assert_eq!(core.remote.routes.machine_for("sess-1"), Some("macbook"));
+
+    // Updating user only (same host) keeps existing routes intact.
+    core.handle_heard(Request::AddMachine {
+        alias: "macbook".into(),
+        host: "old.local".into(),
+        user: Some("bob".into()),
+        port: None,
+        replace: true,
+    })
+    .unwrap();
+    assert_eq!(core.remote.routes.machine_for("sess-1"), Some("macbook"));
+
+    // Replacing with a different host invalidates stale routes and bumps alias generation.
+    core.handle_heard(Request::AddMachine {
+        alias: "macbook".into(),
+        host: "new.local".into(),
+        user: Some("bob".into()),
+        port: None,
+        replace: true,
+    })
+    .unwrap();
+    assert_eq!(core.remote.routes.machine_for("sess-1"), None);
+    let reloaded = crate::machines::routes::RouteStore::load(home.path(), &["macbook".into()]);
+    assert_eq!(reloaded.machine_for("sess-1"), None);
+    assert_eq!(reloaded.generations.get("macbook"), Some(&1));
+}

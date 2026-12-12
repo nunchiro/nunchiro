@@ -113,7 +113,8 @@ pub struct PowerHealth {
     pub source: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pct: Option<u8>,
-    pub low_power: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub low_power: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -168,13 +169,17 @@ pub(crate) fn collect_counts(home: &Path, active: u32, starting: u32) -> Snapsho
     )
 }
 
+fn suggested_capacity(ram_gb: Option<u32>, limit: u32) -> u32 {
+    ram_gb.map_or(4, |gb| gb.max(4)).min(limit)
+}
+
 /// Collect a complete `v: 1` `Health` snapshot off the registry lock.
 pub(crate) fn collect(home: &Path, facts: LocalFacts) -> Snapshot {
     let meta_file = meta::load_or_default(home);
     let owner_max = meta_file.this_mac.max_workers;
     let (cores, ram_gb) = probe::hardware();
     let (limit, limit_reason) = probe::seat_ceiling();
-    let suggested = ram_gb.map(|gb| gb.clamp(4, limit)).unwrap_or(4);
+    let suggested = suggested_capacity(ram_gb, limit);
     let held = crate::pressure::shown().len() as u32;
 
     let mem = probe::memory_pressure();
@@ -197,7 +202,8 @@ pub(crate) fn collect(home: &Path, facts: LocalFacts) -> Snapshot {
             });
         }
     }
-    let power = probe::power_reading().map(|p| PowerHealth {
+    let (machine_form, power) = probe::machine_form_and_power();
+    let power = power.map(|p| PowerHealth {
         source: p.source,
         pct: p.pct,
         low_power: p.low_power,
@@ -224,7 +230,7 @@ pub(crate) fn collect(home: &Path, facts: LocalFacts) -> Snapshot {
         machine: MachineIdentity {
             id: machine_id(home),
             name: probe::host_display_name(),
-            form: probe::machine_form().into(),
+            form: machine_form.into(),
             os: std::env::consts::OS.into(),
             os_version: probe::os_version(),
             arch: probe::canonical_arch().into(),
@@ -295,51 +301,5 @@ fn detect_provides() -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn health_snapshot_reports_v1_facts_without_leaking_paths() {
-        let dir = std::env::temp_dir().join(format!("ns-health-{}", store::new_id().unwrap()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let snap = collect(
-            &dir,
-            LocalFacts {
-                active: 1,
-                starting: 0,
-                worktrees_dir: None,
-            },
-        );
-        assert_eq!(snap.v, 1);
-        assert!(!snap.machine.id.is_empty());
-        assert_eq!(snap.machine.id, machine_id(&dir));
-        assert!(snap.hw.cores >= 1);
-        assert!(snap.capacity.limit >= 1 && snap.capacity.limit <= probe::LIMIT_SCHEMA_MAX);
-        assert!(snap.capacity.suggested >= 4);
-        assert_eq!(snap.capacity.active, 1);
-        assert_eq!(snap.heavy.source, "automatic");
-        assert!(snap.health.signals.is_empty());
-        let json = serde_json::to_string(&snap).unwrap();
-        assert!(
-            !json.contains(dir.to_str().unwrap()),
-            "snapshot leaked home path: {json}"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn health_and_folder_probe_use_quick_ssh_bound() {
-        let quick = std::time::Duration::from_secs(6);
-        assert_eq!(
-            crate::machines::ssh_limit(&crate::api::Request::Health),
-            quick
-        );
-        assert_eq!(
-            crate::machines::ssh_limit(&crate::api::Request::FolderProbe {
-                repos: vec!["github.com/org/repo".into()],
-                hints: vec![],
-            }),
-            quick
-        );
-    }
-}
+#[path = "health_tests.rs"]
+mod tests;

@@ -885,7 +885,7 @@ pub(crate) fn status(
     }
     let unfiltered = label.is_none();
     let meta_file = meta::load_or_default(home);
-    let (aliases, local, local_counts, alias_data) = {
+    let (local, local_counts, alias_data) = {
         let s = registry
             .lock()
             .map_err(|_| "session registry unavailable")?;
@@ -912,9 +912,8 @@ pub(crate) fn status(
                 )
             })
             .collect();
-        (aliases, local, counts, data)
+        (local, counts, data)
     };
-    let _ = aliases;
     let machines = alias_data
         .into_iter()
         .map(|(machine, channel, config, active_workers, health)| {
@@ -1036,6 +1035,7 @@ pub(crate) fn sticky_route_target(s: &Sessions, request: &Request) -> Option<Str
 
 pub(crate) enum PreLockRoute {
     LocalHealth,
+    MachineList,
     FolderProbe {
         repos: Vec<String>,
         hints: Vec<String>,
@@ -1063,6 +1063,7 @@ pub(crate) fn classify_pre_lock(
 ) -> PreLockRoute {
     match request {
         Request::Health => PreLockRoute::LocalHealth,
+        Request::MachineList => PreLockRoute::MachineList,
         Request::FolderProbe { repos, hints } => PreLockRoute::FolderProbe { repos, hints },
         Request::Remote { machine, request } if owner => PreLockRoute::OwnerRemote {
             machine,
@@ -1105,6 +1106,15 @@ pub(crate) fn check_read_only_caller(
     s.check_agent(&caller, &req)
 }
 
+pub(crate) fn check_machine_list_caller(s: &Sessions, token: &str) -> Result<PathBuf, String> {
+    let caller = s.agent_caller(token)?;
+    s.check_agent(&caller, &Request::MachineList)?;
+    if s.is_remote_session(&caller.id) {
+        return Err("machine list is local to this Mac".into());
+    }
+    Ok(caller.project)
+}
+
 pub(crate) fn split_session_remote(
     s: &Sessions,
     request: Request,
@@ -1119,13 +1129,24 @@ pub(crate) fn split_session_remote(
     }
 }
 
-/// SET-2: non-SSH cached read of This Mac and paired environments (`Request::MachineList`).
-/// When `caller_project` is `Some`, paired `projects` maps are filtered to entries matching that project so a
-/// session caller never learns unrelated folder paths on the owner's Mac.
-pub(crate) fn list_cached(sessions: &Sessions, caller_project: Option<&Path>) -> Response {
-    let meta_file = meta::load_or_default(&sessions.remote_home());
-    let local = Some(sessions.local_machine(&meta_file));
-    let aliases = sessions.remote_aliases(known(&sessions.remote_home())?);
+/// Cached machine list data extracted under `&Sessions` so `health::collect_counts` runs off-lock.
+pub(crate) struct CachedMachineList {
+    home: PathBuf,
+    machines: Vec<Status>,
+    local: Option<meta::LocalMachine>,
+    active: u32,
+    starting: u32,
+}
+
+/// Extract cached machine statuses and local worker counts under `&Sessions` (no hardware/disk probes).
+pub(crate) fn list_cached_snapshot(
+    sessions: &Sessions,
+    meta_file: &meta::MetaFile,
+    caller_project: Option<&Path>,
+) -> Result<CachedMachineList, String> {
+    let home = sessions.remote_home();
+    let local = Some(sessions.local_machine(meta_file));
+    let aliases = sessions.remote_aliases(known(&home)?);
     let canon_caller =
         caller_project.map(|p| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()));
     let machines = aliases
@@ -1171,16 +1192,34 @@ pub(crate) fn list_cached(sessions: &Sessions, caller_project: Option<&Path>) ->
             }
         })
         .collect();
-    let local_health = Some(health::collect_counts(
-        &sessions.remote_home(),
-        sessions.local_active_workers(),
-        sessions.worker_slots.live_count_now(Instant::now()) as u32,
-    ));
-    Ok(Reply::Machines {
+    Ok(CachedMachineList {
+        home,
         machines,
         local,
-        health: local_health,
+        active: sessions.local_active_workers(),
+        starting: sessions.worker_slots.live_count_now(Instant::now()) as u32,
     })
+}
+
+/// Complete a cached machine list off the `Sessions` registry lock by collecting local health.
+pub(crate) fn finish_list_cached(snap: CachedMachineList) -> Reply {
+    let local_health = Some(health::collect_counts(
+        &snap.home,
+        snap.active,
+        snap.starting,
+    ));
+    Reply::Machines {
+        machines: snap.machines,
+        local: snap.local,
+        health: local_health,
+    }
+}
+
+/// Direct `&Sessions` convenience wrapper used by in-process unit tests.
+pub(crate) fn list_cached(sessions: &Sessions, caller_project: Option<&Path>) -> Response {
+    let meta_file = meta::load_or_default(&sessions.remote_home());
+    let snap = list_cached_snapshot(sessions, &meta_file, caller_project)?;
+    Ok(finish_list_cached(snap))
 }
 /// Owner snapshots share a one-second refresh budget; changed stores or configured aliases refresh immediately.
 pub(crate) fn ensure_channels(
@@ -1268,13 +1307,7 @@ pub(crate) fn snapshot(
                         && !sessions.is_local(&row.id)
                         && ids.insert(row.id.clone())
                 })
-                .map(|row| {
-                    let mut row = row.clone();
-                    if let Some(home_proj) = home_project_for(&sessions, alias, &row.project) {
-                        row.project = home_proj;
-                    }
-                    row
-                }),
+                .cloned(),
         );
     }
     // The owner (the Mac: its window or its socket) reads the other machines' prompts in its projection too.

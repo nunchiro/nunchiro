@@ -6,8 +6,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Child, Stdio},
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 struct CoreProc {
@@ -68,20 +67,20 @@ impl CoreProc {
             .stdout(Stdio::null());
         let child = command.spawn().unwrap();
         self.core = Some(child);
-        let until = Instant::now() + Duration::from_secs(30);
-        while std::os::unix::net::UnixStream::connect(self.home.join("core.sock")).is_err() {
-            assert!(Instant::now() < until, "core did not bind socket");
-            thread::sleep(Duration::from_millis(20));
-        }
+        home::wait_for("core to bind socket", Duration::from_secs(30), || {
+            std::os::unix::net::UnixStream::connect(self.home.join("core.sock")).is_ok()
+        });
     }
 
     fn restart_core(&mut self) {
         let _ = self.call(None, json!({"op": "exit"}));
         if let Some(mut child) = self.core.take() {
-            let until = Instant::now() + Duration::from_secs(10);
-            while child.try_wait().unwrap().is_none() && Instant::now() < until {
-                thread::sleep(Duration::from_millis(20));
-            }
+            home::wait_until("core to exit", Duration::from_secs(10), || {
+                match child.try_wait().unwrap() {
+                    Some(_) => Ok(()),
+                    None => Err("still running"),
+                }
+            });
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -142,10 +141,6 @@ impl Drop for CoreProc {
     fn drop(&mut self) {
         let _ = self.cli(&["serve", "stop", "--yes"]);
         if let Some(mut child) = self.core.take() {
-            let until = Instant::now() + Duration::from_secs(5);
-            while child.try_wait().unwrap().is_none() && Instant::now() < until {
-                thread::sleep(Duration::from_millis(20));
-            }
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -284,20 +279,23 @@ fn follow_up_routes_by_session_id() {
     let id = session["id"].as_str().unwrap().to_string();
 
     // Wait for initial output, then read WITHOUT --machine.
-    let until = Instant::now() + Duration::from_secs(10);
-    loop {
-        let out = p.local.cli(&["agent", "read", &id]);
-        if out.status.success() && String::from_utf8_lossy(&out.stdout).contains("REMOTE_READY") {
-            break;
-        }
-        assert!(
-            Instant::now() < until,
-            "agent read without --machine failed: stdout={} stderr={}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        thread::sleep(Duration::from_millis(100));
-    }
+    home::wait_until(
+        "agent read without --machine to show REMOTE_READY",
+        Duration::from_secs(10),
+        || {
+            let out = p.local.cli(&["agent", "read", &id]);
+            if out.status.success() && String::from_utf8_lossy(&out.stdout).contains("REMOTE_READY")
+            {
+                Ok(())
+            } else {
+                Err(format!(
+                    "stdout={} stderr={}",
+                    String::from_utf8_lossy(&out.stdout),
+                    String::from_utf8_lossy(&out.stderr)
+                ))
+            }
+        },
+    );
 
     // Prompt/send WITHOUT --machine.
     let send_out = p.local.cli(&["agent", "send", &id, "PING_ROUTE"]);
@@ -550,8 +548,10 @@ fn folder_probe_never_maps_without_confirm() {
     drop(remote);
 }
 
+/// Pin the current reported remote path in `Session.project` and `Session.cwd` so existing web callers
+/// (`+` New Session and `tree.ts`) stay unbroken; Home-path remapping ships together with the web callers.
 #[test]
-fn remote_session_reports_home_project() {
+fn remote_session_keeps_remote_project() {
     let p = Pair::new("approval-required");
     let session = p.start_remote_shell("tree-seam-worker");
     let id = session["id"].as_str().unwrap().to_string();
@@ -567,12 +567,94 @@ fn remote_session_reports_home_project() {
     assert_eq!(row["machine"], "other");
     assert_eq!(
         row["project"].as_str().unwrap(),
-        p.local_project.to_str().unwrap(),
-        "Home snapshot must report the Home path key of Config.projects in Session.project"
+        p.remote_project.to_str().unwrap(),
+        "Home snapshot keeps the remote path in Session.project until web callers remap it"
     );
     assert_eq!(
         row["cwd"].as_str().unwrap(),
         p.remote_project.to_str().unwrap(),
-        "Home snapshot must keep the remote path in Session.cwd"
+        "Home snapshot keeps the remote path in Session.cwd"
     );
+}
+
+#[test]
+fn session_token_read_only_health_and_folder_probe() {
+    let p = Pair::new("approval-required");
+
+    // Start a local shell session that prints its NUNCHIRO_TOKEN to stdout so we can call the socket as a session caller.
+    let started = p
+        .local
+        .call(
+            None,
+            json!({
+                "op": "start",
+                "session": {
+                    "kind": "shell",
+                    "project": p.local_project,
+                    "label": "token-caller",
+                    "args": ["/bin/sh", "-c", "printf 'TOK=%s\\n' \"$NUNCHIRO_TOKEN\"; exec cat"]
+                }
+            }),
+        )
+        .unwrap();
+    let sid = started["session"]["id"].as_str().unwrap().to_string();
+    let session_token =
+        home::wait_until("local shell session token", Duration::from_secs(10), || {
+            let out = p.local.cli(&["agent", "read", &sid]);
+            let text = String::from_utf8_lossy(&out.stdout).into_owned();
+            text.lines()
+                .find_map(|l| l.trim().strip_prefix("TOK="))
+                .filter(|t| !t.is_empty())
+                .map(str::to_string)
+                .ok_or(text)
+        });
+
+    // Valid local session token passes `check_read_only_caller` for both Health and FolderProbe.
+    let health = p
+        .local
+        .call(Some(&session_token), json!({ "op": "health" }))
+        .unwrap();
+    assert_eq!(health["health"]["v"], 1, "{health}");
+
+    let probe = p
+        .local
+        .call(
+            Some(&session_token),
+            json!({
+                "op": "folder_probe",
+                "repos": ["github.com/example-org/nonexistent"],
+                "hints": []
+            }),
+        )
+        .unwrap();
+    assert!(probe["probe"]["matches"].is_object(), "{probe}");
+
+    // Bogus token is refused by `check_read_only_caller` on both ops.
+    for req in [
+        json!({ "op": "health" }),
+        json!({ "op": "folder_probe", "repos": [], "hints": [] }),
+    ] {
+        let err = p.local.call(Some("not-a-valid-token"), req).unwrap_err();
+        assert!(
+            err.contains("unauthorized"),
+            "expected unauthorized for bogus token, got: {err}"
+        );
+    }
+
+    // Read-scoped outside token is refused by `check_read_only_caller` -> `check_agent` -> `check_token`.
+    let created = p
+        .local
+        .call(None, json!({ "op": "token_create", "scope": "read" }))
+        .unwrap();
+    let read_secret = created["secret"].as_str().unwrap();
+    for req in [
+        json!({ "op": "health" }),
+        json!({ "op": "folder_probe", "repos": [], "hints": [] }),
+    ] {
+        let err = p.local.call(Some(read_secret), req).unwrap_err();
+        assert!(
+            err.contains("operation not granted"),
+            "expected read-token refusal, got: {err}"
+        );
+    }
 }

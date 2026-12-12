@@ -434,14 +434,35 @@ pub fn host_display_name() -> String {
     "unknown".into()
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn macos_machine_form(hw_model: Option<&str>, pmset_batt: Option<&str>) -> &'static str {
+    if pmset_batt.is_some_and(|out| out.contains("InternalBattery")) {
+        return "laptop";
+    }
+    match hw_model {
+        Some(m) if m.starts_with("MacBook") => "laptop",
+        Some(m) if m.starts_with("Mac") || m.starts_with("iMac") => "desktop",
+        _ => "unknown",
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn run_pmset(args: &[&str]) -> Option<String> {
+    let out = crate::process::command("/usr/bin/pmset")
+        .args(args)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
 pub fn machine_form() -> &'static str {
     #[cfg(target_os = "macos")]
     {
-        match sysctl_string(c"hw.model") {
-            Some(m) if m.starts_with("MacBook") => "laptop",
-            Some(m) if m.starts_with("Mac") || m.starts_with("iMac") => "desktop",
-            _ => "unknown",
-        }
+        let batt = run_pmset(&["-g", "batt"]);
+        macos_machine_form(sysctl_string(c"hw.model").as_deref(), batt.as_deref())
     }
     #[cfg(target_os = "linux")]
     {
@@ -489,57 +510,100 @@ pub fn canonical_arch() -> &'static str {
 pub struct PowerReading {
     pub source: String,
     pub pct: Option<u8>,
-    pub low_power: bool,
+    pub low_power: Option<bool>,
+}
+
+/// Detect machine form and battery reading together so `pmset` runs once per snapshot.
+pub fn machine_form_and_power() -> (&'static str, Option<PowerReading>) {
+    #[cfg(target_os = "macos")]
+    {
+        let hw_model = sysctl_string(c"hw.model");
+        let batt = run_pmset(&["-g", "batt"]);
+        let general = if batt
+            .as_deref()
+            .is_some_and(|out| out.contains("InternalBattery"))
+        {
+            run_pmset(&["-g"])
+        } else {
+            None
+        };
+        macos_form_and_power(hw_model.as_deref(), batt.as_deref(), general.as_deref())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let power = linux_power_reading();
+        let form = if power.is_some() { "laptop" } else { "server" };
+        (form, power)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        ("unknown", None)
+    }
 }
 
 /// Battery reading when the machine has a battery (`None` on desktops/servers with no battery).
 pub fn power_reading() -> Option<PowerReading> {
-    if machine_form() != "laptop" {
-        return None;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let out = crate::process::command("/usr/bin/pmset")
-            .args(["-g", "batt"])
-            .output()
-            .ok()?;
-        if !out.status.success() {
-            return None;
-        }
-        parse_pmset_batt(&String::from_utf8_lossy(&out.stdout))
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let dir = [
-            "/sys/class/power_supply/BAT0",
-            "/sys/class/power_supply/BAT1",
-        ]
-        .into_iter()
-        .map(Path::new)
-        .find(|p| p.exists())?;
-        let pct = std::fs::read_to_string(dir.join("capacity"))
-            .ok()
-            .and_then(|s| s.trim().parse::<u8>().ok());
-        let status = std::fs::read_to_string(dir.join("status")).unwrap_or_default();
-        let source = if status.trim().eq_ignore_ascii_case("Discharging") {
-            "battery"
-        } else {
-            "ac"
-        };
-        Some(PowerReading {
-            source: source.into(),
-            pct,
-            low_power: false,
-        })
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    {
-        None
-    }
+    machine_form_and_power().1
+}
+
+#[cfg(target_os = "linux")]
+fn linux_power_reading() -> Option<PowerReading> {
+    let dir = [
+        "/sys/class/power_supply/BAT0",
+        "/sys/class/power_supply/BAT1",
+    ]
+    .into_iter()
+    .map(Path::new)
+    .find(|p| p.exists())?;
+    let pct = std::fs::read_to_string(dir.join("capacity"))
+        .ok()
+        .and_then(|s| s.trim().parse::<u8>().ok());
+    let status = std::fs::read_to_string(dir.join("status")).unwrap_or_default();
+    let source = if status.trim().eq_ignore_ascii_case("Discharging") {
+        "battery"
+    } else {
+        "ac"
+    };
+    Some(PowerReading {
+        source: source.into(),
+        pct,
+        low_power: None,
+    })
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn parse_pmset_batt(output: &str) -> Option<PowerReading> {
+fn macos_form_and_power(
+    hw_model: Option<&str>,
+    pmset_batt: Option<&str>,
+    pmset_general: Option<&str>,
+) -> (&'static str, Option<PowerReading>) {
+    let form = macos_machine_form(hw_model, pmset_batt);
+    let power = if form == "laptop" {
+        pmset_batt
+            .and_then(|batt| parse_pmset_batt(batt, pmset_general.and_then(parse_pmset_low_power)))
+    } else {
+        None
+    };
+    (form, power)
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn parse_pmset_low_power(output: &str) -> Option<bool> {
+    for line in output.lines() {
+        let mut parts = line.split_whitespace();
+        if parts.next() == Some("lowpowermode") {
+            return match parts.next() {
+                Some("1") => Some(true),
+                Some("0") => Some(false),
+                _ => None,
+            };
+        }
+    }
+    None
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn parse_pmset_batt(output: &str, low_power: Option<bool>) -> Option<PowerReading> {
     let mut lines = output.lines();
     let header = lines.next()?;
     let batt_line = lines.find(|l| l.contains("InternalBattery"))?;
@@ -555,51 +619,10 @@ fn parse_pmset_batt(output: &str) -> Option<PowerReading> {
     Some(PowerReading {
         source: source.into(),
         pct,
-        low_power: false,
+        low_power,
     })
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn settled_matches_pressure_and_governor_rule() {
-        assert_eq!(settled(2, Some(45)), 1);
-        assert_eq!(settled(2, Some(WARNING_FREE)), 1);
-        assert_eq!(settled(2, Some(WARNING_FREE - 1)), 2);
-        assert_eq!(settled(2, None), 2);
-        assert_eq!(settled(4, Some(90)), 4);
-        assert_eq!(settled(1, Some(5)), 1);
-    }
-
-    #[test]
-    fn linux_psi_and_meminfo_parsers_handle_valid_and_missing_readings() {
-        let psi_ok = "some avg10=0.00 avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n";
-        assert_eq!(parse_linux_psi(psi_ok), Some(1));
-        let psi_warn = "some avg10=25.00 avg60=10.00 avg300=5.00 total=100\nfull avg10=1.00 avg60=0.00 avg300=0.00 total=0\n";
-        assert_eq!(parse_linux_psi(psi_warn), Some(2));
-        let psi_crit = "some avg10=50.00 avg60=30.00 avg300=10.00 total=100\nfull avg10=25.00 avg60=10.00 avg300=5.00 total=100\n";
-        assert_eq!(parse_linux_psi(psi_crit), Some(4));
-        assert_eq!(parse_linux_psi(""), None);
-
-        let mem = "MemTotal:       16000000 kB\nMemFree:         2000000 kB\nMemAvailable:    8000000 kB\n";
-        assert_eq!(parse_linux_meminfo_free_pct(mem), Some(50));
-        assert_eq!(parse_linux_meminfo_free_pct("bad"), None);
-    }
-
-    #[test]
-    fn pmset_parser_extracts_battery_and_ignores_desktops() {
-        let laptop = "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=123)\t64%; discharging; 3:12 remaining present: true\n";
-        assert_eq!(
-            parse_pmset_batt(laptop),
-            Some(PowerReading {
-                source: "battery".into(),
-                pct: Some(64),
-                low_power: false,
-            })
-        );
-        let desktop = "Now drawing from 'AC Power'\n";
-        assert_eq!(parse_pmset_batt(desktop), None);
-    }
-}
+#[path = "probe_tests.rs"]
+mod tests;

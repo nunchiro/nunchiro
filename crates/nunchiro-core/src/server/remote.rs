@@ -223,6 +223,18 @@ pub(crate) fn dispatch_pre_lock_machine<'a>(
                 health: crate::machines::health::collect_counts(home, active, starting),
             }))
         }
+        PreLockRoute::MachineList => {
+            let meta_file = crate::machines::meta::load_or_default(home);
+            let snap = lock().and_then(|s| {
+                let caller_project = if !owner {
+                    Some(crate::machines::check_machine_list_caller(&s, token)?)
+                } else {
+                    None
+                };
+                crate::machines::list_cached_snapshot(&s, &meta_file, caller_project.as_deref())
+            });
+            ControlFlow::Break(snap.map(crate::machines::finish_list_cached))
+        }
         PreLockRoute::FolderProbe { repos, hints } => {
             if !owner
                 && let Err(e) = lock().and_then(|s| {

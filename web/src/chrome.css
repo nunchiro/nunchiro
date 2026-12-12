@@ -19,7 +19,7 @@ a[href],
   user-select: text;
   cursor: text;
 }
-:where(.clist, .cin, .md, .term, .xterm, .dcode, .fview .fv-body, .fview .fv-code, .fview .fv-md, .fview .fv-text, .preview, .room-log, .room-chat, .deccard, .peek, pre, code) {
+:where(.clist, .cin, .md, .term, .xterm, .dcode, .fview .fv-body, .fview .fv-code, .fview .fv-md, .fview .fv-text, .preview, .room-log, .room-chat, .deccard, .peek, .tree .q, .banner, .vbanner, .sd-banner, .pj-banner, pre, code) {
   -webkit-user-select: text;
   user-select: text;
 }

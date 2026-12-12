@@ -256,7 +256,7 @@
   --fs-chat: var(--fs-145); /* derived: .cin font-size */
   --lh-chat: 1.65; /* derived: .cin line-height */
   --font-code: 'SF Mono', Menlo, 'D2Coding', monospace; /* derived: .md pre and .md code font-family */
-  --fs-code: 11.5px; /* derived: .md pre font-size; inline code is .5px larger */
+  --fs-code: 11.5px; /* derived: .md pre and .md code font-size */
   --font-composer: -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', sans-serif; /* derived: styles.css .cbox textarea */
   --fs-composer: var(--fs-145); /* derived: styles.css .cbox textarea font-size */
   --sp-2: 2px; /* derived: half of --sp-4 */

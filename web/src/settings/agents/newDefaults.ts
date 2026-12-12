@@ -3,7 +3,7 @@
 // ProjectDefaultsSettings.tsx (a global default, a project value over it; MIT License, Copyright (c) 2026 T3 Tools Inc.; idea only).
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { CoreClient } from '../../api';
-import { models, modelsRead, readCodexModels, subscribeModels, type Option } from '../../picker/catalog';
+import { models, modelsRead, readCodexModels, retainCodexWatch, subscribeModels, type Option } from '../../picker/catalog';
 import type { AgentKind } from '../../types';
 import { currentFeature, defineSetting } from '../useFeatureSetting';
 
@@ -17,7 +17,8 @@ export type Stored = { all: Defaults; projects: Record<string, Defaults> };
 
 /** One word of the agent's command line: a leading dash would read as a flag. */
 export const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9._:/[\]-]{0,127}$/;
-const EFFORT = /^(low|medium|high|xhigh|max|ultra)$/;
+// Matches agent_models.rs: Codex efforts are short lowercase ASCII words (e.g. low, xhigh, ultra, persistent).
+const EFFORT = /^[a-z]{1,16}$/;
 
 const text = (v: unknown, shape: RegExp) => (typeof v === 'string' && shape.test(v) ? v : undefined);
 const cleanModel = (v: unknown): ModelDefault => {
@@ -101,8 +102,15 @@ export function withoutDefaultModel({ all, projects }: Stored, kind: AgentCli, m
 /** The stored ids for a list outside Settings, read again when `again` changes. A window the core refuses (a browser tab) lists the built-ins. */
 export function useCustomModels(core: CoreClient, again?: unknown): CustomModels {
   const [value, setValue] = useState<CustomModels>({});
-  // Ticket 1100: every model list reads this hook, so Codex's own list is read here too and drawn again once it arrives.
-  useEffect(() => readCodexModels(core, !!again), [core, again]);
+  // Every model list reads this hook: refresh Codex's list on mount and whenever `again` becomes truthy,
+  // plus on throttled focus/visibility regain while mounted.
+  useEffect(() => {
+    readCodexModels(core, true);
+    return retainCodexWatch(core);
+  }, [core]);
+  useEffect(() => {
+    if (again) readCodexModels(core, true);
+  }, [core, again]);
   useSyncExternalStore(subscribeModels, modelsRead);
   useEffect(() => {
     let live = true;

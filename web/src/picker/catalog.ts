@@ -20,32 +20,116 @@ export const CLAUDE_MODELS: Option[] = [
   { value: 'sonnet', label: 'Sonnet' },
   { value: 'haiku', label: 'Haiku' },
 ];
+type CodexRow = { value: string; label: string; efforts: string[] };
 /** What the core served (`agent_models`); empty until it answers. Filled in place, so a reader that imported it sees the list. */
 export const CODEX_MODELS: (Option & { efforts: string[] })[] = [];
 
+const FOCUS_REFRESH_MS = 10_000;
 let codexFor: CoreClient | null = null;
+let codexInFlight: { core: CoreClient; done: Promise<void> } | null = null;
 let codexRead = 0;
 const codexSubs = new Set<() => void>();
-const isRow = (r: unknown): r is { value: string; label: string; efforts: string[] } => {
+const codexWatchers = new Map<CoreClient, { count: number; stop: () => void }>();
+
+const isRow = (r: unknown): r is CodexRow => {
   const o = (r ?? {}) as Record<string, unknown>;
   return typeof o.value === 'string' && typeof o.label === 'string' && Array.isArray(o.efforts) && o.efforts.every((e) => typeof e === 'string');
 };
-/** Reads Codex's list from `core`, once per core, or again with `again` (a menu opening: Codex may have fetched a new
- *  model since). A core that refuses (a browser tab without the op) leaves the list as it was. */
+const sameRows = (a: readonly (Option & { efforts: string[] })[], b: readonly CodexRow[]) =>
+  a.length === b.length &&
+  a.every(
+    (m, i) =>
+      m.value === b[i].value &&
+      m.label === b[i].label &&
+      m.efforts.length === b[i].efforts.length &&
+      m.efforts.every((e, j) => e === b[i].efforts[j]),
+  );
+
+/** Reads Codex's list from `core`, once per core, or again with `again` (a menu/page opening or update finishing: Codex
+ *  may have fetched a new model since). Concurrent calls for the same core coalesce onto one in-flight RPC. A core that
+ *  refuses (a browser tab without the op) leaves the list as it was. */
 export function readCodexModels(core: CoreClient, again = false) {
+  if (codexInFlight?.core === core) return;
   if (codexFor === core && !again) return;
   codexFor = core;
-  core.request({ op: 'agent_models' }).then(
+  const done = core.request({ op: 'agent_models' }).then(
     (r) => {
+      if (codexFor !== core) return;
       const rows = (r as { codex?: unknown }).codex;
       if (Array.isArray(rows)) setCodexModels(rows.filter(isRow));
     },
-    () => void (codexFor === core && (codexFor = null)),
+    () => {
+      if (codexFor === core) codexFor = null;
+    },
   );
+  const flight = { core, done };
+  codexInFlight = flight;
+  void done.finally(() => {
+    if (codexInFlight === flight) codexInFlight = null;
+  });
 }
-/** The served list, set; also the seam a test without a core uses. */
-export function setCodexModels(rows: { value: string; label: string; efforts: string[] }[]) {
-  CODEX_MODELS.splice(0, CODEX_MODELS.length, ...rows.map((m) => ({ value: m.value, label: m.label, efforts: m.efforts })));
+
+type EventTargetLike = {
+  addEventListener: (type: string, listener: () => void) => void;
+  removeEventListener: (type: string, listener: () => void) => void;
+};
+
+/** Refreshes Codex's list when the window regains focus or becomes visible, throttled and only while `core` is active. */
+export function watchCodexModels(
+  core: CoreClient,
+  opts?: {
+    minIntervalMs?: number;
+    now?: () => number;
+    win?: EventTargetLike;
+    doc?: EventTargetLike & { visibilityState: DocumentVisibilityState };
+  },
+): () => void {
+  const win = opts?.win ?? (typeof window !== 'undefined' ? window : undefined);
+  const doc = opts?.doc ?? (typeof document !== 'undefined' ? document : undefined);
+  if (!win || !doc) return () => {};
+  const minIntervalMs = opts?.minIntervalMs ?? FOCUS_REFRESH_MS;
+  const now = opts?.now ?? Date.now;
+  let lastAt = now();
+  const onActive = () => {
+    if (codexFor !== core || doc.visibilityState === 'hidden') return;
+    const t = now();
+    if (t - lastAt < minIntervalMs) return;
+    lastAt = t;
+    readCodexModels(core, true);
+  };
+  win.addEventListener('focus', onActive);
+  doc.addEventListener('visibilitychange', onActive);
+  return () => {
+    win.removeEventListener('focus', onActive);
+    doc.removeEventListener('visibilitychange', onActive);
+  };
+}
+
+/** Shared window focus/visibility watcher per core, ref-counted so many mounted hooks keep one listener pair. */
+export function retainCodexWatch(core: CoreClient): () => void {
+  const cur = codexWatchers.get(core);
+  if (cur) {
+    cur.count++;
+  } else {
+    codexWatchers.set(core, { count: 1, stop: watchCodexModels(core) });
+  }
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const entry = codexWatchers.get(core);
+    if (!entry) return;
+    if (--entry.count <= 0) {
+      codexWatchers.delete(core);
+      entry.stop();
+    }
+  };
+}
+
+/** The served list, set; also the seam a test without a core uses. No-op when the rows are unchanged. */
+export function setCodexModels(rows: CodexRow[]) {
+  if (sameRows(CODEX_MODELS, rows)) return;
+  CODEX_MODELS.splice(0, CODEX_MODELS.length, ...rows.map((m) => ({ value: m.value, label: m.label, efforts: [...m.efforts] })));
   codexRead++;
   codexSubs.forEach((f) => f());
 }

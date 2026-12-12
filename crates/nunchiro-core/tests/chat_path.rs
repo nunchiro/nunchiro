@@ -28,6 +28,7 @@ fn chat_codex_cannot_alias_another_rollout_through_a_symlink() {
             closed_by_command: false,
             state: SessionState::Running,
             agent_session_id: Some("conversation-1".into()),
+            prior_agent_session_ids: vec![],
             agent_version: None,
             untested: true,
             pid: Some(1),

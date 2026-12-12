@@ -481,7 +481,13 @@ fn extensions_list_hooks_are_the_claude_launch_hooks() {
     let Reply::Extensions { hooks, .. } = call(&core.home, Request::ExtensionsList).unwrap() else {
         panic!("wrong reply")
     };
-    assert_eq!(hooks.len(), 9);
+    assert_eq!(hooks.len(), 11);
+    for event in ["PreCompact", "PostCompact"] {
+        assert!(
+            hooks.iter().any(|h| h.event == event),
+            "ExtensionsList missing {event} hook"
+        );
+    }
     let shown: serde_json::Map<String, Value> = hooks
         .into_iter()
         .map(|h| {

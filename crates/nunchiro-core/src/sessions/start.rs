@@ -9,7 +9,7 @@ impl Sessions {
         let prior = start.resume.as_ref().and_then(|id| {
             self.entries.values().find(|e| {
                 e.meta.kind == start.kind
-                    && e.meta.agent_session_id.as_ref() == Some(id)
+                    && e.meta.owns_agent_session_id(id)
                     && Some(&e.meta.project) == project.as_ref()
             })
         });
@@ -17,7 +17,7 @@ impl Sessions {
         let conversation_running = start.resume.as_ref().is_some_and(|id| {
             self.entries.values().any(|e| {
                 e.meta.kind == start.kind
-                    && e.meta.agent_session_id.as_ref() == Some(id)
+                    && e.meta.owns_agent_session_id(id)
                     && Some(&e.meta.project) == project.as_ref()
                     && (e.meta.state == SessionState::Running
                         || e.pty.as_ref().is_some_and(Pty::agent_running))
@@ -42,7 +42,7 @@ impl Sessions {
                     .values()
                     .filter(|e| {
                         e.meta.kind == start.kind
-                            && e.meta.agent_session_id.as_ref() == Some(id)
+                            && e.meta.owns_agent_session_id(id)
                             && Some(&e.meta.project) == project.as_ref()
                     })
                     .map(|e| e.meta.id.clone())
@@ -161,9 +161,9 @@ impl Sessions {
                 // that ran on another account into the caller's. Only the owner continues a conversation elsewhere.
                 Some(_)
                     if start.resume.as_ref().is_some_and(|id| {
-                        self.entries.values().any(|e| {
-                            e.meta.agent_session_id.as_ref() == Some(id) && e.meta.account != own
-                        })
+                        self.entries
+                            .values()
+                            .any(|e| e.meta.owns_agent_session_id(id) && e.meta.account != own)
                     }) =>
                 {
                     return Err("a session can start sessions only on its own account".into());
@@ -208,9 +208,10 @@ impl Sessions {
     }
     fn check_side_resume(&self, start: &StartSession) -> Result<(), String> {
         if let Some(resume) = &start.resume
-            && self.entries.values().any(|entry| {
-                entry.meta.side_chat && entry.meta.agent_session_id.as_ref() == Some(resume)
-            })
+            && self
+                .entries
+                .values()
+                .any(|entry| entry.meta.side_chat && entry.meta.owns_agent_session_id(resume))
         {
             return Err("Side chat is temporary; open a new side chat".into());
         }
@@ -391,7 +392,7 @@ impl Sessions {
         if let Some(resume) = launch.start.resume.as_ref()
             && let Some(c) = self.closing.as_ref()
             && c.entry.meta.kind == launch.start.kind
-            && c.entry.meta.agent_session_id.as_ref() == Some(resume)
+            && c.entry.meta.owns_agent_session_id(resume)
             && c.entry.meta.project == launch.project
         {
             push_id(&c.entry.meta.id);

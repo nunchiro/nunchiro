@@ -1,0 +1,5 @@
+{
+  "too many prior Claude conversations on session": "agent: Claude SessionStart hook refusal when a session reaches the bounded prior conversation cap; never returned to the window",
+  "token conversation limit reached": "agent: Claude SessionStart hook refusal when token_conversations is full so a detached token origin is never lost; never returned to the window",
+  "too many prior conversations on resumed session": "guard: bounded prior-conversation carry-over cap when replacing prior rows on resume; a single resumed session stays within the cap"
+}

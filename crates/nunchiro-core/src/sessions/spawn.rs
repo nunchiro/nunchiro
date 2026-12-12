@@ -6,13 +6,44 @@ impl Sessions {
         self.entries
             .values()
             .filter(|entry| {
-                start.resume.is_some()
+                start
+                    .resume
+                    .as_deref()
+                    .is_some_and(|r| entry.meta.owns_agent_session_id(r))
                     && entry.meta.kind == start.kind
                     && entry.meta.project == project
-                    && entry.meta.agent_session_id == start.resume
             })
             .map(|entry| entry.meta.id.clone())
             .collect()
+    }
+    /// Resolves prior rows for a resume, ensures none are running, and collects carried-over prior conversation ids.
+    fn resume_lineage(
+        &self,
+        start: &StartSession,
+        project: &Path,
+        current: Option<&str>,
+    ) -> Result<(Vec<String>, Vec<String>), String> {
+        let prior_ids = self.prior_runs(start, project);
+        // V2-1a r3: or its agent may still run (a holder that stopped answering or died): never a second one.
+        if prior_ids.iter().any(|id| {
+            let entry = &self.entries[id];
+            entry.meta.state == SessionState::Running
+                || entry.pty.as_ref().is_some_and(Pty::agent_running)
+        }) {
+            return Err("conversation is already running".into());
+        }
+        let mut prior_agent_session_ids = Vec::new();
+        for old_id in &prior_ids {
+            for conv in self.entries[old_id].meta.agent_session_ids() {
+                if current != Some(conv) && !prior_agent_session_ids.iter().any(|p| p == conv) {
+                    prior_agent_session_ids.push(conv.to_string());
+                }
+            }
+        }
+        if prior_agent_session_ids.len() > store::MAX_PRIOR_AGENT_SESSION_IDS {
+            return Err("too many prior conversations on resumed session".into());
+        }
+        Ok((prior_ids, prior_agent_session_ids))
     }
     /// One writer per task across a resume (`Sessions::start`, before `spawn`). A resumed reviewer stays one: when every
     /// seat its earlier runs held was read-only, its read-only args come back first (the window's Resume and a restart
@@ -188,25 +219,8 @@ impl Sessions {
             return Err("invalid resume session id".into());
         }
         // v1b-07: found before the command is built, which needs the prior run's artifact folder.
-        let prior_ids: Vec<String> = self
-            .entries
-            .values()
-            .filter(|entry| {
-                start.resume.is_some()
-                    && entry.meta.kind == start.kind
-                    && entry.meta.project == project
-                    && entry.meta.agent_session_id == start.resume
-            })
-            .map(|entry| entry.meta.id.clone())
-            .collect();
-        // V2-1a r3: or its agent may still run (a holder that stopped answering or died): never a second one.
-        if prior_ids.iter().any(|id| {
-            let entry = &self.entries[id];
-            entry.meta.state == SessionState::Running
-                || entry.pty.as_ref().is_some_and(Pty::agent_running)
-        }) {
-            return Err("conversation is already running".into());
-        }
+        let (prior_ids, prior_agent_session_ids) =
+            self.resume_lineage(start, project, agent_session_id.as_deref())?;
         // v1b-07: the artifact folder; a resumed conversation keeps the one of the run it continues.
         let artifacts = (start.kind != AgentKind::Shell)
             .then(|| -> Result<(Option<String>, PathBuf), String> {
@@ -421,7 +435,10 @@ impl Sessions {
             .map(|e| &e.meta)
             .chain(self.closing.as_ref().map(|c| &c.entry.meta))
             .filter(|m| {
-                start.resume.is_some() && m.kind == start.kind && m.agent_session_id == start.resume
+                start
+                    .resume
+                    .as_deref()
+                    .is_some_and(|r| m.kind == start.kind && m.owns_agent_session_id(r))
             })
             .find_map(|m| self.token_origin(m))
             .or_else(|| {
@@ -665,6 +682,7 @@ impl Sessions {
             }),
             state: SessionState::Running,
             agent_session_id,
+            prior_agent_session_ids,
             agent_version: version,
             untested: !tested,
             pid: Some(pty.pid()),
@@ -1157,6 +1175,8 @@ const HOOK_EVENTS: &[&str] = &[
     "Stop",
     "SubagentStart",
     "SubagentStop",
+    "PreCompact",
+    "PostCompact",
 ];
 /// Ticket 455: Nunchiro's own hooks as a launch passes them; the extensions list shows these same lines.
 pub(crate) fn nunchiro_hooks() -> Result<Vec<crate::extensions::HookLine>, String> {

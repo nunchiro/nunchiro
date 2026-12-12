@@ -41,6 +41,8 @@ pub struct TokenConversation {
 /// Ticket 752: the most `TokenConversation`s kept. When they would not fit, token rows are no longer dropped, so an
 /// origin is never lost (`Sessions::drop_closed`).
 pub const TOKEN_CONVERSATIONS: usize = 4096;
+/// Bounded per-session cap on prior conversation ids detached via `/clear` or `/compact` adoption.
+pub const MAX_PRIOR_AGENT_SESSION_IDS: usize = 64;
 /// V2-1a: what a live session keeps beside its row (store version 2), never sent to a window.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Live {
@@ -146,23 +148,34 @@ pub fn load_all(home: &Path) -> Result<LoadedAll, String> {
             let mut found = aside.token_conversations;
             let mut partial = false;
             for row in &aside.sessions {
-                let (Some(origin), Some(conversation)) = (
-                    row.get("token_origin").filter(|o| !o.is_null()),
-                    row.get("agent_session_id").filter(|c| !c.is_null()),
-                ) else {
+                let Some(origin) = row.get("token_origin").filter(|o| !o.is_null()) else {
                     continue;
                 };
-                let record = (|| -> Option<TokenConversation> {
-                    Some(TokenConversation {
-                        kind: serde_json::from_value(row.get("kind").cloned().unwrap_or_default())
+                let mut convs = Vec::new();
+                if let Some(c) = row.get("agent_session_id").filter(|c| !c.is_null()) {
+                    convs.push(c);
+                }
+                if let Some(priors) = row
+                    .get("prior_agent_session_ids")
+                    .and_then(|v| v.as_array())
+                {
+                    convs.extend(priors.iter().filter(|c| !c.is_null()));
+                }
+                for conversation in convs {
+                    let record = (|| -> Option<TokenConversation> {
+                        Some(TokenConversation {
+                            kind: serde_json::from_value(
+                                row.get("kind").cloned().unwrap_or_default(),
+                            )
                             .ok()?,
-                        conversation: serde_json::from_value(conversation.clone()).ok()?,
-                        origin: serde_json::from_value(origin.clone()).ok()?,
-                    })
-                })();
-                match record.filter(valid_record) {
-                    Some(record) => found.push(record),
-                    None => partial = true,
+                            conversation: serde_json::from_value(conversation.clone()).ok()?,
+                            origin: serde_json::from_value(origin.clone()).ok()?,
+                        })
+                    })();
+                    match record.filter(valid_record) {
+                        Some(record) => found.push(record),
+                        None => partial = true,
+                    }
                 }
             }
             Ok((found, partial))
@@ -209,6 +222,11 @@ fn valid_record(t: &TokenConversation) -> bool {
         && t.origin
             .strip_prefix(crate::tokens::CALLER)
             .is_some_and(|id| !id.is_empty())
+}
+fn valid_session_ids(s: &Session) -> bool {
+    s.agent_session_id.as_deref().is_none_or(valid_id)
+        && s.prior_agent_session_ids.len() <= MAX_PRIOR_AGENT_SESSION_IDS
+        && s.prior_agent_session_ids.iter().all(|id| valid_id(id))
 }
 /// The sessions and, from a version 2 file, the live records; a version 1 file has none (and is copied once to
 /// `sessions.json.v1` before this core writes version 2).
@@ -272,7 +290,7 @@ fn load_main(home: &Path) -> Result<Loaded, String> {
             || !ids.insert(s.id.clone())
             || !s.project.is_absolute()
             || !s.cwd.is_absolute()
-            || s.agent_session_id.as_ref().is_some_and(|id| !valid_id(id))
+            || !valid_session_ids(s)
             // v1b-11: the start commit reaches `git` as a revision; only a full object name is accepted.
             || matches!(&s.start_commit, Some(crate::diff::Base::Commit { sha }) if !crate::diff::valid_sha(sha))
             // v1b-07: the artifact folder id becomes a path and an `--add-dir`; only an id is accepted.

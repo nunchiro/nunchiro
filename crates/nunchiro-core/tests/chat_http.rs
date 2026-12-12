@@ -553,6 +553,7 @@ fn chat_recovery_keeps_distinct_journal_stop_texts_without_turn_ids() {
             closed_by_command: false,
             state: SessionState::Resumable,
             agent_session_id: Some("recovery-conversation".into()),
+            prior_agent_session_ids: vec![],
             agent_version: Some("future".into()),
             untested: true,
             pid: None,

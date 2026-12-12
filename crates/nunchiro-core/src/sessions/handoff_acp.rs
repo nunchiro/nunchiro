@@ -219,81 +219,7 @@ impl Sessions {
             .unwrap_or_else(|| project.clone());
         let id = store::new_id()?;
         self.queue.register(&id, start.kind, queue::now_ms())?;
-        let meta = Session {
-            side_chat: start.args.iter().any(|arg| arg == SIDE_CHAT_ARG),
-            stopped_sends: Vec::new(),
-            codex_home: None,
-            send_waits: Default::default(),
-            side_parent: side_parent(start),
-            side_split: side_split(start),
-            machine: None,
-            id: id.clone(),
-            kind: start.kind,
-            cwd,
-            project,
-            label: start.label.clone(),
-            auto_label: false,
-            closed_by_command: false,
-            state: SessionState::Failed,
-            agent_session_id: None,
-            agent_version: None,
-            untested: false,
-            pid: None,
-            completion_seq: 0,
-            attention: Box::default(),
-            pending: vec![],
-            send_log: Default::default(),
-            send_queue: vec![],
-            model: start.model.clone(),
-            effort: start.effort.clone(),
-            start_commit: None,
-            artifacts: None,
-            blocked: None,
-            holder_status: None,
-            config_dir: None,
-            account: None,
-            conversation: None,
-            problem: Some(problem),
-            without_hooks: false,
-            no_history: false,
-            account_tab: false,
-            home_lock: false, // a failed start runs nothing
-            reach: None,
-            browser_epoch: None,
-            no_mcp: false,
-            strict_mcp: false,
-            read_only: false, // a failed start runs nothing
-            home_mode: None,
-            start_receipt: None,
-            remote_worker: false,
-            permission_mode: None, // CHAT-PERMCHIP
-            starting: false,
-            start_held: false,
-            at_box: false,
-            draft_home: None,
-            take_back: false,
-            turnover: None,
-            design_first: false,
-            ran_mode: None,
-            mode_state: None, // CHAT-MODELIST
-            parent: None,     // V2.5-30
-            teammate: None,
-            resumed_from: vec![],
-            owned_from: vec![],
-            folders: vec![],
-            level: None,
-            schedule: None,
-            token_origin: None, // ticket 573: an ACP agent or a failed start; `spawn_acp` refuses a token's
-            closed_at: None,
-            ended_at: None,
-            started_at: Some(queue::now_ms()),
-            agent_ended: false, // ticket 286
-            limit: None,        // ticket 372: set per snapshot
-            folder_gone: false, // look 1117 v13: set per snapshot
-            ended_ask: None,    // look 1117 v10 N10-S3-3: set per snapshot
-            modes: None,
-            acp_agent, // V2-4b: the sheet and the install page need the name
-        };
+        let meta = failed_session_meta(id.clone(), start, project, cwd, acp_agent, problem);
         let read_only = crate::caps::launched_read_only(start.kind, &start.args);
         self.entries.insert(
             id.clone(),
@@ -478,6 +404,7 @@ impl Sessions {
             closed_by_command: false,
             state: SessionState::Running,
             agent_session_id: None,
+            prior_agent_session_ids: vec![],
             agent_version: None,
             untested: false,
             pid: Some(acp.pid()),
@@ -528,8 +455,7 @@ impl Sessions {
             folders: launch
                 .daily_sandbox
                 .as_ref()
-                .map(|s| s.granted_folders.clone())
-                .unwrap_or_default(),
+                .map_or_else(Vec::new, |s| s.granted_folders.clone()),
             level: None,
             schedule: None,
             token_origin: None, // ticket 573: an ACP agent or a failed start; `spawn_acp` refuses a token's
@@ -673,6 +599,92 @@ impl Sessions {
                 crate::sandbox::daily::profile_path(&self.home, &launch.id),
             )
         })
+    }
+}
+
+fn failed_session_meta(
+    id: String,
+    start: &StartSession,
+    project: PathBuf,
+    cwd: PathBuf,
+    acp_agent: Option<String>,
+    problem: crate::problems::Problem,
+) -> Session {
+    Session {
+        side_chat: start.args.iter().any(|arg| arg == SIDE_CHAT_ARG),
+        stopped_sends: Vec::new(),
+        codex_home: None,
+        send_waits: Default::default(),
+        side_parent: side_parent(start),
+        side_split: side_split(start),
+        machine: None,
+        id,
+        kind: start.kind,
+        cwd,
+        project,
+        label: start.label.clone(),
+        auto_label: false,
+        closed_by_command: false,
+        state: SessionState::Failed,
+        agent_session_id: None,
+        prior_agent_session_ids: vec![],
+        agent_version: None,
+        untested: false,
+        pid: None,
+        completion_seq: 0,
+        attention: Box::default(),
+        pending: vec![],
+        send_log: Default::default(),
+        send_queue: vec![],
+        model: start.model.clone(),
+        effort: start.effort.clone(),
+        start_commit: None,
+        artifacts: None,
+        blocked: None,
+        holder_status: None,
+        config_dir: None,
+        account: None,
+        conversation: None,
+        problem: Some(problem),
+        without_hooks: false,
+        no_history: false,
+        account_tab: false,
+        home_lock: false, // a failed start runs nothing
+        reach: None,
+        browser_epoch: None,
+        no_mcp: false,
+        strict_mcp: false,
+        read_only: false, // a failed start runs nothing
+        home_mode: None,
+        start_receipt: None,
+        remote_worker: false,
+        permission_mode: None, // CHAT-PERMCHIP
+        starting: false,
+        start_held: false,
+        at_box: false,
+        draft_home: None,
+        take_back: false,
+        turnover: None,
+        design_first: false,
+        ran_mode: None,
+        mode_state: None, // CHAT-MODELIST
+        parent: None,     // V2.5-30
+        teammate: None,
+        resumed_from: vec![],
+        owned_from: vec![],
+        folders: vec![],
+        level: None,
+        schedule: None,
+        token_origin: None, // ticket 573: an ACP agent or a failed start; `spawn_acp` refuses a token's
+        closed_at: None,
+        ended_at: None,
+        started_at: Some(queue::now_ms()),
+        agent_ended: false, // ticket 286
+        limit: None,        // ticket 372: set per snapshot
+        folder_gone: false, // look 1117 v13: set per snapshot
+        ended_ask: None,    // look 1117 v10 N10-S3-3: set per snapshot
+        modes: None,
+        acp_agent, // V2-4b: the sheet and the install page need the name
     }
 }
 

@@ -514,7 +514,7 @@ pub fn seat_up(
     }
     let seated = folder.is_some();
     let receipt = receipt.or_else(|| crate::store::new_id().ok().map(|id| format!("staff-{id}")));
-    let Reply::Started { session } = call(Request::Start {
+    let Reply::Started { session, .. } = call(Request::Start {
         session,
         folder,
         env: Default::default(),

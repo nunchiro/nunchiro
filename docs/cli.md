@@ -314,7 +314,7 @@ transcript of the turn, as it does for Home folders. The version is recorded in 
 agent) and not checked again, also after a restart or when two installs alternate. `nunchiro account version-check off` turns this turn off; the seats then wait
 for your own session's first message. A test core (`NUNCHIRO_KEYCHAIN` set, or a home in the temp folder) never runs it.
 
-### `nunchiro agent start <name> --kind claude|codex|shell --project <dir> [--worktree] [--machine <m>|local] [--needs <x,y>] [--item <id>|new:"<outcome>"] [--read-only] [--preset <name>] [--follows <session>] [--keep-open] [--prompt "<text>"] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]`
+### `nunchiro agent start <name> --kind claude|codex|shell --project <dir> [--worktree] [--machine <m>|auto|local] [--needs <x,y>] [--item <id>|new:"<outcome>"] [--read-only] [--preset <name>] [--follows <session>] [--keep-open] [--prompt "<text>"] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]`
 While macOS reports memory pressure (warning or critical), a new agent session is not started and the command says so
 in one sentence that names memory (one reading at the start; running sessions, resumed conversations, model switches
 and sessions a core brings back are never held; a reading that fails allows the start; a warning while at least 25 % of memory is free reads as normal, since macOS keeps warning set long after memory is free again). `--anyway` starts it all the
@@ -1802,6 +1802,9 @@ the remote machine untouched.
 
 ### `nunchiro machines propose <m> [--max-workers N|auto] [--heavy N|auto] [--placement ...] [--pacing ...] [--label +x|-x] [--role-note <text>] --reason <text>`
 Session-only command that raises one `Needs you` approval card for the owner and writes nothing until approved.
+
+### `nunchiro place explain --project <dir> [--machine <m>|auto|local] [--needs <x,y>] [--mode manual|accept-edits|auto|full-access] [--class <class>] [--continues <id>] [--json]`
+Read-only dry run of `place()` for the owner or a local session caller. Starts nothing; prints the chosen machine and rule (or typed refusal) together with every machine candidate and its closed reason codes.
 
 ### `nunchiro projects folders [<project>] [--find] [--set <m>=<path>] [--remove <m>] [--json]`
 Lists mapped project folders on linked machines (unmapped folders show as `unchecked` without `--find`). With `--find`, runs read-only, bounded remote discovery (`FolderProbe`,

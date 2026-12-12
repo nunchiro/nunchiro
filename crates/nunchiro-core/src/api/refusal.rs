@@ -12,16 +12,24 @@ pub enum RefusalCode {
     ApprovalRequired,
     CapacityFull,
     ReadOnlyLink,
+    LocalOnly,
+    NoReadyMachine,
+    NeedsUnmet,
+    StartOutcomeUnknown,
 }
 
 impl RefusalCode {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 10] = [
         Self::Offline,
         Self::UnsupportedVersion,
         Self::ProjectNotAllowed,
         Self::ApprovalRequired,
         Self::CapacityFull,
         Self::ReadOnlyLink,
+        Self::LocalOnly,
+        Self::NoReadyMachine,
+        Self::NeedsUnmet,
+        Self::StartOutcomeUnknown,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -32,6 +40,10 @@ impl RefusalCode {
             Self::ApprovalRequired => "approval_required",
             Self::CapacityFull => "capacity_full",
             Self::ReadOnlyLink => "read_only_link",
+            Self::LocalOnly => "local_only",
+            Self::NoReadyMachine => "no_ready_machine",
+            Self::NeedsUnmet => "needs_unmet",
+            Self::StartOutcomeUnknown => "start_outcome_unknown",
         }
     }
 
@@ -88,7 +100,14 @@ pub fn classify_remote_error(alias: &str, err: &str) -> String {
     }
     // Only clear pre-send/connect failures become `offline:`. A post-send timeout stays untyped
     // (uncertain) so a Lead never treats a slow worktree start as "nothing started" and spawns a duplicate.
-    if lower.contains("connection refused")
+    if is_pre_connect_offline(&lower) {
+        return RefusalCode::Offline.format(err);
+    }
+    err.to_string()
+}
+
+fn is_pre_connect_offline(lower: &str) -> bool {
+    lower.contains("connection refused")
         || lower.contains("could not resolve")
         || lower.contains("unreachable")
         || lower.contains("channel is down")
@@ -98,10 +117,44 @@ pub fn classify_remote_error(alias: &str, err: &str) -> String {
         || lower.contains("closed before")
         || lower.contains("failed to connect")
         || lower.contains("no route to host")
-    {
-        return RefusalCode::Offline.format(err);
+        || lower.contains("permission denied")
+}
+
+/// Classify a transport/wire error for a dispatched remote `Start` / `StartAnyway`.
+/// Clear pre-connect failures become `offline:`; a lost or ambiguous post-dispatch reply
+/// (transport timeout, truncated/invalid reply, reset/EOF, or untyped SSH exit) becomes
+/// `start_outcome_unknown:` so balanced placement NEVER retries another machine.
+/// Explicit remote application errors (such as `worktree start failed`) remain untouched.
+pub fn classify_remote_start_error(alias: &str, err: &str) -> String {
+    let classified = classify_remote_error(alias, err);
+    if RefusalCode::parse(&classified).is_some() {
+        return classified;
     }
-    err.to_string()
+    let lower = classified.to_ascii_lowercase();
+    let transport_loss = lower
+        .starts_with(&format!("machine {}: ssh ", alias.to_ascii_lowercase()))
+        || lower.contains("invalid or oversized remote reply")
+        || lower.contains("timed out")
+        || lower.contains("connection reset")
+        || lower.contains("broken pipe")
+        || lower.contains("unexpected eof")
+        || lower.contains("channel closed")
+        || lower.contains("closed while waiting");
+    if transport_loss && !lower.contains("worktree start failed") {
+        return RefusalCode::StartOutcomeUnknown.format(&classified);
+    }
+    classified
+}
+
+/// True ONLY for definite pre-side-effect refusals (`capacity_full`, `offline`) after which a
+/// balanced start may safely try the next eligible candidate. Lost/ambiguous replies
+/// (`start_outcome_unknown`) and post-side-effect failures (`worktree start failed`) ALWAYS
+/// return `false`.
+pub fn is_definite_pre_side_effect_refusal(err: &str) -> bool {
+    matches!(
+        RefusalCode::parse(err),
+        Some(RefusalCode::CapacityFull | RefusalCode::Offline)
+    )
 }
 
 #[cfg(test)]

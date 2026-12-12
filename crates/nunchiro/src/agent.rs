@@ -854,47 +854,20 @@ fn inject_start_flags(
     Some(start.project.clone())
 }
 
-fn rewrite_remote_project(home: &Path, alias: &str, req: &mut Request) {
-    let start = match req {
-        Request::Start { session, .. } => session,
-        Request::StartAnyway { start } => match start.as_mut() {
-            Request::Start { session, .. } => session,
-            _ => return,
-        },
-        _ => return,
-    };
-    let Ok(Reply::Machines { machines, .. }) = super::call_local(home, Request::MachineList) else {
-        return;
-    };
-    let Some(m) = machines.iter().find(|m| m.machine == alias) else {
-        return;
-    };
-    let canon = std::fs::canonicalize(&start.project).unwrap_or_else(|_| start.project.clone());
-    if let Some(mapped) = m
-        .projects
-        .get(&canon)
-        .or_else(|| m.projects.get(&start.project))
-    {
-        start.project = mapped.clone();
-    }
-}
-
 fn start_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
     let mut m2 = parse_start_m2(tail)?;
-    if !m2.needs.is_empty() {
-        return Err("not available yet".into());
-    }
+    let clean_needs = nunchiro_core::machines::policy::validate_needs(&m2.needs)?;
     let target_machine = m2
         .machine
         .clone()
         .or_else(|| std::env::var("NUNCHIRO_MACHINE").ok());
-    if let Some(ref m) = target_machine {
-        if m.eq_ignore_ascii_case("auto") {
-            return Err("not available yet".into());
-        }
-        if !m.eq_ignore_ascii_case("local") && !m.eq_ignore_ascii_case("this-mac") {
-            nunchiro_core::machines::valid_alias(m)?;
-        }
+    if let Some(ref m) = target_machine
+        && !m.eq_ignore_ascii_case("auto")
+        && !m.eq_ignore_ascii_case("local")
+        && !m.eq_ignore_ascii_case("this")
+        && !m.eq_ignore_ascii_case("this-mac")
+    {
+        nunchiro_core::machines::valid_alias(m)?;
     }
     let mut args = vec![
         "session".into(),
@@ -921,26 +894,20 @@ fn start_agent(home: &Path, name: &str, tail: &[&str]) -> Result<(), String> {
     let mut req = super::parse(&args)?;
     let home_project = inject_start_flags(&mut req, m2.read_only, m2.keep_open);
     let item_id = resolve_start_item(home, m2.item.as_deref(), home_project.clone(), &receipt)?;
-    let start_req = match target_machine {
-        Some(alias)
-            if alias.eq_ignore_ascii_case("local") || alias.eq_ignore_ascii_case("this-mac") =>
-        {
-            Request::Remote {
-                machine: alias,
-                request: Box::new(req),
-            }
+    let start_req = if target_machine.is_some()
+        || !clean_needs.is_empty()
+        || std::env::var_os("NUNCHIRO_TOKEN").is_none()
+    {
+        Request::PlaceStart {
+            machine: target_machine,
+            needs: clean_needs,
+            start: Box::new(req),
         }
-        Some(alias) => {
-            rewrite_remote_project(home, &alias, &mut req);
-            Request::Remote {
-                machine: alias,
-                request: Box::new(req),
-            }
-        }
-        None => req,
+    } else {
+        req
     };
     let reply = super::call_local(home, start_req)?;
-    if let Reply::Started { ref session } = reply {
+    if let Reply::Started { ref session, .. } = reply {
         if let Some(ref tid) = item_id {
             link_started_seat(home, tid, home_project.as_deref(), session, &m2).map_err(|e| {
                 format!(

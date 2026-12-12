@@ -91,6 +91,8 @@ fn never(request: &Request) -> bool {
             | Request::OutboxSpend { .. }
             | Request::AgentFailover { .. } // ORCH-2 K2/K3: outside tokens never invoke agent failover
             | Request::MachinePolicy { .. } // MACH-POL-01: machine policy/links/proposals never take an outside token
+            | Request::PlaceExplain { .. } // MACH-LB-01: fleet placement topology never takes an outside token
+            | Request::PlaceStart { .. } // MACH-LB-01: remote/balanced placement never takes an outside token
             | Request::Links // window-only fleet topology; outside tokens never enumerate machine links
     )
 }

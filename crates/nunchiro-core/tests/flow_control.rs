@@ -86,7 +86,7 @@ impl Core {
         id
     }
     fn start(&self, sh: &str) -> String {
-        let Reply::Started { session } = call(
+        let Reply::Started { session, .. } = call(
             &self.home,
             Request::Start {
                 receipt: None,

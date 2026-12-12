@@ -235,11 +235,8 @@ impl Sessions {
             | Request::SkillUndo { .. } => Err("operation not granted".into()),
             // Needs 225 & managed skills: remote sessions never propose skills or use Codex resets; resets are own-account only.
             Request::SkillPropose { .. } | Request::CodexResetUse { .. }
-                if matches!(request, Request::CodexResetUse { account: Some(_), .. })
-                    || self.grants.remote.contains(&caller.id) =>
-            {
-                Err("operation not granted".into())
-            }
+                if matches!(request, Request::CodexResetUse { account: Some(_), .. }) || self.grants.remote.contains(&caller.id) => Err("operation not granted".into()),
+            Request::PlaceStart { start, .. } => self.check_place_start_agent(caller, start),
             Request::Hook { .. }
             | Request::WindowAuth
             | Request::Remote { .. }
@@ -284,6 +281,16 @@ impl Sessions {
                 Err("a session closes only itself and the sessions it started".into())
             }
             _ => self.check_schedule_agent(caller, request),
+        }
+    }
+    fn check_place_start_agent(
+        &self,
+        caller: &crate::grants::Caller,
+        start: &Request,
+    ) -> Result<(), String> {
+        match start {
+            Request::Start { .. } => self.check_agent(caller, start),
+            _ => Err("operation not granted".into()),
         }
     }
     /// Ticket 1002 lane 1: the session runs with the Home seat lock.
@@ -357,6 +364,9 @@ impl Sessions {
                     .is_some_and(|e| e.meta.home_lock && self.started_by(&e.meta, &caller.id))
         };
         match request {
+            Request::Remote { .. } | Request::PlaceStart { .. } => {
+                check_locked_remote(request, &op, refused)
+            }
             _ if !OPS.contains(&op.as_str()) => refused(),
             Request::Routine { action } if action.is_mutation() => refused(),
             // A child is a Claude start in the Home folder itself (Fable review R1a, final S6: not a subfolder, whose
@@ -1185,4 +1195,31 @@ fn token_matches(entry: &Entry, token: &str) -> bool {
             .token
             .as_ref()
             .is_some_and(|t| crate::server::token_equal(token.as_bytes(), t.as_bytes()))
+}
+
+fn check_locked_remote(
+    request: &Request,
+    op: &str,
+    refused: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    match request {
+        Request::Remote { .. } => Err(crate::machines::place::local_only_refusal(
+            crate::machines::place::SeatClass::ChiefOfStaff,
+        )),
+        Request::PlaceStart {
+            machine: Some(m), ..
+        } if !m.eq_ignore_ascii_case("local")
+            && !m.eq_ignore_ascii_case("this")
+            && !m.eq_ignore_ascii_case("this-mac")
+            && !m.eq_ignore_ascii_case("auto") =>
+        {
+            Err(crate::machines::place::local_only_refusal(
+                crate::machines::place::SeatClass::ChiefOfStaff,
+            ))
+        }
+        _ => {
+            let _ = op;
+            refused()
+        }
+    }
 }

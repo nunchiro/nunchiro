@@ -82,7 +82,7 @@ fn footprint_kib(pid: u32) -> u64 {
 fn turns_after_a_full_replay_ring_leave_no_memory_behind() {
     let home = home::short("turnmem");
     let serve = home::spawn_serve(&home, &[]);
-    let Reply::Started { session } = call(
+    let Reply::Started { session, .. } = call(
         &home,
         Request::Start {
             receipt: None,

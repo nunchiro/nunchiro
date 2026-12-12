@@ -76,7 +76,7 @@ impl Core {
         args: &[&str],
     ) -> Session {
         match self.try_start(kind, model, effort, args) {
-            Ok(Reply::Started { session }) => session,
+            Ok(Reply::Started { session, .. }) => session,
             other => panic!("start failed: {other:?}"),
         }
     }
@@ -512,7 +512,7 @@ fn picker_codex_switch_with_a_tampered_command_leaves_the_agent_running() {
 fn picker_codex_restarts_into_the_same_conversation() {
     let core = Core::new();
     let old = codex(&core);
-    let Reply::Started { session } = core
+    let Reply::Started { session, .. } = core
         .switch(&old.id, Some("gpt-5.6-luna"), Some("low"))
         .unwrap()
     else {
@@ -718,7 +718,7 @@ fn picker_codex_restart_keeps_args_and_worktree() {
     };
     git(&["init", "-q"]);
     git(&["commit", "-q", "--allow-empty", "-m", "base"]);
-    let Reply::Started { session: old } = core
+    let Reply::Started { session: old, .. } = core
         .request(Request::Start {
             receipt: None,
             env: Default::default(),
@@ -748,7 +748,7 @@ fn picker_codex_restart_keeps_args_and_worktree() {
     core.wait("the Codex conversation id", || {
         core.session(&old.id).unwrap().agent_session_id.is_some()
     });
-    let Reply::Started { session } = core.switch(&old.id, Some("gpt-5.6-luna"), None).unwrap()
+    let Reply::Started { session, .. } = core.switch(&old.id, Some("gpt-5.6-luna"), None).unwrap()
     else {
         panic!()
     };
@@ -825,7 +825,7 @@ fn picker_launch_refuses_flag_shaped_or_unlisted_models() {
 }
 
 fn codex_with_args(core: &Core, args: &[&str]) -> Session {
-    let Reply::Started { session } = core
+    let Reply::Started { session, .. } = core
         .request(Request::Start {
             receipt: None,
             env: Default::default(),
@@ -895,7 +895,8 @@ fn picker_codex_carries_only_listed_launch_args() {
     }
     let core = Core::new();
     let s = codex_with_args(&core, &["-s", "read-only", "--search", "-a", "on-request"]);
-    let Reply::Started { session } = core.switch(&s.id, Some("gpt-5.6-luna"), None).unwrap() else {
+    let Reply::Started { session, .. } = core.switch(&s.id, Some("gpt-5.6-luna"), None).unwrap()
+    else {
         panic!()
     };
     let args = args_of(session.pid.unwrap(), "on-request");
@@ -914,7 +915,7 @@ fn picker_codex_refuses_when_launch_args_are_unknown() {
     })
     .unwrap();
     // A resume (the window's resume offer) does not know what the conversation was first launched with.
-    let Reply::Started { session } = core
+    let Reply::Started { session, .. } = core
         .request(Request::Start {
             receipt: None,
             env: Default::default(),
@@ -956,7 +957,7 @@ fn picker_codex_restored_from_disk_has_unknown_launch_args() {
     let restored = second.session(&s.id).unwrap();
     assert_eq!(restored.state, SessionState::Resumable);
     // Resumed from the window's offer, the conversation's first launch args (`-s read-only`) are gone.
-    let Reply::Started { session } = second
+    let Reply::Started { session, .. } = second
         .request(Request::Start {
             receipt: None,
             env: Default::default(),
@@ -1051,7 +1052,7 @@ fn picker_fast_pause_and_refusal_follow_claudes_footer() {
         &["--fixture-footer"],
     );
     core.prompt(&s.id);
-    let Reply::Started { session } = toggle(&core, &s.id, Some(true), None).unwrap() else {
+    let Reply::Started { session, .. } = toggle(&core, &s.id, Some(true), None).unwrap() else {
         panic!()
     };
     let modes = || {
@@ -1106,7 +1107,8 @@ fn picker_fast_pause_and_refusal_follow_claudes_footer() {
     );
     // On again by a restart: Claude is asked again, so its last sentence goes.
     fs::remove_file(core.home.join(format!("fast-{}", session.id))).unwrap();
-    let Reply::Started { session: again } = toggle(&core, &session.id, Some(true), None).unwrap()
+    let Reply::Started { session: again, .. } =
+        toggle(&core, &session.id, Some(true), None).unwrap()
     else {
         panic!()
     };
@@ -1125,7 +1127,7 @@ fn picker_fast_restarts_with_the_keys_in_its_own_settings_only() {
     core.prompt(&s.id);
     assert!(start_settings(&core, &s.id).get("fastMode").is_none());
     // Fast mode never types Claude's `/fast` (it saves the user's default): it resumes the conversation.
-    let Reply::Started { session } = toggle(&core, &s.id, Some(true), None).unwrap() else {
+    let Reply::Started { session, .. } = toggle(&core, &s.id, Some(true), None).unwrap() else {
         panic!()
     };
     assert!(
@@ -1162,7 +1164,8 @@ fn picker_fast_restarts_with_the_keys_in_its_own_settings_only() {
             == Some(false)
     });
     // Off again: `fastMode: false` overrides a saved default for this run only.
-    let Reply::Started { session: off } = toggle(&core, &session.id, Some(false), None).unwrap()
+    let Reply::Started { session: off, .. } =
+        toggle(&core, &session.id, Some(false), None).unwrap()
     else {
         panic!()
     };
@@ -1199,7 +1202,7 @@ fn picker_ultracode_types_one_effort_command() {
             == Some(true)
     });
     // A fast restart carries it into the new run's settings.
-    let Reply::Started { session } = toggle(&core, &s.id, Some(true), None).unwrap() else {
+    let Reply::Started { session, .. } = toggle(&core, &s.id, Some(true), None).unwrap() else {
         panic!()
     };
     assert_eq!(start_settings(&core, &session.id)["ultracode"], true);
@@ -1245,7 +1248,7 @@ fn picker_fast_restart_keeps_a_reviewer_seats_restrictions() {
         ],
     );
     core.prompt(&s.id);
-    let Reply::Started { session } = toggle(&core, &s.id, Some(true), None).unwrap() else {
+    let Reply::Started { session, .. } = toggle(&core, &s.id, Some(true), None).unwrap() else {
         panic!()
     };
     let (old, new) = (launch_args(&core, &s.id), launch_args(&core, &session.id));
@@ -1345,7 +1348,7 @@ fn picker_fast_waits_for_the_first_reply_then_resumes() {
     .unwrap();
     core.wait("the submit", || core.screen(&s.id).contains("SUBMIT:hi"));
     finished_turn(&core, &s.id);
-    let Reply::Started { session } = fast_raw(&core, &s.id, Some(true), None).unwrap() else {
+    let Reply::Started { session, .. } = fast_raw(&core, &s.id, Some(true), None).unwrap() else {
         panic!()
     };
     let args = launch_args(&core, &session.id);
@@ -1413,7 +1416,7 @@ fn picker_fast_restart_keeps_the_mode_the_session_is_in() {
             .as_deref()
             == Some("plan")
     });
-    let Reply::Started { session } = toggle(&core, &s.id, Some(true), None).unwrap() else {
+    let Reply::Started { session, .. } = toggle(&core, &s.id, Some(true), None).unwrap() else {
         panic!()
     };
     let args = launch_args(&core, &session.id);
@@ -1483,7 +1486,9 @@ fn picker_fast_works_on_a_resumed_session_and_keeps_its_launch() {
         core.session(&s.id).is_some_and(|s| s.completion_seq > 0)
     });
     core.request(Request::Close { id: s.id.clone() }).unwrap();
-    let Ok(Reply::Started { session: resumed }) = core.request(Request::Start {
+    let Ok(Reply::Started {
+        session: resumed, ..
+    }) = core.request(Request::Start {
         receipt: None,
         env: Default::default(),
         folder: None,
@@ -1498,11 +1503,13 @@ fn picker_fast_works_on_a_resumed_session_and_keeps_its_launch() {
             effort: None,
             resume: s.agent_session_id.clone(),
         },
-    }) else {
+    })
+    else {
         panic!("no resume")
     };
     core.prompt(&resumed.id);
-    let Reply::Started { session } = toggle(&core, &resumed.id, Some(true), None).unwrap() else {
+    let Reply::Started { session, .. } = toggle(&core, &resumed.id, Some(true), None).unwrap()
+    else {
         panic!()
     };
     let args = launch_args(&core, &session.id);
@@ -1521,7 +1528,7 @@ fn picker_fast_refuses_a_start_with_env() {
     // Fable review3 MUST 2, round 5: an --env start keeps no launch record (its values are never stored), so a restart
     // could not repeat it: refused, the run untouched.
     let core = Core::new();
-    let Ok(Reply::Started { session: s }) = core.request(Request::Start {
+    let Ok(Reply::Started { session: s, .. }) = core.request(Request::Start {
         receipt: None,
         env: [("CLAUDE_CODE_EXPERIMENTAL_W35".to_string(), "1".to_string())].into(),
         folder: None,
@@ -1578,7 +1585,7 @@ fn restart_keeps_every_restricting_flag_family(core: &Core, reach: bool) {
     args.push("--fixture-footer");
     let s = core.start(AgentKind::Claude, Some("opus"), None, &args);
     core.prompt(&s.id);
-    let Reply::Started { session } = toggle(core, &s.id, Some(true), None).unwrap() else {
+    let Reply::Started { session, .. } = toggle(core, &s.id, Some(true), None).unwrap() else {
         panic!()
     };
     let new = launch_args(core, &session.id);
@@ -1724,7 +1731,7 @@ fn picker_fast_restart_is_never_wider_than_the_mode_it_is_in() {
                 .as_deref()
                 == Some(now)
         });
-        let Reply::Started { session } = toggle(&core, &s.id, Some(true), None).unwrap() else {
+        let Reply::Started { session, .. } = toggle(&core, &s.id, Some(true), None).unwrap() else {
             panic!("{launch:?}")
         };
         let new = launch_args(&core, &session.id);
@@ -1757,7 +1764,7 @@ fn secret_record_stays_in_memory(core: &Core) {
     core.prompt(&s.id);
     let stored = fs::read_to_string(core.home.join("sessions.json")).unwrap();
     assert!(!stored.contains("w35-not-on-disk"), "{stored}");
-    let Reply::Started { session } = toggle(core, &s.id, Some(true), None).unwrap() else {
+    let Reply::Started { session, .. } = toggle(core, &s.id, Some(true), None).unwrap() else {
         panic!()
     };
     assert!(launch_args(core, &session.id).iter().any(|a| a == mcp));
@@ -1805,7 +1812,7 @@ fn picker_fast_restarts_in_skip_only_for_a_session_given_skip() {
             .as_deref()
             == Some("bypass permissions")
     });
-    let Reply::Started { session } = toggle(&core, &given.id, Some(true), None).unwrap() else {
+    let Reply::Started { session, .. } = toggle(&core, &given.id, Some(true), None).unwrap() else {
         panic!()
     };
     let args = launch_args(&core, &session.id);
@@ -1971,7 +1978,7 @@ fn picker_codex_model_from_its_own_catalog_starts_and_switches_as_before() {
     );
     // The fake Codex answers one conversation id: the switch (a resume) goes before the second start.
     let old = codex(&core);
-    let Reply::Started { session } = core
+    let Reply::Started { session, .. } = core
         .switch(&old.id, Some("gpt-6.2-sol"), Some("high"))
         .unwrap()
     else {

@@ -40,7 +40,7 @@ fn start(home: &Path, label: &str) -> Session {
             },
         },
     ) {
-        Ok(Reply::Started { session }) => session,
+        Ok(Reply::Started { session, .. }) => session,
         other => panic!("{other:?}"),
     }
 }

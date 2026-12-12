@@ -100,7 +100,7 @@ impl Core {
             })
             .unwrap()
         {
-            Reply::Started { session } => session,
+            Reply::Started { session, .. } => session,
             _ => panic!(),
         }
     }
@@ -464,7 +464,7 @@ fn t1149_codex_outward_hook_asks_on_a_card_and_fails_closed() {
         home::codex_fake("#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'codex-cli 0.161.0'; exit; fi\nprintf '%s\\n' \"$@\" > argv.tmp\nmv argv.tmp argv.txt\nn=0\nwhile :; do\n  if [ -f call-$n.json ]; then\n    \"$NUNCHIRO_HOME/bridge-cli\" hook outward --codex < call-$n.json > out-$n.tmp 2>> err.txt\n    mv out-$n.tmp out-$n.txt\n    n=$((n+1))\n  fi\n  sleep 0.05\ndone\n"),
     )
     .unwrap();
-    let Reply::Started { session: s } = core
+    let Reply::Started { session: s, .. } = core
         .request(Request::Start {
             receipt: None,
             env: Default::default(),
@@ -726,7 +726,7 @@ fn explicit_resume_rebinds_pending_state_and_waits_for_a_new_user_answer() {
         .spawn()
         .unwrap();
     core.wait_ready();
-    let Reply::Started { session: new } = core
+    let Reply::Started { session: new, .. } = core
         .request(Request::Start {
             receipt: None,
             env: Default::default(),
@@ -855,7 +855,7 @@ fn a_permission_prompt_in_the_resume_seed_is_never_current_or_answerable() {
         .spawn()
         .unwrap();
     core.wait_ready();
-    let Reply::Started { session: new } = core
+    let Reply::Started { session: new, .. } = core
         .request(Request::Start {
             receipt: None,
             env: Default::default(),
@@ -2471,7 +2471,7 @@ fn shell(core: &Core, name: &str, script: &str) -> Session {
         })
         .unwrap()
     {
-        Reply::Started { session } => session,
+        Reply::Started { session, .. } => session,
         _ => panic!(),
     }
 }

@@ -17,7 +17,8 @@ fn forwarded_acp_transcript_read_skips_jsonl_plan() {
         effort: None,
         resume: None,
     };
-    let Ok(Reply::Started { session }) = core.start_failed(&start, "acp agent gone".into()) else {
+    let Ok(Reply::Started { session, .. }) = core.start_failed(&start, "acp agent gone".into())
+    else {
         panic!("no failed row")
     };
     // The forwarded caller started it: the read passes its grant check.

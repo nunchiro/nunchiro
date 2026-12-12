@@ -411,7 +411,6 @@
  "proxy peer not reading": "internal: the sandbox proxy's own stream state, logged by the proxy; no window request",
  "proxy peer closed": "internal: the sandbox proxy's own stream state, logged by the proxy; no window request",
  "the chief of staff's seat has no browser in v1": "agent: the chief of staff's seat lock refuses an agent's or a token's call; a window request is the owner's and passes",
- "the chief of staff's seat works on this Mac only": "agent: the chief of staff's seat lock refuses an agent's or a token's call; a window request is the owner's and passes",
  "an Outbox card is answered in the Nunchiro window only": "agent: the chief of staff's seat lock refuses an agent's or a token's call; a window request is the owner's and passes",
  "folder access is given and removed in the Nunchiro window only": "guard: a dispatch guard: the window's folder offer and Remove are answered on the window's own path before this arm; only an agent's or a token's call reaches it",
  "the seat has no terminal": "internal: a folder grant's keys go to the seat's terminal from the core's own tick, not as a window request's answer",

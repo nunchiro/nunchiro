@@ -102,7 +102,7 @@ impl Core {
         )
     }
     fn start(&self, kind: AgentKind, label: &str, args: &[&str]) -> Session {
-        let Reply::Started { session } = self
+        let Reply::Started { session, .. } = self
             .owner(Request::Start {
                 receipt: None,
                 env: Default::default(),

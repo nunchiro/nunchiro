@@ -607,6 +607,8 @@ fn browser_role_allowlist_table() {
         "MachineSet",
         "MachineMetaSet",
         "MachinePolicy",
+        "PlaceExplain",
+        "PlaceStart",
         "Links",
         "MachineSettings",
         "MachineList",

@@ -216,7 +216,7 @@ pub(crate) fn worktree(
             }
         })?; // v1a-22
         launch.committed = true;
-        return Ok(Reply::Started { session });
+        return Ok(Reply::started(session));
     }
     Ok(Reply::Worktrees {
         worktrees,
@@ -269,7 +269,10 @@ pub(crate) fn started_reply(
     if let Ok(started) = &result {
         record_started_worktree(registry, worktree, started);
     }
-    result.map(|session| Reply::Started { session })
+    result.map(|session| Reply::Started {
+        session,
+        placed: None,
+    })
 }
 
 /// Ticket 990 slice g + O2-07 Trigger 1: keeps the ledger synced with worktree lifecycle events

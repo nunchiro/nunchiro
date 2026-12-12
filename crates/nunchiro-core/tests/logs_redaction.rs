@@ -30,7 +30,7 @@ fn wait_for(what: &str, ready: impl FnMut() -> bool) {
     crate::home::wait_for(what, Duration::from_secs(10), ready)
 }
 fn start_shell(home: &Path, script: &str) -> String {
-    let Reply::Started { session } = server::call(
+    let Reply::Started { session, .. } = server::call(
         home,
         Request::Start {
             receipt: None,

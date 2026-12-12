@@ -756,7 +756,10 @@ fn commit_failover(
         }
         crate::events::tasks(&t.place);
     }
-    Ok(Reply::Started { session })
+    Ok(Reply::Started {
+        session,
+        placed: None,
+    })
 }
 
 fn send_continuation_line(

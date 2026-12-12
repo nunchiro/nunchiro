@@ -218,7 +218,7 @@ pub(super) fn answer(
                     let go: crate::pressure::Go = Box::new(move |registry, _, done| match done {
                         crate::pressure::Done::Released | crate::pressure::Done::Anyway => {
                             match window_start(registry, &session, folder, env, None)? {
-                                Reply::Started { session } => Ok(session.id),
+                                Reply::Started { session, .. } => Ok(session.id),
                                 _ => Err("the core started nothing".into()),
                             }
                         }
@@ -367,7 +367,10 @@ fn window_start(
             .map_err(|_| "session registry unavailable")?
             .start_failed_at(session, folder.as_deref(), e.clone());
     }
-    result.map(|session| Reply::Started { session })
+    result.map(|session| Reply::Started {
+        session,
+        placed: None,
+    })
 }
 
 /// The requests the frame loop hands to a job: a plugin request (the catalogue and an install fetch,

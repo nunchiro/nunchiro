@@ -128,7 +128,10 @@ pub(crate) fn problem_fix(
     {
         eprintln!("problem fix: closing {id} failed: {e}");
     }
-    Ok(Reply::Started { session })
+    Ok(Reply::Started {
+        session,
+        placed: None,
+    })
 }
 
 impl Sessions {
@@ -237,6 +240,7 @@ impl Sessions {
         }
         Ok(Reply::Started {
             session: self.snapshot_session(&meta),
+            placed: None,
         })
     }
 }

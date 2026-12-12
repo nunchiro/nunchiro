@@ -37,51 +37,21 @@ pub(crate) fn remote_from_owner(
             | Request::AgentCommandCheck { .. }
             | Request::AgentCommandGrant { .. }
             | Request::AgentCommandReset { .. }
-            | Request::AcpAgentStatus { .. } // V2-4a: approving an agent is local and human-only
-            | Request::AcpAgentGrant { .. }
-            | Request::AcpAgents // V2-4b: the setup requests are local and the owner's alone
-            | Request::AcpAgentCheck { .. }
-            | Request::AcpAgentAdd { .. }
-            | Request::AcpAgentLogin { .. }
-            | Request::AcpAgentSignIn { .. }
-            | Request::AcpAgentSignInState { .. }
-            | Request::AcpAgentSignInCancel { .. }
-            | Request::AcpAgentSignOut { .. }
-            | Request::AcpAgentTry { .. }
-            | Request::AgentUpdateStart { .. } // ticket 358: an installer runs here
-            | Request::AgentUpdateCancel { .. }
-            | Request::AgentUpdateState
-            | Request::ExtensionsList // ticket 276: agent extensions are this Mac owner's alone
-            | Request::ExtensionsMcpAdd { .. }
-            | Request::ExtensionsMcpRemove { .. }
-            | Request::ExtensionsItemFiles { .. }
-            | Request::ExtensionsItemRead { .. }
-            | Request::ExtensionsItemSave { .. }
-            | Request::ExtensionsSkillNew { .. }
-            | Request::ExtensionsItemRemove { .. }
-            | Request::BoardResolve { .. } // v1b-18
-            | Request::WidgetList // v1b-19
-            | Request::WidgetRun { .. } // v1b-19
-            | Request::WidgetAct { .. } // v1b-20
-            | Request::WidgetPage { .. } | Request::WidgetPageData { .. } // v1b-22
-            | Request::Plugin { .. } // this Mac's plugins, the owner's alone
-            | Request::ImagePut { .. } // v1b-05
-            | Request::AccountList // v2-2a
-            | Request::AccountCheck { .. }
-            | Request::AccountAdd { .. }
-            | Request::AccountRemove { .. } // v2-2d
-            | Request::AccountRename { .. } // ticket 358
-            | Request::AccountSignIn { .. } // ticket 178 finding 20: a login runs and a browser opens here
-            | Request::AccountSignInCode { .. }
-            | Request::AccountSignInCancel { .. }
-            | Request::AccountSignInState { .. }
-            | Request::SessionContext { .. } // CHAT-USAGE: window-local transcript data
-            | Request::Subagents { .. } // V2-CF4: window-local transcript data, as SessionContext
-            | Request::AccountUsage { .. } // v2-2c
-            | Request::UsageDetail { .. } // v4 Usage page
-            | Request::CodexResetRead { .. } // needs 225: a reset is never used on or from another machine
-            | Request::CodexResetUse { .. }
-            | Request::CodexResetLog
+            | Request::AcpAgentStatus { .. } | Request::AcpAgentGrant { .. } // V2-4a: approving an agent is local and human-only
+            | Request::AcpAgents | Request::AcpAgentCheck { .. } | Request::AcpAgentAdd { .. } // V2-4b: setup requests are local
+            | Request::AcpAgentLogin { .. } | Request::AcpAgentSignIn { .. } | Request::AcpAgentSignInState { .. }
+            | Request::AcpAgentSignInCancel { .. } | Request::AcpAgentSignOut { .. } | Request::AcpAgentTry { .. }
+            | Request::AgentUpdateStart { .. } | Request::AgentUpdateCancel { .. } | Request::AgentUpdateState // ticket 358
+            | Request::ExtensionsList | Request::ExtensionsMcpAdd { .. } | Request::ExtensionsMcpRemove { .. } // ticket 276
+            | Request::ExtensionsItemFiles { .. } | Request::ExtensionsItemRead { .. } | Request::ExtensionsItemSave { .. }
+            | Request::ExtensionsSkillNew { .. } | Request::ExtensionsItemRemove { .. }
+            | Request::BoardResolve { .. } | Request::WidgetList | Request::WidgetRun { .. } | Request::WidgetAct { .. }
+            | Request::WidgetPage { .. } | Request::WidgetPageData { .. } | Request::Plugin { .. } | Request::ImagePut { .. }
+            | Request::AccountList | Request::AccountCheck { .. } | Request::AccountAdd { .. } | Request::AccountRemove { .. }
+            | Request::AccountRename { .. } | Request::AccountSignIn { .. } | Request::AccountSignInCode { .. }
+            | Request::AccountSignInCancel { .. } | Request::AccountSignInState { .. }
+            | Request::SessionContext { .. } | Request::Subagents { .. } | Request::AccountUsage { .. } | Request::UsageDetail { .. }
+            | Request::CodexResetRead { .. } | Request::CodexResetUse { .. } | Request::CodexResetLog // needs 225
             | Request::UserCommands { .. } // ticket-98
             | Request::FirstRun // v2-5a
             | Request::GitProviders { .. } // v25f: the CLI logins of this Mac
@@ -133,7 +103,26 @@ pub(crate) fn remote_from_owner(
     {
         return Err("operation is local owner-only; remote forwarding is not permitted".into());
     }
-    crate::machines::dispatch_owner(sessions, home, token, machine, request, stopping)
+    if let Some(start) = crate::sessions::placement::inner_start_session(&request) {
+        let guard = sessions
+            .lock()
+            .map_err(|_| "session registry unavailable".to_string())?;
+        crate::sessions::placement::check_start_may_remote(&guard, home, None, start)?;
+    }
+    let reply =
+        crate::machines::dispatch_owner(sessions, home, token, machine.clone(), request, stopping);
+    with_named_placed(reply, machine)
+}
+
+pub(crate) fn with_named_placed(reply: Response, machine: String) -> Response {
+    crate::sessions::placement::attach_placed(
+        reply,
+        crate::machines::place::PlacedReply::simple(
+            &crate::machines::place::MachineRef::alias(machine),
+            "named",
+            vec![],
+        ),
+    )
 }
 
 // v1a-13, v1a-23: for a peer inside a live session of this core, that session's token; `None` outside. A peer of
@@ -226,6 +215,9 @@ pub(crate) fn dispatch_pre_lock_machine<'a>(
         PreLockRoute::MachinePolicy { action } => ControlFlow::Break(
             crate::sessions::machine_links::dispatch_policy(home, owner, token, action, lock),
         ),
+        PreLockRoute::PlaceExplain(args) => ControlFlow::Break(
+            crate::sessions::placement::dispatch_explain(home, owner, token, *args, lock),
+        ),
         PreLockRoute::MachineList => {
             let meta_file = crate::machines::meta::load_or_default(home);
             let snap = lock().and_then(|s| {
@@ -287,17 +279,22 @@ pub(crate) fn check_session_remote_caller(
     if check_mismatch {
         crate::machines::check_route_mismatch(sessions, machine, request)?;
     }
-    if sessions
-        .agent_caller(token)
-        .is_ok_and(|c| sessions.locked(&c.id))
-    {
-        return Err("the chief of staff's seat works on this Mac only".into());
+    let caller = sessions.agent_caller(token)?;
+    crate::sessions::placement::check_caller_may_remote(
+        sessions,
+        &sessions.remote_home(),
+        &caller.id,
+    )?;
+    if let Some(start) = crate::sessions::placement::inner_start_session(request) {
+        crate::sessions::placement::check_start_may_remote(
+            sessions,
+            &sessions.remote_home(),
+            Some(&caller),
+            start,
+        )?;
     }
-    if sessions
-        .agent_caller(token)
-        .is_ok_and(|c| sessions.token_of(&c).is_some())
-    {
+    if sessions.token_of(&caller).is_some() {
         return Err("operation not granted to a token on another machine".into());
     }
-    Ok(sessions.agent_caller(token)?.id)
+    Ok(caller.id)
 }

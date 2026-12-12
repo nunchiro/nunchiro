@@ -345,7 +345,7 @@ fn agent_token(home: &Path) -> String {
     )
     .unwrap()
     {
-        Reply::Started { session } => session.id,
+        Reply::Started { session, .. } => session.id,
         other => panic!("{other:?}"),
     };
     let until = Instant::now() + Duration::from_secs(10);

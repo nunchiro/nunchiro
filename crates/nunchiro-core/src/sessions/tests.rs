@@ -8940,7 +8940,7 @@ fn failed_acp_session_has_no_token_or_process() {
         effort: None,
         resume: None,
     };
-    let Ok(Reply::Started { session }) = core.start_failed(
+    let Ok(Reply::Started { session, .. }) = core.start_failed(
         &start,
         "acp agent /nonexistent/agent: No such file or directory (os error 2)".into(),
     ) else {
@@ -8985,7 +8985,7 @@ fn snapshot_says_an_ended_rows_folder_is_gone() {
         effort: None,
         resume: None,
     };
-    let Ok(Reply::Started { session }) = core.start_failed(
+    let Ok(Reply::Started { session, .. }) = core.start_failed(
         &start,
         "acp agent /nonexistent/agent: No such file or directory (os error 2)".into(),
     ) else {

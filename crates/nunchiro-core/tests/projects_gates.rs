@@ -62,7 +62,7 @@ fn project_ops_refuse_a_session_token() {
         },
     )
     .unwrap();
-    let Reply::Started { session } = started else {
+    let Reply::Started { session, .. } = started else {
         panic!("{started:?}")
     };
     let until = std::time::Instant::now() + Duration::from_secs(10);

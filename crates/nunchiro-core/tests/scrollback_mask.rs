@@ -90,7 +90,7 @@ impl Core {
         }
     }
     fn shell(&self, project: &Path, script: &str) -> Session {
-        let Reply::Started { session } = call(
+        let Reply::Started { session, .. } = call(
             &self.home,
             Request::Start {
                 receipt: None,

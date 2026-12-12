@@ -10,6 +10,7 @@ pub mod health;
 pub mod meta; // SET-2
 #[cfg(test)]
 mod meta_integration_tests;
+pub mod place;
 pub mod policy;
 pub mod read_only;
 #[cfg(test)]
@@ -333,7 +334,7 @@ fn label(reply: &mut Reply, alias: &str) {
                 s.machine = Some(alias.into());
             }
         }
-        Reply::Started { session } | Reply::Agent { session } => {
+        Reply::Started { session, .. } | Reply::Agent { session } => {
             session.machine = Some(alias.into())
         }
         _ => {}
@@ -382,7 +383,7 @@ fn send_start(home: &Path, alias: &str, request: Request, master: Option<&Path>)
                 "{alias} refused the remote folder-trust approval; check that SSH on {alias} runs the same Nunchiro binary, or answer it in this session's terminal"
             )
         } else if wrapped {
-            crate::api::refusal::classify_remote_error(alias, &e)
+            crate::api::refusal::classify_remote_start_error(alias, &e)
         } else {
             e
         }
@@ -698,7 +699,7 @@ fn finish_dispatch(
             .health
             .insert(alias.to_string(), health.clone());
     }
-    if let Reply::Started { session } = &reply {
+    if let Reply::Started { session, .. } = &reply {
         routes_to_save = record_started_row(&mut sessions, alias, caller, session)?;
     }
     if let Request::Close { id } = request {
@@ -715,7 +716,7 @@ fn finish_dispatch(
         } else {
             sessions.session_of(&caller.id)?;
         }
-        if let Reply::Started { session } = &reply {
+        if let Reply::Started { session, .. } = &reply {
             sessions.remote_child(alias, caller, session);
         }
     }
@@ -902,7 +903,10 @@ fn forwarded_start<'a>(
     claim.started(&session.id);
     drop(_sessions);
     crate::server::record_started_worktree(registry, worktree, &session);
-    Ok(Reply::Started { session })
+    Ok(Reply::Started {
+        session,
+        placed: None,
+    })
 }
 fn retry_machine_channel<'a>(
     lock: impl Fn() -> Result<std::sync::MutexGuard<'a, Sessions>, String>,
@@ -1167,6 +1171,7 @@ pub(crate) enum PreLockRoute {
     MachinePolicy {
         action: policy::Action,
     },
+    PlaceExplain(Box<place::ExplainArgs>),
     MachineList,
     FolderProbe {
         repos: Vec<String>,
@@ -1196,6 +1201,8 @@ pub(crate) fn is_local_only_machine_request(request: &Request) -> bool {
             | Request::MachineSet { .. }
             | Request::MachineMetaSet { .. }
             | Request::MachinePolicy { .. }
+            | Request::PlaceExplain { .. }
+            | Request::PlaceStart { .. }
             | Request::MachineSettings { .. }
             | Request::MachineList
             | Request::MachineDetails { .. }
@@ -1215,6 +1222,23 @@ pub(crate) fn classify_pre_lock(
         Request::Health => PreLockRoute::LocalHealth,
         Request::Links => PreLockRoute::Links,
         Request::MachinePolicy { action } => PreLockRoute::MachinePolicy { action },
+        Request::PlaceExplain {
+            project,
+            machine,
+            needs,
+            mode,
+            kind,
+            continues,
+            class,
+        } => PreLockRoute::PlaceExplain(Box::new(place::ExplainArgs {
+            project,
+            machine,
+            needs,
+            mode,
+            kind,
+            continues,
+            class,
+        })),
         Request::MachineList => PreLockRoute::MachineList,
         Request::FolderProbe { repos, hints } => PreLockRoute::FolderProbe { repos, hints },
         Request::Remote { machine, request } if owner => PreLockRoute::OwnerRemote {
@@ -1274,6 +1298,29 @@ pub(crate) fn check_machine_list_caller(s: &Sessions, token: &str) -> Result<Pat
         return Err("machine list is local to this Mac".into());
     }
     Ok(caller.project)
+}
+
+pub(crate) fn check_place_explain_caller(
+    s: &Sessions,
+    token: &str,
+) -> Result<grants::Caller, String> {
+    let caller = s.agent_caller(token)?;
+    s.check_agent(
+        &caller,
+        &Request::PlaceExplain {
+            project: caller.project.clone(),
+            machine: None,
+            needs: Vec::new(),
+            mode: None,
+            kind: None,
+            continues: None,
+            class: None,
+        },
+    )?;
+    if s.is_remote_session(&caller.id) {
+        return Err("placement explain is local to this Mac".into());
+    }
+    Ok(caller)
 }
 
 pub(crate) fn split_session_remote(

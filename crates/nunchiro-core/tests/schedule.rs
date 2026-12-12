@@ -88,7 +88,7 @@ fn shell(home: &Path, proj: &Path, script: &str) -> Session {
     )
     .unwrap()
     {
-        Reply::Started { session } => session,
+        Reply::Started { session, .. } => session,
         other => panic!("{other:?}"),
     }
 }

@@ -33,7 +33,7 @@ fn shell(home: &Path, script: &str) -> Session {
     )
     .unwrap()
     {
-        Reply::Started { session } => session,
+        Reply::Started { session, .. } => session,
         other => panic!("{other:?}"),
     }
 }
@@ -135,7 +135,7 @@ fn resume_during_pending_close_refused() {
             },
         },
     );
-    let Ok(Reply::Started { session: fresh }) = resumed else {
+    let Ok(Reply::Started { session: fresh, .. }) = resumed else {
         panic!("{resumed:?}")
     };
     assert_ne!(fresh.id, id, "a new session, never the pending row");
@@ -179,7 +179,7 @@ fn resume_during_window_then_undo_no_duplicate_session_id() {
         effort: None,
         resume,
     };
-    let Ok(Reply::Started { session: first }) = call(
+    let Ok(Reply::Started { session: first, .. }) = call(
         &home,
         Request::Start {
             receipt: None,
@@ -217,7 +217,9 @@ fn resume_during_window_then_undo_no_duplicate_session_id() {
     });
     call(&home, Request::Close { id: id.clone() }).unwrap();
     fs::write(home.join("keep"), "").unwrap();
-    let Ok(Reply::Started { session: resumed }) = call(
+    let Ok(Reply::Started {
+        session: resumed, ..
+    }) = call(
         &home,
         Request::Start {
             receipt: None,
@@ -225,7 +227,8 @@ fn resume_during_window_then_undo_no_duplicate_session_id() {
             folder: None,
             session: start(Some(conversation.clone())),
         },
-    ) else {
+    )
+    else {
         panic!("resume failed")
     };
     assert_ne!(resumed.id, id);

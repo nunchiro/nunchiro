@@ -114,7 +114,7 @@ impl Fixture {
             assert!(Instant::now() < until, "core did not become ready");
             thread::sleep(Duration::from_millis(10));
         }
-        let Reply::Started { session } = call(
+        let Reply::Started { session, .. } = call(
             &f.home,
             Request::Start {
                 receipt: None,
@@ -145,7 +145,7 @@ impl Fixture {
     }
     /// A shell session that prints its own session token, which this returns with the session id.
     fn token_session(&self, project: &Path) -> (String, String) {
-        let Reply::Started { session } = self.owner(Request::Start {
+        let Reply::Started { session, .. } = self.owner(Request::Start {
             receipt: None,
             env: Default::default(),
             folder: None,

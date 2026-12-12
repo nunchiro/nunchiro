@@ -20,7 +20,7 @@ fn serve(home: &Path) -> home::ServeGuard {
 fn a_stopped_session_watch_replays_saved_scrollback_after_restart() {
     let home = home::short("sbw");
     let mut first = serve(&home);
-    let Reply::Started { session } = call(
+    let Reply::Started { session, .. } = call(
         &home,
         Request::Start {
             receipt: None,

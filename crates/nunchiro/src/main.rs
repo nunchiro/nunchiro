@@ -15,6 +15,7 @@ mod mcp; // ticket 573
 mod memory;
 mod outbox; // ticket 1002 lane 2
 mod page;
+mod place;
 mod plugin;
 mod projects;
 mod routine;
@@ -99,6 +100,7 @@ fn dispatch_early(home: &Path, args: &[String]) -> Option<Result<(), String>> {
     match args.first().map(String::as_str) {
         Some("machine") => Some(machine::run(home, &args[1..])),
         Some("machines") => Some(machines_cli::run(home, &args[1..])),
+        Some("place") => Some(place::run(home, &args[1..])),
         Some("projects") => Some(projects::run(home, &args[1..])),
         Some("hold") => Some(nunchiro_core::holder::main(home, &args[1..])),
         Some(v @ ("export" | "import")) => Some(export::run(home, v, &args[1..])),
@@ -186,7 +188,7 @@ fn run() -> Result<(), String> {
         println!("{}", page::USAGE);
         println!("{}", outbox::USAGE); // ticket 1002 lane 2
         println!("{}", memory::USAGE);
-        println!("{}\n{}", update::USAGE, projects::USAGE); // ticket 1082
+        println!("{}\n{}\n{}", update::USAGE, projects::USAGE, place::USAGE); // ticket 1082
         return Ok(());
     }
     // V2.5-31: reads only the binary and the user's override folder; no core needed.

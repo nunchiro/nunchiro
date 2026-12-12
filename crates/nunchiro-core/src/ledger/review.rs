@@ -212,7 +212,10 @@ pub(crate) fn op_review(
         Err(e) => return Err(e),
     };
     crate::events::tasks(&task.place);
-    Ok(crate::api::Reply::Started { session })
+    Ok(crate::api::Reply::Started {
+        session,
+        placed: None,
+    })
 }
 
 struct ReviewLaunch {

@@ -19,6 +19,7 @@ pub fn is_read(request: &Request) -> bool {
         | FilesList { .. } | FileRead { .. } | FilesSearch { .. }
         | RemoteService { .. } | Remote { .. } | AddMachine { .. } | ForgetMachine { .. }
         | MachineSet { .. } | MachineList | MachineMetaSet { .. } | MachinePolicy { .. }
+        | PlaceExplain { .. } | PlaceStart { .. }
         | MachineStart { .. } | MachineSettings { .. } | Admit { .. }
         | MachineDetails { .. } | MachineAliases | MachineProbe { .. }
         | MachineShare | MachineTrust { .. } | MachineStatus { .. }

@@ -79,7 +79,7 @@ impl Core {
         )
         .unwrap()
         {
-            Reply::Started { session } => session,
+            Reply::Started { session, .. } => session,
             _ => panic!(),
         }
     }
@@ -314,7 +314,7 @@ fn chat_http_unknown_finals_survive_explicit_resume() {
     )
     .unwrap()
     {
-        Reply::Started { session } => session,
+        Reply::Started { session, .. } => session,
         _ => panic!(),
     };
     let mut ws = core.dial();
@@ -384,7 +384,7 @@ fn chat_http_stop_without_turn_id_survives_resume() {
     )
     .unwrap()
     {
-        Reply::Started { session } => session,
+        Reply::Started { session, .. } => session,
         _ => panic!(),
     };
     core.hook(&resumed, "UserPromptSubmit", json!({"prompt":"second"}));

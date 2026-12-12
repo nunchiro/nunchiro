@@ -208,7 +208,7 @@ impl Core {
     }
     /// A session token: a shell session prints its own.
     fn agent_token(&self) -> (String, String) {
-        let Reply::Started { session } = call(
+        let Reply::Started { session, .. } = call(
             &self.home,
             Request::Start {
                 receipt: None,
@@ -1192,7 +1192,7 @@ fn remove_lists_ignored_files_except_build_output() {
 #[test]
 fn adopt_session_worktree_then_rename_and_remove_ask() {
     let core = Core::new();
-    let Reply::Started { session } = call(
+    let Reply::Started { session, .. } = call(
         &core.home,
         Request::Start {
             receipt: None,
@@ -1270,7 +1270,7 @@ fn adopt_session_worktree_then_rename_and_remove_ask() {
 #[test]
 fn remove_refused_while_session_runs() {
     let core = Core::new();
-    let Reply::Started { session } = call(
+    let Reply::Started { session, .. } = call(
         &core.home,
         Request::Start {
             receipt: None,
@@ -1307,7 +1307,7 @@ fn remove_refused_while_session_runs() {
 /// Adopt a fresh session worktree, close its session, and return its path.
 fn closed_session_worktree(core: &Core) -> PathBuf {
     let start = |project: PathBuf, worktree: bool| {
-        let Reply::Started { session } = call(
+        let Reply::Started { session, .. } = call(
             &core.home,
             Request::Start {
                 receipt: None,
@@ -1338,7 +1338,7 @@ fn closed_session_worktree(core: &Core) -> PathBuf {
 }
 
 fn start_in(core: &Core, project: PathBuf) -> Session {
-    let Reply::Started { session } = call(
+    let Reply::Started { session, .. } = call(
         &core.home,
         Request::Start {
             receipt: None,
@@ -1695,7 +1695,7 @@ fn session_worktree_checkout_runs_no_hook_filter_or_fsmonitor() {
     let core = Core::new();
     attributes(&core, "*.txt filter=evil\n");
     let marker = armed(&core);
-    let Reply::Started { session } = call(
+    let Reply::Started { session, .. } = call(
         &core.home,
         Request::Start {
             receipt: None,
@@ -1736,7 +1736,7 @@ fn session_worktree_starts_at_default_branch_tip_on_a_branch() {
     git(&core.repo, &["commit", "-q", "-m", "newer"]);
     let tip = git(&core.repo, &["rev-parse", "main"]).trim().to_string();
     git(&core.repo, &["checkout", "-q", "--detach", &old]);
-    let Reply::Started { session } = call(
+    let Reply::Started { session, .. } = call(
         &core.home,
         Request::Start {
             receipt: None,

@@ -81,7 +81,7 @@ fn start_with(home: &Path, args: Vec<String>) -> Response {
 /// Starts a Claude session and waits until its agent runs (its token is written).
 fn start(home: &Path) -> (Session, String) {
     let session = match start_with(home, vec![]) {
-        Ok(Reply::Started { session }) => session,
+        Ok(Reply::Started { session, .. }) => session,
         other => panic!("{other:?}"),
     };
     let token = home.join(format!("token-{}", session.id));
@@ -477,7 +477,7 @@ fn shell_prompt_is_not_a_composer() {
 fn missing_agent_binary_fails_start() {
     let core = core("aem", false);
     let session = match start_with(&core.home, vec![]) {
-        Ok(Reply::Started { session }) => session,
+        Ok(Reply::Started { session, .. }) => session,
         other => panic!("{other:?}"),
     };
     assert_eq!(session.state, SessionState::Failed, "{session:?}");
@@ -513,7 +513,7 @@ fn side_chat_starts_for_live_parent() {
     let core = core("asl", true);
     let (parent, _) = start(&core.home);
     match start_side(&core.home, &parent.id) {
-        Ok(Reply::Started { session }) => assert_eq!(session.state, SessionState::Running),
+        Ok(Reply::Started { session, .. }) => assert_eq!(session.state, SessionState::Running),
         other => panic!("{other:?}"),
     }
 }
@@ -537,7 +537,7 @@ fn side_chat_not_wrapped() {
     let core = core("aes2", true);
     let (parent, _) = start(&core.home);
     let side = match start_side(&core.home, &parent.id) {
-        Ok(Reply::Started { session }) => session,
+        Ok(Reply::Started { session, .. }) => session,
         other => panic!("{other:?}"),
     };
     assert!(side.side_chat);
@@ -652,7 +652,7 @@ fn start_worker(home: &Path, lead_token: &str, label: &str) -> Response {
 /// A worker started by the session whose token is `lead_token`, once its agent runs.
 fn worker(home: &Path, lead_token: &str) -> Session {
     let session = match start_worker(home, lead_token, "worker") {
-        Ok(Reply::Started { session }) => session,
+        Ok(Reply::Started { session, .. }) => session,
         other => panic!("worker start: {other:?}"),
     };
     let token = home.join(format!("token-{}", session.id));

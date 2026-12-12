@@ -276,7 +276,7 @@ fn hook_and_stop_are_not_window_requests() {
 #[test]
 fn watched_terminal_streams_output_and_replays_scrollback() {
     let core = Core::new();
-    let Reply::Started { session } = call(
+    let Reply::Started { session, .. } = call(
         &core.home,
         Request::Start {
             receipt: None,
@@ -339,7 +339,7 @@ fn watched_terminal_streams_output_and_replays_scrollback() {
 #[test]
 fn an_echo_does_not_wait_for_the_loop_tick() {
     let core = Core::with_env(&[("NUNCHIRO_WINDOW_TICK_MS", "60000")]);
-    let Reply::Started { session } = call(
+    let Reply::Started { session, .. } = call(
         &core.home,
         Request::Start {
             receipt: None,
@@ -399,7 +399,7 @@ fn server_never_binds_beyond_loopback() {
 }
 
 fn start_shell(core: &Core, program: &str) -> Session {
-    let Reply::Started { session } = call(
+    let Reply::Started { session, .. } = call(
         &core.home,
         Request::Start {
             receipt: None,
@@ -748,7 +748,7 @@ fn an_owner_request_stays_fast_while_one_session_floods() {
 #[test]
 fn snapshot_change_latency_unchanged() {
     let core = Core::new();
-    let Reply::Started { session } = call(
+    let Reply::Started { session, .. } = call(
         &core.home,
         Request::Start {
             receipt: None,

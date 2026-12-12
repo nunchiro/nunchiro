@@ -76,7 +76,7 @@ impl Harness {
         )
         .unwrap()
         {
-            Reply::Started { session } => session,
+            Reply::Started { session, .. } => session,
             r => panic!("wrong reply {r:?}"),
         }
     }
@@ -348,7 +348,7 @@ impl Harness {
         )
         .unwrap()
         {
-            Reply::Started { session } => session,
+            Reply::Started { session, .. } => session,
             r => panic!("wrong reply {r:?}"),
         };
         self.codex_ready(&s.id)

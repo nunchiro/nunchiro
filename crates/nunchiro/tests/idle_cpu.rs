@@ -358,7 +358,7 @@ fn start(
     )
     .unwrap()
     {
-        Reply::Started { session } => session,
+        Reply::Started { session, .. } => session,
         r => panic!("wrong reply {r:?}"),
     }
 }

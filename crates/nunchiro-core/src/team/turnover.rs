@@ -1135,7 +1135,7 @@ fn named_session(
 ) -> Result<Opened, String> {
     let session = match crate::http::start_like_window(registry, home, start, old.ran_mode.clone())?
     {
-        Reply::Started { session } => session,
+        Reply::Started { session, .. } => session,
         _ => return Err("the fresh session did not start".into()),
     };
     let mut sessions = registry

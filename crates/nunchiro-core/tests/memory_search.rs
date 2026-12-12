@@ -31,7 +31,7 @@ fn start(home: &Path) -> Session {
     )
     .unwrap()
     {
-        Reply::Started { session } => session,
+        Reply::Started { session, .. } => session,
         r => panic!("{r:?}"),
     }
 }

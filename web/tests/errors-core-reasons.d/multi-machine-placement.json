@@ -1,0 +1,6 @@
+{
+  "place_start carries a start request only": "guard: PlaceStart wraps a Start/StartWorktree/StartCodex/StartCodexWorktree/StartGeneric request from CLI or MCP; the window never sends PlaceStart",
+  "invalid seat class \"{}\"; use worker, owner_session, home_bot, private_bot, chief_of_staff, lead, hands, pay, or profile_bound": "cli: CLI/MCP parameter validation for `nunchiro place explain --class`; the window never sends free-form seat classes",
+  "invalid permission mode \"{}\"; use manual, accept-edits, auto, or full-access": "cli: CLI/MCP parameter validation for `nunchiro place explain --mode`; the window sends typed permission enums",
+  "placement explain is local to this Mac": "agent: Request::PlaceExplain is local to this Mac and refuses remote/agent forwarding"
+}

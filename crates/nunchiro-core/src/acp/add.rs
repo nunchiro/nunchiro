@@ -297,7 +297,10 @@ pub(crate) fn login(
     if result.is_ok() {
         launch.committed = true;
     }
-    result.map(|session| Reply::Started { session })
+    result.map(|session| Reply::Started {
+        session,
+        placed: None,
+    })
 }
 
 /// What the window polls for one `agent` sign-in; a terminal method is a tab, not an attempt.

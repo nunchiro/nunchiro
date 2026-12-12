@@ -837,7 +837,7 @@ impl Core {
         )
         .unwrap()
         {
-            Reply::Started { session } => session,
+            Reply::Started { session, .. } => session,
             other => panic!("start failed: {other:?}"),
         }
     }

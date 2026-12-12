@@ -62,6 +62,22 @@ declare module '../index' {
     'machinesAccess.err.updateRemoteAnswer': true;
     'machinesAccess.err.remoteTrustRefused': true;
     'machinesAccess.err.trustWindowOnly': true;
+    'machinesAccess.reason.offline': true;
+    'machinesAccess.reason.update_needed': true;
+    'machinesAccess.reason.read_only': true;
+    'machinesAccess.reason.access_below_mode': true;
+    'machinesAccess.reason.no_folder': true;
+    'machinesAccess.reason.needs_unmet': true;
+    'machinesAccess.reason.placement_off': true;
+    'machinesAccess.reason.full': true;
+    'machinesAccess.reason.machine_limit': true;
+    'machinesAccess.reason.memory_critical': true;
+    'machinesAccess.reason.disk_critical': true;
+    'machinesAccess.reason.memory_warn': true;
+    'machinesAccess.reason.disk_low': true;
+    'machinesAccess.reason.on_battery': true;
+    'machinesAccess.reason.busy': true;
+    'machinesAccess.reason.stale': true;
   }
 }
 
@@ -126,6 +142,22 @@ export const en = {
   'machinesAccess.err.updateRemoteAnswer': 'Update Nunchiro on {alias} to approve folder trust from here, or answer it in this session\u2019s terminal.',
   'machinesAccess.err.remoteTrustRefused': '{alias} refused the remote folder-trust approval. Check that SSH on {alias} runs the same Nunchiro binary, or answer it in this session\u2019s terminal.',
   'machinesAccess.err.trustWindowOnly': 'Trust this folder in the Nunchiro window on the Mac.',
+  'machinesAccess.reason.offline': 'This machine is offline.',
+  'machinesAccess.reason.update_needed': 'This machine runs a different Nunchiro protocol version and needs an update.',
+  'machinesAccess.reason.read_only': 'This link is Read only and cannot start new work.',
+  'machinesAccess.reason.access_below_mode': 'This link\u2019s access level is lower than the requested permission mode.',
+  'machinesAccess.reason.no_folder': 'This project has no ready folder on this machine.',
+  'machinesAccess.reason.needs_unmet': 'This machine does not provide all required capabilities.',
+  'machinesAccess.reason.placement_off': 'Automatic placement is turned off for this machine.',
+  'machinesAccess.reason.full': 'This machine has reached its worker limit.',
+  'machinesAccess.reason.machine_limit': 'This machine has reached its operating system session limit.',
+  'machinesAccess.reason.memory_critical': 'This machine is under critical memory pressure.',
+  'machinesAccess.reason.disk_critical': 'This machine\u2019s state volume has less than 1 GiB of free space.',
+  'machinesAccess.reason.memory_warn': 'This machine is under elevated memory pressure.',
+  'machinesAccess.reason.disk_low': 'This machine is low on free disk space.',
+  'machinesAccess.reason.on_battery': 'This machine is running on battery power.',
+  'machinesAccess.reason.busy': 'This machine has few idle CPU cores right now.',
+  'machinesAccess.reason.stale': 'This machine\u2019s health snapshot is older than 60 seconds.',
 };
 export const ko = {
   'machinesAccess.pair': '머신 페어링',
@@ -188,6 +220,22 @@ export const ko = {
   'machinesAccess.err.updateRemoteAnswer': '여기서 폴더 신뢰를 승인하려면 {alias}의 Nunchiro를 업데이트하거나, 이 세션의 터미널에서 답하세요.',
   'machinesAccess.err.remoteTrustRefused': '{alias}에서 원격 폴더 신뢰 승인을 거절했습니다. {alias}의 SSH가 같은 Nunchiro 바이너리를 실행하는지 확인하거나, 이 세션의 터미널에서 답하세요.',
   'machinesAccess.err.trustWindowOnly': 'Mac의 Nunchiro 창에서 이 폴더를 신뢰하세요.',
+  'machinesAccess.reason.offline': '이 머신은 오프라인입니다.',
+  'machinesAccess.reason.update_needed': '이 머신은 다른 Nunchiro 프로토콜 버전을 실행 중이므로 업데이트가 필요합니다.',
+  'machinesAccess.reason.read_only': '이 링크는 읽기 전용이므로 새 작업을 시작할 수 없습니다.',
+  'machinesAccess.reason.access_below_mode': '이 링크의 접근 수준이 요청한 권한 모드보다 낮습니다.',
+  'machinesAccess.reason.no_folder': '이 머신에 준비된 프로젝트 폴더가 없습니다.',
+  'machinesAccess.reason.needs_unmet': '이 머신은 필요한 기능을 모두 제공하지 않습니다.',
+  'machinesAccess.reason.placement_off': '이 머신에서는 자동 배치가 꺼져 있습니다.',
+  'machinesAccess.reason.full': '이 머신은 워커 상한에 도달했습니다.',
+  'machinesAccess.reason.machine_limit': '이 머신은 운영체제 세션 한도에 도달했습니다.',
+  'machinesAccess.reason.memory_critical': '이 머신의 메모리 압박이 심각합니다.',
+  'machinesAccess.reason.disk_critical': '이 머신의 상태 볼륨 여유 공간이 1 GiB 미만입니다.',
+  'machinesAccess.reason.memory_warn': '이 머신의 메모리 압박이 높습니다.',
+  'machinesAccess.reason.disk_low': '이 머신의 디스크 여유 공간이 부족합니다.',
+  'machinesAccess.reason.on_battery': '이 머신은 배터리 전원으로 실행 중입니다.',
+  'machinesAccess.reason.busy': '지금 이 머신의 유휴 CPU 코어가 부족합니다.',
+  'machinesAccess.reason.stale': '이 머신의 상태 스냅샷이 60초를 넘어 멈춤 상태입니다.',
 };
 export const ja = {
   'machinesAccess.pair': 'マシンをペアリング',
@@ -250,6 +298,22 @@ export const ja = {
   'machinesAccess.err.updateRemoteAnswer': 'ここからフォルダーの信頼を承認するには {alias} の Nunchiro をアップデートするか、このセッションのターミナルで回答してください。',
   'machinesAccess.err.remoteTrustRefused': '{alias} がリモートのフォルダー信頼承認を拒否しました。{alias} の SSH が同じ Nunchiro バイナリを実行しているか確認するか、このセッションのターミナルで回答してください。',
   'machinesAccess.err.trustWindowOnly': 'Mac の Nunchiro ウィンドウでこのフォルダーを信頼してください。',
+  'machinesAccess.reason.offline': 'このマシンはオフラインです。',
+  'machinesAccess.reason.update_needed': 'このマシンは異なる Nunchiro プロトコルバージョンを実行しているためアップデートが必要です。',
+  'machinesAccess.reason.read_only': 'このリンクは読み取り専用のため新しい作業を開始できません。',
+  'machinesAccess.reason.access_below_mode': 'このリンクのアクセスレベルは要求された権限モードより低いです。',
+  'machinesAccess.reason.no_folder': 'このマシンには準備済みのプロジェクトフォルダーがありません。',
+  'machinesAccess.reason.needs_unmet': 'このマシンは必要な機能をすべて備えていません。',
+  'machinesAccess.reason.placement_off': 'このマシンでは自動配置がオフになっています。',
+  'machinesAccess.reason.full': 'このマシンはワーカー上限に達しています。',
+  'machinesAccess.reason.machine_limit': 'このマシンは OS のセッション上限に達しています。',
+  'machinesAccess.reason.memory_critical': 'このマシンは深刻なメモリ圧迫状態です。',
+  'machinesAccess.reason.disk_critical': 'このマシンの状態ボリュームの空き容量が 1 GiB 未満です。',
+  'machinesAccess.reason.memory_warn': 'このマシンはメモリ圧迫が高まっています。',
+  'machinesAccess.reason.disk_low': 'このマシンのディスク空き容量が少なくなっています。',
+  'machinesAccess.reason.on_battery': 'このマシンはバッテリー電源で動作しています。',
+  'machinesAccess.reason.busy': '現在このマシンには空き CPU コアがほとんどありません。',
+  'machinesAccess.reason.stale': 'このマシンの状態スナップショットは 60 秒以上前のものです。',
 };
 export const zhHans = {
   'machinesAccess.pair': '配对机器',
@@ -312,6 +376,22 @@ export const zhHans = {
   'machinesAccess.err.updateRemoteAnswer': '请更新 {alias} 上的 Nunchiro 以在此处批准文件夹信任，或在此会话的终端中回复。',
   'machinesAccess.err.remoteTrustRefused': '{alias} 拒绝了远程文件夹信任批准。请检查 {alias} 上的 SSH 是否运行相同的 Nunchiro 二进制文件，或在此会话的终端中回复。',
   'machinesAccess.err.trustWindowOnly': '请在 Mac 的 Nunchiro 窗口中信任此文件夹。',
+  'machinesAccess.reason.offline': '此机器处于离线状态。',
+  'machinesAccess.reason.update_needed': '此机器运行不同的 Nunchiro 协议版本，需要更新。',
+  'machinesAccess.reason.read_only': '此链接为只读，无法启动新工作。',
+  'machinesAccess.reason.access_below_mode': '此链接的访问级别低于请求的权限模式。',
+  'machinesAccess.reason.no_folder': '此机器上没有该项目的就绪文件夹。',
+  'machinesAccess.reason.needs_unmet': '此机器未提供所有必需的能力。',
+  'machinesAccess.reason.placement_off': '此机器已关闭自动分配。',
+  'machinesAccess.reason.full': '此机器已达到工作会话上限。',
+  'machinesAccess.reason.machine_limit': '此机器已达到操作系统会话上限。',
+  'machinesAccess.reason.memory_critical': '此机器处于严重内存压力状态。',
+  'machinesAccess.reason.disk_critical': '此机器的状态卷可用空间不足 1 GiB。',
+  'machinesAccess.reason.memory_warn': '此机器的内存压力偏高。',
+  'machinesAccess.reason.disk_low': '此机器的磁盘可用空间不足。',
+  'machinesAccess.reason.on_battery': '此机器正在使用电池供电。',
+  'machinesAccess.reason.busy': '此机器当前空闲 CPU 核心很少。',
+  'machinesAccess.reason.stale': '此机器的健康快照已超过 60 秒。',
 };
 export const zhHant = {
   'machinesAccess.pair': '配對機器',
@@ -374,6 +454,22 @@ export const zhHant = {
   'machinesAccess.err.updateRemoteAnswer': '請更新 {alias} 上的 Nunchiro 以在此處核准資料夾信任，或在此工作階段的終端機中回覆。',
   'machinesAccess.err.remoteTrustRefused': '{alias} 拒絕了遠端資料夾信任核准。請檢查 {alias} 上的 SSH 是否執行相同的 Nunchiro 二進位檔，或在此工作階段的終端機中回覆。',
   'machinesAccess.err.trustWindowOnly': '請在 Mac 的 Nunchiro 視窗中信任此資料夾。',
+  'machinesAccess.reason.offline': '這台機器處於離線狀態。',
+  'machinesAccess.reason.update_needed': '這台機器執行不同的 Nunchiro 通訊協定版本，需要更新。',
+  'machinesAccess.reason.read_only': '此連結為唯讀，無法啟動新工作。',
+  'machinesAccess.reason.access_below_mode': '此連結的存取等級低於要求的權限模式。',
+  'machinesAccess.reason.no_folder': '這台機器上沒有該專案的就緒資料夾。',
+  'machinesAccess.reason.needs_unmet': '這台機器未提供所有必要的能力。',
+  'machinesAccess.reason.placement_off': '這台機器已關閉自動分配。',
+  'machinesAccess.reason.full': '這台機器已達工作階段上限。',
+  'machinesAccess.reason.machine_limit': '這台機器已達作業系統工作階段上限。',
+  'machinesAccess.reason.memory_critical': '這台機器處於嚴重記憶體壓力狀態。',
+  'machinesAccess.reason.disk_critical': '這台機器的狀態磁碟區可用空間不足 1 GiB。',
+  'machinesAccess.reason.memory_warn': '這台機器的記憶體壓力偏高。',
+  'machinesAccess.reason.disk_low': '這台機器的磁碟可用空間不足。',
+  'machinesAccess.reason.on_battery': '這台機器正在使用電池供電。',
+  'machinesAccess.reason.busy': '這台機器目前閒置 CPU 核心很少。',
+  'machinesAccess.reason.stale': '這台機器的健康快照已超過 60 秒。',
 };
 export const es = {
   'machinesAccess.pair': 'Emparejar una máquina',
@@ -436,6 +532,22 @@ export const es = {
   'machinesAccess.err.updateRemoteAnswer': 'Actualiza Nunchiro en {alias} para aprobar la confianza de carpetas desde aquí, o respóndelo en el terminal de esta sesión.',
   'machinesAccess.err.remoteTrustRefused': '{alias} rechazó la aprobación remota de confianza de carpeta. Comprueba que SSH en {alias} usa el mismo binario de Nunchiro, o respóndelo en el terminal de esta sesión.',
   'machinesAccess.err.trustWindowOnly': 'Confía en esta carpeta desde la ventana de Nunchiro en el Mac.',
+  'machinesAccess.reason.offline': 'Esta máquina está sin conexión.',
+  'machinesAccess.reason.update_needed': 'Esta máquina ejecuta otra versión del protocolo de Nunchiro y necesita una actualización.',
+  'machinesAccess.reason.read_only': 'Este enlace es de solo lectura y no puede iniciar trabajo nuevo.',
+  'machinesAccess.reason.access_below_mode': 'El nivel de acceso de este enlace es inferior al modo de permisos solicitado.',
+  'machinesAccess.reason.no_folder': 'Este proyecto no tiene una carpeta lista en esta máquina.',
+  'machinesAccess.reason.needs_unmet': 'Esta máquina no ofrece todas las capacidades requeridas.',
+  'machinesAccess.reason.placement_off': 'La ubicación automática está desactivada en esta máquina.',
+  'machinesAccess.reason.full': 'Esta máquina alcanzó su límite de sesiones de trabajo.',
+  'machinesAccess.reason.machine_limit': 'Esta máquina alcanzó el límite de sesiones del sistema operativo.',
+  'machinesAccess.reason.memory_critical': 'Esta máquina sufre una presión de memoria crítica.',
+  'machinesAccess.reason.disk_critical': 'El volumen de estado de esta máquina tiene menos de 1 GiB libre.',
+  'machinesAccess.reason.memory_warn': 'Esta máquina tiene una presión de memoria elevada.',
+  'machinesAccess.reason.disk_low': 'Esta máquina tiene poco espacio libre en disco.',
+  'machinesAccess.reason.on_battery': 'Esta máquina funciona con batería.',
+  'machinesAccess.reason.busy': 'Esta máquina tiene pocos núcleos de CPU libres ahora mismo.',
+  'machinesAccess.reason.stale': 'La instantánea de estado de esta máquina lleva más de 60 segundos estancada.',
 };
 export const fr = {
   'machinesAccess.pair': 'Appairer une machine',
@@ -498,6 +610,22 @@ export const fr = {
   'machinesAccess.err.updateRemoteAnswer': 'Mettez Nunchiro à jour sur {alias} pour approuver la confiance du dossier d’ici, ou répondez-y dans le terminal de cette session.',
   'machinesAccess.err.remoteTrustRefused': '{alias} a refusé l’approbation distante de confiance du dossier. Vérifiez que SSH sur {alias} exécute le même binaire Nunchiro, ou répondez-y dans le terminal de cette session.',
   'machinesAccess.err.trustWindowOnly': 'Faites confiance à ce dossier dans la fenêtre Nunchiro sur le Mac.',
+  'machinesAccess.reason.offline': 'Cette machine est hors ligne.',
+  'machinesAccess.reason.update_needed': 'Cette machine exécute une autre version du protocole Nunchiro et doit être mise à jour.',
+  'machinesAccess.reason.read_only': 'Ce lien est en lecture seule et ne peut pas démarrer de nouveau travail.',
+  'machinesAccess.reason.access_below_mode': 'Le niveau d’accès de ce lien est inférieur au mode d’autorisation demandé.',
+  'machinesAccess.reason.no_folder': 'Ce projet n’a pas de dossier prêt sur cette machine.',
+  'machinesAccess.reason.needs_unmet': 'Cette machine ne fournit pas toutes les capacités requises.',
+  'machinesAccess.reason.placement_off': 'Le placement automatique est désactivé pour cette machine.',
+  'machinesAccess.reason.full': 'Cette machine a atteint sa limite d’exécutants.',
+  'machinesAccess.reason.machine_limit': 'Cette machine a atteint la limite de sessions du système d’exploitation.',
+  'machinesAccess.reason.memory_critical': 'Cette machine subit une pression mémoire critique.',
+  'machinesAccess.reason.disk_critical': 'Le volume d’état de cette machine dispose de moins de 1 Gio d’espace libre.',
+  'machinesAccess.reason.memory_warn': 'Cette machine subit une pression mémoire élevée.',
+  'machinesAccess.reason.disk_low': 'Cette machine manque d’espace disque libre.',
+  'machinesAccess.reason.on_battery': 'Cette machine fonctionne sur batterie.',
+  'machinesAccess.reason.busy': 'Cette machine dispose actuellement de peu de cœurs CPU inactifs.',
+  'machinesAccess.reason.stale': 'L’instantané d’état de cette machine date de plus de 60 secondes.',
 };
 export const pt = {
   'machinesAccess.pair': 'Parear uma máquina',
@@ -560,4 +688,20 @@ export const pt = {
   'machinesAccess.err.updateRemoteAnswer': 'Atualize o Nunchiro em {alias} para aprovar a confiança da pasta daqui, ou responda no terminal desta sessão.',
   'machinesAccess.err.remoteTrustRefused': '{alias} recusou a aprovação remota de confiança da pasta. Verifique se o SSH em {alias} executa o mesmo binário do Nunchiro, ou responda no terminal desta sessão.',
   'machinesAccess.err.trustWindowOnly': 'Confie nesta pasta na janela do Nunchiro no Mac.',
+  'machinesAccess.reason.offline': 'Esta máquina está offline.',
+  'machinesAccess.reason.update_needed': 'Esta máquina executa outra versão do protocolo do Nunchiro e precisa ser atualizada.',
+  'machinesAccess.reason.read_only': 'Este link é somente leitura e não pode iniciar novo trabalho.',
+  'machinesAccess.reason.access_below_mode': 'O nível de acesso deste link é inferior ao modo de permissão solicitado.',
+  'machinesAccess.reason.no_folder': 'Este projeto não tem uma pasta pronta nesta máquina.',
+  'machinesAccess.reason.needs_unmet': 'Esta máquina não oferece todos os recursos necessários.',
+  'machinesAccess.reason.placement_off': 'A alocação automática está desativada para esta máquina.',
+  'machinesAccess.reason.full': 'Esta máquina atingiu o limite de executores.',
+  'machinesAccess.reason.machine_limit': 'Esta máquina atingiu o limite de sessões do sistema operacional.',
+  'machinesAccess.reason.memory_critical': 'Esta máquina está sob pressão crítica de memória.',
+  'machinesAccess.reason.disk_critical': 'O volume de estado desta máquina tem menos de 1 GiB de espaço livre.',
+  'machinesAccess.reason.memory_warn': 'Esta máquina está sob pressão elevada de memória.',
+  'machinesAccess.reason.disk_low': 'Esta máquina está com pouco espaço livre em disco.',
+  'machinesAccess.reason.on_battery': 'Esta máquina está funcionando na bateria.',
+  'machinesAccess.reason.busy': 'Esta máquina tem poucos núcleos de CPU livres agora.',
+  'machinesAccess.reason.stale': 'O retrato de saúde desta máquina tem mais de 60 segundos.',
 };

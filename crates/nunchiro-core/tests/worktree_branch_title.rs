@@ -107,7 +107,7 @@ impl Core {
             session,
         };
         match call(&self.home, request) {
-            Ok(Reply::Started { session }) => {
+            Ok(Reply::Started { session, .. }) => {
                 assert_eq!(session.cwd, folder);
                 session.id
             }

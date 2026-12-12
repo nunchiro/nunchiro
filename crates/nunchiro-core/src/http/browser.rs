@@ -2,6 +2,8 @@
 //! (127.0.0.1 and this Mac's Tailscale addresses), plain HTTP serving the embedded web bundle, `/pair` and `/ws`.
 //! A browser connection runs the window frame loop with the browser role: watch and answer, nothing else (`allowed`).
 //! The window listener, its token and its gates are untouched; the window token is never accepted here.
+#[cfg(test)]
+pub(crate) use super::pair::Device as BrowserDevice;
 use super::pair::{Device, Devices, Pairs, Poll};
 use super::{AckFrame, ChatFrame, EditFrame, Frame, LibsFrame, SearchFrame, ThemeFrame};
 use crate::{api::Request, sessions::Sessions, store};

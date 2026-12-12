@@ -40,6 +40,8 @@ mod start;
 use start::{drop_and_wake, handle_start};
 mod start_record;
 pub(crate) use cadence::FastWindow;
+#[cfg(test)]
+pub(crate) use cadence::holds_active;
 use peer::{peer_gone, started_ms};
 pub(crate) mod wait;
 mod worktree_op;

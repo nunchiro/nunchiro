@@ -10,6 +10,28 @@ declare module '../index' {
     'diffview.noteField': true;
     'diffview.noteHint': true;
     'diffview.noteOff': true;
+    'diffview.filesMode': true;
+    'diffview.allFiles': true;
+    'diffview.oneFile': true;
+    'diffview.contentMode': true;
+    'diffview.modeDiff': true;
+    'diffview.modeFull': true;
+    'diffview.viewed': true;
+    'diffview.viewedCount': true;
+    'diffview.viewedCountWithUntracked': true;
+    'diffview.untracked': true;
+    'diffview.untrackedNotice': true;
+    'diffview.backToTracked': true;
+    'diffview.local': true;
+    'diffview.noFiles': true;
+    'diffview.pickFile': true;
+    'diffview.chooseFile': true;
+    'diffview.prevFile': true;
+    'diffview.nextFile': true;
+    'diffview.toggleTree': true;
+    'diffview.hideTree': true;
+    'diffview.showTree': true;
+    'diffview.fullTooLarge': true;
   }
 }
 
@@ -23,6 +45,28 @@ export const en = {
   'diffview.noteField': 'Note on {path} line {n}',
   'diffview.noteHint': 'Enter or ⌘Enter adds · Esc cancels',
   'diffview.noteOff': 'Notes can be added only while the agent is running.',
+  'diffview.filesMode': 'Diff files mode',
+  'diffview.allFiles': 'All files',
+  'diffview.oneFile': 'One file',
+  'diffview.contentMode': 'Diff content mode',
+  'diffview.modeDiff': 'Diff',
+  'diffview.modeFull': 'Full file',
+  'diffview.viewed': 'Viewed',
+  'diffview.viewedCount': '{viewed}/{total} viewed',
+  'diffview.viewedCountWithUntracked': '{viewed}/{total} viewed · +{untracked} untracked',
+  'diffview.untracked': 'Untracked / local',
+  'diffview.untrackedNotice': 'Untracked / local file.',
+  'diffview.backToTracked': 'Back to tracked',
+  'diffview.local': 'local',
+  'diffview.noFiles': 'No files',
+  'diffview.pickFile': 'File: {name}. Choose another file',
+  'diffview.chooseFile': 'Choose file',
+  'diffview.prevFile': 'Previous file',
+  'diffview.nextFile': 'Next file',
+  'diffview.toggleTree': 'Toggle file tree',
+  'diffview.hideTree': 'Hide file tree',
+  'diffview.showTree': 'Show file tree',
+  'diffview.fullTooLarge': 'File is too large for Full file view; showing Diff instead.',
 };
 export const ko = {
   'diffview.collapseAll': '모두 접기',
@@ -34,6 +78,28 @@ export const ko = {
   'diffview.noteField': '{path} {n}번 줄 메모',
   'diffview.noteHint': 'Enter 또는 ⌘Enter 추가 · Esc 취소',
   'diffview.noteOff': '에이전트가 실행 중일 때만 메모를 넣을 수 있습니다.',
+  'diffview.filesMode': 'Diff 파일 모드',
+  'diffview.allFiles': '모든 파일',
+  'diffview.oneFile': '파일 하나',
+  'diffview.contentMode': 'Diff 보기 모드',
+  'diffview.modeDiff': 'Diff',
+  'diffview.modeFull': '전체 파일',
+  'diffview.viewed': '확인함',
+  'diffview.viewedCount': '{viewed}/{total} 확인함',
+  'diffview.viewedCountWithUntracked': '{viewed}/{total} 확인함 · +{untracked} 추적 안 됨',
+  'diffview.untracked': '추적 안 됨 / 로컬',
+  'diffview.untrackedNotice': '추적되지 않는 로컬 파일입니다.',
+  'diffview.backToTracked': '추적된 파일로 돌아가기',
+  'diffview.local': '로컬',
+  'diffview.noFiles': '파일 없음',
+  'diffview.pickFile': '파일: {name}. 다른 파일 선택',
+  'diffview.chooseFile': '파일 선택',
+  'diffview.prevFile': '이전 파일',
+  'diffview.nextFile': '다음 파일',
+  'diffview.toggleTree': '파일 트리 전환',
+  'diffview.hideTree': '파일 트리 숨기기',
+  'diffview.showTree': '파일 트리 표시',
+  'diffview.fullTooLarge': '파일이 너무 커서 전체 파일로 볼 수 없습니다. 대신 Diff를 표시합니다.',
 };
 export const ja = {
   'diffview.collapseAll': 'すべて折りたたむ',
@@ -45,6 +111,28 @@ export const ja = {
   'diffview.noteField': '{path} の {n} 行目のメモ',
   'diffview.noteHint': 'Enter または ⌘Enter で追加 · Esc で取り消し',
   'diffview.noteOff': 'メモはエージェントの実行中にだけ追加できます。',
+  'diffview.filesMode': 'Diff ファイル表示モード',
+  'diffview.allFiles': 'すべてのファイル',
+  'diffview.oneFile': '1 ファイル',
+  'diffview.contentMode': 'Diff 内容表示モード',
+  'diffview.modeDiff': 'Diff',
+  'diffview.modeFull': 'ファイル全体',
+  'diffview.viewed': '確認済み',
+  'diffview.viewedCount': '{viewed}/{total} 確認済み',
+  'diffview.viewedCountWithUntracked': '{viewed}/{total} 確認済み · +{untracked} 未追跡',
+  'diffview.untracked': '未追跡 / ローカル',
+  'diffview.untrackedNotice': '未追跡のローカルファイルです。',
+  'diffview.backToTracked': '追跡対象に戻る',
+  'diffview.local': 'ローカル',
+  'diffview.noFiles': 'ファイルなし',
+  'diffview.pickFile': 'ファイル：{name}。別のファイルを選択',
+  'diffview.chooseFile': 'ファイルを選択',
+  'diffview.prevFile': '前のファイル',
+  'diffview.nextFile': '次のファイル',
+  'diffview.toggleTree': 'ファイルツリーを切り替え',
+  'diffview.hideTree': 'ファイルツリーを隠す',
+  'diffview.showTree': 'ファイルツリーを表示',
+  'diffview.fullTooLarge': 'ファイルが大きすぎるため全体表示できません。代わりに Diff を表示します。',
 };
 export const zhHans = {
   'diffview.collapseAll': '全部折叠',
@@ -56,6 +144,28 @@ export const zhHans = {
   'diffview.noteField': '{path} 第 {n} 行的备注',
   'diffview.noteHint': 'Enter 或 ⌘Enter 添加 · Esc 取消',
   'diffview.noteOff': '只有代理运行时才能添加备注。',
+  'diffview.filesMode': 'Diff 文件模式',
+  'diffview.allFiles': '所有文件',
+  'diffview.oneFile': '单个文件',
+  'diffview.contentMode': 'Diff 内容模式',
+  'diffview.modeDiff': 'Diff',
+  'diffview.modeFull': '完整文件',
+  'diffview.viewed': '已查看',
+  'diffview.viewedCount': '已查看 {viewed}/{total}',
+  'diffview.viewedCountWithUntracked': '已查看 {viewed}/{total} · +{untracked} 未跟踪',
+  'diffview.untracked': '未跟踪 / 本地',
+  'diffview.untrackedNotice': '未跟踪的本地文件。',
+  'diffview.backToTracked': '返回已跟踪文件',
+  'diffview.local': '本地',
+  'diffview.noFiles': '无文件',
+  'diffview.pickFile': '文件：{name}。选择其他文件',
+  'diffview.chooseFile': '选择文件',
+  'diffview.prevFile': '上一个文件',
+  'diffview.nextFile': '下一个文件',
+  'diffview.toggleTree': '切换文件树',
+  'diffview.hideTree': '隐藏文件树',
+  'diffview.showTree': '显示文件树',
+  'diffview.fullTooLarge': '文件过大，无法显示完整文件；改为显示 Diff。',
 };
 export const zhHant = {
   'diffview.collapseAll': '全部收合',
@@ -67,6 +177,28 @@ export const zhHant = {
   'diffview.noteField': '{path} 第 {n} 行的備註',
   'diffview.noteHint': 'Enter 或 ⌘Enter 加入 · Esc 取消',
   'diffview.noteOff': '只有代理執行時才能加上備註。',
+  'diffview.filesMode': 'Diff 檔案模式',
+  'diffview.allFiles': '所有檔案',
+  'diffview.oneFile': '單一檔案',
+  'diffview.contentMode': 'Diff 內容模式',
+  'diffview.modeDiff': 'Diff',
+  'diffview.modeFull': '完整檔案',
+  'diffview.viewed': '已檢視',
+  'diffview.viewedCount': '已檢視 {viewed}/{total}',
+  'diffview.viewedCountWithUntracked': '已檢視 {viewed}/{total} · +{untracked} 未追蹤',
+  'diffview.untracked': '未追蹤 / 本機',
+  'diffview.untrackedNotice': '未追蹤的本機檔案。',
+  'diffview.backToTracked': '返回已追蹤檔案',
+  'diffview.local': '本機',
+  'diffview.noFiles': '沒有檔案',
+  'diffview.pickFile': '檔案：{name}。選擇其他檔案',
+  'diffview.chooseFile': '選擇檔案',
+  'diffview.prevFile': '上一個檔案',
+  'diffview.nextFile': '下一個檔案',
+  'diffview.toggleTree': '切換檔案樹',
+  'diffview.hideTree': '隱藏檔案樹',
+  'diffview.showTree': '顯示檔案樹',
+  'diffview.fullTooLarge': '檔案過大，無法顯示完整檔案；改為顯示 Diff。',
 };
 export const es = {
   'diffview.collapseAll': 'Contraer todo',
@@ -78,6 +210,28 @@ export const es = {
   'diffview.noteField': 'Nota en {path}, línea {n}',
   'diffview.noteHint': 'Enter o ⌘Enter añade · Esc cancela',
   'diffview.noteOff': 'Solo se pueden añadir notas mientras el agente se ejecuta.',
+  'diffview.filesMode': 'Modo de archivos de Diff',
+  'diffview.allFiles': 'Todos los archivos',
+  'diffview.oneFile': 'Un archivo',
+  'diffview.contentMode': 'Modo de contenido de Diff',
+  'diffview.modeDiff': 'Diff',
+  'diffview.modeFull': 'Archivo completo',
+  'diffview.viewed': 'Visto',
+  'diffview.viewedCount': '{viewed}/{total} vistos',
+  'diffview.viewedCountWithUntracked': '{viewed}/{total} vistos · +{untracked} sin seguimiento',
+  'diffview.untracked': 'Sin seguimiento / local',
+  'diffview.untrackedNotice': 'Archivo local sin seguimiento.',
+  'diffview.backToTracked': 'Volver a los rastreados',
+  'diffview.local': 'local',
+  'diffview.noFiles': 'Sin archivos',
+  'diffview.pickFile': 'Archivo: {name}. Elegir otro archivo',
+  'diffview.chooseFile': 'Elegir archivo',
+  'diffview.prevFile': 'Archivo anterior',
+  'diffview.nextFile': 'Archivo siguiente',
+  'diffview.toggleTree': 'Alternar árbol de archivos',
+  'diffview.hideTree': 'Ocultar árbol de archivos',
+  'diffview.showTree': 'Mostrar árbol de archivos',
+  'diffview.fullTooLarge': 'El archivo es demasiado grande para la vista completa; se muestra Diff en su lugar.',
 };
 export const fr = {
   'diffview.collapseAll': 'Tout replier',
@@ -89,6 +243,28 @@ export const fr = {
   'diffview.noteField': 'Note sur {path}, ligne {n}',
   'diffview.noteHint': 'Entrée ou ⌘Entrée ajoute · Échap annule',
   'diffview.noteOff': 'Les notes ne peuvent être ajoutées que pendant que l’agent tourne.',
+  'diffview.filesMode': 'Mode fichiers du Diff',
+  'diffview.allFiles': 'Tous les fichiers',
+  'diffview.oneFile': 'Un fichier',
+  'diffview.contentMode': 'Mode contenu du Diff',
+  'diffview.modeDiff': 'Diff',
+  'diffview.modeFull': 'Fichier complet',
+  'diffview.viewed': 'Vu',
+  'diffview.viewedCount': '{viewed}/{total} vus',
+  'diffview.viewedCountWithUntracked': '{viewed}/{total} vus · +{untracked} non suivis',
+  'diffview.untracked': 'Non suivi / local',
+  'diffview.untrackedNotice': 'Fichier local non suivi.',
+  'diffview.backToTracked': 'Revenir aux fichiers suivis',
+  'diffview.local': 'local',
+  'diffview.noFiles': 'Aucun fichier',
+  'diffview.pickFile': 'Fichier : {name}. Choisir un autre fichier',
+  'diffview.chooseFile': 'Choisir un fichier',
+  'diffview.prevFile': 'Fichier précédent',
+  'diffview.nextFile': 'Fichier suivant',
+  'diffview.toggleTree': 'Basculer l’arborescence des fichiers',
+  'diffview.hideTree': 'Masquer l’arborescence des fichiers',
+  'diffview.showTree': 'Afficher l’arborescence des fichiers',
+  'diffview.fullTooLarge': 'Le fichier est trop volumineux pour la vue complète ; affichage du Diff à la place.',
 };
 export const pt = {
   'diffview.collapseAll': 'Recolher tudo',
@@ -100,4 +276,26 @@ export const pt = {
   'diffview.noteField': 'Nota em {path}, linha {n}',
   'diffview.noteHint': 'Enter ou ⌘Enter adiciona · Esc cancela',
   'diffview.noteOff': 'Só é possível adicionar notas enquanto o agente está em execução.',
+  'diffview.filesMode': 'Modo de arquivos do Diff',
+  'diffview.allFiles': 'Todos os arquivos',
+  'diffview.oneFile': 'Um arquivo',
+  'diffview.contentMode': 'Modo de conteúdo do Diff',
+  'diffview.modeDiff': 'Diff',
+  'diffview.modeFull': 'Arquivo completo',
+  'diffview.viewed': 'Visto',
+  'diffview.viewedCount': '{viewed}/{total} vistos',
+  'diffview.viewedCountWithUntracked': '{viewed}/{total} vistos · +{untracked} não rastreados',
+  'diffview.untracked': 'Não rastreados / local',
+  'diffview.untrackedNotice': 'Arquivo local não rastreado.',
+  'diffview.backToTracked': 'Voltar aos rastreados',
+  'diffview.local': 'local',
+  'diffview.noFiles': 'Sem arquivos',
+  'diffview.pickFile': 'Arquivo: {name}. Escolher outro arquivo',
+  'diffview.chooseFile': 'Escolher arquivo',
+  'diffview.prevFile': 'Arquivo anterior',
+  'diffview.nextFile': 'Próximo arquivo',
+  'diffview.toggleTree': 'Alternar árvore de arquivos',
+  'diffview.hideTree': 'Ocultar árvore de arquivos',
+  'diffview.showTree': 'Mostrar árvore de arquivos',
+  'diffview.fullTooLarge': 'O arquivo é grande demais para a visualização completa; exibindo Diff.',
 };

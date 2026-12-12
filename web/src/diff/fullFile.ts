@@ -1,6 +1,10 @@
-// Pure helpers for the redesigned Diff panel: full-file context overlay and tracked vs untracked partitioning.
+// Pure helpers for the redesigned Diff panel: full-file context overlay, tracked vs untracked partitioning, and diff signatures.
 import type { Change } from './Diff';
 import type { DiffLine } from './patch';
+
+/** Signature of a changed file entry; changes whenever git status, rename source, line counts, or stat stamp change. */
+export const changeSignature = (f: Change): string =>
+  `${f.status}\u0000${f.old_path ?? ''}\u0000${f.additions ?? ''}\u0000${f.deletions ?? ''}\u0000${f.stamp ?? ''}`;
 
 /** Splits changed files into tracked changes and collapsible untracked noise.
  *  When a repo has ONLY untracked files (e.g. an empty repository), keeps them in `primary` so the view is never empty. */

@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
+import { buildDirGitMarks, type DirListing } from '../src/files/api';
 import { THEMES } from '../src/themes/catalog/catalog.gen';
 import { parseGhostty } from '../src/themes/ghostty';
 import type { ThemePick } from '../src/themes/nunchiro';
@@ -95,16 +96,29 @@ test('diff_all_files_default_one_file_viewed_fold_and_full_file_toggle', async (
   await page.keyboard.press('Escape');
   await expect(dock.locator('.dpop')).toHaveCount(0);
 
-  // Per-file Viewed fold collapses the file cleanly and updates the viewed counter.
-  await expect(dock.locator('[data-viewed-count]')).toHaveText('0/2 viewed');
+  // Per-file Viewed fold collapses the file cleanly and updates the viewed counter (with untracked count beside it).
+  await expect(dock.locator('[data-viewed-count]')).toHaveText('0/2 viewed · +2 untracked');
   const viewedAlpha = alpha.getByRole('checkbox', { name: 'Viewed' });
   await viewedAlpha.click();
   await expect(viewedAlpha).toHaveAttribute('aria-checked', 'true');
   await expect(alpha.locator('table.dl')).toHaveCount(0);
-  await expect(dock.locator('[data-viewed-count]')).toHaveText('1/2 viewed');
-  // Unchecking Viewed expands it again.
+  await expect(dock.locator('[data-viewed-count]')).toHaveText('1/2 viewed · +2 untracked');
+  // Expanding a viewed file via chevron keeps its Viewed checkmark and counter intact.
+  await alpha.getByRole('button', { name: 'Expand src/alpha.ts' }).click();
+  await expect(alpha.locator('tr.add')).toContainText('const a10 = 99;');
+  await expect(viewedAlpha).toHaveAttribute('aria-checked', 'true');
+  await expect(dock.locator('[data-viewed-count]')).toHaveText('1/2 viewed · +2 untracked');
+  // Re-folding via chevron and clicking Expand all also preserves Viewed.
+  await alpha.getByRole('button', { name: 'Collapse src/alpha.ts' }).click();
+  await expect(alpha.locator('table.dl')).toHaveCount(0);
+  await dock.getByRole('button', { name: 'Expand all' }).click();
+  await expect(alpha.locator('tr.add')).toContainText('const a10 = 99;');
+  await expect(viewedAlpha).toHaveAttribute('aria-checked', 'true');
+  await expect(dock.locator('[data-viewed-count]')).toHaveText('1/2 viewed · +2 untracked');
+  // Unchecking Viewed clears the mark and keeps it expanded.
   await viewedAlpha.click();
   await expect(viewedAlpha).toHaveAttribute('aria-checked', 'false');
+  await expect(dock.locator('[data-viewed-count]')).toHaveText('0/2 viewed · +2 untracked');
   await expect(alpha.locator('tr.add')).toContainText('const a10 = 99;');
 
   // 1-click [Diff | Full file] shows unchanged context lines (e.g. line 1 & line 16) with changed lines tinted in place.
@@ -253,9 +267,14 @@ test('files_three_tier_folder_colors_tinted_default_and_search', async ({ page, 
   await search.fill('nested-target');
   await expect(filesAside.locator('.frow[data-path="src/deep/nested-target.ts"]')).toBeVisible();
   await expect(filesAside.locator('.frow[data-path="README.md"]')).toHaveCount(0);
+  // Pressing Enter on a search folder row must not toggle hidden expanded state.
+  const searchSrc = filesAside.locator('.frow[data-path="src"]');
+  await searchSrc.focus();
+  await page.keyboard.press('Enter');
   await filesAside.getByRole('button', { name: 'Clear search' }).click();
   await expect(search).toHaveValue('');
   await expect(filesAside.locator('.frow[data-path="README.md"]')).toBeVisible();
+  await expect(filesAside.locator('.frow[data-path="src"]')).toHaveAttribute('aria-expanded', 'false');
 });
 
 test('chat_file_card_honest_open_gating_gitignored_label_and_narrow_no_overlap', async ({ page, chatCore }) => {
@@ -343,4 +362,88 @@ test('chat_file_card_honest_open_gating_gitignored_label_and_narrow_no_overlap',
   await expect(dock).toBeVisible();
   await expect(dock.getByRole('radio', { name: 'Turn files' })).toHaveAttribute('aria-checked', 'true');
   await expect(dock.getByRole('region', { name: 'Diff of src/tracked.ts' })).toBeVisible();
+});
+
+test('diff_viewed_resets_on_file_change_and_full_file_too_large_note', async ({ page, chatCore }) => {
+  const { dir, s } = gitSession(
+    chatCore,
+    { 'src/alpha.ts': 'export const v = 1;\n' },
+    { 'src/alpha.ts': 'export const v = 2;\n' },
+  );
+  // Intercept file_read for src/alpha.ts so we can deterministically verify the too_large note in Full file mode.
+  const pendingFileReads = new Set<number>();
+  await page.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      const msg = typeof m === 'string' ? JSON.parse(m) : null;
+      if (msg?.request?.op === 'file_read' && msg?.request?.path === 'src/alpha.ts' && typeof msg.id === 'number') {
+        pendingFileReads.add(msg.id);
+      }
+      server.send(m);
+    });
+    server.onMessage((m) => {
+      const msg = typeof m === 'string' ? JSON.parse(m) : null;
+      if (typeof msg?.id === 'number' && pendingFileReads.delete(msg.id)) {
+        ws.send(JSON.stringify({ id: msg.id, response: { Ok: { kind: 'large', size: 5_000_000, too_large: true, text: null } } }));
+        return;
+      }
+      ws.send(m);
+    });
+  });
+
+  await openChat(page, s.id);
+  await openDiffDock(page);
+  const dock = diffDock(page);
+  const alpha = dock.getByRole('region', { name: 'Diff of src/alpha.ts' });
+
+  // No untracked files -> plain viewed counter without untracked suffix.
+  await expect(dock.locator('[data-viewed-count]')).toHaveText('0/1 viewed');
+  const viewedAlpha = alpha.getByRole('checkbox', { name: 'Viewed' });
+  await viewedAlpha.click();
+  await expect(viewedAlpha).toHaveAttribute('aria-checked', 'true');
+  await expect(alpha.locator('table.dl')).toHaveCount(0);
+  await expect(dock.locator('[data-viewed-count]')).toHaveText('1/1 viewed');
+
+  // Modifying the file on disk and refreshing clears Viewed and unfolds the file to show the new change.
+  fs.writeFileSync(path.join(dir, 'src/alpha.ts'), 'export const v = 3;\nexport const extra = true;\n');
+  await dock.getByRole('button', { name: 'Refresh' }).click();
+  await expect(viewedAlpha).toHaveAttribute('aria-checked', 'false');
+  await expect(dock.locator('[data-viewed-count]')).toHaveText('0/1 viewed');
+  await expect(alpha.locator('tr.add')).toContainText(['export const v = 3;', 'export const extra = true;']);
+
+  // Switching to Full file mode when file_read returns too_large renders a calm inline note and falls back to Diff.
+  await dock.getByRole('group', { name: 'Diff content mode' }).getByRole('button', { name: 'Full file' }).click();
+  await expect(alpha.locator('.dfull-note')).toHaveText('File is too large for Full file view; showing Diff instead.');
+  await expect(alpha.locator('tr.add').first()).toContainText('export const v = 3;');
+});
+
+test('files_dir_git_marks_priority_and_ignored', () => {
+  const mk = (name: string, kind: string, git: string | null, ignored = false) => ({ name, kind, size: 0, ignored, git });
+  const map = new Map<string, DirListing>([
+    [
+      '',
+      [
+        mk('src', 'dir', null),
+        mk('docs', 'dir', null),
+        mk('ign', 'dir', null, true),
+      ],
+    ],
+    [
+      'src',
+      [
+        mk('a.ts', 'file', 'M'),
+        mk('b.ts', 'file', 'D'), // must NOT overwrite M
+        mk('c.ts', 'file', 'R'), // must NOT overwrite M
+        mk('sub', 'dir', null),
+      ],
+    ],
+    ['src/sub', [mk('new.ts', 'file', 'A'), mk('local.ts', 'file', '?')]],
+    ['docs', [mk('u.md', 'file', '?'), mk('ignored.md', 'file', 'M', true)]],
+    ['ign', [mk('secret.ts', 'file', 'M')]],
+  ]);
+  const marks = buildDirGitMarks(map);
+  expect(marks.get('src')).toBe('M');
+  expect(marks.get('src/sub')).toBe('A');
+  expect(marks.get('docs')).toBe('?');
+  expect(marks.has('ign')).toBe(false);
 });

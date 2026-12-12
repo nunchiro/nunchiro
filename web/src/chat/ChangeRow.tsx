@@ -2,9 +2,9 @@
 // and honest Gitignored / outside-folder labeling without leaking blank panes.
 import { useEffect, useState, type ReactNode } from 'react';
 import { ProblemChip, targetOf } from '../artifacts/Card';
-import { isPathIgnored, type ArtifactData, type Target } from '../artifacts/host';
+import { isPathIgnored, outsideRoot, problemOf, type ArtifactData, type Problem, type Target } from '../artifacts/host';
 import { select } from '../artifacts/store';
-import { loadContent, useWatched } from '../artifacts/watch';
+import { loadContent } from '../artifacts/watch';
 import { openDiff } from '../diff/Diff';
 import type { T } from '../i18n';
 import type { Session } from '../types';
@@ -23,32 +23,64 @@ function useIgnored(root: string | null, rel: string | null, machine?: string): 
   return ignored;
 }
 
+type ProbeStatus = 'loading' | 'ready' | Problem;
+
 function ChangeArtifactOpen({ session, target, outside, t }: { session: string; target: Target; outside: boolean; t: T }) {
-  const w = useWatched(target, loadContent, !outside);
-  if (outside) return <ProblemChip t={target} why="outside" />;
-  if (w.status === 'ready') {
+  const [status, setStatus] = useState<ProbeStatus>(() => (outside || outsideRoot(target.path) ? 'outside' : 'loading'));
+
+  useEffect(() => {
+    if (outside || outsideRoot(target.path)) {
+      setStatus('outside');
+      return;
+    }
+    setStatus('loading');
+    let live = true;
+    void loadContent(target)
+      .then(() => {
+        if (live) setStatus('ready');
+      })
+      .catch(async () => {
+        if (!live) return;
+        const why = await problemOf(target);
+        if (live) setStatus(why);
+      });
+    return () => {
+      live = false;
+    };
+    // Target identity is root, path, and type; avoid polling on every mounted row.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [target.root, target.path, target.type, outside]);
+
+  if (outside || status === 'outside') return <ProblemChip t={target} why="outside" />;
+  if (status === 'ready') {
     return (
       <button type="button" className="af-chip open" onClick={() => select(session, target)}>
         {t('mw.open')}
       </button>
     );
   }
-  if (w.status === 'loading') {
+  if (status === 'loading') {
     return (
       <button
         type="button"
         className="af-chip open"
         onClick={() => {
           void loadContent(target)
-            .then(() => select(session, target))
-            .catch(() => {});
+            .then(() => {
+              setStatus('ready');
+              select(session, target);
+            })
+            .catch(async () => {
+              const why = await problemOf(target);
+              setStatus(why);
+            });
         }}
       >
         {t('mw.open')}
       </button>
     );
   }
-  return <ProblemChip t={target} why={w.status} />;
+  return <ProblemChip t={target} why={status} />;
 }
 
 export function ChangeFileRow({
@@ -76,6 +108,7 @@ export function ChangeFileRow({
 
   return (
     <li className={cls} data-outside={outside ? '' : undefined} data-ignored={ignored ? '' : undefined}>
+      {/* needs 171: the row opens Diff at that file, as the Artifacts widget's file rows do. */}
       <button
         type="button"
         className="frow"
@@ -90,8 +123,8 @@ export function ChangeFileRow({
       {hasTrailing && (
         <span className="ch-meta">
           {ignored && (
-            <span className="ch-chip" data-kind="ignored" title="Gitignored — inside the session folder, not tracked by git">
-              Gitignored
+            <span className="ch-chip" data-kind="ignored" title={t('chat.row.gitignoredTip')}>
+              {t('chat.row.gitignored')}
             </span>
           )}
           {outside && !target && (
@@ -99,6 +132,7 @@ export function ChangeFileRow({
               {t('leftovers.card.outside')}
             </span>
           )}
+          {/* Ticket 1086: the file's document card is this Open (Preview), its own tab stop between the path and the numbers. */}
           {target && session && <ChangeArtifactOpen session={session.id} target={target} outside={outside} t={t} />}
           <span className="n">{nums}</span>
         </span>

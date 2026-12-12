@@ -618,6 +618,7 @@ function Changes({ row }: { row: Extract<Row, { kind: 'changes' }> }) {
       </div>
       )}
       <ul className="rows">
+        {/* needs 171: each row opens Diff at that file; Ticket 1086: an artifact's Open (Preview) is its own tab stop between path and counts. */}
         {files.map((f) => (
           <ChangeFileRow key={f.path} file={f} session={session} turn={row.turn} t={t} filePath={<FilePath path={f.path} cwd={session?.cwd} />} nums={nums(f)} />
         ))}

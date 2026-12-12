@@ -241,6 +241,8 @@ const BEFORE: Record<string, string> = {
   'composer.failed': '{name} failed: read only',
   // Tickets 581 and 199: the waiting edit card and the strip's "+N" button (all eight languages in areas/chat.ts).
   'chat.row.waitingApproval': 'waiting for approval',
+  'chat.row.gitignored': 'Gitignored',
+  'chat.row.gitignoredTip': 'Gitignored — inside the session folder, not tracked by git',
   'chat.strip.next': 'Show the next waiting item',
   // Ticket 991 B11: the folded handoff part of a user message (all eight languages in areas/chat-base.ts).
   'chat.row.handoff': 'Handoff',
@@ -292,7 +294,7 @@ const BEFORE: Record<string, string> = {
 };
 
 const src = path.resolve(import.meta.dirname, '../src');
-const OWN = ['ComposerMenu', 'PermChip', 'ChatView', 'Rows', 'HandoffChip', 'PrChip', 'ClaudeLink'].map((f) => `chat/${f}.tsx`);
+const OWN = ['ComposerMenu', 'PermChip', 'ChatView', 'Rows', 'ChangeRow', 'HandoffChip', 'PrChip', 'ClaudeLink'].map((f) => `chat/${f}.tsx`);
 const PREFIX = /^(chat|composer)\./;
 
 test('english_text_unchanged: every new EN key holds exactly the string main had', () => {

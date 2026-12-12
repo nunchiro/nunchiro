@@ -6,7 +6,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { CoreClient } from '../api';
 import './files.css';
-import { isGone, listDir, searchFileNames, type Entry } from './api';
+import { buildDirGitMarks, isGone, listDir, searchFileNames, type DirListing, type Entry } from './api';
 import { ensureSprite, folderTier, iconFor, iconTone } from './icons';
 import { FOLDER_STYLE } from './folderStyle';
 import { openFileAt, type FileRef } from './open';
@@ -27,7 +27,7 @@ interface Row {
   entry: Entry;
   depth: number;
 }
-type Listing = Entry[] | { error: string };
+type Listing = DirListing;
 
 /** Highlights the first case-insensitive substring match of `q` inside `name`. */
 function matchName(name: string, q: string): ReactNode {
@@ -41,25 +41,6 @@ function matchName(name: string, q: string): ReactNode {
       {name.slice(i + q.length)}
     </>
   );
-}
-
-/** Highest-priority git status among loaded descendants of a directory (M > A/R/D > ?). */
-function dirGitMark(map: Map<string, Listing>, dir: string): string | null {
-  let best: string | null = null;
-  const walk = (p: string) => {
-    const l = map.get(p);
-    if (!l || 'error' in l) return;
-    for (const e of l) {
-      if (e.ignored) continue;
-      const g = e.git;
-      if (g === 'M' || g === 'R' || g === 'D') best = g;
-      else if (g === 'A' && best !== 'M' && best !== 'R' && best !== 'D') best = g;
-      else if (g === '?' && !best) best = g;
-      if (e.kind === 'dir') walk(join(p, e.name));
-    }
-  };
-  walk(dir);
-  return best;
 }
 
 /** Builds a filtered tree of rows matching `q`, combining loaded directory listings with core `files_search` hits. */
@@ -257,6 +238,8 @@ export function FilesTree({ core, connected, session: focused, expanded: allExpa
     return out;
   }, [map, open, q, searchHits, root]);
 
+  const dirGitMarks = useMemo(() => buildDirGitMarks(map), [map]);
+
   const v = useVirtualizer({ count: rows.length, getScrollElement: () => scroller.current, estimateSize: rowPx, overscan: 12 });
   const at = Math.min(active, Math.max(0, rows.length - 1));
 
@@ -268,7 +251,13 @@ export function FilesTree({ core, connected, session: focused, expanded: allExpa
       void load([path]);
     }
   };
-  const activate = (r: Row) => (r.entry.kind === 'dir' ? toggle(r.path) : root && (onOpenFile ? onOpenFile(root, r.path) : openFileAt(root, r.path)));
+  const activate = (r: Row) => {
+    if (r.entry.kind === 'dir') {
+      if (!q) toggle(r.path);
+      return;
+    }
+    if (root) (onOpenFile ? onOpenFile(root, r.path) : openFileAt(root, r.path));
+  };
   const focusRow = (i: number) => {
     setActive(i);
     v.scrollToIndex(i);
@@ -285,11 +274,11 @@ export function FilesTree({ core, connected, session: focused, expanded: allExpa
     else if (e.key === 'End') go(rows.length - 1);
     else if (e.key === 'ArrowRight' && r.entry.kind === 'dir') {
       e.preventDefault();
-      if (!open.has(r.path)) toggle(r.path);
+      if (!q && !open.has(r.path)) toggle(r.path);
       else if (rows[at + 1]?.depth === r.depth + 1) focusRow(at + 1);
     } else if (e.key === 'ArrowLeft') {
       e.preventDefault();
-      if (r.entry.kind === 'dir' && open.has(r.path)) toggle(r.path);
+      if (!q && r.entry.kind === 'dir' && open.has(r.path)) toggle(r.path);
       else if (r.depth > 0) focusRow(rows.findIndex((x) => x.path === parentOf(r.path)));
     } else if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
@@ -310,7 +299,7 @@ export function FilesTree({ core, connected, session: focused, expanded: allExpa
   const name = session ? session.cwd.replace(/\/+$/, '').split('/').pop() || session.cwd : '';
 
   const nextFolderStyle = folderStyle === 'tinted' ? 'chevron' : 'tinted';
-  const styleTip = folderStyle === 'tinted' ? 'Folder style: Tinted (click for Chevrons)' : 'Folder style: Chevrons (click for Tinted)';
+  const styleTip = t(folderStyle === 'tinted' ? 'files.folderStyle.tinted' : 'files.folderStyle.chevron');
 
   return (
     <aside className="files" aria-label={t('rest.pf.tree.files')} data-folders={folderStyle}>
@@ -339,8 +328,8 @@ export function FilesTree({ core, connected, session: focused, expanded: allExpa
               {...PLAIN}
               ref={searchRef}
               type="text"
-              placeholder="Search files"
-              aria-label="Search files"
+              placeholder={t('files.searchFiles')}
+              aria-label={t('files.searchFiles')}
               value={query}
               onChange={(e) => (setQuery(e.target.value), setActive(0))}
               onKeyDown={(e) => {
@@ -355,7 +344,7 @@ export function FilesTree({ core, connected, session: focused, expanded: allExpa
               <button
                 type="button"
                 className="fclear"
-                aria-label="Clear search"
+                aria-label={t('files.clearSearch')}
                 onClick={() => (setQuery(''), searchRef.current?.focus())}
               >
                 <Icon name="x" size={12} />
@@ -382,7 +371,7 @@ export function FilesTree({ core, connected, session: focused, expanded: allExpa
         </div>
       ) : q && !rows.length ? (
         <div className="empty" role="status">
-          <span>No files match “{q}”.</span>
+          <span>{t('files.noMatch', { query: q })}</span>
         </div>
       ) : (
         <div
@@ -405,7 +394,7 @@ export function FilesTree({ core, connected, session: focused, expanded: allExpa
               const tier = dir ? folderTier(r.entry.name, r.entry.ignored) : undefined;
               const sym = iconFor(r.entry.name, r.entry.kind, isOpen);
               const tone = iconTone(sym, tier);
-              const folderGit = dir && !r.entry.ignored ? (r.entry.git ?? dirGitMark(map, r.path)) : null;
+              const folderGit = dir && !r.entry.ignored ? (r.entry.git ?? dirGitMarks.get(r.path) ?? null) : null;
               return (
                 <div
                   key={r.path}
@@ -435,7 +424,7 @@ export function FilesTree({ core, connected, session: focused, expanded: allExpa
                     e.dataTransfer.setData('text/plain', atPath(r.path) ?? '');
                     e.dataTransfer.effectAllowed = 'copy';
                   }}
-                  onClick={() => (setActive(item.index), q && dir ? undefined : activate(r))}
+                  onClick={() => (setActive(item.index), activate(r))}
                 >
                   <span className="chev" aria-hidden>
                     {dir && (q ? <Icon name="chevron-down" size={12} /> : <Icon name={open.has(r.path) ? 'chevron-down' : 'chevron-right'} size={12} />)}
@@ -451,7 +440,7 @@ export function FilesTree({ core, connected, session: focused, expanded: allExpa
                   <span className="n">{matchName(r.entry.name, q)}</span>
                   {r.entry.kind === 'symlink' && <span className="dim" aria-label={t('rest.pf.tree.link')}>↗</span>}
                   {folderGit && (
-                    <span className="r fdot" data-git={folderGit} title="Contains changes" aria-hidden="true" />
+                    <span className="r fdot" data-git={folderGit} title={t('files.containsChanges')} aria-hidden="true" />
                   )}
                   {!dir && r.entry.git && (
                     <span className="r fgit" data-git={r.entry.git} aria-label={`git ${r.entry.git}`}>

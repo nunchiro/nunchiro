@@ -72,7 +72,10 @@ test('diff-line-text-visible: Diff line 1 text is visible and left-aligned (chat
   fs.writeFileSync(path.join(dir, 'a.txt'), 'first line of the new text\n');
   await openWindow(app);
   await app.getByRole('button', { name: 'Diff', exact: true }).click();
-  await app.getByRole('list', { name: 'Changed files' }).locator('[data-path="a.txt"]').click();
+  await expect(app.locator('.diff .dpick, .diff .dfiles').first()).toBeVisible();
+  const list = app.getByRole('list', { name: 'Changed files' });
+  if (!(await list.isVisible())) await app.locator('.diff .dpick').click();
+  await list.locator('[data-path="a.txt"]').click();
   const view = app.getByRole('region', { name: 'Diff of a.txt' });
   const line = view.locator('tr.add td.c').first();
   await expect(line).toContainText('first line of the new text');

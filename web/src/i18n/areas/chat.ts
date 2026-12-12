@@ -37,6 +37,8 @@ declare module '../index' {
     'chat.termPath.reveal': true;
     // ticket 581: a chat edit card while its session waits on a permission; ticket 199: the strip's "+N" button.
     'chat.row.waitingApproval': true;
+    'chat.row.gitignored': true;
+    'chat.row.gitignoredTip': true;
     'chat.strip.next': true;
     // The knock: another sender's message waits at the session's row (English only until the translation pass).
     'knock.label': true;
@@ -101,6 +103,8 @@ export const en = {
   'chat.termPath.copy': 'Copy path',
   'chat.termPath.reveal': 'Reveal in Finder',
   'chat.row.waitingApproval': 'waiting for approval',
+  'chat.row.gitignored': 'Gitignored',
+  'chat.row.gitignoredTip': 'Gitignored — inside the session folder, not tracked by git',
   'chat.strip.next': 'Show the next waiting item',
 };
 export const ko = {
@@ -118,6 +122,8 @@ export const ko = {
   'chat.termPath.copy': '경로 복사',
   'chat.termPath.reveal': 'Finder에서 보기',
   'chat.row.waitingApproval': '승인 대기 중',
+  'chat.row.gitignored': 'Git 제외됨',
+  'chat.row.gitignoredTip': 'Git 제외됨 — 세션 폴더 안에 있지만 git이 추적하지 않습니다',
   'chat.strip.next': '다음 대기 항목 보기',
   'knock.label': '{name}의 메시지, 대기 중',
   'knock.later': '{name}의 메시지, 나중에',
@@ -167,6 +173,8 @@ export const ja = {
   'chat.termPath.copy': 'パスをコピー',
   'chat.termPath.reveal': 'Finder で表示',
   'chat.row.waitingApproval': '承認待ち',
+  'chat.row.gitignored': 'Git 除外',
+  'chat.row.gitignoredTip': 'Git 除外 — セッションフォルダー内にありますが、git の追跡対象外です',
   'chat.strip.next': '次の待機項目を表示',
   'knock.label': '{name} からのメッセージ、待機中',
   'knock.later': '{name} からのメッセージ、後で',
@@ -216,6 +224,8 @@ export const zhHans = {
   'chat.termPath.copy': '复制路径',
   'chat.termPath.reveal': '在访达中显示',
   'chat.row.waitingApproval': '等待批准',
+  'chat.row.gitignored': '已由 Git 忽略',
+  'chat.row.gitignoredTip': '已由 Git 忽略 — 位于会话文件夹内，未被 git 跟踪',
   'chat.strip.next': '显示下一个等待项',
   'knock.label': '来自 {name} 的消息，等待中',
   'knock.later': '来自 {name} 的消息，稍后',
@@ -265,6 +275,8 @@ export const zhHant = {
   'chat.termPath.copy': '複製路徑',
   'chat.termPath.reveal': '在 Finder 中顯示',
   'chat.row.waitingApproval': '等待核准',
+  'chat.row.gitignored': '已由 Git 忽略',
+  'chat.row.gitignoredTip': '已由 Git 忽略 — 位於工作階段資料夾內，未被 git 追蹤',
   'chat.strip.next': '顯示下一個等待項目',
   'knock.label': '來自 {name} 的訊息，等待中',
   'knock.later': '來自 {name} 的訊息，稍後',
@@ -314,6 +326,8 @@ export const es = {
   'chat.termPath.copy': 'Copiar ruta',
   'chat.termPath.reveal': 'Mostrar en Finder',
   'chat.row.waitingApproval': 'esperando aprobación',
+  'chat.row.gitignored': 'Ignorado por git',
+  'chat.row.gitignoredTip': 'Ignorado por git — dentro de la carpeta de la sesión, no rastreado por git',
   'chat.strip.next': 'Mostrar el siguiente elemento en espera',
   'knock.label': 'Mensaje de {name}, en espera',
   'knock.later': 'Mensaje de {name}, para más tarde',
@@ -363,6 +377,8 @@ export const fr = {
   'chat.termPath.copy': 'Copier le chemin',
   'chat.termPath.reveal': 'Afficher dans le Finder',
   'chat.row.waitingApproval': "en attente d’approbation",
+  'chat.row.gitignored': 'Ignoré par git',
+  'chat.row.gitignoredTip': 'Ignoré par git — dans le dossier de la session, non suivi par git',
   'chat.strip.next': "Afficher l’élément suivant en attente",
   'knock.label': 'Message de {name}, en attente',
   'knock.later': 'Message de {name}, plus tard',
@@ -412,6 +428,8 @@ export const pt = {
   'chat.termPath.copy': 'Copiar caminho',
   'chat.termPath.reveal': 'Mostrar no Finder',
   'chat.row.waitingApproval': 'aguardando aprovação',
+  'chat.row.gitignored': 'Ignorado pelo git',
+  'chat.row.gitignoredTip': 'Ignorado pelo git — dentro da pasta da sessão, não rastreado pelo git',
   'chat.strip.next': 'Mostrar o próximo item em espera',
   'knock.label': 'Mensagem de {name}, esperando',
   'knock.later': 'Mensagem de {name}, mais tarde',

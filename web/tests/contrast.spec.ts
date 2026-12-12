@@ -159,7 +159,9 @@ test('contrast_selected_rows_light_dark: text on the selected tree, Files, Searc
   await app.getByRole('button', { name: 'Search', exact: true }).click();
   await app.locator('.tab').first().click(); // back to the session: Diff reads the current session's folder
   await app.getByRole('button', { name: 'Diff', exact: true }).click();
-  await app.getByRole('list', { name: 'Changed files' }).locator('[data-path]').first().click();
+  await expect(app.locator('.diff .dpick, .diff .dfiles').first()).toBeVisible();
+  if (!(await app.getByRole('list', { name: 'Changed files' }).isVisible())) await app.locator('.diff .dpick').click();
+  await expect(app.locator('.diff .it[aria-pressed="true"]')).toBeVisible();
   await check('diff', '.diff .it[aria-pressed="true"], .diff .it[aria-pressed="true"] *');
   expect(low).toEqual([]);
 });
@@ -175,7 +177,10 @@ test('contrast_diff_tinted_rows: Diff added and removed line numbers read at 4.5
   fs.writeFileSync(path.join(dir, 'a.txt'), 'one\n2\nthree\nfour\n');
   await openWindow(app, {}, core);
   await app.getByRole('button', { name: 'Diff', exact: true }).click();
-  await app.getByRole('list', { name: 'Changed files' }).locator('[data-path]').first().click();
+  await expect(app.locator('.diff .dpick, .diff .dfiles').first()).toBeVisible();
+  const list = app.getByRole('list', { name: 'Changed files' });
+  if (!(await list.isVisible())) await app.locator('.diff .dpick').click();
+  await list.locator('[data-path]').first().click();
   await expect(app.locator('.diff .dl tr.add').first()).toBeVisible();
   await expect(app.locator('.diff .dl tr.del').first()).toBeVisible();
   const low: string[] = [];

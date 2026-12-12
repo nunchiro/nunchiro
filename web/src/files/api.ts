@@ -13,6 +13,42 @@ export interface Entry {
   git: string | null;
 }
 
+export type DirListing = Entry[] | { error: string };
+
+const gitRank = (g: string | null | undefined): number => {
+  if (g === 'M') return 3;
+  if (g === 'A' || g === 'R' || g === 'D') return 2;
+  if (g === '?') return 1;
+  return 0;
+};
+
+/** Precomputes the highest-priority git status among loaded descendants for every directory (M > A/R/D > ?). */
+export function buildDirGitMarks(map: Map<string, DirListing>): Map<string, string> {
+  const marks = new Map<string, string>();
+  const walk = (dir: string): string | null => {
+    const l = map.get(dir);
+    if (!l || 'error' in l) return null;
+    let best: string | null = null;
+    let bestRank = 0;
+    const consider = (g: string | null | undefined) => {
+      const r = gitRank(g);
+      if (r > bestRank) {
+        best = g!;
+        bestRank = r;
+      }
+    };
+    for (const e of l) {
+      if (e.ignored) continue;
+      consider(e.git);
+      if (e.kind === 'dir') consider(walk(dir ? `${dir}/${e.name}` : e.name));
+    }
+    if (dir && best) marks.set(dir, best);
+    return best;
+  };
+  walk('');
+  return marks;
+}
+
 export interface FileContent {
   kind: string;
   size: number;

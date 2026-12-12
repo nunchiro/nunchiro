@@ -150,7 +150,11 @@ test('diff_scope_choice_kept_per_window', async ({ page, chatCore }) => {
   await expect(scope(page, 'Turn files')).toBeFocused();
   await expect(scope(page, 'Turn files')).toHaveAttribute('aria-checked', 'true');
   expect(await scope(page, 'Turn files').evaluate((e) => getComputedStyle(e).outlineStyle)).not.toBe('none');
-  await expect(dock(page).locator('.dpick')).toContainText('b.txt');
+  const turnFiles = await openFiles(page);
+  await expect(turnFiles).toHaveText([/b\.txt/]);
+  expect(await turnFiles.evaluateAll((els) => els.map((el) => el.getAttribute('data-path')))).toEqual(['b.txt']);
+  if (await dock(page).locator('.dpop').isVisible()) await page.keyboard.press('Escape');
+  await scope(page, 'Turn files').focus();
   await page.keyboard.press('ArrowRight');
   await expect(scope(page, 'Changes')).toHaveAttribute('aria-checked', 'true');
   await page.keyboard.press('Space');

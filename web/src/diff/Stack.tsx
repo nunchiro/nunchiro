@@ -13,6 +13,7 @@ import { Icon } from '../icons/Icon';
 import { useFeatureSetting } from '../settings/useFeatureSetting';
 import { counts, diffRequest, type Change, type Patch } from './Diff';
 import { areAllDiffFilesCollapsed, toggleAllDiffFiles } from './diffCollapse';
+import { changeSignature } from './fullFile';
 import { PatchView } from './PatchView';
 import './stack.css';
 import { rawError } from '../errors';
@@ -27,13 +28,27 @@ function storedMode(): 'unified' | 'split' {
 }
 
 type Got = { patch: Patch | null; error: string };
+type FullGot = { status: 'ok'; text: string; lines: number } | { status: 'too_large' } | { status: 'none' };
 /** A patch read waiting its turn; `live` is false once its file scrolled away or the view closed, `seen` is how many
  *  pixels of its file are on screen now. */
 type Read = { live: () => boolean; seen: () => number; run: () => Promise<void> };
 const HEAD = 27; // a file header's height
 const LINE = 17; // a code row's height (diff.css .dl line-height)
+const FULL_BASELINE_LINES = 80;
+const FULL_READ_CONCURRENCY = 3;
+const countLines = (text: string) => {
+  let n = 1;
+  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) n++;
+  return n;
+};
 /** An open file's height before its patch is measured. */
-const room = (f: Change) => HEAD + ((f.additions ?? 0) + (f.deletions ?? 0) + 4) * LINE;
+const room = (f: Change, contentMode: 'diff' | 'full' = 'diff', full?: FullGot) => {
+  if (contentMode === 'full' && f.status !== 'D' && !f.binary) {
+    if (full?.status === 'ok') return HEAD + (full.lines + (f.deletions ?? 0) + 2) * LINE;
+    if (!full) return HEAD + Math.max(FULL_BASELINE_LINES, (f.additions ?? 0) + (f.deletions ?? 0) + 4) * LINE;
+  }
+  return HEAD + ((f.additions ?? 0) + (f.deletions ?? 0) + 4) * LINE;
+};
 
 /** `at` is the file the list chose; a new `jump` scrolls to it again (a click on the file already chosen). `machine`
  *  sends the reads over Remote (an SSH session), `branch` reads the Branch scope's patches, and a new `force` (Refresh)
@@ -83,7 +98,7 @@ export function Stack({
   // Patches by path. A re-read list keeps the old patch on screen until the new one arrives, so nothing jumps.
   const [got, setGot] = useState<Map<string, Got>>(new Map());
   // Full file text cache for Full file mode (keyed by path).
-  const [fullGot, setFullGot] = useState<Map<string, string | null>>(new Map());
+  const [fullGot, setFullGot] = useState<Map<string, FullGot>>(new Map());
   const scroller = useRef<HTMLDivElement>(null);
   const shownFiles = useMemo(() => {
     if (viewScope === 'one') {
@@ -109,8 +124,49 @@ export function Stack({
     q.busy = true;
     queueMicrotask(next); // after the commit's other effects, so the first pick sees every file mounted with this one
   };
+  // Bounded queue for Full-file reads so switching to Full file mode doesn't fire unbounded parallel RPCs.
+  const fullReads = useRef<{ active: number; queue: Read[] }>({ active: 0, queue: [] });
+  const askFull = (r: Read) => {
+    const q = fullReads.current;
+    const limit = machine ? 1 : FULL_READ_CONCURRENCY;
+    q.queue.push(r);
+    const pump = () => {
+      q.queue = q.queue.filter((j) => j.live()).sort((a, b) => b.seen() - a.seen());
+      while (q.active < limit && q.queue.length > 0) {
+        const job = q.queue.shift()!;
+        q.active++;
+        void job.run().finally(() => {
+          q.active--;
+          pump();
+        });
+      }
+    };
+    queueMicrotask(pump);
+  };
   const keys = shownFiles.map((f) => f.path);
-  const isShut = (path: string) => viewScope === 'all' && (closed.has(path) || viewed.has(path));
+  // Folded state is tracked independently of `viewed`: expanding a viewed file keeps its Viewed checkmark.
+  const isShut = (path: string) => viewScope === 'all' && closed.has(path);
+  // When a previously viewed file changes on disk, unfold it automatically to show the new changes.
+  const prevSeen = useRef<Map<string, { sig: string; viewed: boolean }>>(new Map());
+  useEffect(() => {
+    const unfold: string[] = [];
+    const nextMap = new Map<string, { sig: string; viewed: boolean }>();
+    for (const f of files) {
+      const sig = changeSignature(f);
+      const prev = prevSeen.current.get(f.path);
+      if (prev && prev.viewed && prev.sig !== sig) unfold.push(f.path);
+      nextMap.set(f.path, { sig, viewed: viewed.has(f.path) });
+    }
+    prevSeen.current = nextMap;
+    if (unfold.length > 0) {
+      setClosed((c) => {
+        if (!unfold.some((p) => c.has(p))) return c;
+        const n = new Set(c);
+        for (const p of unfold) n.delete(p);
+        return n;
+      });
+    }
+  }, [files, viewed]);
   // The file at the top of the view and how far into it the view starts. A re-read list that adds or drops files
   // above it (window focus, every 30 s, a finished turn) would move the text under the reader, so until the reader
   // scrolls, clicks or types, every render puts that file back at the same offset, read from the DOM: the
@@ -128,7 +184,7 @@ export function Stack({
   const v = useVirtualizer({
     count: shownFiles.length,
     getScrollElement: () => scroller.current,
-    estimateSize: (i) => (isShut(shownFiles[i].path) ? HEAD : room(shownFiles[i])),
+    estimateSize: (i) => (isShut(shownFiles[i].path) ? HEAD : room(shownFiles[i], contentMode, fullGot.get(shownFiles[i].path))),
     getItemKey: (i) => shownFiles[i].path,
     overscan: 3,
   });
@@ -180,30 +236,24 @@ export function Stack({
       // Per-viewer convenience only.
     }
   };
-  const toggle = (path: string) => {
-    if (viewed.has(path)) {
-      onToggleViewed(path, false);
-      setClosed((c) => {
-        if (!c.has(path)) return c;
-        const n = new Set(c);
-        n.delete(path);
-        return n;
-      });
-      return;
-    }
+  const toggle = (path: string) =>
     setClosed((c) => {
       const n = new Set(c);
       if (!n.delete(path)) n.add(path);
       return n;
     });
+  const handleToggleViewed = (path: string) => {
+    const next = !viewed.has(path);
+    onToggleViewed(path, next);
+    setClosed((c) => {
+      const n = new Set(c);
+      if (next) n.add(path);
+      else n.delete(path);
+      return n;
+    });
   };
-  const foldedSet = useMemo(() => {
-    const s = new Set<string>(closed);
-    if (viewScope === 'all') for (const p of viewed) s.add(p);
-    return s;
-  }, [closed, viewed, viewScope]);
-  const all = areAllDiffFilesCollapsed(keys, foldedSet);
-  const anyFolded = keys.some((k) => foldedSet.has(k));
+  const all = areAllDiffFilesCollapsed(keys, closed);
+  const anyFolded = keys.some((k) => closed.has(k));
 
   return (
     <section className="dview" aria-label={t('mw.diff.view')}>
@@ -227,10 +277,7 @@ export function Stack({
               aria-label={t('diffview.expandAll')}
               data-tip={t('diffview.expandAll')}
               disabled={!anyFolded}
-              onClick={() => {
-                setClosed(new Set());
-                for (const p of keys) if (viewed.has(p)) onToggleViewed(p, false);
-              }}
+              onClick={() => setClosed(new Set())}
             >
               <Icon name="chevron-down" size={12} />
             </button>
@@ -268,16 +315,16 @@ export function Stack({
             return (
               <div key={item.key} ref={v.measureElement} data-index={item.index} data-key={item.key} className="dsec" style={{ transform: `translateY(${item.start}px)` }}>
                 <Section
-                  {...{ core, session, machine, branch, force, f, mode, ws, wrap, collapse, t, quote, ask, contentMode }}
+                  {...{ core, session, machine, branch, force, f, mode, ws, wrap, collapse, t, quote, ask, askFull, contentMode }}
                   foldable={viewScope === 'all'}
                   shut={shut}
                   viewed={isViewed}
                   toggle={() => toggle(f.path)}
-                  onToggleViewed={() => onToggleViewed(f.path)}
+                  onToggleViewed={() => handleToggleViewed(f.path)}
                   got={got.get(f.path)}
                   put={(g) => setGot((m) => new Map(m).set(f.path, g))}
-                  fullText={fullGot.get(f.path)}
-                  putFull={(text) => setFullGot((m) => new Map(m).set(f.path, text))}
+                  full={fullGot.get(f.path)}
+                  putFull={(next) => setFullGot((m) => new Map(m).set(f.path, next))}
                 />
               </div>
             );
@@ -302,7 +349,7 @@ function Section({
   onToggleViewed,
   got,
   put,
-  fullText,
+  full,
   putFull,
   contentMode,
   mode,
@@ -312,8 +359,10 @@ function Section({
   t,
   quote,
   ask,
+  askFull,
 }: {
   ask: (r: Read) => void;
+  askFull: (r: Read) => void;
   core: CoreClient;
   session: string;
   machine?: string;
@@ -327,8 +376,8 @@ function Section({
   onToggleViewed: () => void;
   got?: Got;
   put: (g: Got) => void;
-  fullText?: string | null;
-  putFull: (text: string | null) => void;
+  full?: FullGot;
+  putFull: (next: FullGot) => void;
   contentMode: 'diff' | 'full';
   mode: 'unified' | 'split';
   ws: boolean;
@@ -341,7 +390,7 @@ function Section({
   // The patch is read again only when this file's entry changed (Q9 pop-J25-1: `stamp` sees a second edit with the same
   // counts) or Refresh was pressed, so the list's re-read (window
   // focus, every 30 s, a finished turn) costs no patch reads and keeps scroll, folds and an open note in place.
-  const changed = `${f.status} ${f.old_path} ${f.additions} ${f.deletions} ${f.stamp}`;
+  const changed = changeSignature(f);
   const box = useRef<HTMLElement>(null);
   const seen = () => {
     const el = box.current?.getBoundingClientRect();
@@ -369,21 +418,28 @@ function Section({
   useEffect(() => {
     if (shut || contentMode !== 'full' || gone || f.binary) return;
     let live = true;
-    void readFile(core, session, path, machine)
-      .then((r) => {
-        if (!live) return;
-        putFull(!r.too_large && typeof r.text === 'string' ? r.text : null);
-      })
-      .catch(() => live && putFull(null));
+    askFull({
+      live: () => live,
+      seen,
+      run: () =>
+        readFile(core, session, path, machine)
+          .then((r) => {
+            if (!live) return;
+            if (r.too_large) putFull({ status: 'too_large' });
+            else if (typeof r.text === 'string') putFull({ status: 'ok', text: r.text, lines: countLines(r.text) });
+            else putFull({ status: 'none' });
+          })
+          .catch(() => void (live && putFull({ status: 'none' }))),
+    });
     return () => {
       live = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- putFull is new each render
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- putFull and askFull are recreated each render
   }, [core, session, machine, path, changed, force, shut, contentMode, gone, f.binary]);
   return (
     // A file still loading keeps its estimated room (one screen at most): at the height of the word "Loading", more files
     // mounted and asked for their patches, and the end of the stack moved when they arrived.
-    <section ref={box} aria-label={t('mw.diff.of', { path })} data-folded={shut ? '' : undefined} style={shut || got ? undefined : { minHeight: `min(${room(f)}px, 100vh)` }}>
+    <section ref={box} aria-label={t('mw.diff.of', { path })} data-folded={shut ? '' : undefined} style={shut || got ? undefined : { minHeight: `min(${room(f, contentMode, full)}px, 100vh)` }}>
       <div className={shut ? 'fhead folded' : 'fhead'}>
         {foldable && (
           <button type="button" className="chev" aria-expanded={!shut} aria-label={t(shut ? 'diffview.expand' : 'diffview.collapse', { path })} onClick={toggle}>
@@ -399,7 +455,7 @@ function Section({
           <span className="dvbox" aria-hidden="true">
             {viewed && <Icon name="check" size={10} />}
           </span>
-          Viewed
+          {t('diffview.viewed')}
         </button>
         {/* needs 172: one visible control opens the file in a tab of this session; a deleted file has none. aria-disabled (not disabled) keeps the button focusable; the tooltip sits on the button itself because the app tooltip (Tooltip.tsx) shows on focus only for the focused element. */}
         <span className="dopen">
@@ -408,6 +464,11 @@ function Section({
           </button>
         </span>
       </div>
+      {!shut && contentMode === 'full' && full?.status === 'too_large' && (
+        <div className="dnote dfull-note" role="note">
+          {t('diffview.fullTooLarge')}
+        </div>
+      )}
       {!shut && (
         <PatchView
           patch={got?.patch ?? null}
@@ -419,7 +480,7 @@ function Section({
           t={t}
           open={gone ? undefined : (line) => openFileAt(session, path, line)}
           quote={quote}
-          fullText={contentMode === 'full' ? fullText : undefined}
+          fullText={contentMode === 'full' && full?.status === 'ok' ? full.text : undefined}
         />
       )}
     </section>

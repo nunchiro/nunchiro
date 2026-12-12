@@ -104,6 +104,7 @@ modules = [
   "text_gen",
   "themes_online",
   "tokens",
+  "transcript_record",
   "tree",
   "usage",
   "user_commands",

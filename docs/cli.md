@@ -569,6 +569,13 @@ Ticket 1149: Codex and ACP sessions ask too.
   tool the agent runs inside itself, so an agent that publishes or sends with its own built-in tool without asking
   permission is not seen by Nunchiro. Use an agent's own approval mode for that.
 
+Prompt text passed to `nunchiro agent start --prompt`, `nunchiro agent prompt`, or `nunchiro agent send` does not
+trigger the outward check on its own (the command around the text is still checked). `agent prompt` and `agent send`
+text is quiet regardless of the target seat's kind; `agent start --prompt` only quiets seats with an explicit non-shell
+target (`--kind claude|codex` or `--agent acp:<name>`), while shell defaults, `--preset` alone, `--kind shell`, unknown
+options, `--` arguments, shell glob characters (`*`, `?`, `[`) in kept arguments, and text starting with `!`, `/`, `#`,
+or `&` still ask.
+
 When a seat ends (exited or failed; a closed tab says nothing) with an ask open, one it sent or one sent to it, the core
 adds one `lost` event to that ask's thread: from the ended seat to the ask's other party, `reply_to` the ask, body
 `the seat ended (exited) with this ask open`. A reply, a `timeout` or an earlier `lost` closes an ask, and so does a later message in its thread from the seat it was sent to (for the person: any message the person wrote), as the window reads it. The core checks a

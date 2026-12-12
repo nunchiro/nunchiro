@@ -165,6 +165,7 @@ function BotPage({ root, core, t, bot, sidecar, record, mate, eyes, table, line,
   const [faceBusy, setFaceBusy] = useState(false);
   const faceInput = useRef<HTMLInputElement>(null);
   const pinned = line !== t('bots.model.follows', { agent: agentWord(bot) });
+  const seat = bot.seat.kind !== 'none' && <i className="bot-seat" data-seat={bot.seat.kind}>{seatWord(t, bot)}</i>;
   const uploadFace = async (file: File | undefined) => {
     if (!file || faceBusy) return;
     setFaceErr('');
@@ -214,10 +215,14 @@ function BotPage({ root, core, t, bot, sidecar, record, mate, eyes, table, line,
             <ErrorLine t={t} error={faceErr} className="dim" />
           </div>
           <div>
-            <h2 tabIndex={-1}>
-              {bot.seat.kind === 'chief' && mate ? <ChiefName core={core} t={t} lead={mate} /> : <span className="wordcut">{bot.name}</span>}
-              {bot.seat.kind !== 'none' && <i className="bot-seat" data-seat={bot.seat.kind}>{seatWord(t, bot)}</i>}
-            </h2>
+            {bot.seat.kind === 'chief' && mate ? (
+              <ChiefName core={core} t={t} lead={mate}>{seat}</ChiefName>
+            ) : (
+              <h2 tabIndex={-1}>
+                <span className="wordcut">{bot.name}</span>
+                {seat}
+              </h2>
+            )}
             <p data-bot-since>{sinceLine(t, record)}</p>
             <span className="dim">{[pinned ? `${agentWord(bot)} · ${line}` : line, familiesLine(t, record)].filter(Boolean).join(' · ')}</span>
           </div>

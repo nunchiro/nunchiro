@@ -36,6 +36,19 @@ async function fakeTauri(app: Page) {
   });
 }
 
+/** The core's answer to each request `match` takes is `error`. */
+async function refuse(app: Page, match: (r: Req) => boolean, error: string) {
+  await app.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((raw) => {
+      const msg = JSON.parse(String(raw)) as { id: number; request?: Req };
+      if (msg.request && match(msg.request)) ws.send(JSON.stringify({ id: msg.id, response: { Err: error } }));
+      else server.send(raw);
+    });
+    server.onMessage((raw) => ws.send(raw));
+  });
+}
+
 const features = (core: Core) => (JSON.parse(fs.readFileSync(path.join(core.home, 'settings.json'), 'utf8')).features ?? {}) as Record<string, unknown>;
 const h1 = (app: Page) => app.locator('.settings .phd h1');
 const search = (app: Page) => app.locator('.settings > nav .snavsearch input.search');
@@ -48,8 +61,8 @@ async function openApprovals(app: Page) {
   await expect(h1(app)).toHaveText('Permissions & Approvals');
 }
 
-/** One working agent, one idle shell, one schedule and one trigger, both on. */
-function busy(core: Core) {
+/** One working agent (`idle`: not yet mid-turn), one idle shell, one schedule and one trigger, both on. */
+function busy(core: Core, idle = false) {
   fs.writeFileSync(path.join(core.home, 'bin/claude'), fs.readFileSync(path.join(REPO, 'crates/nunchiro-core/tests/fixtures/claude-mode')), { mode: 0o700 });
   const project = core.project('demo');
   const agent = core.agent(project, 'worker', 'x');
@@ -57,7 +70,7 @@ function busy(core: Core) {
   add(core, { project, task: 'Nightly check' }, '03:00');
   const reply = owner(core, { op: 'trigger', action: { do: 'add', name: 'hook', on: 'cli', run: { kind: 'claude', project, label: 'hook', task: 'Look.' }, mode: 'ask' } });
   if (!reply.Ok) throw new Error(`trigger refused: ${JSON.stringify(reply)}`);
-  core.hook(agent.id, 'UserPromptSubmit');
+  if (!idle) core.hook(agent.id, 'UserPromptSubmit');
   return agent;
 }
 const working = (core: Core, id: string) => (core.cli('snapshot', '--json').sessions as { id: string; attention: { working: boolean } }[]).find((s) => s.id === id)?.attention.working;
@@ -161,6 +174,89 @@ test('pause_everything_keyboard: Enter on the button pauses at once', async ({ a
   expect(sent.escapes()).toEqual([agent.id]);
 });
 
+const DONE = 'Stopped agents: 1 · Schedules off: 1 · Triggers off: 1';
+
+/** The page on a clock the test drives, with the pointer down on the hold button: its 300 ms have not passed. */
+async function holding(app: Page) {
+  await openApprovals(app);
+  await app.clock.pauseAt(Date.now() + 60_000);
+  await hold(app).hover();
+  await app.mouse.down();
+  await expect(hold(app)).toHaveAttribute('data-holding', 'true');
+}
+
+test('pause_everything_one_fire: Enter during a pointer hold pauses once; the hold does not fire after it', async ({ app, core }) => {
+  const agent = busy(core);
+  const sent = watch(app);
+  await app.clock.install();
+  await openWindow(app, {}, core);
+  await expect.poll(() => working(core, agent.id)).toBe(true);
+  await holding(app);
+  await expect(hold(app)).toBeFocused();
+  await app.keyboard.press('Enter');
+  await expect(paused(app)).toHaveText(DONE);
+  await app.clock.runFor(500);
+  await app.mouse.up();
+  // A second run would find nothing left to stop and write zeros over the result.
+  await app.waitForTimeout(500);
+  await expect(paused(app)).toHaveText(DONE);
+  expect(sent.escapes()).toEqual([agent.id]);
+});
+
+test('pause_everything_fresh_sessions: an agent that starts its turn during the hold is stopped too', async ({ app, core }) => {
+  const agent = busy(core, true);
+  const sent = watch(app);
+  await app.clock.install();
+  await openWindow(app, {}, core);
+  await holding(app);
+  core.hook(agent.id, 'UserPromptSubmit');
+  await expect(app.locator('[data-s="working"]').first()).toBeAttached();
+  await app.clock.runFor(500);
+  await expect(paused(app)).toHaveText(DONE);
+  expect(sent.escapes()).toEqual([agent.id]);
+});
+
+test('pause_everything_blur: a hold that loses the focus never fires', async ({ app, core }) => {
+  const agent = busy(core);
+  const sent = watch(app);
+  await app.clock.install();
+  await openWindow(app, {}, core);
+  await expect.poll(() => working(core, agent.id)).toBe(true);
+  await holding(app);
+  await expect(hold(app)).toBeFocused();
+  await search(app).focus();
+  await expect(hold(app)).not.toHaveAttribute('data-holding', 'true');
+  await app.clock.runFor(500);
+  await app.waitForTimeout(500);
+  expect(sent.escapes()).toEqual([]);
+  expect(listed(core).map((s) => !!s.paused)).toEqual([false]);
+});
+
+test('pause_everything_refusal: a failed stop is an alert whose raw words open under Details', async ({ app, core }) => {
+  await refuse(app, (r) => r.op === 'trigger' && (r.action as { do?: string }).do === 'list', 'trigger list refused for the test');
+  await openWindow(app, {}, core);
+  await openApprovals(app);
+  await hold(app).focus();
+  await app.keyboard.press('Enter');
+  const result = paused(app);
+  await expect(result).toHaveAttribute('role', 'alert');
+  await expect(result).toHaveClass(/conflict/);
+  await expect(result).toContainText('Not everything was paused: That did not work.');
+  // Nothing in this row copies on a click, so it must not say that one does.
+  await expect(result).not.toContainText('Click this note');
+  await expect(result).not.toHaveAttribute('title', /./);
+  await result.locator('summary').click();
+  await expect(result.locator('details')).toContainText('trigger list refused for the test');
+});
+
+test('pause_everything_synonyms: the everyday words find the command first', async ({ app }) => {
+  await openWindow(app);
+  await app.keyboard.press('Meta+KeyK');
+  await app.locator('.palette [data-command]').first().waitFor();
+  await app.keyboard.type('stop all agents');
+  await expect(app.locator('.palette [data-command]').first()).toHaveAttribute('data-command', 'agents.pauseAll');
+});
+
 test('pause_everything_palette: the command palette runs the same pause', async ({ app, core }) => {
   const agent = busy(core);
   const sent = watch(app);
@@ -219,4 +315,21 @@ test('chief_rename_on_bot_page: the Chief\'s head holds the name input; other bo
   await app.getByRole('button', { name: /All bots/ }).click();
   await view.locator('[data-bot="bot-bom"]').click();
   await expect(app.locator('[data-bot-page="bot-bom"] .bot-head input[data-assistant-name]')).toHaveCount(0);
+});
+
+test('chief_rename_refused: the error line sits after the heading, never inside it', async ({ app, core }) => {
+  core.project('nunchiro');
+  mates(core, [{ id: 'bot-mina', name: 'Mina', lead: true }]);
+  await refuse(app, (r) => r.op === 'team_save', 'team save refused for the test');
+  await openWindow(app, {}, core);
+  await openApprovals(app);
+  await app.locator('.settings [data-open-bots]').click();
+  await app.getByRole('dialog', { name: 'Bots' }).locator('[data-bots] [data-bot="bot-mina"]').click();
+  const head = app.locator('[data-bot-page="bot-mina"] .bot-head');
+  const name = head.locator('input[data-assistant-name]');
+  await name.fill('Friday');
+  await name.press('Enter');
+  await expect(head.locator('h2 + [role="alert"]')).toBeVisible();
+  await expect(head.locator('h2 [role="alert"], h2 details')).toHaveCount(0);
+  await expect(name).toHaveValue('Mina');
 });

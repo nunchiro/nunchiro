@@ -387,7 +387,7 @@
  "terminal input failed: {}": "internal: the session holder process's own socket and spawn protocol; the core reports a holder failure as a mapped reason",
  "terminal input blocked behind a queued paste ({} bytes not yet read by the agent); 0 of {} bytes delivered; no retry queued": "internal: the session holder process's own socket and spawn protocol; the core reports a holder failure as a mapped reason",
  "--env {}: not on the allow list (TASK_*, LANE_*, CLAUDE_CODE_EXPERIMENTAL_*, RUST_LOG, RUST_BACKTRACE, NO_COLOR, FORCE_COLOR, CI, TZ, LANG, LC_ALL); pass task context as a TASK_ name, or ask the owner to add the name (docs/cli.md)": "cli: a `nunchiro` command-line flag or command; the window sends these fields itself",
- "{}: expected \"ask\", \"accept-edits\", \"full-access\" or \"full-access-shell\"": "guard: the Settings > Assistants mode menu sends one of the four names or null",
+ "{}: expected \"ask\", \"accept-edits\", \"full-access\" or \"full-access-shell\"": "guard: the Settings > Permissions & Approvals mode menu sends one of the four names or null",
  "unexpected core reply": "internal: the Home seat lock hook's own client reading the core's answer; no window request",
  "{}=off": "internal: the test core's switch for the login PATH, held as a note; never a reply",
  "`{}` must be text": "agent: an Outbox card is staged only by the Home lead's seat (`nunchiro outbox stage`); the window's answer re-checks a card that already passed",

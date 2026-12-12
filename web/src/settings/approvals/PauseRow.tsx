@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CoreClient } from '../../api';
 import { pausedNote, pauseEverything } from '../../chrome/pauseAll';
-import type { Note } from '../../errors';
+import { ErrorDetails, plainError, type Note } from '../../errors';
 import type { T } from '../../i18n';
 import type { Session } from '../../types';
 import { Row } from '../shell/Row';
@@ -14,6 +14,9 @@ const HOLD_MS = 300;
 function HoldButton({ label, onFire, onShort }: { label: string; onFire: () => void; onShort: () => void }) {
   const timer = useRef(0);
   const [holding, setHolding] = useState(false);
+  // The timer outlives the render that set it: the newest `onFire` holds the agents working when it fires.
+  const fire = useRef(onFire);
+  fire.current = onFire;
   /** Ends a hold that has not fired; true when there was one. */
   const cancel = () => {
     if (!timer.current) return false;
@@ -35,14 +38,18 @@ function HoldButton({ label, onFire, onShort }: { label: string; onFire: () => v
         timer.current = window.setTimeout(() => {
           timer.current = 0;
           setHolding(false);
-          onFire();
+          fire.current();
         }, HOLD_MS);
       }}
       onPointerUp={() => cancel() && onShort()}
       onPointerLeave={cancel}
       onPointerCancel={cancel}
+      // WebKit gives a clicked button no focus, so a window switch mid-hold would never reach onBlur.
+      onMouseDown={(e) => (e.preventDefault(), e.currentTarget.focus())}
+      onBlur={cancel}
       // A click with no pointer behind it (detail 0) is Enter, Space or an accessibility press.
-      onClick={(e) => e.detail === 0 && onFire()}
+      // cancel first: Enter during a pointer hold must not leave the hold to fire a second time.
+      onClick={(e) => e.detail === 0 && (cancel(), onFire())}
     >
       {label}
     </button>
@@ -55,7 +62,7 @@ export function PauseRow({ core, t, sessions }: { core: CoreClient; t: T; sessio
   const fire = () => {
     setShort(false);
     setResult('');
-    void pauseEverything(core, sessions).then((r) => setResult(pausedNote(t, r)));
+    void pauseEverything(core, sessions).then((r) => setResult(pausedNote(t, r, plainError)));
   };
   return (
     <Row
@@ -68,10 +75,17 @@ export function PauseRow({ core, t, sessions }: { core: CoreClient; t: T; sessio
               {t('approvals.pause.hint')}
             </div>
           )}
-          {result && (
-            <div className="sds" role="status" data-pause-result title={typeof result === 'string' ? undefined : result.details}>
-              {typeof result === 'string' ? result : result.text}
+          {typeof result !== 'string' ? (
+            <div className="sds conflict" role="alert" data-pause-result>
+              {result.text}
+              <ErrorDetails t={t} details={result.details} />
             </div>
+          ) : (
+            result && (
+              <div className="sds" role="status" data-pause-result>
+                {result}
+              </div>
+            )
           )}
         </>
       }

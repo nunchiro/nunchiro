@@ -981,3 +981,57 @@ fn diagnose_warns_on_an_unknown_security_flag_value() {
         assert!(!bundle_text(&bundle).contains("UNKNOWN-KEY-SENTINEL"));
     }
 }
+
+// An ACP agent's name can end in a secret key word ("acp:token"). The redactor then masks its value, so that one entry
+// must leave: kept, it made the whole `features` object differ from its redaction and the bundle dropped all of it.
+#[test]
+fn diagnose_keeps_features_beside_a_secret_named_acp_agent() {
+    let h = Home::new();
+    let features = json!({
+        "life.reach": "on",
+        "agents.permission": {"claude": "full-access", "acp:token": "ask"}
+    });
+    h.write("settings.json", json!({ "features": features }).to_string());
+    let out = h.run();
+    assert!(out.status.success());
+    let bundle = PathBuf::from(String::from_utf8(out.stdout).unwrap().trim());
+    let settings = json_of(&bundle, "settings.json");
+    assert_eq!(
+        settings["features"],
+        json!({"life.reach": "on", "agents.permission": {"claude": "full-access"}}),
+        "{settings}"
+    );
+    assert_eq!(
+        settings["dropped"],
+        json!(["agents.permission (1 entries)"]),
+        "{settings}"
+    );
+}
+
+// Null is judged by the same check as a save: three flags take it, `browser.agent_default` does not.
+#[test]
+fn diagnose_judges_a_null_flag_as_the_save_does() {
+    let h = Home::new();
+    let features = json!({
+        "life.reach": null, "browser.agent_default": null, "home.chief_mode": null,
+        "agents.permission": null
+    });
+    h.write("settings.json", json!({ "features": features }).to_string());
+    let out = h.run();
+    assert!(out.status.success());
+    let bundle = PathBuf::from(String::from_utf8(out.stdout).unwrap().trim());
+    let settings = json_of(&bundle, "settings.json");
+    assert_eq!(
+        settings["features"],
+        json!({
+            "life.reach": null, "browser.agent_default": "unknown", "home.chief_mode": null,
+            "agents.permission": null
+        }),
+        "{settings}"
+    );
+    assert_eq!(
+        settings["warnings"],
+        json!(["browser.agent_default has an unknown value"]),
+        "{settings}"
+    );
+}

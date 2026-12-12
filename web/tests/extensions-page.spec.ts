@@ -61,7 +61,7 @@ test('extensions_page_in_agents_group: the page is under Agents and shows skills
     'Providers',
     'Usage',
     'Team',
-    'Assistants',
+    'Permissions & Approvals',
     'Browser',
     'Notes',
     'Skills & hooks',

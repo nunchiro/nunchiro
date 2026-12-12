@@ -257,7 +257,8 @@ fn known_features(map: Map<String, Value>, known: &[&str]) -> (Map<String, Value
 /// SET-PARITY-01: takes the four security settings out of `features` and shows each as a value from its closed list.
 /// Anything else reads `unknown` and is warned about: the stored value (it may be a secret) is never shown, and a bad
 /// value never passes for the default. In `agents.permission` an ACP agent's name is the one free word, so it passes
-/// the machine names' rule or its entry is left out and counted.
+/// the machine names' rule, and its pair the redactor, or the entry is left out and counted: a name such as
+/// `acp:token` masks its value, and the whole-`features` redact check would then drop every setting.
 fn security_flags(
     features: &mut Map<String, Value>,
     warnings: &mut Vec<String>,
@@ -268,12 +269,14 @@ fn security_flags(
         let Some(mut value) = features.remove(key) else {
             continue;
         };
-        if !value.is_null() && !nunchiro_core::caps::security_value_known(key, &value) {
+        if !nunchiro_core::caps::security_value_known(key, &value) {
             warnings.push(format!("{key} has an unknown value"));
             value = json!("unknown");
         } else if let Value::Object(agents) = &mut value {
             let total = agents.len();
-            agents.retain(|name, _| plain_name(name) && !secret_segment(name));
+            agents.retain(|name, v| {
+                plain_name(name) && !secret_segment(name) && unmasked(&json!({ name.as_str(): v }))
+            });
             if agents.len() < total {
                 dropped.push(format!("{key} ({} entries)", total - agents.len()));
             }

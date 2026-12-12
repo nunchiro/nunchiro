@@ -45,9 +45,10 @@ async function run(core: CoreClient, sessions: Session[]): Promise<Paused> {
   return { agents, schedules: off, triggers: held, failed };
 }
 
-/** The result in words; with a refusal, what was not paused and why. */
-export function pausedNote(t: T, r: Paused): Note {
+/** The result in words; with a refusal, what was not paused and why. `say` words the refusal for the place it shows in:
+ *  the default is a status note, which copies on a click. */
+export function pausedNote(t: T, r: Paused, say: (t: T, e: unknown) => string = notePlain): Note {
   const done = t('approvals.pause.done', { agents: r.agents, schedules: r.schedules, triggers: r.triggers });
   if (!r.failed.length) return done;
-  return errorNote(`${done} · ${t('approvals.pause.failed', { error: notePlain(t, r.failed[0]) })}`, r.failed[0]);
+  return errorNote(`${done} · ${t('approvals.pause.failed', { error: say(t, r.failed[0]) })}`, r.failed[0]);
 }

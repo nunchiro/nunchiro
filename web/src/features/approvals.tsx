@@ -4,7 +4,7 @@
 // what is fixed; the limits are the core's launch flags and hook (crates/nunchiro-core/src/home_lock.rs), not words in the
 // brief. Owner decision B (2026-11-20): a fourth mode lets shell commands run without asking, with its warning line. The
 // chief's name is changed on its Bot page (bots/ChiefName.tsx).
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { TABLES } from '../i18n';
 import type { CoreClient } from '../api';
 import { ErrorLine, rawError } from '../errors';
@@ -28,15 +28,21 @@ const MODES: string[] = ['ask', 'accept-edits', 'full-access', 'full-access-shel
 function useAllowFull(core: CoreClient) {
   const [on, setOn] = useState<boolean | null>(null);
   const [readError, setReadError] = useState('');
+  // A read that answers after the page closed changes nothing.
+  const live = useRef(true);
   const load = useCallback(
     () =>
       readPermissions<{ allow_full_access?: boolean }>(core).then(
-        (r) => (setOn(r.allow_full_access !== false), setReadError('')),
-        (e) => setReadError(rawError(e)),
+        (r) => live.current && (setOn(r.allow_full_access !== false), setReadError('')),
+        (e) => live.current && setReadError(rawError(e)),
       ),
     [core],
   );
-  useEffect(() => void load(), [load]);
+  useEffect(() => {
+    live.current = true;
+    void load();
+    return () => void (live.current = false);
+  }, [load]);
   const [, store, writeError] = useCoreFeature<boolean>('permissions.allow_full_access', true);
   const set = (v: boolean) => void store(v).then(load);
   return { on, set, error: writeError || readError, retry: on === null ? () => void load() : undefined };

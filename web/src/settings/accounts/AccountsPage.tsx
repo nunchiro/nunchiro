@@ -123,7 +123,7 @@ export function AccountsPage({
   /** The custom-args hook chip: opens the hook switch wherever FIELDS holds it. */
   onHooks: () => void;
   /** Retained for SettingsView compatibility (unused since DefaultPicker removal). */
-  onOpenPage?: (page: 'team' | 'assistants' | 'usage') => void;
+  onOpenPage?: (page: 'team' | 'approvals' | 'usage') => void;
 }) {
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   const [error, setError] = useState('');

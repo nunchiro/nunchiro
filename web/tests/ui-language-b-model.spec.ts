@@ -107,9 +107,9 @@ const FEATURE_FIELDS: { file: string; keys: string[]; tail: (k: string) => strin
   { file: 'features/cache-timer.tsx', keys: ['cacheTimer', 'cacheTtl'], tail: (k) => `field.${k}` }, // ticket 257 (8705b4d3c)
   { file: 'features/editor.tsx', keys: ['editorApp'], tail: (k) => `field.${k}` }, // 806ffce9b
   { file: 'features/user-env.tsx', keys: ['envInheritShell', 'envNames', 'envStripSecrets', 'envKeepSecrets'], tail: (k) => `field.${k}` }, // ticket 260 (4210e1239); ticket 1008 (bf1143e1b)
-  { file: 'features/assistants.tsx', keys: ['homeChief', 'homeConnectors'], tail: (k) => k }, // ticket 1002 (38ba57d59)
+  { file: 'features/approvals.tsx', keys: ['allowFullAccess', 'pauseEverything', 'homeChief', 'homeConnectors'], tail: (k) => k }, // SET-PARITY-01; Home chief: ticket 1002 (38ba57d59)
   { file: 'features/wt-files.tsx', keys: ['sharedFiles', 'sparsePreset'], tail: (k) => `field.${k}` }, // ticket 253 (5527d53b6)
-  { file: 'features/builtin.ts', keys: ['barsAutohide'], tail: (k) => k }, // ticket 1047: the Layout page's auto-hide row
+  { file: 'features/builtin.ts', keys: ['barsAutohide', 'autoEnqueueGuard', 'staleRetention'], tail: (k) => k }, // ticket 1047: the Layout page's auto-hide row; SET-PARITY-01: the Git page's two
   { file: 'lead/place.tsx', keys: ['place'], tail: (k) => k }, // ticket 1099 A: PLACE_FIELD, registered by features/team.tsx
   { file: 'features/plugins.tsx', keys: ['plugins'], tail: (k) => k }, // #86: the Settings > Plugins page
 ];

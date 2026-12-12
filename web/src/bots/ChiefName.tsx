@@ -1,6 +1,6 @@
 // Tickets 1034 and SET-PARITY-01: the Home chief of staff's name, changed at the head of its Bot page. `saveAssistant` is
 // also the onboarding step's save.
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { CoreClient } from '../api';
 import { ErrorLine, rawError } from '../errors';
 import { draftOf, saveOp } from '../features/team';
@@ -16,8 +16,9 @@ export async function saveAssistant(core: CoreClient, t: T, name: string, lead: 
   return list;
 }
 
-/** The name as a field: Enter or leaving it saves; Esc, an empty field or a refused name puts the saved name back. */
-export function ChiefName({ core, t, lead }: { core: CoreClient; t: T; lead: Teammate }) {
+/** The page's heading with the name as a field, and `children` beside it. A refusal shows after the heading: a block does
+ *  not go inside an h2. Enter or leaving the field saves; Esc, an empty field or a refused name puts the saved name back. */
+export function ChiefName({ core, t, lead, children }: { core: CoreClient; t: T; lead: Teammate; children?: ReactNode }) {
   const [name, setName] = useState(lead.name);
   const [error, setError] = useState<unknown>('');
   useEffect(() => setName(lead.name), [lead.name]);
@@ -29,18 +30,21 @@ export function ChiefName({ core, t, lead }: { core: CoreClient; t: T; lead: Tea
   };
   return (
     <>
-      <input
-        {...PLAIN}
-        className="sinp bot-rename"
-        data-assistant-name
-        aria-label={t('team.name')}
-        value={name}
-        maxLength={40}
-        onChange={(e) => setName(e.target.value)}
-        onBlur={commit}
-        // Esc with a changed name only puts it back; the overlay's own Esc waits for the next press.
-        onKeyDown={(e) => (e.key === 'Enter' ? e.currentTarget.blur() : e.key === 'Escape' && name !== lead.name && (e.stopPropagation(), setName(lead.name)))}
-      />
+      <h2 tabIndex={-1}>
+        <input
+          {...PLAIN}
+          className="sinp bot-rename"
+          data-assistant-name
+          aria-label={t('team.name')}
+          value={name}
+          maxLength={40}
+          onChange={(e) => setName(e.target.value)}
+          onBlur={commit}
+          // Esc with a changed name only puts it back; the overlay's own Esc waits for the next press.
+          onKeyDown={(e) => (e.key === 'Enter' ? e.currentTarget.blur() : e.key === 'Escape' && name !== lead.name && (e.stopPropagation(), setName(lead.name)))}
+        />
+        {children}
+      </h2>
       <ErrorLine t={t} error={error ? rawError(error) : ''} className="conflict errline" />
     </>
   );

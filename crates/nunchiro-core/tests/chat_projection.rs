@@ -837,3 +837,27 @@ fn n10_a_message_sent_mid_turn_is_the_users() {
         );
     }
 }
+
+/// A compaction's summary (`isCompactSummary`) is text Claude Code writes for the model, never the person's message.
+#[test]
+fn compact_summary_is_not_user_chat() {
+    let text = "This session is being continued from a previous conversation. Summary: x";
+    for content in [json!(text), json!([{"type":"text","text":text}])] {
+        let summary = json!({"type":"user","isCompactSummary":true,"isVisibleInTranscriptOnly":true,"uuid":"c1",
+            "message":{"role":"user","content":content}});
+        assert_eq!(
+            project(AgentKind::Claude, &summary),
+            Vec::<serde_json::Value>::new()
+        );
+    }
+}
+
+/// A `<bash-stderr>`-first output record is shell output, never shown as a user chat message.
+#[test]
+fn bash_stderr_projects_as_shell_not_user_message() {
+    let record = json!({"type":"user","uuid":"b1","message":{"role":"user","content":"<bash-stderr>permission denied</bash-stderr>"}});
+    assert_eq!(
+        project(AgentKind::Claude, &record),
+        vec![json!({"kind":"shell","output":"permission denied"})]
+    );
+}

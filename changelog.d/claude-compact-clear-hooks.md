@@ -1,0 +1,1 @@
+- Claude sessions now register `PreCompact` and `PostCompact` lifecycle hooks, expose a shown-only `attention.compacting` status without marking idle compactions as active turns, and safely adopt the new conversation id on `/clear` or compaction when `SessionStart` arrives from the session's verified folder.

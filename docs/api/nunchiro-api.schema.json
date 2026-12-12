@@ -1537,6 +1537,10 @@
           "minimum": 0,
           "type": "integer"
         },
+        "compacting": {
+          "description": "Compaction is in progress (`PreCompact` until `PostCompact` / `SessionStart` compact). Shown only, never stored.",
+          "type": "boolean"
+        },
         "completion_seq": {
           "format": "uint64",
           "minimum": 0,
@@ -21224,6 +21228,13 @@
             "integer",
             "null"
           ]
+        },
+        "prior_agent_session_ids": {
+          "description": "Prior agent conversation ids detached by in-session `/clear` or `/compact` adoption, kept so\nresuming an earlier conversation preserves this session's taint, clamps, and token origin.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "problem": {
           "anyOf": [

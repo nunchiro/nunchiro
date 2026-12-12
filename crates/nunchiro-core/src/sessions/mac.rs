@@ -101,7 +101,9 @@ impl Sessions {
     pub(super) fn attention_of(&self, id: &str) -> queue::Attention {
         let mut a = self.queue.attention(id);
         // A hook that ended (Esc, a crash, a stopped seat) stops asking: its seat no longer reads as waiting.
-        let live = self.entries.get(id).is_some_and(|e| e.agent_live()) && a.working;
+        let agent_live = self.entries.get(id).is_some_and(|e| e.agent_live());
+        let live = agent_live && a.working;
+        a.compacting = a.compacting && agent_live;
         a.mac_wait = (crate::governor::waiting(&self.home, id, queue::now_ms()))
             .filter(|_| live)
             .map(|(n, _)| n as u32);

@@ -377,7 +377,7 @@ impl Sessions {
         let known: Vec<String> = sessions
             .entries
             .values()
-            .filter_map(|e| e.meta.agent_session_id.clone())
+            .flat_map(|e| e.meta.agent_session_ids().map(str::to_string))
             .chain(
                 sessions
                     .token_conversations
@@ -544,7 +544,7 @@ impl Sessions {
                     .values()
                     .map(|e| &e.meta)
                     .chain(self.closing.as_ref().map(|c| &c.entry.meta))
-                    .filter_map(|m| m.agent_session_id.as_deref()),
+                    .flat_map(|m| m.agent_session_ids()),
             )
         {
             eprintln!("{}: {e}", crate::import::RAN);

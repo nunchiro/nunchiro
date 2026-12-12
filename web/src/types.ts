@@ -165,6 +165,8 @@ export interface Attention {
   stuck?: boolean;
   /** Its `Bash` call waits for the Mac (governor.rs): its place in line, 1 next. Absent while it does not wait. */
   mac_wait?: number;
+  /** Compaction is in progress (`PreCompact` until `PostCompact` / `SessionStart` compact). Absent while false. */
+  compacting?: boolean;
 }
 
 export interface Session {
@@ -182,6 +184,8 @@ export interface Session {
   /** Ticket 1013 F6: a command closed it (api.rs `closed_by_command`); its tab goes at once. */
   closed_by_command?: boolean;
   agent_session_id?: string | null;
+  /** Prior agent conversation ids detached by in-session `/clear` or `/compact` adoption. */
+  prior_agent_session_ids?: string[];
   agent_version: string | null;
   untested: boolean;
   pid: number | null;

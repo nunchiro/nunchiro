@@ -46,6 +46,7 @@ mod no_transcript {
             closed_by_command: false,
             state: SessionState::Running,
             agent_session_id: agent_session_id.map(Into::into),
+            prior_agent_session_ids: vec![],
             agent_version: Some(TESTED_VERSIONS[0].1.into()),
             untested: false,
             pid: Some(1),

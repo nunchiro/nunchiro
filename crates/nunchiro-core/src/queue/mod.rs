@@ -260,6 +260,9 @@ pub struct Attention {
     /// Its `Bash` call waits for the Mac (`crate::governor`): its place in line, 1 next. Set per snapshot, never stored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mac_wait: Option<u32>,
+    /// Compaction is in progress (`PreCompact` until `PostCompact` / `SessionStart` compact). Shown only, never stored.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compacting: bool,
 }
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct State {
@@ -405,6 +408,8 @@ pub struct Queue {
     foreign_owner: Vec<Value>,
     /// Counts saves: a window loop builds no snapshot while this and the registry's own count stand still.
     revision: std::sync::atomic::AtomicU64,
+    /// Shown-only compaction state (`(compacting, event_ms)`), memory only; never persisted.
+    compacting: BTreeMap<String, (bool, u64)>,
 }
 /// v1b-40 r2: the integer `version` of an over-cap queue file, streamed without keeping the rest; `None` unless the
 /// file is one JSON object (as the in-cap path requires).
@@ -501,7 +506,8 @@ fn question_scope<'a>(p: &Value, scope: &'a str) -> std::borrow::Cow<'a, str> {
 fn carries_no_turn_state(event: &str, p: &Value) -> bool {
     match event {
         // A kind listed here that gains turn or item handling in `apply` must leave this list (B14 review).
-        "SessionStart" | "Notification" | "SubagentStart" | "SessionEnd" => true,
+        "SessionStart" | "Notification" | "SubagentStart" | "SessionEnd" | "PreCompact"
+        | "PostCompact" => true,
         "PreToolUse" => !QUESTION_TOOLS.contains(&p["tool_name"].as_str().unwrap_or("")),
         _ => false,
     }
@@ -641,26 +647,7 @@ impl Queue {
                 }
             }
         };
-        let mut queue = Self {
-            home: home.into(),
-            disk,
-            activity: BTreeMap::new(),
-            client_until: 0,
-            hook_until: BTreeMap::new(),
-            long: BTreeSet::new(),
-            responses: BTreeMap::new(),
-            stacked: BTreeSet::new(),
-            tools: BTreeMap::new(),
-            hook_expected: BTreeMap::new(),
-            hook_hidden: BTreeMap::new(),
-            session_rules: BTreeMap::new(),
-            resized: BTreeMap::new(),
-            graced: BTreeSet::new(),
-            outbox_yes: BTreeMap::new(),
-            outbox_approved: vec![],
-            foreign_owner,
-            revision: Default::default(),
-        };
+        let mut queue = Self::from_disk(home.into(), disk, foreign_owner);
         queue.record_retired_budget(retired_budget);
         // Old evidence remains visible but cannot authorize input to a new process.
         for state in queue.disk.sessions.values_mut() {
@@ -811,6 +798,7 @@ impl Queue {
     pub fn retain_sessions(&mut self, keep: impl Fn(&str) -> bool) -> Result<(), String> {
         self.activity.retain(|id, _| keep(id));
         self.resized.retain(|id, _| keep(id));
+        self.compacting.retain(|id, _| keep(id));
         self.change(|q| {
             q.disk.sessions.retain(|id, _| keep(id));
             Ok(())
@@ -915,6 +903,7 @@ impl Queue {
                     .copied()
                     .unwrap_or(0)
                     .max(attention.last_activity);
+                attention.compacting = self.compacting.get(id).is_some_and(|&(on, _)| on);
                 attention
             })
             .unwrap_or_default()
@@ -1028,6 +1017,7 @@ impl Queue {
         self.resized.remove(id);
         self.hook_expected.remove(id);
         self.hook_hidden.remove(id);
+        self.compacting.remove(id);
         self.change(|q| {
             if let Some(s) = q.disk.sessions.get_mut(id) {
                 s.attention.failed = failed;
@@ -1049,6 +1039,7 @@ impl Queue {
         threshold: u64,
         live: &BTreeSet<String>,
     ) -> Result<(), String> {
+        self.expire_compacting(now);
         self.end_graces(now)?; // v1a-71
         self.end_commands(now, live)?;
         // Ticket 1094: a turn that ended with background work still counted settles once its Stop is HELD_STOP_MS old.
@@ -1142,7 +1133,9 @@ impl Queue {
         source: &str,
         now: u64,
     ) -> Result<(), String> {
-        self.change(|q| q.apply(id, event, payload, source, now))
+        self.change(|q| q.apply(id, event, payload, source, now))?;
+        self.note_compacting(id, event, payload, source, now);
+        Ok(())
     }
     pub(crate) fn apply(
         &mut self,
@@ -1665,7 +1658,7 @@ impl Queue {
         // Ticket 1094 (review r1 point 2): a prompt journaled long ago (a hook no core took, replayed at the next
         // start) says nothing about now; its Stop may never have been journaled, and replayed it set an idle seat
         // working for hours. Only the session's own evidence (its transcript, read from the saved cursor) starts a turn.
-        let stale = matches!(event.event.as_str(), "UserPromptSubmit")
+        let stale = matches!(event.event.as_str(), "UserPromptSubmit" | "PreCompact")
             && now_ms().saturating_sub(event.created) >= REPLAY_PROMPT_STALE_MS;
         // `change` keeps no copy of the ids to go back to, so the ids this pass drops are kept here until it has held.
         let mut dropped: Vec<(SeenKey, u64)> = vec![];
@@ -1701,6 +1694,14 @@ impl Queue {
             // the next start) finds its id unseen and applies it then.
             self.disk.seen.remove(&event.event_id);
             self.disk.seen.extend(dropped);
+        } else if !stale {
+            self.note_compacting(
+                &event.session_id,
+                &event.event,
+                &event.payload,
+                "hook",
+                event.created,
+            );
         }
         result
     }
@@ -1743,43 +1744,7 @@ impl Queue {
         batch: crate::waiting::transcript::Batch,
         now: u64,
     ) -> Result<(), String> {
-        let crate::waiting::transcript::Batch {
-            key,
-            end,
-            records,
-            skipped,
-            discarding,
-        } = batch;
-        self.change(|q| {
-            let kind = q.disk.sessions.get(id).ok_or("queue session missing")?.kind;
-            for record in &records {
-                let events = crate::waiting::transcript::events(kind, record);
-                if events.is_empty() {
-                    continue;
-                }
-                // Q9 pin-J7-1: a record the queue refuses (an over-limit question) is skipped whole, not retried
-                // every tick: failing the batch would hold the cursor before it and no later Stop would arrive.
-                let before = q.disk.sessions.get(id).cloned();
-                for (event, payload) in events {
-                    if let Err(error) = q.apply(id, &event, &payload, "transcript", now) {
-                        eprintln!("transcript record skipped for {id}: {error}");
-                        if let Some(before) = before {
-                            q.disk.sessions.insert(id.into(), before);
-                        }
-                        break;
-                    }
-                }
-            }
-            let state = q.disk.sessions.get_mut(id).ok_or("queue session missing")?;
-            state.transcript_key = key;
-            state.transcript_offset = end;
-            state.transcript_discarding = discarding;
-            state.attention.skipped_transcript_lines = state
-                .attention
-                .skipped_transcript_lines
-                .saturating_add(skipped);
-            Ok(())
-        })
+        self.apply_transcript_batch(id, batch, now)
     }
     /// V2-4a: a request an ACP agent made of a person (`session/request_permission`, an elicitation), one item each,
     /// whether or not a prompt is in flight; its id is the answer's key. Scope `acp`, so a turn's end never drops it.

@@ -116,6 +116,20 @@ export function hostedInChat(l: Layout): { composer: string | null; waiting: str
   return { composer: next.id, waiting };
 }
 
+/** Derived layout-host state for App: which zones/kinds LayoutView omits and which terminal tab hosts the chat composer. */
+export function chatHost(layout: Layout, editing: boolean): { composer: string | null; waiting: string | null; omit: Set<string>; omittedKinds: Set<string>; zone: string | null; tab: number } {
+  const omit = new Set<string>();
+  const omittedKinds = new Set<string>();
+  if (editing) return { composer: null, waiting: null, omit, omittedKinds, zone: null, tab: -1 };
+  const h = hostedInChat(layout);
+  if (h.composer) (omit.add(h.composer), omittedKinds.add('composer'));
+  if (h.waiting) (omit.add(h.waiting), omittedKinds.add('waiting'));
+  const id = defaultZone(layout);
+  const leaf = find(layout.root, id);
+  const tab = leaf && isLeaf(leaf) ? leaf.widgets.indexOf('terminal') : -1;
+  return { ...h, omit, omittedKinds, zone: tab >= 0 ? id : null, tab };
+}
+
 /** V1A-60: terminal columns the main zone keeps; below it, side panels fold to their icon bar (view state only). */
 export const MAIN_MIN_COLS = 80;
 /** V1A-60: the side panels beside `zone` across the window: fixed-width siblings in the row splits on its path,

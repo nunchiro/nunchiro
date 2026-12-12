@@ -37,6 +37,17 @@ export function useProjectTabs({ tabs, active, setActive, byId, projects, ready,
     else if (!selected && !active && ready && projects[0]) setSelected(projects[0]); // a first run, or an old state that held no project
   }, [p, selected, active, ready, projects]);
   useEffect(() => void (active && p && activeBy[p] !== active && setActiveBy((m) => ({ ...m, [p]: active }))), [active, p, activeBy]);
+  // A shown session whose tab left the list by a path that did not move `active` (a teammate's ended seat, useTabs) left the
+  // strip with no selected tab over a closed session's view: the tab before it in the strip shows, as a close does. Only a
+  // known session: view tabs (Room, Schedules, Browser, ...) are never in `tabs`, and file and imported tabs are no sessions.
+  const strip = useRef(visible);
+  useEffect(() => {
+    const was = strip.current;
+    strip.current = visible;
+    if (!active || !byId.has(active) || tabs.includes(active)) return;
+    const next = visible[Math.max(0, was.slice(0, Math.max(0, was.indexOf(active))).filter((id) => visible.includes(id)).length - 1)] ?? null;
+    setActive((a) => (a === active ? next : a));
+  }, [active, tabs, visible, byId, setActive]);
   // After the first snapshot: every tab's project is kept (a restart then shows the right strip before the snapshot arrives), and a
   // file or imported tab with no project of its own goes to the selected one, or to the first project. A session tab the window
   // started a moment ago is not stamped: its session is not in the snapshot yet, and the snapshot will give it its own project.

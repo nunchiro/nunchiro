@@ -1,0 +1,1 @@
+- When the shown session's tab leaves the strip without a close (an ended teammate seat replaced by its new seat), the tab before it now shows; before, no tab was selected and the window kept showing the ended session read only.

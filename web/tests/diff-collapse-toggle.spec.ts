@@ -40,7 +40,9 @@ test('diff_collapse_toggle_shares_settings_switch: the bar toggle and the Settin
 
   await openWindow(app);
   await diffButton(app).click();
-  await app.getByRole('list', { name: 'Changed files' }).locator('[data-path="a.txt"]').click();
+  const list = app.getByRole('list', { name: 'Changed files' });
+  if (!(await list.isVisible())) await app.locator('.diff .dpick').click();
+  await list.locator('[data-path="a.txt"]').click();
   const view = app.getByRole('region', { name: 'Diff of a.txt' });
   await expect(view.locator('table.dl')).toBeVisible();
   const toggle = bar(app).getByRole('button', { name: 'Collapse unchanged lines' });

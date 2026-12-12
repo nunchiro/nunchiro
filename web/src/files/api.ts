@@ -32,6 +32,15 @@ export const on = (machine: string | undefined, request: { op: string; [k: strin
 export const listDir = (core: CoreClient, root: string, path: string, machine?: string) =>
   core.request(on(machine, { op: 'files_list', root, path })).then((r) => (r as { entries: Entry[] }).entries);
 
+export interface NameSearchReply {
+  matches?: { path: string }[];
+  truncated?: boolean;
+  skipped_ignore_files?: string[];
+}
+
+export const searchFileNames = (core: CoreClient, root: string, query: string, machine?: string) =>
+  core.request(on(machine, { op: 'files_search', root, query, path: '', names: true })) as Promise<NameSearchReply>;
+
 export const readFile = (core: CoreClient, root: string, path: string, machine?: string) =>
   core.request(on(machine, { op: 'file_read', root, path })) as Promise<FileContent>;
 

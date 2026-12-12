@@ -11,6 +11,7 @@ fn r2_home(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("nunchiro-r2-{tag}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
+    approve_fake_claude(&dir, &[]);
     dir
 }
 

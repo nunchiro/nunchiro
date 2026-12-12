@@ -46,7 +46,7 @@ type Props = {
 export function StatusBar({ current, t, core, sessions, ordered, open, store, editing, moved1, pane, paneNote, setPaneNote, fold, foldName, connected, manageAccounts, addTab, plugins = [], run }: Props & { plugins?: StatusEntry[]; run?: (id: string) => void }) {
   const staleCount = useMemo(() => sessions.filter((s) => status(s) === 'stale').length, [sessions]);
   const [agentsOff] = useFeatureSetting(AGENTS_OFF);
-  const toolUpdates = useLocalUpdates(core, connected);
+  const toolUpdates = useLocalUpdates(core, connected, 'background');
   const cliUpdateCount = useMemo(() => availableUpdateCount(toolUpdates, agentsOff), [toolUpdates, agentsOff]);
   const update = useRcUpdate();
   noteWorking(sessions.filter((s) => s.state === 'running' && s.attention.working).length); // ticket 1082: asked before an install

@@ -254,6 +254,38 @@ pub(crate) fn is_in_runtime(home: &Path, command: &str) -> bool {
     strip_runtime_root(home, command).is_some()
 }
 
+/// True when the active `antigravity` entry in `agents.toml` already points inside the managed runtime directory
+/// with canonical args and no custom env AND already passes `approval::agent_status` (`agent_view`) as approved.
+pub(crate) fn is_approved_managed_entry(home: &Path) -> bool {
+    let Ok(view) = crate::approval::agent_status(home, antigravity::NAME) else {
+        return false;
+    };
+    if view.state != crate::approval::State::Approved || view.refused.is_some() {
+        return false;
+    }
+    let entry = &view.entry;
+    if !entry.env.is_empty()
+        || !is_in_runtime(home, &entry.command)
+        || verify_command(home, &entry.command).is_err()
+    {
+        return false;
+    }
+    match layout(Path::new(&entry.command)) {
+        Some(Layout::Legacy { .. }) => entry.args.is_empty(),
+        Some(Layout::Current) => {
+            let Ok(canon) = fs::canonicalize(home) else {
+                return false;
+            };
+            let profile = canon
+                .join("providers")
+                .join(antigravity::NAME)
+                .join("profile");
+            entry.args == acp_args(&profile)
+        }
+        None => false,
+    }
+}
+
 /// Returns the recorded version when `command` (or its resolved `path`) is a managed Antigravity runtime, without
 /// executing the binary (`Some(None)` if under runtime root but invalid; `None` for any other command).
 pub(crate) fn row_version(home: &Path, command: &str, path: &Path) -> Option<Option<String>> {

@@ -29,6 +29,11 @@ pub(crate) fn set_running(pid: Option<u32>) {
     }
 }
 
+/// Whether night tidy or night skill drafting currently has a headless `claude` child process running.
+pub(crate) fn is_running() -> bool {
+    RUNNING.lock().map(|r| r.is_some()).unwrap_or(true)
+}
+
 /// A tidy's new index for one bot, waiting for the owner's look.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

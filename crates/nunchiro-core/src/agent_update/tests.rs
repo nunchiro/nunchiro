@@ -213,7 +213,8 @@ fn auto_update_idle_setting_defaults_off_and_fails_closed() {
 }
 
 #[test]
-fn idle_auto_update_guards_off_live_sessions_cask_unsupported_and_busy() {
+fn idle_auto_update_guards_live_sessions_cask_unsupported_and_busy() {
+    let home = temp("idle-guards");
     let claude = sample_row(Tool::Claude);
     let mut codex_cask = sample_row(Tool::Codex);
     codex_cask.can_update = false;
@@ -228,10 +229,17 @@ fn idle_auto_update_guards_off_live_sessions_cask_unsupported_and_busy() {
     aider.can_update = false;
     aider.command = None;
 
-    let mut ag_installed = sample_row(Tool::AntigravityRuntime);
-    ag_installed.command = None;
-    ag_installed.installed = Some("1.4.1".into());
-    ag_installed.latest = Some("1.5.28".into());
+    // Install and approve a legacy 1.4.1 managed Antigravity runtime.
+    activate(
+        &home,
+        'a',
+        "1.4.1",
+        &["agy_acp_server.par", "localharness_external"],
+    );
+    let view = crate::approval::agent_status(&home, "antigravity").unwrap();
+    crate::approval::grant_agent(&home, "antigravity", &view.hash).unwrap();
+    let ag_installed = runtime_row(&home, 7, None);
+    assert!(ag_installed.newer);
 
     let mut ag_missing = ag_installed.clone();
     ag_missing.installed = None;
@@ -239,126 +247,186 @@ fn idle_auto_update_guards_off_live_sessions_cask_unsupported_and_busy() {
 
     let attempted = HashMap::new();
 
-    // 1. Toggle OFF (default): always skips.
+    // 1. Live session of that tool: skips that tool.
     assert_eq!(
         pick_idle_auto_update(
+            &home,
             std::slice::from_ref(&claude),
-            false,
-            false,
-            |_| false,
-            &attempted
-        ),
-        None
-    );
-
-    // 2. Toggle ON, >= 1 live session of that tool: skips that tool.
-    assert_eq!(
-        pick_idle_auto_update(
-            std::slice::from_ref(&claude),
-            true,
-            false,
             |t| t == Tool::Claude,
             &attempted
         ),
         None
     );
 
-    // 3. Live session of another tool does not block an idle tool.
+    // 2. Live session of another tool does not block an idle tool.
     assert_eq!(
         pick_idle_auto_update(
+            &home,
             &[claude.clone(), codex_npm.clone()],
-            true,
-            false,
             |t| t == Tool::Claude,
             &attempted
         ),
         Some((Tool::Codex, "1.1.0".into()))
     );
 
-    // 4. Homebrew Cask, unsupported tools, and uninstalled runtime: always skipped.
+    // 3. Homebrew Cask, unsupported tools, and uninstalled runtime: always skipped.
     assert_eq!(
         pick_idle_auto_update(
+            &home,
             &[codex_cask, aider, ag_missing],
-            true,
-            false,
             |_| false,
             &attempted
         ),
         None
     );
 
-    // 5. Already running an update or sign-in: skips.
+    // 4. Busy (e.g. sign-in running): skips via run_idle_auto_update_plan.
     assert_eq!(
-        pick_idle_auto_update(
+        run_idle_auto_update_plan(
+            &home,
             std::slice::from_ref(&claude),
             true,
-            true,
             |_| false,
-            &attempted
+            |f| f(&mut HashMap::new()),
+            |_| Ok(()),
         ),
         None
     );
 
-    // 6. Toggle ON + 0 live sessions + confirmed official updater: picks Claude or installed Antigravity runtime.
+    // 5. Idle + confirmed official updater: picks Claude or already-approved managed Antigravity runtime.
     assert_eq!(
-        pick_idle_auto_update(
-            std::slice::from_ref(&claude),
-            true,
-            false,
-            |_| false,
-            &attempted
-        ),
+        pick_idle_auto_update(&home, std::slice::from_ref(&claude), |_| false, &attempted),
         Some((Tool::Claude, "1.1.0".into()))
     );
     assert_eq!(
-        pick_idle_auto_update(&[ag_installed], true, false, |_| false, &attempted),
-        Some((Tool::AntigravityRuntime, "1.5.28".into()))
+        pick_idle_auto_update(&home, &[ag_installed], |_| false, &attempted),
+        Some((
+            Tool::AntigravityRuntime,
+            crate::acp::antigravity_runtime::VERSION.into()
+        ))
     );
 
-    // 7. Already attempted for the same target version: skips to prevent retry loops.
+    // 6. Already attempted for the same target version: skips to prevent retry loops.
     let mut done = HashMap::new();
     done.insert(Tool::Claude, "1.1.0".to_string());
     assert_eq!(
-        pick_idle_auto_update(&[claude], true, false, |_| false, &done),
+        pick_idle_auto_update(&home, &[claude], |_| false, &done),
         None
     );
+    fs::remove_dir_all(&home).unwrap();
 }
 
 #[test]
-fn tool_matches_live_session_kinds() {
+fn tool_matches_live_session_kinds_and_shared_acp_binaries() {
     use crate::api::AgentKind;
-    assert!(tool_matches_session(Tool::Claude, AgentKind::Claude, None));
-    assert!(!tool_matches_session(Tool::Claude, AgentKind::Codex, None));
-    assert!(tool_matches_session(Tool::Codex, AgentKind::Codex, None));
+    let home = temp("match-kinds");
     assert!(tool_matches_session(
+        &home,
+        Tool::Claude,
+        AgentKind::Claude,
+        None
+    ));
+    assert!(!tool_matches_session(
+        &home,
+        Tool::Claude,
+        AgentKind::Codex,
+        None
+    ));
+    assert!(tool_matches_session(
+        &home,
+        Tool::Codex,
+        AgentKind::Codex,
+        None
+    ));
+    assert!(tool_matches_session(
+        &home,
         Tool::AntigravityRuntime,
         AgentKind::Acp,
         Some("antigravity")
     ));
     assert!(!tool_matches_session(
+        &home,
         Tool::AntigravityRuntime,
         AgentKind::Acp,
         Some("gemini")
     ));
     assert!(tool_matches_session(
+        &home,
         Tool::Gemini,
         AgentKind::Acp,
         Some("gemini")
     ));
-    assert!(!tool_matches_session(Tool::Claude, AgentKind::Shell, None));
+    assert!(!tool_matches_session(
+        &home,
+        Tool::Claude,
+        AgentKind::Shell,
+        None
+    ));
+    // known.toml fallback: kimi, glm, openrouter all run opencode; cursor runs agent.
+    for svc in ["opencode", "kimi", "glm", "openrouter"] {
+        assert!(
+            tool_matches_session(&home, Tool::Opencode, AgentKind::Acp, Some(svc)),
+            "{svc} should match Tool::Opencode"
+        );
+        assert!(
+            !tool_matches_session(&home, Tool::Gemini, AgentKind::Acp, Some(svc)),
+            "{svc} must not match Tool::Gemini"
+        );
+    }
+    assert!(tool_matches_session(
+        &home,
+        Tool::Cursor,
+        AgentKind::Acp,
+        Some("cursor")
+    ));
+    // agents.toml lookup: custom ACP agent pointing to /opt/homebrew/bin/opencode or /usr/local/bin/gemini.
+    let toml = r#"
+[[agent]]
+name = "my-custom-oc"
+command = "/opt/homebrew/bin/opencode"
+args = ["acp"]
+env = []
+
+[[agent]]
+name = "my-gemini"
+command = "/usr/local/bin/gemini"
+args = ["--acp"]
+env = []
+"#;
+    fs::write(home.join("agents.toml"), toml).unwrap();
+    assert!(tool_matches_session(
+        &home,
+        Tool::Opencode,
+        AgentKind::Acp,
+        Some("my-custom-oc")
+    ));
+    assert!(tool_matches_session(
+        &home,
+        Tool::Gemini,
+        AgentKind::Acp,
+        Some("my-gemini")
+    ));
+    assert!(!tool_matches_session(
+        &home,
+        Tool::Opencode,
+        AgentKind::Acp,
+        Some("my-gemini")
+    ));
+    fs::remove_dir_all(&home).unwrap();
 }
 
 #[test]
 fn idle_auto_update_triggers_launcher_once_and_logs_errors_quietly() {
+    let home = temp("plan-launch");
     let rows = vec![sample_row(Tool::Claude)];
     let mut attempted = HashMap::new();
     let mut calls = Vec::new();
-    // Off -> never triggers.
+    // Busy -> never triggers.
     assert_eq!(
         run_idle_auto_update_plan(
+            &home,
             &rows,
-            false,
-            false,
+            true,
             |_| false,
             |f| f(&mut attempted),
             |tool| {
@@ -373,8 +441,8 @@ fn idle_auto_update_triggers_launcher_once_and_logs_errors_quietly() {
     // Live session -> never triggers.
     assert_eq!(
         run_idle_auto_update_plan(
+            &home,
             &rows,
-            true,
             false,
             |t| t == Tool::Claude,
             |f| f(&mut attempted),
@@ -387,11 +455,11 @@ fn idle_auto_update_triggers_launcher_once_and_logs_errors_quietly() {
     );
     assert!(calls.is_empty());
 
-    // On + idle -> triggers once; error does not panic and records attempt so it does not loop.
+    // Idle -> triggers once; error does not panic and records attempt so it does not loop.
     assert_eq!(
         run_idle_auto_update_plan(
+            &home,
             &rows,
-            true,
             false,
             |_| false,
             |f| f(&mut attempted),
@@ -411,8 +479,8 @@ fn idle_auto_update_triggers_launcher_once_and_logs_errors_quietly() {
     // Second pass for same version -> skipped.
     assert_eq!(
         run_idle_auto_update_plan(
+            &home,
             &rows,
-            true,
             false,
             |_| false,
             |f| f(&mut attempted),
@@ -430,8 +498,8 @@ fn idle_auto_update_triggers_launcher_once_and_logs_errors_quietly() {
     newer_row.latest = Some("1.2.0".into());
     assert_eq!(
         run_idle_auto_update_plan(
+            &home,
             &[newer_row],
-            true,
             false,
             |_| false,
             |f| f(&mut attempted),
@@ -443,4 +511,231 @@ fn idle_auto_update_triggers_launcher_once_and_logs_errors_quietly() {
         Some(Tool::Claude)
     );
     assert_eq!(calls, vec![Tool::Claude, Tool::Claude]);
+    fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn kimi_session_blocks_opencode_auto_update() {
+    use crate::api::AgentKind;
+    let home = temp("kimi-blocks");
+    assert!(
+        tool_matches_session(&home, Tool::Opencode, AgentKind::Acp, Some("kimi")),
+        "kimi runs through opencode and must block Tool::Opencode updates"
+    );
+    let mut opencode = sample_row(Tool::Opencode);
+    opencode.command = Some("npm i -g @opencode/cli@latest".into());
+    assert_eq!(
+        pick_idle_auto_update(
+            &home,
+            std::slice::from_ref(&opencode),
+            |tool| tool_matches_session(&home, tool, AgentKind::Acp, Some("kimi")),
+            &HashMap::new()
+        ),
+        None
+    );
+    fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn unapproved_or_hand_edited_antigravity_runtime_is_not_auto_updated() {
+    // 1. Managed 1.4.1 runtime present in agents.toml, but NEVER approved -> skip!
+    let home = temp("ag-unapproved");
+    let cmd = activate(
+        &home,
+        'a',
+        "1.4.1",
+        &["agy_acp_server.par", "localharness_external"],
+    );
+    let row = runtime_row(&home, 7, None);
+    assert!(row.newer);
+    assert_eq!(
+        pick_idle_auto_update(
+            &home,
+            std::slice::from_ref(&row),
+            |_| false,
+            &HashMap::new()
+        ),
+        None,
+        "unapproved managed Antigravity runtime must never be auto-updated"
+    );
+    assert!(
+        start_antigravity_runtime(&home, true).is_err(),
+        "auto start must refuse unapproved managed Antigravity runtime"
+    );
+
+    // 2. Approved managed 1.4.1 runtime -> eligible!
+    let view = crate::approval::agent_status(&home, "antigravity").unwrap();
+    crate::approval::grant_agent(&home, "antigravity", &view.hash).unwrap();
+    assert_eq!(
+        pick_idle_auto_update(
+            &home,
+            std::slice::from_ref(&row),
+            |_| false,
+            &HashMap::new()
+        ),
+        Some((
+            Tool::AntigravityRuntime,
+            crate::acp::antigravity_runtime::VERSION.into()
+        ))
+    );
+
+    // 3. Hand-edited args on managed runtime (even if re-approved) -> skip!
+    crate::acp::add::add(
+        &home,
+        crate::acp::config::Entry {
+            name: "antigravity".into(),
+            command: cmd.clone(),
+            args: vec!["--custom-flag".into()],
+            env: vec![],
+            display: None,
+        },
+    )
+    .unwrap();
+    // First while Changed (unapproved after edit):
+    assert_eq!(
+        pick_idle_auto_update(
+            &home,
+            std::slice::from_ref(&row),
+            |_| false,
+            &HashMap::new()
+        ),
+        None,
+        "changed antigravity entry must never be auto-updated"
+    );
+    // Even after re-approving the custom args edit:
+    let view = crate::approval::agent_status(&home, "antigravity").unwrap();
+    crate::approval::grant_agent(&home, "antigravity", &view.hash).unwrap();
+    assert_eq!(
+        pick_idle_auto_update(
+            &home,
+            std::slice::from_ref(&row),
+            |_| false,
+            &HashMap::new()
+        ),
+        None,
+        "hand-edited custom args on antigravity entry must never be auto-updated"
+    );
+
+    // 4. Hand-edited env on managed runtime (even if approved) -> skip!
+    crate::acp::add::add(
+        &home,
+        crate::acp::config::Entry {
+            name: "antigravity".into(),
+            command: cmd,
+            args: vec![],
+            env: vec!["CUSTOM_VAR".into()],
+            display: None,
+        },
+    )
+    .unwrap();
+    let view = crate::approval::agent_status(&home, "antigravity").unwrap();
+    crate::approval::grant_agent(&home, "antigravity", &view.hash).unwrap();
+    assert_eq!(
+        pick_idle_auto_update(
+            &home,
+            std::slice::from_ref(&row),
+            |_| false,
+            &HashMap::new()
+        ),
+        None,
+        "hand-edited custom env on antigravity entry must never be auto-updated"
+    );
+
+    // 5. Hand-edited custom command outside runtime dir (even if approved) -> skip!
+    crate::acp::add::add(
+        &home,
+        crate::acp::config::Entry {
+            name: "antigravity".into(),
+            command: "/usr/local/bin/agy".into(),
+            args: vec!["acp".into()],
+            env: vec![],
+            display: None,
+        },
+    )
+    .unwrap();
+    let view = crate::approval::agent_status(&home, "antigravity").unwrap();
+    crate::approval::grant_agent(&home, "antigravity", &view.hash).unwrap();
+    assert_eq!(
+        pick_idle_auto_update(
+            &home,
+            std::slice::from_ref(&row),
+            |_| false,
+            &HashMap::new()
+        ),
+        None,
+        "custom non-runtime antigravity command must never be auto-updated"
+    );
+    fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn night_tidy_running_blocks_claude_auto_update() {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            crate::team::tidy_set_running(None);
+        }
+    }
+    let home = temp("tidy-blocks");
+    crate::team::tidy_set_running(Some(424242));
+    let _reset = Reset;
+    let claude = sample_row(Tool::Claude);
+    let mut codex = sample_row(Tool::Codex);
+    codex.command = Some("npm install -g @openai/codex@latest".into());
+    assert_eq!(
+        pick_idle_auto_update(
+            &home,
+            std::slice::from_ref(&claude),
+            |_| false,
+            &HashMap::new()
+        ),
+        None,
+        "running night tidy headless claude must block Tool::Claude auto-update"
+    );
+    // Codex is unaffected by Claude night tidy.
+    assert_eq!(
+        pick_idle_auto_update(&home, &[claude, codex], |_| false, &HashMap::new()),
+        Some((Tool::Codex, "1.1.0".into()))
+    );
+    fs::remove_dir_all(&home).unwrap();
+}
+
+#[test]
+fn tool_is_disabled_respects_agents_off_list() {
+    let off = serde_json::json!(["claude", "antigravity"]);
+    assert!(tool_is_disabled(Tool::Claude, Some(&off)));
+    assert!(tool_is_disabled(Tool::Antigravity, Some(&off)));
+    assert!(tool_is_disabled(Tool::AntigravityRuntime, Some(&off)));
+    assert!(!tool_is_disabled(Tool::Codex, Some(&off)));
+    assert!(!tool_is_disabled(Tool::Opencode, Some(&off)));
+    assert!(!tool_is_disabled(Tool::Claude, None));
+    assert!(!tool_is_disabled(
+        Tool::Claude,
+        Some(&serde_json::json!("claude"))
+    ));
+}
+
+#[test]
+fn check_not_updating_blocks_matching_session_starts_only() {
+    use crate::api::AgentKind;
+    struct Clear(Tool);
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            set_test_running(self.0, false);
+        }
+    }
+    let home = temp("block-start");
+    set_test_running(Tool::Opencode, true);
+    let _clear = Clear(Tool::Opencode);
+    assert_eq!(
+        check_not_updating(&home, AgentKind::Acp, Some("kimi")).unwrap_err(),
+        "this tool is updating; wait until the update finishes"
+    );
+    assert_eq!(
+        check_not_updating(&home, AgentKind::Acp, Some("opencode")).unwrap_err(),
+        "this tool is updating; wait until the update finishes"
+    );
+    assert!(check_not_updating(&home, AgentKind::Claude, None).is_ok());
+    assert!(check_not_updating(&home, AgentKind::Shell, None).is_ok());
+    fs::remove_dir_all(&home).unwrap();
 }

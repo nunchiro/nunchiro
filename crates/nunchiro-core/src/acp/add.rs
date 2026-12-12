@@ -108,10 +108,11 @@ fn read_toml(path: &Path) -> Result<Option<Vec<u8>>, String> {
     }
 }
 
-/// The managed Antigravity install's one activation (`antigravity_runtime::publish_and_activate`, which only the owner's
-/// `AgentUpdateStart` reaches, after the pinned SHA-256 and size checks): writes `entry` and approves exactly it under
-/// one `WRITE`, so the owner is not asked again for the runtime they just installed. Both or neither: a grant that
-/// cannot be recorded puts the previous `agents.toml` back. `add`, a hand edit and every other entry still ask.
+/// The managed Antigravity install's one activation (`antigravity_runtime::publish_and_activate`, which is only
+/// reachable via owner `AgentUpdateStart` or owner-enabled `providers.auto_update_idle` upgrading an already-approved
+/// managed runtime, after the pinned SHA-256 and size checks): writes `entry` and approves exactly it under one
+/// `WRITE`, so the owner is not asked again for the runtime they just installed or upgraded. Both or neither: a grant
+/// that cannot be recorded puts the previous `agents.toml` back. `add`, a hand edit and every other entry still ask.
 pub(super) fn activate_managed(home: &Path, entry: Entry) -> Result<(), String> {
     let entry = checked(entry)?;
     let _write = WRITE.lock().map_err(|_| "agents.toml is busy")?;

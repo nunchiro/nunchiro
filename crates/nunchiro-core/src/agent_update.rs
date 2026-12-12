@@ -280,6 +280,8 @@ const FOUND_FOR: Duration = Duration::from_secs(3600);
 
 /// Settings > Providers: opt-in automatic updates for supported tools when idle (off by default).
 pub(crate) const AUTO_UPDATE_IDLE_KEY: &str = "providers.auto_update_idle";
+/// Settings > Providers: list of disabled provider ids (e.g. `["claude", "codex"]`).
+pub(crate) const AGENTS_OFF_KEY: &str = "agents.off";
 
 /// Fail-closed read for `providers.auto_update_idle`: only explicit JSON `true` enables it.
 pub(crate) fn auto_update_idle_enabled(value: Option<&serde_json::Value>) -> bool {
@@ -294,26 +296,144 @@ pub(crate) fn check_auto_update_idle(value: &serde_json::Value) -> Result<(), St
     }
 }
 
+/// Whether `tool` is disabled via the `agents.off` feature list.
+pub(crate) fn tool_is_disabled(tool: Tool, value: Option<&serde_json::Value>) -> bool {
+    let Some(list) = value.and_then(serde_json::Value::as_array) else {
+        return false;
+    };
+    let id = match tool {
+        Tool::Claude => "claude",
+        Tool::Codex => "codex",
+        Tool::Gemini => "gemini",
+        Tool::Opencode => "opencode",
+        Tool::Goose => "goose",
+        Tool::Aider => "aider",
+        Tool::Cursor => "cursor",
+        Tool::Grok => "grok",
+        Tool::Antigravity | Tool::AntigravityRuntime => "antigravity",
+    };
+    list.iter().any(|item| item.as_str() == Some(id))
+}
+
+fn acp_command(home: &Path, name: &str) -> Option<String> {
+    if let Ok(entries) = crate::acp::config::load(home)
+        && let Some(entry) = entries.into_iter().find(|e| e.name == name)
+    {
+        return Some(entry.command);
+    }
+    crate::acp::config::known_command(name).map(str::to_string)
+}
+
+fn command_basename(command: &str) -> Option<&str> {
+    Path::new(command).file_name().and_then(|s| s.to_str())
+}
+
+fn tool_matches_session_with_cmd(
+    home: &Path,
+    tool: Tool,
+    kind: crate::api::AgentKind,
+    acp_agent: Option<&str>,
+    acp_cmd: Option<&str>,
+) -> bool {
+    use crate::api::AgentKind;
+    match kind {
+        AgentKind::Claude => tool == Tool::Claude,
+        AgentKind::Codex => tool == Tool::Codex,
+        AgentKind::Shell => false,
+        AgentKind::Acp => match tool {
+            Tool::AntigravityRuntime => {
+                acp_agent == Some("antigravity")
+                    || acp_cmd.is_some_and(|cmd| {
+                        crate::acp::antigravity_runtime::is_in_runtime(home, cmd)
+                    })
+            }
+            _ => acp_cmd.and_then(command_basename) == Some(entry(tool).binary),
+        },
+    }
+}
+
 /// Whether a session of `(kind, acp_agent)` runs `tool` (so updating `tool` must wait until idle).
+/// Looks up live ACP agents in `agents.toml` (falling back to `known.toml`) and compares command
+/// basenames against `entry(tool).binary`, so `kimi`, `glm`, `openrouter`, or custom agents running
+/// a shared binary block updates of that tool.
 pub(crate) fn tool_matches_session(
+    home: &Path,
     tool: Tool,
     kind: crate::api::AgentKind,
     acp_agent: Option<&str>,
 ) -> bool {
-    use crate::api::AgentKind;
-    match tool {
-        Tool::Claude => kind == AgentKind::Claude,
-        Tool::Codex => kind == AgentKind::Codex,
-        Tool::Antigravity | Tool::AntigravityRuntime => {
-            kind == AgentKind::Acp && acp_agent == Some("antigravity")
-        }
-        Tool::Gemini => kind == AgentKind::Acp && acp_agent == Some("gemini"),
-        Tool::Opencode => kind == AgentKind::Acp && acp_agent == Some("opencode"),
-        Tool::Goose => kind == AgentKind::Acp && acp_agent == Some("goose"),
-        Tool::Cursor => kind == AgentKind::Acp && acp_agent == Some("cursor"),
-        Tool::Aider => kind == AgentKind::Acp && acp_agent == Some("aider"),
-        Tool::Grok => kind == AgentKind::Acp && acp_agent == Some("grok"),
+    let acp_cmd = (kind == crate::api::AgentKind::Acp)
+        .then(|| acp_agent.and_then(|name| acp_command(home, name)))
+        .flatten();
+    tool_matches_session_with_cmd(home, tool, kind, acp_agent, acp_cmd.as_deref())
+}
+
+/// Refuses starting a new session of a tool while its update or managed runtime install is running.
+pub(crate) fn check_not_updating_start(
+    home: &Path,
+    start: &crate::api::StartSession,
+) -> Result<(), String> {
+    let acp_agent = (start.kind == crate::api::AgentKind::Acp)
+        .then(|| start.args.first().map(String::as_str))
+        .flatten();
+    check_not_updating(home, start.kind, acp_agent)
+}
+
+/// Refuses starting a new session of a tool while its update or managed runtime install is running.
+pub(crate) fn check_not_updating(
+    home: &Path,
+    kind: crate::api::AgentKind,
+    acp_agent: Option<&str>,
+) -> Result<(), String> {
+    let running_tools: Vec<Tool> = with(|s| {
+        s.runs
+            .iter()
+            .filter(|(_, r)| !r.ended)
+            .map(|(t, _)| *t)
+            .collect()
+    })
+    .unwrap_or_default();
+    if running_tools.is_empty() {
+        return Ok(());
     }
+    let acp_cmd = (kind == crate::api::AgentKind::Acp)
+        .then(|| acp_agent.and_then(|name| acp_command(home, name)))
+        .flatten();
+    if running_tools
+        .into_iter()
+        .any(|tool| tool_matches_session_with_cmd(home, tool, kind, acp_agent, acp_cmd.as_deref()))
+    {
+        return Err("this tool is updating; wait until the update finishes".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn set_test_running(tool: Tool, running: bool) {
+    let _ = with(|s| {
+        if running {
+            s.runs.insert(
+                tool,
+                Run {
+                    view: View {
+                        phase: Phase::Running,
+                        text: String::new(),
+                        reason: None,
+                        code: None,
+                        done_bytes: None,
+                        total_bytes: None,
+                    },
+                    group: None,
+                    cancel: false,
+                    ended: false,
+                    npm: false,
+                    auto: false,
+                },
+            );
+        } else {
+            s.runs.remove(&tool);
+        }
+    });
 }
 const MISSING_FOR: Duration = Duration::from_secs(60);
 const LOOKUP_TOTAL: Duration = Duration::from_secs(8);
@@ -382,12 +502,8 @@ pub(crate) fn handle(
 }
 
 /// Periodic tick hook: when opt-in idle auto-update is on, check at most every `AUTO_CHECK_EVERY` and start one idle update.
-pub(crate) fn maybe_auto_update(
-    home: &Path,
-    auto_update_idle: bool,
-    has_live_session: impl Fn(Tool) -> bool,
-) {
-    if !auto_update_idle || signin::running() > 0 {
+pub(crate) fn maybe_auto_update(home: &Path, tool_blocked: impl Fn(Tool) -> bool) {
+    if signin::running() > 0 {
         return;
     }
     let due = with(|s| {
@@ -401,32 +517,33 @@ pub(crate) fn maybe_auto_update(
     })
     .unwrap_or(false);
     if due {
-        let _ = state(home, true, has_live_session);
+        let _ = state(home, true, tool_blocked);
     }
 }
 
-/// Picks at most one tool eligible for idle auto-update (confirmed official updater, no cask, no live session, not busy).
+/// Picks at most one tool eligible for idle auto-update (confirmed official updater, no cask, not blocked/busy).
 fn pick_idle_auto_update(
+    home: &Path,
     rows: &[Row],
-    auto_update_idle: bool,
-    busy: bool,
-    has_live_session: impl Fn(Tool) -> bool,
+    tool_blocked: impl Fn(Tool) -> bool,
     attempted: &HashMap<Tool, String>,
 ) -> Option<(Tool, String)> {
-    if !auto_update_idle || busy {
-        return None;
-    }
     for row in rows {
         let confirmed_updater = match row.tool {
-            Tool::AntigravityRuntime => row.installed.is_some(),
+            Tool::AntigravityRuntime => {
+                row.installed.is_some()
+                    && crate::acp::antigravity_runtime::is_approved_managed_entry(home)
+            }
             _ => row.command.is_some(),
         };
+        let tidy_busy = row.tool == Tool::Claude && crate::team::tidy_is_running();
         if !row.newer
             || !row.can_update
             || row.cask.is_some()
             || row.run.is_some()
             || !confirmed_updater
-            || has_live_session(row.tool)
+            || tidy_busy
+            || tool_blocked(row.tool)
         {
             continue;
         }
@@ -442,19 +559,18 @@ fn pick_idle_auto_update(
 }
 
 fn run_idle_auto_update_plan(
+    home: &Path,
     rows: &[Row],
-    auto_update_idle: bool,
     busy: bool,
-    has_live_session: impl Fn(Tool) -> bool,
+    tool_blocked: impl Fn(Tool) -> bool,
     claim: impl FnOnce(Box<dyn FnOnce(&mut HashMap<Tool, String>) -> Option<Tool> + '_>) -> Option<Tool>,
     launch: impl FnOnce(Tool) -> Result<(), String>,
 ) -> Option<Tool> {
-    if !auto_update_idle || busy {
+    if busy {
         return None;
     }
     let tool = claim(Box::new(|attempted| {
-        let (tool, latest) =
-            pick_idle_auto_update(rows, auto_update_idle, false, &has_live_session, attempted)?;
+        let (tool, latest) = pick_idle_auto_update(home, rows, &tool_blocked, attempted)?;
         attempted.insert(tool, latest);
         Some(tool)
     }))?;
@@ -467,17 +583,12 @@ fn run_idle_auto_update_plan(
     }
 }
 
-fn trigger_idle_auto_update(
-    home: &Path,
-    rows: &mut [Row],
-    auto_update_idle: bool,
-    has_live_session: impl Fn(Tool) -> bool,
-) {
+fn trigger_idle_auto_update(home: &Path, rows: &mut [Row], tool_blocked: impl Fn(Tool) -> bool) {
     let started = run_idle_auto_update_plan(
+        home,
         rows,
-        auto_update_idle,
         signin::running() > 0,
-        has_live_session,
+        tool_blocked,
         |f| with(|s| f(&mut s.auto_attempted)).ok().flatten(),
         |tool| start_with_mode(home, tool, true).map(|_| ()),
     );
@@ -554,7 +665,7 @@ fn state(home: &Path, auto_update_idle: bool, has_live_session: impl Fn(Tool) ->
         (rows, s.read_at.is_some() || s.stale)
     })?;
     if auto_update_idle {
-        trigger_idle_auto_update(home, &mut rows, true, has_live_session);
+        trigger_idle_auto_update(home, &mut rows, has_live_session);
     }
     Ok(Reply::AgentUpdates { rows, checked })
 }
@@ -800,6 +911,9 @@ fn start_with_mode(home: &Path, tool: Tool, auto: bool) -> Response {
 }
 
 fn start_antigravity_runtime(home: &Path, auto: bool) -> Response {
+    if auto && !crate::acp::antigravity_runtime::is_approved_managed_entry(home) {
+        return Err("not a managed Antigravity runtime entry".into());
+    }
     let asset = crate::acp::antigravity_runtime::precheck(home)?;
     let home = fs::canonicalize(home).map_err(|e| e.to_string())?;
     with(|s| {

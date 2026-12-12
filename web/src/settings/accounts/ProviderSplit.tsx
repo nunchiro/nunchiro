@@ -948,44 +948,45 @@ export function ProviderSplit(p: SplitProps) {
                 <span aria-hidden="true">‹</span> {t('providersPage.agents')}
               </button>
             </div>
-            {renderOtherSheets(activeId)}
-            {!accounts || !listed ? (
-              <p className="psplit-loading" role="status">
-                {t('agents.page.checking')}
-              </p>
-            ) : activeId === ADD_ID ? (
-              renderAddDetail()
-            ) : selectedCli ? (
-              renderCliDetail(selectedCli[0], selectedCli[1])
-            ) : selectedAcp ? (
-              renderAcpDetail(selectedAcp)
-            ) : null}
-          </div>
-        </div>
-
-        <div className="psplit-autoupd">
-          <Row
-            setting="providers.auto_update_idle"
-            label={t('providerUpdate.autoIdleLabel')}
-            chip={isRemote ? <span className="sbar-local-tag">{t('settings.scope.thisMac')}</span> : undefined}
-            desc={
-              autoUpdateErr ? (
-                <span role="alert" title={autoUpdateErr}>
-                  {plainError(t, autoUpdateErr)}
-                </span>
-              ) : (
-                t('providerUpdate.autoIdleDesc')
-              )
-            }
-            control={
-              <Switch
+            <div className="psplit-dscroll">
+              {renderOtherSheets(activeId)}
+              {!accounts || !listed ? (
+                <p className="psplit-loading" role="status">
+                  {t('agents.page.checking')}
+                </p>
+              ) : activeId === ADD_ID ? (
+                renderAddDetail()
+              ) : selectedCli ? (
+                renderCliDetail(selectedCli[0], selectedCli[1])
+              ) : selectedAcp ? (
+                renderAcpDetail(selectedAcp)
+              ) : null}
+            </div>
+            <div className="psplit-autoupd">
+              <Row
+                setting="providers.auto_update_idle"
                 label={t('providerUpdate.autoIdleLabel')}
-                checked={autoUpdateIdle}
-                disabled={isRemote}
-                onChange={(v) => void setAutoUpdateIdle(v ? true : null)}
+                chip={isRemote ? <span className="sbar-local-tag">{t('settings.scope.thisMac')}</span> : undefined}
+                desc={
+                  autoUpdateErr ? (
+                    <span role="alert" title={autoUpdateErr}>
+                      {plainError(t, autoUpdateErr)}
+                    </span>
+                  ) : (
+                    t('providerUpdate.autoIdleDesc')
+                  )
+                }
+                control={
+                  <Switch
+                    label={t('providerUpdate.autoIdleLabel')}
+                    checked={autoUpdateIdle}
+                    disabled={isRemote}
+                    onChange={(v) => void setAutoUpdateIdle(v ? true : null)}
+                  />
+                }
               />
-            }
-          />
+            </div>
+          </div>
         </div>
 
         {file && (

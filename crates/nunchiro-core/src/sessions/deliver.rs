@@ -257,7 +257,6 @@ impl Sessions {
             self.queue
                 .observe(&id, "Interrupted", &serde_json::json!({}), "screen", now)?;
         }
-        settings::tick_agent_auto_update(self);
         Ok(())
     }
     /// Ticket 1094 r4: the user's queued row whose dropped paste the core left in session `id`'s box (r5:

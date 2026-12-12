@@ -121,15 +121,17 @@ test('status_bar_chip_clicks_to_providers_and_shows_rail_and_row_badges', async 
   await chip.click();
   await expect(app.locator('.settings[role="region"][data-page="providers"]')).toBeVisible();
 
-  // Providers rail item shows calm numeric count badge "2".
-  const railBadge = app.locator('.settings > nav button[data-page="providers"] [data-field="providers-update-badge"]');
+  // Providers rail item shows calm numeric count badge "2" and accessible label announcing the count.
+  const railBtn = app.locator('.settings > nav button[data-page="providers"]');
+  await expect(railBtn).toHaveAttribute('aria-label', 'Providers, 2 updates available');
+  const railBadge = railBtn.locator('[data-field="providers-update-badge"]');
   await expect(railBadge).toBeVisible();
   await expect(railBadge).toHaveText('2');
 
-  // Outdated provider rows show inline update badge directly in the left list without clicking each one.
+  // Outdated provider rows show inline non-button status badge directly in the left list without clicking each one.
   const listbox = app.locator('#s-accounts [role="listbox"]');
-  await expect(listbox.locator('[role="option"][data-agent="claude"] [data-field="provider-update-badge"]')).toHaveText('Update');
-  await expect(listbox.locator('[role="option"][data-agent="codex"] [data-field="provider-update-badge"]')).toHaveText('Update');
+  await expect(listbox.locator('[role="option"][data-agent="claude"] [data-field="provider-update-badge"]')).toHaveText('New version');
+  await expect(listbox.locator('[role="option"][data-agent="codex"] [data-field="provider-update-badge"]')).toHaveText('New version');
   await expect(listbox.locator('[role="option"][data-agent="antigravity"] [data-field="provider-update-badge"]')).toHaveCount(0);
 });
 
@@ -173,8 +175,10 @@ test('idle_auto_update_toggle_defaults_off_persists_on_and_updates_supported_too
     .toBe('claude update\n');
 
   await expect(app.locator('#s-accounts .acct-agent[data-agent="claude"] .prv-ver')).toHaveText('2.1.320', { timeout: 15_000 });
-  const railBadge = app.locator('.settings > nav button[data-page="providers"] [data-field="providers-update-badge"]');
+  const railBtn = app.locator('.settings > nav button[data-page="providers"]');
+  const railBadge = railBtn.locator('[data-field="providers-update-badge"]');
   await expect(railBadge).toHaveText('1', { timeout: 15_000 });
+  await expect(railBtn).toHaveAttribute('aria-label', 'Providers, 1 update available');
   await expect(app.locator('footer.status [data-field="cli-updates-chip"]')).toContainText('1 CLI update');
 
   // Reload confirms persisted ON state, and toggling OFF clears it.
@@ -186,4 +190,30 @@ test('idle_auto_update_toggle_defaults_off_persists_on_and_updates_supported_too
   await reloadedToggle.click();
   await expect(reloadedToggle).not.toBeChecked();
   await expect.poll(readAutoUpdate).toBeUndefined();
+});
+
+test('status_bar_uses_calm_background_cadence_when_providers_closed', async ({ app, core }) => {
+  await setupTools(app, core, {
+    claudeInstalled: '2.1.319',
+    claudeLatest: '2.1.320',
+    codexInstalled: '0.170.0',
+    codexLatest: '0.170.0',
+  });
+
+  // Track every `agent_update_state` RPC sent from the window.
+  let updateStateCalls = 0;
+  await app.route('**/api', async (route) => {
+    const body = route.request().postData() ?? '';
+    if (body.includes('"agent_update_state"')) updateStateCalls++;
+    await route.continue();
+  });
+
+  // Wait for the initial checked chip to appear in StatusBar while Providers page stays closed.
+  const chip = app.locator('footer.status [data-field="cli-updates-chip"]');
+  await expect(chip).toContainText('1 CLI update', { timeout: 15_000 });
+
+  // Wait 6.5s (> 5s active idle cadence) with Providers closed: zero extra polls should fire.
+  const settledCount = updateStateCalls;
+  await app.waitForTimeout(6_500);
+  expect(updateStateCalls).toBe(settledCount);
 });

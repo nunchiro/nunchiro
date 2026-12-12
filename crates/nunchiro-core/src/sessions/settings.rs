@@ -582,28 +582,47 @@ fn auto_update_idle_enabled(sessions: &Sessions) -> bool {
             .get(crate::agent_update::AUTO_UPDATE_IDLE_KEY),
     )
 }
-fn has_live_session_for_tool(sessions: &Sessions, tool: crate::agent_update::Tool) -> bool {
+pub(super) fn has_live_session_for_tool(
+    sessions: &Sessions,
+    tool: crate::agent_update::Tool,
+) -> bool {
+    if tool == crate::agent_update::Tool::Claude && crate::team::tidy_is_running() {
+        return true;
+    }
     sessions.entries.values().any(|entry| {
         entry.meta.state == SessionState::Running
             && crate::agent_update::tool_matches_session(
+                &sessions.home,
                 tool,
                 entry.meta.kind,
                 entry.meta.acp_agent.as_deref(),
             )
     })
 }
+pub(super) fn is_tool_blocked_for_auto_update(
+    sessions: &Sessions,
+    tool: crate::agent_update::Tool,
+) -> bool {
+    crate::agent_update::tool_is_disabled(
+        tool,
+        sessions
+            .settings
+            .features
+            .get(crate::agent_update::AGENTS_OFF_KEY),
+    ) || has_live_session_for_tool(sessions, tool)
+}
 pub(super) fn handle_agent_update(sessions: &Sessions, request: Request) -> Response {
     crate::agent_update::handle(
         &sessions.home,
         request,
         auto_update_idle_enabled(sessions),
-        |tool| has_live_session_for_tool(sessions, tool),
+        |tool| is_tool_blocked_for_auto_update(sessions, tool),
     )
 }
 pub(super) fn tick_agent_auto_update(sessions: &Sessions) {
     if auto_update_idle_enabled(sessions) {
-        crate::agent_update::maybe_auto_update(&sessions.home, true, |tool| {
-            has_live_session_for_tool(sessions, tool)
+        crate::agent_update::maybe_auto_update(&sessions.home, |tool| {
+            is_tool_blocked_for_auto_update(sessions, tool)
         });
     }
 }

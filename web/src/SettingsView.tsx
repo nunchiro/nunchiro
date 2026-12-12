@@ -177,7 +177,7 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
   const scope = useScopeState(projects, t, core, initialMachine);
   const onboarding = useOnboardingProgress({ core, settings, hasProject, projects, sessions: sessions ?? [] });
   const [agentsOff] = useFeatureSetting(AGENTS_OFF);
-  const localUpdates = useLocalUpdates(core, !scope.isRemote);
+  const localUpdates = useLocalUpdates(core, !scope.isRemote, 'background');
   const providerUpdateCount = availableUpdateCount(localUpdates, agentsOff);
   useEffect(() => {
     if (!focus || focus.n <= linked.focus) return;
@@ -428,7 +428,15 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
                   {pages.map((p) => {
                     const showPill = p === 'onboarding' && !onboarding.placementDone;
                     const showUpdatesPill = p === 'providers' && !scope.isRemote && providerUpdateCount > 0;
-                    const navLabel = showPill && onboarding.ready ? t('settings.onboarding.navLabel', { done: onboarding.done, all: onboarding.all }) : undefined;
+                    const navLabel =
+                      showPill && onboarding.ready
+                        ? t('settings.onboarding.navLabel', { done: onboarding.done, all: onboarding.all })
+                        : showUpdatesPill
+                          ? t(providerUpdateCount === 1 ? 'providerUpdate.navLabelOne' : 'providerUpdate.navLabelMany', {
+                              title: TITLES[p],
+                              n: providerUpdateCount,
+                            })
+                          : undefined;
                     return (
                       <button
                         key={p}

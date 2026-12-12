@@ -12455,12 +12455,12 @@ fn home_lead_cannot_tidy_another_project() {
 
 #[test]
 fn session_tidy_is_never_a_browser_request() {
-    assert!(!crate::http::browser::request_allowed(
-        &Request::SessionTidy {
-            id: "target".into(),
-            why: "Unused account".into(),
-        }
-    ));
+    let req = Request::SessionTidy {
+        id: "target".into(),
+        why: "Unused account".into(),
+    };
+    let frame = serde_json::json!({ "id": 1, "request": &req }).to_string();
+    assert!(crate::http::browser::allowed(&frame).is_err());
 }
 
 /// Ticket 1121: Claude's footer rows under the box (the auto-mode line, a usage ring, the agents' dots) are no dialog;

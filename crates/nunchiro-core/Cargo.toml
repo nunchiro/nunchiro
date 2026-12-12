@@ -16,6 +16,8 @@ path = "tests/chat_performance.rs"
 required-features = ["measure"]
 
 [dependencies]
+nunchiro-vocab = { path = "../nunchiro-vocab" }
+nunchiro-wire = { path = "../nunchiro-wire" }
 serde.workspace = true
 serde_json.workspace = true
 portable-pty.workspace = true
@@ -35,4 +37,6 @@ regex-syntax = "0.8.11"
 
 [dev-dependencies]
 # The published wire schema (docs/api/nunchiro-api.schema.json) is written by a test, so the release links no schema crate.
+nunchiro-vocab = { path = "../nunchiro-vocab", features = ["schema"] }
+nunchiro-wire = { path = "../nunchiro-wire", features = ["schema"] }
 schemars = "1.2"

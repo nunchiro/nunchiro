@@ -50,7 +50,7 @@ Generated surfaces (never hand-edited once generated):
   docs/api/access/<domain>.snap, docs/cli/<group>.md
 ```
 
-**Current state vs. target:** Today the workspace has two Rust crates (`crates/nunchiro-core` and `crates/nunchiro`) plus the separate `app/src-tauri` workspace. `architecture/layers.toml` enforces the `L1`–`L5` boundaries inside `crates/nunchiro-core/src/` now; `nunchiro-vocab`, `nunchiro-wire`, and `nunchiro-safety` split out along these borders under the crate admission rule ([ADR 0003](docs/adr/0003-workspace-crate-admission.md)).
+**Current state vs. target:** Today the workspace has four Rust crates (`crates/nunchiro-vocab`, `crates/nunchiro-wire` v0, `crates/nunchiro-core`, and `crates/nunchiro`) plus the separate `app/src-tauri` workspace. `architecture/layers.toml` enforces the `L1`–`L5` boundaries inside `crates/nunchiro-core/src/` now; `nunchiro-safety` and per-domain wire migrations follow along these borders under the crate admission rule ([ADR 0003](docs/adr/0003-workspace-crate-admission.md)).
 
 ## Absence Invariants
 

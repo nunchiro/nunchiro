@@ -1,182 +1,31 @@
 //! Shared commands for the CLI, hooks and future window transport.
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-// Ticket 1162: the answers moved out whole; the child says its own in one `//!` line.
-pub mod refusal;
-pub use refusal::RefusalCode;
-mod reply;
-pub use reply::{Breakdown, BreakdownRow, OrchestrationPatch, OrchestrationSettings};
-pub use reply::{Envelope, Reply, Response};
-mod worktree; // the worktree list's reply-only types, moved out for the 2,000-line limit
-pub use worktree::{BranchRef, Worktree, WorktreeCleaned, WorktreeFacts, WorktreeLoss};
-mod session_types;
-pub use session_types::{
-    Blocked, BlockedReason, BoardTaskRequest, FastCooldown, HolderStatus, ModeState, ModeWalk,
-    Modes, PermissionChoice, RemoveStep, SessionLimit, SkipPermissions,
+// Re-exported from `nunchiro-vocab` and `nunchiro-wire` (ADR 0003, ADR 0004) so all callers
+// across `nunchiro-core`, `nunchiro`, and tests compile unchanged with byte-identical JSON.
+pub use nunchiro_vocab::{
+    AgentKind, BlockedReason, HolderStatus, Lifetime, PermissionChoice, RemoveStep, SessionState,
+    SkipPermissions,
 };
+pub use nunchiro_wire::refusal;
+pub use nunchiro_wire::refusal::RefusalCode;
+pub use nunchiro_wire::session::{
+    Blocked, Breakdown, BreakdownRow, DraftHome, FastCooldown, KEEP_OPEN_ARG, ModeState, ModeWalk,
+    Modes, NO_MCP_ARG, READ_ONLY_ARG, SIDE_CHAT_ARG, SessionLimit, StartSession,
+};
+pub use nunchiro_wire::settings::{
+    KNOWN_FEATURES, LifetimePatch, LifetimeSettings, OrchestrationPatch, OrchestrationSettings,
+};
+pub use nunchiro_wire::worktree::{
+    BranchRef, Worktree, WorktreeCleaned, WorktreeFacts, WorktreeLoss,
+};
+mod reply;
+pub use reply::{Envelope, Reply, Response};
+mod session_types;
+pub use session_types::BoardTaskRequest;
 // The published wire schema, written by a test (docs/api.md).
 #[cfg(test)]
 mod schema_tests;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum AgentKind {
-    Claude,
-    Codex,
-    Shell,
-    // V2-4a: an ACP agent declared in `agents.toml`; its name is the session's `acp_agent` (on start, `args[0]`).
-    Acp,
-}
-
-/// Internal launch directive; consumed by the core, never passed to an agent.
-pub const SIDE_CHAT_ARG: &str = "--nunchiro-side-chat";
-/// Internal launch directive: the core started this launch on its own, so it starts with no MCP server of the owner's
-/// (`agent_permission::no_mcp_args`). Consumed by `Launch::prepare`, never passed to an agent.
-pub const NO_MCP_ARG: &str = "--nunchiro-no-mcp";
-pub const READ_ONLY_ARG: &str = "--nunchiro-read-only";
-pub const KEEP_OPEN_ARG: &str = "--nunchiro-keep-open";
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct StartSession {
-    pub kind: AgentKind,
-    pub project: PathBuf,
-    #[serde(default)]
-    pub worktree: bool,
-    #[serde(default)]
-    pub label: String,
-    #[serde(default)]
-    pub args: Vec<String>,
-    pub model: Option<String>,
-    pub effort: Option<String>,
-    pub resume: Option<String>,
-    // V2-2b: an agent account's label (the registry resolves it); absent = "Your own". Never a path.
-    // Ticket 451: with `resume`, an account other than the one the conversation ran on continues it there (the core
-    // copies the conversation's record into that account's folder first; Claude only). An empty label names "Your own".
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub account: Option<String>,
-}
-
-// v1a-09: when agents end. `keep_running` is the default: the window and the app may quit, agents stay.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum Lifetime {
-    #[default]
-    KeepRunning,
-    EndWithApp,
-}
-
-/// Feature ids with a core reader; `nunchiro diagnose` keeps `features` entries under these keys.
-pub const KNOWN_FEATURES: &[&str] = &[
-    "git.branch_prefix",  // v25f: read at worktree create
-    "git.auto_pull",      // ticket 335: read by auto_pull.rs
-    "usage.codex_resets", // Needs 225 (codex_reset.rs)
-    "usage.codex_reset_weekly_only",
-    "usage.codex_reset_keep_last",
-    "usage.codex_reset_expiring",
-    "env.inherit_shell", // ticket 260: user_env.rs (names only, never values)
-    "env.names",
-    "env.strip_secrets", // ticket 1008: sessions/seat_env.rs (names only)
-    "env.keep_secrets",
-    "orch.kernel", // ORCH-2 O2-10: "live" (default: liveness + policy), "shadow" (rollback: advance.rs + shadow log), "off" (disables watch & policy pass)
-    "orch.seatbelt", // ORCH-2 O2-08: sandbox/readonly.rs ("on" wraps read-only seats in macOS Seatbelt; default "off")
-    "orch.close_guard", // ORCH-2 O2-08: ledger/close.rs ("enforce" refuses agent close with open work; default "warn")
-    "orch.items", // ORCH-2 O2-07: observed items + Source::Item board cards ("off" restores pre-O2-07; default "on")
-    "life.reach", // caps/reach.rs ("on" derives and enforces seat Reach; default "off")
-    "skills.night", // team/skills.rs: opt-in night skill drafting from clean lessons only (default false)
-];
-
-// v1a-09: the settings the window edits; absent fields stay as they are.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde(default, deny_unknown_fields)]
-pub struct LifetimePatch {
-    pub lifetime: Option<Lifetime>,
-    pub start_at_login: Option<bool>,
-    pub disable_hook_injection: Option<bool>,
-    // v1a-74 (needs 79)
-    pub keep_history: Option<bool>,
-    pub mask_history: Option<bool>,
-    // V2-8a: auto-clean merged worktrees (off by default)
-    pub auto_clean_worktrees: Option<bool>,
-    // V2-CF5 (needs 124): hold off idle system sleep while any session works (off by default)
-    pub keep_awake: Option<bool>,
-    // Ticket 872: the Settings switch for script widgets (off by default; V1B-21 reviewed the sandbox).
-    pub script_widgets: Option<bool>,
-    // V2.5-31
-    pub orchestration: Option<OrchestrationPatch>,
-    // Ticket 211: the owner names a folder Usage may read through a link in their own default folder; the core stores
-    // its canonical path in `usage_link_roots` (settings.json). Only adds; the owner removes by editing the file.
-    pub usage_allow_link: Option<PathBuf>,
-    // v25f (F7): the folder new worktrees go in, absolute or relative to the project; "" is the default (ticket 1061:
-    // `../.worktrees`, beside the repository). A relative path that leaves the project's folder or its parent is refused.
-    pub worktrees_dir: Option<String>,
-    // Ticket 250: an absorb feature's own core value by dotted key (`^[a-z0-9]+(\.[a-z0-9_]+)+$`, at most 4096 bytes
-    // serialised); a `null` value removes the key. A bad key, size, or a patch that grows the map past 256 keys
-    // (V2.5-77) refuses the whole patch.
-    pub features: Option<std::collections::BTreeMap<String, serde_json::Value>>,
-    // Ticket 456: the custom extension ids the owner turned on after reading what they run (the window's dialog, the
-    // CLI's question). A `features["extensions.enabled"]` change that adds an id not named here is refused.
-    pub extensions_confirmed: Option<Vec<String>>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct LifetimeSettings {
-    pub lifetime: Lifetime,
-    pub start_at_login: bool,
-    pub disable_hook_injection: bool,
-    pub keep_history: bool,
-    pub mask_history: bool,
-    #[serde(default)]
-    pub auto_clean_worktrees: bool,
-    // V2-CF5: off unless the owner turned it on.
-    #[serde(default)]
-    pub keep_awake: bool,
-    // Ticket 872
-    #[serde(default)]
-    pub script_widgets: bool,
-    // V2.5-31
-    #[serde(default)]
-    pub orchestration: OrchestrationSettings,
-    /// The folder whose files replace the built-in orchestration skill's.
-    #[serde(default)]
-    pub orchestration_override: PathBuf,
-    // Ticket 250: `settings.json` `features`; absent reads as empty.
-    #[serde(default)]
-    pub features: std::collections::BTreeMap<String, serde_json::Value>,
-    // v25f: as stored; `None` is the default folder.
-    #[serde(default)]
-    pub worktrees_dir: Option<PathBuf>,
-    // Ticket 260: why the login shell's environment was not read (Settings shows it); `None` when read.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub shell_env_error: Option<String>,
-    // Ticket 1008: the secret-looking variable names the core and the login shell hold (never values).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub secret_env_names: Vec<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum SessionState {
-    Running,
-    Failed,
-    Exited,
-    Resumable,
-    Closed,
-}
-
-/// Words that came home from an agent's box (sessions/home.rs) and when they left it (ms).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde(deny_unknown_fields)]
-pub struct DraftHome {
-    pub words: String,
-    pub at: u64,
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]

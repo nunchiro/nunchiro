@@ -1,0 +1,130 @@
+//! Session launch, mode, limit, breakdown, and draft-home wire types.
+use nunchiro_vocab::{AgentKind, BlockedReason, SkipPermissions};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+/// Internal launch directive; consumed by the core, never passed to an agent.
+pub const SIDE_CHAT_ARG: &str = "--nunchiro-side-chat";
+/// Internal launch directive: the core started this launch on its own, so it starts with no MCP server of the owner's
+/// (`agent_permission::no_mcp_args`). Consumed by `Launch::prepare`, never passed to an agent.
+pub const NO_MCP_ARG: &str = "--nunchiro-no-mcp";
+pub const READ_ONLY_ARG: &str = "--nunchiro-read-only";
+pub const KEEP_OPEN_ARG: &str = "--nunchiro-keep-open";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct StartSession {
+    pub kind: AgentKind,
+    pub project: PathBuf,
+    #[serde(default)]
+    pub worktree: bool,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub resume: Option<String>,
+    // V2-2b: an agent account's label (the registry resolves it); absent = "Your own". Never a path.
+    // Ticket 451: with `resume`, an account other than the one the conversation ran on continues it there (the core
+    // copies the conversation's record into that account's folder first; Claude only). An empty label names "Your own".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+}
+
+/// Words that came home from an agent's box (sessions/home.rs) and when they left it (ms).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct DraftHome {
+    pub words: String,
+    pub at: u64,
+}
+
+/// W35 picker: `fast` is set at a start that chose it and read from Claude's ↯ per snapshot; `ultracode` is known only
+/// when Nunchiro started or typed it. Absent: not known.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Modes {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fast: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ultracode: Option<bool>,
+    /// Claude's own sentence when it last refused ultracode ("Ultracode needs dynamic workflows turned on ..."), read
+    /// from its screen; cleared by its next "on" or "off" line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// Ticket 1010: Claude's own sentence when it turned fast mode off for the account ("Fast mode disabled · Out of
+    /// usage credits"), read from the footer of its screen; gone when its ↯ shows again or a fast restart starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fast_note: Option<String>,
+    /// Ticket 1010: fast mode is on but paused: set per snapshot while Claude draws its ↯ faint, with what its notice
+    /// said when one was read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fast_cooldown: Option<FastCooldown>,
+}
+
+/// Ticket 1010: `text` is Claude's notice before its "· resets in 5m" ("Fast limit reached, fast mode paused"), `until`
+/// the epoch second that "in 5m" pointed at when the notice came. Both absent: the faint ↯ alone was read.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct FastCooldown {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<i64>,
+}
+
+/// Ticket 372: `resets` as the agent printed it, `until` its epoch second.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct SessionLimit {
+    pub resets: String,
+    pub until: i64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub armed: bool,
+}
+
+/// CHAT-MODELIST: the mode list's per-session facts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ModeState {
+    pub skip: SkipPermissions,
+    /// A walk to a picked mode: `error` is `None` while it runs and the reason once it stopped short.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub walk: Option<ModeWalk>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ModeWalk {
+    pub target: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+// v1a-33
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Blocked {
+    pub reason: BlockedReason,
+    pub path: PathBuf,
+}
+
+/// Ticket 1059: Claude's /context "Estimated usage by category" table, as its transcript record wrote it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Breakdown {
+    /// When Claude wrote the record, epoch ms.
+    pub at: u64,
+    /// Empty: the record was there but its table could not be read.
+    pub rows: Vec<BreakdownRow>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct BreakdownRow {
+    pub label: String,
+    pub tokens: u64,
+    pub pct: f64,
+}

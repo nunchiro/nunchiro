@@ -10664,6 +10664,13 @@
               "minimum": 0,
               "type": "integer"
             },
+            "used_percentage": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
             "window": {
               "format": "uint64",
               "minimum": 0,

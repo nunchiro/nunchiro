@@ -114,7 +114,7 @@ export type AccountAgent = 'claude' | 'codex';
  *  Ticket 994: `effort` is what that model's last request ran at, when the agent wrote one. */
 /** Ticket 1059: Claude's /context "Estimated usage by category" table; no rows: the record was there but did not read. */
 export type ContextBreakdown = { at: number; rows: { label: string; tokens: number; pct: number }[] };
-export type SessionContext = { type: 'session_context'; used: number; window: number; model?: string; effort?: string; breakdown?: ContextBreakdown } | { type: 'session_model'; model: string; effort?: string } | { type: 'unknown' };
+export type SessionContext = { type: 'session_context'; used: number; window: number; used_percentage?: number; model?: string; effort?: string; breakdown?: ContextBreakdown } | { type: 'session_model'; model: string; effort?: string } | { type: 'unknown' };
 
 /** V2-2c: tokens (input + output + cache read + cache write) for the local day and the last 7 local days. */
 export interface AccountUsage {

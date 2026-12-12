@@ -7,7 +7,7 @@ import type { Session } from '../src/types';
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const component = () => fs.readFileSync(path.join(ROOT, 'web/src/chat/ContextRing.tsx'), 'utf8');
 const ring = (p: Page) => p.locator('.composer .context-ring');
-async function fake(page: Page, counts: { used: number; window: number; model?: string; effort?: string } = { used: 124000, window: 200000 }) {
+async function fake(page: Page, counts: { used: number; window: number; used_percentage?: number; model?: string; effort?: string } = { used: 124000, window: 200000 }) {
   const requests: string[] = [];
   const sends: string[] = [];
   let unknown = false;
@@ -42,6 +42,15 @@ test('ring_shows_fraction', async ({ page, chatCore }) => {
   expect(await ring(page).evaluate((e) => e.style.getPropertyValue('--context-fill'))).toBe('62%');
   expect(await ring(page).getAttribute('title')).not.toMatch(/limit|remaining|%/i);
   expect(await ring(page).evaluate((e) => getComputedStyle(e).backgroundImage)).not.toBe('none');
+});
+test('ring_uses_used_percentage_for_fill_and_keeps_token_tooltip', async ({ page, chatCore }) => {
+  const s = chatCore.chat('used-pct');
+  await fake(page, { used: 280000, window: 1000000, used_percentage: 70 });
+  await openChat(page, s.id);
+  await expect(ring(page)).toHaveAttribute('aria-label', 'Context 280k / 1M');
+  await expect(ring(page)).toHaveAttribute('title', 'Context 280k / 1M');
+  expect(await ring(page).evaluate((e) => e.style.getPropertyValue('--context-fill'))).toBe('70%');
+  expect(await ring(page).getAttribute('title')).not.toMatch(/limit|remaining|%/i);
 });
 test('ring_hidden_when_unknown', async ({ page, chatCore }) => {
   const [a,b] = sessions(chatCore); const f = await fake(page); await openChat(page, a.id);
@@ -80,9 +89,18 @@ test('ring_refresh_cadence', async ({ page, chatCore }) => {
   f.state(a.id, { state: 'failed', attention: attention(false) }); await page.clock.runFor(100);
   await expect(page.locator('.composer button.send.stop')).toHaveCount(0);
   expect(f.requests.filter((id) => id === a.id)).toHaveLength(2); // failure is not an idle/waiting turn end
-  f.state(a.id, { state: 'running', attention: attention(false) }); await page.clock.runFor(100);
+  f.state(a.id, { state: 'running', attention: attention(true) }); await page.clock.runFor(100);
+  await expect(page.locator('.composer button.send.stop')).toBeVisible();
+  expect(f.requests.filter((id) => id === a.id)).toHaveLength(2); // entering working does not fetch immediately
+  await page.clock.runFor(30000);
+  await expect.poll(() => f.requests.filter((id) => id === a.id).length).toBe(3); // 30 s mid-turn refresh while working
+  await page.clock.runFor(30000);
+  await expect.poll(() => f.requests.filter((id) => id === a.id).length).toBe(4); // repeats every 30 s while working
   await page.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' }); document.dispatchEvent(new Event('visibilitychange')); });
-  await page.clock.fastForward(31000); await page.locator(`.tab[data-tab="${b.id}"]`).click();
+  await page.clock.runFor(31000);
+  expect(f.requests.filter((id) => id === a.id)).toHaveLength(4); // paused when hidden even while working
+  f.state(a.id, { state: 'running', attention: attention(false) }); await page.clock.runFor(100);
+  await page.locator(`.tab[data-tab="${b.id}"]`).click();
   expect(f.requests.filter((id) => id === b.id)).toHaveLength(before);
   await page.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' }); document.dispatchEvent(new Event('visibilitychange')); });
   await expect.poll(() => f.requests.filter((id) => id === b.id).length).toBe(before + 1);

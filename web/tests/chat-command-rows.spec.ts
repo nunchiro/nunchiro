@@ -60,3 +60,11 @@ test('compacting_shows_while_the_core_says_so', async ({ page, chatCore }) => {
   chatCore.hook(s.id, 'PostCompact');
   await expect(live).not.toContainText('Compacting…');
 });
+
+test('boundary_row_writes_a_million_tokens_as_the_context_ring_does', async ({ page, chatCore }) => {
+  const s = chatCore.chat();
+  await openChat(page, s.id);
+  const view = chat(page, s.id);
+  append(s.file, rec.compact({ trigger: 'auto', preTokens: 1_200_000, postTokens: 1_000_000 }), rec.assistant('after'));
+  await expect(view.locator('.bndry')).toHaveText('Conversation compacted · 1.2M → 1M');
+});

@@ -973,3 +973,55 @@ fn chat_claude_malformed_command_tags_skip() {
         Vec::<serde_json::Value>::new()
     );
 }
+
+/// CMD-CHAT-01 review: charset designations (`ESC ( B`), DCS/SOS/PM/APC strings and OSC ended by ST leave nothing behind in a
+/// command's answer, and an escape the line breaks off in the middle never panics or leaks its tail.
+#[test]
+fn chat_claude_command_output_strip_ansi_every_escape_family() {
+    let answer = |body: &str| {
+        project(
+            AgentKind::Claude,
+            &json!({"type":"system","subtype":"local_command","content":format!("<local-command-stdout>{body}</local-command-stdout>")}),
+        )
+    };
+    let says = |body: &str, out: &str| {
+        assert_eq!(
+            answer(body),
+            vec![json!({"kind":"command","output":out,"error":false})],
+            "{body:?}"
+        );
+    };
+    says("\u{1b}(B\u{1b}[mdone", "done"); // tput sgr0: charset designation, then reset
+    says("a\u{1b}(0b\u{1b})Bc", "abc");
+    says("a\u{1b}#8b", "ab"); // DEC alignment test: ESC # 8
+    says("a\u{1b}]0;title\u{1b}\\b", "ab"); // OSC ended by ST
+    says("a\u{1b}]0;title\u{7}b", "ab"); // OSC ended by BEL
+    says("a\u{1b}Pq#0;2;0;0;0\u{1b}\\b", "ab"); // DCS
+    says("a\u{1b}Xsos\u{1b}\\b", "ab");
+    says("a\u{1b}^pm\u{1b}\\b", "ab");
+    says("a\u{1b}_apc\u{1b}\\b", "ab");
+    says("a\u{1b}Munfinished", "aunfinished"); // a lone two-byte escape
+    // Broken off in the middle: nothing leaks, nothing panics.
+    says("a\u{1b}", "a");
+    says("a\u{1b}(", "a");
+    says("a\u{1b}[31", "a");
+    says("a\u{1b}]0;never ended", "a");
+    says("a\u{1b}Pnever ended", "a");
+    says("a\u{1b}Pq\u{1b}", "a");
+    says("é\u{1b}(Bü", "éü"); // multi-byte text beside the sequence
+}
+
+/// CMD-CHAT-01 review: a `<command-args>` that is never closed is one skipped row, not a command drawn without its args.
+#[test]
+fn chat_claude_unclosed_command_args_skips() {
+    let local = |text: &str| {
+        project(
+            AgentKind::Claude,
+            &json!({"type":"system","subtype":"local_command","content":text}),
+        )
+    };
+    assert_eq!(
+        local("<command-name>/effort</command-name>\n<command-args>high"),
+        vec![json!({"kind":"skipped","count":1})]
+    );
+}

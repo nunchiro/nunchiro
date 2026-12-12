@@ -105,6 +105,9 @@ fn local_command(record: &Value) -> Option<Vec<Value>> {
             if name == "/clear" {
                 return Some(vec![json!({"kind":"boundary","reason":"cleared"})]);
             }
+            if text.contains("<command-args>") && tagged(&text, "command-args").is_none() {
+                return Some(skipped());
+            }
             let mut event = json!({"kind":"command","name":name});
             if let Some(args) = tagged(&text, "command-args")
                 .map(str::trim)

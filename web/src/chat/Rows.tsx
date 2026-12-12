@@ -20,8 +20,6 @@ import { groupLine, inputText, isMemorySearch, outputText, plain, shownOutput, s
 import { fileOf, mdSource, nameOf, PathChip, savedPaths, Thumbnail } from '../images/Thumbnail'; // v1b-05, V2-10a: fileOf, mdSource, PathChip; V2-10b: nameOf
 
 export const CAP = 200;
-/** CMD-CHAT-01: a context size as the ring writes it (205k). */
-const tokenCount = (n: number) => (n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
 import { Icon } from '../icons/Icon';
 import { tilde } from '../settings/shell/Row';
 import { ClaudeLinkCards } from './ClaudeLink'; // needs 117
@@ -36,6 +34,9 @@ import { TurnFiles } from './TurnFiles'; // ticket 222
 import { MemoryHits, memoryHits } from './MemoryHits';
 import { MATH } from '../features/chat-type';
 import { useFeatureSetting } from '../settings/useFeatureSetting';
+
+/** CMD-CHAT-01: a context size as the ring writes it (205k, 1.2M). */
+const tokenCount = (n: number) => (n >= 1_000_000 ? `${Math.round(n / 100_000) / 10}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
 
 /** Ticket 1072: what the lead's "View in Team" line calls (CentreView's openTeam); null where no Team view exists (a peek). */
 export const TeamOpen = createContext<(() => void) | null>(null);

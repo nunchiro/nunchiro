@@ -7,6 +7,9 @@ import { agentState, type Session } from '../types';
 import { asks } from './held';
 
 const KEY = 'nunchiro.composer.queue.v1';
+/** A release the core counts no completion for (another agent's local command, a `!` shell row) must not stall the list: a
+ *  session at rest frees it after this. Claude's normal turns have no such bound. */
+const SOFT_MS = 15_000;
 /** A window that died during a send-now must not hold its row for good. */
 const BUSY_MS = 30_000;
 
@@ -15,8 +18,9 @@ const BUSY_MS = 30_000;
 export type Sent = { send: string; seq: number; at: number; base?: number };
 export type Row = { id: string; text: string; sent?: Sent };
 /** A row just went in, so the next waits for that turn to finish: `seq` is the session's completion count at the send.
- *  A local command ends in the core too (its answer counts as a completion), so no timer frees the list. */
-type Gate = { seq: number };
+ *  A Claude local command ends in the core too (its answer counts as a completion), so no timer frees the list.
+ *  `soft` (the time of the send) marks a release the core may count no completion for: it is also freed by rest. */
+type Gate = { seq: number; soft?: number };
 export type Queue = { rows: Row[]; paused?: boolean; gate?: Gate; busy?: { row: string; at: number } };
 type Store = Record<string, Queue>;
 
@@ -77,6 +81,8 @@ function change(id: string, fn: (q: Queue) => Queue): boolean {
 }
 
 const without = (q: Queue, rowId: string) => q.rows.filter((r) => r.id !== rowId);
+/** A `!` row runs a shell command and a non-Claude agent's local command is its own: neither raises `completion_seq`. */
+const gateFor = (s: Session, text: string): Gate => ({ seq: seqOf(s), ...(s.kind !== 'claude' || text.startsWith('!') ? { soft: Date.now() } : {}) });
 const seqOf = (s: Session) => (s as Session & { completion_seq?: number }).completion_seq ?? 0;
 export const busyRow = (q: Queue | undefined, rowId: string) => q?.busy?.row === rowId && Date.now() - q.busy.at < BUSY_MS;
 
@@ -128,7 +134,7 @@ export const enqueue = (s: Session, text: string) => change(s.id, (q) => ({ ...q
 export function takeRow(id: string, rowId: string, sentAt?: Session): Row | undefined {
   const row = read()[id]?.rows.find((r) => r.id === rowId);
   if (!row) return undefined;
-  const done = change(id, (q) => ({ ...q, rows: without(q, rowId), ...(sentAt ? { gate: { seq: seqOf(sentAt) } } : {}) }));
+  const done = change(id, (q) => ({ ...q, rows: without(q, rowId), ...(sentAt ? { gate: gateFor(sentAt, row.text) } : {}) }));
   return done ? row : undefined;
 }
 
@@ -155,7 +161,7 @@ export function claimSteer(id: string, rowId: string): Row | undefined {
 export const unclaimSteer = (id: string) => void (read()[id] && change(id, ({ busy: _, ...q }) => q));
 /** The core accepted a send-now: the row goes, and the next waits for the turn it started. */
 export const finishSteer = (id: string, rowId: string, s: Session) =>
-  void change(id, ({ busy: _, ...q }) => ({ ...q, rows: without(q, rowId), gate: { seq: seqOf(s) } }));
+  void change(id, ({ busy: _, ...q }) => ({ ...q, rows: without(q, rowId), gate: gateFor(s, q.rows.find((r) => r.id === rowId)?.text ?? '') }));
 
 /** Ticket 1056: Claude took the send-now into its running turn: the row stays, marked as sent, until the transcript shows it. */
 export const markSent = (id: string, rowId: string, sent: Sent) =>
@@ -163,8 +169,9 @@ export const markSent = (id: string, rowId: string, sent: Sent) =>
 /** The send did not reach the agent (canceled, stopped, never shown): the row is an ordinary row again, once, and the list waits. */
 export const unsend = (id: string, rowId: string) =>
   void change(id, (q) => ({ ...q, paused: true, rows: q.rows.map((r) => (r.id === rowId ? { id: r.id, text: r.text } : r)) }));
-/** A row may be typed now: never into a question, where the text would be taken as the answer. */
-const ready = (s: Session) => agentState(s) === 'running' && !s.attention.working && !asks(s);
+/** A row may be typed now: never into a question, where the text would be taken as the answer, nor while it compacts. */
+const rested = (s: Session) => !s.attention.working && !s.attention.compacting;
+const ready = (s: Session) => agentState(s) === 'running' && rested(s) && !asks(s);
 
 /** The release decision for one session: the next row, already out of storage, or how long until it is worth asking again. */
 export function nextRow(s: Session): { row?: Row; retryIn?: number } {
@@ -173,7 +180,12 @@ export function nextRow(s: Session): { row?: Row; retryIn?: number } {
   if (q.gate) {
     // Not lifted by merely seeing "working": another window's snapshot can be older than the gate and still say so.
     // The next snapshot after the completion count passes the gate's runs this again, so no retry timer is needed.
-    if (seqOf(s) <= q.gate.seq) return {};
+    // A count below the gate's is a core that restarted and counts from 0 again: no turn will ever reach the gate, so a
+    // session at rest frees the list. (Another window's snapshot is never older than a whole turn, so it is not mistaken for it.)
+    // A soft gate is freed by rest as well, once its bound has passed.
+    const left = q.gate.soft === undefined ? undefined : q.gate.soft + SOFT_MS - Date.now();
+    const lifted = seqOf(s) > q.gate.seq || (rested(s) && (seqOf(s) < q.gate.seq || (left !== undefined && left <= 0)));
+    if (!lifted) return rested(s) && left !== undefined ? { retryIn: Math.max(left, 50) } : {};
     change(s.id, ({ gate: _, ...rest }) => rest);
     q = read()[s.id];
     if (!q) return {};

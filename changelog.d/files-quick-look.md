@@ -1,0 +1,1 @@
+- Press Space on a file in Files for a floating Quick Look preview you can resize from any edge or corner, switch between Default and Large, and lock; ↑/↓ steps through files, Esc or Space closes it, and Enter opens the file in the tab.

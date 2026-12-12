@@ -18,6 +18,21 @@ declare module '../index' {
     'files.folderStyle.tinted': true;
     'files.folderStyle.chevron': true;
     'files.containsChanges': true;
+    'files.quickLook.label': true;
+    'files.quickLook.size': true;
+    'files.quickLook.default': true;
+    'files.quickLook.large': true;
+    'files.quickLook.lock': true;
+    'files.quickLook.unlock': true;
+    'files.quickLook.locked': true;
+    'files.quickLook.open': true;
+    'files.quickLook.close': true;
+    'files.quickLook.hintNext': true;
+    'files.quickLook.hintClose': true;
+    'files.quickLook.hintOpen': true;
+    'files.quickLook.position': true;
+    'files.quickLook.outsideTitle': true;
+    'files.quickLook.outsideBody': true;
   }
 }
 
@@ -38,6 +53,21 @@ export const en = {
   'files.folderStyle.tinted': "Folder style: Tinted (click for Chevrons)",
   'files.folderStyle.chevron': "Folder style: Chevrons (click for Tinted)",
   'files.containsChanges': "Contains changes",
+  'files.quickLook.label': "Quick Look {name}",
+  'files.quickLook.size': "Preview size",
+  'files.quickLook.default': "Default",
+  'files.quickLook.large': "Large",
+  'files.quickLook.lock': "Lock size",
+  'files.quickLook.unlock': "Unlock size",
+  'files.quickLook.locked': "Unlock size to change it",
+  'files.quickLook.open': "Open in tab",
+  'files.quickLook.close': "Close",
+  'files.quickLook.hintNext': "next file",
+  'files.quickLook.hintClose': "close",
+  'files.quickLook.hintOpen': "open in tab",
+  'files.quickLook.position': "{n} of {total}",
+  'files.quickLook.outsideTitle': "Outside the session folder",
+  'files.quickLook.outsideBody': "Nunchiro previews only files inside the session folder. {path} stays unread here.",
 };
 export const ko = {
   'files.openEditor': "편집기에서 열기",
@@ -56,6 +86,21 @@ export const ko = {
   'files.folderStyle.tinted': "폴더 스타일: 색조 (클릭하면 화살표)",
   'files.folderStyle.chevron': "폴더 스타일: 화살표 (클릭하면 색조)",
   'files.containsChanges': "변경 사항 있음",
+  'files.quickLook.label': "{name} 미리 보기",
+  'files.quickLook.size': "미리 보기 크기",
+  'files.quickLook.default': "기본",
+  'files.quickLook.large': "크게",
+  'files.quickLook.lock': "크기 고정",
+  'files.quickLook.unlock': "크기 고정 해제",
+  'files.quickLook.locked': "크기를 바꾸려면 고정을 해제하세요",
+  'files.quickLook.open': "탭에서 열기",
+  'files.quickLook.close': "닫기",
+  'files.quickLook.hintNext': "다음 파일",
+  'files.quickLook.hintClose': "닫기",
+  'files.quickLook.hintOpen': "탭에서 열기",
+  'files.quickLook.position': "{n} / {total}",
+  'files.quickLook.outsideTitle': "세션 폴더 밖",
+  'files.quickLook.outsideBody': "Nunchiro는 세션 폴더 안의 파일만 미리 봅니다. {path} 파일은 읽지 않습니다.",
 };
 export const ja = {
   'files.openEditor': "エディターで開く",
@@ -74,6 +119,21 @@ export const ja = {
   'files.folderStyle.tinted': 'フォルダー表示：色付き（クリックでシェブロン）',
   'files.folderStyle.chevron': 'フォルダー表示：シェブロン（クリックで色付き）',
   'files.containsChanges': '変更あり',
+  'files.quickLook.label': "{name} をクイックルック",
+  'files.quickLook.size': "プレビューのサイズ",
+  'files.quickLook.default': "標準",
+  'files.quickLook.large': "大",
+  'files.quickLook.lock': "サイズを固定",
+  'files.quickLook.unlock': "サイズの固定を解除",
+  'files.quickLook.locked': "サイズを変えるには固定を解除してください",
+  'files.quickLook.open': "タブで開く",
+  'files.quickLook.close': "閉じる",
+  'files.quickLook.hintNext': "次のファイル",
+  'files.quickLook.hintClose': "閉じる",
+  'files.quickLook.hintOpen': "タブで開く",
+  'files.quickLook.position': "{n} / {total}",
+  'files.quickLook.outsideTitle': "セッションフォルダーの外",
+  'files.quickLook.outsideBody': "Nunchiro はセッションフォルダー内のファイルだけをプレビューします。{path} は読み込みません。",
 };
 export const zhHans = {
   'files.openEditor': "在编辑器中打开",
@@ -92,6 +152,21 @@ export const zhHans = {
   'files.folderStyle.tinted': '文件夹样式：着色（点击切换为箭头）',
   'files.folderStyle.chevron': '文件夹样式：箭头（点击切换为着色）',
   'files.containsChanges': '包含更改',
+  'files.quickLook.label': "快速查看 {name}",
+  'files.quickLook.size': "预览大小",
+  'files.quickLook.default': "默认",
+  'files.quickLook.large': "大",
+  'files.quickLook.lock': "锁定大小",
+  'files.quickLook.unlock': "解除锁定大小",
+  'files.quickLook.locked': "解除锁定后才能更改大小",
+  'files.quickLook.open': "在选项卡中打开",
+  'files.quickLook.close': "关闭",
+  'files.quickLook.hintNext': "下一个文件",
+  'files.quickLook.hintClose': "关闭",
+  'files.quickLook.hintOpen': "在选项卡中打开",
+  'files.quickLook.position': "第 {n} 个，共 {total} 个",
+  'files.quickLook.outsideTitle': "位于会话文件夹之外",
+  'files.quickLook.outsideBody': "Nunchiro 只预览会话文件夹内的文件。{path} 不会在此读取。",
 };
 export const zhHant = {
   'files.openEditor': "在編輯器中開啟",
@@ -110,6 +185,21 @@ export const zhHant = {
   'files.folderStyle.tinted': '資料夾樣式：著色（點按切換為箭頭）',
   'files.folderStyle.chevron': '資料夾樣式：箭頭（點按切換為著色）',
   'files.containsChanges': '包含變更',
+  'files.quickLook.label': "快速查看 {name}",
+  'files.quickLook.size': "預覽大小",
+  'files.quickLook.default': "預設",
+  'files.quickLook.large': "大",
+  'files.quickLook.lock': "鎖定大小",
+  'files.quickLook.unlock': "解除鎖定大小",
+  'files.quickLook.locked': "解除鎖定後才能變更大小",
+  'files.quickLook.open': "在選項卡中開啟",
+  'files.quickLook.close': "關閉",
+  'files.quickLook.hintNext': "下一個檔案",
+  'files.quickLook.hintClose': "關閉",
+  'files.quickLook.hintOpen': "在選項卡中開啟",
+  'files.quickLook.position': "第 {n} 個，共 {total} 個",
+  'files.quickLook.outsideTitle': "位於工作階段資料夾之外",
+  'files.quickLook.outsideBody': "Nunchiro 只預覽工作階段資料夾內的檔案。{path} 不會在此讀取。",
 };
 export const es = {
   'files.openEditor': "Abrir en el editor",
@@ -128,6 +218,21 @@ export const es = {
   'files.folderStyle.tinted': 'Estilo de carpeta: con color (pulsa para flechas)',
   'files.folderStyle.chevron': 'Estilo de carpeta: flechas (pulsa para color)',
   'files.containsChanges': 'Contiene cambios',
+  'files.quickLook.label': "Vista rápida de {name}",
+  'files.quickLook.size': "Tamaño de la vista previa",
+  'files.quickLook.default': "Predeterminado",
+  'files.quickLook.large': "Grande",
+  'files.quickLook.lock': "Bloquear tamaño",
+  'files.quickLook.unlock': "Desbloquear tamaño",
+  'files.quickLook.locked': "Desbloquea el tamaño para cambiarlo",
+  'files.quickLook.open': "Abrir en pestaña",
+  'files.quickLook.close': "Cerrar",
+  'files.quickLook.hintNext': "siguiente archivo",
+  'files.quickLook.hintClose': "cerrar",
+  'files.quickLook.hintOpen': "abrir en pestaña",
+  'files.quickLook.position': "{n} de {total}",
+  'files.quickLook.outsideTitle': "Fuera de la carpeta de sesión",
+  'files.quickLook.outsideBody': "Nunchiro solo muestra archivos de la carpeta de sesión. {path} no se lee aquí.",
 };
 export const fr = {
   'files.openEditor': "Ouvrir dans l’éditeur",
@@ -146,6 +251,21 @@ export const fr = {
   'files.folderStyle.tinted': 'Style de dossier : teinté (cliquer pour les chevrons)',
   'files.folderStyle.chevron': 'Style de dossier : chevrons (cliquer pour teinté)',
   'files.containsChanges': 'Contient des modifications',
+  'files.quickLook.label': "Aperçu rapide de {name}",
+  'files.quickLook.size': "Taille de l’aperçu",
+  'files.quickLook.default': "Par défaut",
+  'files.quickLook.large': "Grand",
+  'files.quickLook.lock': "Verrouiller la taille",
+  'files.quickLook.unlock': "Déverrouiller la taille",
+  'files.quickLook.locked': "Déverrouillez la taille pour la modifier",
+  'files.quickLook.open': "Ouvrir dans un onglet",
+  'files.quickLook.close': "Fermer",
+  'files.quickLook.hintNext': "fichier suivant",
+  'files.quickLook.hintClose': "fermer",
+  'files.quickLook.hintOpen': "ouvrir dans un onglet",
+  'files.quickLook.position': "{n} sur {total}",
+  'files.quickLook.outsideTitle': "En dehors du dossier de session",
+  'files.quickLook.outsideBody': "Nunchiro n’affiche que les fichiers du dossier de session. {path} n’est pas lu ici.",
 };
 export const pt = {
   'files.openEditor': "Abrir no editor",
@@ -164,4 +284,19 @@ export const pt = {
   'files.folderStyle.tinted': 'Estilo de pasta: colorido (clique para setas)',
   'files.folderStyle.chevron': 'Estilo de pasta: setas (clique para colorido)',
   'files.containsChanges': 'Contém alterações',
+  'files.quickLook.label': "Visualização rápida de {name}",
+  'files.quickLook.size': "Tamanho da visualização",
+  'files.quickLook.default': "Padrão",
+  'files.quickLook.large': "Grande",
+  'files.quickLook.lock': "Travar tamanho",
+  'files.quickLook.unlock': "Destravar tamanho",
+  'files.quickLook.locked': "Destrave o tamanho para alterá-lo",
+  'files.quickLook.open': "Abrir em aba",
+  'files.quickLook.close': "Fechar",
+  'files.quickLook.hintNext': "próximo arquivo",
+  'files.quickLook.hintClose': "fechar",
+  'files.quickLook.hintOpen': "abrir em aba",
+  'files.quickLook.position': "{n} de {total}",
+  'files.quickLook.outsideTitle': "Fora da pasta da sessão",
+  'files.quickLook.outsideBody': "O Nunchiro só mostra arquivos da pasta da sessão. {path} não é lido aqui.",
 };

@@ -82,9 +82,11 @@ interface Props {
   machine?: string;
   visible: boolean;
   jump?: { line: number; at: number };
+  /** Quick Look: never offers Edit, so a card that Space or Esc closes holds no unsaved text. */
+  readOnly?: boolean;
 }
 
-export function FileView({ core, file, cwd, machine, visible, jump }: Props) {
+export function FileView({ core, file, cwd, machine, visible, jump, readOnly }: Props) {
   const [shown, setShown] = useState<FileContent | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [next, setNext] = useState<FileContent | null>(null);
@@ -147,13 +149,15 @@ export function FileView({ core, file, cwd, machine, visible, jump }: Props) {
     if (next) setShown(next);
     setNext(null);
   };
-  const canEdit = !!shown?.hash && shown.size <= MAX_EDIT && (view === 'text' || view === 'markdown');
+  const canEdit = !readOnly && !!shown?.hash && shown.size <= MAX_EDIT && (view === 'text' || view === 'markdown');
   const dirty = draft !== null && draft !== shown?.text;
   useEffect(() => {
+    // Only an editable view owns its tab's entry: a read only copy (Quick Look) must not clear the open tab's.
+    if (readOnly || !dirty) return;
     const id = fileTabId(file);
-    if (dirty) unsavedTabs.add(id);
+    unsavedTabs.add(id);
     return () => void unsavedTabs.delete(id);
-  }, [dirty, file.root, file.path]);
+  }, [readOnly, dirty, file.root, file.path]);
   const save = async () => {
     const cur = shownRef.current;
     const text = draftRef.current;

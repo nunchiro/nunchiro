@@ -16,6 +16,7 @@ import {
 } from '../../api';
 import { ageText } from '../../chat/PrChip';
 import { ErrorLine } from '../../errors';
+import { readCodexModels } from '../../picker/catalog';
 import { openExternal } from '../../sandbox/link';
 import { copyText } from '../../terminal/clipboard';
 import type { Session } from '../../types';
@@ -220,8 +221,11 @@ export function ProviderSplit(p: SplitProps) {
         }
       }
     }
-    if (changed) void p.onReadAgents().catch(() => {});
-  }, [updates, p.onReadAgents]);
+    if (changed) {
+      void p.onReadAgents().catch(() => {});
+      readCodexModels(core, true);
+    }
+  }, [updates, p.onReadAgents, core]);
 
   // Ordered ACP entries: pinned first, then other ACP sorted by label, then custom agents sorted by label (§4.10).
   const entries = rows.filter((r) => r.state != null);

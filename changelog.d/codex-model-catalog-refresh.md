@@ -1,0 +1,1 @@
+- Newly added Codex models and reasoning efforts in Codex's local model cache now appear automatically in Settings > Providers, Team, Worktrees, and the model picker when opening those views, completing a provider update, or returning focus to the window, without restarting Nunchiro.

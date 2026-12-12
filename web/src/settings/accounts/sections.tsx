@@ -2,10 +2,11 @@
 // adds to a section without rewriting AccountsPage. Only controls with a working core operation are here. Claude's and Codex's
 // path and arguments are `command.tsx`; an account's rename is `rename.tsx`.
 import { PLAIN } from '../../plainText';
-import { useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
+import { useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { accountName, type Account, type AccountAgent, type AccountUsage, type AcpRow, type UsageLimit } from '../../api';
 import type { Key } from '../../i18n';
 import { Icon } from '../../icons/Icon';
+import { modelsRead, subscribeModels } from '../../picker/catalog';
 import { openSession } from '../../tree';
 import { agentState, type Session } from '../../types';
 import { ACP_NEW_DEFAULTS, AGENTS_OFF, cleanCustomModels, CUSTOM_MODELS, MODEL_NAME, modelChoices, MODELS_OFF, NEW_DEFAULTS, validName, withoutDefaultModel, type AgentChoice, type AgentCli, type CustomModel } from '../agents/newDefaults';
@@ -539,6 +540,7 @@ const named = (id: string, name: string): CustomModel => (name.trim() && name.tr
  *  Filter, add, change and remove are ported from t3code ProviderModelsSection.tsx (`visibleModels`, `handleAdd`, `handleRemove`, `handleSaveEdit`)
  *  and customModelEditor.logic.ts (`draftFromDefinition`), MIT License, Copyright (c) 2026 T3 Tools Inc. Capability editing, favourites and order are left out. */
 export function ModelSection({ t, kind }: { t: T; kind: AgentCli }) {
+  useSyncExternalStore(subscribeModels, modelsRead);
   const [off, setOff] = useFeatureSetting(MODELS_OFF);
   const [defaults, setDefaults] = useFeatureSetting(NEW_DEFAULTS);
   const [stored, setStored, coreError, unread] = useCoreFeature<Record<string, unknown>>(CUSTOM_MODELS, {});

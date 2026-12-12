@@ -205,14 +205,7 @@ impl Sessions {
         let replayed = !events.is_empty();
         for (path, event) in events {
             // A tool call that read outside content while the core was down, or whose mark was not written, marks now.
-            if matches!(event.event.as_str(), "PreToolUse" | "PostToolUse")
-                && let Some(source) = crate::team::outside_of(
-                    event.payload["tool_name"].as_str().unwrap_or_default(),
-                    &event.payload["tool_input"],
-                )
-                && let Err(e) = crate::team::mark_outside(home, &event.session_id, source)
-            {
-                eprintln!("session {}: outside read not marked: {e}", event.session_id);
+            if note_replayed_outside(home, &entries, &event) {
                 recovery_warnings += 1;
             }
             if let Err(error) = queue.replay(&event) {
@@ -627,6 +620,29 @@ impl Sessions {
             }
         }
     }
+}
+
+fn note_replayed_outside(
+    home: &Path,
+    entries: &BTreeMap<String, Entry>,
+    event: &queue::journal::Event,
+) -> bool {
+    if !matches!(event.event.as_str(), "PreToolUse" | "PostToolUse") {
+        return false;
+    }
+    let home_lock = entries
+        .get(&event.session_id)
+        .is_none_or(|e| memory::seat_is_home(home, &e.meta));
+    if let Some(source) = crate::team::outside_of_with(
+        event.payload["tool_name"].as_str().unwrap_or_default(),
+        &event.payload["tool_input"],
+        home_lock,
+    ) && let Err(e) = crate::team::mark_outside(home, &event.session_id, source)
+    {
+        eprintln!("session {}: outside read not marked: {e}", event.session_id);
+        return true;
+    }
+    false
 }
 
 fn load_settings_and_detect_install(

@@ -1738,6 +1738,7 @@ pub(crate) use secrets::*;
 mod chief;
 pub(crate) mod guide;
 mod memory;
+mod outside;
 mod quote;
 pub mod skills;
 pub mod track;
@@ -1750,6 +1751,7 @@ pub(crate) use memory::tidy::night as memory_night;
 pub use memory::{
     Added, Change, Fact, KEEP_DAYS, MEMORY_KEY, Memory, NotKept, Proposal, SavedCopy,
     Settings as MemorySettings, Source, View as MemoryView, mark_outside, outside, outside_of,
+    outside_of_argv, outside_of_with,
     tidy::{Part as TidyPart, Stats as TidyStats},
 };
 pub(crate) use memory::{check_settings as check_memory_settings, tidy::spawn as tidy_spawn};

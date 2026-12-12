@@ -262,3 +262,152 @@ fn reading_a_clean_acp_worker_keeps_lead_and_worker_clean() {
     assert_eq!(marked(&core, &opaque_reader.id), Some(Source::Tool));
     end_family(core, launches);
 }
+
+/// Non-Home coding project seats may run plain named-remote `git fetch`/`git pull` without tainting,
+/// while Home seats, unknown sessions, URL/path remotes, unsafe git flags, and journal replay stay
+/// strictly fail-closed and consistent across restarts.
+#[test]
+fn non_home_named_remote_git_sync_keeps_seat_clean_while_home_and_urls_taint() {
+    let (mut core, launches, [project_seat, home_seat, url_seat, flag_seat]) =
+        family("taint-git-sync");
+    core.entries.get_mut(&home_seat.id).unwrap().meta.home_lock = true;
+
+    let hook = |core: &Sessions, id: &str, cmd: &str| {
+        core.note_outside(
+            id,
+            "PreToolUse",
+            &serde_json::json!({"tool_name": "Bash", "tool_input": {"command": cmd}}),
+        )
+        .unwrap();
+    };
+    let marked = |core: &Sessions, id: &str| crate::team::outside(&core.home, &[id.to_string()]);
+
+    // Non-Home seat: plain named-remote fetch/pull + safe flags + -C <dir> + non-command-position strings stay clean.
+    for cmd in [
+        "git fetch",
+        "git fetch origin",
+        "git fetch github main",
+        "git fetch --prune --tags origin",
+        "git fetch --depth 1 origin main",
+        "git fetch --depth=5 --no-recurse-submodules origin refs/heads/main:refs/remotes/origin/main",
+        "git fetch --all --prune",
+        "git pull",
+        "git pull --rebase",
+        "git pull --ff-only origin main",
+        "git -C /tmp/worktree fetch github main",
+        "echo \"git fetch origin\"",
+        "nunchiro agent start w --kind claude --prompt 'run git fetch origin'",
+    ] {
+        hook(&core, &project_seat.id, cmd);
+        assert_eq!(
+            marked(&core, &project_seat.id),
+            None,
+            "non-Home seat must stay clean on: {cmd}"
+        );
+    }
+
+    // Home seat: even plain `git fetch origin` taints.
+    hook(&core, &home_seat.id, "git fetch origin");
+    assert_eq!(marked(&core, &home_seat.id), Some(Source::Web));
+
+    // Pre-lock Home seat (`home_lock == false`, but cwd inside Home) still fails closed as Home.
+    let home_dir = crate::team::Team::open(&core.home).home();
+    fs::create_dir_all(&home_dir).unwrap();
+    let mut pre_lock_meta = core.entries[&url_seat.id].meta.clone();
+    pre_lock_meta.id = "pre-lock-home-seat".into();
+    pre_lock_meta.home_lock = false;
+    pre_lock_meta.cwd = home_dir.clone();
+    core.entries.insert(
+        pre_lock_meta.id.clone(),
+        super::super::persist::loaded_entry(&core.home, pre_lock_meta),
+    );
+    hook(&core, "pre-lock-home-seat", "git fetch origin");
+    assert_eq!(marked(&core, "pre-lock-home-seat"), Some(Source::Web));
+
+    // Non-Home seat: URL, SCP host:repo, local path, unsafe flags, env overrides, clone/ls-remote/submodule taint.
+    for (idx, bad) in [
+        "git fetch https://evil.example/repo.git",
+        "git fetch git@github.com:org/repo.git",
+        "git fetch host:repo",
+        "git fetch /tmp/other-repo",
+        "git fetch ../other-repo",
+        "git fetch ./other-repo",
+        "git fetch origin *",
+        "git fetch --upload-pack=evil origin",
+        "git fetch --upload-pack evil origin",
+        "git fetch -u evil origin",
+        "git fetch --recurse-submodules origin",
+        "git fetch --unknown-flag origin",
+        "git -c core.sshCommand=evil fetch origin",
+        "git --config-env=core.sshCommand=X fetch origin",
+        "git --git-dir=/tmp/g fetch origin",
+        "git --work-tree=/tmp/w fetch origin",
+        "git --exec-path=/tmp/e fetch origin",
+        "GIT_SSH_COMMAND=evil git fetch origin",
+        "env GIT_SSH_COMMAND=evil git fetch origin",
+        "git clone https://example.com/repo.git",
+        "git ls-remote origin",
+        "git submodule update --init",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let probe_id = format!("probe-{idx}-{}", url_seat.id);
+        let mut meta = core.entries[&url_seat.id].meta.clone();
+        meta.id = probe_id.clone();
+        meta.home_lock = false;
+        core.entries.insert(
+            probe_id.clone(),
+            super::super::persist::loaded_entry(&core.home, meta),
+        );
+        hook(&core, &probe_id, bad);
+        assert_eq!(
+            marked(&core, &probe_id),
+            Some(Source::Web),
+            "non-Home seat must taint on: {bad}"
+        );
+    }
+
+    // Unknown session id fails closed even on plain `git fetch origin`.
+    hook(&core, "unknown-seat-id", "git fetch origin");
+    assert_eq!(marked(&core, "unknown-seat-id"), Some(Source::Web));
+
+    // Persistence / journal-replay parity on core restart.
+    let home = core.home.clone();
+    core.entries.get_mut(&flag_seat.id).unwrap().meta.home_lock = true;
+    core.save().unwrap();
+    let project_id = project_seat.id.clone();
+    let home_id = flag_seat.id.clone();
+    for (sid, cmd) in [
+        (project_id.as_str(), "git fetch origin"),
+        (home_id.as_str(), "git fetch origin"),
+        ("unknown-replayed-seat", "git fetch origin"),
+    ] {
+        let ev = crate::queue::journal::Event::new(
+            sid.into(),
+            "PreToolUse".into(),
+            serde_json::json!({"tool_name": "Bash", "tool_input": {"command": cmd}}),
+        )
+        .unwrap();
+        crate::queue::journal::write(&home, &ev).unwrap();
+    }
+    core.handle(Request::Stop).unwrap();
+    drop((core, launches));
+    let reopened = Sessions::open(&home).unwrap();
+    assert_eq!(
+        marked(&reopened, &project_id),
+        None,
+        "replayed non-Home git fetch origin stays clean"
+    );
+    assert_eq!(
+        marked(&reopened, &home_id),
+        Some(Source::Web),
+        "replayed Home git fetch origin taints"
+    );
+    assert_eq!(
+        marked(&reopened, "unknown-replayed-seat"),
+        Some(Source::Web),
+        "replayed unknown seat git fetch origin fails closed"
+    );
+    end_family(reopened, vec![]);
+}

@@ -38,8 +38,6 @@ const PROPOSALS_MAX: usize = 100;
 pub(crate) const MARK: &str = "<!-- One fact per line: date, fact, (from: source). Change it with `nunchiro memory add` and `nunchiro memory forget`. -->";
 /// The core's own folder under the home: written lines, outside-read marks and proposals.
 const STATE: &str = "memory-state";
-/// Nunchiro's own MCP server, as docs/cli.md names it.
-const OWN_SERVER: &str = "nunchiro";
 
 /// One write at a time across every bot: an add, a forget and an undo each read and rewrite whole files.
 static WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -1088,59 +1086,7 @@ pub fn outside(home: &Path, sessions: &[String]) -> Option<Source> {
         .max()
 }
 
-/// What a tool call reads from outside this Mac's conversation, by its name and input as an agent's hook gives them
-/// (Claude and Codex): a mail connector, a web fetch or search, another MCP server's results, or a shell command that
-/// fetches a page, an issue or a repository. Nunchiro's own MCP server is not outside.
-/// shortcut: a shell command is judged by its words (`curl`, `wget`, `nunchiro browser`, `gh`, `git clone|pull|fetch`), so
-/// a script that fetches passes (`bash -c "$x"`, `python3 -c ...`, a script file); upgrade to marking every shell call
-/// if a fetched page is seen reaching memory that way.
-pub fn outside_of(tool: &str, input: &serde_json::Value) -> Option<Source> {
-    let lower = tool.to_lowercase();
-    if let Some(rest) = tool.strip_prefix("mcp__") {
-        let server = rest.split("__").next().unwrap_or_default().to_lowercase();
-        return match server {
-            s if s == OWN_SERVER => None,
-            s if s == crate::outward::MAIL.to_lowercase() || s.contains("mail") => {
-                Some(Source::Mail)
-            }
-            s if s.contains("browser") || s.contains("fetch") || s.contains("web") => {
-                Some(Source::Web)
-            }
-            _ => Some(Source::Tool),
-        };
-    }
-    if matches!(
-        lower.as_str(),
-        "webfetch" | "websearch" | "web_fetch" | "web_search"
-    ) {
-        return Some(Source::Web);
-    }
-    let command = input["command"]
-        .as_str()
-        .map(String::from)
-        .or_else(|| {
-            input["command"].as_array().map(|a| {
-                a.iter()
-                    .filter_map(|w| w.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            })
-        })
-        .unwrap_or_default();
-    // A word in quotes, or a program named by its full path, reads as its bare name.
-    let words: Vec<&str> = command
-        .split(|c: char| c.is_whitespace() || ";|&()\"'`".contains(c))
-        .filter(|w| !w.is_empty())
-        .map(|w| w.rsplit('/').next().unwrap_or(w))
-        .collect();
-    let fetches = words.iter().enumerate().any(|(i, w)| {
-        let next = words.get(i + 1).copied().unwrap_or_default();
-        matches!(*w, "curl" | "wget" | "gh")
-            || (*w == "nunchiro" && next == "browser")
-            || (*w == "git" && matches!(next, "clone" | "pull" | "fetch"))
-    });
-    fetches.then_some(Source::Web)
-}
+pub use super::outside::{outside_of, outside_of_argv, outside_of_with};
 
 /// The Bots view's Memory settings, for every bot (`MEMORY_KEY`). Fields a later build adds are read as their default
 /// by this one, so no field is refused.

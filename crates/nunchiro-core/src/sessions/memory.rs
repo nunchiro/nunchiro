@@ -32,6 +32,13 @@ pub(super) fn seat_marked_outside(home: &Path, meta: &Session) -> Option<Source>
     crate::team::outside(home, &crate::acp::runs_of(meta))
 }
 
+/// Whether a session is a Home seat (locked or inside the Home folder); unknown sessions fail closed as Home.
+pub(super) fn seat_is_home(home: &Path, meta: &Session) -> bool {
+    meta.home_lock
+        || crate::home_lock::in_home(home, &meta.cwd)
+        || crate::home_lock::in_home(home, &meta.project)
+}
+
 impl Sessions {
     /// The bot whose live seat `session` is.
     fn bot_of(&self, session: &str) -> Option<String> {
@@ -140,9 +147,14 @@ impl Sessions {
         if !matches!(event, "PreToolUse" | "PostToolUse") {
             return Ok(());
         }
-        match crate::team::outside_of(
+        let home_lock = self
+            .entries
+            .get(session)
+            .is_none_or(|e| seat_is_home(&self.home, &e.meta));
+        match crate::team::outside_of_with(
             payload["tool_name"].as_str().unwrap_or_default(),
             &payload["tool_input"],
+            home_lock,
         ) {
             Some(source) => crate::team::mark_outside(&self.home, session, source)
                 .map_err(|e| format!("outside read not marked: {e}")),

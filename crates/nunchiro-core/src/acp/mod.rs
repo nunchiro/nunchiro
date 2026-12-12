@@ -9,8 +9,8 @@ mod client;
 pub mod config;
 mod outside;
 pub mod probe;
-use outside::call_reads;
 pub(crate) use outside::runs_of;
+use outside::{call_reads, terminal_reads};
 pub(crate) mod turn;
 
 use crate::{
@@ -955,19 +955,14 @@ impl Acp {
         // same pass (a tool call, an ask) stops the auto-allow at once, not on the next pass. An ask is a request, not
         // a read: one that does not show what it reads is judged when its call completes (`note_outside`).
         let reads = match &terminal {
-            Some(params) => crate::team::outside_of_with(
-                "Bash",
-                &json!({"command": crate::outward::acp_card(params)}),
-                self.home_lock,
-            ),
+            Some(params) => terminal_reads(params, self.home_lock),
             None if method == "session/request_permission" => {
-                call_reads(
-                    &params["toolCall"],
-                    is_truncated(&params),
-                    self.home_lock,
-                    None,
-                )
-                .0
+                let call = &params["toolCall"];
+                let remembered = call["toolCallId"]
+                    .as_str()
+                    .and_then(|cid| self.tool_kinds.get(cid).map(String::as_str));
+                let cut = is_truncated(&params) || is_truncated(call);
+                call_reads(call, cut, self.home_lock, remembered).0
             }
             None => None,
         };

@@ -590,9 +590,9 @@ fn pure_cat_heredoc_write(command: &str) -> bool {
     lines.all(|line| line.trim().is_empty())
 }
 
-const SHELL_RESERVED: &[&str] = &[
+pub(crate) const SHELL_RESERVED: &[&str] = &[
     "if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac",
-    "select", "repeat", "coproc", "alias",
+    "select", "repeat", "coproc", "alias", "function",
 ];
 
 const SAFE_PIPE_SINKS: &[&str] = &["head", "tail", "wc", "cut", "tr", "nl", "cat"];

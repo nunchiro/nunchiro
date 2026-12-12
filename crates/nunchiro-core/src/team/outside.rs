@@ -3,13 +3,13 @@
 //! Parses clean shell statements via `outward::tokenize_statements`, inspects only program-position words
 //! (unwrapping env assignments, common execution wrappers, and bounded `sh -c` recursion), and fails closed
 //! to whole-text scanning whenever tokenization fails or dynamic wrappers (`xargs`, `eval`, `find -exec`,
-//! `source`, `.`, shell control flow) appear.
+//! `source`, `.`, `ssh`, `su`, `watch`, `script`, non-POSIX shells, or shell control flow) appear.
 //!
 //! Default `outside_of` and Home seats (`home_lock == true`) always mark `git fetch`/`git pull` as `Source::Web`.
 //! Non-Home coding project seats (`home_lock == false`) allow plain named-remote `git fetch`/`git pull`
 //! (with `-C <dir>` and safe sync flags only) while keeping URLs, SCP specs, local paths, unsafe git flags,
-//! env overrides, `git clone`, `git ls-remote`, `git submodule`, `curl`, `wget`, `gh`, web tools, and browsers
-//! marked `Source::Web`.
+//! env overrides, remote/config mutations, `git clone`, `git ls-remote`, `git submodule`, `curl`, `wget`, `gh`,
+//! web tools, and browsers marked `Source::Web`.
 use super::memory::Source;
 
 /// Nunchiro's own MCP server, as docs/cli.md names it.
@@ -17,17 +17,22 @@ const OWN_SERVER: &str = "nunchiro";
 const MAX_SHELL_DEPTH: usize = 4;
 const MAX_SHELL_SCAN_BYTES: usize = 64 * 1024;
 
-const SHELL_RESERVED: &[&str] = &[
-    "if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac",
-    "select", "repeat", "coproc", "alias", "function",
-];
-
 /// What a tool call reads from outside this Mac's conversation, by its name and input as an agent's hook gives them
 /// (Claude and Codex): a mail connector, a web fetch or search, another MCP server's results, or a shell command that
 /// fetches a page, an issue or a repository. Nunchiro's own MCP server is not outside.
 /// Fails closed (as a Home seat / unknown context): `git fetch` and `git pull` always count as `Source::Web`.
 pub fn outside_of(tool: &str, input: &serde_json::Value) -> Option<Source> {
     outside_of_with(tool, input, true)
+}
+
+/// Scans a pre-tokenized command argv (e.g. from ACP `command`+`args`, argv arrays, or `terminal/create`) without
+/// flattening argument boundaries through unquoted space-joining.
+pub fn outside_of_argv(argv: &[String], home_lock: bool) -> Option<Source> {
+    if argv.is_empty() {
+        return None;
+    }
+    let raw = argv.join(" ");
+    segment_outside(argv, 0, !home_lock, &raw)
 }
 
 /// Same as [`outside_of`], parameterized by whether the caller is a Home (`home_lock`) seat.
@@ -55,23 +60,39 @@ pub fn outside_of_with(tool: &str, input: &serde_json::Value, home_lock: bool) -
     ) {
         return Some(Source::Web);
     }
-    let allow_named_remote_git = !home_lock;
+    let extra_args = match input.get("args") {
+        None | Some(serde_json::Value::Null) => Vec::new(),
+        Some(serde_json::Value::Array(arr)) => {
+            let mut out = Vec::with_capacity(arr.len());
+            for item in arr {
+                let Some(s) = item.as_str() else {
+                    return Some(Source::Web);
+                };
+                out.push(s.to_string());
+            }
+            out
+        }
+        Some(_) => return Some(Source::Web),
+    };
     if let Some(command) = input["command"].as_str() {
-        return shell_command_outside(command, 0, allow_named_remote_git);
+        if !extra_args.is_empty() {
+            let mut argv = Vec::with_capacity(1 + extra_args.len());
+            argv.push(command.to_string());
+            argv.extend(extra_args);
+            return outside_of_argv(&argv, home_lock);
+        }
+        return shell_command_outside(command, 0, !home_lock, command);
     }
     if let Some(arr) = input["command"].as_array() {
-        if arr.is_empty() {
-            return None;
-        }
-        let mut argv = Vec::with_capacity(arr.len());
+        let mut argv = Vec::with_capacity(arr.len() + extra_args.len());
         for item in arr {
             let Some(s) = item.as_str() else {
                 return Some(Source::Web);
             };
             argv.push(s.to_string());
         }
-        let raw = argv.join(" ");
-        return segment_outside(&argv, 0, allow_named_remote_git, &raw);
+        argv.extend(extra_args);
+        return outside_of_argv(&argv, home_lock);
     }
     None
 }
@@ -84,9 +105,87 @@ fn is_test_bracket_cmd(w: &str) -> bool {
     matches!(w, "[" | "[[" | "/bin/[" | "/usr/bin/[")
 }
 
+fn split_rough_segments(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut quote: Option<char> = None;
+    let mut saw_heredoc = false;
+    let mut chars = text.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        match (quote, c) {
+            (Some('\''), '\'') => quote = None,
+            (Some('"'), '"') => quote = None,
+            (Some('"'), '\\') | (None, '\\') => {
+                let _ = chars.next();
+            }
+            (Some(_), _) => {}
+            (None, '\'' | '"') => quote = Some(c),
+            (None, '<') if chars.peek().is_some_and(|(_, n)| *n == '<') => {
+                saw_heredoc = true;
+                let _ = chars.next();
+            }
+            (None, '\n') => {
+                out.push(&text[start..i]);
+                start = i + 1;
+                if saw_heredoc {
+                    return out;
+                }
+            }
+            (None, ';' | '|' | '&' | '(') => {
+                out.push(&text[start..i]);
+                start = i + 1;
+            }
+            (None, _) => {}
+        }
+    }
+    if start < text.len() {
+        out.push(&text[start..]);
+    }
+    out
+}
+
+fn is_pure_redirect_op(w: &str) -> bool {
+    let trimmed = w.trim_start_matches(|c: char| c.is_ascii_digit() || c == '&');
+    matches!(trimmed, "<" | ">" | ">>" | "<>" | ">|" | "&>" | "&>>")
+}
+
+/// Checks whether any rough command head in `text` (after quote-aware statement splitting, skipping leading env
+/// assignments, redirects, and shell reserved words) contains a shell glob (`*`, `?`, `[`). Preserves the glob
+/// guard on fallback scans triggered by redirects or `$VAR` without false-positiving on argument globs or heredocs.
+fn has_glob_command_head(text: &str) -> bool {
+    for seg in split_rough_segments(text) {
+        let mut skip_next = false;
+        for w in seg.split_whitespace() {
+            if skip_next {
+                skip_next = false;
+                continue;
+            }
+            if is_pure_redirect_op(w) {
+                skip_next = true;
+                continue;
+            }
+            let head = w.split(['<', '>']).next().unwrap_or(w);
+            if head.is_empty()
+                || head.chars().all(|c| c.is_ascii_digit())
+                || head == "!"
+                || crate::outward::is_env_assignment(head)
+                || crate::outward::SHELL_RESERVED.contains(&head)
+            {
+                continue;
+            }
+            if !head.starts_with(['\'', '"']) && !is_test_bracket_cmd(head) && has_shell_glob(head)
+            {
+                return true;
+            }
+            break;
+        }
+    }
+    false
+}
+
 fn whole_text_words_outside(text: &str) -> Option<Source> {
     let words: Vec<String> = text
-        .split(|c: char| c.is_whitespace() || ";|&()\"'`=".contains(c))
+        .split(|c: char| c.is_whitespace() || ";|&()\"'`=<>{},$".contains(c))
         .filter(|w| !w.is_empty())
         .map(|w| w.rsplit('/').next().unwrap_or(w).to_ascii_lowercase())
         .collect();
@@ -105,9 +204,12 @@ fn whole_text_words_outside(text: &str) -> Option<Source> {
 }
 
 /// Whole-text fallback scan used whenever shell tokenization fails or a dynamic wrapper (`xargs`, `eval`,
-/// `find -exec`, `source`, `.`, shell control flow) runs. Checks both raw tokens and quote/backslash-stripped
-/// text so split spellings like `c""url` or `c\url` inside unparseable shell still fail closed.
+/// `find -exec`, `source`, `.`, `ssh`, `su`, `watch`, `script`, shell control flow) runs. Checks command-head
+/// globs, raw tokens, and quote/backslash-stripped text so split spellings like `c""url` or `c\url` fail closed.
 fn whole_text_outside(command: &str) -> Option<Source> {
+    if has_glob_command_head(command) {
+        return Some(Source::Web);
+    }
     if let Some(src) = whole_text_words_outside(command) {
         return Some(src);
     }
@@ -120,36 +222,64 @@ fn whole_text_outside(command: &str) -> Option<Source> {
     whole_text_words_outside(&stripped)
 }
 
+fn statement_mutates_env(seg: &[String]) -> bool {
+    if seg.is_empty() {
+        return false;
+    }
+    match seg.iter().find(|w| {
+        !crate::outward::is_env_assignment(w) && !matches!(w.as_str(), "!" | "builtin" | "command")
+    }) {
+        None => true,
+        Some(head) => {
+            let base = head.rsplit('/').next().unwrap_or(head).to_ascii_lowercase();
+            matches!(base.as_str(), "export" | "declare" | "typeset")
+        }
+    }
+}
+
 fn shell_command_outside(
     command: &str,
     depth: usize,
     allow_named_remote_git: bool,
+    outer_raw: &str,
 ) -> Option<Source> {
+    let fallback = || {
+        whole_text_outside(outer_raw).max(
+            (command != outer_raw)
+                .then(|| whole_text_outside(command))
+                .flatten(),
+        )
+    };
     if depth > MAX_SHELL_DEPTH {
         return Some(Source::Web);
     }
     if command.len() > MAX_SHELL_SCAN_BYTES {
-        return whole_text_outside(command);
+        return fallback();
     }
     let Some((statements, _)) = crate::outward::tokenize_statements(command) else {
-        return whole_text_outside(command);
+        return fallback();
     };
     if statements
         .iter()
         .any(|stmt| stmt.len() > 1 && stmt.iter().any(Vec::is_empty))
     {
-        return whole_text_outside(command);
+        return fallback();
     }
     let has_reserved = statements.iter().flatten().any(|seg| {
         seg.first()
-            .is_some_and(|head| SHELL_RESERVED.contains(&head.as_str()))
+            .is_some_and(|head| crate::outward::SHELL_RESERVED.contains(&head.as_str()))
     });
     if has_reserved {
-        return whole_text_outside(command);
+        return fallback();
     }
+    let mutates_env = statements
+        .iter()
+        .flatten()
+        .any(|seg| statement_mutates_env(seg));
+    let allow_git = allow_named_remote_git && !mutates_env;
     for seg in statements.iter().flatten() {
         if !seg.is_empty()
-            && let Some(src) = segment_outside(seg, depth, allow_named_remote_git, command)
+            && let Some(src) = segment_outside(seg, depth, allow_git, outer_raw)
         {
             return Some(src);
         }
@@ -176,29 +306,26 @@ fn skip_env_wrapper(
             break;
         }
         if a == "-S" || a == "--split-string" {
-            if let Some(s) = words.get(*idx + 1)
-                && let Some(src) = shell_command_outside(s, depth + 1, false)
-            {
-                return WrapperStep::Done(Some(src));
-            }
-            *idx += 2;
-            continue;
+            let inner = words
+                .get(*idx + 1)
+                .and_then(|s| shell_command_outside(s, depth + 1, false, raw_command));
+            return WrapperStep::Done(whole_text_outside(raw_command).max(inner));
         }
         if let Some(s) = a
             .strip_prefix("--split-string=")
             .or_else(|| a.strip_prefix("-S"))
             && !s.is_empty()
         {
-            if let Some(src) = shell_command_outside(s, depth + 1, false) {
-                return WrapperStep::Done(Some(src));
-            }
-            *idx += 1;
-            continue;
+            let inner = shell_command_outside(s, depth + 1, false, raw_command);
+            return WrapperStep::Done(whole_text_outside(raw_command).max(inner));
         }
         if matches!(
             a,
             "-u" | "-C" | "-P" | "-a" | "--unset" | "--chdir" | "--argv0"
         ) {
+            if words.get(*idx + 1).is_none() {
+                return WrapperStep::Done(whole_text_outside(raw_command));
+            }
             *idx += 2;
             continue;
         }
@@ -226,7 +353,14 @@ fn skip_env_wrapper(
     WrapperStep::Continue
 }
 
-fn skip_arg_wrapper(words: &[String], idx: &mut usize, value_flags: &[&str], env_ok: bool) {
+fn skip_arg_wrapper(
+    words: &[String],
+    idx: &mut usize,
+    value_flags: &[&str],
+    bool_flags: &[&str],
+    env_ok: bool,
+    raw_command: &str,
+) -> WrapperStep {
     *idx += 1;
     while *idx < words.len() {
         let a = words[*idx].as_str();
@@ -235,15 +369,22 @@ fn skip_arg_wrapper(words: &[String], idx: &mut usize, value_flags: &[&str], env
             break;
         }
         if value_flags.contains(&a) {
+            if words.get(*idx + 1).is_none() {
+                return WrapperStep::Done(whole_text_outside(raw_command));
+            }
             *idx += 2;
             continue;
         }
-        if a.starts_with('-') || (env_ok && crate::outward::is_env_assignment(a)) {
+        if bool_flags.contains(&a) || (env_ok && crate::outward::is_env_assignment(a)) {
             *idx += 1;
             continue;
         }
+        if a.starts_with('-') {
+            return WrapperStep::Done(whole_text_outside(raw_command));
+        }
         break;
     }
+    WrapperStep::Continue
 }
 
 fn skip_timeout_wrapper(words: &[String], idx: &mut usize, raw_command: &str) -> WrapperStep {
@@ -255,6 +396,9 @@ fn skip_timeout_wrapper(words: &[String], idx: &mut usize, raw_command: &str) ->
             break;
         }
         if matches!(a, "-k" | "-s" | "--kill-after" | "--signal") {
+            if words.get(*idx + 1).is_none() {
+                return WrapperStep::Done(whole_text_outside(raw_command));
+            }
             *idx += 2;
             continue;
         }
@@ -272,43 +416,64 @@ fn skip_timeout_wrapper(words: &[String], idx: &mut usize, raw_command: &str) ->
         }
         break;
     }
-    // `timeout` always consumes one positional `<duration>` before the command.
+    // `timeout` / `gtimeout` always consumes one positional `<duration>` before the command.
     if *idx < words.len() {
         *idx += 1;
     }
     WrapperStep::Continue
 }
 
-fn shell_c_outside(rest: &[String], depth: usize, allow_git_sync: bool) -> Option<Source> {
+fn is_safe_shell_short_flag(c: char) -> bool {
+    matches!(c, 'l' | 'e' | 'u' | 'x' | 'f' | 'i')
+}
+
+fn shell_c_outside(
+    rest: &[String],
+    depth: usize,
+    allow_git_sync: bool,
+    raw_command: &str,
+) -> Option<Source> {
     let mut i = 0;
     while i < rest.len() {
         let arg = rest[i].as_str();
-        if arg == "--" {
-            break;
-        }
         if matches!(arg, "-o" | "+o") {
+            if rest.get(i + 1).is_none() {
+                return whole_text_outside(raw_command);
+            }
             i += 2;
             continue;
         }
         let is_c = arg == "-c"
             || arg == "--command"
-            || (arg.starts_with('-') && !arg.starts_with("--") && arg[1..].contains('c'));
+            || (arg.starts_with('-')
+                && !arg.starts_with("--")
+                && arg.len() > 1
+                && arg[1..].contains('c')
+                && arg[1..]
+                    .chars()
+                    .all(|c| c == 'c' || is_safe_shell_short_flag(c)));
         if is_c {
-            let script = rest.get(i + 1)?;
-            if let Some(src) = shell_command_outside(script, depth + 1, allow_git_sync) {
-                return Some(src);
+            let Some(script) = rest.get(i + 1) else {
+                return whole_text_outside(raw_command);
+            };
+            let mut found = shell_command_outside(script, depth + 1, allow_git_sync, raw_command);
+            if rest.len() > i + 2 {
+                found = found.max(whole_text_outside(&rest[i + 1..].join(" ")));
             }
-            if rest.len() > i + 2 && crate::outward::tokenize_statements(script).is_none() {
-                return whole_text_outside(&rest[i + 1..].join(" "));
-            }
-            return None;
+            return found;
         }
-        if !arg.starts_with('-') && !arg.starts_with('+') {
-            break;
+        let known_bool = matches!(arg, "--login" | "--norc" | "--noprofile" | "--posix")
+            || (arg.len() > 1
+                && arg.starts_with(['-', '+'])
+                && !arg.starts_with("--")
+                && arg[1..].chars().all(is_safe_shell_short_flag));
+        if known_bool {
+            i += 1;
+            continue;
         }
-        i += 1;
+        return whole_text_outside(raw_command);
     }
-    None
+    whole_text_outside(raw_command)
 }
 
 const SUDO_VALUE_FLAGS: &[&str] = &[
@@ -336,6 +501,110 @@ const SUDO_VALUE_FLAGS: &[&str] = &[
     "--other-user",
 ];
 
+const SUDO_BOOL_FLAGS: &[&str] = &[
+    "-E",
+    "-H",
+    "-n",
+    "-A",
+    "-b",
+    "-B",
+    "-i",
+    "-k",
+    "-K",
+    "-P",
+    "-S",
+    "--preserve-env",
+    "--set-home",
+    "--non-interactive",
+    "--askpass",
+    "--background",
+    "--bell",
+    "--login",
+    "--reset-timestamp",
+    "--remove-timestamp",
+    "--preserve-groups",
+    "--stdin",
+];
+
+const ARCH_BOOL_FLAGS: &[&str] = &[
+    "-arm64", "-x86_64", "-i386", "-ppc", "-ppc64", "-32", "-64", "-c", "-h",
+];
+
+fn unwrap_known_wrapper(
+    base: &str,
+    words: &[String],
+    idx: &mut usize,
+    depth: usize,
+    allow_git_sync: &mut bool,
+    raw_command: &str,
+) -> Option<WrapperStep> {
+    let step = match base {
+        "env" => {
+            *allow_git_sync = false;
+            skip_env_wrapper(words, idx, depth, raw_command)
+        }
+        "sudo" => {
+            *allow_git_sync = false;
+            skip_arg_wrapper(
+                words,
+                idx,
+                SUDO_VALUE_FLAGS,
+                SUDO_BOOL_FLAGS,
+                true,
+                raw_command,
+            )
+        }
+        "exec" => {
+            *allow_git_sync = false;
+            skip_arg_wrapper(words, idx, &["-a"], &["-c", "-l"], false, raw_command)
+        }
+        "command" => skip_arg_wrapper(words, idx, &[], &["-p", "-v", "-V"], false, raw_command),
+        "nohup" | "builtin" => skip_arg_wrapper(words, idx, &[], &[], false, raw_command),
+        "time" => skip_arg_wrapper(words, idx, &[], &["-p", "-l", "-h"], false, raw_command),
+        "nice" => skip_arg_wrapper(words, idx, &["-n", "--adjustment"], &[], false, raw_command),
+        "caffeinate" => skip_arg_wrapper(
+            words,
+            idx,
+            &["-t", "-w"],
+            &["-d", "-i", "-m", "-s", "-u"],
+            false,
+            raw_command,
+        ),
+        "arch" => {
+            *allow_git_sync = false;
+            skip_arg_wrapper(
+                words,
+                idx,
+                &["-arch", "-e", "-d"],
+                ARCH_BOOL_FLAGS,
+                false,
+                raw_command,
+            )
+        }
+        "timeout" | "gtimeout" => skip_timeout_wrapper(words, idx, raw_command),
+        _ => return None,
+    };
+    Some(step)
+}
+
+fn unknown_program_outside(rest: &[String]) -> Option<Source> {
+    let bases: Vec<String> = rest
+        .iter()
+        .map(|w| w.rsplit('/').next().unwrap_or(w).to_ascii_lowercase())
+        .collect();
+    let risky = bases.iter().enumerate().any(|(i, w)| {
+        matches!(w.as_str(), "curl" | "wget" | "gh")
+            || (w == "git"
+                && bases[i + 1..].iter().any(|next| {
+                    matches!(
+                        next.as_str(),
+                        "clone" | "pull" | "fetch" | "ls-remote" | "submodule"
+                    )
+                }))
+    });
+    risky.then_some(Source::Web)
+}
+
 fn segment_outside(
     words: &[String],
     depth: usize,
@@ -358,61 +627,49 @@ fn segment_outside(
             return Some(Source::Web);
         }
         let base = w.rsplit('/').next().unwrap_or(w).to_ascii_lowercase();
-        match base.as_str() {
-            "env" => {
-                allow_git_sync = false;
-                if let WrapperStep::Done(res) =
-                    skip_env_wrapper(words, &mut idx, depth, raw_command)
-                {
-                    return res;
-                }
+        if let Some(step) = unwrap_known_wrapper(
+            &base,
+            words,
+            &mut idx,
+            depth,
+            &mut allow_git_sync,
+            raw_command,
+        ) {
+            match step {
+                WrapperStep::Continue => continue,
+                WrapperStep::Done(res) => return res,
             }
-            "sudo" => {
-                allow_git_sync = false;
-                skip_arg_wrapper(words, &mut idx, SUDO_VALUE_FLAGS, true);
-            }
-            "exec" => {
-                allow_git_sync = false;
-                skip_arg_wrapper(words, &mut idx, &["-a"], false);
-            }
-            "command" | "nohup" | "time" | "builtin" => {
-                skip_arg_wrapper(words, &mut idx, &[], false)
-            }
-            "nice" => skip_arg_wrapper(words, &mut idx, &["-n"], false),
-            "caffeinate" => skip_arg_wrapper(words, &mut idx, &["-t", "-w"], false),
-            "arch" => skip_arg_wrapper(words, &mut idx, &["-arch", "-e"], false),
-            "timeout" => {
-                if let WrapperStep::Done(res) = skip_timeout_wrapper(words, &mut idx, raw_command) {
-                    return res;
-                }
-            }
+        }
+        return match base.as_str() {
             "bash" | "sh" | "zsh" | "dash" | "ksh" => {
-                return shell_c_outside(&words[idx + 1..], depth, allow_git_sync);
+                shell_c_outside(&words[idx + 1..], depth, allow_git_sync, raw_command)
             }
-            "xargs" | "source" | "." | "parallel" => return whole_text_outside(raw_command),
+            "xargs" | "source" | "." | "parallel" | "ssh" | "su" | "watch" | "script" | "fish"
+            | "tcsh" | "csh" => whole_text_outside(raw_command),
             "eval" => {
                 let joined = words[idx + 1..].join(" ");
-                return whole_text_outside(raw_command).max(shell_command_outside(
+                whole_text_outside(raw_command).max(shell_command_outside(
                     &joined,
                     depth + 1,
                     false,
-                ));
+                    raw_command,
+                ))
             }
             "find" => {
                 let execs = words[idx + 1..]
                     .iter()
                     .any(|a| matches!(a.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir"));
-                return execs.then(|| whole_text_outside(raw_command)).flatten();
+                execs.then(|| whole_text_outside(raw_command)).flatten()
             }
             "rg" => {
                 let runs_pre = words[idx + 1..].iter().any(|a| a.starts_with("--pre"));
-                return runs_pre.then(|| whole_text_outside(raw_command)).flatten();
+                runs_pre.then(|| whole_text_outside(raw_command)).flatten()
             }
-            "curl" | "wget" | "gh" => return Some(Source::Web),
-            "nunchiro" => return nunchiro_outside(&words[idx + 1..]),
-            "git" => return git_outside(&words[idx + 1..], allow_git_sync, raw_command),
-            _ => return None,
-        }
+            "curl" | "wget" | "gh" => Some(Source::Web),
+            "nunchiro" => nunchiro_outside(&words[idx + 1..]),
+            "git" => git_outside(&words[idx + 1..], allow_git_sync, raw_command),
+            _ => unknown_program_outside(&words[idx + 1..]),
+        };
     }
     None
 }
@@ -455,8 +712,8 @@ const GIT_GLOBAL_VALUE_FLAGS: &[&str] = &[
     "--work-tree",
     "--namespace",
     "--super-prefix",
-    "--exec-path",
     "--list-cmds",
+    "--attr-source",
 ];
 
 const GIT_GLOBAL_BOOL_FLAGS: &[&str] = &[
@@ -473,16 +730,24 @@ const GIT_GLOBAL_BOOL_FLAGS: &[&str] = &[
     "--no-optional-locks",
     "--no-lazy-fetch",
     "--no-advice",
+    "--html-path",
+    "--man-path",
+    "--info-path",
 ];
 
 enum GitGlobalScan {
-    Subcommand { idx: usize, only_safe_global: bool },
+    Subcommand {
+        idx: usize,
+        only_safe_global: bool,
+        scan_whole_text: bool,
+    },
     Done(Option<Source>),
 }
 
-fn scan_git_global_flags(args: &[String]) -> GitGlobalScan {
+fn scan_git_global_flags(args: &[String], raw_command: &str) -> GitGlobalScan {
     let mut i = 0;
     let mut only_safe_global = true;
+    let mut scan_whole_text = false;
     while i < args.len() {
         let a = args[i].as_str();
         if a == "-C" {
@@ -500,7 +765,14 @@ fn scan_git_global_flags(args: &[String]) -> GitGlobalScan {
                 return GitGlobalScan::Done(Some(Source::Web));
             }
             only_safe_global = false;
+            scan_whole_text = true;
             i += 2;
+            continue;
+        }
+        if a == "--exec-path" || a.starts_with("--exec-path=") {
+            only_safe_global = false;
+            scan_whole_text = true;
+            i += 1;
             continue;
         }
         if GIT_GLOBAL_VALUE_FLAGS.contains(&a) {
@@ -516,6 +788,7 @@ fn scan_git_global_flags(args: &[String]) -> GitGlobalScan {
                 return GitGlobalScan::Done(Some(Source::Web));
             }
             only_safe_global = false;
+            scan_whole_text = true;
             i += 1;
             continue;
         }
@@ -524,44 +797,194 @@ fn scan_git_global_flags(args: &[String]) -> GitGlobalScan {
             || a.starts_with("--work-tree=")
             || a.starts_with("--namespace=")
             || a.starts_with("--super-prefix=")
-            || a.starts_with("--exec-path=")
+            || a.starts_with("--attr-source=")
         {
             only_safe_global = false;
             i += 1;
             continue;
         }
         if a.starts_with('-') {
-            let risky = args[i + 1..].iter().any(|t| {
-                has_shell_glob(t)
-                    || matches!(
-                        t.to_ascii_lowercase().as_str(),
-                        "clone" | "pull" | "fetch" | "ls-remote" | "submodule"
-                    )
-            });
-            return GitGlobalScan::Done(risky.then_some(Source::Web));
+            let risky_arg = args[i + 1..]
+                .iter()
+                .any(|t| has_shell_glob(t) || is_git_alias_override(t));
+            return GitGlobalScan::Done(
+                risky_arg
+                    .then_some(Source::Web)
+                    .max(whole_text_outside(raw_command)),
+            );
         }
         break;
     }
     GitGlobalScan::Subcommand {
         idx: i,
         only_safe_global,
+        scan_whole_text,
     }
 }
 
+fn git_remote_outside(args: &[String]) -> Option<Source> {
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if has_shell_glob(a) {
+            return Some(Source::Web);
+        }
+        if matches!(a, "-v" | "--verbose") {
+            i += 1;
+            continue;
+        }
+        if a.starts_with('-') {
+            return Some(Source::Web);
+        }
+        return matches!(
+            a.to_ascii_lowercase().as_str(),
+            "add" | "set-url" | "update"
+        )
+        .then_some(Source::Web);
+    }
+    None
+}
+
+fn is_sensitive_git_config_key(key: &str) -> bool {
+    let lower = key.to_ascii_lowercase();
+    lower.starts_with("remote.")
+        || lower.starts_with("url.")
+        || lower.starts_with("alias.")
+        || lower.starts_with("http.")
+        || lower.starts_with("protocol.")
+        || lower.starts_with("credential.")
+        || lower.starts_with("include.")
+        || lower.starts_with("includeif.")
+        || matches!(
+            lower.as_str(),
+            "core.sshcommand"
+                | "core.gitproxy"
+                | "core.fsmonitor"
+                | "core.hookspath"
+                | "core.askpass"
+                | "ssh.variant"
+                | "uploadpack.packobjectshook"
+        )
+        || lower.ends_with(".sshcommand")
+        || lower.ends_with(".uploadpack")
+        || lower.ends_with(".gitproxy")
+}
+
+fn git_config_outside(args: &[String]) -> Option<Source> {
+    let (mut i, mut after_dd) = (0, false);
+    let (mut read_only, mut explicit_write, mut edit_mode) = (false, false, false);
+    let mut positionals: Vec<&str> = Vec::new();
+    while i < args.len() {
+        let a = args[i].as_str();
+        if has_shell_glob(a) {
+            return Some(Source::Web);
+        }
+        if !after_dd && a == "--" {
+            after_dd = true;
+            i += 1;
+            continue;
+        }
+        if !after_dd && a.starts_with('-') {
+            if matches!(
+                a,
+                "-f" | "--file" | "--blob" | "--type" | "--default" | "--comment"
+            ) {
+                i += 2;
+                continue;
+            }
+            if matches!(
+                a,
+                "-l" | "--list"
+                    | "--get"
+                    | "--get-all"
+                    | "--get-regexp"
+                    | "--get-urlmatch"
+                    | "--get-color"
+                    | "--get-colorbool"
+            ) {
+                read_only = true;
+            } else if matches!(
+                a,
+                "--add" | "--replace-all" | "--rename-section" | "--unset" | "--unset-all"
+            ) {
+                explicit_write = true;
+            } else if matches!(a, "-e" | "--edit") {
+                edit_mode = true;
+            }
+            i += 1;
+            continue;
+        }
+        if positionals.is_empty() && !after_dd {
+            match a.to_ascii_lowercase().as_str() {
+                "get" | "list" => {
+                    read_only = true;
+                    i += 1;
+                    continue;
+                }
+                "set" | "unset" | "rename-section" => {
+                    explicit_write = true;
+                    i += 1;
+                    continue;
+                }
+                "edit" => {
+                    edit_mode = true;
+                    i += 1;
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        positionals.push(a);
+        i += 1;
+    }
+    if edit_mode {
+        return Some(Source::Web);
+    }
+    if read_only && !explicit_write {
+        return None;
+    }
+    let is_write = explicit_write || positionals.len() >= 2;
+    if !is_write {
+        return None;
+    }
+    positionals
+        .iter()
+        .any(|p| is_sensitive_git_config_key(p))
+        .then_some(Source::Web)
+}
+
+fn git_archive_outside(args: &[String]) -> Option<Source> {
+    for a in args {
+        if a == "--" {
+            break;
+        }
+        if has_shell_glob(a) || a == "--remote" || a.starts_with("--remote=") {
+            return Some(Source::Web);
+        }
+    }
+    None
+}
+
 fn git_outside(args: &[String], allow_git_sync: bool, raw_command: &str) -> Option<Source> {
-    let (i, only_safe_global) = match scan_git_global_flags(args) {
+    let (i, only_safe_global, scan_whole_text) = match scan_git_global_flags(args, raw_command) {
         GitGlobalScan::Subcommand {
             idx,
             only_safe_global,
-        } => (idx, only_safe_global),
+            scan_whole_text,
+        } => (idx, only_safe_global, scan_whole_text),
         GitGlobalScan::Done(res) => return res,
     };
-    let sub = args.get(i)?;
+    let floor = scan_whole_text
+        .then(|| whole_text_outside(raw_command))
+        .flatten();
+    let Some(sub) = args.get(i) else {
+        return floor;
+    };
     if has_shell_glob(sub) {
         return Some(Source::Web);
     }
-    match sub.to_ascii_lowercase().as_str() {
-        "clone" | "ls-remote" | "submodule" => Some(Source::Web),
+    let res = match sub.to_ascii_lowercase().as_str() {
+        "clone" | "ls-remote" | "submodule" | "fetch-pack" => Some(Source::Web),
         "fetch" | "pull" => {
             if allow_git_sync && only_safe_global && is_safe_named_remote_git_sync(&args[i + 1..]) {
                 None
@@ -569,17 +992,29 @@ fn git_outside(args: &[String], allow_git_sync: bool, raw_command: &str) -> Opti
                 Some(Source::Web)
             }
         }
+        "remote" => git_remote_outside(&args[i + 1..]),
+        "config" => git_config_outside(&args[i + 1..]),
+        "archive" => git_archive_outside(&args[i + 1..]),
         "grep" => {
-            let runs_pager = args[i + 1..].iter().any(|x| {
-                x.starts_with("--op")
-                    || (x.starts_with('-') && !x.starts_with("--") && x.contains('O'))
-            });
-            runs_pager
-                .then(|| whole_text_outside(raw_command))
-                .flatten()
+            let mut found = None;
+            for x in &args[i + 1..] {
+                if x.starts_with("--op") {
+                    found = found.max(whole_text_outside(raw_command));
+                } else if x.starts_with('-')
+                    && !x.starts_with("--")
+                    && let Some((_, attached)) = x.split_once('O')
+                {
+                    found = found.max(whole_text_outside(raw_command));
+                    if !attached.is_empty() {
+                        found = found.max(whole_text_outside(attached));
+                    }
+                }
+            }
+            found
         }
         _ => None,
-    }
+    };
+    floor.max(res)
 }
 
 fn is_safe_git_sync_flag(a: &str) -> bool {
@@ -626,6 +1061,10 @@ fn is_safe_git_sync_flag(a: &str) -> bool {
             .all(|c| matches!(c, 'q' | 'v' | 'p' | 'P' | 't' | 'n' | 'f'))
 }
 
+/// Allows plain configured remote names (`origin`, `github`, `upstream`). Rejects slashes, colons, `@`, leading
+/// dots/dashes, and `..` so URLs, SCP specs, and parent/absolute paths never pass. Note: Git also resolves a bare
+/// single-component directory name in the current working directory if no matching remote exists in `.git/config`,
+/// which remains inside the local worktree rather than traversing outside.
 fn is_safe_git_remote_name(s: &str) -> bool {
     !s.is_empty()
         && !s.starts_with(['-', '.'])
@@ -644,15 +1083,47 @@ fn is_safe_git_ref_part(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/'))
 }
 
+fn is_safe_git_src_ref(s: &str) -> bool {
+    if !is_safe_git_ref_part(s) {
+        return false;
+    }
+    let lower = s.to_ascii_lowercase();
+    if lower.starts_with("refs/") {
+        return lower
+            .strip_prefix("refs/heads/")
+            .or_else(|| lower.strip_prefix("refs/tags/"))
+            .is_some_and(|rest| !rest.is_empty());
+    }
+    !matches!(
+        lower.split('/').next(),
+        Some("pull" | "merge-requests" | "changes" | "remotes" | "notes" | "for" | "meta")
+    )
+}
+
+fn is_safe_git_dst_ref(s: &str) -> bool {
+    if !is_safe_git_ref_part(s) {
+        return false;
+    }
+    let lower = s.to_ascii_lowercase();
+    if lower.starts_with("refs/") {
+        return lower
+            .strip_prefix("refs/heads/")
+            .or_else(|| lower.strip_prefix("refs/tags/"))
+            .or_else(|| lower.strip_prefix("refs/remotes/"))
+            .is_some_and(|rest| !rest.is_empty());
+    }
+    is_safe_git_src_ref(s)
+}
+
 fn is_safe_git_refspec(s: &str) -> bool {
     let body = s.strip_prefix('+').unwrap_or(s);
     if body.is_empty() || body.contains("://") || body.contains('@') {
         return false;
     }
     match body.split_once(':') {
-        None => is_safe_git_ref_part(body),
+        None => is_safe_git_src_ref(body),
         Some((src, dst)) => {
-            !dst.contains(':') && is_safe_git_ref_part(src) && is_safe_git_ref_part(dst)
+            !dst.contains(':') && is_safe_git_src_ref(src) && is_safe_git_dst_ref(dst)
         }
     }
 }

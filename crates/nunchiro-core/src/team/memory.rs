@@ -1086,7 +1086,7 @@ pub fn outside(home: &Path, sessions: &[String]) -> Option<Source> {
         .max()
 }
 
-pub use super::outside::{outside_of, outside_of_with};
+pub use super::outside::{outside_of, outside_of_argv, outside_of_with};
 
 /// The Bots view's Memory settings, for every bot (`MEMORY_KEY`). Fields a later build adds are read as their default
 /// by this one, so no field is refused.

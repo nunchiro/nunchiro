@@ -134,6 +134,10 @@
     --glass-filter: none;
   }
 }
+:root[data-reduce-transparency] {
+  --glass-fill: var(--raised);
+  --glass-filter: none;
+}
 .glass,
 :where(
     .cmenu,

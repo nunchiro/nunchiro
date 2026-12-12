@@ -91,6 +91,7 @@ fn app_commands_refuse_a_browser_view() {
             startup_drawn,
             crate::cli_install::about_info,
             crate::window_chrome::window_buttons,
+            crate::window_chrome::reduce_transparency,
             crate::idle_park::park_focus,
             crate::tray_watch::core_changed
         ])
@@ -119,6 +120,7 @@ fn app_commands_refuse_a_browser_view() {
         ("startup_drawn", json!({})),
         ("about_info", json!({})),
         ("window_buttons", json!({"shown": false})),
+        ("reduce_transparency", json!({})),
         ("park_focus", json!({})),
         ("core_changed", json!({"linked": true})),
     ] {
@@ -1499,4 +1501,172 @@ fn a_whole_reply_from_a_core_that_already_closed_is_read() {
         .read_line(&mut reply)
         .unwrap();
     assert_eq!(reply, "{\"Ok\":3}\n");
+}
+
+#[test]
+fn system_menu_wires_bar_view_edit_file_commands_without_accelerators() {
+    use super::{
+        EDIT_COMMANDS, FILE_COMMANDS, HELP_COMMANDS, TAB_JUMPS, VIEW_BARS, VIEW_COMMANDS,
+        VIEW_PAGES,
+    };
+    assert_eq!(
+        FILE_COMMANDS,
+        [
+            ("session.new", "New Session…"),
+            ("worktree.create", "New Worktree…"),
+            ("tab.new.browser", "New Browser Tab"),
+            ("tab.close", "Close Tab"),
+            ("tab.reopen", "Reopen Tab"),
+            ("session.stop", "Stop Session"),
+        ]
+    );
+    assert_eq!(
+        EDIT_COMMANDS,
+        [("chat.find", "Find"), ("search.open", "Find in Files…")]
+    );
+    assert_eq!(
+        VIEW_BARS,
+        [
+            ("sidebar.left.toggle", "Show/Hide Sidebar"),
+            ("titlebar.show", "Show Title Bar"),
+            ("bars.toggle", "Show/Hide Toolbars"),
+        ]
+    );
+    let no_key_ids: Vec<&str> = FILE_COMMANDS
+        .iter()
+        .chain(&EDIT_COMMANDS)
+        .chain(&VIEW_PAGES)
+        .chain(&VIEW_BARS)
+        .chain(&HELP_COMMANDS)
+        .map(|(id, _)| *id)
+        .collect();
+    for id in &no_key_ids {
+        assert_eq!(menu_act(id), Some(MenuAct::Page(id)), "{id}");
+    }
+    let read_rel = |rel: &str| {
+        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)).unwrap()
+    };
+    let commands_ts = read_rel("../../web/src/chrome/commands.ts");
+    let worktrees_tsx = read_rel("../../web/src/tree/worktrees.tsx");
+    let global_keys_ts = read_rel("../../web/src/chrome/useGlobalKeys.ts");
+    let menu_set_start = global_keys_ts
+        .find("const MENU_COMMANDS = new Set([")
+        .expect("MENU_COMMANDS set missing in useGlobalKeys.ts");
+    let menu_set_slice = &global_keys_ts[menu_set_start..];
+    let menu_set_body = &menu_set_slice[..menu_set_slice.find("]);").unwrap()];
+    for id in VIEW_COMMANDS
+        .iter()
+        .map(|(id, _, _)| *id)
+        .chain(TAB_JUMPS)
+        .chain(no_key_ids.iter().copied())
+    {
+        let defined = commands_ts.contains(&format!("id: '{id}'"))
+            || commands_ts.contains(&format!("['{id}',"))
+            || worktrees_tsx.contains(&format!("id: '{id}'"))
+            || (id.starts_with("session.jump.")
+                && commands_ts.contains("id: `session.jump.${i + 1}`"));
+        assert!(defined, "menu command {id} missing from commands.ts");
+        let bridged = menu_set_body.contains(&format!("'{id}'"))
+            || (id.starts_with("session.jump.")
+                && global_keys_ts.contains("session\\.jump\\.[1-9]"));
+        assert!(
+            bridged,
+            "menu command {id} not accepted by useGlobalKeys.ts MENU_COMMANDS allowlist"
+        );
+    }
+    let main_src = read_rel("src/main.rs");
+    assert!(
+        !main_src.contains("Quit and stop all agents"),
+        "expected title-case Quit and Stop All Agents"
+    );
+    assert_eq!(
+        main_src.matches("Quit and Stop All Agents").count(),
+        2,
+        "expected title-case Quit and Stop All Agents in app menu and tray menu"
+    );
+    let menus = &main_src[main_src.find(concat!("fn men", "us(")).unwrap()..];
+    let menus = &menus[..menus.find("\n}\n").unwrap()];
+    for group in [
+        "&FILE_COMMANDS",
+        "&EDIT_COMMANDS",
+        "&VIEW_PAGES",
+        "&VIEW_BARS",
+        "&HELP_COMMANDS",
+    ] {
+        assert!(
+            menus.contains(&format!("page({group})")),
+            "expected {group} to be built with zero accelerators via page() inside menus()"
+        );
+    }
+}
+
+#[test]
+fn reduce_transparency_command_and_live_script() {
+    use tauri::Manager;
+
+    let app = crate::window_chrome::tests::app_with_browser_view();
+    let main = app.get_webview("main").unwrap();
+    let child = app.get_webview("browser-a").unwrap();
+    assert_eq!(
+        crate::window_chrome::tests::invoke(main, "reduce_transparency", serde_json::json!({})),
+        None
+    );
+    assert_eq!(
+        crate::window_chrome::tests::invoke(
+            app.get_webview("browser-a").unwrap(),
+            "close_window",
+            serde_json::json!({})
+        )
+        .as_deref(),
+        Some("not allowed")
+    );
+    assert_eq!(
+        crate::window_chrome::tests::invoke(child, "reduce_transparency", serde_json::json!({}))
+            .as_deref(),
+        Some("not allowed")
+    );
+    assert_eq!(
+        crate::window_chrome::reduce_transparency_script(true),
+        "window.dispatchEvent(new CustomEvent('nunchiro:reduce-transparency', { detail: true }));"
+    );
+    assert_eq!(
+        crate::window_chrome::reduce_transparency_script(false),
+        "window.dispatchEvent(new CustomEvent('nunchiro:reduce-transparency', { detail: false }));"
+    );
+    let read_rel = |rel: &str| {
+        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)).unwrap()
+    };
+    let main_src = read_rel("src/main.rs");
+    assert!(main_src.contains("window_chrome::reduce_transparency"));
+    assert!(main_src.contains("window_chrome::watch_reduce_transparency"));
+    let chrome_src = read_rel("src/window_chrome.rs");
+    assert!(chrome_src.contains("accessibilityDisplayShouldReduceTransparency"));
+    assert!(chrome_src.contains("NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification"));
+    assert!(chrome_src.contains("notificationCenter()"));
+}
+
+#[test]
+fn traffic_light_position_centers_in_titlebar() {
+    let pos = crate::window_chrome::traffic_light_position();
+    // Measured on macOS 15 (Sequoia): 14px close button anchored 9px above titlebar bottom under wry's `close_h + y`.
+    // y = 20.0 yields center_from_top = (14 + 20) - 9 - 7 = 18.0 == 36 / 2.
+    assert_eq!(pos.x, 12.0);
+    assert_eq!(pos.y, 20.0);
+    let read_rel = |rel: &str| {
+        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)).unwrap()
+    };
+    let main_src = read_rel("src/main.rs");
+    let open = &main_src[main_src.find(concat!("fn open_", "window(")).unwrap()..];
+    let build = &open[..open.find(".build()?").unwrap()];
+    assert!(
+        build.contains(".traffic_light_position(window_chrome::traffic_light_position())"),
+        "open_window must align macOS traffic lights"
+    );
+    let styles = read_rel("../../web/src/styles.css");
+    let title_rule = &styles[styles.find("\n.title {").expect(".title rule missing")..];
+    let title_block = &title_rule[..title_rule.find('}').unwrap()];
+    assert!(
+        title_block.contains("height: 36px;"),
+        "expected .title height to stay 36px in lockstep with TITLEBAR_HEIGHT"
+    );
 }

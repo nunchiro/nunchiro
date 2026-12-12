@@ -5,7 +5,83 @@
 //! `WebviewWindow`: `get_webview_window` returns `None` and a `WebviewWindow` command argument is refused. The main
 //! window goes through `get_window` and its page through `get_webview`, which hold with or without a child.
 
-use tauri::{AppHandle, Manager, Runtime, Webview, Window};
+use tauri::{AppHandle, LogicalPosition, Manager, Runtime, Webview, Window};
+
+/// Left inset of the macOS traffic-light cluster inside `.title` (12 px left inset; the ~54 px cluster ends near 66 px inside `.title`'s 84 px left padding).
+pub const TRAFFIC_LIGHT_X: f64 = 12.0;
+/// Vertical inset passed to Tauri's `traffic_light_position` (`wry` sets the titlebar container height to
+/// `close_button_height + y`). Measured on macOS 15 (Sequoia): the 14 px close button sits 9 px above the titlebar bottom,
+/// so `y = 20.0` centers the cluster at `18.0 px` inside `.title { height: 36px; }` (`web/src/styles.css`, 11 px above and below).
+/// Note: `web/src/book-tokens.css` defines `--titlebar-h: 38px` for future adoption; keep this in lockstep with `.title`.
+pub const TRAFFIC_LIGHT_Y: f64 = 20.0;
+
+pub fn traffic_light_position() -> LogicalPosition<f64> {
+    LogicalPosition::new(TRAFFIC_LIGHT_X, TRAFFIC_LIGHT_Y)
+}
+
+/// Reads macOS Accessibility > Display > Reduce Transparency (`false` outside macOS and in unit tests).
+pub fn reduce_transparency_enabled() -> bool {
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceTransparency()
+    }
+    #[cfg(not(all(target_os = "macos", not(test))))]
+    {
+        false
+    }
+}
+
+/// Page event notifying the webview of a live macOS Reduce Transparency change.
+pub fn reduce_transparency_script(enabled: bool) -> &'static str {
+    if enabled {
+        "window.dispatchEvent(new CustomEvent('nunchiro:reduce-transparency', { detail: true }));"
+    } else {
+        "window.dispatchEvent(new CustomEvent('nunchiro:reduce-transparency', { detail: false }));"
+    }
+}
+
+/// Returns the current macOS Reduce Transparency accessibility setting for the main webview.
+#[tauri::command]
+pub fn reduce_transparency<R: Runtime>(webview: Webview<R>) -> Result<bool, String> {
+    crate::cli_install::main_only(&webview)?;
+    Ok(reduce_transparency_enabled())
+}
+
+/// Observes `NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification` so toggling macOS Reduce Transparency
+/// updates `<html data-reduce-transparency>` live. The observer lives as long as the app.
+pub fn watch_reduce_transparency(app: &AppHandle) {
+    #[cfg(all(target_os = "macos", not(test)))]
+    {
+        use objc2_app_kit::{
+            NSWorkspace, NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
+        };
+        use objc2_foundation::{NSNotification, NSOperationQueue};
+        let handle = app.clone();
+        let block = block2::RcBlock::new(move |_: std::ptr::NonNull<NSNotification>| {
+            let enabled = reduce_transparency_enabled();
+            if let Some(page) = handle.get_webview("main") {
+                let _ = page.eval(reduce_transparency_script(enabled));
+            }
+        });
+        let center = NSWorkspace::sharedWorkspace().notificationCenter();
+        let queue = NSOperationQueue::mainQueue();
+        // SAFETY: `NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification` is a valid AppKit extern static
+        // notification name, `NSNotificationCenter` copies `block` (which captures only an owned `AppHandle` and runs
+        // on `NSOperationQueue::mainQueue()`), and `std::mem::forget(token)` intentionally keeps the observer registered
+        // for the lifetime of the app process.
+        let token = unsafe {
+            center.addObserverForName_object_queue_usingBlock(
+                Some(NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification),
+                None,
+                Some(&queue),
+                &block,
+            )
+        };
+        std::mem::forget(token);
+    }
+    #[cfg(not(all(target_os = "macos", not(test))))]
+    let _ = app;
+}
 
 /// Shows the main window again; `None` when it does not exist and has to be built.
 pub fn show_main<R: Runtime>(app: &AppHandle<R>) -> Option<tauri::Result<()>> {
@@ -66,17 +142,21 @@ pub fn window_buttons<R: tauri::Runtime>(webview: Webview<R>, shown: bool) -> Re
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{ask_page_to_close, close_window, show_main, window_buttons};
+pub(crate) mod tests {
+    use super::{ask_page_to_close, close_window, reduce_transparency, show_main, window_buttons};
     use tauri::ipc::{CallbackFn, InvokeResponse};
     use tauri::test::{INVOKE_KEY, MockRuntime, mock_builder, mock_context, noop_assets};
     use tauri::webview::{InvokeRequest, WebviewBuilder};
     use tauri::{App, LogicalPosition, LogicalSize, Manager, Webview, WebviewUrl};
 
     /// `main` with a browser pane attached, the way `browser::show` builds it.
-    fn app_with_browser_view() -> App<MockRuntime> {
+    pub(crate) fn app_with_browser_view() -> App<MockRuntime> {
         let app = mock_builder()
-            .invoke_handler(tauri::generate_handler![window_buttons, close_window])
+            .invoke_handler(tauri::generate_handler![
+                window_buttons,
+                close_window,
+                reduce_transparency
+            ])
             .build(mock_context(noop_assets()))
             .unwrap();
         tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
@@ -95,7 +175,11 @@ mod tests {
     }
 
     /// The command's error through the real IPC path, `None` when it answered.
-    fn invoke(view: Webview<MockRuntime>, cmd: &str, body: serde_json::Value) -> Option<String> {
+    pub(crate) fn invoke(
+        view: Webview<MockRuntime>,
+        cmd: &str,
+        body: serde_json::Value,
+    ) -> Option<String> {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         view.on_message(
             InvokeRequest {
@@ -134,15 +218,5 @@ mod tests {
         assert!(show_main(app.handle()).unwrap().is_ok());
         let main = app.get_webview("main").unwrap();
         assert_eq!(invoke(main, "close_window", serde_json::json!({})), None);
-    }
-
-    #[test]
-    fn close_window_refuses_a_browser_view() {
-        let app = app_with_browser_view();
-        let child = app.get_webview("browser-a").unwrap();
-        assert_eq!(
-            invoke(child, "close_window", serde_json::json!({})).as_deref(),
-            Some("not allowed")
-        );
     }
 }

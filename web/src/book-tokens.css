@@ -379,6 +379,11 @@
     --glass-filter: none;
   }
 }
+:root[data-reduce-transparency] {
+  --glass-chrome-fill: var(--page);
+  --glass-float-fill: var(--raised);
+  --glass-filter: none;
+}
 @media (prefers-contrast: more) {
   :root {
     --line: var(--faint);

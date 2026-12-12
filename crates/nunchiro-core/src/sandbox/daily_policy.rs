@@ -1,7 +1,7 @@
 //! SBPL policy validation and rendering for Daily Lock macOS Seatbelt confinement.
 use super::{
     DAILY_AGENT_STATE_DIR, DailyLock, PROFILES_DIR, PROTECTED_HOME_FILES, SECRET_HOME_FILES,
-    USER_SECRET_DIRS, USER_SECRET_FILES, codex_seats_dir,
+    USER_SECRET_DIRS, USER_SECRET_FILES, antigravity_seats_dir, codex_seats_dir,
 };
 use crate::api::AgentKind;
 use crate::sandbox::readonly::sbpl_literal;
@@ -467,12 +467,71 @@ fn render_codex_seat_rules(spec: &DailyLock, homes: &BTreeSet<PathBuf>) -> Resul
     Ok(out)
 }
 
-/// `codex-seats`, `daily-agent-state` and each runtime's folder in it (a seat writes inside the last), as every
-/// spelling of each path and its resolved one.
+/// Every Daily Lock profile closes the per-seat Antigravity profiles (each holds a copy of a sign-in) and gives a
+/// confined Antigravity seat only its own `profile-*` folder back. Rendered last, so no earlier allow reopens it.
+fn render_antigravity_seat_rules(
+    spec: &DailyLock,
+    homes: &BTreeSet<PathBuf>,
+) -> Result<String, String> {
+    let seats: BTreeSet<PathBuf> = homes
+        .iter()
+        .flat_map(|h| path_variants_parent_only(&antigravity_seats_dir(h)))
+        .collect();
+    let rule = |kind: &str, set: &BTreeSet<PathBuf>| -> Result<String, String> {
+        let parts = set
+            .iter()
+            .map(|p| sbpl_literal(p).map(|q| format!("({kind} {q})")))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(parts.join(" "))
+    };
+    let mut out = format!(
+        "(deny file-read* file-write* file-link file-clone {})\n",
+        rule("subpath", &seats)?
+    );
+    let Some(own) = spec.antigravity_seat_dir.as_deref() else {
+        return Ok(out);
+    };
+    validate_path(own, "antigravity seat profile")?;
+    reject_symlink_path(
+        &antigravity_seats_dir(&spec.nunchiro_home),
+        Some(&spec.nunchiro_home),
+        "antigravity seats",
+    )?;
+    reject_symlink_path(own, Some(&spec.nunchiro_home), "antigravity seat profile")?;
+    let own_variants = path_variants_parent_only(own);
+    let in_seats = |v: &PathBuf| {
+        v.parent().is_some_and(|p| seats.contains(p))
+            && v.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("profile-"))
+    };
+    if spec.agent_kind != AgentKind::Acp || !own_variants.iter().all(in_seats) {
+        return Err(format!(
+            "daily sandbox antigravity seat profile {} must be a profile-* folder under antigravity-seats",
+            own.display()
+        ));
+    }
+    let own_rule = rule("subpath", &own_variants)?;
+    let own_lit = rule("literal", &own_variants)?;
+    out.push_str(&format!(
+        "(allow file-read-metadata {})\n(allow file-read* file-write* {own_rule})\n(deny file-write-unlink {own_lit})\n(deny file-write-create {own_lit})\n",
+        rule("literal", &seats)?
+    ));
+    Ok(out)
+}
+
+/// `codex-seats`, `antigravity-seats`, `daily-agent-state` and each runtime's folder in it (a seat writes inside the
+/// last), as every spelling of each path and its resolved one.
 fn fixed_folders(spec: &DailyLock, homes: &BTreeSet<PathBuf>) -> BTreeSet<PathBuf> {
     let named = homes
         .iter()
-        .flat_map(|h| [codex_seats_dir(h), h.join(DAILY_AGENT_STATE_DIR)])
+        .flat_map(|h| {
+            [
+                codex_seats_dir(h),
+                antigravity_seats_dir(h),
+                h.join(DAILY_AGENT_STATE_DIR),
+            ]
+        })
         .chain(spec.agent_config_dirs.iter().cloned());
     let mut out = BTreeSet::new();
     for path in named {
@@ -540,6 +599,7 @@ fn render_daily_sbpl(
         allow_subpaths,
     )?);
     sbpl.push_str(&render_codex_seat_rules(spec, homes)?);
+    sbpl.push_str(&render_antigravity_seat_rules(spec, homes)?);
     Ok(sbpl)
 }
 

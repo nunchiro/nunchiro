@@ -414,6 +414,18 @@ export function ProviderSplit(p: SplitProps) {
             </div>
           )}
         </div>
+        {!!upd?.also?.length && (
+          <p className="psplit-note" data-field="also-on-path">
+            {t('providerUpdate.alsoOnPath', {
+              list: upd.also.map((a) => (a.version ? t('providerUpdate.alsoItem', { path: a.path, version: a.version }) : a.path)).join(' · '),
+            })}
+          </p>
+        )}
+        {!!upd?.cask && (
+          <p className="psplit-note" data-field="cask-hint">
+            {t('providerUpdate.caskHint', { cask: upd.cask })}
+          </p>
+        )}
         {!!updateErr && <ErrorLine t={t} error={updateErr} className="psplit-note bad" />}
       </div>
     );

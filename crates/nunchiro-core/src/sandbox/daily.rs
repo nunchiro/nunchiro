@@ -39,6 +39,9 @@ pub const DAILY_AGENT_STATE_DIR: &str = "daily-agent-state";
 /// Subdirectory under `<home>` holding each confined Codex seat's own `CODEX_HOME`.
 const CODEX_SEATS_DIR: &str = "codex-seats";
 
+/// Subdirectory under `<home>` holding each confined Antigravity seat's own profile folder.
+pub const ANTIGRAVITY_SEATS_DIR: &str = "antigravity-seats";
+
 /// What a seat's Codex home takes from the account's (or the owner's) Codex home at each start: the sign-in and the
 /// config. Never the SQLite state or sessions, which stay the shared home's.
 const SEAT_COPIED_FILES: &[&str] = &["auth.json", "config.toml"];
@@ -317,6 +320,8 @@ pub struct DailyLock {
     pub codex_home: Option<PathBuf>,
     /// The core's own `CODEX_HOME`, when set: a shared Codex home this seat must never write.
     pub shared_codex_home: Option<PathBuf>,
+    /// A confined Antigravity seat's own `profile-*` folder under `<home>/antigravity-seats/`.
+    pub antigravity_seat_dir: Option<PathBuf>,
 }
 
 impl DailyLock {
@@ -352,6 +357,7 @@ impl DailyLock {
             shared_codex_home: std::env::var_os("CODEX_HOME")
                 .map(PathBuf::from)
                 .filter(|p| p.is_absolute()),
+            antigravity_seat_dir: None,
         }
     }
 
@@ -455,6 +461,12 @@ fn ensure_private_chain(home: &Path, target: &Path) -> Result<(), String> {
 /// may write (`daily-agent-state` is one), so no seat can move it, or a parent of it, to where the rule does not reach.
 fn codex_seats_dir(home: &Path) -> PathBuf {
     home.join(CODEX_SEATS_DIR)
+}
+
+/// `<home>/antigravity-seats`: closed to every Daily Lock seat but each confined Antigravity seat's own `profile-*`
+/// folder. Core-owned and never writable by any seat.
+pub fn antigravity_seats_dir(home: &Path) -> PathBuf {
+    home.join(ANTIGRAVITY_SEATS_DIR)
 }
 
 /// A confined Codex seat's own `CODEX_HOME`. `key` is the run's artifacts key (`Session::artifacts`, else its id),

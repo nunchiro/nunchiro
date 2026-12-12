@@ -1,6 +1,8 @@
-//! Managed Antigravity ACP runtime (1.4.1): pinned download, streamed SHA-256 and size verification,
-//! confined `initialize` probe, atomic publish under `<home>/providers/antigravity/runtime/<sha256>/`,
-//! pre-run integrity checks, and runtime cleanup on entry removal.
+//! Managed Antigravity ACP runtime (1.5.28, one executable `antigravity`): pinned download, SHA-256 and size
+//! verification, a one-member check of the `.tar.gz`, extraction by `/usr/bin/tar` from the verified file handle,
+//! confined `initialize` probe, atomic publish under `<home>/providers/antigravity/runtime/<sha256>/`, pre-run
+//! integrity checks, and cleanup of folders no entry or live run uses. The 1.4.1 layout an earlier Nunchiro installed
+//! (`agy_acp_server.par` with its harness) still starts for one release; it is never installed again.
 //! Behaviour follows T3 Code's managed Antigravity install (behaviour only, no code copied).
 use super::{
     add, antigravity,
@@ -15,7 +17,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::CString,
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::{Read, Seek, Write},
     os::unix::{
         ffi::OsStrExt,
         fs::{OpenOptionsExt, PermissionsExt},
@@ -23,24 +25,28 @@ use std::{
     },
     path::{Component, Path, PathBuf},
     process::{Child, Stdio},
-    sync::mpsc,
+    sync::{Mutex, mpsc},
     thread,
     time::{Duration, Instant},
 };
 
-pub(crate) const VERSION: &str = "1.4.1";
-const RELEASE_ID: &str = "1.4.1";
-const AGENT_NAME: &str = "antigravity-acp";
-const SERVER_NAME: &str = "agy_acp_server.par";
-const HARNESS_NAME: &str = "localharness_external";
+pub(crate) const VERSION: &str = "1.5.28";
+const RELEASE_ID: &str = "1.5.28-5974023193100288";
+const AGENT_NAME: &str = "Antigravity ACP Server";
+/// The archive's one member and the runtime's one file.
+const EXECUTABLE: &str = "antigravity";
+const LEGACY_VERSION: &str = "1.4.1";
+const LEGACY_SERVER: &str = "agy_acp_server.par";
+const LEGACY_HARNESS: &str = "localharness_external";
 const COMPLETE_FILE: &str = ".install-complete.json";
-const ORIGIN: &str = "https://dl.google.com/agy-extensions/releases/macos/";
+const ORIGIN: &str = "https://storage.googleapis.com/antigravity-public/antigravity-cli/";
 const EXTRA_FREE_BYTES: u64 = 256 * 1024 * 1024;
-const UNZIP: &str = "/usr/bin/unzip";
+/// By its fixed path, never through `PATH`.
+const TAR: &str = "/usr/bin/tar";
 pub(crate) const INSTALL_CAP: Duration = Duration::from_secs(45 * 60);
 const VERIFY_CAP: Duration = Duration::from_secs(90);
-const UNZIP_LIST_CAP: Duration = Duration::from_secs(60);
-const UNZIP_EXTRACT_CAP: Duration = Duration::from_secs(120);
+const TAR_LIST_CAP: Duration = Duration::from_secs(60);
+const TAR_EXTRACT_CAP: Duration = Duration::from_secs(120);
 const POLL: Duration = Duration::from_millis(50);
 const LIST_MAX: u64 = 16 * 1024;
 
@@ -51,8 +57,8 @@ pub(crate) struct Asset {
     pub(crate) path: String,
     pub(crate) sha256: String,
     pub(crate) archive_bytes: u64,
-    pub(crate) server_bytes: u64,
-    pub(crate) harness_bytes: u64,
+    pub(crate) executable_bytes: u64,
+    pub(crate) executable_sha256: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +66,29 @@ struct CompleteRecord {
     release_id: String,
     version: String,
     files: BTreeMap<String, u64>,
+}
+
+/// Which of the two known records a runtime folder holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Layout {
+    /// The pinned single executable.
+    Current,
+    /// 1.4.1: `agy_acp_server.par`, started with its harness beside it.
+    Legacy { harness: PathBuf },
+}
+
+impl CompleteRecord {
+    /// The file a command names in this folder, when the record is one of the two known ones.
+    fn command_name(&self) -> Option<&'static str> {
+        let names: BTreeSet<&str> = self.files.keys().map(String::as_str).collect();
+        let current = BTreeSet::from([EXECUTABLE]);
+        let legacy = BTreeSet::from([LEGACY_SERVER, LEGACY_HARNESS]);
+        match (self.release_id.as_str(), self.version.as_str()) {
+            (RELEASE_ID, VERSION) if names == current => Some(EXECUTABLE),
+            (LEGACY_VERSION, LEGACY_VERSION) if names == legacy => Some(LEGACY_SERVER),
+            _ => None,
+        }
+    }
 }
 
 /// Optional test-only overrides (debug builds only via `NUNCHIRO_ANTIGRAVITY_RUNTIME_TEST` or unit tests).
@@ -88,11 +117,12 @@ pub(crate) trait Hooks: Send + Sync {
 fn pinned_asset() -> Option<Asset> {
     Some(Asset {
         origin: ORIGIN.into(),
-        path: "agy-acp-server-1.4.1-darwin-arm64.zip".into(),
-        sha256: "f9bdd68291ae78c38d2141e63bc86b84e6cc7b9f60f71652c68435a7943deb17".into(),
-        archive_bytes: 112_737_434,
-        server_bytes: 280_996_576,
-        harness_bytes: 120_246_928,
+        path: "1.5.28-5974023193100288/darwin-arm/cli_mac_arm64.tar.gz".into(),
+        sha256: "ea9343acb68580aa320251fc4d9573fcea11d88871b7f0fb55e42037650941ca".into(),
+        archive_bytes: 93_174_706,
+        executable_bytes: 269_566_160,
+        executable_sha256: "c3d7830aea80434d3be632b5a8a11e47bb3f765856c2aa010bc4f9f775eebac2"
+            .into(),
     })
 }
 
@@ -100,11 +130,12 @@ fn pinned_asset() -> Option<Asset> {
 fn pinned_asset() -> Option<Asset> {
     Some(Asset {
         origin: ORIGIN.into(),
-        path: "agy-acp-server-1.4.1-darwin-x86_64.zip".into(),
-        sha256: "27e31f096874704f14167b07ef9e84cc77134615ee41d024f7b1c957add85307".into(),
-        archive_bytes: 118_349_036,
-        server_bytes: 285_186_624,
-        harness_bytes: 124_910_048,
+        path: "1.5.28-5974023193100288/darwin-x64/cli_mac_x64.tar.gz".into(),
+        sha256: "ef2d68f91b503eef46546019098a23e657caf8156b714ae30d49d30b055a9271".into(),
+        archive_bytes: 99_916_397,
+        executable_bytes: 282_626_704,
+        executable_sha256: "e33aad2c7e6f1894f8cbddd3966990f06aa8a4882ac1ffa4d42908de62f8de95"
+            .into(),
     })
 }
 
@@ -156,17 +187,41 @@ pub(crate) fn runtime_root(home: &Path) -> PathBuf {
         .join("runtime")
 }
 
-/// The installed managed runtime's `.par` path and version when the pinned release is valid on disk.
+/// The active runtime: the `antigravity` entry's command and its record's version, when that command is a valid
+/// runtime folder's own command. `agents.toml` is the one pointer; nothing else marks a folder active.
 pub(crate) fn installed_info(home: &Path) -> Option<(String, String)> {
-    installed_info_for(home, current_asset().as_ref())
+    let entry = config::load(home)
+        .ok()?
+        .into_iter()
+        .find(|e| e.name == antigravity::NAME)?;
+    let (root, rel) = strip_runtime_root(home, &entry.command)?;
+    let record = recorded_command(&root, &rel).ok()?;
+    Some((entry.command, record.version))
 }
 
-fn installed_info_for(home: &Path, asset: Option<&Asset>) -> Option<(String, String)> {
-    let asset = asset?;
-    let canon = fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
-    let dir = runtime_root(&canon).join(&asset.sha256);
-    let record = validate_dir(&dir, Some(asset)).ok()?;
-    Some((dir.join(SERVER_NAME).display().to_string(), record.version))
+/// The layout of `command` when its real file is the command of a folder with a known install record.
+pub(crate) fn layout(command: &Path) -> Option<Layout> {
+    let real = fs::canonicalize(command).ok()?;
+    let dir = real.parent()?;
+    let record = validate_dir(dir, None).ok()?;
+    match record.command_name()? {
+        name if real.file_name()? != name => None,
+        EXECUTABLE => Some(Layout::Current),
+        _ => Some(Layout::Legacy {
+            harness: dir.join(LEGACY_HARNESS),
+        }),
+    }
+}
+
+/// The arguments the runtime starts with: its ACP server, keeping all its files under `gemini_dir`.
+pub(crate) fn acp_args(gemini_dir: &Path) -> Vec<String> {
+    vec![
+        "acp".into(),
+        "--gemini-dir".into(),
+        gemini_dir.display().to_string(),
+        "--app-data-dir".into(),
+        "antigravity-acp".into(),
+    ]
 }
 
 fn is_hex64(s: &str) -> bool {
@@ -199,32 +254,58 @@ pub(crate) fn is_in_runtime(home: &Path, command: &str) -> bool {
     strip_runtime_root(home, command).is_some()
 }
 
+/// Returns the recorded version when `command` (or its resolved `path`) is a managed Antigravity runtime, without
+/// executing the binary (`Some(None)` if under runtime root but invalid; `None` for any other command).
+pub(crate) fn row_version(home: &Path, command: &str, path: &Path) -> Option<Option<String>> {
+    if let Some((root, rel)) = strip_runtime_root(home, command) {
+        return Some(recorded_command(&root, &rel).ok().map(|r| r.version));
+    }
+    if let Ok(real) = fs::canonicalize(path)
+        && let Some(dir) = real.parent()
+        && let Ok(rec) = validate_dir(dir, None)
+        && rec
+            .command_name()
+            .is_some_and(|n| real.file_name() == Some(n.as_ref()))
+    {
+        return Some(Some(rec.version));
+    }
+    None
+}
+
 /// Before every run of a command inside `providers/antigravity/runtime/`: verifies the exact layout,
-/// `.install-complete.json`, and regular-file sizes. Any other command is untouched.
+/// `.install-complete.json` (one of the two known records), and regular-file sizes. Any other command is untouched.
 // shortcut: sizes, not a hash, are checked at each start; hash at start if this folder becomes writable by other programs.
 pub(crate) fn verify_command(home: &Path, command: &str) -> Result<(), String> {
     let Some((root, rel)) = strip_runtime_root(home, command) else {
         return Ok(());
     };
-    let refuse = || "reinstall the Antigravity runtime".to_string();
-    let parts: Vec<_> = rel.components().collect();
-    let [Component::Normal(hash), Component::Normal(bin)] = parts.as_slice() else {
-        return Err(refuse());
-    };
-    let hash_str = hash.to_str().ok_or_else(refuse)?;
-    if !is_hex64(hash_str) || *bin != SERVER_NAME {
-        return Err(refuse());
-    }
-    let root_meta = fs::symlink_metadata(&root).map_err(|_| refuse())?;
-    if !root_meta.file_type().is_dir() {
-        return Err(refuse());
-    }
-    validate_dir(&root.join(hash_str), None).map_err(|_| refuse())?;
-    Ok(())
+    recorded_command(&root, &rel)
+        .map(drop)
+        .map_err(|_| "reinstall the Antigravity runtime".to_string())
 }
 
-/// Validates a published runtime directory: real directory, valid `.install-complete.json`, exact two regular
-/// executable files matching recorded (and, if given, pinned) sizes.
+/// `rel` is `<hex64>/<name>` under the real folder `root`, the folder is valid and `name` is its record's command.
+fn recorded_command(root: &Path, rel: &Path) -> Result<CompleteRecord, String> {
+    let parts: Vec<_> = rel.components().collect();
+    let [Component::Normal(hash), Component::Normal(bin)] = parts.as_slice() else {
+        return Err("not a runtime command".into());
+    };
+    let hash = hash
+        .to_str()
+        .filter(|h| is_hex64(h))
+        .ok_or("not a runtime folder")?;
+    if !fs::symlink_metadata(root).is_ok_and(|m| m.file_type().is_dir()) {
+        return Err("runtime root is not a folder".into());
+    }
+    let record = validate_dir(&root.join(hash), None)?;
+    if record.command_name() != bin.to_str() {
+        return Err("not the runtime's command".into());
+    }
+    Ok(record)
+}
+
+/// Validates a published runtime directory: real directory, one of the two known `.install-complete.json` records,
+/// its regular executable files at their recorded sizes (and, with `asset`, the current pin at the pinned size).
 fn validate_dir(dir: &Path, asset: Option<&Asset>) -> Result<CompleteRecord, String> {
     let dir_meta = fs::symlink_metadata(dir).map_err(|_| "missing runtime directory")?;
     if !dir_meta.file_type().is_dir() {
@@ -238,14 +319,12 @@ fn validate_dir(dir: &Path, asset: Option<&Asset>) -> Result<CompleteRecord, Str
     let bytes = fs::read(&rec_path).map_err(|_| "unreadable install record")?;
     let record: CompleteRecord =
         serde_json::from_slice(&bytes).map_err(|_| "corrupt install record")?;
-    let expected_names: BTreeSet<&str> = [SERVER_NAME, HARNESS_NAME].into_iter().collect();
-    let got_names: BTreeSet<&str> = record.files.keys().map(String::as_str).collect();
-    if record.release_id != RELEASE_ID || record.version != VERSION || got_names != expected_names {
+    if record.command_name().is_none() {
         return Err("install record mismatch".into());
     }
     if let Some(asset) = asset
-        && (record.files.get(SERVER_NAME) != Some(&asset.server_bytes)
-            || record.files.get(HARNESS_NAME) != Some(&asset.harness_bytes))
+        && (record.version != VERSION
+            || record.files.get(EXECUTABLE) != Some(&asset.executable_bytes))
     {
         return Err("install record sizes mismatch".into());
     }
@@ -261,8 +340,16 @@ fn validate_dir(dir: &Path, asset: Option<&Asset>) -> Result<CompleteRecord, Str
     Ok(record)
 }
 
+/// At core start, before any run is live: the staging a stopped install left, every runtime folder the entry
+/// does not name, and any leftover per-seat profile folders under `<home>/antigravity-seats/`.
+pub(crate) fn sweep_at_start(home: &Path) {
+    sweep_staging(home);
+    sweep_unused(home);
+    antigravity::sweep_seat_profiles(home);
+}
+
 /// Sweeps stale `.install-*` staging directories inside `providers/antigravity/runtime/` without following symlinks.
-pub(crate) fn sweep_staging(home: &Path) {
+fn sweep_staging(home: &Path) {
     let root = runtime_root(home);
     let Ok(meta) = fs::symlink_metadata(&root) else {
         return;
@@ -286,6 +373,67 @@ pub(crate) fn sweep_staging(home: &Path) {
             let _ = fs::remove_dir_all(&path);
         } else {
             let _ = fs::remove_file(&path);
+        }
+    }
+}
+
+/// The real commands of runs that are live now (a session, a check, a sign-in), one item per run.
+static IN_USE: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Held for as long as one run of `command` lives: `sweep_unused` keeps the folder it is in.
+pub(crate) struct InUse(Option<PathBuf>);
+impl Drop for InUse {
+    fn drop(&mut self) {
+        let Some(path) = self.0.take() else { return };
+        if let Ok(mut all) = IN_USE.lock()
+            && let Some(i) = all.iter().position(|p| *p == path)
+        {
+            all.swap_remove(i);
+        }
+    }
+}
+
+/// Marks a run of `command` live; a command that does not resolve marks nothing (nothing of it can be swept).
+pub(crate) fn in_use(command: &Path) -> InUse {
+    let real = fs::canonicalize(command).ok();
+    if let (Some(path), Ok(mut all)) = (&real, IN_USE.lock()) {
+        all.push(path.clone());
+        return InUse(real);
+    }
+    InUse(None)
+}
+
+/// Removes each `runtime/<hex64>` folder that no `agents.toml` entry references and that holds no live run's command.
+/// Fails closed when `agents.toml` cannot be loaded. Runs after an activation and at core start. A link is never
+/// followed nor removed. `agents.toml` cannot change and no run can be marked live while it runs, so what it read
+/// stays true until each removal.
+fn sweep_unused(home: &Path) {
+    let Ok(root) = fs::canonicalize(runtime_root(home)) else {
+        return;
+    };
+    let (Ok(_write), Ok(live)) = (add::WRITE.lock(), IN_USE.lock()) else {
+        return;
+    };
+    let Ok(all) = config::load(home) else {
+        return;
+    };
+    let active: BTreeSet<std::ffi::OsString> = all
+        .iter()
+        .filter_map(|e| strip_runtime_root(home, &e.command))
+        .filter_map(|(_, rel)| rel.components().next().map(|c| c.as_os_str().to_owned()))
+        .collect();
+    let Ok(entries) = fs::read_dir(&root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let path = root.join(&name);
+        let unused = name.to_str().is_some_and(is_hex64)
+            && !active.contains(name.as_os_str())
+            && !live.iter().any(|p| p.starts_with(&path))
+            && fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_dir());
+        if unused && let Err(e) = fs::remove_dir_all(&path) {
+            eprintln!("antigravity runtime cleanup: {e}");
         }
     }
 }
@@ -322,8 +470,7 @@ fn free_bytes(path: &Path) -> Result<u64, String> {
 fn required_free_bytes(asset: &Asset) -> u64 {
     asset
         .archive_bytes
-        .saturating_add(asset.server_bytes)
-        .saturating_add(asset.harness_bytes)
+        .saturating_add(asset.executable_bytes)
         .saturating_add(EXTRA_FREE_BYTES)
 }
 
@@ -405,8 +552,16 @@ pub(crate) fn install_with(
     }
     let _staging = Staging(staging_dir.clone());
     let started = Instant::now();
-    let zip_path = staging_dir.join("download.zip");
-    match download(home, &client, &asset, &zip_path, started, timeout, hooks) {
+    let archive_path = staging_dir.join("download.tar.gz");
+    match download(
+        home,
+        &client,
+        &asset,
+        &archive_path,
+        started,
+        timeout,
+        hooks,
+    ) {
         Outcome::Installed => {}
         other => return other,
     }
@@ -415,21 +570,16 @@ pub(crate) fn install_with(
         Some(asset.archive_bytes),
         "Verifying download",
     );
-    match verify_archive(&zip_path, &asset, hooks) {
-        Outcome::Installed => {}
-        other => return other,
-    }
+    // One handle from here on: the bytes listed and extracted are the bytes whose size and hash were checked.
+    let archive = match open_verified(&archive_path, &asset, hooks) {
+        Ok(file) => file,
+        Err(other) => return other,
+    };
+    let _ = fs::remove_file(&archive_path);
     hooks.progress(None, None, "Extracting runtime");
     let extract_dir = staging_dir.join("runtime");
-    match extract(
-        home,
-        &zip_path,
-        &extract_dir,
-        &asset,
-        started,
-        timeout,
-        hooks,
-    ) {
+    let deadline = (started, timeout);
+    match extract(home, &archive, &extract_dir, &asset, deadline, hooks) {
         Outcome::Installed => {}
         other => return other,
     }
@@ -452,12 +602,13 @@ fn download(
     home: &Path,
     client: &crate::themes_online::Client,
     asset: &Asset,
-    zip_path: &Path,
+    archive_path: &Path,
     started: Instant,
     timeout: Duration,
     hooks: &dyn Hooks,
 ) -> Outcome {
-    let Ok(mut child) = client.spawn_download(&asset.path, asset.archive_bytes, zip_path) else {
+    let Ok(mut child) = client.spawn_download(&asset.path, asset.archive_bytes, archive_path)
+    else {
         return Outcome::Failed("could not run curl".into());
     };
     let mut stderr = child.stderr.take().expect("piped stderr");
@@ -477,7 +628,7 @@ fn download(
     );
     let outcome = watch_download(
         &mut child,
-        zip_path,
+        archive_path,
         asset.archive_bytes,
         started,
         timeout,
@@ -499,7 +650,7 @@ fn kill_and_reap(child: &mut Child, hooks: &dyn Hooks) {
 
 fn watch_download(
     child: &mut Child,
-    zip_path: &Path,
+    archive_path: &Path,
     expected: u64,
     started: Instant,
     timeout: Duration,
@@ -507,7 +658,9 @@ fn watch_download(
     erx: &mpsc::Receiver<String>,
 ) -> Outcome {
     loop {
-        let done = fs::symlink_metadata(zip_path).map(|m| m.len()).unwrap_or(0);
+        let done = fs::symlink_metadata(archive_path)
+            .map(|m| m.len())
+            .unwrap_or(0);
         if done > expected {
             kill_and_reap(child, hooks);
             return Outcome::Failed(
@@ -553,93 +706,96 @@ fn watch_download(
     }
 }
 
-fn verify_archive(zip_path: &Path, asset: &Asset, hooks: &dyn Hooks) -> Outcome {
-    let Ok(meta) = fs::symlink_metadata(zip_path) else {
-        return Outcome::Failed("downloaded Antigravity archive is missing".into());
-    };
-    if !meta.file_type().is_file() || meta.len() != asset.archive_bytes {
-        return Outcome::Failed("the Antigravity runtime archive size did not match".into());
-    }
-    let Ok(mut file) = File::open(zip_path) else {
-        return Outcome::Failed("could not read downloaded Antigravity archive".into());
-    };
+/// Hex SHA-256 of all `file` holds, read from its start through this handle.
+fn sha256_of(file: &mut File, hooks: &dyn Hooks) -> Result<String, Outcome> {
+    let unreadable = || Outcome::Failed("could not read the Antigravity runtime download".into());
+    file.rewind().map_err(|_| unreadable())?;
     let mut hasher = Sha256::new();
-    let mut buf = [0u8; 64 * 1024];
+    let mut buf = vec![0u8; 64 * 1024];
     loop {
         if hooks.cancelled() {
-            return Outcome::Cancelled;
+            return Err(Outcome::Cancelled);
         }
         match file.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => hasher.update(&buf[..n]),
-            Err(_) => {
-                return Outcome::Failed("could not hash downloaded Antigravity archive".into());
-            }
+            Err(_) => return Err(unreadable()),
         }
     }
-    let digest: String = hasher
+    Ok(hasher
         .finalize()
         .iter()
         .map(|b| format!("{b:02x}"))
-        .collect();
-    if digest != asset.sha256 {
-        return Outcome::Failed("the Antigravity runtime archive checksum did not match".into());
-    }
-    Outcome::Installed
+        .collect())
 }
 
-// shortcut: the system unzip reads an archive whose bytes are already pinned; move to a zip reader in-process if another platform is added.
-fn extract(
+/// Opens the download without following a link, then checks its size and SHA-256 through that one handle.
+fn open_verified(path: &Path, asset: &Asset, hooks: &dyn Hooks) -> Result<File, Outcome> {
+    let failed = |m: &str| Outcome::Failed(m.into());
+    let mut file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .map_err(|_| failed("could not read the downloaded Antigravity archive"))?;
+    if !file
+        .metadata()
+        .is_ok_and(|m| m.is_file() && m.len() == asset.archive_bytes)
+    {
+        return Err(failed("the Antigravity runtime archive size did not match"));
+    }
+    if sha256_of(&mut file, hooks)? != asset.sha256 {
+        return Err(failed(
+            "the Antigravity runtime archive checksum did not match",
+        ));
+    }
+    Ok(file)
+}
+
+/// One run of `/usr/bin/tar` that reads the verified archive on its stdin. Its stdout when it exits 0 (more than
+/// `LIST_MAX` bytes is an error); a cancel or `cap` ends its group.
+fn tar(
     home: &Path,
-    zip_path: &Path,
-    extract_dir: &Path,
-    asset: &Asset,
-    started: Instant,
-    timeout: Duration,
+    archive: &File,
+    args: &[&std::ffi::OsStr],
+    cap: Duration,
     hooks: &dyn Hooks,
-) -> Outcome {
-    if let Err(e) = check_zip_members(zip_path) {
-        return Outcome::Failed(e);
-    }
-    if let Err(e) = store::private_dir(extract_dir) {
-        return Outcome::Failed(e);
-    }
-    let cap = UNZIP_EXTRACT_CAP.min(timeout.saturating_sub(started.elapsed()));
-    let mut cmd = crate::process::command(UNZIP);
-    cmd.args(["-j", "-n", "-q"])
-        .arg(zip_path)
-        .args([SERVER_NAME, HARNESS_NAME])
-        .arg("-d")
-        .arg(extract_dir)
+) -> Result<Vec<u8>, Outcome> {
+    let failed = || Outcome::Failed("could not read the Antigravity runtime archive".into());
+    let mut input = archive.try_clone().map_err(|_| failed())?;
+    input.rewind().map_err(|_| failed())?;
+    let mut cmd = crate::process::command(TAR);
+    cmd.args(args)
         .env_clear()
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdin(Stdio::from(input))
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .process_group(0);
-    let Ok(mut child) = cmd.spawn() else {
-        return Outcome::Failed("could not run unzip".into());
-    };
+    let mut child = cmd.spawn().map_err(|_| failed())?;
+    let mut stdout = child.stdout.take().expect("piped stdout");
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = (&mut stdout).take(LIST_MAX + 1).read_to_end(&mut buf);
+        let _ = std::io::copy(&mut stdout, &mut std::io::sink()); // never let tar block on a full pipe
+        let _ = tx.send(buf);
+    });
     let group = child.id() as i32;
     let record = signin::record(home, group);
     hooks.set_group(Some(group));
-    let extract_started = Instant::now();
-    let extracted = loop {
+    let began = Instant::now();
+    let ended = loop {
         if hooks.cancelled() {
             kill_and_reap(&mut child, hooks);
-            break Outcome::Cancelled;
+            break Err(Outcome::Cancelled);
         }
-        if extract_started.elapsed() >= cap {
+        if began.elapsed() >= cap {
             kill_and_reap(&mut child, hooks);
-            break Outcome::TimedOut;
+            break Err(Outcome::TimedOut);
         }
         if signin::exited(&child) {
             hooks.set_group(None);
             let ok = child.wait().ok().is_some_and(|s| s.success());
-            break if ok {
-                Outcome::Installed
-            } else {
-                Outcome::Failed("could not extract the Antigravity runtime archive".into())
-            };
+            break if ok { Ok(()) } else { Err(failed()) };
         }
         thread::sleep(POLL);
     };
@@ -647,95 +803,126 @@ fn extract(
     if let Some(rec) = record {
         rec.remove();
     }
-    if extracted != Outcome::Installed {
-        return extracted;
+    ended?;
+    let out = rx
+        .recv_timeout(Duration::from_secs(2))
+        .map_err(|_| failed())?;
+    if out.len() as u64 > LIST_MAX {
+        return Err(failed());
     }
-    if let Err(e) = check_extracted_files(extract_dir, asset) {
+    Ok(out)
+}
+
+/// bsdtar's verbose listing names exactly one member: a regular file `antigravity` of `size` bytes. A link (`l`, `h`),
+/// a folder, a path with `/` or `..`, a name with a space, or a second line is refused.
+fn one_member(listing: &str, size: u64) -> Result<(), String> {
+    let unexpected = || "the Antigravity runtime archive has unexpected contents".to_string();
+    let mut lines = listing.lines().filter(|l| !l.is_empty());
+    let (Some(line), None) = (lines.next(), lines.next()) else {
+        return Err(unexpected());
+    };
+    // mode, links, owner, group, size, month, day, time or year, name
+    let fields: Vec<&str> = line.split_whitespace().collect();
+    match fields.as_slice() {
+        [mode, _, _, _, bytes, _, _, _, name]
+            if mode.starts_with('-')
+                && *name == EXECUTABLE
+                && line.ends_with(&format!(" {EXECUTABLE}"))
+                && bytes.parse::<u64>() == Ok(size) =>
+        {
+            Ok(())
+        }
+        _ => Err(unexpected()),
+    }
+}
+
+// shortcut: the system tar reads an archive whose bytes are already pinned; move to an in-process reader if another platform is added.
+/// Lists the verified archive, needs exactly its one member, extracts only that member into the empty `extract_dir`,
+/// then checks the file it left: the one regular file of the pinned size and SHA-256.
+fn extract(
+    home: &Path,
+    archive: &File,
+    extract_dir: &Path,
+    asset: &Asset,
+    (started, timeout): (Instant, Duration),
+    hooks: &dyn Hooks,
+) -> Outcome {
+    let left = || timeout.saturating_sub(started.elapsed());
+    let os = std::ffi::OsStr::new;
+    let listing = match tar(
+        home,
+        archive,
+        &[os("-tvzf"), os("-")],
+        TAR_LIST_CAP.min(left()),
+        hooks,
+    ) {
+        Ok(out) => String::from_utf8(out).unwrap_or_default(),
+        Err(outcome) => return outcome,
+    };
+    if let Err(e) = one_member(&listing, asset.executable_bytes) {
         return Outcome::Failed(e);
     }
-    let _ = fs::remove_file(zip_path);
+    if let Err(e) = store::private_dir(extract_dir) {
+        return Outcome::Failed(e);
+    }
+    let args = [
+        os("-xzf"),
+        os("-"),
+        os("-C"),
+        extract_dir.as_os_str(),
+        os("-k"),
+        os("--no-same-owner"),
+        os("--no-same-permissions"),
+        os("--no-xattrs"),
+        os("--no-acls"),
+        os("--no-fflags"),
+        os(EXECUTABLE),
+    ];
+    if let Err(outcome) = tar(home, archive, &args, TAR_EXTRACT_CAP.min(left()), hooks) {
+        return outcome;
+    }
+    check_extracted(extract_dir, asset, hooks)
+}
+
+/// The extracted folder holds only the executable: a regular file (never followed) of the pinned size and SHA-256.
+fn check_extracted(dir: &Path, asset: &Asset, hooks: &dyn Hooks) -> Outcome {
+    let unexpected = || Outcome::Failed("the extracted Antigravity runtime did not match".into());
+    let names: Vec<_> = match fs::read_dir(dir) {
+        Ok(entries) => entries.flatten().map(|e| e.file_name()).collect(),
+        Err(_) => return unexpected(),
+    };
+    if names != [EXECUTABLE] {
+        return unexpected();
+    }
+    let Ok(mut file) = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(dir.join(EXECUTABLE))
+    else {
+        return unexpected();
+    };
+    if !file
+        .metadata()
+        .is_ok_and(|m| m.is_file() && m.len() == asset.executable_bytes)
+    {
+        return unexpected();
+    }
+    match sha256_of(&mut file, hooks) {
+        Ok(digest) if digest == asset.executable_sha256 => {}
+        Ok(_) => return unexpected(),
+        Err(outcome) => return outcome,
+    }
+    if file
+        .set_permissions(fs::Permissions::from_mode(0o755))
+        .is_err()
+    {
+        return Outcome::Failed("could not mark the Antigravity runtime executable".into());
+    }
     Outcome::Installed
 }
 
-fn check_zip_members(zip_path: &Path) -> Result<(), String> {
-    let mut cmd = crate::process::command(UNZIP);
-    cmd.arg("-Z1")
-        .arg(zip_path)
-        .env_clear()
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let mut child = cmd
-        .spawn()
-        .map_err(|_| "could not inspect the Antigravity runtime archive")?;
-    let mut stdout = child.stdout.take().expect("piped stdout");
-    let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = (&mut stdout).take(LIST_MAX + 1).read_to_end(&mut buf);
-        let _ = tx.send(buf);
-    });
-    let started = Instant::now();
-    while !signin::exited(&child) {
-        if started.elapsed() >= UNZIP_LIST_CAP {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("timed out inspecting the Antigravity runtime archive".into());
-        }
-        thread::sleep(POLL);
-    }
-    let status = child
-        .wait()
-        .map_err(|_| "could not inspect the Antigravity runtime archive")?;
-    let bytes = rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
-    if !status.success() || bytes.len() as u64 > LIST_MAX {
-        return Err("the Antigravity runtime archive has unexpected contents".into());
-    }
-    let text = String::from_utf8(bytes)
-        .map_err(|_| "the Antigravity runtime archive has unexpected contents")?;
-    let lines: Vec<&str> = text.split('\n').filter(|l| !l.is_empty()).collect();
-    let set: BTreeSet<&str> = lines.iter().copied().collect();
-    let expected: BTreeSet<&str> = [SERVER_NAME, HARNESS_NAME].into_iter().collect();
-    if lines.len() != 2 || set != expected {
-        return Err("the Antigravity runtime archive has unexpected contents".into());
-    }
-    Ok(())
-}
-
-fn check_extracted_files(dir: &Path, asset: &Asset) -> Result<(), String> {
-    let expected = BTreeMap::from([
-        (SERVER_NAME, asset.server_bytes),
-        (HARNESS_NAME, asset.harness_bytes),
-    ]);
-    let mut seen = BTreeSet::new();
-    for entry in fs::read_dir(dir).map_err(|_| "could not read extracted runtime folder")? {
-        let entry = entry.map_err(|_| "could not read extracted runtime folder")?;
-        let name = entry.file_name();
-        let name = name
-            .to_str()
-            .ok_or("the Antigravity runtime archive has unexpected contents")?;
-        let Some(&want_size) = expected.get(name) else {
-            return Err("the Antigravity runtime archive has unexpected contents".into());
-        };
-        let path = entry.path();
-        let meta = fs::symlink_metadata(&path)
-            .map_err(|_| "the Antigravity runtime archive has unexpected contents")?;
-        if !meta.file_type().is_file() || meta.len() != want_size {
-            return Err("the extracted Antigravity runtime files did not match".into());
-        }
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
-            .map_err(|_| "could not mark the Antigravity runtime executable")?;
-        seen.insert(name.to_string());
-    }
-    if seen.len() != expected.len() {
-        return Err("the extracted Antigravity runtime files did not match".into());
-    }
-    Ok(())
-}
-
 fn verify_runtime(home: &Path, dir: &Path, cap: Duration, hooks: &dyn Hooks) -> Outcome {
-    let server = dir.join(SERVER_NAME);
-    let harness = dir.join(HARNESS_NAME);
+    let server = dir.join(EXECUTABLE);
     let Ok(folder) = probe::folder(home) else {
         return Outcome::Failed("could not create verification folder".into());
     };
@@ -743,13 +930,13 @@ fn verify_runtime(home: &Path, dir: &Path, cap: Duration, hooks: &dyn Hooks) -> 
     if let Err(e) = store::private_dir(&gem) {
         return Outcome::Failed(e);
     }
-    let Ok(env) = antigravity::runtime_env(&harness, &gem, None) else {
+    let Ok(env) = antigravity::runtime_env(&Layout::Current, &gem, None) else {
         return Outcome::Failed("could not build runtime environment".into());
     };
     let entry = Entry {
         name: antigravity::NAME.into(),
         command: server.display().to_string(),
-        args: vec![],
+        args: acp_args(&gem),
         env: vec![],
         display: None,
     };
@@ -849,10 +1036,7 @@ fn publish_and_activate(
     let record = CompleteRecord {
         release_id: RELEASE_ID.into(),
         version: VERSION.into(),
-        files: BTreeMap::from([
-            (SERVER_NAME.into(), asset.server_bytes),
-            (HARNESS_NAME.into(), asset.harness_bytes),
-        ]),
+        files: BTreeMap::from([(EXECUTABLE.into(), asset.executable_bytes)]),
     };
     let bytes = serde_json::to_vec_pretty(&record).map_err(|e| e.to_string())?;
     let rec_path = extract_dir.join(COMPLETE_FILE);
@@ -877,14 +1061,17 @@ fn publish_and_activate(
             .find(|e| e.name == antigravity::NAME)
             .and_then(|e| e.display)
     });
+    let canon = fs::canonicalize(home).map_err(|e| e.to_string())?;
     let entry = Entry {
         name: antigravity::NAME.into(),
-        command: target.join(SERVER_NAME).display().to_string(),
-        args: vec![],
+        command: target.join(EXECUTABLE).display().to_string(),
+        args: acp_args(&antigravity::profile(&canon)?),
         env: vec![],
         display,
     };
+    // The one atomic flip: `agents.toml` now names the new folder. The folder it named before goes next.
     add::add(home, entry)?;
+    sweep_unused(home);
     Ok(())
 }
 

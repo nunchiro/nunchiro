@@ -34,6 +34,7 @@ fn sbpl_generation_allows_expected_paths_and_rejects_traversal_or_injection() {
         read_only: false,
         codex_home: None,
         shared_codex_home: None,
+        antigravity_seat_dir: None,
     };
     let policy = daily_lock_policy(&spec).unwrap();
     assert!(policy.contains("(deny file-write*)"), "{policy}");

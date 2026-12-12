@@ -39,7 +39,7 @@ progress {
   border-radius: var(--r-4);
   background: var(--raised);
   box-shadow: var(--ring-check);
-  cursor: pointer;
+  cursor: default;
 }
 :where(input[type='radio']:not([class])) {
   border-radius: 50%;
@@ -110,7 +110,7 @@ button {
   color: inherit;
   background: none;
   border: 0;
-  cursor: pointer;
+  cursor: default;
 }
 button:disabled {
   cursor: default;
@@ -373,7 +373,7 @@ button:disabled {
   color: var(--muted);
 }
 .ph .grip {
-  color: var(--faint);
+  color: var(--muted);
   letter-spacing: -2px;
 }
 /* Ticket 473: a widget's own title. In a sidebar the head (.sbh) names the widget already, so it is not said twice. */
@@ -490,7 +490,7 @@ button:disabled {
   margin-left: 10px;
   padding: 0 6px;
   font-size: var(--fs-11);
-  color: var(--faint);
+  color: var(--muted);
   display: flex;
   align-items: center;
 }
@@ -688,7 +688,7 @@ button:disabled {
   background-clip: padding-box;
 }
 .tabw > .x {
-  color: var(--faint);
+  color: var(--muted);
   font-size: var(--fs-11);
   padding: 0 2px;
 }
@@ -806,7 +806,7 @@ button:disabled {
 .shead .hbtn[aria-disabled='true'],
 .shead .hbtn[aria-disabled='true']:hover {
   background: var(--control-quiet-bg);
-  color: var(--faint);
+  color: var(--muted);
   cursor: not-allowed;
 }
 /* needs 130: the session's +a −b before Diff, as plain numbers in their colours (no box). */
@@ -838,7 +838,7 @@ button:disabled {
   width: 24px;
   padding: 0;
 }
-.shead .qlevel-btn[data-level='muted'] {
+.shead .qlevel-btn[data-level='muted'] > svg {
   color: var(--faint);
 }
 /* Ticket 1041: the header's other chips (Lead tag, team chip, PR state button) are told apart by tint, no outline. */

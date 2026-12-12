@@ -281,7 +281,7 @@
 }
 .blcol {
   flex: none;
-  font-size: calc(var(--fs-10) + 0.5px);
+  font-size: var(--fs-11);
   color: var(--muted);
 }
 .bslug {

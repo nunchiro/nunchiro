@@ -99,7 +99,7 @@ test('system mode follows the OS between the light and dark picks', async ({ app
   await openWindow(app);
   expect(await token(app, '--bg')).toBe('#fafaf9'); // Nunchiro Light paints book-tokens.css (--stone-25)
   await app.emulateMedia({ colorScheme: 'dark' });
-  await expect.poll(() => token(app, '--bg')).toBe('#1b1e21'); // Nunchiro Dark's panel (book-tokens.css --graphite-900)
+  await expect.poll(() => token(app, '--bg')).toBe('#16181c'); // Nunchiro Dark's panel (book-tokens.css --graphite-900)
   await expect(app.locator('html')).toHaveAttribute('data-theme', 'dark');
   // Choosing while the dark appearance shows sets the dark pick; the light pick stays.
   await openTheme(app);

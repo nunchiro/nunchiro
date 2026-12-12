@@ -299,6 +299,7 @@ body:has(#vL:checked) .th[data-th="nd"], body:has(#vL:checked) .th[data-th="cm"]
 .mk-bad { color: var(--light-bad); }
 .mk-run { color: var(--light-run); }
 .mk-done { color: var(--light-done); }
+.mk-idle { color: var(--muted); }
 .tool-pill { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border-radius: var(--r-menu-row); background: var(--raised); box-shadow: 0 0 0 1px var(--line); font-size: var(--fs-meta); color: var(--text); }
 .tool-pill svg { width: 16px; height: 16px; flex: none; }
 .tool-pill.st-pill svg { width: 14px; height: 14px; }
@@ -771,7 +772,7 @@ body.still *, body.still *::before, body.still *::after { animation-play-state: 
 <!-- ================= ICONS ================= -->
 <section class="sec" id="icons">
   <div class="sh"><span class="eyebrow">Foundations</span><h2>Icons, tool symbols and static status marks</h2>
-  <p class="rule">GitHub Octicons on a 16 grid in currentColor (12 inside a text line). Custom icons share the 16 grid, stroke 1.5 and round caps: four tool symbols identify Commands, Skills, Plugins and MCP servers; four static 14 px status marks carry row state across TreeView and Lineage with zero animation.</p></div>
+  <p class="rule">GitHub Octicons on a 16 grid in currentColor (12 inside a text line). Custom icons share the 16 grid, stroke 1.5 and round caps: four tool symbols identify Commands, Skills, Plugins and MCP servers; five static 14 px status marks carry row state across TreeView and Lineage with zero animation.</p></div>
   <div class="spec" data-tpl="t-icons"></div>
   <div class="vals"><table>
     <thead><tr><th>Symbol</th><th>Shape · grid · stroke</th><th>Role</th><th>Rule</th></tr></thead>
@@ -783,7 +784,8 @@ body.still *, body.still *::before, body.still *::after { animation-play-state: 
     <tr><td>Needs you</td><td class="v">Shield Check · 14 px (16 grid) · stroke 1.5</td><td class="v">--light-you</td><td class="m">static mark in TreeView and Lineage right column; paired with --you-text time</td></tr>
     <tr><td>Failed</td><td class="v">Circle Cross · 14 px (16 grid) · stroke 1.5</td><td class="v">--light-bad</td><td class="m">static mark in TreeView and Lineage right column; paired with --bad-text time</td></tr>
     <tr><td>Working</td><td class="v">Forge Mallet · 14 px (16 grid) · stroke 1.45</td><td class="v">--light-run</td><td class="m">strictly static — zero animation — paired with 2.5 px left bar and 1.5 px bottom streamline</td></tr>
-    <tr><td>Recent Done</td><td class="v">Check · 14 px (16 grid) · stroke 1.7</td><td class="v">--light-done</td><td class="m">shown only while finished &lt;= 10m; older history leaves the 14 px slot empty</td></tr>
+    <tr><td>Recent Done</td><td class="v">Check · 14 px (16 grid) · stroke 1.7</td><td class="v">--light-done</td><td class="m">shown only while finished &lt;= 10m; older history switches to the Idle / Resting mark</td></tr>
+    <tr><td>Idle / Resting</td><td class="v">M04 thin crescent + zz · 14 px (16 grid) · stroke 1.4</td><td class="v">--muted</td><td class="m">static mark in TreeView and Lineage right column for resting/idle rows; zero animation</td></tr>
     </tbody></table></div>
 </section>
 
@@ -931,12 +933,12 @@ body.still *, body.still *::before, body.still *::after { animation-play-state: 
     <tr><td>Failed</td><td class="v">3.5 px --light-bad</td><td class="m">plain, no glow</td><td class="m">time in --bad-text 500 + 14 px Circle Cross (--light-bad)</td></tr>
     <tr><td>Working</td><td class="v">2.5 px --light-run</td><td class="m">static 1.5 px bottom working streamline (--light-run gradient)</td><td class="m">elapsed tabular in --muted + 14 px static Forge Mallet (--light-run, zero animation)</td></tr>
     <tr><td>Recent Done (&lt;= 10m)</td><td class="v">2 px --light-done</td><td class="m">plain, muted title</td><td class="m">time in --muted + 14 px Check (--light-done)</td></tr>
-    <tr><td>Idle / calm history (&gt; 10m)</td><td class="v">2 px --faint (60%)</td><td class="m">plain, muted title</td><td class="m">time in --muted + empty 14 px reserved slot so times stay aligned</td></tr>
+    <tr><td>Idle / Resting (&gt; 10m)</td><td class="v">2 px --faint (60%)</td><td class="m">plain, muted title</td><td class="m">time in --muted + 14 px static M04 thin crescent + zz (--muted, zero animation)</td></tr>
     <tr><td>Row</td><td class="v" colspan="3">34 high (compact 24), radius 8, padding 0 10 0 14, gap 8, provider mark 14, name 13 --text, right grid auto 14px (gap 6, tabular) · hover --tint-1 · selected --tint-2 · keyboard focus inset 2 --accent · zero animation</td></tr>
     <tr><td>Project header</td><td class="v" colspan="3">28 (compact 24), chevron 12 --muted, name 13 / 600, branch 11.5 --muted · 4-colour status bars ordered Working (--light-run / --text) → Needs you (--light-you / --you-text) → Failed (--light-bad / --bad-text) → Done (--light-done / --ok-text), bars 3 × 11 (13 when active), + button 24 on hover</td></tr>
     </tbody></table></div>
   <div class="dd">
-    <div class="do"><span class="verdict">Do</span><div class="side" style="background:var(--page)"><div class="n-row you"><svg class="pm" viewBox="0 0 16 16" aria-hidden="true"><use href="#pm-claude"/></svg><span class="n">Fix login test</span><span class="n-rt"><span class="tm">12m</span><svg class="mk-14 mk-you" viewBox="0 0 16 16" aria-hidden="true"><use href="#st-ask"/></svg></span></div><div class="n-row run"><svg class="pm" viewBox="0 0 16 16" aria-hidden="true"><use href="#pm-codex"/></svg><span class="n">Docs pass</span><span class="n-rt"><span class="tm">4:12</span><svg class="mk-14 mk-run" viewBox="0 0 16 16" aria-hidden="true"><use href="#st-work"/></svg></span></div><div class="n-row idle"><svg class="pm" viewBox="0 0 16 16" aria-hidden="true"><use href="#pm-claude"/></svg><span class="n">Explore cache</span><span class="n-rt"><span class="tm">2h</span><span class="mk-14" aria-hidden="true"></span></span></div></div><span class="why">Bar thickness carries urgency, the Working mark stays static, and the reserved 14 px slot keeps every timestamp vertically aligned.</span></div>
+    <div class="do"><span class="verdict">Do</span><div class="side" style="background:var(--page)"><div class="n-row you"><svg class="pm" viewBox="0 0 16 16" aria-hidden="true"><use href="#pm-claude"/></svg><span class="n">Fix login test</span><span class="n-rt"><span class="tm">12m</span><svg class="mk-14 mk-you" viewBox="0 0 16 16" aria-hidden="true"><use href="#st-ask"/></svg></span></div><div class="n-row run"><svg class="pm" viewBox="0 0 16 16" aria-hidden="true"><use href="#pm-codex"/></svg><span class="n">Docs pass</span><span class="n-rt"><span class="tm">4:12</span><svg class="mk-14 mk-run" viewBox="0 0 16 16" aria-hidden="true"><use href="#st-work"/></svg></span></div><div class="n-row idle"><svg class="pm" viewBox="0 0 16 16" aria-hidden="true"><use href="#pm-claude"/></svg><span class="n">Explore cache</span><span class="n-rt"><span class="tm">2h</span><svg class="mk-14 mk-idle" viewBox="0 0 16 16" aria-hidden="true"><use href="#st-idle"/></svg></span></div></div><span class="why">Bar thickness carries urgency, the Working and Idle marks stay static, and the fixed 14 px slot keeps every timestamp vertically aligned.</span></div>
     <div class="dont"><span class="verdict">Don't</span><div class="side" style="background:var(--page)"><div class="n-row" style="background:color-mix(in srgb,var(--you-glow) 30%,transparent);padding-left:10px"><span class="n">Fix login test</span><span class="n-rt" style="grid-template-columns:auto"><span>12m</span></span></div><div class="n-row" style="background:color-mix(in srgb,var(--light-run) 22%,transparent);padding-left:10px"><span class="n">Docs pass</span><span class="n-rt" style="grid-template-columns:auto"><span>4:12</span></span></div><div class="n-row" style="background:color-mix(in srgb,var(--light-bad) 25%,transparent);padding-left:10px"><span class="n">Bump deps</span><span class="n-rt" style="grid-template-columns:auto"><span>27m</span></span></div></div><span class="why">Full-row washes on every state, missing static icons, and unaligned timestamps: colour carries state alone and nothing stands out.</span></div>
   </div>
 </section>
@@ -1204,11 +1206,12 @@ pnpm test -- login</div><div class="n-menu glass" style="width:200px;margin-left
     <span class="tool-pill"><svg viewBox="0 0 16 16" style="color:var(--tool-plugin)" aria-hidden="true"><use href="#tool-plugin"/></svg>Plugin</span>
     <span class="tool-pill"><svg viewBox="0 0 16 16" style="color:var(--tool-mcp)" aria-hidden="true"><use href="#tool-mcp"/></svg>MCP</span>
   </div>
-  <div class="line"><span class="lbl">4 static status marks (14 px, zero animation):</span>
+  <div class="line"><span class="lbl">5 static status marks (14 px, zero animation):</span>
     <span class="tool-pill st-pill"><svg class="mk-you" viewBox="0 0 16 16" aria-hidden="true"><use href="#st-ask"/></svg>Needs you</span>
     <span class="tool-pill st-pill"><svg class="mk-bad" viewBox="0 0 16 16" aria-hidden="true"><use href="#st-fail"/></svg>Failed</span>
     <span class="tool-pill st-pill"><svg class="mk-run" viewBox="0 0 16 16" aria-hidden="true"><use href="#st-work"/></svg>Working</span>
     <span class="tool-pill st-pill"><svg class="mk-done" viewBox="0 0 16 16" aria-hidden="true"><use href="#st-done"/></svg>Done &lt;= 10m</span>
+    <span class="tool-pill st-pill"><svg class="mk-idle" viewBox="0 0 16 16" aria-hidden="true"><use href="#st-idle"/></svg>Idle / Resting</span>
   </div>
   <div class="line" style="font-size:13px"><svg class="i s" viewBox="0 0 16 16"><use href="#o-git-branch"/></svg><span>main</span><span class="lbl">← 12 inside a line</span></div>
 </template>
@@ -1307,13 +1310,13 @@ pnpm test -- login</div><div class="n-menu glass" style="width:200px;margin-left
     <div class="n-row done is-hover"><svg class="pm" style="color:var(--tool-skill)" viewBox="0 0 16 16" aria-hidden="true"><use href="#pm-claude"/></svg><span class="n">Tidy imports</span><span class="n-rt" title="Done <= 10m · 4m"><span class="tm">4m</span><svg class="mk-14 mk-done" viewBox="0 0 16 16" aria-hidden="true"><use href="#st-done"/></svg></span></div>
     <div class="n-proj"><svg class="i s" viewBox="0 0 16 16"><use href="#o-chevron-down"/></svg><b>kappa</b><span class="br">main</span><span class="sp"></span><span class="n-bars" aria-label="1 failed"><span class="n-bg"><i class="n-b fail tall"></i><span class="n-bn fail">1</span></span></span></div>
     <div class="n-row bad"><svg class="pm" style="color:var(--tool-cmd)" viewBox="0 0 16 16" aria-hidden="true"><use href="#pm-agy"/></svg><span class="n">Bump deps</span><span class="n-rt" title="Failed · 27m"><span class="tm">27m</span><svg class="mk-14 mk-bad" viewBox="0 0 16 16" aria-hidden="true"><use href="#st-fail"/></svg></span></div>
-    <div class="n-row idle kf"><svg class="pm" style="color:var(--tool-skill)" viewBox="0 0 16 16" aria-hidden="true"><use href="#pm-claude"/></svg><span class="n">Explore cache</span><span class="n-rt" title="Idle · 2h"><span class="tm">2h</span><span class="mk-14" aria-hidden="true"></span></span></div>
+    <div class="n-row idle kf"><svg class="pm" style="color:var(--tool-skill)" viewBox="0 0 16 16" aria-hidden="true"><use href="#pm-claude"/></svg><span class="n">Explore cache</span><span class="n-rt" title="Idle · 2h"><span class="tm">2h</span><svg class="mk-14 mk-idle" viewBox="0 0 16 16" aria-hidden="true"><use href="#st-idle"/></svg></span></div>
   </div>
   <span class="lbl">Compact (24):</span>
   <div class="side compact">
     <div class="n-row you"><svg class="pm" style="color:var(--tool-skill)" viewBox="0 0 16 16" aria-hidden="true"><use href="#pm-claude"/></svg><span class="n">Fix login test</span><span class="n-rt"><span class="tm">12m</span><svg class="mk-14 mk-you" viewBox="0 0 16 16" aria-hidden="true"><use href="#st-ask"/></svg></span></div>
     <div class="n-row run"><svg class="pm" style="color:var(--light-done)" viewBox="0 0 16 16" aria-hidden="true"><use href="#pm-codex"/></svg><span class="n">Docs pass</span><span class="n-rt"><span class="tm">4:12</span><svg class="mk-14 mk-run" viewBox="0 0 16 16" aria-hidden="true"><use href="#st-work"/></svg></span></div>
-    <div class="n-row idle"><svg class="pm" style="color:var(--tool-skill)" viewBox="0 0 16 16" aria-hidden="true"><use href="#pm-claude"/></svg><span class="n">Explore cache</span><span class="n-rt"><span class="tm">2h</span><span class="mk-14" aria-hidden="true"></span></span></div>
+    <div class="n-row idle"><svg class="pm" style="color:var(--tool-skill)" viewBox="0 0 16 16" aria-hidden="true"><use href="#pm-claude"/></svg><span class="n">Explore cache</span><span class="n-rt"><span class="tm">2h</span><svg class="mk-14 mk-idle" viewBox="0 0 16 16" aria-hidden="true"><use href="#st-idle"/></svg></span></div>
   </div>
 </template>
 
@@ -1548,6 +1551,7 @@ pnpm test -- login</div><div class="n-menu glass" style="width:200px;margin-left
   <symbol id="st-fail" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="6"/><path d="M5.7 5.7l4.6 4.6M10.3 5.7l-4.6 4.6"/></symbol>
   <symbol id="st-work" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M8.8 2.4 13.6 7.2 11 9.8 6.2 5l2.6-2.6z"/><path d="M7.6 6.4 2.8 11.2a1.2 1.2 0 0 0 1.7 1.7L9.3 8.1"/></symbol>
   <symbol id="st-done" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5 6.6 11.5 12.8 4.8"/></symbol>
+  <symbol id="st-idle" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9.6 12.2A5.2 5.2 0 0 1 6.2 3.4a5.4 5.4 0 1 0 3.4 8.8Z"/><path d="M9.2 6h2.4l-2.4 2.6h2.4"/><path d="M11.4 2.6h2.1l-2.1 2.3h2.1" stroke-width="1.25"/></symbol>
   <symbol id="pm-claude" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 2.5v11M2.5 8h11M4.1 4.1l7.8 7.8M11.9 4.1l-7.8 7.8"/></symbol>
   <symbol id="pm-codex" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8 2.3l4.9 2.85v5.7L8 13.7l-4.9-2.85v-5.7L8 2.3z"/></symbol>
   <symbol id="pm-agy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12.5 8 3l5 9.5M5.4 9.4h5.2"/></symbol>

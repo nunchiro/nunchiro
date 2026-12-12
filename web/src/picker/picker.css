@@ -179,7 +179,7 @@
   font-size: var(--fs-12);
 }
 .pk-key {
-  color: var(--faint);
+  color: var(--muted);
 }
 .pk-menu .pk-dim,
 .pk-menu .pk-dim .pk-lab {

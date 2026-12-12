@@ -12,7 +12,7 @@ The look is a blend: quiet surfaces where state is a small light, one warm signa
 - Colours only through roles: `--page --panel --raised`, `--text --muted --faint`, `--tint-1/2/3`, `--line`, `--glass-chrome --glass-float`, `--accent`, `--light-run --light-you --light-bad --light-done --light-warn`, `--you-glow`, `--you-text --bad-text --ok-text --warn-text`, `--primary --on-primary`, `--tool-cmd --tool-skill --tool-plugin --tool-mcp`. Never a hex value, never a palette primitive (`--ember-500`) in a part.
 - Sizes only from the scales: space 4 · 8 · 12 · 20 · 32; type 10 caps · 11 · 11.5 · 12 · 13 · 14.5 · 15 · 17 · 22; radius 4 · 6 · 7 · 8 · 10 · 12 · 14 · round.
 - Controls are 28 high (small 24), radius 7. Menu rows 26, radius 6. Tree rows 34 (compact 24), radius 8. Cards radius 12 (Settings cards radius 10 with `var(--ring-line)`). Composer, dialogs radius 14. Diff and code radius 10.
-- Icons: Octicons 16 (12 inside a text line). Custom icons on the same 16 grid, stroke 1.5, round caps: the 4 tool symbols — Command (`>_`, `--tool-cmd`), Skill (open playbook, `--tool-skill`), Plugin (diagonal plug, `--tool-plugin`), MCP (interlocking arc, `--tool-mcp`) — and the 4 static TreeView/Lineage status marks drawn at 14 px: Needs-you Shield Check (`--light-you`), Failed Circle Cross (`--light-bad`), Working Forge Mallet (`--light-run`, static — zero animation), and Recent Done Check (`--light-done`, `<= 10m`).
+- Icons: Octicons 16 (12 inside a text line). Custom icons on the same 16 grid, stroke 1.5, round caps: the 4 tool symbols — Command (`>_`, `--tool-cmd`), Skill (open playbook, `--tool-skill`), Plugin (diagonal plug, `--tool-plugin`), MCP (interlocking arc, `--tool-mcp`) — and the 5 static TreeView/Lineage status marks drawn at 14 px: Needs-you Shield Check (`--light-you`), Failed Circle Cross (`--light-bad`), Working Forge Mallet (`--light-run`, static — zero animation), Recent Done Check (`--light-done`, `<= 10m`), and Idle / Resting (`M04`, thin crescent + `zz`, `--muted`, zero animation).
 
 ## The seven rules
 
@@ -30,8 +30,8 @@ TreeView and Lineage share one row format across the sidebar and Session Inspect
 
 - **Left status-bar thickness hierarchy**: Needs you `3.5 px` (`--light-you` + warm left wash); Failed `3.5 px` (`--light-bad`, no glow); Working `2.5 px` (`--light-run`) paired with a `1.5 px` static bottom working streamline; Recent Done (`<= 10m`) `2 px` (`--light-done`); calm history / idle `2 px` (`--faint` at 60%).
 - **4-colour project header bars**: ordered strictly `Working → Needs you → Failed → Done` (`3 × 11 px` vertical bars, `13 px` tall when active, paired with tabular counts in `--text`, `--you-text`, `--bad-text`, `--ok-text`).
-- **Tabular right column `[time] [14px static icon slot]`**: fixed two-column grid (`auto 14px`, `gap 6px`, `tabular-nums`). The `14 px` icon slot stays reserved when empty so timestamps stay vertically aligned across rows.
-- **Static status marks (`14 px` on a 16 grid, zero animation)**: Needs-you Shield Check (`--light-you`), Failed Circle Cross (`--light-bad`), Working Forge Mallet (`--light-run`), Recent Done Check (`--light-done`, `<= 10m`).
+- **Tabular right column `[time] [14px static icon slot]`**: fixed two-column grid (`auto 14px`, `gap 6px`, `tabular-nums`). The `14 px` icon slot keeps timestamps vertically aligned across every row state.
+- **Static status marks (`14 px` on a 16 grid, zero animation)**: Needs-you Shield Check (`--light-you`), Failed Circle Cross (`--light-bad`), Working Forge Mallet (`--light-run`), Recent Done Check (`--light-done`, `<= 10m`), and Idle / Resting (`M04` thin crescent + `zz`, `--muted`, zero animation).
 
 ## Session Inspector (v0.5)
 

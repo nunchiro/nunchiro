@@ -386,7 +386,7 @@ test('theme_cards_show_their_own_colours: each gallery card paints its own theme
   const seen = await Promise.all(names.map(look));
   expect(new Set(seen).size, seen.join('\n')).toBe(names.length);
   for (const [i, name] of names.entries()) {
-    const c = name.startsWith('Nunchiro') ? (name.endsWith('Dark') ? '#1b1e21' : '#fafaf9') : parseGhostty(THEMES[name]).background;
+    const c = name.startsWith('Nunchiro') ? (name.endsWith('Dark') ? '#16181c' : '#fafaf9') : parseGhostty(THEMES[name]).background;
     expect(seen[i].split(' / ')[0], name).toBe(await probe(app, c));
   }
 });

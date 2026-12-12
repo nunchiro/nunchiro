@@ -339,7 +339,7 @@
   font-size: var(--fs-12);
 }
 .psplit-ver-sep {
-  color: var(--faint);
+  color: var(--muted);
 }
 .psplit-upd {
   flex-wrap: wrap;

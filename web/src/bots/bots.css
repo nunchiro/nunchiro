@@ -502,7 +502,7 @@
   background: none;
   color: var(--text);
   font: inherit;
-  font-size: calc(var(--fs-18) + 2px);
+  font-size: var(--fs-h1);
   font-weight: 600;
   letter-spacing: -0.01em;
   caret-color: var(--run);
@@ -510,7 +510,7 @@
 }
 .nb-name::placeholder,
 .nb-job::placeholder {
-  color: var(--faint);
+  color: var(--muted);
 }
 .nb-hint {
   font-size: var(--fs-11);

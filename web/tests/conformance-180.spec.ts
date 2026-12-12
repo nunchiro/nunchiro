@@ -42,7 +42,7 @@ async function patchSnapshots(app: Page) {
 
 const bg = (app: Page, sel: string) => app.locator(sel).first().evaluate((e) => getComputedStyle(e).backgroundColor);
 // The design book's page and panel (book-tokens.css), replacing #f6f6f4 / #ffffff and #0d1117 / #151b23.
-const RGB = { '#f1f2f0': 'rgb(241, 242, 240)', '#fafaf9': 'rgb(250, 250, 249)', '#15171a': 'rgb(21, 23, 26)', '#1b1e21': 'rgb(27, 30, 33)' };
+const RGB = { '#f1f2f0': 'rgb(241, 242, 240)', '#fafaf9': 'rgb(250, 250, 249)', '#101114': 'rgb(16, 17, 20)', '#16181c': 'rgb(22, 24, 28)' };
 const SETTINGS = 'nunchiro.settings.v1';
 
 async function expectPage(app: Page, page: string, panel: string) {
@@ -56,14 +56,14 @@ async function expectPage(app: Page, page: string, panel: string) {
   expect(await bg(app, '.tabw:has(> .tab[aria-selected="true"])'), 'the open tab is a panel').toBe(panel);
 }
 
-test('page_colour_f6f6f4: light page and rails #f1f2f0 behind #fafaf9 panels, fresh and old store; dark #15171a / #1b1e21', async ({ app, core }) => {
+test('page_colour_f6f6f4: light page and rails #f1f2f0 behind #fafaf9 panels, fresh and old store; dark #101114 / #16181c', async ({ app, core }) => {
   core.shell(core.project('demo'), 'a');
   await app.emulateMedia({ colorScheme: 'light' });
   await openWindow(app);
   await expectPage(app, RGB['#f1f2f0'], RGB['#fafaf9']);
   await app.emulateMedia({ colorScheme: 'dark' });
   await expect(app.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await expectPage(app, RGB['#15171a'], RGB['#1b1e21']);
+  await expectPage(app, RGB['#101114'], RGB['#16181c']);
 });
 
 test('page_colour_f6f6f4 old store: a store from before the version field, with the bundled picks saved, paints the same', async ({ app, core }) => {

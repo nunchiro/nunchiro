@@ -99,7 +99,7 @@
   border-radius: var(--r-4);
   background: var(--you-bg); /* ticket 1041: orange words on a warm tint, no outline */
   color: var(--you);
-  font-size: calc(var(--fs-11) - 0.5px);
+  font-size: var(--fs-11);
 }
 /* Nothing waits on you here: the neutral colours of the zero count, not the alert ones (ticket 210 C7a). */
 .bnd[data-zero="true"] {
@@ -135,7 +135,7 @@
   margin: 8px 0 5px;
   padding: 0 2px;
   font-weight: 700;
-  font-size: calc(var(--fs-12) + 0.5px);
+  font-size: var(--fs-ui);
 }
 .bcell + .blh {
   margin-top: 0;
@@ -201,7 +201,7 @@
   width: 70px;
   font-variant-numeric: tabular-nums;
   font-weight: 500;
-  font-size: calc(var(--fs-11) + 0.5px);
+  font-size: var(--fs-meta);
   color: var(--muted);
 }
 
@@ -254,7 +254,7 @@
   color: var(--muted);
   background: transparent;
   font: inherit;
-  font-size: calc(var(--fs-11) + 0.5px);
+  font-size: var(--fs-meta);
   text-align: left;
   cursor: pointer;
 }
@@ -276,7 +276,7 @@
 }
 .barch {
   min-width: 0;
-  font-size: calc(var(--fs-11) + 0.5px);
+  font-size: var(--fs-meta);
   color: var(--muted);
 }
 .barch > summary {

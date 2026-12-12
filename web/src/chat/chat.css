@@ -170,7 +170,7 @@
 }
 .md code {
   font-family: var(--font-code);
-  font-size: calc(var(--fs-code) + .5px);
+  font-size: var(--fs-code);
   background: var(--tint-1);
   border-radius: var(--r-4);
   padding: 0 3px;
@@ -578,7 +578,7 @@
 }
 .turnsum .sum .t {
   margin-left: auto;
-  color: var(--faint);
+  color: var(--muted);
   font-size: var(--fs-12);
 }
 .turnsum .steps {
@@ -698,7 +698,7 @@
   font-size: var(--fs-sm);
 }
 .chcard .rows li {
-  font-size: calc(var(--fs-12) + .5px);
+  font-size: var(--fs-sm);
 }
 
 /* v25-design-chat (needs 140 motion): the working row ends the transcript while the agent works; the tree's blue arc
@@ -734,7 +734,7 @@
 :root:has(.chat:not([data-off])) .composer:not([data-pinned]) p.chint {
   padding-top: 6px;
   padding-bottom: 6px;
-  font-size: calc(var(--fs-11) + .5px);
+  font-size: var(--fs-meta);
 }
 /* r3: the key caps get room for their glyphs (⏎ ⇧ ⌘); r4: at the hint's own size, so "Esc" is no heavier than the rest. */
 :root:has(.chat:not([data-off])) .composer:not([data-pinned]) p.chint .kbd {

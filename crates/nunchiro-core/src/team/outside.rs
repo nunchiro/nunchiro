@@ -79,7 +79,14 @@ pub fn outside_of_with(tool: &str, input: &serde_json::Value, home_lock: bool) -
             let mut argv = Vec::with_capacity(1 + extra_args.len());
             argv.push(command.to_string());
             argv.extend(extra_args);
-            return outside_of_argv(&argv, home_lock);
+            let mut res = outside_of_argv(&argv, home_lock);
+            if command.chars().any(char::is_whitespace) {
+                let joined = argv.join(" ");
+                res = res
+                    .max(shell_command_outside(command, 0, !home_lock, command))
+                    .max(shell_command_outside(&joined, 0, !home_lock, &joined));
+            }
+            return res;
         }
         return shell_command_outside(command, 0, !home_lock, command);
     }
@@ -587,7 +594,40 @@ fn unwrap_known_wrapper(
     Some(step)
 }
 
-fn unknown_program_outside(rest: &[String]) -> Option<Source> {
+fn is_nested_exec_head(base: &str) -> bool {
+    matches!(
+        base,
+        "bash"
+            | "sh"
+            | "zsh"
+            | "dash"
+            | "ksh"
+            | "fish"
+            | "tcsh"
+            | "csh"
+            | "env"
+            | "sudo"
+            | "exec"
+            | "command"
+            | "nohup"
+            | "builtin"
+            | "time"
+            | "nice"
+            | "caffeinate"
+            | "arch"
+            | "timeout"
+            | "gtimeout"
+            | "xargs"
+            | "parallel"
+            | "ssh"
+            | "su"
+            | "eval"
+            | "git"
+            | "nunchiro"
+    )
+}
+
+fn unknown_program_outside(rest: &[String], depth: usize, raw_command: &str) -> Option<Source> {
     let bases: Vec<String> = rest
         .iter()
         .map(|w| w.rsplit('/').next().unwrap_or(w).to_ascii_lowercase())
@@ -602,7 +642,24 @@ fn unknown_program_outside(rest: &[String]) -> Option<Source> {
                     )
                 }))
     });
-    risky.then_some(Source::Web)
+    let mut found = risky.then_some(Source::Web);
+    if found == Some(Source::Web) {
+        return found;
+    }
+    for (j, base) in bases.iter().enumerate() {
+        if j + 1 < rest.len() && is_nested_exec_head(base) {
+            let nested = if depth >= MAX_SHELL_DEPTH {
+                whole_text_outside(raw_command)
+            } else {
+                segment_outside(&rest[j..], depth + 1, false, raw_command)
+            };
+            found = found.max(nested);
+            if found == Some(Source::Web) {
+                return found;
+            }
+        }
+    }
+    found
 }
 
 fn segment_outside(
@@ -668,7 +725,7 @@ fn segment_outside(
             "curl" | "wget" | "gh" => Some(Source::Web),
             "nunchiro" => nunchiro_outside(&words[idx + 1..]),
             "git" => git_outside(&words[idx + 1..], allow_git_sync, raw_command),
-            _ => unknown_program_outside(&words[idx + 1..]),
+            _ => unknown_program_outside(&words[idx + 1..], depth, raw_command),
         };
     }
     None
@@ -855,6 +912,7 @@ fn is_sensitive_git_config_key(key: &str) -> bool {
         || lower.starts_with("credential.")
         || lower.starts_with("include.")
         || lower.starts_with("includeif.")
+        || lower.starts_with("submodule.")
         || matches!(
             lower.as_str(),
             "core.sshcommand"
@@ -947,10 +1005,15 @@ fn git_config_outside(args: &[String]) -> Option<Source> {
     if !is_write {
         return None;
     }
-    positionals
+    let key_risky = positionals
         .iter()
         .any(|p| is_sensitive_git_config_key(p))
-        .then_some(Source::Web)
+        .then_some(Source::Web);
+    let val_risky = positionals
+        .iter()
+        .filter_map(|p| whole_text_outside(p))
+        .max();
+    key_risky.max(val_risky)
 }
 
 fn git_archive_outside(args: &[String]) -> Option<Source> {
@@ -1096,7 +1159,20 @@ fn is_safe_git_src_ref(s: &str) -> bool {
     }
     !matches!(
         lower.split('/').next(),
-        Some("pull" | "merge-requests" | "changes" | "remotes" | "notes" | "for" | "meta")
+        Some(
+            "pull"
+                | "pull-requests"
+                | "merge-requests"
+                | "changes"
+                | "remotes"
+                | "notes"
+                | "for"
+                | "meta"
+                | "keep-around"
+                | "pipelines"
+                | "environments"
+                | "workspaces"
+        )
     )
 }
 

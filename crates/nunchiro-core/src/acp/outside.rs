@@ -90,6 +90,7 @@ pub(super) fn terminal_reads(params: &Value, home_lock: bool) -> Option<crate::t
 enum RawCommand {
     Shell(String),
     Argv(Vec<String>),
+    UnpairedArgs(Vec<String>),
 }
 
 fn parse_string_vec(arr: &[Value], bad_shape: &mut bool) -> Vec<String> {
@@ -141,7 +142,10 @@ fn collect_raw_entries(
                 let Some(val) = map.get(*key).filter(|v| !v.is_null()) else {
                     continue;
                 };
-                let takes_args = matches!(*key, "command" | "cmd" | "program" | "executable");
+                let takes_args = matches!(
+                    *key,
+                    "command" | "cmd" | "program" | "executable" | "script" | "argv"
+                );
                 match val {
                     Value::String(s) => {
                         if takes_args
@@ -175,7 +179,7 @@ fn collect_raw_entries(
                 }
             }
             if !paired_args && let Some(args) = args_vec.filter(|a| !a.is_empty()) {
-                out.push(RawCommand::Argv(args));
+                out.push(RawCommand::UnpairedArgs(args));
             }
             for (k, child) in map {
                 if k == "args" || k == "env" || CMD_KEYS.contains(&k.as_str()) {
@@ -231,10 +235,20 @@ pub(super) fn call_reads(
     for entry in &entries {
         let src = match entry {
             RawCommand::Shell(s) => bash(s),
-            RawCommand::Argv(argv) if argv.len() == 1 => {
-                outside_of_argv(argv, effective_home_lock).max(bash(&argv[0]))
+            RawCommand::Argv(argv) => {
+                let mut res = outside_of_argv(argv, effective_home_lock);
+                if argv.len() == 1
+                    || argv
+                        .first()
+                        .is_some_and(|a| a.chars().any(char::is_whitespace))
+                {
+                    res = res.max(bash(&argv[0])).max(bash(&argv.join(" ")));
+                }
+                res
             }
-            RawCommand::Argv(argv) => outside_of_argv(argv, effective_home_lock),
+            RawCommand::UnpairedArgs(args) => outside_of_argv(args, effective_home_lock)
+                .max(bash(&args.join(" ")))
+                .max(args.iter().filter_map(|a| bash(a)).max()),
         };
         found = found.max(src);
     }

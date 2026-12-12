@@ -3,8 +3,8 @@
 // (V2-10a: a local image is read through the core's confined `file_read` by Thumbnail, never by the webview).
 import { createContext, lazy, memo, Suspense, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'; // v1b-12: useLayoutEffect, useRef, useState, MouseEvent
 import type { Components } from 'react-markdown';
-import { ArtifactCard, FrameCard, PROBLEM_TEXT, targetOf } from '../artifacts/Card'; // v1b-06, V2-10b: FrameCard, PROBLEM_TEXT
-import { select } from '../artifacts/store'; // ticket 1086
+import { ArtifactCard, FrameCard, PROBLEM_TEXT } from '../artifacts/Card';
+import { ChangeFileRow } from './ChangeRow'; // v1b-06, V2-10b: FrameCard, PROBLEM_TEXT
 import { Tr } from '../i18n';
 import { plainError, rawError } from '../errors';
 import { copyText } from '../terminal/clipboard';
@@ -595,8 +595,9 @@ function Changes({ row }: { row: Extract<Row, { kind: 'changes' }> }) {
       <span className="add">+{f.added}</span> <span className="del">−{f.removed}</span>
     </>
   );
+  const firstInside = session ? row.files.map((f) => sessionPath(f.path, session.cwd)).find((p): p is string => p !== null) : undefined;
   const view = (
-    <button className="btn" onClick={() => (row.turn ? openDiff(undefined, 'turn', row.turn) : openDiff())}>
+    <button className="btn" onClick={() => (row.turn ? openDiff(firstInside, 'turn', row.turn) : openDiff())}>
       {t('chat.row.viewInDiff')}
     </button>
   );
@@ -617,23 +618,9 @@ function Changes({ row }: { row: Extract<Row, { kind: 'changes' }> }) {
       </div>
       )}
       <ul className="rows">
+        {/* needs 171: each row opens Diff at that file; Ticket 1086: an artifact's Open (Preview) is its own tab stop between path and counts. */}
         {files.map((f) => (
-          <li key={f.path} className={f.artifact && session ? 'art' : undefined}>
-            {/* needs 171: the row opens Diff at that file, as the Artifacts widget's file rows do. */}
-            <button type="button" className="frow" data-path={f.path} onClick={() => openDiff((session && sessionPath(f.path, session.cwd)) || undefined)}>
-              <FilePath path={f.path} cwd={session?.cwd} />
-              {!(f.artifact && session) && nums(f)}
-            </button>
-            {/* Ticket 1086: the file's document card is this Open (Preview), its own tab stop between the path and the numbers. */}
-            {f.artifact && session && (
-              <>
-                <button type="button" className="af-chip open" onClick={() => select(session.id, targetOf(session.id, f.artifact!))}>
-                  {t('mw.open')}
-                </button>
-                <span className="n">{nums(f)}</span>
-              </>
-            )}
-          </li>
+          <ChangeFileRow key={f.path} file={f} session={session} turn={row.turn} t={t} filePath={<FilePath path={f.path} cwd={session?.cwd} />} nums={nums(f)} />
         ))}
       </ul>
       {one && view}

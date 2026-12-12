@@ -1,4 +1,91 @@
-/* Files sidebar and read-only viewer (v1b-09). R8 tokens and densities; no Files screen exists in R8. */
+/* Files sidebar and read-only viewer (v1b-09). Semantic theme-CSS-variable file & folder icons + 3-tier folder colors. */
+:root {
+  /* Three universal structural folder tiers (never hardcoded folder names):
+     tier 1 normal, tier 2 dot/config ('.*' not gitignored), tier 3 gitignored (lowest contrast). */
+  --ic-folder: color-mix(in srgb, var(--accent) 45%, var(--muted));
+  --ic-folder-dot: color-mix(in srgb, var(--chat-code) 28%, color-mix(in srgb, var(--muted) 65%, var(--faint)));
+  --ic-folder-ign: var(--faint);
+  /* Semantic file icon tones: strictly theme CSS variables, zero hardcoded hex colors. */
+  --ic-git: var(--light-you);
+  --ic-claude: var(--you-text);
+  --ic-agent: var(--chat-code);
+  --ic-md: var(--chat-link);
+  --ic-rs: var(--bad-text);
+  --ic-ts: var(--accent);
+  --ic-tsx: var(--chat-link);
+  --ic-js: var(--warn-text);
+  --ic-npm: var(--bad-text);
+  --ic-pnpm: var(--warn-text);
+  --ic-toml: var(--muted);
+  --ic-json: var(--warn-text);
+  --ic-css: var(--chat-code);
+  --ic-sh: var(--ok-text);
+  --ic-html: var(--light-you);
+  --ic-py: var(--run);
+  --ic-go: var(--chat-link);
+  --ic-yaml: var(--syn-keyword);
+  --ic-doc: var(--muted);
+}
+.fhead {
+  flex: none;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.fsearch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 6px 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-6);
+  background: var(--panel);
+  color: var(--muted);
+}
+.fsearch:focus-within {
+  border-color: var(--focus-ring);
+}
+.fsearch input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  outline: none;
+  color: var(--text);
+  font-size: var(--fs-12);
+}
+.fsearch input::placeholder {
+  color: var(--muted);
+}
+.fsearch .fclear {
+  width: 18px;
+  height: 18px;
+  border-radius: var(--r-4);
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  flex: none;
+}
+.fsearch .fclear:hover {
+  background: var(--tint-1);
+  color: var(--text);
+}
+.files .fstyle-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r-4);
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  flex: none;
+}
+.files .fstyle-btn:hover {
+  background: var(--tint-1);
+  color: var(--text);
+}
+.files .fstyle-btn[aria-pressed='true'] {
+  color: var(--ic-folder);
+}
 .ftree {
   position: relative;
   padding: 4px 4px;
@@ -30,15 +117,76 @@
 #file-icons {
   display: none;
 }
-.frow .fi {
+.fi,
+.fi-badge {
   width: 16px;
   height: 16px;
   flex: none;
   fill: currentColor;
+  color: var(--ic-doc);
+}
+.fi-badge {
+  width: 12px;
+  height: 12px;
+}
+.fi[data-tone='folder'] { color: var(--ic-folder); }
+.fi[data-tone='folder-dot'] { color: var(--ic-folder-dot); }
+.fi[data-tone='folder-ign'] { color: var(--ic-folder-ign); }
+.fi[data-tone='git'] { color: var(--ic-git); }
+.fi[data-tone='claude'],
+.fi-badge[data-tone='claude'] { color: var(--ic-claude); }
+.fi[data-tone='agent'] { color: var(--ic-agent); }
+.fi[data-tone='md'] { color: var(--ic-md); }
+.fi[data-tone='rs'] { color: var(--ic-rs); }
+.fi[data-tone='ts'] { color: var(--ic-ts); }
+.fi[data-tone='tsx'] { color: var(--ic-tsx); }
+.fi[data-tone='js'] { color: var(--ic-js); }
+.fi[data-tone='npm'] { color: var(--ic-npm); }
+.fi[data-tone='pnpm'] { color: var(--ic-pnpm); }
+.fi[data-tone='toml'] { color: var(--ic-toml); }
+.fi[data-tone='json'] { color: var(--ic-json); }
+.fi[data-tone='css'] { color: var(--ic-css); }
+.fi[data-tone='sh'] { color: var(--ic-sh); }
+.fi[data-tone='html'] { color: var(--ic-html); }
+.fi[data-tone='py'] { color: var(--ic-py); }
+.fi[data-tone='go'] { color: var(--ic-go); }
+.fi[data-tone='yaml'] { color: var(--ic-yaml); }
+.fi[data-tone='doc'] { color: var(--ic-doc); }
+.files[data-folders='chevron'] .frow[data-dir] .fi {
+  display: none;
+}
+.files[data-folders='chevron'] .frow[data-dir] .n {
+  font-weight: 550;
+}
+.frow[data-ignored],
+.frow[data-ign] {
   color: var(--muted);
 }
-.frow[data-ignored] {
-  color: var(--muted);
+.frow[data-ignored] .fi,
+.frow[data-ign] .fi {
+  opacity: 0.55;
+}
+.frow .n mark {
+  background: color-mix(in srgb, var(--light-warn) 30%, transparent);
+  color: inherit;
+  border-radius: var(--r-4);
+}
+.fdot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  margin-right: 3px;
+  background: var(--light-warn);
+}
+.fdot[data-git='A'] {
+  background: var(--light-done);
+}
+.fdot[data-git='D'] {
+  background: var(--light-bad);
+}
+.fdot[data-git='?'] {
+  background: var(--faint);
 }
 .fgit {
   font-family: 'SF Mono', Menlo, monospace;

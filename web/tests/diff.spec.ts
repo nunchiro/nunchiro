@@ -28,7 +28,19 @@ const write = (dir: string, p: string, body: string | Buffer) => {
   fs.mkdirSync(path.dirname(path.join(dir, p)), { recursive: true });
   fs.writeFileSync(path.join(dir, p), body);
 };
-const files = (page: Page) => page.getByRole('list', { name: 'Changed files' }).locator('[data-path]');
+async function openFiles(page: Page, expandLocal = false) {
+  const dock = page.getByRole('complementary', { name: 'Diff' });
+  const list = dock.getByRole('list', { name: 'Changed files' });
+  if (!(await list.isVisible())) {
+    await expect(dock.locator('.dpick')).toBeVisible();
+    await dock.locator('.dpick').click();
+  }
+  if (expandLocal) {
+    const toggle = dock.locator('[data-local-toggle]');
+    if ((await toggle.count()) && (await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
+  }
+  return list.locator('[data-path]');
+}
 /** The right bar's Diff icon: the header has its own Diff button since D5b (needs 130), same accessible name. */
 const diffIcon = (page: Page) => page.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: 'Diff', exact: true });
 const shot = (page: Page, name: string) => page.screenshot({ path: path.join(REPO, '.scratch/shots', `diff-${name}-${test.info().project.name}.png`) });
@@ -47,10 +59,11 @@ test('diff: lists exactly the changed and untracked files against the start comm
   await diffIcon(app).click();
   const dock = app.getByRole('complementary', { name: 'Diff' });
   await expect(dock).toBeVisible();
-  await expect(files(app)).toHaveText([/b\.txt.*modified/, /gone\.txt.*deleted/, /notes\/new\.md.*untracked/, /src\/core\/session\.rs.*modified.*\+2 −1/]);
+  const rows = await openFiles(app, true);
+  await expect(rows).toHaveText([/b\.txt.*modified/, /gone\.txt.*deleted/, /src\/core\/session\.rs.*modified.*\+2 −1/, /notes\/new\.md.*untracked/]);
   await expect(dock.locator('.dbase')).toContainText('session start · 4 files');
   await shot(app, 'list');
-  await files(app).filter({ hasText: 'session.rs' }).click();
+  await rows.filter({ hasText: 'session.rs' }).click();
   const view = app.getByRole('region', { name: 'Diff of src/core/session.rs' });
   await expect(view.locator('tr.add')).toHaveText([/self\.retire_group\(pgid\)\?;/, /self\.reap_all\(pid\)\?;/]);
   await expect(view.locator('tr.del')).toHaveText([/self\.reap\(pid\)\?;/]);
@@ -88,7 +101,8 @@ test('diff: "open Diff at path" opens the widget on that file (diff.open <path>)
   write(dir, 'b.txt', 'b changed\n');
   await openWindow(app);
   await app.evaluate(() => window.dispatchEvent(new CustomEvent('nunchiro:diff.open', { detail: { path: 'b.txt' } })));
-  await expect(app.locator('[data-path="b.txt"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect((await openFiles(app)).filter({ hasText: 'b.txt' })).toHaveAttribute('aria-pressed', 'true');
+  await app.keyboard.press('Escape');
   await expect(app.getByRole('region', { name: 'Diff of b.txt' }).locator('tr.add')).toHaveText([/b changed/]);
 });
 
@@ -101,9 +115,9 @@ test('diff: binary, too large, CRLF, missing final newline and Korean names', as
   write(dir, '문서/메모.txt', '안녕하세요');
   await openWindow(app);
   await diffIcon(app).click();
-  await expect(files(app)).toHaveCount(4);
+  await expect(await openFiles(app)).toHaveCount(4);
   const open = async (p: string) => {
-    await app.locator(`[data-path="${p}"]`).click();
+    await (await openFiles(app)).locator(`xpath=self::*[@data-path="${p}"]`).click();
     return app.getByRole('region', { name: `Diff of ${p}` });
   };
   await expect(app.locator('[data-path="blob.bin"]')).toContainText('binary');
@@ -126,7 +140,7 @@ test('diff: the prefix key opens Diff under a Korean input source', async ({ app
   await key({ code: 'Space', key: ' ', ctrlKey: true });
   await key({ code: 'KeyG', key: 'ㅎ' });
   await expect(app.getByRole('complementary', { name: 'Diff' })).toBeVisible();
-  await expect(files(app)).toHaveText([/a\.txt/]);
+  await expect(await openFiles(app)).toHaveText([/a\.txt/]);
 });
 
 test('diff: two windows viewing the same diff both show it', async ({ app, core, context }) => {
@@ -144,7 +158,7 @@ test('diff: two windows viewing the same diff both show it', async ({ app, core,
     const icon = diffIcon(page);
     if ((await icon.getAttribute('aria-pressed')) !== 'true') await icon.click();
   }
-  for (const page of [app, other]) await expect(files(page)).toHaveText([/a\.txt.*modified/, /u\.txt.*untracked/]);
+  for (const page of [app, other]) await expect(await openFiles(page, true)).toHaveText([/a\.txt.*modified/, /u\.txt.*untracked/]);
   await other.close();
 });
 
@@ -175,6 +189,8 @@ test('diff: the widget gallery lists Diff, and a placed Diff follows the focused
   const toml = path.join(core.home, 'layout.toml');
   await expect.poll(() => (fs.existsSync(toml) ? fs.readFileSync(toml, 'utf8') : '')).toContain('"diff"');
   const placed = app.locator('[data-zone-id] .dock.zone.diff');
+  await expect(placed.locator('.dpick')).toContainText('a.txt');
+  await placed.locator('.dpick').click();
   await expect(placed.locator('[data-path]')).toHaveText([/a\.txt.*modified/]);
   await expect(placed.getByRole('button', { name: 'Close Diff' })).toHaveCount(0);
   await shot(app, 'gallery');
@@ -198,14 +214,15 @@ test('changed_file_path_tooltip (Diff): a cut path in the changed-file list show
   write(dir, 'a.txt', 'a2\n');
   await openWindow(app);
   await diffIcon(app).click();
-  const name = files(app).filter({ hasText: 'deep-file-name' }).locator('.dname .mono');
+  const tipRows = await openFiles(app, true);
+  const name = tipRows.filter({ hasText: 'deep-file-name' }).locator('.dname .mono');
   await expect(name).toBeVisible();
   expect(await name.evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(true);
   await name.hover();
   await expect(tip(app)).toHaveText(long);
   await app.mouse.move(5, 5);
   await expect(tip(app)).toBeHidden();
-  await files(app).filter({ hasText: 'a.txt' }).locator('.dname .mono').hover();
+  await tipRows.filter({ hasText: 'a.txt' }).locator('.dname .mono').hover();
   await app.waitForTimeout(600);
   await expect(tip(app)).toBeHidden();
 });
@@ -221,7 +238,7 @@ test('diff_open_file_and_line: the Open file control and a double-click on a lin
   // A file tab takes the centre (Diff follows the focused session), so each step goes back to the session's tab first.
   const pick = async (file: string) => {
     await app.locator(`.tab[data-tab="${s.id}"]`).click();
-    await files(app).filter({ hasText: file }).click();
+    await (await openFiles(app)).filter({ hasText: file }).click();
     return app.getByRole('region', { name: `Diff of ${file}` });
   };
   // The control.
@@ -232,7 +249,7 @@ test('diff_open_file_and_line: the Open file control and a double-click on a lin
   await expect(app.locator(`.tab[data-tab="file:${s.id}:src/a.txt"]`)).toHaveCount(1);
   expect(await opens(app)).toEqual([{ root: s.id, path: 'src/a.txt' }]);
   // N28 (look 1117 v3): the file tab takes the centre; Diff keeps the session the file belongs to, not an empty pane.
-  await expect(files(app).filter({ hasText: 'src/a.txt' })).toHaveCount(1);
+  await expect((await openFiles(app)).filter({ hasText: 'src/a.txt' })).toHaveCount(1);
   // A double-click on a line: the new-file number of an added line, and of a context line.
   view = await pick('src/a.txt');
   await view.locator('tr.add', { hasText: 'THREE' }).dblclick();
@@ -260,12 +277,12 @@ test('diff_open_deleted_focusable: Tab reaches a deleted file\'s Open file contr
   await recordOpens(app);
   await openWindow(app);
   await diffIcon(app).click();
-  await files(app).filter({ hasText: 'gone.txt' }).click();
+  await (await openFiles(app)).filter({ hasText: 'gone.txt' }).click();
   const view = app.getByRole('region', { name: 'Diff of gone.txt' });
   const open = view.getByRole('button', { name: 'Open file' });
   await expect(open).toHaveAttribute('aria-disabled', 'true');
   await expect(open).not.toHaveAttribute('disabled', /.*/);
-  await files(app).filter({ hasText: 'gone.txt' }).focus();
+  await app.locator('.diff .dpick').focus();
   // Ticket 374: the stack's options bar and the files above gone.txt add stops before its header.
   for (let i = 0; i < 30 && !(await open.evaluate((e) => e === document.activeElement)); i++) await app.keyboard.press(browserName === 'webkit' ? 'Alt+Tab' : 'Tab'); // WebKit's Tab skips buttons, as Safari's does
   await expect(open).toBeFocused();
@@ -276,7 +293,7 @@ test('diff_open_deleted_focusable: Tab reaches a deleted file\'s Open file contr
   expect(await opens(app)).toEqual([]);
   await expect(app.locator(`.tab[data-tab="file:${s.id}:gone.txt"]`)).toHaveCount(0);
   // A live file still opens.
-  await files(app).filter({ hasText: 'src/a.txt' }).click();
+  await (await openFiles(app)).filter({ hasText: 'src/a.txt' }).click();
   const live = app.getByRole('region', { name: 'Diff of src/a.txt' }).getByRole('button', { name: 'Open file' });
   await expect(live).not.toHaveAttribute('aria-disabled', 'true');
   await live.click();
@@ -289,8 +306,9 @@ test('diff_list_arrows: Down, Up, Home and End move between the changed files (r
   for (const f of ['a.txt', 'b.txt', 'c.txt']) write(dir, f, `${f} changed\n`);
   await openWindow(app);
   await diffIcon(app).click();
-  await expect(files(app)).toHaveCount(3);
-  const [a, b, c] = [0, 1, 2].map((i) => files(app).nth(i));
+  const rows = await openFiles(app);
+  await expect(rows).toHaveCount(3);
+  const [a, b, c] = [0, 1, 2].map((i) => rows.nth(i));
   // One tab stop: the selected file.
   await expect(a).toHaveAttribute('tabindex', '0');
   await expect(b).toHaveAttribute('tabindex', '-1');
@@ -312,8 +330,8 @@ test('diff_list_arrows: Down, Up, Home and End move between the changed files (r
   // Enter opens the diff of the file reached.
   await expect(c).toHaveAttribute('aria-pressed', 'false');
   await app.keyboard.press('Enter');
-  await expect(c).toHaveAttribute('aria-pressed', 'true');
   await expect(app.getByRole('region', { name: 'Diff of c.txt' }).locator('tr.add')).toHaveText([/c\.txt changed/]);
+  await expect((await openFiles(app)).nth(2)).toHaveAttribute('aria-pressed', 'true');
 });
 
 // Ticket 463: the core answers the status bar's timed list from a stamp; opening Diff and pressing Refresh are a person
@@ -332,7 +350,7 @@ test('diff_open_and_refresh_ask_the_core_for_a_fresh_list', async ({ app, core }
   await openWindow(app);
   await diffIcon(app).click();
   const dock = app.getByRole('complementary', { name: 'Diff' });
-  await expect(files(app)).toHaveText([/a\.txt.*modified/]);
+  await expect(await openFiles(app)).toHaveText([/a\.txt.*modified/]);
   expect(fresh).toHaveLength(1);
   await dock.getByRole('button', { name: 'Refresh Diff' }).click();
   await expect.poll(() => fresh.length).toBe(2);

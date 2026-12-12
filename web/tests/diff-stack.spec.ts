@@ -31,7 +31,19 @@ function session(core: ChatCore, before: Record<string, string>, after: Record<s
 }
 
 const dock = (page: Page) => page.getByRole('complementary', { name: 'Diff' });
-const list = (page: Page) => dock(page).getByRole('list', { name: 'Changed files' }).locator('[data-path]');
+async function openList(page: Page, expandLocal = false) {
+  const d = dock(page);
+  const fl = d.getByRole('list', { name: 'Changed files' });
+  if (!(await fl.isVisible())) {
+    await expect(d.locator('.dpick')).toBeVisible();
+    await d.locator('.dpick').click();
+  }
+  if (expandLocal) {
+    const toggle = d.locator('[data-local-toggle]');
+    if ((await toggle.count()) && (await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
+  }
+  return fl.locator('[data-path]');
+}
 const file = (page: Page, p: string) => page.getByRole('region', { name: `Diff of ${p}` });
 async function openDiff(page: Page) {
   await page.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: 'Diff', exact: true }).click();
@@ -46,7 +58,8 @@ test('diff_stack_all_files_coloured_and_collapsible', async ({ page, chatCore })
   const s = session(chatCore, Object.fromEntries(names.map((n) => [n, 'export const a = 1;\n'])), Object.fromEntries(names.map((n, i) => [n, ts(i)])));
   await openChat(page, s.id);
   await openDiff(page);
-  await expect(list(page)).toHaveCount(20);
+  await expect(await openList(page)).toHaveCount(20);
+  await page.keyboard.press('Escape');
   // One view: the first file's patch shows without choosing it, and only sections near the viewport are mounted.
   const first = file(page, names[0]);
   await expect(first.locator('tr.add')).toHaveCount(4);
@@ -74,7 +87,7 @@ test('diff_stack_all_files_coloured_and_collapsible', async ({ page, chatCore })
       return file(page, names[19]).locator('tr.add').count();
     })
     .toBe(4);
-  await list(page).filter({ hasText: names[10] }).click();
+  await (await openList(page)).filter({ hasText: names[10] }).click();
   await expect(file(page, names[10]).locator('.fhead')).toBeInViewport();
   // Collapse one file with its chevron.
   const chev = file(page, names[10]).getByRole('button', { name: `Collapse ${names[10]}` });
@@ -115,7 +128,7 @@ test('diff_stack_reads_the_file_on_screen_first: a chosen file is the next read,
   await openDiff(page);
   await expect.poll(() => asked).toEqual([names[0]]);
   // While the first read is on its way, the reader chooses a file in the middle of the list.
-  await list(page).filter({ hasText: names[10] }).click();
+  await (await openList(page)).filter({ hasText: names[10] }).click();
   await expect(file(page, names[10]).locator('.fhead')).toBeInViewport();
   held[0]();
   await expect.poll(() => asked.slice(1)).toEqual([names[10]]);
@@ -167,9 +180,10 @@ test('diff_stack_keeps_folds_and_open_note_across_refresh', async ({ page, chatC
   const s = session(chatCore, Object.fromEntries(names.map((n) => [n, 'export const a = 1;\n'])), Object.fromEntries(names.map((n, i) => [n, ts(i)])));
   await openChat(page, s.id);
   await openDiff(page);
-  await expect(list(page)).toHaveCount(20);
+  await expect(await openList(page)).toHaveCount(20);
+  await page.keyboard.press('Escape');
   await file(page, names[0]).getByRole('button', { name: `Collapse ${names[0]}` }).click();
-  await list(page).filter({ hasText: names[10] }).click();
+  await (await openList(page)).filter({ hasText: names[10] }).click();
   const view = file(page, names[10]);
   await expect(view.locator('.fhead')).toBeInViewport();
   await view.locator('tr.add').first().hover();
@@ -182,14 +196,15 @@ test('diff_stack_keeps_folds_and_open_note_across_refresh', async ({ page, chatC
   // A file appears above all others outside the app; returning to the window re-reads the list.
   fs.writeFileSync(path.join(s.cwd, 'src/a00.ts'), 'export const b = 2;\n');
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await expect(list(page)).toHaveCount(21);
+  await expect(dock(page).locator('.dbase')).toContainText('21 files');
   // The note being written, the reader's place and the folded file all stay.
   await expect(field).toHaveValue('keep me');
   await expect(field).toBeFocused();
   expect(await top()).toBe(before);
   expect(await stack.evaluate((e) => e.scrollTop)).toBeGreaterThan(0);
   await expect(page.getByRole('region', { name: 'Diff view' }).getByRole('button', { name: 'Expand all' })).toBeEnabled();
-  await list(page).filter({ hasText: names[0] }).click();
+  await expect(await openList(page, true)).toHaveCount(21);
+  await (await openList(page)).filter({ hasText: names[0] }).click();
   await expect(file(page, names[0]).getByRole('button', { name: `Expand ${names[0]}` })).toHaveAttribute('aria-expanded', 'false');
 });
 

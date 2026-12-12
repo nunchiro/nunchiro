@@ -25,11 +25,15 @@
   z-index: 1;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-height: 27px;
   padding: 3px 10px;
   background: var(--page);
   font-size: var(--fs-11);
+}
+.diff .fhead.folded .dpath,
+.diff .fhead.folded .m {
+  opacity: 0.6;
 }
 .diff .fhead .chev {
   width: 14px;
@@ -42,6 +46,39 @@
   color: var(--muted);
   font-size: var(--fs-11);
   flex: none;
+}
+.diff .dviewed {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 6px 0 4px;
+  border-radius: var(--r-4);
+  font-size: var(--fs-11);
+  color: var(--muted);
+  flex: none;
+  white-space: nowrap;
+}
+.diff .dviewed:hover {
+  background: var(--tint-1);
+  color: var(--text);
+}
+.diff .dviewed .dvbox {
+  width: 13px;
+  height: 13px;
+  border-radius: var(--r-4);
+  border: 1px solid var(--faint);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.diff .dviewed[aria-checked='true'] {
+  color: var(--ok-text);
+}
+.diff .dviewed[aria-checked='true'] .dvbox {
+  background: var(--light-done);
+  border-color: var(--light-done);
+  color: var(--panel);
 }
 .diff .fhead .dbtn:first-of-type {
   margin-left: 0;

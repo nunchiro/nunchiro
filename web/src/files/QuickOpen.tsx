@@ -6,7 +6,7 @@ import type { CoreClient } from '../api';
 import { label, type Bindings } from '../keys';
 import type { Key } from '../i18n';
 import { pageFocus } from '../pane/browser/view/bridge';
-import { on } from './api';
+import { searchFileNames } from './api';
 import { baseName, openFileAt } from './open';
 
 type T = (key: Key, args?: Record<string, string | number>) => string;
@@ -48,9 +48,8 @@ export function QuickOpen({ core, root, machine, bindings, onClose, t }: { core:
       setFound(f);
       if (!same(ask, want.current)) send();
     };
-    core.request(on(ask.machine, { op: 'files_search', root: ask.root, query: ask.q, path: '', names: true })).then(
-      (r) => {
-        const m = r as { matches?: { path: string }[]; truncated?: boolean; skipped_ignore_files?: string[] };
+    searchFileNames(core, ask.root, ask.q, ask.machine).then(
+      (m) => {
         done({ ...ask, paths: rankPaths((m.matches ?? []).map((x) => x.path), ask.q).slice(0, SHOWN), more: !!m.truncated || (m.matches?.length ?? 0) > SHOWN, skipped: m.skipped_ignore_files });
       },
       () => done({ ...ask, paths: [], more: false, failed: true }),

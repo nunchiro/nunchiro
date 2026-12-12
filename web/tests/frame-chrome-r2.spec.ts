@@ -89,7 +89,12 @@ test('turn_changes_card_aggregates', async ({ page, chatCore }) => {
   await expect(card.locator('[data-path]')).toHaveCount(2);
   await expect(view.locator('.dcard')).toHaveCount(0);
   await card.getByRole('button', { name: 'View in Diff' }).click();
-  await expect(page.getByRole('list', { name: 'Changed files' })).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator('.diff .dpick, .diff .dfiles').first()).toBeVisible({ timeout: 10_000 });
+  const list = page.getByRole('list', { name: 'Changed files' });
+  const popped = !(await list.isVisible());
+  if (popped) await page.locator('.diff .dpick').click();
+  await expect(list).toBeVisible({ timeout: 10_000 });
+  if (popped) await page.keyboard.press('Escape');
   await page.keyboard.press('Control+KeyO'); // Thinking
   await page.keyboard.press('Control+KeyO'); // Verbose: per-edit cards again
   await expect(view.locator('.dcard')).toHaveCount(2);

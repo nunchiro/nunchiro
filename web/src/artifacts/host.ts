@@ -2,6 +2,7 @@
 // `artifact_open` (v1b-09's CoreContent: an opaque id for `(root, path)`, bytes only from the core's `file_read`);
 // Markdown and images are read with `file_read` over this window's core socket. No filesystem path reaches the frame.
 import type { CoreClient } from '../api';
+import { listDir } from '../files/api';
 import { appGrant } from '../sandbox/grant';
 import type { ArtifactSource } from '../sandbox/ArtifactFrame';
 import { artifactUrl } from '../sandbox/url';
@@ -71,6 +72,35 @@ export async function readFile(root: string, path: string): Promise<FileReply> {
   const r = (await core.request({ op: 'file_read', root, path })) as { type: string } & FileReply;
   if (r?.type !== 'file') throw new Error('unexpected reply');
   return r;
+}
+
+const IGNORED_TTL_MS = 3000;
+const ignoredDirCache = new Map<string, { at: number; entries: Promise<Map<string, boolean>> }>();
+
+/** Checks via core `files_list` whether a session-relative path is gitignored (cached per parent directory). */
+export async function isPathIgnored(root: string, rel: string, machine?: string): Promise<boolean> {
+  if (!core || !rel || outsideRoot(rel)) return false;
+  const cut = rel.lastIndexOf('/');
+  const parent = cut < 0 ? '' : rel.slice(0, cut);
+  const name = cut < 0 ? rel : rel.slice(cut + 1);
+  const key = `${machine ?? ''}\0${root}\0${parent}`;
+  const now = Date.now();
+  const cached = ignoredDirCache.get(key);
+  let pending: Promise<Map<string, boolean>>;
+  if (cached && now - cached.at < IGNORED_TTL_MS) {
+    pending = cached.entries;
+  } else {
+    pending = listDir(core, root, parent, machine)
+      .then((list) => new Map(list.map((e) => [e.name, !!e.ignored])))
+      .catch(() => new Map<string, boolean>());
+    ignoredDirCache.set(key, { at: now, entries: pending });
+    if (ignoredDirCache.size > 128) {
+      const oldest = ignoredDirCache.keys().next().value;
+      if (oldest !== undefined) ignoredDirCache.delete(oldest);
+    }
+  }
+  const entries = await pending;
+  return entries.get(name) === true;
 }
 
 /** A path the file API refuses before reading: absolute, `..` or NUL. */

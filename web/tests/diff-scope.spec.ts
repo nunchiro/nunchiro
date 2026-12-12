@@ -32,7 +32,19 @@ function session(core: ChatCore) {
 }
 
 const dock = (page: Page) => page.getByRole('complementary', { name: 'Diff' });
-const files = (page: Page) => dock(page).getByRole('list', { name: 'Changed files' }).locator('[data-path]');
+async function openFiles(page: Page, expandLocal = false) {
+  const d = dock(page);
+  const list = d.getByRole('list', { name: 'Changed files' });
+  if (!(await list.isVisible())) {
+    await expect(d.locator('.dpick')).toBeVisible();
+    await d.locator('.dpick').click();
+  }
+  if (expandLocal) {
+    const toggle = d.locator('[data-local-toggle]');
+    if ((await toggle.count()) && (await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
+  }
+  return list.locator('[data-path]');
+}
 const scope = (page: Page, name: string) => dock(page).getByRole('radiogroup', { name: 'Diff scope' }).getByRole('radio', { name });
 async function openDiff(page: Page) {
   await page.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: 'Diff', exact: true }).click();
@@ -47,14 +59,15 @@ test('diff_scope_latest_turn_lists_only_that_turns_files', async ({ page, chatCo
   fs.writeFileSync(path.join(c.s.cwd, 'c.txt'), 'c by hand\n');
   await openChat(page, c.s.id);
   await openDiff(page);
-  await expect(files(page)).toHaveCount(3);
+  await expect(await openFiles(page)).toHaveCount(3);
   await scope(page, 'Turn files').click();
   await expect(scope(page, 'Turn files')).toHaveAttribute('aria-checked', 'true');
   // Same row look and counts as the Changes list.
-  await expect(files(page)).toHaveText([/b\.txt.*modified.*\+2 −1/]);
+  const turnRows = await openFiles(page);
+  await expect(turnRows).toHaveText([/b\.txt.*modified.*\+2 −1/]);
   await expect(dock(page).locator('.dbase')).toContainText('the files of this turn, with all later changes · 1 file'); // B18 (ticket 991): Diff has no per-turn base, so the label says the changes are the whole session's
   await shot(page, 'latest');
-  await files(page).first().click();
+  await turnRows.first().click();
   await expect(page.getByRole('region', { name: 'Diff of b.txt' }).locator('tr.add')).toHaveText([/b\.txt changed/, /more/]);
   // A turn that wrote nothing: the scope says so in words.
   c.write(c.at(rec.user('third')), c.at(rec.assistant('nothing to change')), c.end());
@@ -70,7 +83,7 @@ test('diff_scope_turn_with_shell_command_says_it_cannot_tell', async ({ page, ch
   c.write(c.at(rec.user('append a line')), c.at(rec.use('b1', 'Bash', { command: 'echo appended >> a.txt' })), c.at(rec.result('b1', '')), c.end());
   await openChat(page, c.s.id);
   await openDiff(page);
-  await expect(files(page)).toHaveText([/a\.txt.*modified/]);
+  await expect(await openFiles(page)).toHaveText([/a\.txt.*modified/]);
   await scope(page, 'Turn files').click();
   await expect(scope(page, 'Turn files')).toHaveAttribute('aria-checked', 'true');
   const status = dock(page).getByRole('status');
@@ -82,11 +95,11 @@ test('diff_scope_turn_with_shell_command_says_it_cannot_tell', async ({ page, ch
   await expect(scope(page, 'Changes')).toHaveAttribute('aria-checked', 'true');
   // The button went with the press: focus lands on the scope it chose, not on the page.
   await expect(scope(page, 'Changes')).toBeFocused();
-  await expect(files(page)).toHaveText([/a\.txt.*modified/]);
+  await expect(await openFiles(page)).toHaveText([/a\.txt.*modified/]);
   // A turn that edited b.txt and also ran a command lists b.txt and adds nothing (coordinator, round 2).
   c.write(c.at(rec.user('more')), ...c.edit('e2', 'b.txt'), c.at(rec.use('b2', 'Bash', { command: 'true' })), c.end());
   await scope(page, 'Turn files').click();
-  await expect(files(page)).toHaveText([/b\.txt.*modified/]);
+  await expect(await openFiles(page)).toHaveText([/b\.txt.*modified/]);
   await expect(dock(page).getByRole('note')).toHaveCount(0);
   await expect(dock(page).getByRole('button', { name: 'Show all changes' })).toHaveCount(0);
 });
@@ -100,7 +113,7 @@ test('diff_scope_changes_unchanged', async ({ page, chatCore }) => {
   await openDiff(page);
   // The default scope is Changes: every changed and untracked file against the start commit, as before.
   await expect(scope(page, 'Changes')).toHaveAttribute('aria-checked', 'true');
-  await expect(files(page)).toHaveText([/a\.txt.*modified/, /c\.txt.*modified/, /new\.md.*untracked/]);
+  await expect(await openFiles(page, true)).toHaveText([/a\.txt.*modified/, /c\.txt.*modified/, /new\.md.*untracked/]);
   await expect(dock(page).locator('.dbase')).toContainText('session start · 3 files');
   await shot(page, 'changes');
 });
@@ -116,7 +129,7 @@ test('diff_scope_latest_turn_disabled_before_first_turn', async ({ page, chatCor
   await expect(turn).toHaveAttribute('title', 'No turn has finished yet in this session, so there is no latest turn to show.');
   await turn.click({ force: true }); // Playwright waits on aria-disabled; the real click must do nothing
   await expect(scope(page, 'Changes')).toHaveAttribute('aria-checked', 'true');
-  await expect(files(page)).toHaveText([/a\.txt/]);
+  await expect(await openFiles(page)).toHaveText([/a\.txt/]);
   await shot(page, 'disabled');
   // The turn finishes: the scope becomes available without reopening Diff.
   c.write(c.end());
@@ -137,7 +150,11 @@ test('diff_scope_choice_kept_per_window', async ({ page, chatCore }) => {
   await expect(scope(page, 'Turn files')).toBeFocused();
   await expect(scope(page, 'Turn files')).toHaveAttribute('aria-checked', 'true');
   expect(await scope(page, 'Turn files').evaluate((e) => getComputedStyle(e).outlineStyle)).not.toBe('none');
-  await expect(files(page)).toHaveText([/b\.txt/]);
+  const turnFiles = await openFiles(page);
+  await expect(turnFiles).toHaveText([/b\.txt/]);
+  expect(await turnFiles.evaluateAll((els) => els.map((el) => el.getAttribute('data-path')))).toEqual(['b.txt']);
+  if (await dock(page).locator('.dpop').isVisible()) await page.keyboard.press('Escape');
+  await scope(page, 'Turn files').focus();
   await page.keyboard.press('ArrowRight');
   await expect(scope(page, 'Changes')).toHaveAttribute('aria-checked', 'true');
   await page.keyboard.press('Space');
@@ -151,7 +168,7 @@ test('diff_scope_choice_kept_per_window', async ({ page, chatCore }) => {
   await page.locator(`.tab[data-tab="${c.s.id}"]`).click();
   if (!(await dock(page).isVisible())) await openDiff(page);
   await expect(scope(page, 'Turn files')).toHaveAttribute('aria-checked', 'true');
-  await expect(files(page)).toHaveText([/b\.txt/]);
+  await expect(await openFiles(page)).toHaveText([/b\.txt/]);
 });
 
 test('diff_scope_pure_filter_drops_reverted_files', () => {

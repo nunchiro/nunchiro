@@ -53,7 +53,10 @@ test('B17 open_file_from_diff_p95_under_100ms', async ({ app, core }) => {
   const times: number[] = [];
   for (let i = 0; i < RUNS; i++) {
     await app.locator(`.tab[data-tab="${s.id}"]`).click();
-    await app.getByRole('list', { name: 'Changed files' }).locator('[data-path]').filter({ hasText: 'a.txt' }).click();
+    await expect(app.locator('.diff .dpick, .diff .dfiles').first()).toBeVisible();
+    const list = app.getByRole('list', { name: 'Changed files' });
+    if (!(await list.isVisible())) await app.locator('.diff .dpick').click();
+    await list.locator('[data-path]').filter({ hasText: 'a.txt' }).click();
     const open = app.getByRole('region', { name: 'Diff of a.txt' }).getByRole('button', { name: 'Open file' });
     times.push(await timed(app, open, `.tab[data-tab="file:${s.id}:a.txt"][aria-selected="true"]`));
     await expect(tab).toHaveCount(1);

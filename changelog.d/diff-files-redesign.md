@@ -1,0 +1,3 @@
+- Diff now shows all changed files in one scrolling view by default, with toggles for All files / One file and Diff / Full file, per-file Viewed folding, a compact file picker (or collapsible file tree on wide panels), collapsed untracked files, and softer dark-theme highlights.
+- Files now shows semantic file icons, tinted folder colors (normal, dot/config, and gitignored) with Chevrons as an option, and a search bar at the top.
+- Chat changed-file cards now label gitignored files, hide Open for files outside the session folder, focus the clicked file in Turn files Diff, and avoid text overlap in narrow panes.

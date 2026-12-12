@@ -59,16 +59,25 @@ test('chat_turn_shows_changed_files_open_diff', async ({ page, chatCore }) => {
   expect(await open.evaluate((e) => getComputedStyle(e).outlineStyle)).toBe('solid');
   await page.keyboard.press('Enter');
   const dock = page.getByRole('complementary', { name: 'Diff' });
+  const diffFiles = async (expandLocal = false) => {
+    const list = dock.getByRole('list', { name: 'Changed files' });
+    if (!(await list.isVisible())) await dock.locator('.dpick').click();
+    if (expandLocal) {
+      const toggle = dock.locator('[data-local-toggle]');
+      if ((await toggle.count()) && (await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
+    }
+    return list.locator('[data-path]');
+  };
   await expect(dock).toBeVisible();
   await expect(dock.getByRole('radio', { name: 'Turn files' })).toHaveAttribute('aria-checked', 'true');
-  await expect(dock.getByRole('list', { name: 'Changed files' }).locator('[data-path]')).toHaveText(names.map((n) => new RegExp(n.replace('.', '\\.'))));
+  await expect(await diffFiles()).toHaveText(names.map((n) => new RegExp(n.replace('.', '\\.'))));
   await shot(page, 'open-diff');
   // A click works too, also after the Diff was switched back to Changes.
   await dock.getByRole('radio', { name: 'Changes' }).click();
-  await expect(dock.getByRole('list', { name: 'Changed files' }).locator('[data-path]')).toHaveCount(7);
+  await expect(await diffFiles(true)).toHaveCount(7);
   await open.click();
   await expect(dock.getByRole('radio', { name: 'Turn files' })).toHaveAttribute('aria-checked', 'true');
-  await expect(dock.getByRole('list', { name: 'Changed files' }).locator('[data-path]')).toHaveCount(6);
+  await expect(await diffFiles()).toHaveCount(6);
 });
 
 test('chat_turn_four_files_show_all_and_outside_path_is_short', async ({ page, chatCore }) => {

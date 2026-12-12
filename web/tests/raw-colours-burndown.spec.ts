@@ -167,7 +167,10 @@ for (const pick of THEMES) {
     await useTheme(app, pick);
     await openWindow(app);
     await app.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: 'Diff', exact: true }).click();
-    await app.getByRole('list', { name: 'Changed files' }).locator('[data-path]').first().click();
+    await expect(app.locator('.diff .dpick, .diff .dfiles').first()).toBeVisible();
+    const list = app.getByRole('list', { name: 'Changed files' });
+    if (!(await list.isVisible())) await app.locator('.diff .dpick').click();
+    await list.locator('[data-path]').first().click();
     const view = app.getByRole('region', { name: 'Diff of a.txt' });
     await readable(view.locator('tr.add .sign').first(), 'added sign', 0.5);
     await readable(view.locator('tr.del .sign').first(), 'deleted sign', 0.5);

@@ -589,6 +589,9 @@
   padding: 2px 0 2px 14px; /* the indent alone sets the steps under their summary (no rule) */
 }
 .chcard {
+  width: 100%;
+  min-width: 0;
+  container-type: inline-size;
   border-radius: var(--r-10);
   background: var(--tint-1);
   font-size: var(--fs-13);
@@ -799,38 +802,65 @@
 }
 .chcard .rows li {
   padding: 0;
+  min-width: 0;
 }
 .chcard .frow {
   display: flex;
-  gap: 10px;
+  align-items: center;
+  gap: 8px;
   width: 100%;
+  min-width: 0;
+  overflow: hidden;
   padding: 5px 12px;
   font: inherit;
   text-align: left;
 }
-.chcard .frow:hover {
+.chcard .frow:hover:not([aria-disabled='true']) {
   background: var(--tint-1);
+}
+.chcard .frow[aria-disabled='true'] {
+  cursor: default;
+}
+.chcard .frow[aria-disabled='true'] .p {
+  color: var(--muted);
+  text-decoration: none;
 }
 .chcard .frow .p {
   color: var(--run);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chcard .frow .n {
+  flex: none;
+  white-space: nowrap;
 }
 /* Ticket 1057: a path outside the session folder stays on one line; only its folder part gives way. */
 .chcard .p.out {
   display: flex;
+  min-width: 0;
+  overflow: hidden;
   overflow-wrap: normal;
 }
 .chcard .p.out .dir {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  flex: 0 1000 auto;
+  min-width: 0;
 }
 .chcard .p.out .nm {
-  flex: none;
+  flex: 0 0 auto;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* Ticket 1074: a one-file card is that file's row with the button at its end; the path shrinks, the button stays. */
 .chcard.one {
   display: flex;
   align-items: center;
+  min-width: 0;
 }
 .chcard.one .rows {
   flex: 1;
@@ -838,16 +868,37 @@
 }
 .chcard.one .btn {
   flex: none;
+  white-space: nowrap;
   margin-right: 12px;
 }
-/* Ticket 1086: a changed document's row: path, Open (the document card's chip), numbers. */
+/* Ticket 1086 + narrow-card layout: path, chips/Open, numbers never overlap at any width. */
 .chcard .rows li.art {
   align-items: center;
+  gap: 6px;
 }
 .chcard li.art .frow {
-  flex: 1;
+  flex: 1 1 0;
   width: auto;
   min-width: 0;
+}
+.chcard .ch-meta {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 12px;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.chcard .ch-chip {
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: var(--r-4);
+  padding: 0 5px;
+  font-size: var(--fs-11);
+  line-height: 16px;
+  color: var(--muted);
+  white-space: nowrap;
 }
 .chcard li.art .af-chip.open {
   flex: none;
@@ -858,11 +909,38 @@
   line-height: 16px;
   color: var(--text);
   background: var(--tint-2);
+  white-space: nowrap;
 }
 .chcard li.art .n {
   flex: none;
-  padding-right: 12px;
   white-space: nowrap;
+}
+@container (max-width: 340px) {
+  .chcard .rows li.art {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+    padding-bottom: 5px;
+  }
+  .chcard li.art .frow {
+    flex: none;
+    width: 100%;
+    padding-bottom: 1px;
+  }
+  .chcard .ch-meta {
+    padding: 0 12px;
+  }
+  .chcard.one:has(li.art) {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    padding-bottom: 6px;
+  }
+  .chcard.one:has(li.art) .rows {
+    flex: 1 1 100%;
+  }
+  .chcard.one:has(li.art) > .btn {
+    margin-left: 12px;
+  }
 }
 .chcard .more {
   display: block;

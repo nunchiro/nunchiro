@@ -51,7 +51,11 @@ const diffButton = (app: Page) => app.getByRole('navigation', { name: 'Right bar
 const openDiffOn = async (app: Page, file: string, list = true) => {
   await openWindow(app);
   await diffButton(app).click();
-  if (list) await app.getByRole('list', { name: 'Changed files' }).locator(`[data-path="${file}"]`).click();
+  if (list) {
+    const fl = app.getByRole('list', { name: 'Changed files' });
+    if (!(await fl.isVisible())) await app.locator('.diff .dpick').click();
+    await fl.locator(`[data-path="${file}"]`).click();
+  }
   const view = app.getByRole('region', { name: `Diff of ${file}` });
   await expect(view.locator('table.dl')).toBeVisible();
   return view;

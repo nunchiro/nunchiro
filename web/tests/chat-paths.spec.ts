@@ -63,14 +63,15 @@ test('chat_changes_row_opens_diff: a Changes-card file row opens Diff at that fi
   await expect(row).toHaveCount(1);
   await expect(row).toContainText('web/src/tree/tree.css');
   await row.click();
-  await expect.poll(() => got(page, '__diff')).toEqual([{ path: 'web/src/tree/tree.css' }]);
+  const want = { path: 'web/src/tree/tree.css', scope: 'turn', files: ['web/src/tree/tree.css'] };
+  await expect.poll(() => got(page, '__diff')).toEqual([want]);
   await row.focus();
   await page.keyboard.press('Enter');
-  await expect.poll(() => got(page, '__diff')).toEqual([{ path: 'web/src/tree/tree.css' }, { path: 'web/src/tree/tree.css' }]);
-  // "View in Diff" stays and opens Diff with no path.
+  await expect.poll(() => got(page, '__diff')).toEqual([want, want]);
+  // "View in Diff" stays and opens Diff focused on the turn's file.
   await chat(page, s.id).locator('.chcard').getByRole('button', { name: 'View in Diff' }).click();
   await expect.poll(async () => (await got(page, '__diff')).length).toBe(3);
-  expect((await got(page, '__diff')).at(2)).toEqual({});
+  expect((await got(page, '__diff')).at(2)).toEqual(want);
 });
 
 // A fake Codex rollout, to delete a file with apply_patch (Claude has no delete edit).

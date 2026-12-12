@@ -30,7 +30,15 @@ function session(core: ChatCore, before?: (dir: string) => void) {
 }
 
 const dock = (page: Page) => page.getByRole('complementary', { name: 'Diff' });
-const files = (page: Page) => dock(page).getByRole('list', { name: 'Changed files' }).locator('[data-path]');
+async function openFiles(page: Page) {
+  const d = dock(page);
+  const fl = d.getByRole('list', { name: 'Changed files' });
+  if (!(await fl.isVisible())) {
+    await expect(d.locator('.dpick')).toBeVisible();
+    await d.locator('.dpick').click();
+  }
+  return fl.locator('[data-path]');
+}
 const scope = (page: Page, name: string) => dock(page).getByRole('radiogroup', { name: 'Diff scope' }).getByRole('radio', { name });
 async function openDiff(page: Page) {
   await page.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: 'Diff', exact: true }).click();
@@ -45,8 +53,9 @@ test('diff_refreshes_itself_and_keeps_the_scroll', async ({ page, chatCore }) =>
   await page.clock.install();
   await openChat(page, c.s.id);
   await openDiff(page);
-  await expect(files(page)).toHaveText([/long\.txt/]);
-  await files(page).first().click();
+  const initRows = await openFiles(page);
+  await expect(initRows).toHaveText([/long\.txt/]);
+  await initRows.first().click();
   // Ticket 374 (stacked view): every file scrolls in one view, so the stack is what scrolls and what must hold still.
   const code = dock(page).locator('.dstack');
   await expect(page.getByRole('region', { name: 'Diff of long.txt' }).locator('tr.add').first()).toBeVisible();
@@ -61,14 +70,15 @@ test('diff_refreshes_itself_and_keeps_the_scroll', async ({ page, chatCore }) =>
   // Another file changes outside the app: the 30 s re-read lists it, no refresh pressed.
   fs.writeFileSync(path.join(c.s.cwd, 'a.txt'), 'by hand\n');
   await page.clock.fastForward(30_000);
-  await expect(files(page)).toHaveText([/a\.txt/, /long\.txt/]);
+  await expect(await openFiles(page)).toHaveText([/a\.txt/, /long\.txt/]);
   // Returning to the window re-reads too.
   fs.writeFileSync(path.join(c.s.cwd, 'b.txt'), 'by hand\n');
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await expect(files(page)).toHaveText([/a\.txt/, /b\.txt/, /long\.txt/]);
+  await expect(await openFiles(page)).toHaveText([/a\.txt/, /b\.txt/, /long\.txt/]);
   // A turn that finishes re-reads at once.
   c.write(c.at(rec.user('go')), ...c.edit('e1', 'c.txt'), c.end());
-  await expect(files(page)).toHaveText([/a\.txt/, /b\.txt/, /c\.txt/, /long\.txt/]);
+  await expect(await openFiles(page)).toHaveText([/a\.txt/, /b\.txt/, /c\.txt/, /long\.txt/]);
+  await page.keyboard.press('Escape');
   await expect(page.getByRole('region', { name: 'Diff of long.txt' })).toBeVisible();
   // Files listed above long.txt since: the same lines of long.txt are still under the reader.
   expect(await topRow()).toBe(before);
@@ -84,17 +94,17 @@ test('diff_older_turn_row_opens_only_that_turns_files', async ({ page, chatCore 
   await expect(rows).toHaveCount(2);
   await rows.first().getByRole('button', { name: 'View in Diff' }).click();
   await expect(scope(page, 'Turn files')).toHaveAttribute('aria-checked', 'true');
-  await expect(files(page)).toHaveText([/a\.txt/]);
+  await expect(await openFiles(page)).toHaveText([/a\.txt/]);
   await expect(dock(page).locator('.dbase')).toContainText('the files of this turn, with all later changes · 1 file'); // B18 (ticket 991): Diff has no per-turn base, so the label says the changes are the whole session's
   await shot(page, 'old-turn');
   // The latest row opens its own files; choosing the scope by hand shows the latest turn again.
   await rows.last().getByRole('button', { name: 'View in Diff' }).click();
-  await expect(files(page)).toHaveText([/b\.txt/, /c\.txt/]);
+  await expect(await openFiles(page)).toHaveText([/b\.txt/, /c\.txt/]);
   await rows.first().getByRole('button', { name: 'View in Diff' }).click();
-  await expect(files(page)).toHaveText([/a\.txt/]);
+  await expect(await openFiles(page)).toHaveText([/a\.txt/]);
   await scope(page, 'Changes').click();
   await scope(page, 'Turn files').click();
-  await expect(files(page)).toHaveText([/b\.txt/, /c\.txt/]);
+  await expect(await openFiles(page)).toHaveText([/b\.txt/, /c\.txt/]);
   // No origin here: Branch is off and says why.
   await expect(scope(page, 'Branch')).toHaveAttribute('aria-disabled', 'true');
   await expect(scope(page, 'Branch')).toHaveAttribute('title', 'There is no origin, so there is nothing to compare with.');
@@ -117,12 +127,13 @@ test('diff_branch_lists_every_commit_since_origin_default', async ({ page, chatC
   await openChat(page, c.s.id);
   await openDiff(page);
   await scope(page, 'Changes').click();
-  await expect(files(page)).toHaveText([/two\.txt/]);
+  await expect(await openFiles(page)).toHaveText([/two\.txt/]);
   await scope(page, 'Branch').click();
   await expect(scope(page, 'Branch')).toHaveAttribute('aria-checked', 'true');
-  await expect(files(page)).toHaveText([/one\.txt.*added/, /two\.txt.*added/]);
+  const brRows = await openFiles(page);
+  await expect(brRows).toHaveText([/one\.txt.*added/, /two\.txt.*added/]);
   await expect(dock(page).locator('.dbase')).toHaveText(`vs ${main} · where it branched from origin/main · 2 files`);
-  await files(page).first().click();
+  await brRows.first().click();
   await expect(page.getByRole('region', { name: 'Diff of one.txt' }).locator('tr.add')).toHaveText([/one/]);
   await shot(page, 'branch');
   // Back on main: nothing to compare, so Branch is off and the list is the session's changes.

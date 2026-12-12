@@ -172,7 +172,10 @@ test('git actions: an SSH session has no button (its prompt would reach this cor
   await openWindow(app);
   await diffIcon(app).click();
   const dock = app.getByRole('complementary', { name: 'Diff' });
-  await expect(dock.getByRole('list', { name: 'Changed files' })).toContainText('login.ts');
+  await expect(dock.locator('.dpick, .dfiles').first()).toBeVisible();
+  const list = dock.getByRole('list', { name: 'Changed files' });
+  if (!(await list.isVisible())) await dock.locator('.dpick').click();
+  await expect(list).toContainText('login.ts');
   await expect(dock.locator('.dgit')).toHaveCount(0);
   expect(prompts).toEqual([]);
 });

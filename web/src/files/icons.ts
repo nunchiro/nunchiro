@@ -9,7 +9,11 @@ export const NAMES: Record<string, string> = {
   'package.json': 'npm',
   'package-lock.json': 'npm',
   'pnpm-lock.yaml': 'lock',
+  'pnpm-workspace.yaml': 'pnpm',
+  'pnpmfile.cjs': 'pnpm',
   'yarn.lock': 'lock',
+  'claude.md': 'claude',
+  'agents.md': 'agent',
   dockerfile: 'docker',
   '.dockerignore': 'docker',
   '.gitignore': 'git',
@@ -34,7 +38,7 @@ export const EXTENSIONS: Record<string, string> = {
   ts: 'typescript', mts: 'typescript', cts: 'typescript',
   tsx: 'react', jsx: 'react',
   js: 'javascript', mjs: 'javascript', cjs: 'javascript',
-  json: 'json', jsonc: 'json',
+  json: 'json', jsonc: 'json', jsonl: 'json',
   py: 'python',
   go: 'go',
   html: 'html', htm: 'html',
@@ -73,6 +77,54 @@ export function iconFor(name: string, kind: string, open = false): string {
   const ext = dot > 0 ? lower.slice(dot + 1) : '';
   if (Object.hasOwn(NAMES, lower)) return NAMES[lower];
   return Object.hasOwn(EXTENSIONS, ext) ? EXTENSIONS[ext] : 'file';
+}
+
+/** Three structural folder tiers, never hardcoded folder names: gitignored beats dot, dot beats normal. */
+export type FolderTier = 'normal' | 'dot' | 'ign';
+export function folderTier(name: string, ignored: boolean): FolderTier {
+  if (ignored) return 'ign';
+  return name.startsWith('.') ? 'dot' : 'normal';
+}
+
+const SYMBOL_TONE: Record<string, string> = {
+  folder: 'folder',
+  'folder-open': 'folder',
+  git: 'git',
+  claude: 'claude',
+  agent: 'agent',
+  markdown: 'md',
+  readme: 'md',
+  rust: 'rs',
+  typescript: 'ts',
+  react: 'tsx',
+  javascript: 'js',
+  npm: 'npm',
+  pnpm: 'pnpm',
+  json: 'json',
+  css: 'css',
+  shell: 'sh',
+  html: 'html',
+  python: 'py',
+  go: 'go',
+  yaml: 'yaml',
+  vue: 'sh',
+  swift: 'html',
+  ruby: 'rs',
+  docker: 'ts',
+  svg: 'tsx',
+  image: 'agent',
+  settings: 'toml',
+  lock: 'doc',
+  license: 'doc',
+  makefile: 'sh',
+};
+
+/** Semantic theme-CSS-variable tone key for an icon symbol (reusable across Files, Diff, and @ mentions). */
+export function iconTone(symbol: string, tier?: FolderTier): string {
+  if (symbol === 'folder' || symbol === 'folder-open') {
+    return tier === 'dot' ? 'folder-dot' : tier === 'ign' ? 'folder-ign' : 'folder';
+  }
+  return Object.hasOwn(SYMBOL_TONE, symbol) ? SYMBOL_TONE[symbol] : 'doc';
 }
 
 /** Puts the sprite in the document once; rows draw `<use href="#fi-...">`. */

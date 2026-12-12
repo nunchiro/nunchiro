@@ -8,6 +8,8 @@
 // Ticket 373: one header button (gitAction.ts) commits, pushes or opens a PR, only when pressed: by the app's own form
 // or strip, or by asking the session's agent.
 import { Icon } from '../icons/Icon';
+import { FileIcon } from '../files/FileIcon';
+import { baseName } from '../files/open';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { waitForBoot, type CoreClient } from '../api';
 import { chatFeed, type ChatEvent } from '../chat/feed';
@@ -16,6 +18,7 @@ import type { Key, T } from '../i18n';
 import { COLOURS, HIDE_LIST } from '../features/diff-options';
 import { useFeatureSetting } from '../settings/useFeatureSetting';
 import type { Session } from '../types';
+import { changeSignature, partitionFiles } from './fullFile';
 import { agentLive, appAction, ASK_AGENT, gitAction, keepWay, ladder, promptKey, storedWay, type GitFacts, type Way } from './gitAction';
 import { createdText, PrForm } from './PrForm';
 import { CommitForm, committedText } from './CommitForm';
@@ -64,6 +67,8 @@ export function diffRequest(machine: string | undefined, request: { op: string; 
 const SENT_WAIT_MS = 5_000;
 /** Re-read so the list and the status bar count agree mid-turn (chrome/SessionFacts.tsx reads as often). */
 export const REFRESH_MS = 30_000;
+/** Width at which the Diff panel places a collapsible left file tree beside the code (never above). */
+const LAYOUT_SPLIT_AT = 660;
 
 const SCOPES: Scope[] = ['turn', 'changes', 'branch'];
 const SCOPE_KEYS = { turn: 'diff.scope.turn', changes: 'diff.scope.changes', branch: 'diff.scope.branch' } as const;
@@ -138,6 +143,16 @@ export function DiffDock({ core, session, label, owner, focus, onClose, t, machi
   const [reached, setReached] = useState<string | null>(null); // the file the arrow keys last reached: the list's one tab stop
   const [tick, setTick] = useState(0);
   const [scope, setScope] = useState<Scope>(storedScope);
+  const [filesMode, setFilesMode] = useState<'all' | 'one'>('all');
+  const [contentMode, setContentMode] = useState<'diff' | 'full'>('diff');
+  const [viewed, setViewed] = useState<Map<string, string>>(() => new Map());
+  const [treeUser, setTreeUser] = useState(true);
+  const [wideLayout, setWideLayout] = useState(false);
+  const [popOpen, setPopOpen] = useState(false);
+  const [localOpen, setLocalOpen] = useState(false);
+  const asideRef = useRef<HTMLElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
+  const pickBtnRef = useRef<HTMLButtonElement>(null);
   const latest = useLatestTurn(session);
   const turn = pinned && pinned.session === session ? pinned.files : latest.files;
   // shortcut: an old turn row passes only its files, so its own `files_partial` is not seen; pass it through openDiff if needed.
@@ -193,7 +208,46 @@ export function DiffDock({ core, session, label, owner, focus, onClose, t, machi
   // through the app.
   const wantGit = !!owner && !machine;
 
-  useEffect(() => setPinned(null), [session]);
+  useEffect(() => {
+    setPinned(null);
+    setViewed(new Map());
+    setPopOpen(false);
+    setLocalOpen(false);
+  }, [session]);
+  useEffect(() => {
+    const el = asideRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(([entry]) => {
+      const next = entry.contentRect.width >= LAYOUT_SPLIT_AT;
+      setWideLayout((prev) => {
+        if (prev !== next) setPopOpen(false);
+        return next;
+      });
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  useEffect(() => {
+    if (!popOpen) return;
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (popRef.current?.contains(target) || pickBtnRef.current?.contains(target)) return;
+      setPopOpen(false);
+    };
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setPopOpen(false);
+        pickBtnRef.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('keydown', onKey, true);
+    };
+  }, [popOpen]);
   useEffect(() => {
     setSelected(focus.path ?? null);
     setJump((n) => n + 1);
@@ -233,8 +287,9 @@ export function DiffDock({ core, session, label, owner, focus, onClose, t, machi
         if (!live) return;
         const next = r as DiffList;
         setGot({ session, ask, list: next, error: '' });
-        // A refresh keeps the file being read; the first list opens at the asked path, else the first file.
-        setSelected((path) => (next.files.some((f) => f.path === path) ? path : focus.path ?? next.files[0]?.path ?? null));
+        // A refresh keeps the file being read; the first list opens at the asked path, else the first tracked file.
+        const firstPrimary = partitionFiles(next.files).primary[0]?.path ?? next.files[0]?.path ?? null;
+        setSelected((path) => (next.files.some((f) => f.path === path) ? path : focus.path ?? firstPrimary));
       })
       .catch((e: Error) => live && setGot({ session, ask, list: null, error: rawError(e) }));
     return () => {
@@ -243,8 +298,66 @@ export function DiffDock({ core, session, label, owner, focus, onClose, t, machi
     // eslint-disable-next-line react-hooks/exhaustive-deps -- focus.path is read once per list, never a reason to re-read
   }, [core, session, machine, remoteOff, ask, tick, latest.at, wantGit]);
   const files = useMemo(() => (list && shown === 'turn' && turn ? scoped(list.files, turn) : list?.files ?? []), [list, shown, turn]);
+  // In Turn files scope, every file belongs to the turn (including newly created files); collapse untracked noise only in broader scopes.
+  const { primary, local } = useMemo(() => (shown === 'turn' ? { primary: files, local: [] } : partitionFiles(files)), [files, shown]);
   // The file shown in the view: the selected one while the scope lists it.
-  const current = selected && files.some((f) => f.path === selected) ? selected : null;
+  const current = selected && files.some((f) => f.path === selected) ? selected : primary[0]?.path ?? files[0]?.path ?? null;
+  const selectedLocal = !!(current && local.some((f) => f.path === current));
+  const stackFiles = useMemo(
+    () => (selectedLocal ? local.filter((f) => f.path === current) : primary),
+    [selectedLocal, local, current, primary],
+  );
+  const fileByPath = useMemo(() => new Map((list?.files ?? []).map((f) => [f.path, f])), [list]);
+  // A viewed mark stays valid only while the file's diff signature matches what was reviewed.
+  const viewedPaths = useMemo(() => {
+    const active = new Set<string>();
+    for (const [p, sig] of viewed) {
+      const f = fileByPath.get(p);
+      if (f && changeSignature(f) === sig) active.add(p);
+    }
+    return active;
+  }, [viewed, fileByPath]);
+  useEffect(() => {
+    if (!list) return;
+    setViewed((prev) => {
+      let dirty = false;
+      for (const [p, sig] of prev) {
+        const f = fileByPath.get(p);
+        if (!f || changeSignature(f) !== sig) {
+          dirty = true;
+          break;
+        }
+      }
+      if (!dirty) return prev;
+      const next = new Map<string, string>();
+      for (const [p, sig] of prev) {
+        const f = fileByPath.get(p);
+        if (f && changeSignature(f) === sig) next.set(p, sig);
+      }
+      return next;
+    });
+  }, [list, fileByPath]);
+  const toggleViewed = (path: string, next?: boolean) =>
+    setViewed((prev) => {
+      const f = fileByPath.get(path);
+      const sig = f ? changeSignature(f) : null;
+      const currently = sig !== null && prev.get(path) === sig;
+      const want = next !== undefined ? next : !currently;
+      const copy = new Map(prev);
+      if (want && sig !== null) copy.set(path, sig);
+      else copy.delete(path);
+      return copy;
+    });
+  const viewedCount = useMemo(() => primary.filter((f) => viewedPaths.has(f.path)).length, [primary, viewedPaths]);
+  const activeFile = files.find((f) => f.path === current) ?? primary[0] ?? null;
+  const primaryIdx = current ? primary.findIndex((f) => f.path === current) : -1;
+  const stepFile = (delta: number) => {
+    if (!primary.length) return;
+    const baseIdx = primaryIdx < 0 ? 0 : primaryIdx;
+    const nextIdx = Math.max(0, Math.min(primary.length - 1, baseIdx + delta));
+    setSelected(primary[nextIdx].path);
+    setJump((n) => n + 1);
+  };
   const base = list?.base;
   // An SSH session (`machine`) has no button: its prompt would go to this Mac's core, which does not have it.
   const ours = !machine && owner && owner.id === session && list && base?.kind !== 'not_git' ? owner : null;
@@ -303,11 +416,13 @@ export function DiffDock({ core, session, label, owner, focus, onClose, t, machi
     </button>
   );
   const stacked = !!(session && list && !state);
+  const treeShown = wideLayout && treeUser && !hideList && stacked;
+  const listedFiles = useMemo(() => (localOpen ? [...primary, ...local] : primary), [primary, local, localOpen]);
   // needs 172: the list is one tab stop (the file reached, else the selected one, else the first) and Up, Down, Home and End
   // move through it, as the Files tree does (files/FilesTree.tsx); Enter or Space on a file opens its diff, as any button.
-  const stop = [reached, current].find((p) => p && files.some((f) => f.path === p)) ?? files[0]?.path;
+  const stop = [reached, current].find((p) => p && listedFiles.some((f) => f.path === p)) ?? listedFiles[0]?.path;
   const onListKey = (e: KeyboardEvent<HTMLUListElement>) => {
-    const paths = files.map((f) => f.path);
+    const paths = listedFiles.map((f) => f.path);
     const at = paths.indexOf((e.target as HTMLElement).closest<HTMLElement>('[data-path]')?.dataset.path ?? '');
     const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: paths.length - 1 }[e.key];
     if (at < 0 || to === undefined || e.nativeEvent.isComposing) return;
@@ -324,9 +439,98 @@ export function DiffDock({ core, session, label, owner, focus, onClose, t, machi
     pick(next);
     e.currentTarget.querySelector<HTMLElement>(`[data-scope="${next}"]`)?.focus();
   };
+  const renderFileRow = (f: Change) => {
+    const isViewed = viewedPaths.has(f.path);
+    return (
+      <li key={f.path}>
+        <button
+          type="button"
+          className={isViewed ? 'it viewed' : 'it'}
+          aria-pressed={current === f.path}
+          data-path={f.path}
+          tabIndex={f.path === stop ? 0 : -1}
+          onClick={() => (setSelected(f.path), setJump((n) => n + 1), setPopOpen(false))}
+        >
+          <FileIcon name={f.path} />
+          <span className="dname">
+            <span className="mono" data-tip={f.path} data-tip-clip="">
+              {f.path}
+            </span>
+            <span className="m">
+              <span className="dst" data-s={f.status} title={statusWord(t, f.status)}>
+                {statusWord(t, f.status)}
+              </span>
+              {f.old_path && <> · {t('mw.diff.from', { path: f.old_path })}</>} {counts(f) && <> · {counts(f)}</>}
+            </span>
+          </span>
+        </button>
+      </li>
+    );
+  };
+  const renderFileList = () => (
+    <ul className="dfiles" aria-label={t('mw.diff.changedFiles')} onKeyDown={onListKey} onFocus={(e) => setReached((e.target as HTMLElement).dataset.path ?? null)}>
+      {primary.map(renderFileRow)}
+      {local.length > 0 && (
+        <li className="dlocal-head">
+          <button type="button" className="dlocal-fold" data-local-toggle="" aria-expanded={localOpen} onClick={() => setLocalOpen((o) => !o)}>
+            <Icon name={localOpen ? 'chevron-down' : 'chevron-right'} size={12} />
+            <span>{t('diffview.untracked')}</span>
+            <span className="dlocal-n">{local.length}</span>
+          </button>
+        </li>
+      )}
+      {localOpen && local.map(renderFileRow)}
+    </ul>
+  );
+  const pickerControls =
+    !hideList && stacked ? (
+      <span className="dpick-wrap">
+        {!treeShown && (
+          <button
+            type="button"
+            ref={pickBtnRef}
+            className="dpick"
+            aria-haspopup="listbox"
+            aria-expanded={popOpen}
+            aria-label={activeFile ? t('diffview.pickFile', { name: baseName(activeFile.path) }) : t('diffview.chooseFile')}
+            onClick={() => setPopOpen((o) => !o)}
+          >
+            {activeFile && <FileIcon name={activeFile.path} />}
+            <span className="dpick-nm">{activeFile ? baseName(activeFile.path) : t('diffview.noFiles')}</span>
+            {activeFile && counts(activeFile) && <span className="dpick-st">{counts(activeFile)}</span>}
+            {activeFile && (
+              <span className="dpick-pos">
+                {selectedLocal ? t('diffview.local') : `${Math.max(1, primaryIdx + 1)}/${primary.length}`}
+              </span>
+            )}
+            <Icon name="chevron-down" size={12} />
+          </button>
+        )}
+        <button type="button" className="dbtn" aria-label={t('diffview.prevFile')} data-tip={t('diffview.prevFile')} disabled={primaryIdx <= 0} onClick={() => stepFile(-1)}>
+          ‹
+        </button>
+        <button type="button" className="dbtn" aria-label={t('diffview.nextFile')} data-tip={t('diffview.nextFile')} disabled={primaryIdx < 0 || primaryIdx >= primary.length - 1} onClick={() => stepFile(1)}>
+          ›
+        </button>
+      </span>
+    ) : undefined;
+  const localNotice = selectedLocal ? (
+    <div className="dnote" role="note">
+      {t('diffview.untrackedNotice')}{' '}
+      {primary[0] && (
+        <button type="button" className="dlink" onClick={() => (setSelected(primary[0].path), setJump((n) => n + 1))}>
+          {t('diffview.backToTracked')}
+        </button>
+      )}
+    </div>
+  ) : list?.truncated ? (
+    <div className="dnote" role="note">
+      {truncatedNote(list.files.length, t)}
+    </div>
+  ) : undefined;
 
   return (
-    <aside className={`${onClose ? 'dock r' : 'dock zone'} diff${stacked ? ' wide' : ''}`} aria-label={t('mw.diff.title')} data-colours={colours}>
+    <aside ref={asideRef} className={`${onClose ? 'dock r' : 'dock zone'} diff${stacked ? ' wide' : ''}`} aria-label={t('mw.diff.title')} data-colours={colours} data-wide={wideLayout ? '' : undefined}>
       <div className="ph">
         <span className="grip" aria-hidden>
           ⋮⋮
@@ -334,6 +538,13 @@ export function DiffDock({ core, session, label, owner, focus, onClose, t, machi
         <span className="pt">
           <Icon name="diff" size={14} /> {t('mw.diff.title')}
         </span>
+        {base && base.kind !== 'not_git' && !list?.base_missing && (
+          <span className="dbase" title={base.kind === 'commit' ? base.sha : undefined}>
+            {vs[0]}
+            {base.kind === 'commit' ? <span className="mono">{base.sha.slice(0, 7)}</span> : t('diff.head.emptyRepo')}
+            {vs[1]} · {shown === 'branch' && branch?.kind === 'ready' ? t('diff.branch.base', { branch: branch.default }) : t(shown === 'turn' ? 'diff.scope.turnBase' : 'diff.head.checkoutStart')} · {t(files.length === 1 ? 'diff.head.files.one' : 'diff.head.files.other', { n: files.length })}
+          </span>
+        )}
         <span className="r">{session ? (machine ? `${label} · ${machine}` : label) : ''}</span>
         {/* Ticket 373: aria-disabled keeps the reason reachable by focus (the app tooltip shows for the focused element). */}
         {act && (
@@ -423,22 +634,54 @@ export function DiffDock({ core, session, label, owner, focus, onClose, t, machi
       )}
       {viewing && <PrView url={viewing} from={owner ? { id: owner.id, shell: owner.kind === 'shell' } : undefined} t={t} onClose={() => setViewing(null)} />}
       {session && !remoteOff && (
-        <div className="dscope" role="radiogroup" aria-label={t('diff.scope.label')} onKeyDown={onScopeKey}>
-          {SCOPES.map((s) => {
-            const no = off(s);
-            return (
-              <button key={s} type="button" role="radio" data-scope={s} aria-checked={shown === s} aria-disabled={no ? 'true' : undefined} title={no ? offTip(s) : undefined} tabIndex={shown === s ? 0 : -1} onClick={() => !no && pick(s)}>
-                {t(SCOPE_KEYS[s])}
-              </button>
-            );
-          })}
-        </div>
-      )}
-      {base && base.kind !== 'not_git' && !list?.base_missing && (
-        <div className="dbase" title={base.kind === 'commit' ? base.sha : undefined}>
-          {vs[0]}
-          {base.kind === 'commit' ? <span className="mono">{base.sha.slice(0, 7)}</span> : t('diff.head.emptyRepo')}
-          {vs[1]} · {shown === 'branch' && branch?.kind === 'ready' ? t('diff.branch.base', { branch: branch.default }) : t(shown === 'turn' ? 'diff.scope.turnBase' : 'diff.head.checkoutStart')} · {t(files.length === 1 ? 'diff.head.files.one' : 'diff.head.files.other', { n: files.length })}
+        <div className="dstrip">
+          {wideLayout && !hideList && stacked && (
+            <button
+              type="button"
+              className="dbtn"
+              aria-label={t('diffview.toggleTree')}
+              aria-pressed={treeShown}
+              data-tip={t(treeShown ? 'diffview.hideTree' : 'diffview.showTree')}
+              onClick={() => setTreeUser((v) => !v)}
+            >
+              <Icon name="list-unordered" size={12} />
+            </button>
+          )}
+          <div className="dscope" role="radiogroup" aria-label={t('diff.scope.label')} onKeyDown={onScopeKey}>
+            {SCOPES.map((s) => {
+              const no = off(s);
+              return (
+                <button key={s} type="button" role="radio" data-scope={s} aria-checked={shown === s} aria-disabled={no ? 'true' : undefined} title={no ? offTip(s) : undefined} tabIndex={shown === s ? 0 : -1} onClick={() => !no && pick(s)}>
+                  {t(SCOPE_KEYS[s])}
+                </button>
+              );
+            })}
+          </div>
+          {stacked && (
+            <>
+              <span className="seg" role="group" aria-label={t('diffview.filesMode')}>
+                <button type="button" aria-pressed={filesMode === 'all'} onClick={() => setFilesMode('all')}>
+                  {t('diffview.allFiles')}
+                </button>
+                <button type="button" aria-pressed={filesMode === 'one'} onClick={() => setFilesMode('one')}>
+                  {t('diffview.oneFile')}
+                </button>
+              </span>
+              <span className="seg" role="group" aria-label={t('diffview.contentMode')}>
+                <button type="button" aria-pressed={contentMode === 'diff'} onClick={() => setContentMode('diff')}>
+                  {t('diffview.modeDiff')}
+                </button>
+                <button type="button" aria-pressed={contentMode === 'full'} onClick={() => setContentMode('full')}>
+                  {t('diffview.modeFull')}
+                </button>
+              </span>
+              <span className="dvcnt" data-viewed-count="">
+                {local.length > 0
+                  ? t('diffview.viewedCountWithUntracked', { viewed: viewedCount, total: primary.length, untracked: local.length })
+                  : t('diffview.viewedCount', { viewed: viewedCount, total: primary.length })}
+              </span>
+            </>
+          )}
         </div>
       )}
       {state ? (
@@ -454,37 +697,41 @@ export function DiffDock({ core, session, label, owner, focus, onClose, t, machi
           <ErrorDetails t={t} details={error} />
         </div>
       ) : (
-        <>
-          {!(hideList && stacked) && (
-            <ul className="dfiles" aria-label={t('mw.diff.changedFiles')} onKeyDown={onListKey} onFocus={(e) => setReached((e.target as HTMLElement).dataset.path ?? null)}>
-              {files.map((f) => (
-                <li key={f.path}>
-                  <button className="it" aria-pressed={selected === f.path} data-path={f.path} tabIndex={f.path === stop ? 0 : -1} onClick={() => (setSelected(f.path), setJump((n) => n + 1))}>
-                    <span className="ic" aria-hidden>
-                      {ext(f.path)}
-                    </span>
-                    <span className="dname">
-                      <span className="mono" data-tip={f.path} data-tip-clip="">{f.path}</span>
-                      <span className="m">
-                        <span className="dst" data-s={f.status} title={statusWord(t, f.status)}>
-                          {statusWord(t, f.status)}
-                        </span>
-                        {f.old_path && <> · {t('mw.diff.from', { path: f.old_path })}</>} {counts(f) && <> · {counts(f)}</>}
-                      </span>
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+        <div className="dmain" data-tree={treeShown ? '' : undefined}>
+          {treeShown && (
+            <nav className="dtree" aria-label={t('mw.diff.changedFiles')}>
+              {renderFileList()}
+            </nav>
           )}
-          {list!.truncated && (
-            <div className="dnote" role="note">
-              {truncatedNote(list!.files.length, t)}
+          {popOpen && !treeShown && !hideList && (
+            <div ref={popRef} className="dpop">
+              {renderFileList()}
             </div>
           )}
-        </>
+          {stacked && (
+            <Stack
+              key={`${session}\u0000${shown === 'branch'}`}
+              core={core}
+              session={session!}
+              machine={machine}
+              branch={shown === 'branch'}
+              force={force}
+              files={stackFiles}
+              at={current}
+              jump={jump}
+              t={t}
+              quote={quote}
+              viewScope={filesMode}
+              contentMode={contentMode}
+              viewed={viewedPaths}
+              onToggleViewed={toggleViewed}
+              selector={pickerControls}
+              notice={localNotice}
+              onActiveChange={(p) => setSelected((cur) => (cur === p ? cur : p))}
+            />
+          )}
+        </div>
       )}
-      {stacked && <Stack key={`${session}\u0000${shown === 'branch'}`} core={core} session={session!} machine={machine} branch={shown === 'branch'} force={force} files={files} at={current} jump={jump} t={t} quote={quote} />}
       {pushed?.session === session && (
         <div className="dpushed" role="status">
           <span className="dpushed-t">{pushed.text}</span>

@@ -6,6 +6,7 @@ import type { Span } from '../files/highlight';
 import type { T } from '../i18n';
 import type { Patch } from './Diff';
 import { formatLineNote } from './lineNote';
+import { mergeFullFileWithPatch } from './fullFile';
 import { collapseUnchanged, hideWhitespace, parsePatch, splitRows, type DiffLine } from './patch';
 import { ErrorDetails, plainError } from '../errors';
 
@@ -58,23 +59,25 @@ const lineOf = (l: DiffLine) => l.newNumber ?? l.oldNumber!;
 
 /** `open(line)` opens the file at that line (a removed line: the next line that has one). `quote` puts text in the
  *  composer; without it the note button shows disabled (the agent is not running). */
-export function PatchView({ patch, error, mode, ws, wrap, collapse, t, open, quote }: { patch: Patch | null; error: string; mode: 'unified' | 'split'; ws: boolean; wrap: boolean; collapse: boolean; t: T; open?: (line?: number) => void; quote?: (text: string) => void }) {
+export function PatchView({ patch, error, mode, ws, wrap, collapse, t, open, quote, fullText }: { patch: Patch | null; error: string; mode: 'unified' | 'split'; ws: boolean; wrap: boolean; collapse: boolean; t: T; open?: (line?: number) => void; quote?: (text: string) => void; fullText?: string | null }) {
   const parsed = useMemo(() => (patch?.patch ? parsePatch(patch.patch) : []), [patch]);
-  const colours = useColours(parsed, patch?.path ?? '');
+  const fullMode = fullText !== undefined && fullText !== null;
+  const sourceLines = useMemo(() => (fullMode ? mergeFullFileWithPatch(fullText, parsed) : parsed), [fullMode, fullText, parsed]);
+  const colours = useColours(sourceLines, patch?.path ?? '');
   // The changed line with an open note field: its side and line number.
   const [noting, setNoting] = useState<{ side: 'old' | 'new'; n: number } | null>(null);
   // Folds opened with "Show N lines", by the first hidden line's old number; a new patch or whitespace choice folds again.
-  const from = `${patch?.path}\u0000${patch?.patch}\u0000${ws}`;
+  const from = `${patch?.path}\u0000${patch?.patch}\u0000${ws}\u0000${fullMode}`;
   const [shown, setShown] = useState<{ from: string; open: Set<number | null> }>({ from: '', open: new Set() });
   const opened = useMemo(() => (shown.from === from ? shown.open : new Set<number | null>()), [shown, from]);
-  const visible = useMemo(() => (ws ? hideWhitespace(parsed, t('diffopt.wsOnly')) : parsed), [parsed, ws, t]);
+  const visible = useMemo(() => (ws ? hideWhitespace(sourceLines, t('diffopt.wsOnly')) : sourceLines), [sourceLines, ws, t]);
   const lines = useMemo(
-    () => (collapse ? collapseUnchanged(visible).flatMap((l) => (l.kind === 'fold' && opened.has(l.oldNumber) ? l.hidden! : [l])) : visible),
-    [visible, collapse, opened],
+    () => (collapse && !fullMode ? collapseUnchanged(visible).flatMap((l) => (l.kind === 'fold' && opened.has(l.oldNumber) ? l.hidden! : [l])) : visible),
+    [visible, collapse, fullMode, opened],
   );
   // hideWhitespace turns one removed and one added line into context, so each hidden change is one removal fewer.
   const removals = (ls: DiffLine[]) => ls.filter((l) => l.kind === 'del').length;
-  const wsHidden = removals(parsed) - removals(visible);
+  const wsHidden = removals(sourceLines) - removals(visible);
   const span = mode === 'unified' ? 3 : 4;
   const foldRow = (l: DiffLine, key: number) => (
     <tr key={key} className="fold">

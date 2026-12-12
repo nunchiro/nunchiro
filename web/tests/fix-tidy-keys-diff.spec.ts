@@ -84,7 +84,11 @@ test('diff_opens_on_the_first_file_patch, not only the file list', async ({ app,
   // Opened, never clicked: the mockup's Diff pane shows the patch with no pick.
   const view = app.getByRole('region', { name: 'Diff of settings.ts' });
   await expect(view.locator('tr.add')).toContainText('row: 30,');
-  await expect(app.getByRole('list', { name: 'Changed files' }).locator('[data-path="settings.ts"]')).toHaveAttribute('aria-pressed', 'true');
+  const list = app.getByRole('list', { name: 'Changed files' });
+  const popped = !(await list.isVisible());
+  if (popped) await app.locator('.diff .dpick').click();
+  await expect(list.locator('[data-path="settings.ts"]')).toHaveAttribute('aria-pressed', 'true');
+  if (popped) await app.keyboard.press('Escape');
   fs.mkdirSync(out, { recursive: true });
   await app.screenshot({ path: path.join(out, 'diff-app-light.png') });
   await mockupShot(app, 'v2-drafts/ko/frame-ko-e.html', '#tmp', 'diff', 'light', 'diff');

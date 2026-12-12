@@ -182,7 +182,7 @@ fn fallback_open_has_app(norm: &str) -> bool {
     false
 }
 
-fn is_env_assignment(word: &str) -> bool {
+pub(crate) fn is_env_assignment(word: &str) -> bool {
     let Some((key, _)) = word.split_once('=') else {
         return false;
     };
@@ -454,7 +454,7 @@ fn publishes(command: &str) -> bool {
 /// (split on unquoted `|` / `||`). Returns `None` (scan the whole raw text) on `\r`, here-documents (`<<`),
 /// unquoted redirections (`<`, `>`), unclosed quotes, `$`/backticks outside single quotes, unquoted `#` at
 /// word start, non-space/tab unquoted whitespace, or unquoted `(){}`, `|&`, or single `&`.
-fn tokenize_statements(command: &str) -> Option<(Vec<Vec<Vec<String>>>, bool)> {
+pub(crate) fn tokenize_statements(command: &str) -> Option<(Vec<Vec<Vec<String>>>, bool)> {
     if command.contains('\r') || command.contains("<<") {
         return None;
     }

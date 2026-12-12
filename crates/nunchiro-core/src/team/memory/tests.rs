@@ -962,3 +962,144 @@ fn a_stale_tidy_is_not_drawn() {
     assert!(m.pending_tidy().is_none(), "dropped when drawn");
     let _ = fs::remove_dir_all(home);
 }
+
+#[test]
+fn command_position_scan_ignores_arguments_and_catches_wrappers_and_fallbacks() {
+    let bash = |c: &str| outside_of("Bash", &serde_json::json!({ "command": c }));
+    // Non-command-position mentions of fetch/network words do not taint.
+    for clean in [
+        "echo \"git fetch origin\"",
+        "echo 'curl https://example.com'",
+        "nunchiro agent start w --kind claude --prompt 'run git fetch origin and curl https://x'",
+        "nunchiro agent prompt w 'check gh issue view 12'",
+        "python3 -c 'print(\"git fetch origin\")'",
+        "git commit -m 'mention curl, wget, gh, and git fetch'",
+        "git status",
+        "cargo test --curl-like",
+        "find . -name '*curl*'",
+        "[ -f Cargo.toml ] && cargo test",
+        "FOO='git fetch' echo ok",
+        "bash -c 'echo \"git fetch origin\"'",
+    ] {
+        assert_eq!(bash(clean), None, "must stay clean: {clean}");
+    }
+
+    // Real network/fetch programs in command position, wrappers, shell -c, and fail-closed shapes taint.
+    for web in [
+        "curl -s https://example.com",
+        "\"curl\" https://example.com",
+        "c\\url https://example.com",
+        "c\"\"url https://example.com",
+        "CURL https://example.com",
+        "/opt/bin/wget -q https://example.com",
+        "gh issue view 12",
+        "nunchiro browser open https://example.com",
+        "nunchiro --machine m1 browser open https://example.com",
+        "FOO=1 curl https://example.com",
+        "env FOO=1 curl https://example.com",
+        "env -i -u HOME wget https://example.com",
+        "sudo -u root -E curl https://example.com",
+        "command -- curl https://example.com",
+        "exec -a fake curl https://example.com",
+        "nohup curl https://example.com",
+        "time -p curl https://example.com",
+        "nice -n 10 curl https://example.com",
+        "timeout 10 curl https://example.com",
+        "timeout -s KILL 30s env FOO=1 wget https://example.com",
+        "bash -c 'curl https://example.com'",
+        "sh -lc 'env FOO=1 wget https://example.com'",
+        "zsh -c 'bash -c \"curl https://example.com\"'",
+        // Excessive shell -c recursion depth fails closed.
+        "bash -c 'sh -c \"zsh -c \\\"dash -c \\\\\\\"ksh -c \\\\\\\\\\\\\\\"echo ok\\\\\\\\\\\\\\\"\\\\\\\"\\\"\"'",
+        // Dynamic execution wrappers fail closed to whole-text scan.
+        "echo https://example.com | xargs curl",
+        "find . -exec curl {} \\;",
+        "eval \"curl https://example.com\"",
+        "echo curl | source /dev/stdin",
+        ". ./env.sh && curl https://example.com",
+        // Unparseable shell shapes (subshell, expansion, backticks, comments, redirects, reserved words, globs) fail closed.
+        "$(echo curl) https://example.com",
+        "`echo curl` https://example.com",
+        "echo \"$HOME\" && curl https://example.com",
+        "echo $HOME && c\"\"url https://example.com",
+        "echo $HOME && c\\url https://example.com",
+        "source <(curl https://example.com)",
+        "if true; then curl https://example.com; fi",
+        "cur* https://example.com",
+        "/usr/bin/c?rl https://example.com",
+        "timeout --unknown foo curl https://example.com",
+        // Git alias overrides and default outside_of fail closed.
+        "git -c alias.f=fetch f https://example.com/r.git",
+        "git -c alias.x=!curl x",
+        "git --config-env=alias.f=FOO f",
+        "git fetch origin",
+        "git pull --rebase",
+        "git -C /tmp/repo fetch origin",
+        "git -c core.sshCommand=evil fetch origin",
+        "git clone https://example.com/r.git",
+        "git ls-remote origin",
+        "git submodule update --init",
+    ] {
+        assert_eq!(bash(web), Some(Source::Web), "must taint as web: {web}");
+    }
+
+    // Non-Home (`home_lock = false`) named-remote git sync edge cases vs Home (`home_lock = true`).
+    let non_home = |c: &str| outside_of_with("Bash", &serde_json::json!({ "command": c }), false);
+    let in_home = |c: &str| outside_of_with("Bash", &serde_json::json!({ "command": c }), true);
+    for allowed_non_home in [
+        "git fetch origin",
+        "git fetch -vp origin main",
+        "git pull --ff-only origin main",
+        "git -C /tmp/wt fetch github main",
+        "bash -lc 'git fetch origin'",
+    ] {
+        assert_eq!(
+            non_home(allowed_non_home),
+            None,
+            "non-Home clean: {allowed_non_home}"
+        );
+        assert_eq!(
+            in_home(allowed_non_home),
+            Some(Source::Web),
+            "Home fail-closed: {allowed_non_home}"
+        );
+    }
+    for always_web in [
+        "git fetch --all https://evil.example/r.git",
+        "git fetch origin -- --upload-pack=evil",
+        "git fetch -qu origin",
+        "git fetch origin 'refs/heads/*:refs/remotes/origin/*'",
+        "git fetch origin ../secret",
+        "eval 'git fetch origin'",
+        "env -S 'git fetch origin'",
+        "sudo git fetch origin",
+        "git -c alias.f=fetch f origin",
+    ] {
+        assert_eq!(
+            non_home(always_web),
+            Some(Source::Web),
+            "must stay web even in non-Home: {always_web}"
+        );
+    }
+    // Oversized input (> 64 KiB) fails closed to whole-text scan.
+    let huge_web = format!("echo {} && git fetch origin", "a".repeat(70_000));
+    assert_eq!(non_home(&huge_web), Some(Source::Web));
+    let huge_clean = format!("echo {}", "a".repeat(70_000));
+    assert_eq!(non_home(&huge_clean), None);
+
+    // Array argv commands work without losing quoting boundaries.
+    assert_eq!(
+        outside_of(
+            "shell",
+            &serde_json::json!({"command": ["nunchiro", "agent", "start", "w", "--prompt", "git fetch origin"]})
+        ),
+        None
+    );
+    assert_eq!(
+        outside_of(
+            "shell",
+            &serde_json::json!({"command": ["bash", "-lc", "curl https://example.com"]})
+        ),
+        Some(Source::Web)
+    );
+}

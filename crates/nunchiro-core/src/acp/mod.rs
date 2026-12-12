@@ -630,6 +630,8 @@ pub(crate) struct Acp {
     /// Tool calls by id that showed they read nothing from outside (`call_reads`); one that completes without showing
     /// it marks the seat as having read another tool's results.
     local: std::collections::BTreeSet<String>,
+    /// Last non-truncated `kind` announced per `toolCallId`, so bare `tool_call_update`s keep their call kind.
+    tool_kinds: BTreeMap<String, String>,
     /// Consecutive chunks of one kind, shown as one chat message once another kind or the turn's end arrives.
     chunk: Option<(&'static str, String, bool)>,
     prompting: bool,
@@ -719,11 +721,12 @@ impl Acp {
             want: None,
             session: None,
             asks: BTreeMap::new(),
-            home_lock: daily_sandbox.is_some(),
+            home_lock: daily_sandbox.is_some() || crate::home_lock::in_home(home, root),
             feed: Default::default(),
             kids: Default::default(),
             tools: BTreeMap::new(),
             local: Default::default(),
+            tool_kinds: BTreeMap::new(),
             chunk: None,
             prompting: false,
             exited: None,
@@ -952,12 +955,19 @@ impl Acp {
         // same pass (a tool call, an ask) stops the auto-allow at once, not on the next pass. An ask is a request, not
         // a read: one that does not show what it reads is judged when its call completes (`note_outside`).
         let reads = match &terminal {
-            Some(params) => crate::team::outside_of(
+            Some(params) => crate::team::outside_of_with(
                 "Bash",
                 &json!({"command": crate::outward::acp_card(params)}),
+                self.home_lock,
             ),
             None if method == "session/request_permission" => {
-                call_reads(&params["toolCall"], is_truncated(&params)).0
+                call_reads(
+                    &params["toolCall"],
+                    is_truncated(&params),
+                    self.home_lock,
+                    None,
+                )
+                .0
             }
             None => None,
         };

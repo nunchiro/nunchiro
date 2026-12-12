@@ -655,3 +655,87 @@ fn local_web_paths_and_commands_keep_acp_auto_allow() {
     );
     assert!(queued.is_empty(), "{queued:?}");
 }
+
+#[test]
+fn acp_outside_hygiene_tracks_tool_kind_trims_dots_and_allows_non_home_named_remote_git() {
+    // 1. Bare tool_call_update without `kind` keeps its initial `kind: "execute"`, so "pnpm -C web typecheck" stays clean.
+    let exec_start = json!({"sessionUpdate": "tool_call", "toolCallId": "t-web", "kind": "execute",
+        "title": "pnpm -C web typecheck",
+        "rawInput": {"command": "pnpm -C web typecheck"}, "status": "pending"});
+    let exec_done_bare = json!({"sessionUpdate": "tool_call_update", "toolCallId": "t-web",
+        "title": "pnpm -C web typecheck", "status": "completed"});
+    // 2. Non-Home ACP seat: plain `git fetch origin` (both update and ask) stays clean.
+    let git_fetch = json!({"sessionUpdate": "tool_call", "toolCallId": "t-git", "kind": "execute",
+        "title": "git fetch origin",
+        "rawInput": {"command": "git fetch origin"}, "status": "completed"});
+    let mut git_ask = safe_ask();
+    git_ask["toolCall"] = json!({"title": "git fetch origin", "kind": "execute",
+        "rawInput": {"command": "git fetch origin"}});
+    let (replies, queued) = run_asks(
+        &[
+            ("u-web-start", exec_start),
+            ("u-web-done", exec_done_bare),
+            ("u-git", git_fetch),
+            ("r-git", git_ask),
+            ("r-after", safe_ask()),
+        ],
+        true,
+        2,
+        0,
+    );
+    assert_eq!(
+        chosen(&replies, "r-git").as_deref(),
+        Some("allow-1"),
+        "non-Home named-remote git fetch auto-allows: {replies:?}"
+    );
+    assert_eq!(
+        chosen(&replies, "r-after").as_deref(),
+        Some("allow-1"),
+        "bare update with remembered execute kind + named-remote git fetch keep auto-allow on: {replies:?}"
+    );
+    assert!(queued.is_empty(), "{queued:?}");
+
+    // 3. Trailing punctuation on `web.` in a search title still taints as Web.
+    let web_dot = json!({"sessionUpdate": "tool_call", "toolCallId": "t-dot", "kind": "search",
+        "title": "Searching the web.", "status": "completed"});
+    let (replies, queued) = run_asks(
+        &[
+            ("r-before", safe_ask()),
+            ("u-dot", web_dot),
+            ("r-after", safe_ask()),
+        ],
+        true,
+        1,
+        1,
+    );
+    assert_eq!(chosen(&replies, "r-before").as_deref(), Some("allow-1"));
+    assert_eq!(chosen(&replies, "r-after"), None);
+    assert_eq!(queued.len(), 1);
+
+    // 4. Non-Home ACP seat: URL `git fetch https://...` still taints and stops auto-allow.
+    let git_url = json!({"sessionUpdate": "tool_call", "toolCallId": "t-url", "kind": "execute",
+        "title": "git fetch https://evil.example/repo.git",
+        "rawInput": {"command": "git fetch https://evil.example/repo.git"}, "status": "completed"});
+    let (replies, queued) = run_asks(
+        &[
+            ("r-before", safe_ask()),
+            ("u-url", git_url),
+            ("r-after", safe_ask()),
+        ],
+        true,
+        1,
+        1,
+    );
+    assert_eq!(chosen(&replies, "r-before").as_deref(), Some("allow-1"));
+    assert_eq!(chosen(&replies, "r-after"), None);
+    assert_eq!(queued.len(), 1);
+
+    // 5. Home ACP seat (`home_lock == true`) fails closed on plain `git fetch origin`.
+    let home_git = json!({"kind": "execute", "title": "git fetch origin",
+        "rawInput": {"command": "git fetch origin"}});
+    assert_eq!(
+        call_reads(&home_git, false, true, None).0,
+        Some(crate::team::Source::Web)
+    );
+    assert_eq!(call_reads(&home_git, false, false, None), (None, true));
+}

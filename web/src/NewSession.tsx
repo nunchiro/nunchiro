@@ -428,7 +428,7 @@ export function NewSession({ core, ordered, current, project, machine, prefer, g
     if (path && !on && path !== team.home && !leadOf(team, path)) act({ id: 'lead', name: t('lead.newtab'), detail: t('lead.newtabHint'), wrap: true, icon: <Icon name="people" size={14} />, run: () => (onClose(), askLeader(path)) });
     // Ticket 1096: with a lead, a fresh conversation for it (the palette's and the project menu's lead.fresh).
     if (path && !on && leadOf(team, path === team.home ? '' : path)) act({ id: 'lead-fresh', name: t('lead.fresh'), detail: t('lead.freshHint'), wrap: true, icon: <Icon name="people" size={14} />, run: () => (onClose(), askFresh(team, path)) });
-    for (const r of acp) act({ id: `acp:${r.name}`, name: r.label, tag: t('newtab.acp'), icon: <AgentLogo kind="acp" name={r.label} />, run: () => start('acp', { acp: r.name }) });
+    for (const r of acp) act({ id: `acp:${r.name}`, name: r.label, tag: t('newtab.acp'), icon: <AgentLogo kind="acp" name={r.name.toLowerCase() === 'antigravity' ? r.name : r.label} />, run: () => start('acp', { acp: r.name }) });
     // ticket 299: the closed tabs of this window; with none, the row says so and does nothing (look 1117 v12 C-V13: on the row, not only in a tooltip).
     act({ id: 'reopen', name: t('reopen.cmd'), icon: <Icon name="clock" size={14} />, keyId: 'tab.reopen', disabled: closed.length ? undefined : t('reopen.none'), detail: closed.length ? undefined : t('reopen.none'), wrap: true, run: () => (onClose(), onReopen?.()) });
     // Ticket 1099: no ⌘, chip, which opens Settings on its last page; the row says where it goes instead (Providers).

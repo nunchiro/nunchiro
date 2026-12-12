@@ -277,7 +277,7 @@ export function cleanBars(v: unknown): Bars | null {
   const needed = placed >= 2 ? PSEUDO : PSEUDO.filter((f) => f !== 'browser');
   if (new Set(all).size !== all.length || !needed.every((f) => all.includes(f)) || all.some(onlyMain)) return null;
   const lists = { left, right };
-  const open = (v: unknown) => (v === 'preview' || v === 'terminal' || v === 'browser' || v === RETIRED ? null : (v as string | null));
+  const open = (v: unknown) => (v === 'preview' || (typeof v === 'string' && kindOf(v) === 'terminal') || v === 'browser' || v === RETIRED ? null : (v as string | null));
   for (const s of SIDES) if (open(a[s]) !== null && !(lists[s] as Slot[]).includes(a[s] as string)) return null;
   // A width out of range is dropped, never partly trusted; the bars stay. v25f F12: an older store's one shared width is both sides'.
   const sw = (typeof r.sidebarW === 'number' ? { left: r.sidebarW, right: r.sidebarW } : (r.sidebarW ?? {})) as Record<string, unknown>;

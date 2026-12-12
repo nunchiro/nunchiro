@@ -505,3 +505,15 @@ test('second_unpinned_terminal_zone_never_mounts_second_hosted_composer', async 
   await expect(app.locator('.sview')).toHaveCount(2);
   await expect(app.locator('.composer:not([data-pinned])')).toHaveCount(1);
 });
+
+test('pinned_terminal_tab_before_unpinned_still_hosts_composer', async ({ app, core }) => {
+  const a = agent(core, 'a');
+  fs.writeFileSync(
+    layoutFile(core),
+    `version = 1\nlocked = false\n\n[root]\nid = "centre"\nsplit = "column"\n\n[[root.children]]\nid = "terminal"\nwidgets = ["terminal@${a.id}", "terminal"]\nactive = 1\n\n[[root.children]]\nid = "composer"\nwidgets = ["composer"]\n`,
+  );
+  await openWindow(app, {}, core);
+  await app.locator(`.tab[data-tab="${a.id}"]`).first().click();
+  await expect(app.locator(`.chat[data-session="${a.id}"]`).first()).toBeVisible();
+  await expect(app.locator('.composer:not([data-pinned])')).toHaveCount(1);
+});

@@ -36,7 +36,7 @@ import { Icon } from './icons/Icon';
 import { Library } from './layout/Library';
 import { useArrange } from './layout/useArrange';
 import { LayoutView, type WidgetCtx } from './layout/LayoutView';
-import { find, hostedInChat, isLeaf, kindOf, type Dir, type Item, type Kind, type Op } from './layout/model';
+import { defaultZone, find, hostedInChat, isLeaf, kindOf, type Dir, type Item, type Kind, type Op } from './layout/model';
 import { renderWidget, type WindowCtx } from './layout/windows'; // v1b-28
 /* layout-b */ import { useNest } from './layout/nest'; /* end layout-b */
 import { count, LayoutStore } from './layout/store';
@@ -566,11 +566,18 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
     return ks;
   }, [hosted.composer, hosted.waiting]);
 
-  const centreView = (first: boolean, pin?: string) => (
+  const hostTerm = useMemo(() => {
+    const id = defaultZone(layout);
+    const leaf = find(layout.root, id);
+    const tab = leaf && isLeaf(leaf) ? leaf.widgets.indexOf('terminal') : -1;
+    return tab >= 0 ? { zone: id, tab } : null;
+  }, [layout]);
+
+  const centreView = (hostChat: boolean, pin?: string) => (
     <CentreView
       {...{ pin, t, projectCount: projectList.length, tabs, shown: pj.visible, project: pj.selected, byId, sessions, deciding, active, setActive, renaming, setRenaming, focusTab, closeTab, dragTab, moveTab, rename, moved, jumps, current, core, placeText, openSideChat, headStat, bars, notify, sideChats, connected, setTabs, open, windowCtx, boot, stripShows, composerView, pickSplit, pinSplit, closeSplit, splitState, settings, bindings, run, termTheme, paneTerm, composer, pinned }}
-      chatComposer={first && !pin && hosted.composer ? composerView(true) : null}
-      chatStrip={first && !pin && hosted.waiting ? stripWidget(true) : null}
+      chatComposer={hostChat && !pin && hosted.composer ? composerView(true) : null}
+      chatStrip={hostChat && !pin && hosted.waiting ? stripWidget(true) : null}
     />
   );
 
@@ -588,7 +595,15 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   const treeItems = withMerges(board, ownerList, t); // N25: a merge card's line in its project's rows
   const composerView = (first: boolean, pin?: string) => <ComposerWidget {...{ first, pin, composerHidden: composerHidden || isViewTab(active) /* ticket 571: the Room has its own composer; ticket 993: Schedules has none */, pinned, current, termComposer, connected, images, pressRow, t, core, setPaneNote, bindings, handoff, setHandoff, sideChats, send, uncertainSend, pendingEnter, composer, givenBack, setGivenBack, setDrafts, drafts, grow, steerNow, backgroundSend, stopAgent, closedText, run, placeText, sessions, follow, resume, resuming, front, onAnswer, owner: ownerList }} />;
 
-  const widget = (item: Item, ctx: WidgetCtx) => renderWidget(item, ctx.first, windowCtx(), ctx.zone.id, () => void runOp({ op: 'remove', zone: ctx.zone.id, tab: ctx.tab + 1 })); // V2.5-38: the board's view is per zone
+  const widget = (item: Item, ctx: WidgetCtx) =>
+    renderWidget(
+      item,
+      ctx.first,
+      windowCtx(),
+      ctx.zone.id,
+      () => void runOp({ op: 'remove', zone: ctx.zone.id, tab: ctx.tab + 1 }),
+      !!hostTerm && ctx.zone.id === hostTerm.zone && ctx.tab === hostTerm.tab,
+    ); // V2.5-38: the board's view is per zone
   // end v1b-28
   const barsShown = !bars.barsHidden || editing; // v25f F13: Layout edit needs the bars, they are its drop targets
 

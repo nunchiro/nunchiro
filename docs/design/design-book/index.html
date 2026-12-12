@@ -11,6 +11,7 @@
   --glass-chrome: #f1f2f09e; --glass-float: #ffffffd1; --glass-hi: #ffffffb3;
   --accent: #4f7fa8; --light-run: #5583a8; --light-you: #b87131; --you-glow: #e08a3c; --you-text: #9f500f; --primary: #9f500f; --on-primary: #ffffff;
   --light-bad: #b3443b; --bad-text: #aa4138; --light-done: #4f7d5d; --ok-text: #446c50; --light-warn: #b07a1a; --warn-text: #8a5e0e;
+  --tool-cmd: #4f46e5; --tool-skill: #b85030; --tool-plugin: #0f766e; --tool-mcp: #7c3aed;
   --chat-code: #6b4e78; --syn-keyword: #8a3b6f; --syn-string: #2f5e8a; --diff-add: #edf5ef; --diff-del: #f8ecea; --knob: #ffffff;
   --shadow-card: 0 1px 2px rgb(0 0 0 / 0.08), 0 0 0 0.5px rgb(0 0 0 / 0.06);
   --shadow-float: 0 12px 32px rgb(0 0 0 / 0.14), 0 1px 3px rgb(0 0 0 / 0.08);
@@ -32,30 +33,32 @@
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --page: #15171a; --panel: #1b1e21; --raised: #22262a; --text: #e5e7e8; --muted: #a5acb1; --faint: #6e757b; --line: #2b2f33;
+    --page: #101114; --panel: #16181c; --raised: #1d2026; --text: #e5e7e8; --muted: #a5acb1; --faint: #6e757b; --line: #262a32;
     --tint-1: #ffffff0d; --tint-2: #ffffff17; --tint-3: #ffffff21;
-    --glass-chrome: #181a1d99; --glass-float: #22262acc; --glass-hi: #ffffff12;
-    --accent: #7fb0d6; --light-run: #7fb0d6; --light-you: #f2a35a; --you-glow: #f2a35a; --you-text: #f2a35a; --primary: #f2a35a; --on-primary: #1b1e21;
+    --glass-chrome: #10111499; --glass-float: #1d2026cc; --glass-hi: #ffffff12;
+    --accent: #7fb0d6; --light-run: #7fb0d6; --light-you: #f2a35a; --you-glow: #f2a35a; --you-text: #f2a35a; --primary: #f2a35a; --on-primary: #16181c;
     --light-bad: #ee8076; --bad-text: #ee8076; --light-done: #86b293; --ok-text: #86b293; --light-warn: #d9a441; --warn-text: #d9a441;
+    --tool-cmd: #818cf8; --tool-skill: #d97757; --tool-plugin: #14b8a6; --tool-mcp: #a78bfa;
     --chat-code: #b9a0c4; --syn-keyword: #d49bc4; --syn-string: #8fb8dc; --diff-add: #1e2b23; --diff-del: #2e1f1e; --knob: #e9ebec;
     --shadow-card: 0 1px 2px rgb(0 0 0 / 0.4), 0 0 0 0.5px rgb(255 255 255 / 0.06);
     --shadow-float: 0 12px 32px rgb(0 0 0 / 0.45), 0 1px 3px rgb(0 0 0 / 0.3);
     --face-dim: saturate(0.92) brightness(0.9);
-    --bk-desk: #0e1012;
+    --bk-desk: #0b0c0e;
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
-  --page: #15171a; --panel: #1b1e21; --raised: #22262a; --text: #e5e7e8; --muted: #a5acb1; --faint: #6e757b; --line: #2b2f33;
+  --page: #101114; --panel: #16181c; --raised: #1d2026; --text: #e5e7e8; --muted: #a5acb1; --faint: #6e757b; --line: #262a32;
   --tint-1: #ffffff0d; --tint-2: #ffffff17; --tint-3: #ffffff21;
-  --glass-chrome: #181a1d99; --glass-float: #22262acc; --glass-hi: #ffffff12;
-  --accent: #7fb0d6; --light-run: #7fb0d6; --light-you: #f2a35a; --you-glow: #f2a35a; --you-text: #f2a35a; --primary: #f2a35a; --on-primary: #1b1e21;
+  --glass-chrome: #10111499; --glass-float: #1d2026cc; --glass-hi: #ffffff12;
+  --accent: #7fb0d6; --light-run: #7fb0d6; --light-you: #f2a35a; --you-glow: #f2a35a; --you-text: #f2a35a; --primary: #f2a35a; --on-primary: #16181c;
   --light-bad: #ee8076; --bad-text: #ee8076; --light-done: #86b293; --ok-text: #86b293; --light-warn: #d9a441; --warn-text: #d9a441;
+  --tool-cmd: #818cf8; --tool-skill: #d97757; --tool-plugin: #14b8a6; --tool-mcp: #a78bfa;
   --chat-code: #b9a0c4; --syn-keyword: #d49bc4; --syn-string: #8fb8dc; --diff-add: #1e2b23; --diff-del: #2e1f1e; --knob: #e9ebec;
   --shadow-card: 0 1px 2px rgb(0 0 0 / 0.4), 0 0 0 0.5px rgb(255 255 255 / 0.06);
   --shadow-float: 0 12px 32px rgb(0 0 0 / 0.45), 0 1px 3px rgb(0 0 0 / 0.3);
   --face-dim: saturate(0.92) brightness(0.9);
-  --bk-desk: #0e1012;
+  --bk-desk: #0b0c0e;
   color-scheme: dark;
 }
 
@@ -245,31 +248,101 @@ body:has(#vL:checked) .th[data-th="nd"], body:has(#vL:checked) .th[data-th="cm"]
 .n-tabs + .sheet { background: var(--panel); height: 18px; }
 .n-tabs .fade { position: absolute; right: 0; top: 0; bottom: 0; width: 36px; background: linear-gradient(90deg, transparent, var(--page)); }
 
-/* tree rows */
+/* tree rows (v0.5 unified static row grammar + 4-colour project header bars) */
 .side { background: var(--glass-chrome); border-radius: var(--r-panel); padding: 6px 8px 10px; box-shadow: inset 0 1px 0 var(--glass-hi), 0 0 0 0.5px var(--line); }
-.n-proj { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; margin-top: 8px; color: var(--muted); font-size: var(--fs-ui); }
+.n-proj { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 6px; margin-top: 8px; color: var(--muted); font-size: var(--fs-ui); }
+.n-proj:first-child { margin-top: 0; }
 .n-proj b { color: var(--text); font-weight: 600; }
 .n-proj .br { font-size: var(--fs-meta); }
 .n-proj .sp { flex: 1; }
-.n-row { position: relative; display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px 0 24px; border-radius: var(--r-row); font-size: var(--fs-ui); }
+.n-bars { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.n-bg { display: inline-flex; align-items: center; gap: 3px; font: 600 var(--fs-kbd)/1 var(--font-ui); font-variant-numeric: tabular-nums; }
+.n-b { width: 3px; height: 11px; border-radius: 1.5px; display: inline-block; flex: none; }
+.n-b.tall { height: 13px; }
+.n-b.work { background: var(--light-run); }
+.n-b.need { background: var(--light-you); }
+.n-b.fail { background: var(--light-bad); }
+.n-b.done { background: var(--light-done); }
+.n-bn.work { color: var(--text); }
+.n-bn.need { color: var(--you-text); }
+.n-bn.fail { color: var(--bad-text); }
+.n-bn.done { color: var(--ok-text); }
+.n-row { position: relative; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px 0 14px; border-radius: var(--r-row); font-size: var(--fs-ui); overflow: hidden; }
+.n-row::before { content: ""; position: absolute; left: 3px; top: 6px; bottom: 6px; width: 2px; border-radius: 2px; background: var(--faint); opacity: 0.6; }
+.n-row.you::before { width: 3.5px; left: 2.5px; background: var(--light-you); opacity: 1; }
+.n-row.bad::before { width: 3.5px; left: 2.5px; background: var(--light-bad); opacity: 1; }
+.n-row.run::before { width: 2.5px; background: var(--light-run); opacity: 1; }
+.n-row.done::before { width: 2px; background: var(--light-done); opacity: 1; }
+.n-row.run::after { content: ""; position: absolute; left: 12px; right: 34%; bottom: 1.5px; height: 1.5px; border-radius: 1px; background: linear-gradient(90deg, transparent, var(--light-run), transparent); }
+.n-row .pm { width: 14px; height: 14px; flex: none; color: var(--muted); }
 .n-row .n { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.n-row .m { font-size: var(--fs-meta); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.n-row:hover, .n-row.is-hover { background: var(--tint-1); }
-.n-row.sel { background: var(--tint-2); }
+.n-row.idle .n, .n-row.done .n { color: var(--muted); }
+.n-rt { display: inline-grid; grid-template-columns: auto 14px; align-items: center; justify-items: end; gap: 6px; flex: none; margin-left: auto; font-size: var(--fs-meta); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.n-rt .mk-14 { width: 14px; height: 14px; display: block; flex: none; }
+.n-row:hover, .n-row.is-hover { background-color: var(--tint-1); }
+.n-row.sel { background-color: var(--tint-2); }
 .n-row.kf { box-shadow: inset 0 0 0 2px var(--accent); }
-.compact .n-row { height: 24px; gap: 8px; }
+.compact .n-row { height: 24px; gap: 7px; }
+.compact .n-row::before { top: 4px; bottom: 4px; }
 .compact .n-proj { height: 24px; margin-top: 4px; }
 .st { flex: none; width: 8px; height: 8px; border-radius: 50%; position: relative; }
-.run > .st, .st.run { background: var(--light-run); animation: breathe var(--breathe) ease-in-out infinite; }
+.run > .st, .st.run { background: var(--light-run); }
 .you > .st, .st.you { background: var(--light-you); box-shadow: 0 0 0 3px color-mix(in srgb, var(--you-glow) 22%, transparent), 0 0 10px 2px color-mix(in srgb, var(--you-glow) 55%, transparent); }
 .bad > .st, .st.bad { background: var(--light-bad); }
 .done > .st, .st.done { box-shadow: inset 0 0 0 1.5px var(--light-done); }
 .idle > .st, .st.idle { box-shadow: inset 0 0 0 1px var(--faint); }
-.n-row.you { background: linear-gradient(90deg, color-mix(in srgb, var(--you-glow) 14%, transparent), color-mix(in srgb, var(--you-glow) 4%, transparent) 75%); }
+.n-row.you { background-image: linear-gradient(90deg, color-mix(in srgb, var(--you-glow) 14%, transparent), color-mix(in srgb, var(--you-glow) 4%, transparent) 75%); }
 .n-row.you.sel { box-shadow: inset 0 0 0 1px var(--tint-2); }
-.n-row.you .m { color: var(--you-text); font-weight: 500; }
-.n-row.bad .m { color: var(--bad-text); }
-@keyframes breathe { 0%, 100% { opacity: 0.35; transform: scale(0.82); } 50% { opacity: 1; transform: scale(1); } }
+.n-row.you .n-rt .tm { color: var(--you-text); font-weight: 600; }
+.n-row.bad .n-rt .tm { color: var(--bad-text); font-weight: 500; }
+.mk-you { color: var(--light-you); }
+.mk-bad { color: var(--light-bad); }
+.mk-run { color: var(--light-run); }
+.mk-done { color: var(--light-done); }
+.tool-pill { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border-radius: var(--r-menu-row); background: var(--raised); box-shadow: 0 0 0 1px var(--line); font-size: var(--fs-meta); color: var(--text); }
+.tool-pill svg { width: 16px; height: 16px; flex: none; }
+.tool-pill.st-pill svg { width: 14px; height: 14px; }
+.arcspin { width: 14px; height: 14px; flex: none; color: var(--light-run); animation: spin 1s linear infinite; }
+
+/* session inspector (v0.5 compact precision rail) */
+.n-insp { width: 100%; max-width: 340px; background: var(--panel); border-radius: var(--r-card); box-shadow: 0 0 0 1px var(--line), var(--shadow-card); overflow: hidden; font-size: var(--fs-sm); }
+.n-insp-sec { padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+.n-insp-sec + .n-insp-sec { box-shadow: inset 0 1px 0 var(--line); }
+.n-insp-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; font: 600 var(--fs-meta) var(--font-ui); color: var(--muted); margin-bottom: 2px; }
+.n-loc-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; font-size: var(--fs-meta); }
+.n-loc-strip .sepd { color: var(--muted); }
+.n-loc-strip .path { order: 9; flex-basis: 100%; font: 11px/1.45 var(--font-mono); color: var(--muted); overflow-wrap: anywhere; }
+.n-loc-strip .acc { padding: 1px 6px; border-radius: 5px; box-shadow: inset 0 0 0 1px var(--line); font: 600 10.5px var(--font-ui); color: var(--text); }
+.n-placed { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: 4px; padding-top: 6px; box-shadow: inset 0 1px 0 var(--line); font: 600 var(--fs-meta) var(--font-ui); color: var(--muted); }
+.n-placed code { font: 11px var(--font-mono); color: var(--text); }
+.n-insp-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 26px; padding: 2px 4px; border-radius: var(--r-menu-row); }
+.n-insp-row:hover { background: var(--tint-1); }
+.n-insp-row .rl { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.n-insp-row .rl .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.n-insp-row .rr { display: inline-flex; align-items: center; gap: 6px; flex: none; font-size: var(--fs-meta); color: var(--muted); font-variant-numeric: tabular-nums; }
+.n-insp-row .ico14 { width: 14px; height: 14px; flex: none; color: var(--muted); }
+.n-pr-row { display: flex; align-items: flex-start; gap: 7px; padding: 4px; border-radius: var(--r-menu-row); }
+.n-pr-title { font-size: var(--fs-sm); font-weight: 500; line-height: 1.35; color: var(--text); }
+.n-pr-meta { display: flex; align-items: center; gap: 6px; margin-top: 2px; font: 11px var(--font-mono); font-variant-numeric: tabular-nums; color: var(--muted); }
+.n-pr-meta .warn { color: var(--warn-text); font-weight: 600; }
+.n-acc-box { margin: 2px 0 4px 6px; padding: 7px 8px; background: var(--raised); box-shadow: inset 2px 0 0 var(--line); border-radius: 0 7px 7px 0; display: flex; flex-direction: column; gap: 5px; }
+.n-acc-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: var(--fs-meta); }
+.n-acc-row .rl { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.n-acc-row svg { width: 14px; height: 14px; flex: none; }
+.n-src { font: 500 10.5px var(--font-ui); padding: 1px 5px; border-radius: 4px; background: var(--tint-1); box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); white-space: nowrap; }
+.n-lin-sub { display: flex; align-items: center; justify-content: space-between; font: 600 11px var(--font-ui); color: var(--muted); padding: 2px 4px; }
+.n-lin-list { display: flex; flex-direction: column; gap: 3px; }
+.n-lin-list .n-row { height: 28px; padding: 0 7px 0 11px; background-color: var(--raised); border-radius: var(--r-menu-row); font-size: var(--fs-sm); }
+.n-lin-list .n-row::before { top: 4px; bottom: 4px; left: 0; border-radius: 0 2px 2px 0; }
+.n-lin-list .n-row.you::before, .n-lin-list .n-row.bad::before { left: 0; }
+.n-lin-list .n-row.run::after { left: 0; right: 34%; bottom: 0; }
+.n-mpill { display: inline-block; margin-left: 5px; padding: 0 5px; border-radius: 5px; box-shadow: inset 0 0 0 1px var(--line); font: 500 10.5px/15px var(--font-ui); color: var(--muted); }
+.n-ctx-bar { display: flex; height: 6px; border-radius: 999px; overflow: hidden; background: var(--tint-3); gap: 1.5px; margin: 2px 0 4px; }
+.n-ctx-line { display: grid; grid-template-columns: 10px 1fr auto auto; align-items: center; gap: 6px; font-size: var(--fs-meta); color: var(--muted); font-variant-numeric: tabular-nums; }
+.n-ctx-line .num { font-family: var(--font-mono); color: var(--text); }
+.n-sq { width: 7px; height: 7px; border-radius: 2px; display: inline-block; }
+.n-sched-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--faint); }
+.n-sched-dot.ok { background: var(--light-done); }
 
 /* counts, badges, chips */
 .n-count { display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 5px; border-radius: 8px; background: var(--tint-2); color: var(--text); font: 600 var(--fs-kbd)/1 var(--font-ui); font-variant-numeric: tabular-nums; }
@@ -517,7 +590,7 @@ body.still *, body.still *::before, body.still *::after { animation-play-state: 
   <a href="#buttons">Buttons</a><a href="#iconbuttons">Icon buttons and key chips</a><a href="#inputs">Fields, search, select</a><a href="#choices">Segmented, check, radio, switch, slider</a>
   <b>Surfaces</b>
   <a href="#tabs">Tabs</a><a href="#tree">Tree rows</a><a href="#badges">Badges, counts, chips</a><a href="#cards">Cards</a><a href="#code">Diff, code, terminal</a>
-  <a href="#floating">Menus, tooltips, popovers</a><a href="#dialogs">Dialogs and sheets</a><a href="#notes">Toasts and notes</a><a href="#status">Status bar and gauges</a>
+  <a href="#floating">Menus, tooltips, popovers</a><a href="#dialogs">Dialogs and sheets</a><a href="#notes">Toasts and notes</a><a href="#status">Status bar and gauges</a><a href="#inspector">Session Inspector</a>
   <a href="#states">Empty, loading, errors</a><a href="#faces">Bot faces</a><a href="#scroll">Scrollbars, focus, density</a><a href="#settings-chrome">Settings quiet chrome</a>
   <b>Rules</b>
   <a href="#writing">Writing</a><a href="#a11y">Accessibility</a><a href="#contrast">Contrast check</a>
@@ -525,11 +598,11 @@ body.still *, body.still *::before, body.still *::after { animation-play-state: 
 
 <main>
 <header class="top" id="start">
-  <span class="eyebrow">Nunchiro · design book · v0.4 draft</span>
+  <span class="eyebrow">Nunchiro · design book · v0.5</span>
   <h1>The quiet room, built to measure</h1>
   <p class="lede">Every part a builder needs, drawn in four themes with its exact values. Shape, type, spacing, motion and state signals are fixed rules; colour comes from the theme. Concept 4, the recommended blend: 눈치 is the idea, the precision instrument decides how numbers are shown, Liquid Glass stays on the outer chrome.</p>
   <p class="small">Each part is drawn four times: Nunchiro light and dark (the default theme, hand-set) and Catppuccin Latte and Mocha (the two catalog themes in the bundle, coloured by the derive rule). Builders: read <a href="README.md">README.md</a> first, copy values from here, import <a href="tokens.css">tokens.css</a>; the move order is in <a href="migration.md">migration.md</a>. The hover, pressed and focus states are drawn still so you can read them.</p>
-  <div class="meta-line"><span>Source of the look: design-concepts.html, concept 4</span><span>App base: measure-1127 at 24c4d8f</span><span>Status: draft, not yet approved</span></div>
+  <div class="meta-line"><span>Source of the look: design-concepts.html, concept 4</span><span>Version: v0.5</span><span>Status: active reference</span></div>
   <div class="n-seg view" role="group" aria-label="Themes to show">
     <label><input type="radio" name="v" id="vA" checked hidden><button type="button" aria-pressed="true" data-v="vA">All four themes</button></label>
     <label><input type="radio" name="v" id="vN" hidden><button type="button" aria-pressed="false" data-v="vN">Nunchiro only</button></label>
@@ -562,7 +635,7 @@ body.still *, body.still *::before, body.still *::after { animation-play-state: 
     <tr><td>--page</td><td class="v">mix(background, black, light 3.5% · dark 22%)</td><td class="m">-</td><td class="m">chrome ground: one step under the reading surface in both schemes</td></tr>
     <tr><td>--raised</td><td class="v">light: mix(background, white, 70%) · dark: mix(background, foreground, 4%)</td><td class="m">-</td><td class="m">cards lift toward the light</td></tr>
     <tr><td>--text</td><td class="v">foreground</td><td class="v">4.5</td><td class="m">page, panel, raised</td></tr>
-    <tr><td>--muted</td><td class="v">mix(background, text, 60%)</td><td class="v">4.5</td><td class="m">page, panel, raised, selected row, both diff tints</td></tr>
+    <tr><td>--muted</td><td class="v">mix(background, text, 60%)</td><td class="v">4.5</td><td class="m">page, panel, raised, selected row, both diff tints, hovered tinted box</td></tr>
     <tr><td>--faint</td><td class="v">mix(background, text, 42%)</td><td class="v">3</td><td class="m">page, panel, raised (marks and control edges only)</td></tr>
     <tr><td>--tint-1/2/3</td><td class="v">text at 5% · 8.5% (dark 9%) · 13%</td><td class="m">-</td><td class="m">hover, selected and secondary fills</td></tr>
     <tr><td>--accent, --light-run</td><td class="v">palette 4</td><td class="v">3</td><td class="m">page, panel, raised, selected row</td></tr>
@@ -574,6 +647,10 @@ body.still *, body.still *::before, body.still *::after { animation-play-state: 
     <tr><td>--bad-text</td><td class="v">palette 1</td><td class="v"><b>4.5</b></td><td class="m">page, panel, raised, selected row</td></tr>
     <tr><td>--light-warn / --warn-text</td><td class="v">palette 3</td><td class="v">3 / 4.5</td><td class="m">page, panel, raised (the redline and its figure)</td></tr>
     <tr><td>--light-done</td><td class="v">palette 2</td><td class="v">3</td><td class="m">page, panel, raised, selected row</td></tr>
+    <tr><td>--tool-cmd</td><td class="v">mix(palette 4, palette 5, 35%)</td><td class="v">3</td><td class="m">page, panel, raised, selected row (Command symbol)</td></tr>
+    <tr><td>--tool-skill</td><td class="v">mix(palette 1, palette 3, 45%)</td><td class="v">3</td><td class="m">page, panel, raised, selected row (Skill symbol)</td></tr>
+    <tr><td>--tool-plugin</td><td class="v">palette 6</td><td class="v">3</td><td class="m">page, panel, raised, selected row (Plugin symbol)</td></tr>
+    <tr><td>--tool-mcp</td><td class="v">mix(palette 5, palette 4, 40%)</td><td class="v">3</td><td class="m">page, panel, raised, selected row (MCP symbol)</td></tr>
     <tr><td>--chat-code, --syn-*</td><td class="v">palette 5, 2</td><td class="v">4.5</td><td class="m">panel, raised, both diff tints</td></tr>
     <tr><td>--diff-add / --diff-del</td><td class="v">mix(background, palette 2 / 1, light 8% · dark 15%)</td><td class="m">-</td><td class="m">line tints</td></tr>
     <tr><td>--glass-chrome</td><td class="v">page at 62% (dark 60%)</td><td class="m">-</td><td class="m">sidebar, status bar</td></tr>
@@ -669,32 +746,45 @@ body.still *, body.still *::before, body.still *::after { animation-play-state: 
 <!-- ================= MOTION ================= -->
 <section class="sec" id="motion">
   <div class="sh"><span class="eyebrow">Foundations</span><h2>Motion</h2>
-  <p class="rule">Two things move on their own: the working dot breathes and the permission card swells. Everything else only fades in 200 ms or a gauge eases to its new value. Reduced motion stills all of it and keeps every light at full strength.</p></div>
+  <p class="rule">TreeView and Lineage rows stay completely still: Working uses the static Forge Mallet mark and streamline with zero animation (no breathing dot on tree or lineage rows). Only PlanStrip retains arcspin while running and only the permission card swells. Everything else fades in 200 ms or eases a gauge in 300 ms. Reduced motion stills all of it and keeps every mark at full strength.</p></div>
   <div class="motion">
-    <div><span class="lbl">Working dot · breathe 3.6 s ease-in-out, opacity .35 → 1, scale .82 → 1</span><div class="line"><i class="st run"></i><i class="st run"></i><i class="st run"></i><span class="small">one shared phase</span></div></div>
+    <div><span class="lbl">PlanStrip · arcspin 1 s linear (while running only)</span><div class="line"><svg class="arcspin" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="22 14" stroke-linecap="round"/></svg><span class="small">TreeView / Lineage working mark stays static:</span><svg class="mk-run" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><use href="#st-work"/></svg></div></div>
     <div><span class="lbl">Permission card · swell 4.8 s ease-in-out (glow 38% → 55%)</span><div class="n-card perm" style="padding:8px 10px"><span class="q" style="font-size:12px">Swell</span></div></div>
     <div><span class="lbl">Appear and leave · fade 200 ms, lift 4 px, ease-out (0.2, 0.7, 0.2, 1)</span><div class="fader"><span class="n-tip glass">Open diff <span class="n-kbd">⌘D</span></span></div></div>
   </div>
   <div class="vals"><table>
     <thead><tr><th>Token</th><th>Value</th><th>Rule</th></tr></thead>
     <tbody>
-    <tr><td>--breathe</td><td class="v">3.6s</td><td class="m">all working dots share one phase: set animation-delay to minus (now mod 3600) ms when a dot mounts, so twenty dots breathe as one</td></tr>
+    <tr><td>TreeView &amp; Lineage</td><td class="v">0 (static)</td><td class="m">Working uses the static 14 px Forge Mallet + 2.5 px bar + 1.5 px streamline; zero keyframe animation on rows</td></tr>
+    <tr><td>--dur-spin (PlanStrip)</td><td class="v">1s linear</td><td class="m">only PlanStrip retains arcspin while a plan is actively running</td></tr>
     <tr><td>--swell</td><td class="v">4.8s</td><td class="m">the permission card only; a question or Outbox card keeps the same glow, still</td></tr>
     <tr><td>--dur-fade</td><td class="v">200ms</td><td class="m">popovers, menus, tooltips, toasts, dialogs, row add and remove; nothing slides further than 4 px</td></tr>
     <tr><td>--dur-gauge</td><td class="v">300ms ease-out</td><td class="m">usage arcs and the context ring move to a new value</td></tr>
     <tr><td>Hover, press</td><td class="v">0</td><td class="m">instant, as in macOS</td></tr>
     <tr><td>Tooltip delay</td><td class="v">500ms</td><td class="m">0 when moving between neighbours</td></tr>
     <tr><td>Spinner, skeleton delay</td><td class="v">400ms / 300ms</td><td class="m">fast work shows nothing</td></tr>
-    <tr><td>Reduced motion</td><td class="v">all 0</td><td class="m">dots still at full strength, the card glow at its peak, fades become cuts</td></tr>
+    <tr><td>Reduced motion</td><td class="v">all 0</td><td class="m">PlanStrip arcspin and permission swell hold still at full strength; fades become cuts</td></tr>
     <tr><td>Reduced transparency</td><td class="v">glass → solid</td><td class="m">glass-chrome becomes --page, glass-float becomes --raised</td></tr>
     </tbody></table></div>
 </section>
 
 <!-- ================= ICONS ================= -->
 <section class="sec" id="icons">
-  <div class="sh"><span class="eyebrow">Foundations</span><h2>Icons</h2>
-  <p class="rule">GitHub Octicons, 16 grid, drawn in currentColor. Standalone icons are 16; icons inside a line of text and fold carets are 12. An icon the set lacks is drawn on the same 16 grid with a 1.5 stroke, round caps and joins.</p></div>
+  <div class="sh"><span class="eyebrow">Foundations</span><h2>Icons, tool symbols and static status marks</h2>
+  <p class="rule">GitHub Octicons on a 16 grid in currentColor (12 inside a text line). Custom icons share the 16 grid, stroke 1.5 and round caps: four tool symbols identify Commands, Skills, Plugins and MCP servers; four static 14 px status marks carry row state across TreeView and Lineage with zero animation.</p></div>
   <div class="spec" data-tpl="t-icons"></div>
+  <div class="vals"><table>
+    <thead><tr><th>Symbol</th><th>Shape · grid · stroke</th><th>Role</th><th>Rule</th></tr></thead>
+    <tbody>
+    <tr><td>Command</td><td class="v">prompt (&gt;_) · 16 grid · stroke 1.5 · round caps</td><td class="v">--tool-cmd</td><td class="m">shell and slash commands in Inspector, composer mentions and Settings</td></tr>
+    <tr><td>Skill</td><td class="v">open playbook · 16 grid · stroke 1.5 · round caps</td><td class="v">--tool-skill</td><td class="m">indexed skill playbooks and Context skill-index legend</td></tr>
+    <tr><td>Plugin</td><td class="v">diagonal plug · 16 grid · stroke 1.5 · round caps</td><td class="v">--tool-plugin</td><td class="m">local extension bundles in Tools &amp; Grants and Extensions</td></tr>
+    <tr><td>MCP</td><td class="v">interlocking arc · 16 grid · stroke 1.5 · round caps</td><td class="v">--tool-mcp</td><td class="m">external MCP tool servers and Context MCP breakdown</td></tr>
+    <tr><td>Needs you</td><td class="v">Shield Check · 14 px (16 grid) · stroke 1.5</td><td class="v">--light-you</td><td class="m">static mark in TreeView and Lineage right column; paired with --you-text time</td></tr>
+    <tr><td>Failed</td><td class="v">Circle Cross · 14 px (16 grid) · stroke 1.5</td><td class="v">--light-bad</td><td class="m">static mark in TreeView and Lineage right column; paired with --bad-text time</td></tr>
+    <tr><td>Working</td><td class="v">Forge Mallet · 14 px (16 grid) · stroke 1.45</td><td class="v">--light-run</td><td class="m">strictly static — zero animation — paired with 2.5 px left bar and 1.5 px bottom streamline</td></tr>
+    <tr><td>Recent Done</td><td class="v">Check · 14 px (16 grid) · stroke 1.7</td><td class="v">--light-done</td><td class="m">shown only while finished &lt;= 10m; older history leaves the 14 px slot empty</td></tr>
+    </tbody></table></div>
 </section>
 
 <!-- ================= MARK ================= -->
@@ -831,23 +921,23 @@ body.still *, body.still *::before, body.still *::after { animation-play-state: 
 
 <!-- ================= TREE ================= -->
 <section class="sec" id="tree">
-  <div class="sh"><span class="eyebrow">Surfaces</span><h2>Tree rows and the five states</h2>
-  <p class="rule">State is a small light plus a word. Working breathes, needs you glows and holds still, failed is a still dot, done and idle are rings. Only "needs you" is warm, and it glows in one place per screen region: the row, its tab, the face and the card.</p></div>
+  <div class="sh"><span class="eyebrow">Surfaces</span><h2>Tree rows and the unified static row grammar</h2>
+  <p class="rule">TreeView and Lineage share one quiet, static row format: a left status-bar thickness hierarchy, a provider mark, the title, and a tabular right column [time] [14px static icon slot]. Project headers summarise live counts with 4-colour vertical bars ordered Working → Needs you → Failed → Done.</p></div>
   <div class="spec" data-tpl="t-tree"></div>
   <div class="vals"><table>
-    <thead><tr><th>State</th><th>Dot</th><th>Row</th><th>Meta word</th></tr></thead>
+    <thead><tr><th>State</th><th>Left bar</th><th>Row &amp; streamline</th><th>Right column [time] [14px slot]</th></tr></thead>
     <tbody>
-    <tr><td>Working</td><td class="v">8 --light-run, breathes</td><td class="m">plain</td><td class="m">elapsed, tabular: 4:12</td></tr>
-    <tr><td>Needs you</td><td class="v">8 --light-you, ring 3 --you-glow 22%, glow 10 / 2 at 55%, still</td><td class="m">wash: --you-glow 14% at the left to 4% at 75%</td><td class="m">"needs you" --you-text 500</td></tr>
-    <tr><td>Idle</td><td class="v">8 ring, 1 px --faint</td><td class="m">plain</td><td class="m">idle · 2h</td></tr>
-    <tr><td>Done</td><td class="v">8 ring, 1.5 px --light-done</td><td class="m">plain</td><td class="m">done · 12m</td></tr>
-    <tr><td>Failed</td><td class="v">8 --light-bad, still, no glow</td><td class="m">plain</td><td class="m">failed · exit 1, --bad-text</td></tr>
-    <tr><td>Row</td><td class="v" colspan="3">34 high (compact 24), radius 8, padding 0 10 0 24, gap 10, name 13 --text, meta 11.5 tabular · hover --tint-1 · selected --tint-2 · keyboard focus inset 2 --accent · a selected needs-you row keeps the wash and adds an inset 1 --tint-2</td></tr>
-    <tr><td>Project</td><td class="v" colspan="3">28, chevron 12 --muted, name 13 / 600, branch 11.5 --muted, + button 24 on hover; 8 above each project</td></tr>
+    <tr><td>Needs you</td><td class="v">3.5 px --light-you</td><td class="m">warm wash: --you-glow 14% left to 4% at 75%</td><td class="m">time in --you-text 600 + 14 px Shield Check (--light-you)</td></tr>
+    <tr><td>Failed</td><td class="v">3.5 px --light-bad</td><td class="m">plain, no glow</td><td class="m">time in --bad-text 500 + 14 px Circle Cross (--light-bad)</td></tr>
+    <tr><td>Working</td><td class="v">2.5 px --light-run</td><td class="m">static 1.5 px bottom working streamline (--light-run gradient)</td><td class="m">elapsed tabular in --muted + 14 px static Forge Mallet (--light-run, zero animation)</td></tr>
+    <tr><td>Recent Done (&lt;= 10m)</td><td class="v">2 px --light-done</td><td class="m">plain, muted title</td><td class="m">time in --muted + 14 px Check (--light-done)</td></tr>
+    <tr><td>Idle / calm history (&gt; 10m)</td><td class="v">2 px --faint (60%)</td><td class="m">plain, muted title</td><td class="m">time in --muted + empty 14 px reserved slot so times stay aligned</td></tr>
+    <tr><td>Row</td><td class="v" colspan="3">34 high (compact 24), radius 8, padding 0 10 0 14, gap 8, provider mark 14, name 13 --text, right grid auto 14px (gap 6, tabular) · hover --tint-1 · selected --tint-2 · keyboard focus inset 2 --accent · zero animation</td></tr>
+    <tr><td>Project header</td><td class="v" colspan="3">28 (compact 24), chevron 12 --muted, name 13 / 600, branch 11.5 --muted · 4-colour status bars ordered Working (--light-run / --text) → Needs you (--light-you / --you-text) → Failed (--light-bad / --bad-text) → Done (--light-done / --ok-text), bars 3 × 11 (13 when active), + button 24 on hover</td></tr>
     </tbody></table></div>
   <div class="dd">
-    <div class="do"><span class="verdict">Do</span><div class="side" style="background:var(--page)"><div class="n-row you"><i class="st"></i><span class="n">Fix login test</span><span class="m">needs you</span></div><div class="n-row run"><i class="st"></i><span class="n">Docs pass</span><span class="m">4:12</span></div><div class="n-row bad"><i class="st"></i><span class="n">Bump deps</span><span class="m">failed · exit 1</span></div></div><span class="why">One warm row. Each state has its word.</span></div>
-    <div class="dont"><span class="verdict">Don't</span><div class="side" style="background:var(--page)"><div class="n-row" style="background:color-mix(in srgb,var(--you-glow) 30%,transparent)"><i class="st" style="background:var(--light-you)"></i><span class="n">Fix login test</span></div><div class="n-row" style="background:color-mix(in srgb,var(--light-run) 22%,transparent)"><i class="st" style="background:var(--light-run)"></i><span class="n">Docs pass</span></div><div class="n-row" style="background:color-mix(in srgb,var(--light-bad) 25%,transparent)"><i class="st" style="background:var(--light-bad)"></i><span class="n">Bump deps</span></div></div><span class="why">Every state filled with its colour and no words: nothing stands out and colour carries it alone.</span></div>
+    <div class="do"><span class="verdict">Do</span><div class="side" style="background:var(--page)"><div class="n-row you"><svg class="pm" viewBox="0 0 16 16" aria-hidden="true"><use href="#pm-claude"/></svg><span class="n">Fix login test</span><span class="n-rt"><span class="tm">12m</span><svg class="mk-14 mk-you" viewBox="0 0 16 16" aria-hidden="true"><use href="#st-ask"/></svg></span></div><div class="n-row run"><svg class="pm" viewBox="0 0 16 16" aria-hidden="true"><use href="#pm-codex"/></svg><span class="n">Docs pass</span><span class="n-rt"><span class="tm">4:12</span><svg class="mk-14 mk-run" viewBox="0 0 16 16" aria-hidden="true"><use href="#st-work"/></svg></span></div><div class="n-row idle"><svg class="pm" viewBox="0 0 16 16" aria-hidden="true"><use href="#pm-claude"/></svg><span class="n">Explore cache</span><span class="n-rt"><span class="tm">2h</span><span class="mk-14" aria-hidden="true"></span></span></div></div><span class="why">Bar thickness carries urgency, the Working mark stays static, and the reserved 14 px slot keeps every timestamp vertically aligned.</span></div>
+    <div class="dont"><span class="verdict">Don't</span><div class="side" style="background:var(--page)"><div class="n-row" style="background:color-mix(in srgb,var(--you-glow) 30%,transparent);padding-left:10px"><span class="n">Fix login test</span><span class="n-rt" style="grid-template-columns:auto"><span>12m</span></span></div><div class="n-row" style="background:color-mix(in srgb,var(--light-run) 22%,transparent);padding-left:10px"><span class="n">Docs pass</span><span class="n-rt" style="grid-template-columns:auto"><span>4:12</span></span></div><div class="n-row" style="background:color-mix(in srgb,var(--light-bad) 25%,transparent);padding-left:10px"><span class="n">Bump deps</span><span class="n-rt" style="grid-template-columns:auto"><span>27m</span></span></div></div><span class="why">Full-row washes on every state, missing static icons, and unaligned timestamps: colour carries state alone and nothing stands out.</span></div>
   </div>
 </section>
 
@@ -951,6 +1041,30 @@ pnpm test -- login</div><div class="n-menu glass" style="width:200px;margin-left
   </tbody></table></div>
 </section>
 
+<!-- ================= SESSION INSPECTOR ================= -->
+<section class="sec" id="inspector">
+  <div class="sh"><span class="eyebrow">Surfaces</span><h2>Session Inspector</h2>
+  <p class="rule">A compact precision right-side rail combining multi-machine placement, host and IDE actions, project scripts, Git ref/PR/commit/diff status, Tools &amp; Grants accordions, Schedules, unified Lineage rows and expandable Context breakdown. Never duplicate account quota bars here: account usage lives permanently in the bottom-left status bar.</p></div>
+  <div class="spec" data-tpl="t-inspector"></div>
+  <div class="vals"><table>
+    <thead><tr><th>Band</th><th>Values and rules</th></tr></thead>
+    <tbody>
+    <tr><td>Surfaces</td><td class="v">outer rail --page (#101114 dark) · inspector card --panel (#16181c dark) · accordion sub-boxes and lineage rows --raised (#1d2026 dark) · section hairlines 1 px --line (#262a32 dark) · radius 12</td></tr>
+    <tr><td>Multi-machine location strip</td><td class="v">shown only when 2+ machines are linked · Machine · Branch (mono) · Access pill · full path on its own mono line (overflow-wrap: anywhere) · Placed by rule + one-line reason</td></tr>
+    <tr><td>Host, IDE &amp; scripts</td><td class="v">host row (machine · worktree + folder button) · switchable IDE dropdown ("Open in &lt;IDE&gt; ▾", remembers default across VS Code, Cursor, Zed, Finder/Terminal) · quick-run project scripts + "+ Add project script"</td></tr>
+    <tr><td>Git</td><td class="v">searchable "Select ref ▾" picker · PR status row (#N, running check state in --warn-text, review eye) · expandable "Commit ▾" · "Changes Uncommitted" with tabular +N (--ok-text) / −M (--bad-text)</td></tr>
+    <tr><td>Tools &amp; Grants</td><td class="v">header + "Settings ▸" link · expandable accordions using the 4-symbol tool grammar: Skills (--tool-skill), Plugins (--tool-plugin), MCP (--tool-mcp); sub-boxes on --raised with source chips</td></tr>
+    <tr><td>Schedules</td><td class="v">header + settings sliders button · compact rows with 7 px status dot, title + cadence caption, edit/run icon buttons and ink switch</td></tr>
+    <tr><td>Lineage</td><td class="v">header + needs-you count pill · Running agents ordered Needs you → Failed → longest working (unified TreeView row format with optional remote machine pill) · collapsed "Previous agents ▾" accordion (5 rows per page)</td></tr>
+    <tr><td>Context breakdown</td><td class="v">expandable header ("Context · 20% · 201.5K / 1M ▾") · 6 px segmented bar · "Auto-compact at" chip · tabular rows for Messages, MCP tools, System tools, Skills, Memory &amp; buffer + deferred MCP footer</td></tr>
+    <tr><td>No account quota bars</td><td class="v">explicitly forbidden in the Inspector — 5h and weekly account limits live permanently in the bottom-left status bar and must never be duplicated here</td></tr>
+    </tbody></table></div>
+  <div class="dd">
+    <div class="do"><span class="verdict">Do</span><div class="n-insp" style="max-width:100%"><div class="n-insp-sec"><div class="n-insp-row"><span class="rl"><b>Context</b></span><span class="rr"><span style="font-family:var(--font-mono)">20% · 201.5K / 1M</span><span>▾</span></span></div><div class="n-ctx-bar"><span style="width:14%;background:var(--light-run)"></span><span style="width:3.5%;background:var(--tool-mcp)"></span><span style="width:2.5%;background:var(--light-done)"></span><span style="width:2%;background:var(--tool-skill)"></span></div><span class="lbl">Session context lives here; 5h / week account usage stays in the bottom-left status bar.</span></div></div><span class="why">One home per number: session token breakdown in the Inspector, account quota in the status bar.</span></div>
+    <div class="dont"><span class="verdict">Don't</span><div class="n-insp" style="max-width:100%"><div class="n-insp-sec"><div class="n-insp-h"><span>Account usage</span><span>duplicate</span></div><div class="n-ctx-line"><span class="n-sq" style="background:var(--light-run)"></span><span>Claude 5h</span><span class="num">42%</span><span>2h 10m</span></div><div class="n-ctx-line"><span class="n-sq" style="background:var(--light-warn)"></span><span>Codex 5h</span><span class="num">88%</span><span>40m</span></div></div></div><span class="why">Repeating 5h and weekly account quota bars in the Inspector duplicates the status bar and crowds out session controls.</span></div>
+  </div>
+</section>
+
 <!-- ================= STATES ================= -->
 <section class="sec" id="states">
   <div class="sh"><span class="eyebrow">Surfaces</span><h2>Empty states, loading, error lines</h2>
@@ -1048,10 +1162,10 @@ pnpm test -- login</div><div class="n-menu glass" style="width:200px;margin-left
   <div class="vals"><table><tbody>
     <tr><td>Text</td><td class="m">4.5:1 for all text, meta, placeholders and captions included, on every surface it can sit on (the check below). Text over chrome glass is measured on the glass over the page.</td></tr>
     <tr><td>Marks and edges</td><td class="m">3:1 for state dots, rings, the focus ring, gauge values and control edges (checkbox, radio, switch off).</td></tr>
-    <tr><td>Never colour alone</td><td class="m">Each state has its word next to its dot; failed and needs you differ in shape too (still dot vs glowing dot).</td></tr>
+    <tr><td>Never colour alone</td><td class="m">Each state pairs a distinct static shape (Shield Check, Circle Cross, Forge Mallet, Check), bar thickness and word/timestamp; nothing relies on colour alone.</td></tr>
     <tr><td>Focus</td><td class="m">Visible 2 px accent ring on keyboard focus, never hidden behind a sticky bar or a card.</td></tr>
     <tr><td>Hit size</td><td class="m">24 × 24 at least (WCAG 2.5.8): buttons 28 and 24, compact rows 24, icon buttons 24. Smaller marks (the 6 pip, the close x) sit inside a 24 target.</td></tr>
-    <tr><td>Motion</td><td class="m">prefers-reduced-motion stills the dots, the swell, fades and gauge travel.</td></tr>
+    <tr><td>Motion</td><td class="m">TreeView and Lineage marks are always static; prefers-reduced-motion stills PlanStrip arcspin, the permission-card swell, fades and gauge travel.</td></tr>
     <tr><td>Transparency</td><td class="m">prefers-reduced-transparency turns every glass surface solid.</td></tr>
     <tr><td>Increase contrast</td><td class="m">prefers-contrast: more draws a 1 px --faint edge on fields, cards and glass panels.</td></tr>
     <tr><td>Screen readers</td><td class="m">Icon buttons have a name; a needs-you change is announced once in a polite live region ("Fix login test needs you"); dots are aria-hidden and the word is read.</td></tr>
@@ -1084,6 +1198,18 @@ pnpm test -- login</div><div class="n-menu glass" style="width:200px;margin-left
 <template id="t-icons">
   <div class="line" style="gap:14px;color:var(--muted)" data-fill="icons"></div>
   <div class="line"><span class="lbl">Drawn, stroke 1.5:</span><span data-fill="icons-drawn" class="line" style="gap:14px;color:var(--muted)"></span></div>
+  <div class="line"><span class="lbl">4 tool symbols (16 grid, stroke 1.5):</span>
+    <span class="tool-pill"><svg viewBox="0 0 16 16" style="color:var(--tool-cmd)" aria-hidden="true"><use href="#tool-cmd"/></svg>Command</span>
+    <span class="tool-pill"><svg viewBox="0 0 16 16" style="color:var(--tool-skill)" aria-hidden="true"><use href="#tool-skill"/></svg>Skill</span>
+    <span class="tool-pill"><svg viewBox="0 0 16 16" style="color:var(--tool-plugin)" aria-hidden="true"><use href="#tool-plugin"/></svg>Plugin</span>
+    <span class="tool-pill"><svg viewBox="0 0 16 16" style="color:var(--tool-mcp)" aria-hidden="true"><use href="#tool-mcp"/></svg>MCP</span>
+  </div>
+  <div class="line"><span class="lbl">4 static status marks (14 px, zero animation):</span>
+    <span class="tool-pill st-pill"><svg class="mk-you" viewBox="0 0 16 16" aria-hidden="true"><use href="#st-ask"/></svg>Needs you</span>
+    <span class="tool-pill st-pill"><svg class="mk-bad" viewBox="0 0 16 16" aria-hidden="true"><use href="#st-fail"/></svg>Failed</span>
+    <span class="tool-pill st-pill"><svg class="mk-run" viewBox="0 0 16 16" aria-hidden="true"><use href="#st-work"/></svg>Working</span>
+    <span class="tool-pill st-pill"><svg class="mk-done" viewBox="0 0 16 16" aria-hidden="true"><use href="#st-done"/></svg>Done &lt;= 10m</span>
+  </div>
   <div class="line" style="font-size:13px"><svg class="i s" viewBox="0 0 16 16"><use href="#o-git-branch"/></svg><span>main</span><span class="lbl">← 12 inside a line</span></div>
 </template>
 
@@ -1175,16 +1301,20 @@ pnpm test -- login</div><div class="n-menu glass" style="width:200px;margin-left
 
 <template id="t-tree">
   <div class="side">
-    <div class="n-proj"><svg class="i s" viewBox="0 0 16 16"><use href="#o-chevron-down"/></svg><b>nunchiro</b><span class="br">main</span><span class="sp"></span><button class="n-ib sm" aria-label="New session"><svg class="i" viewBox="0 0 16 16"><use href="#o-plus"/></svg></button></div>
-    <div class="n-row you sel"><i class="st"></i><span class="n">Fix login test</span><span class="m">needs you</span></div>
-    <div class="n-row run"><i class="st"></i><span class="n">Docs pass</span><span class="m">4:12</span></div>
-    <div class="n-row done is-hover"><i class="st"></i><span class="n">Tidy imports</span><span class="m">done · 12m</span></div>
-    <div class="n-proj"><svg class="i s" viewBox="0 0 16 16"><use href="#o-chevron-down"/></svg><b>kappa</b><span class="br">main</span></div>
-    <div class="n-row bad"><i class="st"></i><span class="n">Bump deps</span><span class="m">failed · exit 1</span></div>
-    <div class="n-row idle kf"><i class="st"></i><span class="n">Explore cache</span><span class="m">idle · 2h</span></div>
+    <div class="n-proj"><svg class="i s" viewBox="0 0 16 16"><use href="#o-chevron-down"/></svg><b>nunchiro</b><span class="br">main</span><span class="sp"></span><span class="n-bars" aria-label="1 working, 1 needs you, 1 failed, 1 done"><span class="n-bg"><i class="n-b work"></i><span class="n-bn work">1</span></span><span class="n-bg"><i class="n-b need tall"></i><span class="n-bn need">1</span></span><span class="n-bg"><i class="n-b fail"></i><span class="n-bn fail">1</span></span><span class="n-bg"><i class="n-b done"></i><span class="n-bn done">1</span></span></span><button class="n-ib sm" aria-label="New session"><svg class="i" viewBox="0 0 16 16"><use href="#o-plus"/></svg></button></div>
+    <div class="n-row you sel"><svg class="pm" style="color:var(--tool-skill)" viewBox="0 0 16 16" aria-hidden="true"><use href="#pm-claude"/></svg><span class="n">Fix login test</span><span class="n-rt" title="Needs you · 12m"><span class="tm">12m</span><svg class="mk-14 mk-you" viewBox="0 0 16 16" aria-hidden="true"><use href="#st-ask"/></svg></span></div>
+    <div class="n-row run"><svg class="pm" style="color:var(--light-done)" viewBox="0 0 16 16" aria-hidden="true"><use href="#pm-codex"/></svg><span class="n">Docs pass</span><span class="n-rt" title="Working · 4:12"><span class="tm">4:12</span><svg class="mk-14 mk-run" viewBox="0 0 16 16" aria-hidden="true"><use href="#st-work"/></svg></span></div>
+    <div class="n-row done is-hover"><svg class="pm" style="color:var(--tool-skill)" viewBox="0 0 16 16" aria-hidden="true"><use href="#pm-claude"/></svg><span class="n">Tidy imports</span><span class="n-rt" title="Done <= 10m · 4m"><span class="tm">4m</span><svg class="mk-14 mk-done" viewBox="0 0 16 16" aria-hidden="true"><use href="#st-done"/></svg></span></div>
+    <div class="n-proj"><svg class="i s" viewBox="0 0 16 16"><use href="#o-chevron-down"/></svg><b>kappa</b><span class="br">main</span><span class="sp"></span><span class="n-bars" aria-label="1 failed"><span class="n-bg"><i class="n-b fail tall"></i><span class="n-bn fail">1</span></span></span></div>
+    <div class="n-row bad"><svg class="pm" style="color:var(--tool-cmd)" viewBox="0 0 16 16" aria-hidden="true"><use href="#pm-agy"/></svg><span class="n">Bump deps</span><span class="n-rt" title="Failed · 27m"><span class="tm">27m</span><svg class="mk-14 mk-bad" viewBox="0 0 16 16" aria-hidden="true"><use href="#st-fail"/></svg></span></div>
+    <div class="n-row idle kf"><svg class="pm" style="color:var(--tool-skill)" viewBox="0 0 16 16" aria-hidden="true"><use href="#pm-claude"/></svg><span class="n">Explore cache</span><span class="n-rt" title="Idle · 2h"><span class="tm">2h</span><span class="mk-14" aria-hidden="true"></span></span></div>
   </div>
   <span class="lbl">Compact (24):</span>
-  <div class="side compact"><div class="n-row you"><i class="st"></i><span class="n">Fix login test</span><span class="m">needs you</span></div><div class="n-row run"><i class="st"></i><span class="n">Docs pass</span><span class="m">4:12</span></div><div class="n-row idle"><i class="st"></i><span class="n">Explore cache</span><span class="m">idle · 2h</span></div></div>
+  <div class="side compact">
+    <div class="n-row you"><svg class="pm" style="color:var(--tool-skill)" viewBox="0 0 16 16" aria-hidden="true"><use href="#pm-claude"/></svg><span class="n">Fix login test</span><span class="n-rt"><span class="tm">12m</span><svg class="mk-14 mk-you" viewBox="0 0 16 16" aria-hidden="true"><use href="#st-ask"/></svg></span></div>
+    <div class="n-row run"><svg class="pm" style="color:var(--light-done)" viewBox="0 0 16 16" aria-hidden="true"><use href="#pm-codex"/></svg><span class="n">Docs pass</span><span class="n-rt"><span class="tm">4:12</span><svg class="mk-14 mk-run" viewBox="0 0 16 16" aria-hidden="true"><use href="#st-work"/></svg></span></div>
+    <div class="n-row idle"><svg class="pm" style="color:var(--tool-skill)" viewBox="0 0 16 16" aria-hidden="true"><use href="#pm-claude"/></svg><span class="n">Explore cache</span><span class="n-rt"><span class="tm">2h</span><span class="mk-14" aria-hidden="true"></span></span></div>
+  </div>
 </template>
 
 <template id="t-badges">
@@ -1305,6 +1435,75 @@ pnpm test -- login</div><div class="n-menu glass" style="width:200px;margin-left
   <div class="line" style="gap:24px"><span class="ctx"><span data-ring="61"></span><span class="cap">Context</span><span class="v">61%</span><span>122k / 200k</span></span><span class="ctx hot"><span data-ring="86" class="hot"></span><span class="cap">Context</span><span class="v">86%</span><span>172k / 200k</span></span></div>
 </template>
 
+<template id="t-inspector">
+  <div class="n-insp" role="region" aria-label="Session Inspector">
+    <div class="n-insp-sec">
+      <div class="n-loc-strip">
+        <b>This Mac</b><span class="sepd">·</span><span style="font-family:var(--font-mono)">fix/login-test</span><span class="sepd">·</span><span class="acc">Full access</span>
+        <span class="path">~/projects/nunchiro/.wt/login-fix</span>
+      </div>
+      <div class="n-placed"><span>Placed by</span><code>local_only</code></div>
+      <span class="lbl">A Lead always runs on this Mac · shown when 2+ machines linked</span>
+    </div>
+    <div class="n-insp-sec">
+      <div class="n-insp-row"><span class="rl"><svg class="ico14" viewBox="0 0 16 16" aria-hidden="true"><use href="#i-host"/></svg><span class="t"><b>Mac mini</b> <span class="lbl">· wt/login-fix</span></span></span><svg class="ico14" viewBox="0 0 16 16" aria-hidden="true"><use href="#i-folder"/></svg></div>
+      <div class="n-insp-row"><span class="rl"><svg class="ico14" style="color:var(--light-run)" viewBox="0 0 16 16" aria-hidden="true"><use href="#i-ide"/></svg><span class="t">Open in VS Code</span></span><span class="rr">▾</span></div>
+      <div class="n-insp-row"><span class="rl"><svg class="ico14" style="color:var(--light-done)" viewBox="0 0 16 16" aria-hidden="true"><use href="#i-play"/></svg><span class="t" style="font-family:var(--font-mono);font-size:11px">check-app.sh</span></span><span class="n-src">script</span></div>
+      <div class="n-insp-row"><span class="rl"><svg class="ico14" viewBox="0 0 16 16" aria-hidden="true"><use href="#o-plus"/></svg><span class="t lbl">Add project script</span></span></div>
+    </div>
+    <div class="n-insp-sec">
+      <div class="n-insp-row"><span class="rl"><svg class="ico14" viewBox="0 0 16 16" aria-hidden="true"><use href="#o-git-branch"/></svg><span class="t" style="font-family:var(--font-mono);font-size:11px">Select ref · fix/login-test</span></span><span class="rr">▾</span></div>
+      <div class="n-pr-row">
+        <svg class="ico14" style="color:var(--light-done);margin-top:2px" viewBox="0 0 16 16" aria-hidden="true"><use href="#i-pr"/></svg>
+        <div style="min-width:0;flex:1"><div class="n-pr-title">feat(app): reduce transparency bridge and chrome</div><div class="n-pr-meta"><span>#563</span><span class="warn">1 running</span><svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><use href="#i-eye"/></svg></div></div>
+      </div>
+      <div class="n-insp-row"><span class="rl"><svg class="ico14" viewBox="0 0 16 16" aria-hidden="true"><use href="#i-commit"/></svg><span class="t">Commit</span></span><span class="rr">▾</span></div>
+      <div class="n-insp-row"><span class="rl"><svg class="ico14" viewBox="0 0 16 16" aria-hidden="true"><use href="#o-diff"/></svg><span class="t">Changes <span class="lbl">Uncommitted</span></span></span><span class="rr" style="font-family:var(--font-mono)"><ins class="a">+420</ins><del class="r">−18</del></span></div>
+    </div>
+    <div class="n-insp-sec">
+      <div class="n-insp-h"><span>Tools &amp; Grants</span><span class="n-src">Settings ▸</span></div>
+      <div class="n-insp-row"><span class="rl"><svg class="ico14" style="color:var(--tool-skill)" viewBox="0 0 16 16" aria-hidden="true"><use href="#tool-skill"/></svg><b>Skills</b></span><span class="rr"><span>4 indexed</span><span>▾</span></span></div>
+      <div class="n-acc-box">
+        <div class="n-acc-row"><span class="rl"><svg style="color:var(--tool-skill)" viewBox="0 0 16 16" aria-hidden="true"><use href="#tool-skill"/></svg><span>code-review</span></span><span class="n-src">Bot</span></div>
+        <div class="n-acc-row"><span class="rl"><svg style="color:var(--tool-skill)" viewBox="0 0 16 16" aria-hidden="true"><use href="#tool-skill"/></svg><span>tdd · ship</span></span><span class="n-src">Global</span></div>
+      </div>
+      <div class="n-insp-row"><span class="rl"><svg class="ico14" style="color:var(--tool-plugin)" viewBox="0 0 16 16" aria-hidden="true"><use href="#tool-plugin"/></svg><b>Plugins</b></span><span class="rr"><span>1 active</span><span>▾</span></span></div>
+      <div class="n-insp-row"><span class="rl"><svg class="ico14" style="color:var(--tool-mcp)" viewBox="0 0 16 16" aria-hidden="true"><use href="#tool-mcp"/></svg><b>MCP</b></span><span class="rr"><span>2 active · Native off</span><span>▾</span></span></div>
+      <div class="n-acc-box">
+        <div class="n-acc-row"><span class="rl" style="font-family:var(--font-mono)"><svg style="color:var(--tool-mcp)" viewBox="0 0 16 16" aria-hidden="true"><use href="#tool-mcp"/></svg><span>github</span></span><span class="n-src">Sealed</span></div>
+        <div class="n-acc-row"><span class="rl" style="font-family:var(--font-mono)"><svg style="color:var(--tool-mcp)" viewBox="0 0 16 16" aria-hidden="true"><use href="#tool-mcp"/></svg><span>filesystem</span></span><span class="n-src">Project</span></div>
+      </div>
+    </div>
+    <div class="n-insp-sec">
+      <div class="n-insp-h"><span>Schedules</span><svg class="ico14" viewBox="0 0 16 16" aria-hidden="true"><use href="#i-sliders"/></svg></div>
+      <div class="n-insp-row"><span class="rl"><i class="n-sched-dot ok"></i><span class="t">Nightly check <span class="lbl">· Every 30m</span></span></span><span class="rr"><i class="n-switch on" style="transform:scale(.82)"></i></span></div>
+    </div>
+    <div class="n-insp-sec">
+      <div class="n-insp-h"><span>Lineage</span><span class="n-count you">· 4</span></div>
+      <div class="n-lin-sub"><span>Running agents</span><span>1 needs you · 1 failed</span></div>
+      <div class="n-lin-list">
+        <div class="n-row you"><svg class="pm" style="color:var(--tool-skill)" viewBox="0 0 16 16" aria-hidden="true"><use href="#pm-claude"/></svg><span class="n">rev-login <span class="lbl">· reviewer</span><span class="n-mpill">macbook</span></span><span class="n-rt"><span class="tm">12m</span><svg class="mk-14 mk-you" viewBox="0 0 16 16" aria-hidden="true"><use href="#st-ask"/></svg></span></div>
+        <div class="n-row bad"><svg class="pm" style="color:var(--tool-cmd)" viewBox="0 0 16 16" aria-hidden="true"><use href="#pm-agy"/></svg><span class="n">probe-auth <span class="lbl">· builder</span></span><span class="n-rt"><span class="tm">27m</span><svg class="mk-14 mk-bad" viewBox="0 0 16 16" aria-hidden="true"><use href="#st-fail"/></svg></span></div>
+        <div class="n-row run"><svg class="pm" style="color:var(--tool-skill)" viewBox="0 0 16 16" aria-hidden="true"><use href="#pm-claude"/></svg><span class="n">build-login <span class="lbl">· builder</span><span class="n-mpill">studio</span></span><span class="n-rt"><span class="tm">1:05</span><svg class="mk-14 mk-run" viewBox="0 0 16 16" aria-hidden="true"><use href="#st-work"/></svg></span></div>
+      </div>
+      <div class="n-insp-row"><span class="rl"><b>Previous agents</b></span><span class="rr"><span>12</span><span>▾</span></span></div>
+    </div>
+    <div class="n-insp-sec">
+      <div class="n-insp-row"><span class="rl"><b>Context</b></span><span class="rr"><span style="font-family:var(--font-mono)">20% · 201.5K / 1M</span><span>▾</span></span></div>
+      <div class="n-acc-box">
+        <div class="n-ctx-bar"><span style="width:14%;background:var(--light-run)"></span><span style="width:3.5%;background:var(--tool-mcp)"></span><span style="width:2.5%;background:var(--light-done)"></span><span style="width:2%;background:var(--light-warn)"></span><span style="width:2%;background:var(--tool-skill)"></span></div>
+        <div class="n-acc-row"><span class="lbl">Auto-compact at</span><span class="n-src">Auto ▾</span></div>
+        <div class="n-ctx-line"><span class="n-sq" style="background:var(--light-run)"></span><span>Messages</span><span class="num">139K</span><span>13.9%</span></div>
+        <div class="n-ctx-line"><span class="n-sq" style="background:var(--tool-mcp)"></span><span>MCP tools</span><span class="num">27.9K</span><span>2.8%</span></div>
+        <div class="n-ctx-line"><span class="n-sq" style="background:var(--light-done)"></span><span>System tools</span><span class="num">15.1K</span><span>1.5%</span></div>
+        <div class="n-ctx-line"><span class="n-sq" style="background:var(--tool-skill)"></span><span>Skills</span><span class="num">1.4K</span><span>0.1%</span></div>
+        <div class="n-ctx-line"><span class="n-sq" style="background:var(--faint)"></span><span>Memory &amp; buffer</span><span class="num">18.1K</span><span>1.8%</span></div>
+        <div class="n-acc-row" style="padding-top:4px;box-shadow:inset 0 1px 0 var(--line);margin-top:2px"><span class="lbl">MCP tools (deferred)</span><span class="lbl" style="font-family:var(--font-mono)">456.6K · 394</span></div>
+      </div>
+    </div>
+  </div>
+</template>
+
 <template id="t-states">
   <div class="empty"><span data-face="48"></span><h4>No sessions in kappa yet</h4><p>Start one and its agent works in its own worktree. It shows here with its state.</p><div class="line"><button class="n-btn secondary"><svg class="i" viewBox="0 0 16 16"><use href="#o-plus"/></svg>New session</button><span class="lbl">or press</span><span class="n-kbd">⌘N</span></div></div>
   <div class="skel" aria-label="Loading sessions"><div class="rowk"><i class="d"></i><i style="width:58%"></i></div><div class="rowk"><i class="d"></i><i style="width:76%"></i></div><div class="rowk"><i class="d"></i><i style="width:46%"></i></div></div>
@@ -1340,7 +1539,27 @@ pnpm test -- login</div><div class="n-menu glass" style="width:200px;margin-left
   </div>
 </template>
 
-<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs></defs></svg>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs></defs>
+  <symbol id="tool-cmd" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5 6.8 8 3 11.5M8.5 11.5H13"/></symbol>
+  <symbol id="tool-skill" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4.2c-1.4-1-3.3-1.2-5.2-.8v8.4c1.9-.4 3.8-.2 5.2.8m0-8.4c1.4-1 3.3-1.2 5.2-.8v8.4c-1.9-.4-3.8-.2-5.2.8m0-8.4v8.4"/></symbol>
+  <symbol id="tool-plugin" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.8 2.4 8.6 4.6M13.6 5.2 11.4 7.4M6.5 3.8l5.7 5.7-1.6 1.6a3.2 3.2 0 0 1-4.5 0l-1.2-1.2a3.2 3.2 0 0 1 0-4.5l1.6-1.6ZM5.2 10.8 2.5 13.5"/></symbol>
+  <symbol id="tool-mcp" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 9.8 7 5.3a2.1 2.1 0 0 1 3 3L6.8 11.5M6.2 12.1l4.5-4.5a2.1 2.1 0 1 1 3 3l-2.6 2.6M10.2 13.4l2.3-2.3"/></symbol>
+  <symbol id="st-ask" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.1 13 4v3.8c0 3.2-2.1 5.3-5 6.2-2.9-.9-5-3-5-6.2V4l5-1.9z"/><path d="M5.7 8.1 7.3 9.7 10.5 6.3"/></symbol>
+  <symbol id="st-fail" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="6"/><path d="M5.7 5.7l4.6 4.6M10.3 5.7l-4.6 4.6"/></symbol>
+  <symbol id="st-work" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M8.8 2.4 13.6 7.2 11 9.8 6.2 5l2.6-2.6z"/><path d="M7.6 6.4 2.8 11.2a1.2 1.2 0 0 0 1.7 1.7L9.3 8.1"/></symbol>
+  <symbol id="st-done" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5 6.6 11.5 12.8 4.8"/></symbol>
+  <symbol id="pm-claude" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 2.5v11M2.5 8h11M4.1 4.1l7.8 7.8M11.9 4.1l-7.8 7.8"/></symbol>
+  <symbol id="pm-codex" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8 2.3l4.9 2.85v5.7L8 13.7l-4.9-2.85v-5.7L8 2.3z"/></symbol>
+  <symbol id="pm-agy" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12.5 8 3l5 9.5M5.4 9.4h5.2"/></symbol>
+  <symbol id="i-host" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="12" height="10" rx="2"/><circle cx="5" cy="8" r="1"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3H6l1.5 1.5H12.5A1.5 1.5 0 0 1 14 6v6a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12V4.5Z"/></symbol>
+  <symbol id="i-ide" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 5l9-2.5v11L3 11l6.5-3L3 5Z"/></symbol>
+  <symbol id="i-play" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M5 3.5 12.5 8 5 12.5V3.5z"/></symbol>
+  <symbol id="i-pr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="4.5" cy="4" r="1.5"/><circle cx="4.5" cy="12" r="1.5"/><circle cx="11.5" cy="12" r="1.5"/><path d="M4.5 5.5v5M11.5 10.5V6.5a2 2 0 0 0-2-2H8"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1.8 8s2.3-4 6.2-4 6.2 4 6.2 4-2.3 4-6.2 4-6.2-4-6.2-4Z"/><circle cx="8" cy="8" r="1.7"/></symbol>
+  <symbol id="i-commit" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="2.5"/><path d="M2 8h3.5M10.5 8H14"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 5h10M3 11h10"/><circle cx="6" cy="5" r="1.5" fill="var(--panel)"/><circle cx="10.5" cy="11" r="1.5" fill="var(--panel)"/></symbol>
+</svg>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="nm-mark" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19V11.25M19 5V19"/> <path d="M6.9 8.1L8.1 6.9L19 13.1V19.9Z" fill="currentColor" stroke-width="1"/> <circle cx="5" cy="5.25" r="2.5" fill="currentColor" stroke="none"/></g></symbol><symbol id="nm-menubar" viewBox="0 0 16 16"><g fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13V8.25M13 3V13"/> <path d="M4.3 5.7L5.3 4.7L13 8.6V14Z" fill="#000" stroke-width=".75"/> <circle cx="3" cy="3.25" r="1.9" fill="#000" stroke="none"/></g></symbol><symbol id="nm-menubar-waiting" viewBox="0 0 16 16"><g fill="none" stroke="#8a8a8a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13V8.25M13 3V13"/> <path d="M4.3 5.7L5.3 4.7L13 8.6V14Z" fill="#8a8a8a" stroke-width=".75"/> <circle cx="3" cy="3.25" r="1.9" fill="#e8590c" stroke="none"/></g></symbol><symbol id="nm-app" viewBox="0 0 128 128"><g > <defs><linearGradient id="nunchiro-tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2d333c"/><stop offset="1" stop-color="#171b21"/></linearGradient></defs> <path d="M116.00 64.00L115.96 81.47L115.82 87.03L115.60 91.05L115.28 94.28L114.88 97.03L114.38 99.41L113.78 101.52L113.09 103.41L112.30 105.11L111.40 106.64L110.39 108.02L109.27 109.27L108.02 110.39L106.64 111.40L105.11 112.30L103.41 113.09L101.52 113.78L99.41 114.38L97.03 114.88L94.28 115.28L91.05 115.60L87.03 115.82L81.47 115.96L64.00 116.00L46.53 115.96L40.97 115.82L36.95 115.60L33.72 115.28L30.97 114.88L28.59 114.38L26.48 113.78L24.59 113.09L22.89 112.30L21.36 111.40L19.98 110.39L18.73 109.27L17.61 108.02L16.60 106.64L15.70 105.11L14.91 103.41L14.22 101.52L13.62 99.41L13.12 97.03L12.72 94.28L12.40 91.05L12.18 87.03L12.04 81.47L12.00 64.00L12.04 46.53L12.18 40.97L12.40 36.95L12.72 33.72L13.12 30.97L13.62 28.59L14.22 26.48L14.91 24.59L15.70 22.89L16.60 21.36L17.61 19.98L18.73 18.73L19.98 17.61L21.36 16.60L22.89 15.70L24.59 14.91L26.48 14.22L28.59 13.62L30.97 13.12L33.72 12.72L36.95 12.40L40.97 12.18L46.53 12.04L64.00 12.00L81.47 12.04L87.03 12.18L91.05 12.40L94.28 12.72L97.03 13.12L99.41 13.62L101.52 14.22L103.41 14.91L105.11 15.70L106.64 16.60L108.02 17.61L109.27 18.73L110.39 19.98L111.40 21.36L112.30 22.89L113.09 24.59L113.78 26.48L114.38 28.59L114.88 30.97L115.28 33.72L115.60 36.95L115.82 40.97L115.96 46.53Z" transform="translate(0 2)" fill="rgba(0,0,0,.22)"/> <path d="M116.00 64.00L115.96 81.47L115.82 87.03L115.60 91.05L115.28 94.28L114.88 97.03L114.38 99.41L113.78 101.52L113.09 103.41L112.30 105.11L111.40 106.64L110.39 108.02L109.27 109.27L108.02 110.39L106.64 111.40L105.11 112.30L103.41 113.09L101.52 113.78L99.41 114.38L97.03 114.88L94.28 115.28L91.05 115.60L87.03 115.82L81.47 115.96L64.00 116.00L46.53 115.96L40.97 115.82L36.95 115.60L33.72 115.28L30.97 114.88L28.59 114.38L26.48 113.78L24.59 113.09L22.89 112.30L21.36 111.40L19.98 110.39L18.73 109.27L17.61 108.02L16.60 106.64L15.70 105.11L14.91 103.41L14.22 101.52L13.62 99.41L13.12 97.03L12.72 94.28L12.40 91.05L12.18 87.03L12.04 81.47L12.00 64.00L12.04 46.53L12.18 40.97L12.40 36.95L12.72 33.72L13.12 30.97L13.62 28.59L14.22 26.48L14.91 24.59L15.70 22.89L16.60 21.36L17.61 19.98L18.73 18.73L19.98 17.61L21.36 16.60L22.89 15.70L24.59 14.91L26.48 14.22L28.59 13.62L30.97 13.12L33.72 12.72L36.95 12.40L40.97 12.18L46.53 12.04L64.00 12.00L81.47 12.04L87.03 12.18L91.05 12.40L94.28 12.72L97.03 13.12L99.41 13.62L101.52 14.22L103.41 14.91L105.11 15.70L106.64 16.60L108.02 17.61L109.27 18.73L110.39 19.98L111.40 21.36L112.30 22.89L113.09 24.59L113.78 26.48L114.38 28.59L114.88 30.97L115.28 33.72L115.60 36.95L115.82 40.97L115.96 46.53Z" fill="url(#nunchiro-tile)"/> <path d="M116.00 64.00L115.96 81.47L115.82 87.03L115.60 91.05L115.28 94.28L114.88 97.03L114.38 99.41L113.78 101.52L113.09 103.41L112.30 105.11L111.40 106.64L110.39 108.02L109.27 109.27L108.02 110.39L106.64 111.40L105.11 112.30L103.41 113.09L101.52 113.78L99.41 114.38L97.03 114.88L94.28 115.28L91.05 115.60L87.03 115.82L81.47 115.96L64.00 116.00L46.53 115.96L40.97 115.82L36.95 115.60L33.72 115.28L30.97 114.88L28.59 114.38L26.48 113.78L24.59 113.09L22.89 112.30L21.36 111.40L19.98 110.39L18.73 109.27L17.61 108.02L16.60 106.64L15.70 105.11L14.91 103.41L14.22 101.52L13.62 99.41L13.12 97.03L12.72 94.28L12.40 91.05L12.18 87.03L12.04 81.47L12.00 64.00L12.04 46.53L12.18 40.97L12.40 36.95L12.72 33.72L13.12 30.97L13.62 28.59L14.22 26.48L14.91 24.59L15.70 22.89L16.60 21.36L17.61 19.98L18.73 18.73L19.98 17.61L21.36 16.60L22.89 15.70L24.59 14.91L26.48 14.22L28.59 13.62L30.97 13.12L33.72 12.72L36.95 12.40L40.97 12.18L46.53 12.04L64.00 12.00L81.47 12.04L87.03 12.18L91.05 12.40L94.28 12.72L97.03 13.12L99.41 13.62L101.52 14.22L103.41 14.91L105.11 15.70L106.64 16.60L108.02 17.61L109.27 18.73L110.39 19.98L111.40 21.36L112.30 22.89L113.09 24.59L113.78 26.48L114.38 28.59L114.88 30.97L115.28 33.72L115.60 36.95L115.82 40.97L115.96 46.53Z" fill="none" stroke="rgba(255,255,255,.09)" stroke-width="1"/> <g transform="translate(35.875 35.5) scale(2.5)" color="#f4efe6" fill="none" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19V11.25M19 5V19"/> <path d="M6.9 8.1L8.1 6.9L19 13.1V19.9Z" fill="currentColor" stroke-width="1"/> <circle cx="5" cy="5.25" r="2.5" fill="currentColor" stroke="none"/></g></g></symbol></svg>
 
 <script>
@@ -1387,11 +1606,12 @@ function derive(c) {
   const words = [...base, ...selected];
   const marks = [...base, ...selected];
   const diffBgs = [mix(B, p[2], d ? 0.15 : 0.08), mix(B, p[1], d ? 0.15 : 0.08)];
+  const stack = over(text, t3, over(text, t1, page));
   const primaryText = d ? B : WHITE;
   const primaryBg = readable(warm, ink, 4.5, [primaryText]);
   return {
     page, panel, raised, text,
-    muted: readable(mix(B, text, 0.6), text, 4.5, [...words, ...diffBgs]),
+    muted: readable(mix(B, text, 0.6), text, 4.5, [...words, ...diffBgs, stack]),
     faint: readable(mix(B, text, 0.42), text, 3, base),
     line: mix(B, F, d ? 0.09 : 0.11),
     tint1: `${text}${Math.round(t1 * 255).toString(16).padStart(2, '0')}`,
@@ -1412,6 +1632,10 @@ function derive(c) {
     okText: readable(p[2], ink, 4.5, words),
     warn: readable(p[3], ink, 3, marks),
     warnText: readable(p[3], ink, 4.5, words),
+    toolCmd: readable(mix(p[4], p[5], 0.35), ink, 3, marks),
+    toolSkill: readable(mix(p[1], p[3], 0.45), ink, 3, marks),
+    toolPlugin: readable(p[6], ink, 3, marks),
+    toolMcp: readable(mix(p[5], p[4], 0.4), ink, 3, marks),
     code: readable(p[5], ink, 4.5, [panel, raised]),
     kw: readable(p[5], ink, 4.5, [raised, ...diffBgs]),
     str: readable(p[2], ink, 4.5, [raised, ...diffBgs]),
@@ -1447,13 +1671,13 @@ palette = 12=#5b8db5
 palette = 13=#9f4f84
 palette = 14=#3b8a90
 palette = 15=#f1f2f0`;
-const NUNCHIRO_DARK_GHOSTTY = `background = #1b1e21
+const NUNCHIRO_DARK_GHOSTTY = `background = #16181c
 foreground = #e5e7e8
 cursor-color = #e5e7e8
-cursor-text = #1b1e21
+cursor-text = #16181c
 selection-background = #34404b
 selection-foreground = #e5e7e8
-palette = 0=#2b2f33
+palette = 0=#262a32
 palette = 1=#ee8076
 palette = 2=#86b293
 palette = 3=#d9a441
@@ -1477,14 +1701,16 @@ const NUNCHIRO = {
     glassChrome: '#f1f2f09e', glassFloat: '#ffffffd1', glassHi: '#ffffffb3',
     accent: '#4f7fa8', run: '#5583a8', you: '#b87131', youGlow: '#e08a3c', youText: '#9f500f', primary: '#9f500f', onPrimary: '#ffffff',
     bad: '#b3443b', badText: '#aa4138', done: '#4f7d5d', okText: '#446c50', warn: '#b07a1a', warnText: '#8a5e0e',
+    toolCmd: '#4f46e5', toolSkill: '#b85030', toolPlugin: '#0f766e', toolMcp: '#7c3aed',
     code: '#6b4e78', kw: '#8a3b6f', str: '#2f5e8a', addBg: '#edf5ef', delBg: '#f8ecea', knob: '#ffffff', scheme: 'light',
   },
   dark: {
-    page: '#15171a', panel: '#1b1e21', raised: '#22262a', text: '#e5e7e8', muted: '#a5acb1', faint: '#6e757b', line: '#2b2f33',
+    page: '#101114', panel: '#16181c', raised: '#1d2026', text: '#e5e7e8', muted: '#a5acb1', faint: '#6e757b', line: '#262a32',
     tint1: '#ffffff0d', tint2: '#ffffff17', tint3: '#ffffff21',
-    glassChrome: '#181a1d99', glassFloat: '#22262acc', glassHi: '#ffffff12',
-    accent: '#7fb0d6', run: '#7fb0d6', you: '#f2a35a', youGlow: '#f2a35a', youText: '#f2a35a', primary: '#f2a35a', onPrimary: '#1b1e21',
+    glassChrome: '#10111499', glassFloat: '#1d2026cc', glassHi: '#ffffff12',
+    accent: '#7fb0d6', run: '#7fb0d6', you: '#f2a35a', youGlow: '#f2a35a', youText: '#f2a35a', primary: '#f2a35a', onPrimary: '#16181c',
     bad: '#ee8076', badText: '#ee8076', done: '#86b293', okText: '#86b293', warn: '#d9a441', warnText: '#d9a441',
+    toolCmd: '#818cf8', toolSkill: '#d97757', toolPlugin: '#14b8a6', toolMcp: '#a78bfa',
     code: '#b9a0c4', kw: '#d49bc4', str: '#8fb8dc', addBg: '#1e2b23', delBg: '#2e1f1e', knob: '#e9ebec', scheme: 'dark',
   },
 };
@@ -1529,14 +1755,18 @@ function pairs(t) {
   add('line number', t.muted, [['raised', t.raised], ['added line', t.addBg], ['removed line', t.delBg]], 4.5);
   add('focus ring', t.accent, [...S, ['chrome glass', gc]], 3);
   add('settings focus ring', t.text, [...S], 3);
-  add('working dot', t.run, [...S, ['chrome glass', gc]], 3);
-  add('needs-you dot', t.you, [...B3, ['needs-you wash', wash], ['chrome glass', gc]], 3);
-  add('failed dot', t.bad, [...S, ['chrome glass', gc]], 3);
-  add('done ring', t.done, [...S], 3);
+  add('working mark', t.run, [...S, ['chrome glass', gc]], 3);
+  add('needs-you mark', t.you, [...B3, ['needs-you wash', wash], ['chrome glass', gc]], 3);
+  add('failed mark', t.bad, [...S, ['chrome glass', gc]], 3);
+  add('done mark', t.done, [...S], 3);
   add('done and added words', t.okText, [...S], 4.5);
   add('idle ring, control edge', t.faint, [['page', t.page], ['panel', t.panel], ['raised', t.raised]], 3);
   add('redline, near-limit arc', t.warn, [['page', t.page], ['raised', t.raised], ['chrome glass', gc]], 3);
   add('checked control (ink)', t.text, [['panel', t.panel], ['raised', t.raised]], 3);
+  add('tool symbol (command)', t.toolCmd, S, 3);
+  add('tool symbol (skill)', t.toolSkill, S, 3);
+  add('tool symbol (plugin)', t.toolPlugin, S, 3);
+  add('tool symbol (MCP)', t.toolMcp, S, 3);
   return P;
 }
 
@@ -1552,7 +1782,7 @@ const arc = (v) => `<svg class="arc" width="24" height="14" viewBox="0 0 20 12" 
 const ring = (v) => `<svg class="ring" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><circle class="trk" cx="10" cy="10" r="8" pathLength="100"/><line class="tick" x1="3.8" y1="8" x2="1" y2="7.1"/><circle class="val" cx="10" cy="10" r="8" pathLength="100" stroke-dasharray="${v} 100" transform="rotate(-90 10 10)"/></svg>`;
 
 /* theme tokens -> CSS variables on a panel */
-const VARMAP = { page: '--page', panel: '--panel', raised: '--raised', text: '--text', muted: '--muted', faint: '--faint', line: '--line', tint1: '--tint-1', tint2: '--tint-2', tint3: '--tint-3', glassChrome: '--glass-chrome', glassFloat: '--glass-float', glassHi: '--glass-hi', accent: '--accent', run: '--light-run', you: '--light-you', youGlow: '--you-glow', youText: '--you-text', primary: '--primary', onPrimary: '--on-primary', bad: '--light-bad', badText: '--bad-text', done: '--light-done', okText: '--ok-text', warn: '--light-warn', warnText: '--warn-text', code: '--chat-code', kw: '--syn-keyword', str: '--syn-string', addBg: '--diff-add', delBg: '--diff-del', knob: '--knob' };
+const VARMAP = { page: '--page', panel: '--panel', raised: '--raised', text: '--text', muted: '--muted', faint: '--faint', line: '--line', tint1: '--tint-1', tint2: '--tint-2', tint3: '--tint-3', glassChrome: '--glass-chrome', glassFloat: '--glass-float', glassHi: '--glass-hi', accent: '--accent', run: '--light-run', you: '--light-you', youGlow: '--you-glow', youText: '--you-text', primary: '--primary', onPrimary: '--on-primary', bad: '--light-bad', badText: '--bad-text', done: '--light-done', okText: '--ok-text', warn: '--light-warn', warnText: '--warn-text', toolCmd: '--tool-cmd', toolSkill: '--tool-skill', toolPlugin: '--tool-plugin', toolMcp: '--tool-mcp', code: '--chat-code', kw: '--syn-keyword', str: '--syn-string', addBg: '--diff-add', delBg: '--diff-del', knob: '--knob' };
 const varsOf = (t) => Object.entries(VARMAP).map(([k, v]) => `${v}:${t[k]}`).join(';') + (t.scheme === 'dark'
   ? ';--shadow-card:0 1px 2px rgb(0 0 0 / .4),0 0 0 .5px rgb(255 255 255 / .06);--shadow-float:0 12px 32px rgb(0 0 0 / .45),0 1px 3px rgb(0 0 0 / .3);--face-dim:saturate(.92) brightness(.9);color-scheme:dark'
   : ';--shadow-card:0 1px 2px rgb(0 0 0 / .08),0 0 0 .5px rgb(0 0 0 / .06);--shadow-float:0 12px 32px rgb(0 0 0 / .14),0 1px 3px rgb(0 0 0 / .08);--face-dim:none;color-scheme:light');
@@ -1587,7 +1817,7 @@ function fillPanel(stage, th) {
   });
   stage.querySelectorAll('[data-fill="ansi"]').forEach((el) => { el.innerHTML = t.term.palette.map((v, i) => `<i style="background:${v}" title="${i} ${v}"></i>`).join(''); });
   stage.querySelectorAll('[data-fill="derived"]').forEach((el) => {
-    const keys = ['page', 'panel', 'raised', 'text', 'muted', 'faint', 'accent', 'you', 'youText', 'primary', 'bad', 'badText', 'warn', 'done'];
+    const keys = ['page', 'panel', 'raised', 'text', 'muted', 'faint', 'accent', 'you', 'youText', 'primary', 'bad', 'badText', 'warn', 'done', 'toolCmd', 'toolSkill', 'toolPlugin', 'toolMcp'];
     el.innerHTML = keys.map((k) => `<span class="n-badge" style="background:var(--raised);box-shadow:var(--shadow-card)"><i class="sw" style="background:${t[k]};margin:0"></i>${k} <code style="font:11px var(--font-mono);color:var(--muted)">${t[k]}</code></span>`).join('');
   });
 }
@@ -1607,7 +1837,7 @@ function build() {
       fig.className = 'th'; fig.dataset.th = th.id; fig.style.cssText = varsOf(th.t);
       fig.innerHTML = `<figcaption><b>${th.name}</b><span>${th.note}</span></figcaption>`;
       const stage = document.createElement('div');
-      stage.className = 'stage' + (['t-tree', 't-status', 't-tabs', 't-window'].includes(spec.dataset.tpl) ? ' on-page' : '');
+      stage.className = 'stage' + (['t-tree', 't-status', 't-tabs', 't-window', 't-inspector'].includes(spec.dataset.tpl) ? ' on-page' : '');
       stage.append(tpl.content.cloneNode(true));
       fig.append(stage); spec.append(fig);
       fillPanel(stage, th);
@@ -1621,9 +1851,10 @@ function build() {
     ['text', 'Body text, checked controls'], ['muted', 'Meta, captions, placeholders, line numbers'], ['faint', 'Idle ring, control edges. Never text'], ['line', 'The few hairlines left: diff, composer, fields'],
     ['tint1', 'Hover, field fill, quiet wells'], ['tint2', 'Selected row, secondary button, key chip'], ['tint3', 'Secondary hover, gauge track, switch off'],
     ['glassChrome', 'Sidebar and status bar (outer chrome only)'], ['glassFloat', 'Menus, tooltips, popovers'],
-    ['accent', 'Focus ring'], ['run', 'Working dot'], ['you', 'Needs-you dot and ring (3:1)'], ['youGlow', 'Needs-you glow and wash (decoration)'], ['youText', 'Needs-you words (4.5:1)'],
-    ['primary', 'Primary button fill (the warm action)'], ['onPrimary', 'Primary button label'], ['bad', 'Failed dot (3:1)'], ['badText', 'Failed words, destructive labels (4.5:1)'],
-    ['done', 'Done ring (3:1)'], ['okText', 'Done and added words: +6, merged (4.5:1)'], ['warn', 'Near a limit: arc, ring, redline (3:1)'], ['warnText', 'Near-limit figure (4.5:1)'],
+    ['accent', 'Focus ring'], ['run', 'Working mark, bar and streamline (static, 3:1)'], ['you', 'Needs-you mark, bar and ring (3:1)'], ['youGlow', 'Needs-you glow and wash (decoration)'], ['youText', 'Needs-you words (4.5:1)'],
+    ['primary', 'Primary button fill (the warm action)'], ['onPrimary', 'Primary button label'], ['bad', 'Failed mark and bar (3:1)'], ['badText', 'Failed words, destructive labels (4.5:1)'],
+    ['done', 'Recent Done check and bar (3:1)'], ['okText', 'Done and added words: +6, merged (4.5:1)'], ['warn', 'Near a limit: arc, ring, redline (3:1)'], ['warnText', 'Near-limit figure (4.5:1)'],
+    ['toolCmd', 'Command symbol (>_), 3:1'], ['toolSkill', 'Skill symbol (open playbook), 3:1'], ['toolPlugin', 'Plugin symbol (diagonal plug), 3:1'], ['toolMcp', 'MCP symbol (interlocking arc), 3:1'],
     ['code', 'Inline code and paths in chat'], ['kw', 'Code keyword'], ['str', 'Code string'], ['addBg', 'Added line'], ['delBg', 'Removed line'], ['knob', 'Switch and slider knob'],
   ];
   const head = `<thead><tr><th>Role</th>${THEMES.map((th) => `<th>${th.name}</th>`).join('')}<th>Job</th></tr></thead>`;
@@ -1651,7 +1882,7 @@ function build() {
     ['Figures are tabular', 'Every time, percent, count and token number uses tabular figures, so columns line up and values do not jitter as they change.', 'type', 'Type'],
     ['Glass only on the chrome', 'The sidebar, the status bar, menus, tooltips and popovers are glass. Tabs, chat, terminal and every card stay solid.', 'floating', 'Menus, tooltips, popovers'],
     ['One primary per view', 'A view has at most one warm button. Everything else is secondary or quiet. A destructive action is never the primary.', 'dialogs', 'Dialogs'],
-    ['Quiet motion', 'Only the working dot breathes and only the permission card swells. Everything else fades in 200 ms or does not move.', 'motion', 'Motion'],
+    ['Quiet motion', 'TreeView and Lineage rows use the static Working mark (zero animation). Only PlanStrip retains arcspin while running and only the permission card swells. Everything else fades in 200 ms or does not move.', 'motion', 'Motion'],
   ];
   document.getElementById('principle-list').innerHTML = P.map(([h, p, href, where]) => `<div><h3>${h}</h3><p style="font-size:13.5px">${p}</p><a class="small" href="#${href}" style="color:var(--muted)">Do and don't: ${where}</a></div>`).join('');
   /* view toggle (a segmented control) */

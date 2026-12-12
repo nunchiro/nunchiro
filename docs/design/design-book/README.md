@@ -1,18 +1,18 @@
 # Nunchiro design book: builder rules
 
-v0.4 draft. The picture of every part, in four themes, with its values: [index.html](index.html). Tokens: [tokens.css](tokens.css). Move order: [migration.md](migration.md).
+v0.5. The picture of every part, in four themes, with its values: [index.html](index.html). Tokens: [tokens.css](tokens.css). Move order: [migration.md](migration.md).
 
-Parts in the book: colour roles, type, space and radius, layout grid, motion, icons, mark, buttons, icon buttons and key chips, fields, choices, tabs, tree rows, badges and chips, cards, diff and code, menus and popovers, dialogs, toasts and notes, status bar and gauges, empty and loading states, bot faces, scrollbars and focus, Settings quiet chrome.
+Parts in the book: colour roles, type, space and radius, layout grid, motion, icons (including the 4-symbol tool grammar and static status marks), mark, buttons, icon buttons and key chips, fields, choices, tabs, tree rows, badges and chips, cards, diff and code, menus and popovers, dialogs, toasts and notes, status bar and gauges, Session Inspector, empty and loading states, bot faces, scrollbars and focus, Settings quiet chrome.
 
 The look is a blend: quiet surfaces where state is a small light, one warm signal when the owner is needed, exact figures and two small gauges where numbers decide something, glass only on the outer chrome.
 
 ## Use
 
 - Read the part's section in index.html before you draw it. Copy its sizes, radii and roles. If a part is not in the book, build it from the nearest one and the seven rules below, then add it to the book.
-- Colours only through roles: `--page --panel --raised`, `--text --muted --faint`, `--tint-1/2/3`, `--line`, `--glass-chrome --glass-float`, `--accent`, `--light-run --light-you --light-bad --light-done --light-warn`, `--you-glow`, `--you-text --bad-text --ok-text --warn-text`, `--primary --on-primary`. Never a hex value, never a palette primitive (`--ember-500`) in a part.
+- Colours only through roles: `--page --panel --raised`, `--text --muted --faint`, `--tint-1/2/3`, `--line`, `--glass-chrome --glass-float`, `--accent`, `--light-run --light-you --light-bad --light-done --light-warn`, `--you-glow`, `--you-text --bad-text --ok-text --warn-text`, `--primary --on-primary`, `--tool-cmd --tool-skill --tool-plugin --tool-mcp`. Never a hex value, never a palette primitive (`--ember-500`) in a part.
 - Sizes only from the scales: space 4 · 8 · 12 · 20 · 32; type 10 caps · 11 · 11.5 · 12 · 13 · 14.5 · 15 · 17 · 22; radius 4 · 6 · 7 · 8 · 10 · 12 · 14 · round.
 - Controls are 28 high (small 24), radius 7. Menu rows 26, radius 6. Tree rows 34 (compact 24), radius 8. Cards radius 12 (Settings cards radius 10 with `var(--ring-line)`). Composer, dialogs radius 14. Diff and code radius 10.
-- Icons: Octicons 16 (12 inside a text line). An icon the set lacks: 16 grid, stroke 1.5, round caps.
+- Icons: Octicons 16 (12 inside a text line). Custom icons on the same 16 grid, stroke 1.5, round caps: the 4 tool symbols — Command (`>_`, `--tool-cmd`), Skill (open playbook, `--tool-skill`), Plugin (diagonal plug, `--tool-plugin`), MCP (interlocking arc, `--tool-mcp`) — and the 4 static TreeView/Lineage status marks drawn at 14 px: Needs-you Shield Check (`--light-you`), Failed Circle Cross (`--light-bad`), Working Forge Mallet (`--light-run`, static — zero animation), and Recent Done Check (`--light-done`, `<= 10m`).
 
 ## The seven rules
 
@@ -22,7 +22,29 @@ The look is a blend: quiet surfaces where state is a small light, one warm signa
 4. **Figures are tabular.** `font-variant-numeric: tabular-nums` on every time, percent, count and token number.
 5. **Glass only on the chrome.** Sidebar and status bar use `--glass-chrome`; menus, tooltips and popovers use `--glass-float` with `--glass-filter` and `--glass-shadow`. Tabs, chat, terminal, cards, dialogs and toasts are solid.
 6. **One primary per view.** Primary = warm fill in the main window (neutral ink `--control-bg` / `--control-text` in Settings); secondary = `--tint-2`; quiet = text, `--tint-1` on hover. A destructive action is secondary or quiet in `--bad-text`, never the primary, never a red fill.
-7. **Quiet motion.** Only the working dot breathes (3.6 s, one shared phase) and only the permission card swells (4.8 s). Everything else fades in 200 ms or does not move. Reduced motion stills all of it; reduced transparency makes glass solid.
+7. **Quiet motion.** TreeView and Lineage rows use the static Working mark (zero animation; no breathing dot on tree or lineage rows). Only `PlanStrip` retains `arcspin` while running and only the permission card keeps its gentle swell (4.8 s). Everything else fades in 200 ms (gauges ease in 300 ms) or does not move. Reduced motion stills all of it; reduced transparency makes glass solid.
+
+## TreeView row grammar and static status marks (v0.5)
+
+TreeView and Lineage share one row format across the sidebar and Session Inspector:
+
+- **Left status-bar thickness hierarchy**: Needs you `3.5 px` (`--light-you` + warm left wash); Failed `3.5 px` (`--light-bad`, no glow); Working `2.5 px` (`--light-run`) paired with a `1.5 px` static bottom working streamline; Recent Done (`<= 10m`) `2 px` (`--light-done`); calm history / idle `2 px` (`--faint` at 60%).
+- **4-colour project header bars**: ordered strictly `Working → Needs you → Failed → Done` (`3 × 11 px` vertical bars, `13 px` tall when active, paired with tabular counts in `--text`, `--you-text`, `--bad-text`, `--ok-text`).
+- **Tabular right column `[time] [14px static icon slot]`**: fixed two-column grid (`auto 14px`, `gap 6px`, `tabular-nums`). The `14 px` icon slot stays reserved when empty so timestamps stay vertically aligned across rows.
+- **Static status marks (`14 px` on a 16 grid, zero animation)**: Needs-you Shield Check (`--light-you`), Failed Circle Cross (`--light-bad`), Working Forge Mallet (`--light-run`), Recent Done Check (`--light-done`, `<= 10m`).
+
+## Session Inspector (v0.5)
+
+Compact precision right-side rail (`--page` ground, `--panel` card sections, `--raised` accordion sub-boxes, `--line` hairlines) combining:
+
+- **Multi-machine location strip** (shown only when 2+ machines are linked): `Machine · Branch · Access` pill, full path on its own mono line (`overflow-wrap: anywhere`), and `Placed by` rule + reason.
+- **Host, switchable IDE & project scripts**: host row with folder action, switchable IDE dropdown (`Open in <IDE> ▾`), quick-run project scripts, and `+ Add project script`.
+- **Git**: searchable `Select ref ▾` picker, PR status row (`#N`, running check state, review eye), `Commit ▾` action, and `Changes Uncommitted +N -M` (tabular `--ok-text` / `--bad-text`).
+- **Tools & Grants**: expandable accordions using the 4-symbol tool grammar — `Skills` (`--tool-skill`), `Plugins` (`--tool-plugin`), `MCP` (`--tool-mcp`) — plus a `Settings ▸` jump.
+- **Schedules**: compact schedule rows with status dot, cadence caption, edit/run buttons, and ink toggle switch.
+- **Lineage**: `Running agents` ordered `Needs you → Failed → longest working` (using the unified TreeView row format) plus a collapsed `Previous agents ▾` accordion.
+- **Context**: expandable segmented token breakdown bar (`Auto-compact at`, `Messages`, `MCP tools`, `System tools`, `Skills`, `Memory & buffer`, and deferred MCP count).
+- **No duplicate account quota bars**: account usage (5h / weekly limits) lives permanently in the bottom-left status bar and is never repeated in the Session Inspector.
 
 ## Settings quiet-chrome contract (v0.4)
 
@@ -36,7 +58,7 @@ Settings (`.settings[role='region']`) configures the app rather than signalling 
 
 - Text in `--faint`, or a state colour as text without its `-text` twin (`--light-you` is a dot colour, `--you-text` is the word).
 - A glow on failed or near-limit. Only needs you glows.
-- Blue for selection or checked controls: selection is `--tint-2`, checked is ink (`--text`). Blue is the working dot and the main-window focus ring only (Settings focus ring is neutral ink).
+- Blue for selection or checked controls: selection is `--tint-2`, checked is ink (`--text`). Blue is the working mark and the main-window focus ring only (Settings focus ring is neutral ink).
 - Removing a focus ring without a 2 px replacement (`--accent` in the main window, neutral ink `--control-bg` in Settings). Hit targets under 24 × 24.
 - A web-drawn window corner, a 1 px border around a region, a new font size, a new radius, a shadow other than `--shadow-card` and `--shadow-float`.
 - Terminal colours from anywhere but the theme file.
@@ -73,10 +95,10 @@ Names not listed keep their value and meaning. "Alias" means tokens.css block 4 
 
 | Old | New | Change |
 |---|---|---|
-| `--page` | `--page` | value: blend chrome ground (`#f1f2f0` / `#15171a`) |
-| `--panel` | `--panel` | value: blend reading surface (`#fafaf9` / `#1b1e21`) |
-| `--raised` | `--raised` | value: cards lift (`#ffffff` / `#22262a`) |
-| `--text --muted --faint --line` | same | values retuned; `--faint` is no longer text |
+| `--page` | `--page` | value: blend chrome ground (`#f1f2f0` / `#101114`) |
+| `--panel` | `--panel` | value: blend reading surface (`#fafaf9` / `#16181c`) |
+| `--raised` | `--raised` | value: cards lift (`#ffffff` / `#1d2026`) |
+| `--text --muted --faint --line` | same | values retuned (`--line` dark `#262a32`); `--faint` is no longer text |
 | `--hover` | `--tint-1` | alias |
 | `--tint-1 --tint-2` | same | values retuned; new `--tint-3` |
 | `--glass-bg` | `--glass-float` | alias; new `--glass-chrome` for sidebar and status bar |
@@ -85,7 +107,7 @@ Names not listed keep their value and meaning. "Alias" means tokens.css block 4 
 | `--ring-focus` | `--accent` | alias; the neutral grey focus ring becomes the accent ring |
 | `--accent` | `--accent` | was `var(--run)`; now its own 3:1 value |
 | `--run` | `--light-run` (dot), `--text`/`--muted` (words) | alias kept as a 4.5:1 blue for old word uses |
-| `--light-run` | `--light-run` | same meaning; now a breathing dot, not a travelling line |
+| `--light-run` | `--light-run` | same meaning; static Forge Mallet mark and `2.5 px` bar + `1.5 px` streamline on TreeView/Lineage rows |
 | `--you` | `--you-text` (words), `--light-you` (dot), `--you-glow` (glow) | alias -> `--you-text` |
 | `--light-you` | `--light-you` | same meaning (3:1 mark) |
 | `--you-bg` | `--you-glow` mixes | alias: `--you-glow` 12% on panel |
@@ -115,4 +137,4 @@ Names not listed keep their value and meaning. "Alias" means tokens.css block 4 
 | `--shadow-sm --shadow-md --shadow-pop` | `--shadow-float` | one float shadow |
 | `--scrim` | `--scrim` | per scheme now (.3 light, .45 dark) |
 | `--font-code` | `--font-mono` | alias |
-| new | `--glass-chrome --tint-3 --you-glow --you-text --warn-text --light-done --light-warn --primary --on-primary --knob --face-filter` and all component tokens (`--btn-h`, `--menu-row`, `--tab-max`, ...) | |
+| new | `--glass-chrome --tint-3 --you-glow --you-text --warn-text --light-done --light-warn --primary --on-primary --knob --face-filter --tool-cmd --tool-skill --tool-plugin --tool-mcp` and all component tokens (`--btn-h`, `--menu-row`, `--tab-max`, `--status-mark`, `--bar-urgent`, `--bar-work`, `--bar-calm`, `--streamline-h`, ...) | |

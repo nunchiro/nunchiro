@@ -16,6 +16,7 @@ import { PLAIN } from '../plainText';
 import { Tr } from '../i18n';
 import { ErrorDetails, plainError, tipError, rawError } from '../errors';
 import { askNew } from '../NewSession';
+import { QuickLook } from './QuickLook';
 import { useFeatureSetting } from '../settings/useFeatureSetting';
 
 const REFRESH_MS = 5000;
@@ -136,6 +137,7 @@ export function FilesTree({ core, connected, session: focused, expanded: allExpa
   const map = dirs.root === root ? dirs.map : new Map<string, Listing>();
   const [active, setActive] = useState(0);
   const [query, setQuery] = useState('');
+  const [quickLook, setQuickLook] = useState(false);
   const [searchHits, setSearchHits] = useState<{ root: string | null; q: string; paths: string[] }>({ root: null, q: '', paths: [] });
   const [folderStyle, setFolderStyle] = useFeatureSetting(FOLDER_STYLE);
   const scroller = useRef<HTMLDivElement>(null);
@@ -242,6 +244,10 @@ export function FilesTree({ core, connected, session: focused, expanded: allExpa
 
   const v = useVirtualizer({ count: rows.length, getScrollElement: () => scroller.current, estimateSize: rowPx, overscan: 12 });
   const at = Math.min(active, Math.max(0, rows.length - 1));
+  // Quick Look follows the focused row; it ends when that row is a folder or gone, or the session is another one.
+  const lookRow = quickLook && rows[at]?.entry.kind !== 'dir' ? rows[at] : undefined;
+  useEffect(() => void (quickLook && !lookRow && setQuickLook(false)), [quickLook, lookRow]);
+  useEffect(() => setQuickLook(false), [root]);
 
   const toggle = (path: string) => {
     if (!root) return;
@@ -263,12 +269,26 @@ export function FilesTree({ core, connected, session: focused, expanded: allExpa
     v.scrollToIndex(i);
     requestAnimationFrame(() => scroller.current?.querySelector<HTMLElement>(`[data-index="${i}"]`)?.focus());
   };
+  const closeQuickLook = (refocus: boolean) => {
+    setQuickLook(false);
+    if (refocus) focusRow(at);
+  };
   const onKey = (e: KeyboardEvent) => {
     if (e.key === 'Backspace') e.preventDefault(); // see Code.tsx: never "go back" out of the window
     const r = rows[at];
     if (!r || e.nativeEvent.isComposing) return;
     const go = (i: number) => (e.preventDefault(), focusRow(Math.max(0, Math.min(rows.length - 1, i))));
-    if (e.key === 'ArrowDown') go(at + 1);
+    // Quick Look (Space) steps over folders: Up and Down go to the next file.
+    const step = (by: 1 | -1) => {
+      e.preventDefault();
+      for (let i = at + by; i >= 0 && i < rows.length; i += by) if (rows[i].entry.kind !== 'dir') return focusRow(i);
+    };
+    if (quickLook && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) step(e.key === 'ArrowDown' ? 1 : -1);
+    else if (e.key === ' ' && (e.ctrlKey || e.metaKey || e.altKey)) return;
+    else if (e.key === ' ' && quickLook) (e.preventDefault(), closeQuickLook(true));
+    else if (e.key === ' ' && r.entry.kind !== 'dir') (e.preventDefault(), setQuickLook(true));
+    else if (e.key === 'Escape' && quickLook) (e.preventDefault(), e.stopPropagation(), closeQuickLook(true));
+    else if (e.key === 'ArrowDown') go(at + 1);
     else if (e.key === 'ArrowUp') go(at - 1);
     else if (e.key === 'Home') go(0);
     else if (e.key === 'End') go(rows.length - 1);
@@ -282,6 +302,7 @@ export function FilesTree({ core, connected, session: focused, expanded: allExpa
       else if (r.depth > 0) focusRow(rows.findIndex((x) => x.path === parentOf(r.path)));
     } else if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
+      setQuickLook(false);
       activate(r);
     }
   };
@@ -452,6 +473,20 @@ export function FilesTree({ core, connected, session: focused, expanded: allExpa
             })}
           </div>
         </div>
+      )}
+      {lookRow && root && (
+        <QuickLook
+          core={core}
+          root={root}
+          path={lookRow.path}
+          cwd={session?.cwd}
+          machine={machine}
+          n={rows.slice(0, at + 1).filter((x) => x.entry.kind !== 'dir').length}
+          total={rows.filter((x) => x.entry.kind !== 'dir').length}
+          onClose={closeQuickLook}
+          onOpen={() => (setQuickLook(false), activate(lookRow))}
+          onKeyDown={onKey}
+        />
       )}
     </aside>
   );

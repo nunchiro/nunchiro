@@ -1,0 +1,178 @@
+/* Quick Look: floats over the workspace; no column moves. Tokens only (the design book owns the values). */
+.qlwrap {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.ql {
+  position: relative;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--raised);
+  color: var(--text);
+  border-radius: var(--r-12);
+  box-shadow: var(--shadow-float);
+  outline: 0;
+}
+.ql .qh {
+  height: 40px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 14px;
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+.ql .qh b {
+  font-size: var(--fs-13);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ql .qh .dirp {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-11);
+  color: var(--muted);
+}
+.ql .qh .btn {
+  height: 22px;
+  padding: 0 8px;
+  font-size: var(--fs-12);
+}
+.ql .qh .btn .kbd {
+  background: transparent;
+  color: inherit;
+}
+.ql .qh .fv-seg button:disabled {
+  opacity: 0.5;
+}
+.ql .qlock,
+.ql .qx {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r-4);
+  color: var(--muted);
+}
+.ql .qlock:hover,
+.ql .qx:hover {
+  background: var(--tint-2);
+  color: var(--text);
+}
+.ql .qlock[aria-pressed='true'] {
+  background: var(--select-bg);
+  color: var(--select-text);
+}
+.ql .qb {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: var(--panel);
+}
+.ql .qf {
+  height: 32px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 14px;
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-11);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.ql .qf span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.ql .qf .sp {
+  flex: 1;
+}
+.qlout {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 24px;
+  text-align: center;
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
+.qlout b {
+  font-size: var(--fs-13);
+  color: var(--text);
+}
+.qlout p {
+  max-width: 360px;
+  overflow-wrap: anywhere;
+}
+/* 8-way resize: edges 6px, corners 12px, drawn inside the card so its scrollbars stay clear of the pointer. */
+.ql .qrz {
+  position: absolute;
+  z-index: 1;
+  touch-action: none;
+}
+.ql .qrz[data-edge='n'],
+.ql .qrz[data-edge='s'] {
+  left: 12px;
+  right: 12px;
+  height: 6px;
+  cursor: ns-resize;
+}
+.ql .qrz[data-edge='e'],
+.ql .qrz[data-edge='w'] {
+  top: 12px;
+  bottom: 12px;
+  width: 6px;
+  cursor: ew-resize;
+}
+.ql .qrz[data-edge='ne'],
+.ql .qrz[data-edge='nw'],
+.ql .qrz[data-edge='se'],
+.ql .qrz[data-edge='sw'] {
+  width: 12px;
+  height: 12px;
+}
+.ql .qrz[data-edge='n'],
+.ql .qrz[data-edge='ne'],
+.ql .qrz[data-edge='nw'] {
+  top: 0;
+}
+.ql .qrz[data-edge='s'],
+.ql .qrz[data-edge='se'],
+.ql .qrz[data-edge='sw'] {
+  bottom: 0;
+}
+.ql .qrz[data-edge='e'],
+.ql .qrz[data-edge='ne'],
+.ql .qrz[data-edge='se'] {
+  right: 0;
+}
+.ql .qrz[data-edge='w'],
+.ql .qrz[data-edge='nw'],
+.ql .qrz[data-edge='sw'] {
+  left: 0;
+}
+.ql .qrz[data-edge='ne'],
+.ql .qrz[data-edge='sw'] {
+  cursor: nesw-resize;
+}
+.ql .qrz[data-edge='nw'],
+.ql .qrz[data-edge='se'] {
+  cursor: nwse-resize;
+}

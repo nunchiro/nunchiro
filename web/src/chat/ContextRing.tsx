@@ -4,8 +4,9 @@ import type { CoreClient, SessionContext } from '../api';
 import { status, type Session } from '../types';
 import type { T } from '../i18n';
 
-type Entry = { at: number; value: SessionContext | null; pending?: Promise<SessionContext> };
+type Entry = { at: number; value: SessionContext | null; live?: boolean; pending?: Promise<SessionContext> };
 const REFRESH_MS = 30_000;
+const TICK_MIN_MS = REFRESH_MS - 1_000;
 const caches = new WeakMap<CoreClient, Map<string, Entry>>();
 const rounded = (n: number) => n >= 1_000_000 ? `${Math.round(n / 100_000) / 10}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
 
@@ -16,17 +17,20 @@ export function contextFillPercent(value: Extract<SessionContext, { type: 'sessi
   return (Math.min(value.used, value.window) / value.window) * 100;
 }
 
-function readContext(core: CoreClient, id: string, ended: boolean, deliver: (value: SessionContext | null) => void) {
+function readContext(core: CoreClient, id: string, mode: 'view' | 'ended' | 'tick', deliver: (value: SessionContext | null) => void) {
   let cache = caches.get(core);
   if (!cache) { cache = new Map(); caches.set(core, cache); }
   let entry = cache.get(id);
   deliver(entry?.value ?? null);
   // B15 (ticket 991): a value still unknown is read again at a turn end inside the 30 s bound: a new session's first turn
   // writes the transcript that names its model, and a quick first turn left the model chip without it.
-  if (!entry || (!entry.pending && (Date.now() - entry.at >= REFRESH_MS || (ended && (entry.value ?? { type: 'unknown' }).type === 'unknown')))) {
+  // A turn end after a mid-turn tick also reads once so the resting ring shows the final post-turn fill.
+  const staleMs = mode === 'tick' ? TICK_MIN_MS : REFRESH_MS;
+  const ended = mode === 'ended';
+  if (!entry || (!entry.pending && (Date.now() - entry.at >= staleMs || (ended && (entry.live || (entry.value ?? { type: 'unknown' }).type === 'unknown'))))) {
     // Keep every recent session's timestamp so switching many tabs cannot bypass the 30-second bound.
     for (const [key, old] of cache) if (key !== id && !old.pending && Date.now() - old.at >= REFRESH_MS) cache.delete(key);
-    entry = { at: Date.now(), value: entry?.value ?? null };
+    entry = { at: Date.now(), value: entry?.value ?? null, live: mode === 'tick' };
     cache.set(id, entry);
     const saved = entry;
     saved.pending = core.sessionContext(id).catch(() => ({ type: 'unknown' as const })).then((value) => {
@@ -90,15 +94,15 @@ export function useSessionContext(core: CoreClient, session: Session | null, act
     before.current = { id, eligible, working };
     if (!id || !eligible) return;
     if (previous?.id === id && previous.eligible && !(previous.working && (activity === 'idle' || activity === 'waiting'))) return;
-    const ended = previous?.id === id && previous.working && !working;
-    readContext(core, id, ended, (value) => {
+    const mode = previous?.id === id && previous.working && !working ? 'ended' : 'view';
+    readContext(core, id, mode, (value) => {
       if (current.current?.core === core && current.current.id === id) setResult({ id, value });
     });
   }, [core, id, eligible, activity, working]);
   useEffect(() => {
     if (!id || !eligible || !working) return;
     const timer = window.setInterval(() => {
-      readContext(core, id, false, (value) => {
+      readContext(core, id, 'tick', (value) => {
         if (current.current?.core === core && current.current.id === id) setResult({ id, value });
       });
     }, REFRESH_MS);

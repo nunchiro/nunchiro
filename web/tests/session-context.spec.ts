@@ -96,9 +96,15 @@ test('ring_refresh_cadence', async ({ page, chatCore }) => {
   await expect.poll(() => f.requests.filter((id) => id === a.id).length).toBe(3); // 30 s mid-turn refresh while working
   await page.clock.runFor(30000);
   await expect.poll(() => f.requests.filter((id) => id === a.id).length).toBe(4); // repeats every 30 s while working
+  await page.clock.runFor(15000);
+  f.state(a.id, { state: 'running', attention: attention(false) }); await page.clock.runFor(100);
+  await expect(page.locator('.composer button.send.stop')).toHaveCount(0);
+  await expect.poll(() => f.requests.filter((id) => id === a.id).length).toBe(5); // turn end after a mid-turn tick refreshes the resting value
+  f.state(a.id, { state: 'running', attention: attention(true) }); await page.clock.runFor(100);
+  await expect(page.locator('.composer button.send.stop')).toBeVisible();
   await page.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' }); document.dispatchEvent(new Event('visibilitychange')); });
   await page.clock.runFor(31000);
-  expect(f.requests.filter((id) => id === a.id)).toHaveLength(4); // paused when hidden even while working
+  expect(f.requests.filter((id) => id === a.id)).toHaveLength(5); // paused when hidden even while working
   f.state(a.id, { state: 'running', attention: attention(false) }); await page.clock.runFor(100);
   await page.locator(`.tab[data-tab="${b.id}"]`).click();
   expect(f.requests.filter((id) => id === b.id)).toHaveLength(before);

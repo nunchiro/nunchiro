@@ -70,6 +70,41 @@
 .diff .dstrip::-webkit-scrollbar {
   display: none;
 }
+/* From a 300 px panel up (a side slot is 360 to 520 px), the head and the strip wrap onto a second row instead of cutting a
+   control off: only the ref line (.dbase) is ever cut short; the git button, Refresh and Close, [All files | One file],
+   [Diff | Full file] and the viewed count stay whole. Below that the one-row strip scrolls, as before. */
+@container (min-width: 300px) {
+  .diff .ph {
+    height: auto;
+    flex-wrap: wrap;
+    row-gap: 2px;
+    padding: 2px 8px;
+  }
+  .diff .ph .r {
+    flex: 0 1 auto;
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .diff .ph .dbase {
+    min-width: 8ch;
+    flex: 1 1 0;
+  }
+  .diff .ph .btn.dgit {
+    flex: none;
+    max-width: 100%;
+  }
+  .diff .dstrip {
+    flex-wrap: wrap;
+    gap: 3px 4px;
+    height: auto;
+    min-height: 26px;
+    padding: 3px 6px;
+    overflow: visible;
+  }
+}
 .diff .dstrip .seg {
   margin-left: 0;
 }
@@ -324,12 +359,34 @@
   display: inline-flex;
   flex: none;
 }
+/* A file's header names the file first (bold, in full) and the folder after it (muted): the folder shrinks first, from its
+   far end, so its last part stays next to the name. Mockup diff-files-redesign .fh .nm. */
 .diff .dpath {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
   font-size: var(--fs-11);
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
+  flex: 0 1 auto;
+}
+.diff .dpath-name {
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 0 1 auto;
+  min-width: 3ch;
+}
+.diff .dpath-dir {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1 1 0;
+  min-width: 0;
+  direction: rtl;
+  text-align: left;
 }
 .diff .seg {
   margin-left: auto;

@@ -1095,7 +1095,7 @@ impl PolicyPatch {
         })
     }
 
-    pub fn summarize(&self) -> String {
+    pub fn summarize(&self) -> Result<String, String> {
         let mut parts = Vec::new();
         // Print fleet-level changes first so labels or notes can never push them out of view.
         if let Some(f) = self.fleet_runs_on {
@@ -1103,7 +1103,18 @@ impl PolicyPatch {
         }
         if let Some(note) = &self.role_note {
             parts.push(match note {
-                Some(s) => format!("role_note={s:?}"),
+                Some(s) => {
+                    let plain: String = s
+                        .chars()
+                        .filter(|&c| !c.is_control() && !meta::is_hidden_unicode(c))
+                        .map(|c| match c {
+                            '"' => '\'',
+                            c if c.is_whitespace() => ' ',
+                            other => other,
+                        })
+                        .collect();
+                    format!("role_note=\"{plain}\"")
+                }
                 None => "role_note=clear".into(),
             });
         }
@@ -1139,11 +1150,11 @@ impl PolicyPatch {
         }
         let joined = parts.join(", ");
         if joined.chars().count() > SUMMARY_LEN_MAX {
-            let cut: String = joined.chars().take(SUMMARY_LEN_MAX - 1).collect();
-            format!("{cut}…")
-        } else {
-            joined
+            return Err(format!(
+                "policy proposal summary exceeds {SUMMARY_LEN_MAX} characters; split into smaller proposals"
+            ));
         }
+        Ok(joined)
     }
 }
 

@@ -874,8 +874,8 @@ fn propose_raises_needs_you_card_and_writes_nothing_until_approved() {
             )
             .unwrap_err();
         assert!(
-            !err.is_empty(),
-            "outside {scope} token must be refused for machine_policy propose"
+            err.contains("token") || err.contains("scope") || err.contains("not allowed"),
+            "outside {scope} token must be refused with explicit token/scope error, got: {err}"
         );
     }
 
@@ -1006,6 +1006,126 @@ fn propose_raises_needs_you_card_and_writes_nothing_until_approved() {
     assert_eq!(v2["this_machine"]["max_workers"], 6);
     assert_eq!(v2["this_machine"]["placement"], "avoid");
     assert_eq!(v2["this_machine"]["role_note"], "Laptopquiet");
+
+    // R2 MUST-FIX 1a: U+00A0 / private-use chars in role_note must NEVER expand via `{:?}`
+    // and hide later fields (max_workers, placement) from the owner card summary.
+    let nbsp_note = format!("a{}b", "\u{00A0}".repeat(78));
+    let nbsp_reply = h
+        .call(
+            Some(&lead_token),
+            json!({
+                "op": "machine_policy",
+                "action": {
+                    "op": "propose",
+                    "target": {"kind": "this_mac"},
+                    "role_note": nbsp_note,
+                    "max_workers": 12,
+                    "placement": "normal",
+                    "reason": "Keep all fields visible"
+                }
+            }),
+        )
+        .unwrap();
+    let nbsp_item = nbsp_reply["item"].as_str().unwrap();
+    let snap2 = h.call(None, json!({"op": "snapshot"})).unwrap();
+    let nbsp_card = snap2["owner_decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["id"].as_str() == Some(nbsp_item))
+        .expect("expected nbsp proposal card");
+    let nbsp_summary = nbsp_card["owner"]["summary"].as_str().unwrap();
+    assert!(
+        nbsp_summary.contains("max_workers=12") && nbsp_summary.contains("placement=normal"),
+        "card summary must show all proposed fields without truncation: {nbsp_summary}"
+    );
+    assert!(
+        !nbsp_summary.contains("\\u{"),
+        "role_note must not be Debug-escaped: {nbsp_summary}"
+    );
+
+    // R2 MUST-FIX 1b: Overlong proposal (max role_note + max labels_add) MUST be refused,
+    // NEVER silently truncated on the card while applying the full patch.
+    let big_labels: Vec<String> = (0..16)
+        .map(|i| format!("gpu-cluster-node-label-item-{i:02}"))
+        .collect();
+    let too_long_err = h
+        .call(
+            Some(&lead_token),
+            json!({
+                "op": "machine_policy",
+                "action": {
+                    "op": "propose",
+                    "target": {"kind": "this_mac"},
+                    "role_note": "x".repeat(80),
+                    "labels_add": big_labels,
+                    "max_workers": 64,
+                    "reason": "Too big for one card"
+                }
+            }),
+        )
+        .unwrap_err();
+    assert!(
+        too_long_err.contains("exceeds") || too_long_err.contains("summary"),
+        "overlong proposal must be refused, not truncated: {too_long_err}"
+    );
+}
+
+#[test]
+fn unlink_read_only_with_running_peer_sessions_succeeds() {
+    let peer_home = home::short("pol-urp");
+    let peer = CoreProc::spawn_in(peer_home.clone(), "exit 1", None, None);
+    let proj = peer_home.join("repo");
+    fs::create_dir_all(&proj).unwrap();
+    let started = peer
+        .call(
+            None,
+            json!({
+                "op": "start",
+                "session": {
+                    "kind": "shell",
+                    "project": proj,
+                    "args": ["/bin/sh", "-c", "exec cat"]
+                }
+            }),
+        )
+        .unwrap();
+    let peer_sid = started["session"]["id"].as_str().unwrap().to_string();
+
+    let origin = CoreProc::spawn_in(home::short("pol-uro"), relay_shim(), None, Some(&peer_home));
+    assert_ok(&origin.cli(&["machines", "link", "vps", "--access", "read-only"]));
+
+    // Populate the origin's remote session cache so it observes the peer's Running session.
+    home::wait_for(
+        "read-only peer running session cached",
+        Duration::from_secs(10),
+        || {
+            let Ok(snap) = origin.call(None, json!({"op": "snapshot"})) else {
+                return false;
+            };
+            snap["sessions"].as_array().is_some_and(|arr| {
+                arr.iter().any(|row| {
+                    row["machine"].as_str() == Some("vps")
+                        && row["state"].as_str() == Some("running")
+                })
+            })
+        },
+    );
+
+    // Spec §5.11: `machines unlink` MUST succeed while sessions run on the peer,
+    // and sessions on the peer MUST keep running after unlink.
+    assert_ok(&origin.cli(&["machines", "unlink", "vps"]));
+
+    let list = peer.call(None, json!({"op": "list"})).unwrap();
+    assert!(
+        list["sessions"].as_array().is_some_and(|arr| {
+            arr.iter().any(|row| {
+                row["id"].as_str() == Some(peer_sid.as_str())
+                    && row["state"].as_str() == Some("running")
+            })
+        }),
+        "peer session must keep running after unlink: {list}"
+    );
 }
 
 #[test]

@@ -598,7 +598,9 @@ fn apply_unlink_locked<'a>(
 ) -> Response {
     {
         let mut s = lock()?;
-        super::machines::check_machine_forget_sessions(&s, to)?;
+        if s.remote.starting.keys().any(|a| a.eq_ignore_ascii_case(to)) {
+            return Err("machine start in progress; retry removal".into());
+        }
         if s.remote
             .forgetting
             .iter()
@@ -625,7 +627,9 @@ fn apply_unlink_locked<'a>(
     loop {
         let mut s = lock()?;
         if !s.remote.refreshing.contains(to) {
-            super::machines::check_machine_forget_sessions(&s, to)?;
+            if s.remote.starting.keys().any(|a| a.eq_ignore_ascii_case(to)) {
+                return Err("machine start in progress; retry removal".into());
+            }
             let v2 = policy::load_v2(home)?;
             let key = v2.read_only_key_ci(to).unwrap_or_else(|| to.to_string());
             // Fail-closed: remove from both v1 granting stores FIRST, then v2.
@@ -864,7 +868,7 @@ fn apply_propose(
     let mut test_fleet = v2.fleet.clone();
     policy::apply_policy_patch(&mut test_policy, &mut test_fleet, &patch)?;
     let reason = policy::clean_propose_reason(&reason)?;
-    let summary = patch.summarize();
+    let summary = patch.summarize()?;
     let target_label = match &target {
         meta::MetaTarget::ThisMac => meta::local_label(),
         meta::MetaTarget::Alias { alias } => alias.clone(),

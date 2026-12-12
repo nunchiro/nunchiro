@@ -91,7 +91,7 @@ pub struct LocalMachine {
     pub active_workers: u32,
 }
 
-/// Invisible Unicode format, Tag, zero-width, line-separator, and BiDi override characters.
+/// Invisible Unicode format, Tag, zero-width, line-separator, BiDi override, and Private Use Area characters.
 pub(crate) fn is_hidden_unicode(c: char) -> bool {
     matches!(
         c,
@@ -100,7 +100,10 @@ pub(crate) fn is_hidden_unicode(c: char) -> bool {
             | '\u{2028}'..='\u{202E}'
             | '\u{2060}'..='\u{206F}'
             | '\u{FEFF}'
+            | '\u{E000}'..='\u{F8FF}'
             | '\u{E0000}'..='\u{E007F}'
+            | '\u{F0000}'..='\u{FFFFD}'
+            | '\u{100000}'..='\u{10FFFD}'
     )
 }
 

@@ -976,10 +976,33 @@ fn mf2_labels_remove_sanitized_bounded_and_fleet_first_in_summary() {
     }
     .normalized()
     .unwrap();
-    let summary = big.summarize();
+    let too_long = big.summarize().unwrap_err();
+    assert!(
+        too_long.contains("exceeds"),
+        "overlong proposal summary must be refused, not truncated: {too_long}"
+    );
+
+    let fit = PolicyPatch {
+        fleet_runs_on: Some(FleetRunsOn::Any),
+        role_note: Some(Some(format!("a{}\u{E000}b", "\u{00A0}".repeat(77)))),
+        max_workers: Some(Some(64)),
+        placement: Some(Placement::Avoid),
+        ..Default::default()
+    }
+    .normalized()
+    .unwrap();
+    let summary = fit.summarize().unwrap();
     assert!(
         summary.starts_with("fleet.runs_on=any"),
         "fleet change must appear FIRST: {summary}"
+    );
+    assert!(
+        summary.contains("max_workers=64") && summary.contains("placement=avoid"),
+        "all fields must appear un-truncated: {summary}"
+    );
+    assert!(
+        !summary.contains("\\u{"),
+        "role_note must be formatted plainly without Debug escapes: {summary}"
     );
     assert!(
         summary.chars().count() <= SUMMARY_LEN_MAX,

@@ -400,6 +400,30 @@ impl Sessions {
             .get(crate::agent_permission::FEATURE_KEY);
         crate::agent_permission::stored_choice(stored, "claude") == PermissionChoice::Ask
     }
+    fn check_mode_ceilings(&self, id: &str, meta: &Session, mode: &str) -> Result<(), String> {
+        // Carbon M1 + Fable S2: persisted remote MachineStart ceiling applies even when Destination allows Full access.
+        if let Some(access) = meta.machine_access
+            && access < crate::machines::MachineAccess::FullAccess
+        {
+            let cap = crate::agent_permission::capped_choice(access, PermissionChoice::FullAccess);
+            crate::caps::check_claude_mode_switch(cap, mode)?;
+        }
+        // ORCH-2 K3 step 5: a session the core or another session started stays under its place's ceiling, a
+        // read-only one (its launch or its seat) under `Ask`, and a child under its parent's mode.
+        let ledger = crate::ledger::Ledger::open(&self.home);
+        let read_only = self.launched_read_only(id) || ledger.seats_read_only(&[id.to_string()]);
+        if meta.parent.is_some() || meta.no_mcp || read_only {
+            let place = ledger.place(&meta.project);
+            let parent = meta.parent.as_deref().map(|p| {
+                crate::caps::ran_choice(
+                    self.entries.get(p).and_then(|e| e.meta.ran_mode.as_deref()),
+                )
+            });
+            let cap = crate::caps::session_ceiling(&place.seats, read_only, parent);
+            crate::caps::check_claude_mode_switch(cap, mode)?;
+        }
+        Ok(())
+    }
     pub(super) fn set_mode(&mut self, sender: &str, id: &str, mode: &str) -> Response {
         if sender != "user" {
             return Err("operation not granted".into());
@@ -417,20 +441,7 @@ impl Sessions {
         if mode == BYPASS && !super::settings::allow_full_access(&self.settings, &self.home) {
             return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
         }
-        // ORCH-2 K3 step 5: a session the core or another session started stays under its place's ceiling, a
-        // read-only one (its launch or its seat) under `Ask`, and a child under its parent's mode.
-        let ledger = crate::ledger::Ledger::open(&self.home);
-        let read_only = self.launched_read_only(id) || ledger.seats_read_only(&[id.to_string()]);
-        if meta.parent.is_some() || meta.no_mcp || read_only {
-            let place = ledger.place(&meta.project);
-            let parent = meta.parent.as_deref().map(|p| {
-                crate::caps::ran_choice(
-                    self.entries.get(p).and_then(|e| e.meta.ran_mode.as_deref()),
-                )
-            });
-            let cap = crate::caps::session_ceiling(&place.seats, read_only, parent);
-            crate::caps::check_claude_mode_switch(cap, mode)?;
-        }
+        self.check_mode_ceilings(id, &meta, mode)?;
         if self.entry(id)?.walk.is_some() {
             return Err("a mode change is already running for this session".into());
         }
@@ -838,7 +849,12 @@ pub(super) fn skip_state(
     // and the walk finds out from the footer, one key at a time (it stops with a reason when the cycle has none).
     let lists = |args: &[String]| args.iter().any(|a| a == ALLOW_SKIP || a == START_IN_SKIP);
     let launched = entry.args.as_deref().is_none_or(lists) || lists(&entry.permission);
-    if !allow_full_access {
+    if !allow_full_access
+        || entry
+            .meta
+            .machine_access
+            .is_some_and(|a| a < crate::machines::MachineAccess::FullAccess)
+    {
         SkipPermissions::Locked
     } else if current == Some(BYPASS) {
         SkipPermissions::Available

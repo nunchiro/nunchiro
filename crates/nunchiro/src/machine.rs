@@ -250,7 +250,12 @@ fn format_meta_confirmation(
 // they change. It reads nothing from the channel and ends when the master closes its stdin or stops reading.
 fn stream(home: &Path) -> Result<(), String> {
     let mut out = std::io::stdout().lock();
-    let hello = serde_json::json!({"type":"hello","protocol":machines::PROTOCOL,"version":env!("CARGO_PKG_VERSION")});
+    let hello = serde_json::json!({
+        "type": "hello",
+        "protocol": machines::PROTOCOL,
+        "version": env!("CARGO_PKG_VERSION"),
+        "capabilities": ["remote_chat"],
+    });
     writeln!(out, "{hello}")
         .and_then(|()| out.flush())
         .map_err(|e| e.to_string())?;

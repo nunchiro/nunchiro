@@ -1516,6 +1516,7 @@ fn resume_continues_remote_and_local_only_class_by_agent_session_id() {
             remote_version: None,
             latency_ms: None,
             slot: 1,
+            remote_chat: false,
         },
     );
 
@@ -1682,6 +1683,7 @@ fn remote_session_cannot_chain_onto_second_peer() {
             remote_version: None,
             latency_ms: None,
             slot: 1,
+            remote_chat: false,
         },
     );
     let mut b_snap = snap("peer-b", 0, 0, 16, None);

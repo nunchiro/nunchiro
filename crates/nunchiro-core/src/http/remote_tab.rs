@@ -19,6 +19,8 @@ use std::{
 // shortcut: a watched remote session is polled (one ssh request over the master per POLL); upgrade to output pushed
 // on the relay stream when the relay protocol next changes.
 const POLL: Duration = Duration::from_millis(250);
+/// Independent remote chat polling cadence (>= 1000 ms), decoupled from PTY 250 ms / keystroke wakeups (Fable S3).
+const CHAT_POLL: Duration = Duration::from_millis(1000);
 /// Requests that may wait for the machine (each is an ssh round trip, run one at a time), by count and by bytes; a
 /// request over either is refused, never queued (security look 11-17: the queue had no bound).
 const INBOX: usize = 256;
@@ -38,6 +40,7 @@ enum Msg {
         after: u64,
     },
     Unwatch(String),
+    UnwatchChat(String),
     Chat {
         frame: u64,
         id: String,
@@ -73,11 +76,11 @@ pub(super) fn held(sent: u64, acked: Option<u64>) -> bool {
 }
 fn weight(msg: &Msg) -> usize {
     match msg {
-        Msg::Call { request, .. } => match &**request {
-            Request::SendText { text, .. } => 256 + text.len(),
-            _ => 4096,
-        },
-        _ => 256,
+        Msg::Call { alias, request, .. } => {
+            256 + alias.len() + crate::machines::chat_relay::request_weight(request)
+        }
+        Msg::Watch { id, alias, .. } | Msg::Chat { id, alias, .. } => 256 + id.len() + alias.len(),
+        Msg::Unwatch(id) | Msg::UnwatchChat(id) => 256 + id.len(),
     }
 }
 impl RemoteTab {
@@ -131,6 +134,9 @@ impl RemoteTab {
     pub(super) fn unwatch(&self, id: String) -> Result<(), String> {
         self.put(Msg::Unwatch(id))
     }
+    pub(super) fn unwatch_chat(&self, id: String) -> Result<(), String> {
+        self.put(Msg::UnwatchChat(id))
+    }
     pub(super) fn chat(
         &self,
         frame: u64,
@@ -170,10 +176,10 @@ struct ChatWatch {
     skipped: u64,
     generation: u64,
 }
-/// Remote session holder lookup for owner-window routing (never called for paired browsers).
+/// Remote session holder lookup for owner-window routing (never called for paired browsers; guarded for listed aliases).
 fn holder(registry: &Registry, id: &str) -> Option<String> {
     let sessions = registry.lock().ok()?;
-    crate::machines::holder(&sessions, id)
+    crate::machines::listed_holder(&sessions, id)
 }
 pub(super) struct TabEnv<'a> {
     pub owner: bool,
@@ -181,6 +187,56 @@ pub(super) struct TabEnv<'a> {
     pub home: &'a Path,
     pub stopping: &'a Arc<AtomicBool>,
     pub lease: &'a Arc<Lease>,
+}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UnwatchChatFrame {
+    id: u64,
+    unwatch_chat: String,
+}
+pub(super) fn is_unwatch_chat_frame(text: &str) -> bool {
+    serde_json::from_str::<UnwatchChatFrame>(text).is_ok()
+}
+/// Handles `ChatFrame` and `UnwatchChatFrame` on the window loop (keeps `http/mod.rs::serve` lean).
+pub(super) fn try_chat_text_frame(
+    text: &str,
+    env: &TabEnv<'_>,
+    remote: &mut Option<RemoteTab>,
+    chat_watches: &mut BTreeMap<String, (u64, u64, u64)>,
+    remote_chat_watches: &mut BTreeSet<String>,
+) -> Option<Option<serde_json::Value>> {
+    if let Ok(frame) = serde_json::from_str::<super::ChatFrame>(text) {
+        return Some(handle_chat_frame(
+            frame.id,
+            frame.chat,
+            frame.before,
+            env,
+            remote,
+            chat_watches,
+            remote_chat_watches,
+        ));
+    }
+    if let Ok(frame) = serde_json::from_str::<UnwatchChatFrame>(text) {
+        chat_watches.remove(&frame.unwatch_chat);
+        let response: Response = if remote_chat_watches.contains(&frame.unwatch_chat) {
+            if let Some(tab) = remote.as_ref() {
+                match tab.unwatch_chat(frame.unwatch_chat.clone()) {
+                    Ok(()) => {
+                        remote_chat_watches.remove(&frame.unwatch_chat);
+                        Ok(Reply::Ack)
+                    }
+                    Err(busy) => Err(busy),
+                }
+            } else {
+                remote_chat_watches.remove(&frame.unwatch_chat);
+                Ok(Reply::Ack)
+            }
+        } else {
+            Ok(Reply::Ack)
+        };
+        return Some(Some(serde_json::json!({"id":frame.id,"response":response})));
+    }
+    None
 }
 /// Handles a `ChatFrame` on the window loop (remote sessions relay via `RemoteTab` for owner windows only).
 pub(super) fn handle_chat_frame(
@@ -273,6 +329,22 @@ fn plain_keys(request: &Request) -> Option<(&String, &String)> {
     }
 }
 
+fn next_wake(
+    now: Instant,
+    has_pty: bool,
+    has_chat: bool,
+    due: Instant,
+    next_chat_poll: Instant,
+) -> Duration {
+    let wake_at = match (has_pty, has_chat) {
+        (true, true) => due.min(next_chat_poll),
+        (true, false) => due,
+        (false, true) => next_chat_poll,
+        (false, false) => now + POLL,
+    };
+    wake_at.saturating_duration_since(now)
+}
+
 fn run(
     registry: &Registry,
     home: &Path,
@@ -290,12 +362,20 @@ fn run(
     let mut chat_watches: BTreeMap<String, ChatWatch> = BTreeMap::new();
     let mut backlog = VecDeque::new();
     let mut due = Instant::now();
+    let mut next_chat_poll = Instant::now() + CHAT_POLL;
     while !stopping.load(Ordering::SeqCst) {
-        let next = backlog.pop_front().map(Ok).unwrap_or_else(|| {
-            inbox
-                .recv_timeout(due.saturating_duration_since(Instant::now()))
-                .map(took)
-        });
+        let now = Instant::now();
+        let wait = next_wake(
+            now,
+            !watches.is_empty(),
+            !chat_watches.is_empty(),
+            due,
+            next_chat_poll,
+        );
+        let next = backlog
+            .pop_front()
+            .map(Ok)
+            .unwrap_or_else(|| inbox.recv_timeout(wait).map(took));
         match next {
             Ok(Msg::Watch { id, alias, after }) => {
                 if let Ok(mut acks) = acks.lock() {
@@ -318,6 +398,9 @@ fn run(
                     acks.remove(&id);
                 }
             }
+            Ok(Msg::UnwatchChat(id)) => {
+                chat_watches.remove(&id);
+            }
             Ok(Msg::Chat {
                 frame,
                 id,
@@ -337,7 +420,7 @@ fn run(
                 ) {
                     return;
                 }
-                due = Instant::now() + POLL;
+                next_chat_poll = Instant::now() + CHAT_POLL;
             }
             Ok(Msg::Call {
                 frame,
@@ -366,20 +449,64 @@ fn run(
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
-        if Instant::now() < due {
-            continue;
-        }
-        due = Instant::now() + POLL;
-        let Some(sent_pty) = poll_watches(registry, home, &mut watches, acks, outbox) else {
+        if !poll_due(
+            registry,
+            home,
+            inbox,
+            outbox,
+            &took,
+            &mut backlog,
+            &mut watches,
+            &mut chat_watches,
+            acks,
+            &mut due,
+            &mut next_chat_poll,
+        ) {
             return;
-        };
-        let Some(sent_chat) = poll_chats(registry, home, &mut chat_watches, outbox) else {
-            return;
-        };
-        if sent_pty || sent_chat {
-            crate::pty::wake_windows();
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn poll_due(
+    registry: &Registry,
+    home: &Path,
+    inbox: &Receiver<Msg>,
+    outbox: &SyncSender<Out>,
+    took: &impl Fn(Msg) -> Msg,
+    backlog: &mut VecDeque<Msg>,
+    watches: &mut BTreeMap<String, Watch>,
+    chat_watches: &mut BTreeMap<String, ChatWatch>,
+    acks: &Acks,
+    due: &mut Instant,
+    next_chat_poll: &mut Instant,
+) -> bool {
+    let mut sent = false;
+    let now = Instant::now();
+    if !watches.is_empty() && now >= *due {
+        *due = now + POLL;
+        let Some(sent_pty) = poll_watches(registry, home, watches, acks, outbox) else {
+            return false;
+        };
+        sent |= sent_pty;
+    }
+    // Drain any newly queued request/keystroke into `backlog` before running slower remote chat polls.
+    if backlog.is_empty()
+        && let Ok(msg) = inbox.try_recv().map(took)
+    {
+        backlog.push_back(msg);
+    }
+    if backlog.is_empty() && !chat_watches.is_empty() && Instant::now() >= *next_chat_poll {
+        *next_chat_poll = Instant::now() + CHAT_POLL;
+        let Some(sent_chat) = poll_chats(registry, home, chat_watches, outbox) else {
+            return false;
+        };
+        sent |= sent_chat;
+    }
+    if sent {
+        crate::pty::wake_windows();
+    }
+    true
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -394,7 +521,7 @@ fn handle_chat(
     alias: String,
     before: Option<u64>,
 ) -> bool {
-    let reply = crate::server::remote_from_owner(
+    let raw = crate::server::remote_from_owner(
         registry,
         home,
         "",
@@ -406,23 +533,42 @@ fn handle_chat(
         },
         stopping,
     );
-    if before.is_none()
-        && let Ok(Reply::ChatPage { page, .. }) = &reply
-    {
-        let after = page.events.last().map(|e| e.cursor).unwrap_or(page.end);
-        chat_watches.insert(
-            id,
-            ChatWatch {
-                alias,
-                after,
-                skipped: page.skipped,
-                generation: page.generation,
-            },
-        );
+    let reply = match raw {
+        Ok(Reply::ChatPage { session, page }) => {
+            match crate::machines::chat_relay::validate_chat_page(&page) {
+                Ok(_) => Ok(Reply::ChatPage { session, page }),
+                Err(e) => Err(e),
+            }
+        }
+        Ok(_) => Err("invalid remote chat page".into()),
+        Err(e) => Err(e),
+    };
+    let mut ended_initial = false;
+    if before.is_none() {
+        if let Ok(Reply::ChatPage { page, .. }) = &reply {
+            let after = page.events.last().map(|e| e.cursor).unwrap_or(page.end);
+            chat_watches.insert(
+                id.clone(),
+                ChatWatch {
+                    alias,
+                    after,
+                    skipped: page.skipped,
+                    generation: page.generation,
+                },
+            );
+        } else {
+            chat_watches.remove(&id);
+            ended_initial = true;
+        }
     }
     let response = serde_json::to_value(reply).unwrap_or_default();
     let text = serde_json::json!({"id":frame,"response":response}).to_string();
-    if outbox.send(Out::Text(text)).is_err() {
+    let out = if ended_initial {
+        Out::ChatEnded(id, text)
+    } else {
+        Out::Text(text)
+    };
+    if outbox.send(out).is_err() {
         return false;
     }
     crate::pty::wake_windows();
@@ -544,6 +690,33 @@ fn read_chat_live(
     crate::machines::chat_relay::read_chat_live_slot(home, alias, slot, id, after)
 }
 
+/// Enforces strictly monotonic event cursors (`cursor > w.after`) and non-regressive `skipped`
+/// within the same generation so a misbehaving peer can never trigger push loops (Fable S5 / Carbon S3.2).
+pub(super) fn advance_chat_cursor(
+    after: &mut u64,
+    skipped: &mut u64,
+    page: &crate::chat::Page,
+) -> Result<bool, String> {
+    if !page.events.is_empty() {
+        let mut prev = *after;
+        for ev in &page.events {
+            if ev.cursor <= prev {
+                return Err("invalid remote chat page".into());
+            }
+            prev = ev.cursor;
+        }
+        *after = prev;
+        *skipped = (*skipped).max(page.skipped);
+        return Ok(true);
+    }
+    if page.skipped > *skipped {
+        *after = (*after).max(page.end);
+        *skipped = page.skipped;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 fn poll_chats(
     registry: &Registry,
     home: &Path,
@@ -568,13 +741,15 @@ fn poll_chats(
                 (w.after, w.skipped, w.generation, sent) =
                     (cursor, fresh.skipped, fresh.generation, true);
             }
-            Ok(page) if !page.events.is_empty() || page.skipped != w.skipped => {
-                let cursor = page.events.last().map(|e| e.cursor).unwrap_or(page.end);
-                let event = serde_json::json!({"event":"chat","session":id,"page":page});
-                outbox.send(Out::Text(event.to_string())).ok()?;
-                (w.after, w.skipped, sent) = (cursor, page.skipped, true);
-            }
-            Ok(_) => {}
+            Ok(page) => match advance_chat_cursor(&mut w.after, &mut w.skipped, &page) {
+                Ok(true) => {
+                    let event = serde_json::json!({"event":"chat","session":id,"page":page});
+                    outbox.send(Out::Text(event.to_string())).ok()?;
+                    sent = true;
+                }
+                Ok(false) => {}
+                Err(error) => ended.push((id.clone(), error)),
+            },
             Err(e) if e.starts_with(&format!("machine {}: ", w.alias)) => {}
             Err(error) => ended.push((id.clone(), error.chars().take(512).collect::<String>())),
         }
@@ -605,6 +780,10 @@ fn dispatch_tab_request(
 
 #[cfg(test)]
 pub(super) const INBOX_TEST: usize = INBOX;
+#[cfg(test)]
+pub(super) const CHAT_POLL_TEST: Duration = CHAT_POLL;
+#[cfg(test)]
+pub(super) const POLL_TEST: Duration = POLL;
 #[cfg(test)]
 pub(super) struct TestTab {
     pub tab: RemoteTab,

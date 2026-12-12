@@ -330,7 +330,7 @@ const OWNER_FWD_PRELOCK_QUIET: AccessRow = row(
     false,
 );
 
-// Owner-only, forwardable on read-only peer links (pure session reads: chat feed, context, PR badge)
+// Owner-only, forwardable on read-only peer links (pure session reads: chat feed and context)
 const OWNER_RO_WATCH_QUIET_IDLE: AccessRow = row(
     Ow::Any,
     Ag::Deny,
@@ -1390,7 +1390,7 @@ pub(crate) fn access_row(req: &Request) -> AccessRow {
         OutboxStage { .. } => SEAT_LOCAL_LOCKED_HOMELOCK, PageAsk { .. } => OWNER_LOCAL_OFFLOCK, PageGet { .. } => SEAT_PAGE_BOT,
         PageList => SEAT_PAGE_BOT, PagePut { .. } => SEAT_LOCAL_OFFLOCK_HOMELOCK, PermissionAnswers { on, .. } => row_permission_answers(*on),
         PlaceExplain { .. } => PRELOCK_PLACE_EXPLAIN, PlaceStart { .. } => ENV_PLACE_START, Plugin { .. } => OWNER_LOCAL_OFFLOCK,
-        PrBranch { .. } => OWNER_LOCAL_WINDOW_IDLE, PrChip { .. } => OWNER_RO_WATCH_OFFLOCK, PrCreate { .. } => OWNER_LOCAL_WINDOW_OFFLOCK,
+        PrBranch { .. } => OWNER_LOCAL_WINDOW_IDLE, PrChip { .. } => OWNER_FWD_WATCH_OFFLOCK, PrCreate { .. } => OWNER_LOCAL_WINDOW_OFFLOCK,
         PrDraft { .. } => OWNER_LOCAL_WINDOW_OFFLOCK, PrFront { .. } => OWNER_LOCAL_WINDOW_OFFLOCK, PrList { .. } => OWNER_LOCAL_WINDOW_OFFLOCK,
         PrLive { .. } => OWNER_LOCAL_WINDOW_OFFLOCK, PrLiveSet { .. } => OWNER_LOCAL_WINDOW_OFFLOCK, PrMerge { .. } => OWNER_LOCAL_WINDOW_OFFLOCK,
         PrView { .. } => OWNER_LOCAL_WINDOW_OFFLOCK, PrWatch { .. } => OWNER_LOCAL_WINDOW_OFFLOCK, PrWrite { .. } => OWNER_LOCAL_WINDOW_OFFLOCK,

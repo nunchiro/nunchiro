@@ -1,11 +1,11 @@
 # scripts/fn-sizes.py: Rust functions over 100 code lines keyed by <path>::<Type>::<name> (or <path>::<name> for free functions).
 # Numbers may only fall; split long functions and tighten entries when they shrink.
 1111 crates/nunchiro-core/src/ledger/ops.rs::serve
-878 crates/nunchiro-core/src/http/mod.rs::serve
+876 crates/nunchiro-core/src/http/mod.rs::serve
 824 crates/nunchiro-core/src/server.rs::connection
 821 crates/nunchiro-core/src/sessions/answer.rs::Sessions::answer_inner
 683 crates/nunchiro-core/src/sessions.rs::Sessions::handle
-600 crates/nunchiro-core/src/sessions/spawn.rs::Sessions::spawn
+594 crates/nunchiro-core/src/sessions/spawn.rs::Sessions::spawn
 363 crates/nunchiro-core/src/sessions/persist.rs::Sessions::open
 354 crates/nunchiro/src/main.rs::run
 344 crates/nunchiro-core/src/sessions/worktrees.rs::WorktreePlan::run_waiting
@@ -38,7 +38,7 @@
 155 app/src-tauri/src/browser/agent.rs::handle
 143 crates/nunchiro-core/src/ledger/view.rs::views
 142 crates/nunchiro-core/src/widgets/act.rs::handle
-135 crates/nunchiro-core/src/sessions/handoff_acp.rs::Sessions::spawn_acp
+133 crates/nunchiro-core/src/sessions/handoff_acp.rs::Sessions::spawn_acp
 140 crates/nunchiro-core/src/queue/screen.rs::own_request
 139 crates/nunchiro-core/src/holder/mod.rs::serve
 139 crates/nunchiro-core/src/sandbox/proxy.rs::connect
@@ -66,7 +66,7 @@
 114 crates/nunchiro-core/src/sessions/agent_calls.rs::Sessions::handle_agent
 112 crates/nunchiro-core/src/send_command.rs::call_in
 112 crates/nunchiro-core/src/waiting/screen.rs::Screen::csi
-111 crates/nunchiro-core/src/machines/channel.rs::stream
+107 crates/nunchiro-core/src/machines/channel.rs::stream
 110 crates/nunchiro-core/src/problems.rs::ended
 110 crates/nunchiro-core/src/sandbox/mod.rs::execute
 109 crates/nunchiro/src/hook.rs::home_lock

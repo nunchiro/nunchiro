@@ -750,14 +750,7 @@ impl Sessions {
             // shortcut: the newest 64 only, so a seat resumed hundreds of times does not grow its row; more if a room outlives that.
             resumed_from: collect_prior_resumed(&self.entries, &prior_ids),
             // `start_granted` clears it: an agent's resume of another run's conversation inherits no close rights.
-            owned_from: prior_ids
-                .iter()
-                .flat_map(|id| {
-                    std::iter::once(id.clone())
-                        .chain(self.entries[id].meta.owned_from.iter().cloned())
-                })
-                .take(64)
-                .collect(),
+            owned_from: collect_prior_owned(&self.entries, &prior_ids),
             folders: daily_sandbox
                 .map(|s| s.granted_folders.clone())
                 .unwrap_or_default(), // Claude starts empty; Seatbelt Home seats carry inherited grants
@@ -776,6 +769,7 @@ impl Sessions {
             folder_gone: false,   // look 1117 v13: set per snapshot
             ended_ask: None,      // look 1117 v10 N10-S3-3: set per snapshot
             modes: self.run_modes(ultracode, start.kind),
+            machine_access: super::start::prior_machine_access(&self.entries, &prior_ids),
             // R2-MF-2: kept on the row, so a core restart keeps the run read-only (`start` sets it for `--read-only`).
             read_only: crate::caps::launched_read_only(start.kind, &start.args),
         };
@@ -889,6 +883,15 @@ pub(super) type FolderProbe = (
 pub(super) fn side_parent(start: &StartSession) -> Option<String> {
     let at = start.args.iter().position(|arg| arg == SIDE_CHAT_ARG)?;
     start.args.get(at + 1).cloned()
+}
+fn collect_prior_owned(entries: &BTreeMap<String, Entry>, prior_ids: &[String]) -> Vec<String> {
+    prior_ids
+        .iter()
+        .flat_map(|id| {
+            std::iter::once(id.clone()).chain(entries[id].meta.owned_from.iter().cloned())
+        })
+        .take(64)
+        .collect()
 }
 pub(super) fn side_split(start: &StartSession) -> Option<String> {
     let at = start.args.iter().position(|arg| arg == SIDE_CHAT_ARG)?;

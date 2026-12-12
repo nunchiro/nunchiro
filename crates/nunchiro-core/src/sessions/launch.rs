@@ -839,7 +839,7 @@ impl Launch {
         Ok(())
     }
     /// The machine's access when it is below Full access (or clamped from Full access to Auto while locked): then the cap applies.
-    fn capped(&self) -> Option<crate::machines::MachineAccess> {
+    pub(super) fn capped(&self) -> Option<crate::machines::MachineAccess> {
         self.machine.and_then(|a| {
             let eff =
                 if a == crate::machines::MachineAccess::FullAccess && !self.allow_full_access() {

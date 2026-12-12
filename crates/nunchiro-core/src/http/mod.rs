@@ -654,6 +654,12 @@ fn spawn_machine_frame(
             })
         }),
         Some(Request::Remote { machine, request }) => jobs.spawn(frame.id, move || {
+            {
+                let guard = registry
+                    .lock()
+                    .map_err(|_| "session registry unavailable".to_string())?;
+                crate::machines::check_route_mismatch(&guard, &machine, &request)?;
+            }
             crate::server::remote_from_owner(&registry, &home, "", machine, *request, &stopping)
         }),
         _ => unreachable!(),
@@ -836,16 +842,14 @@ fn serve(
                     continue;
                 }
                 // v1b-02 / REMOTE-CHAT-01
-                if let Ok(frame) = serde_json::from_str::<ChatFrame>(&text) {
-                    if let Some(out) = remote_tab::handle_chat_frame(
-                        frame.id,
-                        frame.chat,
-                        frame.before,
-                        &remote_env,
-                        &mut remote,
-                        &mut chat_watches,
-                        &mut remote_chat_watches,
-                    ) {
+                if let Some(reply) = remote_tab::try_chat_text_frame(
+                    &text,
+                    &remote_env,
+                    &mut remote,
+                    &mut chat_watches,
+                    &mut remote_chat_watches,
+                ) {
+                    if let Some(out) = reply {
                         ws.send(Message::Text(out.to_string().into()))
                             .map_err(|e| e.to_string())?;
                     }
@@ -1695,7 +1699,7 @@ fn remote_route(
     }
     let sessions = registry.lock().ok()?;
     if let Some(id) = &frame.watch {
-        return crate::machines::holder(&sessions, id);
+        return crate::machines::listed_holder(&sessions, id);
     }
     if let Some(id) = &frame.unwatch {
         return remote_watches.contains(id).then(String::new);

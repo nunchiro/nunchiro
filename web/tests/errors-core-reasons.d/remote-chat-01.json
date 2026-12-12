@@ -1,3 +1,3 @@
 {
-  "machine {}: invalid remote chat page": "internal: REMOTE-CHAT-01 live chat poll (machines/chat_relay.rs); a transient machine-prefixed error keeps the watch and is never sent to the window"
+  "invalid remote chat page": "guard: malformed, invalid-schema, oversized, or non-advancing remote ChatPage payload rejected before forwarding to the window"
 }

@@ -381,7 +381,6 @@ fn read_only_link_refuses_every_non_read_request() {
         "agent_list",
         "chat_page",
         "session_context",
-        "pr_chip",
     ]);
     let mut ops_seen = BTreeSet::new();
     let mut tested_ops = BTreeSet::new();
@@ -684,6 +683,7 @@ fn read_only_link_refuses_every_non_read_request() {
                 remote_version: Some("0.1.101".into()),
                 latency_ms: Some(10),
                 slot: 0,
+                remote_chat: true,
             },
         );
     }

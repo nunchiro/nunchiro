@@ -156,7 +156,7 @@ PlaceExplain | owner=any agent=allow_check token=never home_lock=deny browser=de
 PlaceStart | owner=any agent=allow_check token=never home_lock=allow_check browser=deny peer=local_only route=envelope lock=off_lock nested=place_start_inner filter=none idle_read=false holds_active=true
 Plugin | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
 PrBranch | owner=window_only agent=deny token=never home_lock=deny browser=deny peer=local_only route=local_only lock=off_lock nested=none filter=none idle_read=true holds_active=true
-PrChip | owner=any agent=deny token=never home_lock=deny browser=watch peer=read_only route=forwardable lock=off_lock nested=none filter=none idle_read=false holds_active=true
+PrChip | owner=any agent=deny token=never home_lock=deny browser=watch peer=writable_only route=forwardable lock=off_lock nested=none filter=none idle_read=false holds_active=true
 PrCreate | owner=window_only agent=deny token=never home_lock=deny browser=deny peer=local_only route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
 PrDraft | owner=window_only agent=deny token=never home_lock=deny browser=deny peer=local_only route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
 PrFront | owner=window_only agent=deny token=never home_lock=deny browser=deny peer=local_only route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true

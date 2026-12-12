@@ -506,6 +506,7 @@ pub(crate) fn allowed(text: &str) -> Result<Option<&'static str>, String> {
     let refused = || Err("not allowed from the browser".to_string());
     if serde_json::from_str::<AckFrame>(text).is_ok()
         || serde_json::from_str::<ChatFrame>(text).is_ok()
+        || super::remote_tab::is_unwatch_chat_frame(text)
     {
         return Ok(None);
     }

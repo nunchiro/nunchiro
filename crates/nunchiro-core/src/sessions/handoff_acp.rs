@@ -457,10 +457,7 @@ impl Sessions {
             teammate: self.acp_teammate(launch, &prior),
             resumed_from: vec![],
             owned_from: vec![],
-            folders: launch
-                .daily_sandbox
-                .as_ref()
-                .map_or_else(Vec::new, |s| s.granted_folders.clone()),
+            folders: daily_folders(launch),
             level: None,
             schedule: None,
             token_origin: None, // ticket 573: an ACP agent or a failed start; `spawn_acp` refuses a token's
@@ -472,6 +469,7 @@ impl Sessions {
             folder_gone: false, // look 1117 v13: set per snapshot
             ended_ask: None,    // look 1117 v10 N10-S3-3: set per snapshot
             modes: None,
+            machine_access: super::start::prior_machine_access(&self.entries, &prior),
         };
         // Ticket 1130 B-L3 round 3: the rows this run continues stay until `session/load` has succeeded (`refresh`
         // drops them then): the agent loads after this start, and a load that fails must leave the conversation, with
@@ -690,10 +688,17 @@ fn failed_session_meta(
         folder_gone: false, // look 1117 v13: set per snapshot
         ended_ask: None,    // look 1117 v10 N10-S3-3: set per snapshot
         modes: None,
+        machine_access: None,
         acp_agent, // V2-4b: the sheet and the install page need the name
     }
 }
 
+fn daily_folders(launch: &Launch) -> Vec<PathBuf> {
+    launch
+        .daily_sandbox
+        .as_ref()
+        .map_or_else(Vec::new, |s| s.granted_folders.clone())
+}
 fn failed_entry(meta: Session, args: Vec<String>, read_only: bool) -> Entry {
     Entry {
         meta,

@@ -123,6 +123,10 @@ impl Sessions {
             return false;
         }
         !super::settings::allow_full_access(&self.settings, &self.home)
+            || entry
+                .meta
+                .machine_access
+                .is_some_and(|a| a < crate::machines::MachineAccess::FullAccess)
             || entry.meta.parent.is_some()
             || entry.meta.no_mcp
             || self.launched_read_only(id)

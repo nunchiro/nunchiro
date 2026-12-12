@@ -107,13 +107,23 @@ impl RouteStore {
             return false;
         }
         let epoch = self.generations.get(alias).copied().unwrap_or(0);
-        if let Some(existing) = self.routes.get(session_id)
-            && existing.machine == alias
-            && existing.link_gen == Some(epoch)
-            && (parent.is_none() || existing.parent == parent)
-            && (project.is_none() || existing.project == project)
-        {
-            return false;
+        if let Some(existing) = self.routes.get(session_id) {
+            let existing_gen = self
+                .generations
+                .get(&existing.machine)
+                .copied()
+                .unwrap_or(0);
+            if existing.machine != alias && existing.link_gen.unwrap_or(0) == existing_gen {
+                // Carbon S1.1: never allow a different peer to overwrite an active live route.
+                return false;
+            }
+            if existing.machine == alias
+                && existing.link_gen == Some(epoch)
+                && (parent.is_none() || existing.parent == parent)
+                && (project.is_none() || existing.project == project)
+            {
+                return false;
+            }
         }
         let (keep_parent, keep_project) = match self.routes.get(session_id) {
             Some(old) if old.machine == alias && old.link_gen == Some(epoch) => (
@@ -190,5 +200,22 @@ mod tests {
         assert_eq!(reused.generations.get("macbook"), Some(&1));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Carbon S1.1: a different peer must never overwrite an active live session route owned by another machine.
+    #[test]
+    fn different_peer_cannot_hijack_active_route() {
+        let mut store = RouteStore::new();
+        assert!(store.record("sess-1", "z-honest", None, None, 100));
+        assert!(
+            !store.record("sess-1", "a-evil", None, None, 200),
+            "different peer must not overwrite active route"
+        );
+        assert_eq!(store.machine_for("sess-1"), Some("z-honest"));
+
+        // After the owning machine is invalidated (unlinked), another machine may claim it.
+        assert!(store.invalidate_machine("z-honest"));
+        assert!(store.record("sess-1", "b-new", None, None, 300));
+        assert_eq!(store.machine_for("sess-1"), Some("b-new"));
     }
 }

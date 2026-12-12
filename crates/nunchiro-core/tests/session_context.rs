@@ -394,13 +394,30 @@ fn remote_session_context_refused_locally() {
         result.unwrap_err(),
         "operation is local owner-only; remote forwarding is not permitted"
     );
-    // Positive control (REMOTE-CHAT-01): read-only `SessionContext { refresh: false }` forwards over SSH.
-    let result = call(
+    // Carbon S1.2: forwarding a local session id to a remote peer is refused by check_route_mismatch.
+    let local_mismatch = call(
         &c.serve.home,
         Request::Remote {
             machine: "fixture".into(),
             request: Box::new(Request::SessionContext {
                 id: "abcd1234".into(),
+                refresh: false,
+            }),
+        },
+    )
+    .unwrap_err();
+    assert_eq!(local_mismatch, "session abcd1234 is on local");
+    assert!(
+        !marker.exists(),
+        "local session mismatch must not invoke SSH"
+    );
+    // Positive control (REMOTE-CHAT-01): read-only `SessionContext { refresh: false }` for a remote id forwards over SSH.
+    let result = call(
+        &c.serve.home,
+        Request::Remote {
+            machine: "fixture".into(),
+            request: Box::new(Request::SessionContext {
+                id: "remote-1".into(),
                 refresh: false,
             }),
         },

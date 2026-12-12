@@ -32,6 +32,14 @@ struct Harness {
 
 impl Harness {
     fn new(tag: &str, relay_script: &str) -> Self {
+        Self::with_hello(
+            tag,
+            r#"{"type":"hello","protocol":2,"version":"0.9.9-fake","capabilities":["remote_chat"]}"#,
+            relay_script,
+        )
+    }
+
+    fn with_hello(tag: &str, hello_line: &str, relay_script: &str) -> Self {
         let root = home::short(tag);
         fs::create_dir_all(root.join("bin")).unwrap();
         fs::create_dir_all(root.join("fake")).unwrap();
@@ -77,7 +85,7 @@ case "$command" in
 *"machine relay --stream"*)
     exec 3<&0
     {{ cat <&3; kill $$; }} >/dev/null 2>&1 &
-    printf '{{"type":"hello","protocol":2,"version":"0.9.9-fake"}}\n'
+    printf '%s\n' '{hello_line}'
     sent=
     i=0
     while [ $i -lt 2400 ] && [ -d "$fake" ]; do
@@ -322,6 +330,18 @@ fn remote_chat_page_context_diff_and_set_mode_relay_over_owner_ws() {
         pr["Ok"]["chip"]["url"],
         "https://github.com/org/repo/pull/42"
     );
+
+    // 4. Carbon S1.2: explicit Request::Remote over owner WS (`spawn_machine_frame`) enforces check_route_mismatch!
+    send_frame(
+        &mut ws,
+        json!({"id": 16, "request": {"op": "remote", "machine": "wrong-peer", "request": {"op": "diff_list", "session": REMOTE_SESSION}}}),
+    );
+    let mismatch = ws_reply(&mut ws, 16);
+    assert_eq!(
+        mismatch["Err"],
+        format!("session {REMOTE_SESSION} is on macbook"),
+        "spawn_machine_frame must enforce check_route_mismatch: {mismatch}"
+    );
 }
 
 #[test]
@@ -334,7 +354,8 @@ fn read_only_link_enforces_remote_chat_read_only_boundary() {
     });
     policy::save_v2(&dir, &file).unwrap();
 
-    // Pure session reads allowed on ReadOnly links.
+    // Pure session reads allowed on ReadOnly links (`PrChip` is WritableOnly because `read_pr_chip`
+    // spawns `gh pr view` and writes Work Items via `Ledger::observe_pr_open`).
     for req in [
         Request::ChatPage {
             id: "s1".into(),
@@ -345,7 +366,6 @@ fn read_only_link_enforces_remote_chat_read_only_boundary() {
             id: "s1".into(),
             refresh: false,
         },
-        Request::PrChip { id: "s1".into() },
     ] {
         assert!(read_only::is_read(&req), "expected ReadOnly read: {req:?}");
         assert!(
@@ -354,8 +374,9 @@ fn read_only_link_enforces_remote_chat_read_only_boundary() {
         );
     }
 
-    // Mutations, repo/diff/file reads, HandoffPreview, SetMode, and refresh=true MUST be refused.
+    // Mutations, repo/diff/file reads, PrChip, HandoffPreview, SetMode, and refresh=true MUST be refused.
     for req in [
+        Request::PrChip { id: "s1".into() },
         Request::SessionContext {
             id: "s1".into(),
             refresh: true,
@@ -536,22 +557,19 @@ fn paired_browser_never_forwards_remote_chat_context_or_diff() {
 }
 
 const OLDER_PROTOCOL_RELAY: &str = r#"
-    case "$body" in
-    *'"op":"chat_page"'*)
-        printf '%s\n' '{"Err":"unknown variant `chat_page`, expected one of `list`, `read`"}'
-        ;;
-    *'"op":"session_context"'*)
-        printf '%s\n' '{"Err":"context requires window dispatch"}'
-        ;;
-    *)
-        printf '%s\n' '{"Ok":{"type":"ack"}}'
-        ;;
-    esac
+    printf '%s\n' '{"Err":"legacy relay should not be probed via wording"}'
 "#;
 
 #[test]
 fn older_protocol_remote_chat_returns_typed_unsupported_version() {
-    let h = Harness::new("rc01-old", OLDER_PROTOCOL_RELAY);
+    // Fable S1: older peer omits `"capabilities":["remote_chat"]` in hello handshake.
+    // Core must refuse with typed UnsupportedVersion purely from the handshake (zero refusal-wording matching,
+    // zero one-shot SSH calls for chat_page / session_context).
+    let h = Harness::with_hello(
+        "rc01-old",
+        r#"{"type":"hello","protocol":2,"version":"0.9.8-old"}"#,
+        OLDER_PROTOCOL_RELAY,
+    );
     let mut ws = h.owner_ws();
     h.wait_for_remote_row(&mut ws);
 
@@ -584,7 +602,110 @@ fn older_protocol_remote_chat_returns_typed_unsupported_version() {
         "older remote session_context must return typed unsupported_version, got: {ctx_err}"
     );
 
+    assert!(
+        !h.root.join("fake/requests").exists(),
+        "older peer without remote_chat capability must be refused from typed hello handshake without spawning one-shot SSH"
+    );
+
+    // Fable S4 / Carbon S3.1: 65 distinct failing remote sessions must emit ChatEnded and NEVER leak
+    // the 64 MAX_WATCHES slots (65th distinct id must still return unsupported_version, NOT "too many watched chat sessions").
+    let many_rows: Vec<Value> = (0..65)
+        .map(|i| {
+            json!({
+                "id": format!("remote-leak-{i}"),
+                "kind": "claude",
+                "project": "/srv/app",
+                "cwd": "/srv/app",
+                "label": format!("leak {i}"),
+                "state": "running",
+                "agent_session_id": null,
+                "agent_version": "2.1.341",
+                "untested": false,
+            })
+        })
+        .collect();
+    fs::write(
+        h.root.join("fake/state"),
+        format!("{}\n", json!({"type": "sessions", "sessions": many_rows})),
+    )
+    .unwrap();
+    home::wait_until(
+        "65 remote rows pushed",
+        Duration::from_secs(6),
+        || match ws.read() {
+            Ok(Message::Text(t)) => {
+                let v: Value = serde_json::from_str(&t).map_err(|e| e.to_string())?;
+                if v["event"] == "snapshot"
+                    && v["sessions"]
+                        .as_array()
+                        .is_some_and(|s| s.iter().any(|r| r["id"] == "remote-leak-64"))
+                {
+                    Ok(())
+                } else {
+                    Err(format!("event={}", v["event"]))
+                }
+            }
+            Ok(_) => Err("non-text".into()),
+            Err(e) => Err(e.to_string()),
+        },
+    );
+    for i in 0..65u64 {
+        let fid = 100 + i;
+        let sid = format!("remote-leak-{i}");
+        send_frame(&mut feed_ws, json!({"id": fid, "chat": sid}));
+        let err = ws_reply(&mut feed_ws, fid)["Err"]
+            .as_str()
+            .expect("expected Err on failed remote chat")
+            .to_string();
+        assert_eq!(
+            RefusalCode::parse(&err),
+            Some(RefusalCode::UnsupportedVersion),
+            "iteration {i}: watch slot leaked (got {err})"
+        );
+    }
+
     // Silence unused import warning for `machines` when only policy/read_only are used directly.
     let _ = Path::new(".");
     let _ = machines::PROTOCOL;
+}
+
+const INVALID_POLL_SCHEMA_RELAY: &str = r#"
+    case "$body" in
+    *'"op":"chat_page"'*)
+        if printf '%s' "$body" | grep -q '"after":1'; then
+            printf '%s\n' '{"Ok":{"type":"chat_page","session":"remote-chat-1","page":{"schema_version":99,"generation":1,"events":[],"before":null,"end":1,"banner":null,"skipped":0}}}'
+        else
+            printf '%s\n' '{"Ok":{"type":"chat_page","session":"remote-chat-1","page":{"schema_version":1,"generation":1,"events":[{"schema_version":1,"cursor":1,"data":{"kind":"message","role":"user","text":"ok"}}],"before":null,"end":1,"banner":null,"skipped":0}}}'
+        fi
+        ;;
+    *)
+        printf '%s\n' '{"Ok":{"type":"ack"}}'
+        ;;
+    esac
+"#;
+
+#[test]
+fn invalid_live_chat_page_ends_watch_cleanly_and_unwatch_chat_is_acked() {
+    let h = Harness::new("rc01-badpage", INVALID_POLL_SCHEMA_RELAY);
+    let mut ws = h.owner_ws();
+    h.wait_for_remote_row(&mut ws);
+
+    let mut feed_ws = h.owner_ws();
+    send_frame(&mut feed_ws, json!({"id": 1, "layout_feed": true}));
+    assert_eq!(ws_reply(&mut feed_ws, 1)["Ok"]["type"], "ack");
+
+    // Initial schema_version=1 page succeeds, then live poll returns schema_version=99 -> must emit chat_error (end watch).
+    send_frame(&mut feed_ws, json!({"id": 2, "chat": REMOTE_SESSION}));
+    assert_eq!(ws_reply(&mut feed_ws, 2)["Ok"]["type"], "chat_page");
+
+    let err_ev = ws_event(&mut feed_ws, "chat_error");
+    assert_eq!(err_ev["session"], REMOTE_SESSION);
+    assert_eq!(err_ev["error"], "invalid remote chat page");
+
+    // Fable S3: unwatch_chat frame is accepted cleanly.
+    send_frame(
+        &mut feed_ws,
+        json!({"id": 3, "unwatch_chat": REMOTE_SESSION}),
+    );
+    assert_eq!(ws_reply(&mut feed_ws, 3)["Ok"]["type"], "ack");
 }

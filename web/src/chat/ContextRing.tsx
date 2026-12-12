@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties }
 import type { CoreClient, SessionContext } from '../api';
 import { status, type Session } from '../types';
 import type { T } from '../i18n';
+import { useOlderRemoteChat } from './remoteFallback';
 
 type Entry = { at: number; value: SessionContext | null; live?: boolean; pending?: Promise<SessionContext> };
 const REFRESH_MS = 30_000;
@@ -76,7 +77,8 @@ export function useSessionContext(core: CoreClient, session: Session | null, act
   const current = useRef<{ core: CoreClient; id: string | undefined } | null>(null);
   const before = useRef<{ id: string | undefined; eligible: boolean; working: boolean } | null>(null);
   const id = session?.id;
-  const supported = !!session && (session.kind === 'claude' || session.kind === 'codex');
+  const olderRemote = useOlderRemoteChat(id);
+  const supported = !!session && !olderRemote && (session.kind === 'claude' || session.kind === 'codex');
   const eligible = supported && active && connected && visible;
   const activity = session ? status(session) : null;
   const working = activity === 'working';

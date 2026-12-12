@@ -672,6 +672,33 @@ impl Sessions {
                     }),
                 })
             }
+            // Carbon M1 + Fable S2: Origin enforces its effective link ceiling and Allow Full access lock
+            // on relayed SetMode and raw Shift+Tab before forwarding over SSH.
+            Request::SetMode { mode, .. } => {
+                if mode.trim() == super::model_mode::BYPASS && !allow_full {
+                    return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
+                }
+                if eff_access < crate::machines::MachineAccess::FullAccess {
+                    let cap = crate::agent_permission::capped_choice(
+                        eff_access,
+                        PermissionChoice::FullAccess,
+                    );
+                    crate::caps::check_claude_mode_switch(cap, mode)?;
+                }
+                Ok(request.clone())
+            }
+            Request::SendKeys { keys, .. } | Request::AgentKeys { keys, .. }
+                if eff_access < crate::machines::MachineAccess::FullAccess
+                    && keys.iter().any(|k| k.eq_ignore_ascii_case("shift+tab")) =>
+            {
+                Err("caps_escalation_denied: change this session's mode from its mode list".into())
+            }
+            Request::SendText { text, .. }
+                if eff_access < crate::machines::MachineAccess::FullAccess
+                    && super::seats::has_shift_tab_seq(text) =>
+            {
+                Err("caps_escalation_denied: change this session's mode from its mode list".into())
+            }
             Request::MachineStart { .. } => Err("machine_start is made by this core".into()),
             Request::Admit { .. } => Err("admit is made by this core".into()),
             _ => Ok(request.clone()),

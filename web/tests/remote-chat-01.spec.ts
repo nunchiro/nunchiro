@@ -353,6 +353,7 @@ test('unknown_feed_kind: unknown feed item kind renders as skipped without crash
 test('older_protocol_fallback: unsupported_version on remote chat falls back cleanly to raw PTY with notice and no retry loop', async ({ app, core }) => {
   core.shell(core.project('local'), 'alpha');
   let chatCalls = 0;
+  let contextCalls = 0;
   const sentKeys: string[] = [];
 
   await app.routeWebSocket(/\/ws$/, (ws) => {
@@ -380,6 +381,7 @@ test('older_protocol_fallback: unsupported_version on remote chat falls back cle
         return;
       }
       if (msg.request?.op === 'session_context' || msg.request?.op === 'pr_chip') {
+        if (msg.request.op === 'session_context' && msg.request.id === 'remote-old') contextCalls += 1;
         ws.send(
           JSON.stringify({
             id: msg.id,
@@ -414,4 +416,12 @@ test('older_protocol_fallback: unsupported_version on remote chat falls back cle
   await app.keyboard.type('z');
   await expect.poll(() => sentKeys.includes('z')).toBe(true);
   expect(chatCalls).toBe(1);
+
+  // Carbon NIT 2: once marked olderRemote, switching away and back never issues new session_context or chat calls.
+  const ctxBeforeSwitch = contextCalls;
+  await app.getByRole('navigation', { name: 'Projects' }).getByRole('button', { name: /^alpha,/ }).click();
+  await machine.getByRole('button', { name: /^old remote,/ }).click();
+  await expect(app.locator('.remote-pty-fallback')).toBeVisible();
+  expect(chatCalls).toBe(1);
+  expect(contextCalls).toBe(ctxBeforeSwitch);
 });

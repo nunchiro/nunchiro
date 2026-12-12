@@ -8,6 +8,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Keyboar
 import type { AcpCheck, AcpEntry, AcpRow, AgentView, CoreClient } from '../../api';
 import type { Key } from '../../i18n';
 import { Icon } from '../../icons/Icon';
+import { AgentLogo } from '../../tree/AgentLogo';
 import { ENV_NAME, escaped, hasControl, joinWords, splitWords, validAgentName } from '../agents/words';
 import { ErrorDetails, ErrorLine, plainError, rawError } from '../../errors';
 import { AcpLogin } from './acpSignIn';
@@ -18,20 +19,31 @@ const message = (e: unknown) => rawError(e);
 const same = (a: AcpEntry, b: AcpEntry) => a.name === b.name && a.command === b.command && JSON.stringify(a.args) === JSON.stringify(b.args) && JSON.stringify(a.env) === JSON.stringify(b.env);
 const composing = (e: KeyboardEvent) => e.nativeEvent.isComposing || e.keyCode === 229;
 
-/** Monochrome monogram tile (ADR 0001: no vendor art). Two letters where one would repeat (Gemini, goose, Grok). */
-const MONOGRAM: Record<string, string> = { claude: 'C', codex: 'X', gemini: 'Gm', opencode: 'O', goose: 'Gs', aider: 'A', cursor: 'Cu', grok: 'Gk', antigravity: 'Ag', muse: 'Mc', pi: 'Pi', copilot: 'Co', kiro: 'Ki', kilo: 'Kl', 'mistral-vibe': 'Mv', cline: 'Cl', hermes: 'He', qwen: 'Qw', droid: 'Dr', auggie: 'Au' };
-export const Mark = ({ name, service, size = 'sm' }: { name: string; service?: boolean; size?: 'sm' | 'lg' }) => (
-  <span className={`prv-mark${size === 'lg' ? ' lg' : ''}`} aria-hidden="true">
-    {service ? (
-      <svg className="mg-key" viewBox="0 0 16 16">
-        <circle cx="5.5" cy="10.5" r="3" />
-        <path d="M7.7 8.3 13.5 2.5M11 5l2 2" />
-      </svg>
-    ) : (
-      (MONOGRAM[name] ?? name.slice(0, 1).toUpperCase())
-    )}
-  </span>
-);
+/** Brand vector mark for Claude, Codex and Antigravity; monochrome monogram tile for other entries (two letters where one would repeat). */
+const MONOGRAM: Record<string, string> = { gemini: 'Gm', opencode: 'O', goose: 'Gs', aider: 'A', cursor: 'Cu', grok: 'Gk', muse: 'Mc', pi: 'Pi', copilot: 'Co', kiro: 'Ki', kilo: 'Kl', 'mistral-vibe': 'Mv', cline: 'Cl', hermes: 'He', qwen: 'Qw', droid: 'Dr', auggie: 'Au' };
+export const Mark = ({ name, service, size = 'sm' }: { name: string; service?: boolean; size?: 'sm' | 'lg' }) => {
+  const logoSize = size === 'lg' ? 16 : 14;
+  const key = name.toLowerCase();
+  const logo = service
+    ? null
+    : key === 'claude' || key === 'codex'
+      ? <AgentLogo kind={key} size={logoSize} />
+      : key === 'antigravity'
+        ? <AgentLogo kind="acp" name={key} size={logoSize} />
+        : null;
+  return (
+    <span className={`prv-mark${size === 'lg' ? ' lg' : ''}`} aria-hidden="true">
+      {service ? (
+        <svg className="mg-key" viewBox="0 0 16 16">
+          <circle cx="5.5" cy="10.5" r="3" />
+          <path d="M7.7 8.3 13.5 2.5M11 5l2 2" />
+        </svg>
+      ) : (
+        (logo ?? MONOGRAM[name] ?? name.slice(0, 1).toUpperCase())
+      )}
+    </span>
+  );
+};
 export const Chip = ({ word, tone = '' }: { word: string; tone?: '' | 'ok' | 'warn' | 'bad' | 'plain' | 'off' | 'run' }) => (
   <span className={`pchip${tone ? ` ${tone}` : ''}`} data-running={tone === 'run' ? '' : undefined}>
     {word}

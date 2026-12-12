@@ -7,7 +7,7 @@ import type { CoreClient } from '../api';
 import { COLLAPSE, HIDE_WHITESPACE, WRAP } from '../features/diff-options';
 import { readFile } from '../files/api';
 import { FileIcon } from '../files/FileIcon';
-import { openFileAt } from '../files/open';
+import { baseName, openFileAt } from '../files/open';
 import type { T } from '../i18n';
 import { Icon } from '../icons/Icon';
 import { useFeatureSetting } from '../settings/useFeatureSetting';
@@ -415,6 +415,8 @@ function Section({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- put is new each render; changed and force are the re-read signals
   }, [core, session, machine, branch, path, changed, force, shut]);
   const gone = f.status === 'D';
+  const name = baseName(path);
+  const dir = path.length > name.length ? path.slice(0, -name.length - 1) : '';
   useEffect(() => {
     if (shut || contentMode !== 'full' || gone || f.binary) return;
     let live = true;
@@ -447,8 +449,13 @@ function Section({
           </button>
         )}
         <FileIcon name={path} />
-        <span className="mono dpath" data-tip={path} data-tip-clip="">
-          {path}
+        <span className="dpath" data-tip={path} data-tip-clip="">
+          <b className="dpath-name">{name}</b>
+          {dir && (
+            <span className="dpath-dir">
+              <bdi>{dir}</bdi>
+            </span>
+          )}
         </span>
         <span className="m">{[shut && t('diffview.collapsed'), counts(f)].filter(Boolean).join(' · ')}</span>
         <button type="button" role="checkbox" className="dviewed" aria-checked={viewed} onClick={onToggleViewed}>

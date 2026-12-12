@@ -2555,7 +2555,7 @@ fn rt_test_env(
 }
 
 #[test]
-fn install_writes_the_entry_and_never_grants() {
+fn install_writes_the_entry_and_grants_exactly_it() {
     let (archive, hash, exe_len, exe_sha) = fake_runtime_tgz();
     let archive_len = archive.len();
     let origin = rt_serve(move |stream| {
@@ -2593,7 +2593,7 @@ fn install_writes_the_entry_and_never_grants() {
     assert_eq!(done["path"], expected_cmd, "{done}");
     assert_eq!(done["newer"], false, "{done}");
 
-    // Activated in agents.toml with its ACP arguments, display preserved, and NEVER granted (needs approval again).
+    // Activated in agents.toml with its ACP arguments, display preserved, and approved: the owner asked for this install.
     let row = acp_row(&core, AGY);
     assert_eq!(row["command"], expected_cmd, "{row}");
     let profile = fs::canonicalize(core.home.join("providers/antigravity/profile")).unwrap();
@@ -2606,11 +2606,39 @@ fn install_writes_the_entry_and_never_grants() {
     ]);
     assert_eq!(row["args"], args, "{row}");
     assert_eq!(row["display"], "My AGY", "{row}");
+    assert_eq!(row["state"], "approved", "{row}");
+    let granted = core.status(AGY)["hash"].clone();
+
+    // The grant is for exactly that entry: an owner's change of it asks again and cannot start.
+    let mut edited =
+        json!({"name": AGY, "command": expected_cmd, "args": args, "env": [], "display": "My AGY"});
+    edited["args"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("--extra"));
+    core.ok(json!({"op": "acp_agent_add", "entry": edited}));
+    let row = acp_row(&core, AGY);
+    assert_eq!(row["state"], "changed", "{row}");
+    assert_ne!(core.status(AGY)["hash"], granted);
+    assert!(
+        core.start(AGY)["Err"].is_string(),
+        "a changed runtime entry must not start"
+    );
+    // So does a hand edit of agents.toml.
+    let toml_path = core.home.join("agents.toml");
+    let toml = fs::read_to_string(&toml_path).unwrap();
+    fs::write(&toml_path, toml.replace("\"--extra\"", "\"--other\"")).unwrap();
+    let row = acp_row(&core, AGY);
     assert_eq!(row["state"], "changed", "{row}");
     assert!(
         core.start(AGY)["Err"].is_string(),
-        "unapproved runtime must not start"
+        "a hand-edited runtime entry must not start"
     );
+    // The exact installed entry back: its own grant holds again.
+    let installed =
+        json!({"name": AGY, "command": expected_cmd, "args": args, "env": [], "display": "My AGY"});
+    core.ok(json!({"op": "acp_agent_add", "entry": installed}));
+    assert_eq!(acp_row(&core, AGY)["state"], "approved");
 
     // Record permissions and staging cleanup.
     let rec = core
@@ -2642,6 +2670,54 @@ fn install_writes_the_entry_and_never_grants() {
             "acp --gemini-dir {} --app-data-dir antigravity-acp",
             profile.display()
         )
+    );
+}
+
+/// An auto-approved runtime whose binary changed afterwards never runs from the login tab: the grant binds the entry's
+/// text, and the runtime folder is verified again in front of the start.
+#[test]
+fn login_refuses_a_tampered_auto_approved_runtime() {
+    let (archive, hash, exe_len, exe_sha) = fake_runtime_tgz();
+    let archive_len = archive.len();
+    let origin = rt_serve(move |stream| {
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            archive.len()
+        );
+        let _ = stream.write_all(head.as_bytes());
+        let _ = stream.write_all(&archive);
+    });
+    let cfg = rt_test_env(&origin, &hash, archive_len, exe_len, &exe_sha);
+    let core = Core::with_env("agy-tamper", &[("NUNCHIRO_ANTIGRAVITY_RUNTIME_TEST", &cfg)]);
+    core.ok(json!({"op": "agent_update_start", "tool": "antigravity_runtime"}));
+    rt_wait_row(&core, "runtime installed", |r| {
+        r["run"].is_null() && r["installed"] == "1.5.28"
+    });
+    assert_eq!(acp_row(&core, AGY)["state"], "approved");
+
+    // Each start checks the recorded sizes, so the binary is changed to another size.
+    let exe = core
+        .home
+        .join("providers/antigravity/runtime")
+        .join(&hash)
+        .join("antigravity");
+    let mut bytes = fs::read(&exe).unwrap();
+    bytes.extend_from_slice(b"\n# tampered\n");
+    fs::write(&exe, bytes).unwrap();
+    assert_eq!(
+        acp_row(&core, AGY)["state"],
+        "approved",
+        "the grant binds the text"
+    );
+
+    let err = core.err(json!({"op": "acp_agent_login", "name": AGY, "project": core.project}));
+    assert_eq!(err, "reinstall the Antigravity runtime");
+    assert!(
+        !core
+            .sessions()
+            .iter()
+            .any(|s| s["label"] == "Login: antigravity"),
+        "a login tab started"
     );
 }
 

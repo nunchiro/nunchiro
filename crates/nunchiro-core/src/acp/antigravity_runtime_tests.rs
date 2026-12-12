@@ -1284,6 +1284,10 @@ fn a_grant_that_cannot_be_recorded_puts_the_previous_entry_back() {
     );
     assert!(matches!(out, Outcome::Failed(_)), "{out:?}");
     assert!(config::load(&home).unwrap().is_empty());
+    assert!(
+        !home.join("agents.toml").exists(),
+        "the new agents.toml stayed"
+    );
     let _ = fs::remove_dir_all(&home);
     // An earlier entry: the very same bytes after.
     let home = temp_home("auto-grant-undo-old");
@@ -1305,5 +1309,118 @@ fn a_grant_that_cannot_be_recorded_puts_the_previous_entry_back() {
     assert!(matches!(out, Outcome::Failed(_)), "{out:?}");
     assert_eq!(fs::read(home.join("agents.toml")).unwrap(), before);
     assert!(old.exists(), "the folder the entry still names was swept");
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn activation_refuses_anything_but_the_canonical_runtime_entry() {
+    let home = temp_home("auto-grant-refuse");
+    let canon = fs::canonicalize(&home).unwrap();
+    let root = runtime_root(&canon);
+    let exe = published(
+        &root.join("a".repeat(64)),
+        VERSION,
+        &[(EXECUTABLE, &good_runtime())],
+    );
+    let good = Entry {
+        name: antigravity::NAME.into(),
+        command: exe.display().to_string(),
+        args: acp_args(&antigravity::profile(&canon).unwrap()),
+        env: vec![],
+        display: None,
+    };
+    let sh: &[u8] = b"#!/bin/sh\n";
+    let legacy = published(
+        &root.join("e".repeat(64)),
+        LEGACY_VERSION,
+        &[(LEGACY_SERVER, sh), (LEGACY_HARNESS, sh)],
+    );
+    let outside = published(
+        &canon.join("elsewhere").join("b".repeat(64)),
+        VERSION,
+        &[(EXECUTABLE, &good_runtime())],
+    );
+    // A link inside the runtime to the verified folder: not `<hex64>/<bin>` of a real folder.
+    let linked_dir = root.join("c".repeat(64));
+    std::os::unix::fs::symlink(root.join("a".repeat(64)), &linked_dir).unwrap();
+    let linked_bin = root.join(EXECUTABLE);
+    std::os::unix::fs::symlink(&exe, &linked_bin).unwrap();
+    let at = |p: &Path| p.display().to_string();
+    let cases = [
+        (
+            "wrong name",
+            Entry {
+                name: "agy".into(),
+                ..good.clone()
+            },
+        ),
+        (
+            "legacy",
+            Entry {
+                command: at(&legacy),
+                ..good.clone()
+            },
+        ),
+        (
+            "outside the runtime",
+            Entry {
+                command: at(&outside),
+                ..good.clone()
+            },
+        ),
+        (
+            "linked folder",
+            Entry {
+                command: at(&linked_dir.join(EXECUTABLE)),
+                ..good.clone()
+            },
+        ),
+        (
+            "linked binary",
+            Entry {
+                command: at(&linked_bin),
+                ..good.clone()
+            },
+        ),
+        (
+            "extra env",
+            Entry {
+                env: vec!["HOME".into()],
+                ..good.clone()
+            },
+        ),
+        (
+            "other args",
+            Entry {
+                args: vec!["acp".into()],
+                ..good.clone()
+            },
+        ),
+    ];
+    for (label, entry) in cases {
+        assert_eq!(
+            add::activate_managed(&home, entry),
+            Err("not a managed Antigravity runtime entry".into()),
+            "{label}"
+        );
+        assert!(!home.join("agents.toml").exists(), "{label}: written");
+        assert!(!home.join("approvals.json").exists(), "{label}: granted");
+    }
+    // The install's grant is the managed name's alone, whoever calls it.
+    let custom = Entry {
+        name: "custom-agent".into(),
+        command: "/bin/echo".into(),
+        args: vec![],
+        env: vec![],
+        display: None,
+    };
+    add::add(&home, custom.clone()).unwrap();
+    assert!(approval::grant_installed_agent(&home, &custom).is_err());
+    assert_eq!(
+        approval::agent_status(&home, "custom-agent").unwrap().state,
+        State::Unapproved
+    );
+    add::activate_managed(&home, good).unwrap();
+    assert_eq!(agy_state(&home), State::Approved);
     let _ = fs::remove_dir_all(&home);
 }

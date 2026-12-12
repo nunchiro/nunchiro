@@ -115,11 +115,18 @@ fn read_toml(path: &Path) -> Result<Option<Vec<u8>>, String> {
 pub(super) fn activate_managed(home: &Path, entry: Entry) -> Result<(), String> {
     let entry = checked(entry)?;
     let _write = WRITE.lock().map_err(|_| "agents.toml is busy")?;
-    // Only the managed name naming a verified runtime folder's own command.
+    // Only the managed name, with no env and the runtime's own arguments, naming the command of a verified runtime folder
+    // as `<hex64>/<bin>` of a real folder under the runtime root (no link on the way).
+    let profile = std::fs::canonicalize(home)
+        .map_err(|e| e.to_string())
+        .and_then(|canon| antigravity::profile(&canon))?;
     if entry.name != antigravity::NAME
+        || !entry.env.is_empty()
+        || entry.args != antigravity_runtime::acp_args(&profile)
         || antigravity_runtime::layout(Path::new(&entry.command))
             != Some(antigravity_runtime::Layout::Current)
         || !antigravity_runtime::is_in_runtime(home, &entry.command)
+        || antigravity_runtime::verify_command(home, &entry.command).is_err()
     {
         return Err("not a managed Antigravity runtime entry".into());
     }
@@ -131,7 +138,10 @@ pub(super) fn activate_managed(home: &Path, entry: Entry) -> Result<(), String> 
     };
     let undo = match &before {
         Some(bytes) => store::atomic_write(&path, bytes),
-        None => std::fs::remove_file(&path).map_err(|e| format!("agents.toml: {e}")),
+        None => match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("agents.toml: {e}")),
+            _ => Ok(()),
+        },
     };
     Err(match undo {
         Ok(()) => format!("could not approve the Antigravity runtime: {e}"),
@@ -227,11 +237,11 @@ pub(crate) fn remove(registry: &Mutex<Sessions>, home: &Path, name: &str) -> Res
     {
         return Err("cancel the Antigravity runtime install before removing Antigravity".into());
     }
-    let mut approvals = approval::store::load(home)?;
-    if approvals.find(approval::SubjectKind::Agent, name).is_some() {
+    approval::store::update(home, |approvals| {
+        let had = approvals.find(approval::SubjectKind::Agent, name).is_some();
         approvals.remove(approval::SubjectKind::Agent, name);
-        approvals.save(home)?;
-    }
+        Ok(had)
+    })?;
     rewrite(home, name, None)?;
     if managed {
         let still_used = config::load(home)
@@ -303,8 +313,8 @@ pub(super) fn approved(home: &Path, name: &str) -> Result<approval::AgentView, S
 }
 
 /// A visible shell tab labelled `Login: <name>` running the approved entry's command with `args` (none for its plain login),
-/// in `project`. It stores nothing and sets nothing beyond what any shell tab has. The approval is read again under the
-/// lock that starts the tab, so an entry changed meanwhile never runs.
+/// in `project`. It stores nothing and sets nothing beyond what any shell tab has. The approval and a managed runtime's
+/// folder are read again under the lock that starts the tab, so an entry or a runtime binary changed meanwhile never runs.
 pub(crate) fn login(
     registry: &Mutex<Sessions>,
     stopping: Option<&AtomicBool>,
@@ -314,6 +324,7 @@ pub(crate) fn login(
     args: Vec<String>,
 ) -> Response {
     let view = approved(home, name)?;
+    antigravity_runtime::verify_command(home, &view.entry.command)?;
     let mut argv = vec![view.entry.command.clone()];
     argv.extend(args);
     let start = StartSession {
@@ -336,6 +347,8 @@ pub(crate) fn login(
             Err("core is stopping".into())
         } else if approved(home, name)?.hash != view.hash {
             Err("approve the agent first".into())
+        } else if let Err(e) = antigravity_runtime::verify_command(home, &view.entry.command) {
+            Err(e)
         } else {
             sessions.start(&launch)
         }

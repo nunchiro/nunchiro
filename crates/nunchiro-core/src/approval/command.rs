@@ -280,6 +280,7 @@ pub fn command_grant(home: &Path, kind: AgentKind, seen_hash: &str) -> Result<Co
         if let Some(reason) = problem(&pending) {
             return Err(reason);
         }
+        let _approvals = store::lock();
         let mut approvals = store::load(home)?;
         approvals.set(store::Approval {
             kind: SubjectKind::AgentCommand,
@@ -318,12 +319,14 @@ pub fn command_reset(
         } else {
             // A store that will not load must not trap the owner: this is the only way back to the PATH agent. A grant
             // left in it reads as changed if the store is repaired, so it refuses the start and never runs anything.
+            let approvals_lock = store::lock();
             if let Ok(mut approvals) = store::load(home)
                 && approvals.find(SubjectKind::AgentCommand, agent).is_some()
             {
                 approvals.remove(SubjectKind::AgentCommand, agent);
                 approvals.save(home)?;
             }
+            drop(approvals_lock);
             match std::fs::remove_file(file(home, agent)) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
                     return Err(format!("{agent} command: {e}"));

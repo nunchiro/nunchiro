@@ -207,14 +207,13 @@ impl Sessions {
 
 /// The repo setup script's approval of the old folder is forgotten: the new folder's script is asked about again.
 fn setup_approval_dropped(home: &Path, from: &Path) -> Result<(), String> {
-    let mut approvals = crate::approval::store::load(home)?;
     let setup = crate::approval::SubjectKind::Setup;
     let name = crate::approval::setup_name(from);
-    if approvals.find(setup, &name).is_none() {
-        return Ok(());
-    }
-    approvals.remove(setup, &name);
-    approvals.save(home)
+    crate::approval::store::update(home, |approvals| {
+        let had = approvals.find(setup, &name).is_some();
+        approvals.remove(setup, &name);
+        Ok(had)
+    })
 }
 
 /// settings.json with the project's own values under the new path: its setup scripts and shared files. Its

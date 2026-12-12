@@ -454,7 +454,6 @@ fn grant_kind(
     kind: SubjectKind,
 ) -> Result<View, String> {
     whole(name)?;
-    let mut stored = store::load(home)?;
     let s = subject(home, name, kind)?;
     if s.hash != seen_hash {
         return Err(format!(
@@ -473,19 +472,21 @@ fn grant_kind(
         return Err(reason);
     }
     let (at, key) = stored_as(kind, name);
-    stored.set(store::Approval {
+    let granted = store::Approval {
         kind: at,
-        name: key.clone(),
+        name: key,
         level,
         hash: s.hash.clone(),
         granted_at_ms: crate::queue::now_ms(),
         access: access_of(name, &s)
             .map(|a| a.into_iter().collect())
             .unwrap_or_default(),
-    });
-    stored.save(home)?;
-    let stored = stored.find(at, &key).cloned();
-    let view = view(name, s, stored.as_ref());
+    };
+    store::update(home, |stored| {
+        stored.set(granted.clone());
+        Ok(true)
+    })?;
+    let view = view(name, s, Some(&granted));
     Ok(if kind == SubjectKind::Source {
         source_cli(view)
     } else {
@@ -536,9 +537,10 @@ fn check_kind(home: &Path, name: &str, kind: SubjectKind) -> Result<Proof, Strin
 
 /// A removed plugin's approval is dropped, so the same folder moved back asks again.
 pub(crate) fn forget_plugin(home: &Path, id: &str) -> Result<(), String> {
-    let mut stored = store::load(home)?;
-    stored.remove(SubjectKind::Plugin, id);
-    stored.save(home)
+    store::update(home, |stored| {
+        stored.remove(SubjectKind::Plugin, id);
+        Ok(true)
+    })
 }
 
 /// `nunchiro plugin check`: one plugin part as it is now, approved or not, for one confined trial run by its author:
@@ -615,29 +617,38 @@ pub fn grant_agent(home: &Path, name: &str, seen_hash: &str) -> Result<AgentView
     if view.hash != seen_hash {
         return Err("agent changed since it was shown; review it again".into());
     }
-    if let Some(reason) = view.refused {
-        return Err(reason);
+    if let Some(reason) = &view.refused {
+        return Err(reason.clone());
     }
-    let mut stored = store::load(home)?;
-    stored.set(store::Approval {
-        kind: SubjectKind::Agent,
-        name: name.into(),
-        level: Level::Act,
-        hash: view.hash,
-        granted_at_ms: crate::queue::now_ms(),
-        access: vec![],
-    });
-    stored.save(home)?;
-    agent_view(home, name)
+    store::update(home, |stored| {
+        stored.set(store::Approval {
+            kind: SubjectKind::Agent,
+            name: name.into(),
+            level: Level::Act,
+            hash: view.hash.clone(),
+            granted_at_ms: crate::queue::now_ms(),
+            access: vec![],
+        });
+        Ok(true)
+    })?;
+    // The grant is recorded for exactly `view`: nothing after the save reads the disk again, so nothing can fail.
+    Ok(AgentView {
+        state: State::Approved,
+        ..view
+    })
 }
 
 /// The managed Antigravity install's grant: only `acp::add::activate_managed` calls it, holding the `agents.toml` lock,
 /// right after it wrote `entry` for the runtime the owner just installed. It approves exactly `entry` as it now reads
-/// from disk (the hash `agent_view` computes), so any later change to the entry asks again.
+/// from disk (the hash `agent_view` computes), so any later change to the entry asks again. Only the managed name
+/// (`acp::antigravity::NAME`) is ever granted this way.
 pub(crate) fn grant_installed_agent(
     home: &Path,
     entry: &crate::acp::config::Entry,
 ) -> Result<AgentView, String> {
+    if entry.name != "antigravity" {
+        return Err("not a managed Antigravity runtime entry".into());
+    }
     grant_agent(home, &entry.name, &hash::entry(entry))
 }
 
@@ -710,16 +721,17 @@ pub fn grant_setup(
     if hash::text(script) != seen_hash {
         return Err("setup script changed since it was shown; review it again".into());
     }
-    let mut stored = store::load(home)?;
-    stored.set(store::Approval {
-        kind: SubjectKind::Setup,
-        name: setup_name(project),
-        level: Level::Act,
-        hash: seen_hash.into(),
-        granted_at_ms: crate::queue::now_ms(),
-        access: vec![],
-    });
-    stored.save(home)?;
+    store::update(home, |stored| {
+        stored.set(store::Approval {
+            kind: SubjectKind::Setup,
+            name: setup_name(project),
+            level: Level::Act,
+            hash: seen_hash.into(),
+            granted_at_ms: crate::queue::now_ms(),
+            access: vec![],
+        });
+        Ok(true)
+    })?;
     setup_status(home, project, path, script)
 }
 

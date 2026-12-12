@@ -79,7 +79,7 @@ async function openProviders(app: Page, core: Core) {
 
 const card = (app: Page, name: string) => app.locator(`#s-accounts .acct-agent[data-agent="${name}"]`);
 
-test('install runtime: shows version and size, installs, and opens the approval step after success', async ({ app, core }) => {
+test('install runtime: shows version and size, installs, and is ready without a second approval', async ({ app, core }) => {
   const art = fakeRuntimeArchive();
   const origin = await serve((_req, res) => {
     res.writeHead(200, { 'Content-Length': String(art.archive.length) });
@@ -98,14 +98,11 @@ test('install runtime: shows version and size, installs, and opens the approval 
 
   await rt.getByRole('button', { name: 'Install runtime' }).click();
 
-  // After success, the entry is written unapproved and the existing approval form appears in place.
-  await expect(agy.locator('.psplit-dhead')).toContainText('Needs approval', { timeout: 20_000 });
-  await expect(agy.locator('#pv-command')).toHaveValue(/\/antigravity acp --gemini-dir \S+\/providers\/antigravity\/profile --app-data-dir antigravity-acp$/);
-  await expect(agy.locator('#pv-command')).toHaveAttribute('readonly', '');
-  await agy.getByRole('button', { name: 'Check', exact: true }).click();
-  await expect(agy.getByRole('button', { name: 'Approve and add' })).toBeEnabled({ timeout: 15_000 });
-  await agy.getByRole('button', { name: 'Approve and add' }).click();
-  await expect(agy.locator('.psplit-dhead')).toContainText('Ready', { timeout: 15_000 });
+  // After success, the entry the owner just installed is approved: no approval form, the installed command in place.
+  await expect(agy.locator('.psplit-dhead')).toContainText('Ready', { timeout: 20_000 });
+  await expect(agy.locator('.psplit-dhead')).not.toContainText('Needs approval');
+  await expect(agy.getByRole('button', { name: 'Approve and add' })).toHaveCount(0);
+  await expect(agy.locator('.psplit-cmd')).toHaveText(/\/antigravity acp --gemini-dir \S+\/providers\/antigravity\/profile --app-data-dir antigravity-acp$/);
 });
 
 test('install runtime: progress bar, cancel, failure text, and retry', async ({ app, core }) => {
@@ -151,12 +148,13 @@ test('install runtime: progress bar, cancel, failure text, and retry', async ({ 
   const retry = rt.getByRole('button', { name: 'Retry' });
   await expect(retry).toBeVisible();
 
-  // 3. Retry -> succeeds and opens the approval step.
+  // 3. Retry -> succeeds and is ready without a second approval.
   await retry.click();
-  await expect(agy.locator('.psplit-dhead')).toContainText('Needs approval', { timeout: 20_000 });
+  await expect(agy.locator('.psplit-dhead')).toContainText('Ready', { timeout: 20_000 });
+  await expect(agy.locator('.psplit-dhead')).not.toContainText('Needs approval');
 });
 
-test('install runtime with existing approved CLI: warns before clicking about replacing command, approval, and sign-in', async ({ app, core }) => {
+test('install runtime with existing approved CLI: warns before clicking about replacing the command and signing in again', async ({ app, core }) => {
   const art = fakeRuntimeArchive();
   const origin = await serve((_req, res) => {
     res.writeHead(200, { 'Content-Length': String(art.archive.length) });
@@ -181,11 +179,11 @@ test('install runtime with existing approved CLI: warns before clicking about re
   const warning = rt.locator('[data-field="antigravity-runtime-warning"]');
   await expect(warning).toBeVisible({ timeout: 15_000 });
   await expect(warning).toContainText('replaces the current command');
-  await expect(warning).toContainText('new approval');
+  await expect(warning).not.toContainText('approval');
   await expect(warning).toContainText('signing in again');
 });
 
-test('install runtime with existing approved 1.4.1 runtime: marks newer version and shows re-approval warning', async ({ app, core }) => {
+test('install runtime with existing approved 1.4.1 runtime: marks newer version and shows the replace warning', async ({ app, core }) => {
   const art = fakeRuntimeArchive();
   const origin = await serve((_req, res) => {
     res.writeHead(200, { 'Content-Length': String(art.archive.length) });
@@ -221,7 +219,8 @@ test('install runtime with existing approved 1.4.1 runtime: marks newer version 
   await expect(rt.locator('[data-field="antigravity-runtime-newer"]')).toContainText('New version 1.5.28');
   const warning = rt.locator('[data-field="antigravity-runtime-warning"]');
   await expect(warning).toBeVisible();
-  await expect(warning).toContainText('new approval');
+  await expect(warning).toContainText('replaces the current command');
+  await expect(warning).not.toContainText('approval');
 });
 
 test('sign-in model discovery: models and thinking levels appear on the card immediately after sign-in', async ({ app, core }) => {

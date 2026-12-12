@@ -5,7 +5,36 @@
 use super::{Level, SubjectKind, valid_name};
 use crate::store::{READ_MAX, write_capped};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, path::Path};
+use std::{
+    collections::HashSet,
+    path::Path,
+    sync::{Mutex, MutexGuard, PoisonError},
+};
+
+/// Held for every read-modify-write of `approvals.json`, always innermost: nothing takes another lock while holding it,
+/// so it never inverts with `agents.toml`'s lock or the session registry. Without it, two grants written at once (an
+/// install's beside the owner's) drop one of them, and a revocation can bring a grant back.
+static RMW: Mutex<()> = Mutex::new(());
+
+/// The read-modify-write lock, for a caller whose steps `update` cannot hold. The file is the state, so a panic of an
+/// earlier holder leaves nothing to distrust.
+pub fn lock() -> MutexGuard<'static, ()> {
+    RMW.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Loads `approvals.json`, lets `change` edit it, and saves it when `change` returns true, all under `lock`. `change`
+/// takes no lock.
+pub fn update(
+    home: &Path,
+    change: impl FnOnce(&mut Approvals) -> Result<bool, String>,
+) -> Result<(), String> {
+    let _rmw = lock();
+    let mut stored = load(home)?;
+    if change(&mut stored)? {
+        stored.save(home)?;
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Approval {
@@ -87,3 +116,7 @@ impl Approvals {
         write_capped(&home.join("approvals.json"), &bytes, READ_MAX)
     }
 }
+
+#[cfg(test)]
+#[path = "store_tests.rs"]
+mod tests;

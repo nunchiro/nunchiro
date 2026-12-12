@@ -15,6 +15,7 @@ mod memory;
 mod outbox; // ticket 1002 lane 2
 mod page;
 mod plugin;
+mod projects;
 mod routine;
 mod skill; // V2.5-31
 mod token; // ticket 573
@@ -93,6 +94,16 @@ fn home() -> Result<PathBuf, String> {
 /// The home when NUNCHIRO_HOME is unset: `~/.nunchiro` for a release build. Ticket 1130 (11-20 incident: a debug build
 /// from a worktree ran on the owner's `~/.nunchiro` and tried to replace the owner's core): a debug build uses
 /// `nunchiro-home` in the folder of its executable (`target/debug`) instead.
+fn dispatch_early(home: &Path, args: &[String]) -> Option<Result<(), String>> {
+    match args.first().map(String::as_str) {
+        Some("machine") => Some(machine::run(home, &args[1..])),
+        Some("projects") => Some(projects::run(home, &args[1..])),
+        Some("hold") => Some(nunchiro_core::holder::main(home, &args[1..])),
+        Some(v @ ("export" | "import")) => Some(export::run(home, v, &args[1..])),
+        _ => None,
+    }
+}
+
 fn default_home(
     debug: bool,
     exe: &Path,
@@ -125,11 +136,8 @@ fn run() -> Result<(), String> {
     }
     let home = home()?;
     // v1a-06 machine, v2-1a hold (a session's PTY holder, internal); export and import need no core.
-    match args.first().map(String::as_str) {
-        Some("machine") => return machine::run(&home, &args[1..]),
-        Some("hold") => return nunchiro_core::holder::main(&home, &args[1..]),
-        Some(v @ ("export" | "import")) => return export::run(&home, v, &args[1..]),
-        _ => {}
+    if let Some(res) = dispatch_early(&home, &args) {
+        return res;
     }
     if args == ["serve"] && env::var_os("NUNCHIRO_MACHINE").is_none() {
         let user_home = env::var_os("HOME").map(PathBuf::from);
@@ -151,7 +159,7 @@ fn run() -> Result<(), String> {
             "nunchiro serve [stop [--yes]]\nnunchiro serve status [--json]\nnunchiro session start --kind claude|codex|shell --project DIR [--worktree] [--label TEXT] [--model MODEL] [--effort LEVEL] [--resume ID] [--account LABEL] [--env KEY=VALUE]... [-- ARGS...]\nnunchiro session start --agent acp:NAME --project DIR [--worktree] [--label TEXT] [--model MODEL] [--effort LEVEL] [--resume ID]\nnunchiro session list|read|send-text|send-keys|close|label|resize\nnunchiro snapshot --json\nnunchiro widget new NAME\nnunchiro widget allow NAME --read|--act\nnunchiro permission-answers on|off [--project DIR]\nNUNCHIRO_HOME defaults to ~/.nunchiro (a debug build: nunchiro-home beside its binary); settings.json supports disable_hook_injection and worktrees_dir.\nread emits JSON byte replay; send-text writes exact text, send-keys enter submits.\nWaiting detection, queue and HTTP are reserved for later tickets."
         );
         println!(
-            "nunchiro agent start|failover|prompt|send|wait|read|get|list|send-keys|cancel|ask|reply|check\nnunchiro events [--project DIR] [--since ID]\nnunchiro agent thread read THREAD\nnunchiro worktree create|open|list|remove\nnunchiro layout <command> (see nunchiro layout --help)\nnunchiro session open --project DIR -- COMMAND\nnunchiro serve restart\nnunchiro serve update\nnunchiro diagnose\nnunchiro account list [--json]\nnunchiro account codex-reset [--reason TEXT] [--account ID] [--yes]\nnunchiro account leads-any on|off\nnunchiro account version-check on|off\nnunchiro browser open|goto|snapshot|screenshot|click|fill|select|press|scroll|tabs|tab|handoff|lease ARGS (inside a session)"
+            "nunchiro agent start|failover|prompt|send|wait|read|get|list|close|send-keys|cancel|ask|reply|check\nnunchiro events [--project DIR] [--since ID]\nnunchiro agent thread read THREAD\nnunchiro worktree create|open|list|remove\nnunchiro layout <command> (see nunchiro layout --help)\nnunchiro session open --project DIR -- COMMAND\nnunchiro serve restart\nnunchiro serve update\nnunchiro diagnose\nnunchiro account list [--json]\nnunchiro account codex-reset [--reason TEXT] [--account ID] [--yes]\nnunchiro account leads-any on|off\nnunchiro account version-check on|off\nnunchiro browser open|goto|snapshot|screenshot|click|fill|select|press|scroll|tabs|tab|handoff|lease ARGS (inside a session)"
         );
         println!(
             "nunchiro --machine <m> ...\nnunchiro machine status|list|meta [<args>]\nnunchiro --version\nnunchiro hold <session-id> (internal: a session's PTY holder, started by the core)\nnunchiro export FILE (your data, never tokens or sign-ins)\nnunchiro import FILE (into a fresh home)\nnunchiro skill get nunchiro [--file NAME] [--full]\nnunchiro skill get orchestration [--file NAME] [--full]\nnunchiro skill get classic [--file NAME] [--full]\nnunchiro skill get team [--file NAME] [--full]\nnunchiro skill list\nnunchiro skill propose <name> --file <file> [--item <id>]\nnunchiro skill undo <name>"
@@ -176,7 +184,7 @@ fn run() -> Result<(), String> {
         println!("{}", page::USAGE);
         println!("{}", outbox::USAGE); // ticket 1002 lane 2
         println!("{}", memory::USAGE);
-        println!("{}", update::USAGE); // ticket 1082
+        println!("{}\n{}", update::USAGE, projects::USAGE); // ticket 1082
         return Ok(());
     }
     // V2.5-31: reads only the binary and the user's override folder; no core needed.
@@ -852,6 +860,10 @@ fn confirm_stop(home: &Path) -> bool {
 /// it. An owner's full stop sticks (NOT_SERVED_QUIT is not retried), and Stop and Exit are never rerun.
 pub(crate) fn call(home: &Path, request: Request) -> Response {
     call_retrying(home, request, server::call)
+}
+/// Like `call`, always talking to the local Home core even when `NUNCHIRO_MACHINE` is set.
+pub(crate) fn call_local(home: &Path, request: Request) -> Response {
+    call_retrying(home, request, server::call_local)
 }
 /// Like `call`, returning the raw JSON reply so hot-swap checks tolerate unknown enum variants from a newer core.
 pub(crate) fn call_value(home: &Path, request: Request) -> Result<serde_json::Value, String> {

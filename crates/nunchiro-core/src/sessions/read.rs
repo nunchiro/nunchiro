@@ -112,6 +112,12 @@ impl Sessions {
             return Ok(crate::browser::step::shot_b64(home, sha)
                 .map(|png_b64| Reply::StepShot { png_b64 }));
         }
+        if matches!(request, Request::MachineList) {
+            let meta_file = crate::machines::meta::load_or_default(home);
+            let snap = crate::machines::list_cached_snapshot(&sessions, &meta_file, None);
+            drop(sessions);
+            return Ok(snap.map(crate::machines::finish_list_cached));
+        }
         Err((sessions, request))
     }
 

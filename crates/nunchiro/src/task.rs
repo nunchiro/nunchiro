@@ -336,9 +336,25 @@ fn print_task_reply(
             println!("Asked the user on a card. The answer comes as a line in your room.");
         }
         Reply::Tasks { tasks, place } if !json => {
+            let fleet = if place.is_some() {
+                match super::call_local(home, Request::MachineList) {
+                    Ok(Reply::Machines {
+                        machines,
+                        local,
+                        health,
+                    }) => Some(FleetSummary {
+                        machines,
+                        local,
+                        health,
+                    }),
+                    _ => None,
+                }
+            } else {
+                None
+            };
             print!(
                 "{}",
-                format_tasks_reply(&tasks, place.as_ref(), list, places, show)
+                format_tasks_reply(&tasks, place.as_ref(), fleet.as_ref(), list, places, show)
             );
         }
         reply => println!(
@@ -397,9 +413,68 @@ fn print_digest(
     }
 }
 
+pub(crate) struct FleetSummary {
+    pub machines: Vec<nunchiro_core::machines::Status>,
+    pub local: Option<nunchiro_core::machines::meta::LocalMachine>,
+    pub health: Option<nunchiro_core::machines::health::Snapshot>,
+}
+
+fn format_fleet_lines(place: &nunchiro_core::ledger::Place, fleet: &FleetSummary) -> String {
+    if fleet.machines.is_empty() {
+        return String::new();
+    }
+    let default_target = place.default_machine.as_deref().unwrap_or("this Mac");
+    let mut parts = Vec::new();
+    if let Some(local) = &fleet.local {
+        let cap = local
+            .max_workers
+            .or_else(|| fleet.health.as_ref().map(|h| h.capacity.suggested))
+            .map_or_else(|| "?".into(), |c| c.to_string());
+        let name = fleet
+            .health
+            .as_ref()
+            .map(|h| h.machine.name.as_str())
+            .filter(|n| !n.is_empty() && *n != "unknown")
+            .unwrap_or(local.label.as_str());
+        parts.push(format!(
+            "{name} [home] {}/{cap} ready",
+            local.active_workers
+        ));
+    }
+    for m in &fleet.machines {
+        let entry = match m.status.as_str() {
+            "reachable" => {
+                let active = m.active_workers.unwrap_or(0);
+                let cap = m
+                    .max_workers
+                    .or_else(|| m.health.as_ref().map(|h| h.capacity.suggested))
+                    .map_or_else(|| "?".into(), |c| c.to_string());
+                let batt = m
+                    .health
+                    .as_ref()
+                    .and_then(|h| h.health.power.as_ref())
+                    .filter(|p| p.source == "battery")
+                    .and_then(|p| p.pct)
+                    .map(|pct| format!(", on battery {pct}%"))
+                    .unwrap_or_default();
+                format!("{} {active}/{cap} ready{batt}", m.machine)
+            }
+            "version_mismatch" => format!("{} update needed", m.machine),
+            "unknown" => format!("{} standby", m.machine),
+            _ => format!("{} offline", m.machine),
+        };
+        parts.push(entry);
+    }
+    format!(
+        "Machines (new workers: {default_target}): {}\nStart elsewhere with --machine <name>. Role notes: nunchiro machine list.\n",
+        parts.join(" · ")
+    )
+}
+
 pub(crate) fn format_tasks_reply(
     tasks: &[nunchiro_core::ledger::View],
     place: Option<&nunchiro_core::ledger::Place>,
+    fleet: Option<&FleetSummary>,
     list: bool,
     places: bool,
     show: bool,
@@ -419,19 +494,18 @@ pub(crate) fn format_tasks_reply(
         let account = place.account.as_deref().map_or(String::new(), |a| {
             format!(" Seats start on the account {a}.")
         });
-        let default_machine = place
-            .default_machine
-            .as_deref()
-            .map_or(String::new(), |m| format!(" Default machine: {m}."));
         let profile = place
             .profile
             .as_deref()
             .map_or(String::new(), |p| format!(" Profile: {p}."));
         let _ = writeln!(
             out,
-            "Merge gate here: {}. Seats here {seats}. Watch/policies: {auto}. One writer per task.{account}{default_machine}{profile}",
+            "Merge gate here: {}. Seats here {seats}. Watch/policies: {auto}. One writer per task.{account}{profile}",
             place.way
         );
+        if let Some(fleet) = fleet {
+            out.push_str(&format_fleet_lines(place, fleet));
+        }
     }
     if tasks.is_empty() && list {
         let _ = writeln!(out, "No open task.");
@@ -449,48 +523,5 @@ pub(crate) fn format_tasks_reply(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::format_tasks_reply;
-
-    #[test]
-    fn place_rule_reply_does_not_claim_no_open_task() {
-        let place = nunchiro_core::ledger::Place::default();
-        let out = format_tasks_reply(&[], Some(&place), false, false, false);
-        assert!(
-            out.starts_with("Merge gate here: "),
-            "expected place summary line, got: {out:?}"
-        );
-        assert!(
-            !out.contains("No open task."),
-            "place-rule reply must not falsely print 'No open task.': {out:?}"
-        );
-    }
-
-    #[test]
-    fn list_reply_still_prints_no_open_task_when_empty() {
-        let place = nunchiro_core::ledger::Place::default();
-        let out = format_tasks_reply(&[], Some(&place), true, false, false);
-        assert!(out.starts_with("Merge gate here: "), "{out:?}");
-        assert!(out.ends_with("No open task.\n"), "{out:?}");
-
-        let all_places = format_tasks_reply(&[], None, true, true, false);
-        assert_eq!(all_places, "No open task.\n");
-    }
-
-    #[test]
-    fn place_summary_includes_default_machine_only_when_set() {
-        let mut place = nunchiro_core::ledger::Place::default();
-        let default_out = format_tasks_reply(&[], Some(&place), false, false, false);
-        assert!(
-            !default_out.contains("Default machine:"),
-            "default place must not mention Default machine: {default_out:?}"
-        );
-
-        place.default_machine = Some("mbp".into());
-        let with_machine = format_tasks_reply(&[], Some(&place), false, false, false);
-        assert!(
-            with_machine.contains("Default machine: mbp."),
-            "place with default_machine must confirm it: {with_machine:?}"
-        );
-    }
-}
+#[path = "task_tests.rs"]
+mod tests;

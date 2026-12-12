@@ -140,7 +140,10 @@ fn list_cmd(home: &Path, args: &[String]) -> Result<(), String> {
         );
         return Ok(());
     }
-    let Reply::Machines { machines, local } = reply else {
+    let Reply::Machines {
+        machines, local, ..
+    } = reply
+    else {
         return Err("unexpected machine list reply".into());
     };
     if let Some(local) = local {

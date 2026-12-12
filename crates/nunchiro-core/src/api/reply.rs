@@ -67,6 +67,14 @@ pub enum Reply {
         machines: Vec<crate::machines::Status>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         local: Option<crate::machines::meta::LocalMachine>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        health: Option<crate::machines::health::Snapshot>,
+    },
+    Health {
+        health: crate::machines::health::Snapshot,
+    },
+    FolderProbe {
+        probe: crate::machines::folder_probe::ProbeResult,
     },
     // v1b-02
     ChatPage {

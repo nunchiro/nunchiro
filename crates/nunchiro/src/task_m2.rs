@@ -263,7 +263,7 @@ pub fn print_m2_reply(
             let show = op != "profile";
             print!(
                 "{}",
-                super::task::format_tasks_reply(&tasks, place.as_ref(), false, false, show)
+                super::task::format_tasks_reply(&tasks, place.as_ref(), None, false, false, show)
             );
         }
         other => {

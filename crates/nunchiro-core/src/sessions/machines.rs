@@ -289,6 +289,8 @@ impl Sessions {
         if replace && (old.host.as_ref(), &old.user, old.port) == (Some(&host), &user, port) {
             return Ok(Reply::Ack);
         }
+        let host_changed = replace && old.host.as_deref() != Some(host.as_str());
+        let alias_key = alias.clone();
         machines.insert(
             alias,
             crate::machines::Config {
@@ -299,7 +301,14 @@ impl Sessions {
                 access: old.access,
             },
         );
-        self.save_machines(&path, file, machines)
+        let reply = self.save_machines(&path, file, machines)?;
+        if host_changed
+            && self.remote.routes.invalidate_machine(&alias_key)
+            && let Err(e) = self.remote.routes.save(&self.home)
+        {
+            eprintln!("remote routes invalidation not saved: {e}");
+        }
+        Ok(reply)
     }
     /// settings.json and the machines block it holds, read for one change.
     fn saved_machines(
@@ -501,9 +510,15 @@ impl Sessions {
         self.remote.cache.remove(alias);
         self.remote.unseen_starts.remove(alias);
         self.remote.answered.remove(alias);
+        self.remote.health.remove(alias);
         self.remote
             .children
             .retain(|(machine, _), _| machine != alias);
+        if self.remote.routes.invalidate_machine(alias)
+            && let Err(e) = self.remote.routes.save(&self.home)
+        {
+            eprintln!("remote routes invalidation not saved: {e}");
+        }
         let cleared = crate::ledger::Ledger::open(&self.home).clear_default_machine(alias)?;
         crate::machines::meta::remove_machine(&self.home, alias, cleared, crate::queue::now_ms())?;
         Ok(Reply::Ack)
@@ -581,6 +596,9 @@ impl Sessions {
         let Some(caller) = caller else {
             return self.remote_authorize_owner(access, alias_cap, request);
         };
+        if matches!(request, Request::Health | Request::FolderProbe { .. }) {
+            return Ok(request.clone());
+        }
         let is_start = matches!(request, Request::Start { .. });
         let project = if let Request::Start { session, .. } = request {
             let mapped = self

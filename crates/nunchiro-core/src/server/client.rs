@@ -11,6 +11,11 @@ use std::{
 pub fn call(home: &Path, request: Request) -> Response {
     call_by(home, request, None)
 }
+/// Like `call`, always talking to the local Home core even when `NUNCHIRO_MACHINE` is set.
+pub fn call_local(home: &Path, request: Request) -> Response {
+    let line = call_line_by_mode(home, request, None, false)?;
+    serde_json::from_str(&line).map_err(|e| e.to_string())?
+}
 /// Like `call`, but returns the raw JSON reply without strict `Reply` enum deserialization, so an older CLI can
 /// inspect a newer core's reply even when that core emits newly added enum variants (e.g. a new `OwnerAsk`).
 pub fn call_value(home: &Path, request: Request) -> Result<serde_json::Value, String> {
@@ -24,13 +29,21 @@ pub fn call_by(home: &Path, request: Request, until: Option<Instant>) -> Respons
     serde_json::from_str(&line).map_err(|e| e.to_string())?
 }
 fn call_line_by(home: &Path, request: Request, until: Option<Instant>) -> Result<String, String> {
+    call_line_by_mode(home, request, until, true)
+}
+fn call_line_by_mode(
+    home: &Path,
+    request: Request,
+    until: Option<Instant>,
+    honor_machine_env: bool,
+) -> Result<String, String> {
     // Ticket 1023: reading `core.token` here makes no caller the owner. The core judges the connecting process itself
     // (`inside_token`), so a session's child that drops NUNCHIRO_TOKEN is still that session's caller.
     let token = std::env::var("NUNCHIRO_TOKEN")
         .or_else(|_| fs::read_to_string(home.join("core.token")))
         .map_err(|e| e.to_string())?;
     // v1a-06: CLI commands always authenticate to their own core first.
-    let request = if let Ok(machine) = std::env::var("NUNCHIRO_MACHINE") {
+    let request = if honor_machine_env && let Ok(machine) = std::env::var("NUNCHIRO_MACHINE") {
         Request::Remote {
             machine,
             request: Box::new(request),

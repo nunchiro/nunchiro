@@ -26,7 +26,7 @@ mod listen;
 #[cfg(test)]
 use client::Until;
 pub(crate) use client::call_with_token;
-pub use client::{call, call_by, call_value};
+pub use client::{call, call_by, call_local, call_value};
 pub(crate) use listen::wait_readable;
 #[cfg(test)]
 use listen::{exit_on_signal, flock_failure, serve_locked};
@@ -223,27 +223,25 @@ fn connection(
                 );
             }
         }
-        match env.request {
-            Request::Remote { machine, request } if owner => {
-                return remote_from_owner(sessions, home, &env.token, machine, *request, stopping);
-            }
-            Request::MachineStatus { label, retry } if owner => {
-                return crate::machines::status(sessions, home, label, retry);
-            }
-            Request::Forwarded { caller, request } if owner => {
-                // Another machine's agent: this Mac's plugin checks hold for what it sends and starts here.
-                let mut request = request;
-                check_request(home, Asker::Agent, "", &mut request, true)?;
-                return crate::machines::forwarded(
-                    sessions,
-                    home,
-                    caller,
-                    *request,
-                    stopping,
-                    start_flags.admit_cap,
-                );
-            }
-            _ => {}
+        match remote::dispatch_pre_lock_machine(
+            home,
+            owner,
+            &env.token,
+            env.request,
+            start_flags.admit_cap,
+            || {
+                sessions
+                    .lock()
+                    .map_err(|_| "session registry unavailable".to_string())
+            },
+            |m, req| remote_from_owner(sessions, home, &env.token, m, req, stopping),
+            |label, retry| crate::machines::status(sessions, home, label, retry),
+            |caller, req, cap| {
+                crate::machines::forwarded(sessions, home, caller, req, stopping, cap)
+            },
+        ) {
+            std::ops::ControlFlow::Break(reply) => return reply,
+            std::ops::ControlFlow::Continue(req) => env.request = req,
         }
         let registry = sessions;
         let mut sessions = registry
@@ -372,31 +370,22 @@ fn connection(
         let caller = if owner || sessions.authorize_hook(&env.token, &env.request) {
             None
         } else {
-            // Ticket 1002 lane 1 (Fable check M5c): a locked seat's lock does not exist on another machine.
-            if matches!(env.request, Request::Remote { .. })
-                && sessions
-                    .agent_caller(&env.token)
-                    .is_ok_and(|c| sessions.locked(&c.id))
-            {
-                return Err("the chief of staff's seat works on this Mac only".into());
-            }
-            if let Request::Remote { machine, request } = env.request {
-                // Ticket 573: an outside token reaches this Mac's core only. Round 5 (security r4 MUST 1): by the resolved
-                // caller, so a token session's own credential, which is the token (`agent_caller`), is held too.
-                if sessions
-                    .agent_caller(&env.token)
-                    .is_ok_and(|c| sessions.token_of(&c).is_some())
-                {
-                    return Err("operation not granted to a token on another machine".into());
+            match crate::machines::split_session_remote(&sessions, env.request) {
+                std::ops::ControlFlow::Break((machine, mut request, check_mismatch)) => {
+                    let caller_id = remote::check_session_remote_caller(
+                        &sessions,
+                        &env.token,
+                        &machine,
+                        &request,
+                        check_mismatch,
+                    )?;
+                    drop(sessions);
+                    check_request(home, Asker::Agent, &caller_id, &mut request, true)?;
+                    return crate::grants::dispatch_remote(
+                        registry, &env.token, machine, request, stopping,
+                    );
                 }
-                // A plugin's checks (messages, new sessions) before the request leaves this Mac, off the lock.
-                let caller = sessions.agent_caller(&env.token)?;
-                drop(sessions);
-                let mut request = request;
-                check_request(home, Asker::Agent, &caller.id, &mut request, true)?;
-                return crate::grants::dispatch_remote(
-                    registry, &env.token, machine, *request, stopping,
-                );
+                std::ops::ControlFlow::Continue(req) => env.request = req,
             }
             let caller = sessions.agent_caller(&env.token)?;
             if let Some(reply) = sessions.ask_owner(&caller, &env.request) {

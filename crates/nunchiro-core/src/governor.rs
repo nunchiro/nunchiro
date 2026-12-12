@@ -152,29 +152,26 @@ pub fn heavy(command: &str, observed: &[String]) -> bool {
 /// The slots for heavy work now: one for every five cores (at least one), and one only under memory pressure.
 pub fn slots() -> usize {
     let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
-    if pressure() >= 2 {
+    slots_for(cores, crate::probe::memory_pressure().level)
+}
+
+/// Pure slot calculation: `Unknown` allows (same as normal); `Warn` and `Critical` reduce to 1.
+pub(crate) fn slots_for(cores: usize, level: crate::probe::MemoryLevel) -> usize {
+    if level.is_above_normal() {
         1
     } else {
         (cores / 5).max(1)
     }
 }
 
-/// macOS's memory pressure level (1 normal, 2 warning, 4 critical); 1 when it cannot be read.
-fn pressure() -> i32 {
-    let mut level: i32 = 1;
-    let mut size = std::mem::size_of::<i32>();
-    let name = c"kern.memorystatus_vm_pressure_level";
-    // SAFETY: a named integer read into `level`, whose size is passed; nothing is written.
-    let rc = unsafe {
-        libc::sysctlbyname(
-            name.as_ptr(),
-            (&mut level as *mut i32).cast(),
-            &mut size,
-            std::ptr::null_mut(),
-            0,
-        )
+/// Snapshot counts of currently running and waiting heavy jobs for `home`.
+pub(crate) fn counts(home: &Path) -> (u32, u32) {
+    let Ok(lines) = LINES.lock() else {
+        return (0, 0);
     };
-    if rc == 0 { level } else { 1 }
+    lines.get(home).map_or((0, 0), |line| {
+        (line.running.len() as u32, line.waiting.len() as u32)
+    })
 }
 
 /// The commands this Mac saw run long in the last `OBSERVED_DAYS`, from `home`.

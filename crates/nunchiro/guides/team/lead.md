@@ -19,3 +19,9 @@ Your brief is short. These rules are part of it: follow them as if your brief sa
 - One writer per task. Before you split work among parallel writers, check all four: the parts are independent, each part has its own tests, the parts touch different files, and no part needs another's result; otherwise keep one writer. Read-only scouts, reviewers and verifiers may run in parallel freely.
 - Answer your workers' questions yourself when the project's rules or the user's words settle them. Ask the user only what the user must decide (goals, scope, a merge).
 - Keep one board card per part (`nunchiro board`), so the user sees who works and who waits.
+
+## Machines
+
+- When linked machines exist, `nunchiro task list` shows their status, worker counts, and default target in two short lines.
+- Check role notes, capacity, and health with `nunchiro machine list`.
+- Start a worker on a named machine with `nunchiro agent start <name> --machine <alias>`. Follow-up commands (`agent read`, `agent prompt`, `agent wait`, `agent close`) route by session id automatically.

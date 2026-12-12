@@ -516,6 +516,36 @@ fn oracle_agent_session_matches_legacy_check_agent_and_ask_owner_on_all_variants
                 );
                 continue;
             }
+            Some(ServerAgentBypass::UnderLockHook) => {
+                assert_eq!(
+                    row.agent_session,
+                    AgentAccess::AllowWithCheck,
+                    "Hook must allow a session's own token via authorize_hook on {label}"
+                );
+                let own_hook = Request::Hook {
+                    id: caller.id.clone(),
+                    event: "Stop".into(),
+                    payload: serde_json::json!({}),
+                };
+                let other_hook = Request::Hook {
+                    id: "other-session".into(),
+                    event: "Stop".into(),
+                    payload: serde_json::json!({}),
+                };
+                assert!(
+                    core.authorize_hook("local-session-tok", &own_hook),
+                    "authorize_hook must allow a session token's own Hook on {label}"
+                );
+                assert!(
+                    !core.authorize_hook("local-session-tok", &other_hook),
+                    "authorize_hook must refuse a session token's Hook for another session on {label}"
+                );
+                assert!(
+                    core.check_agent(&caller, &req).is_err(),
+                    "check_agent itself refuses Hook when authorize_hook did not match on {label}"
+                );
+                continue;
+            }
             Some(_) | None => {}
         }
 
@@ -789,14 +819,16 @@ fn oracle_agent_remote_and_underlock_bypass_routes() {
     };
     assert!(crate::chat::recall::asked(&recall_req));
     assert!(s.check_agent(&worker, &recall_req).is_ok());
-    assert!(s.authorize_hook(
-        "worker-tok",
-        &Request::Hook {
-            id: "worker-1".into(),
-            event: "Stop".into(),
-            payload: serde_json::json!({}),
-        }
-    ));
+    let hook_req = Request::Hook {
+        id: "worker-1".into(),
+        event: "Stop".into(),
+        payload: serde_json::json!({}),
+    };
+    assert_eq!(
+        access_row(&hook_req).agent_session,
+        AgentAccess::AllowWithCheck
+    );
+    assert!(s.authorize_hook("worker-tok", &hook_req));
 }
 
 /// 7. Differential oracle: Home-locked seat gate (`Sessions::check_locked` + `check_agent`).

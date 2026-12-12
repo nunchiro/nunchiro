@@ -118,7 +118,7 @@ GitPush | owner=window_only agent=deny token=never home_lock=deny browser=deny p
 HandoffPreview | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
 HandoffSend | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
 Health | owner=any agent=allow_check token=full home_lock=deny browser=deny peer=read_only route=forwardable lock=pre_lock nested=none filter=none idle_read=false holds_active=true
-Hook | owner=socket_only agent=deny token=never home_lock=allow browser=deny peer=writable_only route=forwardable lock=locked nested=none filter=none idle_read=false holds_active=true
+Hook | owner=socket_only agent=allow_check token=never home_lock=allow browser=deny peer=writable_only route=forwardable lock=locked nested=none filter=none idle_read=false holds_active=true
 ImagePut | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
 Label | owner=any agent=allow token=full home_lock=deny browser=deny peer=writable_only route=forwardable lock=locked nested=none filter=none idle_read=false holds_active=true
 Layout | owner=any agent=allow token=never home_lock=deny browser=deny peer=writable_only route=forwardable lock=off_lock nested=none filter=none idle_read=false holds_active=true

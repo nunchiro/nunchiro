@@ -974,7 +974,7 @@ const RELAY_WINDOW_ANSWER: AccessRow = row(
 );
 const HOOK_ROW: AccessRow = row(
     Ow::SocketOnly,
-    Ag::Deny,
+    Ag::AllowWithCheck,
     Tk::Never,
     Hl::Allow,
     Br::Deny,

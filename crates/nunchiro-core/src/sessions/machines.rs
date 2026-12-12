@@ -1,6 +1,28 @@
 //! Remote machines: saved aliases, forwarding rights and the remote children this registry owns.
 use super::*;
 
+/// Check whether `alias` has running sessions or in-progress starts that block removal/unlink.
+/// Free function (not an `impl Sessions` method) so `Sessions` method count stays within ratchet.
+pub(super) fn check_machine_forget_sessions(s: &Sessions, alias: &str) -> Result<(), String> {
+    crate::machines::valid_alias(alias)?;
+    if s.remote.starting.contains_key(alias) {
+        return Err("machine start in progress; retry removal".into());
+    }
+    if s.remote
+        .cache
+        .get(alias)
+        .into_iter()
+        .flatten()
+        .any(|row| row.state == SessionState::Running)
+        || s.entries.values().any(|e| {
+            e.meta.machine.as_deref() == Some(alias) && e.meta.state == SessionState::Running
+        })
+    {
+        return Err("Stop its sessions first".into());
+    }
+    Ok(())
+}
+
 /// Stop this alias' master off the registry lock, then persist removal under it.
 pub(crate) fn forget_machine(registry: &std::sync::Mutex<Sessions>, alias: &str) -> Response {
     crate::machines::valid_alias(alias)?;
@@ -32,32 +54,6 @@ pub(crate) fn forget_machine(registry: &std::sync::Mutex<Sessions>, alias: &str)
         }
         drop(s);
         std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-}
-/// A machine's project folder pairs: absolute, plain (no `.`, `..`, empty part or trailing `/` but the root), at most
-/// 4096 bytes, no control character; at most 64 pairs.
-fn check_machine_folders(projects: &BTreeMap<PathBuf, PathBuf>) -> Result<(), String> {
-    if projects.len() > 64 {
-        return Err("at most 64 project folders per machine".into());
-    }
-    let plain = |p: &PathBuf| {
-        p.to_str().is_some_and(|s| {
-            s.starts_with('/')
-                && s.len() <= 4096
-                && !s.chars().any(char::is_control)
-                && (s == "/"
-                    || s[1..]
-                        .split('/')
-                        .all(|part| !matches!(part, "" | "." | "..")))
-        })
-    };
-    match projects.iter().find(|(k, v)| !plain(k) || !plain(v)) {
-        Some((k, v)) => Err(format!(
-            "invalid project folder pair {} -> {}: use absolute paths without . or .. or a trailing /",
-            k.display(),
-            v.display()
-        )),
-        None => Ok(()),
     }
 }
 impl Sessions {
@@ -270,9 +266,31 @@ impl Sessions {
     ) -> Response {
         crate::machines::valid_alias(&alias)?;
         crate::machines::discovery::validate(&host, user.as_deref(), port)?;
-        let listed = self
-            .remote_aliases(crate::machines::known(&self.home)?)
-            .contains(&alias);
+        if self
+            .remote
+            .updating_access
+            .iter()
+            .any(|a| a.eq_ignore_ascii_case(&alias))
+        {
+            return Err(crate::machines::read_only::updating_access_refusal(&alias));
+        }
+        let v2 = crate::machines::policy::load_v2(&self.home)?;
+        if v2.is_read_only(&alias) || v2.is_read_only(&host) {
+            return Err(format!(
+                "machine {alias} conflicts with a read-only link; change its link with machines link"
+            ));
+        }
+        let aliases = self.remote_aliases(crate::machines::known(&self.home)?);
+        let listed = aliases.contains(&alias);
+        if !replace
+            && let Some(other) = aliases
+                .iter()
+                .find(|a| a.as_str() != alias && a.eq_ignore_ascii_case(&alias))
+        {
+            return Err(format!(
+                "machine alias {alias} collides with existing machine {other}"
+            ));
+        }
         if replace && !listed {
             return Err("machine alias is not listed".into());
         }
@@ -365,6 +383,10 @@ impl Sessions {
                 role_note,
                 max_workers,
             } => self.machine_meta_set(target, role_note, max_workers),
+            Request::Links => {
+                let (machine_id, links) = super::machine_links::link_views(self, &self.home)?;
+                Ok(Reply::Links { machine_id, links })
+            }
             _ => Err("not a machine settings request".into()),
         }
     }
@@ -377,8 +399,24 @@ impl Sessions {
         projects: Option<BTreeMap<PathBuf, PathBuf>>,
     ) -> Response {
         crate::machines::valid_alias(&alias)?;
+        if self
+            .remote
+            .updating_access
+            .iter()
+            .any(|a| a.eq_ignore_ascii_case(&alias))
+        {
+            return Err(crate::machines::read_only::updating_access_refusal(&alias));
+        }
+        if crate::machines::policy::is_read_only(&self.home, &alias)? {
+            return Err(format!(
+                "machine {alias} is linked as read-only; change its link with machines link"
+            ));
+        }
+        if access == Some(crate::machines::MachineAccess::FullAccess) {
+            crate::machines::policy::check_allow_full_access(&self.home)?;
+        }
         if let Some(projects) = &projects {
-            check_machine_folders(projects)?;
+            crate::machines::policy::check_machine_folders(projects)?;
         }
         if !self
             .remote_aliases(crate::machines::known(&self.home)?)
@@ -407,23 +445,38 @@ impl Sessions {
     }
     fn check_machine_forget(&self, alias: &str) -> Result<(), String> {
         crate::machines::valid_alias(alias)?;
-        if self.remote.starting.contains_key(alias) {
-            return Err("machine start in progress; retry removal".into());
-        }
         if self
             .remote
-            .cache
-            .get(alias)
-            .into_iter()
-            .flatten()
-            .any(|s| s.state == SessionState::Running)
-            || self.entries.values().any(|e| {
-                e.meta.machine.as_deref() == Some(alias) && e.meta.state == SessionState::Running
-            })
+            .updating_access
+            .iter()
+            .any(|a| a.eq_ignore_ascii_case(alias))
         {
-            return Err("Stop its sessions first".into());
+            return Err(crate::machines::read_only::updating_access_refusal(alias));
         }
-        Ok(())
+        check_machine_forget_sessions(self, alias)
+    }
+    fn forget_read_only(&mut self, key: &str) -> Response {
+        let pin = crate::machines::share::known_hosts(&self.home, key);
+        let _ = fs::remove_file(&pin);
+        if let Some(cancel) = self.remote.cancel.get(key) {
+            cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        self.remote.channels.remove(key);
+        self.remote.cache.remove(key);
+        self.remote.unseen_starts.remove(key);
+        self.remote.answered.remove(key);
+        self.remote.health.remove(key);
+        self.remote
+            .children
+            .retain(|(machine, _), _| machine != key);
+        if self.remote.routes.invalidate_machine(key)
+            && let Err(e) = self.remote.routes.save(&self.home)
+        {
+            eprintln!("remote routes invalidation not saved: {e}");
+        }
+        let cleared = crate::ledger::Ledger::open(&self.home).clear_default_machine(key)?;
+        crate::machines::meta::remove_machine(&self.home, key, cleared, crate::queue::now_ms())?;
+        Ok(Reply::Ack)
     }
     fn forget_machine(&mut self, alias: &str) -> Response {
         self.check_machine_forget(alias)?;
@@ -435,12 +488,16 @@ impl Sessions {
                 .map_err(|e| format!("invalid machines settings: {e}"))?,
             None => BTreeMap::new(),
         };
-        // Validate sidecar BEFORE any write so a corrupt machine-meta.v1.json refuses cleanly.
-        let meta_file = crate::machines::meta::load(&self.home)?;
+        // Validate sidecar BEFORE any write so a corrupt machine-meta store refuses cleanly.
+        let v2 = crate::machines::policy::load_v2(&self.home)?;
+        let meta_file = v2.to_v1_shadow();
         let listed = known.iter().any(|a| a == alias)
             || machines.contains_key(alias)
             || self.settings.machines.contains_key(alias);
         if !listed {
+            if let Some(ro_key) = v2.read_only_key_ci(alias) {
+                return self.forget_read_only(&ro_key);
+            }
             // Allow idempotent replay cleanup if a previous removal crashed after writing settings.json.
             let cleared = crate::ledger::Ledger::open(&self.home).clear_default_machine(alias)?;
             let had_meta = meta_file.machines.contains_key(alias);
@@ -542,9 +599,11 @@ impl Sessions {
     }
     // v1a-06
     pub(crate) fn remote_aliases(&self, known: Vec<String>) -> Vec<String> {
+        let v2 = crate::machines::policy::load_v2_or_default(&self.home);
         known
             .into_iter()
             .chain(self.settings.machines.keys().cloned())
+            .filter(|alias| !v2.is_read_only(alias))
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
             .collect()
@@ -596,7 +655,10 @@ impl Sessions {
         let Some(caller) = caller else {
             return self.remote_authorize_owner(access, alias_cap, request);
         };
-        if matches!(request, Request::Health | Request::FolderProbe { .. }) {
+        if matches!(
+            request,
+            Request::Health | Request::Links | Request::FolderProbe { .. }
+        ) {
             return Ok(request.clone());
         }
         let is_start = matches!(request, Request::Start { .. });

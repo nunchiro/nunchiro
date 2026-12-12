@@ -75,17 +75,6 @@ pub(crate) fn remote_from_owner(
             | Request::AccountSignInCode { .. }
             | Request::AccountSignInCancel { .. }
             | Request::AccountSignInState { .. }
-            | Request::AddMachine { .. }
-            | Request::ForgetMachine { .. }
-            | Request::MachineSet { .. }
-            | Request::MachineMetaSet { .. }
-            | Request::MachineSettings { .. }
-            | Request::MachineList
-            | Request::MachineDetails { .. }
-            | Request::MachineAliases // v25f: reads this Mac's ~/.ssh
-            | Request::MachineProbe { .. }
-            | Request::MachineShare // ticket 1050
-            | Request::MachineTrust { .. }
             | Request::SessionContext { .. } // CHAT-USAGE: window-local transcript data
             | Request::Subagents { .. } // V2-CF4: window-local transcript data, as SessionContext
             | Request::AccountUsage { .. } // v2-2c
@@ -134,7 +123,8 @@ pub(crate) fn remote_from_owner(
             | Request::TokenRevoke { .. }
             | Request::WindowAuth // v1a-13: the window token never leaves this machine
             | Request::WindowAnswer { .. } // DF-02: made only by the owner-window RemoteTab route, never via Remote
-    ) || crate::git_write::form_op(&request) // the Diff panel's git ops: this Mac's folder
+    ) || crate::machines::is_local_only_machine_request(&request)
+        || crate::git_write::form_op(&request) // the Diff panel's git ops: this Mac's folder
         // Integrations M1: a session's files are read on its Mac, which confines them itself; Nunchiro's data stays here.
         || matches!(&request, Request::FilesList { root, .. } | Request::FileRead { root, .. } | Request::FilesSearch { root, .. } | Request::FileWrite { root, .. } if root == "data")
         // Phase 4 M1: the other Mac's `files::write` confines the save and refuses Nunchiro's own files by their real
@@ -223,6 +213,19 @@ pub(crate) fn dispatch_pre_lock_machine<'a>(
                 health: crate::machines::health::collect_counts(home, active, starting),
             }))
         }
+        PreLockRoute::Links => {
+            let res = lock().and_then(|s| {
+                if !owner {
+                    crate::machines::check_links_caller(&s, token)?;
+                }
+                let (machine_id, links) = crate::sessions::machine_links::link_views(&s, home)?;
+                Ok(Reply::Links { machine_id, links })
+            });
+            ControlFlow::Break(res)
+        }
+        PreLockRoute::MachinePolicy { action } => ControlFlow::Break(
+            crate::sessions::machine_links::dispatch_policy(home, owner, token, action, lock),
+        ),
         PreLockRoute::MachineList => {
             let meta_file = crate::machines::meta::load_or_default(home);
             let snap = lock().and_then(|s| {

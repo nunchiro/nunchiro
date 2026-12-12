@@ -374,6 +374,328 @@
       "type": "object"
     },
     "Action": {
+      "description": "Unified action payload for `Request::MachinePolicy`.",
+      "oneOf": [
+        {
+          "properties": {
+            "disk_low_gb": {
+              "default": null,
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "fleet_runs_on": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FleetRunsOn"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "heavy_jobs": {
+              "default": null,
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "labels_add": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "labels_remove": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "max_workers": {
+              "default": null,
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "set",
+              "type": "string"
+            },
+            "pacing": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Pacing"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "placement": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Placement"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "role_note": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "target": {
+              "$ref": "#/$defs/MetaTarget"
+            }
+          },
+          "required": [
+            "op",
+            "target"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "action": {
+              "$ref": "#/$defs/WhenAction"
+            },
+            "op": {
+              "const": "when",
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/MetaTarget"
+            }
+          },
+          "required": [
+            "op",
+            "target",
+            "action"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "access": {
+              "$ref": "#/$defs/LinkAccess",
+              "default": "approval-required"
+            },
+            "from": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "host": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "link",
+              "type": "string"
+            },
+            "port": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "preview_folders": {
+              "additionalProperties": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "type": "object"
+            },
+            "to": {
+              "type": "string"
+            },
+            "transport": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "user": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "to"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "from": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "unlink",
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "to"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "machine": {
+              "type": "string"
+            },
+            "op": {
+              "const": "folder_set",
+              "type": "string"
+            },
+            "project": {
+              "type": "string"
+            },
+            "remote_path": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "machine",
+            "project"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "disk_low_gb": {
+              "default": null,
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "fleet_runs_on": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FleetRunsOn"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "heavy_jobs": {
+              "default": null,
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "labels_add": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "labels_remove": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "max_workers": {
+              "default": null,
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "op": {
+              "const": "propose",
+              "type": "string"
+            },
+            "pacing": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Pacing"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "placement": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Placement"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "reason": {
+              "type": "string"
+            },
+            "role_note": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "target": {
+              "$ref": "#/$defs/MetaTarget"
+            }
+          },
+          "required": [
+            "op",
+            "target",
+            "reason"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Action2": {
       "description": "What the window and the CLI ask of plugins (owner and window only).",
       "oneOf": [
         {
@@ -514,7 +836,7 @@
         }
       ]
     },
-    "Action2": {
+    "Action3": {
       "description": "What the owner and the CLI ask of triggers.",
       "oneOf": [
         {
@@ -672,7 +994,7 @@
         }
       ]
     },
-    "Action3": {
+    "Action4": {
       "description": "What a surface may offer. An unknown action renders as nothing; the core refuses one sent back.",
       "oneOf": [
         {
@@ -821,7 +1143,7 @@
         }
       ]
     },
-    "Action4": {
+    "Action5": {
       "description": "The six actions (owner decision 6).",
       "oneOf": [
         {
@@ -855,6 +1177,38 @@
           "type": "string"
         }
       ]
+    },
+    "Adjust": {
+      "additionalProperties": true,
+      "properties": {
+        "heavy_jobs": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_workers": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "placement": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Placement"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
     },
     "Advance": {
       "description": "Ticket 1081: the core's auto-advance record of a task. Kept so a restart repeats no nudge and no card.",
@@ -1456,7 +1810,7 @@
       "properties": {
         "actions": {
           "items": {
-            "$ref": "#/$defs/Action3"
+            "$ref": "#/$defs/Action4"
           },
           "type": "array"
         },
@@ -4825,6 +5179,55 @@
         }
       ]
     },
+    "Fleet": {
+      "additionalProperties": true,
+      "properties": {
+        "runs_on": {
+          "$ref": "#/$defs/FleetRunsOn",
+          "default": "this"
+        }
+      },
+      "type": "object"
+    },
+    "FleetRunsOn": {
+      "enum": [
+        "this",
+        "any"
+      ],
+      "type": "string"
+    },
+    "FleetTotals": {
+      "description": "Writable fleet totals. `Read only` machines are strictly excluded from writable counts and capacity.",
+      "properties": {
+        "active_workers": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "capacity": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "read_only_machines": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "writable_machines": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "writable_machines",
+        "read_only_machines",
+        "active_workers",
+        "capacity"
+      ],
+      "type": "object"
+    },
     "Folder": {
       "description": "Ticket 1123: one folder an agent worked in, for onboarding's Folder row. No title field: the type cannot carry the\nwords of a conversation (a first message can hold a secret).",
       "properties": {
@@ -4852,6 +5255,41 @@
         "gone"
       ],
       "type": "object"
+    },
+    "FolderNote": {
+      "additionalProperties": true,
+      "properties": {
+        "checked_at_ms": {
+          "default": 0,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/FolderSource",
+          "default": "owner"
+        },
+        "state": {
+          "default": "",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "FolderSource": {
+      "description": "Folder note provenance in `machine-meta.v2.json`. Notes never grant starts (`Config.projects` does).",
+      "enum": [
+        "auto",
+        "owner",
+        "excluded"
+      ],
+      "type": "string"
     },
     "FolderState": {
       "description": "Ticket 1040: what Settings > Projects says about a project's folder.",
@@ -6929,6 +7367,17 @@
       ],
       "type": "object"
     },
+    "LinkAccess": {
+      "description": "5-level directed link access. Order matters: ceiling comparison is `session_mode <= link.access`.\nWire names keep the four existing `MachineAccess` strings and add `read-only`.",
+      "enum": [
+        "read-only",
+        "approval-required",
+        "auto-accept-edits",
+        "auto",
+        "full-access"
+      ],
+      "type": "string"
+    },
     "LinkStatus": {
       "description": "Why a link in the user's own default folder was or was not read.",
       "oneOf": [
@@ -6954,6 +7403,44 @@
           "type": "string"
         }
       ]
+    },
+    "LinkView": {
+      "description": "Directed link view for map/CLI/API (`Request::Links`).",
+      "properties": {
+        "access": {
+          "$ref": "#/$defs/LinkAccess"
+        },
+        "alias": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "editable": {
+          "default": false,
+          "type": "boolean"
+        },
+        "from": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "transport": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "access",
+        "transport",
+        "state"
+      ],
+      "type": "object"
     },
     "List": {
       "properties": {
@@ -7246,10 +7733,70 @@
       ],
       "type": "object"
     },
+    "MachinePolicy": {
+      "additionalProperties": true,
+      "properties": {
+        "disk_low_gb": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "heavy_jobs": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "max_workers": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "pacing": {
+          "$ref": "#/$defs/Pacing",
+          "default": "automatic"
+        },
+        "placement": {
+          "$ref": "#/$defs/Placement",
+          "default": "normal"
+        },
+        "role_note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "when": {
+          "items": {
+            "$ref": "#/$defs/When"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "MachinesStatus": {
       "properties": {
         "access": {
-          "$ref": "#/$defs/MachineAccess",
+          "$ref": "#/$defs/LinkAccess",
           "default": "approval-required"
         },
         "active_workers": {
@@ -7276,6 +7823,12 @@
             "null"
           ]
         },
+        "folders": {
+          "additionalProperties": {
+            "$ref": "#/$defs/FolderNote"
+          },
+          "type": "object"
+        },
         "health": {
           "anyOf": [
             {
@@ -7297,6 +7850,16 @@
             "null"
           ]
         },
+        "policy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MachinePolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "projects": {
           "additionalProperties": {
             "type": "string"
@@ -7312,6 +7875,9 @@
         },
         "status": {
           "type": "string"
+        },
+        "updating_access": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -8472,7 +9038,7 @@
               "type": "string"
             },
             "when": {
-              "$ref": "#/$defs/When"
+              "$ref": "#/$defs/When2"
             }
           },
           "required": [
@@ -9213,8 +9779,52 @@
             "host"
           ],
           "type": "object"
+        },
+        {
+          "description": "A session proposes a machine policy change (`nunchiro machines propose`).\nNothing is written until the owner approves this card; the reason is shown apart.",
+          "properties": {
+            "from": {
+              "type": "string"
+            },
+            "patch": {
+              "$ref": "#/$defs/PolicyPatch"
+            },
+            "place": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "summary": {
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/MetaTarget"
+            },
+            "type": {
+              "const": "machine_policy",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "target",
+            "patch",
+            "reason",
+            "summary",
+            "from",
+            "place"
+          ],
+          "type": "object"
         }
       ]
+    },
+    "Pacing": {
+      "enum": [
+        "automatic",
+        "off"
+      ],
+      "type": "string"
     },
     "Package": {
       "properties": {
@@ -9894,6 +10504,13 @@
             "null"
           ]
         },
+        "needs": {
+          "description": "Required machine capabilities (all must appear in a machine's `provides` list).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "one_heavy": {
           "description": "\"Heavy work on this Mac: One at a time\" (`task heavy one|auto`, auto): one heavy job of this place at a time.",
           "type": "boolean"
@@ -9926,6 +10543,13 @@
         "reviewer_family": {
           "description": "A Reviewer the core starts runs on another model family than the task's writer (on by default).",
           "type": "boolean"
+        },
+        "runs_on": {
+          "description": "Project placement override (`\"this\"` | `\"any\"`; `None` = follow fleet default, or `default_machine` when pinned).",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "seats": {
           "description": "What a seat that writes may do without asking: `ask` (every edit and command asks the user), `edits` (it\nedits files in its worktree without asking; commands still ask), or `auto` (default for new places; safe\nauto mode, never full access).",
@@ -9962,6 +10586,16 @@
         "seats"
       ],
       "type": "object"
+    },
+    "Placement": {
+      "description": "Machine placement preference. Ordered from widest (`Prefer`) to narrowest (`Off`).",
+      "enum": [
+        "prefer",
+        "normal",
+        "avoid",
+        "off"
+      ],
+      "type": "string"
     },
     "Plugin": {
       "additionalProperties": false,
@@ -10049,6 +10683,87 @@
         "name",
         "version"
       ],
+      "type": "object"
+    },
+    "PolicyPatch": {
+      "properties": {
+        "disk_low_gb": {
+          "default": null,
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "fleet_runs_on": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FleetRunsOn"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "heavy_jobs": {
+          "default": null,
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "labels_add": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "labels_remove": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "max_workers": {
+          "default": null,
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "pacing": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Pacing"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "placement": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Placement"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "role_note": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "PowerHealth": {
@@ -11192,6 +11907,16 @@
         },
         {
           "properties": {
+            "fleet": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Fleet"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "health": {
               "anyOf": [
                 {
@@ -11218,6 +11943,16 @@
               },
               "type": "array"
             },
+            "totals": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FleetTotals"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "type": {
               "const": "machines",
               "type": "string"
@@ -11242,6 +11977,29 @@
           "required": [
             "type",
             "health"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "links": {
+              "items": {
+                "$ref": "#/$defs/LinkView"
+              },
+              "type": "array"
+            },
+            "machine_id": {
+              "type": "string"
+            },
+            "type": {
+              "const": "links",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "machine_id",
+            "links"
           ],
           "type": "object"
         },
@@ -15001,6 +15759,38 @@
           "x-stability": "window"
         },
         {
+          "description": "Read-only list of directed machine links from this core, allowed on every link level.",
+          "properties": {
+            "op": {
+              "const": "links",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "Machine policy, link lifecycle, folder mapping, and session proposal operations.",
+          "properties": {
+            "action": {
+              "$ref": "#/$defs/Action"
+            },
+            "op": {
+              "const": "machine_policy",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "action"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
           "description": "Read-only bounded folder discovery on the destination core by normalized origin URL.",
           "properties": {
             "hints": {
@@ -18338,7 +19128,7 @@
           "description": "Plugins (`plugins.rs`): list, on and off, settings, a command run, remove. Owner and window only.",
           "properties": {
             "action": {
-              "$ref": "#/$defs/Action"
+              "$ref": "#/$defs/Action2"
             },
             "op": {
               "const": "plugin",
@@ -18356,7 +19146,7 @@
           "description": "Triggers (`schedule/triggers.rs`): the owner lists, adds, removes and pauses them; the owner or a token of the\n`trigger` scope fires one.",
           "properties": {
             "action": {
-              "$ref": "#/$defs/Action2"
+              "$ref": "#/$defs/Action3"
             },
             "op": {
               "const": "trigger",
@@ -20983,7 +21773,7 @@
       "description": "One row: when `on` fires, do `act`, at most `max` times on one item (none: no count, once per episode).\n`deny_unknown_fields`: a row with a condition, a stage or anything else does not read.",
       "properties": {
         "act": {
-          "$ref": "#/$defs/Action4"
+          "$ref": "#/$defs/Action5"
         },
         "max": {
           "format": "uint8",
@@ -24642,6 +25432,22 @@
       "type": "string"
     },
     "When": {
+      "additionalProperties": true,
+      "properties": {
+        "if": {
+          "type": "string"
+        },
+        "set": {
+          "$ref": "#/$defs/Adjust",
+          "default": {}
+        }
+      },
+      "required": [
+        "if"
+      ],
+      "type": "object"
+    },
+    "When2": {
       "additionalProperties": false,
       "description": "Ticket 993: when an entry runs. `at` and `daily` as on `Entry`; `days` only on a repeating one.",
       "properties": {
@@ -24666,6 +25472,56 @@
         "at"
       ],
       "type": "object"
+    },
+    "WhenAction": {
+      "oneOf": [
+        {
+          "properties": {
+            "op": {
+              "const": "add",
+              "type": "string"
+            },
+            "rule": {
+              "$ref": "#/$defs/When"
+            }
+          },
+          "required": [
+            "op",
+            "rule"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "index": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "const": "remove",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "index"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "reset",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "Who": {
       "description": "Who an ask is about.",

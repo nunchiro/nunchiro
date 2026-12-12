@@ -71,6 +71,8 @@ export const ROWS: Record<string, Row> = {
   lease: { none: "a host checked against the profile's list and the core's own sentence; the bot's line applies nothing" },
   // A payment hand-off has no yes on any surface: the owner pays by hand on the page.
   handoff: { none: 'no yes exists: the owner pays by hand on the page' },
+  // Machine policy proposals carry validated policy fields (including role_note); reason is shown apart and applies nothing.
+  machine_policy: { seat: 'Main', args: (v) => ['machines', 'propose', 'this', '--role-note', v, '--reason', 'Keep heavy work off laptop'], applied: ['patch', 'role_note'] },
 
   codex_reset: { later: 'an agent writes the reason' },
   merge: { later: 'an agent writes the title and the lessons' },

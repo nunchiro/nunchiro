@@ -1,7 +1,7 @@
 //! SET-2: typed refusal codes carried over `Response = Result<Reply, String>` via exact `<code>: <message>` prefixes.
 use serde::{Deserialize, Serialize};
 
-/// The five typed remote/delegation refusal codes defined in SET-2.
+/// The typed remote/delegation refusal codes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -11,15 +11,17 @@ pub enum RefusalCode {
     ProjectNotAllowed,
     ApprovalRequired,
     CapacityFull,
+    ReadOnlyLink,
 }
 
 impl RefusalCode {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Offline,
         Self::UnsupportedVersion,
         Self::ProjectNotAllowed,
         Self::ApprovalRequired,
         Self::CapacityFull,
+        Self::ReadOnlyLink,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -29,6 +31,7 @@ impl RefusalCode {
             Self::ProjectNotAllowed => "project_not_allowed",
             Self::ApprovalRequired => "approval_required",
             Self::CapacityFull => "capacity_full",
+            Self::ReadOnlyLink => "read_only_link",
         }
     }
 

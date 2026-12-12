@@ -152,13 +152,21 @@ pub(crate) fn dispatch(
     valid_alias(&machine)?;
     let is_write = validate_inner(&inner)?;
     plugins::check_request(home, Asker::Owner, "", &mut inner, true)?;
+    let wire = Request::MachineSettings {
+        machine: String::new(),
+        inner: Box::new(inner),
+    };
+    super::read_only::check_read_only_send(home, &machine, &wire)?;
 
     let master = {
-        let sessions = registry
+        let mut sessions = registry
             .lock()
             .map_err(|_| "session registry unavailable")?;
         if sessions.remote.forgetting.contains(&machine) {
             return Err(RefusalCode::Offline.format("machine is being removed"));
+        }
+        if is_write && sessions.remote.updating_access.contains(&machine) {
+            return Err(super::read_only::updating_access_refusal(&machine));
         }
         let aliases = sessions.remote_aliases(known(home)?);
         if !aliases.iter().any(|a| a == &machine) {
@@ -166,7 +174,7 @@ pub(crate) fn dispatch(
                 RefusalCode::Offline.format(&format!("machine alias {machine:?} is not paired"))
             );
         }
-        match sessions.remote.channels.get(&machine) {
+        let slot = match sessions.remote.channels.get(&machine) {
             Some(c) if c.state == ChannelState::VersionMismatch => {
                 if is_write {
                     let msg = c
@@ -181,16 +189,47 @@ pub(crate) fn dispatch(
             }
             Some(c) if c.state == ChannelState::Up => Some(c.slot),
             _ => None,
+        };
+        if is_write {
+            *sessions
+                .remote
+                .in_flight_mutations
+                .entry(machine.clone())
+                .or_default() += 1;
         }
+        slot
     };
 
+    struct OnDrop<F: FnOnce()>(Option<F>);
+    impl<F: FnOnce()> Drop for OnDrop<F> {
+        fn drop(&mut self) {
+            if let Some(f) = self.0.take() {
+                f();
+            }
+        }
+    }
+    let _in_flight = OnDrop(is_write.then(|| {
+        let alias = machine.clone();
+        move || {
+            if let Ok(mut s) = registry.lock()
+                && let Some(count) = s.remote.in_flight_mutations.get_mut(&alias)
+            {
+                *count = count.saturating_sub(1);
+                if *count == 0 {
+                    s.remote.in_flight_mutations.remove(&alias);
+                }
+            }
+        }
+    }));
+
     let master_path = master.and_then(|slot| channel::control_path(home, slot).ok());
-    let wire = Request::MachineSettings {
-        machine: String::new(),
-        inner: Box::new(inner),
-    };
     let reply = super::send(home, &machine, wire, master_path.as_deref()).map_err(|e| {
-        if e.contains("machine_settings") || e.contains("unknown variant") || e.contains("version mismatch") {
+        if RefusalCode::parse(&e).is_some() {
+            e
+        } else if e.contains("machine_settings")
+            || e.contains("unknown variant")
+            || e.contains("version mismatch")
+        {
             RefusalCode::UnsupportedVersion.format(&format!(
                 "{machine} runs an older Nunchiro that does not support remote settings. Update Nunchiro there."
             ))

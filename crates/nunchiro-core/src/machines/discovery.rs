@@ -41,16 +41,26 @@ pub(crate) fn options(home: &Path, alias: &str) -> Result<Vec<OsString>, String>
     if known.exists() {
         options.extend(["-o".into(), known_hosts_option(&known)?.into()]);
     }
-    if let Some(c) = config.machines.get(alias) {
-        if let Some(host) = &c.host {
-            validate(host, c.user.as_deref(), c.port)?;
-        } else if c.user.is_some() || c.port.is_some() {
-            validate(alias, c.user.as_deref(), c.port)?;
+    let conn = if let Some(c) = config.machines.get(alias) {
+        Some((c.host.clone(), c.user.clone(), c.port))
+    } else {
+        super::policy::load_v2(home)?
+            .machines
+            .iter()
+            .find(|(k, e)| e.read_only.is_some() && k.eq_ignore_ascii_case(alias))
+            .and_then(|(_, e)| e.read_only.as_ref())
+            .map(|ro| (ro.host.clone(), ro.user.clone(), ro.port))
+    };
+    if let Some((host_opt, user, port)) = conn {
+        if let Some(host) = &host_opt {
+            validate(host, user.as_deref(), port)?;
+        } else if user.is_some() || port.is_some() {
+            validate(alias, user.as_deref(), port)?;
         }
         for (name, value) in [
-            ("HostName", c.host.clone().filter(|h| h != alias)),
-            ("User", c.user.clone()),
-            ("Port", c.port.map(|p| p.to_string())),
+            ("HostName", host_opt.filter(|h| h != alias)),
+            ("User", user),
+            ("Port", port.map(|p| p.to_string())),
         ] {
             if let Some(v) = value {
                 options.extend(["-o".into(), format!("{name}={v}").into()]);

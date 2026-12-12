@@ -1775,10 +1775,42 @@ unlimited) in `$NUNCHIRO_HOME/machine-meta.v1.json`. Keeps `settings.json` uncha
 Reports `reachable`, `unreachable` or `version_mismatch` (with an error) for the named alias, or for every configured and
 remembered alias when no label is given.
 
-### `nunchiro projects folders [<project>] [--find] [--json]`
+### `nunchiro machines [--json]`
+Lists This Mac and every linked machine (writable and `read-only`), showing status, access level, worker count, role note,
+and writable fleet totals (`read-only` machines are excluded from writable totals).
+
+### `nunchiro machines show <m> [--json]`
+Shows the snapshot, policy, condition rules, links and folder notes for `this` (This Mac) or `<m>`.
+
+### `nunchiro machines set <m> [--max-workers N|auto] [--heavy N|auto] [--placement prefer|normal|avoid|off] [--pacing auto|off] [--disk-low-gb N|auto] [--label +x|-x] [--role-note <text>] [--fleet-runs-on this|any]`
+Owner-only command that updates `$NUNCHIRO_HOME/machine-meta.v2.json` and refreshes the `machine-meta.v1.json` downgrade
+shadow. Use `this` for This Mac. Sessions are refused.
+
+### `nunchiro machines when <m> add|remove|reset`
+Owner-only command that edits narrowing condition rules (`on_battery`, `low_power`, `disk_low`, `memory_tight`, `busy`)
+for `this` or `<m>`. Rules only narrow and never widen. `reset` restores the two built-in defaults (`on_battery -> avoid`
+and `disk_low -> avoid`).
+
+### `nunchiro machines link <to> [--from <m>] [--access read-only|manual|accept-edits|auto|full-access]`
+Owner-only command that creates or updates a directed link (default `manual`). `read-only` links are stored only in
+`machine-meta.v2.json` (absent from `machines.json` and `settings.json`) and refuse every non-read request with
+`read_only_link`. Links whose origin is another machine are read-only here. CLI linking never auto-maps folders.
+
+### `nunchiro machines unlink <to> [--from <m>]`
+Owner-only command that removes a link from this Mac, invalidates its durable routes, and leaves any running sessions on
+the remote machine untouched.
+
+### `nunchiro machines propose <m> [--max-workers N|auto] [--heavy N|auto] [--placement ...] [--pacing ...] [--label +x|-x] [--role-note <text>] --reason <text>`
+Session-only command that raises one `Needs you` approval card for the owner and writes nothing until approved.
+
+### `nunchiro projects folders [<project>] [--find] [--set <m>=<path>] [--remove <m>] [--json]`
 Lists mapped project folders on linked machines (unmapped folders show as `unchecked` without `--find`). With `--find`, runs read-only, bounded remote discovery (`FolderProbe`,
 5 s and 2,000-directory limit, no shell commands, never clones or writes) by normalized `origin` URL. Matches are shown
 as `Found` (or `truncated` if the search hit its bound before matching) and are never mapped automatically without explicit owner confirmation.
+`--set <m>=<path>` (owner-only) manually maps a folder and clears any `excluded` tombstone; `--remove <m>` (owner-only) removes the mapping and writes an `excluded` tombstone so discovery never re-adds it.
+
+### `nunchiro projects runs-on <project> default|this|any|<m>`
+Owner-only command that sets where a project's workers run (`default`, `this`, `any`, or a writable linked machine that has a mapped folder for the project).
 
 ### `nunchiro --version`
 Prints `nunchiro <version>`.

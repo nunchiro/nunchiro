@@ -794,6 +794,12 @@ pub struct Place {
     /// SET-2: default target machine alias for delegated/staffed agent workers in this place (`None` = This Mac).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_machine: Option<String>,
+    /// Project placement override (`"this"` | `"any"`; `None` = follow fleet default, or `default_machine` when pinned).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs_on: Option<String>,
+    /// Required machine capabilities (all must appear in a machine's `provides` list).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<String>,
     /// The session that coordinates this place (`task coordinator <session>`), the user's choice alone. Absent: the
     /// place's lead bot, when it has one, coordinates (places from before the setting read so).
     #[serde(default, skip_serializing_if = "Option::is_none")]

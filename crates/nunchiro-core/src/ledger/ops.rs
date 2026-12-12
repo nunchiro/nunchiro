@@ -867,9 +867,10 @@ pub(crate) fn serve(
         }
         // The user's rules for this place (Settings > Team > How this place works). The invariant: an agent never
         // changes them, so a session's request is refused before anything is read.
-        op @ ("main-ask" | "default-branch" | "default-machine" | "coordinator" | "judge"
-        | "review-paths" | "unattended" | "heavy" | "small-fixes" | "reviewer-family"
-        | "turn-budget" | "context-handover" | "proof" | "playbook-file") => {
+        op @ ("main-ask" | "default-branch" | "default-machine" | "runs-on" | "needs"
+        | "coordinator" | "judge" | "review-paths" | "unattended" | "heavy"
+        | "small-fixes" | "reviewer-family" | "turn-budget" | "context-handover"
+        | "proof" | "playbook-file") => {
             if who.session.is_some() {
                 return Err(RULES_USER_ONLY.into());
             }
@@ -891,15 +892,14 @@ pub(crate) fn serve(
             if op == "default-branch" && !text.is_empty() && branch_tip(place, text).is_none() {
                 return Err(format!("there is no branch {text} in this project"));
             }
-            if op == "default-machine" && !text.is_empty() && text != "this-mac" {
-                crate::machines::valid_alias(text)?;
-                let aliases = {
+            if matches!(op, "default-machine" | "runs-on") {
+                check_place_machine_rule(&home, place, op, text, || {
                     let sessions = lock()?;
-                    sessions.remote_aliases(crate::machines::known(&home)?)
-                };
-                if !aliases.iter().any(|a| a == text) {
-                    return Err(format!("unknown machine {text}"));
-                }
+                    Ok((
+                        sessions.remote_aliases(crate::machines::known(&home)?),
+                        sessions.machine_config(text),
+                    ))
+                })?;
             }
             // The coordinator: a local session of this place, or none. The live seat of the place's lead bot is no
             // stored session: the lead bot coordinates when none is named, so its seat clears the choice.
@@ -965,8 +965,8 @@ pub(crate) fn serve(
                     },
                 );
             }
-            // Coordinator and host-local default-machine are not playbook file rules: leave project files alone.
-            if op != "coordinator" && op != "default-machine" {
+            // Coordinator and host-local placement rules are not playbook file rules: leave project files alone.
+            if !matches!(op, "coordinator" | "default-machine" | "runs-on" | "needs") {
                 crate::playbook::written(place, &now_is);
             }
             return Ok(crate::api::Reply::Tasks {
@@ -1548,6 +1548,43 @@ fn kept_kind(
 
 /// ORCH-2 §2.5, §5.5: immediate event wake to the lead on review pass (replaces the deleted periodic heartbeat while
 /// preserving the `Team:` prefix for `UO1/legacy`).
+fn check_place_machine_rule(
+    home: &Path,
+    place: &Path,
+    op: &str,
+    text: &str,
+    fetch: impl FnOnce() -> Result<(Vec<String>, crate::machines::Config), String>,
+) -> Result<(), String> {
+    if op == "default-machine" && (text.is_empty() || text == "this-mac") {
+        return Ok(());
+    }
+    if op == "runs-on" && matches!(text, "" | "default" | "this" | "this-mac" | "any") {
+        return Ok(());
+    }
+    crate::machines::valid_alias(text)?;
+    if crate::machines::policy::is_read_only(home, text)? {
+        return Err(crate::machines::read_only::read_only_refusal(text));
+    }
+    let (aliases, cfg) = fetch()?;
+    if !aliases.iter().any(|a| a == text) {
+        return Err(format!("unknown machine {text}"));
+    }
+    if op == "runs-on" {
+        let canon = std::fs::canonicalize(place).unwrap_or_else(|_| place.to_path_buf());
+        let has_folder = cfg
+            .projects
+            .keys()
+            .any(|k| k == place || std::fs::canonicalize(k).is_ok_and(|ck| ck == canon));
+        if !has_folder {
+            return Err(crate::api::RefusalCode::ProjectNotAllowed.format(&format!(
+                "No folder on {text} for {}. Set a folder in Settings > Projects first.",
+                place.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn wake_lead_on_pass<G: std::ops::DerefMut<Target = crate::sessions::Sessions>>(
     ledger: &Ledger,
     lock: &dyn Fn() -> Result<G, String>,

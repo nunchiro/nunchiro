@@ -10,6 +10,8 @@ pub mod health;
 pub mod meta; // SET-2
 #[cfg(test)]
 mod meta_integration_tests;
+pub mod policy;
+pub mod read_only;
 #[cfg(test)]
 pub(crate) mod refresh_tests;
 pub mod routes;
@@ -21,6 +23,7 @@ pub use channel::{
     Channel, ChannelState, PROTOCOL, accepts, control_path, core_in_ssh_login,
     login_session_matters, private_dir, relay_accepts, ssh_login,
 };
+pub use policy::LinkAccess;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -122,7 +125,7 @@ pub struct Status {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel: Option<Channel>,
     #[serde(default)]
-    pub access: MachineAccess,
+    pub access: LinkAccess,
     #[serde(default)]
     pub projects: BTreeMap<PathBuf, PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -133,6 +136,12 @@ pub struct Status {
     pub active_workers: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub health: Option<health::Snapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy: Option<policy::MachinePolicy>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub folders: BTreeMap<PathBuf, policy::FolderNote>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub updating_access: bool,
 }
 #[derive(Clone)]
 pub(crate) struct Child {
@@ -144,6 +153,7 @@ pub(crate) struct State {
     channels_checked_at: Option<Instant>,
     channels_checked_aliases: Vec<String>,
     channels_checked_store: Option<(u64, SystemTime)>,
+    channels_checked_v2: Option<(u64, SystemTime)>,
     channels_checked_error: Option<String>,
     pub callers: BTreeMap<String, Caller>,
     pub children: BTreeMap<(String, String), Child>,
@@ -153,6 +163,8 @@ pub(crate) struct State {
     pub cancel: BTreeMap<String, Arc<AtomicBool>>,
     pub next_slot: usize,
     pub forgetting: BTreeSet<String>,
+    pub updating_access: BTreeSet<String>,
+    pub in_flight_mutations: BTreeMap<String, usize>,
     pub starting: BTreeMap<String, usize>,
     pub unseen_starts: BTreeMap<String, BTreeMap<String, Session>>,
     pub retry: BTreeMap<String, Arc<AtomicBool>>,
@@ -209,8 +221,11 @@ pub(crate) fn known(home: &Path) -> Result<Vec<String>, String> {
     Ok(data.machines)
 }
 fn remember(home: &Path, alias: &str) -> Result<(), String> {
+    if policy::is_read_only(home, alias)? {
+        return Ok(());
+    }
     let mut machines = known(home)?;
-    if !machines.iter().any(|m| m == alias) {
+    if !machines.iter().any(|m| m.eq_ignore_ascii_case(alias)) {
         machines.push(alias.into());
         store::write_capped(
             &home.join("machines.json"),
@@ -254,6 +269,7 @@ fn ssh_limit(request: &Request) -> Duration {
 // V2-12m-a: with `master`, the request rides that alias' ControlMaster instead of opening its own connection.
 fn send(home: &Path, alias: &str, request: Request, master: Option<&Path>) -> Response {
     valid_alias(alias)?;
+    read_only::check_read_only_send(home, alias, &request)?;
     let limit = ssh_limit(&request);
     let path = home.join(format!("remote-{}.tmp", store::new_id()?));
     // A private stdin file avoids putting prompts or delegation metadata in SSH's argv.
@@ -458,6 +474,58 @@ pub(crate) fn dispatch_window_answer(
         registry, home, None, None, alias, request, stopping, true, None,
     )
 }
+/// A start can create a remote session before its first push; removal and access transitions must wait too.
+struct DispatchGuard<'a>(&'a Mutex<Sessions>, &'a str, bool, bool);
+impl Drop for DispatchGuard<'_> {
+    fn drop(&mut self) {
+        if (self.2 || self.3)
+            && let Ok(mut s) = self.0.lock()
+        {
+            if self.2
+                && let Some(count) = s.remote.starting.get_mut(self.1)
+            {
+                *count -= 1;
+                if *count == 0 {
+                    s.remote.starting.remove(self.1);
+                }
+            }
+            if self.3
+                && let Some(count) = s.remote.in_flight_mutations.get_mut(self.1)
+            {
+                *count = count.saturating_sub(1);
+                if *count == 0 {
+                    s.remote.in_flight_mutations.remove(self.1);
+                }
+            }
+        }
+    }
+}
+
+fn check_alias_transition(
+    sessions: &Sessions,
+    alias: &str,
+    is_mutation: bool,
+) -> Result<(), String> {
+    if sessions
+        .remote
+        .forgetting
+        .iter()
+        .any(|a| a.eq_ignore_ascii_case(alias))
+    {
+        return Err("machine is being forgotten".into());
+    }
+    if is_mutation
+        && sessions
+            .remote
+            .updating_access
+            .iter()
+            .any(|a| a.eq_ignore_ascii_case(alias))
+    {
+        return Err(read_only::updating_access_refusal(alias));
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn dispatch_resolved(
     registry: &Mutex<Sessions>,
@@ -477,14 +545,20 @@ fn dispatch_resolved(
             | Request::Forwarded { .. }
             | Request::MachineSettings { .. }
             | Request::MachineStatus { .. }
+            | Request::MachinePolicy { .. }
             | Request::Hook { .. }
     ) || (matches!(request, Request::WindowAnswer { .. }) && !allow_window_answer)
     {
         return Err("remote transport operation not permitted".into());
     }
-    // Load origin alias cap off-lock before acquiring Mutex<Sessions> (fail-closed on corrupt sidecar).
+    read_only::check_read_only_send(home, &alias, &request)?;
+    let is_mutation = read_only::blocks_during_access_update(&request);
+    // Load origin alias cap from v2 off-lock before acquiring Mutex<Sessions> (fail-closed; preserves caps > 64).
     let alias_cap = if matches!(request, Request::Start { .. } | Request::StartAnyway { .. }) {
-        meta::load(home)?.for_alias(&alias).max_workers
+        policy::load_v2(home)?
+            .machines
+            .get(&alias)
+            .and_then(|e| e.policy.max_workers)
     } else {
         None
     };
@@ -492,9 +566,7 @@ fn dispatch_resolved(
         let mut sessions = registry
             .lock()
             .map_err(|_| "session registry unavailable")?;
-        if sessions.remote.forgetting.contains(&alias) {
-            return Err("machine is being forgotten".into());
-        }
+        check_alias_transition(&sessions, &alias, is_mutation)?;
         let delegated = sessions.remote_authorize(caller.as_ref(), &alias, alias_cap, &request)?;
         // Every fallible step before an answer's item is taken (r2): an error must not hide a pending item.
         remember(home, &alias)?;
@@ -532,6 +604,13 @@ fn dispatch_resolved(
         if matches!(request, Request::Start { .. } | Request::StartAnyway { .. }) {
             *sessions.remote.starting.entry(alias.clone()).or_default() += 1;
         }
+        if is_mutation {
+            *sessions
+                .remote
+                .in_flight_mutations
+                .entry(alias.clone())
+                .or_default() += 1;
+        }
         if caller.is_none()
             && let Some((arc_reg, arc_stop)) = channel_ctx
         {
@@ -539,23 +618,8 @@ fn dispatch_resolved(
         }
         (caller, delegated, master, taken)
     };
-    // A start can create a remote session before its first push; removal must wait for its reply too.
-    struct Starting<'a>(&'a Mutex<Sessions>, &'a str, bool);
-    impl Drop for Starting<'_> {
-        fn drop(&mut self) {
-            if self.2
-                && let Ok(mut s) = self.0.lock()
-                && let Some(count) = s.remote.starting.get_mut(self.1)
-            {
-                *count -= 1;
-                if *count == 0 {
-                    s.remote.starting.remove(self.1);
-                }
-            }
-        }
-    }
     let starts = matches!(request, Request::Start { .. } | Request::StartAnyway { .. });
-    let _starting = Starting(registry, &alias, starts);
+    let _starting = DispatchGuard(registry, &alias, starts, is_mutation);
     // Outside the registry lock: the folder check touches the disk.
     let master = master.and_then(|slot| control_path(home, slot).ok());
     let sent = if stopping.load(Ordering::SeqCst) {
@@ -840,6 +904,46 @@ fn forwarded_start<'a>(
     crate::server::record_started_worktree(registry, worktree, &session);
     Ok(Reply::Started { session })
 }
+fn retry_machine_channel<'a>(
+    lock: impl Fn() -> Result<std::sync::MutexGuard<'a, Sessions>, String>,
+    home: &Path,
+    alias: &str,
+) -> Result<(), String> {
+    valid_alias(alias)?;
+    let mut s = lock()?;
+    if !s.remote_aliases(known(home)?).iter().any(|a| a == alias)
+        && !policy::load_v2_or_default(home).is_read_only(alias)
+    {
+        return Err("machine alias is not listed".into());
+    }
+    if s.remote
+        .channels
+        .get(alias)
+        .is_some_and(|c| !matches!(c.state, ChannelState::Up | ChannelState::Connecting))
+        && let Some(wake) = s.remote.retry.get(alias)
+    {
+        wake.store(true, Ordering::SeqCst);
+        if let Some(c) = s.remote.channels.get_mut(alias) {
+            c.state = ChannelState::Connecting;
+            c.since_ms = crate::queue::now_ms();
+        }
+        drop(s);
+        let until = std::time::Instant::now() + Duration::from_secs(3);
+        while std::time::Instant::now() < until {
+            if lock()?
+                .remote
+                .channels
+                .get(alias)
+                .is_none_or(|c| c.state != ChannelState::Connecting)
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn status(
     registry: &Mutex<Sessions>,
     home: &Path,
@@ -848,54 +952,35 @@ pub(crate) fn status(
 ) -> Response {
     if retry {
         let alias = label.as_ref().ok_or("retry needs a listed machine alias")?;
-        valid_alias(alias)?;
-        let mut s = registry
-            .lock()
-            .map_err(|_| "session registry unavailable")?;
-        if !s.remote_aliases(known(home)?).contains(alias) {
-            return Err("machine alias is not listed".into());
-        }
-        if s.remote
-            .channels
-            .get(alias)
-            .is_some_and(|c| !matches!(c.state, ChannelState::Up | ChannelState::Connecting))
-            && let Some(wake) = s.remote.retry.get(alias)
-        {
-            wake.store(true, Ordering::SeqCst);
-            if let Some(c) = s.remote.channels.get_mut(alias) {
-                c.state = ChannelState::Connecting;
-                c.since_ms = crate::queue::now_ms();
-            }
-            drop(s);
-            let until = std::time::Instant::now() + Duration::from_secs(3);
-            while std::time::Instant::now() < until {
-                if registry
+        retry_machine_channel(
+            || {
+                registry
                     .lock()
-                    .map_err(|_| "session registry unavailable")?
-                    .remote
-                    .channels
-                    .get(alias)
-                    .is_none_or(|c| c.state != ChannelState::Connecting)
-                {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        }
+                    .map_err(|_| "session registry unavailable".into())
+            },
+            home,
+            alias,
+        )?;
     }
     let unfiltered = label.is_none();
-    let meta_file = meta::load_or_default(home);
+    let v2 = policy::load_v2_or_default(home);
+    let meta_file = v2.to_v1_shadow();
     let (local, local_counts, alias_data) = {
         let s = registry
             .lock()
             .map_err(|_| "session registry unavailable")?;
-        let aliases = if let Some(alias) = label {
+        let aliases: Vec<String> = if let Some(alias) = label {
             valid_alias(&alias)?;
             vec![alias]
         } else {
-            s.remote_aliases(known(home)?)
+            let mut set: BTreeSet<String> = s.remote_aliases(known(home)?).into_iter().collect();
+            set.extend(v2.read_only_aliases());
+            set.into_iter().collect()
         };
-        let local = unfiltered.then(|| s.local_machine(&meta_file));
+        let mut local = unfiltered.then(|| s.local_machine(&meta_file));
+        if let Some(l) = &mut local {
+            l.max_workers = v2.this_machine.max_workers;
+        }
         let counts = (
             s.local_active_workers(),
             s.worker_slots.live_count_now(Instant::now()) as u32,
@@ -909,42 +994,54 @@ pub(crate) fn status(
                     s.machine_config(m),
                     s.remote_active_workers(m),
                     s.remote.health.get(m).cloned(),
+                    s.remote.updating_access.contains(m),
                 )
             })
             .collect();
         (local, counts, data)
     };
-    let machines = alias_data
+    let machines: Vec<Status> = alias_data
         .into_iter()
-        .map(|(machine, channel, config, active_workers, health)| {
-            status_for_alias(
-                home,
-                &meta_file,
-                machine,
-                channel,
-                config,
-                active_workers,
-                health,
-            )
-        })
-        .collect::<Result<_, String>>()?;
+        .map(
+            |(machine, channel, config, active_workers, health, updating_access)| {
+                status_for_alias(
+                    home,
+                    &meta_file,
+                    &v2,
+                    machine,
+                    channel,
+                    config,
+                    active_workers,
+                    health,
+                    updating_access,
+                )
+            },
+        )
+        .collect::<Result<Vec<_>, String>>()?;
     let local_health =
         unfiltered.then(|| health::collect_counts(home, local_counts.0, local_counts.1));
+    let totals = unfiltered
+        .then(|| policy::compute_fleet_totals(local.as_ref(), local_health.as_ref(), &machines));
     Ok(Reply::Machines {
         machines,
         local,
         health: local_health,
+        fleet: unfiltered.then_some(v2.fleet),
+        totals,
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn status_for_alias(
     home: &Path,
     meta_file: &meta::MetaFile,
+    v2: &policy::MetaFileV2,
     machine: String,
     channel: Option<Channel>,
     config: Config,
     active_workers: Option<u32>,
     health: Option<health::Snapshot>,
+    updating_access: bool,
 ) -> Result<Status, String> {
     // V2-12m-a: a running channel answers without another SSH request.
     let error = match &channel {
@@ -959,17 +1056,37 @@ fn status_for_alias(
         _ => "unreachable",
     };
     let m = meta_file.for_alias(&machine);
+    let entry = v2.machines.get(&machine);
+    let is_ro = entry.is_some_and(|e| e.read_only.is_some());
+    let access = if is_ro {
+        LinkAccess::ReadOnly
+    } else {
+        LinkAccess::from(config.access)
+    };
     Ok(Status {
         machine,
         status: status.into(),
         error,
         channel,
-        access: config.access,
-        projects: config.projects,
-        role_note: m.role_note,
-        max_workers: m.max_workers,
+        access,
+        projects: if is_ro {
+            BTreeMap::new()
+        } else {
+            config.projects
+        },
+        role_note: entry
+            .and_then(|e| e.policy.role_note.clone())
+            .or(m.role_note),
+        max_workers: if is_ro {
+            None
+        } else {
+            entry.and_then(|e| e.policy.max_workers).or(m.max_workers)
+        },
         active_workers,
         health,
+        policy: entry.map(|e| e.policy.clone()),
+        folders: entry.map(|e| e.folders.clone()).unwrap_or_default(),
+        updating_access,
     })
 }
 
@@ -1023,18 +1140,33 @@ pub(crate) fn check_route_mismatch(
 }
 
 /// Resolve durable sticky route for follow-up commands without an explicit `--machine`.
+/// Never routes to an unlisted alias left stranded by a crash between narrowing writes (Fable S1).
 pub(crate) fn sticky_route_target(s: &Sessions, request: &Request) -> Option<String> {
-    if let Some(id) = crate::grants::request_target(request) {
-        return holder(s, id);
+    let target = if let Some(id) = crate::grants::request_target(request) {
+        holder(s, id)
+    } else if let Request::Answer { item, .. } = request {
+        item_holder(s, item)
+    } else {
+        None
+    }?;
+    let home = s.remote_home();
+    let v2 = policy::load_v2_or_default(&home);
+    if v2.is_read_only(&target) {
+        return Some(target);
     }
-    if let Request::Answer { item, .. } = request {
-        return item_holder(s, item);
-    }
-    None
+    let listed = s.remote_aliases(known(&home).unwrap_or_default());
+    listed
+        .iter()
+        .any(|a| a.eq_ignore_ascii_case(&target))
+        .then_some(target)
 }
 
 pub(crate) enum PreLockRoute {
     LocalHealth,
+    Links,
+    MachinePolicy {
+        action: policy::Action,
+    },
     MachineList,
     FolderProbe {
         repos: Vec<String>,
@@ -1056,6 +1188,24 @@ pub(crate) enum PreLockRoute {
     Unhandled(Request),
 }
 
+pub(crate) fn is_local_only_machine_request(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::AddMachine { .. }
+            | Request::ForgetMachine { .. }
+            | Request::MachineSet { .. }
+            | Request::MachineMetaSet { .. }
+            | Request::MachinePolicy { .. }
+            | Request::MachineSettings { .. }
+            | Request::MachineList
+            | Request::MachineDetails { .. }
+            | Request::MachineAliases
+            | Request::MachineProbe { .. }
+            | Request::MachineShare
+            | Request::MachineTrust { .. }
+    )
+}
+
 pub(crate) fn classify_pre_lock(
     owner: bool,
     request: Request,
@@ -1063,6 +1213,8 @@ pub(crate) fn classify_pre_lock(
 ) -> PreLockRoute {
     match request {
         Request::Health => PreLockRoute::LocalHealth,
+        Request::Links => PreLockRoute::Links,
+        Request::MachinePolicy { action } => PreLockRoute::MachinePolicy { action },
         Request::MachineList => PreLockRoute::MachineList,
         Request::FolderProbe { repos, hints } => PreLockRoute::FolderProbe { repos, hints },
         Request::Remote { machine, request } if owner => PreLockRoute::OwnerRemote {
@@ -1088,6 +1240,15 @@ pub(crate) fn classify_pre_lock(
             PreLockRoute::Unhandled(other)
         }
     }
+}
+
+pub(crate) fn check_links_caller(s: &Sessions, token: &str) -> Result<(), String> {
+    let caller = s.agent_caller(token)?;
+    s.check_agent(&caller, &Request::Links)?;
+    if s.is_remote_session(&caller.id) {
+        return Err("links list is local to this Mac".into());
+    }
+    Ok(())
 }
 
 pub(crate) fn check_read_only_caller(
@@ -1134,6 +1295,7 @@ pub(crate) struct CachedMachineList {
     home: PathBuf,
     machines: Vec<Status>,
     local: Option<meta::LocalMachine>,
+    fleet: policy::Fleet,
     active: u32,
     starting: u32,
 }
@@ -1145,8 +1307,16 @@ pub(crate) fn list_cached_snapshot(
     caller_project: Option<&Path>,
 ) -> Result<CachedMachineList, String> {
     let home = sessions.remote_home();
-    let local = Some(sessions.local_machine(meta_file));
-    let aliases = sessions.remote_aliases(known(&home)?);
+    let v2 = policy::load_v2_or_default(&home);
+    let mut local = Some(sessions.local_machine(meta_file));
+    if let Some(l) = &mut local {
+        l.max_workers = v2.this_machine.max_workers;
+    }
+    let mut aliases: BTreeSet<String> =
+        sessions.remote_aliases(known(&home)?).into_iter().collect();
+    for ro in v2.read_only_aliases() {
+        aliases.insert(ro);
+    }
     let canon_caller =
         caller_project.map(|p| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()));
     let machines = aliases
@@ -1165,30 +1335,64 @@ pub(crate) fn list_cached_snapshot(
                 ),
                 None => ("unknown", None),
             };
+            let entry = v2.machines.get(&machine);
+            let is_ro = entry.is_some_and(|e| e.read_only.is_some());
             let config = sessions.machine_config(&machine);
-            let projects = match &canon_caller {
-                Some(project) => config
-                    .projects
-                    .into_iter()
-                    .filter(|(local_dir, _)| {
-                        fs::canonicalize(local_dir).unwrap_or_else(|_| local_dir.clone())
-                            == *project
-                    })
-                    .collect(),
-                None => config.projects,
+            let projects = if is_ro {
+                BTreeMap::new()
+            } else {
+                match &canon_caller {
+                    Some(project) => config
+                        .projects
+                        .into_iter()
+                        .filter(|(local_dir, _)| {
+                            fs::canonicalize(local_dir).unwrap_or_else(|_| local_dir.clone())
+                                == *project
+                        })
+                        .collect(),
+                    None => config.projects,
+                }
             };
             let m = meta_file.for_alias(&machine);
+            let pol = entry.map(|e| e.policy.clone());
             Status {
                 machine: machine.clone(),
                 status: status.into(),
                 error,
                 channel,
-                access: config.access,
+                access: if is_ro {
+                    LinkAccess::ReadOnly
+                } else {
+                    LinkAccess::from(config.access)
+                },
                 projects,
-                role_note: m.role_note,
-                max_workers: m.max_workers,
+                role_note: pol
+                    .as_ref()
+                    .and_then(|p| p.role_note.clone())
+                    .or(m.role_note),
+                max_workers: if is_ro {
+                    None
+                } else {
+                    pol.as_ref().and_then(|p| p.max_workers).or(m.max_workers)
+                },
                 active_workers: sessions.remote_active_workers(&machine),
                 health: sessions.remote.health.get(&machine).cloned(),
+                policy: pol,
+                folders: match &canon_caller {
+                    Some(project) => entry
+                        .map(|e| {
+                            e.folders
+                                .iter()
+                                .filter(|(local_dir, _)| {
+                                    policy::canonical_local_path(local_dir) == *project
+                                })
+                                .map(|(k, v)| (k.clone(), v.clone()))
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                    None => entry.map(|e| e.folders.clone()).unwrap_or_default(),
+                },
+                updating_access: sessions.remote.updating_access.contains(&machine),
             }
         })
         .collect();
@@ -1196,6 +1400,7 @@ pub(crate) fn list_cached_snapshot(
         home,
         machines,
         local,
+        fleet: v2.fleet,
         active: sessions.local_active_workers(),
         starting: sessions.worker_slots.live_count_now(Instant::now()) as u32,
     })
@@ -1208,10 +1413,17 @@ pub(crate) fn finish_list_cached(snap: CachedMachineList) -> Reply {
         snap.active,
         snap.starting,
     ));
+    let totals = Some(policy::compute_fleet_totals(
+        snap.local.as_ref(),
+        local_health.as_ref(),
+        &snap.machines,
+    ));
     Reply::Machines {
         machines: snap.machines,
         local: snap.local,
         health: local_health,
+        fleet: Some(snap.fleet),
+        totals,
     }
 }
 
@@ -1241,8 +1453,17 @@ pub(crate) fn ensure_channels(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(e.to_string()),
     };
+    let stored_v2 = match fs::metadata(policy::path_v2(home)) {
+        Ok(metadata) => Some((
+            metadata.len(),
+            metadata.modified().map_err(|e| e.to_string())?,
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.to_string()),
+    };
     let configured = sessions.remote_aliases(vec![]);
     if stored_file == sessions.remote.channels_checked_store
+        && stored_v2 == sessions.remote.channels_checked_v2
         && configured == sessions.remote.channels_checked_aliases
         && sessions
             .remote
@@ -1256,12 +1477,16 @@ pub(crate) fn ensure_channels(
             .map_or(Ok(()), Err);
     }
     let stored = known(home);
+    let ro_aliases = policy::load_v2_or_default(home).read_only_aliases();
     // Share the refresh budget and its error across owner windows and socket snapshots.
     sessions.remote.channels_checked_at = Some(Instant::now());
     sessions.remote.channels_checked_aliases = configured;
     sessions.remote.channels_checked_store = stored_file;
+    sessions.remote.channels_checked_v2 = stored_v2;
     sessions.remote.channels_checked_error = stored.as_ref().err().cloned();
-    for alias in sessions.remote_aliases(stored?) {
+    let mut all_aliases: BTreeSet<String> = sessions.remote_aliases(stored?).into_iter().collect();
+    all_aliases.extend(ro_aliases);
+    for alias in all_aliases {
         channel::ensure(&mut sessions, registry, home, &alias, stopping);
     }
     Ok(())

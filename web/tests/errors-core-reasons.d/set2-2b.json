@@ -1,5 +1,4 @@
 {
-  "max_workers must be between {} and {}": "guard: Admit is synthesized by the origin core from validated machine metadata; no window request sends Admit directly",
   "admit carries a start request only": "guard: Admit is synthesized by the origin core to wrap a start request for the relay; no window request sends Admit directly",
   "admit is made by this core": "guard: the window and browser never send Admit directly; origin core refuses external Admit requests"
 }

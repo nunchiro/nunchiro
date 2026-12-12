@@ -1,6 +1,6 @@
 //! Read-only `Request::Health` snapshot (`v: 1`), answered by each machine's own core.
 //! Never leaks any filesystem path outside the snapshot fields; missing readings report `unknown`.
-use crate::{machines::meta, probe, store};
+use crate::{probe, store};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -175,8 +175,8 @@ fn suggested_capacity(ram_gb: Option<u32>, limit: u32) -> u32 {
 
 /// Collect a complete `v: 1` `Health` snapshot off the registry lock.
 pub(crate) fn collect(home: &Path, facts: LocalFacts) -> Snapshot {
-    let meta_file = meta::load_or_default(home);
-    let owner_max = meta_file.this_mac.max_workers;
+    let v2 = super::policy::load_v2_or_default(home);
+    let owner_max = v2.this_machine.max_workers;
     let (cores, ram_gb) = probe::hardware();
     let (limit, limit_reason) = probe::seat_ceiling();
     let suggested = suggested_capacity(ram_gb, limit);

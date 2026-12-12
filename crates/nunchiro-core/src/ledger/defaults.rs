@@ -43,6 +43,8 @@ impl Default for Place {
             ask_main: true,
             default_branch: None,
             default_machine: None,
+            runs_on: None,
+            needs: vec![],
             coordinator: None,
             coordinator_gone: None,
             judge: None,

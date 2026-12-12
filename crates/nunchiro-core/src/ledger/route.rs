@@ -308,6 +308,51 @@ pub(crate) fn coordinator_line(name: &str, p: &Place, project: &Path) -> String 
 /// The one refusal of every rule a session asks to change: the invariant.
 pub(crate) const RULES_USER_ONLY: &str = "only the user changes this place's rules (Settings > Team > How this place works); an agent cannot change them";
 
+fn apply_place_machine_rule(p: &mut Place, op: &str, text: &str) -> Result<(), String> {
+    match op {
+        "default-machine" => {
+            p.default_machine = if text.is_empty() || text == "this-mac" {
+                None
+            } else {
+                Some(text.to_string())
+            };
+        }
+        "runs-on" => match text {
+            "" | "default" => {
+                p.runs_on = None;
+                p.default_machine = None;
+            }
+            "this" | "this-mac" => {
+                p.runs_on = Some("this".into());
+                p.default_machine = None;
+            }
+            "any" => {
+                p.runs_on = Some("any".into());
+                p.default_machine = None;
+            }
+            alias => {
+                p.runs_on = None;
+                p.default_machine = Some(alias.to_string());
+            }
+        },
+        "needs" => {
+            let items: Vec<String> = text
+                .split(|c: char| c == ',' || c.is_whitespace())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .collect();
+            p.needs = if items.is_empty() {
+                vec![]
+            } else {
+                crate::machines::policy::validate_needs(&items)?
+            };
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 /// One rule of `p` from the user's words, checked. `coordinator` is the session `ops` already checked for that op.
 pub(crate) fn rule(
     p: &mut Place,
@@ -324,13 +369,7 @@ pub(crate) fn rule(
         "main-ask" => p.ask_main = on_off("asking before merging into main")?,
         // Empty: none named again. That the branch exists is the caller's check (it has the project).
         "default-branch" => p.default_branch = Some(text.to_string()).filter(|t| !t.is_empty()),
-        "default-machine" => {
-            p.default_machine = if text.is_empty() || text == "this-mac" {
-                None
-            } else {
-                Some(text.to_string())
-            };
-        }
+        "default-machine" | "runs-on" | "needs" => apply_place_machine_rule(p, op, text)?,
         "small-fixes" => p.small_fixes = on_off("small fixes")?,
         "heavy" => {
             p.one_heavy = match text {

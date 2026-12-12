@@ -72,9 +72,17 @@ pub enum Reply {
         local: Option<crate::machines::meta::LocalMachine>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         health: Option<crate::machines::health::Snapshot>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fleet: Option<crate::machines::policy::Fleet>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        totals: Option<crate::machines::policy::FleetTotals>,
     },
     Health {
         health: crate::machines::health::Snapshot,
+    },
+    Links {
+        machine_id: String,
+        links: Vec<crate::machines::policy::LinkView>,
     },
     FolderProbe {
         probe: crate::machines::folder_probe::ProbeResult,

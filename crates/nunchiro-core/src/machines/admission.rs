@@ -176,11 +176,11 @@ pub(crate) fn min_some(a: Option<u32>, b: Option<u32>) -> Option<u32> {
     }
 }
 
-/// Effective cap on this destination core: `min_some(origin_cap, this_mac.max_workers)`.
-/// Fails closed if `machine-meta.v1.json` is corrupt or a symlink.
+/// Effective cap on this destination core: `min_some(origin_cap, this_machine.max_workers)`.
+/// Reads v2 policy store directly so caps > 64 are never dropped; fails closed on corrupt/symlink store.
 pub(crate) fn effective_cap(home: &Path, admit_cap: Option<u32>) -> Result<Option<u32>, String> {
-    let file = meta::load(home)?;
-    Ok(min_some(admit_cap, file.this_mac.max_workers))
+    let file = super::policy::load_v2(home)?;
+    Ok(min_some(admit_cap, file.this_machine.max_workers))
 }
 
 /// Unwrap `Request::Admit { cap, start }` on the destination core (owner/SSH-relay only, never nested).
@@ -194,13 +194,10 @@ pub(crate) fn unwrap_admit(
     if !owner {
         return Err("operation not granted".into());
     }
-    if let Some(c) = cap
-        && !(meta::MAX_WORKERS_MIN..=meta::MAX_WORKERS_MAX).contains(&c)
-    {
+    if cap == Some(0) {
         return Err(format!(
-            "max_workers must be between {} and {}",
-            meta::MAX_WORKERS_MIN,
-            meta::MAX_WORKERS_MAX
+            "max_workers must be at least {}",
+            meta::MAX_WORKERS_MIN
         ));
     }
     let valid_inner = matches!(

@@ -554,6 +554,12 @@ pub enum Request {
     },
     /// Read-only machine health snapshot (`v: 1`), allowed on every link level.
     Health,
+    /// Read-only list of directed machine links from this core, allowed on every link level.
+    Links,
+    /// Machine policy, link lifecycle, folder mapping, and session proposal operations.
+    MachinePolicy {
+        action: crate::machines::policy::Action,
+    },
     /// Read-only bounded folder discovery on the destination core by normalized origin URL.
     FolderProbe {
         repos: Vec<String>,

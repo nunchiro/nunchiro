@@ -302,6 +302,16 @@ pub enum OwnerAsk {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         link: Option<String>,
     },
+    /// A session proposes a machine policy change (`nunchiro machines propose`).
+    /// Nothing is written until the owner approves this card; the reason is shown apart.
+    MachinePolicy {
+        target: crate::machines::meta::MetaTarget,
+        patch: crate::machines::policy::PolicyPatch,
+        reason: String,
+        summary: String,
+        from: String,
+        place: PathBuf,
+    },
     /// A kind this build does not know: a newer core's, read by an older CLI or window. Never stored (the store sets
     /// such an item aside on load, `OWNER_KINDS`), never answered with a yes: it reads as "answer this on a supported
     /// Mac", so a reader keeps the rest of the snapshot instead of failing on it.
@@ -516,6 +526,9 @@ fn owner_text_more(ask: &OwnerAsk) -> String {
         OwnerAsk::Handoff { host, .. } => {
             format!("pay by hand on {host}: the bot reached a payment and pressed nothing")
         }
+        OwnerAsk::MachinePolicy { from, summary, .. } => {
+            format!("{from} proposes a machine policy change: {summary}")
+        }
         OwnerAsk::Unknown => UNKNOWN_ASK.into(),
         _ => unreachable!("owner_text says the other kinds"),
     }
@@ -552,6 +565,7 @@ pub(super) const OWNER_KINDS: &[&str] = &[
     "step",
     "lease",
     "handoff",
+    "machine_policy",
     // "budget": retired (Q6). Pending budget cards are retired on load and reported once in the Digest.
 ];
 
@@ -662,12 +676,20 @@ fn same_install_ask(a: &OwnerAsk, b: &OwnerAsk) -> bool {
     )
 }
 
-/// One Step, Lease or pay card per browser space: a newer one replaces it.
+/// One Step, Lease, pay, or machine-policy card per subject: a newer one replaces it.
 fn same_step_ask(a: &OwnerAsk, b: &OwnerAsk) -> bool {
     match (a, b) {
         (OwnerAsk::Step { space, .. }, OwnerAsk::Step { space: s, .. })
         | (OwnerAsk::Lease { space, .. }, OwnerAsk::Lease { space: s, .. })
         | (OwnerAsk::Handoff { space, .. }, OwnerAsk::Handoff { space: s, .. }) => space == s,
+        (
+            OwnerAsk::MachinePolicy { target, place, .. },
+            OwnerAsk::MachinePolicy {
+                target: t,
+                place: p,
+                ..
+            },
+        ) => target == t && place == p,
         _ => false,
     }
 }

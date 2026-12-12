@@ -726,6 +726,7 @@ impl Sessions {
             no_history,
             account_tab,
             permission_mode: None, // CHAT-PERMCHIP
+            canonical_mode: None,
             starting: false,
             start_held: false,
             at_box: false,
@@ -747,14 +748,7 @@ impl Sessions {
             }),
             // Look 1117 v10 N10-S2-3: the room still names the seat by these ids.
             // shortcut: the newest 64 only, so a seat resumed hundreds of times does not grow its row; more if a room outlives that.
-            resumed_from: prior_ids
-                .iter()
-                .flat_map(|id| {
-                    std::iter::once(id.clone())
-                        .chain(self.entries[id].meta.resumed_from.iter().cloned())
-                })
-                .take(64)
-                .collect(),
+            resumed_from: collect_prior_resumed(&self.entries, &prior_ids),
             // `start_granted` clears it: an agent's resume of another run's conversation inherits no close rights.
             owned_from: prior_ids
                 .iter()
@@ -1541,4 +1535,14 @@ pub(super) fn run_sandbox(
     spec.home_writable
         .push(artifacts.map_or_else(|| folders.join(id), Path::to_path_buf));
     spec
+}
+
+fn collect_prior_resumed(entries: &BTreeMap<String, Entry>, prior_ids: &[String]) -> Vec<String> {
+    prior_ids
+        .iter()
+        .flat_map(|id| {
+            std::iter::once(id.clone()).chain(entries[id].meta.resumed_from.iter().cloned())
+        })
+        .take(64)
+        .collect()
 }

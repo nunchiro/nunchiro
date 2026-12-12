@@ -747,7 +747,7 @@ impl Sessions {
                         crate::grants::check_answer(
                             &decision,
                             answer,
-                            access == crate::machines::MachineAccess::FullAccess
+                            eff_access == crate::machines::MachineAccess::FullAccess
                                 && self.settings.agent_answers_exact(&caller.project),
                         )
                         .map(|()| s.id.as_str())
@@ -776,7 +776,7 @@ impl Sessions {
                 // meaning, still sent under its old name: an older peer core reads only that. The local caller's exact
                 // folder only, as above. A caller that read outside content carries no yes (an answer, keys) to any
                 // peer, an older one included.
-                permission_answers: access == crate::machines::MachineAccess::FullAccess
+                permission_answers: eff_access == crate::machines::MachineAccess::FullAccess
                     && self.settings.agent_answers_exact(&caller.project)
                     && after_reading.is_none(),
                 after_reading,
@@ -814,11 +814,13 @@ impl Sessions {
         caller: &crate::grants::Caller,
         f: impl FnOnce(&mut Self) -> Result<T, String>,
     ) -> Result<T, String> {
+        // A permission answer is a Full access right: never while this Mac's own Allow Full access is off.
         let enabled = self
             .remote
             .callers
             .get(&caller.id)
-            .is_some_and(|c| c.permission_answers);
+            .is_some_and(|c| c.permission_answers)
+            && super::settings::allow_full_access(&self.settings, &self.home);
         // v1a-23: keeps the V1A-04 rule for this caller id. Ticket 32: a start decides by the request's own `remote`
         // flag instead (`launch_as`, `start_granted`), so a local token call of that id is never started as remote.
         self.grants.remote.insert(caller.id.clone());
@@ -853,3 +855,7 @@ impl Sessions {
         self.remote_policy(caller, |s| s.handle_agent(caller, request))
     }
 }
+
+#[cfg(test)]
+#[path = "remote_policy_tests.rs"]
+mod remote_policy_tests;

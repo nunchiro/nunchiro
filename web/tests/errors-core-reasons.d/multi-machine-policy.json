@@ -1,6 +1,5 @@
 {
   "invalid access level \"{}\"; use read-only, manual, accept-edits, auto, or full-access": "cli: parsed from CLI --access flags; no current window page sends raw link access strings",
-  "Allow Full access is off; turn it on in Permissions & Approvals": "cli: returned by machines link --access full-access when the Allow Full access unlock is off; no current window page sends MachinePolicy link writes",
   "invalid placement \"{}\"; use prefer, normal, avoid, or off": "cli: parsed from CLI --placement flags; no current window page sends raw placement strings",
   "invalid pacing \"{}\"; use auto or off": "cli: parsed from CLI --pacing flags; no current window page sends raw pacing strings",
   "heavy jobs must be between {} and {}": "cli: validated on MachinePolicy policy writes; no current window page edits machine-meta.v2 heavy_jobs",

@@ -52,6 +52,7 @@ function NameRow({ core, t, lead, onSaved }: { core: CoreClient; t: PageContext[
 
 function AssistantsPage({ core, t, reveal, closeSettings }: Pick<PageContext, 'core' | 't' | 'reveal' | 'closeSettings'>) {
   const [mode, setMode, error, , modeRead] = useCoreFeature<string>('home.chief_mode', 'ask');
+  const [allowFull] = useCoreFeature<boolean>('permissions.allow_full_access', true);
   // Off (`home.connectors_off`): the seat starts with no MCP server, so the claude.ai connectors never load.
   const [off, setOff, offError] = useCoreFeature<boolean>('home.connectors_off', false);
   const [team, setTeam] = useState<Team | null>(null);
@@ -116,6 +117,12 @@ function AssistantsPage({ core, t, reveal, closeSettings }: Pick<PageContext, 'c
           desc={
             <>
               {t('assistants.modeDesc')} {t('assistants.applies')}
+              {!allowFull && (
+                <span className="warn" role="note">
+                  {' '}
+                  {t('mode.skipLocked')}
+                </span>
+              )}
               {value === 'full-access-shell' && (
                 <span className="warn" role="note">
                   {' '}
@@ -127,7 +134,15 @@ function AssistantsPage({ core, t, reveal, closeSettings }: Pick<PageContext, 'c
           }
           control={
             <fieldset disabled={!claude} style={{ border: 0, margin: 0, padding: 0 }}>
-              <Seg name="home-chief-mode" setting="homeChief" label={t('assistants.mode')} value={value} options={options} onChange={(v) => void setMode(v === 'ask' ? null : v)} />
+              <Seg
+                name="home-chief-mode"
+                setting="homeChief"
+                label={t('assistants.mode')}
+                value={value}
+                options={options}
+                disabledOptions={!allowFull ? new Set<Mode>(['full-access', 'full-access-shell']) : undefined}
+                onChange={(v) => void setMode(v === 'ask' ? null : v)}
+              />
             </fieldset>
           }
         />

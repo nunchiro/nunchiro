@@ -1,7 +1,7 @@
 //! K3 step 5: every spelling of an argument that turns an agent's permission prompts off. Below full access the core
 //! strips these from the arguments it builds (`strip_bypass`) and `clamp` refuses a start whose caller passed one.
 use crate::agent_permission::{ALLOW_SKIP, CODEX_BYPASS, START_IN_SKIP};
-use crate::api::PermissionChoice;
+use crate::api::{AgentKind, CanonicalMode, PermissionChoice};
 
 /// The bypass flags by name. `--yolo` is Codex's alias of its bypass; `--full-auto` lifts its approvals for the whole
 /// workspace. Any other `--dangerously…` flag counts too (`hit_at`).
@@ -37,12 +37,15 @@ fn given(args: &[String]) -> Vec<String> {
 
 /// A flag whose value can turn prompts off: its long name, its short one, and the test of the value.
 type Valued = (&'static str, Option<&'static str>, fn(&str) -> bool);
-const VALUED: [Valued; 4] = [
+const VALUED: [Valued; 5] = [
     // `dontAsk` runs without a prompt too: whatever it does not deny it never asks about.
     ("--permission-mode", None, |v| {
         ["bypassPermissions", "dontAsk", "dont-ask"]
             .iter()
             .any(|m| v.eq_ignore_ascii_case(m))
+    }),
+    ("--mode", None, |v| {
+        crate::caps::canonical::from_native(AgentKind::Acp, v) == Some(CanonicalMode::FullAccess)
     }),
     ("--ask-for-approval", Some("-a"), |v| {
         v.eq_ignore_ascii_case("never")

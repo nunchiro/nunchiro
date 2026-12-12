@@ -321,21 +321,21 @@ test('accounts_page: Permission sets what the next new session starts with; a ru
   await openRow(app, 'Claude');
   const claudeSelect = app.getByRole('combobox', { name: 'Permission · Claude' });
   await expect(claudeSelect).toHaveValue('full-access');
-  await expect(claudeSelect.locator('option')).toHaveText(["Agent's own setting", 'Ask every time', 'Accept edits', 'Auto', 'Bypass permissions']);
+  await expect(claudeSelect.locator('option')).toHaveText(["Agent's own setting", 'Manual', 'Accept edits', 'Auto', 'Full access']);
   await openRow(app, 'Codex');
-  await expect(app.getByRole('combobox', { name: 'Permission · Codex' }).locator('option')).toHaveText(["Agent's own setting", 'Ask every time', 'Auto', 'Bypass permissions']);
+  await expect(app.getByRole('combobox', { name: 'Permission · Codex' }).locator('option')).toHaveText(["Agent's own setting", 'Manual', 'Auto', 'Full access']);
   await closeSettings(app);
 
   await start();
   await expect.poll(argv).toHaveLength(1);
   expect(argv()[0]).toContain('--dangerously-skip-permissions');
-  await setPermission('Ask every time');
+  await setPermission('Manual');
   await start();
   await expect.poll(argv).toHaveLength(2);
   expect(argv()[1]).toContain('--permission-mode manual');
   expect(argv()[0]).toContain('--dangerously-skip-permissions'); // the running session was not restarted
   expect((core.cli('snapshot', '--json').sessions as { state: string }[]).filter((s) => s.state === 'running')).toHaveLength(2);
-  await setPermission('Bypass permissions');
+  await setPermission('Full access');
   await start();
   await expect.poll(argv).toHaveLength(3);
   expect(argv()[2]).toContain('--dangerously-skip-permissions');

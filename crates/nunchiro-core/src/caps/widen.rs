@@ -170,7 +170,12 @@ fn widens_at(
                 codex_override_widens(kv, permission)
             })
         }
-        AgentKind::Acp | AgentKind::Shell => None,
+        AgentKind::Acp => valued("--mode", None, &|mode| {
+            let choice = super::canonical::from_native(AgentKind::Acp, mode)
+                .map_or(PermissionChoice::FullAccess, super::canonical::to_choice);
+            above(choice)
+        }),
+        AgentKind::Shell => None,
     }
 }
 

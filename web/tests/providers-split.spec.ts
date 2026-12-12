@@ -75,7 +75,7 @@ test('providers_split_core_invariants: T-10 assertions at 1440x900 with 4 agents
   await expect(codexPerm).toBeVisible();
   await codexPerm.selectOption('ask');
   await expect(codexPerm).toHaveValue('ask');
-  await expect(app.locator('[data-row="newDefaultPermissions"] .psplit-perm-summary')).toContainText(/Codex:\s*Ask every time/);
+  await expect(app.locator('[data-row="newDefaultPermissions"] .psplit-perm-summary')).toContainText(/Codex:\s*Manual/);
 
   await defaultAgentSelect.selectOption('claude');
   await expect(app.locator('[data-row="newDefaultModel"]')).toBeVisible();

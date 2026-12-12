@@ -13,7 +13,7 @@ test('paired_machines_section_lists_access_and_opens_the_row', async ({ app }) =
   const section = app.locator('.settings');
   await expect(section).toContainText('Folder trust questions and new-command approvals stay yours on every machine, at every level.');
   await expect(section.locator('[data-paired="macbook"] .machine-access')).toHaveText('Auto');
-  await expect(section.locator('[data-paired="studio"] .machine-access')).toHaveText('Approval required');
+  await expect(section.locator('[data-paired="studio"] .machine-access')).toHaveText('Manual');
   await section.getByRole('button', { name: 'Open studio', exact: true }).click();
   await expect(app.locator('.machines-page')).toBeVisible();
   await expect(card(app, 'studio').locator('.machine-row')).toBeFocused();

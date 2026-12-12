@@ -1,0 +1,7 @@
+{
+  "acp_agent is only valid for ACP agents": "guard: AgentPermissionSet rejects acp_agent when agent is Claude or Codex; the window only sends acp_agent for ACP rows",
+  "invalid ACP agent name \"{}\"": "guard: AgentPermissionSet validates ACP agent names against approval::valid_name; the window only sends approved registry names",
+  "{}: expected a JSON object": "guard: QuitSettings validates features[\"agents.permission\"] is a JSON object; the window writes via AgentPermissionSet",
+  "{}: invalid agent key \"{}\"": "guard: QuitSettings validates features[\"agents.permission\"] keys (claude, codex, acp, acp:<name>); the window writes via AgentPermissionSet",
+  "{}.{}: invalid permission choice": "guard: QuitSettings validates features[\"agents.permission\"] choice enum values; the window only sends valid PermissionChoice values"
+}

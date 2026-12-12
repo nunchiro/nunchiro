@@ -129,8 +129,8 @@ export const en = {
   'lead.auto.off': 'Off',
   'lead.auto.note': 'The core nudges a stalled seat once, asks you when it stays stalled, and tells the lead what waits.',
   // Ticket 1099 (mockup docs/design/cohesion-1099): English only until ticket 1035's pass.
-  'lead.seats.askShort': 'Ask first',
-  'lead.seats.editsShort': 'Edit files',
+  'lead.seats.askShort': 'Manual',
+  'lead.seats.editsShort': 'Accept edits',
   'lead.seats.autoShort': 'Auto',
   'lead.place.title': 'How this place works',
   'lead.place.project': 'Project',
@@ -138,7 +138,7 @@ export const en = {
   // The approved mockup's sentences (cohesion-1099 panel 1).
   'lead.place.seatsAsk': 'Seats ask you before each edit and command.',
   'lead.place.seatsEdits': 'Seats edit files without asking. Commands still ask you.',
-  'lead.place.seatsAuto': 'Seats run in auto mode, never full access. Outward actions still ask you.',
+  'lead.place.seatsAuto': 'Seats run in Auto mode, never Full access. Outward actions still ask you.',
   'lead.place.autoNote': 'A stalled seat gets one nudge; if it stays stalled, you get asked.',
   'lead.mergeAsk.group': 'Task work: ask me',
   'lead.mergeAsk.note': "Into the coordinator's working branch. Off: reviewed work merges without a card.",

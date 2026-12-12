@@ -1,0 +1,3 @@
+- Unified permission mode names across Claude, Codex, and ACP agents into five standard levels (Manual, Accept edits, Plan, Auto, and Full access) mapped from a single core definition.
+- Added startup permission mode storage and launch handling for ACP agents alongside Claude and Codex.
+- Enforced the synced `Allow Full access` core setting across session starts, startup defaults, Home chief modes, and linked machines while preserving existing machine link levels when turned off.

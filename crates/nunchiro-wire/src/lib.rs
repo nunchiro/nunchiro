@@ -12,8 +12,8 @@ pub mod worktree;
 
 pub use envelope::{UnknownVariant, WireEnvelope, WireResponse};
 pub use nunchiro_vocab::{
-    self, AgentKind, BlockedReason, HolderStatus, Lifetime, PermissionChoice, RemoveStep,
-    SessionState, SkipPermissions,
+    self, AgentKind, BlockedReason, CanonicalMode, HolderStatus, Lifetime, PermissionChoice,
+    RemoveStep, SessionState, SkipPermissions,
 };
 pub use refusal::RefusalCode;
 pub use session::{

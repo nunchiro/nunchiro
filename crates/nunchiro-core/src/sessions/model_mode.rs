@@ -413,6 +413,10 @@ impl Sessions {
         if meta.kind != AgentKind::Claude {
             return Err("only Claude sessions have a live permission-mode cycle".into());
         }
+        // Synced core Allow Full access master lock refuses Full access before any key or composer check.
+        if mode == BYPASS && !super::settings::allow_full_access(&self.settings, &self.home) {
+            return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
+        }
         // ORCH-2 K3 step 5: a session the core or another session started stays under its place's ceiling, a
         // read-only one (its launch or its seat) under `Ask`, and a child under its parent's mode.
         let ledger = crate::ledger::Ledger::open(&self.home);
@@ -460,7 +464,11 @@ impl Sessions {
         }
         if mode == BYPASS {
             let asks = self.claude_asks();
-            let what = match skip_state(self.entry(id)?, Some(&current), asks) {
+            let allow_full = super::settings::allow_full_access(&self.settings, &self.home);
+            let what = match skip_state(self.entry(id)?, Some(&current), asks, allow_full) {
+                SkipPermissions::Locked => {
+                    return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
+                }
                 SkipPermissions::Unavailable => "start a new session to use it",
                 SkipPermissions::NeedsSetting => {
                     "change the permission setting and start a new session"
@@ -582,6 +590,8 @@ impl Sessions {
         {
             self.changed();
         }
+        let (settings, home) = (&self.settings, &self.home);
+        let mut allow_full = None;
         for entry in self.entries.values_mut() {
             let reached = entry.walk.as_ref().is_some_and(|w| {
                 entry.agent_live()
@@ -599,9 +609,12 @@ impl Sessions {
                 let seen = (!entry.observer.behind)
                     .then(|| permission_mode(&entry.observer.screen.text(), entry.meta.kind))
                     .flatten();
-                let over = !entry.agent_live()
-                    || entry.skip_chosen
-                    || seen.as_deref().is_some_and(|m| m != BYPASS);
+                // An earlier pick of Skip permissions counts only while Allow Full access is on.
+                let skip_ok = entry.skip_chosen
+                    && *allow_full
+                        .get_or_insert_with(|| super::settings::allow_full_access(settings, home));
+                let over =
+                    !entry.agent_live() || skip_ok || seen.as_deref().is_some_and(|m| m != BYPASS);
                 if over {
                     entry.skip_hold = None;
                 } else if let Some(hold) = entry.skip_hold.as_mut() {
@@ -624,14 +637,16 @@ impl Sessions {
     /// by the walk it ends; the hold stays until the footer has left Skip permissions). If even that press fails, the
     /// reason says where the session is left.
     fn end_walk(&mut self, id: &str, seen: Option<String>, error: String) {
+        let allow_full = super::settings::allow_full_access(&self.settings, &self.home);
         let Some(entry) = self.entries.get_mut(id) else {
             return;
         };
         let walk = entry.walk.take().unwrap();
-        let in_skip = seen.as_deref() == Some(BYPASS) && !entry.skip_chosen;
+        // An earlier pick of Skip permissions counts only while Allow Full access is on.
+        let skip_ok = entry.skip_chosen && allow_full;
+        let in_skip = seen.as_deref() == Some(BYPASS) && !skip_ok;
         // Last read in Skip permissions and now unreadable: it may still be there. Hold either way.
-        let maybe_in_skip =
-            in_skip || (seen.is_none() && walk.before == BYPASS && !entry.skip_chosen);
+        let maybe_in_skip = in_skip || (seen.is_none() && walk.before == BYPASS && !skip_ok);
         if maybe_in_skip {
             entry.skip_hold = Some(SkipHold {
                 unreadable_since: None,
@@ -813,12 +828,19 @@ fn finish_walk(entry: &mut Entry) {
 }
 /// CHAT-MODELIST: Claude puts `bypass permissions` into its Shift+Tab cycle only for a session launched with
 /// `--allow-dangerously-skip-permissions` (or in it already, `--dangerously-skip-permissions`). `current` is the footer.
-pub(super) fn skip_state(entry: &Entry, current: Option<&str>, asks: bool) -> SkipPermissions {
+pub(super) fn skip_state(
+    entry: &Entry,
+    current: Option<&str>,
+    asks: bool,
+    allow_full_access: bool,
+) -> SkipPermissions {
     // A resumed or restored session has no launch args (`None`): its cycle may hold Skip permissions, so it is offered
     // and the walk finds out from the footer, one key at a time (it stops with a reason when the cycle has none).
     let lists = |args: &[String]| args.iter().any(|a| a == ALLOW_SKIP || a == START_IN_SKIP);
     let launched = entry.args.as_deref().is_none_or(lists) || lists(&entry.permission);
-    if current == Some(BYPASS) {
+    if !allow_full_access {
+        SkipPermissions::Locked
+    } else if current == Some(BYPASS) {
         SkipPermissions::Available
     } else if entry.bypass_disabled {
         SkipPermissions::Disabled

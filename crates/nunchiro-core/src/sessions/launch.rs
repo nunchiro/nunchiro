@@ -281,6 +281,28 @@ impl Launch {
             .retain(|arg| arg != crate::api::KEEP_OPEN_ARG);
         self.keep_open |= self.start.args.len() != ko_before;
     }
+    /// Synced `Allow Full access` master unlock, honoring `settings.json` first and legacy `machine-meta.v2.json`.
+    fn allow_full_access(&self) -> bool {
+        super::settings::allow_full_access(&self.settings, &self.home)
+    }
+    /// Checks temporary Side chat launch invariants and enforces `Allow Full access` OFF against bypass and widening flags.
+    fn check_start_args(&self) -> Result<(), String> {
+        if !self.allow_full_access() {
+            if crate::caps::names_bypass(&self.start.args).is_some()
+                || crate::caps::names_bypass(&self.permission).is_some()
+                || crate::caps::names_bypass(&self.approved_args).is_some()
+            {
+                return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
+            }
+            if widens_above_auto(self.start.kind, &self.start.args) {
+                return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
+            }
+            if widens_above_auto(self.start.kind, &self.approved_args) {
+                return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
+            }
+        }
+        self.check_side_chat()
+    }
     /// A temporary Side chat starts only in its fixed read-only mode, never as a resume.
     fn check_side_chat(&self) -> Result<(), String> {
         if self.start.args.iter().any(|arg| arg == SIDE_CHAT_ARG) {
@@ -306,7 +328,7 @@ impl Launch {
         {
             return Err("read-only session cannot use writable sandbox flags".into());
         }
-        self.check_side_chat()?;
+        self.check_start_args()?;
         #[cfg(test)]
         if let Some(hook) = IN_PREPARE.take() {
             hook();
@@ -482,8 +504,8 @@ impl Launch {
                 .then_some(true)
                 .or_else(|| crate::agent_permission::claude_ultracode(config, &self.cwd));
         }
-        // Ticket 991 (B6 chip): a Codex start says its own mode below; a resumed row's earlier one is not this start's.
-        if self.start.kind == AgentKind::Codex {
+        // Ticket 991 (B6 chip): a Codex or ACP start says its own mode below; a resumed row's earlier one is not this start's.
+        if matches!(self.start.kind, AgentKind::Codex | AgentKind::Acp) {
             self.ran_mode = None;
         }
         // Ticket 1002 lane 1 (owner E1, E2): a Claude seat in the Home folder, or a start that carries the lock, runs in the
@@ -508,7 +530,7 @@ impl Launch {
         } else if self.owner || self.machine.is_some() {
             self.apply_permission(limits)?;
         }
-        self.settle_no_mcp();
+        self.settle_no_mcp(limits)?;
         self.read_codex_sandbox();
         self.ask_codex()?;
         self.prepare_checkout_keys();
@@ -527,7 +549,7 @@ impl Launch {
             ),
         }
     }
-    fn prepare_claude_home_lock(&mut self) -> Result<(), String> {
+    pub(super) fn prepare_claude_home_lock(&mut self) -> Result<(), String> {
         let side = self.start.args.iter().any(|a| a == SIDE_CHAT_ARG);
         let approved = match &self.command {
             Some(command) if self.owner && !side => command.args().to_vec(),
@@ -552,6 +574,14 @@ impl Launch {
             true => crate::home_lock::Mode::Ask, // its plan mode stays
             false => crate::home_lock::effective(crate::home_lock::mode(stored), self.owner),
         };
+        if !self.allow_full_access()
+            && matches!(
+                mode,
+                crate::home_lock::Mode::Full | crate::home_lock::Mode::FullShell
+            )
+        {
+            return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
+        }
         let args = crate::home_lock::args(mode, &servers, off);
         self.permission = if side { args[2..].to_vec() } else { args };
         self.home_mode = Some(mode);
@@ -592,6 +622,9 @@ impl Launch {
             }
             self.permission = crate::agent_permission::home_codex_args();
             self.ran_mode = Some("ask".into());
+        }
+        if self.start.kind == AgentKind::Acp && (self.owner || self.machine.is_some()) {
+            self.apply_acp_permission()?;
         }
         let acp_agent = (self.start.kind == AgentKind::Acp)
             .then(|| self.start.args.first().map(String::as_str))
@@ -664,13 +697,47 @@ impl Launch {
             self.worktree_keys = crate::ledger::open_worktree_keys(&all);
         }
     }
+    /// Applies stored `agents.permission` startup mode for an ACP session, respecting `read_only`,
+    /// Home lock (`<= AcceptEdits`), machine link caps, and the `Allow Full access` lock.
+    pub(super) fn apply_acp_permission(&mut self) -> Result<(), String> {
+        let Some(acp_agent) = self.start.args.first().map(String::as_str) else {
+            return Ok(());
+        };
+        let stored = self
+            .settings
+            .features
+            .get(crate::agent_permission::FEATURE_KEY);
+        let mut choice = crate::agent_permission::stored_acp_choice(stored, acp_agent);
+        if self.read_only {
+            choice = PermissionChoice::Own;
+        } else if self.home_lock {
+            let cap = crate::machines::MachineAccess::AutoAcceptEdits;
+            if choice != PermissionChoice::Own {
+                choice = crate::agent_permission::capped_choice(cap, choice);
+            }
+        } else if let Some(access) = self.capped()
+            && choice != PermissionChoice::Own
+        {
+            choice = crate::agent_permission::capped_choice(access, choice);
+        }
+        if choice == PermissionChoice::FullAccess && !self.allow_full_access() {
+            return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
+        }
+        let supports_skip = acp_agent == "antigravity";
+        self.permission = crate::agent_permission::acp_launch_args(choice, &[], supports_skip);
+        self.ran_mode = crate::agent_permission::acp_mode_name(choice).map(String::from);
+        Ok(())
+    }
     /// The permission of an owner's start (ticket 362), or of a start another Mac's owner sent (`machine_start`): the
     /// stored choice at Full access, else capped by the machine's access (`agent_permission::capped_args`). Approved
     /// command arguments go to the owner's starts only (the relay is that Mac's owner); a forwarded agent never gets them.
     fn apply_permission(
         &mut self,
-        limits: crate::agent_permission::ClaudeLimits,
+        mut limits: crate::agent_permission::ClaudeLimits,
     ) -> Result<(), String> {
+        if self.start.kind == AgentKind::Acp {
+            return self.apply_acp_permission();
+        }
         let Some(agent) = crate::agent_permission::agent_key(self.start.kind) else {
             return Ok(());
         };
@@ -692,6 +759,14 @@ impl Launch {
         {
             self.approved_args = command.args().to_vec();
         }
+        let allow_full = self.allow_full_access();
+        if !allow_full
+            && (crate::caps::names_bypass(&self.approved_args).is_some()
+                || widens_above_auto(self.start.kind, &self.approved_args))
+        {
+            return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
+        }
+        let explicit = crate::agent_permission::has_stored_choice(stored, agent);
         let mut choice = crate::agent_permission::stored_choice(stored, agent);
         // A Codex Home seat runs at Accept edits or lower: a stored Full access, Auto or Codex's own setting comes
         // down to it; Ask stays Ask.
@@ -718,6 +793,26 @@ impl Launch {
             .map(String::from);
             return Ok(());
         }
+        if !allow_full && !side {
+            let resuming_bypass = self.start.kind == AgentKind::Claude
+                && self.ran_mode.as_deref() == Some("bypass permissions");
+            if resuming_bypass {
+                return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
+            }
+            if choice == PermissionChoice::FullAccess {
+                if explicit {
+                    return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
+                }
+                // Absent stored choice defaults to Full access when unlocked; step down cleanly to Auto when locked.
+                choice = PermissionChoice::Auto;
+            } else if choice == PermissionChoice::Own {
+                // Own passes no flag, so the agent's own config decides; `resolve_own` reads `Ask` on any doubt (a
+                // profile, `dontAsk`, an unreadable layer), which fails open here. Explicit Auto flags instead.
+                choice = PermissionChoice::Auto;
+            }
+            // Keep `--allow-dangerously-skip-permissions` out of Claude's cycle while Allow Full access is off.
+            limits.bypass_disabled = true;
+        }
         let resumed = self
             .ran_mode
             .as_deref()
@@ -739,14 +834,24 @@ impl Launch {
         }
         Ok(())
     }
-    /// The machine's access when it is below Full access: then the cap applies.
+    /// The machine's access when it is below Full access (or clamped from Full access to Auto while locked): then the cap applies.
     fn capped(&self) -> Option<crate::machines::MachineAccess> {
-        self.machine
-            .filter(|a| *a != crate::machines::MachineAccess::FullAccess)
+        self.machine.and_then(|a| {
+            let eff =
+                if a == crate::machines::MachineAccess::FullAccess && !self.allow_full_access() {
+                    crate::machines::MachineAccess::Auto
+                } else {
+                    a
+                };
+            (eff != crate::machines::MachineAccess::FullAccess).then_some(eff)
+        })
     }
     /// A side chat outside Home and every launch that asked start with no MCP server of the owner's (review findings
     /// #88, #160). A Home seat's lock decides its own: the deny list and its hook (owner decision E1).
-    fn settle_no_mcp(&mut self) {
+    fn settle_no_mcp(
+        &mut self,
+        limits: crate::agent_permission::ClaudeLimits,
+    ) -> Result<(), String> {
         let side = self.start.args.iter().any(|a| a == SIDE_CHAT_ARG);
         let asked_mode = self.no_mcp;
         self.no_mcp = (self.no_mcp || side) && !self.home_lock;
@@ -793,6 +898,78 @@ impl Launch {
                 self.ran_mode = Some(shown.into());
             }
         }
+        self.apply_locked_fallback(limits)
+    }
+    /// Fable R3-M1 / Carbon R3-M1: while Allow Full access is off, every non-owner/non-machine Claude or Codex start
+    /// that states no permission (session caller, owner CLI with no machine, schedule, policy, lead seat) refuses
+    /// resuming `bypass permissions` and states explicit Ask (or read-only Ask when `self.read_only`) so the agent's
+    /// own config cannot decide.
+    fn apply_locked_fallback(
+        &mut self,
+        limits: crate::agent_permission::ClaudeLimits,
+    ) -> Result<(), String> {
+        if self.home_lock || self.owner || self.machine.is_some() || self.allow_full_access() {
+            return Ok(());
+        }
+        if self.start.args.iter().any(|a| a == SIDE_CHAT_ARG)
+            || !matches!(self.start.kind, AgentKind::Claude | AgentKind::Codex)
+        {
+            return Ok(());
+        }
+        if self.start.kind == AgentKind::Claude
+            && self.ran_mode.as_deref() == Some("bypass permissions")
+        {
+            return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
+        }
+        self.bypass_disabled = true;
+        let stated = [
+            &self.permission[..],
+            &self.approved_args[..],
+            &self.start.args[..],
+        ]
+        .concat();
+        match self.start.kind {
+            AgentKind::Codex => {
+                let mode = if self.read_only {
+                    if crate::agent_permission::internal_codex_mode(&stated).is_empty() {
+                        vec![]
+                    } else {
+                        vec![
+                            "-a".into(),
+                            "on-request".into(),
+                            "-s".into(),
+                            "read-only".into(),
+                            "-c".into(),
+                            "approvals_reviewer=user".into(),
+                        ]
+                    }
+                } else {
+                    crate::agent_permission::internal_codex_mode(&stated)
+                };
+                if !mode.is_empty() {
+                    self.ran_mode = Some("ask".into());
+                    self.permission.extend(mode);
+                }
+            }
+            AgentKind::Claude => {
+                let mode = crate::agent_permission::launch_args(
+                    AgentKind::Claude,
+                    crate::api::PermissionChoice::Ask,
+                    &stated,
+                    false,
+                    crate::agent_permission::ClaudeLimits {
+                        bypass_disabled: true,
+                        ..limits
+                    },
+                );
+                if !mode.is_empty() {
+                    self.ran_mode = Some("manual".into());
+                    self.permission.extend(mode);
+                }
+            }
+            _ => {}
+        }
+        Ok(())
     }
     /// Ticket 1150 round 2: a Codex start asks its Codex whether it runs the outward hook (`CodexAsk::runs_hook`: a
     /// program run for up to seconds), here, off the registry lock, as the command `spawn` will start it as. A no, or
@@ -1170,4 +1347,34 @@ fn home_deny_servers(home: &Path, connectors_off: bool) -> Vec<String> {
         .chain(sealed)
         .collect();
     crate::home_lock::deny_servers(user, crate::extensions::claude_connectors(&user_home))
+}
+
+/// True when `args` carry permission-widening flags above `Auto` (matching `machines::admission::mode_from_start`),
+/// while still permitting explicit read-only Codex `--sandbox read-only` / `-s read-only` flags.
+pub(super) fn widens_above_auto(kind: AgentKind, args: &[String]) -> bool {
+    if args.is_empty() {
+        return false;
+    }
+    if kind == AgentKind::Codex && crate::caps::codex_sandbox_stays_read_only(args) {
+        let mut stripped = Vec::with_capacity(args.len());
+        let mut i = 0;
+        while i < args.len() {
+            let low = args[i].trim().to_ascii_lowercase();
+            let next_ro = args
+                .get(i + 1)
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case("read-only"));
+            if (low == "--sandbox" || low == "-s") && next_ro {
+                i += 2;
+                continue;
+            }
+            if low == "--sandbox=read-only" || low == "-s=read-only" || low == "-sread-only" {
+                i += 1;
+                continue;
+            }
+            stripped.push(args[i].clone());
+            i += 1;
+        }
+        return crate::caps::names_widening(kind, PermissionChoice::Auto, &stripped).is_some();
+    }
+    crate::caps::names_widening(kind, PermissionChoice::Auto, args).is_some()
 }

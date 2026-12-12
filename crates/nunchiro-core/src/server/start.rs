@@ -90,7 +90,8 @@ fn run_local_start<'a>(
         flags.anyway,
     )?;
     if let Some(access) = flags.machine {
-        crate::machines::admission::check_access_ceiling(access, true, &session)?;
+        let allow_full = crate::machines::policy::allow_full_access_unlocked(home);
+        crate::machines::admission::check_access_ceiling(access, allow_full, &session)?;
     }
     let mut claim = crate::machines::admission::ReceiptClaim::empty();
     if let Some(ref r) = receipt {

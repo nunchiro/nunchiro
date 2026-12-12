@@ -101,6 +101,7 @@ fn chat_release_100mb_poll_and_memory_budget() {
         strict_mcp: false,
         home_mode: None,
         permission_mode: None,
+        canonical_mode: None,
         starting: false,
         start_held: false,
         at_box: false,

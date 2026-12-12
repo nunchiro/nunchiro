@@ -97,23 +97,56 @@ impl From<MachineAccess> for LinkAccess {
     }
 }
 
-/// Interim core helper for the synced `Allow Full access` unlock: defaults to `true` until the
-/// stored master setting is wired in a later wave, and honors an explicit `fleet.allow_full_access`
-/// boolean in `machines.meta.json` when present.
+/// Legacy fallback for `Allow Full access` from `machine-meta.v2.json` `fleet.allow_full_access`.
+/// Absent or `null` defaults to `true`; explicit `false`, malformed non-boolean, or unreadable store fails closed (`false`).
+pub fn legacy_allow_full_access(home: &Path) -> bool {
+    let Ok(file) = load_v2(home) else {
+        return false;
+    };
+    match file.fleet.extra.get("allow_full_access") {
+        None | Some(serde_json::Value::Null) => true,
+        Some(serde_json::Value::Bool(b)) => *b,
+        Some(_) => false,
+    }
+}
+
+/// Reads the synced `Allow Full access` master unlock:
+/// 1. Primary source: `settings.json` `features["permissions.allow_full_access"]` (fail-closed `false` on unreadable,
+///    oversized, malformed JSON, non-object `features`, or non-boolean value).
+/// 2. Legacy fallback: `machine-meta.v2.json` `fleet.allow_full_access` (fail-closed on unreadable store or non-boolean).
+/// 3. Absent/null defaults to `true` (preserving existing Desktop users on update).
 pub fn allow_full_access_unlocked(home: &Path) -> bool {
-    load_v2_or_default(home)
-        .fleet
-        .extra
-        .get("allow_full_access")
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(true)
+    let path = home.join("settings.json");
+    match crate::store::read_settings(&path) {
+        Ok(bytes) => {
+            let Ok(doc) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+                return false;
+            };
+            let Some(obj) = doc.as_object() else {
+                return false;
+            };
+            if let Some(features) = obj.get("features") {
+                if !features.is_null() && !features.is_object() {
+                    return false;
+                }
+                if let Some(val) = features.get(crate::caps::ALLOW_FULL_ACCESS_KEY)
+                    && !val.is_null()
+                {
+                    return matches!(val, serde_json::Value::Bool(true));
+                }
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return false,
+    }
+    legacy_allow_full_access(home)
 }
 
 pub fn check_allow_full_access(home: &Path) -> Result<(), String> {
     if allow_full_access_unlocked(home) {
         Ok(())
     } else {
-        Err("Allow Full access is off; turn it on in Permissions & Approvals".into())
+        Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into())
     }
 }
 

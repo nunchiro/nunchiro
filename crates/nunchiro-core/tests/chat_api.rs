@@ -77,6 +77,7 @@ mod no_transcript {
             strict_mcp: false,
             home_mode: None,
             permission_mode: None,
+            canonical_mode: None,
             starting: false,
             start_held: false,
             at_box: false,

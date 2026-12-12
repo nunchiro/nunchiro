@@ -131,8 +131,20 @@
   flex: none;
   display: inline-flex;
 }
+.perm-menu .nm-col {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
 .perm-menu .nm {
   flex: 1;
+}
+.perm-menu .sub {
+  color: var(--muted);
+  font-size: var(--fs-11);
+  font-weight: 400;
+  max-width: 240px;
 }
 .perm-menu .d {
   color: var(--muted);

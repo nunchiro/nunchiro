@@ -146,10 +146,10 @@ test('default_permissions_shows_what_a_new_session_gets_and_changes_the_next_lau
   await openAgents(app);
   // Nothing stored: the core launches with full access, and the row says so.
   await expect(permission(app, 'Claude')).toHaveValue('full-access');
-  expect(await shownChoice(permission(app, 'Claude'))).toBe('Bypass permissions');
+  expect(await shownChoice(permission(app, 'Claude'))).toBe('Full access');
   await openRow(app, 'Codex'); // one card open at a time
   await expect(permission(app, 'Codex')).toHaveValue('full-access');
-  expect(await shownChoice(permission(app, 'Codex'))).toBe('Bypass permissions');
+  expect(await shownChoice(permission(app, 'Codex'))).toBe('Full access');
   await startClaude(app, demo);
   expect(await launchArgs(core, seen)).toContain('--dangerously-skip-permissions');
 

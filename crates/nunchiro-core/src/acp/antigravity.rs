@@ -257,6 +257,38 @@ fn applies(home: &Path, entry: &Entry, command: &Path) -> bool {
             .is_some_and(|c| runtime::is_in_runtime(home, c))
 }
 
+/// True only when `entry` / `resolved` is Antigravity 1.5+ (`agy acp` CLI or managed `Layout::Current`),
+/// which supports `--dangerously-skip-permissions`. Legacy Antigravity 1.4.1 (`Layout::Legacy`) and all
+/// other ACP server binaries reject that flag at spawn.
+pub(super) fn supports_skip_permissions(
+    home: &Path,
+    entry: &Entry,
+    resolved: Option<&Path>,
+) -> bool {
+    let cmd = resolved.unwrap_or_else(|| Path::new(&entry.command));
+    if !applies(home, entry, cmd) {
+        return false;
+    }
+    !matches!(runtime::layout(cmd), Some(Layout::Legacy { .. }))
+}
+
+/// Filters `extra` startup permission args so `--dangerously-skip-permissions` only passes to Antigravity 1.5+.
+pub(super) fn filter_permission_args(
+    home: &Path,
+    entry: &Entry,
+    resolved: Option<&Path>,
+    extra: &[String],
+) -> Vec<String> {
+    if supports_skip_permissions(home, entry, resolved) {
+        return extra.to_vec();
+    }
+    extra
+        .iter()
+        .filter(|a| a.as_str() != crate::agent_permission::START_IN_SKIP)
+        .cloned()
+        .collect()
+}
+
 /// Safe shell variables for a live managed Antigravity session, skipping any name already passed via `entry.env`.
 pub(super) fn session_env(home: &Path, entry: &Entry, command: &Path) -> Vec<(String, String)> {
     if !applies(home, entry, command) || !is_runtime(command) {

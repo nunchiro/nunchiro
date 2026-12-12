@@ -75,6 +75,7 @@ i18n-key-sets.spec.ts
 # (#153, then 16 more on 11-28). A pure check over the core source and the tables (no page), 4 tests, under 1 s of test time.
 # all_keys_all_languages (above, beside cjk_punctuation) for the same reason: #121's keys reached main with no pending row.
 errors-core-reasons.spec.ts
+perm-canon-lint.spec.ts
 
 # A new kind of owner card reached main with no row in card-fidelity-rows.ts, and a card's refusal lines with no table
 # rows, while only the weekly run held these checks. Pure checks over the schema, the source and the tables (no page, 3 tests).

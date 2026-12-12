@@ -639,6 +639,8 @@ pub(crate) struct Acp {
     exited: Option<std::time::Instant>,
     /// The turn ended while a request of it was still open: done once the last one is answered.
     ended: bool,
+    /// Effective argv passed to the spawned ACP subprocess (for deriving accurate `ran_mode`).
+    spawned_args: Vec<String>,
     /// Per-seat Antigravity profile directory (removed on drop after `client` exits).
     _seat_profile: Option<antigravity::SeatProfile>,
     /// Last, so a runtime folder stays until the agent above is gone (`antigravity_runtime::sweep_unused`).
@@ -657,6 +659,7 @@ impl Acp {
         read_only: bool,
         readonly_sandbox: Option<&crate::sandbox::ReadOnlyCheckout>,
         daily_sandbox: Option<(&crate::sandbox::DailyLock, &Path)>,
+        extra_permission_args: &[String],
     ) -> Result<Self, String> {
         let entry = proof.entry();
         let user = std::env::var_os("HOME").map(PathBuf::from);
@@ -668,28 +671,16 @@ impl Acp {
                 "an ACP agent cannot run in your home folder itself; pick a project folder".into(),
             );
         }
-        let mut denied = vec![home.to_path_buf()];
-        if let Some(user) = &user {
-            denied.extend([
-                user.join(".claude"),
-                user.join(".codex"),
-                user.join(".nunchiro"),
-            ]);
-        }
-        denied.extend(
-            ["CLAUDE_CONFIG_DIR", "CODEX_HOME"]
-                .iter()
-                .filter_map(|v| std::env::var_os(v).map(PathBuf::from)),
-        );
-        let denied = denied
-            .into_iter()
-            .flat_map(|d| std::fs::canonicalize(&d).into_iter().chain([d]))
-            .collect();
+        let denied = outside::denied_paths(home, user.as_deref());
         let in_use = antigravity_runtime::in_use(Path::new(&entry.command));
         antigravity_runtime::verify_command(home, &entry.command)?;
         let mut args = entry.args.clone();
-        let mut env = client::allowed_env(&entry.env);
         let resolved = found(&entry.command);
+        let path = resolved.as_deref();
+        let extra = antigravity::filter_permission_args(home, entry, path, extra_permission_args);
+        let daily = daily_sandbox.is_some();
+        crate::agent_permission::apply_acp_spawn_args(home, &mut args, &extra, read_only, daily)?;
+        let mut env = client::allowed_env(&entry.env);
         if let Some(path) = &resolved {
             env.extend(antigravity::session_env(home, entry, path));
             env.extend(antigravity::env(home, entry, path, None)?);
@@ -738,9 +729,14 @@ impl Acp {
             prompting: false,
             exited: None,
             ended: false,
+            spawned_args: args,
             _seat_profile: confined.guard,
             _in_use: in_use,
         })
+    }
+    /// `ran_mode` for the stored (capped) mode: the spawned argv's explicit mode may lower it, never raise it.
+    pub fn effective_ran_mode(&self, stored: Option<&str>) -> Option<String> {
+        crate::agent_permission::acp_capped_ran_mode(&self.spawned_args, stored)
     }
     /// The handshake finished (a session exists): what ends the agent after this is not "no ACP answer".
     pub fn handshaken(&self) -> bool {

@@ -23,7 +23,7 @@ test('four_steps_pair_with_add_then_machine_set', async ({ app, core }) => {
   await expect(form(app)).toContainText('ssh mini');
   await press(app, 'Continue');
   await expect(step(app)).toHaveText('3. Access');
-  await expect(form(app).getByRole('radio', { name: /^Approval required · Recommended/ })).toBeChecked();
+  await expect(form(app).getByRole('radio', { name: /^Manual · Recommended/ })).toBeChecked();
   await form(app).locator('label', { hasText: 'Full access' }).click();
   await expect(form(app)).toContainText('Folder trust questions and new-command approvals stay yours');
   await press(app, 'Continue');
@@ -75,16 +75,16 @@ test('a_failed_machine_set_leaves_approval_required_and_offers_retry', async ({ 
   await host(app).fill('mini');
   await press(app, 'Continue');
   await press(app, 'Continue');
-  await form(app).locator('label', { hasText: 'Auto-accept edits' }).click();
+  await form(app).locator('label', { hasText: 'Accept edits' }).click();
   await press(app, 'Continue');
   await press(app, 'Pair machine');
   await expect(form(app)).toHaveCount(0);
   const failed = card(app, 'mini').locator('.machine-setfail');
-  await expect(failed).toContainText('mini is paired at Approval required with no project folders');
-  await expect(card(app, 'mini').locator('.machine-row .machine-access')).toHaveText('Approval required');
+  await expect(failed).toContainText('mini is paired at Manual with no project folders');
+  await expect(card(app, 'mini').locator('.machine-row .machine-access')).toHaveText('Manual');
   await failed.getByRole('button', { name: 'Retry', exact: true }).click();
   await expect(failed).toHaveCount(0);
-  await expect(card(app, 'mini').locator('.machine-row .machine-access')).toHaveText('Auto-accept edits');
+  await expect(card(app, 'mini').locator('.machine-row .machine-access')).toHaveText('Accept edits');
   expect(sets(sent)).toEqual([
     { op: 'machine_set', alias: 'mini', access: 'auto-accept-edits', projects: {} },
     { op: 'machine_set', alias: 'mini', access: 'auto-accept-edits', projects: {} },
@@ -101,7 +101,7 @@ test('esc_and_back_keep_typed_values', async ({ app }) => {
   await form(app).getByRole('textbox', { name: 'Port', exact: true }).fill('2222');
   await press(app, 'Continue');
   await press(app, 'Continue');
-  await form(app).locator('label', { hasText: 'Auto-accept edits' }).click();
+  await form(app).locator('label', { hasText: 'Accept edits' }).click();
   await press(app, 'Continue');
   for (let i = 0; i < 3; i++) await press(app, 'Back');
   await expect(step(app)).toHaveText('1. Address');
@@ -110,7 +110,7 @@ test('esc_and_back_keep_typed_values', async ({ app }) => {
   await expect(form(app).getByRole('textbox', { name: 'Port', exact: true })).toHaveValue('2222');
   await press(app, 'Continue');
   await press(app, 'Continue');
-  await expect(form(app).getByRole('radio', { name: /^Auto-accept edits/ })).toBeChecked();
+  await expect(form(app).getByRole('radio', { name: /^Accept edits/ })).toBeChecked();
   await app.keyboard.press('Escape');
   await expect(form(app)).toHaveCount(0);
   await expect(pairButton(app)).toBeFocused();

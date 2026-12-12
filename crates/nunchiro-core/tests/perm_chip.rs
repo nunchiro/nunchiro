@@ -466,13 +466,18 @@ fn default_launch_carries_full_access_and_the_setting_changes_the_next_launch() 
     let permissions = |claude, codex| Reply::AgentPermission {
         claude,
         codex,
+        acp: Some(PermissionChoice::Own),
+        acp_agents: Default::default(),
         claude_bypass_disabled: false,
+        allow_full_access: true,
+        canonical: nunchiro_core::caps::canonical(),
     };
     let get = || core.request(Request::AgentPermissionGet).unwrap();
     let set = |choice| {
         core.request(Request::AgentPermissionSet {
             agent: AgentKind::Claude,
             choice,
+            acp_agent: None,
         })
         .unwrap()
     };
@@ -608,6 +613,7 @@ fn session_callers_cannot_reach_skip_permissions() {
         Request::AgentPermissionSet {
             agent: AgentKind::Claude,
             choice: PermissionChoice::Own,
+            acp_agent: None,
         },
     ] {
         let what = format!("{request:?}");

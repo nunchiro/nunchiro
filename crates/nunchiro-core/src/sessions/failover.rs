@@ -628,7 +628,7 @@ fn restore_failover_permission(
     cwd: &Path,
     read_only: bool,
 ) -> Result<super::claude_modes::RestartLaunch, String> {
-    let mut rl = sessions.restart_permission(&meta.id, carried, vec![], target_acct, cwd)?;
+    let mut rl = sessions.restart_permission(&meta.id, carried, vec![], target_acct, cwd, false)?;
     strip_old_no_mcp(meta.kind, &mut rl.permission);
     let is_owner = matches!(auth, Authority::Owner);
     if !is_owner {

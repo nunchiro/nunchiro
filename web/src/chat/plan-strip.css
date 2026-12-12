@@ -80,12 +80,7 @@
 .pstrip .arc {
   transform-box: fill-box;
   transform-origin: center;
-  animation: pstrip-spin 1s linear infinite;
-}
-@keyframes pstrip-spin {
-  to {
-    transform: rotate(360deg);
-  }
+  animation: arcspin var(--motion-spin) linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
   .pstrip .arc {

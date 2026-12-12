@@ -27,13 +27,13 @@ palette = 14=#3b8a90
 palette = 15=#f1f2f0
 `;
 
-export const NUNCHIRO_DARK = `background = #1b1e21
+export const NUNCHIRO_DARK = `background = #16181c
 foreground = #e5e7e8
 cursor-color = #e5e7e8
-cursor-text = #1b1e21
+cursor-text = #16181c
 selection-background = #34404b
 selection-foreground = #e5e7e8
-palette = 0=#2b2f33
+palette = 0=#262a32
 palette = 1=#ee8076
 palette = 2=#86b293
 palette = 3=#d9a441

@@ -113,7 +113,7 @@
 }
 .diff .dl .dplus[aria-disabled='true'] {
   background: var(--tint-2);
-  color: var(--faint);
+  color: var(--muted);
   cursor: default;
 }
 .diff .dl tr.dnoterow td {

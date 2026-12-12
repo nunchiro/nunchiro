@@ -28,10 +28,10 @@
 }
 .composer-menu .gh {
   padding: var(--sp-4) var(--sp-8);
-  color: var(--faint);
+  color: var(--muted);
   font-size: var(--fs-11);
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: var(--tracking-cap);
 }
 .composer-menu .i {
   display: flex;

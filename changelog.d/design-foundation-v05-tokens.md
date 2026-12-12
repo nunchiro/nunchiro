@@ -1,0 +1,3 @@
+- Synced the desktop app to the deeper dark surface palette (`#101114` page, `#16181c` panel, `#1d2026` raised, `#262a32` hairline) along with tool-symbol and tree row grammar tokens.
+- Raised secondary text contrast across chat, history, composer menus, queues, pickers, and settings from faint icon grey to readable muted text (WCAG AA), and replaced half-pixel calculated font sizes with clean scale tokens.
+- Added native macOS selection and cursor defaults (non-selectable window chrome with default arrow, text selection restored in chat transcripts, code blocks, terminal, diff, previews, banners, and inputs, pointer cursor on links), and expanded tab close-button hit targets to 20 px.

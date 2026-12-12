@@ -246,7 +246,7 @@
 .padd {
   flex: none;
   width: 16px;
-  color: var(--faint);
+  color: var(--muted);
   /* Shown with its row (hover or focus inside), so it never crowds hint labels; Tab from the row reaches it. */
   display: none;
 }

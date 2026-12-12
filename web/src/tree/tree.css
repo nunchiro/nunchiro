@@ -1585,7 +1585,7 @@
   display: none;
   width: 20px;
   padding: 0;
-  color: var(--faint);
+  color: var(--muted);
   text-align: center;
 }
 .tree .row.head:is(:hover, :focus-within) > .ptool {

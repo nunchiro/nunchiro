@@ -79,7 +79,7 @@
   border: 1px solid transparent;
   border-radius: var(--r-6);
   background: var(--control-quiet-bg);
-  color: var(--faint);
+  color: var(--muted);
   font-size: var(--fs-12);
 }
 /* The mockup's 13px glass, not the window's 16px icon step (styles.css `.oi`, which keeps approved mockups' sizes). */
@@ -102,7 +102,7 @@
   appearance: none;
 }
 .histv-q input::placeholder {
-  color: var(--faint);
+  color: var(--muted);
   opacity: 1;
 }
 .histv-q:has(input:focus-visible),
@@ -122,7 +122,7 @@
   border: 1px solid transparent;
   border-radius: var(--r-6);
   background: var(--control-quiet-bg);
-  color: var(--faint);
+  color: var(--muted);
   font-size: var(--fs-12);
   white-space: nowrap;
 }
@@ -405,7 +405,7 @@
   align-items: center;
   gap: 2px;
   min-width: 0;
-  color: var(--faint);
+  color: var(--muted);
   font-size: var(--fs-11);
   white-space: nowrap;
 }
@@ -471,7 +471,7 @@
   grid-area: 2 / 4;
   justify-self: end;
   max-width: 96px;
-  color: var(--faint);
+  color: var(--muted);
   font-size: var(--fs-11);
 }
 /* Ticket 1073: the small terminal glyph before the project of a conversation started outside Nunchiro, and the line a

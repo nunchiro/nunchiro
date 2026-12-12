@@ -253,10 +253,10 @@
   --fs-30: 30px; /* derived: v25-mock-a.html .emptyA h3, the empty state's headline */
   /* ticket 258 (chat typography): today's chat values; features/chat-type.tsx overrides one on the root only when picked */
   --font-chat: var(--font-ui); /* derived: .cin inherited the body face, the same list as --font-ui */
-  --fs-chat: calc(var(--fs-14) + .5px); /* derived: .cin font-size */
+  --fs-chat: var(--fs-145); /* derived: .cin font-size */
   --lh-chat: 1.65; /* derived: .cin line-height */
   --font-code: 'SF Mono', Menlo, 'D2Coding', monospace; /* derived: .md pre and .md code font-family */
-  --fs-code: 11.5px; /* derived: .md pre font-size; inline code is .5px larger */
+  --fs-code: 11.5px; /* derived: .md pre and .md code font-size */
   --font-composer: -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', sans-serif; /* derived: styles.css .cbox textarea */
   --fs-composer: var(--fs-145); /* derived: styles.css .cbox textarea font-size */
   --sp-2: 2px; /* derived: half of --sp-4 */
@@ -298,7 +298,15 @@
   --motion-fast: 120ms; /* derived: the title bar's auto-hide slide and the tooltip fade (styles.css 0.12s) */
   --motion-base: 150ms; /* derived: the dock rows' rowin/rowout (styles.css 150ms) */
   --ease-out: ease-out; /* derived: entering things decelerate */
-  --ease-in: ease-in; /* derived: leaving things accelerate */
+  /* Design book v0.5 tool-symbol primitives (300 = dark, 600 = light; 3:1 marks on every surface). */
+  --indigo-300: #818cf8; /* derived: docs/design/design-book/tokens.css v0.5 command dark */
+  --indigo-600: #4f46e5; /* derived: docs/design/design-book/tokens.css v0.5 command light */
+  --terracotta-300: #d97757; /* derived: docs/design/design-book/tokens.css v0.5 skill dark */
+  --terracotta-600: #b85030; /* derived: docs/design/design-book/tokens.css v0.5 skill light */
+  --teal-300: #14b8a6; /* derived: docs/design/design-book/tokens.css v0.5 plugin dark */
+  --teal-600: #0f766e; /* derived: docs/design/design-book/tokens.css v0.5 plugin light */
+  --violet-300: #a78bfa; /* derived: docs/design/design-book/tokens.css v0.5 MCP dark */
+  --violet-600: #7c3aed; /* derived: docs/design/design-book/tokens.css v0.5 MCP light */
   /* Tree row names: 13px at the 30px row (ko/hiderows-r6.html .n 13px), 12px at compact's 22px. */
   --nav-glyph: #ffffff; /* derived: approved mockup docs/design/settings-1122/index.html .nav i color, the glyph on a Settings page tile */
   --row-rule: inset 0 1px 0 var(--tint-1); /* derived: approved mockup docs/design/settings-1122/index.html .row+.row, the faint line between a card's rows */
@@ -329,7 +337,6 @@
   --glass-blur: blur(28px) saturate(190%); /* derived: approved mockup docs/design/polish-1121/index.html .v-b .perm backdrop-filter */
   --glass-shadow: inset 0 1px 0 var(--glass-hi), inset 0 0 0 0.5px var(--glass-hi), var(--shadow-float); /* derived: approved mockup docs/design/polish-1121/index.html .v-b .perm box-shadow */
   --artifact-page: #ffffff; /* derived: sandbox/sandbox.css, a web page's own default canvas behind an artifact iframe, white in every theme (the agent's page paints on it, not the window's palette) */
-  --motion-travel: 3.2s; /* derived: approved mockup docs/design/polish-1121/index.html .row.run::after animation: travel 3.2s */
   --motion-breathe: 3.6s; /* derived: approved mockup docs/design/polish-1121/index.html .row.you::before animation: breathe 3.6s */
   --fs-1: var(--fs-11); /* derived: approved mockup docs/design/polish-1121/index.html .win --f1: captions, meta, the status bar */
   --fs-2: var(--fs-13); /* derived: approved mockup docs/design/polish-1121/index.html .win --f2: the body size */

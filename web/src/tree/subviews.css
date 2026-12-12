@@ -13,7 +13,7 @@
   margin-left: auto;
   flex: none;
   white-space: nowrap;
-  font-size: calc(var(--fs-11) * 0.9);
+  font-size: var(--fs-cap);
   font-weight: 700;
   color: var(--control-text);
   background: var(--control-bg);
@@ -72,7 +72,7 @@ nav[data-bar] [data-slot][data-hot] {
   white-space: nowrap;
 }
 .vh .tagv {
-  font-size: calc(var(--fs-11) * 0.82);
+  font-size: var(--fs-cap);
   font-weight: 700;
   color: var(--select-text); /* ticket 1041 (N058, N117): a neutral tint mark, no outline; purple is not "view"; muted text is under 4.5:1 on the tint in dark */
   background: var(--tint-2);
@@ -180,7 +180,7 @@ nav[data-bar] [data-slot][data-hot] {
   margin-left: auto;
   flex: none;
   white-space: nowrap;
-  font-size: calc(var(--fs-11) * 0.9);
+  font-size: var(--fs-cap);
   font-weight: 700;
   color: var(--control-text);
   background: var(--control-bg);

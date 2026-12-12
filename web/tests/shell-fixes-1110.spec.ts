@@ -123,6 +123,11 @@ test('splitter_drag_selects_no_text', async ({ app, core }) => {
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await right(app).getByRole('button', { name: 'Diff' }).click();
+  const surface = app.locator('.term').first();
+  await expect(surface).toBeVisible();
+  const sel = () => surface.evaluate((el) => getComputedStyle(el).userSelect);
+  // Window chrome is non-selectable at rest, so prove the drag toggle on a selectable reading/terminal surface.
+  expect(await sel()).not.toBe('none');
   const edge = rightSidebar(app).locator('.sdiv');
   const box = (await edge.boundingBox())!;
   await app.mouse.move(box.x + box.width / 2, box.y + 200);
@@ -130,7 +135,7 @@ test('splitter_drag_selects_no_text', async ({ app, core }) => {
   for (let x = box.x - 50; x >= box.x - 400; x -= 50) await app.mouse.move(x, box.y + 400);
   expect(await app.evaluate(() => getSelection()?.toString() ?? '')).toBe('');
   // The browsers here select nothing even without the rule (the app's WebView did): the rule itself is what this proves.
-  expect(await app.evaluate(() => getComputedStyle(document.querySelector('.tree') ?? document.body).userSelect)).toBe('none');
+  expect(await sel()).toBe('none');
   await app.mouse.up();
-  expect(await app.evaluate(() => getComputedStyle(document.querySelector('.tree') ?? document.body).userSelect)).not.toBe('none');
+  expect(await sel()).not.toBe('none');
 });

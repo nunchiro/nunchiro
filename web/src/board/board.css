@@ -413,7 +413,7 @@ button.bproj:focus-visible,
   line-height: 1.4;
 }
 .bmeta {
-  font-size: calc(var(--fs-11) - 0.5px);
+  font-size: var(--fs-11);
 }
 .bdrag {
   position: fixed;

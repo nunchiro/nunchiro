@@ -10,7 +10,7 @@
 
 .machine-diag {
   margin-top: 12px; /* ticket 1041 A: space parts the panel, no rule */
-  font-size: calc((var(--fs-12) + var(--fs-13)) / 2);
+  font-size: var(--fs-ui);
 }
 
 .machine-diag p {
@@ -154,7 +154,7 @@
   display: grid;
   grid-template-columns: 110px 1fr;
   gap: 3px 8px;
-  font-size: calc((var(--fs-12) + var(--fs-13)) / 2);
+  font-size: var(--fs-ui);
   margin: 8px 0 1em;
 }
 
@@ -178,7 +178,7 @@
   border-radius: var(--r-6);
   background: color-mix(in srgb, var(--bad) 9%, transparent);
   padding: 6px 8px;
-  font-size: calc((var(--fs-12) + var(--fs-13)) / 2);
+  font-size: var(--fs-ui);
   display: flex;
   gap: 8px;
   align-items: center;
@@ -189,7 +189,7 @@
   border-radius: var(--r-8);
   background: var(--tint-1); /* ticket 1041 A: a tint block, no dashed outline */
   padding: 10px;
-  font-size: calc((var(--fs-12) + var(--fs-13)) / 2);
+  font-size: var(--fs-ui);
   color: var(--muted);
 }
 
@@ -299,7 +299,7 @@ p.machine-probe {
 
 .machine-fix {
   margin-top: 8px;
-  font-size: calc((var(--fs-12) + var(--fs-13)) / 2);
+  font-size: var(--fs-ui);
 }
 
 .machine-fix p {

@@ -297,7 +297,7 @@
 .sgp,
 .sgnote {
   padding: 0 10px var(--sp-2) 24px;
-  font-size: calc(var(--fs-11) - 0.5px);
+  font-size: var(--fs-11);
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
@@ -313,7 +313,7 @@
   margin: 0 var(--sp-6) 1px 18px;
   padding: var(--sp-3) var(--sp-6);
   border-radius: var(--r-4);
-  font-size: calc(var(--fs-12) - 0.5px);
+  font-size: var(--fs-meta);
   white-space: normal;
   overflow: visible;
   color: var(--text);

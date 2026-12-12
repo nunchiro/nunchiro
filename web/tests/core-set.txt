@@ -85,6 +85,7 @@ after-reading-calm.spec.ts
 # A click handler on a div or span is not a control WebKit can press: a pure check over the source (no page, 4 tests, a few ms) that every
 # one is a button, a widget item, a backdrop or a listed non-control, and that role=button elements take keys.
 semantic-controls.spec.ts
+design-foundation-lint.spec.ts
 
 # onboarding adds the picked folder without starting; Skills & hooks opens at its top
 onboarding-folder-skills-top.spec.ts

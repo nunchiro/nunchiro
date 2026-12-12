@@ -107,7 +107,7 @@ test('gallery-live-preview: hover and arrow focus recolour the window and an ope
   await card(app, 'Nunchiro Light').locator('.tpick').focus();
   await app.keyboard.press('ArrowRight');
   await expect(card(app, 'Nunchiro Dark').locator('.tpick')).toBeFocused();
-  await expect.poll(() => token(app, '--bg')).toBe('#1b1e21'); // Nunchiro Dark's panel (book-tokens.css --graphite-900)
+  await expect.poll(() => token(app, '--bg')).toBe('#16181c'); // Nunchiro Dark's panel (book-tokens.css --graphite-900)
   await app.keyboard.press('ArrowRight');
   await expect(card(app, 'Catppuccin Mocha').locator('.tpick')).toBeFocused();
   await expect.poll(() => token(app, '--bg')).toBe('#1e1e2e');
@@ -173,7 +173,7 @@ test('gallery-remove-imported: Remove drops it; a slot it held falls back to the
   await menu(app, 'Fake Dusk', 'Remove');
   await expect(card(app, 'Fake Dusk')).toHaveCount(0);
   await expect(app.getByRole('status').filter({ hasText: 'Fake Dusk was in use, so dark mode now uses Nunchiro Dark.' })).toBeVisible();
-  await expect.poll(() => token(app, '--bg')).toBe('#1b1e21'); // Nunchiro Dark's panel (book-tokens.css --graphite-900)
+  await expect.poll(() => token(app, '--bg')).toBe('#16181c'); // Nunchiro Dark's panel (book-tokens.css --graphite-900)
   const saved = JSON.parse((await stored(app))!);
   expect(saved.themesImported).toEqual([]);
   expect(saved.themeDark.id).toBe('nunchiro:dark');

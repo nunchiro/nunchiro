@@ -1297,7 +1297,7 @@ button.lead-go {
   padding: 1px var(--sp-6);
   border-radius: var(--r-pill);
   background: var(--tint-1);
-  color: var(--faint);
+  color: var(--muted);
 }
 .tcard-stages > [data-at='done'] {
   color: var(--ok-text);

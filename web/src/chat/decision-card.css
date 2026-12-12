@@ -334,7 +334,7 @@
   font-weight: 600;
 }
 .deccard.docked .dc-what .dot {
-  color: var(--faint);
+  color: var(--muted);
   font-weight: 400;
 }
 /* Design book, permission card: the command in a 12 mono chip. */

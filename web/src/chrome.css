@@ -1,5 +1,29 @@
 /* The window chrome: tab strip, status bar, composer, target sizes, the large modal, the usage and account menus (split from styles.css, loaded after keys.css). */
 
+/* Native macOS selection and cursor defaults: chrome is non-selectable with default arrow; links take pointer; inputs and reading surfaces restore text selection. */
+body {
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: default;
+}
+button {
+  -webkit-user-select: none;
+  user-select: none;
+}
+a[href],
+[role='link']:not(.off) {
+  cursor: pointer;
+}
+:where(input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='hidden'], [type='color'], [type='button'], [type='submit'], [type='reset'], [type='image']), textarea, [contenteditable='true']) {
+  -webkit-user-select: text;
+  user-select: text;
+  cursor: text;
+}
+:where(.clist, .cin, .md, .term, .xterm, .dcode, .fview .fv-body, .fview .fv-code, .fview .fv-md, .fview .fv-text, .preview, .room-log, .room-chat, .deccard, .peek, .tree .q, .banner, .vbanner, .sd-banner, .pj-banner, pre, code) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
 /* chrome: frame-ko-e tab strip and status bar (ko/frame-ko-e.html .zh .tab .tadd, footer.stb) */
 .tabw {
   padding: 0 6px 0 10px; /* design book (tabs): padding 0 6 0 10, gap 8, dot 8 then the name */
@@ -58,12 +82,14 @@
   user-select: none;
 }
 .tabw > .x {
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  min-height: 20px;
   display: grid;
   place-items: center;
   padding: 0;
-  border-radius: var(--r-5); /* design book (tabs): close 18 square, radius 5, x 12 */
+  border-radius: var(--r-5); /* design book (tabs): close square (>= 20px hit area), radius 5, x 12 */
   color: var(--muted);
   visibility: hidden; /* room kept: a hovered or focused tab never changes width */
 }
@@ -602,7 +628,7 @@
 }
 .qlist .qn {
   flex: none;
-  color: var(--faint);
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 .qlist .qt {

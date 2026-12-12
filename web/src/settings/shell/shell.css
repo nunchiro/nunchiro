@@ -220,7 +220,7 @@
   text-overflow: ellipsis;
 }
 .settings[role='region'] .sbread .ssep {
-  color: var(--faint);
+  color: var(--muted);
 }
 .settings[role='region'] .sbread .scur {
   color: var(--text);

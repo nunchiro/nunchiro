@@ -481,7 +481,7 @@ impl Sessions {
                 let hooks: serde_json::Map<String, serde_json::Value> = lines.into_iter().map(|line| {
                     // Ticket 991 B3: Claude's permission hook may wait for the card's answer (`queue::HOLD_MS`).
                     let handler = if line.event == "PermissionRequest" {
-                        serde_json::json!({"type":"command","command":format!("{} --hold", line.command),"timeout":queue::HOLD_MS / 1000 + 10})
+                        serde_json::json!({"type":"command","command":format!("{} --hold", line.command),"timeout":queue::HOLD_HOOK_TIMEOUT_SECS})
                     } else {
                         // Seconds; at least 2 s above `queue::HOOK_BOUND_MS`, or under load Claude kills the hook and refuses the call.
                         serde_json::json!({"type":"command","command":line.command,"timeout":5})

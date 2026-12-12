@@ -854,26 +854,8 @@ fn connection(
             (None, None) => sessions.handle_heard(env.request),
         };
         if let Some(event) = hook_event.filter(|_| reply.is_ok()) {
-            let wait = sessions.queue.begin_hook(&event, crate::queue::now_ms());
-            // Ticket 991 B3: the one long waiter of this event; any other caller keeps the 1.4 s bound.
-            // Only a request the hook itself can answer (allow or deny): a question's choice is typed on the agent's
-            // own dialog, which is paired with its card once the hook has returned (seen with a real lead's question).
-            let answerable = sessions.queue.items().iter().any(|i| {
-                i.hook_event_id.as_deref() == Some(event.as_str())
-                    && i.kind == crate::queue::Kind::Permission
-            });
-            // Look 11-17 v8 (area B S2-1): a question's hook is not waited for at all. Its answer is typed on the agent's
-            // dialog, and while the hook waits the queue passes over that dialog's frames: the card stood 1.4 s with
-            // the question and no choices. Ended now (below), the dialog pairs with the card as soon as it is drawn.
-            let question = sessions.queue.items().iter().any(|i| {
-                i.hook_event_id.as_deref() == Some(event.as_str())
-                    && i.kind == crate::queue::Kind::Question
-            });
-            let wait = wait && !question;
-            let long = wait
-                && hold
-                && answerable
-                && sessions.queue.hold_hook(&event, crate::queue::now_ms());
+            let (wait, long) =
+                begin_hook_wait(&mut sessions.queue, hook_session.as_deref(), &event, hold);
             drop_and_wake(sessions, fast, post_holds, mark);
             post_noted = true;
             let deadline = std::time::Instant::now() + Duration::from_millis(1400);
@@ -1054,6 +1036,28 @@ fn counted(
         let _leave = leave;
         work()
     })
+}
+fn begin_hook_wait(
+    queue: &mut crate::queue::Queue,
+    session_id: Option<&str>,
+    event: &str,
+    hold: bool,
+) -> (bool, bool) {
+    let wait = queue.begin_hook(event, crate::queue::now_ms());
+    // Ticket 991 B3: only a permission hook is held; a question's choice is typed on the agent's dialog (area B S2-1).
+    let items = queue.items();
+    let answerable = items.iter().any(|i| {
+        i.hook_event_id.as_deref() == Some(event) && i.kind == crate::queue::Kind::Permission
+    });
+    let question = items.iter().any(|i| {
+        i.hook_event_id.as_deref() == Some(event) && i.kind == crate::queue::Kind::Question
+    });
+    let wait = wait && !question;
+    let long = wait
+        && hold
+        && answerable
+        && queue.hold_hook_for(session_id, event, crate::queue::now_ms());
+    (wait, long)
 }
 #[cfg(test)]
 mod tests;

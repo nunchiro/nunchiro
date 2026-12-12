@@ -116,6 +116,8 @@ fn forward(
 }
 /// How long a hook waits for the core's answer before it writes its journal file and goes on waiting.
 const QUICK: Duration = Duration::from_millis(200);
+/// Base socket read bound in `exchange` before adding `--hold`'s `HOLD_MS`.
+const EXCHANGE_BASE_MS: u64 = 1_600;
 /// One hook event to the core and the core's answer to it, if it gave one; the read waits `extra` longer for a hold.
 /// `slow` runs once if no answer came within `QUICK`; the time it takes counts against the same read bound.
 pub(crate) fn exchange(
@@ -128,7 +130,7 @@ pub(crate) fn exchange(
     // A missing/rotated session token never falls back to owner authority.
     let token = env::var("NUNCHIRO_TOKEN").map_err(|e| e.to_string())?;
     let mut stream = UnixStream::connect(home.join("core.sock")).map_err(|e| e.to_string())?;
-    let bound = std::time::Instant::now() + Duration::from_millis(1600) + extra;
+    let bound = std::time::Instant::now() + Duration::from_millis(EXCHANGE_BASE_MS) + extra;
     stream
         .set_read_timeout(Some(QUICK))
         .map_err(|e| e.to_string())?;
@@ -609,5 +611,19 @@ mod tests {
         );
         assert_eq!(forwarded(br#"{"model":{"id":"x"}}"#), None);
         assert_eq!(forwarded(b"not json"), None);
+    }
+
+    /// Guards the hold budget constants (`HOLD_MS`, `EXCHANGE_BASE_MS`, `HOOK_BOUND_MS`, `HOLD_HOOK_TIMEOUT_SECS`) and
+    /// confirms the pre-upgrade `LEGACY_HOLD_MS` cap ends 10 s before an older Codex session's 1,810 s hook timeout.
+    #[test]
+    fn hold_wait_budgets_nest_between_core_hold_and_agent_timeout() {
+        let hold_ms = nunchiro_core::queue::HOLD_MS;
+        let exchange_ms = super::EXCHANGE_BASE_MS + hold_ms;
+        let run_ms = nunchiro_core::queue::HOOK_BOUND_MS + hold_ms;
+        let agent_ms = nunchiro_core::queue::HOLD_HOOK_TIMEOUT_SECS * 1_000;
+        assert_eq!(hold_ms, 12 * 60 * 60 * 1_000);
+        assert!(hold_ms < exchange_ms && exchange_ms < run_ms && run_ms < agent_ms);
+        assert_eq!(nunchiro_core::queue::LEGACY_HOLD_MS, 30 * 60 * 1_000);
+        assert_eq!(nunchiro_core::queue::LEGACY_HOLD_MS + 10_000, 1_810 * 1_000);
     }
 }

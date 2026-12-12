@@ -44,7 +44,7 @@ pub const TOKEN_CONVERSATIONS: usize = 4096;
 /// Bounded per-session cap on prior conversation ids detached via `/clear` or `/compact` adoption.
 pub const MAX_PRIOR_AGENT_SESSION_IDS: usize = 64;
 /// V2-1a: what a live session keeps beside its row (store version 2), never sent to a window.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Live {
     /// SHA-256 (lowercase hex) of the session token: written before the agent launches, removed when the session
     /// is closed or removed, which revokes it.
@@ -72,6 +72,11 @@ pub struct Live {
     /// after a core restart. Absent in records from before it and for an agent with no start time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proc_id: Option<crate::proc_id::ProcId>,
+    /// HOLD-CAP-01: hook hold cap (ms) the running agent process was launched with (`HOLD_MS` = 12 h for sessions
+    /// started by this build). Absent in records saved by an older core whose Codex process still carries
+    /// `timeout=1810`, so `Sessions::open` clamps reattached runs to `LEGACY_HOLD_MS` (30 min).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook_hold_ms: Option<u64>,
 }
 fn is_zero(n: &u64) -> bool {
     *n == 0
@@ -1231,12 +1236,10 @@ mod tests {
                 started: 5,
             }),
             agent_started: Some(11),
-            run_start: 0,
-            launch_args: None,
             past_start: true,
             // V2-1b: the running row's pid, which loading clears from the row.
             agent_pid: Some(7),
-            proc_id: None,
+            ..Default::default()
         };
         save(
             &home,
@@ -1419,13 +1422,9 @@ mod regular_tests {
             "s".to_string(),
             Live {
                 token_sha256: "0".repeat(64),
-                holder: None,
                 agent_started: Some(7),
-                run_start: 0,
-                launch_args: None,
                 past_start: true,
-                agent_pid: None,
-                proc_id: None,
+                ..Default::default()
             },
         )]);
         let conversations = vec![TokenConversation {

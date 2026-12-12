@@ -188,9 +188,7 @@ impl Sessions {
         // set-aside sessions.json is kept, v1b-40), so the core starts and the next register can save.
         let aside = store::kept_aside(home, "sessions.json");
         let mut queue = Queue::open_owned(home, |id| aside || entries.contains_key(id))?;
-        for entry in entries.values() {
-            queue.register(&entry.meta.id, entry.meta.kind, queue::now_ms())?;
-        }
+        register_entries(&mut queue, &entries, &live)?;
         crate::browser::step::prune_shots(&queue); // a Step picture no card shows goes
         let (events, mut recovery_warnings) = match queue::journal::recover(home, queue::now_ms()) {
             Ok(batch) => batch,
@@ -509,6 +507,7 @@ impl Sessions {
                     agent_pid: None,
                     // ORCH-2 O2-05: the launch facts the holder reported, kept for a Destroyed proof after restart.
                     proc_id: pid.and_then(|pid| crate::proc_id::ProcId::leader(pid, agent_started)),
+                    hook_hold_ms: Some(self.queue.hold_cap(id)),
                 };
                 Some((id.clone(), live))
             })
@@ -525,6 +524,7 @@ impl Sessions {
                     past_start: false,
                     agent_pid: None,
                     proc_id: None,
+                    hook_hold_ms: Some(queue::HOLD_MS),
                 },
             );
         }
@@ -729,6 +729,23 @@ pub(super) fn loaded_entry(home: &Path, mut meta: Session) -> Entry {
         card_due: None,
         linked: None, // set when it runs again (`linked_parent`)
     }
+}
+
+fn register_entries(
+    queue: &mut Queue,
+    entries: &BTreeMap<String, Entry>,
+    live: &BTreeMap<String, store::Live>,
+) -> Result<(), String> {
+    let now = queue::now_ms();
+    for entry in entries.values() {
+        queue.register(&entry.meta.id, entry.meta.kind, now)?;
+        let cap = live
+            .get(&entry.meta.id)
+            .and_then(|l| l.hook_hold_ms)
+            .unwrap_or(queue::LEGACY_HOLD_MS);
+        queue.set_hold_cap(&entry.meta.id, cap);
+    }
+    Ok(())
 }
 /// V2-1b: takes a session whose holder outlived the last core back; `true` when it runs (attached, or kept unattached
 /// while its agent runs). A holder of this protocol is attached; one of another protocol keeps its agent with a status

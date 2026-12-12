@@ -36,6 +36,7 @@ name = "domains"
 rank = 2
 summary = "Wire types, domain logic, safety adapters, and feature stores (facts down, effects up; no calls into L3)."
 modules = [
+  "access",
   "account_carry",
   "account_near",
   "account_signin",

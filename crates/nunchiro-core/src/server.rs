@@ -33,6 +33,8 @@ use listen::{exit_on_signal, flock_failure, serve_locked};
 pub use listen::{serve, serve_recording};
 mod peer;
 mod remote;
+#[cfg(test)]
+pub(crate) use remote::check_session_remote_caller;
 use remote::inside_token;
 pub(crate) use remote::{remote_from_owner, token_equal};
 mod reply;
@@ -40,6 +42,8 @@ mod start;
 use start::{drop_and_wake, handle_start};
 mod start_record;
 pub(crate) use cadence::FastWindow;
+#[cfg(test)]
+pub(crate) use cadence::holds_active;
 use peer::{peer_gone, started_ms};
 pub(crate) mod wait;
 mod worktree_op;

@@ -1,4 +1,5 @@
 //! Headless session ownership, independent of clients.
+pub(crate) mod access;
 mod account_carry; // ticket 451 step 2
 mod account_near; // ticket 1126: the card at 98% of the week, the optional automatic switch
 mod account_signin; // ticket 178 finding 20

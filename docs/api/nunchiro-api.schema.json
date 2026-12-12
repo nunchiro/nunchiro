@@ -2770,6 +2770,17 @@
     "Caller": {
       "additionalProperties": false,
       "properties": {
+        "access": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MachineAccess"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Effective link access cap below `FullAccess` on forwarded starts so peer-local agent configs cannot widen past it."
+        },
         "after_reading": {
           "anyOf": [
             {

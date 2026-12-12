@@ -221,6 +221,13 @@ pub enum Target {
     Any,
 }
 
+/// Shared check for local-machine reserved words (`local`, `this`, `this-mac`).
+pub(crate) fn is_local_word(value: &str) -> bool {
+    value.eq_ignore_ascii_case("local")
+        || value.eq_ignore_ascii_case("this")
+        || value.eq_ignore_ascii_case("this-mac")
+}
+
 impl Target {
     pub fn parse_raw(raw: Option<&str>, paired_aliases: &[String]) -> Result<Self, String> {
         let Some(value) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
@@ -229,10 +236,7 @@ impl Target {
         if value.eq_ignore_ascii_case("auto") {
             return Ok(Self::Any);
         }
-        let is_local_word = value.eq_ignore_ascii_case("local")
-            || value.eq_ignore_ascii_case("this")
-            || value.eq_ignore_ascii_case("this-mac");
-        if is_local_word && !paired_aliases.iter().any(|a| a.eq_ignore_ascii_case(value)) {
+        if is_local_word(value) && !paired_aliases.iter().any(|a| a.eq_ignore_ascii_case(value)) {
             return Ok(Self::Local);
         }
         valid_alias(value)?;
@@ -618,7 +622,6 @@ fn machine_provides(facts: &MachineFacts, machine_policy: &MachinePolicy) -> BTr
     }
     for lbl in &machine_policy.labels {
         set.insert(format!("label:{lbl}"));
-        set.insert(lbl.clone());
     }
     set
 }
@@ -741,7 +744,7 @@ fn evaluate_candidate(
         push_unique(&mut blocked, "placement_off");
     }
 
-    let (active, starting, limit, suggested, dest_owner_max) = match &facts.health {
+    let (active, starting, _limit, suggested, dest_owner_max) = match &facts.health {
         Some(h) => (
             h.capacity.active,
             h.capacity.starting.max(facts.starting),
@@ -760,9 +763,9 @@ fn evaluate_candidate(
     {
         push_unique(&mut blocked, "full");
     }
-    if limit.is_some_and(|l| l > 0 && used >= l) {
-        push_unique(&mut blocked, "machine_limit");
-    }
+    // Pre-SCALE-01: `capacity.limit` is derived from default `rlim_cur` (often 256 -> limit 12 on macOS),
+    // so it stays advisory until SCALE-01 raises `RLIMIT_NOFILE` at core startup. Keep `machine_limit`
+    // in `REASON_CODES` and `check_explicit_target` ready for SCALE-01.
 
     let mut demoted = Vec::new();
     check_health_and_demotions(facts, fleet, &active_conds, &mut blocked, &mut demoted);
@@ -948,6 +951,15 @@ fn check_continues_target(
             candidates: candidates.to_vec(),
         });
     }
+    if has("access_below_mode") {
+        return Err(Refusal {
+            code: RefusalCode::ApprovalRequired,
+            message: format!(
+                "{name} has a lower link access level than the requested permission mode."
+            ),
+            candidates: candidates.to_vec(),
+        });
+    }
     Ok(())
 }
 
@@ -1041,8 +1053,8 @@ pub fn place(
         Target::Any | Target::Unset => {}
     }
 
-    // 4. Project pinned (`Place.default_machine` or `Place.runs_on = "this"`); never moves (§5.9 rule 4).
-    if ask.target == Target::Unset {
+    // 4. Project pinned (`Place.default_machine` or `Place.runs_on = "this"`); never moves (§5.9 rule 5, §5.11.6 step 4).
+    if matches!(ask.target, Target::Unset | Target::Any) {
         match &places.runs_on {
             RunsOn::This => {
                 check_explicit_target(&MachineRef::Local, &candidates, &fleet.machines)?;
@@ -1146,6 +1158,13 @@ where
                     });
                     if idx + 1 < total {
                         continue;
+                    }
+                    if tried.len() > 1 {
+                        let summary: Vec<String> = tried
+                            .iter()
+                            .map(|t| format!("{} ({})", t.machine, t.code.as_str()))
+                            .collect();
+                        return Err(format!("{err} (tried: {})", summary.join(", ")));
                     }
                     return Err(err);
                 }

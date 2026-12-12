@@ -27,17 +27,54 @@ use std::{
 
 const PEER_HEALTH_STALE_MS: u64 = 10_000;
 
+/// Look up a session record by Nunchiro session ID OR agent conversation UUID across
+/// live entries, closing entries, and cached remote rows.
+fn find_session_by_id_or_agent<'a>(sessions: &'a Sessions, id: &str) -> Option<&'a Session> {
+    if let Some(e) = sessions.entries.get(id) {
+        return Some(&e.meta);
+    }
+    if let Some(e) = sessions
+        .entries
+        .values()
+        .find(|e| e.meta.owns_agent_session_id(id))
+    {
+        return Some(&e.meta);
+    }
+    if let Some(c) = sessions.closing.as_ref()
+        && (c.entry.meta.id == id || c.entry.meta.owns_agent_session_id(id))
+    {
+        return Some(&c.entry.meta);
+    }
+    sessions
+        .remote
+        .cache
+        .values()
+        .flatten()
+        .find(|s| s.id == id || s.owns_agent_session_id(id))
+}
+
 /// Authoritative seat classification for an existing session record.
 pub(crate) fn classify_session(sessions: &Sessions, home: &Path, meta: &Session) -> SeatClass {
-    if meta.reach.is_some_and(|r| r.hands) {
+    let bot_reach = if let Some(bot_id) = meta.teammate.as_deref() {
+        match crate::team::reach::load(home, bot_id) {
+            Ok(r) => r,
+            Err(_) => return SeatClass::PrivateBot,
+        }
+    } else {
+        None
+    };
+    let reach = meta.reach.or(bot_reach);
+    if reach.is_some_and(|r| r.hands) {
         return SeatClass::Hands;
     }
-    let teammate = meta.teammate.as_deref().and_then(|id| {
-        crate::team::Team::open(home)
-            .list()
-            .ok()
-            .and_then(|list| list.into_iter().find(|t| t.id == id))
-    });
+    let teammate = if let Some(id) = meta.teammate.as_deref() {
+        match crate::team::Team::open(home).list() {
+            Ok(list) => list.into_iter().find(|t| t.id == id),
+            Err(_) => return SeatClass::HomeBot,
+        }
+    } else {
+        None
+    };
     if meta.home_lock || crate::home_lock::in_home(home, &meta.project) {
         if teammate.as_ref().is_some_and(|t| !t.lead) {
             return SeatClass::HomeBot;
@@ -63,15 +100,13 @@ pub(crate) fn classify_session(sessions: &Sessions, home: &Path, meta: &Session)
     let has_bot_profile = meta.teammate.as_deref().is_some_and(|bot_id| {
         crate::browser::active_bot_profile_ref(&sessions.settings.features, bot_id).is_some()
     });
-    if meta.browser_epoch.is_some()
-        || meta
-            .reach
-            .is_some_and(|r| matches!(r.web, WebReach::Named(_)))
-        || has_bot_profile
-    {
+    let named_private_profile = reach.is_some_and(
+        |r| matches!(r.web, WebReach::Named(k) if k != crate::caps::shared_store_key()),
+    );
+    if meta.browser_epoch.is_some() || named_private_profile || has_bot_profile {
         return SeatClass::ProfileBound;
     }
-    if meta.reach.is_some_and(|r| r.private) {
+    if reach.is_some_and(|r| r.private) {
         return SeatClass::PrivateBot;
     }
     if meta.parent.is_some() || meta.teammate.is_some() || meta.remote_worker {
@@ -103,8 +138,16 @@ pub(crate) fn classify_start_seat(
             return SeatClass::ChiefOfStaff;
         }
     }
+    if let Some(parent_id) = super::spawn::side_parent(start)
+        && let Some(parent_meta) = find_session_by_id_or_agent(sessions, &parent_id)
+    {
+        let parent_class = classify_session(sessions, home, parent_meta);
+        if local_only(parent_class) {
+            return parent_class;
+        }
+    }
     if let Some(resume_id) = start.resume.as_deref()
-        && let Some(prior) = sessions.entries.get(resume_id).map(|e| &e.meta)
+        && let Some(prior) = find_session_by_id_or_agent(sessions, resume_id)
     {
         let prior_class = classify_session(sessions, home, prior);
         if local_only(prior_class) {
@@ -119,12 +162,16 @@ pub(crate) fn classify_start_seat(
 }
 
 /// Single core predicate enforcement for a session caller attempting remote forwarding (`Request::Remote`).
-/// A Lead runs on This Mac and may dispatch workers remotely; all other local-only callers fail closed.
+/// Remote sessions never chain onto this Mac's links; Leads may dispatch workers remotely;
+/// all other local-only callers fail closed.
 pub(crate) fn check_caller_may_remote(
     sessions: &Sessions,
     home: &Path,
     caller_id: &str,
 ) -> Result<(), String> {
+    if sessions.is_remote_session(caller_id) {
+        return Err("operation not granted".into());
+    }
     if let Some(meta) = sessions.entries.get(caller_id).map(|e| &e.meta) {
         let class = classify_session(sessions, home, meta);
         if local_only(class) && class != SeatClass::Lead {
@@ -173,16 +220,18 @@ pub(crate) fn attach_placed(reply: Response, placed: PlacedReply) -> Response {
 }
 
 /// Lightweight metadata extracted under `&Sessions` before off-lock health probes.
-struct PeerSnap {
-    alias: String,
-    reachability: Reachability,
-    access: LinkAccess,
-    health: Option<health::Snapshot>,
-    active: u32,
-    starting: u32,
-    last_error: Option<String>,
-    mapped_folder: Option<PathBuf>,
-    needs_health_probe: bool,
+pub(crate) struct PeerSnap {
+    pub(crate) alias: String,
+    pub(crate) reachability: Reachability,
+    pub(crate) access: LinkAccess,
+    pub(crate) health: Option<health::Snapshot>,
+    pub(crate) active: u32,
+    pub(crate) starting: u32,
+    pub(crate) last_error: Option<String>,
+    pub(crate) mapped_folder: Option<PathBuf>,
+    pub(crate) needs_health_probe: bool,
+    pub(crate) health_stale: bool,
+    pub(crate) blocked_by_transition: bool,
 }
 
 struct ExtractedFleet {
@@ -197,31 +246,91 @@ fn peer_reachability(
     sessions: &Sessions,
     alias: &str,
     has_health: bool,
-) -> (Reachability, Option<String>, bool) {
-    if sessions.remote.updating_access.contains(alias) {
+) -> (Reachability, Option<String>, bool, bool) {
+    if sessions
+        .remote
+        .updating_access
+        .iter()
+        .any(|a| a.eq_ignore_ascii_case(alias))
+    {
         return (
             Reachability::UpdatingAccess,
             Some("updating access".into()),
             false,
+            true,
+        );
+    }
+    if sessions
+        .remote
+        .forgetting
+        .iter()
+        .any(|a| a.eq_ignore_ascii_case(alias))
+    {
+        return (
+            Reachability::Offline,
+            Some("machine is being forgotten".into()),
+            false,
+            true,
         );
     }
     match sessions.remote.channels.get(alias) {
-        Some(c) if c.state == ChannelState::Up => (Reachability::Online, None, true),
+        Some(c) if c.state == ChannelState::Up => (Reachability::Online, None, true, false),
         Some(c) if c.state == ChannelState::VersionMismatch => (
             Reachability::UpdateNeeded,
             c.error.clone().or_else(|| Some("version mismatch".into())),
             false,
+            true,
         ),
-        Some(c) => (Reachability::Offline, c.error.clone(), false),
-        None if has_health => (Reachability::Online, None, true),
-        None => (Reachability::Offline, None, true),
+        Some(c) if c.state == ChannelState::Connecting => {
+            (Reachability::Offline, c.error.clone(), true, false)
+        }
+        Some(c) => (Reachability::Offline, c.error.clone(), false, false),
+        None if has_health => (Reachability::Online, None, true, false),
+        None => (Reachability::Offline, None, true, false),
     }
+}
+
+fn collect_routes_locked(sessions: &Sessions) -> BTreeMap<String, MachineRef> {
+    let mut routes = BTreeMap::new();
+    for id in sessions.remote.routes.routes.keys() {
+        if let Some(m) = sessions.remote.routes.machine_for(id) {
+            routes.insert(id.clone(), MachineRef::alias(m));
+        }
+    }
+    for (alias, rows) in &sessions.remote.cache {
+        for s in rows {
+            routes
+                .entry(s.id.clone())
+                .or_insert_with(|| MachineRef::alias(alias.clone()));
+            for conv in s.agent_session_ids() {
+                routes
+                    .entry(conv.to_string())
+                    .or_insert_with(|| MachineRef::alias(alias.clone()));
+            }
+        }
+    }
+    for (id, entry) in &sessions.entries {
+        routes.entry(id.clone()).or_insert(MachineRef::Local);
+        for conv in entry.meta.agent_session_ids() {
+            routes.entry(conv.to_string()).or_insert(MachineRef::Local);
+        }
+    }
+    if let Some(c) = sessions.closing.as_ref() {
+        routes
+            .entry(c.entry.meta.id.clone())
+            .or_insert(MachineRef::Local);
+        for conv in c.entry.meta.agent_session_ids() {
+            routes.entry(conv.to_string()).or_insert(MachineRef::Local);
+        }
+    }
+    routes
 }
 
 fn extract_fleet_locked(
     sessions: &Sessions,
     home: &Path,
     v2: &MetaFileV2,
+    caller: Option<&Caller>,
     canon_project: &Path,
     raw_project: &Path,
     now: u64,
@@ -231,17 +340,9 @@ fn extract_fleet_locked(
     for ro in v2.read_only_aliases() {
         all_aliases.insert(ro);
     }
-    let mut routes = BTreeMap::new();
-    for (id, entry) in &sessions.remote.routes.routes {
-        if let Some(m) = sessions.remote.routes.machine_for(id) {
-            routes.insert(id.clone(), MachineRef::alias(m));
-        } else {
-            let _ = entry;
-        }
-    }
-    for id in sessions.entries.keys() {
-        routes.entry(id.clone()).or_insert(MachineRef::Local);
-    }
+    let routes = collect_routes_locked(sessions);
+    let caller_canon = caller.map(|c| policy::canonical_local_path(&c.project));
+    let caller_may_use_project = caller_canon.as_deref().is_none_or(|cc| cc == canon_project);
     let mut peers = Vec::new();
     for alias in all_aliases {
         let is_ro = v2.is_read_only(&alias);
@@ -252,7 +353,8 @@ fn extract_fleet_locked(
             LinkAccess::from(cfg.access)
         };
         // Granting store ONLY (`Config.projects`); v2 notes alone NEVER grant a folder!
-        let mapped_folder = if is_ro {
+        // For session callers, gate peer readiness by the exact same project rule as `remote_authorize`.
+        let mapped_folder = if is_ro || !caller_may_use_project {
             None
         } else {
             cfg.projects
@@ -265,7 +367,7 @@ fn extract_fleet_locked(
                 .map(|(_, v)| v.clone())
         };
         let cached_health = sessions.remote.health.get(&alias).cloned();
-        let (reachability, last_error, may_probe) =
+        let (reachability, last_error, may_probe, blocked_by_transition) =
             peer_reachability(sessions, &alias, cached_health.is_some());
         let stale = cached_health
             .as_ref()
@@ -282,6 +384,8 @@ fn extract_fleet_locked(
             last_error,
             mapped_folder,
             needs_health_probe: may_probe && stale,
+            health_stale: stale,
+            blocked_by_transition,
         });
     }
     Ok(ExtractedFleet {
@@ -293,7 +397,7 @@ fn extract_fleet_locked(
     })
 }
 
-fn build_project_places(
+pub(crate) fn build_project_places(
     canon_project: &Path,
     v2: &MetaFileV2,
     place: &crate::ledger::Place,
@@ -349,6 +453,60 @@ fn build_project_places(
         on,
         canon_project.is_dir(),
     )
+}
+
+fn resolve_probe_plan(
+    target: &Target,
+    continues: Option<&str>,
+    routes: &BTreeMap<String, MachineRef>,
+    place_cfg: &crate::ledger::Place,
+    v2: &MetaFileV2,
+) -> (bool, Option<String>) {
+    if let Some(cid) = continues
+        && let Some(routed) = routes.get(cid)
+    {
+        return (false, routed.as_alias().map(str::to_string));
+    }
+    match target {
+        Target::Local => return (false, None),
+        Target::Machine { alias } => return (false, Some(alias.clone())),
+        Target::Unset | Target::Any => {}
+    }
+    if let Some(alias) = place_cfg
+        .default_machine
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return (false, Some(alias.to_string()));
+    }
+    match place_cfg.runs_on.as_deref().map(str::trim) {
+        Some("this") => return (false, None),
+        Some("any") => return (true, None),
+        Some(alias) if !alias.is_empty() => return (false, Some(alias.to_string())),
+        _ => {}
+    }
+    let will_balance = *target == Target::Any || v2.fleet.runs_on == FleetRunsOn::Any;
+    (will_balance, None)
+}
+
+fn apply_probe_policy(peers: &mut [PeerSnap], probe_all: bool, single_target: Option<&str>) {
+    for peer in peers {
+        if peer.access == LinkAccess::ReadOnly || peer.blocked_by_transition {
+            peer.needs_health_probe = false;
+            continue;
+        }
+        if probe_all {
+            continue;
+        }
+        if let Some(target_alias) = single_target {
+            // Named/pinned/continues target still probes over SSH even if the persistent channel is
+            // Reconnecting/Down, without stalling behind unrelated unreachable peers.
+            peer.needs_health_probe = peer.alias == target_alias && peer.health_stale;
+        } else {
+            peer.needs_health_probe = false;
+        }
+    }
 }
 
 fn assemble_fleet<'a>(
@@ -436,39 +594,70 @@ pub(crate) fn dispatch_explain<'a>(
     args: place::ExplainArgs,
     lock: impl Fn() -> Result<MutexGuard<'a, Sessions>, String>,
 ) -> Response {
-    let (caller_class, continues_class) = {
-        let s = lock()?;
-        let cc = if !owner {
-            let caller = crate::machines::check_place_explain_caller(&s, token)?;
-            s.entries
-                .get(&caller.id)
-                .map(|e| classify_session(&s, home, &e.meta))
-        } else {
-            None
-        };
-        let cont = args
-            .continues
-            .as_deref()
-            .and_then(|id| s.entries.get(id))
-            .map(|e| classify_session(&s, home, &e.meta));
-        (cc, cont)
-    };
     let clean_needs = policy::validate_needs(&args.needs)?;
     let canon_project = policy::canonical_local_path(&args.project);
+    let (caller, caller_class, continues_class, resolved_continues) = {
+        let s = lock()?;
+        let (caller, cc) = if !owner {
+            let caller = crate::machines::check_place_explain_caller(&s, token)?;
+            check_caller_may_remote(&s, home, &caller.id)?;
+            if policy::canonical_local_path(&caller.project) != canon_project {
+                return Err("operation not granted".into());
+            }
+            let cc = s
+                .entries
+                .get(&caller.id)
+                .map(|e| classify_session(&s, home, &e.meta));
+            (Some(caller), cc)
+        } else {
+            (None, None)
+        };
+        let cont_meta = args
+            .continues
+            .as_deref()
+            .and_then(|id| find_session_by_id_or_agent(&s, id));
+        let cont_class = cont_meta.map(|m| classify_session(&s, home, m));
+        let cont_id = cont_meta
+            .map(|m| m.id.clone())
+            .or_else(|| args.continues.clone());
+        (caller, cc, cont_class, cont_id)
+    };
     let v2 = policy::load_v2(home)?;
     let place_cfg = crate::ledger::Ledger::open(home).try_place(&canon_project)?;
     let now = now_ms();
-    let extracted = {
+    let mut extracted = {
         let s = lock()?;
-        extract_fleet_locked(&s, home, &v2, &canon_project, &args.project, now)?
+        extract_fleet_locked(
+            &s,
+            home,
+            &v2,
+            caller.as_ref(),
+            &canon_project,
+            &args.project,
+            now,
+        )?
     };
-    let probe = !extracted.peers.is_empty();
-    let (fleet, peers, paired_aliases) = assemble_fleet(home, extracted, probe, &lock);
+    let target = Target::parse_raw(args.machine.as_deref(), &extracted.paired_aliases)?;
+    if !owner {
+        // Non-owner explain uses cached health only and never leaks raw SSH stderr.
+        for peer in &mut extracted.peers {
+            peer.needs_health_probe = false;
+            peer.last_error = None;
+        }
+    } else {
+        let (probe_all, single_target) = resolve_probe_plan(
+            &target,
+            resolved_continues.as_deref(),
+            &extracted.routes,
+            &place_cfg,
+            &v2,
+        );
+        apply_probe_policy(&mut extracted.peers, probe_all, single_target.as_deref());
+    }
+    let probe = owner && extracted.peers.iter().any(|p| p.needs_health_probe);
+    let (fleet, peers, _) = assemble_fleet(home, extracted, probe, &lock);
     let places = build_project_places(&canon_project, &v2, &place_cfg, &peers);
-    let target = Target::parse_raw(args.machine.as_deref(), &paired_aliases)?;
-    let class = if let Some(explicit) = args.class {
-        explicit
-    } else if continues_class.is_some_and(local_only) {
+    let inferred_class = if continues_class.is_some_and(local_only) {
         continues_class.unwrap()
     } else if crate::home_lock::in_home(home, &canon_project) {
         SeatClass::HomeBot
@@ -477,6 +666,10 @@ pub(crate) fn dispatch_explain<'a>(
     } else {
         SeatClass::Worker
     };
+    let class = match args.class {
+        Some(explicit) if owner || !local_only(inferred_class) || local_only(explicit) => explicit,
+        _ => inferred_class,
+    };
     let ask = Ask {
         class,
         kind: args.kind.unwrap_or(AgentKind::Claude),
@@ -484,7 +677,7 @@ pub(crate) fn dispatch_explain<'a>(
         project: &canon_project,
         target,
         needs: &clean_needs,
-        continues: args.continues.as_deref(),
+        continues: resolved_continues.as_deref(),
     };
     let outcome = place::place(&ask, &fleet, &v2, &places);
     Ok(Reply::PlaceExplain {
@@ -493,6 +686,63 @@ pub(crate) fn dispatch_explain<'a>(
 }
 
 pub(crate) type PlannedStart = (Decision, BTreeMap<String, PathBuf>);
+
+struct CallerPlanInfo {
+    class: SeatClass,
+    caller_is_remote: bool,
+    caller_is_token: bool,
+    resolved_continues: Option<String>,
+}
+
+fn check_plan_local_guards(
+    info: &CallerPlanInfo,
+    explicit_machine: Option<&str>,
+) -> Result<Option<PlannedStart>, String> {
+    let trimmed = explicit_machine.map(str::trim).filter(|s| !s.is_empty());
+    if info.caller_is_remote {
+        if trimmed.is_some_and(|m| !place::is_local_word(m)) {
+            return Err("operation not granted".into());
+        }
+        return Ok(Some((
+            Decision {
+                machine: MachineRef::Local,
+                rule: "local_only".into(),
+                candidates: Vec::new(),
+            },
+            BTreeMap::new(),
+        )));
+    }
+    if info.caller_is_token {
+        if trimmed.is_some_and(|m| !place::is_local_word(m)) {
+            return Err("operation not granted to a token on another machine".into());
+        }
+        return Ok(Some((
+            Decision {
+                machine: MachineRef::Local,
+                rule: "default_local".into(),
+                candidates: Vec::new(),
+            },
+            BTreeMap::new(),
+        )));
+    }
+    if local_only(info.class) {
+        if let Some(m) = trimmed
+            && !place::is_local_word(m)
+            && !m.eq_ignore_ascii_case("auto")
+        {
+            return Err(local_only_refusal(info.class));
+        }
+        return Ok(Some((
+            Decision {
+                machine: MachineRef::Local,
+                rule: "local_only".into(),
+                candidates: Vec::new(),
+            },
+            BTreeMap::new(),
+        )));
+    }
+    Ok(None)
+}
 
 /// Evaluate placement for a real start (`PlaceStart` or default/balanced worker `Start`).
 /// Returns `Ok(None)` when the start should skip fleet I/O (1-Mac default local fast path)
@@ -510,39 +760,42 @@ pub(crate) fn plan_start<'a>(
 ) -> Result<Option<PlannedStart>, String> {
     let clean_needs = policy::validate_needs(explicit_needs)?;
     let canon_project = policy::canonical_local_path(&session.project);
-    let class = {
+    let info = {
         let s = lock()?;
-        classify_start_seat(&s, home, caller, session)
-    };
-    if local_only(class) {
-        if let Some(m) = explicit_machine.map(str::trim).filter(|s| !s.is_empty())
-            && !m.eq_ignore_ascii_case("local")
-            && !m.eq_ignore_ascii_case("this")
-            && !m.eq_ignore_ascii_case("this-mac")
-            && !m.eq_ignore_ascii_case("auto")
-        {
-            return Err(local_only_refusal(class));
+        let class = classify_start_seat(&s, home, caller, session);
+        let caller_is_remote = caller.is_some_and(|c| s.is_remote_session(&c.id));
+        let caller_is_token = caller.is_some_and(|c| s.token_of(c).is_some());
+        let resolved_continues = session.resume.as_deref().map(|r| {
+            find_session_by_id_or_agent(&s, r)
+                .map(|m| m.id.clone())
+                .unwrap_or_else(|| r.to_string())
+        });
+        CallerPlanInfo {
+            class,
+            caller_is_remote,
+            caller_is_token,
+            resolved_continues,
         }
-        return Ok(Some((
-            Decision {
-                machine: MachineRef::Local,
-                rule: "local_only".into(),
-                candidates: Vec::new(),
-            },
-            BTreeMap::new(),
-        )));
-    }
-    // Explicit local worktree folder lives on This Mac; never drop it to open a blank remote worktree.
-    if folder.is_some() && explicit_machine.is_none() && clean_needs.is_empty() {
-        return Ok(None);
+    };
+    if let Some(early) = check_plan_local_guards(&info, explicit_machine)? {
+        return Ok(Some(early));
     }
     let place_cfg = crate::ledger::Ledger::open(home).try_place(&canon_project)?;
     let v2 = policy::load_v2(home)?;
+    // Explicit local worktree folder lives on This Mac; never drop it to open a blank remote worktree.
+    if folder.is_some()
+        && explicit_machine.is_none()
+        && clean_needs.is_empty()
+        && place_cfg.needs.is_empty()
+    {
+        return Ok(None);
+    }
     let needs_full = explicit_machine.is_some()
         || !clean_needs.is_empty()
         || !place_cfg.needs.is_empty()
         || place_cfg.default_machine.is_some()
-        || place_cfg.runs_on.as_deref() == Some("any")
+        || place_cfg.runs_on.is_some()
+        || session.resume.is_some()
         || v2.fleet.runs_on == FleetRunsOn::Any;
     if explicit_local && clean_needs.is_empty() && place_cfg.needs.is_empty() {
         return Ok(Some((
@@ -560,37 +813,38 @@ pub(crate) fn plan_start<'a>(
     let now = now_ms();
     let mut extracted = {
         let s = lock()?;
-        extract_fleet_locked(&s, home, &v2, &canon_project, &session.project, now)?
+        extract_fleet_locked(&s, home, &v2, caller, &canon_project, &session.project, now)?
     };
-    for peer in &mut extracted.peers {
-        if peer.access == LinkAccess::ReadOnly {
-            peer.needs_health_probe = false;
-        }
-    }
-    let target = if explicit_local {
+    let mut target = if explicit_local {
         Target::Local
     } else {
         Target::parse_raw(explicit_machine, &extracted.paired_aliases)?
     };
-    let will_balance = target == Target::Any
-        || (target == Target::Unset
-            && (place_cfg.runs_on.as_deref() == Some("any")
-                || (place_cfg.default_machine.is_none()
-                    && place_cfg.runs_on.is_none()
-                    && v2.fleet.runs_on == FleetRunsOn::Any)));
-    let probe = will_balance
-        || matches!(target, Target::Machine { .. })
-        || place_cfg.default_machine.is_some();
+    if folder.is_some() {
+        if matches!(target, Target::Machine { .. }) {
+            return Err("folder cannot be combined with a remote machine".into());
+        }
+        target = Target::Local;
+    }
+    let (probe_all, single_target) = resolve_probe_plan(
+        &target,
+        info.resolved_continues.as_deref(),
+        &extracted.routes,
+        &place_cfg,
+        &v2,
+    );
+    apply_probe_policy(&mut extracted.peers, probe_all, single_target.as_deref());
+    let probe = extracted.peers.iter().any(|p| p.needs_health_probe);
     let (fleet, peers, _) = assemble_fleet(home, extracted, probe, lock);
     let places = build_project_places(&canon_project, &v2, &place_cfg, &peers);
     let ask = Ask {
-        class,
+        class: info.class,
         kind: session.kind,
         mode: crate::machines::admission::mode_from_start(session),
         project: &canon_project,
         target,
         needs: &clean_needs,
-        continues: session.resume.as_deref(),
+        continues: info.resolved_continues.as_deref(),
     };
     let decision = place::place(&ask, &fleet, &v2, &places).map_err(|r| r.format_wire())?;
     let mapped = peers
@@ -634,27 +888,23 @@ fn prepare_remote_attempt<'a>(
     flags: &crate::machines::admission::StartFlags,
     alias: &str,
     mapped: &BTreeMap<String, PathBuf>,
-    receipts: &std::cell::RefCell<BTreeMap<String, String>>,
-    check_plugin: bool,
+    prepared: &std::cell::RefCell<BTreeMap<String, Request>>,
     lock: &impl Fn() -> Result<MutexGuard<'a, Sessions>, String>,
 ) -> Result<Request, String> {
+    if let Some(cached) = prepared.borrow().get(alias) {
+        return Ok(cached.clone());
+    }
     let remote_project = mapped.get(alias).cloned().ok_or_else(|| {
         crate::api::RefusalCode::ProjectNotAllowed.format(&format!(
             "No folder on {alias} for this project. Map it in Settings > Projects > Folders."
         ))
     })?;
-    let receipt = receipts
-        .borrow_mut()
-        .entry(alias.to_string())
-        .or_insert_with(|| {
-            req.receipt.clone().unwrap_or_else(|| {
-                format!(
-                    "place-{}",
-                    crate::store::new_id().unwrap_or_else(|_| "receipt".into())
-                )
-            })
-        })
-        .clone();
+    let receipt = req.receipt.clone().unwrap_or_else(|| {
+        format!(
+            "place-{}",
+            crate::store::new_id().unwrap_or_else(|_| "receipt".into())
+        )
+    });
     let mut remote_req = build_remote_start_request(
         &req.session,
         remote_project,
@@ -662,7 +912,7 @@ fn prepare_remote_attempt<'a>(
         &receipt,
         flags.anyway,
     );
-    if check_plugin && let Some(c) = caller {
+    if let Some(c) = caller {
         let s = lock()?;
         if s.token_of(c).is_some() {
             return Err("operation not granted to a token on another machine".into());
@@ -676,10 +926,13 @@ fn prepare_remote_attempt<'a>(
             true,
         )?;
     }
+    prepared
+        .borrow_mut()
+        .insert(alias.to_string(), remote_req.clone());
     Ok(remote_req)
 }
 
-/// Orchestrate `plan_start` + `run_placement_attempts` with per-target receipt reuse and `placed` attachment.
+/// Orchestrate `plan_start` + `run_placement_attempts` with per-target prepared request reuse and `placed` attachment.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_placed_start<'a>(
     home: &Path,
@@ -707,10 +960,9 @@ pub(crate) fn execute_placed_start<'a>(
             PlacedReply::simple(&MachineRef::Local, "default_local", vec![]),
         );
     };
-    let receipts: std::cell::RefCell<BTreeMap<String, String>> =
+    let prepared: std::cell::RefCell<BTreeMap<String, Request>> =
         std::cell::RefCell::new(BTreeMap::new());
     let run_one = |target: &MachineRef,
-                   check_plugin: bool,
                    run_local: &mut dyn FnMut(MutexGuard<'a, Sessions>) -> Response,
                    run_remote: &mut dyn FnMut(&str, Request) -> Response|
      -> Response {
@@ -718,15 +970,7 @@ pub(crate) fn execute_placed_start<'a>(
             MachineRef::Local => run_local(lock()?),
             MachineRef::Alias { alias } => {
                 let remote_req = prepare_remote_attempt(
-                    home,
-                    caller,
-                    req,
-                    flags,
-                    alias,
-                    &mapped,
-                    &receipts,
-                    check_plugin,
-                    &lock,
+                    home, caller, req, flags, alias, &mapped, &prepared, &lock,
                 )?;
                 run_remote(alias, remote_req)
             }
@@ -739,7 +983,6 @@ pub(crate) fn execute_placed_start<'a>(
         |t| {
             run_one(
                 t,
-                true,
                 *run_local_cell.borrow_mut(),
                 *run_remote_cell.borrow_mut(),
             )
@@ -747,7 +990,6 @@ pub(crate) fn execute_placed_start<'a>(
         |t| {
             run_one(
                 t,
-                false,
                 *run_local_cell.borrow_mut(),
                 *run_remote_cell.borrow_mut(),
             )

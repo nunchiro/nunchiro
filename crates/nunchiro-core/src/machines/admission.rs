@@ -218,68 +218,40 @@ pub(crate) fn unwrap_admit(
     Ok((*start, cap, true))
 }
 
-/// Returns `true` when `start.args` explicitly requests full-access/bypass permissions.
-pub(crate) fn start_asks_full_access(start: &StartSession) -> bool {
-    let mut prev_approval_flag = false;
-    let mut prev_perm_flag = false;
-    let mut prev_sandbox_flag = false;
-    let mut prev_config_flag = false;
-    for a in &start.args {
-        if a == "--dangerously-skip-permissions"
-            || a == "--dangerously-bypass-approvals-and-sandbox"
-            || a == "--yolo"
-            || a == "--permission-mode=bypassPermissions"
-            || a == "--ask-for-approval=never"
-            || a == "-a=never"
-            || a == "-anever"
-            || a == "--sandbox=danger-full-access"
-            || a == "-s=danger-full-access"
-            || a == "-sdanger-full-access"
-            || a == "-c=approval_policy=never"
-            || a == "-capproval_policy=never"
-            || (prev_perm_flag && a == "bypassPermissions")
-            || (prev_approval_flag && a == "never")
-            || (prev_sandbox_flag && a == "danger-full-access")
-            || (prev_config_flag && a == "approval_policy=never")
-        {
-            return true;
-        }
-        prev_approval_flag = a == "-a" || a == "--ask-for-approval";
-        prev_perm_flag = a == "--permission-mode";
-        prev_sandbox_flag = a == "-s" || a == "--sandbox";
-        prev_config_flag = a == "-c" || a == "--config";
-    }
-    false
-}
-
-/// Derive the requested placement `PermissionMode` from explicit launch arguments.
+/// Derive the requested placement `PermissionMode` from explicit launch arguments using
+/// `caps::names_bypass` and `caps::names_widening` fail-closed against `Ask` / `AcceptEdits` / `Auto`.
 pub(crate) fn mode_from_start(start: &StartSession) -> super::place::PermissionMode {
     use super::place::PermissionMode;
-    if start_asks_full_access(start) {
+    use crate::api::PermissionChoice;
+    if crate::caps::names_bypass(&start.args).is_some()
+        || crate::caps::names_widening(start.kind, PermissionChoice::Auto, &start.args).is_some()
+    {
         return PermissionMode::FullAccess;
     }
-    let mut mode = PermissionMode::Manual;
-    let mut prev_perm = false;
-    for a in &start.args {
-        if a == "--permission-mode=auto" || (prev_perm && a == "auto") {
-            mode = mode.max(PermissionMode::Auto);
-        } else if a == "--permission-mode=acceptEdits" || (prev_perm && a == "acceptEdits") {
-            mode = mode.max(PermissionMode::AcceptEdits);
-        }
-        prev_perm = a == "--permission-mode";
+    if crate::caps::names_widening(start.kind, PermissionChoice::AcceptEdits, &start.args).is_some()
+    {
+        return PermissionMode::Auto;
     }
-    mode
+    if crate::caps::names_widening(start.kind, PermissionChoice::Ask, &start.args).is_some() {
+        return PermissionMode::AcceptEdits;
+    }
+    PermissionMode::Manual
 }
 
-/// Check if a start's explicit permission args exceed a paired machine's `MachineAccess` ceiling.
+/// Check if a start's explicit permission args exceed a paired machine's effective `LinkAccess` ceiling
+/// (clamping `FullAccess -> Auto` when `!allow_full_access`, matching `place.rs` 1:1).
 pub(crate) fn check_access_ceiling(
     access: MachineAccess,
+    allow_full_access: bool,
     start: &StartSession,
 ) -> Result<(), String> {
-    if access == MachineAccess::FullAccess {
-        return Ok(());
-    }
-    if start_asks_full_access(start) {
+    let link_access = super::policy::LinkAccess::from(access);
+    let effective = if !allow_full_access && link_access == super::policy::LinkAccess::FullAccess {
+        super::policy::LinkAccess::Auto
+    } else {
+        link_access
+    };
+    if effective < mode_from_start(start).required_link_access() {
         return Err(RefusalCode::ApprovalRequired.format(
             "this machine is capped below Full access; its start arguments set their own permission",
         ));
@@ -297,9 +269,7 @@ pub(crate) fn unwrap_explicit_local(
     let Request::Remote { machine, request } = request else {
         return Ok((request, false));
     };
-    let is_local_name =
-        machine.eq_ignore_ascii_case("this-mac") || machine.eq_ignore_ascii_case("local");
-    if !is_local_name
+    if !super::place::is_local_word(&machine)
         || !matches!(
             *request,
             Request::Start { .. } | Request::StartAnyway { .. }
@@ -409,6 +379,21 @@ pub(crate) fn split_start_request(
             }))
         }
         other => Ok(ControlFlow::Continue(other)),
+    }
+}
+
+/// Extra reply budget for `Request::PlaceStart`: a placed start may probe peers, dispatch a remote start, and
+/// reconcile once on the same destination (`RECEIPT_WAIT`, 60 s) when a reply is lost.
+const PLACE_RECONCILE_WAIT: Duration = Duration::from_secs(90);
+
+/// Unwrap start-envelope wrappers (`PlaceStart`, `StartAnyway`, `MachineStart`, `Admit`) for reply timeout calculation.
+pub(crate) fn start_envelope_inner(request: &Request) -> Option<(&Request, Duration)> {
+    match request {
+        Request::PlaceStart { start, .. } => Some((start, PLACE_RECONCILE_WAIT)),
+        Request::StartAnyway { start }
+        | Request::MachineStart { start, .. }
+        | Request::Admit { start, .. } => Some((start, Duration::ZERO)),
+        _ => None,
     }
 }
 

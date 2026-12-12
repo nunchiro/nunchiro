@@ -15,12 +15,12 @@ const START_REPLY_WAIT: Duration = Duration::from_secs(120);
 /// 40 s) and the next one's startup (5 s), so its caller waits longer than both.
 const RESTART_REPLY_WAIT: Duration = Duration::from_secs(60);
 pub(crate) fn reply_wait(request: &Request) -> Duration {
+    if let Some((inner, extra)) = crate::machines::admission::start_envelope_inner(request) {
+        return reply_wait(inner) + extra;
+    }
     match request {
         Request::Remote { request, .. }
         | Request::Forwarded { request, .. }
-        | Request::StartAnyway { start: request }
-        | Request::MachineStart { start: request, .. }
-        | Request::Admit { start: request, .. }
         | Request::MachineSettings { inner: request, .. } => reply_wait(request),
         // An auto trigger's fire starts its agent before it replies.
         Request::Start { .. }

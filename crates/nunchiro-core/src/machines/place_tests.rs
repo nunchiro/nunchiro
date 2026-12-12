@@ -858,7 +858,8 @@ fn machine_without_folder_is_never_chosen() {
     assert!(!studio_c.eligible);
     assert!(studio_c.blocked_by.contains(&"no_folder".to_string()));
 
-    // Verify granting store rule: v2 FolderNote `state: "ready"` without Config.projects NEVER grants readiness!
+    // Verify granting store rule via real `build_project_places`: v2 FolderNote `state: "ready"`
+    // WITHOUT a `Config.projects` mapping (`mapped_folder: None`) MUST yield `not_found` -> `no_folder`!
     let dir = std::env::temp_dir().join(format!(
         "nunchiro-v2-note-no-grant-{}",
         crate::store::new_id().unwrap()
@@ -867,6 +868,7 @@ fn machine_without_folder_is_never_chosen() {
     std::fs::create_dir_all(&proj).unwrap();
     let canon = std::fs::canonicalize(&proj).unwrap();
     let mut v2_note = MetaFileV2::default();
+    v2_note.fleet.runs_on = FleetRunsOn::Any;
     v2_note
         .machines
         .entry("studio".into())
@@ -882,24 +884,49 @@ fn machine_without_folder_is_never_chosen() {
                 extra: serde_json::Map::new(),
             },
         );
-    // ProjectPlaces built with empty `on` when Config.projects has no mapping treats it as `not_found`.
-    let places_no_grant = ProjectPlaces::from_place(
-        canon,
-        None,
-        Some("any"),
-        vec![],
-        BTreeMap::from([(
-            "studio".into(),
-            ProjectFolder {
-                path: Some(PathBuf::from("/remote/studio/repo")),
-                state: "not_found".into(),
-                source: "auto".into(),
-                checked_at_ms: NOW_MS,
-            },
-        )]),
-        true,
+    let peer_without_config = crate::sessions::placement::PeerSnap {
+        alias: "studio".into(),
+        reachability: Reachability::Online,
+        access: LinkAccess::Auto,
+        health: Some(snap("studio", 0, 0, 8, None)),
+        active: 0,
+        starting: 0,
+        last_error: None,
+        mapped_folder: None, // No Config.projects entry!
+        needs_health_probe: false,
+        health_stale: false,
+        blocked_by_transition: false,
+    };
+    let place_cfg = crate::ledger::Place {
+        runs_on: Some("any".into()),
+        ..Default::default()
+    };
+    let places_no_grant = crate::sessions::placement::build_project_places(
+        &canon,
+        &v2_note,
+        &place_cfg,
+        &[peer_without_config],
     );
     assert!(!places_no_grant.has_ready_folder(&MachineRef::alias("studio")));
+    let dec_no_grant = place(
+        &base_ask(SeatClass::Worker, Target::Any, &[]),
+        &fleet,
+        &v2_note,
+        &places_no_grant,
+    )
+    .unwrap();
+    let studio_no_grant = dec_no_grant
+        .candidates
+        .iter()
+        .find(|c| c.machine == MachineRef::alias("studio"))
+        .unwrap();
+    assert!(
+        studio_no_grant
+            .blocked_by
+            .contains(&"no_folder".to_string()),
+        "v2 ready note without Config.projects must block with no_folder, got: {:?}",
+        studio_no_grant.blocked_by
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1241,5 +1268,1015 @@ fn deterministic_tiebreakers_demotions_local_then_alias() {
             MachineRef::alias("stale-box"),
             MachineRef::alias("warn-box"),
         ]
+    );
+}
+
+// =========================================================================
+// Fix Round 1 Red-First Regression Tests (F1–F8)
+// =========================================================================
+
+#[test]
+fn place_start_reply_wait_covers_start_and_reconcile_budget() {
+    use crate::api::{Request, StartSession};
+    use crate::server::wait::reply_wait;
+    let start = Request::Start {
+        session: StartSession {
+            kind: AgentKind::Claude,
+            project: PathBuf::from("/tmp/p"),
+            label: "w1".into(),
+            args: vec![],
+            worktree: false,
+            resume: None,
+            model: None,
+            effort: None,
+            account: None,
+        },
+        folder: None,
+        env: BTreeMap::new(),
+        receipt: None,
+    };
+    let placed = Request::PlaceStart {
+        machine: Some("auto".into()),
+        needs: vec![],
+        start: Box::new(start.clone()),
+    };
+    let start_wait = reply_wait(&start);
+    let place_wait = reply_wait(&placed);
+    assert!(
+        place_wait >= start_wait,
+        "PlaceStart reply_wait ({place_wait:?}) must be >= Start reply_wait ({start_wait:?})"
+    );
+    assert!(
+        place_wait >= start_wait + std::time::Duration::from_secs(60),
+        "PlaceStart reply_wait ({place_wait:?}) must include reconcile budget"
+    );
+}
+
+#[test]
+fn remote_worktree_and_midstream_ssh_errors_never_retry_second_machine() {
+    // Decoded remote application errors containing "Permission denied", "Could not resolve host",
+    // or "Connection refused" must NEVER be rewritten to `offline:` and must trigger 0 retries!
+    for remote_app_err in [
+        "worktree start failed: fatal: could not create directory: Permission denied",
+        "worktree start failed: fatal: Could not resolve host: github.com",
+        "Connection refused (os error 61)",
+    ] {
+        let classified = classify_remote_start_error("studio", remote_app_err);
+        assert_ne!(
+            RefusalCode::parse(&classified),
+            Some(RefusalCode::Offline),
+            "decoded remote error must not become offline: {classified}"
+        );
+        assert!(
+            !is_definite_pre_side_effect_refusal(&classified),
+            "decoded remote error must not be retryable: {classified}"
+        );
+    }
+
+    // Mid-stream SSH drop containing "Host is unreachable" must become `start_outcome_unknown:`,
+    // NEVER `offline:` (zero fallback retry onto a second machine!).
+    let mid_stream = classify_remote_start_error(
+        "studio",
+        "machine studio: SSH exit status: 255: ssh_dispatch_run_fatal: Connection to 10.0.0.2 port 22: Host is unreachable",
+    );
+    assert_eq!(
+        RefusalCode::parse(&mid_stream),
+        Some(RefusalCode::StartOutcomeUnknown),
+        "mid-stream SSH drop must become start_outcome_unknown, got: {mid_stream}"
+    );
+    assert!(!is_definite_pre_side_effect_refusal(&mid_stream));
+
+    // Anchored pre-connect SSH errors still become `offline:`.
+    for pre_connect in [
+        "machine studio: SSH exit status: 255: ssh: connect to host studio port 22: Connection refused",
+        "machine studio: SSH exit status: 255: ssh: Could not resolve hostname studio: nodename nor servname provided",
+        "machine studio: SSH exit status: 255: kex_exchange_identification: Connection closed by remote host",
+        "machine studio: SSH exit status: 255: Host key verification failed.",
+        "machine studio: SSH exit status: 255: Permission denied (publickey).",
+    ] {
+        let classified = classify_remote_start_error("studio", pre_connect);
+        assert_eq!(
+            RefusalCode::parse(&classified),
+            Some(RefusalCode::Offline),
+            "anchored pre-connect SSH error must become offline: {classified}"
+        );
+        assert!(is_definite_pre_side_effect_refusal(&classified));
+    }
+
+    // Verify run_placement_attempts makes ZERO fallback attempts on a second machine for all 3 errors!
+    let mut v2 = MetaFileV2::default();
+    v2.fleet.runs_on = FleetRunsOn::Any;
+    let fleet = base_fleet(vec![
+        facts_local(snap("local", 3, 0, 4, Some(4))),
+        facts_peer("studio", LinkAccess::Auto, snap("studio", 0, 0, 8, Some(8))),
+        facts_peer("mini", LinkAccess::Auto, snap("mini", 1, 0, 8, Some(8))),
+    ]);
+    let places = base_places(&["studio", "mini"]);
+    let dec = place(
+        &base_ask(SeatClass::Worker, Target::Any, &[]),
+        &fleet,
+        &v2,
+        &places,
+    )
+    .unwrap();
+    assert_eq!(dec.machine, MachineRef::alias("studio"));
+
+    for raw in [
+        "worktree start failed: Permission denied",
+        "worktree start failed: Could not resolve host",
+        "machine studio: SSH exit status: 255: ssh_dispatch_run_fatal: Connection to 10.0.0.2 port 22: Host is unreachable",
+    ] {
+        let mut targets = Vec::new();
+        let classified = classify_remote_start_error("studio", raw);
+        let _ = run_placement_attempts::<&str, _, _>(
+            &dec,
+            |t| {
+                targets.push(t.clone());
+                Err(classified.clone())
+            },
+            |t| {
+                assert_eq!(t, &MachineRef::alias("studio"));
+                Err("still unknown".into())
+            },
+        );
+        assert_eq!(
+            targets,
+            vec![MachineRef::alias("studio")],
+            "must never retry onto a second machine for {raw:?}"
+        );
+    }
+}
+
+#[test]
+fn pinned_project_beats_target_any() {
+    let mut v2 = MetaFileV2::default();
+    v2.fleet.runs_on = FleetRunsOn::Any;
+    set_policy(
+        &mut v2,
+        Some("studio"),
+        MachinePolicy {
+            placement: Placement::Prefer,
+            ..Default::default()
+        },
+    );
+    let fleet = base_fleet(vec![
+        facts_local(snap("local", 0, 0, 8, Some(8))),
+        facts_peer(
+            "studio",
+            LinkAccess::Auto,
+            snap("studio", 0, 0, 16, Some(8)),
+        ),
+        facts_peer("mini", LinkAccess::Auto, snap("mini", 0, 0, 32, Some(8))),
+    ]);
+
+    // 1. Project pinned to `RunsOn::This` MUST stay on This Mac even with `--machine auto` (Target::Any).
+    let mut places_this = base_places(&["studio", "mini"]);
+    places_this.runs_on = RunsOn::This;
+    let dec_this = place(
+        &base_ask(SeatClass::Worker, Target::Any, &[]),
+        &fleet,
+        &v2,
+        &places_this,
+    )
+    .unwrap();
+    assert_eq!(dec_this.machine, MachineRef::Local);
+    assert_eq!(dec_this.rule, "project_pinned");
+
+    // 2. Project pinned to `RunsOn::Machine { alias: "mini" }` MUST stay on `mini` even with `--machine auto`
+    //    (and even when `studio` has Prefer placement!).
+    let mut places_mini = base_places(&["studio", "mini"]);
+    places_mini.runs_on = RunsOn::Machine {
+        alias: "mini".into(),
+    };
+    let dec_mini = place(
+        &base_ask(SeatClass::Worker, Target::Any, &[]),
+        &fleet,
+        &v2,
+        &places_mini,
+    )
+    .unwrap();
+    assert_eq!(dec_mini.machine, MachineRef::alias("mini"));
+    assert_eq!(dec_mini.rule, "project_pinned");
+}
+
+#[test]
+fn resume_continues_remote_and_local_only_class_by_agent_session_id() {
+    use crate::api::{Request, StartSession};
+    use crate::caps::{ProfileKey, Reach, WebReach};
+    use crate::sessions::{Sessions, placement, tests_seed_meta};
+    use std::sync::Mutex;
+
+    let home = std::env::temp_dir().join(format!(
+        "nunchiro-f2-resume-{}",
+        crate::store::new_id().unwrap()
+    ));
+    let proj = home.join("repo");
+    let remote_proj = home.join("remote-repo");
+    std::fs::create_dir_all(&proj).unwrap();
+    std::fs::create_dir_all(&remote_proj).unwrap();
+    let canon_proj = std::fs::canonicalize(&proj).unwrap();
+    let canon_remote = std::fs::canonicalize(&remote_proj).unwrap();
+
+    let mut s = Sessions::open(&home).unwrap();
+    s.handle(Request::AddMachine {
+        alias: "studio".into(),
+        host: "studio.local".into(),
+        user: None,
+        port: None,
+        replace: false,
+    })
+    .unwrap();
+    s.handle(Request::MachineSet {
+        alias: "studio".into(),
+        access: Some(crate::machines::MachineAccess::Auto),
+        projects: Some(BTreeMap::from([(canon_proj.clone(), canon_remote)])),
+    })
+    .unwrap();
+
+    // (a) Cached remote session on offline `studio` with agent conversation UUID `conv-rem-1`.
+    let mut rem_meta = tests_seed_meta(
+        "rem-sess-1",
+        AgentKind::Claude,
+        &canon_proj,
+        false,
+        false,
+        None,
+    );
+    rem_meta.agent_session_id = Some("conv-rem-1".into());
+    rem_meta.machine = Some("studio".into());
+    s.remote.cache.insert("studio".into(), vec![rem_meta]);
+    s.remote.channels.insert(
+        "studio".into(),
+        crate::machines::Channel {
+            state: crate::machines::ChannelState::Down,
+            error: Some("connection refused".into()),
+            since_ms: 1,
+            local_protocol: crate::machines::PROTOCOL,
+            remote_protocol: Some(crate::machines::PROTOCOL),
+            remote_version: None,
+            latency_ms: None,
+            slot: 1,
+        },
+    );
+
+    // (b) Local Lead (coordinator) with agent conversation UUID `conv-lead-1`.
+    let mut lead_meta = tests_seed_meta(
+        "lead-sess-1",
+        AgentKind::Claude,
+        &canon_proj,
+        false,
+        false,
+        None,
+    );
+    lead_meta.agent_session_id = Some("conv-lead-1".into());
+    s.insert_test_entry(lead_meta);
+    let ledger = crate::ledger::Ledger::open(&home);
+    ledger
+        .set_rule(&canon_proj, |p| {
+            p.coordinator = Some("lead-sess-1".into());
+            Ok(())
+        })
+        .unwrap();
+
+    // (c) Local ProfileBound session with agent conversation UUID `conv-prof-1`.
+    let mut prof_meta = tests_seed_meta(
+        "prof-sess-1",
+        AgentKind::Claude,
+        &canon_proj,
+        false,
+        false,
+        Some(Reach {
+            private: false,
+            web: WebReach::Named(ProfileKey::from_id("work-profile")),
+            hands: false,
+        }),
+    );
+    prof_meta.agent_session_id = Some("conv-prof-1".into());
+    s.insert_test_entry(prof_meta);
+
+    let reg = Mutex::new(s);
+    let lock = || reg.lock().map_err(|_| "lock".to_string());
+
+    let mk_resume = |conv: &str| StartSession {
+        kind: AgentKind::Claude,
+        project: canon_proj.clone(),
+        label: "resumed".into(),
+        args: vec![],
+        worktree: false,
+        resume: Some(conv.into()),
+        model: None,
+        effort: None,
+        account: None,
+    };
+
+    // Resuming remote session under `--machine auto` MUST stay on `studio` (refuse offline, never move!).
+    let rem_err = placement::plan_start(
+        &home,
+        None,
+        &mk_resume("conv-rem-1"),
+        None,
+        Some("auto"),
+        &[],
+        false,
+        &lock,
+    )
+    .unwrap_err();
+    assert_eq!(
+        RefusalCode::parse(&rem_err),
+        Some(RefusalCode::Offline),
+        "resuming offline remote session under auto must refuse offline, got: {rem_err}"
+    );
+
+    // Resuming Lead conversation targeting `studio` MUST refuse with `local_only:`.
+    let lead_err = placement::plan_start(
+        &home,
+        None,
+        &mk_resume("conv-lead-1"),
+        None,
+        Some("studio"),
+        &[],
+        false,
+        &lock,
+    )
+    .unwrap_err();
+    assert_eq!(
+        RefusalCode::parse(&lead_err),
+        Some(RefusalCode::LocalOnly),
+        "resuming Lead conversation remotely must refuse local_only, got: {lead_err}"
+    );
+
+    // Resuming ProfileBound conversation targeting `studio` MUST refuse with `local_only:`.
+    let prof_err = placement::plan_start(
+        &home,
+        None,
+        &mk_resume("conv-prof-1"),
+        None,
+        Some("studio"),
+        &[],
+        false,
+        &lock,
+    )
+    .unwrap_err();
+    assert_eq!(
+        RefusalCode::parse(&prof_err),
+        Some(RefusalCode::LocalOnly),
+        "resuming ProfileBound conversation remotely must refuse local_only, got: {prof_err}"
+    );
+
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn remote_session_cannot_chain_onto_second_peer() {
+    use crate::api::{Request, StartSession};
+    use crate::grants::Caller;
+    use crate::sessions::{Sessions, placement, tests_seed_meta};
+    use std::sync::Mutex;
+
+    let home = std::env::temp_dir().join(format!(
+        "nunchiro-f5-chain-{}",
+        crate::store::new_id().unwrap()
+    ));
+    let proj = home.join("repo");
+    let peer_b_proj = home.join("peer-b-repo");
+    std::fs::create_dir_all(&proj).unwrap();
+    std::fs::create_dir_all(&peer_b_proj).unwrap();
+    let canon_proj = std::fs::canonicalize(&proj).unwrap();
+    let canon_b = std::fs::canonicalize(&peer_b_proj).unwrap();
+
+    let mut v2 = MetaFileV2::default();
+    v2.fleet.runs_on = FleetRunsOn::Any;
+    set_policy(
+        &mut v2,
+        Some("peer-b"),
+        MachinePolicy {
+            placement: Placement::Prefer,
+            ..Default::default()
+        },
+    );
+    crate::machines::policy::save_v2(&home, &v2).unwrap();
+
+    let mut s = Sessions::open(&home).unwrap();
+    s.handle(Request::AddMachine {
+        alias: "peer-b".into(),
+        host: "peer-b.local".into(),
+        user: None,
+        port: None,
+        replace: false,
+    })
+    .unwrap();
+    s.handle(Request::MachineSet {
+        alias: "peer-b".into(),
+        access: Some(crate::machines::MachineAccess::FullAccess),
+        projects: Some(BTreeMap::from([(canon_proj.clone(), canon_b)])),
+    })
+    .unwrap();
+    s.remote.channels.insert(
+        "peer-b".into(),
+        crate::machines::Channel {
+            state: crate::machines::ChannelState::Up,
+            error: None,
+            since_ms: 1,
+            local_protocol: crate::machines::PROTOCOL,
+            remote_protocol: Some(crate::machines::PROTOCOL),
+            remote_version: None,
+            latency_ms: None,
+            slot: 1,
+        },
+    );
+    let mut b_snap = snap("peer-b", 0, 0, 16, None);
+    b_snap.at_ms = crate::queue::now_ms();
+    s.remote.health.insert("peer-b".into(), b_snap);
+
+    // 1. Lead-forwarded worker (after restart: NOT in `grants.remote`, only parent has `<uuid>-<lead>`).
+    let mut w_fwd = tests_seed_meta("w-fwd", AgentKind::Claude, &canon_proj, false, false, None);
+    w_fwd.parent = Some(crate::machines::forwarded_caller_id(
+        "12345678-1234-1234-1234-1234567890ab",
+        "origin-lead",
+    ));
+    s.insert_test_entry(w_fwd);
+
+    // 2. Owner MachineStart worker (`remote_worker = true`, `parent = None`).
+    let mut w_owner = tests_seed_meta(
+        "w-owner",
+        AgentKind::Claude,
+        &canon_proj,
+        false,
+        false,
+        None,
+    );
+    w_owner.remote_worker = true;
+    s.insert_test_entry(w_owner);
+
+    // 3. Remote Shell (`remote_worker = true`, `kind = Shell`).
+    let mut w_shell = tests_seed_meta("w-shell", AgentKind::Shell, &canon_proj, false, false, None);
+    w_shell.remote_worker = true;
+    s.insert_test_entry(w_shell);
+
+    // 4. Local child W2 spawned by W_owner (`parent = Some("w-owner")`, `remote_worker = false`).
+    let mut w_child = tests_seed_meta(
+        "w-child",
+        AgentKind::Claude,
+        &canon_proj,
+        false,
+        false,
+        None,
+    );
+    w_child.parent = Some("w-owner".into());
+    s.insert_test_entry(w_child);
+
+    let ids = ["w-fwd", "w-owner", "w-shell", "w-child"];
+    for id in ids {
+        assert!(
+            s.is_remote_session(id),
+            "{id} must be recognized by is_remote_session"
+        );
+        assert!(
+            placement::check_caller_may_remote(&s, &home, id).is_err(),
+            "{id} must be refused by check_caller_may_remote (Request::Remote)"
+        );
+    }
+
+    let reg = Mutex::new(s);
+    let lock = || reg.lock().map_err(|_| "lock".to_string());
+    let start = StartSession {
+        kind: AgentKind::Claude,
+        project: canon_proj.clone(),
+        label: "chained".into(),
+        args: vec![],
+        worktree: false,
+        resume: None,
+        model: None,
+        effort: None,
+        account: None,
+    };
+
+    for id in ids {
+        let caller = Caller {
+            id: id.into(),
+            project: canon_proj.clone(),
+        };
+        // Explicit peer `peer-b` refused.
+        assert!(
+            placement::plan_start(
+                &home,
+                Some(&caller),
+                &start,
+                None,
+                Some("peer-b"),
+                &[],
+                false,
+                &lock
+            )
+            .is_err(),
+            "{id} must not PlaceStart onto peer-b"
+        );
+        // `--machine auto` refused.
+        assert!(
+            placement::plan_start(
+                &home,
+                Some(&caller),
+                &start,
+                None,
+                Some("auto"),
+                &[],
+                false,
+                &lock
+            )
+            .is_err(),
+            "{id} must not PlaceStart with --machine auto"
+        );
+        // Unset target under FleetRunsOn::Any clamped strictly to Local!
+        let (dec, _) =
+            placement::plan_start(&home, Some(&caller), &start, None, None, &[], false, &lock)
+                .unwrap()
+                .expect("clamped decision");
+        assert_eq!(
+            dec.machine,
+            MachineRef::Local,
+            "{id} unset start under FleetRunsOn::Any must stay Local"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn access_ceiling_and_mode_from_start_close_bypass_and_widening_gaps() {
+    use crate::api::{Request, StartSession};
+    use crate::machines::{MachineAccess, admission};
+    use crate::sessions::Sessions;
+
+    let mk = |kind: AgentKind, args: &[&str]| StartSession {
+        kind,
+        project: PathBuf::from("/tmp/p"),
+        label: "w".into(),
+        args: args.iter().map(|s| (*s).to_string()).collect(),
+        worktree: false,
+        resume: None,
+        model: None,
+        effort: None,
+        account: None,
+    };
+
+    // Bypass & widening flags must NEVER classify as Manual!
+    for (kind, args) in [
+        (AgentKind::Claude, &["--permission-mode", "dontAsk"][..]),
+        (AgentKind::Claude, &["--permission-mode=dontAsk"][..]),
+        (
+            AgentKind::Claude,
+            &["--allow-dangerously-skip-permissions"][..],
+        ),
+        (AgentKind::Claude, &["--allowedTools", "Bash"][..]),
+        (AgentKind::Claude, &["--settings", "override.json"][..]),
+        (AgentKind::Claude, &["--bare"][..]),
+        (AgentKind::Codex, &["--full-auto"][..]),
+        (AgentKind::Codex, &["-c", "approval_policy=\"never\""][..]),
+        (
+            AgentKind::Codex,
+            &["-c", "sandbox_mode=\"danger-full-access\""][..],
+        ),
+        (AgentKind::Codex, &["-a", "on-failure"][..]),
+        (AgentKind::Codex, &["-p", "myprofile"][..]),
+    ] {
+        let s = mk(kind, args);
+        assert_eq!(
+            admission::mode_from_start(&s),
+            PermissionMode::FullAccess,
+            "expected FullAccess for {kind:?} {args:?}"
+        );
+    }
+
+    assert_eq!(
+        admission::mode_from_start(&mk(AgentKind::Codex, &["--approve-for-me"])),
+        PermissionMode::Auto
+    );
+    assert_eq!(
+        admission::mode_from_start(&mk(AgentKind::Codex, &["-c", "approvals_reviewer=agent"])),
+        PermissionMode::Auto
+    );
+    assert_eq!(
+        admission::mode_from_start(&mk(
+            AgentKind::Claude,
+            &["--permission-mode", "acceptEdits"]
+        )),
+        PermissionMode::AcceptEdits
+    );
+    assert_eq!(
+        admission::mode_from_start(&mk(AgentKind::Claude, &[])),
+        PermissionMode::Manual
+    );
+
+    // Verify `remote_authorize` enforces `allow_full_access: false` AND full mode ceiling on Request::Remote!
+    let home = std::env::temp_dir().join(format!(
+        "nunchiro-f6-ceiling-{}",
+        crate::store::new_id().unwrap()
+    ));
+    let proj = home.join("repo");
+    let remote_proj = home.join("remote-repo");
+    std::fs::create_dir_all(&proj).unwrap();
+    std::fs::create_dir_all(&remote_proj).unwrap();
+    let canon_proj = std::fs::canonicalize(&proj).unwrap();
+    let canon_remote = std::fs::canonicalize(&remote_proj).unwrap();
+
+    let mut s = Sessions::open(&home).unwrap();
+    s.handle(Request::AddMachine {
+        alias: "studio".into(),
+        host: "studio.local".into(),
+        user: None,
+        port: None,
+        replace: false,
+    })
+    .unwrap();
+    s.handle(Request::MachineSet {
+        alias: "studio".into(),
+        access: Some(MachineAccess::FullAccess),
+        projects: Some(BTreeMap::from([(canon_proj.clone(), canon_remote.clone())])),
+    })
+    .unwrap();
+    // Direct check_access_ceiling enforces allow_full_access=false and all modes!
+    let skip_only = mk(AgentKind::Claude, &["--dangerously-skip-permissions"]);
+    assert_eq!(
+        RefusalCode::parse(
+            &admission::check_access_ceiling(MachineAccess::FullAccess, false, &skip_only)
+                .unwrap_err()
+        ),
+        Some(RefusalCode::ApprovalRequired)
+    );
+    assert!(admission::check_access_ceiling(MachineAccess::FullAccess, true, &skip_only).is_ok());
+
+    // Set `fleet.allow_full_access = false` -> FullAccess link MUST clamp to Auto and refuse bypass
+    // over BOTH `Request::Remote` (`remote_authorize`) AND `PlaceStart` (`plan_start`)!
+    let mut v2 = MetaFileV2::default();
+    v2.fleet
+        .extra
+        .insert("allow_full_access".into(), serde_json::Value::Bool(false));
+    crate::machines::policy::save_v2(&home, &v2).unwrap();
+
+    let mut skip_start = mk(AgentKind::Claude, &["--dangerously-skip-permissions"]);
+    skip_start.project = canon_remote.clone();
+    let err = s
+        .remote_authorize(
+            None,
+            "studio",
+            None,
+            &Request::Start {
+                session: skip_start.clone(),
+                folder: None,
+                env: BTreeMap::new(),
+                receipt: None,
+            },
+        )
+        .unwrap_err();
+    assert_eq!(
+        RefusalCode::parse(&err),
+        Some(RefusalCode::ApprovalRequired),
+        "allow_full_access: false must refuse bypass over Request::Remote, got: {err}"
+    );
+
+    // Lead-forwarded start on FullAccess link with `allow_full_access: false` propagates clamped `Auto` cap!
+    let lead_caller = crate::grants::Caller {
+        id: "lead-cap".into(),
+        project: canon_proj.clone(),
+    };
+    let mut clean_lead_start = mk(AgentKind::Claude, &[]);
+    clean_lead_start.project = canon_remote.clone();
+    let wrapped = s
+        .remote_authorize(
+            Some(&lead_caller),
+            "studio",
+            None,
+            &Request::Start {
+                session: clean_lead_start,
+                folder: None,
+                env: BTreeMap::new(),
+                receipt: None,
+            },
+        )
+        .unwrap();
+    match wrapped {
+        Request::Admit { start, .. } => match *start {
+            Request::Forwarded { caller, .. } => {
+                assert_eq!(
+                    caller.access,
+                    Some(MachineAccess::Auto),
+                    "Lead-forwarded start must carry clamped access cap"
+                );
+            }
+            other => panic!("expected Forwarded inside Admit, got {other:?}"),
+        },
+        other => panic!("expected Admit, got {other:?}"),
+    }
+
+    // On Manual link, Codex `--approve-for-me`, Claude `--permission-mode dontAsk`, and `--allowedTools Bash` MUST be refused!
+    s.handle(Request::MachineSet {
+        alias: "studio".into(),
+        access: Some(MachineAccess::ApprovalRequired),
+        projects: None,
+    })
+    .unwrap();
+    for (kind, args) in [
+        (AgentKind::Codex, &["--approve-for-me"][..]),
+        (AgentKind::Claude, &["--permission-mode", "dontAsk"][..]),
+        (AgentKind::Claude, &["--allowedTools", "Bash"][..]),
+    ] {
+        let mut req_s = mk(kind, args);
+        req_s.project = canon_remote.clone();
+        let err = s
+            .remote_authorize(
+                None,
+                "studio",
+                None,
+                &Request::Start {
+                    session: req_s,
+                    folder: None,
+                    env: BTreeMap::new(),
+                    receipt: None,
+                },
+            )
+            .unwrap_err();
+        assert_eq!(
+            RefusalCode::parse(&err),
+            Some(RefusalCode::ApprovalRequired),
+            "{kind:?} {args:?} on Manual link must refuse approval_required, got: {err}"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_data_volume_firmlink_stays_home_local_only() {
+    use crate::api::StartSession;
+    use crate::sessions::{Sessions, placement};
+
+    let home = std::env::temp_dir().join(format!(
+        "nunchiro-f7-firmlink-{}",
+        crate::store::new_id().unwrap()
+    ));
+    let team_home = home.join("team").join("home");
+    std::fs::create_dir_all(&team_home).unwrap();
+    let canon_team_home = std::fs::canonicalize(&team_home).unwrap();
+    let stripped = canon_team_home
+        .strip_prefix("/")
+        .expect("canonical path starts with /");
+    let firmlink = PathBuf::from("/System/Volumes/Data").join(stripped);
+
+    assert!(
+        crate::home_lock::in_home(&home, &firmlink),
+        "firmlink spelling {} must be recognized by home_lock::in_home",
+        firmlink.display()
+    );
+    let s = Sessions::open(&home).unwrap();
+    let start = StartSession {
+        kind: AgentKind::Claude,
+        project: firmlink,
+        label: "home-attempt".into(),
+        args: vec![],
+        worktree: false,
+        resume: None,
+        model: None,
+        effort: None,
+        account: None,
+    };
+    let class = placement::classify_start_seat(&s, &home, None, &start);
+    assert!(
+        local_only(class),
+        "firmlink Home path must classify as local_only (HomeBot/ChiefOfStaff), got: {class:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn classify_session_and_start_seat_cover_lead_home_hands_private_and_profile_bound() {
+    use crate::api::StartSession;
+    use crate::caps::{ProfileKey, Reach, WebReach};
+    use crate::sessions::{Sessions, placement, tests_seed_meta};
+
+    let home = std::env::temp_dir().join(format!(
+        "nunchiro-f8-classify-{}",
+        crate::store::new_id().unwrap()
+    ));
+    let proj = home.join("repo");
+    let team_home = home.join("team").join("home");
+    std::fs::create_dir_all(&proj).unwrap();
+    std::fs::create_dir_all(&team_home).unwrap();
+    let canon_proj = std::fs::canonicalize(&proj).unwrap();
+    let canon_home = std::fs::canonicalize(&team_home).unwrap();
+
+    let s = Sessions::open(&home).unwrap();
+    let ledger = crate::ledger::Ledger::open(&home);
+    ledger
+        .set_rule(&canon_proj, |p| {
+            p.coordinator = Some("coord-1".into());
+            Ok(())
+        })
+        .unwrap();
+
+    // 1. Coordinator / Lead
+    let coord = tests_seed_meta(
+        "coord-1",
+        AgentKind::Claude,
+        &canon_proj,
+        false,
+        false,
+        None,
+    );
+    assert_eq!(
+        placement::classify_session(&s, &home, &coord),
+        SeatClass::Lead
+    );
+
+    // 2. ChiefOfStaff (`home_lock: true`) & HomeBot (in_home start)
+    let cos = tests_seed_meta("cos-1", AgentKind::Claude, &canon_home, true, false, None);
+    assert_eq!(
+        placement::classify_session(&s, &home, &cos),
+        SeatClass::ChiefOfStaff
+    );
+    let home_start = StartSession {
+        kind: AgentKind::Claude,
+        project: canon_home.clone(),
+        label: "hb".into(),
+        args: vec![],
+        worktree: false,
+        resume: None,
+        model: None,
+        effort: None,
+        account: None,
+    };
+    assert_eq!(
+        placement::classify_start_seat(&s, &home, None, &home_start),
+        SeatClass::HomeBot
+    );
+
+    // 3. Hands
+    let hands = tests_seed_meta(
+        "hands-1",
+        AgentKind::Claude,
+        &canon_proj,
+        false,
+        false,
+        Some(Reach {
+            private: false,
+            web: WebReach::None,
+            hands: true,
+        }),
+    );
+    assert_eq!(
+        placement::classify_session(&s, &home, &hands),
+        SeatClass::Hands
+    );
+
+    // 4. PrivateBot
+    let priv_bot = tests_seed_meta(
+        "priv-1",
+        AgentKind::Claude,
+        &canon_proj,
+        false,
+        false,
+        Some(Reach {
+            private: true,
+            web: WebReach::None,
+            hands: false,
+        }),
+    );
+    assert_eq!(
+        placement::classify_session(&s, &home, &priv_bot),
+        SeatClass::PrivateBot
+    );
+
+    // 5. ProfileBound (named profile != shared_store_key) vs ordinary shared_store_key (`default`)!
+    let prof_bound = tests_seed_meta(
+        "prof-1",
+        AgentKind::Claude,
+        &canon_proj,
+        false,
+        false,
+        Some(Reach {
+            private: false,
+            web: WebReach::Named(ProfileKey::from_id("work-profile")),
+            hands: false,
+        }),
+    );
+    assert_eq!(
+        placement::classify_session(&s, &home, &prof_bound),
+        SeatClass::ProfileBound
+    );
+
+    let shared_default = tests_seed_meta(
+        "shared-1",
+        AgentKind::Claude,
+        &canon_proj,
+        false,
+        false,
+        Some(Reach {
+            private: false,
+            web: WebReach::Named(crate::caps::shared_store_key()),
+            hands: false,
+        }),
+    );
+    assert_eq!(
+        placement::classify_session(&s, &home, &shared_default),
+        SeatClass::OwnerSession,
+        "shared_store_key() must NOT classify ordinary sessions as ProfileBound"
+    );
+
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn fix1_should_and_nit_guards_label_spoof_machine_limit_continues_access_and_tried_details() {
+    // 1. Owner label `os:linux` must NEVER spoof detected `os:linux` capability (only `label:os:linux`).
+    let mut v2 = MetaFileV2::default();
+    v2.fleet.runs_on = FleetRunsOn::Any;
+    set_policy(
+        &mut v2,
+        Some("mac-spoof"),
+        MachinePolicy {
+            labels: BTreeSet::from(["os:linux".into()]),
+            ..Default::default()
+        },
+    );
+    let mut mac_snap = snap("mac-spoof", 0, 0, 8, None);
+    mac_snap.provides = vec!["os:macos".into()];
+    let fleet = base_fleet(vec![
+        facts_local(snap("local", 0, 0, 8, None)),
+        facts_peer("mac-spoof", LinkAccess::Auto, mac_snap),
+    ]);
+    let places = base_places(&["mac-spoof"]);
+    let needs = vec!["os:linux".into()];
+    let err = place(
+        &base_ask(SeatClass::Worker, Target::Any, &needs),
+        &fleet,
+        &v2,
+        &places,
+    )
+    .unwrap_err();
+    assert_eq!(err.code, RefusalCode::NoReadyMachine);
+    // Asking for `label:os:linux` DOES match the owner label!
+    let label_needs = vec!["label:os:linux".into()];
+    let dec = place(
+        &base_ask(SeatClass::Worker, Target::Any, &label_needs),
+        &fleet,
+        &v2,
+        &places,
+    )
+    .unwrap();
+    assert_eq!(dec.machine, MachineRef::alias("mac-spoof"));
+
+    // 2. Pre-SCALE-01: default macOS capacity.limit=12 must NOT hard-block OwnerSession or workers.
+    let mut local_low_limit = snap("local", 12, 0, 8, None);
+    local_low_limit.capacity.limit = 12;
+    let fleet_limit = base_fleet(vec![facts_local(local_low_limit)]);
+    let dec_owner = place(
+        &base_ask(SeatClass::OwnerSession, Target::Unset, &[]),
+        &fleet_limit,
+        &MetaFileV2::default(),
+        &base_places(&[]),
+    )
+    .unwrap();
+    assert_eq!(dec_owner.machine, MachineRef::Local);
+
+    // 3. Rule 2 (`continues`) enforces `access_below_mode`!
+    let mut fleet_cont = base_fleet(vec![
+        facts_local(snap("local", 0, 0, 8, None)),
+        facts_peer("studio", LinkAccess::Manual, snap("studio", 0, 0, 8, None)),
+    ]);
+    fleet_cont
+        .routes
+        .insert("s-remote".into(), MachineRef::alias("studio"));
+    let mut ask_cont = base_ask(SeatClass::Worker, Target::Unset, &[]);
+    ask_cont.continues = Some("s-remote");
+    ask_cont.mode = PermissionMode::Auto;
+    let cont_err = place(&ask_cont, &fleet_cont, &v2, &base_places(&["studio"])).unwrap_err();
+    assert_eq!(cont_err.code, RefusalCode::ApprovalRequired);
+
+    // 4. All balanced retries failing preserves `tried` details in refusal error!
+    let fleet_all_fail = base_fleet(vec![
+        facts_local(snap("local", 0, 0, 8, None)),
+        facts_peer("studio", LinkAccess::Auto, snap("studio", 0, 0, 8, None)),
+    ]);
+    let dec_bal = place(
+        &base_ask(SeatClass::Worker, Target::Any, &[]),
+        &fleet_all_fail,
+        &v2,
+        &base_places(&["studio"]),
+    )
+    .unwrap();
+    let all_err = run_placement_attempts::<&str, _, _>(
+        &dec_bal,
+        |t| Err(RefusalCode::CapacityFull.format(&format!("{} full", t.as_label()))),
+        |_| unreachable!(),
+    )
+    .unwrap_err();
+    assert_eq!(
+        RefusalCode::parse(&all_err),
+        Some(RefusalCode::CapacityFull)
+    );
+    assert!(
+        all_err.contains("tried:") && all_err.contains("local") && all_err.contains("studio"),
+        "expected tried summary when all balanced attempts fail, got: {all_err}"
     );
 }

@@ -441,3 +441,144 @@ esac
         "launch receipt reconciliation must return the existing session, never spawn a duplicate"
     );
 }
+
+#[test]
+fn end_to_end_resume_remote_stays_on_peer_and_resume_lead_refuses_local_only() {
+    let hub_home = temp_home("e2e-res-hub");
+    let peer_home = temp_home("e2e-res-peer");
+    let local_proj = hub_home.join("repo");
+    let remote_proj = peer_home.join("repo");
+    fs::create_dir_all(&local_proj).unwrap();
+    fs::create_dir_all(&remote_proj).unwrap();
+
+    let peer = CoreProc::spawn(peer_home.clone(), "exit 1", None, None);
+    let hub = CoreProc::spawn(hub_home.clone(), relay_shim(), None, Some(&peer.home));
+    link_peer_and_map(&hub, "studio", &local_proj, &remote_proj, "auto");
+
+    // 1. Start a remote session on `studio` and capture its `agent_session_id`.
+    let started_rem = hub
+        .call(json!({
+            "op": "place_start",
+            "machine": "studio",
+            "needs": [],
+            "start": {
+                "op": "start",
+                "session": {
+                    "kind": "claude",
+                    "project": local_proj,
+                    "label": "rem-orig",
+                    "args": []
+                }
+            }
+        }))
+        .unwrap();
+    assert_eq!(started_rem["session"]["machine"], "studio");
+    let rem_agent_id = started_rem["session"]["agent_session_id"]
+        .as_str()
+        .expect("remote session must have agent_session_id")
+        .to_string();
+
+    // 2. Start a local session and name it project coordinator (`Lead`), capture its `agent_session_id`.
+    let started_lead = hub
+        .call(json!({
+            "op": "place_start",
+            "machine": "local",
+            "needs": [],
+            "start": {
+                "op": "start",
+                "session": {
+                    "kind": "claude",
+                    "project": local_proj,
+                    "label": "lead-orig",
+                    "args": []
+                }
+            }
+        }))
+        .unwrap();
+    let lead_id = started_lead["session"]["id"].as_str().unwrap().to_string();
+    let lead_agent_id = started_lead["session"]["agent_session_id"]
+        .as_str()
+        .expect("lead session must have agent_session_id")
+        .to_string();
+    let canon_local = fs::canonicalize(&local_proj).unwrap();
+    nunchiro_core::ledger::Ledger::open(&hub_home)
+        .set_rule(&canon_local, |p| {
+            p.coordinator = Some(lead_id.clone());
+            Ok(())
+        })
+        .unwrap();
+
+    // 3. Resuming the Lead conversation targeting `studio` MUST refuse with `local_only:`.
+    let lead_resume_err = hub
+        .call(json!({
+            "op": "place_start",
+            "machine": "studio",
+            "needs": [],
+            "start": {
+                "op": "start",
+                "session": {
+                    "kind": "claude",
+                    "project": local_proj,
+                    "label": "lead-resumed",
+                    "args": [],
+                    "resume": lead_agent_id
+                }
+            }
+        }))
+        .unwrap_err();
+    assert!(
+        lead_resume_err.starts_with("local_only: "),
+        "resuming Lead conversation on peer must refuse local_only:, got: {lead_resume_err}"
+    );
+
+    // 4. Stop `studio` (goes offline), then resume remote conversation under `--machine auto`:
+    //    MUST stay bound to `studio` and refuse `offline:`, NEVER move to This Mac!
+    drop(peer);
+    fs::write(
+        hub_home.join("ssh"),
+        "#!/bin/sh\necho 'ssh: connect to host studio port 22: Connection refused' >&2\nexit 255\n",
+    )
+    .unwrap();
+    let rem_resume_err = hub
+        .call(json!({
+            "op": "place_start",
+            "machine": "auto",
+            "needs": [],
+            "start": {
+                "op": "start",
+                "session": {
+                    "kind": "claude",
+                    "project": local_proj,
+                    "label": "rem-resumed",
+                    "args": [],
+                    "resume": rem_agent_id
+                }
+            }
+        }))
+        .unwrap_err();
+    assert!(
+        rem_resume_err.starts_with("offline: "),
+        "resuming offline remote session under auto must refuse offline:, got: {rem_resume_err}"
+    );
+
+    // 5. Pin project `runs-on this`, start with `--machine auto` -> stays Local with rule `project_pinned`!
+    assert_ok(&hub.cli(&["projects", "runs-on", local_proj.to_str().unwrap(), "this"]));
+    let pinned_local = hub
+        .call(json!({
+            "op": "place_start",
+            "machine": "auto",
+            "needs": [],
+            "start": {
+                "op": "start",
+                "session": {
+                    "kind": "claude",
+                    "project": local_proj,
+                    "label": "pinned-this",
+                    "args": []
+                }
+            }
+        }))
+        .unwrap();
+    assert_eq!(pinned_local["placed"]["machine"], "local");
+    assert_eq!(pinned_local["placed"]["rule"], "project_pinned");
+}

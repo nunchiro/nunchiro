@@ -236,7 +236,9 @@ impl Sessions {
             // Needs 225 & managed skills: remote sessions never propose skills or use Codex resets; resets are own-account only.
             Request::SkillPropose { .. } | Request::CodexResetUse { .. }
                 if matches!(request, Request::CodexResetUse { account: Some(_), .. }) || self.grants.remote.contains(&caller.id) => Err("operation not granted".into()),
-            Request::PlaceStart { start, .. } => self.check_place_start_agent(caller, start),
+            Request::PlaceStart { machine, start, .. } => {
+                self.check_place_start_agent(caller, machine.as_deref(), start)
+            }
             Request::Hook { .. }
             | Request::WindowAuth
             | Request::Remote { .. }
@@ -286,8 +288,17 @@ impl Sessions {
     fn check_place_start_agent(
         &self,
         caller: &crate::grants::Caller,
+        machine: Option<&str>,
         start: &Request,
     ) -> Result<(), String> {
+        if self.is_remote_session(&caller.id)
+            && machine
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .is_some_and(|m| !crate::machines::place::is_local_word(m))
+        {
+            return Err("operation not granted".into());
+        }
         match start {
             Request::Start { .. } => self.check_agent(caller, start),
             _ => Err("operation not granted".into()),
@@ -365,7 +376,7 @@ impl Sessions {
         };
         match request {
             Request::Remote { .. } | Request::PlaceStart { .. } => {
-                check_locked_remote(request, &op, refused)
+                check_locked_remote(self, caller, request, refused)
             }
             _ if !OPS.contains(&op.as_str()) => refused(),
             Request::Routine { action } if action.is_mutation() => refused(),
@@ -1198,28 +1209,29 @@ fn token_matches(entry: &Entry, token: &str) -> bool {
 }
 
 fn check_locked_remote(
+    sessions: &Sessions,
+    caller: &crate::grants::Caller,
     request: &Request,
-    op: &str,
     refused: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
     match request {
         Request::Remote { .. } => Err(crate::machines::place::local_only_refusal(
             crate::machines::place::SeatClass::ChiefOfStaff,
         )),
-        Request::PlaceStart {
-            machine: Some(m), ..
-        } if !m.eq_ignore_ascii_case("local")
-            && !m.eq_ignore_ascii_case("this")
-            && !m.eq_ignore_ascii_case("this-mac")
-            && !m.eq_ignore_ascii_case("auto") =>
-        {
-            Err(crate::machines::place::local_only_refusal(
-                crate::machines::place::SeatClass::ChiefOfStaff,
-            ))
+        Request::PlaceStart { machine, start, .. } => {
+            if let Some(m) = machine.as_deref().map(str::trim).filter(|s| !s.is_empty())
+                && !crate::machines::place::is_local_word(m)
+                && !m.eq_ignore_ascii_case("auto")
+            {
+                return Err(crate::machines::place::local_only_refusal(
+                    crate::machines::place::SeatClass::ChiefOfStaff,
+                ));
+            }
+            match start.as_ref() {
+                Request::Start { .. } => sessions.check_locked(caller, start),
+                _ => refused(),
+            }
         }
-        _ => {
-            let _ = op;
-            refused()
-        }
+        _ => refused(),
     }
 }

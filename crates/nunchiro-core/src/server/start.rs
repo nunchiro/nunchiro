@@ -15,12 +15,7 @@ pub(super) fn handle_start<'a>(
         flags.anyway = true;
     }
     let home_origin = !flags.from_admit && flags.machine.is_none();
-    if home_origin
-        && (req.from_place_start
-            || flags.explicit_local
-            || (caller.is_some()
-                && crate::machines::admission::is_worker_start(&req.session, caller, false)))
-    {
+    if home_origin && (req.from_place_start || flags.explicit_local || caller.is_some()) {
         drop(sessions);
         let lock = || {
             registry
@@ -95,7 +90,7 @@ fn run_local_start<'a>(
         flags.anyway,
     )?;
     if let Some(access) = flags.machine {
-        crate::machines::admission::check_access_ceiling(access, &session)?;
+        crate::machines::admission::check_access_ceiling(access, true, &session)?;
     }
     let mut claim = crate::machines::admission::ReceiptClaim::empty();
     if let Some(ref r) = receipt {
@@ -129,6 +124,7 @@ fn run_local_start<'a>(
             start_env,
         ));
     }
+    let remote_origin = flags.from_admit || flags.machine.is_some();
     let held_slot = crate::machines::admission::reserve_start_slot(
         registry,
         sessions,
@@ -137,7 +133,7 @@ fn run_local_start<'a>(
         caller,
         flags.admit_cap,
         receipt.clone(),
-        flags.from_admit,
+        remote_origin,
     )?;
     let had_slot = held_slot.is_some();
     let reply = start_seat(
@@ -154,7 +150,7 @@ fn run_local_start<'a>(
         &mut claim,
         had_slot,
         receipt,
-        flags.from_admit,
+        remote_origin,
         &reply,
     );
     reply

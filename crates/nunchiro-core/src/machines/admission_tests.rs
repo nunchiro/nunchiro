@@ -860,7 +860,7 @@ fn access_ceiling_catches_equals_and_flag_pair_forms_without_false_positive() {
     eq_perm.args = vec!["--permission-mode=bypassPermissions".into()];
     assert_eq!(
         RefusalCode::parse(
-            &admission::check_access_ceiling(MachineAccess::ApprovalRequired, &eq_perm)
+            &admission::check_access_ceiling(MachineAccess::ApprovalRequired, true, &eq_perm)
                 .unwrap_err()
         ),
         Some(RefusalCode::ApprovalRequired)
@@ -870,7 +870,7 @@ fn access_ceiling_catches_equals_and_flag_pair_forms_without_false_positive() {
     pair_never.args = vec!["-a".into(), "never".into()];
     assert_eq!(
         RefusalCode::parse(
-            &admission::check_access_ceiling(MachineAccess::ApprovalRequired, &pair_never)
+            &admission::check_access_ceiling(MachineAccess::ApprovalRequired, true, &pair_never)
                 .unwrap_err()
         ),
         Some(RefusalCode::ApprovalRequired)
@@ -886,7 +886,8 @@ fn access_ceiling_catches_equals_and_flag_pair_forms_without_false_positive() {
         s.args = extra.into_iter().map(str::to_string).collect();
         assert_eq!(
             RefusalCode::parse(
-                &admission::check_access_ceiling(MachineAccess::ApprovalRequired, &s).unwrap_err()
+                &admission::check_access_ceiling(MachineAccess::ApprovalRequired, true, &s)
+                    .unwrap_err()
             ),
             Some(RefusalCode::ApprovalRequired)
         );
@@ -894,7 +895,10 @@ fn access_ceiling_catches_equals_and_flag_pair_forms_without_false_positive() {
 
     let mut prose_never = base;
     prose_never.args = vec!["never".into()];
-    assert!(admission::check_access_ceiling(MachineAccess::ApprovalRequired, &prose_never).is_ok());
+    assert!(
+        admission::check_access_ceiling(MachineAccess::ApprovalRequired, true, &prose_never)
+            .is_ok()
+    );
 }
 
 #[test]
@@ -1171,6 +1175,7 @@ fn a_caller_that_read_outside_content_forwards_no_yes_to_a_peer() {
             project: local_proj.clone(),
             permission_answers: true,
             after_reading: None,
+            access: None,
         },
     );
     sessions.remote.children.insert(

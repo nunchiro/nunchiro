@@ -97,10 +97,16 @@ impl From<MachineAccess> for LinkAccess {
     }
 }
 
-/// Interim core helper for the synced `Allow Full access` unlock: returns `true` until the
-/// stored master setting is wired in a later wave.
-pub fn allow_full_access_unlocked(_home: &Path) -> bool {
-    true
+/// Interim core helper for the synced `Allow Full access` unlock: defaults to `true` until the
+/// stored master setting is wired in a later wave, and honors an explicit `fleet.allow_full_access`
+/// boolean in `machines.meta.json` when present.
+pub fn allow_full_access_unlocked(home: &Path) -> bool {
+    load_v2_or_default(home)
+        .fleet
+        .extra
+        .get("allow_full_access")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(true)
 }
 
 pub fn check_allow_full_access(home: &Path) -> Result<(), String> {
@@ -687,9 +693,9 @@ pub fn validate_needs(raw: &[String]) -> Result<Vec<String>, String> {
     let mut set = BTreeSet::new();
     for item in raw {
         set.insert(validate_need(item)?);
-    }
-    if set.len() > NEEDS_MAX {
-        return Err(format!("at most {NEEDS_MAX} capability needs per project"));
+        if set.len() > NEEDS_MAX {
+            return Err(format!("at most {NEEDS_MAX} capability needs per project"));
+        }
     }
     Ok(set.into_iter().collect())
 }
@@ -1259,8 +1265,14 @@ pub enum Action {
 pub const PROPOSE_REASON_MAX: usize = 200;
 
 /// Canonicalize a local path when present on disk, falling back to the path as given.
+/// On macOS, folds a leading `/System/Volumes/Data` APFS firmlink prefix so firmlink spellings compare equal.
 pub fn canonical_local_path(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    #[cfg(target_os = "macos")]
+    if let Ok(rest) = canon.strip_prefix("/System/Volumes/Data") {
+        return Path::new("/").join(rest);
+    }
+    canon
 }
 
 /// Validate one folder path: absolute, plain (no `.`, `..`, empty part or trailing `/` except `/`),

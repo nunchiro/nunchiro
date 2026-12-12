@@ -87,6 +87,9 @@ pub struct Caller {
     /// none. A peer that sends no such field (an older core) is read as one whose caller read another tool's results.
     #[serde(default = "unknown_reads")]
     pub after_reading: Option<crate::team::Source>,
+    /// Effective link access cap below `FullAccess` on forwarded starts so peer-local agent configs cannot widen past it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<MachineAccess>,
 }
 /// `Caller::after_reading` from a peer that does not send it: fails closed.
 fn unknown_reads() -> Option<crate::team::Source> {
@@ -267,19 +270,62 @@ fn ssh_limit(request: &Request) -> Duration {
     }
 }
 
+enum SendError {
+    Local(String),
+    Transport(String),
+    Remote(String),
+}
+
+impl SendError {
+    fn into_string(self) -> String {
+        match self {
+            Self::Local(e) | Self::Transport(e) | Self::Remote(e) => e,
+        }
+    }
+}
+
 // V2-12m-a: with `master`, the request rides that alias' ControlMaster instead of opening its own connection.
 fn send(home: &Path, alias: &str, request: Request, master: Option<&Path>) -> Response {
-    valid_alias(alias)?;
-    read_only::check_read_only_send(home, alias, &request)?;
+    send_raw(home, alias, request, master).map_err(SendError::into_string)
+}
+
+fn run_ssh_transport(
+    alias: &str,
+    command: std::process::Command,
+    limit: Duration,
+) -> Result<Vec<u8>, String> {
+    let output =
+        transport::output(command, limit).map_err(|e| format!("machine {alias}: SSH {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "machine {alias}: SSH {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(output.stdout)
+}
+
+fn send_raw(
+    home: &Path,
+    alias: &str,
+    request: Request,
+    master: Option<&Path>,
+) -> Result<Reply, SendError> {
+    valid_alias(alias).map_err(SendError::Local)?;
+    read_only::check_read_only_send(home, alias, &request).map_err(SendError::Local)?;
     let limit = ssh_limit(&request);
-    let path = home.join(format!("remote-{}.tmp", store::new_id()?));
+    let path = home.join(format!(
+        "remote-{}.tmp",
+        store::new_id().map_err(SendError::Local)?
+    ));
     // A private stdin file avoids putting prompts or delegation metadata in SSH's argv.
     let result = (|| {
         let bytes = serde_json::to_vec(
             &serde_json::json!({"version":env!("CARGO_PKG_VERSION"),"protocol":PROTOCOL,"request":request}),
         )
-        .map_err(|e| e.to_string())?;
-        let file = request_file(&path, &bytes).map_err(|e| e.to_string())?;
+        .map_err(|e| SendError::Local(e.to_string()))?;
+        let file = request_file(&path, &bytes).map_err(|e| SendError::Local(e.to_string()))?;
         #[cfg(test)]
         if let Some(swap) = compatibility_tests::AFTER_REQUEST.take() {
             swap(&path);
@@ -288,26 +334,20 @@ fn send(home: &Path, alias: &str, request: Request, master: Option<&Path>) -> Re
             std::env::var_os("NUNCHIRO_SSH").unwrap_or_else(|| "ssh".into()),
         );
         command
-            .args(channel::remote_argv(
-                home,
-                alias,
-                master.map(|path| (path, false)),
-            )?)
+            .args(
+                channel::remote_argv(home, alias, master.map(|path| (path, false)))
+                    .map_err(SendError::Local)?,
+            )
             .env_remove("NUNCHIRO_TOKEN")
             .env_remove("NUNCHIRO_MACHINE")
             .stdin(Stdio::from(file));
-        let output =
-            transport::output(command, limit).map_err(|e| format!("machine {alias}: SSH {e}"))?;
-        if !output.status.success() {
-            return Err(format!(
-                "machine {alias}: SSH {}: {}",
-                output.status,
-                String::from_utf8_lossy(&output.stderr).trim()
-            ));
-        }
-        serde_json::from_slice(&output.stdout).map_err(|e| {
-            format!("machine {alias}: invalid or oversized remote reply (8 MiB limit): {e}")
-        })?
+        let stdout = run_ssh_transport(alias, command, limit).map_err(SendError::Transport)?;
+        let reply: Response = serde_json::from_slice(&stdout)
+            .map_err(|e| {
+                format!("machine {alias}: invalid or oversized remote reply (8 MiB limit): {e}")
+            })
+            .map_err(SendError::Transport)?;
+        reply.map_err(SendError::Remote)
     })();
     let _ = fs::remove_file(path);
     result
@@ -358,34 +398,57 @@ pub(crate) fn unwrap_machine_start(
     Ok((*start, Some(access)))
 }
 /// `send`, where an older core that cannot read a wrapped start is refused fail-closed (`unsupported_version`): never retried unwrapped.
+/// Distinguishes SSH transport failures from decoded remote-core JSON `Response::Err` so post-side-effect remote
+/// errors (such as `worktree start failed: ... Permission denied`) are NEVER rewritten into retryable `offline:`.
 fn send_start(home: &Path, alias: &str, request: Request, master: Option<&Path>) -> Response {
     let wrapped = matches!(
         request,
         Request::MachineStart { .. } | Request::Admit { .. }
     );
     let window_answer = matches!(request, Request::WindowAnswer { .. });
-    send(home, alias, request, master).map_err(|e| {
-        if RefusalCode::parse(&e).is_some() {
-            return e;
+    send_raw(home, alias, request, master).map_err(|err| match err {
+        SendError::Local(e) => e,
+        SendError::Remote(e) => {
+            if RefusalCode::parse(&e).is_some() {
+                return e;
+            }
+            let lower = e.to_ascii_lowercase();
+            let unknown_wrap = lower.contains("unknown variant `admit`")
+                || lower.contains("unknown variant `machine_start`")
+                || (wrapped && lower.contains("malformed request"));
+            if wrapped && unknown_wrap {
+                RefusalCode::UnsupportedVersion.format(&format!(
+                    "{alias} runs an older Nunchiro that cannot keep this machine's access level or worker cap. Update Nunchiro there (Settings > Machines shows the command)."
+                ))
+            } else if window_answer && lower.contains("unknown variant `window_answer`") {
+                format!("update Nunchiro on {alias} to approve folder trust from here")
+            } else if window_answer && e == crate::server::TRUST_WINDOW_ONLY {
+                format!(
+                    "{alias} refused the remote folder-trust approval; check that SSH on {alias} runs the same Nunchiro binary, or answer it in this session's terminal"
+                )
+            } else {
+                e
+            }
         }
-        let lower = e.to_ascii_lowercase();
-        let unknown_wrap = lower.contains("unknown variant `admit`")
-            || lower.contains("unknown variant `machine_start`")
-            || (wrapped && lower.contains("malformed request"));
-        if wrapped && unknown_wrap {
-            RefusalCode::UnsupportedVersion.format(&format!(
-                "{alias} runs an older Nunchiro that cannot keep this machine's access level or worker cap. Update Nunchiro there (Settings > Machines shows the command)."
-            ))
-        } else if window_answer && lower.contains("unknown variant `window_answer`") {
-            format!("update Nunchiro on {alias} to approve folder trust from here")
-        } else if window_answer && e == crate::server::TRUST_WINDOW_ONLY {
-            format!(
-                "{alias} refused the remote folder-trust approval; check that SSH on {alias} runs the same Nunchiro binary, or answer it in this session's terminal"
-            )
-        } else if wrapped {
-            crate::api::refusal::classify_remote_start_error(alias, &e)
-        } else {
-            e
+        SendError::Transport(e) => {
+            if RefusalCode::parse(&e).is_some() {
+                return e;
+            }
+            let lower = e.to_ascii_lowercase();
+            let unknown_wrap = lower.contains("unknown variant `admit`")
+                || lower.contains("unknown variant `machine_start`")
+                || (wrapped && lower.contains("malformed request"));
+            if wrapped && unknown_wrap {
+                RefusalCode::UnsupportedVersion.format(&format!(
+                    "{alias} runs an older Nunchiro that cannot keep this machine's access level or worker cap. Update Nunchiro there (Settings > Machines shows the command)."
+                ))
+            } else if window_answer && lower.contains("unknown variant `window_answer`") {
+                format!("update Nunchiro on {alias} to approve folder trust from here")
+            } else if wrapped {
+                crate::api::refusal::classify_remote_start_error(alias, &e)
+            } else {
+                e
+            }
         }
     })
 }
@@ -540,15 +603,15 @@ fn dispatch_resolved(
     channel_ctx: Option<(&Arc<Mutex<Sessions>>, &Arc<AtomicBool>)>,
 ) -> Response {
     valid_alias(&alias)?;
-    if matches!(
-        request,
-        Request::Remote { .. }
-            | Request::Forwarded { .. }
-            | Request::MachineSettings { .. }
-            | Request::MachineStatus { .. }
-            | Request::MachinePolicy { .. }
-            | Request::Hook { .. }
-    ) || (matches!(request, Request::WindowAnswer { .. }) && !allow_window_answer)
+    if is_local_only_machine_request(&request)
+        || matches!(
+            request,
+            Request::Remote { .. }
+                | Request::Forwarded { .. }
+                | Request::MachineStatus { .. }
+                | Request::Hook { .. }
+        )
+        || (matches!(request, Request::WindowAnswer { .. }) && !allow_window_answer)
     {
         return Err("remote transport operation not permitted".into());
     }
@@ -823,7 +886,17 @@ pub(crate) fn forwarded(
     } = request
     {
         return forwarded_start(
-            registry, sessions, home, &caller, session, folder, env, receipt, stopping, admit_cap,
+            registry,
+            sessions,
+            home,
+            &caller,
+            delegated.access,
+            session,
+            folder,
+            env,
+            receipt,
+            stopping,
+            admit_cap,
         );
     }
     sessions.handle_remote_agent(&caller, request)
@@ -834,6 +907,7 @@ fn forwarded_start<'a>(
     mut sessions: std::sync::MutexGuard<'a, Sessions>,
     home: &Path,
     caller: &grants::Caller,
+    caller_access: Option<MachineAccess>,
     session: StartSession,
     folder: Option<PathBuf>,
     env: BTreeMap<String, String>,
@@ -841,6 +915,9 @@ fn forwarded_start<'a>(
     stopping: &AtomicBool,
     admit_cap: Option<u32>,
 ) -> Response {
+    if let Some(access) = caller_access {
+        admission::check_access_ceiling(access, true, &session)?;
+    }
     let mut claim = admission::ReceiptClaim::empty();
     if let Some(ref r) = receipt {
         let (s, hit) = admission::claim_or_wait_receipt(
@@ -865,12 +942,14 @@ fn forwarded_start<'a>(
         None
     };
     let worktree = session.worktree;
+    let capped_access = caller_access.filter(|a| *a != MachineAccess::FullAccess);
     let (launch, slot_token) = {
         let mut sessions = registry
             .lock()
             .map_err(|_| "session registry unavailable")?;
         let launch = sessions
             .launch_as(Some(caller), session, true)?
+            .on_machine(capped_access)
             .with_folder(folder)
             .with_env(env)?;
         let slot_token = if is_worker {
@@ -890,15 +969,13 @@ fn forwarded_start<'a>(
             guard.commit(sessions, cap)?;
         }
         let started = sessions.start_granted(caller, &launch, true)?;
-        sessions.mark_started_receipt(&started.id, receipt.clone(), is_worker);
+        sessions.mark_started_receipt(&started.id, receipt.clone(), true);
         Ok(started)
     })?; // v1a-22
     if let Some(ref r) = receipt {
         session.start_receipt = Some(r.clone());
     }
-    if is_worker {
-        session.remote_worker = true;
-    }
+    session.remote_worker = true;
     launch.committed = true;
     claim.started(&session.id);
     drop(_sessions);
@@ -1193,7 +1270,7 @@ pub(crate) enum PreLockRoute {
     Unhandled(Request),
 }
 
-pub(crate) fn is_local_only_machine_request(request: &Request) -> bool {
+pub fn is_local_only_machine_request(request: &Request) -> bool {
     matches!(
         request,
         Request::AddMachine { .. }
@@ -1827,15 +1904,17 @@ mod compatibility_tests {
                 }),
             }),
         };
+        let test_caller = Caller {
+            id: "c1".into(),
+            project: PathBuf::from("/tmp/p"),
+            permission_answers: false,
+            after_reading: None,
+            access: None,
+        };
         let wrapped_agent = Request::Admit {
             cap: None,
             start: Box::new(Request::Forwarded {
-                caller: Caller {
-                    id: "c1".into(),
-                    project: PathBuf::from("/tmp/p"),
-                    permission_answers: false,
-                    after_reading: None,
-                },
+                caller: test_caller.clone(),
                 request: Box::new(start.clone()),
             }),
         };
@@ -1876,12 +1955,7 @@ mod compatibility_tests {
                 level: None,
             },
             Request::Forwarded {
-                caller: Caller {
-                    id: "c1".into(),
-                    project: PathBuf::from("/tmp/p"),
-                    permission_answers: false,
-                    after_reading: None,
-                },
+                caller: test_caller,
                 request: Box::new(Request::List),
             },
             Request::Admit {

@@ -218,15 +218,43 @@ impl Sessions {
         }
     }
     pub(crate) fn is_remote_session(&self, id: &str) -> bool {
-        self.grants.remote.contains(id)
-            || self.entries.get(id).is_some_and(|e| {
-                e.meta.machine.is_some()
-                    || e.meta
+        let mut stack = vec![id];
+        let mut seen = std::collections::BTreeSet::new();
+        while let Some(cur) = stack.pop() {
+            if seen.len() >= 32 || !seen.insert(cur) {
+                continue;
+            }
+            if self.grants.remote.contains(cur)
+                || crate::machines::caller_lead_id(cur).is_some()
+                || self.remote.cache.values().flatten().any(|s| s.id == cur)
+            {
+                return true;
+            }
+            let meta = self.entries.get(cur).map(|e| &e.meta).or_else(|| {
+                self.closing
+                    .as_ref()
+                    .filter(|c| c.entry.meta.id == cur)
+                    .map(|c| &c.entry.meta)
+            });
+            if let Some(meta) = meta {
+                if meta.remote_worker
+                    || meta.machine.is_some()
+                    || meta
                         .parent
                         .as_deref()
-                        .is_some_and(|p| self.grants.remote.contains(p))
-            })
-            || self.remote.cache.values().flatten().any(|s| s.id == id)
+                        .is_some_and(|p| crate::machines::caller_lead_id(p).is_some())
+                {
+                    return true;
+                }
+                if let Some(p) = meta.parent.as_deref() {
+                    stack.push(p);
+                }
+                if let Some(sp) = meta.side_parent.as_deref() {
+                    stack.push(sp);
+                }
+            }
+        }
+        false
     }
     pub(crate) fn machine_details(
         &self,
@@ -614,26 +642,32 @@ impl Sessions {
         alias_cap: Option<u32>,
         request: &Request,
     ) -> Result<Request, String> {
+        let allow_full = crate::machines::policy::allow_full_access_unlocked(&self.home);
+        let eff_access = if !allow_full && access == crate::machines::MachineAccess::FullAccess {
+            crate::machines::MachineAccess::Auto
+        } else {
+            access
+        };
         // The other Mac's core enforces this machine's access and cap on the owner's starts there.
         match request {
             Request::Start { session, .. } => {
-                crate::machines::admission::check_access_ceiling(access, session)?;
+                crate::machines::admission::check_access_ceiling(access, allow_full, session)?;
                 Ok(Request::Admit {
                     cap: alias_cap,
                     start: Box::new(Request::MachineStart {
-                        access,
+                        access: eff_access,
                         start: Box::new(request.clone()),
                     }),
                 })
             }
             Request::StartAnyway { start } => {
                 if let Request::Start { session, .. } = &**start {
-                    crate::machines::admission::check_access_ceiling(access, session)?;
+                    crate::machines::admission::check_access_ceiling(access, allow_full, session)?;
                 }
                 Ok(Request::Admit {
                     cap: alias_cap,
                     start: Box::new(Request::MachineStart {
-                        access,
+                        access: eff_access,
                         start: Box::new(request.clone()),
                     }),
                 })
@@ -642,6 +676,17 @@ impl Sessions {
             Request::Admit { .. } => Err("admit is made by this core".into()),
             _ => Ok(request.clone()),
         }
+    }
+    fn mapped_remote_project(&self, alias: &str, local_project: &Path) -> Option<PathBuf> {
+        let cfg = self.settings.machines.get(alias)?;
+        if let Some(p) = cfg.projects.get(local_project) {
+            return Some(p.clone());
+        }
+        let canon = crate::machines::policy::canonical_local_path(local_project);
+        cfg.projects
+            .iter()
+            .find(|(k, _)| crate::machines::policy::canonical_local_path(k) == canon)
+            .map(|(_, v)| v.clone())
     }
     // v1a-06
     pub(crate) fn remote_authorize(
@@ -661,28 +706,27 @@ impl Sessions {
         ) {
             return Ok(request.clone());
         }
+        let allow_full = crate::machines::policy::allow_full_access_unlocked(&self.home);
+        let eff_access = if !allow_full && access == crate::machines::MachineAccess::FullAccess {
+            crate::machines::MachineAccess::Auto
+        } else {
+            access
+        };
         let is_start = matches!(request, Request::Start { .. });
         let project = if let Request::Start { session, .. } = request {
             let mapped = self
-                .settings
-                .machines
-                .get(alias)
-                .and_then(|m| m.projects.get(&caller.project))
+                .mapped_remote_project(alias, &caller.project)
                 .ok_or_else(|| {
                     RefusalCode::ProjectNotAllowed
                         .format("remote project is not mapped for this caller")
                 })?;
-            if !mapped.is_absolute() || &session.project != mapped {
+            if !mapped.is_absolute() || session.project != mapped {
                 return Err(RefusalCode::ProjectNotAllowed.format("outside remote project mapping"));
             }
-            crate::machines::admission::check_access_ceiling(access, session)?;
-            mapped.clone()
+            crate::machines::admission::check_access_ceiling(access, allow_full, session)?;
+            mapped
         } else if matches!(request, Request::List | Request::Snapshot) {
-            self.settings
-                .machines
-                .get(alias)
-                .and_then(|m| m.projects.get(&caller.project))
-                .cloned()
+            self.mapped_remote_project(alias, &caller.project)
                 .ok_or("remote project is not mapped for this caller")?
         } else {
             let id = if let Request::Answer { item, answer, .. } = request {
@@ -736,6 +780,8 @@ impl Sessions {
                     && self.settings.agent_answers_exact(&caller.project)
                     && after_reading.is_none(),
                 after_reading,
+                access: (is_start && eff_access != crate::machines::MachineAccess::FullAccess)
+                    .then_some(eff_access),
             },
             request: Box::new(request.clone()),
         };

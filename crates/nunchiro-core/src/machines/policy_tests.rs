@@ -395,6 +395,7 @@ fn read_only_link_refuses_every_non_read_request() {
                     project: PathBuf::from("/p"),
                     permission_answers: false,
                     after_reading: None,
+                    access: None,
                 },
                 request: Box::new(Request::List),
             };
@@ -407,6 +408,7 @@ fn read_only_link_refuses_every_non_read_request() {
                     project: PathBuf::from("/p"),
                     permission_answers: false,
                     after_reading: None,
+                    access: None,
                 },
                 request: Box::new(Request::Close { id: "s1".into() }),
             };
@@ -506,6 +508,7 @@ fn read_only_link_refuses_every_non_read_request() {
                 project: PathBuf::from("/p"),
                 permission_answers: false,
                 after_reading: None,
+                access: None,
             },
             request: Box::new(start_req.clone()),
         },

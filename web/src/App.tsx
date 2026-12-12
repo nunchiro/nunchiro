@@ -14,9 +14,10 @@ import { show as paneShow, usePane } from './pane/store';
 import { invoke } from './pane/browser/control/bridge';
 import { inApp } from './pane/browser/view/bridge';
 import { Overlay as SplitOverlay } from './split/Overlay';
-import { add as addSplit, CHOOSER } from './split/store';
+import { add as addSplit, CHOOSER, openCenterPreview, useCenterPreviews } from './split/store';
 import { useBoardSeen } from './board/seen'; // v1b-16
 import { Hints } from './Hints';
+import { TerminalView } from './Terminal';
 import { CopyMode } from './terminal/copymode';
 import { plainText } from './terminal/save'; // v1a-68
 import { label, merge, setLiveBindings, type Command } from './keys';
@@ -35,7 +36,7 @@ import { Icon } from './icons/Icon';
 import { Library } from './layout/Library';
 import { useArrange } from './layout/useArrange';
 import { LayoutView, type WidgetCtx } from './layout/LayoutView';
-import { find, isLeaf, kindOf, type Dir, type Item, type Kind, type Op } from './layout/model';
+import { chatHost, find, isLeaf, kindOf, type Dir, type Item, type Kind, type Op } from './layout/model';
 import { renderWidget, type WindowCtx } from './layout/windows'; // v1b-28
 /* layout-b */ import { useNest } from './layout/nest'; /* end layout-b */
 import { count, LayoutStore } from './layout/store';
@@ -274,7 +275,8 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
     setDock(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dock]);
-  useAutoOpen(sessions, active);
+  const canAutoOpenRef = useRef<(kind: 'terminal' | 'browser', id: string) => boolean>(() => true);
+  useAutoOpen(sessions, active, (kind, id) => canAutoOpenRef.current(kind, id));
   // AGENTVIEW: a shell started by `+ Shell` lives in the pane, not also as a window tab (a new running session opens as one).
   const paneState = usePane();
   const paneShells = Object.values(paneState.shells).flat().join();
@@ -380,6 +382,8 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   }, [overlay, setStarting]);
   const agentSheet = useAgentsSheet({ setSettings, openSettings, setSettingsFocus }); // V2-4b
   const { pendingEnter, uncertainSend, pressRow, drafts, setDrafts, givenBack, setGivenBack, grow, stopAgent, send, steerNow, backgroundSend } = useComposerSend({ core, sessions, current, ordered, images, handoff, setHandoff, sideChats, follow, open, addTab, accountsP, readAccounts, t, setPaneNote, connected, snapped });
+  const centerPreviews = useCenterPreviews();
+  const activeCenterFile = current ? centerPreviews[current.id] ?? null : null;
   /* layout-b */ const filesTree = (action?: ReactNode, only?: Session | null) => ( /* end layout-b */
     <FilesTree
       action={action}
@@ -388,7 +392,8 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
       session={only === undefined ? filesSession : only /* layout-b */}
       expanded={settings.filesExpanded}
       onExpanded={(root, paths) => update({ filesExpanded: { ...settings.filesExpanded, [root]: paths } })}
-      selected={fileOfTab(active)}
+      selected={activeCenterFile ? { root: activeCenterFile.root, path: activeCenterFile.path } : fileOfTab(active)}
+      onOpenFile={only === undefined && current && (hasTranscript(current) || where(bars, 'files') === 'right') ? (root, path) => openCenterPreview(current.id, root, path) : undefined}
     />
   );
   // end v1b-09
@@ -514,7 +519,8 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   /* end layout-b */
   // v25-shell-chrome (ticket 283): a dot on the icon of a widget that holds something waiting: Decisions (a pending ask), Board (a board or owner item).
   const waitingOn = (w: string) => (kindOf(w) === 'decisions' ? deciding.some((s) => asks(s.pending).length > 0) || ownerList.some(hasCard) : kindOf(w) === 'board' ? waitingOrder(ordered, board, ownerList).some((d) => !d.session_id) : false);
-  const { moved1, openCmd, moveIcon, removeIcon, otherBar, toggleSide, land, hidden, grab, drag, setDrag, peek, barHint, endPeek, sidebar, iconBar, stepSidebarW } = useRails({ waiting: waitingOn, focusSearch: () => setSearchFocus((n) => n + 1), store, layout, editing, bars, layoutSeen, setSettings, open, finish, arrange, runOp, paneSession, paneState, showWidget, fold, foldOf, toggleBoard, showDecisions, t, overlay, toggleSettings, current, nest, windowCtx, core, sessions, deciding, filesSession, owner: ownerList, active, project: pj.selected && projectPaths.includes(pj.selected) ? pj.selected : null /* look 1117 v13 A NEW-S3-D: a removed project stays selected */ });
+  const paneTerm = (id: string, on: boolean, peek = false) => { const s = byId.get(id); return s ? <TerminalView key={id} core={core} id={id} active={on} fontSize={settings.termFontSize} fontFamily={settings.termFont} theme={termTheme} connected={connected} name={sessionName(s)} kind={s.kind} copyOnSelect={settings.copyOnSelect} osc52={settings.osc52} peek={peek} atBox={!!s.at_box} remote={!!s.machine} /> : null; };
+  const { moved1, openCmd, moveIcon, removeIcon, otherBar, toggleSide, land, hidden, grab, drag, setDrag, peek, barHint, endPeek, sidebar, iconBar, stepSidebarW } = useRails({ waiting: waitingOn, focusSearch: () => setSearchFocus((n) => n + 1), store, layout, editing, bars, layoutSeen, setSettings, open, finish, arrange, runOp, paneSession, paneState, showWidget, fold, foldOf, toggleBoard, showDecisions, t, overlay, toggleSettings, current, nest, windowCtx, core, sessions, deciding, filesSession, owner: ownerList, active, project: pj.selected && projectPaths.includes(pj.selected) ? pj.selected : null /* look 1117 v13 A NEW-S3-D: a removed project stays selected */, paneTerm, insert: insertQuote(composer), canAutoOpenRef });
   const dropSplit = useCallback((side: Dir) => peek && splitRef.current.drop(side, peek), [peek, splitRef]);
   const { reveal, headRef, hint, setHint } = useTitleBar(settings, update, palette); // A30-A32, moved out with ticket 1030
   useReduceTransparency();
@@ -542,7 +548,8 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   // A pin names a session by id or by its shown name; it may be one that is not running yet.
   const pinned = (pin: string) => sessions.find((s) => s.id === pin || sessionName(s) === pin) ?? null;
 
-  const centreView = (pin?: string) => <CentreView {...{ pin, t, projectCount: projectList.length, tabs, shown: pj.visible, project: pj.selected, byId, sessions, deciding, active, setActive, renaming, setRenaming, focusTab, closeTab, dragTab, moveTab, rename, moved, jumps, current, core, placeText, openSideChat, headStat, bars, notify, sideChats, connected, setTabs, open, windowCtx, boot, stripShows, composerView, pickSplit, pinSplit, closeSplit, splitState, settings, bindings, run, termTheme, paneSession, composer, pinned }} />;
+  const host = useMemo(() => chatHost(layout, editing), [layout, editing]);
+  const centreView = (hostChat: boolean, pin?: string) => <CentreView {...{ pin, t, projectCount: projectList.length, tabs, shown: pj.visible, project: pj.selected, byId, sessions, deciding, active, setActive, renaming, setRenaming, focusTab, closeTab, dragTab, moveTab, rename, moved, jumps, current, core, placeText, openSideChat, headStat, bars, notify, sideChats, connected, setTabs, open, windowCtx, boot, stripShows, composerView, pickSplit, pinSplit, closeSplit, splitState, settings, bindings, run, termTheme, paneTerm, composer, pinned }} chatComposer={hostChat && !pin && host.composer ? composerView(true) : null} chatStrip={hostChat && !pin && host.waiting ? stripWidget(true) : null} />;
 
   // needs 107, A22: no strip in the default layout; one the user places is drawn wherever it is (an old strip zone right above the
   // composer is dropped once by the layout store).
@@ -558,7 +565,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   const treeItems = withMerges(board, ownerList, t); // N25: a merge card's line in its project's rows
   const composerView = (first: boolean, pin?: string) => <ComposerWidget {...{ first, pin, composerHidden: composerHidden || isViewTab(active) /* ticket 571: the Room has its own composer; ticket 993: Schedules has none */, pinned, current, termComposer, connected, images, pressRow, t, core, setPaneNote, bindings, handoff, setHandoff, sideChats, send, uncertainSend, pendingEnter, composer, givenBack, setGivenBack, setDrafts, drafts, grow, steerNow, backgroundSend, stopAgent, closedText, run, placeText, sessions, follow, resume, resuming, front, onAnswer, owner: ownerList }} />;
 
-  const widget = (item: Item, ctx: WidgetCtx) => renderWidget(item, ctx.first, windowCtx(), ctx.zone.id, () => void runOp({ op: 'remove', zone: ctx.zone.id, tab: ctx.tab + 1 })); // V2.5-38: the board's view is per zone
+  const widget = (item: Item, ctx: WidgetCtx) => renderWidget(item, ctx.first, windowCtx(), ctx.zone.id, () => void runOp({ op: 'remove', zone: ctx.zone.id, tab: ctx.tab + 1 }), host.zone === ctx.zone.id && host.tab === ctx.tab); // V2.5-38: the board's view is per zone
   // end v1b-28
   const barsShown = !bars.barsHidden || editing; // v25f F13: Layout edit needs the bars, they are its drop targets
 
@@ -607,6 +614,8 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
           editing={editing}
           selected={selected}
           hidden={hidden}
+          omit={host.omit}
+          omittedKinds={host.omittedKinds}
           zoom={editing ? null : zoom}
           paneFocus={pane}
           zoomNote={['Zoomed', label(bindings['zone.zoom']?.[0] ?? '', bindings)].filter(Boolean).join(' · ')}

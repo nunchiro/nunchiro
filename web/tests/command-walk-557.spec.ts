@@ -153,7 +153,7 @@ for (let part = 0; part < PARTS; part++) {
       await expect(app.locator(`.tab[data-tab="${agent}"]`)).toBeVisible();
       await focusAgent(app, agent);
       if (r.id === 'layout.done' || r.id === 'layout.cancel') await run(app, 'Edit layout', 'layout.edit');
-      if (r.id === 'pane.maximize') await run(app, 'Show or hide the side pane', 'pane.toggle');
+      if (r.id === 'pane.maximize') await run(app, 'Show or hide Terminal in the side panel', 'pane.toggle');
       // Right after a reload a project command is greyed for a moment (no project known yet: group.create was red in 1 run of 2),
       // so a command not listed as greyed gets the poll `wait` gives before it counts as greyed.
       if (!(await run(app, r.label, r.id, !(r.id in GREYED) && !NEEDS_MENU_ARG.test(r.id)))) greyed.push(r.id);

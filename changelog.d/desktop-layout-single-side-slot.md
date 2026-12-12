@@ -1,0 +1,2 @@
+- Desktop workspace layout now keeps the default composer and any waiting answer strip inside the chat column alongside splits, and hosts Terminal, Browser, and Preview inside each side's single sidebar slot so at most one bar icon per side is lit.
+- Clicking another bar icon hands back full-size Browser automatically, automatic opens never replace an open sidebar widget, and Files tree clicks reuse a single center Preview tab while capping the workspace at three columns.

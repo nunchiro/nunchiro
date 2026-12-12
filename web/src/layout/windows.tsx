@@ -31,7 +31,7 @@ export interface WindowCtx {
   filesSession: Session | null;
   tree: () => ReactNode;
   strip: (first: boolean) => ReactNode;
-  terminal: (pin?: string) => ReactNode;
+  terminal: (hostChat: boolean, pin?: string) => ReactNode;
   composer: (first: boolean, pin?: string) => ReactNode;
   /** The Files tree: of the focused session, or of the session given (a project's sub-view; null shows nothing). */
   files: (s?: Session | null) => ReactNode;
@@ -64,12 +64,14 @@ interface At {
   zone?: string;
   /** Ticket 1084: what removes the host of this widget (zone tab, split, sidebar); the Preview draws its close button from it. */
   close?: () => void;
+  /** True only for the first unpinned terminal tab inside `defaultZone(layout)`, which hosts the chat-column composer. */
+  hostChat?: boolean;
 }
 
 const WINDOWS: Record<Kind, (c: WindowCtx, at: At) => ReactNode> = {
   tree: (c) => c.tree(),
   waiting: (c, at) => c.strip(at.first),
-  terminal: (c, at) => c.terminal(at.pin),
+  terminal: (c, at) => c.terminal(Boolean(at.hostChat), at.pin),
   composer: (c, at) => c.composer(at.first, at.pin),
   // v1b-11: a placed Diff follows the focused session, or its pinned one.
   diff: (c, { session: s }) => <DiffDock core={c.core} session={s?.id ?? null} label={s ? sessionName(s) : ''} owner={s} focus={c.diff} t={c.t} machine={s?.machine} browser={c.boot.browser} quote={s && s.id === c.current?.id ? c.quote : undefined} />, // ticket 373: owner
@@ -84,11 +86,11 @@ const WINDOWS: Record<Kind, (c: WindowCtx, at: At) => ReactNode> = {
   context: (c, at) => <ContextWidget core={c.core} session={at.session} t={c.t} />, // ticket 1048
 };
 
-export function renderWidget(item: Item, first: boolean, c: WindowCtx, zone?: string, close?: () => void): ReactNode {
+export function renderWidget(item: Item, first: boolean, c: WindowCtx, zone?: string, close?: () => void, hostChat?: boolean): ReactNode {
   const pin = pinOf(item);
   const kind = kindOf(item);
   // N28 (look 1117 v3): a file tab is no session; Diff keeps the session the file belongs to.
-  const at = { pin, first, session: pin ? c.pinned(pin) : (c.current ?? (kind === 'diff' ? c.filesSession : null)), zone, close };
+  const at = { pin, first, session: pin ? c.pinned(pin) : (c.current ?? (kind === 'diff' ? c.filesSession : null)), zone, close, hostChat };
   // v1b-19: user widgets (`widget:<name>`) follow the pinned or focused session like the terminal.
   if (isUserKind(kind)) return <UserWidget core={c.core} name={kind.slice('widget:'.length)} session={at.session} />;
   return Object.hasOwn(WINDOWS, kind) ? WINDOWS[kind](c, at) : null;

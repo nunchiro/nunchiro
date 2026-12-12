@@ -111,6 +111,8 @@ export function prune(live: { id: string; state: string }[]): { session: string;
   const keep = (id: string) => live.some((s) => s.id === id && s.state !== 'closed');
   const gone = Object.entries(state).filter(([id]) => !keep(id));
   if (gone.length) set(Object.fromEntries(Object.entries(state).filter(([id]) => keep(id))));
+  const nextPreviews = Object.fromEntries(Object.entries(previews).filter(([id]) => keep(id)));
+  if (Object.keys(nextPreviews).length !== Object.keys(previews).length) setPreviews(nextPreviews);
   // Per dropped session, the sessions started for its splits (the caller ends their shells) and, ticket 1069, the ones moved
   // in from the strip (the caller gives them their tab back; they are never ended with the host).
   const ids = (l: Split[]) => l.map((x) => sessionOf(x.what)).filter((x): x is string => !!x);
@@ -152,3 +154,38 @@ export const useRatios = () =>
     (f) => (rsubs.add(f), () => rsubs.delete(f)),
     () => ratios.size + ':' + [...ratios].join(),
   );
+
+/** Reusable single center Preview tab opened from Files (window memory only; never adds a 4th column). */
+export interface CenterPreview {
+  root: string;
+  path: string;
+  line?: number;
+  at: number;
+  active: boolean;
+}
+let previews: Record<string, CenterPreview> = {};
+const psubs = new Set<() => void>();
+const setPreviews = (next: Record<string, CenterPreview>) => {
+  previews = next;
+  psubs.forEach((f) => f());
+};
+export const useCenterPreviews = () =>
+  useSyncExternalStore(
+    (f) => (psubs.add(f), () => psubs.delete(f)),
+    () => previews,
+  );
+export const centerPreviewOf = (session: string): CenterPreview | null => previews[session] ?? null;
+export const openCenterPreview = (session: string, root: string, path: string, line?: number) => {
+  setPreviews({ ...previews, [session]: { root, path, line, at: Date.now(), active: true } });
+};
+export const selectCenterPreview = (session: string, active: boolean) => {
+  const cur = previews[session];
+  if (!cur || cur.active === active) return;
+  setPreviews({ ...previews, [session]: { ...cur, active } });
+};
+export const closeCenterPreview = (session: string) => {
+  if (!previews[session]) return;
+  const next = { ...previews };
+  delete next[session];
+  setPreviews(next);
+};

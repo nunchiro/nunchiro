@@ -1,53 +1,95 @@
-/* AGENTVIEW side pane (frame-ko-e.html .pane / .tdh / .tt / .need / .tosel). Colours are the window's own tokens. */
+/* Chat column inside .sview (chat pane + default composer + optional answer strip below) and the single side-slot pane body. */
 .sview {
   flex: 1;
   min-height: 0;
   display: flex;
+  flex-direction: column;
   min-width: 0;
 }
 .sview > .pane {
   flex: 1;
+  min-height: 0;
   min-width: 0;
 }
-.pdiv {
+.sview-composer {
   flex: none;
-  width: 5px;
-  margin: 0 -2px;
-  cursor: col-resize;
-  position: relative;
-  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
 }
-.pdiv::after {
-  content: '';
-  position: absolute;
-  left: 2px;
-  top: 0;
-  bottom: 0;
-  width: 1px;
-  background: var(--tint-2);
+.sview-composer:empty {
+  display: none;
 }
-.pdiv:hover::after,
-.pdiv:focus-visible::after {
-  width: 3px;
-  left: 1px;
-  background: var(--focus-ring); /* ticket 1041: neutral, blue is the working light only */
+.composer-gutter:has(+ .sview-composer:empty)::before {
+  display: none;
+}
+.sview-composer[data-sized] > .composer {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.sview-composer[data-sized] > .composer > .cbox {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.sview-composer[data-sized] > .composer > .cbox textarea {
+  flex: 1;
+  min-height: 38px;
+  max-height: none;
 }
 .spane {
   position: relative;
-  flex: none;
-  min-width: 280px;
-  max-width: calc(100% - 321px); /* 320 px of chat and the divider's 1 px */
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  background: var(--panel);}
-.sview:has(> .spane[data-max]) > .pane,
-.sview:has(> .spane[data-max]) > .pdiv {
+  background: var(--panel);
+}
+.body > .sbar.r:has([data-side-pane]) {
+  box-sizing: content-box;
+}
+.body > .sbar.r:has([data-side-pane]) > .sbb {
+  padding-left: 0;
+}
+.body:has(> .sbar [data-side-pane][data-max]) > .layout {
   display: none;
 }
-.spane[data-max] {
+.body:has(> .sbar [data-side-pane][data-max]) > .sbar:has([data-side-pane][data-max]) {
   flex: 1;
-  width: auto;
-  max-width: none;
+  width: auto !important;
+}
+.body:has(> .sbar [data-side-pane][data-max]) > .sbar:has([data-side-pane][data-max]) > .sdiv {
+  display: none;
+}
+/* Keep the composer's chip row single-line while the side slot hosts Terminal/Browser/Preview so opening it never changes composer height. */
+.body:has(> .sbar [data-side-pane]) .composer:not([data-pinned]) .cbox .chips,
+.body:has(> .sbar [data-side-pane]) .composer:not([data-pinned]) .pk {
+  flex-wrap: nowrap;
+}
+.body:has(> .sbar [data-side-pane]) .composer:not([data-pinned]) .pk,
+.body:has(> .sbar [data-side-pane]) .composer:not([data-pinned]) .pk-anchor:last-child,
+.body:has(> .sbar [data-side-pane]) .composer:not([data-pinned]) .perm-wrap {
+  min-width: 0;
+}
+@container cbox (max-width: 440px) {
+  .body:has(> .sbar [data-side-pane]) .composer:not([data-pinned]) .pk {
+    gap: 0;
+  }
+  .body:has(> .sbar [data-side-pane]) .composer:not([data-pinned]) .pk-anchor {
+    min-width: 0;
+  }
+  .body:has(> .sbar [data-side-pane]) .composer:not([data-pinned]) .pk-chip {
+    max-width: 100%;
+    padding-inline: 0;
+  }
 }
 .spane .tdh {
   display: flex;
@@ -223,9 +265,10 @@
 /* Ticket 997: full-size Browser = the mockup's two rows over the page (docs/design/browser-widget-1119.html, "Proposed"). */
 html[data-browser-full] .shead,
 html[data-browser-full] .composer:not([data-pinned]),
-/* Ticket 997 (look v22 e): the page shows at its real 1280x800 when the window has room; the sidebars, the centre tab row and the
+/* Ticket 997 (look v22 e): the page shows at its real 1280x800 when the window has room; the sidebars, the centre layout and the
    status bar give way too, so it is 1:1 from a 1402x916 window and 0.975 at 1440x900 (only the title row and the two rows stay), not 0.64. */
 html[data-browser-full] .sbar:not(:has([data-side-pane])),
+html[data-browser-full] .layout,
 html[data-browser-full] .zh,
 html[data-browser-full] .status {
   display: none;

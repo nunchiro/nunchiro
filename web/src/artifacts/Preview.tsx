@@ -1,7 +1,7 @@
 // Preview (▶, ticket v1b-06, spec B3): the selected artifact, image or file at full size. HTML and SVG run in 04's
 // sandbox frame; Markdown renders with the chat's renderer (raw HTML escaped, links only through the browser path,
 // no image loaded); an image shows from its bytes. Read on view; "changed" when the file changes afterwards.
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { Md } from '../chat/Rows';
 import { Icon } from '../icons/Icon';
 import { ArtifactFrame } from '../sandbox/ArtifactFrame';
@@ -9,7 +9,6 @@ import { useHtmlLangT } from '../i18n/lib/useHtmlLangT';
 import { Changed, PROBLEM_TEXT, StateBar } from './Card';
 import { host, type Target } from './host';
 import { setDock, useSelection } from './store';
-import { keepComposerClear } from '../pane/composerRoom';
 import { loadContent, loadFrame, useWatched, type Watched } from './watch';
 import './artifacts.css';
 
@@ -77,11 +76,8 @@ export function Preview({ session, label, onClose }: { session: string | null; l
     count(key, 1);
     return () => count(key, -1);
   }, [key]);
-  // Ticket 1093: in every host (side pane, session split, layout zone, sidebar, dock) the composer stays out of the Preview.
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => (box.current ? keepComposerClear(box.current) : undefined), []);
   return (
-    <div className="preview" ref={box} data-path={sel?.path}>
+    <div className="preview" data-path={sel?.path}>
       {onClose && (
         <div className="pv-bar pv-top" onKeyDown={(e) => e.key === 'Escape' && onClose()}>
           <button type="button" className="pclose" aria-label={words('rest.widgets.preview.closeAria')} onClick={onClose}>

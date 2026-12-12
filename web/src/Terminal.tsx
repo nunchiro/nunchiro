@@ -566,9 +566,8 @@ export function TerminalView({ core, id, active, fontSize, fontFamily, theme, co
       }
     };
     refit();
-    // One fit per frame, on the layout the frame ends with: inside a frame the box can pass through a size another
-    // observer is about to correct (SidePane's --pane-room: the composer card wraps its chips until it is set again), and
-    // every fitted size is a SIGWINCH for the program (an agent re-files its prompt under a new id).
+    // One fit per frame, on the layout the frame ends with: inside a frame the box can pass through a transient size
+    // before sibling panes settle, and every fitted size is a SIGWINCH for the program (an agent re-files its prompt under a new id).
     let frame = 0;
     const ro = new ResizeObserver(() => {
       cancelAnimationFrame(frame);

@@ -291,8 +291,8 @@
 .composer > .dock {
   position: absolute;
   bottom: 100%;
-  left: calc(20px + var(--pane-room-left, 0px)); /* ticket 1093: a Preview left of the chat */
-  right: calc(20px + var(--pane-over, 0px));
+  left: 20px;
+  right: 20px;
   display: flex;
   flex-direction: column;
   gap: 6px;

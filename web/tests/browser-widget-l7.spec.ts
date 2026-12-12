@@ -138,8 +138,9 @@ test('l7_take_over_maximises_and_hand_back_restores', async ({ app, core }) => {
   await expect(app.locator('.shead')).toBeHidden();
   await expect(app.locator('.composer')).toBeHidden();
   const full = (await p.locator('.bslot').boundingBox())!;
-  expect(full.height).toBeGreaterThan(side.height + 60);
-  expect(full.y).toBeLessThan(side.y);
+  expect(full.width).toBeGreaterThan(side.width + 300);
+  expect(full.height).toBeGreaterThanOrEqual(side.height + 20);
+  expect(full.y).toBeLessThanOrEqual(side.y);
 
   await back.click();
   await expect.poll(async () => calls(app, 'browser_hand_back')).toEqual([{ space: a.id }]);

@@ -58,9 +58,13 @@ interface State {
   grid: Record<string, Grid>;
   /** Ticket 288: the user's own Browser, open in the sidebar of its icon while no agent session's pane has it (this window run only). */
   you: boolean;
+  /** Monotonic signal whenever an explicit user action opens or switches the pane (so the single side slot replaces any open bar widget). */
+  userOpen: { id: string; tab: PaneTab; n: number } | null;
+  /** Calm bar-icon badges when an automatic open (blocked TUI or agent's first page) deferred to an open widget or split. */
+  badge: Record<string, { terminal?: true; browser?: true }>;
 }
 export type Grid = { dir: 'h' | 'v'; a: string; b: string };
-let state: State = { open: parseOpen(read(OPEN)), shells: parseShells(read(SHELLS)), width: parseWidths(read(WIDTH), read(WIDTH_V1)), auto: {}, tab: {}, max: {}, focus: null, grid: {}, you: false };
+let state: State = { open: parseOpen(read(OPEN)), shells: parseShells(read(SHELLS)), width: parseWidths(read(WIDTH), read(WIDTH_V1)), auto: {}, tab: {}, max: {}, focus: null, grid: {}, you: false, userOpen: null, badge: {} };
 const subs = new Set<() => void>();
 const save = (key: string, v: unknown) => {
   try {
@@ -93,13 +97,54 @@ export const tabOf = (s: State, id: string): PaneTab => s.tab[id] ?? 'pty';
 export const tabNow = (id: string) => tabOf(state, id);
 export const openNow = (id: string) => isOpen(state, id);
 
+export function close(id: string) {
+  if (!state.open[id] && !state.auto[id] && !state.max[id]) return;
+  set({ open: without(state.open, id), auto: without(state.auto, id), max: without(state.max, id) });
+}
+const dropBadge = (badge: State['badge'], id: string, kind: 'terminal' | 'browser'): State['badge'] => {
+  const cur = badge[id];
+  if (!cur || !cur[kind]) return badge;
+  const next = { ...cur };
+  delete next[kind];
+  return Object.keys(next).length ? { ...badge, [id]: next } : without(badge, id);
+};
+export const setBadge = (id: string, kind: 'terminal' | 'browser', on: boolean) => {
+  if (!on) return set({ badge: dropBadge(state.badge, id, kind) });
+  if (state.badge[id]?.[kind]) return;
+  set({ badge: { ...state.badge, [id]: { ...state.badge[id], [kind]: true } } });
+};
+export const clearBadge = (id: string, kind: 'terminal' | 'browser') => setBadge(id, kind, false);
+/** Drops deferred auto-open badges for sessions that are gone or closed. */
+export function pruneBadges(live: { id: string; state: string }[]) {
+  const keys = Object.keys(state.badge);
+  if (!keys.length) return;
+  const keep = (id: string) => live.some((s) => s.id === id && s.state !== 'closed');
+  if (keys.every(keep)) return;
+  set({ badge: Object.fromEntries(Object.entries(state.badge).filter(([id]) => keep(id))) });
+}
+
 export function toggle(id: string) {
   if (isOpen(state, id)) set({ open: without(state.open, id), auto: without(state.auto, id), max: without(state.max, id) });
-  else set({ open: { ...state.open, [id]: true } });
+  else {
+    const tab = tabOf(state, id);
+    const bKind = tab === 'browser' ? 'browser' : tab === 'preview' ? null : 'terminal';
+    set({
+      open: { ...state.open, [id]: true },
+      userOpen: { id, tab, n: (state.userOpen?.n ?? 0) + 1 },
+      ...(bKind ? { badge: dropBadge(state.badge, id, bKind) } : {}),
+    });
+  }
 }
 /** The user opens it (and picks a tab); a request to focus its terminal rides along when the tab is a terminal. */
 export function show(id: string, tab: PaneTab = 'pty', focus = false) {
-  set({ open: { ...state.open, [id]: true }, tab: { ...state.tab, [id]: tab }, ...(focus ? { focus: { id, n: (state.focus?.n ?? 0) + 1, at: Date.now() } } : {}) });
+  const bKind = tab === 'browser' ? 'browser' : tab === 'preview' ? null : 'terminal';
+  set({
+    open: { ...state.open, [id]: true },
+    tab: { ...state.tab, [id]: tab },
+    userOpen: { id, tab, n: (state.userOpen?.n ?? 0) + 1 },
+    ...(bKind ? { badge: dropBadge(state.badge, id, bKind) } : {}),
+    ...(focus ? { focus: { id, n: (state.focus?.n ?? 0) + 1, at: Date.now() } } : {}),
+  });
 }
 /** Ticket 288: opens (`false` closes) the user's own Browser, the one that needs no agent session. */
 export const showYou = (on = true) => set({ you: on });

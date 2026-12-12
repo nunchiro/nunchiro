@@ -113,9 +113,12 @@ test('terminal_widget_on_right_bar', async ({ app, core }) => {
   await termIcon(app).click();
   await expect(pane(app)).toBeVisible();
   await expect(termIcon(app)).toHaveAttribute('aria-pressed', 'true');
-  await expect(app.locator('aside.sbar[data-side="right"]')).toHaveCount(0);
+  await expect(app.locator('aside.sbar[data-side="right"]')).toHaveCount(1);
+  await expect(app.locator('aside.sbar[data-side="right"]')).toHaveAttribute('data-widget', 'terminal');
+  await expect(app.locator('.sview [data-side-pane]')).toHaveCount(0);
   await termIcon(app).click();
   await expect(pane(app)).toHaveCount(0);
+  await expect(app.locator('aside.sbar[data-side="right"]')).toHaveCount(0);
   await expect(termIcon(app)).toHaveAttribute('aria-pressed', 'false');
 });
 
@@ -335,7 +338,8 @@ chatTest('pane_preview_tab', async ({ page, chatCore }) => {
   await expect(pview(page)).toBeVisible(); // the Preview view
   await expect(pane(page).locator('.preview .pv-body h1')).toHaveText('Seeded preview');
   await expect(page.locator('nav[data-bar]').getByRole('button', { name: /^Preview/ })).toHaveCount(0);
-  await expect(page.locator('aside.sbar[data-side="right"]')).toHaveCount(0);
+  await expect(page.locator('aside.sbar[data-side="right"]')).toHaveCount(1);
+  await expect(page.locator('aside.sbar[data-side="right"]')).toHaveAttribute('data-widget', 'preview');
 });
 
 test('pane_resize_and_maximize', async ({ app, core }) => {
@@ -371,10 +375,10 @@ test('pane_resize_and_maximize', async ({ app, core }) => {
   await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
   await open(app, a.id);
   expect(Math.abs((await width()) - w1)).toBeLessThanOrEqual(1);
-  const full = (await app.locator('.shead').boundingBox())!.width;
+  const full = Math.round((await app.locator('.layout').boundingBox())!.width + (await app.locator('aside.sbar[data-side="right"]').boundingBox())!.width);
   await maximisePane(app);
   await expect(pane(app)).toHaveAttribute('data-max', '');
-  expect(Math.abs((await width()) - full)).toBeLessThanOrEqual(2);
+  expect(Math.abs((await width()) - full)).toBeLessThanOrEqual(4);
   await maximisePane(app);
   await expect(pane(app)).not.toHaveAttribute('data-max', '');
   expect(Math.abs((await width()) - w1)).toBeLessThanOrEqual(1);

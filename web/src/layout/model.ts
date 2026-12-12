@@ -90,6 +90,46 @@ export function defaultZone(l: Layout): string {
   return (all.find((z) => z.widgets.some((w) => kindOf(w) === 'terminal')) ?? all[0]).id;
 }
 
+/** Finds the default unpinned composer leaf (and an unpinned waiting leaf stored directly under it) that render inside
+ *  the chat column of `.sview` instead of as full-width rows in LayoutView. A composer moved, pinned, stacked or resized
+ *  keeps its zone; the stored layout model is unchanged. */
+export function hostedInChat(l: Layout): { composer: string | null; waiting: string | null } {
+  const term = find(l.root, defaultZone(l));
+  if (!term || !isLeaf(term) || !term.widgets.some((w) => w === 'terminal')) return { composer: null, waiting: null };
+  let cur: Node = term;
+  let parent = parentOf(l.root, cur.id);
+  while (parent && parent.split === 'row') {
+    cur = parent;
+    parent = parentOf(l.root, cur.id);
+  }
+  if (!parent || parent.split !== 'column') return { composer: null, waiting: null };
+  const idx = parent.children.findIndex((c) => c.id === cur.id);
+  const next = parent.children[idx + 1];
+  if (!next || !isLeaf(next) || next.size !== undefined || next.widgets.length !== 1 || next.widgets[0] !== 'composer') {
+    return { composer: null, waiting: null };
+  }
+  const after = parent.children[idx + 2];
+  const waiting =
+    after && isLeaf(after) && after.size === undefined && after.widgets.length === 1 && after.widgets[0] === 'waiting'
+      ? after.id
+      : null;
+  return { composer: next.id, waiting };
+}
+
+/** Derived layout-host state for App: which zones/kinds LayoutView omits and which terminal tab hosts the chat composer. */
+export function chatHost(layout: Layout, editing: boolean): { composer: string | null; waiting: string | null; omit: Set<string>; omittedKinds: Set<string>; zone: string | null; tab: number } {
+  const omit = new Set<string>();
+  const omittedKinds = new Set<string>();
+  if (editing) return { composer: null, waiting: null, omit, omittedKinds, zone: null, tab: -1 };
+  const h = hostedInChat(layout);
+  if (h.composer) (omit.add(h.composer), omittedKinds.add('composer'));
+  if (h.waiting) (omit.add(h.waiting), omittedKinds.add('waiting'));
+  const id = defaultZone(layout);
+  const leaf = find(layout.root, id);
+  const tab = leaf && isLeaf(leaf) ? leaf.widgets.indexOf('terminal') : -1;
+  return { ...h, omit, omittedKinds, zone: tab >= 0 ? id : null, tab };
+}
+
 /** V1A-60: terminal columns the main zone keeps; below it, side panels fold to their icon bar (view state only). */
 export const MAIN_MIN_COLS = 80;
 /** V1A-60: the side panels beside `zone` across the window: fixed-width siblings in the row splits on its path,

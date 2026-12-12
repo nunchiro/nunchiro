@@ -186,7 +186,8 @@ test('no_strip_above_composer: a waiting decision draws nothing between the tran
       zone: Math.round(document.querySelector('[data-zone-id="waiting"]')?.getBoundingClientRect().height ?? 0),
       strips: document.querySelectorAll('#waiting-strip, [aria-label="Answer strip"]').length,
     }));
-  expect(await app.evaluate(() => !!document.querySelector('[data-zone-id="waiting"] + * [data-zone-id="composer"], [data-zone-id="waiting"] ~ [data-zone-id="composer"]'))).toBe(false); // was true: A22, the default layout has no strip zone at all
+  expect(await app.locator('.sview .composer:not([data-pinned])').count()).toBe(1);
+  expect(await app.evaluate(() => !!document.querySelector('[data-zone-id="waiting"], #waiting-strip'))).toBe(false); // A22: the default layout has no strip at all
   expect(await above()).toEqual({ zone: 0, strips: 0 });
   show(a.cwd, 'go', PERMISSION('touch out-a'));
   // The decision is on its tree row...

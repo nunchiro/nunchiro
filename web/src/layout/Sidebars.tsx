@@ -31,14 +31,22 @@ interface Props {
   onWidth: (w: number | null) => void;
   /** The drag went under the minimum: close this side; `restore` is the width to reopen at. */
   onClose: (restore: number) => void;
+  /** Hide the sidebar header row (Terminal, Browser and Preview provide their own chrome). */
+  hideHeader?: boolean;
+  /** Minimum width (px) when resizing; defaults to SIDEBAR_MIN. */
+  minWidth?: number;
+  /** Whether dragging far past the minimum closes the sidebar (default true). */
+  allowCloseDrag?: boolean;
+  /** Optional attributes for the resize handle (e.g. data-pane-divider and localized labels). */
+  dividerProps?: { 'data-pane-divider'?: ''; 'aria-label'?: string; title?: string };
   t: T;
   children: ReactNode;
 }
 
-export function Sidebar({ side, widget, width, other, onWidth, onClose, t, children }: Props) {
+export function Sidebar({ side, widget, width, other, onWidth, onClose, hideHeader, minWidth = SIDEBAR_MIN, allowCloseDrag = true, dividerProps, t, children }: Props) {
   // A width kept from a wider window is drawn within this one's limit (the stored value stays).
   const max = maxWidth(useWindowWidth(), other);
-  const w = Math.min(width, max);
+  const w = Math.max(Math.min(minWidth, max), Math.min(width, max));
   const name = side === 'left' ? 'left' : 'right';
   const drag = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
@@ -48,33 +56,36 @@ export function Sidebar({ side, widget, width, other, onWidth, onClose, t, child
     const w0 = w;
     const stop = resizing(el, e.pointerId, (ev) => {
       const raw = w0 + (side === 'left' ? ev.clientX - x0 : x0 - ev.clientX);
-      if (raw < SIDEBAR_MIN - CLOSE_UNDER) return (stop(), onClose(w0));
-      onWidth(raw);
+      if (allowCloseDrag && raw < minWidth - CLOSE_UNDER) return (stop(), onClose(w0));
+      onWidth(Math.min(max, Math.max(minWidth, raw)));
     });
   };
   const key = (e: KeyboardEvent<HTMLDivElement>) => {
     const grow = side === 'left' ? 'ArrowRight' : 'ArrowLeft';
     const shrink = side === 'left' ? 'ArrowLeft' : 'ArrowRight';
     const dx = e.key === grow ? SIDEBAR_STEP : e.key === shrink ? -SIDEBAR_STEP : 0;
-    if (dx) (e.preventDefault(), onWidth(w + dx));
+    if (dx) (e.preventDefault(), onWidth(Math.min(max, Math.max(minWidth, w + dx))));
   };
   return (
     <aside className={`sbar ${side === 'left' ? 'l' : 'r'}`} data-hint-region={side} aria-label={t(`rest.layout.sidebar.${name}`)} data-side={side} data-widget={widget} style={{ width: w, position: 'relative' }}>
-      <div className="sbh">
-        <span aria-hidden>{glyph(widget)}</span> <b>{WIDGET_LABEL(widget)}</b>
-      </div>
+      {!hideHeader && (
+        <div className="sbh">
+          <span aria-hidden>{glyph(widget)}</span> <b>{WIDGET_LABEL(widget)}</b>
+        </div>
+      )}
       <div className="sbb">{children}</div>
       <div
         className="sdiv"
         data-side={side}
+        data-pane-divider={dividerProps?.['data-pane-divider']}
         role="separator"
         aria-orientation="vertical"
-        aria-label={t(`rest.layout.resizeSidebar.${name}`)}
+        aria-label={dividerProps?.['aria-label'] ?? t(`rest.layout.resizeSidebar.${name}`)}
         aria-valuenow={w}
-        aria-valuemin={SIDEBAR_MIN}
+        aria-valuemin={minWidth}
         aria-valuemax={max}
         tabIndex={0}
-        title={t('shell.chrome.sidebarEdgeTitle')}
+        title={dividerProps?.title ?? t('shell.chrome.sidebarEdgeTitle')}
         onPointerDown={drag}
         onKeyDown={key}
         onDoubleClick={() => onWidth(null)}

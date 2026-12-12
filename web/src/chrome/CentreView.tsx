@@ -5,7 +5,6 @@ import { CoreClient, type Boot } from '../api';
 import { SideChat, sideChatShown } from '../chat/SideChat';
 import { ChatPanes, hasTranscript } from '../chat/ChatView';
 import { TeamOpen } from '../chat/Rows';
-import { SidePane } from '../pane/SidePane';
 import { SplitHost } from '../split/SplitHost';
 import { add as addSplit, ptyInSplit, remove as removeSplit, replace as replaceSplit, sessionOf, splitsOf } from '../split/store';
 import { Preview, tabHit, type TabHit } from '../split/Overlay';
@@ -69,7 +68,8 @@ import { teamWaiting } from '../tree/decisions';
 import { LevelChip } from '../lead/level'; // ticket 992
 import { coordinates, CoordinatorBadge, CoordinatorLine } from '../lead/coordinator'; // lead structure F1
 import { DirectionCard } from '../lead/goal'; // lead structure F3
-import { kindOf } from '../layout/model';
+import { kindOf, MIN } from '../layout/model';
+import { resizing } from '../layout/resizing';
 import { useScrollKeep } from './scrollKeep';
 import { useSplitGlue } from '../split/useSplitGlue';
 import { insertQuote } from '../chat/ComposerWidget';
@@ -78,6 +78,19 @@ import type { Bars } from '../layout/bars';
 import type { Settings } from '../settings';
 
 export const base = (p: string) => p.replace(/\/+$/, '').split('/').pop() || p;
+
+const COMPOSER_H_KEY = 'nunchiro.composer.height.v1';
+const COMPOSER_H_MAX = 600;
+const readComposerH = (): number | null => {
+  try {
+    const raw = localStorage.getItem(COMPOSER_H_KEY);
+    if (raw === null) return null;
+    const v = Number(raw);
+    return Number.isFinite(v) && v >= MIN.composer.h && v <= COMPOSER_H_MAX ? Math.round(v) : null;
+  } catch {
+    return null;
+  }
+};
 
 /** needs 130 (header_no_uuid): the project and place the session header and the composer chip show, never a folder name
  *  or a raw id. A session in a worktree folder reads that worktree's branch (its repo project, not the folder); one in a
@@ -157,7 +170,9 @@ type Props = { pin?: string } & Pick<ReturnType<typeof useTabs>, 'renaming' | 's
     bindings: ReturnType<typeof merge>;
     run: (id: string) => void;
     termTheme: ReturnType<typeof useTheme>;
-    paneSession: Session | null;
+    paneTerm: (id: string, on: boolean, peek?: boolean) => ReactNode;
+    chatComposer?: ReactNode;
+    chatStrip?: ReactNode;
     composer: RefObject<HTMLTextAreaElement | null>;
     pinned: (pin: string) => Session | null;
   };
@@ -171,7 +186,7 @@ const openerHolds = (el: Element | null) =>
 
 /** The terminal widget: the session tab strip, the session head and the session's panes (chat, terminal,
  *  file and imported tabs, splits, side pane); with a pin, that one session's terminal. */
-export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, byId, sessions, deciding, active, setActive, renaming, setRenaming, focusTab, closeTab, dragTab, moveTab, rename, moved, jumps, current, core, placeText, openSideChat, headStat, bars, notify, sideChats, connected, setTabs, open, windowCtx, boot, composerView, pickSplit, pinSplit, closeSplit, splitState, settings, bindings, run, termTheme, paneSession, composer, pinned }: Props) {
+export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, byId, sessions, deciding, active, setActive, renaming, setRenaming, focusTab, closeTab, dragTab, moveTab, rename, moved, jumps, current, core, placeText, openSideChat, headStat, bars, notify, sideChats, connected, setTabs, open, windowCtx, boot, composerView, pickSplit, pinSplit, closeSplit, splitState, settings, bindings, run, termTheme, paneTerm, chatComposer, chatStrip, composer, pinned }: Props) {
   // Ticket 571: the shown project's Room tab. The room is polled while the project is shown, so the tab's badge counts what
   // came for the person since the Room was last open.
   // Ticket 990: a lead's seat and the sessions of its team; with no lead teammate nothing below draws.
@@ -315,6 +330,24 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
     focusTeam();
   };
   const paneEl = useRef<HTMLDivElement>(null);
+  const sviewEl = useRef<HTMLDivElement>(null);
+  const composerHost = useRef<HTMLDivElement>(null);
+  const [composerH, setComposerHState] = useState<number | null>(readComposerH);
+  const setComposerH = (h: number | null) => {
+    setComposerHState(h);
+    try {
+      if (h === null) localStorage.removeItem(COMPOSER_H_KEY);
+      else localStorage.setItem(COMPOSER_H_KEY, String(Math.round(h)));
+    } catch {
+      // Storage blocked: keep resized height for this window run only.
+    }
+  };
+  const measureComposer = () => composerHost.current?.getBoundingClientRect().height ?? composerH ?? MIN.composer.h;
+  const clampComposer = (v: number) => {
+    const hostH = sviewEl.current?.getBoundingClientRect().height ?? 800;
+    const max = Math.max(MIN.composer.h, Math.min(COMPOSER_H_MAX, Math.floor(hostH - 120)));
+    return Math.max(MIN.composer.h, Math.min(max, Math.round(v)));
+  };
   const stripEl = useRef<HTMLDivElement | null>(null);
   const activeNow = useRef(active);
   activeNow.current = active;
@@ -408,11 +441,6 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
     window.addEventListener(COMPOSE, on);
     return () => window.removeEventListener(COMPOSE, on);
   }, [composer, run]);
-  const paneTerm = (id: string, on: boolean, peek = false) => {
-    const t = byId.get(id);
-    if (!t) return null; // a session that left the snapshot between two renders
-    return <TerminalView key={id} core={core} id={id} active={on} fontSize={settings.termFontSize} fontFamily={settings.termFont} theme={termTheme} connected={connected} name={sessionName(t)} kind={t.kind} copyOnSelect={settings.copyOnSelect} osc52={settings.osc52} peek={peek} atBox={!!t.at_box} remote={!!t.machine} />;
-  };
   // needs 171: arrows move to the neighbour and activate it (wrap), Home/End the first/last. Ticket 571: the project's Room tab is
   // the last stop of the walk.
   const walk = [...(notesTab ? [NOTES_TAB] : []), ...strip, ...(browserTab ? [BROWSER_TAB] : []), ...(schedTab ? [SCHED_TAB] : []), ...(histTab ? [HIST_TAB] : []), ...(digestTab ? [DIGEST_TAB] : []), ...(pageTab ? [PAGE_TAB] : []), ...(roomTab ? [roomTabId(project!)] : [])];
@@ -780,12 +808,13 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
           <div className="side-chat-body"><ChatPanes boot={boot} sessions={[s]} active={s.id} all={sessions} t={t} /></div>
         </div>}
         composer={(s) => composerView(false, s.id)}
+        fileView={(f, visible, jump) => <FileView key={`${f.root}:${f.path}`} core={core} file={f} cwd={byId.get(f.root)?.cwd} machine={byId.get(f.root)?.machine} visible={visible} jump={jump} />}
         core={core}
         onPick={pickSplit}
         onPin={pinSplit}
         onClose={closeSplit}
       >
-      <div className="sview">
+      <div className="sview" ref={sviewEl}>
       <div className="pane" role="tabpanel" ref={paneEl}>
         {/* AGENTVIEW: an agent's terminal lives in the side pane (PTY tab); only shells keep theirs here (SPLITS: or in a split). */}
         {tabs
@@ -830,7 +859,56 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
           return <FileView key={id} core={core} file={f} cwd={byId.get(f.root)?.cwd} machine={byId.get(f.root)?.machine} visible={active === id} jump={jumps[id]} />;
         })}
       </div>
-      {paneSession && <SidePane core={core} session={paneSession} all={sessions} term={paneTerm} insert={insertQuote(composer)} t={t} />}
+      {chatComposer && (
+        <>
+          <div
+            className="gutter composer-gutter"
+            data-split="column"
+            role="separator"
+            tabIndex={0}
+            aria-orientation="horizontal"
+            aria-label={t('rest.layout.resize', { zone: t('shell.widget.composer') })}
+            aria-valuenow={Math.round(composerH ?? MIN.composer.h)}
+            aria-valuemin={MIN.composer.h}
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              e.preventDefault();
+              const from = measureComposer();
+              const start = e.clientY;
+              let next = from;
+              resizing(
+                e.currentTarget,
+                e.pointerId,
+                (ev) => {
+                  next = clampComposer(from + (start - ev.clientY));
+                  setComposerH(next);
+                },
+                () => {
+                  if (next !== from) setComposerH(next);
+                },
+              );
+            }}
+            onDoubleClick={() => setComposerH(null)}
+            onKeyDown={(e) => {
+              const step = { ArrowUp: 16, ArrowDown: -16 }[e.key];
+              if (step === undefined) return;
+              e.preventDefault();
+              setComposerH(clampComposer(measureComposer() + step));
+            }}
+          >
+            <span className="grip" aria-hidden />
+          </div>
+          <div
+            className="sview-composer"
+            ref={composerHost}
+            data-sized={composerH !== null ? '' : undefined}
+            style={composerH !== null ? { flex: `0 0 ${composerH}px`, minHeight: MIN.composer.h, maxHeight: '65%' } : undefined}
+          >
+            {chatComposer}
+          </div>
+        </>
+      )}
+      {chatStrip}
       </div>
       </SplitHost>
       <FreshToast t={t} />

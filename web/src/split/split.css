@@ -270,3 +270,76 @@
 .shost[data-maxed] .split[data-maxed] {
   flex: 1 1 0;
 }
+
+/* Tabbed center split header (Files reusable Preview tab alongside an existing split or standalone). */
+.sph.sph-tabs {
+  padding-left: 4px;
+  gap: 2px;
+}
+.sp-tablist {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+}
+.sp-tabw {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 220px;
+}
+.sp-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  margin-top: 3px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-6) var(--r-6) 0 0;
+  background: none;
+  color: var(--muted);
+  font: var(--fs-12) system-ui;
+  white-space: nowrap;
+  min-width: 0;
+  max-width: 200px;
+}
+.sp-tab:hover {
+  color: var(--text);
+  background: var(--tint-1);
+}
+.sp-tab[aria-selected='true'] {
+  background: var(--panel);
+  color: var(--text);
+  font-weight: 600;
+}
+.sp-tl {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.sp-tabx {
+  margin-left: -2px;
+}
+.sp-panel {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+.sp-panel[hidden] {
+  display: none;
+}
+.sp-panel > .chat,
+.sp-panel > .term {
+  position: absolute;
+}
+.spb > .fview {
+  position: relative;
+  inset: auto;
+  flex: 1;
+  min-height: 0;
+}

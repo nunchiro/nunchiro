@@ -1,15 +1,15 @@
 // The window's composer under a chat with a Preview and a Diff split beside it (three panes): its card stays in the chat
-// column and stays usable there, at 1440x900 and at 1280x800. It squeezed to 20 px, its placeholder one letter a line,
-// when pane/composerRoom.ts took the Preview (right of the chat, left of the composer's middle) for a left host.
+// column and stays usable there, at 1440x900 and at 1280x800. Historically it squeezed to 20 px, its placeholder one
+// letter a line, before the default composer moved inside the chat column (.sview).
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
-import { test as plain } from '@playwright/test';
-import { MIN_CARD, room } from '../src/pane/composerRoom';
 import { installHost } from './fixtures/artifacts/cards/host';
 import { append, openChat, rec, test, expect } from './fixtures/chat/harness';
 import { artifactServer } from './sandbox-server';
+
+const MIN_CARD = 280;
 
 const git = (dir: string, ...a: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...a]);
 
@@ -68,10 +68,3 @@ for (const [w, h] of [[1440, 900], [1280, 800]] as const) {
     }
   });
 }
-
-plain('composer_room_two_hosts_right: two panes right of the chat leave the card the gap left of both', () => {
-  // The chat 301-657, a Preview 664-944 and a Diff split 954-1389 beside it, the composer row 301-1389 under all three.
-  expect(room({ left: 301, right: 1389 }, [{ left: 664, right: 944 }, { left: 954, right: 1389 }])).toEqual({ left: 0, right: 725 });
-  // A narrow window: the card keeps its floor; the room on the right gives way first.
-  expect(room({ left: 0, right: 600 }, [{ left: 200, right: 600 }])).toEqual({ left: 0, right: 600 - 40 - MIN_CARD });
-});

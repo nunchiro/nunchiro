@@ -27,8 +27,15 @@ import '../toolbar.css';
 const opened = new Set<string>();
 /** Ticket 288: each space's address bar text. Closing the widget unmounts this view; the text outlives it, as the page does. */
 const addresses = new Map<string, string>();
-/** Ticket 997 L7: side panes that Take over maximised; Hand back returns them to their width (and only them). */
-const tookMax = new Set<string>();
+/** Ticket 997 L7: side panes that Take over maximised, with the exact `{ space, tab }` taken; Hand back returns them. */
+const tookMax = new Map<string, { space: string; tab?: number }>();
+/** Bar click while Browser is full-size hands back first, restoring the saved slot width. */
+export function handBackFromBar(paneId: string) {
+  const taken = tookMax.get(paneId);
+  tookMax.delete(paneId);
+  setMax(paneId, false);
+  if (taken && inApp()) void call('browser_hand_back', taken).catch(() => {});
+}
 
 /** V2.5-82: how many mounted BrowserViews show each space. The app keeps one native webview per space, so two panes on one space
  *  fight over it (whichever hides or shows last wins and the other goes blank); the switcher reads this to keep a taken space
@@ -284,8 +291,9 @@ export function BrowserView({ space, insert, to, annotate = false, restore = '',
   // the width Take over changed; the side-width button only returns the width.
   const maxed = usePane().max[pane ?? ''] === true;
   const takeOver = () => {
-    void call('browser_take', { space, ...at }).catch(fail);
-    if (pane && !maxed) (tookMax.add(pane), setMax(pane, true));
+    const target = { space, ...at };
+    void call('browser_take', target).catch(fail);
+    if (pane && !maxed) (tookMax.set(pane, target), setMax(pane, true));
   };
   const sideWidth = () => pane && (tookMax.delete(pane), setMax(pane, false));
   const handedBack = () => pane && tookMax.delete(pane) && setMax(pane, false);

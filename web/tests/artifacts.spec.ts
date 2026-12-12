@@ -181,7 +181,8 @@ test('artifacts outside the session folder: a card that cannot open, never a rea
     rec.assistant('done'),
   );
   await openChat(page, s.id);
-  for (const rel of [outside, '../elsewhere/up.html', 'link.html']) {
+  // Symlinks resolving outside the session folder keep their raw absolute path on the card.
+  for (const rel of [outside, '../elsewhere/up.html', path.join(s.cwd, 'link.html')]) {
     const c = card(page, s.id, rel);
     await expect(c).toHaveAttribute('data-state', 'outside');
     await expect(c.locator('.astate')).toHaveText('outside folder');
@@ -490,15 +491,23 @@ test('artifacts two windows opening the same artifact share 04 grant semantics',
   await Promise.all(pages.map(async (p) => (await p.unrouteAll({ behavior: 'ignoreErrors' }), await p.close())));
 });
 
-test('artifacts Preview opens in the side pane and leaves the Diff sidebar alone (AGENTVIEW)', async ({ page, chatCore }) => {
+test('artifacts Preview opens in the single right slot, replacing Diff; Diff icon brings Diff back', async ({ page, chatCore }) => {
   const s = chatCore.chat();
   append(s.file, written(s, 'w1', 'p.html', page1('P')));
   await openChat(page, s.id);
-  await page.getByRole('button', { name: 'Diff', exact: true }).click();
-  const side = page.locator('.sbar.r .sbh b');
-  await expect(side).toHaveText('Diff');
+  const diffIcon = page.getByRole('button', { name: 'Diff', exact: true });
+  await diffIcon.click();
+  await expect(page.locator('.sbar.r')).toHaveAttribute('data-widget', 'diff');
+  await expect(page.locator('.sbar.r .sbh b')).toHaveText('Diff');
+  await expect(diffIcon).toHaveAttribute('aria-pressed', 'true');
   await card(page, s.id, 'p.html').getByRole('button', { name: 'Open' }).click();
-  await expect(page.locator('[data-side-pane] .preview .pv-frame')).toBeVisible();
-  await expect(side).toHaveText('Diff'); // Diff stays; Preview has no bar slot
+  await expect(page.locator('.sbar.r')).toHaveAttribute('data-widget', 'preview');
+  await expect(page.locator('.sbar.r [data-side-pane] .preview .pv-frame')).toBeVisible();
+  await expect(diffIcon).toHaveAttribute('aria-pressed', 'false');
   await expect(page.getByRole('button', { name: 'Preview', exact: true })).toHaveCount(0);
+  // Diff icon brings Diff back, replacing Preview in the same slot.
+  await diffIcon.click();
+  await expect(page.locator('.sbar.r')).toHaveAttribute('data-widget', 'diff');
+  await expect(page.locator('.sbar.r .sbh b')).toHaveText('Diff');
+  await expect(page.locator('[data-side-pane] .preview')).toHaveCount(0);
 });

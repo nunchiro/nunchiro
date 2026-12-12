@@ -1,9 +1,9 @@
 // Layout: the icon bars, sidebars and folds (split out of App.tsx, needs 183).
 import { roomOfTab } from '../room/room';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type Dispatch, type SetStateAction } from 'react';
-import { isOpen as paneOpen, show as paneShow, showYou, tabOf as paneTabOf, toggle as paneToggle, usePane } from '../pane/store';
-import { BrowserSpaces } from '../pane/browser/view/BrowserView';
-import { showShell } from '../pane/SidePane';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+import { blocked, close as paneClose, isOpen as paneOpen, PANE_MIN, PANE_SHARE, setWidth as setPaneWidth, show as paneShow, showYou, tabOf as paneTabOf, usePane, type PaneTab } from '../pane/store';
+import { BrowserSpaces, handBackFromBar } from '../pane/browser/view/BrowserView';
+import { SidePane, showShell } from '../pane/SidePane';
 import { YOU_SPACE } from '../pane/browser/view/spaces';
 import { forgetView } from '../board/views';
 import type { Key, T } from '../i18n';
@@ -90,6 +90,12 @@ type Deps = {
   waiting: (w: string) => boolean;
   /** Bumps Search's autoFocus counter so opening Search focuses its field even while the lazy chunk loads. */
   focusSearch: () => void;
+  /** Shared TerminalView builder for the side slot's Terminal body. */
+  paneTerm: (id: string, on: boolean) => ReactNode;
+  /** Inserts text into the active composer (for Terminal selection and Browser Annotate). */
+  insert: (text: string) => void;
+  /** Ref updated with whether automatic open may open the slot for Terminal/Browser without replacing another open widget. */
+  canAutoOpenRef: { current: (kind: 'terminal' | 'browser', id: string) => boolean };
 };
 
 /** v1a-60: side panels fold to their icon bar while the main zone is under MAIN_MIN_COLS columns; a panel's icon and
@@ -136,7 +142,7 @@ export function useRailFold({ layout, editing, settings, active, bars }: FoldDep
 
 /** The icon bars and sidebars (LAYOUT D5b): one Tree (needs 157 (2)), a bar icon's click, the arrangement steps of the
  *  trail, the drag and the peek split, and each side's sidebar. */
-export function useRails({ store, layout, editing, bars, layoutSeen, setSettings, open, finish, arrange, runOp, paneSession, paneState, showWidget, fold, foldOf, toggleBoard, showDecisions, t, overlay, toggleSettings, current, nest, windowCtx, waiting, focusSearch, core, sessions, deciding, filesSession, owner, active, project }: Deps) {
+export function useRails({ store, layout, editing, bars, layoutSeen, setSettings, open, finish, arrange, runOp, paneSession, paneState, showWidget, fold, foldOf, toggleBoard, showDecisions, t, overlay, toggleSettings, current, nest, windowCtx, waiting, focusSearch, core, sessions, deciding, filesSession, owner, active, project, paneTerm, insert, canAutoOpenRef }: Deps) {
   const [drag, setDrag] = useState<DragSource | null>(null);
   const [peek, setPeek] = useState<string | null>(null); // PEEKSPLIT: the bar icon dragged outside edit mode
   // Ticket 990 (owner 11-17): the Team view of the focused place's lead. Its icon is not kept in the arrangement: it joins the right
@@ -218,28 +224,88 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
       setMoved1(docT()('err.layoutTrees', { n: n + 1, error: tipError(docT(), e) }));
     }
   }, [store, store.saved, store.fileError, store.editing]);
-  // Ticket 288: the user's own Browser gives way to an agent session's pane (its Browser tab has the same switcher) and to any
-  // widget opened on a bar.
+  // Terminal and Browser share the single sidebar slot of their icon's bar; Preview stays pinned to the right slot.
+  const termSide: Side = where(bars, 'terminal') ?? 'right';
+  const browserSide: Side = where(bars, 'browser') ?? 'right';
+  const sideForTab = (tab: PaneTab): Side => (tab === 'browser' ? browserSide : tab === 'preview' ? 'right' : termSide);
+  const kindForTab = (tab: PaneTab): 'terminal' | 'browser' | 'preview' => (tab === 'browser' ? 'browser' : tab === 'preview' ? 'preview' : 'terminal');
+  const paneTab = paneSession && paneOpen(paneState, paneSession.id) ? paneTabOf(paneState, paneSession.id) : null;
+  const paneSide: Side | null = paneTab ? sideForTab(paneTab) : paneState.you && !paneSession ? browserSide : null;
+  const paneKind: 'terminal' | 'browser' | 'preview' | null = paneTab ? kindForTab(paneTab) : paneState.you && !paneSession ? 'browser' : null;
+  /** The pane widget hosted in side `sd` right now (when no bar widget or exclusive right view owns it), or null. */
+  const paneOn = (sd: Side, b = bars): 'terminal' | 'browser' | 'preview' | null => {
+    if (sd === 'right' && overSide) return null;
+    if (b.active[sd]) return null;
+    return paneSide === sd ? paneKind : null;
+  };
+  /** Closes any pane widget hosted on side `sd` (handing back full-size Browser first). */
+  const closePaneOn = (sd: Side) => {
+    if (paneSession && paneSide === sd && paneOpen(paneState, paneSession.id)) {
+      if (paneState.max[paneSession.id] && paneTab === 'browser') handBackFromBar(paneSession.id);
+      paneClose(paneSession.id);
+    }
+    if (paneState.you && browserSide === sd) showYou(false);
+  };
+  const clearBarSide = (sd: Side) => {
+    if (sd === 'right' && overSide) closeOver();
+    setSettings((st) => (st.bars.active[sd] ? { ...st, bars: { ...st.bars, active: { ...st.bars.active, [sd]: null } } } : st));
+  };
+  // Automatic open is allowed only when the target side's slot is closed or already showing that same widget.
+  canAutoOpenRef.current = (kind, id) => {
+    const sd = kind === 'browser' ? browserSide : termSide;
+    if (sd === 'right' && overSide) return false;
+    if (bars.active[sd]) return false;
+    if (paneSession && paneSession.id === id && paneOpen(paneState, id)) return kindForTab(paneTabOf(paneState, id)) === kind;
+    if (paneSide === sd) return paneKind === kind;
+    return true;
+  };
+  // Any explicit pane open (`paneShow`, `Meta+J`, `Type in terminal`, `/rewind`, file-card `Open`) claims the single slot,
+  // replacing any open bar widget or exclusive right view on that side.
+  const userOpenN = useRef(paneState.userOpen?.n ?? 0);
+  useLayoutEffect(() => {
+    const u = paneState.userOpen;
+    if (!u || u.n === userOpenN.current) return;
+    userOpenN.current = u.n;
+    const sd = sideForTab(u.tab);
+    if (sd === 'right' && overSide) closeOver();
+    if (bars.active[sd]) setSettings((st) => (st.bars.active[sd] ? { ...st, bars: { ...st.bars, active: { ...st.bars.active, [sd]: null } } } : st));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paneState.userOpen?.n]);
   const youWas = paneState.you;
   useEffect(() => {
     if (youWas && paneSession) showYou(false);
   }, [youWas, paneSession?.id]);
   const barsOpen = `${bars.active.left}|${bars.active.right}`;
-  useEffect(() => showYou(false), [barsOpen]);
-  // Another widget opened on the right closes the Team view there (one sidebar widget at a time); the first run is the load.
+  // Another widget opened on the right closes the Team/Schedules/History view there and any pane widget on that side.
   const barsWas = useRef(barsOpen);
+  useLayoutEffect(() => {
+    if (barsWas.current !== barsOpen) {
+      const [prevL, prevR] = barsWas.current.split('|');
+      if (bars.active.left && bars.active.left !== prevL) closePaneOn('left');
+      if (bars.active.right && bars.active.right !== prevR) {
+        if (overSide) closeOver();
+        closePaneOn('right');
+      }
+      barsWas.current = barsOpen;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [barsOpen]);
   useEffect(() => {
-    if (barsWas.current !== barsOpen && overSide && bars.active.right) closeOver();
-    barsWas.current = barsOpen;
-  }, [barsOpen]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => void (overSide && showYou(false)), [overSide]);
+    if (overSide) closePaneOn('right');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [overSide]);
   useEffect(() => void (paneState.you && overSide && closeOver()), [paneState.you]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Real-app 11-10 defect 17: Terminal is lit for the PTY or a shell in the pane, not for Browser or Preview there.
-  const paneTab = paneSession && paneOpen(paneState, paneSession.id) ? paneTabOf(paneState, paneSession.id) : null;
-  // Ticket 352: with no agent session the user's own browser is drawn in its bar's sidebar, over the widget open there. That
-  // widget is not lit while it is covered, and its icon brings it back (it used to close the sidebar and the browser with it).
-  const youSide = paneState.you && !paneSession ? where(bars, 'browser') : null;
-  const pressed = (w: string) => (w === 'team' ? teamSide : w === 'schedules' ? schedSide : w === 'history' ? histSide : kindOf(w) === 'terminal' ? !!paneTab && (typeof paneTab !== 'string' || paneTab === 'pty') : w === 'browser' ? paneState.you || paneTab === 'browser' : kindOf(w) === 'board' ? overlay === 'board' || count(layout, 'board') > 0 || Object.values(bars.active).includes(w) : (() => { const sd = where(bars, w); return !!sd && bars.active[sd] === w && sd !== youSide; })());
+  /** The single occupant shown in side `sd`'s slot, or null. Guarantees at most one lit icon per side. */
+  const shownOn = (sd: Side, b = bars): string | null =>
+    sd === 'right' && teamSide ? 'team' : sd === 'right' && schedSide ? 'schedules' : sd === 'right' && histSide ? 'history' : b.active[sd] ?? paneOn(sd, b);
+  const pressed = (w: string) => {
+    if (w === 'team') return teamSide;
+    if (w === 'schedules') return schedSide;
+    if (w === 'history') return histSide;
+    if (kindOf(w) === 'board') return overlay === 'board' || count(layout, 'board') > 0 || shownOn('left') === w || shownOn('right') === w;
+    const sd = where(bars, w);
+    return !!sd && shownOn(sd) === w;
+  };
   /** Ticket 288 item 2 (needs 213): the Terminal icon with no session focused opens a shell in the project the window shows
    *  (the last session's; with none at all, in $HOME: the core fills an empty project for a shell, v25f F14 — never the New tab
    *  popover). The started session opens as a tab. Real-app 11-10 defect M: an ended session focused is never restarted from
@@ -277,32 +343,43 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
       if (overlay === 'settings') toggleSettings();
       if (pressed(w)) return;
     }
-    if (w === 'team') return teamAt.tab ? showTeamTab(teamFolder!) : teamSide ? putTeam({ open: false }) : (putTeam({ open: true }), focusTeam());
-    if (w === 'schedules') return schedAt.tab ? showSchedTab() : schedSide ? putSched({ open: false }) : (putSched({ open: true }), requestAnimationFrame(() => document.querySelector<HTMLElement>('.schedv button')?.focus()));
-    if (w === 'history') return histAt.tab ? showHistTab() : histSide ? putHist({ open: false }) : (putHist({ open: true }), requestAnimationFrame(() => document.querySelector<HTMLElement>('.histv-q input')?.focus()));
-    // rc2b-fb (coordinator item 10, needs 172: never a silent click): with no live agent session the icon says why.
-    // rc2b-fb3 item 5: the side pane lives in the terminal widget; a zone showing another tab (Board) hid it, so the
-    // icons first bring the session's terminal to the front (open bumps LayoutView's reveal). A hidden pane counts as closed.
-    // v25-shell-chrome (ticket 284 item 4): the pane has no tab strip, so the Terminal icon is also the way back to the PTY from Browser or Preview.
-    // A shell beside the agent in one press (T3 Code's terminal drawer): the pane on a terminal (a shell or the agent's PTY)
-    // hides on a press; otherwise this pane's shell in the agent's folder is shown, started when it has none. The agent's PTY
-    // is a tab of the pane's row.
+    // Owner lock: clicking any bar icon while Browser is full-size hands back first (restoring the saved slot width), then opens the clicked widget.
+    if (paneSession && paneState.max[paneSession.id] && paneTab === 'browser') {
+      handBackFromBar(paneSession.id);
+      if (w === 'browser') return;
+    }
+    if (w === 'team') return teamAt.tab ? showTeamTab(teamFolder!) : teamSide ? putTeam({ open: false }) : (closePaneOn('right'), putTeam({ open: true }), focusTeam());
+    if (w === 'schedules') return schedAt.tab ? showSchedTab() : schedSide ? putSched({ open: false }) : (closePaneOn('right'), putSched({ open: true }), requestAnimationFrame(() => document.querySelector<HTMLElement>('.schedv button')?.focus()));
+    if (w === 'history') return histAt.tab ? showHistTab() : histSide ? putHist({ open: false }) : (closePaneOn('right'), putHist({ open: true }), requestAnimationFrame(() => document.querySelector<HTMLElement>('.histv-q input')?.focus()));
     if (kindOf(w) === 'terminal' && paneSession) {
-      const tab = paneTabOf(paneState, paneSession.id);
-      if (document.querySelector('.spane')?.checkVisibility() && (typeof tab !== 'string' || tab === 'pty')) return paneToggle(paneSession.id);
+      if (paneOn(termSide) === 'terminal') return paneClose(paneSession.id);
+      clearBarSide(termSide);
       open(paneSession.id);
+      if (blocked(paneSession)) return paneShow(paneSession.id, 'pty', true);
       return showShell(core, paneSession, sessions, (n) => arrange.notify(typeof n === 'string' ? n : n.text));
     }
-    if (kindOf(w) === 'terminal') return void ( current?.state === 'running' ? (open(current.id), arrange.notify(t('shell.terminalIcon.inCentre'))) : startTerminal());
-    if (w === 'browser') return void (paneSession ? (showYou(false), document.querySelector('.spane')?.checkVisibility() && paneTab === 'browser' ? paneToggle(paneSession.id) : (open(paneSession.id), paneShow(paneSession.id, 'browser'))) : browserTab ? openBrowserTab() : showYou(!paneState.you)); // v25 placement item 4; ticket 997 L1: while My browser is a centre tab the icon brings that tab (one place per space); ticket 288: with no agent session it is the user's own browser; defect 17: a second press closes it, as Terminal's does
+    if (kindOf(w) === 'terminal') return void (current?.state === 'running' ? (open(current.id), arrange.notify(t('shell.terminalIcon.inCentre'))) : startTerminal());
+    if (w === 'browser') {
+      if (paneSession) {
+        if (paneOn(browserSide) === 'browser') return paneClose(paneSession.id);
+        clearBarSide(browserSide);
+        showYou(false);
+        open(paneSession.id);
+        return paneShow(paneSession.id, 'browser');
+      }
+      if (browserTab) return openBrowserTab();
+      if (paneOn(browserSide) === 'browser') return showYou(false);
+      clearBarSide(browserSide);
+      return showYou(true);
+    }
     const key = foldOf(w);
     if (key) return fold.unfold(key); // a Board zone the user placed and the fold hid comes back first
     // V2.5-38: a board placed in its bar's sidebar collapses there like any bar widget; otherwise the Board modal (v25f).
     if (kindOf(w) === 'board' && !Object.values(bars.active).includes(w)) return toggleBoard();
     const sd = where(bars, w);
     if (sd === 'right' && overSide && bars.active.right === w) return closeOver(); // it was under the Team view (or Schedules)
+    if (sd) closePaneOn(sd);
     if (kindOf(w) === 'diff' && sd && bars.active[sd] !== w) return openDiff();
-    if (sd && sd === youSide && bars.active[sd] === w) return showYou(false);
     const opening = !pressed(w);
     showWidget(w, true);
     // rc2b-fb (coordinator item 8): the Search icon opens the panel with its field focused, as the palette's Search does;
@@ -360,28 +437,34 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
       closeOver();
       if (!bars.active.right) return;
     }
+    if (paneOn(sd)) return closePaneOn(sd);
     const key = foldedSide(sd);
     if (key && !(sd === 'right' && overSide)) return fold.unfold(key); // an over view (Team, Schedules, History) shows: Hide hides
     setSettings((st) => {
       const was = lastOpen.current[sd];
-      const next = st.bars.active[sd] ? null : was && st.bars[sd].includes(was) ? was : (barIcons(st.bars, sd).find((w) => kindOf(w) !== 'board' && !PSEUDO.includes(w) && w !== HISTORY) ?? null);
+      const next = st.bars.active[sd] ? null : was && st.bars[sd].includes(was) ? was : (barIcons(st.bars, sd).find((w) => kindOf(w) !== 'board' && !PSEUDO.includes(w) && kindOf(w) !== 'terminal' && w !== HISTORY) ?? null);
       return { ...st, bars: { ...st.bars, active: { ...st.bars.active, [sd]: next } } };
     });
   };
   // v25-shell-chrome (ticket 283): the Sidebar widths and (ticket 1052) the Icon bar width live in the arrangement (`Bars.sidebarW`, `barW`), so
   // every layout keeps its own; changing them is not an arrangement step (no undo trail, no dirty mark). Ticket 997 L2 (rule A7):
-  // each widget its own (`Bars.widgetW`); the side's older `sidebarW` is the width of a widget not resized since.
-  /** The widget a side's sidebar shows (the order `sidebar` draws them in), or null. */
-  const shownOn = (sd: Side, b = bars): string | null =>
-    sd === 'right' && teamSide ? 'team' : sd === 'right' && schedSide ? 'schedules' : sd === 'right' && histSide ? 'history' : paneState.you && where(b, 'browser') === sd && !paneSession ? 'browser' : b.active[sd];
-  const widthOf = (sd: Side, b = bars) => b.widgetW?.[shownOn(sd, b) ?? ''] ?? b.sidebarW?.[sd] ?? SIDEBAR_W;
-  /** The width the other side's sidebar asks for, 0 when it is closed (the user's own Browser, ticket 288, counts as open). */
+  // each widget its own (`Bars.widgetW`); pane widgets keep their per-widget widths in pane/store (`widthKey`).
+  const defaultPaneW = (otherPx: number) => Math.max(PANE_MIN, Math.round((window.innerWidth - 2 * BAR_W - otherPx) * PANE_SHARE));
+  const widthOf = (sd: Side, b = bars, otherPx = 0) => {
+    const pk = paneOn(sd, b);
+    if (pk && paneSession && paneTab) return paneState.width[pk] ?? defaultPaneW(otherPx);
+    return b.widgetW?.[shownOn(sd, b) ?? ''] ?? b.sidebarW?.[sd] ?? SIDEBAR_W;
+  };
+  /** The width the other side's sidebar asks for, 0 when it is closed. */
   const otherW = (sd: Side, b = bars) => {
     const o: Side = sd === 'left' ? 'right' : 'left';
     // Real-app 11-10: a side V1A-60 folded draws nothing, so it takes no room (it is still active).
-    return (b.active[o] && !fold.folded.includes(DOCKS[o])) || (o === 'right' && overSide) || (paneState.you && where(b, 'browser') === o && !paneSession) ? Math.min(widthOf(o, b), maxWidth(window.innerWidth)) : 0;
+    return (b.active[o] && !fold.folded.includes(DOCKS[o])) || (o === 'right' && overSide) || !!paneOn(o, b) ? Math.min(widthOf(o, b), maxWidth(window.innerWidth)) : 0;
   };
-  const sidebarW = (sd: Side, b = bars) => Math.min(widthOf(sd, b), maxWidth(window.innerWidth, otherW(sd, b)));
+  const sidebarW = (sd: Side, b = bars) => {
+    const o = otherW(sd, b);
+    return Math.min(widthOf(sd, b, o), maxWidth(window.innerWidth, o));
+  };
   /** `b` with the widget shown on side `sd` at width `w` (null: the default back); `b` as it is when that side shows none. */
   const withWidth = (b: Bars, sd: Side, w: number | null): Bars => {
     const id = shownOn(sd, b);
@@ -471,10 +554,31 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
           <HistoryView core={core} t={t} sessions={sessions} open={open} where="side" settled={windowCtx().wt?.settled} places={windowCtx().wt?.list} projects={windowCtx().projects} />
         </Sidebar>
       );
-    // Ticket 288: the user's own Browser takes the side of its icon until closed (or another widget opens there).
-    if (paneState.you && where(bars, 'browser') === sd && !paneSession)
+    // Terminal, Browser and Preview render inside this side's single Sidebar slot.
+    const pk = paneOn(sd);
+    if (pk && paneSession && paneTab) {
       return (
-        <Sidebar side={sd} widget="browser" width={sidebarW(sd)} other={otherW(sd)} onWidth={setSidebarW(sd)} onClose={(restore) => (setSidebarW(sd)(restore), showYou(false))} t={t}>
+        <Sidebar
+          side={sd}
+          widget={pk}
+          width={sidebarW(sd)}
+          other={otherW(sd)}
+          minWidth={PANE_MIN}
+          allowCloseDrag={false}
+          hideHeader
+          dividerProps={{ 'data-pane-divider': '', 'aria-label': t('sidePane.resize'), title: t('sidePane.resizeTip') }}
+          onWidth={(w) => setPaneWidth(paneTab, w)}
+          onClose={(restore) => (setPaneWidth(paneTab, restore), paneClose(paneSession.id))}
+          t={t}
+        >
+          <SidePane core={core} session={paneSession} all={sessions} term={paneTerm} insert={insert} t={t} />
+        </Sidebar>
+      );
+    }
+    // Ticket 288: the user's own Browser takes the side of its icon until closed (or another widget opens there).
+    if (pk === 'browser' && paneState.you && !paneSession)
+      return (
+        <Sidebar side={sd} widget="browser" width={sidebarW(sd)} other={otherW(sd)} hideHeader onWidth={setSidebarW(sd)} onClose={(restore) => (setSidebarW(sd)(restore), showYou(false))} t={t}>
           <BrowserSpaces initial={YOU_SPACE} sessions={windowCtx().sessions} insert={windowCtx().notes?.insert} to={windowCtx().notes?.name} t={t} />
         </Sidebar>
       );
@@ -493,7 +597,8 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
     if (w === 'team') return { pressed: teamSide, folded: false, tip: t('lead.team.open'), injected: true, count: teamNeeds, countSay: t('lead.tasks.needs', { n: teamNeeds }) };
     if (w === 'schedules') return { pressed: schedSide, folded: false, tip: WIDGET_LABEL(w), injected: true, failed: schedFailed ? t('schedule.iconFailed') : undefined };
     if (w === 'history') return { pressed: histSide, folded: false, tip: WIDGET_LABEL(w) };
-    return { pressed: pressed(w), folded: !!foldOf(w), tip: barTip(w), waiting: waiting(w) };
+    const paneBadge = !!paneSession && ((kindOf(w) === 'terminal' && !!paneState.badge[paneSession.id]?.terminal) || (w === 'browser' && !!paneState.badge[paneSession.id]?.browser));
+    return { pressed: pressed(w), folded: !!foldOf(w), tip: barTip(w), waiting: waiting(w) || paneBadge };
   };
   const iconBar = (sd: Side) => (
     <IconBar
@@ -512,7 +617,7 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
       onWidth={setBarW}
       onAutoHide={sd === 'left' ? () => setSettings((st) => ({ ...st, bars: toggleBarsAuto(st.bars) })) : undefined /* ticket 1093: the Settings switch's setting */}
       autoOn={bars.barsAuto === true}
-      sideOpen={(!!bars.active[sd] && !foldedSide(sd)) || (sd === 'right' && overSide)}
+      sideOpen={(!!bars.active[sd] && !foldedSide(sd)) || !!paneOn(sd) || (sd === 'right' && overSide)}
       t={t}
       onToggleSide={() => toggleSide(sd)}
     />

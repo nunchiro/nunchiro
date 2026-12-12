@@ -725,34 +725,6 @@
 :root:has(.chat:not([data-off])) .composer:not([data-pinned]) {
   background: var(--panel);
 }
-/* Ticket 991 C12 (5), 1093: a side pane or a Preview beside the chat keeps the composer card out of its column
-   (pane/composerRoom.ts sets --pane-room and, for one on the left, --pane-room-left). */
-.composer:not([data-pinned]) {
-  padding-right: calc(20px + var(--pane-room, 0px));
-}
-:root[data-pane-room] .composer:not([data-pinned]) {
-  padding-left: calc(20px + var(--pane-room-left, 0px));
-}
-/* Ticket 1062: beside the pane the chat column can be narrower than the chips' floors; the row stays one line, so the
-   composer's height (and the terminal's rows above it) does not change when the pane opens. The chips shrink with their own ellipsis (min-width 0, no clip on the row: the menus open upward out of it). Look v20 Q5 (a chip
-   keeps its label whole, the row wraps first) gives way to ticket 991 B8 (the row never grows the composer) only here. */
-:root[data-pane-room] .composer:not([data-pinned]) .cbox .chips,
-:root[data-pane-room] .composer:not([data-pinned]) .pk {
-  flex-wrap: nowrap;
-}
-:root[data-pane-room] .composer:not([data-pinned]) .pk,
-:root[data-pane-room] .composer:not([data-pinned]) .pk-anchor,
-:root[data-pane-room] .composer:not([data-pinned]) .perm-wrap {
-  min-width: 0;
-}
-/* A picker with no room is 0 wide, not its padding wide (that edge overlapped the mode chip, overlap-check at 900 px); only in a
-   narrow card, so a normal window keeps the chips' padding. */
-@container cbox (max-width: 440px) {
-  :root[data-pane-room] .composer:not([data-pinned]) .pk-chip {
-    max-width: 100%;
-    padding-inline: 0;
-  }
-}
 /* Reviewer r1: the hint line ends where the box ends (it was 760px against the box's 700px) and keeps air under it;
    r2: the claude-feel-2 .hint size (11.5px), not 11. The input gets the mockup's .cmp textarea min-height (46px).
    Only under a shown chat, as the dock rules above: a terminal tab's composer keeps the shell's styles (ticket 147). */

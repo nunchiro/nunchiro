@@ -5,7 +5,7 @@ import { sideChatShown } from '../chat/SideChat';
 import { hasTranscript } from '../chat/ChatView';
 import { threadText } from '../chat/thread';
 import { showShell } from '../pane/SidePane';
-import { isOpen as paneOpen, maximise as paneMax, show as paneShow, tabOf as paneTab, toggle as paneToggle, usePane } from '../pane/store';
+import { close as paneClose, isOpen as paneOpen, maximise as paneMax, show as paneShow, tabOf as paneTab, toggle as paneToggle, usePane } from '../pane/store';
 import { add as addSplit, BROWSER, splitsOf } from '../split/store';
 import { CARD_OPS, cardCan, runCard } from '../board/cardMenu';
 import { editScrollback } from '../terminal/editor';
@@ -389,8 +389,20 @@ export function buildCommands({ resume, ordered, board, ownerList, current, t, o
     { id: 'layout.reset', title: 'Reset layout', run: () => void arrange.resetAll() },
     { id: 'layout.undo', title: 'Undo layout change', run: () => void arrange.undo().catch((e: Error) => setMessage({ text: tipError(t, e), error: true })) },
     { id: 'undo.last', title: 'Undo last action', run: () => void runUndo() }, // V2-6a
-    // AGENTVIEW: the current agent session's side pane (⌘J, the Right bar's Terminal icon).
-    { id: 'pane.toggle', title: 'Show or hide the side pane (PTY, shells, browser, preview)', enabled: !!paneSession, run: () => paneSession && paneToggle(paneSession.id) },
+    // Single side slot (⌘J, the Right bar's Terminal icon): opens Terminal in the slot (replacing any open widget), or closes it when Terminal is shown.
+    {
+      id: 'pane.toggle',
+      title: t('settings.kbd.cmd.pane.toggle'),
+      enabled: !!paneSession,
+      run: () => {
+        if (!paneSession) return;
+        const tab = paneTab(paneState, paneSession.id);
+        const termSide = where(bars, 'terminal') ?? 'right';
+        const isTermShown = paneOpen(paneState, paneSession.id) && !bars.active[termSide] && (tab === 'pty' || typeof tab !== 'string');
+        if (isTermShown) paneClose(paneSession.id);
+        else paneShow(paneSession.id, typeof tab !== 'string' ? tab : 'pty');
+      },
+    },
     { id: 'pane.maximize', title: 'Maximize or restore the side pane', enabled: !!paneSession && paneOpen(paneState, paneSession.id), run: () => paneSession && paneOpen(paneState, paneSession.id) && paneMax(paneSession.id) },
     { id: 'split.right', title: 'Split right', run: () => splitRef.current.split('right') }, // SPLITKEYS
     { id: 'split.down', title: 'Split down', run: () => splitRef.current.split('down') },

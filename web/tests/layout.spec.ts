@@ -50,7 +50,9 @@ const card = (page: Page, kind: string) => page.locator(`.lcard[data-card="${kin
 test('fresh checkout: no layout.toml means the default layout, and nothing is written until a change', async ({ app, core }) => {
   fs.rmSync(file(core)); // the D5b default: the centre column only
   await openWindow(app);
-  expect(await zones(app)).toEqual(['terminal', 'composer']);
+  // Default unpinned composer renders inside .sview (chat column), not as a separate LayoutView zone outside edit mode.
+  expect(await zones(app)).toEqual(['terminal']);
+  await expect(app.locator('.sview .composer')).toHaveCount(1);
   await app.waitForTimeout(600);
   expect(fs.existsSync(file(core))).toBe(false);
 });
@@ -215,7 +217,9 @@ test('waiting-removal notice: removing the answer strip first says only signals 
   await undo.click(); // brings the strip back
   await done(app);
   await expect(app.locator('#waiting-strip')).toHaveCount(1);
-  expect(await zones(app)).toEqual(['tree', 'context', 'waiting', 'terminal', 'composer']); // ticket 180: strip placed on top
+  // Default composer renders inside .sview when directly under terminal; waiting placed above terminal keeps its zone.
+  expect(await zones(app)).toEqual(['tree', 'context', 'waiting', 'terminal']); // ticket 180: strip placed on top
+  await expect(app.locator('.sview .composer')).toHaveCount(1);
   await expect.poll(() => read(core)).toContain('widgets = ["waiting"]');
 });
 
@@ -509,7 +513,7 @@ test('zoom: prefix z fills the layout with the focused zone, again restores; lay
   await app.keyboard.press('Control+Space');
   await app.keyboard.press('KeyZ');
   await expect(zone(app, 'tree')).toBeHidden();
-  await expect(zone(app, 'composer')).toBeHidden();
+  await expect(zone(app, 'context')).toBeHidden();
   const z = (await zone(app, 'terminal').boundingBox())!;
   expect(Math.abs(z.width - layout.width)).toBeLessThan(2);
   expect(Math.abs(z.height - layout.height)).toBeLessThan(2);

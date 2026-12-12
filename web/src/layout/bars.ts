@@ -74,8 +74,7 @@ export const FIXED = PSEUDO;
 /** Composer and Answer strip live in the main area only (A14). Terminal is bar-placeable since AGENTVIEW (TERMW): its icon
  *  toggles the session's side pane. Preview is never on a bar (RIGHTBAR): it is the side pane's tab, or a main zone. */
 export const MAIN_ONLY = ['composer', 'waiting', 'preview'];
-/** Icons whose click opens no sidebar: Settings and Layout and the Terminal (the side pane). V2.5-38: the Board opens in
- *  its bar's sidebar when placed there (a drop); its icon click stays a centre tab otherwise (App, needs 103). */
+/** Icons whose click opens no sidebar: Settings, Layout, Browser (side pane), Terminal (side pane), and History (own view). */
 const noSidebar = (w: string) => PSEUDO.includes(w) || kindOf(w) === 'terminal' || w === HISTORY;
 /** Ticket 1073: History is a placed icon like a widget's (it moves, it can be removed) whose click opens its own view over
  *  the right sidebar (layout/useRails.tsx), so it is no registry widget: no sidebar of its own, no zone, no nest. */
@@ -218,7 +217,7 @@ export function drop(b: Bars, w: string, side: Side, index: number): Bars | null
 /** A click on an icon: opens its widget, or collapses the sidebar when it is the open one. */
 export function toggle(b: Bars, w: string): Bars {
   const s = where(b, w);
-  if (!s) return b;
+  if (!s || noSidebar(w)) return b;
   return { ...b, active: { ...b.active, [s]: b.active[s] === w ? null : w } };
 }
 /** Hides or shows both icon bars; shown leaves no field, so the arrangement equals one that was never hidden. */
@@ -232,7 +231,7 @@ export function toggleBarsAuto({ barsAuto, ...rest }: Bars): Bars {
 /** A command opens (never collapses) a widget on its bar. */
 export function open(b: Bars, w: string): Bars {
   const s = where(b, w);
-  return !s || b.active[s] === w ? b : { ...b, active: { ...b.active, [s]: w } };
+  return !s || noSidebar(w) || b.active[s] === w ? b : { ...b, active: { ...b.active, [s]: w } };
 }
 
 /** Why `w` cannot go to a bar, or null. `t`: the window's language (ticket 565). */
@@ -278,7 +277,7 @@ export function cleanBars(v: unknown): Bars | null {
   const needed = placed >= 2 ? PSEUDO : PSEUDO.filter((f) => f !== 'browser');
   if (new Set(all).size !== all.length || !needed.every((f) => all.includes(f)) || all.some(onlyMain)) return null;
   const lists = { left, right };
-  const open = (v: unknown) => (v === 'preview' || v === 'terminal' || v === RETIRED ? null : (v as string | null));
+  const open = (v: unknown) => (v === 'preview' || (typeof v === 'string' && kindOf(v) === 'terminal') || v === 'browser' || v === RETIRED ? null : (v as string | null));
   for (const s of SIDES) if (open(a[s]) !== null && !(lists[s] as Slot[]).includes(a[s] as string)) return null;
   // A width out of range is dropped, never partly trusted; the bars stay. v25f F12: an older store's one shared width is both sides'.
   const sw = (typeof r.sidebarW === 'number' ? { left: r.sidebarW, right: r.sidebarW } : (r.sidebarW ?? {})) as Record<string, unknown>;

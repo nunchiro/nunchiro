@@ -31,6 +31,10 @@ pub fn outside_of_argv(argv: &[String], home_lock: bool) -> Option<Source> {
     if argv.is_empty() {
         return None;
     }
+    let total: usize = argv.iter().map(String::len).sum::<usize>() + argv.len().saturating_sub(1);
+    if total > MAX_SHELL_SCAN_BYTES {
+        return argv.iter().filter_map(|a| whole_text_outside(a)).max();
+    }
     let raw = argv.join(" ");
     segment_outside(argv, 0, !home_lock, &raw)
 }
@@ -99,7 +103,17 @@ pub fn outside_of_with(tool: &str, input: &serde_json::Value, home_lock: bool) -
             argv.push(s.to_string());
         }
         argv.extend(extra_args);
-        return outside_of_argv(&argv, home_lock);
+        let mut res = outside_of_argv(&argv, home_lock);
+        if argv
+            .first()
+            .is_some_and(|a| a.chars().any(char::is_whitespace))
+        {
+            let joined = argv.join(" ");
+            res = res
+                .max(shell_command_outside(&argv[0], 0, !home_lock, &argv[0]))
+                .max(shell_command_outside(&joined, 0, !home_lock, &joined));
+        }
+        return res;
     }
     None
 }
@@ -621,6 +635,10 @@ fn is_nested_exec_head(base: &str) -> bool {
             | "parallel"
             | "ssh"
             | "su"
+            | "watch"
+            | "script"
+            | "find"
+            | "rg"
             | "eval"
             | "git"
             | "nunchiro"
@@ -646,17 +664,21 @@ fn unknown_program_outside(rest: &[String], depth: usize, raw_command: &str) -> 
     if found == Some(Source::Web) {
         return found;
     }
-    for (j, base) in bases.iter().enumerate() {
-        if j + 1 < rest.len() && is_nested_exec_head(base) {
-            let nested = if depth >= MAX_SHELL_DEPTH {
-                whole_text_outside(raw_command)
-            } else {
-                segment_outside(&rest[j..], depth + 1, false, raw_command)
-            };
-            found = found.max(nested);
-            if found == Some(Source::Web) {
-                return found;
-            }
+    let mut heads = bases
+        .iter()
+        .enumerate()
+        .filter(|(j, base)| *j + 1 < rest.len() && is_nested_exec_head(base))
+        .map(|(j, _)| j);
+    if let Some(first) = heads.next() {
+        let has_more = heads.next().is_some();
+        let nested = if depth >= MAX_SHELL_DEPTH {
+            whole_text_outside(raw_command)
+        } else {
+            segment_outside(&rest[first..], depth + 1, false, raw_command)
+        };
+        found = found.max(nested);
+        if found != Some(Source::Web) && has_more {
+            found = found.max(whole_text_outside(raw_command));
         }
     }
     found

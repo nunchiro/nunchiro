@@ -246,6 +246,7 @@ pub(super) fn call_reads(
                 }
                 res
             }
+            // Unpaired `args` has no known program name, so scanning each element fails closed on purpose.
             RawCommand::UnpairedArgs(args) => outside_of_argv(args, effective_home_lock)
                 .max(bash(&args.join(" ")))
                 .max(args.iter().filter_map(|a| bash(a)).max()),

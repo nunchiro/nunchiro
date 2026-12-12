@@ -1053,7 +1053,7 @@ fn publish_and_activate(
 
     let target = root.join(&asset.sha256);
     publish_dir(staging_dir, extract_dir, &target, asset)?;
-    // `target` is now published and immutable; if `add::add` below fails, the previous `agents.toml`
+    // `target` is now published and immutable; if `add::activate_managed` below fails, the previous `agents.toml`
     // stays untouched (atomic write), and the next install pass validates and reuses `target` without
     // overwriting it before retrying activation.
     let display = config::load(home).ok().and_then(|all| {
@@ -1069,8 +1069,9 @@ fn publish_and_activate(
         env: vec![],
         display,
     };
-    // The one atomic flip: `agents.toml` now names the new folder. The folder it named before goes next.
-    add::add(home, entry)?;
+    // The one atomic flip: `agents.toml` now names the new folder, approved because the owner asked for this install
+    // and its bytes matched the pin. The folder it named before goes next.
+    add::activate_managed(home, entry)?;
     sweep_unused(home);
     Ok(())
 }

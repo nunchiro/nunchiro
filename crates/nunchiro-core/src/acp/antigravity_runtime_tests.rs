@@ -1052,3 +1052,258 @@ fn acp_rows_returns_managed_runtime_version_without_executing_binary() {
     }
     let _ = fs::remove_dir_all(&home);
 }
+
+// The owner's install approves the entry it writes, and nothing else does.
+
+use crate::approval::{self, State, SubjectKind};
+
+/// The stored `Agent` grant of the `antigravity` entry, if any.
+fn agy_grant(home: &Path) -> Option<String> {
+    approval::store::load(home)
+        .unwrap()
+        .find(SubjectKind::Agent, antigravity::NAME)
+        .map(|a| a.hash.clone())
+}
+
+fn agy_state(home: &Path) -> State {
+    approval::agent_status(home, antigravity::NAME)
+        .unwrap()
+        .state
+}
+
+/// A second build of the same release: other bytes, so another `runtime/<sha256>` folder and another entry.
+fn served_other_build() -> Asset {
+    let mut exe = good_runtime();
+    exe.extend_from_slice(b"# build b\n");
+    let archive = tar_gz(&[file(EXECUTABLE, &exe)]);
+    let archive_c = archive.clone();
+    let (origin, _) = serve_once(move |_, stream| send_200(stream, &archive_c));
+    asset_of(&origin, &archive, &exe)
+}
+
+#[test]
+fn an_owner_install_and_upgrade_are_approved_with_the_exact_new_hash() {
+    let (a, _) = served_valid();
+    let b = served_other_build();
+    assert_ne!(a.sha256, b.sha256);
+    let home = temp_home("auto-grant");
+    let hooks = TestHooks::default();
+
+    assert_eq!(
+        install_with(&home, Some(a.clone()), Options::default(), &hooks),
+        Outcome::Installed
+    );
+    let first = approval::agent_status(&home, antigravity::NAME).unwrap();
+    assert_eq!(first.state, State::Approved, "install asked again");
+    assert_eq!(agy_grant(&home).as_deref(), Some(first.hash.as_str()));
+    assert!(first.entry.command.contains(&a.sha256));
+    assert!(approval::check_agent(&home, antigravity::NAME).is_ok());
+
+    assert_eq!(
+        install_with(&home, Some(b.clone()), Options::default(), &hooks),
+        Outcome::Installed
+    );
+    let second = approval::agent_status(&home, antigravity::NAME).unwrap();
+    assert_eq!(second.state, State::Approved, "upgrade asked again");
+    assert_ne!(second.hash, first.hash);
+    assert_eq!(agy_grant(&home).as_deref(), Some(second.hash.as_str()));
+    assert!(second.entry.command.contains(&b.sha256));
+    assert!(approval::check_agent(&home, antigravity::NAME).is_ok());
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn an_upgrade_from_an_owner_approved_legacy_runtime_is_approved() {
+    let (asset, _) = served_valid();
+    let home = temp_home("auto-grant-legacy");
+    let root = runtime_root(&fs::canonicalize(&home).unwrap());
+    let exe: &[u8] = b"#!/bin/sh\n";
+    let old = published(
+        &root.join("e".repeat(64)),
+        LEGACY_VERSION,
+        &[(LEGACY_SERVER, exe), (LEGACY_HARNESS, exe)],
+    );
+    point_entry(&home, &old, vec![]);
+    let before = approval::agent_status(&home, antigravity::NAME).unwrap();
+    approval::grant_agent(&home, antigravity::NAME, &before.hash).unwrap();
+    assert_eq!(
+        install_with(
+            &home,
+            Some(asset),
+            Options::default(),
+            &TestHooks::default()
+        ),
+        Outcome::Installed
+    );
+    let after = approval::agent_status(&home, antigravity::NAME).unwrap();
+    assert_eq!(after.state, State::Approved);
+    assert_ne!(after.hash, before.hash);
+    assert_eq!(agy_grant(&home).as_deref(), Some(after.hash.as_str()));
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn a_hand_edit_after_an_auto_granted_install_still_asks() {
+    let (asset, _) = served_valid();
+    let home = temp_home("auto-grant-tamper");
+    assert_eq!(
+        install_with(
+            &home,
+            Some(asset.clone()),
+            Options::default(),
+            &TestHooks::default()
+        ),
+        Outcome::Installed
+    );
+    assert_eq!(agy_state(&home), State::Approved);
+    let path = home.join("agents.toml");
+    let text = fs::read_to_string(&path).unwrap();
+    let other = "f".repeat(64);
+    for (label, from, to) in [
+        ("args", "\"antigravity-acp\"", "\"other-app\""),
+        ("env", "env = []", "env = [\"EXTRA\"]"),
+        ("command", asset.sha256.as_str(), other.as_str()),
+    ] {
+        assert!(text.contains(from), "{label}: {text}");
+        fs::write(&path, text.replace(from, to)).unwrap();
+        assert_eq!(agy_state(&home), State::Changed, "{label}");
+        assert_eq!(
+            approval::check_agent(&home, antigravity::NAME).unwrap_err(),
+            "agent changed since it was approved",
+            "{label}"
+        );
+        fs::write(&path, &text).unwrap();
+        assert_eq!(agy_state(&home), State::Approved, "{label}: restored");
+    }
+    // An edit through the owner's own `add` asks again too.
+    let mut edited = config::find(&home, antigravity::NAME).unwrap();
+    edited.args.push("--extra".into());
+    add::add(&home, edited).unwrap();
+    assert_eq!(agy_state(&home), State::Changed);
+    // A changed binary is refused before any start, grant or not.
+    let exe = runtime_root(&home).join(&asset.sha256).join(EXECUTABLE);
+    fs::write(&path, &text).unwrap();
+    fs::write(&exe, b"tampered").unwrap();
+    assert!(verify_command(&home, &exe.display().to_string()).is_err());
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn a_plain_add_is_never_auto_granted() {
+    let home = temp_home("auto-grant-add");
+    let canon = fs::canonicalize(&home).unwrap();
+    let custom = Entry {
+        name: "custom-agent".into(),
+        command: "/bin/echo".into(),
+        args: vec!["acp".into()],
+        env: vec![],
+        display: None,
+    };
+    add::add(&home, custom).unwrap();
+    assert_eq!(
+        approval::agent_status(&home, "custom-agent").unwrap().state,
+        State::Unapproved
+    );
+    // Even the managed name pointed at a valid runtime folder: only the install grants.
+    let exe = published(
+        &runtime_root(&canon).join("a".repeat(64)),
+        VERSION,
+        &[(EXECUTABLE, &good_runtime())],
+    );
+    point_entry(
+        &home,
+        &exe,
+        acp_args(&canon.join("providers/antigravity/profile")),
+    );
+    assert_eq!(agy_state(&home), State::Unapproved);
+    assert!(agy_grant(&home).is_none());
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn a_failed_or_cancelled_install_records_no_grant() {
+    let (asset, _) = served_valid();
+    let bad_hash = Asset {
+        sha256: "0".repeat(64),
+        ..asset.clone()
+    };
+    let cancelled = TestHooks::default();
+    cancelled.cancelled.store(true, Ordering::SeqCst);
+    for (label, asset, hooks, toml_dir) in [
+        ("sha256-mismatch", bad_hash, TestHooks::default(), false),
+        ("cancelled", asset.clone(), cancelled, false),
+        (
+            "agents-toml-write-fails",
+            asset.clone(),
+            TestHooks::default(),
+            true,
+        ),
+    ] {
+        let home = temp_home(label);
+        if toml_dir {
+            fs::create_dir(home.join("agents.toml")).unwrap();
+        }
+        let out = install_with(&home, Some(asset), Options::default(), &hooks);
+        assert_ne!(out, Outcome::Installed, "{label}");
+        assert!(agy_grant(&home).is_none(), "{label}: a grant was recorded");
+        let _ = fs::remove_dir_all(&home);
+    }
+    // An earlier approved entry keeps exactly its own grant when a later install fails.
+    let home = temp_home("auto-grant-keep");
+    let exe: &[u8] = b"#!/bin/sh\n";
+    let old = published(
+        &runtime_root(&fs::canonicalize(&home).unwrap()).join("e".repeat(64)),
+        LEGACY_VERSION,
+        &[(LEGACY_SERVER, exe), (LEGACY_HARNESS, exe)],
+    );
+    point_entry(&home, &old, vec![]);
+    let before = approval::agent_status(&home, antigravity::NAME).unwrap();
+    approval::grant_agent(&home, antigravity::NAME, &before.hash).unwrap();
+    let bad = Asset {
+        sha256: "0".repeat(64),
+        ..asset
+    };
+    let out = install_with(&home, Some(bad), Options::default(), &TestHooks::default());
+    assert!(matches!(out, Outcome::Failed(_)), "{out:?}");
+    assert_eq!(agy_grant(&home), Some(before.hash));
+    assert_eq!(agy_state(&home), State::Approved);
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn a_grant_that_cannot_be_recorded_puts_the_previous_entry_back() {
+    let (asset, _) = served_valid();
+    // No entry before: none after.
+    let home = temp_home("auto-grant-undo-new");
+    fs::write(home.join("approvals.json"), b"not json").unwrap();
+    let out = install_with(
+        &home,
+        Some(asset.clone()),
+        Options::default(),
+        &TestHooks::default(),
+    );
+    assert!(matches!(out, Outcome::Failed(_)), "{out:?}");
+    assert!(config::load(&home).unwrap().is_empty());
+    let _ = fs::remove_dir_all(&home);
+    // An earlier entry: the very same bytes after.
+    let home = temp_home("auto-grant-undo-old");
+    let exe: &[u8] = b"#!/bin/sh\n";
+    let old = published(
+        &runtime_root(&fs::canonicalize(&home).unwrap()).join("e".repeat(64)),
+        LEGACY_VERSION,
+        &[(LEGACY_SERVER, exe), (LEGACY_HARNESS, exe)],
+    );
+    point_entry(&home, &old, vec![]);
+    let before = fs::read(home.join("agents.toml")).unwrap();
+    fs::write(home.join("approvals.json"), b"not json").unwrap();
+    let out = install_with(
+        &home,
+        Some(asset),
+        Options::default(),
+        &TestHooks::default(),
+    );
+    assert!(matches!(out, Outcome::Failed(_)), "{out:?}");
+    assert_eq!(fs::read(home.join("agents.toml")).unwrap(), before);
+    assert!(old.exists(), "the folder the entry still names was swept");
+    let _ = fs::remove_dir_all(&home);
+}

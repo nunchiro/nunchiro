@@ -79,31 +79,80 @@ fn table(entry: &Entry) -> String {
     doc.to_string()
 }
 
-pub(crate) fn add(home: &Path, mut entry: Entry) -> Response {
-    // T3 Code's rule for a provider's display name: trimmed, and empty removes it.
+/// T3 Code's rule for a provider's display name (trimmed, and empty removes it), then `check_new`.
+fn checked(mut entry: Entry) -> Result<Entry, String> {
     entry.display = entry
         .display
         .map(|d| d.trim().to_string())
         .filter(|d| !d.is_empty());
     check_new(&entry)?;
+    Ok(entry)
+}
+
+pub(crate) fn add(home: &Path, entry: Entry) -> Response {
+    let entry = checked(entry)?;
     let _write = WRITE.lock().map_err(|_| "agents.toml is busy")?;
-    let existing = config::load(home)?;
-    if let Some(same) = existing.iter().find(|e| e.name == entry.name) {
-        if *same != entry {
-            // 변경: the owner's edit of a listed entry. Its hash changes, so it cannot run until a new grant.
-            rewrite(home, &entry.name, Some(&entry))?;
-        }
-        return Ok(Reply::AcpAgent {
-            view: approval::agent_status(home, &entry.name)?,
-        });
+    write(home, &entry)?;
+    Ok(Reply::AcpAgent {
+        view: approval::agent_status(home, &entry.name)?,
+    })
+}
+
+/// `agents.toml` as it is now, `None` when there is none. As `config::load` and `rewrite`: a FIFO swapped in never
+/// blocks while `WRITE` is held.
+fn read_toml(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    match store::open_regular(path).and_then(|f| store::read_capped(f, MAX_BYTES as u64)) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("agents.toml: {e}")),
+    }
+}
+
+/// The managed Antigravity install's one activation (`antigravity_runtime::publish_and_activate`, which only the owner's
+/// `AgentUpdateStart` reaches, after the pinned SHA-256 and size checks): writes `entry` and approves exactly it under
+/// one `WRITE`, so the owner is not asked again for the runtime they just installed. Both or neither: a grant that
+/// cannot be recorded puts the previous `agents.toml` back. `add`, a hand edit and every other entry still ask.
+pub(super) fn activate_managed(home: &Path, entry: Entry) -> Result<(), String> {
+    let entry = checked(entry)?;
+    let _write = WRITE.lock().map_err(|_| "agents.toml is busy")?;
+    // Only the managed name naming a verified runtime folder's own command.
+    if entry.name != antigravity::NAME
+        || antigravity_runtime::layout(Path::new(&entry.command))
+            != Some(antigravity_runtime::Layout::Current)
+        || !antigravity_runtime::is_in_runtime(home, &entry.command)
+    {
+        return Err("not a managed Antigravity runtime entry".into());
     }
     let path = home.join("agents.toml");
-    // As `config::load` and `rewrite`: a FIFO swapped in never blocks while `WRITE` is held.
-    let read = store::open_regular(&path).and_then(|f| store::read_capped(f, MAX_BYTES as u64));
-    let mut text = match read {
-        Ok(bytes) => String::from_utf8(bytes).map_err(|e| format!("agents.toml: {e}"))?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(format!("agents.toml: {e}")),
+    let before = read_toml(&path)?;
+    write(home, &entry)?;
+    let Err(e) = approval::grant_installed_agent(home, &entry) else {
+        return Ok(());
+    };
+    let undo = match &before {
+        Some(bytes) => store::atomic_write(&path, bytes),
+        None => std::fs::remove_file(&path).map_err(|e| format!("agents.toml: {e}")),
+    };
+    Err(match undo {
+        Ok(()) => format!("could not approve the Antigravity runtime: {e}"),
+        Err(u) => format!("could not approve the Antigravity runtime: {e}; {u}"),
+    })
+}
+
+/// Writes the checked `entry`: replaces the listed one of its name or appends it. The caller holds `WRITE`.
+fn write(home: &Path, entry: &Entry) -> Result<(), String> {
+    let existing = config::load(home)?;
+    if let Some(same) = existing.iter().find(|e| e.name == entry.name) {
+        if same != entry {
+            // 변경: the owner's edit of a listed entry. Its hash changes, so it cannot run until a new grant.
+            rewrite(home, &entry.name, Some(entry))?;
+        }
+        return Ok(());
+    }
+    let path = home.join("agents.toml");
+    let mut text = match read_toml(&path)? {
+        Some(bytes) => String::from_utf8(bytes).map_err(|e| format!("agents.toml: {e}"))?,
+        None => String::new(),
     };
     // The earlier text stays byte for byte; only the new table follows it.
     if !text.is_empty() {
@@ -112,19 +161,16 @@ pub(crate) fn add(home: &Path, mut entry: Entry) -> Response {
         }
         text.push('\n');
     }
-    text.push_str(&table(&entry));
+    text.push_str(&table(entry));
     if text.len() > MAX_BYTES {
         return Err("agents.toml is too large".into());
     }
     // The whole new file must load and hold exactly this entry (a quoting surprise is caught before it is written).
     let loaded = config::parse_for_write(&text, &entry.name)?;
-    if loaded.iter().find(|e| e.name == entry.name) != Some(&entry) {
+    if loaded.iter().find(|e| e.name == entry.name) != Some(entry) {
         return Err("the entry did not round-trip through agents.toml".into());
     }
-    store::atomic_write(&path, text.as_bytes())?;
-    Ok(Reply::AcpAgent {
-        view: approval::agent_status(home, &entry.name)?,
-    })
+    store::atomic_write(&path, text.as_bytes())
 }
 
 fn has_live_session(registry: &Mutex<Sessions>, name: &str) -> Result<bool, String> {

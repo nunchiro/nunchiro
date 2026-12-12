@@ -631,6 +631,16 @@ pub fn grant_agent(home: &Path, name: &str, seen_hash: &str) -> Result<AgentView
     agent_view(home, name)
 }
 
+/// The managed Antigravity install's grant: only `acp::add::activate_managed` calls it, holding the `agents.toml` lock,
+/// right after it wrote `entry` for the runtime the owner just installed. It approves exactly `entry` as it now reads
+/// from disk (the hash `agent_view` computes), so any later change to the entry asks again.
+pub(crate) fn grant_installed_agent(
+    home: &Path,
+    entry: &crate::acp::config::Entry,
+) -> Result<AgentView, String> {
+    grant_agent(home, &entry.name, &hash::entry(entry))
+}
+
 /// The proof a launch must hold: the entry is approved right now with its current content, and allowed at all.
 // shortcut: the approval binds the entry's text (the command path and its args), not the binary behind the path nor a
 // script an arg names: replacing that file keeps the approval. Hash the command file (and named scripts) when agent

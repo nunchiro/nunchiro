@@ -342,6 +342,7 @@ fn print_task_reply(
                         machines,
                         local,
                         health,
+                        ..
                     }) => Some(FleetSummary {
                         machines,
                         local,
@@ -420,7 +421,11 @@ pub(crate) struct FleetSummary {
 }
 
 fn format_fleet_lines(place: &nunchiro_core::ledger::Place, fleet: &FleetSummary) -> String {
-    if fleet.machines.is_empty() {
+    if !fleet
+        .machines
+        .iter()
+        .any(|m| m.access != nunchiro_core::machines::LinkAccess::ReadOnly)
+    {
         return String::new();
     }
     let default_target = place.default_machine.as_deref().unwrap_or("this Mac");
@@ -442,6 +447,10 @@ fn format_fleet_lines(place: &nunchiro_core::ledger::Place, fleet: &FleetSummary
         ));
     }
     for m in &fleet.machines {
+        if m.access == nunchiro_core::machines::LinkAccess::ReadOnly {
+            parts.push(format!("{} read only", m.machine));
+            continue;
+        }
         let entry = match m.status.as_str() {
             "reachable" => {
                 let active = m.active_workers.unwrap_or(0);

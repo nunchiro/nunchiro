@@ -71,6 +71,7 @@ fn relay(home: &Path) -> Result<(), String> {
         Request::Remote { .. }
             | Request::MachineStatus { .. }
             | Request::MachineMetaSet { .. }
+            | Request::MachinePolicy { .. }
             | Request::MachineList
     ) || matches!(&request, Request::MachineSettings { machine, .. } if !machine.is_empty())
     {

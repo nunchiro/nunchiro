@@ -1,9 +1,46 @@
 // Window side of the loopback API (crates/nunchiro-core/src/http/mod.rs).
 // The token arrives at launch in window.__NUNCHIRO__ (Tauri page-load script, or the test harness)
 // and travels only in the WebSocket subprotocol header, never in a URL or a log line.
-/** SET-2: the five typed remote/delegation refusal codes (`crates/nunchiro-core/src/api/refusal.rs`). */
-export type RefusalCode = 'offline' | 'unsupported_version' | 'project_not_allowed' | 'approval_required' | 'capacity_full';
-const REFUSAL_CODES: readonly RefusalCode[] = ['offline', 'unsupported_version', 'project_not_allowed', 'approval_required', 'capacity_full'];
+/** Typed remote/delegation refusal codes (`crates/nunchiro-core/src/api/refusal.rs`). */
+export type RefusalCode = 'offline' | 'unsupported_version' | 'project_not_allowed' | 'approval_required' | 'capacity_full' | 'read_only_link';
+const REFUSAL_CODES: readonly RefusalCode[] = ['offline', 'unsupported_version', 'project_not_allowed', 'approval_required', 'capacity_full', 'read_only_link'];
+
+export type LinkAccess = 'read-only' | 'approval-required' | 'auto-accept-edits' | 'auto' | 'full-access';
+
+export interface LinkView {
+  from: string;
+  to: string;
+  alias?: string | null;
+  access: LinkAccess;
+  transport: string;
+  state: string;
+  editable?: boolean;
+}
+
+export interface FleetTotals {
+  writable_machines: number;
+  read_only_machines: number;
+  active_workers: number;
+  capacity: number;
+}
+
+export interface MachinePolicyView {
+  role_note?: string | null;
+  labels?: string[];
+  max_workers?: number | null;
+  heavy_jobs?: number | null;
+  placement?: 'prefer' | 'normal' | 'avoid' | 'off';
+  pacing?: 'automatic' | 'off';
+  disk_low_gb?: number | null;
+  when?: Array<{ if: string; set: { placement?: string | null; heavy_jobs?: number | null; max_workers?: number | null } }> | null;
+}
+
+export interface FolderNoteView {
+  path?: string | null;
+  state: string;
+  source: 'auto' | 'manual' | 'excluded';
+  checked_at_ms: number;
+}
 
 /** Parse an exact leading `<code>: ` refusal prefix; returns null for untyped errors. */
 export function parseRefusalCode(message: string): RefusalCode | null {

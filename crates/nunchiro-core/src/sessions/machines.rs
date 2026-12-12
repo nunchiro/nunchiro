@@ -34,32 +34,6 @@ pub(crate) fn forget_machine(registry: &std::sync::Mutex<Sessions>, alias: &str)
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
-/// A machine's project folder pairs: absolute, plain (no `.`, `..`, empty part or trailing `/` but the root), at most
-/// 4096 bytes, no control character; at most 64 pairs.
-fn check_machine_folders(projects: &BTreeMap<PathBuf, PathBuf>) -> Result<(), String> {
-    if projects.len() > 64 {
-        return Err("at most 64 project folders per machine".into());
-    }
-    let plain = |p: &PathBuf| {
-        p.to_str().is_some_and(|s| {
-            s.starts_with('/')
-                && s.len() <= 4096
-                && !s.chars().any(char::is_control)
-                && (s == "/"
-                    || s[1..]
-                        .split('/')
-                        .all(|part| !matches!(part, "" | "." | "..")))
-        })
-    };
-    match projects.iter().find(|(k, v)| !plain(k) || !plain(v)) {
-        Some((k, v)) => Err(format!(
-            "invalid project folder pair {} -> {}: use absolute paths without . or .. or a trailing /",
-            k.display(),
-            v.display()
-        )),
-        None => Ok(()),
-    }
-}
 impl Sessions {
     // v1a-06
     pub(crate) fn remote_home(&self) -> PathBuf {
@@ -270,6 +244,11 @@ impl Sessions {
     ) -> Response {
         crate::machines::valid_alias(&alias)?;
         crate::machines::discovery::validate(&host, user.as_deref(), port)?;
+        if crate::machines::policy::is_read_only(&self.home, &alias)? {
+            return Err(format!(
+                "machine {alias} is linked as read-only; change its link with machines link"
+            ));
+        }
         let listed = self
             .remote_aliases(crate::machines::known(&self.home)?)
             .contains(&alias);
@@ -365,6 +344,10 @@ impl Sessions {
                 role_note,
                 max_workers,
             } => self.machine_meta_set(target, role_note, max_workers),
+            Request::Links => {
+                let (machine_id, links) = super::machine_links::link_views(self, &self.home)?;
+                Ok(Reply::Links { machine_id, links })
+            }
             _ => Err("not a machine settings request".into()),
         }
     }
@@ -377,8 +360,13 @@ impl Sessions {
         projects: Option<BTreeMap<PathBuf, PathBuf>>,
     ) -> Response {
         crate::machines::valid_alias(&alias)?;
+        if crate::machines::policy::is_read_only(&self.home, &alias)? {
+            return Err(format!(
+                "machine {alias} is linked as read-only; change its link with machines link"
+            ));
+        }
         if let Some(projects) = &projects {
-            check_machine_folders(projects)?;
+            crate::machines::policy::check_machine_folders(projects)?;
         }
         if !self
             .remote_aliases(crate::machines::known(&self.home)?)
@@ -542,9 +530,11 @@ impl Sessions {
     }
     // v1a-06
     pub(crate) fn remote_aliases(&self, known: Vec<String>) -> Vec<String> {
+        let v2 = crate::machines::policy::load_v2_or_default(&self.home);
         known
             .into_iter()
             .chain(self.settings.machines.keys().cloned())
+            .filter(|alias| !v2.is_read_only(alias))
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
             .collect()
@@ -596,7 +586,10 @@ impl Sessions {
         let Some(caller) = caller else {
             return self.remote_authorize_owner(access, alias_cap, request);
         };
-        if matches!(request, Request::Health | Request::FolderProbe { .. }) {
+        if matches!(
+            request,
+            Request::Health | Request::Links | Request::FolderProbe { .. }
+        ) {
             return Ok(request.clone());
         }
         let is_start = matches!(request, Request::Start { .. });

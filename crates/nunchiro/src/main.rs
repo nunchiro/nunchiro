@@ -10,6 +10,7 @@ mod hook;
 mod layout;
 mod mac_wait;
 mod machine; // v1a-06
+mod machines_cli;
 mod mcp; // ticket 573
 mod memory;
 mod outbox; // ticket 1002 lane 2
@@ -97,6 +98,7 @@ fn home() -> Result<PathBuf, String> {
 fn dispatch_early(home: &Path, args: &[String]) -> Option<Result<(), String>> {
     match args.first().map(String::as_str) {
         Some("machine") => Some(machine::run(home, &args[1..])),
+        Some("machines") => Some(machines_cli::run(home, &args[1..])),
         Some("projects") => Some(projects::run(home, &args[1..])),
         Some("hold") => Some(nunchiro_core::holder::main(home, &args[1..])),
         Some(v @ ("export" | "import")) => Some(export::run(home, v, &args[1..])),
@@ -162,7 +164,7 @@ fn run() -> Result<(), String> {
             "nunchiro agent start|failover|prompt|send|wait|read|get|list|close|send-keys|cancel|ask|reply|check\nnunchiro events [--project DIR] [--since ID]\nnunchiro agent thread read THREAD\nnunchiro worktree create|open|list|remove\nnunchiro layout <command> (see nunchiro layout --help)\nnunchiro session open --project DIR -- COMMAND\nnunchiro serve restart\nnunchiro serve update\nnunchiro diagnose\nnunchiro account list [--json]\nnunchiro account codex-reset [--reason TEXT] [--account ID] [--yes]\nnunchiro account leads-any on|off\nnunchiro account version-check on|off\nnunchiro browser open|goto|snapshot|screenshot|click|fill|select|press|scroll|tabs|tab|handoff|lease ARGS (inside a session)"
         );
         println!(
-            "nunchiro --machine <m> ...\nnunchiro machine status|list|meta [<args>]\nnunchiro --version\nnunchiro hold <session-id> (internal: a session's PTY holder, started by the core)\nnunchiro export FILE (your data, never tokens or sign-ins)\nnunchiro import FILE (into a fresh home)\nnunchiro skill get nunchiro [--file NAME] [--full]\nnunchiro skill get orchestration [--file NAME] [--full]\nnunchiro skill get classic [--file NAME] [--full]\nnunchiro skill get team [--file NAME] [--full]\nnunchiro skill list\nnunchiro skill propose <name> --file <file> [--item <id>]\nnunchiro skill undo <name>"
+            "nunchiro --machine <m> ...\nnunchiro machine status|list|meta [<args>]\nnunchiro machines [--json]\nnunchiro machines show|set|when|link|unlink|propose [<args>]\nnunchiro --version\nnunchiro hold <session-id> (internal: a session's PTY holder, started by the core)\nnunchiro export FILE (your data, never tokens or sign-ins)\nnunchiro import FILE (into a fresh home)\nnunchiro skill get nunchiro [--file NAME] [--full]\nnunchiro skill get orchestration [--file NAME] [--full]\nnunchiro skill get classic [--file NAME] [--full]\nnunchiro skill get team [--file NAME] [--full]\nnunchiro skill list\nnunchiro skill propose <name> --file <file> [--item <id>]\nnunchiro skill undo <name>"
         ); // v1a-06, v2-1a, V2.5-31
         println!(
             "nunchiro mcp -- a stdio MCP server: the agent, worktree and room verbs as tools\nnunchiro token create --scope read|supervised|full|trigger [--project DIR] [--expires 30m|12h|7d]\nnunchiro token list|revoke [--json] [ID]\nnunchiro api schema -- the local API as JSON Schema (docs/api.md)\nnunchiro plugin new|check|list|on|off|allow|run|remove|catalog|install ARGS (docs/plugins.md)\nnunchiro trigger add|provider|list|fire|pause|resume|remove|propose ARGS (docs/triggers.md)"

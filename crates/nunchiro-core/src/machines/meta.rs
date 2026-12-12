@@ -147,7 +147,7 @@ pub fn path(home: &Path) -> std::path::PathBuf {
     home.join(FILE_NAME)
 }
 
-pub fn load(home: &Path) -> Result<MetaFile, String> {
+pub(crate) fn load_v1_only(home: &Path) -> Result<MetaFile, String> {
     let bytes = match store::read_regular(&path(home)) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(MetaFile::new()),
@@ -167,6 +167,10 @@ pub fn load(home: &Path) -> Result<MetaFile, String> {
         validate_meta(meta)?;
     }
     Ok(file)
+}
+
+pub fn load(home: &Path) -> Result<MetaFile, String> {
+    Ok(super::policy::load_v2(home)?.to_v1_shadow())
 }
 
 /// Read-path loader: falls back to empty defaults with a stderr warning if the sidecar is corrupt,
@@ -192,20 +196,20 @@ pub fn save(home: &Path, file: &MetaFile) -> Result<(), String> {
     store::write_capped(&path(home), &bytes, STORE_MAX_BYTES)
 }
 
-/// Updates `role_note` and/or `max_workers` for This Mac or a named alias in `machine-meta.v1.json`.
-/// Never touches `settings.json` or `machines.json`.
+/// Updates `role_note` and/or `max_workers` for This Mac or a named alias in `machine-meta.v2.json`
+/// and refreshes the `machine-meta.v1.json` downgrade shadow. Never touches `settings.json` or `machines.json`.
 pub fn set(
     home: &Path,
     target: &MetaTarget,
     role_note: Option<Option<String>>,
     max_workers: Option<Option<u32>>,
 ) -> Result<MetaFile, String> {
-    let mut file = load(home)?;
+    let mut file = super::policy::load_v2(home)?;
     let entry = match target {
-        MetaTarget::ThisMac => &mut file.this_mac,
+        MetaTarget::ThisMac => &mut file.this_machine,
         MetaTarget::Alias { alias } => {
             super::valid_alias(alias)?;
-            file.machines.entry(alias.clone()).or_default()
+            &mut file.machines.entry(alias.clone()).or_default().policy
         }
     };
     if let Some(note_opt) = role_note {
@@ -221,12 +225,15 @@ pub fn set(
         };
     }
     if let MetaTarget::Alias { alias } = target
-        && file.machines.get(alias).is_some_and(Meta::is_empty)
+        && file
+            .machines
+            .get(alias)
+            .is_some_and(super::policy::MachineEntry::is_empty)
     {
         file.machines.remove(alias);
     }
-    save(home, &file)?;
-    Ok(file)
+    super::policy::save_v2(home, &file)?;
+    Ok(file.to_v1_shadow())
 }
 
 /// Removes `alias` metadata and records a single idempotent cleanup notice if any projects had their
@@ -237,7 +244,7 @@ pub fn remove_machine(
     mut cleared_projects: Vec<String>,
     now_ms: u64,
 ) -> Result<Option<CleanupNotice>, String> {
-    let mut file = load(home)?;
+    let mut file = super::policy::load_v2(home)?;
     let removed = file.machines.remove(alias).is_some();
     cleared_projects.sort();
     let notice = if !cleared_projects.is_empty() {
@@ -257,7 +264,7 @@ pub fn remove_machine(
         None
     };
     if removed || notice.is_some() {
-        save(home, &file)?;
+        super::policy::save_v2(home, &file)?;
     }
     Ok(notice)
 }

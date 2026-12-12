@@ -44,6 +44,7 @@ mod handoff;
 mod home;
 mod launch;
 mod mac; // the Mac's line for heavy work
+pub(crate) mod machine_links;
 mod machines;
 pub(crate) mod memory;
 use send::retire_send;
@@ -553,15 +554,11 @@ impl Sessions {
             self.observe()?;
         }
         match request {
-            r @ (Request::AddMachine { .. } | Request::MachineSet { .. } | Request::MachineMetaSet { .. }) => self.machine_request(r),
+            r @ (Request::AddMachine { .. } | Request::MachineSet { .. } | Request::MachineMetaSet { .. } | Request::Links) => self.machine_request(r),
             Request::MachineList => crate::machines::list_cached(self, None),
             Request::ForgetMachine { .. } => Err("machine removal requires unlocked owner dispatch".into()),
-            Request::MachineDetails { .. } | Request::MachineAliases | Request::MachineProbe { .. }
-            | Request::MachineShare | Request::MachineTrust { .. } => {
-                Err("machine discovery requires unlocked owner dispatch".into())
-            }
-            Request::RemoteService { .. } | Request::Remote { .. } | Request::Forwarded { .. }
-            | Request::MachineStatus { .. } | Request::Health | Request::FolderProbe { .. } => Err("transport requires owner dispatch".into()),
+            Request::MachineDetails { .. } | Request::MachineAliases | Request::MachineProbe { .. } | Request::MachineShare | Request::MachineTrust { .. } => Err("machine discovery requires unlocked owner dispatch".into()),
+            Request::RemoteService { .. } | Request::Remote { .. } | Request::Forwarded { .. } | Request::MachineStatus { .. } | Request::Health | Request::FolderProbe { .. } | Request::MachinePolicy { .. } => Err("transport requires owner dispatch".into()),
             // v1a-13: answered by the socket server after its owner peer check.
             Request::WindowAuth => Err("window auth requires owner dispatch".into()),
             // V2.5-20: only the owner socket serves these (`browser::serve`); the window drives its view directly.

@@ -602,6 +602,17 @@ fn close_reply<S: std::io::Read + std::io::Write>(
     }
 }
 
+fn is_machine_frame(req: &Option<Request>) -> bool {
+    matches!(
+        req,
+        Some(
+            Request::MachineSettings { .. }
+                | Request::MachinePolicy { .. }
+                | Request::Remote { .. }
+        )
+    )
+}
+
 fn spawn_machine_frame(
     jobs: &mut Jobs,
     frame: Frame,
@@ -614,6 +625,13 @@ fn spawn_machine_frame(
     match frame.request {
         Some(Request::MachineSettings { machine, inner }) => jobs.spawn(frame.id, move || {
             crate::machines::settings::dispatch(&registry, &home, true, machine, *inner, &stopping)
+        }),
+        Some(Request::MachinePolicy { action }) => jobs.spawn(frame.id, move || {
+            crate::sessions::machine_links::dispatch_policy(&home, true, "", action, || {
+                registry
+                    .lock()
+                    .map_err(|_| "session registry unavailable".into())
+            })
         }),
         Some(Request::Remote { machine, request }) => jobs.spawn(frame.id, move || {
             crate::server::remote_from_owner(&registry, &home, "", machine, *request, &stopping)
@@ -1062,12 +1080,7 @@ fn serve(
                             crate::sessions::forget_machine(&registry, &alias)
                         })
                     }
-                    Ok(frame)
-                        if matches!(
-                            frame.request,
-                            Some(Request::MachineSettings { .. } | Request::Remote { .. })
-                        ) =>
-                    {
+                    Ok(frame) if is_machine_frame(&frame.request) => {
                         spawn_machine_frame(&mut jobs, frame, registry, home, stopping)
                     }
                     Ok(frame) if matches!(frame.request, Some(Request::MachineStatus { .. })) => {

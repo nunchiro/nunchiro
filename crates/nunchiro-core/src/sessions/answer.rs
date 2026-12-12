@@ -326,28 +326,12 @@ impl Sessions {
                 ..
             }) = &item.owner
             {
-                let yes = match &answer {
-                    queue::Answer::AllowOnce => true,
-                    queue::Answer::Deny | queue::Answer::DenyWith { .. } => false,
-                    _ => return Err("a trigger card takes allow_once or deny".into()),
-                };
-                if yes {
-                    crate::schedule::triggers::add(
-                        &self.home,
-                        &self.known_projects(),
-                        crate::schedule::triggers::New {
-                            name: name.clone(),
-                            on: *on,
-                            run: run.clone(),
-                            mode: crate::schedule::triggers::Mode::Ask,
-                            secret: None,
-                            github: github.clone(),
-                            provider: None,
-                        },
-                    )?;
-                }
-                self.queue.answer_owner(|i| i.id == id)?;
-                return Ok(Reply::Ack);
+                return self.answer_trigger_proposal(id, &answer, name, *on, github.as_ref(), run);
+            }
+            if let Some(reply) =
+                super::machine_links::try_answer_proposal(self, id, &answer, item.owner.as_ref())
+            {
+                return reply;
             }
             if let Some(queue::OwnerAsk::FaceOffer {
                 bot,
@@ -1143,6 +1127,38 @@ impl Sessions {
 }
 /// How long that re-read leaves a session's screen alone after one of its requests was answered.
 impl Sessions {
+    fn answer_trigger_proposal(
+        &mut self,
+        id: &str,
+        answer: &queue::Answer,
+        name: &str,
+        on: crate::schedule::triggers::Source,
+        github: Option<&crate::schedule::triggers::Github>,
+        run: &crate::schedule::Run,
+    ) -> Response {
+        let yes = match answer {
+            queue::Answer::AllowOnce => true,
+            queue::Answer::Deny | queue::Answer::DenyWith { .. } => false,
+            _ => return Err("a trigger card takes allow_once or deny".into()),
+        };
+        if yes {
+            crate::schedule::triggers::add(
+                &self.home,
+                &self.known_projects(),
+                crate::schedule::triggers::New {
+                    name: name.to_string(),
+                    on,
+                    run: run.clone(),
+                    mode: crate::schedule::triggers::Mode::Ask,
+                    secret: None,
+                    github: github.cloned(),
+                    provider: None,
+                },
+            )?;
+        }
+        self.queue.answer_owner(|i| i.id == id)?;
+        Ok(Reply::Ack)
+    }
     /// Ticket 1190: the owner's Yes to Claude's unnumbered folder-trust question, on `text`, the screen the card was
     /// checked against, for the session's own folder only. Only with the whole question drawn, the cursor on "No, exit" (the key Claude takes first is a
     /// Down) and the window tall enough to take Yes. The card goes first; the observe pass then sends Down, re-reads the

@@ -1,13 +1,19 @@
 //! `nunchiro projects folders [<project>] [--find] [--json]`: read-only project folder registry
 //! and confirm-first remote discovery (`Request::FolderProbe`). Never auto-maps without confirmation.
-use nunchiro_core::{api::*, machines::folder_probe};
+use nunchiro_core::{
+    api::*,
+    machines::{
+        LinkAccess, folder_probe,
+        policy::{Action, FolderSource},
+    },
+};
 use serde_json::json;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
-pub const USAGE: &str = "nunchiro projects folders [<project>] [--find] [--json]";
+pub const USAGE: &str = "nunchiro projects folders [<project>] [--find] [--set <m>=<path>] [--remove <m>] [--json]\nnunchiro projects runs-on <project> default|this|any|<m>";
 
 pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -17,16 +23,93 @@ pub fn run(home: &Path, args: &[String]) -> Result<(), String> {
             Ok(())
         }
         ["folders", rest @ ..] => folders(home, rest),
-        _ => Err(format!("usage: {USAGE}")),
+        ["runs-on", rest @ ..] => runs_on(home, rest),
+        _ => Err(format!("usage:\n{USAGE}")),
     }
+}
+
+fn runs_on(home: &Path, args: &[&str]) -> Result<(), String> {
+    let [project_raw, target] = args else {
+        return Err("usage: nunchiro projects runs-on <project> default|this|any|<m>".into());
+    };
+    let project = PathBuf::from(project_raw);
+    let abs = std::fs::canonicalize(&project).unwrap_or(project);
+    super::ensure_core(home)?;
+    let _ = super::call_local(
+        home,
+        Request::Task {
+            operation: "runs-on".into(),
+            id: None,
+            text: (*target).to_string(),
+            accept: vec![],
+            project: Some(abs),
+            path: None,
+            session: None,
+            cites: None,
+            all: false,
+            level: None,
+            who: None,
+            due: None,
+            effort: None,
+            package: None,
+            why: None,
+            account: None,
+            after: vec![],
+            item: None,
+        },
+    )?;
+    println!("runs-on updated: {target}");
+    Ok(())
+}
+
+fn apply_folder_flag(
+    home: &Path,
+    project: Option<PathBuf>,
+    machine: String,
+    remote_path: Option<PathBuf>,
+) -> Result<(), String> {
+    let proj = project
+        .or_else(|| std::env::current_dir().ok())
+        .ok_or("specify <project> for --set or --remove")?;
+    let abs = std::fs::canonicalize(&proj).unwrap_or(proj);
+    super::call_local(
+        home,
+        Request::MachinePolicy {
+            action: Action::FolderSet {
+                machine: machine.clone(),
+                project: abs,
+                remote_path: remote_path.clone(),
+            },
+        },
+    )?;
+    match remote_path {
+        Some(p) => println!("mapped {machine}={}", p.display()),
+        None => println!("removed {machine} (excluded from automatic mapping)"),
+    }
+    Ok(())
 }
 
 fn folders(home: &Path, args: &[&str]) -> Result<(), String> {
     let (mut project, mut find, mut json_out) = (None::<PathBuf>, false, false);
-    for &arg in args {
-        match arg {
+    let (mut set_pair, mut remove_machine) = (None::<(String, PathBuf)>, None::<String>);
+    let mut i = 0;
+    while i < args.len() {
+        match args[i] {
             "--find" => find = true,
             "--json" => json_out = true,
+            "--set" => {
+                i += 1;
+                let raw = *args.get(i).ok_or("missing value for --set <m>=<path>")?;
+                let (m, p) = raw
+                    .split_once('=')
+                    .ok_or("use --set <machine>=<remote_path>")?;
+                set_pair = Some((m.to_string(), PathBuf::from(p)));
+            }
+            "--remove" => {
+                i += 1;
+                let m = *args.get(i).ok_or("missing machine alias for --remove")?;
+                remove_machine = Some(m.to_string());
+            }
             "--help" => {
                 println!("{USAGE}");
                 return Ok(());
@@ -36,13 +119,23 @@ fn folders(home: &Path, args: &[&str]) -> Result<(), String> {
             }
             path => {
                 if project.is_some() {
-                    return Err(format!("usage: {USAGE}"));
+                    return Err(format!("usage:\n{USAGE}"));
                 }
                 project = Some(PathBuf::from(path));
             }
         }
+        i += 1;
+    }
+    if set_pair.is_some() && remove_machine.is_some() {
+        return Err("specify only one of --set or --remove".into());
     }
     super::ensure_core(home)?;
+    if let Some((machine, remote_path)) = set_pair {
+        return apply_folder_flag(home, project, machine, Some(remote_path));
+    }
+    if let Some(machine) = remove_machine {
+        return apply_folder_flag(home, project, machine, None);
+    }
     let Reply::Machines { machines, .. } = super::call_local(home, Request::MachineList)? else {
         return Err("unexpected machine list reply".into());
     };
@@ -164,8 +257,30 @@ fn render(
         }
         for m in machines {
             let mapped = m.projects.get(project).cloned();
-            let (state, path, candidates, truncated, note) =
-                classify(mapped, repo.as_deref(), probes.get(&m.machine), find);
+            let excluded = m
+                .folders
+                .get(project)
+                .is_some_and(|n| n.source == FolderSource::Excluded);
+            let read_only = m.access == LinkAccess::ReadOnly;
+            let (state, path, candidates, truncated, note) = if excluded && mapped.is_none() {
+                (
+                    "removed",
+                    None,
+                    vec![],
+                    false,
+                    Some("Excluded from automatic mapping; choose manually with --set".into()),
+                )
+            } else if read_only && mapped.is_none() {
+                (
+                    "read_only_link",
+                    None,
+                    vec![],
+                    false,
+                    Some("Read only link".into()),
+                )
+            } else {
+                classify(mapped, repo.as_deref(), probes.get(&m.machine), find)
+            };
             if !json_out {
                 let detail = path
                     .as_ref()

@@ -222,6 +222,7 @@ pub const PHONE_TIERS: &[(&str, PhoneTier)] = &[
     ("step", PhoneTier::T3b),
     ("lease", PhoneTier::T3b),
     ("handoff", PhoneTier::T3b),
+    ("machine_policy", PhoneTier::T3b),
 ];
 
 /// The phone tier of owner kind `kind`; fail closed: a kind not in `PHONE_TIERS` is T3b.
@@ -382,15 +383,24 @@ fn owner_shape(
         | OwnerAsk::Roadmap { .. }
         | OwnerAsk::Bot { .. }
         | OwnerAsk::SealAgentBrowser => confirm(),
-        // The owner may also take the page and press it by hand.
+        OwnerAsk::Step { .. }
+        | OwnerAsk::Lease { .. }
+        | OwnerAsk::Handoff { .. }
+        | OwnerAsk::MachinePolicy { .. }
+        | OwnerAsk::Unknown => owner_shape_tail(ask),
+    }
+}
+
+fn owner_shape_tail(ask: &OwnerAsk) -> (Shape, Vec<Action>, Vec<Block>, Option<String>) {
+    use Action::{No, Yes};
+    match ask {
         OwnerAsk::Step { .. } => (
             Shape::Confirm,
             vec![Yes, No, Action::TakeControl],
             vec![],
             None,
         ),
-        OwnerAsk::Lease { .. } => confirm(),
-        // The owner's hand pays: no yes exists for it on any surface.
+        OwnerAsk::Lease { .. } => (Shape::Confirm, vec![Yes, No], vec![], None),
         OwnerAsk::Handoff { link, .. } => {
             let mut acts = vec![No];
             if link.is_some() {
@@ -398,7 +408,17 @@ fn owner_shape(
             }
             (Shape::Handoff, acts, vec![], None)
         }
-        OwnerAsk::Unknown => (Shape::Unknown, vec![No], vec![], None),
+        OwnerAsk::MachinePolicy {
+            summary, reason, ..
+        } => (
+            Shape::Confirm,
+            vec![Yes, No],
+            vec![Block::Text {
+                text: summary.clone(),
+            }],
+            Some(reason.clone()),
+        ),
+        _ => (Shape::Unknown, vec![No], vec![], None),
     }
 }
 

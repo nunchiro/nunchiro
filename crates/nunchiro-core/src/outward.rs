@@ -1356,8 +1356,8 @@ mod tests {
         assert_eq!(mcp("mcp__calendar__list_events"), None);
     }
 
-    /// Ticket 1149: the Codex arguments trust the outward hook alone, by the hash the real codex-cli 0.161.0 reports
-    /// for this hook (`codex app-server` `hooks/list` with these same arguments, probe 2026-11-26), and keep it on.
+    /// Ticket 1149 / HOLD-CAP-01: the Codex arguments trust the outward hook alone, by the hash real codex-cli 0.174.0
+    /// reports for `timeout=43210` (`codex app-server` `hooks/list`, probe 2026-12-12), and keep it on.
     #[test]
     fn t1149_codex_args_trust_only_the_outward_hook() {
         let args = codex_args("/opt/n/nunchiro hook outward --codex", None);
@@ -1435,8 +1435,8 @@ mod tests {
         }
     }
 
-    /// The trust hashes Codex 0.174.0 itself reported (`hooks/list` `currentHash`, probe 2026-12-10) for these hooks: a
-    /// group with a matcher, the second PreToolUse group and two events with none.
+    /// The trust hashes Codex 0.174.0 itself reported (`hooks/list` `currentHash`, probes 2026-12-10 and 2026-12-12 for
+    /// `timeout=43210`) for these hooks: a group with a matcher, the second PreToolUse group and two events with none.
     #[test]
     fn codex_trust_hashes_match_the_ones_codex_reports() {
         let cases = [

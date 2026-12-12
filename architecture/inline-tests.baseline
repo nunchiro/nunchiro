@@ -117,7 +117,7 @@
 74 crates/nunchiro-core/src/sessions/start.rs
 777 crates/nunchiro-core/src/sessions/wake.rs
 336 crates/nunchiro-core/src/start_secrets.rs
-803 crates/nunchiro-core/src/store.rs
+797 crates/nunchiro-core/src/store.rs
 78 crates/nunchiro-core/src/text_gen.rs
 89 crates/nunchiro-core/src/tokens.rs
 320 crates/nunchiro-core/src/tree.rs

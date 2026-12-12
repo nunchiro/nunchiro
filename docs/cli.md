@@ -545,7 +545,9 @@ Ticket 1149: Codex and ACP sessions ask too.
   When Codex's own approval mode also asks for the same call, you are asked twice. Codex has no fail-closed setting for a hook, so the hook command ends with
   `|| exit 2`: if Nunchiro's program cannot run (it was replaced by an update while the session runs), shell commands
   and MCP calls of that session are refused until you restart it. A hook Codex itself stops at its time limit (12
-  hours and 10 seconds; the hook gives up and refuses before that) would let the call run.
+  hours and 10 seconds for sessions started on this build, or 30 minutes and 10 seconds for sessions started before
+  upgrading; the core ends each hold 10 seconds earlier so the hook refuses before Codex can let it run) would let the
+  call run.
   Ticket 1150: a Codex that will not run the hook is not started. Managed Codex settings can allow managed hooks
   only (`allow_managed_hooks_only` in `/etc/codex/requirements.toml`, a device profile or the workspace's cloud
   policy); live Codex 0.161.0 then leaves Nunchiro's hook out and runs outward actions with no card. So before every

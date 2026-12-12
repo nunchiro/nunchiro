@@ -8,6 +8,10 @@ pub const SESSION_ALLOW: &str = "Yes, allow for this session";
 /// permission U3 may deny (K1). Not an MCP name, so the window shows no tool for it.
 pub const ELICITATION: &str = "acp:elicitation";
 
+/// Hold cap (30 minutes) used by cores built before `HOLD-CAP-01`. Reattached sessions that started under an older
+/// core keep this cap so the core ends their hold before an older Codex process's 1,810 s hook timeout lets an
+/// unanswered outward call run.
+pub const LEGACY_HOLD_MS: u64 = 30 * 60 * 1_000;
 /// Ticket 991 B3: see `Queue::hold_hook`.
 /// 12 hours (`43_200_000` ms). A permission card answered after the previous 30-minute hold expired went through the
 /// screen, whose proof fails for long or multi-line prompts (`v1b-30`), leaving an unanswerable card. The hook names
@@ -96,6 +100,7 @@ impl Queue {
             foreign_owner,
             revision: Default::default(),
             compacting: BTreeMap::new(),
+            hold_caps: BTreeMap::new(),
         }
     }
     /// Tracks shown-only compaction state from main-session hooks and clearing signals without touching turn state or disk.
@@ -265,7 +270,26 @@ impl Queue {
     /// client and the server's wait ends with it (`peer_gone`). One long
     /// waiter per event and at most `HOLDS` at once: each takes one of the server's connections. False: this caller
     /// waits its 1.4 s only.
+    pub fn set_hold_cap(&mut self, id: &str, cap_ms: u64) {
+        self.hold_caps.insert(id.into(), cap_ms.min(HOLD_MS));
+    }
+    pub fn hold_cap(&self, id: &str) -> u64 {
+        self.hold_caps
+            .get(id)
+            .copied()
+            .unwrap_or(LEGACY_HOLD_MS)
+            .min(HOLD_MS)
+    }
+    pub fn hold_hook_for(&mut self, session_id: Option<&str>, event_id: &str, now: u64) -> bool {
+        let cap = session_id.map_or(LEGACY_HOLD_MS, |id| self.hold_cap(id));
+        self.hold_hook_capped(event_id, now, cap)
+    }
     pub fn hold_hook(&mut self, event_id: &str, now: u64) -> bool {
+        self.hold_hook_capped(event_id, now, HOLD_MS)
+    }
+    /// Like `hold_hook`, clamped to `cap_ms.min(HOLD_MS)` so a session started by an older core keeps its launch-time
+    /// hold budget across a hot-swap.
+    pub fn hold_hook_capped(&mut self, event_id: &str, now: u64, cap_ms: u64) -> bool {
         let live = &self.hook_until;
         self.long
             .retain(|e| live.get(e).is_some_and(|until| *until > now));
@@ -276,7 +300,8 @@ impl Queue {
             return false;
         }
         self.long.insert(event_id.into());
-        self.hook_until.insert(event_id.into(), now + HOLD_MS);
+        self.hook_until
+            .insert(event_id.into(), now.saturating_add(cap_ms.min(HOLD_MS)));
         true
     }
     /// Whether another caller is the event's long waiter (a short waiter then leaves the event as it is).

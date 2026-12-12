@@ -90,15 +90,49 @@ fn hold_cap_01_permission_hook_hold_is_twelve_hours_and_expires_past_cap() {
     assert!(!q.hook_live(&item, expired));
     assert!(!q.answer_hook(&item, true, expired).unwrap());
 
-    // Answering a 6-hour-old held permission card succeeds through the hook.
-    let six_hours = t0 + 6 * 60 * 60 * 1_000;
+    // Answering a 6-hour-old held permission card succeeds through the hook (separate event so time stays monotonic).
+    let t1 = expired + 1_000;
+    let ask2 = serde_json::json!({
+        "tool_name": "Bash",
+        "tool_use_id": "tu-2",
+        "tool_input": {"command": "echo a\necho b"},
+        "nunchiro_event_id": "ev-answer"
+    });
+    q.observe("s", "PermissionRequest", &ask2, "hook", t1)
+        .unwrap();
+    q.connect(t1);
+    assert!(q.begin_hook("ev-answer", t1));
+    assert!(q.hold_hook("ev-answer", t1));
+    let item2 = q
+        .items()
+        .into_iter()
+        .find(|i| i.hook_event_id.as_deref() == Some("ev-answer"))
+        .unwrap();
+    let six_hours = t1 + 6 * 60 * 60 * 1_000;
     q.connect(six_hours - 1_000);
-    assert!(q.answer_hook(&item, true, six_hours).unwrap());
-    let resp = q.hook_response("ev-live").expect("allow response");
+    assert!(q.answer_hook(&item2, true, six_hours).unwrap());
+    let resp = q.hook_response("ev-answer").expect("allow response");
     assert_eq!(
         resp["hookSpecificOutput"]["decision"]["behavior"],
         serde_json::json!("allow")
     );
+
+    // Capped hold respects LEGACY_HOLD_MS (30 min) for pre-upgrade reattached sessions.
+    let t2 = six_hours + 1_000;
+    let ask3 = serde_json::json!({
+        "tool_name": "Bash",
+        "tool_use_id": "tu-3",
+        "tool_input": {"command": "npm publish"},
+        "nunchiro_event_id": "ev-legacy-cap"
+    });
+    q.observe("s", "PermissionRequest", &ask3, "hook", t2)
+        .unwrap();
+    q.connect(t2);
+    assert!(q.begin_hook("ev-legacy-cap", t2));
+    assert!(q.hold_hook_capped("ev-legacy-cap", t2, LEGACY_HOLD_MS));
+    q.connect(t2 + LEGACY_HOLD_MS - 1_000);
+    assert!(q.hook_waits("ev-legacy-cap", t2 + LEGACY_HOLD_MS - 1));
+    assert!(!q.hook_waits("ev-legacy-cap", t2 + LEGACY_HOLD_MS));
     fs::remove_dir_all(home).unwrap();
 }
 /// A Codex approval prompt is read from the screen only, so its card stays risky whatever command it shows.

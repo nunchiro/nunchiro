@@ -613,6 +613,8 @@ mod tests {
         assert_eq!(forwarded(b"not json"), None);
     }
 
+    /// Guards the hold budget constants (`HOLD_MS`, `EXCHANGE_BASE_MS`, `HOOK_BOUND_MS`, `HOLD_HOOK_TIMEOUT_SECS`) and
+    /// confirms the pre-upgrade `LEGACY_HOLD_MS` cap ends 10 s before an older Codex session's 1,810 s hook timeout.
     #[test]
     fn hold_wait_budgets_nest_between_core_hold_and_agent_timeout() {
         let hold_ms = nunchiro_core::queue::HOLD_MS;
@@ -621,5 +623,7 @@ mod tests {
         let agent_ms = nunchiro_core::queue::HOLD_HOOK_TIMEOUT_SECS * 1_000;
         assert_eq!(hold_ms, 12 * 60 * 60 * 1_000);
         assert!(hold_ms < exchange_ms && exchange_ms < run_ms && run_ms < agent_ms);
+        assert_eq!(nunchiro_core::queue::LEGACY_HOLD_MS, 30 * 60 * 1_000);
+        assert_eq!(nunchiro_core::queue::LEGACY_HOLD_MS + 10_000, 1_810 * 1_000);
     }
 }

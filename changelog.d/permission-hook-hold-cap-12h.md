@@ -1,1 +1,2 @@
-- Permission cards now stay answerable through the held hook for up to 12 hours instead of expiring after 30 minutes.
+- A permission request left unanswered for more than 30 minutes can still be answered from its card, for up to 12 hours. Before, a long or multi-line request could then only be answered in the agent's terminal.
+- A Codex publish or send request now waits up to 12 hours for your answer before it is refused (30 minutes before).

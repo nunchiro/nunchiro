@@ -31,11 +31,11 @@ impl Sessions {
         self.finish_close(now);
         // A conversation resumed meanwhile owns the id now: bringing this row back would give two rows one id.
         if let Some(closing) = self.closing.as_ref().filter(|c| c.entry.meta.id == id)
-            && let Some(conversation) = closing.entry.meta.agent_session_id.as_ref()
-            && self
-                .entries
-                .values()
-                .any(|e| e.meta.agent_session_id.as_ref() == Some(conversation))
+            && closing.entry.meta.agent_session_ids().any(|conv| {
+                self.entries
+                    .values()
+                    .any(|e| e.meta.owns_agent_session_id(conv))
+            })
         {
             return Err("this session was resumed meanwhile; it can no longer be undone".into());
         }
@@ -583,7 +583,24 @@ impl Sessions {
             .values()
             .filter_map(|e| Some((e.meta.id.clone(), self.token_origin(&e.meta)?)))
             .collect();
-        let room = self.token_conversations.len() + origins.len() <= store::TOKEN_CONVERSATIONS;
+        let needed: usize = origins
+            .iter()
+            .map(|(id, origin)| {
+                let meta = &self.entries[id].meta;
+                meta.agent_session_ids()
+                    .filter(|conv| {
+                        !self
+                            .token_conversations
+                            .contains(&store::TokenConversation {
+                                kind: meta.kind,
+                                conversation: (*conv).to_string(),
+                                origin: origin.clone(),
+                            })
+                    })
+                    .count()
+            })
+            .sum();
+        let room = self.token_conversations.len() + needed <= store::TOKEN_CONVERSATIONS;
         let mut kept: std::collections::BTreeSet<String> = match room {
             true => Default::default(),
             false => origins.keys().cloned().collect(),
@@ -606,14 +623,16 @@ impl Sessions {
         }
         for id in &gone {
             let meta = &self.entries[id].meta;
-            if let (Some(origin), Some(conversation)) = (origins.get(id), &meta.agent_session_id) {
-                let record = store::TokenConversation {
-                    kind: meta.kind,
-                    conversation: conversation.clone(),
-                    origin: origin.clone(),
-                };
-                if !self.token_conversations.contains(&record) {
-                    self.token_conversations.push(record);
+            if let Some(origin) = origins.get(id) {
+                for conversation in meta.agent_session_ids() {
+                    let record = store::TokenConversation {
+                        kind: meta.kind,
+                        conversation: conversation.to_string(),
+                        origin: origin.clone(),
+                    };
+                    if !self.token_conversations.contains(&record) {
+                        self.token_conversations.push(record);
+                    }
                 }
             }
         }

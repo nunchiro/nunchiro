@@ -70,6 +70,7 @@ fn chat_release_100mb_poll_and_memory_budget() {
         closed_by_command: false,
         state: SessionState::Running,
         agent_session_id: Some("benchmark-1".into()),
+        prior_agent_session_ids: vec![],
         agent_version: Some(TESTED_VERSIONS[0].1.into()),
         untested: false,
         pid: Some(1),

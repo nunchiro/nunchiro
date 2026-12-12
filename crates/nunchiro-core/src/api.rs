@@ -221,6 +221,10 @@ pub struct Session {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub closed_by_command: bool,
     pub agent_session_id: Option<String>,
+    /// Prior agent conversation ids detached by in-session `/clear` or `/compact` adoption, kept so
+    /// resuming an earlier conversation preserves this session's taint, clamps, and token origin.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prior_agent_session_ids: Vec<String>,
     pub agent_version: Option<String>,
     pub untested: bool,
     pub pid: Option<u32>,
@@ -437,6 +441,18 @@ pub struct Session {
 }
 
 impl Session {
+    /// Whether `id` is this session's current conversation id or one detached earlier via `/clear` or `/compact`.
+    pub fn owns_agent_session_id(&self, id: &str) -> bool {
+        self.agent_session_id.as_deref() == Some(id)
+            || self.prior_agent_session_ids.iter().any(|p| p == id)
+    }
+    /// All conversation ids this session owns: current first, then prior detached ids.
+    pub fn agent_session_ids(&self) -> impl Iterator<Item = &str> {
+        self.agent_session_id
+            .as_deref()
+            .into_iter()
+            .chain(self.prior_agent_session_ids.iter().map(String::as_str))
+    }
     /// Ticket 1016: the state `session list` reports, read as the tree reads it (`status` and `agentState` in
     /// web/src/types.ts): a live shell whose agent failed (a problem card) is failed, one whose agent quit is exited.
     pub fn listed_state(&self) -> SessionState {

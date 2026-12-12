@@ -94,21 +94,30 @@ impl Queue {
             compacting: BTreeMap::new(),
         }
     }
-    /// Tracks shown-only compaction state from main-session hooks without touching turn state or disk.
-    pub(super) fn note_compacting(&mut self, id: &str, event: &str, p: &Value, now: u64) {
-        if p["agent_id"].as_str().is_some_and(|s| !s.is_empty()) {
+    /// Tracks shown-only compaction state from main-session hooks and clearing signals without touching turn state or disk.
+    pub(super) fn note_compacting(
+        &mut self,
+        id: &str,
+        event: &str,
+        p: &Value,
+        source: &str,
+        now: u64,
+    ) {
+        if !p.get("agent_id").is_none_or(|v| v.is_null() || v == "") {
             return;
         }
         let next = match event {
-            "PreCompact" => Some(true),
-            "PostCompact" | "SessionEnd" | "Stop" | "UserPromptSubmit" | "Interrupted" => {
+            "PreCompact" if source == "hook" => Some(true),
+            "PostCompact" if source == "hook" => Some(false),
+            "SessionEnd" | "Stop" | "UserPromptSubmit" | "Interrupted" | "CommandDone" => {
                 Some(false)
             }
             "SessionStart"
-                if matches!(
-                    p["source"].as_str(),
-                    Some("compact" | "clear" | "startup" | "resume")
-                ) =>
+                if source == "hook"
+                    && matches!(
+                        p["source"].as_str(),
+                        Some("compact" | "clear" | "startup" | "resume")
+                    ) =>
             {
                 Some(false)
             }
@@ -117,13 +126,90 @@ impl Queue {
         let Some(on) = next else {
             return;
         };
+        let at = if source == "transcript" {
+            p["at"].as_u64().unwrap_or(now)
+        } else {
+            now
+        }
+        .min(now_ms());
         let prev = self.compacting.get(id).copied();
-        if prev.is_some_and(|(_, at)| now < at) {
+        if prev.is_some_and(|(_, prev_at)| at < prev_at) {
             return;
         }
         let was = prev.is_some_and(|(w, _)| w);
-        self.compacting.insert(id.into(), (on, now));
+        self.compacting.insert(id.into(), (on, at));
         if was != on {
+            self.revision
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    /// Applies a transcript batch, updating the cursor and clearing `compacting` for applied transcript events.
+    pub(super) fn apply_transcript_batch(
+        &mut self,
+        id: &str,
+        batch: crate::waiting::transcript::Batch,
+        now: u64,
+    ) -> Result<(), String> {
+        let crate::waiting::transcript::Batch {
+            key,
+            end,
+            records,
+            skipped,
+            discarding,
+        } = batch;
+        let mut applied = Vec::new();
+        self.change(|q| {
+            let kind = q.disk.sessions.get(id).ok_or("queue session missing")?.kind;
+            for record in &records {
+                let events = crate::waiting::transcript::events(kind, record);
+                if events.is_empty() {
+                    continue;
+                }
+                // Q9 pin-J7-1: a record the queue refuses (an over-limit question) is skipped whole, not retried
+                // every tick: failing the batch would hold the cursor before it and no later Stop would arrive.
+                let before = q.disk.sessions.get(id).cloned();
+                let mut ok = true;
+                for (event, payload) in &events {
+                    if let Err(error) = q.apply(id, event, payload, "transcript", now) {
+                        eprintln!("transcript record skipped for {id}: {error}");
+                        if let Some(before) = before {
+                            q.disk.sessions.insert(id.into(), before);
+                        }
+                        ok = false;
+                        break;
+                    }
+                }
+                if ok {
+                    applied.extend(events);
+                }
+            }
+            let state = q.disk.sessions.get_mut(id).ok_or("queue session missing")?;
+            state.transcript_key = key;
+            state.transcript_offset = end;
+            state.transcript_discarding = discarding;
+            state.attention.skipped_transcript_lines = state
+                .attention
+                .skipped_transcript_lines
+                .saturating_add(skipped);
+            Ok(())
+        })?;
+        for (event, payload) in &applied {
+            self.note_compacting(id, event, payload, "transcript", now);
+        }
+        Ok(())
+    }
+    /// Expires stale `compacting` flags after `REPLAY_PROMPT_STALE_MS` so a dropped `PostCompact` never pins it.
+    pub(super) fn expire_compacting(&mut self, now: u64) {
+        let stamp = now.min(now_ms());
+        let mut changed = false;
+        for (on, at) in self.compacting.values_mut() {
+            if *on && now.saturating_sub(*at) >= REPLAY_PROMPT_STALE_MS {
+                *on = false;
+                *at = (*at).max(stamp);
+                changed = true;
+            }
+        }
+        if changed {
             self.revision
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }

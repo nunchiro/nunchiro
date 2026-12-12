@@ -523,8 +523,7 @@ impl Sessions {
             self.check_token_model(session)?;
             if let Some(resume) = &session.resume
                 && !self.entries.values().any(|e| {
-                    e.meta.agent_session_id.as_ref() == Some(resume)
-                        && self.grants.owns(caller, &e.meta)
+                    e.meta.owns_agent_session_id(resume) && self.grants.owns(caller, &e.meta)
                 })
             {
                 return Err("resume outside session grants".into());

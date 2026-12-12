@@ -727,40 +727,62 @@ impl Sessions {
         if !store::valid_id(agent_id) {
             return Err("invalid agent session id".into());
         }
-        let main = payload["agent_id"].as_str().is_none_or(str::is_empty);
+        let main = is_main_hook(payload);
         let changed = entry.meta.agent_session_id.as_deref() != Some(agent_id);
         if entry.meta.kind == AgentKind::Claude && changed {
             let source_ok = matches!(payload["source"].as_str(), Some("clear" | "compact"));
             if !main
                 || !source_ok
                 || !verify_hook_cwd(&entry.meta.cwd, payload)
-                || self.claude_id_in_use(id, agent_id)
+                || self.claude_id_in_use(agent_id)
+                || waiting::transcript::claude_transcript_predates_session(&entry.meta, agent_id)
             {
                 return Err("Claude session id changed".into());
+            }
+            if entry
+                .meta
+                .agent_session_id
+                .as_deref()
+                .is_some_and(|old| !entry.meta.prior_agent_session_ids.iter().any(|p| p == old))
+                && entry.meta.prior_agent_session_ids.len() >= store::MAX_PRIOR_AGENT_SESSION_IDS
+            {
+                return Err("too many prior Claude conversations on session".into());
+            }
+            if let Some(record) = self.detached_token_conv(&entry.meta)
+                && !self.token_conversations.contains(&record)
+                && self.token_conversations.len() >= store::TOKEN_CONVERSATIONS
+            {
+                return Err("token conversation limit reached".into());
             }
         }
         let transcript = if main && let Some(path) = payload["transcript_path"].as_str() {
             let mut candidate = entry.meta.clone();
             candidate.agent_session_id = Some(agent_id.into());
-            Some(waiting::transcript::validate_path(
-                &candidate,
-                Path::new(path),
-            )?)
+            waiting::transcript::validate_pending_path(&candidate, Path::new(path))?
         } else {
             None
         };
         Ok(Some((agent_id.into(), changed, transcript)))
     }
-    /// Whether another Claude session or preserved token conversation already owns `agent_id`.
-    fn claude_id_in_use(&self, id: &str, agent_id: &str) -> bool {
-        self.board_entries().any(|e| {
-            e.meta.id != id
-                && e.meta.kind == AgentKind::Claude
-                && e.meta.agent_session_id.as_deref() == Some(agent_id)
-        }) || self
-            .token_conversations
-            .iter()
-            .any(|t| t.kind == AgentKind::Claude && t.conversation == agent_id)
+    /// Token-origin record for a Claude session's current conversation when detaching it on adoption.
+    fn detached_token_conv(&self, meta: &Session) -> Option<store::TokenConversation> {
+        (meta.kind == AgentKind::Claude).then(|| {
+            Some(store::TokenConversation {
+                kind: meta.kind,
+                conversation: meta.agent_session_id.clone()?,
+                origin: self.token_origin(meta)?,
+            })
+        })?
+    }
+    /// Whether any session row (current or prior), pending close, token record, or historical `ran` entry owns `agent_id`.
+    fn claude_id_in_use(&self, agent_id: &str) -> bool {
+        self.board_entries()
+            .any(|e| e.meta.kind == AgentKind::Claude && e.meta.owns_agent_session_id(agent_id))
+            || self
+                .token_conversations
+                .iter()
+                .any(|t| t.kind == AgentKind::Claude && t.conversation == agent_id)
+            || self.ran.lock().map_or(true, |r| r.contains(agent_id))
     }
     /// Commits a previously validated `SessionStart` adoption without clearing outside taint or grants.
     fn apply_session_start(
@@ -770,24 +792,28 @@ impl Sessions {
         changed: bool,
         transcript: Option<PathBuf>,
     ) -> Result<(), String> {
-        let old_token_conv = if changed {
-            self.entries.get(id).and_then(|e| {
-                (e.meta.kind == AgentKind::Claude).then(|| {
-                    Some(store::TokenConversation {
-                        kind: e.meta.kind,
-                        conversation: e.meta.agent_session_id.clone()?,
-                        origin: self.token_origin(&e.meta)?,
-                    })
-                })?
-            })
-        } else {
-            None
-        };
-        if let Some(record) = old_token_conv
-            && self.token_conversations.len() < store::TOKEN_CONVERSATIONS
-            && !self.token_conversations.contains(&record)
-        {
-            self.token_conversations.push(record);
+        if changed {
+            if let Some(record) = self
+                .entries
+                .get(id)
+                .and_then(|e| self.detached_token_conv(&e.meta))
+                && !self.token_conversations.contains(&record)
+            {
+                if self.token_conversations.len() >= store::TOKEN_CONVERSATIONS {
+                    return Err("token conversation limit reached".into());
+                }
+                self.token_conversations.push(record);
+            }
+            let entry = self.entry(id)?;
+            if entry.meta.kind == AgentKind::Claude
+                && let Some(old) = entry.meta.agent_session_id.clone()
+                && !entry.meta.prior_agent_session_ids.contains(&old)
+            {
+                if entry.meta.prior_agent_session_ids.len() >= store::MAX_PRIOR_AGENT_SESSION_IDS {
+                    return Err("too many prior Claude conversations on session".into());
+                }
+                entry.meta.prior_agent_session_ids.push(old);
+            }
         }
         let entry = self.entry(id)?;
         entry.meta.agent_session_id = Some(agent_id);
@@ -851,7 +877,7 @@ impl Sessions {
         // Peer item 2 (ticket 991): an unnamed agent session takes its title from its first prompt; a name the
         // user gave (any label) is never replaced.
         if event == "UserPromptSubmit"
-            && payload["agent_id"].as_str().is_none_or(str::is_empty)
+            && is_main_hook(&payload)
             && let Some(title) = payload["prompt"].as_str().and_then(auto_title)
         {
             let entry = self.entry(&id)?;
@@ -866,14 +892,13 @@ impl Sessions {
             }
         }
         let transcript_handled = if let Some((agent_id, changed, transcript)) = session_start {
-            let had_transcript = transcript.is_some();
             self.apply_session_start(&id, agent_id, changed, transcript)?;
-            had_transcript
+            true
         } else {
             false
         };
         if !transcript_handled
-            && payload["agent_id"].as_str().is_none_or(str::is_empty)
+            && is_main_hook(&payload)
             && let Some(path) = payload["transcript_path"].as_str()
         {
             let entry = self.entry(&id)?;
@@ -889,7 +914,7 @@ impl Sessions {
         }
         // Ticket 571: unread room messages reach a long Claude turn as one context line; a subagent's tool
         // call (non-empty `agent_id`) neither gets it nor uses up the batch.
-        match (event == "PostToolUse" && payload["agent_id"].as_str().is_none_or(str::is_empty))
+        match (event == "PostToolUse" && is_main_hook(&payload))
             .then(|| self.room_context(&id))
             .flatten()
         {
@@ -966,6 +991,13 @@ pub(super) fn auto_title(prompt: &str) -> Option<String> {
         "{}…",
         words.trim_end_matches([' ', ',', '.', ':', ';'])
     ))
+}
+
+/// Whether a hook payload belongs to the main session (absent, `null`, or empty `agent_id`; non-strings are rejected).
+fn is_main_hook(payload: &serde_json::Value) -> bool {
+    payload
+        .get("agent_id")
+        .is_none_or(|v| v.is_null() || v == "")
 }
 
 /// Verifies that a hook payload's `cwd` is an existing absolute directory resolving inside `expected`.

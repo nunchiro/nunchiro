@@ -463,6 +463,85 @@ pub fn read_batch_from(
     }))
 }
 
+/// Expected Claude project folder (`<data_root>/projects/<slug>`) for `session`.
+pub(crate) fn claude_project_dir(session: &Session) -> Result<PathBuf, String> {
+    let cwd = session
+        .cwd
+        .to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect::<String>();
+    Ok(data_root(session)
+        .ok_or("HOME missing")?
+        .join("projects")
+        .join(cwd))
+}
+
+/// Validates a hook's `transcript_path`, allowing a Claude `SessionStart` transcript that has not
+/// been written to disk yet when its filename is `<id>.jsonl` inside the canonical Claude project dir.
+pub fn validate_pending_path(session: &Session, path: &Path) -> Result<Option<PathBuf>, String> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && session.kind == AgentKind::Claude => {
+            let id = session
+                .agent_session_id
+                .as_deref()
+                .ok_or("transcript identity is not known")?;
+            if !path.is_absolute()
+                || path
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir))
+            {
+                return Err("invalid transcript path".into());
+            }
+            if path.file_name().and_then(|n| n.to_str()) != Some(&format!("{id}.jsonl")) {
+                return Err("transcript conversation mismatch".into());
+            }
+            let expected = claude_project_dir(session)?
+                .canonicalize()
+                .map_err(|e| e.to_string())?;
+            let raw_parent = path.parent().ok_or("invalid transcript path")?;
+            if !fs::symlink_metadata(raw_parent).is_ok_and(|m| m.is_dir()) {
+                return Err("transcript outside session data root".into());
+            }
+            let parent = raw_parent.canonicalize().map_err(|e| e.to_string())?;
+            if parent != expected {
+                return Err("transcript outside session data root".into());
+            }
+            Ok(None)
+        }
+        _ => validate_path(session, path).map(Some),
+    }
+}
+
+/// Whether `candidate_id` already has a Claude transcript on disk that is a symlink or predates `session.started_at`.
+pub(crate) fn claude_transcript_predates_session(session: &Session, candidate_id: &str) -> bool {
+    let Ok(dir) = claude_project_dir(session) else {
+        return false;
+    };
+    let path = dir.join(format!("{candidate_id}.jsonl"));
+    match fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => true,
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return true;
+            }
+            let Some(started_at) = session.started_at else {
+                return true;
+            };
+            let predates = |t: std::io::Result<std::time::SystemTime>| match t {
+                Ok(st) => st
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()
+                    .and_then(|d| u64::try_from(d.as_millis()).ok())
+                    .is_none_or(|ms| ms < started_at),
+                Err(_) => false,
+            };
+            meta.modified().is_err() || predates(meta.created()) || predates(meta.modified())
+        }
+    }
+}
+
 /// Hooks may name only this conversation's transcript inside its agent data root.
 pub fn validate_path(session: &Session, path: &Path) -> Result<PathBuf, String> {
     let id = session
@@ -483,17 +562,10 @@ pub fn validate_path(session: &Session, path: &Path) -> Result<PathBuf, String> 
         return in_seat_sessions(seat, path);
     }
     // A shell has none.
-    let root = data_root(session);
     let expected =
         match session.kind {
             AgentKind::Claude => {
-                let cwd = session
-                    .cwd
-                    .to_string_lossy()
-                    .chars()
-                    .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-                    .collect::<String>();
-                let parent = root.ok_or("HOME missing")?.join("projects").join(cwd);
+                let parent = claude_project_dir(session)?;
                 if path.file_name().and_then(|n| n.to_str()) != Some(&format!("{id}.jsonl")) {
                     return Err("transcript conversation mismatch".into());
                 }
@@ -505,7 +577,7 @@ pub fn validate_path(session: &Session, path: &Path) -> Result<PathBuf, String> 
                 }) {
                     return Err("transcript conversation mismatch".into());
                 }
-                root.ok_or("HOME missing")?.join("sessions")
+                data_root(session).ok_or("HOME missing")?.join("sessions")
             }
             AgentKind::Shell => return Err("shell sessions have no agent transcript".into()),
             AgentKind::Acp => return Err("ACP sessions have no agent transcript".into()), // V2-4a

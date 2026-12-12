@@ -1039,6 +1039,7 @@ impl Queue {
         threshold: u64,
         live: &BTreeSet<String>,
     ) -> Result<(), String> {
+        self.expire_compacting(now);
         self.end_graces(now)?; // v1a-71
         self.end_commands(now, live)?;
         // Ticket 1094: a turn that ended with background work still counted settles once its Stop is HELD_STOP_MS old.
@@ -1133,9 +1134,7 @@ impl Queue {
         now: u64,
     ) -> Result<(), String> {
         self.change(|q| q.apply(id, event, payload, source, now))?;
-        if source == "hook" {
-            self.note_compacting(id, event, payload, now);
-        }
+        self.note_compacting(id, event, payload, source, now);
         Ok(())
     }
     pub(crate) fn apply(
@@ -1700,6 +1699,7 @@ impl Queue {
                 &event.session_id,
                 &event.event,
                 &event.payload,
+                "hook",
                 event.created,
             );
         }
@@ -1744,43 +1744,7 @@ impl Queue {
         batch: crate::waiting::transcript::Batch,
         now: u64,
     ) -> Result<(), String> {
-        let crate::waiting::transcript::Batch {
-            key,
-            end,
-            records,
-            skipped,
-            discarding,
-        } = batch;
-        self.change(|q| {
-            let kind = q.disk.sessions.get(id).ok_or("queue session missing")?.kind;
-            for record in &records {
-                let events = crate::waiting::transcript::events(kind, record);
-                if events.is_empty() {
-                    continue;
-                }
-                // Q9 pin-J7-1: a record the queue refuses (an over-limit question) is skipped whole, not retried
-                // every tick: failing the batch would hold the cursor before it and no later Stop would arrive.
-                let before = q.disk.sessions.get(id).cloned();
-                for (event, payload) in events {
-                    if let Err(error) = q.apply(id, &event, &payload, "transcript", now) {
-                        eprintln!("transcript record skipped for {id}: {error}");
-                        if let Some(before) = before {
-                            q.disk.sessions.insert(id.into(), before);
-                        }
-                        break;
-                    }
-                }
-            }
-            let state = q.disk.sessions.get_mut(id).ok_or("queue session missing")?;
-            state.transcript_key = key;
-            state.transcript_offset = end;
-            state.transcript_discarding = discarding;
-            state.attention.skipped_transcript_lines = state
-                .attention
-                .skipped_transcript_lines
-                .saturating_add(skipped);
-            Ok(())
-        })
+        self.apply_transcript_batch(id, batch, now)
     }
     /// V2-4a: a request an ACP agent made of a person (`session/request_permission`, an elicitation), one item each,
     /// whether or not a prompt is in flight; its id is the answer's key. Scope `acp`, so a turn's end never drops it.

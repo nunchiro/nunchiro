@@ -190,6 +190,10 @@ impl Ran {
         *self = seeded;
         Ok(())
     }
+    /// Whether `id` was previously recorded as a Nunchiro-run conversation.
+    pub(crate) fn contains(&self, id: &str) -> bool {
+        self.set.contains(id)
+    }
     /// A listed id (`<agent>:<file stem>`) is one of these: Claude's stem is the conversation id; Codex's ends with it
     /// (`rollout-<time>-<uuid>`).
     fn has(&self, item: &str) -> bool {

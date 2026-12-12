@@ -68,7 +68,7 @@ fn carbon_m2_restart_and_failover_refuse_full_access_before_stop() {
     // 1. Claude restart_permission refuses bypass permissions before stopping.
     let err = f
         .core
-        .restart_permission(&f.id, vec![], vec![], None, &project)
+        .restart_permission(&f.id, vec![], vec![], None, &project, true)
         .err()
         .unwrap();
     assert!(err.contains("Allow Full access"), "{err}");
@@ -83,6 +83,7 @@ fn carbon_m2_restart_and_failover_refuse_full_access_before_stop() {
             vec![],
             None,
             &project,
+            true,
         )
         .err()
         .unwrap();
@@ -95,7 +96,7 @@ fn carbon_m2_restart_and_failover_refuse_full_access_before_stop() {
         vec!["--dangerously-bypass-approvals-and-sandbox".into()];
     let err = f
         .core
-        .restart_permission(&f.id, vec![], vec![], None, &project)
+        .restart_permission(&f.id, vec![], vec![], None, &project, true)
         .err()
         .unwrap();
     assert!(err.contains("Allow Full access"), "{err}");

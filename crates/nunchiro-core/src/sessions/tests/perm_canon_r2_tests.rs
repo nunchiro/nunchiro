@@ -185,18 +185,29 @@ fn locked_codex_own_restart_steps_down_to_explicit_auto() {
     // Unlocked, the Own run restarts as it ran: no flag.
     let r = f
         .core
-        .restart_permission(&f.id, vec![], vec![], None, &project)
+        .restart_permission(&f.id, vec![], vec![], None, &project, true)
         .unwrap();
     assert!(r.permission.is_empty(), "{:?}", r.permission);
 
-    // (d) Locked: the restart (`restart_resumed` builds on `restart_permission`) states explicit Auto.
+    // (d) Locked: model-switch restart (`step_down_codex_own: true`) states explicit Auto and records `ran_mode = auto`;
+    // failover (`step_down_codex_own: false`) keeps `permission` empty so `internal_codex_mode` gives Ask.
     set_allow_full(&mut f.core, false);
     let r = f
         .core
-        .restart_permission(&f.id, vec![], vec![], None, &project)
+        .restart_permission(&f.id, vec![], vec![], None, &project, true)
         .unwrap();
     assert_eq!(r.permission, ["--approve-for-me"]);
+    assert_eq!(r.ran_mode.as_deref(), Some("auto"));
     assert!(r.bypass_disabled);
+    let r_failover = f
+        .core
+        .restart_permission(&f.id, vec![], vec![], None, &project, false)
+        .unwrap();
+    assert!(
+        r_failover.permission.is_empty(),
+        "{:?}",
+        r_failover.permission
+    );
     let words = f.core.restart_words(&f.id, &project).unwrap();
     assert_eq!(
         words.first().map(String::as_str),
@@ -206,12 +217,9 @@ fn locked_codex_own_restart_steps_down_to_explicit_auto() {
 
     // A carried argument that already states a mode at or below Auto is kept as is, with nothing added.
     let stated = vec!["--approve-for-me".to_string()];
-    let r = f
-        .core
-        .restart_permission(&f.id, stated.clone(), vec![], None, &project)
-        .unwrap();
-    assert!(r.permission.is_empty(), "{:?}", r.permission);
-    assert_eq!(r.args, stated);
+    f.core.entries.get_mut(&f.id).unwrap().args = Some(stated.clone());
+    let words = f.core.restart_words(&f.id, &project).unwrap();
+    assert_eq!(words, stated);
 }
 
 #[test]
@@ -271,8 +279,199 @@ fn locked_side_chat_starts_without_an_exemption() {
             assert!(!e.contains("Allow Full access"), "{kind:?}: {e}");
         }
     }
+    // Carbon R3 NIT: widening flag alongside SIDE_CHAT_ARG is still refused while locked.
+    let err = core
+        .launch(StartSession {
+            account: None,
+            kind: AgentKind::Claude,
+            project: home.clone(),
+            worktree: false,
+            label: String::new(),
+            args: args_of(&[
+                "--permission-mode",
+                "plan",
+                SIDE_CHAT_ARG,
+                "--settings=/tmp/x.json",
+            ]),
+            model: None,
+            effort: None,
+            resume: None,
+        })
+        .owner_start()
+        .prepare()
+        .err()
+        .unwrap();
+    assert!(err.contains("Allow Full access"), "{err}");
 }
 
 fn args_of(v: &[&str]) -> Vec<String> {
     v.iter().map(|s| s.to_string()).collect()
+}
+
+// Fable R3-M1: non-owner Claude & Codex starts (session caller, CLI without machine, schedule, policy, lead)
+// state explicit Ask while Allow Full access is off, so user config (`dontAsk`, `profile`, `danger-full-access`)
+// cannot decide.
+#[test]
+fn locked_non_owner_claude_and_codex_starts_state_explicit_ask() {
+    let home = r2_home("non-owner");
+    stub_codex(&home);
+    let user = home.join("user");
+    let project = home.join("proj");
+    fs::create_dir_all(&project).unwrap();
+    let _env = IsolatedHome::new(&user);
+    fs::write(user.join(".codex/config.toml"), CODEX_PROFILE_YOLO).unwrap();
+    fs::write(
+        user.join(".claude/settings.json"),
+        r#"{"permissions":{"defaultMode":"dontAsk"}}"#,
+    )
+    .unwrap();
+
+    let mut core = Sessions::open(&home).unwrap();
+    set_allow_full(&mut core, false);
+    let caller = crate::grants::Caller {
+        id: "parent-seat".into(),
+        project: project.clone(),
+    };
+
+    let codex_launch = core
+        .launch_as(
+            Some(&caller),
+            StartSession {
+                account: None,
+                kind: AgentKind::Codex,
+                project: project.clone(),
+                worktree: false,
+                label: String::new(),
+                args: vec![],
+                model: None,
+                effort: None,
+                resume: None,
+            },
+            false,
+        )
+        .unwrap()
+        .prepare()
+        .unwrap();
+    assert!(
+        codex_launch.permission.iter().any(|a| a == "-a")
+            && codex_launch.permission.iter().any(|a| a == "on-request"),
+        "expected explicit Codex Ask flags, got {:?}",
+        codex_launch.permission
+    );
+    assert!(codex_launch.bypass_disabled);
+
+    let claude_launch = core
+        .launch_as(
+            Some(&caller),
+            StartSession {
+                account: None,
+                kind: AgentKind::Claude,
+                project: project.clone(),
+                worktree: false,
+                label: String::new(),
+                args: vec![],
+                model: None,
+                effort: None,
+                resume: None,
+            },
+            false,
+        )
+        .unwrap()
+        .prepare()
+        .unwrap();
+    assert_eq!(
+        claude_launch.permission,
+        ["--permission-mode", "manual"],
+        "expected explicit Claude manual flags, got {:?}",
+        claude_launch.permission
+    );
+    assert!(claude_launch.bypass_disabled);
+
+    let _ = fs::remove_dir_all(&home);
+}
+
+// Fable R3-M2: turning Allow Full access off must NEVER widen a non-owner Codex failover from Ask to Auto.
+#[test]
+fn locked_non_owner_codex_failover_stays_ask_not_auto() {
+    let mut f = footer_session("perm-r3-failover", "\u{23f5}\u{23f5} accept edits on");
+    let project = f.home.join("proj");
+    fs::create_dir_all(&project).unwrap();
+    let acct_dir = f.home.join("accounts/codex/backup");
+    fs::create_dir_all(&acct_dir).unwrap();
+    fs::write(
+        f.home.join("accounts.toml"),
+        "version = 1\n[[accounts]]\nagent = \"codex\"\nid = \"backup\"\nlabel = \"backup\"\n",
+    )
+    .unwrap();
+    {
+        let entry = f.core.entries.get_mut(&f.id).unwrap();
+        entry.meta.kind = AgentKind::Codex;
+        entry.meta.project = project.clone();
+        entry.meta.cwd = project.clone();
+        entry.meta.agent_session_id = Some("codex-thread-1".into());
+        entry.permission = vec![];
+    }
+    set_allow_full(&mut f.core, false);
+    let meta = f.core.entries.get(&f.id).unwrap().meta.clone();
+    let caller = crate::grants::Caller {
+        id: "parent-seat".into(),
+        project: project.clone(),
+    };
+    let (launch, _args) = super::failover::build_failover_launch_for_test(
+        &f.core,
+        false,
+        Some(&caller),
+        &meta,
+        Some(&[]),
+        crate::accounts::Agent::Codex,
+        "backup",
+        false,
+    )
+    .unwrap();
+    assert!(
+        !launch.permission.iter().any(|a| a == "--approve-for-me"),
+        "failover widened to Auto while locked: {:?}",
+        launch.permission
+    );
+    assert!(
+        launch.permission.iter().any(|a| a == "-a")
+            && launch.permission.iter().any(|a| a == "on-request"),
+        "expected explicit Ask flags on locked Codex failover, got {:?}",
+        launch.permission
+    );
+
+    // Carbon R3-M2: a locked model-switch restart of a read-only or `ask` Codex seat stays at read-only Ask / Ask,
+    // never widened to `--approve-for-me`.
+    {
+        let entry = f.core.entries.get_mut(&f.id).unwrap();
+        entry.meta.ran_mode = Some("ask".into());
+        entry.permission = vec![];
+    }
+    let ask_r = f
+        .core
+        .restart_permission(&f.id, vec![], vec![], None, &project, true)
+        .unwrap();
+    assert!(
+        !ask_r.permission.iter().any(|a| a == "--approve-for-me"),
+        "ask Codex restart widened to Auto: {:?}",
+        ask_r.permission
+    );
+    assert!(ask_r.permission.iter().any(|a| a == "on-request"));
+
+    f.core.entries.get_mut(&f.id).unwrap().meta.read_only = true;
+    f.core.entries.get_mut(&f.id).unwrap().meta.ran_mode = Some("own".into());
+    let ro_r = f
+        .core
+        .restart_permission(&f.id, vec![], vec![], None, &project, true)
+        .unwrap();
+    assert!(
+        !ro_r.permission.iter().any(|a| a == "--approve-for-me"),
+        "read-only Codex restart widened to Auto: {:?}",
+        ro_r.permission
+    );
+    assert!(
+        ro_r.permission.iter().any(|a| a == "read-only"),
+        "expected read-only sandbox on read-only Codex restart: {:?}",
+        ro_r.permission
+    );
 }

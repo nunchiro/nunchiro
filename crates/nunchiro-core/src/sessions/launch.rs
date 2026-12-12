@@ -530,7 +530,7 @@ impl Launch {
         } else if self.owner || self.machine.is_some() {
             self.apply_permission(limits)?;
         }
-        self.settle_no_mcp();
+        self.settle_no_mcp(limits)?;
         self.read_codex_sandbox();
         self.ask_codex()?;
         self.prepare_checkout_keys();
@@ -848,7 +848,10 @@ impl Launch {
     }
     /// A side chat outside Home and every launch that asked start with no MCP server of the owner's (review findings
     /// #88, #160). A Home seat's lock decides its own: the deny list and its hook (owner decision E1).
-    fn settle_no_mcp(&mut self) {
+    fn settle_no_mcp(
+        &mut self,
+        limits: crate::agent_permission::ClaudeLimits,
+    ) -> Result<(), String> {
         let side = self.start.args.iter().any(|a| a == SIDE_CHAT_ARG);
         let asked_mode = self.no_mcp;
         self.no_mcp = (self.no_mcp || side) && !self.home_lock;
@@ -895,6 +898,78 @@ impl Launch {
                 self.ran_mode = Some(shown.into());
             }
         }
+        self.apply_locked_fallback(limits)
+    }
+    /// Fable R3-M1 / Carbon R3-M1: while Allow Full access is off, every non-owner/non-machine Claude or Codex start
+    /// that states no permission (session caller, owner CLI with no machine, schedule, policy, lead seat) refuses
+    /// resuming `bypass permissions` and states explicit Ask (or read-only Ask when `self.read_only`) so the agent's
+    /// own config cannot decide.
+    fn apply_locked_fallback(
+        &mut self,
+        limits: crate::agent_permission::ClaudeLimits,
+    ) -> Result<(), String> {
+        if self.home_lock || self.owner || self.machine.is_some() || self.allow_full_access() {
+            return Ok(());
+        }
+        if self.start.args.iter().any(|a| a == SIDE_CHAT_ARG)
+            || !matches!(self.start.kind, AgentKind::Claude | AgentKind::Codex)
+        {
+            return Ok(());
+        }
+        if self.start.kind == AgentKind::Claude
+            && self.ran_mode.as_deref() == Some("bypass permissions")
+        {
+            return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
+        }
+        self.bypass_disabled = true;
+        let stated = [
+            &self.permission[..],
+            &self.approved_args[..],
+            &self.start.args[..],
+        ]
+        .concat();
+        match self.start.kind {
+            AgentKind::Codex => {
+                let mode = if self.read_only {
+                    if crate::agent_permission::internal_codex_mode(&stated).is_empty() {
+                        vec![]
+                    } else {
+                        vec![
+                            "-a".into(),
+                            "on-request".into(),
+                            "-s".into(),
+                            "read-only".into(),
+                            "-c".into(),
+                            "approvals_reviewer=user".into(),
+                        ]
+                    }
+                } else {
+                    crate::agent_permission::internal_codex_mode(&stated)
+                };
+                if !mode.is_empty() {
+                    self.ran_mode = Some("ask".into());
+                    self.permission.extend(mode);
+                }
+            }
+            AgentKind::Claude => {
+                let mode = crate::agent_permission::launch_args(
+                    AgentKind::Claude,
+                    crate::api::PermissionChoice::Ask,
+                    &stated,
+                    false,
+                    crate::agent_permission::ClaudeLimits {
+                        bypass_disabled: true,
+                        ..limits
+                    },
+                );
+                if !mode.is_empty() {
+                    self.ran_mode = Some("manual".into());
+                    self.permission.extend(mode);
+                }
+            }
+            _ => {}
+        }
+        Ok(())
     }
     /// Ticket 1150 round 2: a Codex start asks its Codex whether it runs the outward hook (`CodexAsk::runs_hook`: a
     /// program run for up to seconds), here, off the registry lock, as the command `spawn` will start it as. A no, or

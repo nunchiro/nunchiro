@@ -388,6 +388,56 @@ pub(super) struct RestartLaunch {
     pub(super) bypass_disabled: bool,
 }
 
+/// Fable R3-M2 / Carbon R3-M2: model-switch restarts (`restart_resumed` / `restart_words`) step a locked non-Home
+/// Codex `Own` entry (empty stated permission) down to explicit `Auto`; read-only, `ask`, or `no_mcp` entries stay
+/// strictly at read-only Ask / Ask (never widened to Auto); failover keeps `Ask` via `internal_codex_mode`.
+fn step_down_locked_codex(
+    allow_full: bool,
+    kind: AgentKind,
+    home_lock: bool,
+    read_only: bool,
+    keep_ask: bool,
+    r: &mut RestartLaunch,
+) {
+    if allow_full || home_lock || kind != AgentKind::Codex {
+        return;
+    }
+    let stated = [&r.permission[..], &r.args[..], &r.approved[..]].concat();
+    if read_only {
+        if !crate::agent_permission::internal_codex_mode(&stated).is_empty() {
+            r.permission.extend([
+                "-a".into(),
+                "on-request".into(),
+                "-s".into(),
+                "read-only".into(),
+                "-c".into(),
+                "approvals_reviewer=user".into(),
+            ]);
+            r.ran_mode = Some("ask".into());
+        }
+        return;
+    }
+    if keep_ask {
+        let ask = crate::agent_permission::internal_codex_mode(&stated);
+        if !ask.is_empty() {
+            r.permission.extend(ask);
+            r.ran_mode = Some("ask".into());
+        }
+        return;
+    }
+    let auto = crate::agent_permission::launch_args(
+        AgentKind::Codex,
+        crate::api::PermissionChoice::Auto,
+        &stated,
+        false,
+        Default::default(),
+    );
+    if !auto.is_empty() {
+        r.permission.extend(auto);
+        r.ran_mode = Some("auto".into());
+    }
+}
+
 impl Sessions {
     /// What `start` refuses under its lock, also run by a restart before it stops the agent (Fable re-review SHOULD b):
     /// a worktree removal, a changed agent command, an account removed, signing in or being logged out. Returns the
@@ -616,7 +666,7 @@ impl Sessions {
             .get(id)
             .and_then(|e| e.args.clone())
             .unwrap_or_default();
-        let r = self.restart_permission(id, args, vec![], None, cwd)?;
+        let r = self.restart_permission(id, args, vec![], None, cwd, true)?;
         Ok([r.permission, r.approved, r.args].concat())
     }
 
@@ -630,6 +680,7 @@ impl Sessions {
         approved: Vec<String>,
         account: Option<&(PathBuf, String)>,
         cwd: &Path,
+        step_down_codex_own: bool,
     ) -> Result<RestartLaunch, String> {
         let entry = self.entries.get(id).ok_or("session not found")?;
         let allow_full = super::settings::allow_full_access(&self.settings, &self.home);
@@ -648,27 +699,29 @@ impl Sessions {
             }
         }
         if entry.meta.kind != AgentKind::Claude {
-            let mut permission = entry.permission.clone();
-            // A Codex run in Own states no permission, so its own config would decide again: explicit Auto while
-            // locked, as `Launch::apply_permission` does (empty when a carried flag already states the mode).
-            if !allow_full && entry.meta.kind == AgentKind::Codex {
-                let stated = [&permission[..], &args[..], &approved[..]].concat();
-                let auto = crate::agent_permission::launch_args(
-                    AgentKind::Codex,
-                    crate::api::PermissionChoice::Auto,
-                    &stated,
-                    false,
-                    Default::default(),
-                );
-                permission.extend(auto);
-            }
-            return Ok(RestartLaunch {
+            let mut rl = RestartLaunch {
                 args,
                 approved,
-                permission,
+                permission: entry.permission.clone(),
                 ran_mode: None,
                 bypass_disabled: entry.bypass_disabled || !allow_full,
-            });
+            };
+            if step_down_codex_own {
+                let home_lock = entry.meta.home_lock || crate::home_lock::in_home(&self.home, cwd);
+                let read_only = self.launched_read_only(id)
+                    || crate::ledger::Ledger::open(&self.home)
+                        .seats_read_only(std::slice::from_ref(&entry.meta.id));
+                let keep_ask = entry.meta.no_mcp || entry.meta.ran_mode.as_deref() == Some("ask");
+                step_down_locked_codex(
+                    allow_full,
+                    entry.meta.kind,
+                    home_lock,
+                    read_only,
+                    keep_ask,
+                    &mut rl,
+                );
+            }
+            return Ok(rl);
         }
         // Fable SHOULD 1 (round 6): Skip permissions comes back only for a session given it at its start (its own
         // arguments or what its permission added) or by the owner's pick; a footer line alone never grants it.
@@ -780,7 +833,7 @@ impl Sessions {
             mut permission,
             ran_mode,
             bypass_disabled,
-        } = self.restart_permission(id, args, approved_args, account.as_ref(), &cwd)?;
+        } = self.restart_permission(id, args, approved_args, account.as_ref(), &cwd, true)?;
         let home_lock = meta.home_lock || crate::home_lock::in_home(&self.home, &cwd);
         // The same strip and permission as every Home Codex start (`Launch::prepare_daily_home_lock`): a row reloaded
         // after a core restart has no permission kept, and a carried or approved argument must not decide.

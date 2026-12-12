@@ -1,5 +1,6 @@
 // Chat: the composer's send path (split out of App.tsx, needs 183).
-import { markStopped, STOP_RETURN_EVENT } from './stopped';
+import { STOP_RETURN_EVENT } from './stopped';
+import { interruptTurn, logRow } from './interrupt';
 import { errorNote, heldNote, notePlain, plainError, rawError, startOp, type Note } from '../errors';
 import { useEffect, useRef, useState } from 'react';
 import { AGENT_ENDED, CoreRefusal, CoreClient, NO_INTERRUPT, UNCERTAIN, type Account } from '../api';
@@ -13,7 +14,7 @@ import { show as paneShow } from '../pane/store';
 import { lastAccount, likeNew } from '../NewSession';
 import { useImages } from '../images/attach';
 import { asks, blocked, heldIds, holdText, refuseSecond, takeHeld } from './held';
-import { claimSteer, enqueue, finishSteer, markSent, nextRow, noteSteer, putBack, queueIds, queueOf, recordStop, setPaused, takeAll, takeRow, unclaimSteer, unsend, useQueues, type Row } from './queued';
+import { claimSteer, enqueue, finishSteer, markSent, nextRow, noteSteer, putBack, queueIds, queueOf, setPaused, takeAll, takeRow, unclaimSteer, unsend, useQueues, type Row } from './queued';
 import { useSideChats } from './useSideChats';
 import { typedBox } from './typed';
 import type { T } from '../i18n';
@@ -47,8 +48,6 @@ const SENT_MS = 15_000;
 const LOOK_MS = 1_000;
 const seqOf = (s: Session) => (s as Session & { completion_seq?: number }).completion_seq ?? 0;
 /** The core's row of a send (the snapshot's send_log carries the queue too). */
-const logRow = (s: Session, send: string) => (s as Session & { send_log?: { id: string; status: string }[] }).send_log?.find((r) => r.id === send);
-
 /** The composer's send path: Enter (`send`, a handoff or a fork), Ctrl+Enter (`steerNow`), Cmd+Enter (`backgroundSend`)
  *  and Stop (`stopAgent`), with the per-session send state the composer shows (drafts, given-back text) and the queued rows' release (queued.ts),
  *  and the handoff and fork requests (HANDOFF_EVENT). */
@@ -281,19 +280,12 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       setPaneNote(errorNote(t('composer.queue.notSent', { error: notePlain(t, e) }), e));
     }
   };
-  /** CHAT-STOP: Stop and Esc are the existing key path, one lone esc per press (the core's interrupt). */
+  /** CHAT-STOP: Stop and Esc are the existing key path (chat/interrupt.ts), one lone esc per press. */
   const stopAgent = (target: Session) => {
     if (escBusy.current) return;
     escBusy.current = true;
-    // shortcut: a stop pressed inside the terminal pane never comes through here, so the list still goes in after it; upgrade when the core reports an interrupted turn.
-    const undo = recordStop(target); // before the Esc: the turn's end must find the list already held
-    // Ticket 1056: a sent row the core still holds is taken back before the Esc, so it never goes in after the Stop.
-    for (const r of queueOf(target.id)?.rows ?? [])
-      if (r.sent && logRow(target, r.sent.send)?.status === 'queued') void core.request({ op: 'cancel_send', id: target.id, send: r.sent.send }).then(() => unsend(target.id, r.id), () => {});
-    markStopped(target.id); // N27
-    core
-      .sendKeys(target.id, ['esc'], target.pending.map((d) => d.id)) // ticket 115: what this window has drawn
-      .catch((e) => (undo(), setPaneNote(errorNote(t('err.note.notStopped', { error: notePlain(t, e) }), e))))
+    void interruptTurn(core, target)
+      .catch((e) => setPaneNote(errorNote(t('err.note.notStopped', { error: notePlain(t, e) }), e)))
       .finally(() => (escBusy.current = false));
   };
   // `released`: the held first message going in after its dialog was answered (el is a detached box; the live box and its

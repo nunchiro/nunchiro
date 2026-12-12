@@ -16,6 +16,7 @@ import { openSchedules, useScheduleList, whenWords } from '../schedule/schedules
 import { basename } from '../tree';
 import type { Session } from '../types';
 import { askTemplates, eyesOf, LEVELS_FOLD, MEMORY_TAB, type Bot, type Eyes, type FaceSidecar, type TrackRecord } from './bots';
+import { ChiefName } from './ChiefName';
 import { Face } from './Face';
 import { uploadBotFace } from './faceRpc';
 import { CoreFeatureClient } from '../settings/useFeatureSetting';
@@ -214,7 +215,7 @@ function BotPage({ root, core, t, bot, sidecar, record, mate, eyes, table, line,
           </div>
           <div>
             <h2 tabIndex={-1}>
-              <span className="wordcut">{bot.name}</span>
+              {bot.seat.kind === 'chief' && mate ? <ChiefName core={core} t={t} lead={mate} /> : <span className="wordcut">{bot.name}</span>}
               {bot.seat.kind !== 'none' && <i className="bot-seat" data-seat={bot.seat.kind}>{seatWord(t, bot)}</i>}
             </h2>
             <p data-bot-since>{sinceLine(t, record)}</p>

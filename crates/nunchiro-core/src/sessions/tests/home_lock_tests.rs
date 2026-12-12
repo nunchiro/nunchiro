@@ -1,7 +1,7 @@
 //! Ticket 1002 lane 1: the Home seat lock (prepare, start, inheritance, the locked caller, mode 4 reuse).
 use super::*;
 
-// Ticket 1002 lane 1: a Claude seat in the Home folder starts locked in the Settings > Assistants mode on every path;
+// Ticket 1002 lane 1: a Claude seat in the Home folder starts locked in the Settings > Permissions & Approvals mode on every path;
 // a project seat is unchanged.
 #[test]
 fn home_seat_starts_locked_in_the_chosen_mode() {
@@ -66,10 +66,20 @@ fn home_seat_starts_locked_in_the_chosen_mode() {
     let typed = core
         .launch(at(&seat, &["--dangerously-skip-permissions"]))
         .prepare();
-    assert!(typed.err().unwrap().contains("Settings > Assistants"));
+    assert!(
+        typed
+            .err()
+            .unwrap()
+            .contains("Settings > Permissions & Approvals")
+    );
     approve_fake_claude(&home, &["--settings=/tmp/x.json"]);
     let approved = core.launch(at(&seat, &[])).owner_start().prepare();
-    assert!(approved.err().unwrap().contains("Settings > Assistants"));
+    assert!(
+        approved
+            .err()
+            .unwrap()
+            .contains("Settings > Permissions & Approvals")
+    );
     approve_fake_claude(&home, &[]);
     // A start that lost its lock is refused under the start lock.
     let mut bare = core.launch(at(&seat, &[])).prepare().unwrap();

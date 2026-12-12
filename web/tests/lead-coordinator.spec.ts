@@ -130,7 +130,7 @@ test('rules_switchboard: Settings > Team > How this place works has the four gro
   await expect(sec.locator('.srow .snm > span:first-child')).toHaveText(['Into main: ask me', 'Task work: ask me', 'Way of working', 'Judge', 'Required review paths', 'Before an unattended run', 'Small fixes', 'Reviewer from another model family', 'Auto-advance', 'What seats may do', 'Coordinator turn budget', 'Hand over at context', 'Writers', 'Heavy work on this Mac']);
   await expect(sec).not.toContainText('Outward card');
   await expect(sec.locator('.place-always')).toContainText('Always on. An agent cannot change these rules, its permissions or the judge, and cannot approve for you.');
-  await expect(sec).toContainText('Mail, posts and payments always wait on an Outbox card (Settings > Assistants).');
+  await expect(sec).toContainText('Mail, posts and payments always wait on an Outbox card (Settings > Permissions & Approvals).');
   // Defaults, then each new rule as the core stores it.
   const main = sec.getByRole('switch', { name: 'Into main: ask me' });
   await expect(main).toBeChecked();

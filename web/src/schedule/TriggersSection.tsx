@@ -10,7 +10,7 @@ import type { Key, T } from '../i18n';
 import { Select, Switch } from '../settings/shell/Row';
 import { basename, isAccountTab } from '../tree';
 import type { Session } from '../types';
-import { dayWords } from './schedules';
+import { dayWords, triggerOp } from './schedules';
 import './triggers.css';
 
 type Event = 'checks_failed' | 'changes_requested' | 'labeled' | 'mentioned';
@@ -29,7 +29,7 @@ const WHENS: When[] = ['github:checks_failed', 'github:changes_requested', 'gith
 // shortcut: the address shows the default port; settings.json `triggers_port` moves it, read it here when that is set.
 const PORT = 47800;
 
-const op = async (core: CoreClient, action: Record<string, unknown>) => ((await core.request({ op: 'trigger', action })) as { triggers: Trigger[] }).triggers;
+const op = (core: CoreClient, action: Record<string, unknown>) => triggerOp<Trigger>(core, action);
 /** A secret of 32 hex characters (128 bits), made in the window and shown once. */
 const newSecret = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
 

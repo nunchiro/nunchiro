@@ -31,7 +31,11 @@ export async function scheduleOp(core: CoreClient, request: { op: string; [k: st
   state = ((await core.request(request)) as { schedules: Schedule[] }).schedules;
   subs.forEach((f) => f());
 }
-export const refreshSchedules = (core: CoreClient): Promise<void> => scheduleOp(core, { op: 'schedule_list' }).catch(() => {}); // not connected yet, or a core without schedules: the list stays as it is
+export const listSchedules = (core: CoreClient) => scheduleOp(core, { op: 'schedule_list' });
+export const refreshSchedules = (core: CoreClient): Promise<void> => listSchedules(core).catch(() => {}); // not connected yet, or a core without schedules: the list stays as it is
+export const pauseSchedule = (core: CoreClient, id: string, paused: boolean) => scheduleOp(core, { op: 'schedule_pause', id, paused });
+/** One trigger request (docs/triggers.md); its reply is the whole list. */
+export const triggerOp = async <R>(core: CoreClient, action: Record<string, unknown>) => ((await core.request({ op: 'trigger', action })) as { triggers: R[] }).triggers;
 /** The list as last read, outside a render (after a request's reply). */
 export const scheduleList = () => state ?? [];
 /** The list as last read; null before the first read. */

@@ -1,4 +1,4 @@
-// Ticket 252 (needs 197, G20): Settings > Permissions shows the macOS permissions Nunchiro uses, read-only. The app's
+// Ticket 252 (needs 197, G20): Settings > macOS permissions shows the macOS permissions Nunchiro uses, read-only. The app's
 // `permission_status` command is faked here; the page only reads it and opens System Settings, never asks for a grant.
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test } from './fixtures';
@@ -38,7 +38,7 @@ const row = (app: Page, id: string) => app.locator(`[data-row="${id}"]`);
 async function openPermissions(app: Page) {
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click(); // click 1
   await goPage(app, 'permissions'); // click 2
-  await expect(app.locator('.settings .phd h1')).toHaveText('Permissions');
+  await expect(app.locator('.settings .phd h1')).toHaveText('macOS permissions');
 }
 
 test('permissions_page_in_system_group_within_two_clicks', async ({ app, core }) => {

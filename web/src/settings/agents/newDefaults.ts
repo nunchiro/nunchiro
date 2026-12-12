@@ -8,6 +8,8 @@ import type { AgentKind } from '../../types';
 import { currentFeature, defineSetting } from '../useFeatureSetting';
 
 export type AgentCli = 'claude' | 'codex';
+/** The core's permission settings as it judges them: each agent's startup value and `allow_full_access`. */
+export const readPermissions = <R>(core: CoreClient) => core.request({ op: 'agent_permission_get' }) as Promise<R>;
 export type ModelDefault = { model?: string; effort?: string };
 /** Ticket 382: retired, Settings now writes the core's `agents.permission`; only `legacyChoice` and an unmigrated launch read these. */
 export const PERMISSIONS = ['default', 'acceptEdits', 'plan'] as const;

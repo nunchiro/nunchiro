@@ -291,6 +291,7 @@ export const AREA: Record<string, Area> = {
   'usage.page': WINDOW,
   'team.page': WINDOW,
   'assistants.page': WINDOW,
+  'agents.pauseAll': WINDOW,
   'decisions.open': VIEWS,
   'schedules.open': VIEWS,
   'schedules.new': VIEWS,

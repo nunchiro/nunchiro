@@ -221,7 +221,7 @@ test('settings: permissions (app only)', { tag: '@shots' }, async ({ app, core }
   await openWindow(app);
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
   await goPage(app, 'permissions');
-  await expect(app.locator('.settings .phd h1')).toHaveText('Permissions');
+  await expect(app.locator('.settings .phd h1')).toHaveText('macOS permissions');
   await settingsParts(app, 'settings-system-permissions');
 });
 

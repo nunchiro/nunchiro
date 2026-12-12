@@ -315,6 +315,22 @@
   margin: 0;
   font-size: var(--fs-13);
 }
+/* SET-PARITY-01: the chief's name is changed where it is the title; a refusal takes its own line under the field. */
+.bot-head h2:has(.bot-rename) {
+  flex-wrap: wrap;
+}
+.bot-head input.bot-rename {
+  width: 24ch;
+  min-width: 0;
+  height: 30px;
+  padding: 0 var(--sp-8);
+  font: inherit;
+}
+.bot-head h2 .errline {
+  flex-basis: 100%;
+  font-size: var(--fs-12);
+  font-weight: 400;
+}
 .bot-head .dim {
   color: var(--muted);
   font-size: var(--fs-12);

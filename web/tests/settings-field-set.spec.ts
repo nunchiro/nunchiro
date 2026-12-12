@@ -13,8 +13,10 @@ test.beforeEach(({ core }) => stripOnTop(core));
 /** Authoritative sorted list of every built-in and registered field key in FIELDS (PR 1A-3 baseline). */
 const EXPECTED_FIELD_KEYS = [
   'alertMachines',
+  'allowFullAccess',
   'artifactLibs',
   'autoCleanWorktrees',
+  'autoEnqueueGuard',
   'autoPull',
   'barsAutohide',
   'bindings',
@@ -93,6 +95,7 @@ const EXPECTED_FIELD_KEYS = [
   'onboarding',
   'orchEnabled',
   'osc52',
+  'pauseEverything',
   'place',
   'plugins',
   'prefix',
@@ -107,6 +110,7 @@ const EXPECTED_FIELD_KEYS = [
   'soundVolume',
   'soundWaiting',
   'sparsePreset',
+  'staleRetention',
   'startAtLogin',
   'strip',
   'stripAgentCredits',

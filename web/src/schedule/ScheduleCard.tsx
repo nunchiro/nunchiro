@@ -18,7 +18,7 @@ import { whoOf, type Answer } from '../queue/answer';
 import type { OnAnswer, T } from '../tree/DecisionLine';
 import type { Decision, Session } from '../types';
 import { CutWords, useCutText, waitsFor } from './cutText';
-import { failedRunCard, levelOf, nextExact, openSchedules, refreshSchedules, scheduleOp, useScheduleList, whenWords } from './schedules';
+import { failedRunCard, levelOf, nextExact, openSchedules, pauseSchedule, refreshSchedules, scheduleOp, useScheduleList, whenWords } from './schedules';
 import '../notes/notes.css';
 import '../lead/lead.css';
 import './schedule.css';
@@ -55,7 +55,7 @@ export function ScheduleCard({ d, sessions, core, onAnswer, t }: { d: Decision; 
     setErr(null);
     setBusy(true);
     try {
-      await scheduleOp(core, { op: 'schedule_pause', id: failed!.schedule, paused: true }); // the core drops the card
+      await pauseSchedule(core, failed!.schedule, true); // the core drops the card
     } catch (e) {
       setErr(e);
       setBusy(false);

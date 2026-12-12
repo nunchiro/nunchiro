@@ -61,7 +61,7 @@ const PAGE_ICON: Record<string, string> = {
   permissions: 'shield', // ticket 378: its own icon, not General's gear
   team: 'people', // ticket 991 C16: its own icon, not General's gear
   notes: 'note', // ticket 990 slice h
-  assistants: 'person', // ticket 1041 (N164): its own icon, not General's gear (Team keeps people)
+  approvals: 'lock', // SET-PARITY-01: its own icon (macOS permissions keeps the shield)
   projects: 'file-directory', // ticket 1041: Projects (ticket 1040) drew General's gear
   plugins: 'puzzle',
 };

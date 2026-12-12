@@ -19,6 +19,7 @@ pub mod canonical;
 mod mode;
 mod own;
 mod reach;
+mod security;
 mod widen;
 pub use crate::api::CanonicalMode;
 pub use bypass::{names_bypass, strip_bypass};
@@ -37,6 +38,7 @@ pub use reach::{
     reach_enabled, reach_le, seat_profile_binding, shared_store_key, web_le,
 };
 pub(crate) use reach::{check_reach_flag, reach_summary};
+pub use security::{SECURITY_FLAGS, security_value_known};
 pub use widen::{names_reach_widening, names_widening};
 
 /// The `settings.json` `features` key of the depth fence. Only the owner's settings write reaches it

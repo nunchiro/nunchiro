@@ -1,7 +1,8 @@
 // Tickets 1032 and 1034 (mockup docs/design/bot-statusbar-1121/index.html parts 2 and 3; owner 2026-11-21): the personal
 // assistants' group is named "Assistants", it shows before any assistant is set up (one quiet "Chief · Set up" row), the
-// onboarding step "Name your assistant" names the main assistant without starting it, and the name is changed later in
-// Settings > Assistants; an open seat's tab and header follow a rename.
+// onboarding step "Name your assistant" names the main assistant without starting it, and the name is changed later at the
+// head of its Bot page (SET-PARITY-01); the chief's settings are a section of Settings > Permissions & Approvals; an open
+// seat's tab and header follow a rename.
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
@@ -14,6 +15,13 @@ const step = (app: Page, id: string) => app.locator(`.ob-step[data-step="${id}"]
 const panel = (app: Page) => app.locator('.ob-panel');
 const group = (app: Page) => app.locator('.tree .home-grp');
 const nameField = (app: Page) => app.locator('.settings input[data-assistant-name]');
+const botName = (app: Page) => app.locator('.bot-head input[data-assistant-name]');
+/** From Settings > Permissions & Approvals to the chief's Bot page, where the name is changed. */
+async function chiefPage(app: Page) {
+  await app.locator('.settings [data-open-bots]').click();
+  await app.locator('[data-bots] .bot-row', { has: app.locator('[data-seat="chief"]') }).click();
+}
+const closeBots = (app: Page) => app.getByRole('button', { name: 'Close Bots' }).click();
 type Saved = { name: string; job: string; kind: string; lead?: boolean; project?: string };
 const team = (core: Core) => roster<Saved>(core); // ticket 1168: the roster as the core keeps it
 const onboarding = async (app: Page) => {
@@ -50,7 +58,7 @@ test('set_up_row (1032): with no assistant the tree shows the Assistants group w
   await expect(group(app).locator('.row.head')).toBeVisible();
 });
 
-test('name_your_assistant (1034): the optional step before the first session saves the name and starts nothing; the tree, Settings > Assistants and a later rename all show it', async ({ app, core }) => {
+test('name_your_assistant (1034): the optional step before the first session saves the name and starts nothing; the tree, the Bot page and a later rename all show it', async ({ app, core }) => {
   core.project('nunchiro');
   await openWindow(app, {}, core);
   await onboarding(app);
@@ -88,13 +96,14 @@ test('name_your_assistant (1034): the optional step before the first session sav
   expect(saved.job).not.toBe('');
   expect(sessions(core).length).toBe(before);
 
-  // Settings > Assistants: the Name row changes it later; the tree row follows.
-  await panel(app).getByRole('button', { name: 'Open Assistants', exact: true }).click();
-  await expect(nameField(app)).toHaveValue('Jarvis');
-  await nameField(app).fill('Friday');
-  await nameField(app).press('Enter');
+  // The chief's Bot page changes the name later; the tree row follows.
+  await panel(app).getByRole('button', { name: 'Open Permissions & Approvals', exact: true }).click();
+  await chiefPage(app);
+  await expect(botName(app)).toHaveValue('Jarvis');
+  await botName(app).fill('Friday');
+  await botName(app).press('Enter');
   await expect.poll(() => team(core)[0]?.name).toBe('Friday');
-  await closeSettings(app);
+  await closeBots(app);
   const mate = group(app).locator('.home-mate');
   await expect(mate).toHaveCount(1);
   await expect(mate.locator('.nm')).toHaveText('Friday');
@@ -144,11 +153,12 @@ test('seat_follows_rename (1034): an open seat reads "Assistants · claude" with
   await expect(app.locator('.shead')).not.toContainText('Assistants:');
 
   await openSettings(app);
-  await goPage(app, 'assistants');
-  await nameField(app).fill('Jarvis');
-  await nameField(app).press('Enter');
+  await goPage(app, 'approvals');
+  await chiefPage(app);
+  await botName(app).fill('Jarvis');
+  await botName(app).press('Enter');
   await expect.poll(() => sessions(core).find((s) => s.id === seat.id)?.label).toBe('Jarvis');
-  await closeSettings(app);
+  await closeBots(app);
   await expect(tab).toContainText('Jarvis');
   await expect(app.locator('.shead > b')).toHaveText('Jarvis');
   await expect(group(app).locator('.home-mate[data-mate="mate-chief"] .nm')).toHaveText('Jarvis');
@@ -159,7 +169,7 @@ test('seat_follows_rename (1034): an open seat reads "Assistants · claude" with
 test('mode_recommended_tag (S3-4): the tag sits beside the Mode name, outside the segment', async ({ app }) => {
   await openWindow(app);
   await openSettings(app);
-  await goPage(app, 'assistants');
+  await goPage(app, 'approvals');
   const seg = app.locator('.sseg:has(input[name="home-chief-mode"])');
   await expect(seg.locator('label')).toHaveText(['Manual', 'Accept edits', 'Full access', 'Full access, shell included']);
   await expect(seg.locator('.chip')).toHaveCount(0);
@@ -172,7 +182,7 @@ test('account_connectors_switch: off saves home.connectors_off true, on clears i
   const features = () => (JSON.parse(fs.readFileSync(path.join(core.home, 'settings.json'), 'utf8')).features ?? {}) as Record<string, unknown>;
   await openWindow(app);
   await openSettings(app);
-  await goPage(app, 'assistants');
+  await goPage(app, 'approvals');
   const sw = app.locator('input[data-setting="homeConnectors"]');
   await expect(sw).toBeChecked();
   await sw.click();

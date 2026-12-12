@@ -1,0 +1,7 @@
+/* SET-PARITY-01: the hold fills the button for as long as the pointer must stay down. */
+.settings .btn.hold { position: relative; isolation: isolate; overflow: hidden; user-select: none; touch-action: none; }
+.settings .btn.hold::before { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--tint-3); transform: scaleX(0); transform-origin: left; }
+.settings .btn.hold[data-holding]::before { transform: scaleX(1); transition: transform 300ms linear; }
+@media (prefers-reduced-motion: reduce) {
+  .settings .btn.hold[data-holding]::before { transition: none; }
+}

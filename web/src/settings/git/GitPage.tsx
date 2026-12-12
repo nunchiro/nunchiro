@@ -16,6 +16,7 @@ import { useScope } from '../shell/scope';
 import { ErrorLine, rawError } from '../../errors';
 import { useCoreFeature } from '../useFeatureSetting';
 import { RefreshIcon } from './logos';
+import { MergeQueueRows } from './MergeQueueRows';
 import { installUrl, Providers, useProviders, type Verb } from './Providers';
 
 type Reply = { settings: { auto_clean_worktrees?: boolean; worktrees_dir?: string | null } };
@@ -52,6 +53,7 @@ export function GitPage({ core, t, bindings }: { core: CoreClient; t: T; binding
         <WorktreeRoot core={core} t={t} />
         <Row label={t('git.newWt')} desc={t('git.newWtDesc')} control={<span className="keys">{key ? <KeyChip binding={key} bindings={bindings} /> : t('git.noKey')}</span>} />
       </Sec>
+      <MergeQueueRows t={t} />
     </>
   );
 }

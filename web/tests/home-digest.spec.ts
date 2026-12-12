@@ -83,7 +83,7 @@ test('digest_lines_not_cards: a bot offer is a suggestion line, not a card, unti
   const sec = app.locator('.settings section.dg-set');
   await expect(sec.getByRole('radiogroup', { name: 'Suggestions' }).getByRole('radio', { name: 'Card' })).toBeChecked();
   await sec.locator('details[data-digest-disclosure="always"] > summary').click();
-  await expect(sec.locator('.dg-lock').first()).toHaveText('On · Settings › Assistants');
+  await expect(sec.locator('.dg-lock').first()).toHaveText('On · Settings › Permissions & Approvals');
   await sec.getByRole('radiogroup', { name: 'Reviews' }).getByRole('radio', { name: 'Card' }).click();
   await expect.poll(() => owner(core, { op: 'task', operation: 'daily', text: '0' }).Ok.digest.modes.reviews).toBe('card');
   await sec.getByRole('radiogroup', { name: 'Reviews' }).getByRole('radio', { name: 'Digest' }).click();

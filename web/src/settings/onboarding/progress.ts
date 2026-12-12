@@ -79,7 +79,7 @@ export function computeOnboardingSteps({
     { id: 'project', done: hasProject || skipped, skipped },
     ...(hasPermissionsPage ? [{ id: 'macos' as const, page: 'permissions', done: marks.includes('permissions') }] : []),
     { id: 'skills', page: 'extensions', done: marks.includes('skills') },
-    { id: 'assistant', page: 'assistants', done: hasAssistant || marks.includes('assistant_skipped'), skipped: !hasAssistant && marks.includes('assistant_skipped') },
+    { id: 'assistant', page: 'approvals', done: hasAssistant || marks.includes('assistant_skipped'), skipped: !hasAssistant && marks.includes('assistant_skipped') },
     { id: 'session', done: !!started || marks.includes('session') },
   ];
 }

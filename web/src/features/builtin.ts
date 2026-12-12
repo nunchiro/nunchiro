@@ -16,7 +16,7 @@ export const BUILTIN_PAGES = ['general', 'appearance', 'terminal', 'layout', 'al
  */
 export const FEATURE_PAGES: readonly string[] = [
   'about',
-  'assistants',
+  'approvals',
   'extensions',
   'inapp-browser',
   'notes',
@@ -50,7 +50,7 @@ export const RAIL_MAX = 22;
 export const NAV: Record<'general' | 'interface' | 'agents' | 'code' | 'connections' | 'system', readonly string[]> = {
   general: ['general', 'onboarding'],
   interface: ['appearance', 'terminal', 'layout', 'alerts', 'keys'],
-  agents: ['providers', 'usage', 'team', 'assistants', 'inapp-browser', 'notes', 'extensions', 'plugins'],
+  agents: ['providers', 'usage', 'team', 'approvals', 'inapp-browser', 'notes', 'extensions', 'plugins'],
   code: ['git', 'projects'],
   connections: ['machines', 'browser'],
   system: ['permissions', 'libraries', 'onboarding', 'about'],
@@ -66,11 +66,13 @@ export const MOVED_PAGES: Record<string, string> = {
   advanced: 'extensions', // ticket 391 part 2: the hook switch and the orchestration card are in Nunchiro 기본
   orchestration: 'extensions',
   history: 'terminal', // D1: Terminal history card lives on Terminal
+  assistants: 'approvals', // SET-PARITY-01: its rows are the Home chief of staff section there
 };
 
 /** Section anchor to scroll into view when an old page id redirects into its new home. */
 export const MOVED_PAGE_ANCHORS: Record<string, string> = {
   history: '#h-history',
+  assistants: '#h-home-chief',
 };
 
 /** Every built-in setting by page: the Settings search lists these, the palette has `settings.<page>.<key>` for each, and
@@ -118,6 +120,8 @@ export const BUILTIN_FIELDS: Field[] = [
   { page: 'git', key: 'autoCleanWorktrees', at: '[data-setting="autoCleanWorktrees"]' }, // V2-8a
   { page: 'git', key: 'branchPrefix', at: '[data-setting="branchPrefix"]' }, // F7
   { page: 'git', key: 'worktreeRoot', at: '[data-setting="worktreeRoot"]' }, // F7
+  { page: 'git', key: 'autoEnqueueGuard', at: '[data-setting="autoEnqueueGuard"]' }, // SET-PARITY-01
+  { page: 'git', key: 'staleRetention', at: '[data-setting="staleRetention"]' },
   { page: 'general', key: 'keepAwake', at: '[data-setting="keepAwake"]' }, // V2-CF5
   { page: 'general', key: 'confirmCloseRunning', at: '[data-setting="confirmCloseRunning"]' }, // ticket 338
   { page: 'libraries', key: 'artifactLibs', at: '[data-setting="artifactLibs"]' },

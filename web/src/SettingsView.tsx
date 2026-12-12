@@ -110,6 +110,7 @@ const ALIAS: Partial<Record<SettingsPage, string>> = {
   providers: 'Agents Accounts Sign in',
   usage: 'Tokens Cost Limits',
   team: 'What comes to you Digest Reporting 나에게 오는 것 요약 보고',
+  approvals: 'Assistants Full access Pause 비서',
   keys: 'Keys Hints Shortcuts',
   machines: 'Machines SSH SSH machines SSH 머신 Remote',
   browser: 'Browser access Phone and web access 휴대폰과 웹 접근 Pairing',

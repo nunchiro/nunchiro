@@ -12,11 +12,11 @@
 use serde_json::Value;
 use std::path::Path;
 
-/// Settings > Assistants: the Home seat's mode (`Mode`'s names; absent or unreadable = Ask).
+/// Settings > Permissions & Approvals: the Home seat's mode (`Mode`'s names; absent or unreadable = Ask).
 pub(crate) const MODE_KEY: &str = "home.chief_mode";
-/// Settings > Assistants: `true` starts the seat with no MCP server at all, so the claude.ai account connectors (mail,
-/// calendar) never load (probe 2026-11-28: `--strict-mcp-config` with an empty `--mcp-config` lists no `mcp__` tool).
-/// Absent, null or false = the connectors load as before.
+/// Settings > Permissions & Approvals: `true` starts the seat with no MCP server at all, so the claude.ai account
+/// connectors (mail, calendar) never load (probe 2026-11-28: `--strict-mcp-config` with an empty `--mcp-config` lists no
+/// `mcp__` tool). Absent, null or false = the connectors load as before.
 pub(crate) const CONNECTORS_OFF_KEY: &str = "home.connectors_off";
 /// A command card's tool and how the hook binds its line (`outbox::bound`).
 pub use crate::outbox::{COMMAND, bound};
@@ -86,8 +86,8 @@ const BUILTIN: &[&str] = &["Read", "Grep", "Glob", "Edit", "Write", "Bash"];
 /// Final review S6: `.git/**` (hooks run later) and `.mcp.json` (a server started at the next start) too.
 const DENY_HEAD: &str = "--disallowedTools=Write(.claude/**),Edit(.claude/**),Write(~/.claude/**),Edit(~/.claude/**),Write(.git/**),Edit(.git/**),Write(.mcp.json),Edit(.mcp.json)";
 
-/// The four modes of Settings > Assistants, stored by these names: never rename one. Fable check M3: no mode is Claude's
-/// Skip permissions (`--restricted` refuses it); Full access is the lock hook's `allow` answers.
+/// The four modes of Settings > Permissions & Approvals, stored by these names: never rename one. Fable check M3: no mode
+/// is Claude's Skip permissions (`--restricted` refuses it); Full access is the lock hook's `allow` answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Mode {
     Ask,
@@ -312,7 +312,7 @@ pub enum Decision {
     Spend,
 }
 pub const NO_CARD: &str = "Home seat: an outward action runs only after the owner's yes on its Outbox card, for exactly this content";
-const FULL: &str = "Home seat: Full access (Settings > Assistants)";
+const FULL: &str = "Home seat: Full access (Settings > Permissions & Approvals)";
 
 /// The `nunchiro` verbs that only ask the core (which judges them, `check_locked`). Fable review R1b: the others act in
 /// the CLI before the core sees them (`serve restart` starts a helper outside every session), so they ask.
@@ -557,7 +557,9 @@ pub const NO_MCP_FLAG: &str = "--no-mcp";
 /// Layer 2 of connectors off: with `no_mcp`, every MCP tool is refused, whatever server it came from; otherwise `decide`.
 pub fn decide_locked(tool: &str, input: &Value, mode: Mode, home: &Path, no_mcp: bool) -> Decision {
     if no_mcp && tool.starts_with("mcp__") {
-        return Decision::Deny("Home seat: account connectors are off (Settings > Assistants)");
+        return Decision::Deny(
+            "Home seat: account connectors are off (Settings > Permissions & Approvals)",
+        );
     }
     decide(tool, input, mode, home)
 }

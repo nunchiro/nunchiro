@@ -29,6 +29,10 @@ interface Props {
   paneFocus?: string | null;
   /** UXFIX (c): counts the times a session or settings is opened; a zone that stacks the terminal with a board then shows the terminal. */
   reveal?: number;
+  /** Zone ids hosted inside the chat column (default unpinned composer & waiting directly under it): omitted here outside edit mode. */
+  omit?: ReadonlySet<string>;
+  /** Widget kinds already rendered as first in the chat column, so duplicate zones keep unique ids. */
+  omittedKinds?: ReadonlySet<string>;
   render: (item: Item, ctx: WidgetCtx) => ReactNode;
   onSelect: (id: string) => void;
   onResize: (id: string, size: number) => void;
@@ -63,7 +67,7 @@ export function LayoutView(p: Props) {
     if (!mounted.current) return void (mounted.current = true);
     setTabs((t) => ({ ...t, ...Object.fromEntries(leaves(p.layout.root).flatMap((z) => (z.widgets.length > 1 && z.widgets.some((w) => kindOf(w) === 'terminal') ? [[z.id, { i: z.widgets.findIndex((w) => kindOf(w) === 'terminal'), n: z.widgets.length }]] : []))) }));
   }, [p.reveal]);
-  const seen = new Set<string>();
+  const seen = new Set<string>(p.omittedKinds);
   const zoomOut = zoomHidden(p.layout, p.zoom ?? null);
   const activeTab = (z: Leaf) => Math.min((tabs[z.id]?.n === z.widgets.length ? tabs[z.id].i : undefined) ?? z.active ?? 0, z.widgets.length - 1);
   const centre = find(p.layout.root, defaultZone(p.layout));
@@ -140,18 +144,26 @@ export function LayoutView(p: Props) {
   };
 
   const node = (n: Node, style: CSSProperties): ReactNode => {
-    if (isLeaf(n)) return leaf(n, style);
+    if (isLeaf(n)) return p.omit?.has(n.id) ? null : leaf(n, style);
+    const visible = p.omit?.size ? n.children.filter((c) => !p.omit!.has(c.id)) : n.children;
+    if (!visible.length) return null;
     const row = n.split === 'row';
-    const fill = n.children.map((c) => (c.id === live?.id || hide(c) ? false : c.size === undefined && !auto(c, n)));
+    const fill = visible.map((c) => (c.id === live?.id || hide(c) ? false : c.size === undefined && !auto(c, n)));
     // One shown child always takes the rest, or a larger window (or a folded panel, V1A-60) would leave a gap.
-    if (!fill.some(Boolean)) fill[n.children.findLastIndex((c) => !hide(c))] = true;
+    if (!fill.some(Boolean)) {
+      const lastShown = visible.findLastIndex((c) => !hide(c));
+      if (lastShown >= 0) fill[lastShown] = true;
+    }
     const kids: ReactNode[] = [];
-    n.children.forEach((c, i) => {
+    visible.forEach((c, i) => {
       const size = c.id === live?.id ? live.size : c.size;
       const min = minOf(c)[row ? 'w' : 'h'];
       const flex = zoomed || fill[i] ? '1 1 0' : size !== undefined ? `0 0 ${size}px` : '0 0 auto';
       kids.push(node(c, { flex, [row ? 'minWidth' : 'minHeight']: auto(c, n) ? 0 : min }));
-      if (i < n.children.length - 1 && !zoomed) kids.push(<Gutter key={`g${c.id}`} parent={n} i={i} live={setLive} commit={p.onResize} />);
+      if (i < visible.length - 1 && !zoomed) {
+        const origIdx = n.children.indexOf(c);
+        kids.push(<Gutter key={`g${c.id}`} parent={n} i={origIdx} live={setLive} commit={p.onResize} />);
+      }
     });
     return (
       <div key={n.id} className="lz-split" data-split={n.split} data-node-id={n.id} style={style} hidden={hide(n)}>

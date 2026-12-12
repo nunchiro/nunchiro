@@ -74,9 +74,8 @@ export const FIXED = PSEUDO;
 /** Composer and Answer strip live in the main area only (A14). Terminal is bar-placeable since AGENTVIEW (TERMW): its icon
  *  toggles the session's side pane. Preview is never on a bar (RIGHTBAR): it is the side pane's tab, or a main zone. */
 export const MAIN_ONLY = ['composer', 'waiting', 'preview'];
-/** Icons whose click opens no sidebar: Settings and Layout and the Terminal (the side pane). V2.5-38: the Board opens in
- *  its bar's sidebar when placed there (a drop); its icon click stays a centre tab otherwise (App, needs 103). */
-const noSidebar = (w: string) => PSEUDO.includes(w) || kindOf(w) === 'terminal' || w === HISTORY;
+/** Icons whose click opens no sidebar: Settings, Layout and History (History opens its own view over the right sidebar). */
+const noSidebar = (w: string) => w === 'settings' || w === 'layout' || w === HISTORY;
 /** Ticket 1073: History is a placed icon like a widget's (it moves, it can be removed) whose click opens its own view over
  *  the right sidebar (layout/useRails.tsx), so it is no registry widget: no sidebar of its own, no zone, no nest. */
 export const HISTORY = 'history';
@@ -278,7 +277,7 @@ export function cleanBars(v: unknown): Bars | null {
   const needed = placed >= 2 ? PSEUDO : PSEUDO.filter((f) => f !== 'browser');
   if (new Set(all).size !== all.length || !needed.every((f) => all.includes(f)) || all.some(onlyMain)) return null;
   const lists = { left, right };
-  const open = (v: unknown) => (v === 'preview' || v === 'terminal' || v === RETIRED ? null : (v as string | null));
+  const open = (v: unknown) => (v === 'preview' || v === RETIRED ? null : (v as string | null));
   for (const s of SIDES) if (open(a[s]) !== null && !(lists[s] as Slot[]).includes(a[s] as string)) return null;
   // A width out of range is dropped, never partly trusted; the bars stay. v25f F12: an older store's one shared width is both sides'.
   const sw = (typeof r.sidebarW === 'number' ? { left: r.sidebarW, right: r.sidebarW } : (r.sidebarW ?? {})) as Record<string, unknown>;

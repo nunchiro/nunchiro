@@ -6,7 +6,6 @@ import { expect, openWindow, test, type Core } from './fixtures';
 import { append, openChat, rec, test as chatTest } from './fixtures/chat/harness';
 import { bar, drag, stored } from './d5b';
 import { showPreview } from './agent-pane';
-import { room } from '../src/pane/composerRoom';
 
 const shot = (p: Page, name: string) => p.screenshot({ path: `../.scratch/shots/1093-${name}.png` });
 const agent = (core: Core, label: string) => core.agent(core.project('agents'), label, 'never-created').id;
@@ -87,18 +86,6 @@ test('lone_tab_refused: with one tab the drag says a split needs a second tab an
   await app.mouse.up();
   await expect(app.locator('[data-split-id]')).toHaveCount(0);
   await expect.poll(() => tabIds(app)).toEqual([b]);
-});
-
-test('composer_room_rule: a host whose edge falls inside the composer takes the rest on that side; a full-width one takes none', () => {
-  const c = { left: 500, right: 1200 };
-  expect(room(c, [])).toEqual({ left: 0, right: 0 });
-  expect(room(c, [{ left: 950, right: 1390 }])).toEqual({ left: 0, right: 250 });
-  expect(room(c, [{ left: 300, right: 700 }])).toEqual({ left: 200, right: 0 });
-  expect(room(c, [{ left: 300, right: 1390 }])).toEqual({ left: 0, right: 0 }); // a split below the chat
-  expect(room(c, [{ left: 1200, right: 1390 }])).toEqual({ left: 0, right: 0 }); // already clear
-  expect(room(c, [{ left: 950, right: 1390 }, { left: 850, right: 1390 }])).toEqual({ left: 0, right: 350 });
-  expect(room(c, [{ left: 905, right: 1183 }])).toEqual({ left: 0, right: 295 }); // a right pane ending inside the composer is not a left host
-  expect(room(c, [{ left: 300, right: 400 }])).toEqual({ left: 0, right: 0 }); // clear on the left
 });
 
 const card = (p: Page) => p.locator('.composer:not([data-pinned]) .cbox');

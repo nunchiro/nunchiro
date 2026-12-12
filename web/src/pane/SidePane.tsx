@@ -6,14 +6,12 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import type { CoreClient } from '../api';
 import { Preview } from '../artifacts/Preview';
 import type { T } from '../i18n';
-import { resizing } from '../layout/resizing';
 import { BrowserSpaces } from './browser/view/BrowserView';
 import { sessionName } from '../Sidebar';
 import { terminals } from '../Terminal';
 import { browserInSplit, ptyInSplit, useSplits } from '../split/store';
 import type { Session } from '../types';
-import { CHAT_MIN, FOCUS_FRESH_MS, PANE_MIN, PANE_SHARE, addShell, blocked, clearFocus, isOpen, removeShell, select, setWidth, openNow, shellsOf, show, tabKey, tabNow, tabOf, toggle as paneToggle, usePane, widthKey, type PaneTab } from './store';
-import { keepComposerClear } from './composerRoom';
+import { FOCUS_FRESH_MS, addShell, blocked, clearFocus, close as paneClose, isOpen, removeShell, select, openNow, shellsOf, show, tabKey, tabNow, tabOf, toggle as paneToggle, usePane, type PaneTab } from './store';
 import './pane.css';
 
 interface Props {
@@ -61,8 +59,6 @@ export function showShell(core: CoreClient, session: Session, all: Session[], no
     .finally(() => starting.delete(session.id));
 }
 
-/** The divider's own width beside the chat (5 px, less its two -2 px margins). */
-const DIV = 1;
 const same = (a: PaneTab, b: PaneTab) => tabKey(a) === tabKey(b);
 
 export function SidePane({ core, session, all, term, insert, t }: Props) {
@@ -79,7 +75,6 @@ export function SidePane({ core, session, all, term, insert, t }: Props) {
   const shown: PaneTab = typeof tab !== 'string' && !shells.some((s) => s.id === tab.shell) ? 'pty' : tab;
   const [pick, setPick] = useState<{ text: string; x: number; y: number } | null>(null);
   const body = useRef<HTMLDivElement>(null);
-  const [aside, setAside] = useState<HTMLElement | null>(null);
   // Ticket 997 (look v20): a maximised Browser shows the mockup's two rows over the page and nothing else; pane.css hides the session
   // header and the composer while this is set (the page then gets the room and the app fits it only when it must).
   const full = open && max && shown === 'browser' && !browserMoved;
@@ -88,8 +83,6 @@ export function SidePane({ core, session, all, term, insert, t }: Props) {
     document.documentElement.setAttribute('data-browser-full', '');
     return () => document.documentElement.removeAttribute('data-browser-full');
   }, [full]);
-  // Ticket 991 C12 (5), 1062: the composer card stays in the chat column beside this pane (composerRoom.ts, one rule for every host).
-  useEffect(() => (aside ? keepComposerClear(aside) : undefined), [aside]);
 
   // A request to focus the pane's terminal (prefix o, a blocked screen): retried while the terminal mounts.
   const want = st.focus?.id === session.id ? st.focus.n : 0;
@@ -120,22 +113,6 @@ export function SidePane({ core, session, all, term, insert, t }: Props) {
   const closeShell = (s: Session) => {
     removeShell(session.id, s.id);
     void core.request({ op: 'close', id: s.id }).catch(() => {});
-  };
-
-  const dividerDrag = (e: React.PointerEvent<HTMLDivElement>) => {
-    const el = e.currentTarget;
-    const view = el.parentElement!.getBoundingClientRect();
-    // From the press, not from the pointer's distance to the edge: a press a pixel off the divider's middle no longer
-    // makes the pane jump by that pixel (v25-fix-layout, pane_resize_drag).
-    const w0 = (el.nextElementSibling as HTMLElement).getBoundingClientRect().width;
-    const x0 = e.clientX;
-    resizing(el, e.pointerId, (ev) => setWidth(shown, Math.min(view.width - CHAT_MIN - DIV, Math.max(PANE_MIN, w0 + x0 - ev.clientX))));
-  };
-  const dividerKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    const w = (e.currentTarget.nextElementSibling as HTMLElement).getBoundingClientRect().width;
-    const view = e.currentTarget.parentElement!.getBoundingClientRect().width;
-    const dx = e.key === 'ArrowLeft' ? 24 : e.key === 'ArrowRight' ? -24 : 0;
-    if (dx) (e.preventDefault(), setWidth(shown, Math.min(view - CHAT_MIN - DIV, Math.max(PANE_MIN, w + dx))));
   };
 
   // A drag that ends in a pane terminal with text selected offers "Insert in composer" beside the selection.
@@ -181,16 +158,13 @@ export function SidePane({ core, session, all, term, insert, t }: Props) {
   const grid = st.grid[session.id] ?? { dir: 'h', a: '', b: '' };
   const gridded = !!st.grid[session.id] && terms.includes(grid.a) && terms.includes(grid.b) && (shownTerm === grid.a || shownTerm === grid.b);
   const needs = blocked(session);
-  const width: number | undefined = st.width[widthKey(shown)];
   const label = sessionName(session);
   return (
-    <>
-      <div className="pdiv" data-pane-divider role="separator" aria-orientation="vertical" aria-label={t('sidePane.resize')} aria-valuenow={width} aria-valuemin={PANE_MIN} tabIndex={0} title={t('sidePane.resizeTip')} onPointerDown={dividerDrag} onKeyDown={dividerKey} onDoubleClick={() => setWidth(shown, null)} />
-      <aside ref={setAside} className={`spane${needs ? ' tui light-you light-edge' : ''}`} data-side-pane data-max={max ? '' : undefined} aria-label={t('sidePane.region')} style={max ? undefined : { width: width ?? `${PANE_SHARE * 100}%` }}>
+    <div className={`spane${needs ? ' tui light-you light-edge' : ''}`} data-side-pane data-max={max ? '' : undefined} role="region" aria-label={t('sidePane.region')}>
         {/* v25-shell-chrome (ticket 284 item 4): no top strip of "+ Shell", Browser, Preview, a key hint, maximise and close. A new shell and the
             splits are palette commands (pane.shell.new, split.*); Browser and Preview open from their icons, Terminal shows the pane's shell.
             Only when shells or a PTY shown in a split exist, a slim row keeps them reachable. */}
-        {(shells.length > 0 || moved) && (
+        {(shells.length > 0 || moved) && shown !== 'browser' && shown !== 'preview' && (
           <div className="tdh">
             <div role="tablist" aria-label={t('sidePane.terminals')} className="ptabs" onKeyDown={tabKeys}>
               {moved ? tabButton('pty', <>{agentName(session.kind, session.acp_agent)} · {label} <i>PTY</i> · {t('sidePane.inSplit')}</>, undefined, () => terminals.get(session.id)?.focus()) : tabButton('pty', <>{agentName(session.kind, session.acp_agent)} · {label} <i>PTY</i></>)}
@@ -227,7 +201,7 @@ export function SidePane({ core, session, all, term, insert, t }: Props) {
               <Preview
                 session={session.id}
                 label={label}
-                onClose={() => (paneToggle(session.id), setTimeout(() => document.querySelector<HTMLTextAreaElement>('.composer textarea:not(.hoff-edit)')?.focus()))}
+                onClose={() => (paneClose(session.id), setTimeout(() => document.querySelector<HTMLTextAreaElement>('.composer textarea:not(.hoff-edit)')?.focus()))}
               />
             </div>
           )}
@@ -247,7 +221,6 @@ export function SidePane({ core, session, all, term, insert, t }: Props) {
             </button>
           )}
         </div>
-      </aside>
-    </>
+    </div>
   );
 }

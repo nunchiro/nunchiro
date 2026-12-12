@@ -1,10 +1,11 @@
 // SPLITS: the session view with its splits around it (frame-ko-e `.tsplit` / `#tmp`): left splits, then a column of the
 // splits above, the view itself and the splits below, then right splits. A split's header has its icon, name, the
 // Temporary chip, 📌 (widgets only) and ✕, each icon-only with a label and tooltip (NODUP).
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { CoreClient } from '../api';
 import type { T } from '../i18n';
 import { SideChat } from '../chat/SideChat';
+import { baseName } from '../files/open';
 import { WIDGET_LABEL } from '../layout/bars';
 import { Icon } from '../layout/icons';
 import { resizing } from '../layout/resizing';
@@ -12,9 +13,10 @@ import { kindOf } from '../layout/model';
 import { sessionName } from '../Sidebar';
 import type { Session } from '../types';
 import { Chooser, type Choice } from './Chooser';
-import { BROWSER, CHOOSER, PTY, SIDE_START, RATIO, ratioOf, sessionOf, setRatio, useRatios, useSplits, type Split } from './store';
-import { keepComposerClear } from '../pane/composerRoom';
+import { BROWSER, CHOOSER, PTY, SIDE_START, RATIO, closeCenterPreview, ratioOf, selectCenterPreview, sessionOf, setRatio, useCenterPreviews, useRatios, useSplits, type CenterPreview, type Split } from './store';
 import './split.css';
+
+const PREVIEW_SPLIT_ID = 'center-preview';
 
 interface Props {
   t: T;
@@ -27,6 +29,8 @@ interface Props {
   chat: (s: Session) => ReactNode;
   /** The window's composer bound to a split's agent session (its own send path, unchanged). */
   composer: (s: Session) => ReactNode;
+  /** Reusable center Preview tab opened from Files (max 3 columns). */
+  fileView: (file: { root: string; path: string }, visible: boolean, jump?: { line: number; at: number }) => ReactNode;
   core: CoreClient;
   onPick: (split: Split, c: Choice) => void;
   onPin: (split: Split) => void;
@@ -77,26 +81,67 @@ function Gutter({ split, t }: { split: Split; t: T }) {
 
 export function SplitHost(p: Props) {
   const all = useSplits();
+  const previews = useCenterPreviews();
   useRatios();
   const [maxId, setMaxId] = useState<string | null>(null);
   const mine = p.session ? (all[p.session.id] ?? []) : [];
+  const preview: CenterPreview | null = p.session ? (previews[p.session.id] ?? null) : null;
+  // When a horizontal split is already open, attach the reusable file Preview as a tab beside it instead of adding a 4th column.
+  const hostSplit = preview ? (mine.find((s) => s.side === 'right') ?? mine.find((s) => s.side === 'left') ?? null) : null;
+  const standalonePreview = preview && !hostSplit ? ({ id: PREVIEW_SPLIT_ID, side: 'right' as const, what: 'preview' } satisfies Split) : null;
   // A closed split, or another session's, is not maximised any more (the id is never reused).
-  const maxed = mine.find((s) => s.id === maxId) ?? null;
-  // Ticket 1093 (review): the window's composer ends at the chat column beside a split of any content (a session, a Preview,
-  // a file), by the rule every Preview host uses (pane/composerRoom.ts).
-  const box = useRef<HTMLDivElement>(null);
-  const beside = mine.map((s) => `${s.id}:${s.side}`).join();
-  useEffect(() => {
-    const els = [...(box.current?.querySelectorAll(':scope > .split[data-side="left"], :scope > .split[data-side="right"]') ?? [])];
-    const offs = els.map(keepComposerClear);
-    return () => offs.forEach((off) => off());
-  }, [beside, maxed?.id]);
+  const maxed = mine.find((s) => s.id === maxId) ?? (standalonePreview && maxId === PREVIEW_SPLIT_ID ? standalonePreview : null);
   const on = (side: Split['side']) =>
     mine
       .filter((s) => s.side === side)
-      .flatMap((s) => (s.side === 'left' || s.side === 'up' ? [pane(s), <Gutter key={`g${s.id}`} split={s} t={p.t} />] : [<Gutter key={`g${s.id}`} split={s} t={p.t} />, pane(s)]));
+      .flatMap((s) => (s.side === 'left' || s.side === 'up' ? [pane(s, hostSplit?.id === s.id ? preview : null), <Gutter key={`g${s.id}`} split={s} t={p.t} />] : [<Gutter key={`g${s.id}`} split={s} t={p.t} />, pane(s, hostSplit?.id === s.id ? preview : null)]));
 
-  function pane(s: Split) {
+  function previewPane(sp: Split, pv: CenterPreview) {
+    const fileLabel = baseName(pv.path);
+    const jump = pv.line ? { line: pv.line, at: pv.at } : undefined;
+    return (
+      <section
+        key={sp.id}
+        className="split"
+        data-split-id={sp.id}
+        data-center-preview=""
+        data-side={sp.side}
+        data-maxed={maxed?.id === sp.id ? '' : undefined}
+        style={maxed ? undefined : { flex: `0 0 ${ratioOf(sp.id)}%` }}
+        tabIndex={-1}
+        aria-label={p.t('rest.st.splitLabel', { name: fileLabel })}
+        onKeyDown={(e) => e.key === 'Escape' && maxed?.id === sp.id && !e.defaultPrevented && (setMaxId(null), e.stopPropagation())}
+      >
+        <div className="sph sph-tabs" onDoubleClick={(e) => !(e.target as HTMLElement).closest('button') && setMaxId(maxed?.id === sp.id ? null : sp.id)}>
+          <div className="sp-tablist" role="tablist" aria-label={p.t('rest.widgets.preview.title')}>
+            <span className="sp-tabw">
+              <button type="button" className="sp-tab" role="tab" aria-selected="true" data-preview-tab="">
+                <Icon kind="files" size={14} />
+                <span className="sp-tl" data-tip-clip="" data-tip={pv.path}>{fileLabel}</span>
+              </button>
+              <button
+                type="button"
+                className="lx sp-tabx"
+                data-close-preview-tab=""
+                aria-label={p.t('rest.widgets.preview.closeAria')}
+                data-tip={p.t('rest.widgets.preview.closeAria')}
+                onClick={() => p.session && closeCenterPreview(p.session.id)}
+              >
+                ✕
+              </button>
+            </span>
+          </div>
+          <span className="sp" />
+          <button type="button" className="lx" aria-label={p.t(maxed?.id === sp.id ? 'rest.st.restore' : 'rest.st.maximise')} aria-pressed={maxed?.id === sp.id} data-tip={p.t(maxed?.id === sp.id ? 'rest.st.restore' : 'rest.st.maximise')} onClick={() => setMaxId(maxed?.id === sp.id ? null : sp.id)}>
+            {maxed?.id === sp.id ? '❐' : '⛶'}
+          </button>
+        </div>
+        <div className="spb">{p.fileView({ root: pv.root, path: pv.path }, true, jump)}</div>
+      </section>
+    );
+  }
+
+  function pane(s: Split, attached: CenterPreview | null) {
     const sid = sessionOf(s.what);
     const started = sid ? p.all.find((x) => x.id === sid) : undefined;
     const kind = kindOf(s.what);
@@ -136,6 +181,9 @@ export function SplitHost(p: Props) {
       ) : (
         p.widget(s.what)
       );
+    const pvActive = !!attached?.active;
+    const pvFile = attached ? baseName(attached.path) : '';
+    const canPin = !sid && s.what !== CHOOSER && s.what !== SIDE_START && !browser && !pty && !pvActive;
     return (
       <section
         key={s.id}
@@ -148,31 +196,80 @@ export function SplitHost(p: Props) {
         aria-label={p.t('rest.st.splitLabel', { name })}
         onKeyDown={(e) => e.key === 'Escape' && maxed?.id === s.id && !e.defaultPrevented && (setMaxId(null), e.stopPropagation())}
       >
-        <div className="sph" onDoubleClick={(e) => !(e.target as HTMLElement).closest('button') && setMaxId(maxed?.id === s.id ? null : s.id)}>
-          <Icon kind={icon} size={14} />
-          <b data-tip-clip="" data-tip={name}>{name}</b>
-          <span className="chipt" data-tip={p.t('rest.st.temporaryTip')}>{p.t('rest.st.temporary')}</span>
+        <div className={`sph${attached ? ' sph-tabs' : ''}`} onDoubleClick={(e) => !(e.target as HTMLElement).closest('button') && setMaxId(maxed?.id === s.id ? null : s.id)}>
+          {attached ? (
+            <div className="sp-tablist" role="tablist" aria-label={p.t('rest.st.splitLabel', { name })}>
+              <button
+                type="button"
+                className="sp-tab"
+                role="tab"
+                aria-selected={!pvActive}
+                onClick={() => p.session && selectCenterPreview(p.session.id, false)}
+              >
+                <Icon kind={icon} size={14} />
+                <span className="sp-tl" data-tip-clip="" data-tip={name}>{name}</span>
+              </button>
+              <span className="sp-tabw">
+                <button
+                  type="button"
+                  className="sp-tab"
+                  role="tab"
+                  aria-selected={pvActive}
+                  data-preview-tab=""
+                  onClick={() => p.session && selectCenterPreview(p.session.id, true)}
+                >
+                  <Icon kind="files" size={14} />
+                  <span className="sp-tl" data-tip-clip="" data-tip={attached.path}>{pvFile}</span>
+                </button>
+                <button
+                  type="button"
+                  className="lx sp-tabx"
+                  data-close-preview-tab=""
+                  aria-label={p.t('rest.widgets.preview.closeAria')}
+                  data-tip={p.t('rest.widgets.preview.closeAria')}
+                  onClick={() => p.session && closeCenterPreview(p.session.id)}
+                >
+                  ✕
+                </button>
+              </span>
+            </div>
+          ) : (
+            <>
+              <Icon kind={icon} size={14} />
+              <b data-tip-clip="" data-tip={name}>{name}</b>
+              <span className="chipt" data-tip={p.t('rest.st.temporaryTip')}>{p.t('rest.st.temporary')}</span>
+            </>
+          )}
           <span className="sp" />
           {/* Pseudo splits (browser, agent PTY, terminal) and sessions are not layout widget kinds: nothing to pin. */}
-          {!sid && s.what !== CHOOSER && s.what !== SIDE_START && !browser && !pty && (
-            <button className="lx" aria-label={p.t('rest.st.keep')} data-tip={p.t('rest.st.keepTip')} onClick={() => p.onPin(s)}>
+          {canPin && (
+            <button type="button" className="lx" aria-label={p.t('rest.st.keep')} data-tip={p.t('rest.st.keepTip')} onClick={() => p.onPin(s)}>
               📌
             </button>
           )}
-          <button className="lx" aria-label={p.t(maxed?.id === s.id ? 'rest.st.restore' : 'rest.st.maximise')} aria-pressed={maxed?.id === s.id} data-tip={p.t(maxed?.id === s.id ? 'rest.st.restore' : 'rest.st.maximise')} onClick={() => setMaxId(maxed?.id === s.id ? null : s.id)}>
+          <button type="button" className="lx" aria-label={p.t(maxed?.id === s.id ? 'rest.st.restore' : 'rest.st.maximise')} aria-pressed={maxed?.id === s.id} data-tip={p.t(maxed?.id === s.id ? 'rest.st.restore' : 'rest.st.maximise')} onClick={() => setMaxId(maxed?.id === s.id ? null : s.id)}>
             {maxed?.id === s.id ? '❐' : '⛶'}
           </button>
-          <button className="lx" aria-label={p.t('rest.st.closeSplit')} data-tip={p.t('rest.st.closeSplit')} onClick={() => p.onClose(s)}>
+          <button type="button" className="lx" aria-label={p.t('rest.st.closeSplit')} data-tip={p.t('rest.st.closeSplit')} onClick={() => p.onClose(s)}>
             ✕
           </button>
         </div>
-        <div className="spb">{body}</div>
+        <div className="spb">
+          {attached ? (
+            <>
+              <div className="sp-panel" hidden={pvActive}>{body}</div>
+              {p.fileView({ root: attached.root, path: attached.path }, pvActive, attached.line ? { line: attached.line, at: attached.at } : undefined)}
+            </>
+          ) : (
+            body
+          )}
+        </div>
       </section>
     );
   }
 
   return (
-    <div className="shost" ref={box} data-split-host data-session={p.session?.id} data-maxed={maxed ? maxed.side : undefined}>
+    <div className="shost" data-split-host data-session={p.session?.id} data-maxed={maxed ? maxed.side : undefined}>
       {on('left')}
       <div className="scol">
         {on('up')}
@@ -180,6 +277,12 @@ export function SplitHost(p: Props) {
         {on('down')}
       </div>
       {on('right')}
+      {standalonePreview && preview && (
+        <>
+          <Gutter key={`g${PREVIEW_SPLIT_ID}`} split={standalonePreview} t={p.t} />
+          {previewPane(standalonePreview, preview)}
+        </>
+      )}
     </div>
   );
 }

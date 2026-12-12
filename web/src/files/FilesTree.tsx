@@ -36,6 +36,8 @@ interface Props {
   selected: FileRef | null;
   /** v1a-65: the dock's side button, in the header. */
   action?: ReactNode;
+  /** Optional handler overriding the default file-tab open event (e.g. reusable center Preview tab). */
+  onOpenFile?: (root: string, path: string) => void;
 }
 type Shown = { id: string; cwd: string; label: string; machine?: string } | null;
 
@@ -43,7 +45,7 @@ const join = (dir: string, name: string) => (dir ? `${dir}/${name}` : name);
 const parentOf = (p: string) => p.slice(0, Math.max(0, p.lastIndexOf('/')));
 const rowPx = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--row')) || 22;
 
-export function FilesTree({ core, connected, session: focused, expanded: allExpanded, onExpanded, selected, action }: Props) {
+export function FilesTree({ core, connected, session: focused, expanded: allExpanded, onExpanded, selected, action, onOpenFile }: Props) {
   const inside = useRef({ pointer: false, focus: false });
   // The session whose tree is shown: it follows the focused one only while the pointer and focus are outside.
   const [held, setHeld] = useState<Shown>(focused);
@@ -146,7 +148,7 @@ export function FilesTree({ core, connected, session: focused, expanded: allExpa
       void load([path]);
     }
   };
-  const activate = (r: Row) => (r.entry.kind === 'dir' ? toggle(r.path) : root && openFileAt(root, r.path));
+  const activate = (r: Row) => (r.entry.kind === 'dir' ? toggle(r.path) : root && (onOpenFile ? onOpenFile(root, r.path) : openFileAt(root, r.path)));
   const focusRow = (i: number) => {
     setActive(i);
     v.scrollToIndex(i);

@@ -90,6 +90,32 @@ export function defaultZone(l: Layout): string {
   return (all.find((z) => z.widgets.some((w) => kindOf(w) === 'terminal')) ?? all[0]).id;
 }
 
+/** Finds the default unpinned composer leaf (and an unpinned waiting leaf stored directly under it) that render inside
+ *  the chat column of `.sview` instead of as full-width rows in LayoutView. A composer moved, pinned, stacked or resized
+ *  keeps its zone; the stored layout model is unchanged. */
+export function hostedInChat(l: Layout): { composer: string | null; waiting: string | null } {
+  const term = find(l.root, defaultZone(l));
+  if (!term || !isLeaf(term) || !term.widgets.some((w) => w === 'terminal')) return { composer: null, waiting: null };
+  let cur: Node = term;
+  let parent = parentOf(l.root, cur.id);
+  while (parent && parent.split === 'row') {
+    cur = parent;
+    parent = parentOf(l.root, cur.id);
+  }
+  if (!parent || parent.split !== 'column') return { composer: null, waiting: null };
+  const idx = parent.children.findIndex((c) => c.id === cur.id);
+  const next = parent.children[idx + 1];
+  if (!next || !isLeaf(next) || next.size !== undefined || next.widgets.length !== 1 || next.widgets[0] !== 'composer') {
+    return { composer: null, waiting: null };
+  }
+  const after = parent.children[idx + 2];
+  const waiting =
+    after && isLeaf(after) && after.size === undefined && after.widgets.length === 1 && after.widgets[0] === 'waiting'
+      ? after.id
+      : null;
+  return { composer: next.id, waiting };
+}
+
 /** V1A-60: terminal columns the main zone keeps; below it, side panels fold to their icon bar (view state only). */
 export const MAIN_MIN_COLS = 80;
 /** V1A-60: the side panels beside `zone` across the window: fixed-width siblings in the row splits on its path,

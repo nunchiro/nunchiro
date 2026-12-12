@@ -5,7 +5,6 @@ import { CoreClient, type Boot } from '../api';
 import { SideChat, sideChatShown } from '../chat/SideChat';
 import { ChatPanes, hasTranscript } from '../chat/ChatView';
 import { TeamOpen } from '../chat/Rows';
-import { SidePane } from '../pane/SidePane';
 import { SplitHost } from '../split/SplitHost';
 import { add as addSplit, ptyInSplit, remove as removeSplit, replace as replaceSplit, sessionOf, splitsOf } from '../split/store';
 import { Preview, tabHit, type TabHit } from '../split/Overlay';
@@ -157,7 +156,9 @@ type Props = { pin?: string } & Pick<ReturnType<typeof useTabs>, 'renaming' | 's
     bindings: ReturnType<typeof merge>;
     run: (id: string) => void;
     termTheme: ReturnType<typeof useTheme>;
-    paneSession: Session | null;
+    paneTerm: (id: string, on: boolean, peek?: boolean) => ReactNode;
+    chatComposer?: ReactNode;
+    chatStrip?: ReactNode;
     composer: RefObject<HTMLTextAreaElement | null>;
     pinned: (pin: string) => Session | null;
   };
@@ -171,7 +172,7 @@ const openerHolds = (el: Element | null) =>
 
 /** The terminal widget: the session tab strip, the session head and the session's panes (chat, terminal,
  *  file and imported tabs, splits, side pane); with a pin, that one session's terminal. */
-export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, byId, sessions, deciding, active, setActive, renaming, setRenaming, focusTab, closeTab, dragTab, moveTab, rename, moved, jumps, current, core, placeText, openSideChat, headStat, bars, notify, sideChats, connected, setTabs, open, windowCtx, boot, composerView, pickSplit, pinSplit, closeSplit, splitState, settings, bindings, run, termTheme, paneSession, composer, pinned }: Props) {
+export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, byId, sessions, deciding, active, setActive, renaming, setRenaming, focusTab, closeTab, dragTab, moveTab, rename, moved, jumps, current, core, placeText, openSideChat, headStat, bars, notify, sideChats, connected, setTabs, open, windowCtx, boot, composerView, pickSplit, pinSplit, closeSplit, splitState, settings, bindings, run, termTheme, paneTerm, chatComposer, chatStrip, composer, pinned }: Props) {
   // Ticket 571: the shown project's Room tab. The room is polled while the project is shown, so the tab's badge counts what
   // came for the person since the Room was last open.
   // Ticket 990: a lead's seat and the sessions of its team; with no lead teammate nothing below draws.
@@ -408,11 +409,6 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
     window.addEventListener(COMPOSE, on);
     return () => window.removeEventListener(COMPOSE, on);
   }, [composer, run]);
-  const paneTerm = (id: string, on: boolean, peek = false) => {
-    const t = byId.get(id);
-    if (!t) return null; // a session that left the snapshot between two renders
-    return <TerminalView key={id} core={core} id={id} active={on} fontSize={settings.termFontSize} fontFamily={settings.termFont} theme={termTheme} connected={connected} name={sessionName(t)} kind={t.kind} copyOnSelect={settings.copyOnSelect} osc52={settings.osc52} peek={peek} atBox={!!t.at_box} remote={!!t.machine} />;
-  };
   // needs 171: arrows move to the neighbour and activate it (wrap), Home/End the first/last. Ticket 571: the project's Room tab is
   // the last stop of the walk.
   const walk = [...(notesTab ? [NOTES_TAB] : []), ...strip, ...(browserTab ? [BROWSER_TAB] : []), ...(schedTab ? [SCHED_TAB] : []), ...(histTab ? [HIST_TAB] : []), ...(digestTab ? [DIGEST_TAB] : []), ...(pageTab ? [PAGE_TAB] : []), ...(roomTab ? [roomTabId(project!)] : [])];
@@ -780,6 +776,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
           <div className="side-chat-body"><ChatPanes boot={boot} sessions={[s]} active={s.id} all={sessions} t={t} /></div>
         </div>}
         composer={(s) => composerView(false, s.id)}
+        fileView={(f, visible, jump) => <FileView key={`${f.root}:${f.path}`} core={core} file={f} cwd={byId.get(f.root)?.cwd} machine={byId.get(f.root)?.machine} visible={visible} jump={jump} />}
         core={core}
         onPick={pickSplit}
         onPin={pinSplit}
@@ -830,7 +827,8 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
           return <FileView key={id} core={core} file={f} cwd={byId.get(f.root)?.cwd} machine={byId.get(f.root)?.machine} visible={active === id} jump={jumps[id]} />;
         })}
       </div>
-      {paneSession && <SidePane core={core} session={paneSession} all={sessions} term={paneTerm} insert={insertQuote(composer)} t={t} />}
+      {chatComposer}
+      {chatStrip}
       </div>
       </SplitHost>
       <FreshToast t={t} />

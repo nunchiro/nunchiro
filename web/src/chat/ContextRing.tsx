@@ -4,9 +4,50 @@ import type { CoreClient, SessionContext } from '../api';
 import { status, type Session } from '../types';
 import type { T } from '../i18n';
 
-type Entry = { at: number; value: SessionContext | null; pending?: Promise<SessionContext> };
+type Entry = { at: number; value: SessionContext | null; live?: boolean; pending?: Promise<SessionContext> };
+const REFRESH_MS = 30_000;
+const TICK_MIN_MS = REFRESH_MS - 1_000;
 const caches = new WeakMap<CoreClient, Map<string, Entry>>();
 const rounded = (n: number) => n >= 1_000_000 ? `${Math.round(n / 100_000) / 10}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
+
+export function contextFillPercent(value: Extract<SessionContext, { type: 'session_context' }>): number {
+  if (typeof value.used_percentage === 'number' && Number.isFinite(value.used_percentage)) {
+    return Math.min(Math.max(value.used_percentage, 0), 100);
+  }
+  return (Math.min(value.used, value.window) / value.window) * 100;
+}
+
+function readContext(core: CoreClient, id: string, mode: 'view' | 'ended' | 'tick', deliver: (value: SessionContext | null) => void) {
+  let cache = caches.get(core);
+  if (!cache) { cache = new Map(); caches.set(core, cache); }
+  let entry = cache.get(id);
+  deliver(entry?.value ?? null);
+  // B15 (ticket 991): a value still unknown is read again at a turn end inside the 30 s bound: a new session's first turn
+  // writes the transcript that names its model, and a quick first turn left the model chip without it.
+  // A turn end after a mid-turn tick also reads once so the resting ring shows the final post-turn fill.
+  const staleMs = mode === 'tick' ? TICK_MIN_MS : REFRESH_MS;
+  const ended = mode === 'ended';
+  if (!entry || (!entry.pending && (Date.now() - entry.at >= staleMs || (ended && (entry.live || (entry.value ?? { type: 'unknown' }).type === 'unknown'))))) {
+    // Keep every recent session's timestamp so switching many tabs cannot bypass the 30-second bound.
+    for (const [key, old] of cache) if (key !== id && !old.pending && Date.now() - old.at >= REFRESH_MS) cache.delete(key);
+    entry = { at: Date.now(), value: entry?.value ?? null, live: mode === 'tick' };
+    cache.set(id, entry);
+    const saved = entry;
+    saved.pending = core.sessionContext(id).catch(() => ({ type: 'unknown' as const })).then((value) => {
+      saved.value = value;
+      saved.pending = undefined;
+      // Codex look w16: newest last, at most 500 sessions kept (a long day of opened chats must not grow it forever).
+      // v11-A-S3-5: a read that cannot tell (a core restarting, a dropped socket) keeps what the agent last reported.
+      const known = value.type !== 'unknown' ? value : reported.get(id);
+      reported.delete(id);
+      if (known) reported.set(id, known);
+      if (reported.size > 500) reported.delete(reported.keys().next().value!);
+      heard.forEach((f) => f());
+      return value;
+    });
+  }
+  entry.pending?.then(deliver);
+}
 
 // Ticket 994: the model a session's agent reported, for a level chip whose slot leaves the model to the agent
 // ("Default · Opus 5.5"), and the effort it ran at (look v9 S2-6: "effort high", "Opus · high", not "effort default").
@@ -38,6 +79,7 @@ export function useSessionContext(core: CoreClient, session: Session | null, act
   const local = !!session && !session.machine && (session.kind === 'claude' || session.kind === 'codex');
   const eligible = local && active && connected && visible;
   const activity = session ? status(session) : null;
+  const working = activity === 'working';
   useEffect(() => {
     const change = () => setVisible(document.visibilityState === 'visible');
     document.addEventListener('visibilitychange', change);
@@ -49,45 +91,28 @@ export function useSessionContext(core: CoreClient, session: Session | null, act
   }, [core, id]);
   useEffect(() => {
     const previous = before.current;
-    const working = activity === 'working';
     before.current = { id, eligible, working };
     if (!id || !eligible) return;
     if (previous?.id === id && previous.eligible && !(previous.working && (activity === 'idle' || activity === 'waiting'))) return;
-    let cache = caches.get(core);
-    if (!cache) { cache = new Map(); caches.set(core, cache); }
-    let entry = cache.get(id);
-    setResult({ id, value: entry?.value ?? null });
-    // B15 (ticket 991): a value still unknown is read again at a turn end inside the 30 s bound: a new session's first turn
-    // writes the transcript that names its model, and a quick first turn left the model chip without it.
-    const ended = previous?.id === id && previous.working && !working;
-    if (!entry || (!entry.pending && (Date.now() - entry.at >= 30_000 || (ended && (entry.value ?? { type: 'unknown' }).type === 'unknown')))) {
-      // Keep every recent session's timestamp so switching many tabs cannot bypass the 30-second bound.
-      for (const [key, old] of cache) if (key !== id && !old.pending && Date.now() - old.at >= 30_000) cache.delete(key);
-      entry = { at: Date.now(), value: entry?.value ?? null };
-      cache.set(id, entry);
-      const saved = entry;
-      saved.pending = core.sessionContext(id).catch(() => ({ type: 'unknown' as const })).then((value) => {
-        saved.value = value;
-        saved.pending = undefined;
-        // Codex look w16: newest last, at most 500 sessions kept (a long day of opened chats must not grow it forever).
-        // v11-A-S3-5: a read that cannot tell (a core restarting, a dropped socket) keeps what the agent last reported.
-        const known = value.type !== 'unknown' ? value : reported.get(id);
-        reported.delete(id);
-        if (known) reported.set(id, known);
-        if (reported.size > 500) reported.delete(reported.keys().next().value!);
-        heard.forEach((f) => f());
-        return value;
-      });
-    }
-    entry.pending?.then((value) => {
+    const mode = previous?.id === id && previous.working && !working ? 'ended' : 'view';
+    readContext(core, id, mode, (value) => {
       if (current.current?.core === core && current.current.id === id) setResult({ id, value });
     });
-  }, [core, id, eligible, activity]);
+  }, [core, id, eligible, activity, working]);
+  useEffect(() => {
+    if (!id || !eligible || !working) return;
+    const timer = window.setInterval(() => {
+      readContext(core, id, 'tick', (value) => {
+        if (current.current?.core === core && current.current.id === id) setResult({ id, value });
+      });
+    }, REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [core, id, eligible, working]);
   return local && active && result && result.id === id ? result.value : null;
 }
 
 export function ContextRing({ value, t }: { value: SessionContext | null; t: T }) {
   if (value?.type !== 'session_context' || value.window <= 0 || value.used < 0 || value.used > value.window) return null;
   const label = t('chat.context', { used: rounded(value.used), window: rounded(value.window) });
-  return <span className="context-ring" role="img" title={label} aria-label={label} style={{ '--context-fill': `${value.used / value.window * 100}%` } as CSSProperties} />;
+  return <span className="context-ring" role="img" title={label} aria-label={label} style={{ '--context-fill': `${contextFillPercent(value)}%` } as CSSProperties} />;
 }

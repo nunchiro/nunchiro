@@ -6,7 +6,7 @@
 // writes to its transcript and sends it with the context read.
 import { useState } from 'react';
 import type { ContextBreakdown, CoreClient } from '../api';
-import { forgetContext, useSessionContext } from '../chat/ContextRing';
+import { contextFillPercent, forgetContext, useSessionContext } from '../chat/ContextRing';
 import { lineError } from '../errors';
 import type { T } from '../i18n';
 import { status, type Session } from '../types';
@@ -31,7 +31,7 @@ export function ContextWidget({ core, session, t }: { core: CoreClient; session:
             ? t('shell.context.noTurn')
             : null;
   const known = value?.type === 'session_context' && value.window > 0 ? value : null;
-  const pct = known ? Math.round((Math.min(known.used, known.window) / known.window) * 100) : 0;
+  const pct = known ? Math.round(contextFillPercent(known)) : 0;
   const [fresh, setFresh] = useState<{ id: string; value: ContextBreakdown } | null>(null);
   const [asked, setAsked] = useState<{ id: string; error?: unknown } | null>(null);
   const mine = fresh && fresh.id === session?.id ? fresh.value : undefined;

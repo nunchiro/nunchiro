@@ -27,7 +27,7 @@ import {
 import type { AcpRow, CoreClient } from '../../api';
 import { ErrorLine } from '../../errors';
 import { Ln, PINNED_ACP, type T } from './providers';
-import type { AgentPermissions } from './sections';
+import { supportsAcceptEdits, type AgentPermissions } from './sections';
 
 const CUSTOM = '__custom';
 const DEFAULT_PERMISSION: AgentChoice = 'full-access';
@@ -273,9 +273,11 @@ export function NewSessionsCard({
 
   // Permissions logic: only writes a single CLI agent when one is explicitly chosen as Default agent;
   // when "Last used", ACP, or Plain shell is chosen, shows a read-only per-agent summary (per-agent selects live in each agent's detail pane).
-  const codexOnly = cli === 'codex';
-  const bypassBlocked = cli === 'claude' && !!perms?.claude_bypass_disabled;
-  const permValue = cli && perms ? (codexOnly && perms.codex === 'accept-edits' ? 'ask' : perms[cli]) : '';
+  const canAcceptEdits = cli ? supportsAcceptEdits(perms, cli) : true;
+  const fullLocked = perms?.allow_full_access === false;
+  const claudeBlocked = cli === 'claude' && !!perms?.claude_bypass_disabled;
+  const bypassBlocked = fullLocked || claudeBlocked;
+  const permValue = cli && perms ? (!canAcceptEdits && perms[cli] === 'accept-edits' ? 'ask' : perms[cli]) : '';
   const writePerm = (choice: string) => {
     if (!cli) return;
     setPermError('');
@@ -457,10 +459,10 @@ export function NewSessionsCard({
               >
                 <option value="own">{t('agents.new.permOwn')}</option>
                 <option value="ask">{t('agents.new.permAsk')}</option>
-                {!codexOnly && <option value="accept-edits">{t('agents.new.permEdits')}</option>}
+                {canAcceptEdits && <option value="accept-edits">{t('agents.new.permEdits')}</option>}
                 <option value="auto">{t('mode.auto')}</option>
                 <option value="full-access" disabled={bypassBlocked}>
-                  {t(codexOnly ? 'agents.new.permYolo' : 'mode.bypass permissions')}
+                  {t('agents.new.permYolo')}
                 </option>
               </Select>
             ) : null

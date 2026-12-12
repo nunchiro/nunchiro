@@ -14,6 +14,7 @@ declare module '../index' {
     'err.c.agentBusy': true;
     'err.c.notReady': true;
     'err.c.bypassOff': true;
+    'err.c.fullAccessLocked': true;
     'err.c.capsCeiling': true;
     'err.c.modelUnknown': true;
     'err.c.undoLate': true;
@@ -63,7 +64,8 @@ export const en = {
   'err.c.modelBusy': "A change to this session is already running. Wait a moment, then try again.",
   'err.c.agentBusy': "The agent is busy right now. Wait until it is idle, then switch the model.",
   'err.c.notReady': "The agent is not ready for input. Wait until its prompt shows, then try again.",
-  'err.c.bypassOff': "Claude’s own settings turn bypass permissions off. Allow it in Claude’s settings, then try again.",
+  'err.c.bypassOff': "Claude’s own settings turn Full access off. Allow it in Claude’s settings, then try again.",
+  'err.c.fullAccessLocked': "Allow Full access is off. Turn on Allow Full access in Settings, then try again.",
   'err.c.capsCeiling': "This session cannot go above the permission it was started with. Pick a lower mode, or start a new session with more permission.",
   'err.c.modelUnknown': "The agent does not offer that model or effort. Pick one from the list.",
   'err.c.undoLate': "That close can no longer be undone. Open it again from Past conversations.",

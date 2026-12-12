@@ -13,7 +13,9 @@ declare module '../index' {
     "mode.current": true;
     "mode.skipUnavailable": true;
     "mode.skipDisabled": true;
+    "mode.skipLocked": true;
     "mode.skipSetting": true;
+    "mode.fullSubtitle": true;
     "mode.skipWarn": true;
     "mode.walking": true;
     "mode.rowSkip": true;
@@ -26,18 +28,20 @@ declare module '../index' {
 export const en = {
   "mode.list": "Permission modes",
   "mode.chipTitle": "{mode} · choose a permission mode",
-  "mode.manual": "Normal",
+  "mode.manual": "Manual",
   "mode.accept edits": "Accept edits",
   "mode.plan": "Plan",
   "mode.auto": "Auto",
-  "mode.bypass permissions": "Bypass permissions",
+  "mode.bypass permissions": "Full access",
   "mode.current": "current",
   "mode.skipUnavailable": "Not available in this session. Start a new session to use it.",
   "mode.skipDisabled": "Turned off by your Claude settings (disableBypassPermissionsMode).",
+  "mode.skipLocked": "Allow Full access in Settings.",
   "mode.skipSetting": "Not available in this session. Change the permission setting and start a new session to use it.",
-  "mode.skipWarn": "Bypass permissions is on: no permission prompt will stop this session.",
+  "mode.fullSubtitle": "No session prompts when unlocked · Pay & Mac grants stay gated",
+  "mode.skipWarn": "Full access is on: no session prompts when unlocked · Pay & Mac grants stay gated.",
   "mode.walking": "Switching to {mode}…",
-  "mode.rowSkip": "Bypass permissions on",
+  "mode.rowSkip": "Full access on",
   "mode.codexStart": "Permission at start: {mode}. Set in Settings > Providers for new sessions.",
   "decisions.optionsLabel": "Options of this prompt",
   "decisions.optionTerminal": "Answer in the terminal",

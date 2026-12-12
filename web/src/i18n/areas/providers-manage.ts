@@ -17,6 +17,7 @@ declare module '../index' {
     'providersManage.permission': true;
     'providersManage.permissionNote': true;
     'providersManage.bypassOff': true;
+    'providersManage.fullLocked': true;
   }
 }
 
@@ -36,7 +37,8 @@ export const en = {
   'providersManage.off': 'Off',
   'providersManage.permission': 'Permission',
   'providersManage.permissionNote': 'Applies from the next new session.',
-  'providersManage.bypassOff': 'Claude’s settings turn off Bypass permissions, so new sessions start in Auto.',
+  'providersManage.bypassOff': 'Claude’s settings turn off Full access, so new sessions start in Auto.',
+  'providersManage.fullLocked': 'Allow Full access in Settings.',
 };
 
 export const ko = {

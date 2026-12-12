@@ -161,10 +161,10 @@ test('mode_recommended_tag (S3-4): the tag sits beside the Mode name, outside th
   await openSettings(app);
   await goPage(app, 'assistants');
   const seg = app.locator('.sseg:has(input[name="home-chief-mode"])');
-  await expect(seg.locator('label')).toHaveText(['Ask every time', 'Accept edits', 'Full access', 'Full access, shell included']);
+  await expect(seg.locator('label')).toHaveText(['Manual', 'Accept edits', 'Full access', 'Full access, shell included']);
   await expect(seg.locator('.chip')).toHaveCount(0);
   const tag = app.locator('.srow:has(input[name="home-chief-mode"]) .snm .chip[data-recommended]');
-  await expect(tag).toHaveText('Recommended: Ask every time');
+  await expect(tag).toHaveText('Recommended: Manual');
 });
 
 // Account connectors off saves `home.connectors_off` (the core then starts the seat with no MCP server); on again clears it.

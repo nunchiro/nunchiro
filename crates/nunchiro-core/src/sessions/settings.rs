@@ -213,6 +213,16 @@ impl Sessions {
         reply(&self.settings)
     }
     fn check_feature_patch(&self, patch: &LifetimePatch) -> Result<(), String> {
+        let next_allow_full = patch
+            .features
+            .as_ref()
+            .and_then(|m| m.get(crate::caps::ALLOW_FULL_ACCESS_KEY))
+            .map(|v| match v {
+                serde_json::Value::Null => true,
+                serde_json::Value::Bool(b) => *b,
+                _ => false,
+            })
+            .unwrap_or_else(|| allow_full_access(&self.settings, &self.home));
         // Ticket 250: every feature key and value is checked before anything is written.
         for (k, v) in patch.features.iter().flatten() {
             if !feature_key(k) {
@@ -244,8 +254,19 @@ impl Sessions {
             if k == crate::caps::REACH_KEY {
                 crate::caps::check_reach_flag(v)?;
             }
+            if k == crate::caps::ALLOW_FULL_ACCESS_KEY {
+                crate::caps::check_allow_full_access_flag(v)?;
+            }
+            if k == crate::agent_permission::FEATURE_KEY {
+                crate::agent_permission::check_feature_value(v, next_allow_full)?;
+            }
             if k == crate::home_lock::MODE_KEY {
                 crate::home_lock::check(v)?; // ticket 1002 lane 1
+                if !next_allow_full
+                    && matches!(v.as_str(), Some("full-access" | "full-access-shell"))
+                {
+                    return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
+                }
             }
             if k == crate::home_lock::CONNECTORS_OFF_KEY {
                 crate::home_lock::check_connectors_off(v)?;
@@ -469,7 +490,7 @@ impl Sessions {
     pub(crate) fn feature<T: serde::de::DeserializeOwned>(&self, key: &str) -> Option<T> {
         self.settings.feature(key)
     }
-    /// Ticket 362: each agent's stored permission; absent is full access.
+    /// Ticket 362: each agent's stored permission, `Allow Full access` state, and Canonical 5 table.
     pub(super) fn agent_permissions(&self) -> Reply {
         let stored = self
             .settings
@@ -478,18 +499,26 @@ impl Sessions {
         Reply::AgentPermission {
             claude: crate::agent_permission::stored_choice(stored, "claude"),
             codex: crate::agent_permission::stored_choice(stored, "codex"),
+            acp: Some(crate::agent_permission::stored_choice(stored, "acp")),
+            acp_agents: crate::agent_permission::stored_acp_agents(stored),
             // The owner's own Claude settings and the managed ones; a project's can still turn it off at its launch.
             claude_bypass_disabled: crate::agent_permission::claude_limits(None, &self.home)
                 .bypass_disabled,
+            allow_full_access: allow_full_access(&self.settings, &self.home),
+            canonical: crate::caps::canonical(),
         }
     }
     pub(super) fn set_agent_permission(
         &mut self,
         agent: AgentKind,
         choice: PermissionChoice,
+        acp_agent: Option<&str>,
     ) -> Response {
-        let name = crate::agent_permission::agent_key(agent)
-            .ok_or("only Claude and Codex have a permission setting")?;
+        let name = crate::agent_permission::permission_key(agent, acp_agent)?;
+        if choice == PermissionChoice::FullAccess && !allow_full_access(&self.settings, &self.home)
+        {
+            return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
+        }
         let path = self.home.join("settings.json");
         let mut file = settings_file(&path)?;
         let key = crate::agent_permission::FEATURE_KEY;
@@ -498,7 +527,7 @@ impl Sessions {
             _ => serde_json::Map::new(),
         };
         stored.insert(
-            name.into(),
+            name,
             serde_json::to_value(choice).map_err(|e| e.to_string())?,
         );
         let stored = serde_json::Value::Object(stored);
@@ -516,6 +545,28 @@ impl Sessions {
         )?;
         self.settings.features.insert(key.into(), stored);
         Ok(self.agent_permissions())
+    }
+}
+/// Dispatches `AgentPermissionGet` and `AgentPermissionSet` (keeps `sessions.rs::handle` compact).
+pub(super) fn handle_agent_permission(sessions: &mut Sessions, req: Request) -> Response {
+    match req {
+        Request::AgentPermissionGet => Ok(sessions.agent_permissions()),
+        Request::AgentPermissionSet {
+            agent,
+            choice,
+            acp_agent,
+        } => sessions.set_agent_permission(agent, choice, acp_agent.as_deref()),
+        _ => unreachable!(),
+    }
+}
+/// Synced `Allow Full access` master unlock.
+pub(super) fn allow_full_access(settings: &Settings, home: &Path) -> bool {
+    match settings.features.get(crate::caps::ALLOW_FULL_ACCESS_KEY) {
+        None | Some(serde_json::Value::Null) => {
+            crate::machines::policy::allow_full_access_unlocked(home)
+        }
+        Some(serde_json::Value::Bool(b)) => *b,
+        Some(_) => false,
     }
 }
 /// Ticket 250: the largest serialised feature value `quit_settings` stores.

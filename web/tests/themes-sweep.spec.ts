@@ -1077,7 +1077,7 @@ test('machines: access ceiling, project folders, the four-step pair flow, Safety
   await mockMachines(app, [row('macbook', 'up', { access: 'auto', projects: { [local]: '/srv/app' } }), row('studio', 'down')]);
   await openPage(app, 'SSH machines');
   await expect(card(app, 'macbook').locator('.machine-row .machine-access')).toHaveText('Auto');
-  await expect(card(app, 'studio').locator('.machine-row .machine-access')).toHaveText('Approval required');
+  await expect(card(app, 'studio').locator('.machine-row .machine-access')).toHaveText('Manual');
   await clean(app, 'machines-list');
   // The open row: the four access levels (the ceiling), the project folders and More.
   const mac = card(app, 'macbook');
@@ -1139,7 +1139,7 @@ test('machines: access ceiling, project folders, the four-step pair flow, Safety
   await app.evaluate((project) => window.dispatchEvent(new CustomEvent('nunchiro:session.new', { detail: { project } })), local);
   const tab = app.getByRole('dialog', { name: 'New tab', exact: true });
   const runOn = tab.getByRole('combobox', { name: 'Run on', exact: true });
-  await expect(runOn.locator('option')).toHaveText(['This Mac', 'macbook · Auto', 'studio · Approval required (not connected)']);
+  await expect(runOn.locator('option')).toHaveText(['This Mac', 'macbook · Auto', 'studio · Manual (not connected)']);
   await both(app, 'dialog-new-tab-run-on');
   await runOn.selectOption('macbook');
   await expect(tab.locator('.nt-in')).toHaveText('in app2 on macbook');

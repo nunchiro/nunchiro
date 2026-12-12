@@ -4,8 +4,8 @@ use std::path::PathBuf;
 // Re-exported from `nunchiro-vocab` and `nunchiro-wire` (ADR 0003, ADR 0004) so all callers
 // across `nunchiro-core`, `nunchiro`, and tests compile unchanged with byte-identical JSON.
 pub use nunchiro_vocab::{
-    AgentKind, BlockedReason, HolderStatus, Lifetime, PermissionChoice, RemoveStep, SessionState,
-    SkipPermissions,
+    AgentKind, BlockedReason, CanonicalMode, HolderStatus, Lifetime, PermissionChoice, RemoveStep,
+    SessionState, SkipPermissions,
 };
 pub use nunchiro_wire::refusal;
 pub use nunchiro_wire::refusal::RefusalCode;
@@ -172,6 +172,9 @@ pub struct Session {
     // Ticket 991 (B6 chip): for Codex, the mode it was started in (`ran_mode`: own, ask, auto, full-access).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<String>,
+    /// Canonical 5 permission mode derived by core (`caps::canonical::from_native`), snapshot-only.
+    #[serde(default, skip_serializing_if = "Option::is_none", skip_deserializing)]
+    pub canonical_mode: Option<CanonicalMode>,
     /// Look 11-17 v3 P1: a new Claude session whose input box has not shown yet; a first message waits in the window
     /// until it has (a startup question may still come, and text typed before the box is lost). Set per snapshot.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1290,6 +1293,8 @@ pub enum Request {
     AgentPermissionSet {
         agent: AgentKind,
         choice: PermissionChoice,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        acp_agent: Option<String>,
     },
     /// Ticket 358: Claude's or Codex's own command, the owner's alone (`approval::command`).
     AgentCommandStatus {

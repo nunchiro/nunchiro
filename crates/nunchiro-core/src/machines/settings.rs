@@ -243,7 +243,7 @@ pub(crate) fn dispatch(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::{AgentKind, Lifetime, PermissionChoice};
+    use crate::api::{AgentKind, Lifetime};
     use std::{collections::BTreeMap, path::PathBuf};
 
     #[test]
@@ -384,10 +384,10 @@ mod tests {
 
         // Sign-ins, grants, installers, broad reads, mutations, nesting
         let refused: Vec<Request> = vec![
-            Request::AgentPermissionSet {
-                agent: AgentKind::Claude,
-                choice: PermissionChoice::FullAccess,
-            },
+            serde_json::from_str(
+                r#"{"op":"agent_permission_set","agent":"claude","choice":"full-access"}"#,
+            )
+            .unwrap(),
             Request::Snapshot,
             Request::FirstRun,
             Request::WidgetList,
@@ -495,10 +495,10 @@ mod tests {
         for bad in [
             Request::Stop,
             Request::Snapshot,
-            Request::AgentPermissionSet {
-                agent: AgentKind::Claude,
-                choice: PermissionChoice::FullAccess,
-            },
+            serde_json::from_str(
+                r#"{"op":"agent_permission_set","agent":"claude","choice":"full-access"}"#,
+            )
+            .unwrap(),
             Request::QuitSettings {
                 patch: LifetimePatch {
                     script_widgets: Some(true),

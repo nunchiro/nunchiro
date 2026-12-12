@@ -92,7 +92,7 @@ export type SplitProps = {
   defaultAgent: string;
   perms: AgentPermissions | null;
   permLoadError?: unknown;
-  onSetPermission: (agent: AgentCli, choice: string) => Promise<void>;
+  onSetPermission: (agent: AgentCli | 'acp', choice: string, acpAgent?: string) => Promise<void>;
   checks: Partial<Record<AccountAgent, OwnCheck>>;
   checking: (agent: AccountAgent) => boolean;
   checked: (agent: AccountAgent) => boolean;
@@ -743,6 +743,23 @@ export function ProviderSplit(p: SplitProps) {
           )}
 
           {!editingForm && <AcpModelSection t={t} row={r} />}
+
+          {!editingForm && r.acp && r.state === 'approved' && (
+            <div className="psplit-sec" data-detail-section="permission">
+              <div className="psplit-sec-hd">
+                <h3>{t('providersManage.permission')}</h3>
+              </div>
+              <PermissionRow
+                t={t}
+                agent="acp"
+                acpAgent={r.name}
+                name={r.label}
+                perms={perms}
+                loadError={permLoadError}
+                onSet={(choice) => onSetPermission('acp', choice, r.name)}
+              />
+            </div>
+          )}
 
           {renderVersionSection(r.name, version, r.found_path)}
 

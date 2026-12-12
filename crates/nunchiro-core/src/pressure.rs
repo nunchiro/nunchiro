@@ -163,58 +163,13 @@ pub(crate) fn place_name(project: &Path) -> String {
 pub(crate) fn from(who: Who) -> i32 {
     if who == Who::Window { 4 } else { 2 }
 }
-/// Debug builds only: a test core's faked reading, a level number or "fail", or an absolute path to a file holding one
-/// (read at each check, so a test can change it). A debug build without it reads normal, so a test run on a busy
-/// machine or CI runner is never held by the host's own pressure.
-const FAKE: &str = "NUNCHIRO_TEST_MEMORY_PRESSURE";
-
 /// The kernel's level: 1 normal, 2 warning, 4 critical. `None` when it cannot be read.
 fn level() -> Option<i32> {
-    if cfg!(debug_assertions) {
-        let fake = match std::env::var(FAKE) {
-            Ok(fake) if fake.starts_with('/') => std::fs::read_to_string(fake).ok()?,
-            Ok(fake) => fake,
-            Err(_) => return Some(1),
-        };
-        return fake.trim().parse().ok();
-    }
-    read().map(|level| settled(level, free()))
+    crate::probe::memory_pressure().raw_level
 }
 
-/// A warning with at least this much of memory free (percent) reads as normal.
-const WARNING_FREE: i32 = 25;
-/// The level a start goes by. macOS keeps "warning" set long after memory is free again (a bot-task trial held a seat
-/// with 45 % free), so a warning with at least `WARNING_FREE` percent free reads as normal; critical always holds.
-/// shortcut: one fixed percent, measured on one Mac; tune it from the hold log lines if holds still look wrong.
-fn settled(level: i32, free: Option<i32>) -> i32 {
-    if level == 2 && free.is_some_and(|f| f >= WARNING_FREE) {
-        1
-    } else {
-        level
-    }
-}
-/// The percent of memory free (`kern.memorystatus_level`, what `memory_pressure` prints as free).
 fn free() -> Option<i32> {
-    sysctl(c"kern.memorystatus_level")
-}
-
-/// One `sysctlbyname` read, no process started.
-fn read() -> Option<i32> {
-    sysctl(c"kern.memorystatus_vm_pressure_level")
-}
-fn sysctl(name: &std::ffi::CStr) -> Option<i32> {
-    let mut value: i32 = 0;
-    let mut size = std::mem::size_of::<i32>();
-    let read = unsafe {
-        libc::sysctlbyname(
-            name.as_ptr(),
-            (&raw mut value).cast(),
-            &mut size,
-            std::ptr::null_mut(),
-            0,
-        )
-    };
-    (read == 0 && size == std::mem::size_of::<i32>()).then_some(value)
+    crate::probe::free_memory_pct()
 }
 
 /// Who asks for the new seat.
@@ -384,6 +339,9 @@ fn kills_in(folder: &Path, now: SystemTime, days: u64) -> Option<usize> {
 }
 
 #[cfg(test)]
+mod probe_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -416,28 +374,6 @@ mod tests {
         assert!(first_hold(&key, true, 4), "the level changed");
         assert!(!first_hold(&key, false, 1), "a start is no hold");
         assert!(first_hold(&key, true, 4), "held again after it started");
-    }
-
-    #[test]
-    fn the_real_reading_is_a_known_level() {
-        assert!(matches!(read(), Some(1 | 2 | 4)), "{:?}", read());
-        assert!(
-            free().is_some_and(|f| (0..=100).contains(&f)),
-            "{:?}",
-            free()
-        );
-    }
-
-    // A bot-task trial: a lead's new seat was held at "warning" with 45 % of memory free. macOS keeps warning set long
-    // after memory is free again; a warning with plenty free reads as normal, critical always holds.
-    #[test]
-    fn a_warning_with_plenty_free_is_no_hold() {
-        assert_eq!(settled(2, Some(45)), 1);
-        assert_eq!(settled(2, Some(WARNING_FREE)), 1);
-        assert_eq!(settled(2, Some(WARNING_FREE - 1)), 2);
-        assert_eq!(settled(2, None), 2, "free not known: the warning stands");
-        assert_eq!(settled(4, Some(90)), 4);
-        assert_eq!(settled(1, Some(5)), 1);
     }
 
     #[test]

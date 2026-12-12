@@ -70,6 +70,8 @@ fn agent_start() -> Tool {
                     "kind": {"type": "string", "enum": ["claude", "codex", "shell"]},
                     "agent": {"type": "string", "description": "acp:<name>, an approved ACP agent (in place of kind)"},
                     "worktree": {"type": "boolean"},
+                    "machine": {"type": "string", "description": "target machine alias, \"local\", or \"auto\""},
+                    "needs": {"type": "array", "items": {"type": "string"}, "description": "capabilities the target machine must provide"},
                     "model": {"type": "string"},
                     "effort": {"type": "string"},
                     "env": {"type": "object", "additionalProperties": {"type": "string"}},
@@ -84,6 +86,10 @@ fn agent_start() -> Tool {
             opt(v, "agent", "--agent", &mut a);
             if yes(v, "worktree") {
                 a.push("--worktree".into());
+            }
+            opt(v, "machine", "--machine", &mut a);
+            for need in strings(v, "needs") {
+                a.extend(["--needs".into(), need]);
             }
             opt(v, "model", "--model", &mut a);
             opt(v, "effort", "--effort", &mut a);
@@ -416,9 +422,19 @@ fn item_tools() -> Vec<Tool> {
     }]
 }
 
+fn machine_tools() -> Vec<Tool> {
+    vec![Tool {
+        name: "machines_list",
+        description: "List This Mac and linked machines with cached health, capacity, and role notes (nunchiro machine list --json).",
+        schema: || schema(&[], json!({})),
+        build: |_| Ok(vec!["machine".into(), "list".into(), "--json".into()]),
+    }]
+}
+
 fn all_tools() -> Vec<Tool> {
     let mut list = tools();
     list.extend(item_tools());
+    list.extend(machine_tools());
     list
 }
 

@@ -561,7 +561,7 @@ impl Sessions {
                 Err("machine discovery requires unlocked owner dispatch".into())
             }
             Request::RemoteService { .. } | Request::Remote { .. } | Request::Forwarded { .. }
-            | Request::MachineStatus { .. } => Err("transport requires owner dispatch".into()),
+            | Request::MachineStatus { .. } | Request::Health | Request::FolderProbe { .. } => Err("transport requires owner dispatch".into()),
             // v1a-13: answered by the socket server after its owner peer check.
             Request::WindowAuth => Err("window auth requires owner dispatch".into()),
             // V2.5-20: only the owner socket serves these (`browser::serve`); the window drives its view directly.

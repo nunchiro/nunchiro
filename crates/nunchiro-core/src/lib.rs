@@ -45,6 +45,7 @@ pub mod loops; // ticket 1003
 mod opener; // ticket 800
 pub mod outbox; // ticket 1002 lane 2
 pub mod pages;
+pub mod probe; // shared OS hardware and memory-pressure probe
 pub mod proc_id; // ORCH-2 O2-05: process identity and the Destroyed proof
 pub mod process; // V2-1b r3: `setsid` for the CLI restart helper
 mod user_env; // ticket 260

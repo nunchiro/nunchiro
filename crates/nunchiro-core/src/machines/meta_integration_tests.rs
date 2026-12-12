@@ -162,7 +162,9 @@ fn machine_list_cached_filters_session_projects_and_separates_local() {
 
     let mut core = Sessions::open(home.path()).unwrap();
     // With 0 paired environments, machines is empty and local is Some(This Mac).
-    let Reply::Machines { machines, local } = core.handle_heard(Request::MachineList).unwrap()
+    let Reply::Machines {
+        machines, local, ..
+    } = core.handle_heard(Request::MachineList).unwrap()
     else {
         panic!("expected Reply::Machines");
     };
@@ -203,7 +205,9 @@ fn machine_list_cached_filters_session_projects_and_separates_local() {
     .unwrap();
 
     // Owner sees both projects + local + paired
-    let Reply::Machines { machines, local } = core.handle_heard(Request::MachineList).unwrap()
+    let Reply::Machines {
+        machines, local, ..
+    } = core.handle_heard(Request::MachineList).unwrap()
     else {
         panic!("expected Reply::Machines");
     };
@@ -220,8 +224,9 @@ fn machine_list_cached_filters_session_projects_and_separates_local() {
         id: "lead-a".into(),
         project: canon_a.clone(),
     };
-    let Reply::Machines { machines, local } =
-        core.handle_agent(&caller, Request::MachineList).unwrap()
+    let Reply::Machines {
+        machines, local, ..
+    } = core.handle_agent(&caller, Request::MachineList).unwrap()
     else {
         panic!("expected Reply::Machines");
     };

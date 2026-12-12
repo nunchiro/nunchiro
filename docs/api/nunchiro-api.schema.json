@@ -1,5 +1,23 @@
 {
   "$defs": {
+    "Accepts": {
+      "properties": {
+        "new_workers": {
+          "type": "boolean"
+        },
+        "reasons": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "new_workers",
+        "reasons"
+      ],
+      "type": "object"
+    },
     "Account": {
       "properties": {
         "agent": {
@@ -2391,6 +2409,56 @@
       ],
       "type": "object"
     },
+    "Capacity": {
+      "properties": {
+        "active": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "held": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "limit": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "limit_reason": {
+          "type": "string"
+        },
+        "owner_max": {
+          "default": null,
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "starting": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "suggested": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "limit",
+        "limit_reason",
+        "suggested",
+        "active",
+        "starting",
+        "held"
+      ],
+      "type": "object"
+    },
     "Caps": {
       "properties": {
         "depth": {
@@ -3361,6 +3429,25 @@
       ],
       "type": "object"
     },
+    "CpuHealth": {
+      "properties": {
+        "idle_cores": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "load1": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "Custody": {
       "description": "Workspace custody record on a Work Item (§3.1, §3.6).",
       "properties": {
@@ -3976,6 +4063,37 @@
         "goal",
         "by",
         "at"
+      ],
+      "type": "object"
+    },
+    "DiskHealth": {
+      "properties": {
+        "free_gb": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "level": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        },
+        "total_gb": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "role",
+        "level"
       ],
       "type": "object"
     },
@@ -5031,6 +5149,56 @@
         "pay"
       ],
       "type": "string"
+    },
+    "Hardware": {
+      "properties": {
+        "cores": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ram_gb": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "cores"
+      ],
+      "type": "object"
+    },
+    "Heavy": {
+      "properties": {
+        "running": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "slots": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "source": {
+          "type": "string"
+        },
+        "waiting": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "slots",
+        "source",
+        "running",
+        "waiting"
+      ],
+      "type": "object"
     },
     "Hit": {
       "properties": {
@@ -7001,6 +7169,47 @@
       ],
       "type": "string"
     },
+    "MachineIdentity": {
+      "properties": {
+        "arch": {
+          "type": "string"
+        },
+        "form": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "nunchiro": {
+          "type": "string"
+        },
+        "os": {
+          "type": "string"
+        },
+        "os_version": {
+          "type": "string"
+        },
+        "protocol": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "form",
+        "os",
+        "os_version",
+        "arch",
+        "nunchiro",
+        "protocol"
+      ],
+      "type": "object"
+    },
     "MachinesStatus": {
       "properties": {
         "access": {
@@ -7029,6 +7238,16 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "health": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Snapshot"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "machine": {
@@ -7206,6 +7425,26 @@
         "name",
         "command",
         "env"
+      ],
+      "type": "object"
+    },
+    "MemoryHealth": {
+      "properties": {
+        "free_pct": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "level": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "level"
       ],
       "type": "object"
     },
@@ -9776,6 +10015,30 @@
       ],
       "type": "object"
     },
+    "PowerHealth": {
+      "properties": {
+        "low_power": {
+          "type": "boolean"
+        },
+        "pct": {
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "low_power"
+      ],
+      "type": "object"
+    },
     "PrChip": {
       "properties": {
         "at": {
@@ -10035,6 +10298,33 @@
         "files",
         "diff",
         "diff_cut"
+      ],
+      "type": "object"
+    },
+    "ProbeResult": {
+      "properties": {
+        "dirs_scanned": {
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "matches": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "type": "object"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "matches",
+        "dirs_scanned",
+        "truncated"
       ],
       "type": "object"
     },
@@ -10857,6 +11147,16 @@
         },
         {
           "properties": {
+            "health": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Snapshot"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "local": {
               "anyOf": [
                 {
@@ -10881,6 +11181,38 @@
           "required": [
             "type",
             "machines"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "health": {
+              "$ref": "#/$defs/Snapshot"
+            },
+            "type": {
+              "const": "health",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "health"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "probe": {
+              "$ref": "#/$defs/ProbeResult"
+            },
+            "type": {
+              "const": "folder_probe",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "probe"
           ],
           "type": "object"
         },
@@ -11978,7 +12310,7 @@
         {
           "properties": {
             "board": {
-              "$ref": "#/$defs/Snapshot"
+              "$ref": "#/$defs/Snapshot2"
             },
             "type": {
               "const": "board_snapshot",
@@ -14605,6 +14937,48 @@
           },
           "required": [
             "op"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "Read-only machine health snapshot (`v: 1`), allowed on every link level.",
+          "properties": {
+            "op": {
+              "const": "health",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "Read-only bounded folder discovery on the destination core by normalized origin URL.",
+          "properties": {
+            "hints": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "op": {
+              "const": "folder_probe",
+              "type": "string"
+            },
+            "repos": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "op",
+            "repos"
           ],
           "type": "object",
           "x-stability": "window"
@@ -21808,6 +22182,56 @@
     },
     "Snapshot": {
       "properties": {
+        "accepts": {
+          "$ref": "#/$defs/Accepts"
+        },
+        "at_ms": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "capacity": {
+          "$ref": "#/$defs/Capacity"
+        },
+        "health": {
+          "$ref": "#/$defs/SystemHealth"
+        },
+        "heavy": {
+          "$ref": "#/$defs/Heavy"
+        },
+        "hw": {
+          "$ref": "#/$defs/Hardware"
+        },
+        "machine": {
+          "$ref": "#/$defs/MachineIdentity"
+        },
+        "provides": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "v": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "v",
+        "at_ms",
+        "machine",
+        "hw",
+        "capacity",
+        "heavy",
+        "health",
+        "provides",
+        "accepts"
+      ],
+      "type": "object"
+    },
+    "Snapshot2": {
+      "properties": {
         "cards": {
           "items": true,
           "type": "array"
@@ -22232,6 +22656,43 @@
       },
       "required": [
         "available"
+      ],
+      "type": "object"
+    },
+    "SystemHealth": {
+      "properties": {
+        "cpu": {
+          "$ref": "#/$defs/CpuHealth"
+        },
+        "disk": {
+          "items": {
+            "$ref": "#/$defs/DiskHealth"
+          },
+          "type": "array"
+        },
+        "memory": {
+          "$ref": "#/$defs/MemoryHealth"
+        },
+        "power": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PowerHealth"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "signals": {
+          "additionalProperties": true,
+          "default": {},
+          "type": "object"
+        }
+      },
+      "required": [
+        "memory",
+        "cpu",
+        "disk"
       ],
       "type": "object"
     },

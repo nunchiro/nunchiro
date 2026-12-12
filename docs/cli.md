@@ -314,7 +314,7 @@ transcript of the turn, as it does for Home folders. The version is recorded in 
 agent) and not checked again, also after a restart or when two installs alternate. `nunchiro account version-check off` turns this turn off; the seats then wait
 for your own session's first message. A test core (`NUNCHIRO_KEYCHAIN` set, or a home in the temp folder) never runs it.
 
-### `nunchiro agent start <name> --kind claude|codex|shell --project <dir> [--worktree] [--item <id>|new:"<outcome>"] [--read-only] [--preset <name>] [--follows <session>] [--keep-open] [--prompt "<text>"] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]`
+### `nunchiro agent start <name> --kind claude|codex|shell --project <dir> [--worktree] [--machine <m>|local] [--needs <x,y>] [--item <id>|new:"<outcome>"] [--read-only] [--preset <name>] [--follows <session>] [--keep-open] [--prompt "<text>"] [--model <m>] [--effort <level>] [--env <KEY=VALUE>]... [--receipt <id>] [--anyway] [-- <args>...]`
 While macOS reports memory pressure (warning or critical), a new agent session is not started and the command says so
 in one sentence that names memory (one reading at the start; running sessions, resumed conversations, model switches
 and sessions a core brings back are never held; a reading that fails allows the start; a warning while at least 25 % of memory is free reads as normal, since macOS keeps warning set long after memory is free again). `--anyway` starts it all the
@@ -398,6 +398,9 @@ The sessions `session list` shows you, one per line (`id`, label, status, parent
 own workers), so a coordinator finds its workers again after its context is compacted. The core decides which session
 is calling, from its token or, for the owner token, from the process asking; no option or variable names it. Outside
 every session `--mine` is refused.
+
+### `nunchiro agent close <agent>`
+Stops and closes `<agent>` by id or label, resolving remote sessions automatically from durable routes.
 
 ### `nunchiro agent send-keys <agent> <key>...`
 Sends keys to the agent. With no dialog, permission prompt or question open, the keys pass through. While one is open, a
@@ -703,9 +706,10 @@ comes.
 ### `nunchiro mcp`
 A stdio MCP (Model Context Protocol) server, one JSON-RPC message per line. Its tools are the CLI verbs: `agent_start`,
 `agent_prompt`, `agent_send`, `agent_wait`, `agent_read`, `agent_get`, `agent_list`, `agent_stop` (`session close`),
-`worktree_create`, `worktree_list`, `room_send`, `room_ask`, `room_reply`, `room_check`, `room_thread_read`,
-`memory_add`, `memory_forget`, `memory_read`, `memory_search` (with `--json`). `agent_start` takes `kind`, or `agent`
-(`acp:<name>`, the CLI's `--agent`), with `model` and `effort` for either. Each call
+`machines_list` (`machine list --json`), `worktree_create`, `worktree_list`, `room_send`, `room_ask`, `room_reply`,
+`room_check`, `room_thread_read`, `memory_add`, `memory_forget`, `memory_read`, `memory_search` (with `--json`).
+`agent_start` takes `kind`, or `agent` (`acp:<name>`, the CLI's `--agent`), with `model`, `effort`, `machine`
+(target alias, `"local"`, or `"auto"`), and `needs` (capability tags) for either. Each call
 runs on its own thread, so a long wait holds up no other request, and runs this binary with the CLI's arguments and the server's environment (`NUNCHIRO_HOME`, `NUNCHIRO_TOKEN`), so results
 and refusals are the CLI's. A result's `structuredContent` is `{"result": ...}` with the CLI's JSON output (text output
 as `{"text": ...}`); exit 2, such as an ask that timed out, is `{"needs_answer": true, "message": ...}` and not an
@@ -1761,6 +1765,11 @@ unlimited) in `$NUNCHIRO_HOME/machine-meta.v1.json`. Keeps `settings.json` uncha
 ### `nunchiro machine status [<label>]`
 Reports `reachable`, `unreachable` or `version_mismatch` (with an error) for the named alias, or for every configured and
 remembered alias when no label is given.
+
+### `nunchiro projects folders [<project>] [--find] [--json]`
+Lists mapped project folders on linked machines. With `--find`, runs read-only, bounded remote discovery (`FolderProbe`,
+5 s and 2,000-directory limit, no shell commands, never clones or writes) by normalized `origin` URL. Matches are shown
+as `Found` and are never mapped automatically without explicit owner confirmation.
 
 ### `nunchiro --version`
 Prints `nunchiro <version>`.

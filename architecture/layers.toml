@@ -19,6 +19,7 @@ modules = [
   "logs",
   "opener",
   "peer",
+  "probe",
   "proc_id",
   "process",
   "pty",

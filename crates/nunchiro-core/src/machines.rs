@@ -5,11 +5,14 @@ mod admission_tests;
 pub(crate) mod aliases; // v25f
 mod channel; // V2-12m-a
 pub mod discovery;
+pub mod folder_probe;
+pub mod health;
 pub mod meta; // SET-2
 #[cfg(test)]
 mod meta_integration_tests;
 #[cfg(test)]
 pub(crate) mod refresh_tests;
+pub mod routes;
 pub(crate) mod settings; // SET-2
 pub mod share; // ticket 1050
 mod transport;
@@ -128,6 +131,8 @@ pub struct Status {
     pub max_workers: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_workers: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub health: Option<health::Snapshot>,
 }
 #[derive(Clone)]
 pub(crate) struct Child {
@@ -156,6 +161,8 @@ pub(crate) struct State {
     pub channels: BTreeMap<String, Channel>,
     // V2-12m-a: answers sent per alias, until a push no longer holds them (r3: or a second push still does).
     pub answered: BTreeMap<String, BTreeMap<String, channel::Mark>>,
+    pub routes: routes::RouteStore,
+    pub health: BTreeMap<String, health::Snapshot>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -620,23 +627,15 @@ fn finish_dispatch(
     if wake {
         sessions.changed(); // the window's machine rows, before the machine's next push
     }
+    let mut routes_to_save = None;
+    if let Reply::Health { health } = &reply {
+        sessions
+            .remote
+            .health
+            .insert(alias.to_string(), health.clone());
+    }
     if let Reply::Started { session } = &reply {
-        let Some(row) = channel::clean(alias, vec![session.clone()]).pop() else {
-            return Err("invalid remote session id".into());
-        };
-        // A successful start precedes its first push; keep it visible through older empty pushes.
-        let cached = sessions.remote.cache.entry(alias.to_string()).or_default();
-        if !cached.iter().any(|r| r.id == row.id) {
-            cached.push(row.clone());
-            if row.state == SessionState::Running {
-                sessions
-                    .remote
-                    .unseen_starts
-                    .entry(alias.to_string())
-                    .or_default()
-                    .insert(row.id.clone(), row);
-            }
-        }
+        routes_to_save = record_started_row(&mut sessions, alias, caller, session)?;
     }
     if let Request::Close { id } = request {
         if let Some(unseen) = sessions.remote.unseen_starts.get_mut(alias) {
@@ -657,10 +656,49 @@ fn finish_dispatch(
         }
     }
     drop(sessions);
+    if let Some((home, store)) = routes_to_save
+        && let Err(e) = store.save(&home)
+    {
+        eprintln!("remote routes not saved yet: {e}");
+    }
     if wake {
         crate::pty::wake_windows();
     }
     Ok(reply)
+}
+
+fn record_started_row(
+    sessions: &mut Sessions,
+    alias: &str,
+    caller: Option<&crate::grants::Caller>,
+    session: &Session,
+) -> Result<Option<(PathBuf, routes::RouteStore)>, String> {
+    let Some(row) = channel::clean(alias, vec![session.clone()]).pop() else {
+        return Err("invalid remote session id".into());
+    };
+    let _ = sessions.remote.routes.record(
+        &row.id,
+        alias,
+        caller.map(|c| c.id.clone()),
+        Some(row.project.clone()),
+        crate::queue::now_ms(),
+    );
+    // Always flush before Reply::Started returns so durability never races a concurrent channel push.
+    let save = Some((sessions.remote_home(), sessions.remote.routes.clone()));
+    // A successful start precedes its first push; keep it visible through older empty pushes.
+    let cached = sessions.remote.cache.entry(alias.to_string()).or_default();
+    if !cached.iter().any(|r| r.id == row.id) {
+        cached.push(row.clone());
+        if row.state == SessionState::Running {
+            sessions
+                .remote
+                .unseen_starts
+                .entry(alias.to_string())
+                .or_default()
+                .insert(row.id.clone(), row);
+        }
+    }
+    Ok(save)
 }
 pub(crate) fn forwarded(
     registry: &Mutex<Sessions>,
@@ -847,7 +885,7 @@ pub(crate) fn status(
     }
     let unfiltered = label.is_none();
     let meta_file = meta::load_or_default(home);
-    let (aliases, local) = {
+    let (aliases, local, local_counts, alias_data) = {
         let s = registry
             .lock()
             .map_err(|_| "session registry unavailable")?;
@@ -858,54 +896,227 @@ pub(crate) fn status(
             s.remote_aliases(known(home)?)
         };
         let local = unfiltered.then(|| s.local_machine(&meta_file));
-        (aliases, local)
-    };
-    let machines = aliases
-        .into_iter()
-        .map(|machine| {
-            // V2-12m-a: a running channel answers without another SSH request.
-            let channel = registry
-                .lock()
-                .map_err(|_| "session registry unavailable")?
-                .remote
-                .channels
-                .get(&machine)
-                .cloned();
-            let error = match &channel {
-                Some(c) if c.state == ChannelState::Up => None,
-                Some(c) => Some(c.error.clone().unwrap_or_else(|| "connecting".into())),
-                None => transport(home, &machine, Request::List).err(),
-            };
-            let status = match (&channel, &error) {
-                (_, None) => "reachable",
-                (Some(c), _) if c.state == ChannelState::VersionMismatch => "version_mismatch",
-                (None, Some(e)) if e.contains("version mismatch") => "version_mismatch",
-                _ => "unreachable",
-            };
-            let (config, active_workers) = {
-                let s = registry
-                    .lock()
-                    .map_err(|_| "session registry unavailable")?;
+        let counts = (
+            s.local_active_workers(),
+            s.worker_slots.live_count_now(Instant::now()) as u32,
+        );
+        let data: Vec<_> = aliases
+            .iter()
+            .map(|m| {
                 (
-                    s.machine_config(&machine),
-                    s.remote_active_workers(&machine),
+                    m.clone(),
+                    s.remote.channels.get(m).cloned(),
+                    s.machine_config(m),
+                    s.remote_active_workers(m),
+                    s.remote.health.get(m).cloned(),
                 )
-            };
-            let m = meta_file.for_alias(&machine);
-            Ok(Status {
-                machine,
-                status: status.into(),
-                error,
-                channel,
-                access: config.access,
-                projects: config.projects,
-                role_note: m.role_note,
-                max_workers: m.max_workers,
-                active_workers,
             })
+            .collect();
+        (aliases, local, counts, data)
+    };
+    let _ = aliases;
+    let machines = alias_data
+        .into_iter()
+        .map(|(machine, channel, config, active_workers, health)| {
+            status_for_alias(
+                home,
+                &meta_file,
+                machine,
+                channel,
+                config,
+                active_workers,
+                health,
+            )
         })
         .collect::<Result<_, String>>()?;
-    Ok(Reply::Machines { machines, local })
+    let local_health =
+        unfiltered.then(|| health::collect_counts(home, local_counts.0, local_counts.1));
+    Ok(Reply::Machines {
+        machines,
+        local,
+        health: local_health,
+    })
+}
+
+fn status_for_alias(
+    home: &Path,
+    meta_file: &meta::MetaFile,
+    machine: String,
+    channel: Option<Channel>,
+    config: Config,
+    active_workers: Option<u32>,
+    health: Option<health::Snapshot>,
+) -> Result<Status, String> {
+    // V2-12m-a: a running channel answers without another SSH request.
+    let error = match &channel {
+        Some(c) if c.state == ChannelState::Up => None,
+        Some(c) => Some(c.error.clone().unwrap_or_else(|| "connecting".into())),
+        None => transport(home, &machine, Request::List).err(),
+    };
+    let status = match (&channel, &error) {
+        (_, None) => "reachable",
+        (Some(c), _) if c.state == ChannelState::VersionMismatch => "version_mismatch",
+        (None, Some(e)) if e.contains("version mismatch") => "version_mismatch",
+        _ => "unreachable",
+    };
+    let m = meta_file.for_alias(&machine);
+    Ok(Status {
+        machine,
+        status: status.into(),
+        error,
+        channel,
+        access: config.access,
+        projects: config.projects,
+        role_note: m.role_note,
+        max_workers: m.max_workers,
+        active_workers,
+        health,
+    })
+}
+
+pub(crate) fn folder_probe(repos: Vec<String>, hints: Vec<String>) -> Response {
+    let Some(home_dir) = folder_probe::destination_home() else {
+        return Ok(Reply::FolderProbe {
+            probe: folder_probe::ProbeResult {
+                matches: BTreeMap::new(),
+                dirs_scanned: 0,
+                truncated: false,
+            },
+        });
+    };
+    let probe = folder_probe::probe(
+        &home_dir,
+        &repos,
+        &hints,
+        folder_probe::ProbeLimits::default(),
+    );
+    Ok(Reply::FolderProbe { probe })
+}
+
+/// Check an explicit `--machine <machine>` target against durable routes; a mismatch answers
+/// `session <id> is on <routed>` instead of forwarding to the wrong peer.
+pub(crate) fn check_route_mismatch(
+    s: &Sessions,
+    machine: &str,
+    request: &Request,
+) -> Result<(), String> {
+    if let Some(id) = crate::grants::request_target(request) {
+        if let Some(routed) = holder(s, id)
+            && routed != machine
+        {
+            return Err(format!("session {id} is on {routed}"));
+        }
+        if s.is_local(id) {
+            return Err(format!("session {id} is on local"));
+        }
+    }
+    if let Request::Answer { item, .. } = request {
+        if let Ok(d) = s.queue.decision(item) {
+            return Err(format!("session {} is on local", d.session_id));
+        }
+        if let Some((routed, sid)) = item_holder_session(s, item)
+            && routed != machine
+        {
+            return Err(format!("session {sid} is on {routed}"));
+        }
+    }
+    Ok(())
+}
+
+/// Resolve durable sticky route for follow-up commands without an explicit `--machine`.
+pub(crate) fn sticky_route_target(s: &Sessions, request: &Request) -> Option<String> {
+    if let Some(id) = crate::grants::request_target(request) {
+        return holder(s, id);
+    }
+    if let Request::Answer { item, .. } = request {
+        return item_holder(s, item);
+    }
+    None
+}
+
+pub(crate) enum PreLockRoute {
+    LocalHealth,
+    FolderProbe {
+        repos: Vec<String>,
+        hints: Vec<String>,
+    },
+    OwnerRemote {
+        machine: String,
+        request: Request,
+        check_mismatch: bool,
+    },
+    MachineStatus {
+        label: Option<String>,
+        retry: bool,
+    },
+    Forwarded {
+        caller: Caller,
+        request: Request,
+    },
+    Unhandled(Request),
+}
+
+pub(crate) fn classify_pre_lock(
+    owner: bool,
+    request: Request,
+    sticky: impl FnOnce(&Request) -> Option<String>,
+) -> PreLockRoute {
+    match request {
+        Request::Health => PreLockRoute::LocalHealth,
+        Request::FolderProbe { repos, hints } => PreLockRoute::FolderProbe { repos, hints },
+        Request::Remote { machine, request } if owner => PreLockRoute::OwnerRemote {
+            machine,
+            request: *request,
+            check_mismatch: true,
+        },
+        Request::MachineStatus { label, retry } if owner => {
+            PreLockRoute::MachineStatus { label, retry }
+        }
+        Request::Forwarded { caller, request } if owner => PreLockRoute::Forwarded {
+            caller,
+            request: *request,
+        },
+        other => {
+            if owner && let Some(machine) = sticky(&other) {
+                return PreLockRoute::OwnerRemote {
+                    machine,
+                    request: other,
+                    check_mismatch: false,
+                };
+            }
+            PreLockRoute::Unhandled(other)
+        }
+    }
+}
+
+pub(crate) fn check_read_only_caller(
+    s: &Sessions,
+    token: &str,
+    folder_probe: Option<(&[String], &[String])>,
+) -> Result<(), String> {
+    let caller = s.agent_caller(token)?;
+    let req = match folder_probe {
+        Some((repos, hints)) => Request::FolderProbe {
+            repos: repos.to_vec(),
+            hints: hints.to_vec(),
+        },
+        None => Request::Health,
+    };
+    s.check_agent(&caller, &req)
+}
+
+pub(crate) fn split_session_remote(
+    s: &Sessions,
+    request: Request,
+) -> std::ops::ControlFlow<(String, Request, bool), Request> {
+    use std::ops::ControlFlow;
+    match request {
+        Request::Remote { machine, request } => ControlFlow::Break((machine, *request, true)),
+        other => match sticky_route_target(s, &other) {
+            Some(machine) => ControlFlow::Break((machine, other, false)),
+            None => ControlFlow::Continue(other),
+        },
+    }
 }
 
 /// SET-2: non-SSH cached read of This Mac and paired environments (`Request::MachineList`).
@@ -956,10 +1167,20 @@ pub(crate) fn list_cached(sessions: &Sessions, caller_project: Option<&Path>) ->
                 role_note: m.role_note,
                 max_workers: m.max_workers,
                 active_workers: sessions.remote_active_workers(&machine),
+                health: sessions.remote.health.get(&machine).cloned(),
             }
         })
         .collect();
-    Ok(Reply::Machines { machines, local })
+    let local_health = Some(health::collect_counts(
+        &sessions.remote_home(),
+        sessions.local_active_workers(),
+        sessions.worker_slots.live_count_now(Instant::now()) as u32,
+    ));
+    Ok(Reply::Machines {
+        machines,
+        local,
+        health: local_health,
+    })
 }
 /// Owner snapshots share a one-second refresh budget; changed stores or configured aliases refresh immediately.
 pub(crate) fn ensure_channels(
@@ -1047,7 +1268,13 @@ pub(crate) fn snapshot(
                         && !sessions.is_local(&row.id)
                         && ids.insert(row.id.clone())
                 })
-                .cloned(),
+                .map(|row| {
+                    let mut row = row.clone();
+                    if let Some(home_proj) = home_project_for(&sessions, alias, &row.project) {
+                        row.project = home_proj;
+                    }
+                    row
+                }),
         );
     }
     // The owner (the Mac: its window or its socket) reads the other machines' prompts in its projection too.
@@ -1066,31 +1293,49 @@ pub(crate) fn snapshot(
     Ok(())
 }
 
-/// Q10: the machine whose pushed rows hold session `id`, as `snapshot` shows it: never for an id of this core, and the
+/// Reverse-lookup a remote project path in `Config.projects` to the Home path key (keeping `cwd` remote).
+pub(crate) fn home_project_for(
+    sessions: &Sessions,
+    alias: &str,
+    remote_project: &Path,
+) -> Option<PathBuf> {
+    let cfg = sessions.machine_config(alias);
+    cfg.projects.iter().find_map(|(home_path, remote_path)| {
+        (remote_path == remote_project).then(|| home_path.clone())
+    })
+}
+
+/// Q10: the machine whose pushed rows or durable routes hold session `id`: never for an id of this core, and the
 /// first machine in name order when two push the same id.
 pub(crate) fn holder(sessions: &Sessions, id: &str) -> Option<String> {
     if sessions.is_local(id) {
         return None;
     }
-    let (alias, _) = sessions
+    if let Some((alias, _)) = sessions
         .remote
         .cache
         .iter()
-        .find(|(_, rows)| rows.iter().any(|r| r.id == id))?;
-    Some(alias.clone())
+        .find(|(_, rows)| rows.iter().any(|r| r.id == id))
+    {
+        return Some(alias.clone());
+    }
+    sessions.remote.routes.machine_for(id).map(str::to_string)
 }
 /// Q10: likewise for a pushed decision: an item this core's queue holds is always answered here.
 pub(crate) fn item_holder(sessions: &Sessions, item: &str) -> Option<String> {
+    item_holder_session(sessions, item).map(|(alias, _)| alias)
+}
+pub(crate) fn item_holder_session(sessions: &Sessions, item: &str) -> Option<(String, String)> {
     if sessions.queue.decision(item).is_ok() {
         return None;
     }
-    let (alias, _) = sessions.remote.cache.iter().find(|(alias, rows)| {
-        rows.iter().any(|r| {
-            r.pending.iter().any(|d| d.id == item)
-                && holder(sessions, &r.id).as_ref() == Some(*alias)
+    sessions.remote.cache.iter().find_map(|(alias, rows)| {
+        rows.iter().find_map(|r| {
+            (r.pending.iter().any(|d| d.id == item)
+                && holder(sessions, &r.id).as_ref() == Some(alias))
+            .then(|| (alias.clone(), r.id.clone()))
         })
-    })?;
-    Some(alias.clone())
+    })
 }
 /// Q10: a remote session's output after `after`, over the alias' master only: a machine that is not up is never dialled
 /// per poll. The reply is untrusted: at most one replay's bytes, and its cursors must follow `after`.

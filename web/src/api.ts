@@ -20,6 +20,47 @@ export interface LocalMachineInfo {
   active_workers?: number;
 }
 
+export interface HealthSnapshot {
+  v: number;
+  at_ms: number;
+  machine: {
+    id: string;
+    name: string;
+    form: string;
+    os: string;
+    os_version: string;
+    arch: string;
+    nunchiro: string;
+    protocol: number;
+  };
+  hw: { cores: number; ram_gb?: number | null };
+  capacity: {
+    limit: number;
+    limit_reason: string;
+    owner_max: number | null;
+    suggested: number;
+    active: number;
+    starting: number;
+    held: number;
+  };
+  heavy: { slots: number; source: string; running: number; waiting: number };
+  health: {
+    memory: { level: string; free_pct?: number | null };
+    cpu: { load1?: number | null; idle_cores?: number | null };
+    disk: Array<{ role: string; free_gb?: number | null; total_gb?: number | null; level: string }>;
+    power?: { source: string; pct?: number | null; low_power: boolean } | null;
+    signals: Record<string, unknown>;
+  };
+  provides: string[];
+  accepts: { new_workers: boolean; reasons: string[] };
+}
+
+export interface FolderProbeResult {
+  matches: Record<string, string[]>;
+  dirs_scanned: number;
+  truncated: boolean;
+}
+
 export class ScopedClientError extends Error {
   constructor(message = 'not available on a remote machine') {
     super(message);

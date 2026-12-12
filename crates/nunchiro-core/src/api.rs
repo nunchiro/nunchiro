@@ -536,6 +536,14 @@ pub enum Request {
         #[serde(default)]
         retry: bool,
     },
+    /// Read-only machine health snapshot (`v: 1`), allowed on every link level.
+    Health,
+    /// Read-only bounded folder discovery on the destination core by normalized origin URL.
+    FolderProbe {
+        repos: Vec<String>,
+        #[serde(default)]
+        hints: Vec<String>,
+    },
     Forwarded {
         caller: crate::machines::Caller,
         request: Box<Request>,

@@ -109,17 +109,26 @@ test('split_persists_per_session', async ({ app, core }) => {
   await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
   await open(app, a.id);
   await expect(splits(app)).toHaveCount(1);
-  // A broken store is ignored (no split, no error): bad JSON, a wrong field type, a duplicate split id.
+  // Bad JSON and wrong-shape entries drop cleanly with no error; a duplicate split id keeps the first and drops only the duplicate.
   const errors = pageErrors(app);
-  for (const raw of ['{"x":[{"id":1', JSON.stringify({ [a.id]: [{ id: 1, side: 'right', what: 'diff' }] }), JSON.stringify({ [a.id]: [{ id: 'q', side: 'right', what: 'diff' }], [b.id]: [{ id: 'q', side: 'left', what: 'board' }] })]) {
+  for (const [raw, wantA, wantB] of [
+    ['{"x":[{"id":1', 0, 0],
+    [JSON.stringify({ [a.id]: [{ id: 1, side: 'right', what: 'diff' }] }), 0, 0],
+    [JSON.stringify({ [a.id]: [{ id: 'q', side: 'right', what: 'diff' }], [b.id]: [{ id: 'q', side: 'left', what: 'board' }] }), 1, 0],
+  ] as const) {
     await app.evaluate(([k, r]) => localStorage.setItem(k, r), [STORE, raw]);
     await app.reload();
     await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
     await open(app, a.id);
-    await expect(splits(app), raw).toHaveCount(0);
+    await expect(splits(app), raw).toHaveCount(wantA);
+    await open(app, b.id);
+    await expect(splits(app), raw).toHaveCount(wantB);
   }
   expect(errors).toEqual([]);
   // A closed session's splits are dropped.
+  await open(app, a.id);
+  await splits(app).getByRole('button', { name: 'Close split' }).click();
+  await expect(splits(app)).toHaveCount(0);
   await dropOn(app, 'Diff', 'right');
   await expect.poll(() => app.evaluate((k) => Object.keys(JSON.parse(localStorage.getItem(k) ?? '{}')), STORE)).toEqual([a.id]);
   core.cli('session', 'close', a.id);
@@ -238,7 +247,7 @@ test('chooser_choices', async ({ app, core }) => {
   await app.keyboard.press('Meta+KeyD');
   const options = chooser(app).getByRole('option');
   await expect(options.filter({ hasText: 'mine' })).toHaveCount(1);
-  expect(await options.locator('b').allInnerTexts()).toEqual(['Claude', 'Codex', 'Terminal', ...ENTRIES.map((e) => e.title), 'mine']);
+  expect(await options.locator('b').allInnerTexts()).toEqual(['Claude', 'Codex', 'Terminal', 'Agent terminal (PTY)', ...ENTRIES.filter((e) => e.kind !== 'terminal').map((e) => e.title), 'mine']);
   // Ticket 991 A17: the agents show their logos, as the tab "+" menu does; the terminal its terminal icon.
   await expect(options.nth(0).locator('svg.agent-logo.claude')).toHaveCount(1);
   await expect(options.nth(1).locator('svg.agent-logo')).toHaveCount(1);
@@ -264,7 +273,9 @@ test('one_view_per_pty', async ({ app, core }) => {
   await open(app, a.id);
   await app.keyboard.press('Meta+KeyJ'); // the side pane, on the PTY (pane.toggle; the Terminal icon shows a shell)
   await expect(app.locator(`${SIDE} .term[data-session="${a.id}"]`)).toBeVisible();
-  await dropOn(app, 'Terminal', 'right');
+  await app.locator('.cbox textarea').focus();
+  await app.keyboard.press('Meta+KeyD');
+  await chooser(app).getByRole('option', { name: /Agent terminal \(PTY\)/ }).click();
   await expect(splits(app).locator(`.term[data-session="${a.id}"]`)).toBeVisible();
   await expect(app.locator(`.term[data-session="${a.id}"]`)).toHaveCount(1);
   const ptyTab = app.locator(SIDE).getByRole('tab', { name: /PTY/ });
@@ -493,4 +504,88 @@ test('split_shell_kept_when_session_only_missing', async ({ app, core }) => {
   await expect.poll(() => app.evaluate((k) => localStorage.getItem(k), STORE)).toBe('{}');
   await app.waitForTimeout(500);
   expect(snap(core).find((s) => s.id === sh.id)?.state).toBe('running');
+});
+
+test('browser_split_survives_reload', async ({ app, core }) => {
+  const a = agent(core, 'a');
+  await openWindow(app, {}, core);
+  await open(app, a.id);
+  await dropOn(app, 'Diff', 'left');
+  await dropOn(app, 'Browser', 'right');
+  const bSplit = splits(app).filter({ has: app.locator('.sph b', { hasText: 'Browser' }) });
+  await expect(bSplit).toHaveCount(1);
+  await expect(bSplit.locator('.bspaces')).toBeVisible();
+  await expect(bSplit.locator('.bview')).toBeVisible();
+  await app.reload();
+  await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
+  await open(app, a.id);
+  await expect(splits(app)).toHaveCount(2);
+  await expect(bSplit).toHaveCount(1);
+  await expect(bSplit.locator('.bspaces')).toBeVisible();
+});
+
+test('browser_space_is_mounted_in_one_place', async ({ app, core }) => {
+  const a = agent(core, 'a');
+  await openWindow(app, {}, core);
+  await open(app, a.id);
+  await icon(app, 'right', 'Browser').click();
+  await expect(app.locator(`${SIDE} .bspaces`)).toHaveCount(1);
+  await dropOn(app, 'Browser', 'right');
+  await expect(splits(app).locator('.bspaces')).toHaveCount(1);
+  await expect(app.locator(`${SIDE} .bspaces`)).toHaveCount(0);
+  await expect(app.locator('.bspaces')).toHaveCount(1);
+  await expect(app.locator(`${SIDE} .empty`)).toContainText('in a split');
+  await splits(app).getByRole('button', { name: 'Close split' }).click();
+  await expect(splits(app)).toHaveCount(0);
+  await expect(app.locator(`${SIDE} .bspaces`)).toHaveCount(1);
+});
+
+test('terminal_icon_drop_starts_a_shell_split', async ({ app, core }) => {
+  const a = agent(core, 'a');
+  await record(app);
+  await openWindow(app, {}, core);
+  await open(app, a.id);
+  await dropOn(app, 'Terminal', 'right');
+  await expect.poll(async () => (await sent(app, 'start')).filter((r) => r.session?.kind === 'shell').length).toBe(1);
+  expect((await sent(app, 'start'))[0].session).toMatchObject({ kind: 'shell', project: a.cwd });
+  await expect.poll(() => snap(core).filter((s) => s.kind === 'shell' && s.state === 'running').length).toBe(1);
+  const sh = snap(core).find((s) => s.kind === 'shell')!;
+  await expect(splits(app).locator(`.term[data-session="${sh.id}"]`)).toBeVisible();
+  await expect(splits(app).locator(`.term[data-session="${a.id}"]`)).toHaveCount(0);
+  // The agent's own PTY stays in the side pane.
+  await app.keyboard.press('Meta+KeyJ');
+  await expect(app.locator(`${SIDE} .term[data-session="${a.id}"]`)).toBeVisible();
+});
+
+test('agent_pty_split_is_an_explicit_choice', async ({ app, core }) => {
+  const a = agent(core, 'a');
+  await openWindow(app, {}, core);
+  await open(app, a.id);
+  await app.locator('.cbox textarea').focus();
+  await app.keyboard.press('Meta+KeyD');
+  const opt = chooser(app).getByRole('option', { name: /Agent terminal \(PTY\)/ });
+  await expect(opt).toHaveCount(1);
+  await opt.click();
+  await expect(splits(app).locator(`.term[data-session="${a.id}"]`)).toBeVisible();
+  const saved = await app.evaluate(([k, s]) => (JSON.parse(localStorage.getItem(k) ?? '{}') as Record<string, { what: string }[]>)[s], [STORE, a.id]);
+  expect(saved?.map((x) => x.what)).toEqual(['pty']);
+  await app.keyboard.press('Meta+KeyJ');
+  await expect(app.locator(`${SIDE} .empty`)).toContainText('in a split');
+});
+
+test('pseudo_split_has_no_pin', async ({ app, core }) => {
+  const a = agent(core, 'a');
+  await openWindow(app, {}, core);
+  await open(app, a.id);
+  await dropOn(app, 'Diff', 'left');
+  await dropOn(app, 'Browser', 'right');
+  await app.locator('.cbox textarea').focus();
+  await app.keyboard.press('Meta+KeyD');
+  await chooser(app).getByRole('option', { name: /Agent terminal \(PTY\)/ }).click();
+  const diffSplit = splits(app).filter({ has: app.locator('.sph b', { hasText: 'Diff' }) });
+  const browserSplit = splits(app).filter({ has: app.locator('.sph b', { hasText: 'Browser' }) });
+  const ptySplit = splits(app).filter({ has: app.locator(`.term[data-session="${a.id}"]`) });
+  await expect(diffSplit.getByRole('button', { name: 'Keep in layout' })).toHaveCount(1);
+  await expect(browserSplit.getByRole('button', { name: 'Keep in layout' })).toHaveCount(0);
+  await expect(ptySplit.getByRole('button', { name: 'Keep in layout' })).toHaveCount(0);
 });

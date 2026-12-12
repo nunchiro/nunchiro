@@ -773,6 +773,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
         session={current}
         all={sessions}
         widget={(w) => renderWidget(w, false, windowCtx())}
+        browser={(s) => <BrowserSpaces initial={s.id} own={s.id} sessions={sessions} insert={insertQuote(composer)} to={sessionName(s)} t={t} />}
         term={(id) => paneTerm(id, true)}
         chat={(s) => <div className="side-chat-view">
           {(s.side_chat || sideChats.includes(s.id)) && <SideChat id={s.id} t={t} />}

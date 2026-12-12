@@ -5,7 +5,6 @@ import { isOpen as paneOpen, show as paneShow, showYou, tabOf as paneTabOf, togg
 import { BrowserSpaces } from '../pane/browser/view/BrowserView';
 import { showShell } from '../pane/SidePane';
 import { YOU_SPACE } from '../pane/browser/view/spaces';
-import { add as addSplit } from '../split/store';
 import { forgetView } from '../board/views';
 import type { Key, T } from '../i18n';
 import { measureDom, type DragSource, type Landing } from './DragLayer';
@@ -14,7 +13,7 @@ import { IconBar, type IconInfo } from './IconBar';
 import { Sidebar } from './Sidebars';
 import { useArrange } from './useArrange';
 import { DOCKS, useFold } from './fold';
-import { apply, find, kindOf, leaves, TITLE, type Dir, type Kind, type Layout, type Node, type Op } from './model';
+import { apply, find, kindOf, leaves, TITLE, type Kind, type Layout, type Node, type Op } from './model';
 import { renderWidget, type WindowCtx } from './windows';
 import { useNest } from './nest';
 import { count, LayoutStore } from './store';
@@ -449,7 +448,6 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
     if (!editing) return 'bar' in source ? setPeek(source.widget) : arrange.notify('Turn on Layout to move icons');
     setDrag(source);
   };
-  const dropSplit = useCallback((side: Dir) => peek && current && void addSplit(current.id, side, peek), [peek, current]);
   const say = arrange.notify;
   const barHint = useCallback(() => say('Turn on Layout to move icons'), [say]);
   const endPeek = useCallback(() => setPeek(null), []);
@@ -519,5 +517,5 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
       onToggleSide={() => toggleSide(sd)}
     />
   );
-  return { moved1, openCmd, moveIcon, removeIcon, otherBar, toggleSide, land, hidden, grab, drag, setDrag, peek, dropSplit, barHint, endPeek, sidebar, iconBar, stepSidebarW };
+  return { moved1, openCmd, moveIcon, removeIcon, otherBar, toggleSide, land, hidden, grab, drag, setDrag, peek, barHint, endPeek, sidebar, iconBar, stepSidebarW };
 }

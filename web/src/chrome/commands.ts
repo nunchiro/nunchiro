@@ -6,7 +6,7 @@ import { hasTranscript } from '../chat/ChatView';
 import { threadText } from '../chat/thread';
 import { showShell } from '../pane/SidePane';
 import { isOpen as paneOpen, maximise as paneMax, show as paneShow, tabOf as paneTab, toggle as paneToggle, usePane } from '../pane/store';
-import { add as addSplit, splitsOf } from '../split/store';
+import { add as addSplit, BROWSER, splitsOf } from '../split/store';
 import { CARD_OPS, cardCan, runCard } from '../board/cardMenu';
 import { editScrollback } from '../terminal/editor';
 import { insertPaths } from '../images/nativeDrop'; // ticket 375
@@ -310,10 +310,10 @@ export function buildCommands({ resume, ordered, board, ownerList, current, t, o
     { id: 'files.dock.side', title: 'Move Files to other side', run: () => otherBar('files') },
     { id: 'search.dock.side', title: 'Move Search to other side', run: () => otherBar('search') },
     // system5 (ticket 196): the rail icon's right-click menu (data-menu="icon", data-menu-arg = the widget). A required widget cannot be hidden;
-    // Settings, Layout and Browser are not widgets, so they cannot open as a split.
+    // Settings and Layout are not widgets or splittable views, so they cannot open as a split.
     { id: 'icon.hide', title: t('shell.menu.iconHide'), enabled: false, enabledFor: ({ arg }) => !!arg && !!where(bars, arg) && !refuses(arg, 'remove', t), run: (arg) => arg && removeIcon(arg) },
     { id: 'icon.move', title: t('shell.menu.iconMove'), enabled: false, enabledFor: ({ arg }) => !!arg && !!where(bars, arg), run: (arg) => arg && otherBar(arg) },
-    { id: 'icon.split', title: t('shell.menu.iconSplit'), enabled: false, enabledFor: ({ arg }) => !!arg && !!current && !PSEUDO.includes(arg) && arg !== HISTORY, run: (arg) => current && arg && void addSplit(current.id, 'right', arg) },
+    { id: 'icon.split', title: t('shell.menu.iconSplit'), enabled: false, enabledFor: ({ arg }) => !!arg && !!current && (!PSEUDO.includes(arg) || arg === BROWSER) && arg !== HISTORY, run: (arg) => current && arg && splitRef.current.drop('right', arg) },
     // v1a-48: the icons without a command get one, so each icon's hint key is its shortcut's key.
     { id: 'artifacts.toggle', title: 'Show or hide Artifacts', run: openCmd('artifacts', true) },
     { id: 'preview.toggle', title: 'Show or hide Preview (the side pane’s Preview tab)', enabled: !!paneSession, run: () => paneSession && (paneOpen(paneState, paneSession.id) && paneTab(paneState, paneSession.id) === 'preview' ? paneToggle(paneSession.id) : paneShow(paneSession.id, 'preview')) },

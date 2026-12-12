@@ -19,8 +19,8 @@
 .psplit {
   display: grid;
   grid-template-columns: 264px minmax(0, 1fr);
-  /* 52vh ≈ 60% of .spage (780px at 1440×900), matching §4.10's 60cqh of the page scroll area. */
-  height: clamp(420px, 52vh, 560px);
+  /* 46.7vh ≈ 420px at 1440×900, keeping #s-accounts and page scroll bounded alongside the idle auto-update footer row. */
+  height: clamp(420px, 46.7vh, 560px);
   min-height: 0;
 }
 
@@ -82,7 +82,45 @@
   flex: none;
   display: inline-flex;
   align-items: center;
+  gap: var(--sp-6);
   margin-left: auto;
+}
+.psplit-upd-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 var(--sp-6);
+  border-radius: var(--r-pill);
+  background: var(--tint-2);
+  color: var(--text);
+  font-size: var(--fs-11);
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.psplit-opt.on .psplit-upd-badge {
+  background: var(--tint-1);
+  color: var(--select-text);
+}
+.psplit-autoupd {
+  border-top: 1px solid var(--line);
+}
+.settings[role='region'] .psplit-autoupd > .srow {
+  min-height: 36px;
+  padding: var(--sp-4) var(--sp-16);
+}
+.settings[role='region'] .psplit-autoupd > .srow .sds {
+  max-width: none;
+  margin-top: 0;
+  font-size: var(--fs-11);
+  line-height: 15px;
+}
+#s-accounts > .prv-sec:last-child {
+  margin-bottom: 0;
+}
+.settings[role='region'] .sbody section#s-accounts.accounts.ssec,
+.settings[role='region'] .sbody section#s-accounts.accounts.ssec > section.ssec {
+  margin-bottom: var(--sp-16);
 }
 .psplit-tag {
   font-size: var(--fs-11);

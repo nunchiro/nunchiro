@@ -32,6 +32,7 @@ const STROKE: Record<string, string[]> = {
   // Lead structure F1/F2 (drawn for Nunchiro): the coordinator's flag, and the Always-on rule's lock.
   flag: ['M4 14.5V2', 'M4 2.5h7.5L10 5.25 11.5 8H4'],
   lock: ['M5 7V5a3 3 0 0 1 6 0v2', 'M3.5 7h9v6.5h-9z'],
+  download: ['M8 2.5v7.5', 'M4.75 7.25 8 10.5l3.25-3.25', 'M3 13h10'],
 };
 
 /** Each built-in page's icon (final.html NAV), and a registered page's when it has one; any other draws the gear. */

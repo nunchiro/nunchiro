@@ -165,3 +165,282 @@ fn runtime_row_marks_newer_when_active_record_is_older() {
     assert_eq!(row.path, current);
     fs::remove_dir_all(&home).unwrap();
 }
+
+fn sample_row(tool: Tool) -> Row {
+    Row {
+        tool,
+        path: "/tmp/bin/tool".into(),
+        installed: Some("1.0.0".into()),
+        latest: Some("1.1.0".into()),
+        newer: true,
+        can_update: true,
+        command: Some("claude update".into()),
+        installer: None,
+        size_bytes: None,
+        also: vec![],
+        cask: None,
+        run: None,
+    }
+}
+
+#[test]
+fn auto_update_idle_setting_defaults_off_and_fails_closed() {
+    assert!(!auto_update_idle_enabled(None));
+    assert!(!auto_update_idle_enabled(Some(&serde_json::json!(false))));
+    assert!(auto_update_idle_enabled(Some(&serde_json::json!(true))));
+    for bad in [
+        serde_json::json!(null),
+        serde_json::json!("true"),
+        serde_json::json!(1),
+        serde_json::json!({}),
+        serde_json::json!([]),
+    ] {
+        assert!(!auto_update_idle_enabled(Some(&bad)), "malformed {bad}");
+    }
+    assert!(check_auto_update_idle(&serde_json::json!(null)).is_ok());
+    assert!(check_auto_update_idle(&serde_json::json!(false)).is_ok());
+    assert!(check_auto_update_idle(&serde_json::json!(true)).is_ok());
+    for bad in [
+        serde_json::json!("true"),
+        serde_json::json!(1),
+        serde_json::json!({}),
+    ] {
+        assert!(
+            check_auto_update_idle(&bad).is_err(),
+            "expected error for {bad}"
+        );
+    }
+}
+
+#[test]
+fn idle_auto_update_guards_off_live_sessions_cask_unsupported_and_busy() {
+    let claude = sample_row(Tool::Claude);
+    let mut codex_cask = sample_row(Tool::Codex);
+    codex_cask.can_update = false;
+    codex_cask.command = None;
+    codex_cask.cask = Some("codex".into());
+
+    let mut codex_npm = sample_row(Tool::Codex);
+    codex_npm.command = Some("npm install -g @openai/codex@latest".into());
+    codex_npm.installer = Some("npm".into());
+
+    let mut aider = sample_row(Tool::Aider);
+    aider.can_update = false;
+    aider.command = None;
+
+    let mut ag_installed = sample_row(Tool::AntigravityRuntime);
+    ag_installed.command = None;
+    ag_installed.installed = Some("1.4.1".into());
+    ag_installed.latest = Some("1.5.28".into());
+
+    let mut ag_missing = ag_installed.clone();
+    ag_missing.installed = None;
+    ag_missing.newer = false;
+
+    let attempted = HashMap::new();
+
+    // 1. Toggle OFF (default): always skips.
+    assert_eq!(
+        pick_idle_auto_update(
+            std::slice::from_ref(&claude),
+            false,
+            false,
+            |_| false,
+            &attempted
+        ),
+        None
+    );
+
+    // 2. Toggle ON, >= 1 live session of that tool: skips that tool.
+    assert_eq!(
+        pick_idle_auto_update(
+            std::slice::from_ref(&claude),
+            true,
+            false,
+            |t| t == Tool::Claude,
+            &attempted
+        ),
+        None
+    );
+
+    // 3. Live session of another tool does not block an idle tool.
+    assert_eq!(
+        pick_idle_auto_update(
+            &[claude.clone(), codex_npm.clone()],
+            true,
+            false,
+            |t| t == Tool::Claude,
+            &attempted
+        ),
+        Some((Tool::Codex, "1.1.0".into()))
+    );
+
+    // 4. Homebrew Cask, unsupported tools, and uninstalled runtime: always skipped.
+    assert_eq!(
+        pick_idle_auto_update(
+            &[codex_cask, aider, ag_missing],
+            true,
+            false,
+            |_| false,
+            &attempted
+        ),
+        None
+    );
+
+    // 5. Already running an update or sign-in: skips.
+    assert_eq!(
+        pick_idle_auto_update(
+            std::slice::from_ref(&claude),
+            true,
+            true,
+            |_| false,
+            &attempted
+        ),
+        None
+    );
+
+    // 6. Toggle ON + 0 live sessions + confirmed official updater: picks Claude or installed Antigravity runtime.
+    assert_eq!(
+        pick_idle_auto_update(
+            std::slice::from_ref(&claude),
+            true,
+            false,
+            |_| false,
+            &attempted
+        ),
+        Some((Tool::Claude, "1.1.0".into()))
+    );
+    assert_eq!(
+        pick_idle_auto_update(&[ag_installed], true, false, |_| false, &attempted),
+        Some((Tool::AntigravityRuntime, "1.5.28".into()))
+    );
+
+    // 7. Already attempted for the same target version: skips to prevent retry loops.
+    let mut done = HashMap::new();
+    done.insert(Tool::Claude, "1.1.0".to_string());
+    assert_eq!(
+        pick_idle_auto_update(&[claude], true, false, |_| false, &done),
+        None
+    );
+}
+
+#[test]
+fn tool_matches_live_session_kinds() {
+    use crate::api::AgentKind;
+    assert!(tool_matches_session(Tool::Claude, AgentKind::Claude, None));
+    assert!(!tool_matches_session(Tool::Claude, AgentKind::Codex, None));
+    assert!(tool_matches_session(Tool::Codex, AgentKind::Codex, None));
+    assert!(tool_matches_session(
+        Tool::AntigravityRuntime,
+        AgentKind::Acp,
+        Some("antigravity")
+    ));
+    assert!(!tool_matches_session(
+        Tool::AntigravityRuntime,
+        AgentKind::Acp,
+        Some("gemini")
+    ));
+    assert!(tool_matches_session(
+        Tool::Gemini,
+        AgentKind::Acp,
+        Some("gemini")
+    ));
+    assert!(!tool_matches_session(Tool::Claude, AgentKind::Shell, None));
+}
+
+#[test]
+fn idle_auto_update_triggers_launcher_once_and_logs_errors_quietly() {
+    let rows = vec![sample_row(Tool::Claude)];
+    let mut attempted = HashMap::new();
+    let mut calls = Vec::new();
+    // Off -> never triggers.
+    assert_eq!(
+        run_idle_auto_update_plan(
+            &rows,
+            false,
+            false,
+            |_| false,
+            |f| f(&mut attempted),
+            |tool| {
+                calls.push(tool);
+                Ok(())
+            }
+        ),
+        None
+    );
+    assert!(calls.is_empty());
+
+    // Live session -> never triggers.
+    assert_eq!(
+        run_idle_auto_update_plan(
+            &rows,
+            true,
+            false,
+            |t| t == Tool::Claude,
+            |f| f(&mut attempted),
+            |tool| {
+                calls.push(tool);
+                Ok(())
+            }
+        ),
+        None
+    );
+    assert!(calls.is_empty());
+
+    // On + idle -> triggers once; error does not panic and records attempt so it does not loop.
+    assert_eq!(
+        run_idle_auto_update_plan(
+            &rows,
+            true,
+            false,
+            |_| false,
+            |f| f(&mut attempted),
+            |tool| {
+                calls.push(tool);
+                Err("simulated start failure".into())
+            }
+        ),
+        None
+    );
+    assert_eq!(calls, vec![Tool::Claude]);
+    assert_eq!(
+        attempted.get(&Tool::Claude).map(String::as_str),
+        Some("1.1.0")
+    );
+
+    // Second pass for same version -> skipped.
+    assert_eq!(
+        run_idle_auto_update_plan(
+            &rows,
+            true,
+            false,
+            |_| false,
+            |f| f(&mut attempted),
+            |tool| {
+                calls.push(tool);
+                Ok(())
+            }
+        ),
+        None
+    );
+    assert_eq!(calls, vec![Tool::Claude]);
+
+    // Newer version -> triggers and returns Some(tool) on success.
+    let mut newer_row = sample_row(Tool::Claude);
+    newer_row.latest = Some("1.2.0".into());
+    assert_eq!(
+        run_idle_auto_update_plan(
+            &[newer_row],
+            true,
+            false,
+            |_| false,
+            |f| f(&mut attempted),
+            |tool| {
+                calls.push(tool);
+                Ok(())
+            }
+        ),
+        Some(Tool::Claude)
+    );
+    assert_eq!(calls, vec![Tool::Claude, Tool::Claude]);
+}

@@ -34,6 +34,8 @@ import { isMachineScopedPage, isScopedPage, ScopeProvider, useScopeState } from 
 import { ScopeBar } from './settings/shell/ScopeBar';
 import { Icon } from './icons/Icon';
 import { Sec } from './settings/shell/Row';
+import { availableUpdateCount, useLocalUpdates } from './settings/accounts/updateRow';
+import { AGENTS_OFF } from './settings/agents/newDefaults';
 import './features'; // V2.5-33d: loads every feature file, which registers its own page
 
 interface Props {
@@ -174,6 +176,9 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
   const initialMachine = focus && focus.n > linked.focus && focus.machine ? focus.machine : '';
   const scope = useScopeState(projects, t, core, initialMachine);
   const onboarding = useOnboardingProgress({ core, settings, hasProject, projects, sessions: sessions ?? [] });
+  const [agentsOff] = useFeatureSetting(AGENTS_OFF);
+  const localUpdates = useLocalUpdates(core, !scope.isRemote);
+  const providerUpdateCount = availableUpdateCount(localUpdates, agentsOff);
   useEffect(() => {
     if (!focus || focus.n <= linked.focus) return;
     linked.focus = focus.n;
@@ -422,6 +427,7 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
                   {heading && <h3>{heading}</h3>}
                   {pages.map((p) => {
                     const showPill = p === 'onboarding' && !onboarding.placementDone;
+                    const showUpdatesPill = p === 'providers' && !scope.isRemote && providerUpdateCount > 0;
                     const navLabel = showPill && onboarding.ready ? t('settings.onboarding.navLabel', { done: onboarding.done, all: onboarding.all }) : undefined;
                     return (
                       <button
@@ -439,6 +445,11 @@ export function SettingsView({ core, settings, commands, update, focus, agent, t
                         {showPill && (
                           <span className="spill" aria-hidden="true">
                             {onboarding.ready ? `${onboarding.done}/${onboarding.all}` : '…'}
+                          </span>
+                        )}
+                        {showUpdatesPill && (
+                          <span className="spill" data-field="providers-update-badge" aria-hidden="true">
+                            {providerUpdateCount}
                           </span>
                         )}
                       </button>

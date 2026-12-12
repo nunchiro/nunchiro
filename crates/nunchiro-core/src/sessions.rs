@@ -604,7 +604,7 @@ impl Sessions {
             // Ticket 358: each returns at once (the update and the version reads run on their own threads).
             request @ (Request::AgentUpdateStart { .. }
             | Request::AgentUpdateCancel { .. }
-            | Request::AgentUpdateState) => crate::agent_update::handle(&self.home, request),
+            | Request::AgentUpdateState) => settings::handle_agent_update(self, request),
             // Ticket 1100: Codex's own model list (or the fixed one); read-only, no path in the reply.
             Request::AgentModels => Ok(Reply::AgentModels {
                 codex: crate::agent_models::codex(),

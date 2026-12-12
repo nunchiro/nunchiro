@@ -11,6 +11,9 @@ import { AccountSwitch } from './AccountSwitch';
 import { UsageBlock } from './UsageBlock';
 import { MemoryWait } from './MemoryWait';
 import { noteWorking, useRcUpdate } from './rcUpdate';
+import { availableUpdateCount, useLocalUpdates } from '../settings/accounts/updateRow';
+import { AGENTS_OFF } from '../settings/agents/newDefaults';
+import { useFeatureSetting } from '../settings/useFeatureSetting';
 import { status, type Session } from '../types';
 import type { T } from '../i18n';
 import type { useFold } from '../layout/fold';
@@ -42,6 +45,9 @@ type Props = {
  *  branch and changes are in its header and the tree. */
 export function StatusBar({ current, t, core, sessions, ordered, open, store, editing, moved1, pane, paneNote, setPaneNote, fold, foldName, connected, manageAccounts, addTab, plugins = [], run }: Props & { plugins?: StatusEntry[]; run?: (id: string) => void }) {
   const staleCount = useMemo(() => sessions.filter((s) => status(s) === 'stale').length, [sessions]);
+  const [agentsOff] = useFeatureSetting(AGENTS_OFF);
+  const toolUpdates = useLocalUpdates(core, connected);
+  const cliUpdateCount = useMemo(() => availableUpdateCount(toolUpdates, agentsOff), [toolUpdates, agentsOff]);
   const update = useRcUpdate();
   noteWorking(sessions.filter((s) => s.state === 'running' && s.attention.working).length); // ticket 1082: asked before an install
   // A note is words in the language of its moment: it goes when the language changes (q67 look: "Chat not copied…"
@@ -112,6 +118,19 @@ export function StatusBar({ current, t, core, sessions, ordered, open, store, ed
         );
       })}
       <AccountSwitch t={t} core={core} connected={connected} onManage={manageAccounts} current={current} onOpen={open} />
+      {cliUpdateCount > 0 && (
+        <button
+          type="button"
+          className="it cliupd-chip"
+          data-field="cli-updates-chip"
+          data-count={cliUpdateCount}
+          data-tip={t('providerUpdate.statusTip')}
+          onClick={manageAccounts}
+        >
+          <StrokeIcon name="download" size={12} />
+          <span>{t(cliUpdateCount === 1 ? 'providerUpdate.statusOne' : 'providerUpdate.statusMany', { n: cliUpdateCount })}</span>
+        </button>
+      )}
       {update.version && (
         // Design book, status-bar note: one pill that stays until it is handled, a dot, the note and its actions.
         <span className="snote">

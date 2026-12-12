@@ -54,10 +54,41 @@ function subscribe(core: CoreClient, listener: () => void) {
 const EMPTY_UPDATES: ToolUpdate[] = [];
 const noopSubscribe = () => () => {};
 
+/** Subscribes to the local core's tool update rows without requiring Settings ScopeProvider. */
+export function useLocalUpdates(core: CoreClient, enabled = true) {
+  const listen = useCallback((l: () => void) => (enabled ? subscribe(core, l) : noopSubscribe()), [core, enabled]);
+  return useSyncExternalStore(listen, () => (enabled ? rows : EMPTY_UPDATES));
+}
+
 export function useUpdates(core: CoreClient) {
   const { isRemote } = useScope();
-  const listen = useCallback((l: () => void) => (isRemote ? noopSubscribe() : subscribe(core, l)), [core, isRemote]);
-  return useSyncExternalStore(listen, () => (isRemote ? EMPTY_UPDATES : rows));
+  return useLocalUpdates(core, !isRemote);
+}
+
+/** Maps a core update tool id to its provider row id in Settings > Providers. */
+export function updateProviderId(tool: ToolUpdate['tool']): string {
+  return tool === 'antigravity_runtime' ? 'antigravity' : tool;
+}
+
+/** Count of distinct installed providers with a confirmed available update (excluding disabled tools and in-flight updates). */
+export function availableUpdateCount(updates: readonly ToolUpdate[], agentsOff: readonly string[] = []): number {
+  const providers = new Set<string>();
+  for (const r of updates) {
+    if (!r.newer || r.run?.phase === 'running') continue;
+    const id = updateProviderId(r.tool);
+    if (agentsOff.includes(id)) continue;
+    providers.add(id);
+  }
+  return providers.size;
+}
+
+/** Whether a specific provider row in Settings > Providers has a confirmed available update. */
+export function providerHasUpdate(updates: readonly ToolUpdate[], providerId: string, path?: string | null): boolean {
+  return updates.some((r) => {
+    if (!r.newer || r.run?.phase === 'running') return false;
+    if (providerId === 'antigravity' && r.tool === 'antigravity_runtime') return true;
+    return r.tool === providerId && (path == null || r.path === path);
+  });
 }
 
 export function UpdateRow({ t, core, tool, path, onChanged }: { t: T; core: CoreClient; tool: string; path?: string | null; onChanged: () => Promise<unknown> }) {

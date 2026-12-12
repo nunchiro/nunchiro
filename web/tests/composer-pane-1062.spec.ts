@@ -33,7 +33,7 @@ for (const width of [1560, 1000]) {
     await icon(page, 'right', 'Terminal').click();
     const pane = page.locator(SIDE);
     await expect(pane).toBeVisible();
-    // Polled: --pane-room is set on the frame after the pane lays out.
+    // Polled: wait until the side slot and chat column settle after layout.
     await expect.poll(async () => (await card.boundingBox())!.x + (await card.boundingBox())!.width).toBeLessThanOrEqual((await pane.boundingBox())!.x);
     const p = (await pane.boundingBox())!;
     const open = (await card.boundingBox())!;

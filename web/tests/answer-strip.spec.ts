@@ -25,7 +25,8 @@ const geo = (app: Page) =>
     return {
       strip: box('#waiting-strip')!,
       terminal: box('[data-zone-id="terminal"]')!,
-      composer: box('[data-zone-id="composer"]')!,
+      pane: box('.sview > .pane')!,
+      composer: box('.sview-composer')!,
       rows: rows.length,
       fits: Math.floor(parseFloat(getComputedStyle(term).height) / cell),
       cursorBottom: cursor ? Math.round(cursor.bottom) : null,
@@ -53,9 +54,9 @@ const counts = (app: Page) =>
     return { resizes: w.__resizes, frames: w.__frames };
   });
 
-/** An agent's terminal lives in the side pane (AGENTVIEW); these tests need it open (pane/store.ts store). */
+/** An agent's PTY inside `[data-zone-id="terminal"]` (as a split beside the chat), so the strip above the terminal zone shrinks it. */
 const asTerminal = (app: Page, ids: string[]) =>
-  app.addInitScript((ids) => localStorage.setItem('nunchiro.pane.open.v1', JSON.stringify(Object.fromEntries(ids.map((id) => [id, true])))), ids);
+  app.addInitScript((ids) => localStorage.setItem('nunchiro.splits.v1', JSON.stringify(Object.fromEntries(ids.map((id) => [id, [{ id: `pty-${id}`, side: 'right', what: 'pty' }]])))), ids);
 /** Focuses the terminal: xterm draws its cursor row only while focused, so the cursor check needs it. */
 const focusTerm = (app: Page, a: { id: string }) => app.locator(`.term[data-session="${a.id}"] .xterm-helper-textarea`).focus();
 /** Opens the session's tab and waits for its terminal. */
@@ -91,7 +92,7 @@ test('answer-strip-empty-zero: with nothing waiting the strip takes 0 px and the
   await expect(strip).toHaveCSS('border-top-width', '0px');
   await expect(strip).not.toContainText('reserved');
   const g = await geo(app);
-  expect(g.terminal.bottom).toBe(g.composer.top);
+  expect(g.pane.bottom).toBe(g.composer.top);
 });
 
 test('answer-strip-arrival: one card line on top of the terminal, +N for the rest; the terminal keeps its bottom row', async ({ app, core }) => {
@@ -118,7 +119,7 @@ test('answer-strip-arrival: one card line on top of the terminal, +N for the res
   expect(g.strip.height).toBeLessThanOrEqual(28);
   expect(g.composer).toEqual(before.composer);
   expect(g.strip.bottom).toBe(g.terminal.top);
-  expect(g.terminal.bottom).toBe(g.composer.top);
+  expect(g.pane.bottom).toBe(g.composer.top);
   await expect.poll(async () => (await geo(app)).rows).toBe(g.fits);
   const after = await geo(app);
   expect(after.rows).toBeLessThan(before.rows);
@@ -191,6 +192,7 @@ test('answer-strip-no-resize-storm: a burst of arrivals and answers refits at mo
 
 for (const mode of ['off', 'signal'] as const)
   test(`answer-strip-modes: "${mode}" stays 0 px and an arrival never changes the terminal's rows`, async ({ app, core }) => {
+    await app.setViewportSize({ width: 1680, height: 900 });
     await app.addInitScript((m) => localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ strip: m })), mode);
     const a = { ...core.agent(core.project('demo'), 'asks', 'go'), go: 'go' };
     await asTerminal(app, [a.id]);
@@ -262,7 +264,8 @@ test('answer-strip-zoned: with the terminal zone split beside a Context zone, th
   await asTerminal(app, [a.id]);
   await openWindow(app);
   core.cli('layout', 'split', 'right', 'context', '--zone', 'terminal');
-  await expect.poll(() => app.evaluate(() => [...document.querySelectorAll<HTMLElement>('[data-zone-id]')].map((e) => e.dataset.zoneId))).toEqual(['waiting', 'terminal', 'context', 'composer']);
+  await expect.poll(() => app.evaluate(() => [...document.querySelectorAll<HTMLElement>('[data-zone-id]')].map((e) => e.dataset.zoneId))).toEqual(['waiting', 'terminal', 'context']);
+  await expect(app.locator('.sview .composer:not([data-pinned])')).toBeVisible();
   await show(app, a);
   await focusTerm(app, a);
   const beside = () => app.locator('[data-zone-id="context"]').evaluate((e) => Math.round(e.getBoundingClientRect().top));
@@ -273,7 +276,7 @@ test('answer-strip-zoned: with the terminal zone split beside a Context zone, th
   const g = await geo(app);
   expect(g.composer).toEqual(before.composer);
   expect(g.strip.bottom).toBe(g.terminal.top);
-  expect(g.terminal.bottom).toBe(g.composer.top);
+  expect(g.pane.bottom).toBe(g.composer.top);
   expect(await beside()).toBe(g.strip.bottom);
   expect(g.rows).toBe(g.fits);
   expect(g.lastBottom!).toBeLessThanOrEqual(g.terminal.bottom);
@@ -316,12 +319,13 @@ test('answer-strip-own-zone: a strip placed in its own zone keeps the zone’s s
   await asTerminal(app, [a.id]);
   await openWindow(app);
   core.cli('layout', 'move', 'waiting', 'split', 'right', '--zone', 'terminal');
-  await expect.poll(() => app.evaluate(() => [...document.querySelectorAll<HTMLElement>('[data-zone-id]')].map((e) => e.dataset.zoneId))).toEqual(['terminal', 'waiting', 'composer']);
+  await expect.poll(() => app.evaluate(() => [...document.querySelectorAll<HTMLElement>('[data-zone-id]')].map((e) => e.dataset.zoneId))).toEqual(['terminal', 'waiting']);
+  await expect(app.locator('.sview .composer:not([data-pinned])')).toBeVisible();
   await show(app, a);
   const zone = () => app.locator('[data-zone-id="waiting"]').evaluate((e) => [e.getBoundingClientRect()].map((r) => [r.x, r.y, r.width, r.height].map(Math.round).join(','))[0]);
   const before = { zone: await zone(), geo: await geo(app) };
   await expect(app.locator('[data-zone-id="waiting"]')).not.toContainText('reserved');
-  expect(before.geo.terminal.bottom).toBe(before.geo.composer.top);
+  expect(before.geo.pane.bottom).toBe(before.geo.composer.top);
   arrive(a);
   await expect(app.locator('#waiting-strip .qcard')).toHaveCount(1, { timeout: 15_000 });
   await app.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));

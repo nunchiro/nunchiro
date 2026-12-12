@@ -224,10 +224,10 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
       setMoved1(docT()('err.layoutTrees', { n: n + 1, error: tipError(docT(), e) }));
     }
   }, [store, store.saved, store.fileError, store.editing]);
-  // Terminal, Browser and Preview share the single sidebar slot of their icon's bar.
+  // Terminal and Browser share the single sidebar slot of their icon's bar; Preview stays pinned to the right slot.
   const termSide: Side = where(bars, 'terminal') ?? 'right';
   const browserSide: Side = where(bars, 'browser') ?? 'right';
-  const sideForTab = (tab: PaneTab): Side => (tab === 'browser' ? browserSide : termSide);
+  const sideForTab = (tab: PaneTab): Side => (tab === 'browser' ? browserSide : tab === 'preview' ? 'right' : termSide);
   const kindForTab = (tab: PaneTab): 'terminal' | 'browser' | 'preview' => (tab === 'browser' ? 'browser' : tab === 'preview' ? 'preview' : 'terminal');
   const paneTab = paneSession && paneOpen(paneState, paneSession.id) ? paneTabOf(paneState, paneSession.id) : null;
   const paneSide: Side | null = paneTab ? sideForTab(paneTab) : paneState.you && !paneSession ? browserSide : null;
@@ -452,7 +452,7 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
   const defaultPaneW = (otherPx: number) => Math.max(PANE_MIN, Math.round((window.innerWidth - 2 * BAR_W - otherPx) * PANE_SHARE));
   const widthOf = (sd: Side, b = bars, otherPx = 0) => {
     const pk = paneOn(sd, b);
-    if (pk) return paneState.width[pk] ?? defaultPaneW(otherPx);
+    if (pk && paneSession && paneTab) return paneState.width[pk] ?? defaultPaneW(otherPx);
     return b.widgetW?.[shownOn(sd, b) ?? ''] ?? b.sidebarW?.[sd] ?? SIDEBAR_W;
   };
   /** The width the other side's sidebar asks for, 0 when it is closed. */
@@ -578,7 +578,7 @@ export function useRails({ store, layout, editing, bars, layoutSeen, setSettings
     // Ticket 288: the user's own Browser takes the side of its icon until closed (or another widget opens there).
     if (pk === 'browser' && paneState.you && !paneSession)
       return (
-        <Sidebar side={sd} widget="browser" width={sidebarW(sd)} other={otherW(sd)} minWidth={PANE_MIN} hideHeader onWidth={(w) => setPaneWidth('browser', w)} onClose={(restore) => (setPaneWidth('browser', restore), showYou(false))} t={t}>
+        <Sidebar side={sd} widget="browser" width={sidebarW(sd)} other={otherW(sd)} hideHeader onWidth={setSidebarW(sd)} onClose={(restore) => (setSidebarW(sd)(restore), showYou(false))} t={t}>
           <BrowserSpaces initial={YOU_SPACE} sessions={windowCtx().sessions} insert={windowCtx().notes?.insert} to={windowCtx().notes?.name} t={t} />
         </Sidebar>
       );

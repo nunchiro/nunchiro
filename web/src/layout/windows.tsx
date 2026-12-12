@@ -31,7 +31,7 @@ export interface WindowCtx {
   filesSession: Session | null;
   tree: () => ReactNode;
   strip: (first: boolean) => ReactNode;
-  terminal: (pin?: string) => ReactNode;
+  terminal: (first: boolean, pin?: string) => ReactNode;
   composer: (first: boolean, pin?: string) => ReactNode;
   /** The Files tree: of the focused session, or of the session given (a project's sub-view; null shows nothing). */
   files: (s?: Session | null) => ReactNode;
@@ -69,7 +69,7 @@ interface At {
 const WINDOWS: Record<Kind, (c: WindowCtx, at: At) => ReactNode> = {
   tree: (c) => c.tree(),
   waiting: (c, at) => c.strip(at.first),
-  terminal: (c, at) => c.terminal(at.pin),
+  terminal: (c, at) => c.terminal(at.first, at.pin),
   composer: (c, at) => c.composer(at.first, at.pin),
   // v1b-11: a placed Diff follows the focused session, or its pinned one.
   diff: (c, { session: s }) => <DiffDock core={c.core} session={s?.id ?? null} label={s ? sessionName(s) : ''} owner={s} focus={c.diff} t={c.t} machine={s?.machine} browser={c.boot.browser} quote={s && s.id === c.current?.id ? c.quote : undefined} />, // ticket 373: owner

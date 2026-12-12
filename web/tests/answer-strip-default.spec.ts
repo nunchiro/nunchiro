@@ -29,7 +29,10 @@ widgets = ["composer"]
 test('default_layout_has_no_waiting_zone_in_centre', async ({ app }) => {
   expect(JSON.stringify(defaultLayout().root)).toBe(JSON.stringify({ id: 'centre', split: 'column', children: [{ id: 'terminal', widgets: ['terminal'] }, { id: 'composer', widgets: ['composer'] }] }));
   await openWindow(app);
-  expect(await zones(app)).toEqual(['terminal', 'composer']);
+  // Default unpinned composer is hosted inside .sview (chat column), while the stored model keeps [terminal, composer].
+  expect(await zones(app)).toEqual(['terminal']);
+  await expect(app.locator('.sview .composer:not([data-pinned])')).toBeVisible();
+  await expect(app.locator('#waiting-strip')).toHaveCount(0);
 });
 
 test('stored_layout_waiting_above_composer_is_dropped_once', async ({ app, core }) => {
@@ -41,14 +44,17 @@ test('stored_layout_waiting_above_composer_is_dropped_once', async ({ app, core 
   });
   fs.writeFileSync(layoutFile(core), OLD);
   await openWindow(app);
-  expect(await zones(app)).toEqual(['terminal', 'composer']);
+  expect(await zones(app)).toEqual(['terminal']);
+  await expect(app.locator('.sview .composer:not([data-pinned])')).toBeVisible();
+  await expect(app.locator('#waiting-strip')).toHaveCount(0);
   await expect.poll(() => readLayout(core)).not.toContain('widgets = ["waiting"]'); // the file itself was rewritten
-  // A user who puts it back keeps it, across a reload.
+  // A user who puts it back keeps it, across a reload (hosted directly under the composer inside .sview).
   core.cli('layout', 'add', 'waiting');
-  await expect.poll(() => zones(app)).toEqual(['terminal', 'composer', 'waiting']);
+  await expect(app.locator('.sview #waiting-strip')).toHaveCount(1);
+  await expect.poll(() => readLayout(core)).toContain('widgets = ["waiting"]');
   await app.reload();
-  await expect(app.locator('[data-zone-id="composer"]')).toBeVisible();
-  expect(await zones(app)).toEqual(['terminal', 'composer', 'waiting']);
+  await expect(app.locator('.sview .composer:not([data-pinned])')).toBeVisible();
+  await expect(app.locator('.sview #waiting-strip')).toHaveCount(1);
   expect(readLayout(core)).toContain('widgets = ["waiting"]');
 });
 

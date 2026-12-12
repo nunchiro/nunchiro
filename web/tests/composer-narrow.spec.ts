@@ -1,6 +1,6 @@
 // The window's composer under a chat with a Preview and a Diff split beside it (three panes): its card stays in the chat
-// column and stays usable there, at 1440x900 and at 1280x800. It squeezed to 20 px, its placeholder one letter a line,
-// when pane/composerRoom.ts took the Preview (right of the chat, left of the composer's middle) for a left host.
+// column and stays usable there, at 1440x900 and at 1280x800. Historically it squeezed to 20 px, its placeholder one
+// letter a line, before the default composer moved inside the chat column (.sview).
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';

@@ -238,19 +238,20 @@ test('terminal_replay_no_prompt_sp_mark_A11: a reopened window replays a wider p
   expect((await screen(app, s.id)).filter((l) => l.trim() === '%')).toEqual([]);
 });
 
-// Decisions pane race (nightly sweep, decisions-widget 5cec57a13): beside an agent's chat the side terminal's box passes
-// through a shorter size for part of one frame when the Decisions sidebar opens (the composer card, still as wide as the
-// old chat column allowed, wraps its chips until SidePane's --pane-room is set again), and each size was sent to the PTY:
-// 47x42 then 47x46, two SIGWINCH, so an agent's prompt was re-filed under a new id between two clicks. One size per
-// settled layout, as for Diff above.
-test('terminal_one_size_per_settled_layout_decisions: the Decisions sidebar opening and closing beside a side terminal sends one size each', async ({ app, core }) => {
+// Decisions pane race (nightly sweep, decisions-widget 5cec57a13): beside an agent's chat + PTY split, opening the
+// Decisions sidebar narrows the center area and composer together; each toggle must send only one PTY resize per settled
+// layout (never two SIGWINCH from a transient intermediate width), as for Diff above.
+test('terminal_one_size_per_settled_layout_decisions: the Decisions sidebar opening and closing beside a split terminal sends one size each', async ({ app, core }) => {
   await recordResizes(app);
   const a = core.agent(core.project('demo'), 'a', 'x');
+  await app.addInitScript((id) => localStorage.setItem('nunchiro.splits.v1', JSON.stringify({ [id]: [{ id: 'pty-dec', side: 'right', what: 'pty' }] })), a.id);
   await openWindow(app);
   await app.locator(`.tab[data-tab="${a.id}"]`).click();
+  // Close Tree so opening Decisions beside the 40% PTY split tests a single width transition (without V1A-60 auto-folding Tree).
+  const treeBtn = app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Tree', exact: true });
+  if ((await treeBtn.getAttribute('aria-pressed')) === 'true') await treeBtn.click();
   const bar = app.getByRole('navigation', { name: 'Right bar' });
-  const term = app.locator(`.spane .term[data-session="${a.id}"]`);
-  if (!(await term.isVisible())) await bar.getByRole('button', { name: 'Terminal', exact: true }).click();
+  const term = app.locator(`[data-split-id="pty-dec"] .term[data-session="${a.id}"]`);
   await expect(term).toBeVisible();
   /** Holds once no resize was sent for 400 ms; gives them all. */
   const quiet = async () => {
@@ -260,8 +261,7 @@ test('terminal_one_size_per_settled_layout_decisions: the Decisions sidebar open
   };
   const before = await quiet();
   const wide = before.at(-1)!;
-  // The card is beside the pane here (the case with the passing size); under it there is none.
-  expect(await app.evaluate(() => parseInt(getComputedStyle(document.documentElement).getPropertyValue('--pane-room')))).toBeGreaterThan(0);
+  await expect(app.locator('.sview .composer:not([data-pinned])')).toBeVisible();
   const decisions = bar.getByRole('button', { name: 'Decisions', exact: true });
   await decisions.click();
   await expect(app.locator('aside.sbar[data-side="right"]')).toHaveAttribute('data-widget', 'decisions');

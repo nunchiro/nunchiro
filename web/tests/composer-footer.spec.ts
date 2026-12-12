@@ -34,12 +34,10 @@ const footer = (page: Page) => {
   };
 };
 const box = async (l: Locator) => (await l.boundingBox())!;
-/** A composer width change reaches the side pane's room a frame later (composerRoom.ts runs `fit` from a ResizeObserver in the
- *  next frame since #16), so a measure taken at once sees the new width with the old padding: chips 0 px wide. Wait until
- *  the room and the chips row hold still for three frames (the first two can come before `fit`). */
+/** Wait until the composer's chips row holds a steady width for three animation frames after a layout resize. */
 const settled = (page: Page) =>
   page.evaluate(async () => {
-    const read = () => `${document.documentElement.style.getPropertyValue('--pane-room')} ${document.querySelector('.composer .chips')?.getBoundingClientRect().width}`;
+    const read = () => `${document.querySelector('.composer .chips')?.getBoundingClientRect().width}`;
     for (let same = 0, last = read(), i = 0; same < 3 && i < 60; i++) {
       await new Promise(requestAnimationFrame);
       const now = read();
@@ -67,10 +65,10 @@ for (const width of [null, 760, 480, 320] as const) {
   test(`composer_footer_no_overlap (${width ?? 'as laid out'}): picker, permission chip, ring and send never intersect; ring and send keep their size`, async ({ page, chatCore }) => {
     const f = await open(page, chatCore);
     const [ring0, send0] = [await box(f.ring), await box(f.send)];
-    if (width) await page.addStyleTag({ content: `[data-zone-id="composer"] { flex: none !important; width: ${width}px !important; max-width: ${width}px !important; }` });
+    if (width) await page.addStyleTag({ content: `.sview { flex: none !important; width: ${width}px !important; max-width: ${width}px !important; }` });
     if (width) await settled(page);
-    const zone = await box(page.locator('[data-zone-id="composer"]'));
-    if (width) expect(Math.round(zone.width)).toBe(width);
+    const host = await box(page.locator('.sview'));
+    if (width) expect(Math.round(host.width)).toBe(width);
     const boxes = { model: await box(f.model), effort: await box(f.effort), perm: await box(f.perm), ring: await box(f.ring), send: await box(f.send) };
     const names = Object.keys(boxes) as (keyof typeof boxes)[];
     for (const [i, a] of names.entries())
@@ -132,9 +130,9 @@ test('composer_footer_tooltips: the picker chips and the permission chip carry t
 for (const width of [600, 520, 460] as const) {
   test(`composer_chips_readable_when_narrow (${width}px): no chip is cut below about eight characters (B8, es1)`, async ({ page, chatCore }) => {
     const f = await open(page, chatCore);
-    await page.addStyleTag({ content: `[data-zone-id="composer"] { flex: none !important; width: ${width}px !important; max-width: ${width}px !important; }` });
+    await page.addStyleTag({ content: `.sview { flex: none !important; width: ${width}px !important; max-width: ${width}px !important; }` });
     await settled(page);
-    // Polled: an open side pane keeps the card beside it (--pane-room), set again on the next frame after the zone narrows.
+    expect(Math.round((await box(page.locator('.sview'))).width)).toBe(width);
     const cut = () => page.evaluate(() =>
       [...document.querySelectorAll<HTMLElement>('.composer .chips .pk-text, .composer .chips > .chip')]
         .filter((e) => {
@@ -203,8 +201,9 @@ test('composer_stays_beside_the_browser_pane (C S2-2): at 1440 px the card ends 
 // The agent word gives way first; the model name stays whole while the chip has room for it.
 test('narrow_model_chip_keeps_the_model_name', async ({ page, chatCore }) => {
   const f = await open(page, chatCore);
-  await page.addStyleTag({ content: `[data-zone-id="composer"] { flex: none !important; width: 520px !important; max-width: 520px !important; }` });
+  await page.addStyleTag({ content: `.sview { flex: none !important; width: 520px !important; max-width: 520px !important; }` });
   await settled(page);
+  expect(Math.round((await box(page.locator('.sview'))).width)).toBe(520);
   await expect(f.model).toBeVisible();
   // Polled: the row settles once its last chip is drawn (w25-p: read on the first frame under load, the agent word still showed).
   await expect.poll(() => f.model.evaluate((chip) => {
@@ -261,7 +260,7 @@ for (const lang of ['en', 'es', 'ja', 'ko'] as const)
     await expect(f.model.locator('.pk-agent')).toHaveText(/\S/);
     const bad: string[] = [];
     for (let width = 560; width >= 300; width -= 4) {
-      await page.locator('[data-zone-id="composer"]').evaluate((e, w) => (e.style.cssText = `flex:none;width:${w}px;max-width:${w}px`), width);
+      await page.locator('.sview').evaluate((e, w) => (e.style.cssText = `flex:none;width:${w}px;max-width:${w}px`), width);
       for (const line of await cuts(page)) bad.push(`${width}px: ${line}`);
     }
     expect(bad).toEqual([]);

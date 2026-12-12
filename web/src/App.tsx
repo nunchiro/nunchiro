@@ -566,11 +566,11 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
     return ks;
   }, [hosted.composer, hosted.waiting]);
 
-  const centreView = (pin?: string) => (
+  const centreView = (first: boolean, pin?: string) => (
     <CentreView
       {...{ pin, t, projectCount: projectList.length, tabs, shown: pj.visible, project: pj.selected, byId, sessions, deciding, active, setActive, renaming, setRenaming, focusTab, closeTab, dragTab, moveTab, rename, moved, jumps, current, core, placeText, openSideChat, headStat, bars, notify, sideChats, connected, setTabs, open, windowCtx, boot, stripShows, composerView, pickSplit, pinSplit, closeSplit, splitState, settings, bindings, run, termTheme, paneTerm, composer, pinned }}
-      chatComposer={!pin && hosted.composer ? composerView(true) : null}
-      chatStrip={!pin && hosted.waiting ? stripWidget(true) : null}
+      chatComposer={first && !pin && hosted.composer ? composerView(true) : null}
+      chatStrip={first && !pin && hosted.waiting ? stripWidget(true) : null}
     />
   );
 

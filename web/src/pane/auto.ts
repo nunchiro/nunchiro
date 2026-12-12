@@ -7,8 +7,8 @@ import type { Session } from '../types';
 import { defineSetting, useFeatureSetting } from '../settings/useFeatureSetting';
 import { inApp, onMoved } from './browser/view/bridge';
 import { YOU_SPACE } from './browser/view/spaces';
-import { browserInSplit, ptyInSplit } from '../split/store';
-import { autoClose, autoOpen, blocked, clearBadge, setBadge, show } from './store';
+import { browserInSplit, ptyInSplit, useSplits } from '../split/store';
+import { autoClose, autoOpen, blocked, clearBadge, pruneBadges, setBadge, show } from './store';
 
 /** "Show the browser when an agent opens a page" (Settings › In-app browser); on by default. */
 export const SHOW_ON_AGENT_NAV = defineSetting('browser.show_on_agent_nav', true, (v) => (typeof v === 'boolean' ? v : undefined));
@@ -37,9 +37,15 @@ export function useAutoOpen(sessions: Session[], active: string | null, canOpen?
         clearBadge(id, 'terminal');
       }
     was.current = now;
+    pruneBadges(sessions);
     // `active` and the focused element are read at the moment a screen appears, not subscribed to.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessions]);
+
+  const splits = useSplits();
+  useEffect(() => {
+    for (const id of Object.keys(splits)) if (browserInSplit(id, splits)) clearBadge(id, 'browser');
+  }, [splits]);
 
   const [showBrowser] = useFeatureSetting(SHOW_ON_AGENT_NAV);
   const now = useRef({ sessions, showBrowser });
@@ -52,7 +58,8 @@ export function useAutoOpen(sessions: Session[], active: string | null, canOpen?
       seen.add(space);
       const s = now.current.sessions.find((x) => x.id === space);
       if (!now.current.showBrowser || !s || s.kind === 'shell') return;
-      if (browserInSplit(space) || (canOpenRef.current && !canOpenRef.current('browser', space))) {
+      if (browserInSplit(space)) return;
+      if (canOpenRef.current && !canOpenRef.current('browser', space)) {
         setBadge(space, 'browser', true);
         return;
       }

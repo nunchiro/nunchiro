@@ -12,7 +12,7 @@ const korean = async (page: Page) => {
 test('ticket 811 resize_handle_names_the_widget: the composer handle reads its widget, never the zone id', async ({ app, core }) => {
   core.agent(core.project('demo'), 'beta', 'x');
   await openWindow(app);
-  await expect(app.locator('[data-zone-id="composer"]')).toHaveCount(1);
+  await expect(app.locator('.sview .composer:not([data-pinned])')).toHaveCount(1);
   await expect(app.getByRole('separator', { name: 'Resize Composer', exact: true })).toHaveCount(1);
   await korean(app);
   await expect(app.getByRole('separator', { name: '입력창 크기 조절', exact: true })).toHaveCount(1);

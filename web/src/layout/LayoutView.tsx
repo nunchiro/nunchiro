@@ -161,8 +161,7 @@ export function LayoutView(p: Props) {
       const flex = zoomed || fill[i] ? '1 1 0' : size !== undefined ? `0 0 ${size}px` : '0 0 auto';
       kids.push(node(c, { flex, [row ? 'minWidth' : 'minHeight']: auto(c, n) ? 0 : min }));
       if (i < visible.length - 1 && !zoomed) {
-        const origIdx = n.children.indexOf(c);
-        kids.push(<Gutter key={`g${c.id}`} parent={n} i={origIdx} live={setLive} commit={p.onResize} />);
+        kids.push(<Gutter key={`g${c.id}`} parent={n} a={c} b={visible[i + 1]} live={setLive} commit={p.onResize} />);
       }
     });
     return (
@@ -183,9 +182,8 @@ export function LayoutView(p: Props) {
 }
 
 /** Drag or arrow keys resize the zone before the gutter, or the one after when only it has a fixed size. */
-function Gutter({ parent, i, live, commit }: { parent: Split; i: number; live: (v: { id: string; size: number } | null) => void; commit: (id: string, size: number) => void }) {
+function Gutter({ parent, a, b, live, commit }: { parent: Split; a: Node; b: Node; live: (v: { id: string; size: number } | null) => void; commit: (id: string, size: number) => void }) {
   const row = parent.split === 'row';
-  const [a, b] = [parent.children[i], parent.children[i + 1]];
   const fixed = (n: Node) => n.size !== undefined || auto(n, parent);
   const target = fixed(a) || !fixed(b) ? a : b;
   const sign = target === a ? 1 : -1;

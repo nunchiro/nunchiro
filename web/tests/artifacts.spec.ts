@@ -181,6 +181,7 @@ test('artifacts outside the session folder: a card that cannot open, never a rea
     rec.assistant('done'),
   );
   await openChat(page, s.id);
+  // Symlinks resolving outside the session folder keep their raw absolute path on the card.
   for (const rel of [outside, '../elsewhere/up.html', path.join(s.cwd, 'link.html')]) {
     const c = card(page, s.id, rel);
     await expect(c).toHaveAttribute('data-state', 'outside');

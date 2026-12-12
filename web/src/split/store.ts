@@ -111,17 +111,8 @@ export function prune(live: { id: string; state: string }[]): { session: string;
   const keep = (id: string) => live.some((s) => s.id === id && s.state !== 'closed');
   const gone = Object.entries(state).filter(([id]) => !keep(id));
   if (gone.length) set(Object.fromEntries(Object.entries(state).filter(([id]) => keep(id))));
-  let prunedPrev = false;
-  for (const id of Object.keys(previews)) {
-    if (!keep(id)) {
-      delete previews[id];
-      prunedPrev = true;
-    }
-  }
-  if (prunedPrev) {
-    previews = { ...previews };
-    psubs.forEach((f) => f());
-  }
+  const nextPreviews = Object.fromEntries(Object.entries(previews).filter(([id]) => keep(id)));
+  if (Object.keys(nextPreviews).length !== Object.keys(previews).length) setPreviews(nextPreviews);
   // Per dropped session, the sessions started for its splits (the caller ends their shells) and, ticket 1069, the ones moved
   // in from the strip (the caller gives them their tab back; they are never ended with the host).
   const ids = (l: Split[]) => l.map((x) => sessionOf(x.what)).filter((x): x is string => !!x);

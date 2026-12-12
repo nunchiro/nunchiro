@@ -68,7 +68,8 @@ import { teamWaiting } from '../tree/decisions';
 import { LevelChip } from '../lead/level'; // ticket 992
 import { coordinates, CoordinatorBadge, CoordinatorLine } from '../lead/coordinator'; // lead structure F1
 import { DirectionCard } from '../lead/goal'; // lead structure F3
-import { kindOf } from '../layout/model';
+import { kindOf, MIN } from '../layout/model';
+import { resizing } from '../layout/resizing';
 import { useScrollKeep } from './scrollKeep';
 import { useSplitGlue } from '../split/useSplitGlue';
 import { insertQuote } from '../chat/ComposerWidget';
@@ -77,6 +78,19 @@ import type { Bars } from '../layout/bars';
 import type { Settings } from '../settings';
 
 export const base = (p: string) => p.replace(/\/+$/, '').split('/').pop() || p;
+
+const COMPOSER_H_KEY = 'nunchiro.composer.height.v1';
+const COMPOSER_H_MAX = 600;
+const readComposerH = (): number | null => {
+  try {
+    const raw = localStorage.getItem(COMPOSER_H_KEY);
+    if (raw === null) return null;
+    const v = Number(raw);
+    return Number.isFinite(v) && v >= MIN.composer.h && v <= COMPOSER_H_MAX ? Math.round(v) : null;
+  } catch {
+    return null;
+  }
+};
 
 /** needs 130 (header_no_uuid): the project and place the session header and the composer chip show, never a folder name
  *  or a raw id. A session in a worktree folder reads that worktree's branch (its repo project, not the folder); one in a
@@ -316,6 +330,24 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
     focusTeam();
   };
   const paneEl = useRef<HTMLDivElement>(null);
+  const sviewEl = useRef<HTMLDivElement>(null);
+  const composerHost = useRef<HTMLDivElement>(null);
+  const [composerH, setComposerHState] = useState<number | null>(readComposerH);
+  const setComposerH = (h: number | null) => {
+    setComposerHState(h);
+    try {
+      if (h === null) localStorage.removeItem(COMPOSER_H_KEY);
+      else localStorage.setItem(COMPOSER_H_KEY, String(Math.round(h)));
+    } catch {
+      // Storage blocked: keep resized height for this window run only.
+    }
+  };
+  const measureComposer = () => composerHost.current?.getBoundingClientRect().height ?? composerH ?? MIN.composer.h;
+  const clampComposer = (v: number) => {
+    const hostH = sviewEl.current?.getBoundingClientRect().height ?? 800;
+    const max = Math.max(MIN.composer.h, Math.min(COMPOSER_H_MAX, Math.floor(hostH - 120)));
+    return Math.max(MIN.composer.h, Math.min(max, Math.round(v)));
+  };
   const stripEl = useRef<HTMLDivElement | null>(null);
   const activeNow = useRef(active);
   activeNow.current = active;
@@ -782,7 +814,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
         onPin={pinSplit}
         onClose={closeSplit}
       >
-      <div className="sview">
+      <div className="sview" ref={sviewEl}>
       <div className="pane" role="tabpanel" ref={paneEl}>
         {/* AGENTVIEW: an agent's terminal lives in the side pane (PTY tab); only shells keep theirs here (SPLITS: or in a split). */}
         {tabs
@@ -827,7 +859,55 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
           return <FileView key={id} core={core} file={f} cwd={byId.get(f.root)?.cwd} machine={byId.get(f.root)?.machine} visible={active === id} jump={jumps[id]} />;
         })}
       </div>
-      {chatComposer}
+      {chatComposer && (
+        <>
+          <div
+            className="gutter composer-gutter"
+            data-split="column"
+            role="separator"
+            tabIndex={0}
+            aria-orientation="horizontal"
+            aria-label={t('rest.layout.resize', { zone: t('shell.widget.composer') })}
+            aria-valuenow={Math.round(composerH ?? MIN.composer.h)}
+            aria-valuemin={MIN.composer.h}
+            onPointerDown={(e) => {
+              if (e.button !== 0) return;
+              e.preventDefault();
+              const from = measureComposer();
+              const start = e.clientY;
+              let next = from;
+              resizing(
+                e.currentTarget,
+                e.pointerId,
+                (ev) => {
+                  next = clampComposer(from + (start - ev.clientY));
+                  setComposerH(next);
+                },
+                () => {
+                  if (next !== from) setComposerH(next);
+                },
+              );
+            }}
+            onDoubleClick={() => setComposerH(null)}
+            onKeyDown={(e) => {
+              const step = { ArrowUp: 16, ArrowDown: -16 }[e.key];
+              if (step === undefined) return;
+              e.preventDefault();
+              setComposerH(clampComposer(measureComposer() + step));
+            }}
+          >
+            <span className="grip" aria-hidden />
+          </div>
+          <div
+            className="sview-composer"
+            ref={composerHost}
+            data-sized={composerH !== null ? '' : undefined}
+            style={composerH !== null ? { flex: `0 0 ${composerH}px`, minHeight: MIN.composer.h, maxHeight: '65%' } : undefined}
+          >
+            {chatComposer}
+          </div>
+        </>
+      )}
       {chatStrip}
       </div>
       </SplitHost>

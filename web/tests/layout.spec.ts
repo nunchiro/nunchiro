@@ -513,7 +513,7 @@ test('zoom: prefix z fills the layout with the focused zone, again restores; lay
   await app.keyboard.press('Control+Space');
   await app.keyboard.press('KeyZ');
   await expect(zone(app, 'tree')).toBeHidden();
-  await expect(zone(app, 'composer')).toBeHidden();
+  await expect(zone(app, 'context')).toBeHidden();
   const z = (await zone(app, 'terminal').boundingBox())!;
   expect(Math.abs(z.width - layout.width)).toBeLessThan(2);
   expect(Math.abs(z.height - layout.height)).toBeLessThan(2);

@@ -114,6 +114,14 @@ export const setBadge = (id: string, kind: 'terminal' | 'browser', on: boolean) 
   set({ badge: { ...state.badge, [id]: { ...state.badge[id], [kind]: true } } });
 };
 export const clearBadge = (id: string, kind: 'terminal' | 'browser') => setBadge(id, kind, false);
+/** Drops deferred auto-open badges for sessions that are gone or closed. */
+export function pruneBadges(live: { id: string; state: string }[]) {
+  const keys = Object.keys(state.badge);
+  if (!keys.length) return;
+  const keep = (id: string) => live.some((s) => s.id === id && s.state !== 'closed');
+  if (keys.every(keep)) return;
+  set({ badge: Object.fromEntries(Object.entries(state.badge).filter(([id]) => keep(id))) });
+}
 
 export function toggle(id: string) {
   if (isOpen(state, id)) set({ open: without(state.open, id), auto: without(state.auto, id), max: without(state.max, id) });

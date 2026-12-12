@@ -126,10 +126,8 @@ async function clickOne(c: Ctx, key: string) {
  * width; a position read in between is where the text box is 250 ms later, so the click missed its button and the
  * button read as a no-op (nightly 11-17: Commands and skills, Stashed drafts).
  *
- * Each read waits for two frames first (lane w69). The narrow box is a layout no frame shows: the composer keeps the old
- * `--pane-room` until SidePane's resize observer runs, which is in the next frame. Beside another test a frame took longer
- * than the 80 ms between reads, so two reads agreed on the narrow box and the click went to where the button had been
- * (decisions: 3 of 3 runs red with two copies side by side).
+ * Each read waits for two frames first (lane w69) so any layout transition settles before reading button coordinates
+ * (otherwise two rapid reads could agree on a transient box and miss the button under load).
  */
 async function settled(page: Ctx['page']) {
   let last = '';

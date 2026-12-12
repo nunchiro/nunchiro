@@ -1,0 +1,3 @@
+{
+  "not a managed Antigravity runtime entry": "internal: activate_managed self-check inside the background Antigravity runtime install, which only ever passes the canonical runtime entry; the job error goes to agent_update_state View.text, never a request Err"
+}

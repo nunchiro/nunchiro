@@ -238,7 +238,7 @@ test('composer_menu_selected_row_uses_select_bg_and_a_2px_ink_bar_in_both_defaul
 
 test('queue_css_reads_only_book_roles_and_qcard_has_no_outer_box', () => {
   const css = fs.readFileSync(path.join(REPO, 'web/src/queue/queue.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-  expect(css.match(/var\(--g[3467]\)/g) ?? [], 'legacy --g3/--g4/--g6/--g7 aliases in queue.css').toEqual([]);
+  expect(css.match(/var\(--g[0-7]\)/g) ?? [], 'legacy --g0 to --g7 aliases in queue.css').toEqual([]);
   const qcard = css.match(/(?:^|\n)\.qcard\s*\{([^}]*)\}/)?.[1] ?? '';
   expect(qcard, '.qcard block found').not.toBe('');
   expect(qcard, '.qcard keeps no 1px outer box').not.toMatch(/(?:^|\s)border\s*:\s*1px/);

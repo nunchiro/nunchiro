@@ -1059,6 +1059,13 @@
   color: var(--muted);
   font-weight: 400;
 }
+/* Bash mode's compact pill: the leading "!" leaves the text when the box turns to bash mode, so the pill names the mode. */
+.cbox .chips > .chip.bashpill {
+  font-family: var(--font-code);
+  font-size: var(--fs-11);
+  padding: 0 var(--sp-6);
+  border-radius: var(--r-pill);
+}
 /* Ticket 1087: a queued message's images, named as their chips were. */
 .qlist .qimg {
   flex: none;

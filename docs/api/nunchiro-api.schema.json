@@ -11869,6 +11869,10 @@
           "type": "array",
           "uniqueItems": true
         },
+        "terminal_only": {
+          "description": "A permission no card can answer: its hook no longer waits and the screen never proved it, so only the terminal\ncan (`Queue::annotate`). Set on the snapshot's copy only; left out while false.",
+          "type": "boolean"
+        },
         "text": {
           "type": "string"
         },

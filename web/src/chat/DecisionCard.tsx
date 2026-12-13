@@ -1,10 +1,10 @@
 // V2-8e (HIDEROWS r6, amended by DECISIONW): one session's decision card, hosted by the Decisions widget
-// (decisions/DecisionsWidget.tsx). 1 allows and 3 deny; a risky permission allows only by focus then Enter (never a
-// click or key 1); "Allow for this session" is mouse only and never offered on a risky one. Esc returns to the place a jump came from. Several
+// (decisions/DecisionsWidget.tsx). 1 allows and 3 deny; a risky permission allows by a 0.3 s pointer hold or by Enter on
+// the focused button (never a click or key 1); "Allow for this session" is mouse only and never offered on a risky one. Esc returns to the place a jump came from. Several
 // items are listed one by one: there is no allow-all. `hosted` drops the breadcrumb and the card's own title (the
 // widget header and the group header name the place); the answer, risky and focus logic is the same either way.
 import { PLAIN } from '../plainText';
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { answered, DENY_NOTE_MAX, dropDenyNote, setDenyNote, takesText, trustYes, whoOf, withNote, type Answer } from '../queue/answer';
 import { asks, isRisky, optionRows, rowPlan, whatWhy, type Item } from '../tree/decisions';
 import { tEn, type OnAnswer, type T } from '../tree/DecisionLine';
@@ -47,7 +47,7 @@ interface Props {
 export function focusCard(root: Element | null | undefined) {
   const first = root?.querySelector<HTMLElement>('.dc-item');
   const pick = (sel: string) => first?.querySelector<HTMLElement>(sel);
-  const el = first?.classList.contains('risky') ? pick('[data-act="deny"]') : (pick('[data-act="allow"]') ?? pick('[data-act="choose"]') ?? pick('[data-act="terminal"]') ?? pick('[data-act="deny"]'));
+  const el = first?.classList.contains('risky') ? (pick('[data-act="deny"]') ?? pick('[data-act="terminal"]')) : (pick('[data-act="allow"]') ?? pick('[data-act="choose"]') ?? pick('[data-act="terminal"]') ?? pick('[data-act="deny"]'));
   el?.focus();
   return !!el;
 }
@@ -246,8 +246,11 @@ function CardItem({ d, session, onAnswer, onDone, t, notes, err, onErr, docked }
   const trust = trustYes(d);
   const no = trust >= 0 ? d.choices.find((_, i) => i !== trust)?.label : undefined;
   const folder = trust >= 0 ? session.cwd : null;
-  // A risky item read only from the screen is risky because the core could not match it to the agent's request.
-  const screenOnly = risky && !d.text.trimStart().startsWith('{');
+  // A risky item read only from the screen is risky because the core could not match it to the agent's request. An ACP
+  // request has no screen: its text is the agent's own words, never a terminal prompt.
+  const screenOnly = risky && d.scope !== 'acp' && !d.text.trimStart().startsWith('{');
+  // The core holds no hook for it and the screen never proved it: only the terminal can answer, so no button pretends to.
+  const terminalOnly = !!d.terminal_only && d.kind === 'permission';
   const why = trust >= 0 ? t('decisions.trustWhy') : dialog ? t('decisions.dialogWhy') : screenOnly ? t('decisions.whyScreen') : asksWhy;
   const done = answered(d.id);
   const send = (a: Answer, confirmed = false) => {
@@ -259,7 +262,7 @@ function CardItem({ d, session, onAnswer, onDone, t, notes, err, onErr, docked }
   };
   // Ticket 1030 (permcard-1121): docked, the card is one row and Deny answers at once (look v34 S3-4); what to do instead
   // goes in the composer, held until the answer. Decisions keeps its instruction field.
-  const noteable = !!(plan.deny && d.deny_note && d.kind === 'permission' && !plan.note && !docked);
+  const noteable = !!(plan.deny && d.deny_note && d.kind === 'permission' && !plan.note && !docked && !terminalOnly);
   // Look v34 S3-4: docked, the deny goes as deny_with (words typed for this item elsewhere, else none), so the core stops
   // Claude's turn as for one with words and the next composer message reaches it at once.
   const dockedDeny = (a: Answer): Answer => (a.type === 'deny' ? { type: 'deny_with', text: '' } : a);
@@ -283,8 +286,8 @@ function CardItem({ d, session, onAnswer, onDone, t, notes, err, onErr, docked }
       onKeyDown={(e) => {
         const t = e.target as HTMLElement;
         if (e.nativeEvent.isComposing || e.metaKey || e.ctrlKey || e.altKey || t.closest('input')) return;
-        if (e.code === 'Digit1' && plan.allow) return e.preventDefault(), send(plan.allow.answer);
-        if (e.code === 'Digit3' && plan.deny && d.kind !== 'question') return e.preventDefault(), deny();
+        if (e.code === 'Digit1' && plan.allow && !terminalOnly) return e.preventDefault(), send(plan.allow.answer);
+        if (e.code === 'Digit3' && plan.deny && d.kind !== 'question' && !terminalOnly) return e.preventDefault(), deny();
         const n = /^Digit([1-9])$/.exec(e.code);
         // The digit is the prompt's own number, so an option the window does not send never shifts the others.
         const pick = n && d.kind === 'question' ? opts.find((o) => o.n === n[1])?.act : undefined;
@@ -302,6 +305,7 @@ function CardItem({ d, session, onAnswer, onDone, t, notes, err, onErr, docked }
           </>
         ) : (
           <>
+            {(risky || d.outward) && ' '}
             {d.kind !== 'question' && !docked && trust < 0 && <b>{t('decisions.what')}</b>} {trust >= 0 ? t('decisions.trustAsk') : plain(what)}
           </>
         )}
@@ -336,6 +340,12 @@ function CardItem({ d, session, onAnswer, onDone, t, notes, err, onErr, docked }
       {[body, what, why, d.allow_always, d.allow_scope, ...opts.map((o) => o.act?.label ?? o.label)].some((x) => x != null && plain(x) !== x.replace(/\r\n?/g, '\n')) && <p className="dc-hint dc-hidden">{t('decisions.hiddenRemoved')}</p>}
       {plan.note ? (
         <p className="dc-hint">{plan.note}</p>
+      ) : terminalOnly ? (
+        <div className="dc-btns">
+          <button type="button" className="b y" data-act="terminal" title={t('decisions.terminalOnlyWhy')} onClick={() => toTerminal(session)}>
+            {t('decisions.inTerminal')}
+          </button>
+        </div>
       ) : (
         <div className="dc-btns">
           {d.kind === 'question' && opts.map((o) => optButton(o, o === opts.find((x) => x.act)))}
@@ -371,31 +381,11 @@ function CardItem({ d, session, onAnswer, onDone, t, notes, err, onErr, docked }
             </button>
           )}
           {d.kind !== 'question' && allowOnce && risky && (
-            <button
-              type="button"
-              className="b r risky"
-              data-act="allow"
-              disabled={done}
-              title={t('decisions.riskyAllowTip')}
-              onKeyDown={(e) => {
-                if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
-                e.preventDefault();
-                e.stopPropagation();
-                // The one confirmed allow: the core refuses an unconfirmed allow of a risky item.
-                send(allowOnce, true);
-              }}
-              // A click (mouse, touch or Space) never allows a risky request: it focuses and says how.
-              onClick={(e) => (e.preventDefault(), e.currentTarget.focus(), setHint(true))}
-            >
-              {docked ? (
-                <>
-                  {t('decisions.allow')}
-                  <kbd className="k">{t('decisions.focusEnter')}</kbd>
-                </>
-              ) : (
-                t('decisions.riskyAllow')
-              )}
-            </button>
+            // The one confirmed allow: the core refuses an unconfirmed allow of a risky item.
+            <HoldAllow disabled={done} title={t('decisions.holdTip')} onAllow={() => send(allowOnce, true)} onShort={() => setHint(true)}>
+              {t('decisions.holdAllow')}
+              {docked && <kbd className="k">{t('decisions.focusEnter')}</kbd>}
+            </HoldAllow>
           )}
           {plan.deny && !risky && trust < 0 && (
             <button type="button" className="b d" data-act="deny" disabled={done} title={d.kind === 'question' ? t('decisions.cancel') : dialog ? t('decisions.dialogEscTip') : t('decisions.denyTip')} onClick={deny}>
@@ -460,8 +450,108 @@ function CardItem({ d, session, onAnswer, onDone, t, notes, err, onErr, docked }
           }}
         />
       )}
-      {hint && <p className="dc-hint">{t('decisions.clickHint')}</p>}
+      {hint && <p className="dc-hint dc-hold">{t('decisions.holdHint')}</p>}
       <ErrorLine t={t} error={err} className="dc-hint err" />
     </div>
+  );
+}
+
+/** How long a pointer holds a risky Allow before it counts (the phone's Hold-to-Confirm grammar, at 0.3 s). */
+export const HOLD_MS = 300;
+
+/** A risky permission's Allow. A pointer must hold it `HOLD_MS`: the fill runs left to right and the allow goes when it is
+ *  full; a shorter press shakes the button and shows how. Enter on the focused button, or its hint key (a click with no
+ *  pointer and no Space), allows at once: the keyboard path is deliberate already. Space only explains. */
+function HoldAllow({ disabled, title, onAllow, onShort, children }: { disabled: boolean; title: string; onAllow: () => void; onShort: () => void; children: ReactNode }) {
+  const timer = useRef<number | null>(null);
+  const space = useRef(false);
+  // The timeout reads these when it fires: a card answered meanwhile (disabled) must never allow from a stale closure.
+  const off = useRef(disabled);
+  off.current = disabled;
+  const [holding, setHolding] = useState(false);
+  const [shake, setShake] = useState(false);
+  const shakeEnd = useRef<number | null>(null);
+  const stopTimer = () => {
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = null;
+  };
+  /** Drops a hold with no answer and no shake: focus left, the window lost focus, or the card was answered. */
+  const cancel = () => {
+    stopTimer();
+    space.current = false;
+    setHolding(false);
+  };
+  useEffect(
+    () => () => {
+      stopTimer();
+      if (shakeEnd.current !== null) clearTimeout(shakeEnd.current);
+    },
+    [],
+  );
+  useEffect(() => void (disabled && cancel()), [disabled]);
+  // Another app or a dialog takes the window mid-hold: the pointer release may never reach the button.
+  useEffect(() => {
+    if (!holding) return;
+    window.addEventListener('blur', cancel);
+    return () => window.removeEventListener('blur', cancel);
+  }, [holding]);
+  /** Under reduced motion the shake has no animation, so no animationend clears it: a timer does. */
+  const shakeOn = () => {
+    setShake(true);
+    if (shakeEnd.current !== null) clearTimeout(shakeEnd.current);
+    shakeEnd.current = window.setTimeout(() => ((shakeEnd.current = null), setShake(false)), 350);
+  };
+  /** Ends a hold; a release before the fill is full is a short press. */
+  const end = (short: boolean) => {
+    if (timer.current === null) return;
+    stopTimer();
+    setHolding(false);
+    if (short) shakeOn(), onShort();
+  };
+  return (
+    <button
+      type="button"
+      className={`b r risky hold${holding ? ' holding' : ''}${shake ? ' shake' : ''}`}
+      data-act="allow"
+      disabled={disabled}
+      title={title}
+      style={{ '--hold-ms': `${HOLD_MS}ms` } as CSSProperties}
+      onPointerDown={(e) => {
+        if (e.button !== 0 || disabled) return;
+        e.currentTarget.focus();
+        stopTimer(); // a second pointer down never leaves the first hold's timer running
+        setShake(false);
+        setHolding(true);
+        timer.current = window.setTimeout(() => {
+          timer.current = null;
+          setHolding(false);
+          if (!off.current) onAllow();
+        }, HOLD_MS);
+      }}
+      // WebKit moves focus off a pressed button on mousedown: that blur would end the hold that just began.
+      onMouseDown={(e) => e.preventDefault()}
+      onPointerUp={() => end(true)}
+      onPointerLeave={() => end(true)}
+      onPointerCancel={() => end(false)}
+      onBlur={() => (cancel(), setShake(false))}
+      onAnimationEnd={(e) => e.animationName === 'holdshake' && setShake(false)}
+      onKeyDown={(e) => {
+        if (e.key === ' ') space.current = true;
+        if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+        e.preventDefault();
+        e.stopPropagation();
+        onAllow();
+      }}
+      onKeyUp={(e) => e.key === ' ' && setTimeout(() => (space.current = false), 0)}
+      onClick={(e) => {
+        e.preventDefault();
+        // A pointer click is the hold's (handled above); Space explains; a click with neither is a hint key's, which confirms.
+        if (e.detail > 0) return;
+        if (space.current) return (shakeOn(), onShort());
+        onAllow();
+      }}
+    >
+      {children}
+    </button>
   );
 }

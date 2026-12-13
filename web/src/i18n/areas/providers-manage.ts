@@ -57,7 +57,7 @@ export const ko = {
   'providersManage.off': '꺼짐',
   'providersManage.permission': '권한',
   'providersManage.permissionNote': '새 세션부터 적용됩니다.',
-  'providersManage.bypassOff': "Claude 설정에서 권한 우회가 꺼져 있어 새 세션은 자동 모드로 시작합니다.",
+  'providersManage.bypassOff': "Claude 설정에서 전체 접근이 꺼져 있어 새 세션은 자동 모드로 시작합니다.",
   'providersManage.fullLocked': '설정에서 전체 접근 허용을 켜세요.',
 };
 
@@ -77,7 +77,7 @@ export const ja = {
   'providersManage.off': 'オフ',
   'providersManage.permission': '権限',
   'providersManage.permissionNote': '次の新しいセッションから適用されます。',
-  'providersManage.bypassOff': "Claude の設定で権限のバイパスがオフのため、新しいセッションは「自動」で始まります。",
+  'providersManage.bypassOff': "Claude の設定でフルアクセスがオフのため、新しいセッションは「自動」で始まります。",
   'providersManage.fullLocked': '設定で「フルアクセスを許可」をオンにしてください。',
 };
 
@@ -97,7 +97,7 @@ export const zhHans = {
   'providersManage.off': '已关闭',
   'providersManage.permission': '权限',
   'providersManage.permissionNote': '从下一个新会话开始生效。',
-  'providersManage.bypassOff': 'Claude 的设置关闭了“绕过权限”，新会话将以自动模式启动。',
+  'providersManage.bypassOff': 'Claude 的设置关闭了“完全访问”，新会话将以自动模式启动。',
   'providersManage.fullLocked': '请在设置中开启“允许完全访问”。',
 };
 
@@ -117,8 +117,8 @@ export const zhHant = {
   'providersManage.off': '已關閉',
   'providersManage.permission': '權限',
   'providersManage.permissionNote': '從下一個新工作階段開始生效。',
-  'providersManage.bypassOff': 'Claude 的設定關閉了「繞過權限」，新工作階段將以自動模式啟動。',
-  'providersManage.fullLocked': '請在設定中開啟「允許完全存取」。',
+  'providersManage.bypassOff': 'Claude 的設定關閉了「完整存取」，新工作階段將以自動模式啟動。',
+  'providersManage.fullLocked': '請在設定中開啟「允許完整存取」。',
 };
 
 export const es = {
@@ -137,8 +137,8 @@ export const es = {
   'providersManage.off': 'Desactivado',
   'providersManage.permission': 'Permisos',
   'providersManage.permissionNote': 'Se aplica desde la próxima sesión nueva.',
-  'providersManage.bypassOff': 'Los ajustes de Claude desactivan Omitir permisos, así que las sesiones nuevas empiezan en Automático.',
-  'providersManage.fullLocked': 'Activa Permitir acceso completo en Ajustes.',
+  'providersManage.bypassOff': 'Los ajustes de Claude desactivan Acceso total, así que las sesiones nuevas empiezan en Automático.',
+  'providersManage.fullLocked': 'Activa Permitir acceso total en Ajustes.',
 };
 
 export const fr = {
@@ -157,7 +157,7 @@ export const fr = {
   'providersManage.off': 'Désactivé',
   'providersManage.permission': 'Autorisations',
   'providersManage.permissionNote': 'S’applique à partir de la prochaine nouvelle session.',
-  'providersManage.bypassOff': "Les réglages de Claude désactivent le mode Contourner les autorisations : les nouvelles sessions démarrent en mode Automatique.",
+  'providersManage.bypassOff': "Les réglages de Claude désactivent le mode Accès complet : les nouvelles sessions démarrent en mode Automatique.",
   'providersManage.fullLocked': 'Activez Autoriser l’accès complet dans les Réglages.',
 };
 
@@ -177,6 +177,6 @@ export const pt = {
   'providersManage.off': 'Desativado',
   'providersManage.permission': 'Permissões',
   'providersManage.permissionNote': 'Vale a partir da próxima nova sessão.',
-  'providersManage.bypassOff': 'As configurações do Claude desativam Ignorar permissões, então as novas sessões começam em Automático.',
+  'providersManage.bypassOff': 'As configurações do Claude desativam Acesso total, então as novas sessões começam em Automático.',
   'providersManage.fullLocked': 'Ative Permitir acesso total em Configurações.',
 };

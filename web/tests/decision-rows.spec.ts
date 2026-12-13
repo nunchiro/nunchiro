@@ -261,11 +261,11 @@ test('risky_permission_has_no_inline_or_peek_allow: destructive, outside-folder,
   }
   await app.waitForTimeout(300);
   expect(px.sent).toHaveLength(0);
-  // The card allows only by focus then Enter: a click (and Space) only explain.
+  // The card allows by a 0.3 s pointer hold or by focus then Enter: a click (and Space) only explain.
   await line(app, wt.a).locator('[data-act="details"]').click();
   const allow = dcard(app, wt.a).locator('[data-act="allow"]');
   await expect(dcard(app, wt.a).locator('[data-act="deny"]')).toBeFocused();
-  await expect(allow).toHaveText('Allow (press Enter)');
+  await expect(allow).toHaveText('Hold to allow');
   await app.keyboard.press('Digit1');
   await allow.click();
   await expect(dcard(app, wt.a)).toContainText('press Enter');

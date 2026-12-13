@@ -34,8 +34,8 @@ const KEEP = new Set(
     // format names in the Artifact Libraries rows ("讀寫 CSV", "Markdown 轉 HTML"): the rows arrive after the page's first
     // draw, so the scan met them only in some runs and failed then (wave 15: zh-Hant in one run, ja in another)
     'CSV', 'HTML', 'Markdown',
-    // terminal programs named in the OSC 52 help (Settings > Terminal)
-    'vim', 'tmux',
+    // terminal programs named in the OSC 52 help (Settings > Terminal), and the shell the composer's "!" mode runs
+    'vim', 'tmux', 'bash',
     // keys on the keyboard and layouts
     'Esc', 'Tab', 'Enter', 'Return', 'Space', 'Shift', 'Option', 'Control', 'Ctrl', 'Cmd', 'QWERTY', 'Dvorak', 'Colemak', 'Workman',
     // units

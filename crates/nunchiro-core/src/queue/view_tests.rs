@@ -23,6 +23,7 @@ fn owner_item(ask: OwnerAsk) -> Decision {
         tool: None,
         outward: None,
         after_reading: None,
+        terminal_only: false,
     }
 }
 

@@ -7,7 +7,7 @@ import { checking, type Decision, type OpenLoop, type Session } from '../types';
 import { askOf, takesWords } from '../ask/asks';
 
 /** The snapshot fields V2-8e adds to an item (crates/nunchiro-core/src/queue/mod.rs `Decision`). */
-export type Item = Decision & { risky?: boolean; deny_note?: boolean; allow_always?: string; allow_scope?: string; tool?: string; outward?: 'mail' | 'calendar' | 'post' | 'publish' };
+export type Item = Decision & { risky?: boolean; deny_note?: boolean; allow_always?: string; allow_scope?: string; terminal_only?: boolean; tool?: string; outward?: 'mail' | 'calendar' | 'post' | 'publish' };
 
 /** A permission is risky unless the core said `risky: false` (fail-closed: an absent field is risky). */
 export const isRisky = (d: Item) => d.kind === 'permission' && d.risky !== false;
@@ -30,6 +30,9 @@ export function rowPlan(items: Item[], session: Session | undefined, t: Paramete
   if (p.note || !p.acts.length) return { choose: [], note: p.note };
   // A question's Cancel is its deny (the card shows it; the row offers "choose" and details only, as in the mockup).
   if (d.kind === 'question') return { choose: p.acts.filter((a) => a.answer.type === 'choose'), deny: p.acts.find((a) => a.answer.type === 'deny') };
+  // The core refuses any answer to it (no live hook, no screen proof): only the terminal can, so a row, its peek and keys
+  // offer neither Allow nor Deny. The panel card shows its own "answer in the terminal" action.
+  if (d.terminal_only && d.kind === 'permission') return { choose: [] };
   return {
     allow: p.acts.find((a) => a.answer.type === 'allow_once'), // plan() gives none on a risky item
     deny: p.acts.find((a) => a.answer.type === 'deny'),

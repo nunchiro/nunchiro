@@ -902,3 +902,74 @@ fn closing_session_ends_held_permission_hook_and_frees_holds_cap() {
     );
     fs::remove_dir_all(home).unwrap();
 }
+/// An expired-hook permission card: no live hook hold and no screen proof means only the terminal can answer it, so the
+/// snapshot copy says `terminal_only` and the window offers no dead Allow. A held hook, a screen-proved prompt and an
+/// ACP request each still answer from the card.
+#[test]
+fn annotate_terminal_only_when_no_hook_hold_and_no_screen() {
+    let (home, mut q) = queue("terminal-only");
+    let now = now_ms();
+    let ask = serde_json::json!({"tool_name": "Bash", "tool_use_id": "tu-t", "tool_input": {"command": "ls"}, "nunchiro_event_id": "ev-t"});
+    q.observe("s", "PermissionRequest", &ask, "hook", now)
+        .unwrap();
+    q.connect(now);
+    assert!(q.begin_hook("ev-t", now));
+    assert!(q.hold_hook("ev-t", now));
+    let hooked = |q: &Queue| {
+        q.items()
+            .into_iter()
+            .find(|i| i.hook_event_id.as_deref() == Some("ev-t"))
+            .unwrap()
+    };
+    let mut item = hooked(&q);
+    q.annotate(&mut item, &home, false, None);
+    assert!(!item.terminal_only, "a held hook answers the card");
+    q.end_hook("ev-t");
+    let mut item = hooked(&q);
+    assert!(item.screen_text.is_none());
+    q.annotate(&mut item, &home, false, None);
+    assert!(
+        item.terminal_only,
+        "no hook and no screen proof: terminal only"
+    );
+    let wire = serde_json::to_value(&item).unwrap();
+    assert_eq!(wire["terminal_only"], true);
+    // An item still waiting on reconciliation, or one no answer may reach, is not "answer in the terminal": the answer
+    // path refuses it for another reason, and the card shows its own state.
+    for (actionable, reconciled) in [(false, false), (true, true)] {
+        let mut item = hooked(&q);
+        item.actionable = actionable;
+        item.reconciled = reconciled;
+        q.annotate(&mut item, &home, false, None);
+        assert!(
+            !item.terminal_only,
+            "actionable {actionable}, reconciled {reconciled}: not terminal only"
+        );
+    }
+
+    q.register("c", AgentKind::Codex, 1).unwrap();
+    let text = "  Would you like to run the following command?\n\n  $ ls -la\n\n\u{203a} 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)\n".to_string();
+    q.screen("c", Kind::Permission, text, choices("No", "2"), 10)
+        .unwrap();
+    let mut item = q.items().into_iter().find(|i| i.session_id == "c").unwrap();
+    q.annotate(&mut item, &home, false, None);
+    assert!(
+        !item.terminal_only,
+        "a screen-proved prompt answers the card"
+    );
+    assert!(
+        serde_json::to_value(&item)
+            .unwrap()
+            .get("terminal_only")
+            .is_none(),
+        "false is left out of the wire"
+    );
+
+    q.register("a", AgentKind::Acp, 1).unwrap();
+    q.acp_ask_with("a", Kind::Permission, "ls".into(), (None, None))
+        .unwrap();
+    let mut item = q.items().into_iter().find(|i| i.session_id == "a").unwrap();
+    q.annotate(&mut item, &home, false, None);
+    assert!(!item.terminal_only, "an ACP request is answered over ACP");
+    fs::remove_dir_all(home).unwrap();
+}

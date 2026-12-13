@@ -457,10 +457,11 @@ test('claude_bash_pass_count', async ({ page, chatCore }) => {
 });
 
 // Look 1117 (N8): a session named from its first prompt ends in "..." and the placeholder added its own "…" ("sentence......").
+// The four-trigger placeholder names no session, so no name's "..." can meet it.
 test('placeholder_has_one_ellipsis (N8)', async ({ page, chatCore }) => {
   const s = chatCore.chat('Read app.py and tell me...');
   await openChat(page, s.id);
-  await expect(page.locator('.composer textarea')).toHaveAttribute('placeholder', 'Message Read app.py and tell me… (@ files, / commands)');
+  await expect(page.locator('.composer textarea')).toHaveAttribute('placeholder', 'Ask anything. @ files & apps, # sessions, / commands & skills, ! bash');
 });
 
 // vb-5 (look 1117): with Decisions, Terminal and Side chat open the chat is narrow and "View in Diff" wrapped to three lines.

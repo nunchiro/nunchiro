@@ -51,7 +51,7 @@ export const zoneLabel = (z: Leaf, active: number, t: T) =>
     ? TITLE[REQUIRED]
     : kindOf(z.widgets[active]) === 'terminal' && !pinOf(z.widgets[active])
       ? t('shell.zone.chat')
-      : z.id === 'waiting' || z.id === 'needs-you'
+      : (z.id === 'waiting' || z.id === 'needs-you') && kindOf(z.widgets[active]) === 'needs_you'
         ? TITLE.needs_you
         : (TITLE[z.id as Kind] ?? z.id);
 
@@ -112,7 +112,6 @@ export function LayoutView(p: Props) {
             <span className="dim">
               {t('rest.layout.min', { w: min.w, h: min.h })}
             </span>
-            {z.widgets.some((w) => kindOf(w) === 'needs_you') && <span className="zwarn">{t('rest.layout.waitingWarn')}</span>}
             {!isRequired(z.widgets[active]) && (
               <button aria-label={t('rest.layout.removeFrom', { name: TITLE[kindOf(z.widgets[active])], zone: zoneName })} onPointerDown={(e) => e.stopPropagation()} onClick={() => p.onRemove(z.id, active + 1)}>
                 <Icon name="x" size={12} />

@@ -48,7 +48,7 @@ declare module '../index' {
 
 export const en = {
   'leftovers.signalsLeft': 'only signals remain: tree rows, AGENTS dots, tab dots and the menu bar count',
-  'leftovers.stripGone': "{signals}; the Answer strip card in Layout's widget library brings it back",
+  'leftovers.stripGone': "{signals}; the Needs you card in Layout's widget library brings it back",
   'leftovers.drag.cap.right': 'Split right',
   'leftovers.drag.cap.left': 'Split left',
   'leftovers.drag.cap.up': 'Split above',
@@ -92,7 +92,7 @@ export const en = {
 
 export const ko = {
   'leftovers.signalsLeft': '신호만 남습니다: 트리 행, 에이전트 점, 탭 점, 메뉴 막대 숫자',
-  'leftovers.stripGone': '{signals}. 배치의 위젯 라이브러리에 있는 답변 띠 카드로 다시 추가할 수 있습니다',
+  'leftovers.stripGone': '{signals}. 배치의 위젯 라이브러리에 있는 확인 필요 카드로 다시 추가할 수 있습니다',
   'leftovers.drag.cap.right': '오른쪽으로 분할',
   'leftovers.drag.cap.left': '왼쪽으로 분할',
   'leftovers.drag.cap.up': '위로 분할',
@@ -136,7 +136,7 @@ export const ko = {
 
 export const ja = {
   'leftovers.signalsLeft': "残るのはシグナルのみ：ツリーの行、AGENTS のドット、タブのドット、メニューバーの件数",
-  'leftovers.stripGone': '{signals}。レイアウトのウィジェットライブラリにある回答ストリップのカードで元に戻せます',
+  'leftovers.stripGone': '{signals}。レイアウトのウィジェットライブラリにある要対応のカードで元に戻せます',
   'leftovers.drag.cap.right': '右に分割',
   'leftovers.drag.cap.left': '左に分割',
   'leftovers.drag.cap.up': '上に分割',
@@ -180,7 +180,7 @@ export const ja = {
 
 export const zhHans = {
   'leftovers.signalsLeft': '仅保留信号：树行、代理圆点、选项卡圆点和菜单栏计数',
-  'leftovers.stripGone': "{signals}；布局的小组件库中的回答栏卡片可将其恢复",
+  'leftovers.stripGone': "{signals}；布局的小组件库中的需要你卡片可将其恢复",
   'leftovers.drag.cap.right': '向右拆分',
   'leftovers.drag.cap.left': '向左拆分',
   'leftovers.drag.cap.up': '向上拆分',
@@ -224,7 +224,7 @@ export const zhHans = {
 
 export const zhHant = {
   'leftovers.signalsLeft': '僅保留訊號：樹狀清單列、代理圓點、選項卡圓點和選單列計數',
-  'leftovers.stripGone': "{signals}；可從配置的小工具庫中的「回答列」卡片恢復",
+  'leftovers.stripGone': "{signals}；可從配置的小工具庫中的「需要你」卡片恢復",
   'leftovers.drag.cap.right': '向右分割',
   'leftovers.drag.cap.left': '向左分割',
   'leftovers.drag.cap.up': '向上分割',
@@ -268,7 +268,7 @@ export const zhHant = {
 
 export const es = {
   'leftovers.signalsLeft': 'solo quedan señales: filas del árbol, puntos de agentes, puntos de pestañas y el contador de la barra de menús',
-  'leftovers.stripGone': '{signals}; la tarjeta Franja de respuestas de la biblioteca de widgets de Disposición la recupera',
+  'leftovers.stripGone': '{signals}; la tarjeta Te necesita de la biblioteca de widgets de Disposición la recupera',
   'leftovers.drag.cap.right': 'Dividir a la derecha',
   'leftovers.drag.cap.left': 'Dividir a la izquierda',
   'leftovers.drag.cap.up': 'Dividir arriba',
@@ -312,7 +312,7 @@ export const es = {
 
 export const fr = {
   'leftovers.signalsLeft': 'seuls les signaux restent : lignes de l’arborescence, points des agents, points des onglets et compteur de la barre des menus',
-  'leftovers.stripGone': "{signals} ; la carte Bande de réponse de la bibliothèque de widgets de Disposition la rétablit",
+  'leftovers.stripGone': "{signals} ; la carte À traiter de la bibliothèque de widgets de Disposition la rétablit",
   'leftovers.drag.cap.right': 'Diviser à droite',
   'leftovers.drag.cap.left': 'Diviser à gauche',
   'leftovers.drag.cap.up': 'Diviser au-dessus',
@@ -356,7 +356,7 @@ export const fr = {
 
 export const pt = {
   'leftovers.signalsLeft': 'restam apenas sinais: linhas da árvore, pontos dos agentes, pontos das abas e a contagem da barra de menus',
-  'leftovers.stripGone': '{signals}; o cartão Faixa de respostas na biblioteca de widgets de Disposição a traz de volta',
+  'leftovers.stripGone': '{signals}; o cartão Precisa de você na biblioteca de widgets de Disposição a traz de volta',
   'leftovers.drag.cap.right': 'Dividir à direita',
   'leftovers.drag.cap.left': 'Dividir à esquerda',
   'leftovers.drag.cap.up': 'Dividir acima',

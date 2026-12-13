@@ -16,7 +16,7 @@ import { ChromeIcon } from '../chrome/icons';
 import { ComposerMenu } from './ComposerMenu';
 import { ContextChips } from './ContextChips';
 import { ComposerStash } from './ComposerStash';
-import { applyRestoreToBox, clearDockReveal, getReviewStash, getSavedSelection, saveSelection, takePendingRestore, useDockRevealedFor } from './reviewStash';
+import { applyRestoreToBox, clearDockReveal, clearReviewStashFor, getReviewStash, getSavedSelection, saveSelection, takePendingRestore, useDockRevealedFor } from './reviewStash';
 import { getDraft, setDraft } from '../composer-drafts';
 import { ContextRing, useSessionContext } from './ContextRing';
 import { PlusMenu } from '../chrome/PlusMenu';
@@ -157,6 +157,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
   const [composerFocused, setComposerFocused] = useState(false);
   const [imeComposing, setImeComposing] = useState(false);
   const dockRevealedFor = useDockRevealedFor();
+  const dockTrack = useRef<{ sid: string | null; seen: Set<string>; deferred: Set<string> }>({ sid: null, seen: new Set(), deferred: new Set() });
   useEffect(() => {
     const el = cbox.current;
     if (!el) return;
@@ -259,12 +260,40 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
     const ahead = id ? heldLog.findIndex((r) => r.id === id) : -1;
     return ahead > 0 ? t('chat.held.behind', { n: ahead }) : t('chat.held.working');
   };
-  // Typing deferral: while actively typing a draft in the focused composer, arriving asks stay in the
-  // always-reserved Needs you tray instead of popping a docked card over the chat, unless explicitly opened.
-  const typingDefer = !!target && composerFocused && (!!drafts[target.id] || bash || imeComposing) && dockRevealedFor !== target.id;
-  // Ticket 1030: the card of the session in front; its keys act only while it has focus (Shift+Tab from the box).
+  // Typing deferral: defer only newly arriving cards while actively typing / composing IME in the
+  // focused composer; cards already visible before typing started stay visible (Shift+Tab keeps working).
   const inFront = !pin && !!target && target.id === front;
-  const dockAsks = inFront && !typingDefer ? waitingAsks(target.pending) : [];
+  const rawAsks = inFront ? waitingAsks(target.pending) : [];
+  const rawOut = inFront ? owner.filter((d) => d.owner?.type === 'outward' && d.session_id === target.id) : [];
+  // Night tidy's card docks in the chat of the bot it is for (the Chief's, or each bot's own without a Chief).
+  const rawNight = inFront ? owner.filter((d) => d.owner?.type === 'night_tidy' && !!target.teammate && d.session_id === target.teammate) : [];
+  const allDockIds = [...rawAsks, ...rawOut, ...rawNight].map((d) => d.id);
+  const activelyTyping = !!target && composerFocused && (!!drafts[target.id] || bash || imeComposing);
+  const revealed = !!target && dockRevealedFor === target.id;
+  const track = dockTrack.current;
+  const trackSid = inFront ? target.id : null;
+  if (track.sid !== trackSid) {
+    track.sid = trackSid;
+    track.seen = new Set(allDockIds);
+    track.deferred = new Set();
+  } else {
+    const liveSet = new Set(allDockIds);
+    for (const id of track.seen) if (!liveSet.has(id)) track.seen.delete(id);
+    for (const id of track.deferred) if (!liveSet.has(id)) track.deferred.delete(id);
+    if (!activelyTyping || revealed) {
+      track.deferred.clear();
+      for (const id of allDockIds) track.seen.add(id);
+    } else {
+      for (const id of allDockIds) {
+        if (!track.seen.has(id)) {
+          track.seen.add(id);
+          track.deferred.add(id);
+        }
+      }
+    }
+  }
+  // Ticket 1030: the card of the session in front; its keys act only while it has focus (Shift+Tab from the box).
+  const dockAsks = rawAsks.filter((d) => !track.deferred.has(d.id));
   // Ticket 1097: the card's first item is a question with a "Type something" option (the card's own box, S2-7): what the box
   // sends goes as that option's answer, as T3 Code's composer does, not as a message held behind the card.
   const asked = dockAsks[0] as Item | undefined;
@@ -276,6 +305,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
     if (!target || typeAt < 0 || !text || text.length > DENY_NOTE_MAX || images.of(target.id).length) return false;
     const p = onAnswer(asked!, { type: 'choose_with', index: typeAt, text });
     if (!p) return false;
+    clearReviewStashFor(target.id);
     box.value = '';
     grow(box);
     setDrafts((d) => ({ ...d, [target.id]: false }));
@@ -283,9 +313,8 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
     void p.catch((e) => (toBox(box, text), setPaneNote(errorNote(notePlain(t, e), e))));
     return true;
   };
-  const dockOut = inFront && !typingDefer ? owner.filter((d) => d.owner?.type === 'outward' && d.session_id === target.id) : [];
-  // Night tidy's card docks in the chat of the bot it is for (the Chief's, or each bot's own without a Chief).
-  const dockNight = inFront && !typingDefer ? owner.filter((d) => d.owner?.type === 'night_tidy' && !!target.teammate && d.session_id === target.teammate) : [];
+  const dockOut = rawOut.filter((d) => !track.deferred.has(d.id));
+  const dockNight = rawNight.filter((d) => !track.deferred.has(d.id));
   // Ticket 1130 C6 (owner Q2; mockup docs/design/first-use-b-1130/mockup.html #c6): a pasted stdio `claude mcp add` line
   // shows one offer row with the name and the whole command. Nothing is added before the click; the text stays in the box
   // and Enter still sends it. The add is Settings > Skills & hooks' own sealed `extensions_mcp_add` (env values never
@@ -586,6 +615,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
             grow(el, true, !ie.inputType || (ie.inputType === 'insertText' && !!ie.data?.startsWith('!') && el.selectionStart === ie.data.length));
             if (offer && offer.sid === target?.id && !el.value.includes(offer.line)) setOffer(null); // the pasted line was edited away
             if (!target) return;
+            clearReviewStashFor(target.id);
             if (givenBack[target.id]) setGivenBack(({ [target.id]: _, ...rest }) => rest); // typed over: it is the user's now
             const typed = !!el.value;
             if (coordHere) setGoalHit(goalSignal(el.value, sessions.filter((s) => s.project === target.project && s.id !== target.id), goalTasks) ? target.id : null); // a new state only when the answer changes

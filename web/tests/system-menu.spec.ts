@@ -61,7 +61,7 @@ test('tray_waiting_item_leads_to_the_waiting_item_even_while_the_window_loads', 
   await expect(card(app, 'one')).toBeFocused();
   // In an open window it brings up the next one.
   cards(core, ['one', 'two']);
-  await expect(app.getByRole('region', { name: 'Answer strip' })).toContainText('Answer strip · 2 ·');
+  await expect(app.getByRole('region', { name: 'Needs you' })).toContainText('Needs you · 2 ·');
   await run(app, script('WAITING_SCRIPT'));
   await expect(card(app, 'two')).toBeFocused();
 });
@@ -92,20 +92,14 @@ test('board_notification_click_focuses_its_card', async ({ app, core }) => {
   await expect(card(app, 'new')).toBeFocused();
 });
 
-// Review round 2: the default layout has no strip; the click lands on the item's tree row, and with no row (no project)
-// opens the Board.
-test('board_notification_click_without_the_strip_focuses_its_tree_row', async ({ app, core }) => {
+// AK-2: the default layout always hosts the Needs you tray, so a board notification click focuses its tray card.
+test('board_notification_click_in_default_layout_focuses_tray_card', async ({ app, core }) => {
   board(core, false);
   const p = core.project('gamma');
   core.shell(p, 'gamma shell');
   await openWindow(app);
   cards(core, ['here'], p);
-  const row = app.locator('.tree .q[data-item="integration:roadmap:here@1"]');
-  await expect(row).toBeVisible();
-  await expect(app.locator('.qcard')).toHaveCount(0);
+  await expect(card(app, 'here')).toBeVisible();
   await app.evaluate(() => window.dispatchEvent(new CustomEvent('nunchiro:notify.click', { detail: { item: 'integration:roadmap:here@1' } })));
-  await expect(row).toBeFocused();
-  // An item with no tree row (a card with no project draws in the strip only).
-  await app.evaluate(() => window.dispatchEvent(new CustomEvent('nunchiro:notify.click', { detail: { item: 'integration:roadmap:lost@1' } })));
-  await expect(app.getByRole('dialog', { name: 'Board' })).toBeVisible();
+  await expect(card(app, 'here')).toBeFocused();
 });

@@ -52,8 +52,8 @@ test('broken new fields fall back one by one and mark the store unclean', () => 
     expect(settings[key], key).toEqual(DEFAULTS[key]);
     expect(settings.density).toBe('spacious');
   }
-  // Retired strip values ('on' | 'off' | 'signal') migrate cleanly without marking the store unclean.
-  for (const strip of ['on', 'off', 'signal']) {
+  // Retired strip values (including legacy or unknown values) are silently dropped without marking the store unclean.
+  for (const strip of ['on', 'off', 'signal', 'bogus']) {
     expect(parse(JSON.stringify({ strip })).clean, strip).toBe(true);
   }
   // A broken old theme value is dropped like any other.

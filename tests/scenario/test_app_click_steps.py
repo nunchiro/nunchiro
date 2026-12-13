@@ -108,8 +108,8 @@ class HarnessFocus(unittest.TestCase):
 
 
 class StripRule(unittest.TestCase):
-    """needs 162 (replaces needs 107): the Answer strip takes 0 px when empty and, when it shows, sits under the composer."""
-    COMPOSER = (350, 492, 506, 98)  # x, y, w, h: bottom at 590
+    """AK-2: the Needs you tray is an always-reserved 28 px slot directly above the composer."""
+    COMPOSER = (350, 492, 506, 98)  # x, y, w, h: top at 492, bottom at 590
 
     def rule(self, strips):
         sys.path.insert(0, CLICK)
@@ -119,30 +119,33 @@ class StripRule(unittest.TestCase):
             sys.path.remove(CLICK)
         return conformance.strip_rule(strips, self.COMPOSER)
 
-    def test_empty_strip_is_ok(self):
-        self.assertTrue(self.rule([(350, 300, 506, 0)])[0])
-        self.assertTrue(self.rule([])[0])
+    def test_reserved_tray_above_composer_is_ok(self):
+        self.assertTrue(self.rule([(350, 464, 506, 28)])[0])  # touching the composer's top edge
+        self.assertTrue(self.rule([(350, 456, 506, 28)])[0])  # directly above the composer
 
-    def test_strip_under_the_composer_is_ok(self):
-        self.assertTrue(self.rule([(350, 600, 506, 40)])[0])
-        self.assertTrue(self.rule([(350, 590, 506, 40)])[0])  # touching the composer's bottom edge
+    def test_missing_or_zero_height_tray_fails(self):
+        self.assertFalse(self.rule([(350, 464, 506, 0)])[0])
+        self.assertFalse(self.rule([])[0])
 
-    def test_strip_above_the_composer_fails(self):
-        ok, detail = self.rule([(350, 440, 506, 40)])
+    def test_tray_below_the_composer_fails(self):
+        ok, detail = self.rule([(350, 600, 506, 28)])
         self.assertFalse(ok)
-        self.assertIn("440", detail)
+        self.assertIn("600", detail)
 
-    def test_strip_over_the_composer_fails(self):
-        self.assertFalse(self.rule([(350, 560, 506, 60)])[0])
+    def test_tray_over_the_composer_fails(self):
+        self.assertFalse(self.rule([(350, 480, 506, 28)])[0])
 
-    def test_strip_without_a_composer_cannot_be_placed(self):
+    def test_tray_wrong_height_fails(self):
+        self.assertFalse(self.rule([(350, 400, 506, 60)])[0])
+
+    def test_tray_without_a_composer_cannot_be_placed(self):
         sys.path.insert(0, CLICK)
         try:
             import conformance
         finally:
             sys.path.remove(CLICK)
-        self.assertFalse(conformance.strip_rule([(350, 600, 506, 40)], None)[0])
-        self.assertTrue(conformance.strip_rule([], None)[0])
+        self.assertFalse(conformance.strip_rule([(350, 464, 506, 28)], None)[0])
+        self.assertFalse(conformance.strip_rule([], None)[0])
 
     def test_check_id_stays_in_the_plan(self):
         self.assertIn("check 107-no-strip", [ln.strip() for ln in dry("conformance.py")])

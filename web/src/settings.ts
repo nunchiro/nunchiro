@@ -350,8 +350,7 @@ export function parse(
   const movedPage = Object.hasOwn(MOVED_PAGES, rawPage) ? MOVED_PAGES[rawPage]! : null;
   const movedAnchor: MovedAnchor | null =
     movedPage && Object.hasOwn(MOVED_PAGE_ANCHORS, rawPage) ? { page: movedPage, selector: MOVED_PAGE_ANCHORS[rawPage]! } : null;
-  // Retired strip setting ('on' | 'off' | 'signal'): migrate legacy stored values cleanly to the always-reserved tray.
-  if (v.strip !== undefined && !['on', 'off', 'signal'].includes(v.strip as string)) clean = false;
+  // Retired strip setting: silently ignore any legacy `strip` key without marking the store unclean.
   const settings: Settings = {
     version: STORE_VERSION,
     density: pick(['compact', 'comfortable', 'spacious'].includes(v.density as string), v.density, DEFAULTS.density),

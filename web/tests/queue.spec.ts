@@ -629,7 +629,8 @@ test('a notification never carries command text, arguments or question text', as
 });
 
 test('stale: a quiet session is flagged in the tree row and strip; "waiting only" does not notify it', async ({ app, core }) => {
-  fs.writeFileSync(path.join(core.home, 'settings.json'), JSON.stringify({ worktrees_dir: path.join(core.home, 'wt'), stale_after_ms: 1500 }));
+  const settingsPath = path.join(core.home, 'settings.json');
+  fs.writeFileSync(settingsPath, JSON.stringify({ ...JSON.parse(fs.readFileSync(settingsPath, 'utf8')), stale_after_ms: 1500 }));
   await restart(core, app);
   await recordNotifications(app);
   const p = core.project('nunchiro');

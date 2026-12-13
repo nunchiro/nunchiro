@@ -69,8 +69,6 @@ interface Props {
   /** Ticket 377: the key that opens a session's tab, as the chip its row wears while ⌘ is held; empty when the session is not in the visible project's first nine tabs. */
   tabKeyOf?: (sessionId: string) => string;
   onAction: (d: Decision) => void;
-  /** v1a-08: signal only shows the group bar and counts, not what is asked. */
-  signal?: boolean;
   /** v1b-18: board decision items (kind `board`), placed by project. */
   board?: Decision[];
   /** Ticket 1067: what the lead's pill counts, as the Team view does (`teamWaiting`): Decisions' sessions and the owner cards. */
@@ -586,7 +584,7 @@ export function Tree(p: Props) {
     const under = !folded && kidsUnder(sessions);
     // V2-8e: a your-turn row carries its decision line. Look 1117 v3: a click on the row opens its session, as on any row;
     // the line's ⓘ, Enter and 2 are the jump to the card.
-    if (lines.length && !p.signal)
+    if (lines.length)
       return (
         <Fragment key={w.path}>
           {lineRow(lines[0], false, () => wrap(make(openIt)), folded)}
@@ -741,16 +739,14 @@ export function Tree(p: Props) {
                     {/* Look 1117 v7 (S2-3): not for a folder under no repository (it has no checkout, and "main" read as its branch); v13 Home S3-5: nor one gone from disk */}
                     {structure.main.some((s) => !noCheckout(s)) && <span className="d">{t('tree.main')}</span>}
                     {/* One persistent live region: it exists empty before the text changes, so "new N" is announced. The group header's serves a folded group only: open, the project's own chip says it (ticket 28 (4)). After "main", as the mockup's "1 new" mark. */}
-                    {!p.signal && (
-                      <span className="chip" role="status" aria-live="polite" aria-label={fresh > 0 ? plural(t, 'tree.newWaiting', fresh) : undefined} data-shown={shown.fresh !== fresh ? (shown.fresh > 0 ? t('tree.newChip', { n: shown.fresh }) : '') : undefined}>
-                        {fresh > 0 ? t('tree.newChip', { n: fresh }) : ''}
-                      </span>
-                    )}
-                    {!p.signal && today.length > 0 && <DoneBars n={today.length} open={donePop?.project === g.project} onClick={(el) => setDonePop((d) => (d?.project === g.project ? null : { project: g.project, anchor: el }))} t={t} />}
+                    <span className="chip" role="status" aria-live="polite" aria-label={fresh > 0 ? plural(t, 'tree.newWaiting', fresh) : undefined} data-shown={shown.fresh !== fresh ? (shown.fresh > 0 ? t('tree.newChip', { n: shown.fresh }) : '') : undefined}>
+                      {fresh > 0 ? t('tree.newChip', { n: fresh }) : ''}
+                    </span>
+                    {today.length > 0 && <DoneBars n={today.length} open={donePop?.project === g.project} onClick={(el) => setDonePop((d) => (d?.project === g.project ? null : { project: g.project, anchor: el }))} t={t} />}
                     <Strip sessions={shown.strip ?? stripOf} dim={!collapsed} next={nextUp} onPick={pick(`p:${g.project}`)} t={t} />
                     {/* V2-CF4: a main-folder session has no row of its own, so the head row is its session row and `↳ N`
                         is that row's right end, after the name and "main" (option A: "fix-queue claude ↳ 3"). */}
-                    {!p.signal && kidsCount(mainQuiet, g.name)}
+                    {kidsCount(mainQuiet, g.name)}
                     {/* V2.5-15: Open in editor and Set icon, hover buttons like "+" */}
                     {p.core && <ProjectTools core={p.core} project={g.project} name={g.name} onError={setToolError} t={t} />}
                     {/* F15: an added project with no session leaves the tree the way it came: its own remove */}
@@ -771,8 +767,8 @@ export function Tree(p: Props) {
                   {/* V2-8e: a waiting main-folder session's row with its line, or a project-level decision, sits right under the header. Folding hides only quiet
                       rows: your-turn rows and their lines stay (HIDEROWS). Under the header, and folded, at most two show
                       and the rest count as "+N" (the V2-9 waiting-row rule). */}
-                  {!p.signal && units.slice(0, moreOpen.has(`project:${g.project}`) ? units.length : 2).map((u) => 'line' in u ? lineRow(u.line, true, undefined, folded) : wtRow(u.r.w, u.r.state, u.r.sessions, open(u.r.sessions), linesOf(u.r.w), folded, undefined, badge(u.r)))}
-                  {!p.signal && more > 0 && moreBtn(`project:${g.project}`, more, t(folded ? 'tree.moreWaiting' : 'tree.more', { n: more }))}
+                  {units.slice(0, moreOpen.has(`project:${g.project}`) ? units.length : 2).map((u) => 'line' in u ? lineRow(u.line, true, undefined, folded) : wtRow(u.r.w, u.r.state, u.r.sessions, open(u.r.sessions), linesOf(u.r.w), folded, undefined, badge(u.r)))}
+                  {more > 0 && moreBtn(`project:${g.project}`, more, t(folded ? 'tree.moreWaiting' : 'tree.more', { n: more }))}
                   {!folded && (
                     <>
                       {/* V2-CF4: the main folder has no worktree row of its own: its sessions' children sit here. */}
@@ -802,7 +798,7 @@ export function Tree(p: Props) {
                         </div>
                       )}
                       {shownWt.filter((r) => !atHead(r) && leads(r) === 1 && mainRows.includes(r.w)).map((r) => wtRow(r.w, r.state, r.sessions, open(r.sessions), linesOf(r.w)))}
-                      {!p.signal && justs.map((s) => <JustRow key={`just:${s.id}`} s={s} now={now} t={t} onOpen={() => p.onOpen(s.id)} />)}
+                      {justs.map((s) => <JustRow key={`just:${s.id}`} s={s} now={now} t={t} onOpen={() => p.onOpen(s.id)} />)}
                       {shownWt.filter((r) => !atHead(r) && leads(r) === 1 && !mainRows.includes(r.w)).map((r) => wtRow(r.w, r.state, r.sessions, open(r.sessions), linesOf(r.w)))}
                       {p.wt?.creating
                         .filter((c) => c.project === g.project)
@@ -909,7 +905,7 @@ export function Tree(p: Props) {
     const name = pg.name ?? '';
     const folded = pg.name !== null && groupFolded(tree, pg.name) && auto.group !== pg.name;
     const groups = [...pg.pinned, ...pg.open];
-    const inner = folded ? !p.signal && renderFolded(foldedRows(groups), `group:${name}`) : groups.map((g) => renderProject(g));
+    const inner = folded ? renderFolded(foldedRows(groups), `group:${name}`) : groups.map((g) => renderProject(g));
     if (pg.name === null) return <div key="~ungrouped">{inner}</div>;
     const members = new Set(groups.map((g) => g.project));
     const mine = [...members].map((m) => liveGroup.get(m)).filter((g): g is Group => !!g);
@@ -939,16 +935,14 @@ export function Tree(p: Props) {
             <b>{name}</b>
           </button>
           <span className="r" role="group" aria-label={counts} title={counts}>
-            {!p.signal && (
-              <span className="chip" role="status" aria-live="polite" aria-label={folded && fresh > 0 ? plural(t, 'tree.newWaiting', fresh) : undefined}>
-                {folded && fresh > 0 ? t('tree.newChipGroup', { n: fresh }) : ''}
-              </span>
-            )}
+            <span className="chip" role="status" aria-live="polite" aria-label={folded && fresh > 0 ? plural(t, 'tree.newWaiting', fresh) : undefined}>
+              {folded && fresh > 0 ? t('tree.newChipGroup', { n: fresh }) : ''}
+            </span>
           </span>
           {/* Mockup ③ ".d": how many projects the folded group holds, where a project head shows "main". */}
           {folded && <span className="d">{plural(t, 'tree.projects', members.size)}</span>}
           {/* Ticket 1022: a group head sums its projects' finished sessions of today. */}
-          {!p.signal && ((n) => n > 0 && <DoneBars n={n} t={t} />)(mine.reduce((n, g) => n + finishedOf(g, Date.now()).today.length, 0))}
+          {((n) => n > 0 && <DoneBars n={n} t={t} />)(mine.reduce((n, g) => n + finishedOf(g, Date.now()).today.length, 0))}
           <Strip sessions={mine.flatMap((g) => stripSessions(g, facts))} dim={!folded} next={nextUp} onPick={pick(`g:${name}`)} t={t} />
           {pdrag.drag?.over === name && <span className="droplabel" role="status">{t('tree.drag.over', { group: name })}</span>}
         </div>

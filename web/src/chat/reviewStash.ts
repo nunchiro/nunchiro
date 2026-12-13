@@ -1,8 +1,8 @@
 // Composer review stash & typing-deferral state for the Needs you tray:
 // opening an ask from the tray saves the active composer's session, draft text, bash mode,
 // cursor/selection offsets, and scroll offset; closing the review restores all of them cleanly.
-import { useSyncExternalStore } from 'react';
-import { setDraft } from '../composer-drafts';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { getDraft, setDraft } from '../composer-drafts';
 
 export interface ReviewStashEntry {
   sessionId: string;
@@ -27,9 +27,11 @@ interface State {
   pendingRestore: ReviewStashEntry | null;
   /** Session whose docked ask card the user explicitly opened from the tray (overrides typing deferral). */
   revealedFor: string | null;
+  /** Session opened by a tray review action; switching elsewhere manually invalidates the stash. */
+  reviewTarget: string | null;
 }
 
-let state: State = { stash: null, pendingRestore: null, revealedFor: null };
+let state: State = { stash: null, pendingRestore: null, revealedFor: null, reviewTarget: null };
 const selections = new Map<string, SelectionRange>();
 const subs = new Set<() => void>();
 const emit = () => subs.forEach((fn) => fn());
@@ -37,6 +39,8 @@ const subscribe = (fn: () => void) => {
   subs.add(fn);
   return () => void subs.delete(fn);
 };
+
+const rawTextOf = (entry: ReviewStashEntry) => (entry.bash ? '!' : '') + entry.text;
 
 export const useReviewStash = (): ReviewStashEntry | null =>
   useSyncExternalStore(subscribe, () => state.stash);
@@ -77,7 +81,7 @@ export function captureReviewStash(el: HTMLTextAreaElement | null, sessionId: st
     scrollTop: el.scrollTop,
   };
   saveSelection(sessionId, el);
-  setDraft(sessionId, (bash ? '!' : '') + text);
+  setDraft(sessionId, rawTextOf(entry));
   state = { ...state, stash: entry, pendingRestore: null };
   emit();
   return entry;
@@ -85,8 +89,8 @@ export function captureReviewStash(el: HTMLTextAreaElement | null, sessionId: st
 
 /** Marks a session's docked card as explicitly opened from the tray (bypassing typing deferral). */
 export function revealDockFor(sessionId: string | null) {
-  if (state.revealedFor === sessionId) return;
-  state = { ...state, revealedFor: sessionId };
+  if (state.revealedFor === sessionId && state.reviewTarget === sessionId) return;
+  state = { ...state, revealedFor: sessionId, reviewTarget: sessionId };
   emit();
 }
 
@@ -97,9 +101,36 @@ export function clearDockReveal() {
 }
 
 export function clearReviewStash() {
-  if (!state.stash && !state.pendingRestore) return;
-  state = { ...state, stash: null, pendingRestore: null };
+  if (!state.stash && !state.pendingRestore && state.revealedFor === null && state.reviewTarget === null) return;
+  state = { stash: null, pendingRestore: null, revealedFor: null, reviewTarget: null };
   emit();
+}
+
+/** Clears review stash entries belonging to `sessionId` (e.g. after sending or editing that session's draft). */
+export function clearReviewStashFor(sessionId: string) {
+  const dropStash = state.stash?.sessionId === sessionId;
+  const dropPending = state.pendingRestore?.sessionId === sessionId;
+  const dropReveal = state.revealedFor === sessionId;
+  if (!dropStash && !dropPending && !dropReveal) return;
+  state = {
+    stash: dropStash ? null : state.stash,
+    pendingRestore: dropPending ? null : state.pendingRestore,
+    revealedFor: dropReveal ? null : state.revealedFor,
+    reviewTarget: dropStash ? null : state.reviewTarget,
+  };
+  emit();
+}
+
+/** Clears stale review stash and dock reveal whenever the user manually switches to another session. */
+export function useSyncReviewSession(active: string | null) {
+  const prev = useRef(active);
+  useEffect(() => {
+    if (prev.current === active) return;
+    prev.current = active;
+    if (active !== state.reviewTarget && active !== state.pendingRestore?.sessionId) {
+      clearReviewStash();
+    }
+  }, [active]);
 }
 
 /** Applies a stashed draft + selection + focus directly onto a live textarea. */
@@ -111,7 +142,7 @@ export function applyRestoreToBox(el: HTMLTextAreaElement, entry: ReviewStashEnt
   }
   el.value = entry.text;
   el.dataset.draftFor = entry.sessionId;
-  setDraft(entry.sessionId, (entry.bash ? '!' : '') + entry.text);
+  setDraft(entry.sessionId, rawTextOf(entry));
   grow?.(el);
   el.focus();
   try {
@@ -122,16 +153,17 @@ export function applyRestoreToBox(el: HTMLTextAreaElement, entry: ReviewStashEnt
   el.scrollTop = entry.scrollTop;
 }
 
-/** Consumes any pending restore that matches `sessionId`. */
+/** Consumes any pending restore that matches `sessionId`, refusing if the draft changed or was sent meanwhile. */
 export function takePendingRestore(sessionId: string): ReviewStashEntry | null {
   if (!state.pendingRestore || state.pendingRestore.sessionId !== sessionId) return null;
   const entry = state.pendingRestore;
   state = { ...state, pendingRestore: null };
   emit();
-  return entry;
+  return getDraft(sessionId) === rawTextOf(entry) ? entry : null;
 }
 
-/** Ends the current review and restores the stashed session, draft text, cursor selection, and focus. */
+/** Ends the current review and restores the stashed session, draft text, cursor selection, and focus,
+ *  only if the stashed session's draft is still unchanged (never overwriting newer edits or resurrecting sent text). */
 export function restoreReviewStash(
   composerEl: HTMLTextAreaElement | null,
   currentSessionId: string | null,
@@ -143,8 +175,17 @@ export function restoreReviewStash(
     clearDockReveal();
     return false;
   }
+  const expected = rawTextOf(entry);
+  const currentDraft =
+    currentSessionId === entry.sessionId && composerEl
+      ? (composerEl.closest('.cbox')?.hasAttribute('data-shell') ? '!' : '') + composerEl.value
+      : getDraft(entry.sessionId);
+  if (currentDraft !== expected) {
+    clearReviewStash();
+    return false;
+  }
   if (currentSessionId === entry.sessionId && composerEl) {
-    state = { stash: null, pendingRestore: null, revealedFor: null };
+    state = { stash: null, pendingRestore: null, revealedFor: null, reviewTarget: null };
     emit();
     applyRestoreToBox(composerEl, entry, grow);
     requestAnimationFrame(() => {
@@ -154,7 +195,7 @@ export function restoreReviewStash(
     });
     return true;
   }
-  state = { stash: null, pendingRestore: entry, revealedFor: null };
+  state = { stash: null, pendingRestore: entry, revealedFor: null, reviewTarget: null };
   emit();
   openSession(entry.sessionId);
   return true;

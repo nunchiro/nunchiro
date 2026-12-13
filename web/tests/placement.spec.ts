@@ -39,9 +39,9 @@ for (const strip of ['on', 'off'] as const)
     }
     await expect(app.locator('.grp[data-project="nunchiro"] .head .chip')).toHaveText('new 3');
     await expect(app.locator('.grp[data-project="nunchiro"]')).toHaveAttribute('data-urgency', 'waiting');
-    // V1A-60b (needs 77): with the strip on, only the strip's own box changes as it appears above the composer.
-    await expect(app.locator('#waiting-strip .qcard')).toHaveCount(strip === 'on' ? 1 : 0);
-    expect(unmoved(before, await boxes(app))).toEqual(strip === 'on' ? ['strip'] : []);
+    // AK-2: the always-reserved Needs you tray never changes height on arrival (even when legacy strip: 'off' migrates).
+    await expect(app.locator('#waiting-strip .qcard')).toHaveCount(1);
+    expect(unmoved(before, await boxes(app))).toEqual([]);
     expect(await app.evaluate(({ x, y }) => (document.elementFromPoint(x, y) as HTMLElement).dataset.probe, point)).toBe('under-pointer');
     expect(await app.evaluate(() => document.activeElement?.id)).toBe('composer');
     if (cdp) {
@@ -49,7 +49,7 @@ for (const strip of ['on', 'off'] as const)
       await cdp.send('Input.insertText', { text: '눈' });
       await expect(box).toHaveValue('답장 눈');
     } else await expect(box).toHaveValue('답장 ');
-    await expect(app.locator('#waiting-strip')).toHaveAttribute('data-mode', strip);
+    await expect(app.locator('#waiting-strip[data-needs-you-tray]')).toHaveCount(1);
     // Leaving the sidebar shows the items in the reserved slots.
     await app.mouse.move(900, 300);
     await expect(app.locator('.grp[data-project="nunchiro"] .q')).toHaveCount(2);

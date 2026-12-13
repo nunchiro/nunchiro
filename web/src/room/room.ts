@@ -49,9 +49,13 @@ export const PERSON = 'person';
 /** The core numbers a room's messages m1, m2, ... in log order. */
 export const num = (m: { id: string }) => Number(m.id.slice(1)) || 0;
 
-/** The project of the top of a session's parent chain: the core's room scope (a worker in a worktree shares its lead's room). */
-const top = (s: Session, byId: Map<string, Session>) => {
-  for (let i = 0; i < 32 && s.parent && byId.has(s.parent); i++) s = byId.get(s.parent)!;
+/** The top of a session's parent chain (cap 32, cycle-safe): the core's room scope and child ask Lead ancestor. */
+export const top = (s: Session, byId: ReadonlyMap<string, Session>) => {
+  const seen = new Set<string>([s.id]);
+  for (let i = 0; i < 32 && s.parent && byId.has(s.parent) && !seen.has(s.parent); i++) {
+    s = byId.get(s.parent)!;
+    seen.add(s.id);
+  }
   return s;
 };
 /** The live sessions in a project's room, and the lead. Ticket 990: with a lead teammate (`leadMate`, an id) its live seat

@@ -65,19 +65,16 @@ test('palette_selected_row_scrolls_into_view: with a long list the selected row 
   await expect(list.locator('[aria-selected="true"]')).toHaveAttribute('id', 'cmd-0');
 });
 
-test('answer_strip_dialog_esc_keeps: Esc on "Remove the answer strip?" is Keep, the strip stays and focus returns to the remove button', async ({ app, core }) => {
+test('needs_you_zone_remove_returns_tray_without_modal: removing a custom Needs you zone needs no confirm dialog and keeps the tray above the composer', async ({ app, core }) => {
   legacyLayout(core, { strip: 'top' });
   await openWindow(app);
   await layoutButton(app).click();
-  const remove = app.locator('[data-zone-id="waiting"]').getByRole('button', { name: 'Remove Answer strip from the Answer strip zone' });
+  const remove = app.locator('[data-zone-id="waiting"]').getByRole('button', { name: 'Remove Needs you from the Needs you zone' });
   await remove.focus();
   await app.keyboard.press('Enter');
-  const notice = app.getByRole('alertdialog', { name: 'Remove the answer strip?' });
-  await expect(notice).toBeVisible();
-  await expect(notice.getByRole('button', { name: 'Keep it' })).toBeFocused();
-  await app.keyboard.press('Escape');
-  await expect(notice).toBeHidden();
-  await expect(app.locator('#waiting-strip')).toHaveCount(1); // Keep: nothing was removed
-  await expect(remove).toBeFocused(); // and focus is back where it was
-  await expect(app.getByRole('toolbar', { name: 'Layout edit' })).toBeVisible(); // Esc closed the dialog only, not Layout edit
+  await expect(app.getByRole('alertdialog')).toHaveCount(0);
+  await expect(app.locator('[data-zone-id="waiting"]')).toHaveCount(0);
+  await expect(app.getByRole('toolbar', { name: 'Layout edit' })).toBeVisible();
+  await app.getByRole('toolbar', { name: 'Layout edit' }).getByRole('button', { name: 'Done' }).click();
+  await expect(app.locator('.sview #waiting-strip[data-needs-you-tray]')).toHaveCount(1);
 });

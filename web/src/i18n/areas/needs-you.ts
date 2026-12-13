@@ -26,25 +26,25 @@ export const ko = {
 };
 
 export const ja = {
-  'shell.widget.needs_you': '要確認',
+  'shell.widget.needs_you': '要対応',
   'rest.layout.note.needs_you': '常設トレイ',
-  'needsYou.empty': '確認待ちはありません',
+  'needsYou.empty': '対応が必要な項目はありません',
   'needsYou.backToDraft': '下書きに戻る',
   'needsYou.backToDraftTip': '退避した下書きとカーソル位置に戻ります',
 };
 
 export const zhHans = {
-  'shell.widget.needs_you': '需要确认',
+  'shell.widget.needs_you': '需要你',
   'rest.layout.note.needs_you': '固定预留托盘',
-  'needsYou.empty': '暂无需要确认的项目',
+  'needsYou.empty': '暂无需要你的项目',
   'needsYou.backToDraft': '返回草稿',
   'needsYou.backToDraftTip': '回到暂存的草稿和光标位置',
 };
 
 export const zhHant = {
-  'shell.widget.needs_you': '需要確認',
+  'shell.widget.needs_you': '需要你',
   'rest.layout.note.needs_you': '固定預留托盤',
-  'needsYou.empty': '目前沒有需要確認的項目',
+  'needsYou.empty': '目前沒有需要你的項目',
   'needsYou.backToDraft': '返回草稿',
   'needsYou.backToDraftTip': '回到暫存的草稿與游標位置',
 };
@@ -58,7 +58,7 @@ export const es = {
 };
 
 export const fr = {
-  'shell.widget.needs_you': 'À vous',
+  'shell.widget.needs_you': 'À traiter',
   'rest.layout.note.needs_you': 'zone toujours réservée',
   'needsYou.empty': 'Rien ne vous attend',
   'needsYou.backToDraft': 'Retour au brouillon',

@@ -252,3 +252,141 @@ test('strip_setting_retired_and_legacy_settings_migrate_cleanly', async ({ app, 
   await app.getByRole('searchbox', { name: 'Search settings' }).fill('where you answer');
   await expect(app.getByRole('list', { name: 'Matching settings' }).getByRole('button')).toHaveCount(0);
 });
+
+test('stale_review_stash_never_overwrites_edited_or_sent_draft', async ({ app, core }) => {
+  const a = agent(core, 'alpha');
+  const b = agent(core, 'beta');
+  const state = await injectPending(app);
+  await openWindow(app, {}, core);
+  await openTab(app, a.id);
+
+  // Case 1: Draft "foo" in A -> open ask in B from tray -> manually switch to A -> edit to "foo bar baz".
+  const box = app.locator('#composer');
+  await box.click();
+  await box.fill('foo');
+
+  state.items[b.id] = [{ ...item(b.id, 'permission', ['hook']), id: 'ask-b-1', text: 'Run lint?', actionable: true }];
+  state.push();
+  const card = tray(app).locator('.qcard[data-item="ask-b-1"]');
+  await expect(card).toBeVisible({ timeout: 10_000 });
+  await card.locator('.qopen').click();
+  await expect(app.locator(`.chat[data-session="${b.id}"]`)).toBeVisible();
+  await expect(tray(app).locator('.qback')).toBeVisible();
+
+  // Manual tab switch back to A must clear the stale review stash.
+  await openTab(app, a.id);
+  await expect(tray(app).locator('.qback')).toHaveCount(0);
+  await box.click();
+  await box.fill('foo bar baz');
+
+  // Switch to B and press Escape on the docked card / tray card: must NOT overwrite A's edited draft.
+  await openTab(app, b.id);
+  await expect(app.locator('.composer .deccard.docked')).toBeVisible();
+  await app.locator('.composer .deccard.docked button').first().focus();
+  await app.keyboard.press('Escape');
+  await openTab(app, a.id);
+  await expect(box).toHaveValue('foo bar baz');
+
+  // Case 2: Draft "foo" in A -> open ask in B from tray -> manually switch to A -> send it (clears box).
+  await box.click();
+  await box.fill('foo');
+  await tray(app).locator('.qcard[data-item="ask-b-1"] .qopen').click();
+  await expect(app.locator(`.chat[data-session="${b.id}"]`)).toBeVisible();
+  await expect(tray(app).locator('.qback')).toBeVisible();
+
+  await openTab(app, a.id);
+  await expect(tray(app).locator('.qback')).toHaveCount(0);
+  await box.click();
+  await box.press('Enter');
+  await expect(box).toHaveValue('');
+
+  await openTab(app, b.id);
+  await app.locator('.composer .deccard.docked button').first().focus();
+  await app.keyboard.press('Escape');
+  await openTab(app, a.id);
+  await expect(box).toHaveValue('');
+});
+
+test('empty_tray_freezes_under_pointer: arriving ask waits behind new 1 until pointer leaves', async ({ app, core }) => {
+  const a = agent(core, 'alpha');
+  const b = agent(core, 'beta');
+  const state = await injectPending(app);
+  await openWindow(app, {}, core);
+  await openTab(app, a.id);
+
+  await expect(tray(app)).toContainText('Nothing needs you');
+  await expect(tray(app).locator('.qcard')).toHaveCount(0);
+
+  // Rest pointer on the empty tray before any ask arrives.
+  await tray(app).hover();
+
+  // Inject an ask while pointer rests on the empty tray.
+  state.items[b.id] = [{ ...item(b.id, 'permission', ['hook']), id: 'ask-empty-1', text: 'Run build?', actionable: true }];
+  state.push();
+
+  // Tray must stay frozen: "new 1" shows and NO .qcard pops directly under the pointer.
+  await expect(tray(app).locator('.qnew')).toHaveText('new 1', { timeout: 10_000 });
+  await expect(tray(app).locator('.qcard')).toHaveCount(0);
+
+  // Leaving the tray releases the freeze and shows the card.
+  await app.locator('#composer').hover();
+  await expect(tray(app).locator('.qcard[data-item="ask-empty-1"]')).toBeVisible({ timeout: 10_000 });
+});
+
+test('typing_deferral_preserves_existing_card_and_shift_tab_and_defers_new_arrivals', async ({ app, core }) => {
+  const a = agent(core, 'alpha');
+  const state = await injectPending(app);
+  await openWindow(app, {}, core);
+  await openTab(app, a.id);
+
+  // Part 1: Already-visible docked card stays visible when typing starts, and Shift+Tab focuses it.
+  state.items[a.id] = [{ ...item(a.id, 'permission', ['hook']), id: 'ask-existing', text: 'Edit README.md?', actionable: true }];
+  state.push();
+  const docked = app.locator('.composer .deccard.docked');
+  await expect(docked).toBeVisible({ timeout: 10_000 });
+
+  const box = app.locator('#composer');
+  await box.click();
+  await box.fill('draft alongside existing ask');
+  await expect(docked).toBeVisible();
+
+  await box.press('Shift+Tab');
+  await expect.poll(() =>
+    app.evaluate(() => !!document.activeElement?.closest('.composer .deccard.docked')),
+  ).toBe(true);
+
+  // Clear existing ask and draft for Part 2.
+  state.items[a.id] = [];
+  state.push();
+  await expect(docked).toHaveCount(0, { timeout: 10_000 });
+  await box.click();
+  await box.fill('');
+
+  // Part 2: IME composition defers a newly arriving card even with empty text; ending IME reveals it.
+  await box.dispatchEvent('compositionstart');
+  state.items[a.id] = [{ ...item(a.id, 'permission', ['hook']), id: 'ask-ime', text: 'Run format?', actionable: true }];
+  state.push();
+  await expect(tray(app).locator('.qcard[data-item="ask-ime"]')).toBeVisible({ timeout: 10_000 });
+  await expect(docked).toHaveCount(0);
+
+  await box.dispatchEvent('compositionend');
+  await expect(docked).toBeVisible({ timeout: 10_000 });
+
+  // Part 3: Newly arriving ask while drafting is deferred; tapping tray Open reveals and focuses it.
+  state.items[a.id] = [];
+  state.push();
+  await expect(docked).toHaveCount(0, { timeout: 10_000 });
+  await box.click();
+  await box.fill('typing a new prompt');
+  state.items[a.id] = [{ ...item(a.id, 'permission', ['hook']), id: 'ask-tap', text: 'Run test?', actionable: true }];
+  state.push();
+  const trayCard = tray(app).locator('.qcard[data-item="ask-tap"]');
+  await expect(trayCard).toBeVisible({ timeout: 10_000 });
+  await expect(docked).toHaveCount(0);
+
+  await trayCard.locator('.qopen').click();
+  await expect(docked).toBeVisible({ timeout: 10_000 });
+  await expect.poll(() =>
+    app.evaluate(() => !!document.activeElement?.closest('.composer .deccard.docked')),
+  ).toBe(true);
+});

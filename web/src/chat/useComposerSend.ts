@@ -8,6 +8,7 @@ import { on as onMachine } from '../files/api';
 import { sessionName } from '../Sidebar';
 import { bracketedPaste } from '../Terminal';
 import { getDraft, setDraft } from '../composer-drafts';
+import { clearReviewStashFor } from './reviewStash';
 import { agentState, status, type Session } from '../types';
 import type { Pending as Handoff, Preview } from './HandoffChip';
 import { agentName, HANDOFF_EVENT, REWIND_EVENT, sideContext } from './conversation';
@@ -71,7 +72,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
   // when the turn starts), so the next box starts with it.
   const [givenBack, setGivenBack] = useState<Record<string, string>>({});
   /** The composer was emptied by a send or a stash: its saved draft goes too (A8), before any box mounts again. */
-  const noDraft = (id: string) => (setDraft(id, ''), setDrafts((d) => ({ ...d, [id]: false })));
+  const noDraft = (id: string) => (clearReviewStashFor(id), setDraft(id, ''), setDrafts((d) => ({ ...d, [id]: false })));
   /** The composer grows with its text up to a cap (claude-feel-2 .cmp textarea max-height 220). `typed`: the change is the
    *  user's own typing (onInput), which keeps bash mode; any other write sets the mode from its own leading "!". `opens`:
    *  whether this typing may turn bash mode on (a "!" typed at the start; a pasted "!important" is text). */

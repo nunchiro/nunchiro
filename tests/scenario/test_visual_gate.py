@@ -473,6 +473,497 @@ console.log(html);
             self.assertEqual(r_strict.returncode, 1)
             self.assertIn("FAIL", r_strict.stdout)
 
+    def test_m1_board_only_rerun_preserves_baseline_diff_fail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_home = os.path.join(tmp, "home")
+            isolated_nh = os.path.join(tmp, "isolated-nh")
+            out_dir = os.path.join(tmp, "out")
+            os.makedirs(fake_home, exist_ok=True)
+            os.makedirs(isolated_nh, exist_ok=True)
+            os.makedirs(out_dir, exist_ok=True)
+
+            bad_base = valid_snapshot(theme="stone-light", fixture="mockup")
+            bad_base["surfaces"]["raised"] = "#e6e7e4"  # tier inversion
+            metrics_in = os.path.join(out_dir, "seed.json")
+            with open(metrics_in, "w") as f:
+                json.dump(
+                    {
+                        "wave": "m1-rerun",
+                        "entries": [
+                            {
+                                "screen": "main",
+                                "theme": "stone-light",
+                                "images": {},
+                                "baseline": bad_base,
+                                "clean": None,
+                                "stress": None,
+                            }
+                        ],
+                    },
+                    f,
+                )
+
+            env = {"HOME": fake_home, "NUNCHIRO_HOME": isolated_nh}
+            r1 = run_cli(
+                "--board-only", "--strict",
+                "--wave", "m1-rerun",
+                "--out", out_dir,
+                "--metrics", metrics_in,
+                env=env,
+            )
+            self.assertEqual(r1.returncode, 1, f"Run 1 expected exit 1: {r1.stdout} {r1.stderr}")
+            self.assertIn("fixNow=", r1.stdout)
+
+            # Second run reads back the panels-format metrics.json written to out_dir
+            r2 = run_cli(
+                "--board-only", "--strict",
+                "--wave", "m1-rerun",
+                "--out", out_dir,
+                env=env,
+            )
+            self.assertEqual(r2.returncode, 1, f"Run 2 expected exit 1: {r2.stdout} {r2.stderr}")
+            with open(os.path.join(out_dir, "metrics.json")) as f:
+                m2 = json.load(f)
+            self.assertGreaterEqual(m2["fixNowCount"], 1)
+            self.assertEqual(m2["verdict"], "FAIL")
+
+    def test_m2_scrollable_tree_no_vertical_clip_fail_but_catches_hidden_axes(self):
+        js = """
+import { collectDomMetrics, extractMetrics, diffMetrics } from './scripts/visual-gate.mjs';
+
+function makeEl(tag, cls, style, rect, children = []) {
+  return {
+    tagName: tag.toUpperCase(),
+    id: '',
+    className: cls,
+    style: {},
+    _style: style,
+    _rect: rect,
+    _children: children,
+    clientWidth: rect.width,
+    scrollWidth: rect.width,
+    getAttribute() { return null; },
+    getBoundingClientRect() { return this._rect; },
+    querySelectorAll(sel) {
+      if (sel.includes('button')) return this._children;
+      return [];
+    },
+    remove() {},
+  };
+}
+
+// 54 vertically overflowing session buttons inside aside.tree (overflow-y: auto; overflow-x: hidden)
+const treeItems = [];
+for (let i = 0; i < 54; i++) {
+  treeItems.push(makeEl(
+    'button', 'tree-item',
+    { display: 'block', visibility: 'visible' },
+    { top: 100 + i * 32, bottom: 130 + i * 32, left: 10, right: 230, width: 220, height: 30, x: 10, y: 100 + i * 32 },
+  ));
+}
+const tree = makeEl(
+  'aside', 'tree',
+  {
+    display: 'block', visibility: 'visible',
+    overflow: 'hidden auto', overflowX: 'hidden', overflowY: 'auto',
+    borderTopWidth: '0px', borderBottomWidth: '0px', borderLeftWidth: '0px', borderRightWidth: '0px',
+  },
+  { top: 100, bottom: 500, left: 0, right: 240, width: 240, height: 400, x: 0, y: 100 },
+  treeItems,
+);
+
+// Horizontal overflow child inside tree (overflow-x: hidden) MUST be caught
+const horizClipChild = makeEl(
+  'button', 'wide-btn',
+  { display: 'block', visibility: 'visible' },
+  { top: 110, bottom: 140, left: 10, right: 260, width: 250, height: 30, x: 10, y: 110 },
+);
+const treeWithHorizClip = makeEl(
+  'aside', 'tree-x',
+  {
+    display: 'block', visibility: 'visible',
+    overflow: 'hidden auto', overflowX: 'hidden', overflowY: 'auto',
+    borderTopWidth: '0px', borderBottomWidth: '0px', borderLeftWidth: '0px', borderRightWidth: '0px',
+  },
+  { top: 100, bottom: 500, left: 0, right: 240, width: 240, height: 400, x: 0, y: 100 },
+  [horizClipChild],
+);
+
+// Vertical clip inside overflow-y: hidden MUST be caught
+const vertClipChild = makeEl(
+  'button', 'cut-btn',
+  { display: 'block', visibility: 'visible' },
+  { top: 90, bottom: 120, left: 10, right: 100, width: 90, height: 30, x: 10, y: 90 },
+);
+const hiddenBox = makeEl(
+  'div', 'clipped-bar',
+  {
+    display: 'block', visibility: 'visible',
+    overflow: 'hidden', overflowX: 'visible', overflowY: 'hidden',
+    borderTopWidth: '0px', borderBottomWidth: '0px', borderLeftWidth: '0px', borderRightWidth: '0px',
+  },
+  { top: 100, bottom: 140, left: 0, right: 240, width: 240, height: 40, x: 0, y: 100 },
+  [vertClipChild],
+);
+
+function runWithElements(ancestors) {
+  const all = [...ancestors, ...ancestors.flatMap((a) => a._children)];
+  globalThis.window = { innerWidth: 1440, innerHeight: 900, devicePixelRatio: 2 };
+  globalThis.matchMedia = () => ({ matches: false });
+  globalThis.getComputedStyle = (el) => el._style || {
+    display: 'block', visibility: 'visible', backgroundColor: '', getPropertyValue: () => '',
+  };
+  globalThis.document = {
+    documentElement: { scrollWidth: 1440, clientWidth: 1440, _style: { getPropertyValue: () => '' } },
+    body: { appendChild() {} },
+    createElement() { return { style: {}, remove() {}, _style: { backgroundColor: '' } }; },
+    querySelector() { return null; },
+    querySelectorAll(sel) {
+      if (sel === '*') return all;
+      if (sel.includes('button')) return ancestors.flatMap((a) => a._children);
+      return [];
+    },
+  };
+  const snap = extractMetrics(collectDomMetrics({ theme: 'stone-light' }));
+  snap.surfaces = { page: '#f1f2f0', panel: '#fafbf9', raised: '#ffffff', text: '#23272b', muted: '#51585d' };
+  return diffMetrics(snap, null);
+}
+
+const out = {
+  scrollTreeOnly: runWithElements([tree]),
+  horizClip: runWithElements([treeWithHorizClip]),
+  vertClipHidden: runWithElements([hiddenBox]),
+};
+console.log(JSON.stringify(out));
+"""
+        r = run_node_eval(js)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        res = json.loads(r.stdout)
+
+        self.assertEqual(res["scrollTreeOnly"]["clipping"]["status"], "PASS")
+        self.assertEqual(len(res["scrollTreeOnly"]["clipping"]["violations"]), 0)
+
+        self.assertEqual(res["horizClip"]["clipping"]["status"], "FAIL")
+        self.assertEqual(len(res["horizClip"]["clipping"]["violations"]), 1)
+        self.assertGreater(res["horizClip"]["clipping"]["violations"][0]["clippedRightPx"], 0)
+
+        self.assertEqual(res["vertClipHidden"]["clipping"]["status"], "FAIL")
+        self.assertEqual(len(res["vertClipHidden"]["clipping"]["violations"]), 1)
+        self.assertGreater(res["vertClipHidden"]["clipping"]["violations"][0]["clippedTopPx"], 0)
+
+    def test_m3_nunchiro_home_guard_blocks_case_variant_and_overridden_home(self):
+        js = """
+import os from 'node:os';
+import path from 'node:path';
+import { assertSafeNunchiroHome } from './scripts/visual-gate.mjs';
+
+const realUserHome = os.userInfo().homedir;
+const results = {};
+
+// 1. Overridden HOME=/tmp/iso while NUNCHIRO_HOME points to real userInfo homedir/.nunchiro
+try {
+  assertSafeNunchiroHome({ HOME: '/tmp/iso', NUNCHIRO_HOME: path.join(realUserHome, '.nunchiro') });
+  results.overriddenHome = 'ALLOWED';
+} catch (e) {
+  results.overriddenHome = 'BLOCKED:' + e.message;
+}
+
+// 2. macOS case variant $HOME/.Nunchiro
+try {
+  assertSafeNunchiroHome({ HOME: realUserHome, NUNCHIRO_HOME: path.join(realUserHome, '.Nunchiro') });
+  results.caseVariant = 'ALLOWED';
+} catch (e) {
+  results.caseVariant = 'BLOCKED:' + e.message;
+}
+
+// 3. Tilde expansion ~/.nunchiro
+try {
+  assertSafeNunchiroHome({ HOME: realUserHome, NUNCHIRO_HOME: '~/.nunchiro/sub' });
+  results.tilde = 'ALLOWED';
+} catch (e) {
+  results.tilde = 'BLOCKED:' + e.message;
+}
+
+results.platform = process.platform;
+console.log(JSON.stringify(results));
+"""
+        r = run_node_eval(js)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        res = json.loads(r.stdout)
+        self.assertTrue(res["overriddenHome"].startswith("BLOCKED:"), res)
+        self.assertTrue(res["tilde"].startswith("BLOCKED:"), res)
+        if res["platform"] == "darwin":
+            self.assertTrue(res["caseVariant"].startswith("BLOCKED:"), res)
+
+    def test_m4_board_escapes_crafted_numeric_fields(self):
+        js = """
+import { generateBoard } from './scripts/visual-gate.mjs';
+const craftedDiff = {
+  fixture: 'clean',
+  verdict: 'FAIL',
+  fixNowCount: '<img src=x onerror=alert(1)>',
+  warnCount: '<svg onload=alert(3)>',
+  surfaces: {
+    page: { color: '#171615', luminance: 0.01 },
+    panel: { color: '#1e1c1b', luminance: 0.02 },
+    raised: { color: '#282624', luminance: 0.03 },
+    status: 'PASS',
+    reason: 'ok',
+  },
+  overflow: { scrollWidth: 1440, clientWidth: 1440, overflowPx: 0, status: 'PASS', violations: [] },
+  clipping: { status: 'PASS', violations: [] },
+  fixedLeaks: { status: 'PASS', violations: [] },
+  hitTargets: {
+    checked: '<script>alert(4)</script>',
+    minPx: '<script>alert(2)</script>',
+    status: 'PASS',
+    violations: [],
+  },
+  landmarks: [],
+  findings: [],
+};
+const html = generateBoard({
+  wave: 'm4',
+  panels: [{ screen: 'main', theme: 'warm-charcoal', images: {}, clean: craftedDiff, stress: null }],
+});
+console.log(html);
+"""
+        r = run_node_eval(js)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        html = r.stdout
+        self.assertNotIn("<img src=x onerror=alert(1)>", html)
+        self.assertNotIn("<script>alert(2)</script>", html)
+        self.assertNotIn("<svg onload=alert(3)>", html)
+        self.assertNotIn("<script>alert(4)</script>", html)
+
+    def test_s5_sanitize_relative_image_path_strict_allowlist(self):
+        js = """
+import { sanitizeRelativeImagePath } from './scripts/visual-gate.mjs';
+console.log(JSON.stringify({
+  ctrl: sanitizeRelativeImagePath('\\x01http://evil.test/x.png'),
+  encoded: sanitizeRelativeImagePath('%2e%2e/%2e%2e/secret.png'),
+  tabScheme: sanitizeRelativeImagePath('java\\tscript:alert(1).png'),
+  validNested: sanitizeRelativeImagePath('sp2g/a-dark.png'),
+  dotSeg: sanitizeRelativeImagePath('./a.png'),
+}));
+"""
+        r = run_node_eval(js)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        res = json.loads(r.stdout)
+        self.assertEqual(res["ctrl"], "")
+        self.assertEqual(res["encoded"], "")
+        self.assertEqual(res["tabScheme"], "")
+        self.assertEqual(res["dotSeg"], "")
+        self.assertEqual(res["validNested"], "sp2g/a-dark.png")
+
+    def test_s6_empty_board_only_strict_exits_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_home = os.path.join(tmp, "home")
+            isolated_nh = os.path.join(tmp, "isolated-nh")
+            out_dir = os.path.join(tmp, "empty-out")
+            os.makedirs(fake_home, exist_ok=True)
+            os.makedirs(isolated_nh, exist_ok=True)
+            os.makedirs(out_dir, exist_ok=True)
+
+            r = run_cli(
+                "--board-only", "--strict",
+                "--wave", "empty-strict",
+                "--out", out_dir,
+                env={"HOME": fake_home, "NUNCHIRO_HOME": isolated_nh},
+            )
+            self.assertEqual(r.returncode, 1, f"Expected exit 1 on empty strict board-only: {r.stdout} {r.stderr}")
+
+    def test_s8_color_parsing_srgb_oklch_and_alpha_compositing(self):
+        js = """
+import { parseColor, contrastRatio } from './scripts/visual-gate.mjs';
+console.log(JSON.stringify({
+  srgb: parseColor('color(srgb 0.118 0.11 0.106)'),
+  srgbAlpha: parseColor('color(srgb 1 1 1 / 0.1)'),
+  oklch: parseColor('oklch(0.6 0.15 50)'),
+  lowAlphaContrast: contrastRatio('rgba(255,255,255,0.1)', '#1e1c1b'),
+  opaqueContrast: contrastRatio('#ffffff', '#1e1c1b'),
+}));
+"""
+        r = run_node_eval(js)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        res = json.loads(r.stdout)
+        self.assertIsNotNone(res["srgb"])
+        self.assertAlmostEqual(res["srgb"]["r"], 30.09, delta=1.0)
+        self.assertIsNotNone(res["srgbAlpha"])
+        self.assertAlmostEqual(res["srgbAlpha"]["a"], 0.1, delta=0.01)
+        self.assertIsNotNone(res["oklch"])
+        self.assertLess(res["lowAlphaContrast"], 2.0)
+        self.assertGreater(res["opaqueContrast"], 15.0)
+
+    def test_s9_missing_landmark_in_live_screen_flags_fail(self):
+        baseline = valid_snapshot(theme="stone-light", fixture="mockup")
+        target = valid_snapshot(theme="stone-light", fixture="clean")
+        target["landmarks"] = []  # composer landmark missing in live screen
+        js = f"""
+import {{ extractMetrics, diffMetrics }} from './scripts/visual-gate.mjs';
+const res = diffMetrics(extractMetrics({json.dumps(target)}), extractMetrics({json.dumps(baseline)}));
+console.log(JSON.stringify(res));
+"""
+        r = run_node_eval(js)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        res = json.loads(r.stdout)
+        self.assertEqual(res["verdict"], "FAIL")
+        self.assertGreaterEqual(res["fixNowCount"], 1)
+        cats = {f["category"] for f in res["findings"]}
+        self.assertIn("missing-landmark", cats)
+
+    def test_s11_tool_crash_exits_two_not_one(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_home = os.path.join(tmp, "home")
+            isolated_nh = os.path.join(tmp, "isolated-nh")
+            out_dir = os.path.join(tmp, "out")
+            os.makedirs(fake_home, exist_ok=True)
+            os.makedirs(isolated_nh, exist_ok=True)
+            os.makedirs(out_dir, exist_ok=True)
+            bad_json = os.path.join(out_dir, "broken.json")
+            with open(bad_json, "w") as f:
+                f.write("{not valid json")
+
+            r = run_cli(
+                "--board-only", "--strict",
+                "--out", out_dir,
+                "--metrics", bad_json,
+                env={"HOME": fake_home, "NUNCHIRO_HOME": isolated_nh},
+            )
+            self.assertEqual(r.returncode, 2, f"Expected exit 2 for bad JSON crash, got {r.returncode}: {r.stderr}")
+
+    def test_n12_wave_path_traversal_stays_inside_out(self):
+        # 1. Default --out must sanitize --wave so it never escapes .scratch/visual-gates
+        js = """
+import path from 'node:path';
+import { parseArgs } from './scripts/visual-gate.mjs';
+const opts = parseArgs(['--wave', '../../../trav', '--screens', '../evil-screen', '--themes', '../evil-theme']);
+const base = path.resolve('.scratch/visual-gates');
+const resolvedOut = path.resolve(opts.out);
+console.log(JSON.stringify({
+  out: opts.out,
+  insideBase: resolvedOut.startsWith(base + path.sep),
+  screens: opts.screens,
+  themes: opts.themes,
+}));
+"""
+        r_args = run_node_eval(js)
+        self.assertEqual(r_args.returncode, 0, r_args.stderr)
+        parsed = json.loads(r_args.stdout)
+        self.assertTrue(parsed["insideBase"], f"Default --out escaped .scratch/visual-gates: {parsed}")
+        self.assertFalse(any(".." in s or "/" in s for s in parsed["screens"]), parsed["screens"])
+        self.assertFalse(any(".." in t or "/" in t for t in parsed["themes"]), parsed["themes"])
+
+        # 2. Explicit --out with traversal --wave must write only inside --out
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_home = os.path.join(tmp, "home")
+            isolated_nh = os.path.join(tmp, "isolated-nh")
+            out_dir = os.path.join(tmp, "nested", "out")
+            os.makedirs(fake_home, exist_ok=True)
+            os.makedirs(isolated_nh, exist_ok=True)
+            os.makedirs(out_dir, exist_ok=True)
+
+            r = run_cli(
+                "--board-only",
+                "--wave", "../../../trav",
+                "--out", out_dir,
+                env={"HOME": fake_home, "NUNCHIRO_HOME": isolated_nh},
+            )
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertFalse(os.path.exists(os.path.join(tmp, "trav.html")))
+            self.assertFalse(os.path.exists(os.path.join(tmp, "nested", "trav.html")))
+            out_files = os.listdir(out_dir)
+            self.assertTrue(any(f.endswith(".html") for f in out_files), out_files)
+            self.assertTrue(any(f.endswith("-summary.md") for f in out_files), out_files)
+
+    def test_s7_wcag_exempt_controls_in_hit_target_check(self):
+        js = """
+import { collectDomMetrics, extractMetrics, diffMetrics } from './scripts/visual-gate.mjs';
+function makeCtrl(tag, type, display, width, height) {
+  return {
+    tagName: tag.toUpperCase(),
+    type,
+    id: '',
+    className: '',
+    style: {},
+    _style: { display, visibility: 'visible', overflow: 'visible', overflowX: 'visible', overflowY: 'visible' },
+    _rect: { top: 0, bottom: height, left: 0, right: width, width, height, x: 0, y: 0 },
+    getAttribute(k) { return k === 'type' ? type : null; },
+    getBoundingClientRect() { return this._rect; },
+    querySelectorAll() { return []; },
+    remove() {},
+  };
+}
+const inlineLink = makeCtrl('a', null, 'inline', 40, 16);
+const checkbox = makeCtrl('input', 'checkbox', 'inline-block', 14, 14);
+const radio = makeCtrl('input', 'radio', 'inline-block', 14, 14);
+const tinyBtn = makeCtrl('button', null, 'inline-flex', 18, 18);
+const all = [inlineLink, checkbox, radio, tinyBtn];
+
+globalThis.window = { innerWidth: 1440, innerHeight: 900, devicePixelRatio: 2 };
+globalThis.matchMedia = () => ({ matches: false });
+globalThis.getComputedStyle = (el) => el._style || { display: 'block', visibility: 'visible', backgroundColor: '', getPropertyValue: () => '' };
+globalThis.document = {
+  documentElement: { scrollWidth: 1440, clientWidth: 1440, _style: { getPropertyValue: () => '' } },
+  body: { appendChild() {} },
+  createElement() { return { style: {}, remove() {}, _style: { backgroundColor: '' } }; },
+  querySelector() { return null; },
+  querySelectorAll(sel) {
+    if (sel === '*') return all;
+    if (sel.includes('button')) return all;
+    return [];
+  },
+};
+const snap = extractMetrics(collectDomMetrics({ theme: 'stone-light' }));
+snap.surfaces = { page: '#f1f2f0', panel: '#fafbf9', raised: '#ffffff', text: '#23272b', muted: '#51585d' };
+const res = diffMetrics(snap, null);
+console.log(JSON.stringify(res.hitTargets));
+"""
+        r = run_node_eval(js)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        ht = json.loads(r.stdout)
+        # Only tinyBtn should be flagged; inline <a>, checkbox, and radio are WCAG 2.5.8 exempt
+        self.assertEqual(ht["checked"], 1, ht)
+        self.assertEqual(len(ht["violations"]), 1, ht)
+        self.assertEqual(ht["violations"][0]["selector"], "button")
+
+    def test_n13_n14_n16_normal_line_height_unrounded_contrast_and_dynamic_tolerance(self):
+        js = """
+import { extractMetrics, diffMetrics, formatMarkdownSummary } from './scripts/visual-gate.mjs';
+const base = {
+  screen: 'main', theme: 'stone-light', fixture: 'mockup',
+  surfaces: { page: '#f1f2f0', panel: '#fafbf9', raised: '#ffffff', text: '#23272b', muted: '#51585d' },
+  overflow: { scrollWidth: 1440, clientWidth: 1440, containers: [] },
+  clipping: [], fixedLeaks: [], hitTargets: [],
+  landmarks: [{ name: 'composer', selector: '.composer', fontSize: 15, lineHeight: 'normal' }],
+};
+const live = {
+  ...base, fixture: 'clean',
+  landmarks: [{ name: 'composer', selector: '.composer', fontSize: 18, lineHeight: 20 }],
+};
+const res = diffMetrics(extractMetrics(live), extractMetrics(base), { deltaTolerancePx: 4 });
+const md = formatMarkdownSummary({ wave: 'tol', results: [res] });
+
+// Unrounded contrast test: #757575 on #fafbf9 is ~4.496:1 (rounds to 4.50, must still FAIL < 4.5)
+const borderline = {
+  ...base,
+  surfaces: { page: '#f1f2f0', panel: '#fafbf9', raised: '#ffffff', text: '#23272b', muted: '#757575' },
+};
+const borderRes = diffMetrics(extractMetrics(borderline), null);
+console.log(JSON.stringify({ res, md, borderRes }));
+"""
+        r = run_node_eval(js)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout)
+        # lineHeight 'normal' on baseline must not emit a bogus 20px FAIL delta
+        lh_deltas = [d for d in out["res"]["landmarks"][0]["deltas"] if d["property"] == "lineHeight"]
+        self.assertTrue(all(d["status"] == "PASS" and d["deltaPx"] is None for d in lh_deltas), lh_deltas)
+        # Dynamic tolerance 4px should appear in markdown instead of hardcoded 2px
+        self.assertIn("+/-4px", out["md"])
+        self.assertIn("within <= 4px", out["md"])
+        # Unrounded contrast < 4.5 must FAIL even when rounded to 4.50
+        self.assertEqual(out["borderRes"]["surfaces"]["status"], "FAIL", out["borderRes"]["surfaces"])
+
 
 if __name__ == "__main__":
     unittest.main()

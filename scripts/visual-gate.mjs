@@ -38,7 +38,6 @@ const NUMERIC_LANDMARK_PROPS = [
   'y',
   'width',
   'height',
-  'alignDeltaPx',
 ];
 
 const DARK_THEME_NAMES = new Set(['warm-charcoal', 'dark', 'nunchiro-dark', 'graphite']);
@@ -67,11 +66,32 @@ Options:
 
 function resolveReal(targetPath) {
   const resolved = path.resolve(targetPath);
-  try {
-    return fs.realpathSync(resolved);
-  } catch {
-    return resolved;
+  const nativeRealpath = fs.realpathSync.native || fs.realpathSync;
+  const tail = [];
+  let cur = resolved;
+  while (true) {
+    try {
+      const real = nativeRealpath(cur);
+      return tail.length ? path.join(real, ...tail.reverse()) : real;
+    } catch {
+      const parent = path.dirname(cur);
+      if (parent === cur) return resolved;
+      tail.push(path.basename(cur));
+      cur = parent;
+    }
   }
+}
+
+function expandLeadingTilde(rawPath, home) {
+  if (rawPath === '~') return home;
+  if (rawPath.startsWith('~/') || rawPath.startsWith('~\\')) {
+    return path.join(home, rawPath.slice(2));
+  }
+  return rawPath;
+}
+
+function normalizeForFsCompare(p) {
+  return process.platform === 'darwin' || process.platform === 'win32' ? p.toLowerCase() : p;
 }
 
 /**
@@ -80,14 +100,50 @@ function resolveReal(targetPath) {
 export function assertSafeNunchiroHome(env = process.env, homeDir) {
   const raw = env?.NUNCHIRO_HOME;
   if (!raw || !String(raw).trim()) return;
-  const effectiveHome = homeDir || env?.HOME || os.homedir();
-  const liveRoot = resolveReal(path.join(effectiveHome, '.nunchiro'));
-  const candidate = resolveReal(String(raw));
-  if (candidate === liveRoot || candidate.startsWith(liveRoot + path.sep)) {
-    throw new Error(
-      `visual-gate refused: NUNCHIRO_HOME (${candidate}) points to live ${liveRoot}; use an isolated temp home`,
-    );
+  const rawStr = String(raw).trim();
+
+  const homes = new Set();
+  if (homeDir) homes.add(String(homeDir));
+  if (env?.HOME) homes.add(String(env.HOME));
+  try {
+    const infoHome = os.userInfo().homedir;
+    if (infoHome) homes.add(infoHome);
+  } catch {
+    // ignore if userInfo is unavailable
   }
+  try {
+    const osHome = os.homedir();
+    if (osHome) homes.add(osHome);
+  } catch {
+    // ignore
+  }
+
+  const candidatePaths = new Set();
+  if (rawStr === '~' || rawStr.startsWith('~/') || rawStr.startsWith('~\\')) {
+    for (const h of homes) {
+      candidatePaths.add(resolveReal(expandLeadingTilde(rawStr, h)));
+    }
+  } else {
+    candidatePaths.add(resolveReal(rawStr));
+  }
+
+  for (const h of homes) {
+    const liveRoot = resolveReal(path.join(h, '.nunchiro'));
+    const liveCmp = normalizeForFsCompare(liveRoot);
+    for (const candidate of candidatePaths) {
+      const candCmp = normalizeForFsCompare(candidate);
+      if (candCmp === liveCmp || candCmp.startsWith(liveCmp + path.sep)) {
+        throw new Error(
+          `visual-gate refused: NUNCHIRO_HOME (${candidate}) points to live ${liveRoot}; use an isolated temp home`,
+        );
+      }
+    }
+  }
+}
+
+function safeNum(value, fallback = 0) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
 }
 
 export function escapeHtml(value) {
@@ -102,27 +158,47 @@ export function escapeHtml(value) {
 const SAFE_HEX_RE = /^#[0-9a-fA-F]{3,8}$/;
 const SAFE_RGB_RE =
   /^rgba?\(\s*\d{1,3}(?:\.\d+)?(?:\s*,\s*|\s+)\d{1,3}(?:\.\d+)?(?:\s*,\s*|\s+)\d{1,3}(?:\.\d+)?(?:\s*[,/]\s*(?:\d*\.?\d+%?))?\s*\)$/;
+const SAFE_COLOR_SRGB_RE =
+  /^color\(\s*srgb\s+[+-]?\d*\.?\d+%?\s+[+-]?\d*\.?\d+%?\s+[+-]?\d*\.?\d+%?(?:\s*\/\s*\d*\.?\d+%?)?\s*\)$/i;
+const SAFE_OKLCH_RE =
+  /^oklch\(\s*\d*\.?\d+%?\s+\d*\.?\d+%?\s+(?:none|[+-]?\d*\.?\d+(?:deg|rad|grad|turn)?)(?:\s*\/\s*\d*\.?\d+%?)?\s*\)$/i;
 
 export function sanitizeCssColor(value) {
   if (typeof value !== 'string') return 'transparent';
   const trimmed = value.trim();
   if (trimmed === 'transparent') return 'transparent';
-  if (SAFE_HEX_RE.test(trimmed) || SAFE_RGB_RE.test(trimmed)) return trimmed;
+  if (
+    SAFE_HEX_RE.test(trimmed) ||
+    SAFE_RGB_RE.test(trimmed) ||
+    SAFE_COLOR_SRGB_RE.test(trimmed) ||
+    SAFE_OKLCH_RE.test(trimmed)
+  ) {
+    return trimmed;
+  }
   return 'transparent';
 }
 
+const SAFE_REL_PNG_RE = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\.png$/i;
+
 export function sanitizeRelativeImagePath(value) {
   if (typeof value !== 'string') return '';
+  if (/[\x00-\x1f\x7f%]/.test(value)) return '';
   const trimmed = value.trim();
   if (!trimmed) return '';
-  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return '';
-  if (trimmed.startsWith('/') || trimmed.startsWith('\\') || trimmed.includes('..')) return '';
-  return trimmed.replaceAll('\\', '/');
+  if (trimmed.startsWith('/') || trimmed.includes('\\') || trimmed.includes(':')) return '';
+  if (!SAFE_REL_PNG_RE.test(trimmed)) return '';
+  const segments = trimmed.split('/');
+  if (segments.some((seg) => seg === '.' || seg === '..')) return '';
+  return trimmed;
 }
 
 function safeFileStem(name) {
-  const cleaned = String(name || 'default').replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
-  return cleaned || 'default';
+  const cleaned = String(name || 'default')
+    .replace(/\.{2,}/g, '-')
+    .replace(/[^a-zA-Z0-9._-]+/g, '-')
+    .replace(/^[.-]+|[.-]+$/g, '');
+  if (!cleaned || cleaned === '.' || cleaned === '..') return 'default';
+  return cleaned;
 }
 
 // ---------------------------------------------------------------------------
@@ -131,6 +207,25 @@ function safeFileStem(name) {
 
 function clampByte(n) {
   return Math.max(0, Math.min(255, Math.round(n)));
+}
+
+function parseAlpha(token) {
+  if (token === undefined) return 1;
+  const v = token.endsWith('%') ? parseFloat(token) / 100 : parseFloat(token);
+  if (Number.isNaN(v)) return NaN;
+  return Math.max(0, Math.min(1, v));
+}
+
+function parseUnitChannel(token) {
+  const v = token.endsWith('%') ? parseFloat(token) / 100 : parseFloat(token);
+  if (Number.isNaN(v)) return NaN;
+  return Math.max(0, Math.min(1, v));
+}
+
+function linearToSrgbByte(c) {
+  const clamped = Math.max(0, Math.min(1, c));
+  const encoded = clamped <= 0.0031308 ? 12.92 * clamped : 1.055 * clamped ** (1 / 2.4) - 0.055;
+  return Math.max(0, Math.min(255, encoded * 255));
 }
 
 export function parseColor(input) {
@@ -159,6 +254,54 @@ export function parseColor(input) {
     return null;
   }
 
+  const srgbMatch = s.match(
+    /^color\(\s*srgb\s+([+-]?[0-9.]+%?)\s+([+-]?[0-9.]+%?)\s+([+-]?[0-9.]+%?)(?:\s*\/\s*([0-9.]+%?))?\s*\)$/,
+  );
+  if (srgbMatch) {
+    const r = parseUnitChannel(srgbMatch[1]) * 255;
+    const g = parseUnitChannel(srgbMatch[2]) * 255;
+    const b = parseUnitChannel(srgbMatch[3]) * 255;
+    const a = parseAlpha(srgbMatch[4]);
+    if ([r, g, b, a].some(Number.isNaN)) return null;
+    return { r, g, b, a };
+  }
+
+  const oklchMatch = s.match(
+    /^oklch\(\s*([0-9.]+%?)\s+([0-9.]+%?)\s+(none|[+-]?[0-9.]+(?:deg|rad|grad|turn)?)(?:\s*\/\s*([0-9.]+%?))?\s*\)$/,
+  );
+  if (oklchMatch) {
+    const L = oklchMatch[1].endsWith('%') ? parseFloat(oklchMatch[1]) / 100 : parseFloat(oklchMatch[1]);
+    const C = oklchMatch[2].endsWith('%') ? (parseFloat(oklchMatch[2]) / 100) * 0.4 : parseFloat(oklchMatch[2]);
+    let hRad = 0;
+    if (oklchMatch[3] !== 'none') {
+      const hTok = oklchMatch[3];
+      if (hTok.endsWith('rad')) hRad = parseFloat(hTok);
+      else if (hTok.endsWith('grad')) hRad = (parseFloat(hTok) * Math.PI) / 200;
+      else if (hTok.endsWith('turn')) hRad = parseFloat(hTok) * 2 * Math.PI;
+      else hRad = (parseFloat(hTok) * Math.PI) / 180;
+    }
+    const a = parseAlpha(oklchMatch[4]);
+    if ([L, C, hRad, a].some(Number.isNaN)) return null;
+
+    const aLab = C * Math.cos(hRad);
+    const bLab = C * Math.sin(hRad);
+    const l_ = L + 0.3963377774 * aLab + 0.2158037573 * bLab;
+    const m_ = L - 0.1055613458 * aLab - 0.0638541728 * bLab;
+    const s_ = L - 0.0894841775 * aLab - 1.291485548 * bLab;
+    const l = l_ ** 3;
+    const m = m_ ** 3;
+    const sv = s_ ** 3;
+    const rLin = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * sv;
+    const gLin = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * sv;
+    const bLin = -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * sv;
+    return {
+      r: linearToSrgbByte(rLin),
+      g: linearToSrgbByte(gLin),
+      b: linearToSrgbByte(bLin),
+      a,
+    };
+  }
+
   const m = s.match(
     /^rgba?\(\s*([0-9.]+)\s*[,\s]\s*([0-9.]+)\s*[,\s]\s*([0-9.]+)(?:\s*[,/]\s*([0-9.]+%?))?\s*\)$/,
   );
@@ -166,13 +309,26 @@ export function parseColor(input) {
   const r = clampByte(Number(m[1]));
   const g = clampByte(Number(m[2]));
   const b = clampByte(Number(m[3]));
-  let a = 1;
-  if (m[4] !== undefined) {
-    a = m[4].endsWith('%') ? parseFloat(m[4]) / 100 : parseFloat(m[4]);
-    a = Math.max(0, Math.min(1, a));
-  }
+  const a = parseAlpha(m[4]);
   if ([r, g, b, a].some(Number.isNaN)) return null;
   return { r, g, b, a };
+}
+
+export function compositeOver(fgInput, bgInput) {
+  const fg = typeof fgInput === 'string' ? parseColor(fgInput) : fgInput;
+  const bg = typeof bgInput === 'string' ? parseColor(bgInput) : bgInput;
+  if (!fg) return null;
+  const a = fg.a ?? 1;
+  if (a >= 1 || !bg) return { r: fg.r, g: fg.g, b: fg.b, a: 1 };
+  const bgA = bg.a ?? 1;
+  const outA = a + bgA * (1 - a);
+  if (outA <= 0) return { r: 0, g: 0, b: 0, a: 0 };
+  return {
+    r: (fg.r * a + bg.r * bgA * (1 - a)) / outA,
+    g: (fg.g * a + bg.g * bgA * (1 - a)) / outA,
+    b: (fg.b * a + bg.b * bgA * (1 - a)) / outA,
+    a: outA,
+  };
 }
 
 export function relativeLuminance(color) {
@@ -185,13 +341,29 @@ export function relativeLuminance(color) {
   return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
 }
 
-export function contrastRatio(c1, c2) {
-  const l1 = typeof c1 === 'number' ? c1 : relativeLuminance(c1);
-  const l2 = typeof c2 === 'number' ? c2 : relativeLuminance(c2);
+export function contrastRatioRaw(c1, c2) {
+  let l1;
+  let l2;
+  if (typeof c1 !== 'number' && typeof c2 !== 'number') {
+    const fg = typeof c1 === 'string' ? parseColor(c1) : c1;
+    const bg = typeof c2 === 'string' ? parseColor(c2) : c2;
+    if (!fg || !bg) return null;
+    const effectiveFg = (fg.a ?? 1) < 1 ? compositeOver(fg, bg) : fg;
+    l1 = relativeLuminance(effectiveFg);
+    l2 = relativeLuminance(bg);
+  } else {
+    l1 = typeof c1 === 'number' ? c1 : relativeLuminance(c1);
+    l2 = typeof c2 === 'number' ? c2 : relativeLuminance(c2);
+  }
   if (l1 === null || l2 === null) return null;
   const hi = Math.max(l1, l2);
   const lo = Math.min(l1, l2);
-  return round2((hi + 0.05) / (lo + 0.05));
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+export function contrastRatio(c1, c2) {
+  const raw = contrastRatioRaw(c1, c2);
+  return raw === null ? null : round2(raw);
 }
 
 function round2(n) {
@@ -290,6 +462,9 @@ export function collectDomMetrics(config = {}) {
     const ar = anc.getBoundingClientRect();
     if (ar.width <= 0 || ar.height <= 0) continue;
     const acs = getComputedStyle(anc);
+    const checkX = acs.overflowX === 'hidden' || acs.overflowX === 'clip';
+    const checkY = acs.overflowY === 'hidden' || acs.overflowY === 'clip';
+    if (!checkX && !checkY) continue;
     const innerTop = ar.top + (parseFloat(acs.borderTopWidth) || 0);
     const innerBottom = ar.bottom - (parseFloat(acs.borderBottomWidth) || 0);
     const innerLeft = ar.left + (parseFloat(acs.borderLeftWidth) || 0);
@@ -300,15 +475,14 @@ export function collectDomMetrics(config = {}) {
       if (ccs.display === 'none' || ccs.visibility === 'hidden') continue;
       const cr = child.getBoundingClientRect();
       if (cr.width <= 0 || cr.height <= 0) continue;
-      if (
-        cr.top < innerTop - 0.5 ||
-        cr.bottom > innerBottom + 0.5 ||
-        cr.left < innerLeft - 0.5 ||
-        cr.right > innerRight + 0.5
-      ) {
+      const clippedX = checkX && (cr.left < innerLeft - 0.5 || cr.right > innerRight + 0.5);
+      const clippedY = checkY && (cr.top < innerTop - 0.5 || cr.bottom > innerBottom + 0.5);
+      if (clippedX || clippedY) {
         clipping.push({
           ancestor: describe(anc),
           child: describe(child),
+          overflowX: acs.overflowX,
+          overflowY: acs.overflowY,
           innerTop: Math.round(innerTop * 100) / 100,
           innerBottom: Math.round(innerBottom * 100) / 100,
           innerLeft: Math.round(innerLeft * 100) / 100,
@@ -345,6 +519,13 @@ export function collectDomMetrics(config = {}) {
   for (const ctrl of document.querySelectorAll(interactiveSelector)) {
     const cs = getComputedStyle(ctrl);
     if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+    const tag = (ctrl.tagName || '').toLowerCase();
+    // WCAG 2.5.8 exempt controls: inline text links and native checkbox/radio inputs
+    if (tag === 'a' && cs.display === 'inline') continue;
+    if (tag === 'input') {
+      const inputType = String(ctrl.getAttribute?.('type') || ctrl.type || '').toLowerCase();
+      if (inputType === 'checkbox' || inputType === 'radio') continue;
+    }
     const rect = ctrl.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) continue;
     hitTargets.push({
@@ -371,7 +552,12 @@ export function collectDomMetrics(config = {}) {
       name: spec.name,
       selector: spec.selector,
       fontSize: parseFloat(cs.fontSize) || 0,
-      lineHeight: parseFloat(cs.lineHeight) || 0,
+      lineHeight:
+        cs.lineHeight === 'normal'
+          ? null
+          : Number.isFinite(parseFloat(cs.lineHeight))
+            ? parseFloat(cs.lineHeight)
+            : null,
       paddingTop: parseFloat(cs.paddingTop) || 0,
       paddingRight: parseFloat(cs.paddingRight) || 0,
       paddingBottom: parseFloat(cs.paddingBottom) || 0,
@@ -497,13 +683,22 @@ function evaluateSurfaces(snapshot, opts, findings) {
   const textLum = relativeLuminance(s.text);
   const mutedLum = relativeLuminance(s.muted);
 
+  const rawContrasts = {
+    pageVsPanel: contrastRatioRaw(s.page, s.panel),
+    panelVsRaised: contrastRatioRaw(s.panel, s.raised),
+    pageVsRaised: contrastRatioRaw(s.page, s.raised),
+    textOnPanel: contrastRatioRaw(s.text, s.panel),
+    mutedOnPanel: contrastRatioRaw(s.muted, s.panel),
+    textOnRaised: contrastRatioRaw(s.text, s.raised),
+  };
+
   const contrasts = {
-    pageVsPanel: contrastRatio(pageLum, panelLum),
-    panelVsRaised: contrastRatio(panelLum, raisedLum),
-    pageVsRaised: contrastRatio(pageLum, raisedLum),
-    textOnPanel: contrastRatio(textLum, panelLum),
-    mutedOnPanel: contrastRatio(mutedLum, panelLum),
-    textOnRaised: contrastRatio(textLum, raisedLum),
+    pageVsPanel: rawContrasts.pageVsPanel !== null ? round2(rawContrasts.pageVsPanel) : null,
+    panelVsRaised: rawContrasts.panelVsRaised !== null ? round2(rawContrasts.panelVsRaised) : null,
+    pageVsRaised: rawContrasts.pageVsRaised !== null ? round2(rawContrasts.pageVsRaised) : null,
+    textOnPanel: rawContrasts.textOnPanel !== null ? round2(rawContrasts.textOnPanel) : null,
+    mutedOnPanel: rawContrasts.mutedOnPanel !== null ? round2(rawContrasts.mutedOnPanel) : null,
+    textOnRaised: rawContrasts.textOnRaised !== null ? round2(rawContrasts.textOnRaised) : null,
   };
 
   let status = 'PASS';
@@ -603,14 +798,14 @@ function evaluateSurfaces(snapshot, opts, findings) {
     }
   }
 
-  for (const [label, ratio] of [
-    ['--text on --panel', contrasts.textOnPanel],
-    ['--muted on --panel', contrasts.mutedOnPanel],
-    ['--text on --raised', contrasts.textOnRaised],
+  for (const [label, rawRatio, roundedRatio] of [
+    ['--text on --panel', rawContrasts.textOnPanel, contrasts.textOnPanel],
+    ['--muted on --panel', rawContrasts.mutedOnPanel, contrasts.mutedOnPanel],
+    ['--text on --raised', rawContrasts.textOnRaised, contrasts.textOnRaised],
   ]) {
-    if (ratio !== null && ratio < opts.minTextContrast) {
+    if (rawRatio !== null && rawRatio < opts.minTextContrast) {
       status = 'FAIL';
-      const msg = `${label} contrast ${ratio}:1 is below ${opts.minTextContrast}:1 WCAG AA`;
+      const msg = `${label} contrast ${roundedRatio}:1 is below ${opts.minTextContrast}:1 WCAG AA`;
       reasons.push(msg);
       findings.push({
         id: `contrast-${label.replace(/[^a-z0-9]+/gi, '-')}`,
@@ -619,7 +814,7 @@ function evaluateSurfaces(snapshot, opts, findings) {
         bucket: 'Fix now',
         landmark: 'surfaces',
         message: msg,
-        detail: { ratio, minTextContrast: opts.minTextContrast },
+        detail: { ratio: roundedRatio, rawRatio: round4(rawRatio), minTextContrast: opts.minTextContrast },
       });
     }
   }
@@ -707,10 +902,15 @@ function evaluateClipping(snapshot, opts, findings) {
     const left = entry.left ?? entry.childRect?.left ?? null;
     const right = entry.right ?? entry.childRect?.right ?? null;
 
-    const clippedTopPx = innerTop !== null && top !== null ? round2(Math.max(0, innerTop - top)) : 0;
-    const clippedBottomPx = innerBottom !== null && bottom !== null ? round2(Math.max(0, bottom - innerBottom)) : 0;
-    const clippedLeftPx = innerLeft !== null && left !== null ? round2(Math.max(0, innerLeft - left)) : 0;
-    const clippedRightPx = innerRight !== null && right !== null ? round2(Math.max(0, right - innerRight)) : 0;
+    const checkX =
+      entry.overflowX !== undefined ? entry.overflowX === 'hidden' || entry.overflowX === 'clip' : true;
+    const checkY =
+      entry.overflowY !== undefined ? entry.overflowY === 'hidden' || entry.overflowY === 'clip' : true;
+
+    const clippedTopPx = checkY && innerTop !== null && top !== null ? round2(Math.max(0, innerTop - top)) : 0;
+    const clippedBottomPx = checkY && innerBottom !== null && bottom !== null ? round2(Math.max(0, bottom - innerBottom)) : 0;
+    const clippedLeftPx = checkX && innerLeft !== null && left !== null ? round2(Math.max(0, innerLeft - left)) : 0;
+    const clippedRightPx = checkX && innerRight !== null && right !== null ? round2(Math.max(0, right - innerRight)) : 0;
 
     if (
       clippedTopPx > tol ||
@@ -814,8 +1014,10 @@ function evaluateLandmarks(target, baseline, opts, findings) {
   }
 
   const results = [];
+  const matchedBaselines = new Set();
   for (const lm of target.landmarks || []) {
     const base = baseByKey.get(lm.name) || baseByKey.get(lm.selector) || null;
+    if (base) matchedBaselines.add(base);
     const deltas = [];
     let lmStatus = 'PASS';
 
@@ -857,6 +1059,31 @@ function evaluateLandmarks(target, baseline, opts, findings) {
     });
   }
 
+  for (const b of baseline?.landmarks || []) {
+    if (matchedBaselines.has(b)) continue;
+    findings.push({
+      id: `missing-landmark-${b.name}`,
+      category: 'missing-landmark',
+      severity: 'FAIL',
+      bucket: 'Fix now',
+      landmark: b.name,
+      message: `Baseline landmark "${b.name}" (${b.selector}) is missing from live screen`,
+      detail: { landmark: b.name, selector: b.selector },
+    });
+    results.push({
+      name: b.name,
+      selector: b.selector,
+      status: 'FAIL',
+      missing: true,
+      deltas: [],
+      colors: {
+        backgroundColor: '',
+        color: '',
+        borderColor: '',
+      },
+    });
+  }
+
   return results;
 }
 
@@ -891,6 +1118,7 @@ export function diffMetrics(targetInput, baselineInput = null, options = {}) {
     theme: target.theme,
     fixture: target.fixture,
     viewport: target.viewport,
+    deltaTolerancePx: opts.deltaTolerancePx,
     surfaces,
     overflow,
     clipping,
@@ -909,8 +1137,8 @@ export function formatMarkdownSummary(report) {
   const results = Array.isArray(report?.results)
     ? report.results
     : (report?.panels || []).flatMap((p) => [p.clean, p.stress, p.baselineDiff].filter(Boolean));
-  const fixNow = results.reduce((acc, r) => acc + (r.fixNowCount || 0), 0);
-  const warns = results.reduce((acc, r) => acc + (r.warnCount || 0), 0);
+  const fixNow = results.reduce((acc, r) => acc + safeNum(r.fixNowCount), 0);
+  const warns = results.reduce((acc, r) => acc + safeNum(r.warnCount), 0);
   const headerVerdict = fixNow > 0 ? `FIX_NOW (Fix now: ${fixNow})` : warns > 0 ? `WARN (Warnings: ${warns})` : 'PASS';
   const wave = report?.wave || 'default';
 
@@ -941,14 +1169,17 @@ export function formatMarkdownSummary(report) {
     lines.push(
       `| ${esc(r.screen)} | ${esc(r.theme)} | ${esc(r.fixture)} | hit targets | ${r.hitTargets.violations.length} undersized | >= ${r.hitTargets.minPx}px | - | ${r.hitTargets.status} |`,
     );
+    const tol = safeNum(r.deltaTolerancePx ?? report?.deltaTolerancePx, DEFAULT_OPTIONS.deltaTolerancePx);
     for (const lm of r.landmarks || []) {
-      const failing = lm.deltas.filter((d) => d.status === 'FAIL');
-      const summaryDelta = failing.length
-        ? failing.map((d) => `${d.property} ${d.deltaPx > 0 ? '+' : ''}${d.deltaPx}px`).join(', ')
-        : 'within <= 2px';
-      const measured = lm.deltas.length ? `${lm.deltas.length} props` : '-';
+      const failing = (lm.deltas || []).filter((d) => d.status === 'FAIL');
+      const summaryDelta = lm.missing
+        ? 'missing landmark'
+        : failing.length
+          ? failing.map((d) => `${d.property} ${d.deltaPx > 0 ? '+' : ''}${d.deltaPx}px`).join(', ')
+          : `within <= ${tol}px`;
+      const measured = lm.missing ? 'missing' : (lm.deltas || []).length ? `${lm.deltas.length} props` : '-';
       lines.push(
-        `| ${esc(r.screen)} | ${esc(r.theme)} | ${esc(r.fixture)} | ${esc(lm.name)} | ${measured} | +/-2px | ${esc(summaryDelta)} | ${lm.status} |`,
+        `| ${esc(r.screen)} | ${esc(r.theme)} | ${esc(r.fixture)} | ${esc(lm.name)} | ${measured} | +/-${tol}px | ${esc(summaryDelta)} | ${lm.status} |`,
       );
     }
   }
@@ -1005,37 +1236,42 @@ function renderDiffRows(diff) {
   rows.push(`<tr>
     <td>${fixtureLabel}</td>
     <td>Horizontal overflow</td>
-    <td><code>${escapeHtml(`${diff.overflow.scrollWidth} / ${diff.overflow.clientWidth}`)}</code></td>
+    <td><code>${escapeHtml(`${safeNum(diff.overflow?.scrollWidth)} / ${safeNum(diff.overflow?.clientWidth)}`)}</code></td>
     <td><code>0px</code></td>
-    <td><code>${escapeHtml(`${diff.overflow.overflowPx}px`)}</code></td>
-    <td><span class="${pillClass(diff.overflow.status)}">${escapeHtml(diff.overflow.status)}</span></td>
+    <td><code>${escapeHtml(`${safeNum(diff.overflow?.overflowPx)}px`)}</code></td>
+    <td><span class="${pillClass(diff.overflow?.status)}">${escapeHtml(diff.overflow?.status)}</span></td>
   </tr>`);
 
+  const clipViolations = Array.isArray(diff.clipping?.violations) ? diff.clipping.violations : [];
   rows.push(`<tr>
     <td>${fixtureLabel}</td>
     <td>Inner-box clipping</td>
-    <td><code>${diff.clipping.violations.length} violation(s)</code></td>
+    <td><code>${escapeHtml(`${safeNum(clipViolations.length)} violation(s)`)}</code></td>
     <td><code>0</code></td>
-    <td>${escapeHtml(diff.clipping.violations.map((v) => `${v.child} in ${v.ancestor}`).join('; ') || 'none')}</td>
-    <td><span class="${pillClass(diff.clipping.status)}">${escapeHtml(diff.clipping.status)}</span></td>
+    <td>${escapeHtml(clipViolations.map((v) => `${v.child} in ${v.ancestor}`).join('; ') || 'none')}</td>
+    <td><span class="${pillClass(diff.clipping?.status)}">${escapeHtml(diff.clipping?.status)}</span></td>
   </tr>`);
 
+  const leakViolations = Array.isArray(diff.fixedLeaks?.violations) ? diff.fixedLeaks.violations : [];
   rows.push(`<tr>
     <td>${fixtureLabel}</td>
     <td>Fixed-position leaks</td>
-    <td><code>${diff.fixedLeaks.violations.length} leak(s)</code></td>
+    <td><code>${escapeHtml(`${safeNum(leakViolations.length)} leak(s)`)}</code></td>
     <td><code>0</code></td>
-    <td>${escapeHtml(diff.fixedLeaks.violations.map((v) => `${v.element} in ${v.container}`).join('; ') || 'none')}</td>
-    <td><span class="${pillClass(diff.fixedLeaks.status)}">${escapeHtml(diff.fixedLeaks.status)}</span></td>
+    <td>${escapeHtml(leakViolations.map((v) => `${v.element} in ${v.container}`).join('; ') || 'none')}</td>
+    <td><span class="${pillClass(diff.fixedLeaks?.status)}">${escapeHtml(diff.fixedLeaks?.status)}</span></td>
   </tr>`);
 
+  const hitViolations = Array.isArray(diff.hitTargets?.violations) ? diff.hitTargets.violations : [];
+  const hitChecked = safeNum(diff.hitTargets?.checked);
+  const hitMinPx = safeNum(diff.hitTargets?.minPx, DEFAULT_OPTIONS.minHitTargetPx);
   rows.push(`<tr>
     <td>${fixtureLabel}</td>
     <td>Hit targets</td>
-    <td><code>${diff.hitTargets.violations.length} / ${diff.hitTargets.checked} undersized</code></td>
-    <td><code>&gt;= ${diff.hitTargets.minPx}px</code></td>
-    <td>${escapeHtml(diff.hitTargets.violations.map((v) => `${v.selector} (${v.width}x${v.height})`).join('; ') || 'all >= 24px')}</td>
-    <td><span class="${pillClass(diff.hitTargets.status)}">${escapeHtml(diff.hitTargets.status)}</span></td>
+    <td><code>${escapeHtml(`${safeNum(hitViolations.length)} / ${hitChecked} undersized`)}</code></td>
+    <td><code>&gt;= ${escapeHtml(`${hitMinPx}px`)}</code></td>
+    <td>${escapeHtml(hitViolations.map((v) => `${v.selector} (${safeNum(v.width)}x${safeNum(v.height)})`).join('; ') || `all >= ${hitMinPx}px`)}</td>
+    <td><span class="${pillClass(diff.hitTargets?.status)}">${escapeHtml(diff.hitTargets?.status)}</span></td>
   </tr>`);
 
   for (const lm of diff.landmarks || []) {
@@ -1070,10 +1306,10 @@ export function generateBoard(report) {
   const wave = String(report?.wave || 'default');
   const panels = Array.isArray(report?.panels) ? report.panels : [];
   const allDiffs = panels.flatMap((p) => [p.clean, p.stress, p.baselineDiff].filter(Boolean));
-  const totalFixNow = allDiffs.reduce((n, d) => n + (d.fixNowCount || 0), 0);
-  const totalWarn = allDiffs.reduce((n, d) => n + (d.warnCount || 0), 0);
-  const totalOverflowFails = allDiffs.filter((d) => d.overflow?.status === 'FAIL').length;
-  const totalTierFails = allDiffs.filter((d) => d.surfaces?.status === 'FAIL').length;
+  const totalFixNow = allDiffs.reduce((n, d) => n + safeNum(d.fixNowCount), 0);
+  const totalWarn = allDiffs.reduce((n, d) => n + safeNum(d.warnCount), 0);
+  const totalOverflowFails = safeNum(allDiffs.filter((d) => d.overflow?.status === 'FAIL').length);
+  const totalTierFails = safeNum(allDiffs.filter((d) => d.surfaces?.status === 'FAIL').length);
   const overallStatus = totalFixNow > 0 ? 'FAIL' : totalWarn > 0 ? 'WARN' : 'PASS';
   const overallLabel = totalFixNow > 0 ? `FIX_NOW (${totalFixNow})` : totalWarn > 0 ? `WARN (${totalWarn})` : 'PASS';
 
@@ -1086,8 +1322,10 @@ export function generateBoard(report) {
       const stressDiff = panel.stress || null;
       const baseDiff = panel.baselineDiff || null;
       const primaryDiff = cleanDiff || stressDiff || baseDiff;
-      const sectionFixNow = (cleanDiff?.fixNowCount || 0) + (stressDiff?.fixNowCount || 0) + (baseDiff?.fixNowCount || 0);
-      const sectionWarn = (cleanDiff?.warnCount || 0) + (stressDiff?.warnCount || 0) + (baseDiff?.warnCount || 0);
+      const sectionFixNow =
+        safeNum(cleanDiff?.fixNowCount) + safeNum(stressDiff?.fixNowCount) + safeNum(baseDiff?.fixNowCount);
+      const sectionWarn =
+        safeNum(cleanDiff?.warnCount) + safeNum(stressDiff?.warnCount) + safeNum(baseDiff?.warnCount);
       const sectionStatus = sectionFixNow > 0 ? 'FAIL' : sectionWarn > 0 ? 'WARN' : 'PASS';
 
       const findings = [...(cleanDiff?.findings || []), ...(stressDiff?.findings || []), ...(baseDiff?.findings || [])];
@@ -1115,7 +1353,7 @@ export function generateBoard(report) {
       <div>
         <h2>${escapeHtml(screen)} <span class="theme-chip">${escapeHtml(theme)}</span></h2>
       </div>
-      <span class="${pillClass(sectionStatus)}">${escapeHtml(sectionStatus)} · Fix now: ${sectionFixNow}</span>
+      <span class="${pillClass(sectionStatus)}">${escapeHtml(sectionStatus)} · Fix now: ${escapeHtml(sectionFixNow)}</span>
     </header>
     ${tierBar}
     <div class="panel-grid">
@@ -1356,9 +1594,9 @@ export function generateBoard(report) {
     </div>
     <div class="verdict-row">
       <span class="${pillClass(overallStatus)}">Verdict: ${escapeHtml(overallLabel)}</span>
-      <span class="${pillClass(totalFixNow > 0 ? 'FAIL' : 'PASS')}">Fix now: ${totalFixNow}</span>
-      <span class="${pillClass(totalTierFails > 0 ? 'FAIL' : 'PASS')}">Contrast tiers: ${totalTierFails > 0 ? `${totalTierFails} fail` : 'OK'}</span>
-      <span class="${pillClass(totalOverflowFails > 0 ? 'FAIL' : 'PASS')}">Overflow: ${totalOverflowFails > 0 ? `${totalOverflowFails} fail` : '0px'}</span>
+      <span class="${pillClass(totalFixNow > 0 ? 'FAIL' : 'PASS')}">Fix now: ${escapeHtml(totalFixNow)}</span>
+      <span class="${pillClass(totalTierFails > 0 ? 'FAIL' : 'PASS')}">Contrast tiers: ${totalTierFails > 0 ? `${escapeHtml(totalTierFails)} fail` : 'OK'}</span>
+      <span class="${pillClass(totalOverflowFails > 0 ? 'FAIL' : 'PASS')}">Overflow: ${totalOverflowFails > 0 ? `${escapeHtml(totalOverflowFails)} fail` : '0px'}</span>
       <button type="button" class="toggle-btn" id="viewer-toggle">Toggle Light / Dark</button>
     </div>
   </header>
@@ -1434,7 +1672,7 @@ export function parseArgs(argv) {
     } else if (arg === '--out') {
       opts.out = next();
     } else if (arg === '--wave') {
-      opts.wave = next();
+      opts.wave = safeFileStem(next());
     } else if (arg === '--mockup') {
       opts.mockup = next();
     } else if (arg === '--live-url') {
@@ -1444,17 +1682,17 @@ export function parseArgs(argv) {
     } else if (arg === '--themes') {
       opts.themes = next()
         .split(',')
-        .map((s) => s.trim())
+        .map((s) => safeFileStem(s.trim()))
         .filter(Boolean);
     } else if (arg === '--fixtures') {
       opts.fixtures = next()
         .split(',')
-        .map((s) => s.trim())
+        .map((s) => safeFileStem(s.trim()))
         .filter(Boolean);
     } else if (arg === '--screens') {
       opts.screens = next()
         .split(',')
-        .map((s) => s.trim())
+        .map((s) => safeFileStem(s.trim()))
         .filter(Boolean);
     } else if (arg === '--viewport') {
       const val = next();
@@ -1467,7 +1705,7 @@ export function parseArgs(argv) {
   }
 
   if (!opts.out) {
-    opts.out = path.join('.scratch', 'visual-gates', opts.wave);
+    opts.out = path.join('.scratch', 'visual-gates', safeFileStem(opts.wave));
   }
   return opts;
 }
@@ -1527,8 +1765,9 @@ async function captureWithPlaywright(opts) {
           if (opts.mockup) {
             const mockupAbs = path.resolve(opts.mockup);
             const page = await context.newPage();
+            await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
             await page.goto(pathToFileURL(mockupAbs).href, { waitUntil: 'networkidle' });
-            const fileName = `${screen}-${theme}-mockup.png`;
+            const fileName = `${safeFileStem(screen)}-${safeFileStem(theme)}-mockup.png`;
             await page.screenshot({ path: path.join(opts.out, fileName), animations: 'disabled' });
             baseline = await extractMetrics(page, { screen, theme, fixture: 'mockup' });
             images.mockup = fileName;
@@ -1536,14 +1775,30 @@ async function captureWithPlaywright(opts) {
           }
 
           if (opts.liveUrl) {
+            // Live Nunchiro theme switching:
+            // 1. Seed localStorage['nunchiro.settings.v1'] with themeMode='system' (default picks are
+            //    Warm Charcoal for dark and Stone Light for light) before page scripts run.
+            // 2. Call page.emulateMedia({ colorScheme }) so prefers-color-scheme selects Warm Charcoal / Stone Light.
+            // 3. Also pass ?theme=&fixture=(&screen=) query params for standalone preview harnesses.
             for (const fixture of opts.fixtures) {
               const page = await context.newPage();
+              await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+              await page.addInitScript(() => {
+                try {
+                  const key = 'nunchiro.settings.v1';
+                  const existing = JSON.parse(window.localStorage.getItem(key) || '{}');
+                  const merged = existing && typeof existing === 'object' ? { ...existing, themeMode: 'system' } : { themeMode: 'system' };
+                  window.localStorage.setItem(key, JSON.stringify(merged));
+                } catch {
+                  // ignore storage errors on opaque origins
+                }
+              });
               const url = new URL(opts.liveUrl);
               url.searchParams.set('theme', theme);
               url.searchParams.set('fixture', fixture);
               if (screen !== 'main') url.searchParams.set('screen', screen);
               await page.goto(url.toString(), { waitUntil: 'networkidle' });
-              const fileName = `${screen}-${theme}-${fixture}.png`;
+              const fileName = `${safeFileStem(screen)}-${safeFileStem(theme)}-${safeFileStem(fixture)}.png`;
               await page.screenshot({ path: path.join(opts.out, fileName), animations: 'disabled' });
               fixtureSnapshots[fixture] = await extractMetrics(page, { screen, theme, fixture });
               images[fixture] = fileName;
@@ -1581,6 +1836,8 @@ function loadBoardOnlyEntries(opts) {
         screen: p.screen,
         theme: p.theme,
         images: p.images || {},
+        baseline: p.baseline || null,
+        baselineDiff: p.baselineDiff || null,
         cleanDiff: p.clean || null,
         stressDiff: p.stress || null,
       }));
@@ -1592,7 +1849,7 @@ function loadBoardOnlyEntries(opts) {
     for (const theme of opts.themes) {
       const images = {};
       for (const kind of ['mockup', ...opts.fixtures]) {
-        const candidate = `${screen}-${theme}-${kind}.png`;
+        const candidate = `${safeFileStem(screen)}-${safeFileStem(theme)}-${safeFileStem(kind)}.png`;
         if (fs.existsSync(path.join(opts.out, candidate))) {
           images[kind] = candidate;
         }
@@ -1616,7 +1873,11 @@ function buildReport(wave, entries) {
       : entry.stress
         ? diffMetrics(extractMetrics(entry.stress), baseline)
         : null;
-    const baselineDiff = !clean && !stress && baseline ? diffMetrics(baseline, null) : null;
+    const baselineDiff = entry.baselineDiff
+      ? entry.baselineDiff
+      : !clean && !stress && baseline
+        ? diffMetrics(baseline, null)
+        : null;
     return {
       screen: entry.screen || 'main',
       theme: entry.theme || 'warm-charcoal',
@@ -1629,14 +1890,15 @@ function buildReport(wave, entries) {
   });
 
   const allDiffs = panels.flatMap((p) => [p.clean, p.stress, p.baselineDiff].filter(Boolean));
-  const fixNowCount = allDiffs.reduce((n, d) => n + (d.fixNowCount || 0), 0);
-  const warnCount = allDiffs.reduce((n, d) => n + (d.warnCount || 0), 0);
+  const fixNowCount = allDiffs.reduce((n, d) => n + safeNum(d.fixNowCount), 0);
+  const warnCount = allDiffs.reduce((n, d) => n + safeNum(d.warnCount), 0);
   const verdict = fixNowCount > 0 ? 'FAIL' : warnCount > 0 ? 'WARN' : 'PASS';
 
   return {
     wave,
     generatedAt: new Date().toISOString(),
     verdict,
+    evaluatedCount: allDiffs.length,
     fixNowCount,
     warnCount,
     panels,
@@ -1670,24 +1932,36 @@ export async function runCli(argv = process.argv.slice(2), env = process.env) {
     return 2;
   }
 
-  const entries = opts.boardOnly ? loadBoardOnlyEntries(opts) : await captureWithPlaywright(opts);
-  const report = buildReport(opts.wave, entries);
+  let report;
+  let boardOut;
+  try {
+    const entries = opts.boardOnly ? loadBoardOnlyEntries(opts) : await captureWithPlaywright(opts);
+    report = buildReport(opts.wave, entries);
 
-  fs.mkdirSync(opts.out, { recursive: true });
-  const stem = safeFileStem(opts.wave);
-  const metricsOut = path.join(opts.out, 'metrics.json');
-  const boardOut = path.join(opts.out, `${stem}.html`);
-  const summaryOut = path.join(opts.out, `${stem}-summary.md`);
+    fs.mkdirSync(opts.out, { recursive: true });
+    const stem = safeFileStem(opts.wave);
+    const metricsOut = path.join(opts.out, 'metrics.json');
+    boardOut = path.join(opts.out, `${stem}.html`);
+    const summaryOut = path.join(opts.out, `${stem}-summary.md`);
 
-  fs.writeFileSync(metricsOut, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
-  fs.writeFileSync(boardOut, generateBoard(report), 'utf8');
-  fs.writeFileSync(summaryOut, formatMarkdownSummary(report), 'utf8');
+    fs.writeFileSync(metricsOut, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
+    fs.writeFileSync(boardOut, generateBoard(report), 'utf8');
+    fs.writeFileSync(summaryOut, formatMarkdownSummary(report), 'utf8');
+  } catch (err) {
+    console.error(`visual-gate: ${err?.message || err}`);
+    return 2;
+  }
 
   process.stdout.write(
-    `visual-gate: ${report.verdict} (fixNow=${report.fixNowCount}, warn=${report.warnCount}) -> ${boardOut}\n`,
+    `visual-gate: ${report.verdict} (fixNow=${report.fixNowCount}, warn=${report.warnCount}, evaluated=${report.evaluatedCount}) -> ${boardOut}\n`,
   );
 
-  if (opts.strict && report.fixNowCount > 0) return 1;
+  if (opts.strict && (report.fixNowCount > 0 || report.evaluatedCount === 0)) {
+    if (report.evaluatedCount === 0) {
+      console.error('visual-gate: --strict failed because zero diffs/panels were evaluated.');
+    }
+    return 1;
+  }
   return 0;
 }
 
@@ -1701,7 +1975,7 @@ if (isDirectEntry) {
     },
     (err) => {
       console.error(`visual-gate: ${err?.message || err}`);
-      process.exitCode = 1;
+      process.exitCode = 2;
     },
   );
 }

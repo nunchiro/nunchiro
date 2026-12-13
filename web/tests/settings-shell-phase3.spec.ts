@@ -68,7 +68,7 @@ const PARITY: [page: string, at: string][] = [
   ['layout', '[data-setting="barsAutohide"]'],
 ];
 // Pages with no catalogue field: their component draws something under `.sbody`.
-const PLAIN = ['onboarding', 'inapp-browser', 'notes', 'projects', 'about', 'team', 'assistants', 'plugins'];
+const PLAIN = ['onboarding', 'inapp-browser', 'notes', 'projects', 'about', 'team', 'approvals', 'plugins'];
 
 for (const [page, at] of PARITY) {
   test(`shell_parity: ${page} opened by saved page id renders ${at}`, async ({ app, core }) => {

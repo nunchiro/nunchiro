@@ -1,9 +1,8 @@
-// Ticket 1002 lane 1: Settings > Assistants (features/assistants.tsx, mockup home-chief-of-staff-1120.html frame 5).
+// Ticket 1002 lane 1: the Home chief of staff section (features/approvals.tsx, mockup home-chief-of-staff-1120.html frame 5).
 // The seven translations are a first pass; their native read is Q5.
 declare module '../index' {
   interface AreaKeys {
     'assistants.title': true;
-    'assistants.desc': true;
     'field.homeChief': true;
     'assistants.noLead': true;
     'assistants.editJob': true;
@@ -55,7 +54,6 @@ declare module '../index' {
 
 export const en = {
   "assistants.title": "Assistants",
-  "assistants.desc": "Your main assistant: its name, what it may reach and how it asks.",
   "field.homeChief": "Chief of staff mode",
   "assistants.noLead": "No main assistant yet",
   "assistants.editJob": "Edit job…",
@@ -88,10 +86,10 @@ export const en = {
   "onboarding.assistant.runsOn": "Runs on",
   "onboarding.assistant.runsOnDesc": "The assistant's seat is a Claude seat.",
   "onboarding.assistant.save": "Save name",
-  "onboarding.assistant.note": "Nothing starts until you open it. You can change the name later in Settings › Assistants.",
+  "onboarding.assistant.note": "Nothing starts until you open it. You can change the name later on its page in Bots.",
   "onboarding.assistant.done": "Your assistant is {name}. It is in the tree under Assistants.",
   "onboarding.assistant.open": "Open {name}",
-  "onboarding.assistant.rename": "Rename it in Settings › Assistants.",
+  "onboarding.assistant.rename": "Rename it on its page in Bots.",
   "onboarding.assistant.noClaude": "Your main assistant runs on Claude, and Claude was not found on this Mac. Install Claude, then come back, or skip this step.",
   "field.homeConnectors": "Account connectors",
   "assistants.accountConnectors": "Account connectors",
@@ -102,7 +100,6 @@ export const en = {
 };
 export const ko = {
   "assistants.title": "비서",
-  "assistants.desc": "기본 비서: 이름, 접근할 수 있는 곳, 묻는 방식.",
   "field.homeChief": "비서실장 모드",
   "assistants.noLead": "아직 기본 비서가 없습니다",
   "assistants.editJob": "업무 편집…",
@@ -135,10 +132,10 @@ export const ko = {
   "onboarding.assistant.runsOn": "실행 에이전트",
   "onboarding.assistant.runsOnDesc": "비서의 자리는 Claude 자리입니다.",
   "onboarding.assistant.save": "이름 저장",
-  "onboarding.assistant.note": "열기 전에는 아무것도 시작하지 않습니다. 이름은 나중에 설정 › 비서에서 바꿀 수 있습니다.",
+  "onboarding.assistant.note": "열기 전에는 아무것도 시작하지 않습니다. 이름은 나중에 ‘봇’의 해당 페이지에서 바꿀 수 있습니다.",
   "onboarding.assistant.done": "내 비서는 {name}입니다. 트리의 비서 아래에 있습니다.",
   "onboarding.assistant.open": "{name} 열기",
-  "onboarding.assistant.rename": "설정 › 비서에서 이름을 바꾸세요.",
+  "onboarding.assistant.rename": "‘봇’의 해당 페이지에서 이름을 바꾸세요.",
   "onboarding.assistant.noClaude": "기본 비서는 Claude에서 실행되는데, 이 Mac에서 Claude를 찾지 못했습니다. Claude를 설치하고 돌아오거나 이 단계를 건너뛰세요.",
   "field.homeConnectors": "계정 커넥터",
   "assistants.accountConnectors": "계정 커넥터",
@@ -149,7 +146,6 @@ export const ko = {
 };
 export const ja = {
   "assistants.title": "アシスタント",
-  "assistants.desc": "メインのアシスタント：名前、アクセスできる範囲、確認のしかた。",
   "field.homeChief": "首席補佐官のモード",
   "assistants.noLead": "メインのアシスタントはまだいません",
   "assistants.editJob": "仕事を編集…",
@@ -182,10 +178,10 @@ export const ja = {
   "onboarding.assistant.runsOn": "実行環境",
   "onboarding.assistant.runsOnDesc": "アシスタントの席は Claude の席です。",
   "onboarding.assistant.save": "名前を保存",
-  "onboarding.assistant.note": "開くまで何も始まりません。名前は後で設定 › アシスタントで変更できます。",
+  "onboarding.assistant.note": "開くまで何も始まりません。名前は後でボットのそのページで変更できます。",
   "onboarding.assistant.done": "アシスタントは {name} です。ツリーのアシスタントの下にあります。",
   "onboarding.assistant.open": "{name} を開く",
-  "onboarding.assistant.rename": "設定 › アシスタントで名前を変更できます。",
+  "onboarding.assistant.rename": "ボットのそのページで名前を変更できます。",
   "onboarding.assistant.noClaude": "メインのアシスタントは Claude で動きますが、この Mac で Claude が見つかりませんでした。Claude をインストールしてから戻るか、このステップをスキップしてください。",
   "field.homeConnectors": "アカウントのコネクタ",
   "assistants.accountConnectors": "アカウントのコネクタ",
@@ -196,7 +192,6 @@ export const ja = {
 };
 export const zhHans = {
   "assistants.title": "助理",
-  "assistants.desc": "你的主助理：它的名称、可访问的范围以及询问方式。",
   "field.homeChief": "幕僚长模式",
   "assistants.noLead": "还没有主助理",
   "assistants.editJob": "编辑工作…",
@@ -229,10 +224,10 @@ export const zhHans = {
   "onboarding.assistant.runsOn": "运行于",
   "onboarding.assistant.runsOnDesc": "助理的岗位是 Claude 岗位。",
   "onboarding.assistant.save": "保存名称",
-  "onboarding.assistant.note": "在你打开它之前不会启动任何东西。名称以后可在“设置 › 助理”中更改。",
+  "onboarding.assistant.note": "在你打开它之前不会启动任何东西。名称以后可在“机器人”中它的页面上更改。",
   "onboarding.assistant.done": "你的助理是 {name}。它在树中的“助理”下。",
   "onboarding.assistant.open": "打开 {name}",
-  "onboarding.assistant.rename": "可在“设置 › 助理”中重命名。",
+  "onboarding.assistant.rename": "可在“机器人”中它的页面上重命名。",
   "onboarding.assistant.noClaude": "你的主助理运行于 Claude，但这台 Mac 上没有找到 Claude。请安装 Claude 后再回来，或跳过此步骤。",
   "field.homeConnectors": "账户连接器",
   "assistants.accountConnectors": "账户连接器",
@@ -243,7 +238,6 @@ export const zhHans = {
 };
 export const zhHant = {
   "assistants.title": "助理",
-  "assistants.desc": "你的主要助理：名稱、可存取的範圍，以及詢問方式。",
   "field.homeChief": "幕僚長模式",
   "assistants.noLead": "還沒有主要助理",
   "assistants.editJob": "編輯工作…",
@@ -276,10 +270,10 @@ export const zhHant = {
   "onboarding.assistant.runsOn": "執行於",
   "onboarding.assistant.runsOnDesc": "助理在 Claude 上執行。",
   "onboarding.assistant.save": "儲存名稱",
-  "onboarding.assistant.note": "在你開啟之前不會啟動任何東西。名稱之後可在「設定 › 助理」中變更。",
+  "onboarding.assistant.note": "在你開啟之前不會啟動任何東西。名稱之後可在「機器人」中它的頁面變更。",
   "onboarding.assistant.done": "你的助理是 {name}。它在樹狀清單的「助理」下。",
   "onboarding.assistant.open": "開啟 {name}",
-  "onboarding.assistant.rename": "可在「設定 › 助理」中重新命名。",
+  "onboarding.assistant.rename": "可在「機器人」中它的頁面重新命名。",
   "onboarding.assistant.noClaude": "你的主要助理在 Claude 上執行，但這台 Mac 上找不到 Claude。請安裝 Claude 後再回來，或略過此步驟。",
   "field.homeConnectors": "帳戶連接器",
   "assistants.accountConnectors": "帳戶連接器",
@@ -290,7 +284,6 @@ export const zhHant = {
 };
 export const es = {
   "assistants.title": "Asistentes",
-  "assistants.desc": "Tu asistente principal: su nombre, a qué puede acceder y cómo pregunta.",
   "field.homeChief": "Modo del jefe de gabinete",
   "assistants.noLead": "Aún no hay asistente principal",
   "assistants.editJob": "Editar trabajo…",
@@ -323,10 +316,10 @@ export const es = {
   "onboarding.assistant.runsOn": "Se ejecuta en",
   "onboarding.assistant.runsOnDesc": "El puesto del asistente es un puesto de Claude.",
   "onboarding.assistant.save": "Guardar nombre",
-  "onboarding.assistant.note": "No se inicia nada hasta que lo abras. Puedes cambiar el nombre más tarde en Ajustes › Asistentes.",
+  "onboarding.assistant.note": "No se inicia nada hasta que lo abras. Puedes cambiar el nombre más tarde en su página de Bots.",
   "onboarding.assistant.done": "Tu asistente es {name}. Está en el árbol, en Asistentes.",
   "onboarding.assistant.open": "Abrir {name}",
-  "onboarding.assistant.rename": "Renómbralo en Ajustes › Asistentes.",
+  "onboarding.assistant.rename": "Renómbralo en su página de Bots.",
   "onboarding.assistant.noClaude": "Tu asistente principal se ejecuta en Claude, y Claude no se encontró en este Mac. Instala Claude y vuelve, u omite este paso.",
   "field.homeConnectors": "Conectores de la cuenta",
   "assistants.accountConnectors": "Conectores de la cuenta",
@@ -337,7 +330,6 @@ export const es = {
 };
 export const fr = {
   "assistants.title": "Assistants",
-  "assistants.desc": "Votre assistant principal : son nom, ce qu’il peut atteindre et comment il demande.",
   "field.homeChief": "Mode du chef de cabinet",
   "assistants.noLead": "Pas encore d’assistant principal",
   "assistants.editJob": "Modifier la mission…",
@@ -370,10 +362,10 @@ export const fr = {
   "onboarding.assistant.runsOn": "Fonctionne sur",
   "onboarding.assistant.runsOnDesc": "Le poste de l’assistant est un poste Claude.",
   "onboarding.assistant.save": "Enregistrer le nom",
-  "onboarding.assistant.note": "Rien ne démarre tant que vous ne l’ouvrez pas. Vous pourrez changer le nom plus tard dans Réglages › Assistants.",
+  "onboarding.assistant.note": "Rien ne démarre tant que vous ne l’ouvrez pas. Vous pourrez changer le nom plus tard sur sa page dans Bots.",
   "onboarding.assistant.done": "Votre assistant est {name}. Il se trouve dans l’arborescence, sous Assistants.",
   "onboarding.assistant.open": "Ouvrir {name}",
-  "onboarding.assistant.rename": "Renommez-le dans Réglages › Assistants.",
+  "onboarding.assistant.rename": "Renommez-le sur sa page dans Bots.",
   "onboarding.assistant.noClaude": "Votre assistant principal fonctionne sur Claude, et Claude est introuvable sur ce Mac. Installez Claude puis revenez, ou passez cette étape.",
   "field.homeConnectors": "Connecteurs du compte",
   "assistants.accountConnectors": "Connecteurs du compte",
@@ -384,7 +376,6 @@ export const fr = {
 };
 export const pt = {
   "assistants.title": "Assistentes",
-  "assistants.desc": "Seu assistente principal: o nome, o que pode alcançar e como pergunta.",
   "field.homeChief": "Modo do chefe de gabinete",
   "assistants.noLead": "Ainda sem assistente principal",
   "assistants.editJob": "Editar trabalho…",
@@ -417,10 +408,10 @@ export const pt = {
   "onboarding.assistant.runsOn": "Executa em",
   "onboarding.assistant.runsOnDesc": "O posto do assistente é um posto do Claude.",
   "onboarding.assistant.save": "Salvar nome",
-  "onboarding.assistant.note": "Nada começa até você abri-lo. Você pode mudar o nome depois em Configurações › Assistentes.",
+  "onboarding.assistant.note": "Nada começa até você abri-lo. Você pode mudar o nome depois na página dele em Bots.",
   "onboarding.assistant.done": "Seu assistente é {name}. Ele está na árvore em Assistentes.",
   "onboarding.assistant.open": "Abrir {name}",
-  "onboarding.assistant.rename": "Renomeie em Configurações › Assistentes.",
+  "onboarding.assistant.rename": "Renomeie na página dele em Bots.",
   "onboarding.assistant.noClaude": "Seu assistente principal executa no Claude, e o Claude não foi encontrado neste Mac. Instale o Claude e volte, ou pule esta etapa.",
   "field.homeConnectors": "Conectores da conta",
   "assistants.accountConnectors": "Conectores da conta",

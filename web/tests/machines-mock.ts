@@ -39,7 +39,7 @@ export function localProject(core: Core) {
   core.shell(core.project('local'), 'alpha');
   return (core.cli('snapshot', '--json').sessions as { project: string }[])[0]!.project;
 }
-export async function openPage(app: Page, page: 'SSH machines' | 'Assistants') {
+export async function openPage(app: Page, page: 'SSH machines' | 'Permissions & Approvals') {
   await openWindow(app);
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
   await goPage(app, page);

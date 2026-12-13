@@ -6,9 +6,11 @@ use std::path::PathBuf;
 
 /// Feature ids with a core reader; `nunchiro diagnose` keeps `features` entries under these keys.
 pub const KNOWN_FEATURES: &[&str] = &[
-    "git.branch_prefix",  // v25f: read at worktree create
-    "git.auto_pull",      // ticket 335: read by auto_pull.rs
-    "usage.codex_resets", // Needs 225 (codex_reset.rs)
+    "git.branch_prefix",            // v25f: read at worktree create
+    "git.auto_pull",                // ticket 335: read by auto_pull.rs
+    "git.auto_enqueue_guard", // git_prefs.rs (SET-PARITY-01: stored, no reader yet; default on)
+    "git.stale_worktree_retention", // git_prefs.rs (SET-PARITY-01: days 3, 7 or 14, stored, no reader yet; default 7)
+    "usage.codex_resets",           // Needs 225 (codex_reset.rs)
     "usage.codex_reset_weekly_only",
     "usage.codex_reset_keep_last",
     "usage.codex_reset_expiring",

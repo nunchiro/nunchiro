@@ -49,6 +49,8 @@ import { agentOff } from '../settings/agents/newDefaults';
 import { openDiff } from '../diff/Diff';
 import { openPrList } from '../pr/PrView'; // ticket 373
 import { copyBuildInfo } from '../features/about';
+import { openSetting } from '../settings/agents/open';
+import { pausedNote, pauseEverything } from './pauseAll';
 import type { OverlayKind } from './Overlay';
 import { checkNow, rcUpdates } from './rcUpdate';
 import { focusSettingsSearch } from '../settings/shell/search';
@@ -483,7 +485,11 @@ export function buildCommands({ resume, ordered, board, ownerList, current, t, o
     } },
     { id: 'history.open', title: t('history.open'), run: () => openHistory() }, // ticket 1073: History without its icon
     // Ticket 1099 (feature cohesion): the places that had no palette row, each opened the way its icon or page opens it.
-    ...(['usage', 'team', 'assistants'] as const).map((page): Command => ({ id: `${page}.page`, title: t(`coh.cmd.${page}Page`), run: () => (setSettings((s) => ({ ...s, settingsPage: page })), setOverlay('settings')) })),
+    ...(['usage', 'team'] as const).map((page): Command => ({ id: `${page}.page`, title: t(`coh.cmd.${page}Page`), run: () => (setSettings((s) => ({ ...s, settingsPage: page })), setOverlay('settings')) })),
+    // SET-PARITY-01: the id stays (a user may have bound a key); the page it named is a section of Permissions & Approvals.
+    { id: 'assistants.page', title: t('approvals.chief.cmd'), run: () => openSetting('approvals', 'homeChief') },
+    // Instant from the palette or its key; the button on that page is the one that asks for a hold.
+    { id: 'agents.pauseAll', title: t('approvals.pause.cmd'), run: () => void pauseEverything(core, sessions).then((r) => setPaneNote(pausedNote(t, r))) },
     { id: 'bots.open', title: t('bots.cmd.open'), run: () => setOverlay('bots') }, // ticket 1168
     { id: 'bots.new', title: t('bots.cmd.new'), run: askNewBot },
     { id: 'decisions.open', title: t('coh.cmd.decisions'), run: openCmd('decisions') }, // the Outbox's cards are in Decisions

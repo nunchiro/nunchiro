@@ -30,8 +30,6 @@ declare module '../index' {
     'summary.viewport': true;
     'summary.range': true;
     'summary.teammates': true;
-    'summary.assistant': true;
-    'summary.noAssistant': true;
     'summary.mode': true;
     'summary.notes': true;
     'summary.itemsOn': true;
@@ -80,8 +78,6 @@ export const en = {
   'summary.viewport': 'Viewport',
   'summary.range': 'Range',
   'summary.teammates': 'Teammates',
-  'summary.assistant': 'Main assistant',
-  'summary.noAssistant': 'none yet',
   'summary.mode': 'Mode',
   'summary.notes': 'Notes',
   'summary.itemsOn': 'Turned on',
@@ -129,8 +125,6 @@ export const ko = {
   'summary.viewport': '뷰포트',
   'summary.range': '기간',
   'summary.teammates': '팀원',
-  'summary.assistant': '기본 비서',
-  'summary.noAssistant': '아직 없음',
   'summary.mode': '모드',
   'summary.notes': '노트',
   'summary.itemsOn': '켜짐',
@@ -178,8 +172,6 @@ export const ja = {
   'summary.viewport': 'ビューポート',
   'summary.range': '範囲',
   'summary.teammates': 'チームメイト',
-  'summary.assistant': 'メインのアシスタント',
-  'summary.noAssistant': 'まだなし',
   'summary.mode': 'モード',
   'summary.notes': 'ノート',
   'summary.itemsOn': 'オン',
@@ -227,8 +219,6 @@ export const zhHans = {
   'summary.viewport': '视口',
   'summary.range': '范围',
   'summary.teammates': '队友',
-  'summary.assistant': '主助理',
-  'summary.noAssistant': '暂无',
   'summary.mode': '模式',
   'summary.notes': '笔记',
   'summary.itemsOn': '已开启',
@@ -276,8 +266,6 @@ export const zhHant = {
   'summary.viewport': '檢視區',
   'summary.range': '範圍',
   'summary.teammates': '隊友',
-  'summary.assistant': '主要助理',
-  'summary.noAssistant': '還沒有',
   'summary.mode': '模式',
   'summary.notes': '筆記',
   'summary.itemsOn': '已開啟',
@@ -325,8 +313,6 @@ export const es = {
   'summary.viewport': 'Ventana gráfica',
   'summary.range': 'Periodo',
   'summary.teammates': 'Compañeros',
-  'summary.assistant': 'Asistente principal',
-  'summary.noAssistant': 'aún ninguno',
   'summary.mode': 'Modo',
   'summary.notes': 'Notas',
   'summary.itemsOn': 'Activados',
@@ -374,8 +360,6 @@ export const fr = {
   'summary.viewport': 'Fenêtre d’affichage',
   'summary.range': 'Plage',
   'summary.teammates': 'Coéquipiers',
-  'summary.assistant': 'Assistant principal',
-  'summary.noAssistant': 'aucun pour le moment',
   'summary.mode': 'Mode',
   'summary.notes': 'Notes',
   'summary.itemsOn': 'Activés',
@@ -423,8 +407,6 @@ export const pt = {
   'summary.viewport': 'Área visível',
   'summary.range': 'Intervalo',
   'summary.teammates': 'Colegas',
-  'summary.assistant': 'Assistente principal',
-  'summary.noAssistant': 'nenhum ainda',
   'summary.mode': 'Modo',
   'summary.notes': 'Notas',
   'summary.itemsOn': 'Ativados',

@@ -65,6 +65,7 @@ modules = [
   "firstrun",
   "folder_grant",
   "folder_trust",
+  "git_prefs",
   "git_providers",
   "git_write",
   "grants",

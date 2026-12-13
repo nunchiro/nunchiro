@@ -1,4 +1,4 @@
-// Ticket 1168: Settings > Team and Settings > Assistants point to the Bots view (owner 2026-11-26: Bots is its own view in
+// Ticket 1168: Settings > Team and the Home chief of staff page point to the Bots view (owner 2026-11-26: Bots is its own view in
 // their place). Today's controls stay on those pages until lane 2 brings making a bot into the view.
 import type { T } from '../i18n';
 import { Row, Sec } from '../settings/shell/Row';
@@ -24,7 +24,7 @@ export const LevelsMoved = ({ t }: { t: T }) => (
     />
   </Sec>
 );
-/** The same, as a row of its own (Settings > Assistants). */
+/** The same, as a row of its own (Settings > Permissions & Approvals). */
 export const BotsMoved = ({ t }: { t: T }) => (
   <Sec label={t('bots.title')}>
     <Row label={t('bots.moved')} desc={t('bots.movedDesc')} control={<OpenBots t={t} />} />

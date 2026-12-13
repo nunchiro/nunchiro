@@ -513,7 +513,7 @@ impl Launch {
             self.ran_mode = None;
         }
         // Ticket 1002 lane 1 (owner E1, E2): a Claude seat in the Home folder, or a start that carries the lock, runs in the
-        // Settings > Assistants mode with the lock's deny list and hook, on every path (window, resume, schedule, lead,
+        // Settings > Permissions & Approvals mode with the lock's deny list and hook, on every path (window, resume, schedule, lead,
         // a session's child). A resume takes the chosen mode, never the footer's last one.
         let in_home = crate::home_lock::in_home(&self.home, &self.cwd);
         self.home_lock |= matches!(
@@ -563,7 +563,7 @@ impl Launch {
             .or_else(|| crate::home_lock::widening(&self.start.args).filter(|_| !side))
         {
             return Err(format!(
-                "{flag}: a Home seat runs with the mode in Settings > Assistants and its lock; this argument is not taken"
+                "{flag}: a Home seat runs with the mode in Settings > Permissions & Approvals and its lock; this argument is not taken"
             ));
         }
         self.approved_args = approved;

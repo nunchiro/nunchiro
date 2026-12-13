@@ -214,7 +214,7 @@ for (const language of ['ko', 'ja', 'es'])
     await app.goto('/');
     await fx(app.locator('.tab[data-tab]')).toHaveCount(1);
     await app.keyboard.press('Meta+Comma');
-    await goPage(app, 'assistants');
+    await goPage(app, 'approvals');
     const chip = app.locator('.srow .snm .chip[data-recommended]');
     await fx(chip).toBeVisible();
     const whole = await chip.evaluate((c) => c.scrollWidth <= c.clientWidth + 1);

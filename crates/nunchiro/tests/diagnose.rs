@@ -537,7 +537,7 @@ fn diagnose_settings_keys_match_core() {
         .collect();
     let listed: BTreeSet<String> = names(&allowlist()["subset"]["settings.json"])
         .into_iter()
-        .filter(|k| k != "dropped")
+        .filter(|k| k != "dropped" && k != "warnings") // the bundle's own notes, not settings
         .collect();
     assert_eq!(
         fields, listed,
@@ -814,6 +814,8 @@ fn diagnose_features_drop_numbers() {
         [
             "git.branch_prefix",
             "git.auto_pull",
+            "git.auto_enqueue_guard",
+            "git.stale_worktree_retention",
             "usage.codex_resets",
             "usage.codex_reset_weekly_only",
             "usage.codex_reset_keep_last",
@@ -920,5 +922,116 @@ fn diagnose_cli_probe_is_bounded() {
     assert_eq!(
         json_of(&bundle, "versions.json")["codex"],
         "codex 9.9.9 filler"
+    );
+}
+
+// SET-PARITY-01: the four security settings show a value from a closed list.
+#[test]
+fn diagnose_reports_the_four_security_flags() {
+    let h = Home::new();
+    let features = json!({
+        "life.reach": "on", "browser.agent_default": "sealed", "home.chief_mode": "full-access-shell",
+        "agents.permission": {"claude": "full-access", "codex": "ask", "acp": "auto", "acp:gemini": "own"}
+    });
+    h.write("settings.json", json!({ "features": features }).to_string());
+    let out = h.run();
+    assert!(out.status.success());
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("warning"));
+    let bundle = PathBuf::from(String::from_utf8(out.stdout).unwrap().trim());
+    let settings = json_of(&bundle, "settings.json");
+    assert_eq!(settings["features"], features, "{settings}");
+    assert_eq!(settings["warnings"], Value::Null, "{settings}");
+}
+
+// SET-PARITY-01: a value outside the list is named `unknown` with a warning; the value itself is never shown.
+#[test]
+fn diagnose_warns_on_an_unknown_security_flag_value() {
+    let cases = [
+        ("life.reach", json!("UNKNOWN-KEY-SENTINEL")),
+        ("browser.agent_default", json!("UNKNOWN-KEY-SENTINEL")),
+        ("home.chief_mode", json!("UNKNOWN-KEY-SENTINEL")),
+        (
+            "agents.permission",
+            json!({"claude": "UNKNOWN-KEY-SENTINEL"}),
+        ),
+        ("life.reach", json!(true)),
+        ("agents.permission", json!("full-access")),
+    ];
+    for (key, value) in cases {
+        let h = Home::new();
+        h.write(
+            "settings.json",
+            json!({ "features": { key: value } }).to_string(),
+        );
+        let out = h.run();
+        assert!(out.status.success(), "{key} {value}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            err.contains(&format!("warning: {key} has an unknown value")),
+            "{key} {value}: {err}"
+        );
+        let bundle = PathBuf::from(String::from_utf8(out.stdout).unwrap().trim());
+        let settings = json_of(&bundle, "settings.json");
+        assert_eq!(settings["features"][key], "unknown", "{value}: {settings}");
+        assert_eq!(
+            settings["warnings"],
+            json!([format!("{key} has an unknown value")]),
+            "{settings}"
+        );
+        assert!(!bundle_text(&bundle).contains("UNKNOWN-KEY-SENTINEL"));
+    }
+}
+
+// An ACP agent's name can end in a secret key word ("acp:token"). The redactor then masks its value, so that one entry
+// must leave: kept, it made the whole `features` object differ from its redaction and the bundle dropped all of it.
+#[test]
+fn diagnose_keeps_features_beside_a_secret_named_acp_agent() {
+    let h = Home::new();
+    let features = json!({
+        "life.reach": "on",
+        "agents.permission": {"claude": "full-access", "acp:token": "ask"}
+    });
+    h.write("settings.json", json!({ "features": features }).to_string());
+    let out = h.run();
+    assert!(out.status.success());
+    let bundle = PathBuf::from(String::from_utf8(out.stdout).unwrap().trim());
+    let settings = json_of(&bundle, "settings.json");
+    assert_eq!(
+        settings["features"],
+        json!({"life.reach": "on", "agents.permission": {"claude": "full-access"}}),
+        "{settings}"
+    );
+    assert_eq!(
+        settings["dropped"],
+        json!(["agents.permission (1 entries)"]),
+        "{settings}"
+    );
+}
+
+// Null is judged by the same check as a save: three flags take it, `browser.agent_default` does not.
+#[test]
+fn diagnose_judges_a_null_flag_as_the_save_does() {
+    let h = Home::new();
+    let features = json!({
+        "life.reach": null, "browser.agent_default": null, "home.chief_mode": null,
+        "agents.permission": null
+    });
+    h.write("settings.json", json!({ "features": features }).to_string());
+    let out = h.run();
+    assert!(out.status.success());
+    let bundle = PathBuf::from(String::from_utf8(out.stdout).unwrap().trim());
+    let settings = json_of(&bundle, "settings.json");
+    assert_eq!(
+        settings["features"],
+        json!({
+            "life.reach": null, "browser.agent_default": "unknown", "home.chief_mode": null,
+            "agents.permission": null
+        }),
+        "{settings}"
+    );
+    assert_eq!(
+        settings["warnings"],
+        json!(["browser.agent_default has an unknown value"]),
+        "{settings}"
     );
 }

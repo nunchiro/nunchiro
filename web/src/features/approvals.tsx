@@ -1,58 +1,57 @@
-// Ticket 1002 lane 1 (mockup docs/design/home-chief-of-staff-1120.html frame 5): Settings > Assistants, the Home chief of
-// staff's mode and reach. The limits are the core's launch flags and hook (crates/nunchiro-core/src/home_lock.rs), not
-// words in the brief; this page only picks the mode (`home.chief_mode`, absent = Ask) and says what is fixed. Owner
-// decision B (2026-11-20): a fourth mode lets shell commands run without asking, with its warning line.
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+// Settings > Permissions & Approvals (SET-PARITY-01): the synced Allow Full access switch, Pause everything, the Mac's
+// hold time and Home chief of staff, which took the Assistants rail row. The chief section (ticket 1002 lane 1, mockup
+// docs/design/home-chief-of-staff-1120.html frame 5) picks the Home seat's mode (`home.chief_mode`, absent = Ask) and says
+// what is fixed; the limits are the core's launch flags and hook (crates/nunchiro-core/src/home_lock.rs), not words in the
+// brief. Owner decision B (2026-11-20): a fourth mode lets shell commands run without asking, with its warning line. The
+// chief's name is changed on its Bot page (bots/ChiefName.tsx).
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { TABLES } from '../i18n';
 import type { CoreClient } from '../api';
 import { ErrorLine, rawError } from '../errors';
-import { leadOf, setTeam as shareTeam, type Team, type Teammate } from '../lead/lead';
-import { PLAIN } from '../plainText';
+import { leadOf, type Team } from '../lead/lead';
 import { openSchedules } from '../schedule/schedules';
+import { readPermissions } from '../settings/agents/newDefaults';
 import { nameAssistant } from '../settings/agents/open';
 import { Reset, Row, Sec, Seg, Switch } from '../settings/shell/Row';
 import { PageSummary } from '../settings/shell/PageActions';
 import { useCoreFeature } from '../settings/useFeatureSetting';
 import { registerSettingsPage, type PageContext } from './registry';
-import { draftOf, saveOp } from './team';
 import { BotsMoved } from '../bots/BotsMoved'; // ticket 1168
+import { PauseRow } from '../settings/approvals/PauseRow';
 
-const PAGE = 'assistants';
+const PAGE = 'approvals';
 type Mode = 'ask' | 'accept-edits' | 'full-access' | 'full-access-shell';
 const MODES: string[] = ['ask', 'accept-edits', 'full-access', 'full-access-shell'];
 
-/** Ticket 1034: names the main assistant through `team_save`, which starts nothing. With no Home lead yet it adds one (a
- *  Claude seat, the default job, leading Home); with one it changes only the name. The tree and the headers follow at once. */
-export async function saveAssistant(core: CoreClient, t: PageContext['t'], name: string, lead: Teammate | null) {
-  const list = (await core.request(saveOp(lead ? { ...draftOf(lead), name } : { name, job: t('assistants.defaultJob'), kind: 'claude', project: '', model: '', effort: '', lead: true }))) as Team;
-  shareTeam(list);
-  return list;
-}
-
-/** The Name row: Enter or leaving the field saves; Esc, an empty field or a refused name puts the saved name back. */
-function NameRow({ core, t, lead, onSaved }: { core: CoreClient; t: PageContext['t']; lead: Teammate; onSaved: (team: Team) => void }) {
-  const [name, setName] = useState(lead.name);
-  const [error, setError] = useState<unknown>('');
-  useEffect(() => setName(lead.name), [lead.name]);
-  const commit = () => {
-    const next = name.trim();
-    if (!next || next === lead.name) return setName(lead.name);
-    setError('');
-    void saveAssistant(core, t, next, lead).then(onSaved, (e) => (setError(e), setName(lead.name)));
-  };
-  return (
-    <Row
-      label={t('team.name')}
-      desc={t('assistants.nameDesc')}
-      extra={<ErrorLine t={t} error={error ? rawError(error) : ''} />}
-      control={<input {...PLAIN} className="sinp" data-assistant-name aria-label={t('team.name')} value={name} maxLength={40} onChange={(e) => setName(e.target.value)} onBlur={commit} onKeyDown={(e) => (e.key === 'Enter' ? e.currentTarget.blur() : e.key === 'Escape' && name !== lead.name && (e.stopPropagation(), setName(lead.name)))} />}
-    />
+/** `Allow Full access` as the core judges it (`agent_permission_get`: the stored value, else the value an older build
+ *  kept with the machines); null until read. A write goes through `features` and the answer is read back. */
+function useAllowFull(core: CoreClient) {
+  const [on, setOn] = useState<boolean | null>(null);
+  const [readError, setReadError] = useState('');
+  // A read that answers after the page closed changes nothing.
+  const live = useRef(true);
+  const load = useCallback(
+    () =>
+      readPermissions<{ allow_full_access?: boolean }>(core).then(
+        (r) => live.current && (setOn(r.allow_full_access !== false), setReadError('')),
+        (e) => live.current && setReadError(rawError(e)),
+      ),
+    [core],
   );
+  useEffect(() => {
+    live.current = true;
+    void load();
+    return () => void (live.current = false);
+  }, [load]);
+  const [, store, writeError] = useCoreFeature<boolean>('permissions.allow_full_access', true);
+  const set = (v: boolean) => void store(v).then(load);
+  return { on, set, error: writeError || readError, retry: on === null ? () => void load() : undefined };
 }
 
-function AssistantsPage({ core, t, reveal, closeSettings }: Pick<PageContext, 'core' | 't' | 'reveal' | 'closeSettings'>) {
+function ApprovalsPage({ core, t, reveal, closeSettings, sessions }: Pick<PageContext, 'core' | 't' | 'reveal' | 'closeSettings' | 'sessions'>) {
   const [mode, setMode, error, , modeRead] = useCoreFeature<string>('home.chief_mode', 'ask');
-  const [allowFull] = useCoreFeature<boolean>('permissions.allow_full_access', true);
+  const full = useAllowFull(core);
+  const allowFull = full.on !== false;
   // Off (`home.connectors_off`): the seat starts with no MCP server, so the claude.ai connectors never load.
   const [off, setOff, offError] = useCoreFeature<boolean>('home.connectors_off', false);
   const [team, setTeam] = useState<Team | null>(null);
@@ -81,24 +80,36 @@ function AssistantsPage({ core, t, reveal, closeSettings }: Pick<PageContext, 'c
   const value = MODES.includes(mode) ? (mode as Mode) : 'ask';
   return (
     <div>
-      <PageSummary parts={[[t('summary.assistant'), lead ? lead.name : team && t('summary.noAssistant')], [t('summary.mode'), modeRead && names[value]]]} />
+      <PageSummary parts={[[t('approvals.sum.full'), full.on !== null && t(full.on ? 'approvals.sum.on' : 'approvals.sum.off')], [t('summary.mode'), modeRead && names[value]]]} />
+      <Sec label={t('approvals.full.section')}>
+        <Row
+          label={t('approvals.full.label')}
+          desc={`${t(allowFull ? 'approvals.full.onDesc' : 'approvals.full.offDesc')} ${t('approvals.full.home')}`}
+          // Back to on, the value a new install has.
+          reset={full.on !== null && <Reset t={t} label={t('approvals.full.label')} show={!full.on} run={() => full.set(true)} />}
+          extra={<ErrorLine t={t} error={full.error} retry={full.retry} className="err" />}
+          // Drawn once the core answered, so the settings search focuses a live box.
+          control={full.on !== null ? <Switch setting="allowFullAccess" label={t('approvals.full.label')} checked={full.on} onChange={full.set} /> : null}
+        />
+      </Sec>
+      <Sec label={t('approvals.safety')}>
+        <Row setting="mac-hold" label={t('approvals.hold.label')} desc={t('approvals.hold.desc')} control={<span className="chip tag">{t('approvals.hold.value')}</span>} />
+        <PauseRow core={core} t={t} sessions={sessions ?? []} />
+      </Sec>
       <BotsMoved t={t} />
-      <Sec label={t('assistants.title')}>
+      <Sec id="h-home-chief" title={t('approvals.chief.section')}>
         <ErrorLine t={t} error={teamError} retry={loadTeam} className="err" />
-        {/* Ticket 1034 (mockup bot-statusbar-1121 3-5): the main assistant's name and job; with none yet, its set-up. */}
+        {/* Ticket 1034: the chief's job; with no chief yet, its set-up. The name is on the chief's Bot page. */}
         {lead ? (
-          <>
-            <NameRow core={core} t={t} lead={lead} onSaved={setTeam} />
-            <Row
-              label={t('team.job')}
-              desc={lead.job.split('\n')[0]}
-              control={
-                <button type="button" className="btn" onClick={() => reveal('team', '[data-setting="team"]')}>
-                  {t('assistants.editJob')}
-                </button>
-              }
-            />
-          </>
+          <Row
+            label={t('team.job')}
+            desc={lead.job.split('\n')[0]}
+            control={
+              <button type="button" className="btn" onClick={() => reveal('team', '[data-setting="team"]')}>
+                {t('assistants.editJob')}
+              </button>
+            }
+          />
         ) : !teamError ? (
           <Row
             label={t('assistants.noLead')}
@@ -176,23 +187,25 @@ function AssistantsPage({ core, t, reveal, closeSettings }: Pick<PageContext, 'c
   );
 }
 
-const word = (key: 'assistants.title' | 'assistants.desc') => {
+const word = (key: 'settings.page.approvals' | 'settings.desc.approvals') => {
   const lang = document.documentElement.lang as keyof typeof TABLES;
-  return TABLES[lang]?.[key] ?? TABLES.en[key] ?? 'Assistants';
+  return TABLES[lang]?.[key] ?? TABLES.en[key] ?? 'Permissions & Approvals';
 };
 registerSettingsPage({
   id: PAGE,
   get title() {
-    return word('assistants.title');
+    return word('settings.page.approvals');
   },
   get description() {
-    return word('assistants.desc');
+    return word('settings.desc.approvals');
   },
   group: 'agents',
   order: 5.5, // between Team (5) and Notes (6)
   fields: [
+    { key: 'allowFullAccess', at: '[data-setting="allowFullAccess"]' },
+    { key: 'pauseEverything', at: '[data-setting="pauseEverything"]' },
     { key: 'homeChief', at: '[data-setting="homeChief"]' },
     { key: 'homeConnectors', at: '[data-setting="homeConnectors"]' },
   ],
-  render: (ctx) => <AssistantsPage core={ctx.core} t={ctx.t} reveal={ctx.reveal} closeSettings={ctx.closeSettings} />,
+  render: (ctx) => <ApprovalsPage core={ctx.core} t={ctx.t} reveal={ctx.reveal} closeSettings={ctx.closeSettings} sessions={ctx.sessions} />,
 });

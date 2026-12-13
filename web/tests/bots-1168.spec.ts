@@ -134,10 +134,10 @@ test('bots_view_default_screen (1168): two groups, no level words, the Models fo
   await expect(view.locator('[data-bot] .face')).toHaveCount(4);
   const LEVEL_WORDS = /\b(Light|Standard|Deep)\b/i;
   await expect(view).not.toContainText(LEVEL_WORDS, { useInnerText: true });
-  // The settings pages point here: Assistants too.
+  // The settings pages point here: Permissions & Approvals too.
   await app.getByRole('button', { name: 'Close Bots' }).click();
   await openSettings(app);
-  await goPage(app, 'assistants');
+  await goPage(app, 'approvals');
   await app.locator('.settings [data-open-bots]').click();
   // Mockup panel 2: one bot's page.
   await view.locator('[data-bot="bot-bom"]').click();

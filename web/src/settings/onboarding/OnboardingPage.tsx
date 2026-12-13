@@ -4,7 +4,8 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { accountName, type Account, type AccountAgent, type AcpRow } from '../../api';
-import { saveAssistant } from '../../features/assistants';
+import { saveAssistant } from '../../bots/ChiefName';
+import { readPermissions } from '../agents/newDefaults';
 import { ErrorLine, rawError } from '../../errors';
 import { NunchiroSwitches } from '../../features/extensions';
 import { probe, VOLUMES, type Status } from '../../features/macos-perms';
@@ -198,7 +199,7 @@ export function OnboardingPage({ core, t, settings, commands, update, hasProject
     setPicked(shown.id);
     setMarks([...marks, shown.id]);
   }, [shown.id, marks, setMarks]);
-  const pageName = (page: string) => (page === 'assistants' ? t('assistants.title') : t(`settings.page.${page}` as Key));
+  const pageName = (page: string) => t(`settings.page.${page}` as Key);
   // Owner 11-15: one button for a new user. The recommended values are the defaults already in force, so the button only
   // accepts them (the look, keys and skills steps count as seen), keeps the found agent as the default, asks macOS for
   // notifications once, and goes on to the one thing only the user can give: a project folder.
@@ -284,7 +285,7 @@ export function OnboardingPage({ core, t, settings, commands, update, hasProject
   // The one choice on the card (owner 11-16): what a new Claude or Codex session may do without asking. The value shown is
   // Claude's; a pick sets both. Any other stored value (auto, accept edits) shows as it is in Providers, not here.
   const [mode, setMode] = useState('');
-  const readMode = () => (core.request({ op: 'agent_permission_get' }) as Promise<{ claude: string }>).then((r) => setMode(['ask', 'own'].includes(r.claude) ? r.claude : 'full-access'), () => {});
+  const readMode = () => readPermissions<{ claude: string }>(core).then((r) => setMode(['ask', 'own'].includes(r.claude) ? r.claude : 'full-access'), () => {});
   useEffect(() => void readMode(), [core]); // eslint-disable-line react-hooks/exhaustive-deps
   const setPermission = (choice: string) => {
     setMode(choice);
@@ -683,7 +684,7 @@ export function OnboardingPage({ core, t, settings, commands, update, hasProject
                 <button type="button" className={P} data-go="assistant" onClick={() => openChief(assistant.id)}>
                   {t('onboarding.assistant.open', { name: assistant.name })}
                 </button>
-                {open('assistants', false)}
+                {open('approvals', false)}
               </div>
               <p className="ob-recheck">{t('onboarding.assistant.rename')}</p>
             </>

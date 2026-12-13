@@ -4,7 +4,6 @@ declare module '../index' {
   interface AreaKeys {
     'coh.cmd.usagePage': true;
     'coh.cmd.teamPage': true;
-    'coh.cmd.assistantsPage': true;
     'coh.cmd.keysSheet': true;
     'coh.cmd.decisions': true;
     'coh.cmd.schedules': true;
@@ -32,7 +31,6 @@ export const en = {
   // No word "settings" in these: a query for it finds Open settings first (palette-names.spec).
   'coh.cmd.usagePage': 'Open the Usage page',
   'coh.cmd.teamPage': 'Open the Team page (how this place works, teammates)',
-  'coh.cmd.assistantsPage': 'Open the Assistants page',
   'coh.cmd.keysSheet': 'Show every keyboard shortcut',
   'coh.cmd.decisions': 'Open Decisions',
   'coh.cmd.schedules': 'Open Schedules',
@@ -61,7 +59,6 @@ export const en = {
 export const ko = {
   'coh.cmd.usagePage': '사용량 페이지 열기',
   'coh.cmd.teamPage': '팀 페이지 열기(이곳의 운영 방식, 팀원)',
-  'coh.cmd.assistantsPage': '비서 페이지 열기',
   'coh.cmd.keysSheet': '모든 키보드 단축키 보기',
   'coh.cmd.decisions': '결정 열기',
   'coh.cmd.schedules': '예약 열기',
@@ -87,7 +84,6 @@ export const ko = {
 export const ja = {
   'coh.cmd.usagePage': '使用量ページを開く',
   'coh.cmd.teamPage': 'チームページを開く（この場の仕組み、チームメイト）',
-  'coh.cmd.assistantsPage': 'アシスタントページを開く',
   'coh.cmd.keysSheet': 'すべてのキーボードショートカットを表示',
   'coh.cmd.decisions': '判断を開く',
   'coh.cmd.schedules': 'スケジュールを開く',
@@ -113,7 +109,6 @@ export const ja = {
 export const zhHans = {
   'coh.cmd.usagePage': '打开用量页面',
   'coh.cmd.teamPage': '打开团队页面（此处的工作方式、队友）',
-  'coh.cmd.assistantsPage': '打开助理页面',
   'coh.cmd.keysSheet': '显示所有键盘快捷键',
   'coh.cmd.decisions': '打开决策',
   'coh.cmd.schedules': '打开定时任务',
@@ -139,7 +134,6 @@ export const zhHans = {
 export const zhHant = {
   'coh.cmd.usagePage': '開啟用量頁面',
   'coh.cmd.teamPage': '開啟團隊頁面（此處如何運作、隊友）',
-  'coh.cmd.assistantsPage': '開啟助理頁面',
   'coh.cmd.keysSheet': '顯示所有鍵盤快速鍵',
   'coh.cmd.decisions': '開啟決策',
   'coh.cmd.schedules': '開啟排程',
@@ -165,7 +159,6 @@ export const zhHant = {
 export const es = {
   'coh.cmd.usagePage': 'Abrir la página Uso',
   'coh.cmd.teamPage': 'Abrir la página Equipo (cómo funciona este lugar, compañeros)',
-  'coh.cmd.assistantsPage': 'Abrir la página Asistentes',
   'coh.cmd.keysSheet': 'Mostrar todos los atajos de teclado',
   'coh.cmd.decisions': 'Abrir Decisiones',
   'coh.cmd.schedules': 'Abrir Programaciones',
@@ -191,7 +184,6 @@ export const es = {
 export const fr = {
   'coh.cmd.usagePage': 'Ouvrir la page Utilisation',
   'coh.cmd.teamPage': 'Ouvrir la page Équipe (comment ce lieu fonctionne, coéquipiers)',
-  'coh.cmd.assistantsPage': 'Ouvrir la page Assistants',
   'coh.cmd.keysSheet': 'Afficher tous les raccourcis clavier',
   'coh.cmd.decisions': 'Ouvrir Décisions',
   'coh.cmd.schedules': 'Ouvrir Planifications',
@@ -217,7 +209,6 @@ export const fr = {
 export const pt = {
   'coh.cmd.usagePage': 'Abrir a página Uso',
   'coh.cmd.teamPage': 'Abrir a página Equipe (como este lugar funciona, colegas)',
-  'coh.cmd.assistantsPage': 'Abrir a página Assistentes',
   'coh.cmd.keysSheet': 'Mostrar todos os atalhos de teclado',
   'coh.cmd.decisions': 'Abrir Decisões',
   'coh.cmd.schedules': 'Abrir Agendamentos',

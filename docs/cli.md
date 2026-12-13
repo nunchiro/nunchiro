@@ -203,7 +203,8 @@ Every session with its state, `completion_seq` and pending items.
 Writes a local bundle to `$NUNCHIRO_HOME/diagnose/<UTC timestamp>/` (folder 0700, files 0600) and prints its path.
 Nothing is uploaded; it reads files only and works with the core stopped. The bundle holds `versions.json` (Nunchiro,
 Claude, Codex, OS), `settings.json` (known keys only; unknown keys and token-like values are dropped, named in
-`dropped`), `core.log.tail` (the last 200 lines or 64 KiB of `logs/core.log`, redacted again), `snapshot.json`
+`dropped`; the security settings `life.reach`, `browser.agent_default`, `home.chief_mode` and `agents.permission` show
+their value, or `unknown` with a `warning:` line when the stored value is not one the settings save takes), `core.log.tail` (the last 200 lines or 64 KiB of `logs/core.log`, redacted again), `snapshot.json`
 (id, kind, state, project, cwd, label and pending count per session; no transcript, scrollback or tokens) and
 `status.json` (state files, including a set-aside one, and whether each holder process is alive). Redaction matches
 known secret shapes and registered tokens, so read the bundle before sharing it.

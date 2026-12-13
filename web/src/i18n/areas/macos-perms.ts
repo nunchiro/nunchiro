@@ -1,4 +1,4 @@
-// Ticket 252 (needs 197, G20): Settings > Permissions, the macOS permission status rows (features/macos-perms.tsx).
+// Ticket 252 (needs 197, G20): Settings > macOS permissions, the macOS permission status rows (features/macos-perms.tsx).
 declare module '../index' {
   interface AreaKeys {
     'settings.page.permissions': true;
@@ -22,7 +22,7 @@ declare module '../index' {
 }
 
 export const en = {
-  'settings.page.permissions': 'Permissions',
+  'settings.page.permissions': 'macOS permissions',
   'settings.desc.permissions': 'The macOS permissions Nunchiro uses and their current state.',
   "perms.section": "macOS permissions",
   "perms.lede": "Nunchiro only reads these. Change them in System Settings.",
@@ -42,7 +42,7 @@ export const en = {
 };
 
 export const ko = {
-  'settings.page.permissions': '권한',
+  'settings.page.permissions': 'macOS 권한',
   'settings.desc.permissions': 'Nunchiro가 쓰는 macOS 권한과 지금 상태.',
   "perms.section": "macOS 권한",
   "perms.lede": "Nunchiro는 상태를 읽기만 합니다. 바꾸려면 시스템 설정을 여세요.",
@@ -62,7 +62,7 @@ export const ko = {
 };
 
 export const ja = {
-  'settings.page.permissions': '権限',
+  'settings.page.permissions': 'macOS の権限',
   'settings.desc.permissions': 'Nunchiro が使う macOS の権限と現在の状態。',
   "perms.section": "macOS の権限",
   "perms.lede": "Nunchiro は状態を読み取るだけです。変更はシステム設定で行います。",
@@ -82,7 +82,7 @@ export const ja = {
 };
 
 export const zhHans = {
-  'settings.page.permissions': '权限',
+  'settings.page.permissions': 'macOS 权限',
   'settings.desc.permissions': 'Nunchiro 使用的 macOS 权限及其当前状态。',
   "perms.section": "macOS 权限",
   "perms.lede": "Nunchiro 只读取这些状态。请在系统设置中更改。",
@@ -102,7 +102,7 @@ export const zhHans = {
 };
 
 export const zhHant = {
-  'settings.page.permissions': '權限',
+  'settings.page.permissions': 'macOS 權限',
   'settings.desc.permissions': 'Nunchiro 使用的 macOS 權限及其目前狀態。',
   "perms.section": "macOS 權限",
   "perms.lede": "Nunchiro 只讀取這些狀態。請在系統設定中變更。",
@@ -122,7 +122,7 @@ export const zhHant = {
 };
 
 export const es = {
-  'settings.page.permissions': 'Permisos',
+  'settings.page.permissions': 'Permisos de macOS',
   'settings.desc.permissions': 'Los permisos de macOS que usa Nunchiro y su estado actual.',
   "perms.section": "Permisos de macOS",
   "perms.lede": "Nunchiro solo los lee. Cámbialos en Ajustes del Sistema.",
@@ -142,7 +142,7 @@ export const es = {
 };
 
 export const fr = {
-  'settings.page.permissions': 'Autorisations',
+  'settings.page.permissions': 'Autorisations macOS',
   'settings.desc.permissions': 'Les autorisations macOS utilisées par Nunchiro et leur état actuel.',
   "perms.section": "Autorisations macOS",
   "perms.lede": "Nunchiro se contente de les lire. Modifiez-les dans Réglages Système.",
@@ -162,7 +162,7 @@ export const fr = {
 };
 
 export const pt = {
-  'settings.page.permissions': 'Permissões',
+  'settings.page.permissions': 'Permissões do macOS',
   'settings.desc.permissions': 'As permissões do macOS que o Nunchiro usa e o estado atual.',
   "perms.section": "Permissões do macOS",
   "perms.lede": "O Nunchiro apenas as lê. Altere-as nos Ajustes do Sistema.",

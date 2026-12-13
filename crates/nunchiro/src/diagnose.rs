@@ -28,6 +28,9 @@ pub fn run(home: &Path) -> Result<(), String> {
         ("snapshot.json", snapshot(sessions.as_ref())),
         ("status.json", status(home, sessions.as_ref())),
     ];
+    for warning in bundle[1].1["warnings"].as_array().into_iter().flatten() {
+        eprintln!("warning: {}", warning.as_str().unwrap_or(""));
+    }
     let root = home.join("diagnose");
     private_dir(&root)?;
     let dir = new_dir(&root)?;
@@ -251,6 +254,37 @@ fn known_features(map: Map<String, Value>, known: &[&str]) -> (Map<String, Value
     let gone = total - kept.len();
     (kept, gone)
 }
+/// SET-PARITY-01: takes the four security settings out of `features` and shows each as a value from its closed list.
+/// Anything else reads `unknown` and is warned about: the stored value (it may be a secret) is never shown, and a bad
+/// value never passes for the default. In `agents.permission` an ACP agent's name is the one free word, so it passes
+/// the machine names' rule, and its pair the redactor, or the entry is left out and counted: a name such as
+/// `acp:token` masks its value, and the whole-`features` redact check would then drop every setting.
+fn security_flags(
+    features: &mut Map<String, Value>,
+    warnings: &mut Vec<String>,
+    dropped: &mut Vec<String>,
+) -> Map<String, Value> {
+    let mut shown = Map::new();
+    for key in nunchiro_core::caps::SECURITY_FLAGS {
+        let Some(mut value) = features.remove(key) else {
+            continue;
+        };
+        if !nunchiro_core::caps::security_value_known(key, &value) {
+            warnings.push(format!("{key} has an unknown value"));
+            value = json!("unknown");
+        } else if let Value::Object(agents) = &mut value {
+            let total = agents.len();
+            agents.retain(|name, v| {
+                plain_name(name) && !secret_segment(name) && unmasked(&json!({ name.as_str(): v }))
+            });
+            if agents.len() < total {
+                dropped.push(format!("{key} ({} entries)", total - agents.len()));
+            }
+        }
+        shown.insert(key.into(), value);
+    }
+    shown
+}
 /// V2-13b follow-up (ticket 26): a well-formed project path is absolute, at most 4096 bytes, and every character is one
 /// a person sees: the core's own `shown` rule, so there is one list of hidden characters.
 fn path(s: &str) -> bool {
@@ -341,17 +375,20 @@ fn known_machines(map: Map<String, Value>) -> (Map<String, Value>, usize) {
 fn settings(home: &Path) -> Value {
     let mut kept = Map::new();
     let mut dropped = vec![];
+    let mut warnings = vec![];
     match read_json(&home.join("settings.json")) {
         Some(Value::Object(map)) => {
             for (key, value) in map {
                 let flat = value.to_string();
                 let (value, flat) = match (key.as_str(), value) {
                     // Ticket 250 r3: only known feature ids with a flag or null survive; the rest are counted, never named.
-                    ("features", Value::Object(m)) => {
-                        let (map, gone) = known_features(m, nunchiro_core::api::KNOWN_FEATURES);
+                    ("features", Value::Object(mut m)) => {
+                        let flags = security_flags(&mut m, &mut warnings, &mut dropped);
+                        let (mut map, gone) = known_features(m, nunchiro_core::api::KNOWN_FEATURES);
                         if gone > 0 {
                             dropped.push(format!("features ({gone} entries)"));
                         }
+                        map.extend(flags);
                         let v = Value::Object(map);
                         let f = v.to_string();
                         (v, f)
@@ -404,6 +441,9 @@ fn settings(home: &Path) -> Value {
     }
     dropped.sort();
     kept.insert("dropped".into(), json!(dropped));
+    if !warnings.is_empty() {
+        kept.insert("warnings".into(), json!(warnings));
+    }
     Value::Object(kept)
 }
 

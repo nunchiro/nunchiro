@@ -1,4 +1,4 @@
-// Ticket 252 (needs 197, G20): Settings > Permissions (개인정보 · 권한 group), the macOS permissions Nunchiro uses with
+// Ticket 252 (needs 197, G20): Settings > macOS permissions (System group), the macOS permissions Nunchiro uses with
 // their status from the app's read-only `permission_status` probe and an Open System Settings button each. Status
 // display only (widget check G20): nothing here asks macOS for a grant.
 //
@@ -100,4 +100,4 @@ function PermissionsPage({ t }: { t: T }) {
 }
 
 // In the app only: a plain browser has no app to probe and no System Settings to open.
-if ('__TAURI_INTERNALS__' in globalThis) registerSettingsPage({ id: 'permissions', title: 'Permissions', group: 'system', order: 1, render: ({ t }) => <PermissionsPage t={t} /> });
+if ('__TAURI_INTERNALS__' in globalThis) registerSettingsPage({ id: 'permissions', title: 'macOS permissions', group: 'system', order: 1, render: ({ t }) => <PermissionsPage t={t} /> });

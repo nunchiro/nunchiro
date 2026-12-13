@@ -1,0 +1,65 @@
+use super::{WIDGET_KINDS, layout};
+use std::path::Path;
+
+#[test]
+fn widget_kinds_uses_needs_you_not_waiting() {
+    assert!(
+        WIDGET_KINDS.contains(&"needs_you"),
+        "WIDGET_KINDS must include needs_you: {WIDGET_KINDS:?}"
+    );
+    assert!(
+        !WIDGET_KINDS.contains(&"waiting"),
+        "WIDGET_KINDS must retire waiting: {WIDGET_KINDS:?}"
+    );
+    let registry = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/src/layout/registry.tsx"),
+    )
+    .unwrap();
+    let web: Vec<&str> = registry
+        .split("kind: '")
+        .skip(1)
+        .map(|rest| rest.split('\'').next().unwrap())
+        .collect();
+    assert_eq!(web, WIDGET_KINDS);
+}
+
+#[test]
+fn saved_waiting_layout_migrates_to_needs_you() {
+    let legacy = r#"version = 1
+
+[root]
+id = "centre"
+split = "column"
+
+[[root.children]]
+id = "terminal"
+widgets = ["terminal"]
+
+[[root.children]]
+id = "waiting"
+widgets = ["waiting", "waiting@sess-1"]
+
+[[root.children]]
+id = "composer"
+widgets = ["composer"]
+"#;
+    let parsed = layout::parse(legacy).expect("legacy waiting layout must still load cleanly");
+    let serialized = toml::to_string(&parsed).unwrap();
+    assert!(
+        serialized.contains(r#"widgets = ["needs_you", "needs_you@sess-1"]"#),
+        "expected waiting kinds to migrate to needs_you, got:\n{serialized}"
+    );
+    assert!(
+        serialized
+            .lines()
+            .filter(|line| line.starts_with("widgets = "))
+            .all(|line| !line.contains("waiting")),
+        "migrated layout must not re-emit legacy waiting widget kind:\n{serialized}"
+    );
+    assert!(
+        serialized.contains(r#"id = "waiting""#),
+        "zone id must be preserved on load:\n{serialized}"
+    );
+    let reparsed = layout::parse(&serialized).expect("migrated layout must re-parse cleanly");
+    assert_eq!(toml::to_string(&reparsed).unwrap(), serialized);
+}

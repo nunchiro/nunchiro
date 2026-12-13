@@ -186,8 +186,8 @@ test('layout_a06_tree_zone_kept', async ({ app, core }) => {
   fs.writeFileSync(layoutFile(core), OLD_DEFAULT);
   await openWindow(app);
   // needs 157 (2) replaces A06 "the tree is a sidebar widget, not a zone": the Tree is a widget, so a file with a tree
-  // zone loads with it kept (no one-time removal, no notice); the zone wins over the bar icon (one Tree, a move).
-  expect(await zones(app)).toEqual(['tree', 'context', 'terminal', 'waiting', 'composer']);
+  // zone loads with it kept (no one-time removal, no notice); legacy waiting migrates to needs_you and hosts with composer in .sview.
+  expect(await zones(app)).toEqual(['tree', 'context', 'terminal']);
   await expect(zone(app, 'tree').locator('.tree')).toHaveCount(1);
   await expect.poll(() => names(app, 'left')).toEqual(['Files', 'Search', 'Settings']);
   await expect(app.locator('.lnote')).toHaveCount(0);
@@ -333,7 +333,7 @@ test('layout_a14_main_only_widgets', async ({ app }) => {
   await openWindow(app);
   await startEdit(app);
   // AGENTVIEW (TERMW): the Terminal widget is bar-placeable now (its icon toggles the side pane); Preview is never on a bar (RIGHTBAR).
-  for (const kind of ['composer', 'waiting', 'preview']) {
+  for (const kind of ['composer', 'needs_you', 'preview']) {
     await drag(app, card(app, kind), await barEnd(app, 'left'));
     expect(await names(app, 'left')).toEqual(['Tree', 'Files', 'Search', 'Settings']);
     await expect(toast(app)).toContainText('can only be in the main area');

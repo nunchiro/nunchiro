@@ -1,11 +1,10 @@
-// V2.5-54 follow-up (A22): the once-only strip cleanup is marked done only after its write succeeds, tries once per load.
-// Pure: no page, a map-backed localStorage stub.
+// Legacy `waiting` widget above the composer migrates cleanly to `needs_you` and stays in place
+// (the old one-time strip-removed notice and drop migration are retired). Pure: no page.
 import { expect, test } from '@playwright/test';
 import { LayoutStore, count } from '../src/layout/store';
 import { type Layout } from '../src/layout/model';
 
-const KEY = 'nunchiro.layout.strip-left-chat.v1';
-const withStrip = (): Layout => ({
+const withLegacyWaiting = (): Layout => ({
   version: 1,
   root: {
     id: 'main',
@@ -17,62 +16,20 @@ const withStrip = (): Layout => ({
     ],
   },
 });
-const install = () => {
-  const m = new Map<string, string>();
-  const stub = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) };
-  Object.defineProperty(globalThis, 'localStorage', { value: stub, configurable: true });
-  return m;
-};
-test.afterEach(() => void Reflect.deleteProperty(globalThis, 'localStorage'));
-const tick = () => new Promise((r) => setTimeout(r, 0));
 
-test('strip_step_marked_after_write_succeeds', async () => {
-  const m = install();
-  const saved: Layout[] = [];
-  let release!: () => void;
-  const s = new LayoutStore((l) => { saved.push(l); return new Promise<void>((r) => (release = r)); });
-  s.fromFile({ layout: withStrip(), error: null });
-  expect(m.get(KEY)).not.toBe('1'); // still writing: not marked yet
-  release();
-  await tick();
-  expect(m.get(KEY)).toBe('1');
-  expect(saved).toHaveLength(1);
-  expect(count(saved[0], 'waiting')).toBe(0);
+test('legacy_waiting_above_composer_migrates_to_needs_you_without_dropping_or_writing', () => {
+  let writes = 0;
+  const s = new LayoutStore(async () => void writes++);
+  s.fromFile({ layout: withLegacyWaiting(), error: null });
+  expect(writes).toBe(0);
+  expect(s.notice).toBe('');
+  expect(count(s.saved, 'needs_you')).toBe(1);
 });
 
-test('strip_step_not_marked_when_write_fails', async () => {
-  const m = install();
-  const s = new LayoutStore(() => Promise.reject(new Error('disk')));
-  s.fromFile({ layout: withStrip(), error: null });
-  await tick();
-  expect(m.get(KEY)).not.toBe('1');
-  let calls = 0;
-  const s2 = new LayoutStore(async () => void calls++);
-  s2.fromFile({ layout: withStrip(), error: null });
-  await tick();
-  expect(calls).toBe(1);
-  expect(m.get(KEY)).toBe('1');
-});
-
-test('strip_step_marked_when_nothing_to_drop', async () => {
-  const m = install();
-  let calls = 0;
-  const s = new LayoutStore(async () => void calls++);
+test('default_layout_loads_cleanly_without_strip_notice', () => {
+  let writes = 0;
+  const s = new LayoutStore(async () => void writes++);
   s.fromFile({ layout: null, error: null });
-  expect(m.get(KEY)).toBe('1');
-  expect(calls).toBe(0);
+  expect(writes).toBe(0);
+  expect(s.notice).toBe('');
 });
-
-test('strip_step_one_attempt_per_load', async () => {
-  install();
-  let calls = 0;
-  let release!: () => void;
-  const s = new LayoutStore(() => { calls++; return new Promise<void>((r) => (release = r)); });
-  s.fromFile({ layout: withStrip(), error: null });
-  s.fromFile({ layout: withStrip(), error: null });
-  expect(calls).toBe(1);
-  release();
-  await tick();
-  expect(calls).toBe(1);
-});
-

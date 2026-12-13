@@ -145,7 +145,7 @@ export function useCoreLink({ seen, core, store, connected, setConnected, snappe
         const op = parse(args, undefined, store.current);
         const strip = removesStrip(store.current, op);
         const text = await store.run(op, measureDom);
-        await core.layoutDone(seq, { text: strip ? `${text}\nanswer strip removed: ${SIGNALS_LEFT}; nunchiro layout add waiting brings it back` : text });
+        await core.layoutDone(seq, { text: strip ? `${text}\nNeeds you tray removed: ${SIGNALS_LEFT}; nunchiro layout add needs_you brings it back` : text });
       } catch (e) {
         await core.layoutDone(seq, { error: rawError(e) }).catch(() => {});
       }

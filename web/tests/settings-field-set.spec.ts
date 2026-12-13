@@ -112,7 +112,6 @@ const EXPECTED_FIELD_KEYS = [
   'sparsePreset',
   'staleRetention',
   'startAtLogin',
-  'strip',
   'stripAgentCredits',
   'tabCycleOrder',
   'tabFont',

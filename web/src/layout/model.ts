@@ -54,6 +54,23 @@ export const pinOf = (w: Item): string | undefined => (w.includes('@') ? w.slice
 export const isLeaf = (n: Node): n is Leaf => 'widgets' in n;
 /** Ticket 1070: the Agents widget is gone; a stored arrangement or layout that still names it drops it on load. */
 export const RETIRED: string = 'agents';
+/** Renamed widget kinds migrated cleanly on load while preserving user layouts. */
+export const LEGACY_KINDS: Record<string, Kind> = { waiting: 'needs_you' };
+export const migrateItem = (w: Item): Item => {
+  const k = w.split('@')[0];
+  const next = Object.hasOwn(LEGACY_KINDS, k) ? LEGACY_KINDS[k] : undefined;
+  if (!next) return w;
+  const p = pinOf(w);
+  return p ? `${next}@${p}` : next;
+};
+export function migrateNode(n: Node): Node {
+  if (isLeaf(n)) {
+    const widgets = n.widgets.map(migrateItem);
+    return widgets.every((w, i) => w === n.widgets[i]) ? n : { ...n, widgets };
+  }
+  const children = n.children.map(migrateNode);
+  return children.every((c, i) => c === n.children[i]) ? n : { ...n, children };
+}
 export const isKind = (k: string): k is Kind => (WIDGETS as readonly string[]).includes(k) || isUserKind(k); // v1b-19: || isUserKind
 
 /** LAYOUT D5b: main zones only. The tree and the other bar widgets live in the window shell (layout/bars.ts). No
@@ -90,40 +107,44 @@ export function defaultZone(l: Layout): string {
   return (all.find((z) => z.widgets.some((w) => kindOf(w) === 'terminal')) ?? all[0]).id;
 }
 
-/** Finds the default unpinned composer leaf (and an unpinned waiting leaf stored directly under it) that render inside
- *  the chat column of `.sview` instead of as full-width rows in LayoutView. A composer moved, pinned, stacked or resized
- *  keeps its zone; the stored layout model is unchanged. */
-export function hostedInChat(l: Layout): { composer: string | null; waiting: string | null } {
+const isPlainLeaf = (n: Node | undefined, kind: Kind): n is Leaf =>
+  !!n && isLeaf(n) && n.size === undefined && n.widgets.length === 1 && n.widgets[0] === kind;
+
+/** Finds the default unpinned composer leaf (and an unpinned needs_you leaf stored directly above or under it) that
+ *  render inside the chat column of `.sview` instead of as full-width rows in LayoutView. A composer or tray moved,
+ *  pinned, stacked or resized keeps its zone; the stored layout model is unchanged. */
+export function hostedInChat(l: Layout): { composer: string | null; needsYou: string | null } {
   const term = find(l.root, defaultZone(l));
-  if (!term || !isLeaf(term) || !term.widgets.some((w) => w === 'terminal')) return { composer: null, waiting: null };
+  if (!term || !isLeaf(term) || !term.widgets.some((w) => w === 'terminal')) return { composer: null, needsYou: null };
   let cur: Node = term;
   let parent = parentOf(l.root, cur.id);
   while (parent && parent.split === 'row') {
     cur = parent;
     parent = parentOf(l.root, cur.id);
   }
-  if (!parent || parent.split !== 'column') return { composer: null, waiting: null };
+  if (!parent || parent.split !== 'column') return { composer: null, needsYou: null };
   const idx = parent.children.findIndex((c) => c.id === cur.id);
-  const next = parent.children[idx + 1];
-  if (!next || !isLeaf(next) || next.size !== undefined || next.widgets.length !== 1 || next.widgets[0] !== 'composer') {
-    return { composer: null, waiting: null };
+  const c1 = parent.children[idx + 1];
+  const c2 = parent.children[idx + 2];
+  // Default / migrated placement: needs_you directly above composer.
+  if (isPlainLeaf(c1, 'needs_you') && isPlainLeaf(c2, 'composer')) {
+    return { composer: c2.id, needsYou: c1.id };
   }
-  const after = parent.children[idx + 2];
-  const waiting =
-    after && isLeaf(after) && after.size === undefined && after.widgets.length === 1 && after.widgets[0] === 'waiting'
-      ? after.id
-      : null;
-  return { composer: next.id, waiting };
+  // Legacy placement: composer directly after terminal, optionally followed by needs_you under it.
+  if (isPlainLeaf(c1, 'composer')) {
+    return { composer: c1.id, needsYou: isPlainLeaf(c2, 'needs_you') ? c2.id : null };
+  }
+  return { composer: null, needsYou: null };
 }
 
 /** Derived layout-host state for App: which zones/kinds LayoutView omits and which terminal tab hosts the chat composer. */
-export function chatHost(layout: Layout, editing: boolean): { composer: string | null; waiting: string | null; omit: Set<string>; omittedKinds: Set<string>; zone: string | null; tab: number } {
+export function chatHost(layout: Layout, editing: boolean): { composer: string | null; needsYou: string | null; omit: Set<string>; omittedKinds: Set<string>; zone: string | null; tab: number } {
   const omit = new Set<string>();
   const omittedKinds = new Set<string>();
-  if (editing) return { composer: null, waiting: null, omit, omittedKinds, zone: null, tab: -1 };
+  if (editing) return { composer: null, needsYou: null, omit, omittedKinds, zone: null, tab: -1 };
   const h = hostedInChat(layout);
   if (h.composer) (omit.add(h.composer), omittedKinds.add('composer'));
-  if (h.waiting) (omit.add(h.waiting), omittedKinds.add('waiting'));
+  if (h.needsYou) (omit.add(h.needsYou), omittedKinds.add('needs_you'));
   const id = defaultZone(layout);
   const leaf = find(layout.root, id);
   const tab = leaf && isLeaf(leaf) ? leaf.widgets.indexOf('terminal') : -1;
@@ -361,10 +382,9 @@ export function apply(prev: Layout, op: Op, measure?: Measure): Layout {
       l.root = insertEdge(l.root, op.dir, op.widget);
       break;
     case 'add': {
-      // Home placement: the answer strip goes directly under the composer (needs 107: no bar above it, where App draws
-      // none); anything else stacks in the default zone.
+      // Home placement: the Needs you tray goes directly above the composer; anything else stacks in the default zone.
       const composer = leaves(l.root).find((z) => z.widgets.some((w) => kindOf(w) === 'composer'));
-      if (kindOf(op.widget) === 'waiting' && composer) l.root = insertSplit(l.root, composer, 'down', op.widget);
+      if (kindOf(op.widget) === 'needs_you' && composer) l.root = insertSplit(l.root, composer, 'up', op.widget);
       else return apply(prev, { op: 'stack', widget: op.widget }, measure);
       break;
     }

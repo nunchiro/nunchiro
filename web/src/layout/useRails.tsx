@@ -40,7 +40,7 @@ export const SIGNALS_LEFT = 'only signals remain: tree rows, AGENTS dots, tab do
 /** True when `op` would take the last answer strip out of the layout (needs 26, 31: say so first). */
 export function removesStrip(l: Layout, op: Op) {
   try {
-    return count(l, 'waiting') > 0 && op.op !== 'undo' && count(apply(l, op), 'waiting') === 0;
+    return count(l, 'needs_you') > 0 && op.op !== 'undo' && count(apply(l, op), 'needs_you') === 0;
   } catch {
     return false;
   }

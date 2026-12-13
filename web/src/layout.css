@@ -88,13 +88,6 @@
 .gutter:has(+ .lz > .wg:not([hidden]):empty)::before {
   display: none;
 }
-/* The empty answer strip in its content-height zone is 0 px (V1A-60b): its gutters have nothing to resize, and their
-   hit area would cover the terminal's last row. A zone the user sized (`flex: 0 0 <n>px`) keeps them; the inline flex
-   value is written by LayoutView.tsx (node()). */
-.gutter:has(+ .lz[style*='0 0 auto'] > .wg:not([hidden]) > .strip > .qstrip[data-empty])::before,
-.lz[style*='0 0 auto']:has(> .wg:not([hidden]) > .strip > .qstrip[data-empty]) + .gutter::before {
-  display: none;
-}
 .gutter:hover::before,
 .gutter:focus-visible::before {
   background: var(--gutter-focus);
@@ -635,11 +628,4 @@
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 50%;
-}
-/* v1a-08's off/signal card is laid over what follows the strip (the composer in the default layout); in a zone
-   the strip is positioned against its own zone, so the card hangs down from the zone's top instead of up. */
-.lz .strip[data-mode='off']:has(.qcard),
-.lz .strip[data-mode='signal']:has(.qcard) {
-  top: 0;
-  bottom: auto;
 }

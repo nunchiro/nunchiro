@@ -147,7 +147,7 @@ export function DecisionCard({ session, from = null, onAnswer, onBack, hosted, f
       )}
       {on && <p className="dc-on">{t('machineUi.onAt', on)}</p>}
       {items.map((d) => (
-        <CardItem key={d.id} d={d} session={session} onAnswer={onAnswer} onDone={docked ? () => {} : hosted ? (onAnswered ?? (() => {})) : onBack} t={t} docked={docked} notes={notes.current} err={errs[keyOf(d, t)]} onErr={(k, e) => setErrs((m) => ({ ...m, [k]: e }))} />
+        <CardItem key={d.id} d={d} session={session} onAnswer={onAnswer} onDone={docked || hosted ? (onAnswered ?? (() => {})) : onBack} t={t} docked={docked} notes={notes.current} err={errs[keyOf(d, t)]} onErr={(k, e) => setErrs((m) => ({ ...m, [k]: e }))} />
       ))}
       {items.length > 1 && <p className="dc-hint">{t('decisions.oneAtATime')}</p>}
       {note && <p className="dc-hint dc-also">{note}</p>}

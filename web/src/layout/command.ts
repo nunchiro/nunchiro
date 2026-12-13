@@ -1,7 +1,7 @@
 // Layout command language: the edit command line (`:split right terminal --pin v1a-03`), drag echoes,
 // bindings and `nunchiro layout ...` all go through parse/format here, so GUI and CLI make the same file.
 import type { Key } from '../i18n';
-import { DIRS, WIDGETS, defaultZone, find, isKind, leaves, type Dir, type Layout, type Op } from './model';
+import { DIRS, LEGACY_KINDS, WIDGETS, defaultZone, find, isKind, leaves, type Dir, type Layout, type Op } from './model';
 
 /** A refusal the window says in its own language (`own.cmd.*`, 8 languages); `message` stays English for `nunchiro layout` and tests. */
 export class CommandError extends Error {
@@ -19,7 +19,7 @@ export const COMMANDS: { name: string; hint: string }[] = [
   { name: 'split', hint: 'split <up|down|left|right> <widget> [--pin SESSION] [--zone ZONE]' },
   { name: 'stack', hint: 'stack <widget> as a tab [--pin SESSION] [--zone ZONE]' },
   { name: 'edge', hint: 'edge <up|down|left|right> <widget>: new zone at the window edge' },
-  { name: 'add', hint: 'add <widget> at its home (waiting: under the composer)' },
+  { name: 'add', hint: 'add <widget> at its home (needs_you: above the composer)' },
   { name: 'move', hint: 'move <zone> split <dir>|stack|edge <dir> [--zone ZONE] [--tab N]' },
   { name: 'remove', hint: 'remove <widget> | remove --zone ZONE [--tab N]' },
   { name: 'pin', hint: 'pin <session> [--zone ZONE] [--tab N]' },
@@ -63,10 +63,12 @@ export function parse(words: string[], selected?: string, layout?: Layout): Op {
     if (!DIRS.includes(d as Dir)) throw new Error(`expected a direction: ${DIRS.join(', ')}`);
     return d as Dir;
   };
+  const resolveKind = (k: string) => (Object.hasOwn(LEGACY_KINDS, k) ? LEGACY_KINDS[k] : k);
   const widget = (k: string | undefined) => {
     if (!k) throw new Error(`expected a widget: ${WIDGETS.join(', ')}`);
-    if (!isKind(k)) throw unknownWidget(k);
-    return flags.pin ? `${k}@${flags.pin}` : k;
+    const resolved = resolveKind(k);
+    if (!isKind(resolved)) throw unknownWidget(k);
+    return flags.pin ? `${resolved}@${flags.pin}` : resolved;
   };
   const arity = (n: number) => {
     if (pos.length !== n) throw new Error(`${name}: ${COMMANDS.find((c) => c.name === name)!.hint}`);
@@ -96,8 +98,9 @@ export function parse(words: string[], selected?: string, layout?: Layout): Op {
     case 'remove':
       if (pos.length > 1) throw new Error(`remove: ${COMMANDS[5].hint}`);
       if (pos[0]) {
-        if (!isKind(pos[0])) throw unknownWidget(pos[0]);
-        return { op: 'remove', kind: pos[0] };
+        const resolved = resolveKind(pos[0]);
+        if (!isKind(resolved)) throw unknownWidget(pos[0]);
+        return { op: 'remove', kind: resolved };
       }
       return { op: 'remove', zone, ...(tab ? { tab } : {}) };
     case 'pin':

@@ -374,9 +374,13 @@ fn r2_must2_and_sa_full_access_link_uncapped_and_machine_access_preserved_on_res
         resume: Some("conv-capped-1".into()),
     });
     assert_eq!(
-        resumed_launch.machine,
+        resumed_launch.machine, None,
+        "Sessions::launch on prior_runs must not grant remote-owner machine authority"
+    );
+    assert_eq!(
+        resumed_launch.effective_machine_access(),
         Some(MachineAccess::AutoAcceptEdits),
-        "Sessions::launch on prior_runs must inherit machine_access"
+        "Sessions::launch on prior_runs must inherit machine_access cap"
     );
 }
 
@@ -810,5 +814,283 @@ fn r2_must2_claude_shift_tab_blocked_and_machine_access_preserved_across_restart
         effort: None,
         resume: Some("claude-conv-1".into()),
     });
-    assert_eq!(resumed.machine, Some(MachineAccess::ApprovalRequired));
+    assert_eq!(resumed.machine, None);
+    assert_eq!(
+        resumed.effective_machine_access(),
+        Some(MachineAccess::ApprovalRequired)
+    );
+}
+
+/// Fable R3-B1: Inherited `machine_access` from prior runs or failover must cap permissions and
+/// preserve `Session.machine_access` WITHOUT granting remote-owner authority to non-owner starts.
+#[test]
+fn r3_b1_non_owner_resume_and_failover_never_gain_owner_permission() {
+    let (home, project) = r2_home("r3-b1-non-owner");
+    approve_fake_claude(&home, &[]);
+    let log = home.join("agent.log");
+    approve_fake_acp(
+        &home,
+        "antigravity",
+        &log,
+        &["load", "modes:request-review,accept-edits,auto,turbo"],
+    );
+    let canon = fs::canonicalize(&project).unwrap();
+    let mut core = Sessions::open(&home).unwrap();
+    core.set_agent_permission(AgentKind::Claude, PermissionChoice::FullAccess, None)
+        .unwrap();
+    core.set_agent_permission(
+        AgentKind::Acp,
+        PermissionChoice::FullAccess,
+        Some("antigravity"),
+    )
+    .unwrap();
+
+    // 1. Non-owner Claude resume on prior FullAccess & Auto machine_access must NOT inherit owner permission.
+    for (tag, access) in [
+        ("full", MachineAccess::FullAccess),
+        ("auto", MachineAccess::Auto),
+    ] {
+        let conv = format!("conv-r3-{tag}");
+        let mut prior = tests_seed_meta(
+            &format!("prior-claude-{tag}"),
+            AgentKind::Claude,
+            &canon,
+            false,
+            false,
+            None,
+        );
+        prior.state = SessionState::Exited;
+        prior.agent_session_id = Some(conv.clone());
+        prior.machine_access = Some(access);
+        core.insert_test_entry(prior);
+
+        let prepared = core
+            .launch(StartSession {
+                account: None,
+                kind: AgentKind::Claude,
+                project: project.clone(),
+                worktree: false,
+                label: format!("non-owner-{tag}"),
+                args: vec![],
+                model: None,
+                effort: None,
+                resume: Some(conv),
+            })
+            .prepare()
+            .unwrap();
+        assert_eq!(
+            prepared.machine, None,
+            "non-owner Claude resume ({access:?}) must keep Launch.machine = None"
+        );
+        assert_eq!(
+            prepared.effective_machine_access(),
+            Some(access),
+            "non-owner Claude resume ({access:?}) must preserve effective_machine_access()"
+        );
+        assert!(
+            prepared.permission.is_empty(),
+            "non-owner Claude resume ({access:?}) must NOT receive owner permission, got {:?}",
+            prepared.permission
+        );
+        assert_eq!(
+            prepared.ran_mode, None,
+            "non-owner Claude resume ({access:?}) must NOT get owner ran_mode"
+        );
+    }
+
+    // 2. Non-owner ACP resume with prior FullAccess machine_access: no owner permission, cap still preserved on Session.
+    let mut prior_acp =
+        tests_seed_meta("prior-acp-full", AgentKind::Acp, &canon, false, false, None);
+    prior_acp.state = SessionState::Exited;
+    prior_acp.acp_agent = Some("antigravity".into());
+    prior_acp.agent_session_id = Some("acp-conv-r3-full".into());
+    prior_acp.machine_access = Some(MachineAccess::FullAccess);
+    core.insert_test_entry(prior_acp);
+    core.queue
+        .register("prior-acp-full", AgentKind::Acp, 0)
+        .unwrap();
+
+    let acp_resumed = core
+        .launch(StartSession {
+            account: None,
+            kind: AgentKind::Acp,
+            project: project.clone(),
+            worktree: false,
+            label: "non-owner-acp".into(),
+            args: vec!["antigravity".into()],
+            model: None,
+            effort: None,
+            resume: Some("acp-conv-r3-full".into()),
+        })
+        .prepare()
+        .unwrap();
+    assert_eq!(acp_resumed.machine, None);
+    assert_eq!(
+        acp_resumed.effective_machine_access(),
+        Some(MachineAccess::FullAccess)
+    );
+    assert!(
+        acp_resumed.permission.is_empty(),
+        "non-owner ACP resume must NOT get --dangerously-skip-permissions, got {:?}",
+        acp_resumed.permission
+    );
+    assert_eq!(acp_resumed.ran_mode, None);
+    let started_acp = core.start(&acp_resumed).unwrap();
+    assert_eq!(
+        started_acp.machine_access,
+        Some(MachineAccess::FullAccess),
+        "non-owner ACP resume must still preserve prior machine_access on resulting Session"
+    );
+    assert_eq!(
+        core.entries[&started_acp.id].meta.machine_access,
+        Some(MachineAccess::FullAccess)
+    );
+
+    // 3. Non-owner failover with empty precomputed permission (ACP) must NOT gain owner permission.
+    let mut failover_acp_meta = tests_seed_meta(
+        "prior-acp-failover",
+        AgentKind::Acp,
+        &canon,
+        false,
+        false,
+        None,
+    );
+    failover_acp_meta.state = SessionState::Running;
+    failover_acp_meta.acp_agent = Some("antigravity".into());
+    failover_acp_meta.machine_access = Some(MachineAccess::FullAccess);
+    core.insert_test_entry(failover_acp_meta.clone());
+    let caller = crate::grants::Caller {
+        id: "prior-acp-failover".into(),
+        project: canon.clone(),
+    };
+    let (mut failover_launch, _) = super::failover::build_failover_launch_for_test(
+        &core,
+        false,
+        Some(&caller),
+        &failover_acp_meta,
+        Some(&["antigravity".into()]),
+        crate::accounts::Agent::Claude,
+        "",
+        false,
+    )
+    .unwrap();
+    failover_launch.start.args = vec!["antigravity".into()];
+    failover_launch.start.account = None;
+    assert!(failover_launch.permission.is_empty());
+    let prepared_failover = failover_launch.prepare().unwrap();
+    assert_eq!(prepared_failover.machine, None);
+    assert_eq!(
+        prepared_failover.effective_machine_access(),
+        Some(MachineAccess::FullAccess)
+    );
+    assert!(
+        prepared_failover.permission.is_empty(),
+        "non-owner ACP failover with empty permission must NOT gain owner permission, got {:?}",
+        prepared_failover.permission
+    );
+    assert_eq!(prepared_failover.ran_mode, None);
+
+    // 4. Owner resume with prior machine_access = ApprovalRequired stays capped at ApprovalRequired.
+    let mut prior_ask = tests_seed_meta(
+        "prior-claude-ask",
+        AgentKind::Claude,
+        &canon,
+        false,
+        false,
+        None,
+    );
+    prior_ask.state = SessionState::Exited;
+    prior_ask.agent_session_id = Some("conv-r3-ask".into());
+    prior_ask.machine_access = Some(MachineAccess::ApprovalRequired);
+    core.insert_test_entry(prior_ask);
+
+    let owner_resumed = core
+        .launch(StartSession {
+            account: None,
+            kind: AgentKind::Claude,
+            project: project.clone(),
+            worktree: false,
+            label: "owner-capped".into(),
+            args: vec![],
+            model: None,
+            effort: None,
+            resume: Some("conv-r3-ask".into()),
+        })
+        .owner_start()
+        .prepare()
+        .unwrap();
+    assert_eq!(owner_resumed.machine, None);
+    assert_eq!(
+        owner_resumed.effective_machine_access(),
+        Some(MachineAccess::ApprovalRequired)
+    );
+    assert_eq!(
+        owner_resumed.capped(),
+        Some(MachineAccess::ApprovalRequired),
+        "owner resume must remain capped at prior ApprovalRequired machine_access"
+    );
+    assert!(
+        !owner_resumed
+            .permission
+            .iter()
+            .any(|a| a == "--dangerously-skip-permissions"),
+        "owner resume with ApprovalRequired cap must NOT get skip permissions: {:?}",
+        owner_resumed.permission
+    );
+    assert_eq!(owner_resumed.ran_mode.as_deref(), Some("manual"));
+}
+
+/// Shared nit (`S-e`): dual model + effort pick against a hanging `session/set_config_option` peer
+/// must clear `self.want = None` on 15s timeout so `Acp::ready()` is not wedged forever.
+#[test]
+fn r3_se_dual_model_and_effort_set_hang_timeout_unblocks_ready() {
+    let (home, project) = r2_home("r3-se-dual-want");
+    let log = home.join("agent-dual-hang.log");
+    approve_fake_acp(
+        &home,
+        "antigravity",
+        &log,
+        &["modes:request-review,accept-edits", "set-hang"],
+    );
+    let mut core = Sessions::open(&home).unwrap();
+    let launch = core
+        .launch(StartSession {
+            account: None,
+            kind: AgentKind::Acp,
+            project: project.clone(),
+            worktree: false,
+            label: "dual-want-hang".into(),
+            args: vec!["antigravity".into()],
+            model: Some("smart".into()),
+            effort: Some("low".into()),
+            resume: None,
+        })
+        .owner_start()
+        .prepare()
+        .unwrap();
+    let id = core.start(&launch).unwrap().id;
+    wait_step(
+        &mut core,
+        |c| {
+            c.entries[&id].acp.as_ref().is_some_and(|a| a.handshaken())
+                && !logged_methods(&log, "session/set_config_option").is_empty()
+        },
+        "handshake + hanging model set_config_option with queued effort",
+    );
+    assert!(
+        !core.entries[&id].acp.as_ref().unwrap().ready(),
+        "ready() waits while dual model+effort set_config_option is in flight"
+    );
+    core.entries
+        .get_mut(&id)
+        .unwrap()
+        .acp
+        .as_mut()
+        .unwrap()
+        .backdate_startup_mode(std::time::Duration::from_secs(16));
+    core.refresh().unwrap();
+    assert!(
+        core.entries[&id].acp.as_ref().unwrap().ready(),
+        "15s setting timeout must unconditionally clear self.want so dual model+effort pick unblocks ready()"
+    );
 }

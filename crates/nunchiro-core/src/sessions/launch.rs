@@ -89,6 +89,9 @@ pub struct Launch {
     pub(super) owner_terminal: bool,
     /// Started by another Mac's owner through its relay (`machine_start`), under that machine's access ceiling.
     pub(super) machine: Option<crate::machines::MachineAccess>,
+    /// Machine access ceiling inherited from prior runs (resume/restart/failover). Caps permissions and
+    /// carries onto `Session.machine_access` without granting remote-owner authority.
+    pub(super) inherited_machine_cap: Option<crate::machines::MachineAccess>,
     /// Ticket 1002 lane 1: this start carries the Home seat lock whatever its folder: it resumes a locked run, is a side
     /// chat of one, or a locked session starts it (`launch_as`). `prepare` also sets it for a Claude start in Home.
     pub(super) home_lock: bool,
@@ -191,6 +194,25 @@ impl Launch {
             (a, b) => a.or(b),
         };
         self
+    }
+    /// Machine access ceiling inherited from prior runs (resume/restart/failover) without granting remote-owner authority.
+    pub(crate) fn with_inherited_machine_cap(
+        mut self,
+        access: Option<crate::machines::MachineAccess>,
+    ) -> Self {
+        self.inherited_machine_cap = match (self.inherited_machine_cap, access) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        self
+    }
+    /// Effective machine access ceiling across both an active remote-owner relay (`machine`) and any
+    /// inherited cap from prior runs (`inherited_machine_cap`).
+    pub(super) fn effective_machine_access(&self) -> Option<crate::machines::MachineAccess> {
+        match (self.machine, self.inherited_machine_cap) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
     /// Ticket 322: a login or logout tab the core starts for an account; the window files it on Settings > Accounts.
     pub(crate) fn with_account_tab(mut self) -> Self {
@@ -846,7 +868,7 @@ impl Launch {
     }
     /// The machine's access when it is below Full access (or clamped from Full access to Auto while locked): then the cap applies.
     pub(super) fn capped(&self) -> Option<crate::machines::MachineAccess> {
-        self.machine.and_then(|a| {
+        self.effective_machine_access().and_then(|a| {
             let eff =
                 if a == crate::machines::MachineAccess::FullAccess && !self.allow_full_access() {
                     crate::machines::MachineAccess::Auto

@@ -46,7 +46,7 @@
 134 crates/nunchiro-core/src/http/browser.rs::connection
 131 crates/nunchiro/src/main.rs::parse
 130 crates/nunchiro-core/src/chat/legacy.rs::migrate
-129 crates/nunchiro-core/src/sessions/claude_modes.rs::Sessions::restart_resumed
+127 crates/nunchiro-core/src/sessions/claude_modes.rs::Sessions::restart_resumed
 127 crates/nunchiro-core/src/plugins.rs::gates
 126 crates/nunchiro-core/src/store.rs::load_main
 126 crates/nunchiro-core/src/team.rs::fresh_lead

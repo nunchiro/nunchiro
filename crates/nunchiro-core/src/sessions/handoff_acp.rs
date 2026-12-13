@@ -185,12 +185,9 @@ impl Sessions {
                 account: meta.account.clone().filter(|_| resume.is_none()),
                 resume,
             })
-            .owner_start();
+            .owner_start()
+            .with_inherited_machine_cap(meta.machine_access);
         launch.teammate = meta.teammate.clone();
-        launch.machine = match (launch.machine, meta.machine_access) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
         launch.home_lock |= meta.home_lock;
         launch.no_mcp |= meta.no_mcp;
         if meta.home_lock {
@@ -289,7 +286,7 @@ fn acp_machine_access(
 ) -> Option<crate::machines::MachineAccess> {
     launch
         .capped()
-        .or(launch.machine)
+        .or_else(|| launch.effective_machine_access())
         .into_iter()
         .chain(super::start::prior_machine_access(entries, prior))
         .min()

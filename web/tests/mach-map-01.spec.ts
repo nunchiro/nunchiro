@@ -1,7 +1,7 @@
-// SP2g-EXPRESS MACH-MAP-01: Interactive Machines Map (dot-grid canvas, zoom/pan -/+/Fit,
-// bottom-left status legend, curved SVG bezier links with transport/access chips, node link-out
-// subtitle and + quick-link button, and shared Find a machine search across Map and List).
-import type { Page } from '@playwright/test';
+// Interactive Machines Map: dot-grid canvas, zoom/pan -/+/Fit and auto-fit, status legend,
+// curved link lines with transport/access chips, This Mac link count and + quick-link button,
+// and shared Find a machine search across Map and List.
+import type { Locator, Page } from '@playwright/test';
 import { expect, openWindow, test } from './fixtures';
 import { goPage } from './settings-nav';
 
@@ -118,7 +118,26 @@ async function openMachines(app: Page) {
 
 const page = (app: Page) => app.locator('.machines-page');
 
-test('zoom_controls_pan_and_fit_reset: dot-grid canvas, bounded -/+/Fit buttons, and drag-pan', async ({ app, core }) => {
+type Box = { x: number; y: number; width: number; height: number };
+const overlaps = (a: Box, b: Box) =>
+  a.x < b.x + b.width - 1 && a.x + a.width > b.x + 1 && a.y < b.y + b.height - 1 && a.y + a.height > b.y + 1;
+
+async function expectAllNodesInsideMap(map: Locator, ids: string[], label: string) {
+  const mapBox = (await map.boundingBox())!;
+  const legendBox = (await map.locator('.mach-legend').boundingBox())!;
+  const zoomBox = (await map.locator('.mach-zoom').boundingBox())!;
+  for (const id of ids) {
+    const nb = (await map.locator(`[data-machine-node="${id}"]`).boundingBox())!;
+    expect(nb.x, `${label}: ${id} left inside map`).toBeGreaterThanOrEqual(mapBox.x - 1);
+    expect(nb.y, `${label}: ${id} top inside map`).toBeGreaterThanOrEqual(mapBox.y - 1);
+    expect(nb.x + nb.width, `${label}: ${id} right inside map`).toBeLessThanOrEqual(mapBox.x + mapBox.width + 1);
+    expect(nb.y + nb.height, `${label}: ${id} bottom inside map`).toBeLessThanOrEqual(mapBox.y + mapBox.height + 1);
+    expect(overlaps(nb, legendBox), `${label}: ${id} does not overlap legend`).toBe(false);
+    expect(overlaps(nb, zoomBox), `${label}: ${id} does not overlap zoom`).toBe(false);
+  }
+}
+
+test('zoom_controls_pan_and_fit_reset: dot-grid canvas, bounded -/+/Fit buttons, proportional wheel, and drag-pan', async ({ app, core }) => {
   core.shell(core.project('demo'), 'alpha');
   await app.setViewportSize({ width: 1440, height: 900 });
   await fleet(app, [
@@ -128,10 +147,12 @@ test('zoom_controls_pan_and_fit_reset: dot-grid canvas, bounded -/+/Fit buttons,
   await openMachines(app);
 
   const map = page(app).locator('.mach-map');
+  const stage = map.locator('.mach-stage');
   await expect(map).toBeVisible();
   const bgImage = await map.evaluate((el) => getComputedStyle(el).backgroundImage);
   expect(bgImage).toContain('radial-gradient');
   await expect(map).toHaveAttribute('data-zoom', '100');
+  const fittedTransform = await stage.evaluate((el) => getComputedStyle(el).transform);
 
   const zoomGroup = map.getByRole('group', { name: 'Map zoom' });
   const zoomOut = zoomGroup.getByRole('button', { name: 'Zoom out' });
@@ -165,8 +186,7 @@ test('zoom_controls_pan_and_fit_reset: dot-grid canvas, bounded -/+/Fit buttons,
   await fit.click();
   await expect(map).toHaveAttribute('data-zoom', '100');
 
-  // Drag-pan on empty canvas background shifts stage transform, and Fit resets it.
-  const stage = map.locator('.mach-stage');
+  // Drag-pan on empty canvas background shifts stage transform, and Fit restores the fitted transform.
   const box = (await map.boundingBox())!;
   const startX = box.x + box.width - 24;
   const startY = box.y + 24;
@@ -174,20 +194,116 @@ test('zoom_controls_pan_and_fit_reset: dot-grid canvas, bounded -/+/Fit buttons,
   await app.mouse.down();
   await app.mouse.move(startX - 48, startY + 28, { steps: 4 });
   await app.mouse.up();
-  const panned = await stage.evaluate((el) => el.style.transform);
-  expect(panned).not.toBe('translate(0px, 0px) scale(1)');
+  const panned = await stage.evaluate((el) => getComputedStyle(el).transform);
+  expect(panned).not.toBe(fittedTransform);
 
   await fit.click();
-  await expect(stage).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)');
+  await expect(stage).toHaveCSS('transform', fittedTransform);
   await expect(map).toHaveAttribute('data-zoom', '100');
 
-  // Ctrl+wheel zooms smoothly within bounds while plain wheel does not change zoom.
+  // Ctrl+wheel scales proportionally to deltaY (smooth trackpad pinch + responsive discrete tick) while plain wheel is ignored.
   await map.dispatchEvent('wheel', { deltaY: -120, ctrlKey: false, metaKey: false });
   await expect(map).toHaveAttribute('data-zoom', '100');
+  await map.dispatchEvent('wheel', { deltaY: -12, ctrlKey: true });
+  await expect(map).toHaveAttribute('data-zoom', '103');
   await map.dispatchEvent('wheel', { deltaY: -120, ctrlKey: true });
-  await expect(map).toHaveAttribute('data-zoom', '110');
+  await expect(map).toHaveAttribute('data-zoom', '118');
   await fit.click();
   await expect(map).toHaveAttribute('data-zoom', '100');
+});
+
+test('six_peers_fit_visibly_inside_map_on_render_and_after_pan_zoom_fit', async ({ app, core }) => {
+  core.shell(core.project('demo'), 'alpha');
+  await app.setViewportSize({ width: 1440, height: 900 });
+  const peers: Spec[] = [
+    { alias: 'peer-1', access: 'auto', active: 2 },
+    { alias: 'peer-2', access: 'auto', active: 1 },
+    { alias: 'peer-3', access: 'approval-required', active: 0 },
+    { alias: 'peer-4', access: 'full-access', active: 0 },
+    { alias: 'peer-5', access: 'read-only', active: 0 },
+    { alias: 'peer-6', state: 'down', access: 'approval-required', active: 0 },
+  ];
+  const allIds = ['this-mac', ...peers.map((p) => p.alias)];
+  await fleet(app, peers);
+  await openMachines(app);
+
+  const map = page(app).locator('.mach-map');
+  await expect(map).toBeVisible();
+  await expect.poll(async () => Number(await map.getAttribute('data-zoom'))).toBeLessThan(100);
+  await expectAllNodesInsideMap(map, allIds, 'initial render (6 peers)');
+
+  // Pan and zoom away, then click Fit: every node sits visibly inside .mach-map again and scroll resets to 0.
+  const zoomGroup = map.getByRole('group', { name: 'Map zoom' });
+  await zoomGroup.getByRole('button', { name: 'Zoom in' }).click();
+  await zoomGroup.getByRole('button', { name: 'Zoom in' }).click();
+  const box = (await map.boundingBox())!;
+  await app.mouse.move(box.x + 12, box.y + 12);
+  await app.mouse.down();
+  await app.mouse.move(box.x + 120, box.y + 80, { steps: 4 });
+  await app.mouse.up();
+  await map.evaluate((el) => {
+    el.scrollLeft = 40;
+    el.scrollTop = 20;
+    const vp = el.querySelector('.mach-viewport');
+    if (vp) {
+      vp.scrollLeft = 40;
+      vp.scrollTop = 20;
+    }
+  });
+
+  await zoomGroup.getByRole('button', { name: 'Fit' }).click();
+  await expectAllNodesInsideMap(map, allIds, 'after pan+zoom+Fit (6 peers)');
+  const scrollPos = await map.evaluate((el) => {
+    const vp = el.querySelector('.mach-viewport');
+    return { left: el.scrollLeft, top: el.scrollTop, vpLeft: vp?.scrollLeft ?? 0, vpTop: vp?.scrollTop ?? 0 };
+  });
+  expect(scrollPos).toEqual({ left: 0, top: 0, vpLeft: 0, vpTop: 0 });
+
+  // Narrow viewport: legend and zoom controls never overlap each other or any node.
+  await app.setViewportSize({ width: 560, height: 900 });
+  const legendBox = (await map.locator('.mach-legend').boundingBox())!;
+  const zoomBox = (await map.locator('.mach-zoom').boundingBox())!;
+  expect(overlaps(legendBox, zoomBox), 'legend does not overlap zoom at 560px').toBe(false);
+  for (const id of allIds) {
+    const nb = (await map.locator(`[data-machine-node="${id}"]`).boundingBox())!;
+    expect(overlaps(nb, legendBox), `${id} does not overlap legend at 560px`).toBe(false);
+    expect(overlaps(nb, zoomBox), `${id} does not overlap zoom at 560px`).toBe(false);
+  }
+});
+
+test('drag_releases_cleanly_on_zero_buttons_or_window_blur', async ({ app, core }) => {
+  core.shell(core.project('demo'), 'alpha');
+  await app.setViewportSize({ width: 1440, height: 900 });
+  await fleet(app, [
+    { alias: 'macbook', access: 'auto', active: 2 },
+    { alias: 'studio', access: 'approval-required', active: 0 },
+  ]);
+  await openMachines(app);
+
+  const map = page(app).locator('.mach-map');
+  const stage = map.locator('.mach-stage');
+  const box = (await map.boundingBox())!;
+  const sx = box.x + box.width - 20;
+  const sy = box.y + 20;
+
+  // 1. pointermove with buttons: 0 releases drag cleanly.
+  await map.dispatchEvent('pointerdown', { pointerId: 1, button: 0, buttons: 1, clientX: sx, clientY: sy });
+  await expect(map).toHaveClass(/\bdragging\b/);
+  const beforeZero = await stage.evaluate((el) => el.style.transform);
+  await map.dispatchEvent('pointermove', { pointerId: 1, button: 0, buttons: 0, clientX: sx - 50, clientY: sy + 30 });
+  await expect(map).not.toHaveClass(/\bdragging\b/);
+  expect(await stage.evaluate((el) => el.style.transform)).toBe(beforeZero);
+
+  // 2. window blur releases an active drag cleanly.
+  await app.mouse.move(sx, sy);
+  await app.mouse.down();
+  await expect(map).toHaveClass(/\bdragging\b/);
+  await app.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await expect(map).not.toHaveClass(/\bdragging\b/);
+  const afterBlur = await stage.evaluate((el) => el.style.transform);
+  await app.mouse.move(sx - 60, sy + 40, { steps: 3 });
+  expect(await stage.evaluate((el) => el.style.transform)).toBe(afterBlur);
+  await app.mouse.up();
 });
 
 test('legend_renders_for_fleet_and_stays_hidden_on_one_mac', async ({ app, core }) => {
@@ -206,9 +322,9 @@ test('legend_and_curved_svg_edges_reflect_states_transport_and_readonly_eye', as
   await app.setViewportSize({ width: 1440, height: 900 });
   await fleet(app, [
     { alias: 'macbook', host: 'macbook.ts.net', transport: 'tailscale', access: 'auto', active: 3 },
-    { alias: 'studio', host: 'studio.local', transport: 'ssh', access: 'full-access', active: 0 },
-    { alias: 'vps', state: 'down', access: 'read-only', active: 0 },
-    { alias: 'mini', state: 'up', access: 'approval-required', active: 0, updating: true },
+    { alias: 'studio', host: '192.168.1.42', transport: 'ssh', access: 'full-access', active: 0 },
+    { alias: 'vps', host: '100.88.12.34', state: 'down', access: 'read-only', active: 0 },
+    { alias: 'mini', host: 'mini.local', state: 'up', access: 'approval-required', active: 0, updating: true },
   ]);
   await openMachines(app);
 
@@ -249,9 +365,13 @@ test('legend_and_curved_svg_edges_reflect_states_transport_and_readonly_eye', as
   const offlineDash = await map.locator('[data-edge="vps"] path.mach-edge-path').evaluate((el) => getComputedStyle(el).strokeDasharray);
   expect(offlineDash).not.toBe('none');
 
-  // Transport cues and Read only eye glyph + hollow arrowhead + Updating access.
+  // Transport cues map .ts.net and CGNAT 100.64.0.0/10 to Tailscale and never print raw LAN IPs.
   await expect(map.locator('[data-edge="macbook"] .mach-edge-transport')).toHaveText('Tailscale');
-  await expect(map.locator('[data-edge="studio"] .mach-edge-transport')).toHaveText('studio.local');
+  await expect(map.locator('[data-edge="studio"] .mach-edge-transport')).toHaveText('SSH');
+  await expect(map.locator('[data-edge="vps"] .mach-edge-transport')).toHaveText('Tailscale');
+  await expect(map.locator('[data-edge="mini"] .mach-edge-transport')).toHaveText('SSH');
+  await expect(map).not.toContainText('192.168.1.42');
+
   const roEdge = map.locator('[data-edge="vps"]');
   await expect(roEdge).toHaveClass(/\bread\b/);
   await expect(roEdge.locator('.mach-achip')).toContainText('Read only');
@@ -259,7 +379,7 @@ test('legend_and_curved_svg_edges_reflect_states_transport_and_readonly_eye', as
   await expect(map.locator('[data-edge="mini"] .mach-achip')).toHaveText('Updating access');
 });
 
-test('node_quick_link_opens_modal_while_node_click_opens_detail', async ({ app, core }) => {
+test('this_mac_quick_link_and_links_out_without_false_peer_claims', async ({ app, core }) => {
   core.shell(core.project('demo'), 'alpha');
   await app.setViewportSize({ width: 1440, height: 900 });
   await fleet(
@@ -272,30 +392,39 @@ test('node_quick_link_opens_modal_while_node_click_opens_detail', async ({ app, 
   );
   await openMachines(app);
 
-  // Link-out counts and status dots on nodes.
+  // This Mac shows its real outgoing link count; peers never claim "No links out" or duplicate the + quick-link button.
   await expect(page(app).locator('[data-machine-node="this-mac"]')).toContainText('2 links out');
-  await expect(page(app).locator('[data-machine-node="macbook"]')).toContainText('No links out');
+  await expect(page(app).locator('[data-machine-node="macbook"]')).not.toContainText('No links out');
+  await expect(page(app).locator('[data-machine-node="studio"]')).not.toContainText('No links out');
+  await expect(page(app).locator('[data-machine-node="macbook"] .mach-node-links')).toHaveCount(0);
   await expect(page(app).locator('[data-machine-node="this-mac"] .mach-dot')).toHaveCount(1);
   await expect(page(app).locator('[data-machine-node="macbook"] .mach-dot')).toHaveCount(1);
+  await expect(page(app).locator('[data-quick-link="macbook"]')).toHaveCount(0);
+  await expect(page(app).locator('[data-quick-link="studio"]')).toHaveCount(0);
 
-  // Clicking + on a peer node opens LinkModal pre-seeded for that peer without opening detail.
-  const peerAdd = page(app).locator('[data-quick-link="macbook"]');
-  await expect(peerAdd).toBeVisible();
-  await peerAdd.click();
-  const editModal = app.getByRole('dialog', { name: 'Link This Mac to macbook' });
-  await expect(editModal).toBeVisible();
-  await expect(page(app).locator('[data-machine-detail]')).toHaveCount(0);
-  await editModal.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(editModal).toHaveCount(0);
-
-  // Clicking + on This Mac opens LinkModal for a new link.
-  await page(app).locator('[data-quick-link="this-mac"]').click();
+  // Clicking + on This Mac opens LinkModal for a new link without opening inline detail.
+  const homeAdd = page(app).locator('[data-quick-link="this-mac"]');
+  await expect(homeAdd).toBeVisible();
+  await homeAdd.click();
   const newModal = app.getByRole('dialog', { name: /^Link This Mac to/ });
   await expect(newModal).toBeVisible();
+  await expect(page(app).locator('[data-machine-detail]')).toHaveCount(0);
   await newModal.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(newModal).toHaveCount(0);
 
-  // Clicking the node itself opens the inline detail panel below the map.
+  // Clicking This Mac toggles its inline detail panel below the map.
+  await page(app).locator('[data-machine-node="this-mac"]').click();
+  await expect(page(app).locator('[data-machine-detail="this-mac"]')).toBeVisible();
+  await page(app).locator('[data-machine-node="this-mac"]').click();
+  await expect(page(app).locator('[data-machine-detail]')).toHaveCount(0);
+
+  // Clicking a peer's access chip opens LinkModal for that peer, and clicking the peer opens its detail panel.
+  await page(app).locator('[data-edge="macbook"] .mach-achip').click();
+  const editModal = app.getByRole('dialog', { name: 'Link This Mac to macbook' });
+  await expect(editModal).toBeVisible();
+  await editModal.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(editModal).toHaveCount(0);
+
   await page(app).locator('[data-machine-node="macbook"]').click();
   await expect(page(app).locator('[data-machine-detail="macbook"]')).toBeVisible();
 });
@@ -313,7 +442,7 @@ test('find_a_machine_filters_and_highlights_across_map_and_list', async ({ app, 
   const search = page(app).getByRole('searchbox', { name: 'Find a machine' });
   await expect(search).toBeVisible();
 
-  // Filter by role note in Map view: matching node stays crisp, non-matching dim, This Mac stays visible.
+  // Filter by role note in Map view: matching node stays crisp, non-matching dim legibly (>= 0.55 on cards, 0.35 on edges).
   await search.fill('GPU');
   await expect(page(app).locator('[data-machine-node="studio"]')).toHaveAttribute('data-match', 'true');
   await expect(page(app).locator('[data-machine-node="macbook"]')).toHaveAttribute('data-match', 'false');
@@ -323,8 +452,9 @@ test('find_a_machine_filters_and_highlights_across_map_and_list', async ({ app, 
   const macbookLane = page(app).locator('.mach-lane', { has: app.locator('[data-machine-node="macbook"]') });
   await expect(studioLane).not.toHaveClass(/\bdimmed\b/);
   await expect(macbookLane).toHaveClass(/\bdimmed\b/);
-  await expect(studioLane).toHaveCSS('opacity', '1');
-  await expect(macbookLane).toHaveCSS('opacity', '0.28');
+  await expect(studioLane.locator('.mach-node-wrap')).toHaveCSS('opacity', '1');
+  await expect(macbookLane.locator('.mach-node-wrap')).toHaveCSS('opacity', '0.55');
+  await expect(macbookLane.locator('.mach-edge')).toHaveCSS('opacity', '0.35');
 
   // Switching to List preserves the search query and filters rows cleanly.
   await page(app).getByRole('group', { name: 'View' }).getByRole('button', { name: 'List', exact: true }).click();
@@ -338,7 +468,7 @@ test('find_a_machine_filters_and_highlights_across_map_and_list', async ({ app, 
   await expect(page(app).locator('[data-machine-item="studio"]')).toBeVisible();
   await page(app).getByRole('group', { name: 'View' }).getByRole('button', { name: 'Map', exact: true }).click();
   await expect(macbookLane).not.toHaveClass(/\bdimmed\b/);
-  await expect(macbookLane).toHaveCSS('opacity', '1');
+  await expect(macbookLane.locator('.mach-node-wrap')).toHaveCSS('opacity', '1');
 
   // Non-matching search shows status feedback while keeping This Mac oriented.
   await search.fill('no-such-machine-xyz');

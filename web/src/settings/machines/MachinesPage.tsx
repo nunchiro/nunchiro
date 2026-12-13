@@ -187,8 +187,8 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
           <input
             className="sinp mach-find"
             type="search"
-            aria-label={t('machineUi.findMachine')}
-            placeholder={t('machineUi.findMachine')}
+            aria-label={t('machineUi.search')}
+            placeholder={t('machineUi.search')}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -207,7 +207,7 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
             open={open}
             onOpen={toggleOpen}
             onEdit={(m) => setLinking({ edit: { machine: m, link: links.find((l) => l.to === m.alias) } })}
-            onQuickLink={(m) => (m.local ? linkNew() : setLinking({ edit: { machine: m, link: links.find((l) => l.to === m.alias) } }))}
+            onQuickLink={linkNew}
           />
         : <MachineList t={t} list={list} big={big} query={query} open={open} onOpen={toggleOpen} onPlace={(m, p: Placement) => void detailActs.set(m, { placement: p })} />}
     </>}

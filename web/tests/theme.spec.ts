@@ -77,11 +77,12 @@ test('search filters cards; each card has the theme name and works from the keyb
   await openTheme(app);
   const catalog = app.locator('.tpage .tcard[data-theme-id^="catalog:"]');
   await expect(catalog.first()).toBeVisible();
-  // Needs 70 (V1A-62): Nunchiro Light/Dark plus Catppuccin Latte/Mocha (update.py ALLOWLIST, licence notice found).
-  await expect(catalog).toHaveCount(2);
-  await expect(app.locator('.tpage .tcard')).toHaveCount(4);
+  // Needs 70 (V1A-62): Nunchiro Light/Dark plus Catppuccin Latte/Mocha (update.py ALLOWLIST, licence notice found), and
+  // SET-IA-01's two opt-in themes (Warm Charcoal, Stone Light), which are catalogue entries too.
+  await expect(catalog).toHaveCount(4);
+  await expect(app.locator('.tpage .tcard')).toHaveCount(6);
   await app.getByRole('searchbox', { name: 'Search themes' }).fill('catppuccin');
-  await expect(catalog).not.toHaveCount(0);
+  await expect(catalog).toHaveCount(2); // the search settles (300 ms) on the two Catppuccin cards
   for (const name of await catalog.locator('.tname').allInnerTexts()) expect(name.toLowerCase()).toContain('catppuccin');
   await app.getByRole('searchbox', { name: 'Search themes' }).fill('no-such-theme-zz');
   await expect(app.getByText('No theme matches')).toBeVisible();

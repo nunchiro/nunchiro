@@ -60,7 +60,11 @@ test('M-1 M-5: Project Default machine edits Place.default_machine and resets to
 
   // Seed a paired machine directly so we can test real core forget_machine + Place.default_machine reset.
   core.run(['serve', 'stop']);
-  fs.writeFileSync(path.join(core.home, 'settings.json'), JSON.stringify({ machines: { macbook: { projects: {} } } }));
+  const alphaReal = fs.realpathSync(alpha);
+  fs.writeFileSync(
+    path.join(core.home, 'settings.json'),
+    JSON.stringify({ machines: { macbook: { projects: { [alphaReal]: '/remote/alpha' } } } }),
+  );
   fs.writeFileSync(path.join(core.home, 'machines.json'), JSON.stringify({ version: 1, machines: ['macbook'] }));
   const ssh = path.join(core.home, 'bin', 'ssh');
   fs.writeFileSync(

@@ -297,7 +297,7 @@ const BEFORE: [Key, Record<string, string | number> | undefined, string][] = [
   ['tree.project.removeClose', undefined, 'Close'],
   // Ticket 388: the head rows' colour strip (new words, no source on main).
   ['tree.strip.r', { n: 2 }, '2 failed'],
-  ['tree.strip.o', { n: 2 }, '2 your turn'],
+  ['tree.strip.o', { n: 2 }, '2 needs you'],
   ['tree.strip.w', { n: 1 }, '1 limited'],
   ['tree.strip.y', { n: 2 }, '2 stale'],
   ['tree.strip.b', { n: 3 }, '3 working'],

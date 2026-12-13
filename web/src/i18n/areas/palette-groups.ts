@@ -16,7 +16,7 @@ export const en = {
   'palette.group.sessions': 'Sessions',
   'palette.group.commands': 'Commands',
   'palette.group.settings': 'Settings',
-  'palette.state.you': 'Your turn',
+  'palette.state.you': 'Needs you',
   'palette.state.run': 'Working',
   'palette.state.done': 'Done',
   'palette.state.bad': 'Failed',

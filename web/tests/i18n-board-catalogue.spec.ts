@@ -64,7 +64,7 @@ const BEFORE: Record<string, string> = {
   // V2.5-37 (ticket 185, draft B): lanes, task card, history, coordinator, filters.
   'board.task.refNoSession': "{ref} · attach a session to open it",
   'board.task.working': "working",
-  'board.task.yourTurn': "your turn",
+  'board.task.yourTurn': "needs you",
   'board.task.idle': "idle",
   'board.task.gone': "session gone",
   'board.task.stale': "stale {n} min",
@@ -102,7 +102,7 @@ const BEFORE: Record<string, string> = {
   'board.coord.cli': "CLI ▾",
   'board.coord.writes': "The coordinator writes only through →",
   'board.filter.label': "Filter",
-  'board.filter.you': "Your turn only",
+  'board.filter.you': "Needs you only",
   'board.filter.role': "Role filter",
   'board.filter.roleIs': "role: {role}",
   'board.filter.stale': "stale",

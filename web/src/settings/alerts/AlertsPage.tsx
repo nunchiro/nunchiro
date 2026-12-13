@@ -2,6 +2,8 @@
 // session starts with, whether the system delivers, and a test notification (layout idea from Orca's NotificationsPane and
 // T3 Code's NotificationSettings, both MIT; no code fit: Orca's permission card is Electron IPC).
 import { useEffect, useState } from 'react';
+import type { CoreClient } from '../../api';
+import { DigestSettings } from '../../digest/DigestSettings';
 import type { Key } from '../../i18n';
 import { askPermission, readPermission, sendTest, type Level, type Permission, type TestResult } from '../../queue/notify';
 import { DEFAULTS, SOUNDS, type Settings, type SoundChoice, type Strip } from '../../settings';
@@ -20,14 +22,14 @@ import { Icon } from '../../icons/Icon';
 
 type T = (key: Key, args?: Record<string, string | number>) => string;
 
-export function AlertsPage({ t, settings, update }: { t: T; settings: Settings; update: (patch: Partial<Settings>) => void }) {
+export function AlertsPage({ core, t, settings, update }: { core: CoreClient; t: T; settings: Settings; update: (patch: Partial<Settings>) => void }) {
   // Ticket 250 r3: the final draft's three cards: when an answer is needed, sounds, macOS notifications.
   const mode = MODES.find(([v]) => v === settings.strip);
   const level = LEVELS.find(([v]) => v === settings.notifyDefault);
   return (
     <>
       <PageSummary parts={[[t('summary.answer'), mode && t(mode[1])], [t('summary.level'), level && t(level[1])]]} />
-      <Sec id="h-alerts" title={t('settings.section.whenWaiting')} help={t('settingsA.reportingInTeam')}>
+      <Sec id="h-alerts" title={t('settings.section.whenWaiting')}>
         <Row
           top
           id="h-strip"
@@ -65,6 +67,8 @@ export function AlertsPage({ t, settings, update }: { t: T; settings: Settings; 
           }
         />
       </Sec>
+      {/* SET-IA-01: what comes to you (Card vs Digest) is a notification choice, so it sits on Notifications. */}
+      <DigestSettings core={core} t={t} />
       <SystemNotes t={t} />
     </>
   );

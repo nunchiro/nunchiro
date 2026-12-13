@@ -110,7 +110,7 @@ test('board_fresh_seat_right_bar: the right-bar list shows a seat with no turn w
 
 test('board_done_days_right_bar: the right-bar list shows finished work under day heads and older work in a closed Archive', async ({ app, core }) => {
   doneCards(core);
-  // The right bar's saved view with "Your turn only" off: that filter shows only cards that wait on you, never done work.
+  // The right bar's saved view with "Needs you only" off: that filter shows only cards that wait on you, never done work.
   await app.addInitScript(() => localStorage.setItem('nunchiro.board.view.right', '{"filters":{"you":false}}'));
   await openWindow(app, {}, core);
   await startEdit(app);

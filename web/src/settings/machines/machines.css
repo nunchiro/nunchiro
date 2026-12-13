@@ -428,12 +428,6 @@ p.machine-probe {
   margin: 6px 0;
 }
 
-.machine-paired {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-
 /* SET-2 PR 2C: Role note, worker cap editor, and active-worker load pill (pure design tokens). */
 .machine-role {
   color: var(--text);

@@ -140,7 +140,7 @@ test('strip_colours_open_longest_waiting: the orange colour opens the longest-wa
   const you = grp.locator('.head .cstrip > .sg[data-tone="o"]');
   const bad = grp.locator('.head .cstrip > .sg[data-tone="r"]');
   await expect(you).toHaveAttribute('data-n', '2');
-  await expect(you).toHaveAccessibleName('2 your turn · open the longest waiting');
+  await expect(you).toHaveAccessibleName('2 needs you · open the longest waiting');
   await expect(bad).toHaveAccessibleName('1 failed · open the longest waiting');
   const chev = grp.getByRole('button', { name: 'Collapse nunchiro', exact: true });
   await expect(chev).toHaveAttribute('aria-expanded', 'true');

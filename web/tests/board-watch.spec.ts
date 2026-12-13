@@ -216,7 +216,7 @@ test('board_toolbar_minimal: the toolbar is search, project, + Card and View opt
   await expect(board.locator('.bstrip')).toHaveCount(0);
   await expect(board.locator('.bkey')).toHaveCount(0);
   await expect(board.getByRole('group', { name: 'Lanes' })).toHaveCount(0);
-  await expect(board.getByRole('button', { name: 'Your turn only' })).toHaveCount(0);
+  await expect(board.getByRole('button', { name: 'Needs you only' })).toHaveCount(0);
   await expect(board.getByRole('button', { name: 'Columns' })).toHaveCount(0);
   // + Card still works and lands in Next.
   await board.getByRole('button', { name: '+ Card' }).click();
@@ -245,7 +245,7 @@ test('view_options_hold_lanes_and_filters: lanes, the filters, show idle and the
   await expect(menu).toBeVisible();
   await expect(menu.getByRole('menuitemradio', { name: 'Lanes: automatic' })).toHaveAttribute('aria-checked', 'true');
   for (const name of ['Lanes: by project', 'Lanes: none', 'View: columns']) await expect(menu.getByRole('menuitemradio', { name })).toBeVisible();
-  for (const name of ['Your turn only', 'Only stale', 'Only receipt missing', 'Show idle']) await expect(menu.getByRole('menuitemcheckbox', { name })).toBeVisible();
+  for (const name of ['Needs you only', 'Only stale', 'Only receipt missing', 'Show idle']) await expect(menu.getByRole('menuitemcheckbox', { name })).toBeVisible();
   await expect(menu.getByRole('group', { name: 'State key' })).toBeVisible();
   // None draws no lane header; the cards stay.
   await menu.getByRole('menuitemradio', { name: 'Lanes: none' }).click();
@@ -255,9 +255,9 @@ test('view_options_hold_lanes_and_filters: lanes, the filters, show idle and the
   await menu.getByRole('menuitemcheckbox', { name: 'Show idle' }).click();
   await expect(col(app, 'idle').locator('.wtt')).toHaveText(['quiet']);
   // A filter narrows the cards: only the ones waiting on you, which is none of these.
-  await menu.getByRole('menuitemcheckbox', { name: 'Your turn only' }).click();
+  await menu.getByRole('menuitemcheckbox', { name: 'Needs you only' }).click();
   await expect(board.locator('.wcard')).toHaveCount(0);
-  await menu.getByRole('menuitemcheckbox', { name: 'Your turn only' }).click();
+  await menu.getByRole('menuitemcheckbox', { name: 'Needs you only' }).click();
   await expect(cardOf(app, 'Alpha lane')).toBeVisible();
   await app.keyboard.press('Escape');
   await app.reload();

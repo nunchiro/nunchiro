@@ -165,7 +165,7 @@ test('setting off: no online card and no op is sent', async ({ app, core }) => {
   await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
   await openTheme(app);
   await expect(app.getByRole('switch', { name: 'Browse themes online' })).not.toBeChecked();
-  await expect(cards(app)).toHaveCount(4);
+  await expect(cards(app)).toHaveCount(6);
   expect(h.ops.length).toBe(sent);
 });
 

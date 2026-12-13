@@ -65,13 +65,13 @@ test('gallery-filter-chips: Dark, Light and Installed show the right cards by ba
   await expect(card(app, 'Mid Above')).toBeVisible();
   await chip('Dark').check();
   await expect(chip('Dark')).toBeChecked();
-  await expect.poll(() => names(app)).toEqual(['Nunchiro Dark', 'Catppuccin Mocha', 'Fake Dusk', 'Mid Below', XSS]);
+  await expect.poll(() => names(app)).toEqual(['Nunchiro Dark', 'Catppuccin Mocha', 'Warm Charcoal', 'Fake Dusk', 'Mid Below', XSS]);
   await chip('Light').check();
-  await expect.poll(() => names(app)).toEqual(['Nunchiro Light', 'Catppuccin Latte', 'Fake Dawn', 'Mid Above']);
+  await expect.poll(() => names(app)).toEqual(['Nunchiro Light', 'Catppuccin Latte', 'Stone Light', 'Fake Dawn', 'Mid Above']);
   await chip('Installed').check();
-  await expect.poll(() => names(app)).toEqual(['Nunchiro Light', 'Nunchiro Dark', 'Catppuccin Mocha', 'Catppuccin Latte']);
+  await expect.poll(() => names(app)).toEqual(['Nunchiro Light', 'Nunchiro Dark', 'Catppuccin Mocha', 'Catppuccin Latte', 'Warm Charcoal', 'Stone Light']);
   await chip('All').check();
-  await expect(cards(app)).toHaveCount(4 + 5);
+  await expect(cards(app)).toHaveCount(6 + 5);
 });
 
 test('gallery-live-preview: hover and arrow focus recolour the window and an open terminal; Esc and leaving the grid revert; nothing is saved until a click or Enter (D-20261108-12)', async ({ app, core }) => {
@@ -411,10 +411,10 @@ test('gallery-request-budget: one screen sends at most 24 file ops and never mor
     await expect.poll(() => h.files().length).toBe(Math.min(24, 4 * (i + 2)));
   }
   h.release();
-  await expect(cards(app).locator('.tpick[data-state="ok"]')).toHaveCount(4 + 24);
+  await expect(cards(app).locator('.tpick[data-state="ok"]')).toHaveCount(6 + 24);
   expect(h.files()).toEqual(index.slice(0, 24).map((e) => e.name));
   expect(h.maxOpen).toBe(4);
-  await expect(cards(app)).toHaveCount(4 + 24);
+  await expect(cards(app)).toHaveCount(6 + 24);
 
   // The end of the grid comes into view by scrolling: the next page, still 4 at a time.
   const end = app.getByRole('button', { name: 'More online themes' });
@@ -443,17 +443,17 @@ test('gallery-request-budget: one screen sends at most 24 file ops and never mor
   await goPage(app, 'Notifications');
   await goPage(app, 'Appearance');
   await app.getByRole('button', { name: 'Show all', exact: true }).click(); // ticket 162: the page opens on the short list
-  await expect(cards(app).locator('.tpick[data-state="ok"]')).toHaveCount(4 + 24);
+  await expect(cards(app).locator('.tpick[data-state="ok"]')).toHaveCount(6 + 24);
   expect(new Set(h.files()).size).toBe(h.files().length);
 
   // Setting off: no online card and no op, after a reload as well.
   const sent = h.ops.length;
   await app.getByRole('switch', { name: 'Browse themes online' }).uncheck();
-  await expect(cards(app)).toHaveCount(4);
+  await expect(cards(app)).toHaveCount(6);
   await app.reload();
   await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
   await openTheme(app);
-  await expect(cards(app)).toHaveCount(4);
+  await expect(cards(app)).toHaveCount(6);
   expect(h.ops.length).toBe(sent);
 });
 
@@ -465,7 +465,7 @@ test('gallery-offline: the index op fails: installed themes show, one line with 
   await openTheme(app);
   const line = app.getByRole('alert').filter({ hasText: "Can't reach GitHub; installed themes still work" });
   await expect(line).toBeVisible();
-  await expect(cards(app)).toHaveCount(4);
+  await expect(cards(app)).toHaveCount(6);
   await card(app, 'Catppuccin Mocha').locator('.tpick').press('Enter'); // ticket 162: a click previews, Enter keeps
   await app.getByRole('radio', { name: 'One theme' }).check();
   await card(app, 'Catppuccin Mocha').locator('.tpick').press('Enter'); // ticket 162: a click previews, Enter keeps
@@ -515,7 +515,7 @@ test('gallery-request-budget-layout: chip changes and window resizes fetch no ne
   await openWindow(app);
   await openTheme(app);
   const chip = (name: string) => app.getByRole('radiogroup', { name: 'Show' }).getByRole('radio', { name, exact: true });
-  await expect(cards(app).locator('.tpick[data-state="ok"]')).toHaveCount(4 + 24);
+  await expect(cards(app).locator('.tpick[data-state="ok"]')).toHaveCount(6 + 24);
   for (const c of ['Light', 'Dark', 'Light', 'All', 'Light']) {
     await chip(c).check();
     await app.waitForTimeout(400);
@@ -609,5 +609,5 @@ test('gallery menu a11y: named per card; Esc closes it and returns focus to its 
   await menu(app, 'Mine', 'Remove');
   await expect(card(app, 'Last').locator('.tpick')).toBeFocused();
   await menu(app, 'Last', 'Remove');
-  await expect(card(app, 'Catppuccin Latte').locator('.tpick')).toBeFocused();
+  await expect(card(app, 'Stone Light').locator('.tpick')).toBeFocused(); // the last bundled card: SET-IA-01's two themes come after Latte
 });

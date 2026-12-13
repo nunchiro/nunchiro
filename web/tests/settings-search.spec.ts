@@ -8,7 +8,7 @@ import { SMALL_ROWS_FIELDS } from '../src/features/small-rows-values';
 const DIFF_OPTION_KEYS = ['diffHideWhitespace', 'diffWrap', 'diffCollapse', 'diffHideList', 'diffColours']; // ticket 261, pinned by name for the same reason
 // v25-fix-settings: 9 pages; the kept ids alerts and keys show as Notifications and Keyboard.
 // needs 192 (ticket 250): the final draft's pages; ticket 391 moved Advanced and Orchestration into Skills & hooks.
-const TITLES: Record<string, string> = { general: 'General', providers: 'Providers', alerts: 'Notifications', keys: 'Keyboard', git: 'Git & worktrees', extensions: 'Skills & hooks', machines: 'Environments', browser: 'Sharing & access', libraries: 'Artifact libraries' };
+const TITLES: Record<string, string> = { general: 'General', providers: 'Providers', alerts: 'Notifications', keys: 'Keyboard', git: 'Git & worktrees', extensions: 'Skills & hooks', machines: 'Machines', browser: 'Phone & web access', libraries: 'Artifact libraries' };
 const title = (page: string) => TITLES[page] ?? page;
 
 import { expect, openWindow, test } from './fixtures';
@@ -18,14 +18,14 @@ const SETUP_KEYS = ['setupScript', 'cleanupScript', 'setupPolicy', 'setupWait'];
 import { harness } from './theme-harness';
 
 // Ticket 1049: the remote-access page is found by what it does and by its old name.
-test('settings_search_phone_and_web_access_1049: "phone", "remote" and "browser access" find Allow phone and web access', async ({ app, core }) => {
+test('settings_search_phone_and_web_access_1049: "phone", "remote" and "browser access" find Allow phone & web access', async ({ app, core }) => {
   core.shell(core.project('demo'), 'alpha');
   await openWindow(app);
   await app.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Settings' }).click();
   const box = app.getByRole('searchbox', { name: 'Search settings' });
   for (const q of ['phone', 'remote', 'browser access']) {
     await box.fill(q);
-    await expect(app.getByRole('list', { name: 'Matching settings' }).getByRole('button', { name: /Allow phone and web access/ }), q).toBeVisible();
+    await expect(app.getByRole('list', { name: 'Matching settings' }).getByRole('button', { name: /Allow phone & web access/ }), q).toBeVisible();
   }
 });
 
@@ -202,7 +202,7 @@ test('settings_search_theme_427: "theme" lists the theme settings only; font, no
     ['font', ['Appearance', 'Terminal'], ['Tab font size · Appearance', 'Terminal font size · Terminal', 'Terminal font · Terminal', 'UI font · Appearance', 'Chat font · Appearance', 'Code font · Appearance', 'Composer font · Appearance', 'Chat text size · Appearance', 'Text weight · Terminal']],
     // Page-title hits: the whole Notifications and Keyboard pages, in their listed order; ticket 608's level row first, its
     // search words say "notifications" (search-word hits rank above page-title hits).
-    ['notifications', ['Notifications'], ['Notification level for new sessions · Notifications', 'Where you answer · Notifications', 'When a session ends · Notifications', 'When a session is waiting · Notifications', 'Sound volume · Notifications', "Do not alert for the session you are viewing · Notifications", 'Alerts per machine · Notifications']],
+    ['notifications', ['Notifications'], ['Notification level for new sessions · Notifications', 'Where you answer · Notifications', 'When a session ends · Notifications', 'When a session is waiting · Notifications', 'Sound volume · Notifications', "Do not alert for the session you are viewing · Notifications", 'Task merged by your rules · Notifications', 'Reviews · Notifications', 'Schedules · Notifications', 'Notes and memory · Notifications', 'Stalls · Notifications', 'Suggestions · Notifications', 'Digest shows · Notifications', 'Alerts per machine · Notifications']],
     ['keyboard', ['Keyboard'], ['Prefix key · Keyboard', 'Show the next keys after a pause · Keyboard', 'Key bindings (find a command or key) · Keyboard', 'Hint alphabet · Keyboard', 'Hint kind keys · Keyboard', 'Follow-up · Keyboard', 'Next/previous session order · Keyboard']],
   ];
   for (const [q, nav, list] of cases) {

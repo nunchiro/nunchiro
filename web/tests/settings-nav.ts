@@ -39,11 +39,9 @@ const TITLE_ID: Record<string, string> = {
   'macOS permissions': 'permissions',
   About: 'about',
   Onboarding: 'onboarding',
-  'Phone and web access': 'browser',
-  'Sharing & access': 'browser',
+  'Phone & web access': 'browser',
   'Artifact libraries': 'libraries',
   'SSH machines': 'machines',
-  Environments: 'machines',
 };
 
 /** Every page id the rail currently lists, in rail order. */

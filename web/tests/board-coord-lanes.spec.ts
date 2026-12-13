@@ -106,7 +106,7 @@ test('board_coordinator_cli_hint edge: with no coordinator the indicator is abse
   await expect(board.getByRole('button', { name: 'CLI ▾' })).toHaveCount(0);
 });
 
-test('board_filters: Your turn only, role, stale and receipt missing each filter the cards and clear', async ({ app, core }) => {
+test('board_filters: Needs you only, role, stale and receipt missing each filter the cards and clear', async ({ app, core }) => {
   const s1 = core.shell(core.project('demo'), 'opus');
   const s2 = core.shell(core.project('demo'), 'sonnet');
   seed(core, [
@@ -123,10 +123,10 @@ test('board_filters: Your turn only, role, stale and receipt missing each filter
   await expect.poll(shown).toEqual(all);
   const chip = (name: string) => board.locator('.bstrip').getByRole('button', { name: new RegExp(`^${name}`) });
 
-  await chip('Your turn only').click();
-  await expect(chip('Your turn only')).toHaveAttribute('aria-pressed', 'true');
+  await chip('Needs you only').click();
+  await expect(chip('Needs you only')).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(shown).toEqual(['Asks you']);
-  await chip('Your turn only').click();
+  await chip('Needs you only').click();
   await expect.poll(shown).toEqual(all);
 
   // Draft B: roles are added from the dashed "+ filter" chip and shown as one "role: … ✕" chip, which clears them.
@@ -165,7 +165,7 @@ test('board_reachable_2_clicks: the board opens from the visible labelled Board 
   // openBoard is exactly one click on the bar's "Board" button; the lane, strip and card are then on screen.
   const board = await openBoard(app, core);
   await expect(board.getByRole('group', { name: 'Lanes' })).toBeVisible();
-  await expect(board.getByRole('button', { name: 'Your turn only' })).toBeVisible();
+  await expect(board.getByRole('button', { name: 'Needs you only' })).toBeVisible();
   await expect(cardOf(app, 'Reach me')).toBeVisible();
 });
 

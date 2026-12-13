@@ -103,7 +103,7 @@ test('shell_search: a match opens its page directly, focused on the setting', as
   for (const [label, page, at] of [
     ['Browse themes online', 'appearance', '[data-setting="themeBrowse"]'],
     ['Auto-clean merged worktrees', 'git', '[data-setting="autoCleanWorktrees"]'],
-    ['Allow phone and web access', 'browser', '[data-setting="browserAccess"]'],
+    ['Allow phone & web access', 'browser', '[data-setting="browserAccess"]'],
     ['Keep terminal history', 'terminal', '[data-setting="history"]'],
     ['Terminal font size', 'terminal', '[data-setting="termFontSize"]'],
   ] as const) {

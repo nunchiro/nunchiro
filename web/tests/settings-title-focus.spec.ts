@@ -20,7 +20,7 @@ test('settings_title_focus: a mouse-opened page shows no ring on its heading; a 
   const search = app.getByRole('searchbox', { name: 'Search settings' });
   await expect(search).toBeFocused(); // A13: the search box holds the focus when Settings opens
   // Mouse: focus still follows the page to its heading (focus management kept), with no ring.
-  for (const name of ['Appearance', 'Environments', 'General']) {
+  for (const name of ['Appearance', 'Machines', 'General']) {
     await button(app, name).click();
     await expect(title(app)).toHaveText(name);
     await expect(title(app), name).toBeFocused();

@@ -79,7 +79,7 @@ test('digest_lines_not_cards: a bot offer is a suggestion line, not a card, unti
   // The user sets Suggestions back to Card: the offer is a card again.
   owner(core, { op: 'task', operation: 'digest-group', text: 'suggestions card' });
   await openSettings(app);
-  await app.locator('.settings > nav button[data-page="team"]').click();
+  await app.locator('.settings > nav button[data-page="alerts"]').click();
   const sec = app.locator('.settings section.dg-set');
   await expect(sec.getByRole('radiogroup', { name: 'Suggestions' }).getByRole('radio', { name: 'Card' })).toBeChecked();
   await sec.locator('details[data-digest-disclosure="always"] > summary').click();

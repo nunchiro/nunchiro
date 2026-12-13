@@ -61,7 +61,7 @@ test('palette_session_row_shows_state_and_branch', async ({ app, core }) => {
   const row = app.locator(`#palette-list [data-command="session.open.${s.id}"]`);
   await expect(row).toBeVisible();
   await expect(row.locator('.branch')).toHaveText('feature-x');
-  await expect(row.getByRole('img', { name: /^(Your turn|Working|Done|Failed|Idle)$/ })).toBeVisible();
+  await expect(row.getByRole('img', { name: /^(Needs you|Working|Done|Failed|Idle)$/ })).toBeVisible();
   // A session with no branch shows none.
   await search.fill('plain-shell');
   await expect(app.locator('#palette-list [data-command^="session.open."] .branch')).toHaveCount(0);

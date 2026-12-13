@@ -133,8 +133,8 @@ declare module '../index' {
 export const en = {
   "page.machines": "Machines",
   "field.machines": "Machines",
-  "page.browser": "Phone and web access",
-  "field.browserAccess": "Allow phone and web access",
+  "page.browser": "Phone & web access",
+  "field.browserAccess": "Allow phone & web access",
   "page.appearance": "Appearance",
   "page.layout": "Layout",
   "page.theme": "Theme",

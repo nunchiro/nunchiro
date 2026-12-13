@@ -31,7 +31,6 @@ import { openSeat, setTeam, type Team, type Teammate } from '../lead/lead';
 import { useScheduleList } from '../schedule/schedules';
 import { PLACE_FIELD, PlaceSection } from '../lead/place';
 import type { Place } from '../lead/tasks';
-import { DigestSettings } from '../digest/DigestSettings';
 import { registerSettingsPage, type PageContext } from './registry';
 import { OpenBots } from '../bots/BotsMoved'; // ticket 1168
 import { LEVELS_FOLD, openBots } from '../bots/bots';
@@ -271,13 +270,6 @@ function TeamPage({ core, t, projects, closeSettings, toast, sessions }: Pick<Pa
       <PageSummary parts={[[t('summary.teammates'), list?.teammates.length], ...(placeSum ? ([[basename(placeSum.project), t(`lead.way.${placeSum.place.way}`)]] as [string, string | number][]) : [])]} />
       {/* Ticket 1099: how each project's lead works, first on the page (mockup panel 1). */}
       <PlaceSection core={core} t={t} projects={projects} sessions={sessions ?? []} onSummary={setPlaceSum} />
-      {/* D3 (L11-3): Reporting (Card vs Digest) lives on Team, right after How this place works. */}
-      <DigestSettings
-        core={core}
-        t={t}
-        leadOff={!!scopeProject && placeSum?.project === scopeProject && placeSum.place.way === 'solo'}
-        scopeTag={scopeProject ? t('shell.scope.all') : undefined}
-      />
       {!draft && <ErrorLine t={t} error={error ? rawError(error) : ''} anyway={() => opening.current && void open(opening.current, true)} />}
       <Sec
         id="h-team"

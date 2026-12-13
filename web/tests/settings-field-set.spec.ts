@@ -220,9 +220,6 @@ test('T-9 settings_field_set_complete_and_selectors_resolve: sorted FIELDS basel
       await expect(app.locator('.settings [data-setting="day-budget"], .settings [data-row="day-budget"]')).toHaveCount(0);
       await expect(app.locator('.settings [data-row="turn-budget"] input[name="place-turns"]').first()).toBeAttached();
       await expect(app.locator('.settings [data-row="context-handover"] input[name="place-context"]').first()).toBeAttached();
-      // If Reporting (Card vs Digest) is collapsed because the lead is off, expand its disclosure so digest.* rows mount.
-      const digestToggle = app.locator('.settings #h-digest summary');
-      if (await digestToggle.count()) await digestToggle.click();
     }
 
     if (page === 'projects') {

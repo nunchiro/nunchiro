@@ -127,7 +127,7 @@ export const en = {
   'extView.hooksOwnNote': "These commands run inside your sessions while this item is on. Read them before turning it on.",
   'extView.viewHooks': "View the hooks Nunchiro adds",
   'extView.hooksOfNunchiro': "The hooks Nunchiro adds",
-  'extView.hooksNunchiroNote': "Read only. A hook only tells Nunchiro about an event, so a row can show Working, Waiting or Your turn. No hook changes what the session does. Each hook stops after 2 seconds.",
+  'extView.hooksNunchiroNote': "Read only. A hook only tells Nunchiro about an event, so a row can show Working, Waiting or Needs you. No hook changes what the session does. Each hook stops after 2 seconds.",
   'extView.recommendedOn': "Recommended: on",
   'extView.recommendedAll': "Recommended: all on",
   // Ticket 456 and 584: English only until ticket 1035; another language shows these in English.

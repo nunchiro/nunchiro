@@ -160,7 +160,7 @@ export const en = {
   'machines.maxWorkersInvalid': 'Enter a whole number from 1 to 64, or leave blank.',
   'machines.workersCap': '{running}/{cap} workers',
   'machines.workersActive': '{running} active',
-  'machines.muteAlerts': 'Mute alerts from this environment',
+  'machines.muteAlerts': 'Mute alerts from this machine',
   'machines.muteAlertsDesc': 'Silence notifications and sounds for sessions running here.',
   'machines.muteAlertsFor': 'Mute alerts from {alias}',
 };

@@ -1,4 +1,4 @@
-// D3 (L11-3): Settings > Team > Reporting (Card vs Digest), moved from General.
+// D3 (L11-3): Reporting (Card vs Digest), moved from General to Team, then (SET-IA-01) to Settings > Notifications.
 // Cards stay for what cannot be undone, goes outside or changes what the user allowed (locked rows); the rest
 // are digest groups the user may switch back to Card. The core takes the switch from the user only (an agent is
 // refused), and the same card answers when the Digest opens by itself.
@@ -30,13 +30,9 @@ const SHOWS: Shows[] = ['first', 'morning', 'off'];
 export function DigestSettings({
   core,
   t,
-  leadOff = false,
-  scopeTag,
 }: {
   core: CoreClient;
   t: T;
-  leadOff?: boolean;
-  scopeTag?: string;
 }) {
   const { d, err, set } = useDaily(core);
   const [failed, setFailed] = useState(false);
@@ -142,23 +138,9 @@ export function DigestSettings({
       id="h-digest"
       title={t('digest.set.reportingTitle')}
       help={t('digest.set.coreNote')}
-      scopeTag={scopeTag}
       className="dg-set"
     >
-      {leadOff ? (
-        <div className="dg-off">
-          <p>{t('digest.set.leadOff')}</p>
-          <details className="dg-fold" data-digest-disclosure="lead-off">
-            <summary>
-              <Icon name="chevron-right" size={12} />
-              {t('digest.set.show')}
-            </summary>
-            {body}
-          </details>
-        </div>
-      ) : (
-        body
-      )}
+      {body}
     </Sec>
   );
 }

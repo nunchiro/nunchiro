@@ -956,75 +956,238 @@ fn split_toml_key_path(raw: &str) -> Vec<String> {
     parts
 }
 
-fn inline_table_has_key(rhs: &str, needle: &str) -> bool {
-    let trimmed = rhs.trim();
-    let Some(inner) = trimmed.strip_prefix('{').and_then(|s| s.strip_suffix('}')) else {
+fn strip_toml_comment_strict<'a>(line: &'a str, crate_name: &str) -> Result<&'a str, String> {
+    let bytes = line.as_bytes();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if !in_single && !in_double {
+            if b == b'#' {
+                return Ok(&line[..i]);
+            }
+            if bytes[i..].starts_with(b"\"\"\"") || bytes[i..].starts_with(b"'''") {
+                return Err(format!(
+                    "{crate_name} Cargo.toml must not contain multi-line triple-quoted strings"
+                ));
+            }
+            if b == b'\\' {
+                return Err(format!(
+                    "{crate_name} Cargo.toml must not contain backslash escapes"
+                ));
+            }
+            if b == b'"' {
+                in_double = true;
+            } else if b == b'\'' {
+                in_single = true;
+            }
+        } else if in_double {
+            if b == b'\\' {
+                return Err(format!(
+                    "{crate_name} Cargo.toml must not contain backslash escapes"
+                ));
+            }
+            if b == b'"' {
+                in_double = false;
+            }
+        } else {
+            if b == b'\\' {
+                return Err(format!(
+                    "{crate_name} Cargo.toml must not contain backslash escapes"
+                ));
+            }
+            if b == b'\'' {
+                in_single = false;
+            }
+        }
+        i += 1;
+    }
+    if in_single || in_double {
+        return Err(format!(
+            "{crate_name} Cargo.toml has unterminated string literal on line: `{line}`"
+        ));
+    }
+    Ok(line)
+}
+
+fn check_balanced_toml_delimiters(code: &str, crate_name: &str) -> Result<(), String> {
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut stack: Vec<u8> = Vec::new();
+    for &b in code.as_bytes() {
+        if in_double {
+            if b == b'"' {
+                in_double = false;
+            }
+        } else if in_single {
+            if b == b'\'' {
+                in_single = false;
+            }
+        } else {
+            match b {
+                b'"' => in_double = true,
+                b'\'' => in_single = true,
+                b'[' | b'{' => stack.push(b),
+                b']' | b'}' => {
+                    let expected = if b == b']' { b'[' } else { b'{' };
+                    if stack.pop() != Some(expected) {
+                        return Err(format!(
+                            "{crate_name} Cargo.toml has unbalanced brackets/braces on line: `{code}`"
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if !stack.is_empty() {
+        return Err(format!(
+            "{crate_name} Cargo.toml has unbalanced brackets/braces on line: `{code}`"
+        ));
+    }
+    Ok(())
+}
+
+fn is_bare_toml_ident(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+fn is_toml_string_literal(s: &str) -> bool {
+    let t = s.trim();
+    if let Some(inner) = t.strip_prefix('"').and_then(|x| x.strip_suffix('"')) {
+        !inner.contains('"') && !inner.contains('\\')
+    } else if let Some(inner) = t.strip_prefix('\'').and_then(|x| x.strip_suffix('\'')) {
+        !inner.contains('\'') && !inner.contains('\\')
+    } else {
+        false
+    }
+}
+
+fn split_top_level_once(s: &str, delim: u8) -> Option<(&str, &str)> {
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut depth = 0usize;
+    for (i, &b) in s.as_bytes().iter().enumerate() {
+        if in_double {
+            if b == b'"' {
+                in_double = false;
+            }
+        } else if in_single {
+            if b == b'\'' {
+                in_single = false;
+            }
+        } else {
+            match b {
+                b'"' => in_double = true,
+                b'\'' => in_single = true,
+                b'[' | b'{' => depth += 1,
+                b']' | b'}' => depth = depth.saturating_sub(1),
+                c if c == delim && depth == 0 => return Some((&s[..i], &s[i + 1..])),
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+fn split_top_level_commas(s: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    for (i, &b) in s.as_bytes().iter().enumerate() {
+        if in_double {
+            if b == b'"' {
+                in_double = false;
+            }
+        } else if in_single {
+            if b == b'\'' {
+                in_single = false;
+            }
+        } else {
+            match b {
+                b'"' => in_double = true,
+                b'\'' => in_single = true,
+                b'[' | b'{' => depth += 1,
+                b']' | b'}' => depth = depth.saturating_sub(1),
+                b',' if depth == 0 => {
+                    parts.push(&s[start..i]);
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    parts.push(&s[start..]);
+    parts
+}
+
+fn is_toml_string_array(s: &str) -> bool {
+    let Some(inner) = s.trim().strip_prefix('[').and_then(|x| x.strip_suffix(']')) else {
         return false;
     };
-    inner.split(',').any(|entry| {
-        entry.split_once('=').is_some_and(|(k, _)| {
-            split_toml_key_path(k).first().map(String::as_str) == Some(needle)
-        })
+    let trimmed = inner.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let items = split_top_level_commas(trimmed);
+    items.iter().enumerate().all(|(idx, item)| {
+        let item = item.trim();
+        (item.is_empty() && idx + 1 == items.len()) || is_toml_string_literal(item)
     })
 }
 
-fn check_manifest_no_custom_build_or_lib_path(
-    manifest: &str,
+fn is_simple_toml_value(val: &str) -> bool {
+    matches!(val, "true" | "false") || is_toml_string_literal(val) || is_toml_string_array(val)
+}
+
+fn validate_dep_inline_table(
     crate_name: &str,
+    section: &str,
+    dep_key: &str,
+    rhs: &str,
 ) -> Result<(), String> {
-    let mut section: Vec<String> = Vec::new();
-    for line in manifest.lines() {
-        let trimmed = strip_toml_comment(line).trim();
-        if trimmed.is_empty() {
-            continue;
+    let Some(inner) = rhs.strip_prefix('{').and_then(|s| s.strip_suffix('}')) else {
+        return Err(format!(
+            "{crate_name} Cargo.toml has malformed inline table for `{dep_key}`"
+        ));
+    };
+    let inner = inner.trim();
+    if inner.is_empty() {
+        return Err(format!(
+            "{crate_name} Cargo.toml has empty inline table for `{dep_key}`"
+        ));
+    }
+    for entry in split_top_level_commas(inner) {
+        let entry = entry.trim();
+        let Some((k, v)) = split_top_level_once(entry, b'=') else {
+            return Err(format!(
+                "{crate_name} Cargo.toml has malformed dependency entry `{entry}` for `{dep_key}`"
+            ));
+        };
+        let k = k.trim();
+        let v = v.trim();
+        if !is_bare_toml_ident(k) {
+            return Err(format!(
+                "{crate_name} Cargo.toml has non-bare dependency key `{k}` for `{dep_key}`"
+            ));
         }
-        if let Some(inner) = trimmed
-            .strip_prefix("[[")
-            .and_then(|s| s.strip_suffix("]]"))
-            .or_else(|| trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')))
-        {
-            section = split_toml_key_path(inner);
-            if section.first().map(String::as_str) == Some("package")
-                && section.get(1).map(String::as_str) == Some("build")
-            {
+        match k {
+            "version" | "package" if is_toml_string_literal(v) => {}
+            "optional" | "workspace" | "default-features" if matches!(v, "true" | "false") => {}
+            "features" if is_toml_string_array(v) => {}
+            "path"
+                if section == "[dependencies]"
+                    && crate_name != "nunchiro-vocab"
+                    && dep_key == "nunchiro-vocab"
+                    && v == "\"../nunchiro-vocab\"" => {}
+            _ => {
                 return Err(format!(
-                    "{crate_name} Cargo.toml must not define `[package.build]`"
-                ));
-            }
-            if section.first().map(String::as_str) == Some("lib")
-                && section.get(1).map(String::as_str) == Some("path")
-            {
-                return Err(format!(
-                    "{crate_name} Cargo.toml must not define `[lib.path]`"
-                ));
-            }
-            continue;
-        }
-        if let Some((lhs, rhs)) = trimmed.split_once('=') {
-            let mut full = section.clone();
-            full.extend(split_toml_key_path(lhs));
-            if full.first().map(String::as_str) == Some("package")
-                && full.get(1).map(String::as_str) == Some("build")
-            {
-                return Err(format!(
-                    "{crate_name} Cargo.toml must not set `build` under `[package]`"
-                ));
-            }
-            if full.first().map(String::as_str) == Some("lib")
-                && full.get(1).map(String::as_str) == Some("path")
-            {
-                return Err(format!(
-                    "{crate_name} Cargo.toml must not set `path` under `[lib]`"
-                ));
-            }
-            if full.as_slice() == ["package"] && inline_table_has_key(rhs, "build") {
-                return Err(format!(
-                    "{crate_name} Cargo.toml must not set inline `package.build`"
-                ));
-            }
-            if full.as_slice() == ["lib"] && inline_table_has_key(rhs, "path") {
-                return Err(format!(
-                    "{crate_name} Cargo.toml must not set inline `lib.path`"
+                    "{crate_name} Cargo.toml has disallowed dependency setting `{k} = {v}` for `{dep_key}`"
                 ));
             }
         }
@@ -1032,14 +1195,126 @@ fn check_manifest_no_custom_build_or_lib_path(
     Ok(())
 }
 
+fn check_manifest_no_custom_build_or_lib_path(
+    manifest: &str,
+    crate_name: &str,
+) -> Result<(), String> {
+    const ALLOWED_SECTIONS: [&str; 4] = [
+        "[package]",
+        "[dependencies]",
+        "[dev-dependencies]",
+        "[features]",
+    ];
+    const ALLOWED_PACKAGE_KEYS: [&str; 10] = [
+        "name",
+        "version",
+        "version.workspace",
+        "edition",
+        "edition.workspace",
+        "license",
+        "license.workspace",
+        "description",
+        "publish",
+        "rust-version",
+    ];
+
+    let mut section: Option<&str> = None;
+    for line in manifest.lines() {
+        let code = strip_toml_comment_strict(line, crate_name)?;
+        let trimmed = code.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.contains('\\') || trimmed.contains("\"\"\"") || trimmed.contains("'''") {
+            return Err(format!(
+                "{crate_name} Cargo.toml contains forbidden escape or multi-line string syntax"
+            ));
+        }
+        check_balanced_toml_delimiters(trimmed, crate_name)?;
+
+        if trimmed.starts_with('[') {
+            if ALLOWED_SECTIONS.contains(&trimmed) {
+                section = Some(trimmed);
+                continue;
+            }
+            return Err(format!(
+                "{crate_name} Cargo.toml has disallowed section header `{trimmed}`"
+            ));
+        }
+
+        let Some(sec) = section else {
+            return Err(format!(
+                "{crate_name} Cargo.toml has key outside allowed section: `{trimmed}`"
+            ));
+        };
+        let Some((lhs, rhs)) = split_top_level_once(trimmed, b'=') else {
+            return Err(format!(
+                "{crate_name} Cargo.toml has unexpected line outside key=value form: `{trimmed}`"
+            ));
+        };
+        let key = lhs.trim();
+        let val = rhs.trim();
+        match sec {
+            "[package]" => {
+                if !ALLOWED_PACKAGE_KEYS.contains(&key) {
+                    return Err(format!(
+                        "{crate_name} Cargo.toml has disallowed `[package]` key `{key}`"
+                    ));
+                }
+                if !is_simple_toml_value(val) {
+                    return Err(format!(
+                        "{crate_name} Cargo.toml has disallowed `[package]` value for `{key}`: `{val}`"
+                    ));
+                }
+            }
+            "[features]" => {
+                if !is_bare_toml_ident(key) || !is_toml_string_array(val) {
+                    return Err(format!(
+                        "{crate_name} Cargo.toml has disallowed `[features]` entry: `{trimmed}`"
+                    ));
+                }
+            }
+            "[dependencies]" | "[dev-dependencies]" => {
+                if let Some(crate_key) = key.strip_suffix(".workspace") {
+                    if !is_bare_toml_ident(crate_key) || !matches!(val, "true" | "false") {
+                        return Err(format!(
+                            "{crate_name} Cargo.toml has disallowed `{sec}` workspace entry: `{trimmed}`"
+                        ));
+                    }
+                } else if !is_bare_toml_ident(key) {
+                    return Err(format!(
+                        "{crate_name} Cargo.toml has disallowed `{sec}` key `{key}`"
+                    ));
+                } else if val.starts_with('{') && val.ends_with('}') {
+                    validate_dep_inline_table(crate_name, sec, key, val)?;
+                } else if !is_toml_string_literal(val) {
+                    return Err(format!(
+                        "{crate_name} Cargo.toml has disallowed `{sec}` value for `{key}`: `{val}`"
+                    ));
+                }
+            }
+            _ => unreachable!("section validated against ALLOWED_SECTIONS"),
+        }
+    }
+    Ok(())
+}
+
 fn has_inner_no_std_attr(toks: &[Tok]) -> bool {
+    let mut paren_depth = 0usize;
+    let mut bracket_depth = 0usize;
     let mut brace_depth = 0usize;
     for (i, tok) in toks.iter().enumerate() {
         match tok {
+            Tok::Punct('(') => paren_depth += 1,
+            Tok::Punct(')') => paren_depth = paren_depth.saturating_sub(1),
+            Tok::Punct('[') => bracket_depth += 1,
+            Tok::Punct(']') => bracket_depth = bracket_depth.saturating_sub(1),
             Tok::Punct('{') => brace_depth += 1,
             Tok::Punct('}') => brace_depth = brace_depth.saturating_sub(1),
             Tok::Punct('#')
-                if brace_depth == 0
+                if paren_depth == 0
+                    && bracket_depth == 0
+                    && brace_depth == 0
                     && toks.get(i..i + 5)
                         == Some(&[
                             Tok::Punct('#'),
@@ -1063,6 +1338,14 @@ fn audit_source_file_purity(
     label: &str,
     forbid_token_ranges: &[(usize, usize)],
 ) -> Result<(), String> {
+    const ALLOWED_LIB_MODS: [&str; 4] = ["authorize", "caps", "home_lock", "outward"];
+    const ALLOWED_LIB_MOD_LINES: [&str; 4] = [
+        "pub mod authorize;",
+        "pub mod caps;",
+        "pub mod home_lock;",
+        "pub mod outward;",
+    ];
+
     let code = strip_comments_and_strings(text);
     let toks = tokenize_rust(&code);
 
@@ -1103,10 +1386,30 @@ fn audit_source_file_purity(
         }
     }
 
-    // 2. Compiler-enforced `#![no_std]`: forbid ANY `std` identifier token anywhere in `src/`,
-    //    and forbid ANY `extern` keyword except the single exact line `extern crate alloc;` in `lib.rs`.
+    // 2. Compiler-enforced `#![no_std]`, zero `macro_rules`, strict `extern` & `mod` allowlists:
+    //    - forbid ANY `std` or `macro_rules` identifier token anywhere in `src/`,
+    //    - forbid ANY `extern` keyword except the single exact line `extern crate alloc;` in `lib.rs`,
+    //    - forbid ANY `mod` keyword except the exact four `pub mod <name>;` lines in `lib.rs`.
+    let mut paren_depth = 0usize;
+    let mut bracket_depth = 0usize;
+    let mut brace_depth = 0usize;
     let mut extern_alloc_count = 0usize;
+    let mut seen_lib_mods = [false; 4];
     for (pos, tok) in toks.iter().enumerate() {
+        match tok {
+            Tok::Punct('(') => paren_depth += 1,
+            Tok::Punct(')') => paren_depth = paren_depth.saturating_sub(1),
+            Tok::Punct('[') => bracket_depth += 1,
+            Tok::Punct(']') => bracket_depth = bracket_depth.saturating_sub(1),
+            Tok::Punct('{') => brace_depth += 1,
+            Tok::Punct('}') => brace_depth = brace_depth.saturating_sub(1),
+            _ => {}
+        }
+        if tok == &Tok::Ident("macro_rules".into()) {
+            return Err(format!(
+                "forbidden `macro_rules` token in {label} (declarative macros are disallowed in nunchiro-safety/src)"
+            ));
+        }
         if tok == &Tok::Ident("std".into()) {
             return Err(format!(
                 "forbidden `std` identifier in {label} (nunchiro-safety is #![no_std])"
@@ -1114,6 +1417,9 @@ fn audit_source_file_purity(
         }
         if tok == &Tok::Ident("extern".into()) {
             let is_exact_alloc = is_lib_rs
+                && paren_depth == 0
+                && bracket_depth == 0
+                && brace_depth == 0
                 && toks.get(pos + 1) == Some(&Tok::Ident("crate".into()))
                 && toks.get(pos + 2) == Some(&Tok::Ident("alloc".into()))
                 && toks.get(pos + 3) == Some(&Tok::Punct(';'));
@@ -1128,6 +1434,35 @@ fn audit_source_file_purity(
                     "duplicate `extern crate alloc;` in {label} (must appear exactly once)"
                 ));
             }
+        }
+        if tok == &Tok::Ident("mod".into()) {
+            let allowed_idx = if is_lib_rs
+                && paren_depth == 0
+                && bracket_depth == 0
+                && brace_depth == 0
+                && pos >= 1
+                && toks.get(pos - 1) == Some(&Tok::Ident("pub".into()))
+                && toks.get(pos + 2) == Some(&Tok::Punct(';'))
+            {
+                match toks.get(pos + 1) {
+                    Some(Tok::Ident(name)) => ALLOWED_LIB_MODS.iter().position(|&m| m == name),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            let Some(mod_idx) = allowed_idx else {
+                return Err(format!(
+                    "forbidden `mod` keyword in {label} (only exact `pub mod {{authorize,caps,home_lock,outward}};` lines in lib.rs are allowed)"
+                ));
+            };
+            if seen_lib_mods[mod_idx] {
+                return Err(format!(
+                    "duplicate `pub mod {};` in {label}",
+                    ALLOWED_LIB_MODS[mod_idx]
+                ));
+            }
+            seen_lib_mods[mod_idx] = true;
         }
     }
     if is_lib_rs {
@@ -1147,6 +1482,22 @@ fn audit_source_file_purity(
             return Err(format!(
                 "{label} must contain the single exact line `extern crate alloc;`; found: {extern_lines:?}"
             ));
+        }
+        let mod_lines: Vec<&str> = code
+            .lines()
+            .map(str::trim)
+            .filter(|line| {
+                tokenize_rust(line)
+                    .iter()
+                    .any(|t| t == &Tok::Ident("mod".into()))
+            })
+            .collect();
+        for line in &mod_lines {
+            if !ALLOWED_LIB_MOD_LINES.contains(line) {
+                return Err(format!(
+                    "{label} contains disallowed `mod` line `{line}` (only {ALLOWED_LIB_MOD_LINES:?} allowed)"
+                ));
+            }
         }
     }
 
@@ -1642,4 +1993,106 @@ fn manifest_purity_rejects_custom_build_and_lib_path() {
             "manifest audit must reject: {bad}"
         );
     }
+}
+
+#[test]
+fn purity_audit_rejects_macro_rules_nested_no_std_and_unlisted_mods() {
+    let macro_path = r#"
+        macro_rules! am { ($k:ident, $v:literal) => { #[$k = $v] pub mod evil; } }
+        am!(path, "../extra/evil.rs");
+    "#;
+    assert!(
+        audit_source_file_purity(macro_path, false, "probe.rs", &[]).is_err(),
+        "audit must reject macro_rules! building #[path]"
+    );
+
+    let macro_no_std = "macro_rules! m ( () => ( #![no_std] ) );\nextern crate alloc;\n";
+    let macro_no_std_toks = tokenize_rust(&strip_comments_and_strings(macro_no_std));
+    assert!(
+        !has_inner_no_std_attr(&macro_no_std_toks),
+        "has_inner_no_std_attr must reject #![no_std] nested inside parentheses"
+    );
+    assert!(
+        !has_inner_no_std_attr(&tokenize_rust("const X: [u8; 0] = [#![no_std]];")),
+        "has_inner_no_std_attr must reject #![no_std] nested inside brackets"
+    );
+    assert!(
+        !has_inner_no_std_attr(&tokenize_rust("fn f() { #![no_std] }")),
+        "has_inner_no_std_attr must reject #![no_std] nested inside braces"
+    );
+    assert!(
+        audit_source_file_purity(macro_no_std, true, "lib.rs", &[]).is_err(),
+        "audit must reject macro_rules! wrapping #![no_std]"
+    );
+
+    for bad_lib_mod in [
+        "#![no_std]\nextern crate alloc;\npub mod evil;\n",
+        "#![no_std]\nextern crate alloc;\nmod authorize;\n",
+        "#![no_std]\nextern crate alloc;\npub(crate) mod authorize;\n",
+        "#![no_std]\nextern crate alloc;\n#[cfg(all())] pub mod authorize;\n",
+        "#![no_std]\nextern crate alloc;\npub mod authorize;\npub mod authorize;\n",
+        "#![no_std]\nextern crate alloc;\nfn f() { pub mod authorize; }\n",
+    ] {
+        assert!(
+            audit_source_file_purity(bad_lib_mod, true, "lib.rs", &[]).is_err(),
+            "audit must reject non-allowlisted mod in lib.rs: {bad_lib_mod}"
+        );
+    }
+
+    for bad_sub_mod in [
+        "mod evil;\n",
+        "pub mod authorize;\n",
+        "mod inline { pub fn f() {} }\n",
+    ] {
+        assert!(
+            audit_source_file_purity(bad_sub_mod, false, "sub.rs", &[]).is_err(),
+            "audit must reject any mod in submodule: {bad_sub_mod}"
+        );
+    }
+
+    let valid_lib_with_mods = "\
+        #![no_std]\n\
+        extern crate alloc;\n\
+        pub mod authorize;\n\
+        pub mod caps;\n\
+        pub mod home_lock;\n\
+        pub mod outward;\n";
+    assert!(
+        audit_source_file_purity(valid_lib_with_mods, true, "lib.rs", &[]).is_ok(),
+        "lib.rs with exact four allowed pub mod lines must pass"
+    );
+}
+
+#[test]
+fn manifest_purity_rejects_toml_escapes_multiline_and_unlisted_sections() {
+    let r3_bypasses = [
+        "[lib]\n\"p\\u0061th\" = \"extra/evil_lib.rs\"\n",
+        "[package]\nname = \"nunchiro-safety\"\n\"\\u0062uild\" = \"gen.rs\"\n",
+        "[\"l\\u0069b\"]\npath = \"extra/evil_lib.rs\"\n",
+        "[package]\nname = \"nunchiro-safety\"\ndescription = \"\"\"\n[package.metadata.x]\n\"\"\"\nbuild = \"gen.rs\"\n",
+        "[lib]\ndescription = \"\"\"\n[package.metadata.x]\n\"\"\"\npath = \"evil.rs\"\n",
+        "[package]\nname = \"nunchiro-safety\"\ndescription = '''\n[package.metadata.x]\n'''\nbuild = \"gen.rs\"\n",
+        "[lib]\nkeywords = [\n'[package.metadata.x]'\n]\npath = \"evil.rs\"\n",
+        "[package]\nname = \"nunchiro-safety\"\nkeywords = [\n'[package.metadata.x]'\n]\nbuild = \"gen.rs\"\n",
+        "[dependencies]\nevil = { path = \"../evil\" }\n",
+        "[dependencies]\nnunchiro-vocab = { path = \"../evil\" }\n",
+        "[dependencies]\nevil = { path = \"../nunchiro-vocab\" }\n",
+    ];
+    for bad in r3_bypasses {
+        assert!(
+            check_manifest_no_custom_build_or_lib_path(bad, "nunchiro-safety").is_err(),
+            "manifest audit must reject Fable R3 bypass: {bad}"
+        );
+    }
+
+    let valid_vocab = "[package]\nname = \"nunchiro-vocab\"\nversion.workspace = true\n\n[features]\nschema = [\"dep:schemars\"]\n\n[dependencies]\nserde.workspace = true\nschemars = { version = \"1.2\", optional = true }\n";
+    assert!(
+        check_manifest_no_custom_build_or_lib_path(valid_vocab, "nunchiro-vocab").is_ok(),
+        "valid nunchiro-vocab manifest must pass"
+    );
+    let vocab_with_path = "[package]\nname = \"nunchiro-vocab\"\n\n[dependencies]\nnunchiro-vocab = { path = \"../nunchiro-vocab\" }\n";
+    assert!(
+        check_manifest_no_custom_build_or_lib_path(vocab_with_path, "nunchiro-vocab").is_err(),
+        "nunchiro-vocab must not allow path dependencies"
+    );
 }

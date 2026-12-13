@@ -1,14 +1,15 @@
 // One machine's detail panel: it opens inline, directly below
 // the machines inside the Settings body, never as a right-side drawer over the page. Sections that do not apply are
 // absent, not disabled: a `Read only` machine shows Now, Links and Connection only.
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { LinkView, MachinePolicyView } from '../../api';
+import { Icon } from '../../icons/Icon';
 import { accessLabel, type FleetMachine } from '../../machines/fleet';
 import { dotOf, StateDot } from '../../machines/MachinePill';
 import { PLAIN } from '../../plainText';
 import { StrokeIcon } from '../shell/NavIcon';
 import { diskFree, diskLow, memTight, PLACEMENTS, stateWord, countText, type Placement } from './Overview';
-import type { T } from './MachineRow';
+import { Diagnostics, NewSessionForm, type Machine, type RowActs, type T } from './MachineRow';
 import { ruleAction } from '../../machines/wire';
 
 /** The core's worker cap range (`meta::validate_max_workers`). */
@@ -19,6 +20,7 @@ export type DetailActs = {
   when: (m: FleetMachine, action: ReturnType<typeof ruleAction>) => Promise<boolean>;
   editLink: (m: FleetMachine, link?: LinkView) => void;
   openProjects: () => void;
+  startLocal: () => void;
 };
 const WHEN: Record<string, string> = { on_battery: 'machineUi.when.on_battery', low_power: 'machineUi.when.low_power', disk_low: 'machineUi.when.disk_low', memory_tight: 'machineUi.when.memory_tight', busy: 'machineUi.when.busy' };
 const DEFAULT_WHEN: NonNullable<MachinePolicyView['when']> = [{ if: 'on_battery', set: { placement: 'avoid' } }, { if: 'disk_low', set: { placement: 'avoid' } }];
@@ -87,9 +89,38 @@ function Labels({ t, m, busy, acts }: { t: T; m: FleetMachine; busy: boolean; ac
   );
 }
 
-export function MachineDetail({ t, m, list, links, busy, acts, projects, connection, connectionOpen }: { t: T; m: FleetMachine; list: FleetMachine[]; links: LinkView[]; busy: boolean; acts: DetailActs; projects: string[]; connection?: ReactNode; connectionOpen?: boolean }) {
+export function MachineDetail({ t, m, list, links, busy, acts, projects, row, rowActs, renderConnection, connectionOpen }: { t: T; m: FleetMachine; list: FleetMachine[]; links: LinkView[]; busy: boolean; acts: DetailActs; projects: string[]; row?: Machine; rowActs?: RowActs; renderConnection?: (hideError: boolean) => ReactNode; connectionOpen?: boolean }) {
   const [over, setOver] = useState(false);
   const [role, setRole] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [tested, setTested] = useState<boolean | null>(null);
+  const [more, setMore] = useState(false);
+  const [diagOpen, setDiagOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const moreBtnRef = useRef<HTMLButtonElement>(null);
+  const closeMenu = (refocus = false) => {
+    setMore(false);
+    if (refocus) moreBtnRef.current?.focus();
+  };
+  useEffect(() => {
+    if (!more) return;
+    const onDown = (e: PointerEvent) => {
+      if (!menuRef.current?.contains(e.target as Node)) setMore(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.isComposing) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeMenu(true);
+      }
+    };
+    document.addEventListener('pointerdown', onDown);
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('pointerdown', onDown);
+      document.removeEventListener('keydown', onKey, true);
+    };
+  }, [more]);
   const wl = list.some((x) => !x.local && !x.readOnly);
   const h = m.health;
   const off = !m.online;
@@ -103,9 +134,12 @@ export function MachineDetail({ t, m, list, links, busy, acts, projects, connect
   const mine = m.local ? links : links.filter((l) => l.to === m.alias || l.from === m.alias);
   const rules = m.policy?.when ?? DEFAULT_WHEN;
   const inFolders = projects.filter((p) => m.projects[p]).length;
+  const connState = row?.channel?.state ?? m.channel?.state ?? (m.online ? 'up' : 'down');
+  const unknown = t('machines.unknown');
+  const diagTime = row?.channel?.since_ms ? new Date(row.channel.since_ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : unknown;
   const cell = (label: string, value: ReactNode, tone = '') => <div><dt>{label}</dt><dd className={tone}>{value}</dd></div>;
   return (
-    <section className="mach-detail" data-machine-detail={m.id} aria-label={t('machineUi.detailOf', { name: m.name })}>
+    <article className="mach-detail" data-machine-detail={m.id} data-machine={!m.local ? (m.alias ?? undefined) : undefined} aria-label={t('machineUi.detailOf', { name: m.name })}>
       <header className="mach-dh">
         <StrokeIcon name="server" />
         <h3>{m.name}</h3>
@@ -113,7 +147,96 @@ export function MachineDetail({ t, m, list, links, busy, acts, projects, connect
         <span className="mach-quiet"><StateDot state={dotOf(m)} /> {stateWord(t, m)}</span>
         {!m.local && m.online && m.channel?.latency_ms != null && <span className={`mach-quiet mono${m.channel.latency_ms > 500 ? ' warn' : ''}`}>{t('machines.v25.ms', { ms: m.channel.latency_ms })}</span>}
         {m.updating && <span className="mach-chip acc">{t('machineUi.updatingAccess')}</span>}
+        <div className="mach-dh-acts">
+          {!m.readOnly && m.online && (m.local || row) && (
+            <button
+              type="button"
+              className="machine-btn primary"
+              aria-expanded={!m.local ? starting : undefined}
+              disabled={busy}
+              onClick={() => {
+                if (m.local) { acts.startLocal(); return; }
+                setStarting(!starting);
+              }}
+            >
+              {t('machinesAccess.newHere')}
+            </button>
+          )}
+          {!m.local && m.alias && (
+            <button
+              type="button"
+              className="machine-btn"
+              disabled={busy}
+              aria-busy={busy || undefined}
+              onClick={() => void rowActs?.status(m.alias!, false).then((r) => r && setTested(r.channel?.state === 'up'))}
+            >
+              {t('machines.test')}
+            </button>
+          )}
+          {!m.local && m.alias && (
+            <div
+              className="mach-menu-wrap"
+              ref={menuRef}
+              onBlur={(e) => {
+                if (more && !menuRef.current?.contains(e.relatedTarget as Node | null)) setMore(false);
+              }}
+            >
+              <button
+                ref={moreBtnRef}
+                type="button"
+                className="machine-btn mach-more-btn"
+                aria-label={t('machinesAccess.more')}
+                title={t('machinesAccess.more')}
+                aria-expanded={more}
+                onClick={() => setMore(!more)}
+              >
+                <Icon name="kebab-horizontal" size={14} />
+              </button>
+              {more && (
+                <div className="mach-menu">
+                  <button type="button" className="mach-menu-item" disabled={busy} aria-busy={busy || undefined} onClick={() => { closeMenu(true); void rowActs?.status(m.alias!, true); }}>
+                    {t(connState === 'up' ? 'machines.reconnect' : 'machines.connect')}
+                  </button>
+                  {row && (
+                    <button
+                      type="button"
+                      className="mach-menu-item"
+                      aria-expanded={diagOpen}
+                      aria-controls={diagOpen ? `diag-${row.machine}` : undefined}
+                      disabled={busy}
+                      aria-busy={busy || undefined}
+                      onClick={() => {
+                        const next = !diagOpen;
+                        setDiagOpen(next);
+                        if (next) void rowActs?.status(row.machine, false);
+                      }}
+                    >
+                      {t('machines.v25.diagnostics')}{diagOpen && <span aria-hidden="true"> ▾</span>}
+                    </button>
+                  )}
+                  {row && (
+                    <button type="button" className="mach-menu-item" disabled={busy} aria-busy={busy || undefined} onClick={() => { closeMenu(true); rowActs?.terminal(row); }}>
+                      {t('machines.terminal')}
+                    </button>
+                  )}
+                  {row && (
+                    <button type="button" className="mach-menu-item" disabled={busy} aria-busy={busy || undefined} onClick={() => { closeMenu(true); rowActs?.edit(row.machine, false); }}>
+                      {t('machinesAccess.editAddress')}
+                    </button>
+                  )}
+                  <hr className="mach-menu-sep" />
+                  <button type="button" className="mach-menu-item danger" disabled={busy} aria-busy={busy || undefined} onClick={() => { closeMenu(true); rowActs?.remove(m.alias!); }}>
+                    {t('machines.remove')}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       </header>
+      {starting && !m.local && !m.readOnly && m.online && row && rowActs && <NewSessionForm m={row} t={t} onStart={rowActs.start} />}
+      {tested !== null && <p role="status" className={`machine-probe ${tested ? 'ok' : 'bad'}`}><span aria-hidden="true">{tested ? '✓ ' : '⚠ '}</span>{t(tested ? 'machines.reachable' : 'machines.notReachable')}</p>}
+      {diagOpen && row && <Diagnostics m={row} t={t} time={diagTime} />}
       <section className="mach-ds" aria-label={t('machineUi.now')}>
         <h4>{t('machineUi.now')}</h4>
         <dl className="mach-now">
@@ -212,10 +335,10 @@ export function MachineDetail({ t, m, list, links, busy, acts, projects, connect
             {t('machineUi.projectsHere', { n: inFolders, of: projects.length })}{' '}
             <button type="button" className="mach-link" onClick={acts.openProjects}>{t('machineUi.openProjects')}</button>
           </p>
-          {m.readOnly ? <p className="mach-help mono">{`ssh ${m.alias}`}</p> : connection}
+          {m.readOnly ? <p className="mach-help mono">{`ssh ${m.alias}`}</p> : renderConnection?.(diagOpen)}
         </Coll>
       )}
-    </section>
+    </article>
   );
 }
 

@@ -111,6 +111,7 @@ test('machines_guided_card_connect_test: every card has Connect (Reconnect when 
   await expect(studio.getByRole('status')).toHaveText('⚠ not reachable');
   // The error itself shows once, in the card's problem line.
   await expect(studio.getByText('ssh: connect to host studio port 22: Connection refused')).toHaveCount(1);
+  await studio.getByRole('button', { name: 'More', exact: true }).click();
   await expect(studio.getByRole('button', { name: 'Diagnostics', exact: true })).toBeVisible();
   await expect(studio.getByRole('button', { name: 'Remove', exact: true })).toBeVisible();
   await openRow(app, 'mini');
@@ -135,6 +136,7 @@ test('machines_edit: Edit reopens the form with what was saved and saves over th
   await form(app).getByRole('button', { name: 'Save', exact: true }).click();
   await expect(form(app)).toHaveCount(0);
   expect(sent.some((r) => r.op === 'add_machine')).toBe(false);
+  await studio.getByRole('button', { name: 'More', exact: true }).click();
   await studio.getByRole('button', { name: 'Edit address', exact: true }).click();
   await form(app).getByRole('textbox', { name: 'Port', exact: true }).fill('22');
   await form(app).getByRole('button', { name: 'Save', exact: true }).click();

@@ -74,16 +74,35 @@ export function WorkerSummary({ t, active = 0, cap }: { t: T; active?: number; c
   );
 }
 
+/** Ticket 980: the folder line of "New session" on a linked machine. */
+export function NewSessionForm({ m, t, onStart }: { m: Machine; t: T; onStart: (alias: string, folder: string) => void }) {
+  const bound = Object.values(m.projects ?? {});
+  const [folder, setFolder] = useState(bound[0] ?? '');
+  const [folderBad, setFolderBad] = useState(false);
+  const startOn = () => {
+    const f = folder.trim();
+    if (!plainPath(f)) return setFolderBad(true);
+    onStart(m.machine, f);
+  };
+  return (
+    <form className="machine-new" role="group" aria-label={t('machines.newSession')} onSubmit={(e) => { e.preventDefault(); startOn(); }}>
+      {bound.length > 0 && <select className="sinp" aria-label={t('machinesAccess.startFolder')} value={bound.includes(folder) ? folder : ''} onChange={(e) => (setFolder(e.target.value), setFolderBad(false))}>{bound.map((f) => <option key={f} value={f}>{f}</option>)}<option value="">{t('machinesAccess.typeFolder')}</option></select>}
+      {!bound.includes(folder) && <input {...PLAIN} className="sinp mono" aria-label={t('machines.newFolder', { alias: m.machine })} aria-invalid={folderBad} value={folder} autoFocus autoComplete="off" spellCheck={false} onChange={(e) => (setFolder(e.target.value), setFolderBad(false))} />}
+      <button type="submit" className="machine-btn">{t('machines.newGo')}</button>
+      {folderBad && <span role="alert">{t('machines.newFolderBad', { alias: m.machine })}</span>}
+    </form>
+  );
+}
+
 /** Ticket 336: one line per machine after T3 Code's EnvironmentRow (idea only); its details open under it. */
-/** MACH-UI: `bare` draws only the open body, inside a machine's detail panel (Connection); access, the worker cap and
- *  the role note moved to the panel and the Link modal, the folders to Settings > Projects. */
-export function MachineRow({ m, t, busy, isOpen, toggle, old, offer, setFailed, acts, bare }: { m: Machine; t: T; busy: boolean; isOpen: boolean; toggle: () => void; old: boolean; offer?: Alias; setFailed?: { retry: () => void }; acts: RowActs; bare?: boolean }) {
+/** MACH-UI: `bare` draws only the connection details inside a machine's detail panel (Connection); header actions
+ *  (`New session here`, `Test`, `⋯`), access, worker cap and role note live in the panel and the Link modal, and
+ *  folders live in Settings > Projects. */
+export function MachineRow({ m, t, busy, isOpen, toggle, old, offer, setFailed, acts, bare, hideError }: { m: Machine; t: T; busy: boolean; isOpen: boolean; toggle: () => void; old: boolean; offer?: Alias; setFailed?: { retry: () => void }; acts: RowActs; bare?: boolean; hideError?: boolean }) {
   const [shown, setShown] = useState(false); // Diagnostics
   const [more, setMore] = useState(false);
   const [tested, setTested] = useState<boolean | null>(null);
   const [starting, setStarting] = useState(false);
-  const [folder, setFolder] = useState('');
-  const [folderBad, setFolderBad] = useState(false);
   const [alertMap, setAlertMap] = useFeatureSetting(ALERT_MACHINES);
   const alertsMuted = !alertsOn(alertMap, m.machine);
   const toggleMuteAlerts = (muted: boolean) => {
@@ -100,14 +119,8 @@ export function MachineRow({ m, t, busy, isOpen, toggle, old, offer, setFailed, 
   const words = old ? t('machines.v25.state.upOld') : t(`machines.v25.state.${state}` as Key, { time, remote: c?.remote_protocol ?? unknown, local: c?.local_protocol ?? unknown });
   const access = accessOf(m);
   const bound = Object.values(m.projects ?? {});
-  // Bound folders first; "Type a folder…" (the empty value) shows today's typed field.
-  const startOn = () => {
-    const f = folder.trim();
-    if (!plainPath(f)) return setFolderBad(true);
-    acts.start(m.machine, f);
-  };
   const error = c?.error || m.error;
-  return <article data-machine={m.machine} aria-label={m.machine} onKeyDown={(e) => { if (e.key === 'Escape' && isOpen && !bare && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.querySelector<HTMLElement>('.machine-row')?.focus(); toggle(); } }}>
+  const body = <>
     {/* WebKit leaves a clicked button unfocused, and Esc only reaches this row from inside it. */}
     {!bare && <button type="button" className="prv-row prv-hd go machine-row" aria-expanded={isOpen} aria-controls={isOpen ? `machine-detail-${m.machine}` : undefined} onClick={(e) => { e.currentTarget.focus(); toggle(); }}>
       {/* Ticket 378 (owner 11-09): one line, the Accounts row's columns (accounts.css .prv-row.prv-hd). */}
@@ -126,22 +139,19 @@ export function MachineRow({ m, t, busy, isOpen, toggle, old, offer, setFailed, 
     {/* Shown with the row closed too: a pair that saved no access or folders must not go unseen. */}
     {setFailed && <p className="machine-setfail" role="alert"><span>{t('machinesAccess.setFailed', { alias: m.machine })}</span> <button type="button" className="machine-btn" disabled={busy} onClick={setFailed.retry}>{t('machinesAccess.retry')}</button></p>}
     {(isOpen || bare) && <div className="machine-detail" id={`machine-detail-${m.machine}`}>
-      <div className="machine-head">
-        {state === 'up' && <button className="machine-btn primary" aria-expanded={starting} disabled={busy} onClick={() => { setStarting(!starting); setFolder(bound[0] ?? ''); setFolderBad(false); }}>{t('machinesAccess.newHere')}</button>}
-        <button className="machine-btn" disabled={busy} aria-busy={busy || undefined} onClick={() => void acts.status(m.machine, false).then((r) => r && setTested(r.channel?.state === 'up'))}>{t('machines.test')}</button>
-        <button className="machine-btn" aria-expanded={more} onClick={() => setMore(!more)}>{t('machinesAccess.more')}<span aria-hidden="true">{more ? ' ▾' : ' ▸'}</span></button>
-        <button className="machine-btn danger" disabled={busy} aria-busy={busy || undefined} onClick={() => acts.remove(m.machine)}>{t('machines.remove')}</button></div>
-      {more && <div className="machine-head machine-more">
-        <button className="machine-btn" disabled={busy} aria-busy={busy || undefined} onClick={() => void acts.status(m.machine, true)}>{t(state === 'up' ? 'machines.reconnect' : 'machines.connect')}</button>
-        <button className="machine-btn" aria-expanded={shown} aria-controls={shown ? `diag-${m.machine}` : undefined} disabled={busy} aria-busy={busy || undefined} onClick={() => { setShown(!shown); if (!shown) void acts.status(m.machine, false); }}>{t('machines.v25.diagnostics')}{shown && <span aria-hidden="true"> ▾</span>}</button>
-        <button className="machine-btn" disabled={busy} aria-busy={busy || undefined} onClick={() => acts.terminal(m)}>{t('machines.terminal')}</button>
-        <button className="machine-btn" disabled={busy} aria-busy={busy || undefined} onClick={() => acts.edit(m.machine, false)}>{t('machinesAccess.editAddress')}</button></div>}
-      {starting && state === 'up' && <form className="machine-new" role="group" aria-label={t('machines.newSession')} onSubmit={(e) => { e.preventDefault(); startOn(); }}>
-        {bound.length > 0 && <select className="sinp" aria-label={t('machinesAccess.startFolder')} value={bound.includes(folder) ? folder : ''} onChange={(e) => (setFolder(e.target.value), setFolderBad(false))}>{bound.map((f) => <option key={f} value={f}>{f}</option>)}<option value="">{t('machinesAccess.typeFolder')}</option></select>}
-        {!bound.includes(folder) && <input {...PLAIN} className="sinp mono" aria-label={t('machines.newFolder', { alias: m.machine })} aria-invalid={folderBad} value={folder} autoFocus autoComplete="off" spellCheck={false} onChange={(e) => (setFolder(e.target.value), setFolderBad(false))} />}
-        <button type="submit" className="machine-btn">{t('machines.newGo')}</button>
-        {folderBad && <span role="alert">{t('machines.newFolderBad', { alias: m.machine })}</span>}
-      </form>}
+      {!bare && <>
+        <div className="machine-head">
+          {state === 'up' && <button type="button" className="machine-btn primary" aria-expanded={starting} disabled={busy} onClick={() => setStarting(!starting)}>{t('machinesAccess.newHere')}</button>}
+          <button type="button" className="machine-btn" disabled={busy} aria-busy={busy || undefined} onClick={() => void acts.status(m.machine, false).then((r) => r && setTested(r.channel?.state === 'up'))}>{t('machines.test')}</button>
+          <button type="button" className="machine-btn" aria-expanded={more} onClick={() => setMore(!more)}>{t('machinesAccess.more')}<span aria-hidden="true">{more ? ' ▾' : ' ▸'}</span></button>
+          <button type="button" className="machine-btn danger" disabled={busy} aria-busy={busy || undefined} onClick={() => acts.remove(m.machine)}>{t('machines.remove')}</button></div>
+        {more && <div className="machine-head machine-more">
+          <button type="button" className="machine-btn" disabled={busy} aria-busy={busy || undefined} onClick={() => void acts.status(m.machine, true)}>{t(state === 'up' ? 'machines.reconnect' : 'machines.connect')}</button>
+          <button type="button" className="machine-btn" aria-expanded={shown} aria-controls={shown ? `diag-${m.machine}` : undefined} disabled={busy} aria-busy={busy || undefined} onClick={() => { setShown(!shown); if (!shown) void acts.status(m.machine, false); }}>{t('machines.v25.diagnostics')}{shown && <span aria-hidden="true"> ▾</span>}</button>
+          <button type="button" className="machine-btn" disabled={busy} aria-busy={busy || undefined} onClick={() => acts.terminal(m)}>{t('machines.terminal')}</button>
+          <button type="button" className="machine-btn" disabled={busy} aria-busy={busy || undefined} onClick={() => acts.edit(m.machine, false)}>{t('machinesAccess.editAddress')}</button></div>}
+        {starting && state === 'up' && <NewSessionForm m={m} t={t} onStart={acts.start} />}
+      </>}
       <div className="machine-mute-row" data-machine-mute={m.machine}>
         <div className="machine-mute-copy">
           <span className="machine-mute-label">{t('machines.muteAlerts')}</span>
@@ -160,7 +170,7 @@ export function MachineRow({ m, t, busy, isOpen, toggle, old, offer, setFailed, 
         {m.fingerprint && <><dt>{t('machines.hostKey')}</dt><dd className="machine-mono">{m.fingerprint}</dd></>}
         <dt>{t('machines.nunchiro')}</dt><dd>{c?.remote_version && state !== 'up' ? t('machines.v25.lastSeen', { version: c.remote_version }) : c?.remote_version ? t('machines.version', { version: c.remote_version, protocol: c.remote_protocol ?? unknown, local: c.local_protocol ?? unknown }) : unknown}</dd>
       </dl>
-      {(state === 'version_mismatch' || (error && !shown)) && <div className="machine-problem" role="alert"><span>{state === 'version_mismatch' ? t('machines.mismatch', { alias: m.machine, protocol: c?.remote_protocol ?? unknown }) : <SshError t={t} text={error!} />}</span>
+      {(state === 'version_mismatch' || (error && !shown && !hideError)) && <div className="machine-problem" role="alert"><span>{state === 'version_mismatch' ? t('machines.mismatch', { alias: m.machine, protocol: c?.remote_protocol ?? unknown }) : <SshError t={t} text={error!} />}</span>
         {state !== 'version_mismatch' && !m.saved?.user && KEY_DENIED.test(error || '') && <>
           {m.user && <span>{` ${t('machines.loggedInAs', { user: m.user })}`}</span>}
           {offer && <button type="button" className="machine-btn" onClick={() => acts.offer(offer.name)}>{aliasText(t, offer)}</button>}
@@ -169,10 +179,11 @@ export function MachineRow({ m, t, busy, isOpen, toggle, old, offer, setFailed, 
       </div>}
       {(state === 'version_mismatch' || notFound(error)) && <FixCommand t={t} text={t(state === 'version_mismatch' ? 'machines.fixUpdate' : 'machines.fixInstall', { alias: m.machine })} />}
       {state !== 'version_mismatch' && KEY_DENIED.test(error || '') && <FixCommand t={t} text={t('machines.copyId')} command={`ssh-copy-id ${m.port && m.port !== 22 ? `-p ${m.port} ` : ''}${m.user ? `${m.user}@` : ''}${m.host || target(m)}`} />}
-      {tested !== null && <p role="status" className={`machine-probe ${tested ? 'ok' : 'bad'}`}><span aria-hidden="true">{tested ? '✓ ' : '⚠ '}</span>{t(tested ? 'machines.reachable' : 'machines.notReachable')}</p>}
-      {shown && <Diagnostics m={m} t={t} time={time} />}
+      {!bare && tested !== null && <p role="status" className={`machine-probe ${tested ? 'ok' : 'bad'}`}><span aria-hidden="true">{tested ? '✓ ' : '⚠ '}</span>{t(tested ? 'machines.reachable' : 'machines.notReachable')}</p>}
+      {!bare && shown && <Diagnostics m={m} t={t} time={time} />}
     </div>}
-  </article>;
+  </>;
+  return bare ? <div className="machine-conn-body">{body}</div> : <article data-machine={m.machine} aria-label={m.machine} onKeyDown={(e) => { if (e.key === 'Escape' && isOpen && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.querySelector<HTMLElement>('.machine-row')?.focus(); toggle(); } }}>{body}</article>;
 }
 /** The command to run on the remote yourself, with its own Copy. */
 export function FixCommand({ t, text, command = INSTALL }: { t: T; text: string; command?: string }) {

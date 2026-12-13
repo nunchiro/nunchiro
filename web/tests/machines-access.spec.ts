@@ -80,12 +80,12 @@ test('more_shows_connect_diagnostics_terminal_edit', async ({ app }) => {
     await openRow(app, alias);
     const more = c.getByRole('button', { name: 'More', exact: true });
     await expect(more).toHaveAttribute('aria-expanded', 'false');
-    for (const name of [connect, 'Diagnostics', 'Open terminal', 'Edit address']) await expect(c.getByRole('button', { name, exact: true })).toHaveCount(0);
-    for (const name of ['Test', 'Remove']) await expect(c.getByRole('button', { name, exact: true })).toBeVisible();
+    for (const name of [connect, 'Diagnostics', 'Open terminal', 'Edit address', 'Remove']) await expect(c.getByRole('button', { name, exact: true })).toHaveCount(0);
+    await expect(c.getByRole('button', { name: 'Test', exact: true })).toBeVisible();
     // New session here only while the machine is connected.
     await expect(c.getByRole('button', { name: 'New session here', exact: true })).toHaveCount(alias === 'macbook' ? 1 : 0);
     await more.click();
     await expect(more).toHaveAttribute('aria-expanded', 'true');
-    for (const name of [connect, 'Diagnostics', 'Open terminal', 'Edit address']) await expect(c.getByRole('button', { name, exact: true })).toBeVisible();
+    for (const name of [connect, 'Diagnostics', 'Open terminal', 'Edit address', 'Remove']) await expect(c.getByRole('button', { name, exact: true })).toBeVisible();
   }
 });

@@ -403,3 +403,100 @@ test('start_picker_lists_read_only_disabled_with_reason: shared rows, Home marke
   await expect(runOn.locator('option[value="vps"]')).toHaveJSProperty('disabled', true);
   await expect(runOn.locator('option[value="macbook"]')).toHaveJSProperty('disabled', false);
 });
+
+test('machine_detail_header_actions: header shows New session here, Test, and overflow menu without opening Connection', async ({ app, core }) => {
+  core.shell(core.project('demo'), 'alpha');
+  await app.setViewportSize({ width: 1440, height: 900 });
+  await fleet(app, [{ alias: 'macbook', access: 'auto', active: 3 }]);
+  await openMachines(app);
+  await openNode(app, 'macbook');
+  const panel = detail(app, 'macbook');
+  const header = panel.locator('.mach-dh');
+  await expect(panel.getByRole('button', { name: /^Connection/ })).toHaveAttribute('aria-expanded', 'false');
+  await expect(header.getByRole('button', { name: 'New session here', exact: true })).toBeVisible();
+  await expect(header.getByRole('button', { name: 'Test', exact: true })).toBeVisible();
+  const more = header.getByRole('button', { name: 'More', exact: true });
+  await expect(more).toBeVisible();
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+
+  // Overflow menu houses secondary connection actions and Remove, all native buttons.
+  await more.click();
+  await expect(more).toHaveAttribute('aria-expanded', 'true');
+  for (const name of ['Reconnect', 'Diagnostics', 'Open terminal', 'Edit address', 'Remove']) {
+    await expect(panel.getByRole('button', { name, exact: true })).toBeVisible();
+  }
+  await app.keyboard.press('Escape');
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+  await expect(more).toBeFocused();
+  await expect(panel).toBeVisible();
+
+  // Menu action closes the menu and restores focus to More.
+  await more.click();
+  await panel.getByRole('button', { name: 'Reconnect', exact: true }).click();
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+  await expect(more).toBeFocused();
+
+  // No horizontal overflow at desktop or narrow widths.
+  for (const width of [1440, 728]) {
+    await app.setViewportSize({ width, height: 900 });
+    const overflow = await panel.evaluate((el) => el.scrollWidth - el.clientWidth);
+    expect(overflow, `header overflow at ${width}px`).toBeLessThanOrEqual(1);
+  }
+
+  // This Mac shows New session here, but no Test or overflow menu.
+  await app.setViewportSize({ width: 1440, height: 900 });
+  await openNode(app, 'this-mac');
+  const localHeader = detail(app, 'this-mac').locator('.mach-dh');
+  await expect(localHeader.getByRole('button', { name: 'New session here', exact: true })).toBeVisible();
+  await expect(localHeader.getByRole('button', { name: 'Test', exact: true })).toHaveCount(0);
+  await expect(localHeader.getByRole('button', { name: 'More', exact: true })).toHaveCount(0);
+});
+
+test('role_note_input_and_list_meter_gap_and_light_empty_cells: role note fits placeholder, list meter has gap, empty decorative cells separate from hovered light card', async ({ app, core }) => {
+  core.shell(core.project('demo'), 'alpha');
+  await app.emulateMedia({ colorScheme: 'light' });
+  await app.setViewportSize({ width: 1440, height: 900 });
+  await fleet(app, [{ alias: 'macbook', access: 'auto', active: 3 }, { alias: 'studio', access: 'approval-required', active: 1, max: 4 }]);
+  await openMachines(app);
+
+  // 1. Empty decorative (aria-hidden) meter cells stay visually distinct from the hovered light card (RGB delta >= 20).
+  const node = page(app).locator('[data-machine-node="macbook"]');
+  await node.click();
+  await node.hover();
+  const contrast = await node.evaluate((el) => {
+    const parse = (c: string) => {
+      const m = c.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+      return m ? [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])] : [255, 255, 255, 1];
+    };
+    const over = (fg: number[], bg: number[]) => [
+      fg[0] * fg[3] + bg[0] * (1 - fg[3]),
+      fg[1] * fg[3] + bg[1] * (1 - fg[3]),
+      fg[2] * fg[3] + bg[2] * (1 - fg[3]),
+      1,
+    ];
+    const mapBg = parse(getComputedStyle(el.closest('.mach-map')!).backgroundColor);
+    const cardEffective = over(parse(getComputedStyle(el).backgroundColor), mapBg);
+    const cell = el.querySelector('.mach-cells i:not(.on)')!;
+    const cellRaw = getComputedStyle(cell).backgroundColor;
+    const cellEffective = over(parse(cellRaw), cardEffective);
+    return {
+      cardBg: getComputedStyle(el).backgroundColor,
+      cellBg: cellRaw,
+      delta: Math.hypot(cellEffective[0] - cardEffective[0], cellEffective[1] - cardEffective[1], cellEffective[2] - cardEffective[2]),
+    };
+  });
+  expect(contrast.cellBg).not.toBe(contrast.cardBg);
+  expect(contrast.delta, `light empty cell delta too low: ${JSON.stringify(contrast)}`).toBeGreaterThanOrEqual(20);
+
+  // 2. Role note input fits its full placeholder without clipping.
+  const roleInput = detail(app, 'macbook').getByRole('textbox', { name: 'Role note' });
+  const roleBox = (await roleInput.boundingBox())!;
+  expect(roleBox.width).toBeGreaterThanOrEqual(280);
+
+  // 3. List view has >= 6px gap between .mach-cells and .mach-num.
+  await page(app).getByRole('group', { name: 'View' }).getByRole('button', { name: 'List', exact: true }).click();
+  const row = page(app).locator('[data-machine-item="macbook"]');
+  const cellsBox = (await row.locator('.mach-cells').boundingBox())!;
+  const numBox = (await row.locator('.mach-num').boundingBox())!;
+  expect(numBox.x - (cellsBox.x + cellsBox.width)).toBeGreaterThanOrEqual(6);
+});

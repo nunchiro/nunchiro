@@ -131,6 +131,7 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
     when: (m, action) => policy('when', { target: metaTarget(m), action }),
     editLink: (m, link) => setLinking({ edit: { machine: m, link } }),
     openProjects: () => reveal?.('projects', '#h-projects'),
+    startLocal: () => { flushSync(() => closeSettings?.()); askNew(); },
   };
   const acts: RowActs = {
     status,
@@ -190,8 +191,8 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
         : <MachineList t={t} list={list} big={big} open={open} onOpen={toggleOpen} onPlace={(m, p: Placement) => void detailActs.set(m, { placement: p })} />}
     </>}
     {/* A pair whose access or folders were not saved opens Connection, where its Retry is: it must not go unseen. */}
-    {opened && <MachineDetail key={opened.id} t={t} m={opened} list={list} links={links} busy={busy} acts={detailActs} projects={projects} connectionOpen={!!(opened.alias && setFailed[opened.alias])}
-      connection={row && <MachineRow m={row} t={t} busy={busy} isOpen toggle={() => {}} bare old={row.channel?.state === 'up' && oldValues[row.machine] === row.channel?.since_ms} offer={offerFor(row)} setFailed={setFailed[row.machine] && { retry: () => void retrySet(row.machine, setFailed[row.machine]!) }} acts={acts} />} />}
+    {opened && <MachineDetail key={opened.id} t={t} m={opened} list={list} links={links} busy={busy} acts={detailActs} projects={projects} row={row} rowActs={acts} connectionOpen={!!(opened.alias && setFailed[opened.alias])}
+      renderConnection={(hideError) => row && <MachineRow m={row} t={t} busy={busy} isOpen toggle={() => {}} bare hideError={hideError} old={row.channel?.state === 'up' && oldValues[row.machine] === row.channel?.since_ms} offer={offerFor(row)} setFailed={setFailed[row.machine] && { retry: () => void retrySet(row.machine, setFailed[row.machine]!) }} acts={acts} />} />}
     {linking && <LinkModal core={core} t={t} list={list} aliases={aliases} projects={projects} allowFull={allowFull} edit={linking.edit}
       onClose={() => { setLinking(null); addButton.current?.focus(); }}
       onOther={() => { setLinking(null); setPrefill(''); setFocusUser(false); setAdding(true); }}

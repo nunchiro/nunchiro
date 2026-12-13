@@ -95,7 +95,7 @@ test('M-1 M-5: Project Runs on edits Place.default_machine and resets to the def
   // Forget macbook -> the project goes back to the default cleanly.
   await goPage(app, 'machines');
   await app.locator('[data-machine-node="macbook"]').click();
-  await app.locator('[data-machine-detail="macbook"]').getByRole('button', { name: /^Connection/ }).click();
+  await app.locator('[data-machine="macbook"]').getByRole('button', { name: 'More', exact: true }).click();
   await app.locator('[data-machine="macbook"]').getByRole('button', { name: 'Remove', exact: true }).click();
   await app.getByRole('group', { name: 'Remove macbook', exact: true }).getByRole('button', { name: 'Remove machine', exact: true }).click();
   await expect(app.locator('[data-machine-node="macbook"]')).toHaveCount(0);

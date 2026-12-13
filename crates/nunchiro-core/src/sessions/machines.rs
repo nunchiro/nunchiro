@@ -672,10 +672,15 @@ impl Sessions {
                     }),
                 })
             }
-            // Carbon M1 + Fable S2: Origin enforces its effective link ceiling and Allow Full access lock
-            // on relayed SetMode and raw Shift+Tab before forwarding over SSH.
+            // Origin enforces its effective link ceiling and Allow Full access lock
+            // on relayed SetMode (ACP + Claude) and raw Shift+Tab before forwarding over SSH.
             Request::SetMode { mode, .. } => {
-                if mode.trim() == super::model_mode::BYPASS && !allow_full {
+                let canon = crate::caps::canonical::from_native(AgentKind::Acp, mode)
+                    .or_else(|| crate::caps::canonical::from_native(AgentKind::Claude, mode));
+                if (canon == Some(crate::api::CanonicalMode::FullAccess)
+                    || mode.trim() == super::model_mode::BYPASS)
+                    && !allow_full
+                {
                     return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
                 }
                 if eff_access < crate::machines::MachineAccess::FullAccess {
@@ -683,7 +688,10 @@ impl Sessions {
                         eff_access,
                         PermissionChoice::FullAccess,
                     );
-                    crate::caps::check_claude_mode_switch(cap, mode)?;
+                    let check_mode = canon
+                        .and_then(|c| crate::caps::canonical::to_native(AgentKind::Acp, c))
+                        .unwrap_or(mode);
+                    crate::caps::check_acp_mode_option(cap, check_mode)?;
                 }
                 Ok(request.clone())
             }

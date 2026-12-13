@@ -8,7 +8,12 @@ pub(crate) mod antigravity_runtime;
 mod client;
 pub mod config;
 pub(crate) mod modes;
-use modes::{ModelOption, config_options, select_option};
+mod options;
+pub(crate) use modes::supports_skip_permissions_for_name;
+pub(crate) use options::reported;
+use options::{
+    EFFORTS_FILE, MODELS_FILE, ModelOption, config_options, remember_options, remembered,
+};
 mod outside;
 pub mod probe;
 pub(crate) use outside::runs_of;
@@ -125,67 +130,6 @@ fn display_names(entries: &[config::Entry]) -> BTreeMap<String, String> {
 pub struct AcpModel {
     pub value: String,
     pub label: String,
-}
-/// What is read of one agent's list: the same limit `config_options` keeps for a session's model, so a value is never cut.
-const MODELS_MAX: usize = 500;
-const MODEL_TEXT_MAX: usize = 100;
-/// Per agent, the list it last reported: Settings shows it with no agent running. Names of models only.
-const MODELS_FILE: &str = "acp-models.json";
-/// Ticket 994: the same for its thinking levels (`thought_level`), in a file of their own so the models' file keeps
-/// its form. shortcut: the levels of the model that ran last; keep them per model when an agent's models differ in them.
-const EFFORTS_FILE: &str = "acp-efforts.json";
-fn remembered(home: &Path, file: &str) -> BTreeMap<String, Vec<AcpModel>> {
-    crate::store::read_regular(&home.join(file))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
-}
-/// Ticket 994: the models and thinking levels `agent` last reported (a level slot is checked against them when a seat
-/// opens with no session to ask yet).
-pub(crate) fn reported(home: &Path, agent: &str) -> (Vec<AcpModel>, Vec<AcpModel>) {
-    let of = |file| remembered(home, file).remove(agent).unwrap_or_default();
-    (of(MODELS_FILE), of(EFFORTS_FILE))
-}
-/// Serialises `acp-models.json` and `acp-efforts.json` writers (sessions on the registry lock, sign-ins off it).
-static REMEMBER_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-/// An empty list forgets the agent: one that stopped reporting models has no 모델 section.
-fn remember(home: &Path, file: &str, agent: &str, models: &[AcpModel]) {
-    let Ok(_write) = REMEMBER_WRITE.lock() else {
-        return;
-    };
-    let mut all = remembered(home, file);
-    if all.get(agent).map_or(&[][..], Vec::as_slice) == models {
-        return;
-    }
-    if models.is_empty() {
-        all.remove(agent);
-    } else {
-        all.insert(agent.into(), models.to_vec());
-    }
-    let written = serde_json::to_vec(&all)
-        .map_err(|e| e.to_string())
-        .and_then(|bytes| {
-            crate::store::write_capped(&home.join(file), &bytes, crate::store::READ_MAX)
-        });
-    if let Err(error) = written {
-        eprintln!("acp models of {agent} not remembered: {error}");
-    }
-}
-
-/// Extracts and persists the `model` and `thought_level` options from an ACP `configOptions` array.
-fn remember_options(
-    home: &Path,
-    agent: &str,
-    options: &Value,
-) -> (Option<ModelOption>, Option<ModelOption>) {
-    let models = select_option(options, "model");
-    let efforts = select_option(options, "thought_level");
-    for (file, option) in [(MODELS_FILE, &models), (EFFORTS_FILE, &efforts)] {
-        let list = option.as_ref().map_or(&[][..], |o| &o.models[..]);
-        remember(home, file, agent, list);
-    }
-    (models, efforts)
 }
 
 /// One row of Settings > Agents' ACP table.
@@ -615,6 +559,12 @@ pub(crate) struct Acp {
     efforts: Option<ModelOption>,
     /// Live ACP session modes (`availableModes` / `configOptions` category `mode`) and switch state.
     modes: modes::ModeTracker,
+    /// Stored startup mode (`accept-edits` / `manual`) to apply via `session/set_mode` once ready & idle.
+    pending_startup_mode: Option<crate::api::CanonicalMode>,
+    /// True when `agents.toml` entry `args` hardcodes an explicit `--mode` or skip/bypass flag.
+    entry_has_fixed_mode: bool,
+    /// True when the spawned ACP subprocess actually received `--dangerously-skip-permissions`.
+    spawned_with_skip: bool,
     /// The `session/set_config_option` in flight: whether it sets the thinking level (else the model), and the value.
     setting: Option<(bool, String)>,
     /// Ticket 994: the model and thinking level still to set (a seat's level slot, or a pick of both): one request at
@@ -679,12 +629,15 @@ impl Acp {
         let in_use = antigravity_runtime::in_use(Path::new(&entry.command));
         antigravity_runtime::verify_command(home, &entry.command)?;
         let mut args = entry.args.clone();
+        let entry_has_fixed_mode = crate::agent_permission::has_explicit_acp_mode(&entry.args);
         let resolved = found(&entry.command);
         let path = resolved.as_deref();
         let supports_skip = antigravity::supports_skip_permissions(home, entry, path);
         let extra = antigravity::filter_permission_args(home, entry, path, extra_permission_args);
         let daily = daily_sandbox.is_some();
         crate::agent_permission::apply_acp_spawn_args(home, &mut args, &extra, read_only, daily)?;
+        let spawned_with_skip =
+            crate::agent_permission::names(&args, crate::agent_permission::START_IN_SKIP);
         let mut env = client::allowed_env(&entry.env);
         if let Some(path) = &resolved {
             env.extend(antigravity::session_env(home, entry, path));
@@ -721,6 +674,9 @@ impl Acp {
             models: None,
             efforts: None,
             modes: modes::ModeTracker::new(supports_skip),
+            pending_startup_mode: None,
+            entry_has_fixed_mode,
+            spawned_with_skip,
             setting: None,
             want: None,
             session: None,
@@ -744,6 +700,12 @@ impl Acp {
     pub fn effective_ran_mode(&self, stored: Option<&str>) -> Option<String> {
         crate::agent_permission::acp_capped_ran_mode(&self.spawned_args, stored)
     }
+    pub fn entry_has_fixed_mode(&self) -> bool {
+        self.entry_has_fixed_mode
+    }
+    pub fn spawned_with_skip(&self) -> bool {
+        self.spawned_with_skip
+    }
     /// The handshake finished (a session exists): what ends the agent after this is not "no ACP answer".
     pub fn handshaken(&self) -> bool {
         self.session.is_some()
@@ -754,10 +716,14 @@ impl Acp {
     pub fn terminal_pids(&self) -> Vec<u32> {
         self.client.terminal_pids()
     }
-    /// A prompt can go now: the handshake finished, no turn is in flight, and a seat's model is set (ticket 994: its
-    /// first prompt must not run on the agent's default).
+    /// A prompt can go now: the handshake finished, no turn is in flight, no mode switch is in flight,
+    /// and a seat's model is set (ticket 994: its first prompt must not run on the agent's default).
     pub fn ready(&self) -> bool {
-        self.session.is_some() && !self.prompting && self.want.is_none()
+        self.session.is_some()
+            && !self.prompting
+            && self.want.is_none()
+            && !self.modes.in_flight()
+            && self.pending_startup_mode.is_none()
     }
     /// V2-CF4: the children this agent announced (`subagent_update`), read-only.
     pub fn kids(&self) -> &crate::chat::kids::Kids {
@@ -828,7 +794,10 @@ impl Acp {
         meta: &mut Session,
         queue: &mut Queue,
         auto_allow: bool,
+        ceiling: crate::api::PermissionChoice,
+        allow_full: bool,
     ) -> Result<Result<bool, String>, String> {
+        self.expire_mode_timeout();
         let id = meta.id.clone();
         let runs = runs_of(meta);
         // Read before the events, so what the agent sent before it exited is still applied. Once it exited the whole
@@ -861,10 +830,12 @@ impl Acp {
                     // No config options at all is an agent reporting none.
                     let none = Value::Array(vec![]);
                     let cfg = if config.is_null() { &none } else { &config };
-                    self.config(meta, cfg);
-                    self.modes.apply_ready(&modes, cfg);
+                    self.modes.apply_ready(&modes, cfg, ceiling, allow_full);
+                    self.config(meta, cfg, ceiling, allow_full);
                     self.flush(); // what `session/load` replayed
+                    self.queue_startup_mode(meta);
                     self.apply_want(meta);
+                    self.apply_startup_mode_if_idle(meta, ceiling);
                 }
                 Event::Failed(reason) => {
                     self.client.stop();
@@ -877,28 +848,15 @@ impl Acp {
                 } => self.handle_ask(&id, &runs, queue, rpc, method, params, auto_allow),
                 Event::Update(update) => {
                     queue.activity(&id, queue::now_ms())?;
-                    self.update(meta, &update);
+                    self.update(meta, &update, ceiling, allow_full);
                 }
                 Event::ConfigSet(answer) => {
-                    let set = self.setting.take();
-                    let effort = set.as_ref().is_some_and(|(effort, _)| *effort);
-                    match answer {
-                        Ok(config) if config.is_array() => self.config(meta, &config),
-                        Ok(_) => match set {
-                            Some((true, value)) => meta.effort = Some(value),
-                            Some((false, value)) => meta.model = Some(value),
-                            None => {}
-                        },
-                        Err(error) => {
-                            let what = if effort { "Thinking level" } else { "Model" };
-                            self.flush();
-                            self.push(json!({"kind":"message","role":"assistant",
-                                "text":format!("{what} change failed: {error}")}));
-                        }
-                    }
+                    self.handle_config_set(meta, answer, ceiling, allow_full);
+                }
+                Event::ModeSet(answer) => {
+                    self.handle_mode_set(meta, answer, ceiling, allow_full);
                     self.apply_want(meta);
                 }
-                Event::ModeSet(answer) => self.handle_mode_set(meta, answer),
                 Event::TurnEnd(end) => {
                     self.flush();
                     self.prompting = false;
@@ -930,6 +888,32 @@ impl Acp {
         // Its stdout can outlive it in a child it left; the session ends with the agent (`stop` ends the group).
         let over = self.exited.is_some_and(|since| drain_over(since, quiet));
         Ok(Ok(!over))
+    }
+    fn handle_config_set(
+        &mut self,
+        meta: &mut Session,
+        answer: Result<Value, String>,
+        ceiling: crate::api::PermissionChoice,
+        allow_full: bool,
+    ) {
+        let set = self.setting.take();
+        let effort = set.as_ref().is_some_and(|(effort, _)| *effort);
+        match answer {
+            Ok(config) if config.is_array() => self.config(meta, &config, ceiling, allow_full),
+            Ok(_) => match set {
+                Some((true, value)) => meta.effort = Some(value),
+                Some((false, value)) => meta.model = Some(value),
+                None => {}
+            },
+            Err(error) => {
+                let what = if effort { "Thinking level" } else { "Model" };
+                self.flush();
+                self.push(json!({"kind":"message","role":"assistant",
+                    "text":format!("{what} change failed: {error}")}));
+            }
+        }
+        self.apply_want(meta);
+        self.apply_startup_mode_if_idle(meta, ceiling);
     }
     #[allow(clippy::too_many_arguments)]
     fn handle_ask(
@@ -1047,7 +1031,13 @@ impl Acp {
             self.push(data);
         }
     }
-    fn update(&mut self, meta: &mut Session, u: &Value) {
+    fn update(
+        &mut self,
+        meta: &mut Session,
+        u: &Value,
+        ceiling: crate::api::PermissionChoice,
+        allow_full: bool,
+    ) {
         let text = u["content"]["text"].as_str().unwrap_or_default();
         let chunk = match u["sessionUpdate"].as_str().unwrap_or_default() {
             "user_message_chunk" => Some("user"),
@@ -1108,10 +1098,10 @@ impl Acp {
             }
             // A cut update holds cut values: the last whole list stands.
             "config_option_update" if u["truncated"] != true => {
-                self.config(meta, &u["configOptions"]);
+                self.config(meta, &u["configOptions"], ceiling, allow_full);
             }
             _ => {
-                self.modes.apply_update(u);
+                self.modes.apply_update(u, ceiling, allow_full);
             }
         }
     }
@@ -1139,11 +1129,17 @@ impl Acp {
     }
 
     /// The session's model and effort, and the model list when `options` holds the agent's config options.
-    fn config(&mut self, meta: &mut Session, options: &Value) {
+    fn config(
+        &mut self,
+        meta: &mut Session,
+        options: &Value,
+        ceiling: crate::api::PermissionChoice,
+        allow_full: bool,
+    ) {
         config_options(meta, options);
         if options.is_array() {
             (self.models, self.efforts) = remember_options(&self.home, &self.agent, options);
-            self.modes.apply_config(options);
+            self.modes.apply_config(options, ceiling, allow_full);
         }
     }
 
@@ -1174,6 +1170,7 @@ impl Acp {
         model: Option<String>,
         effort: Option<String>,
     ) -> Result<(), String> {
+        self.expire_mode_timeout();
         self.session.as_ref().ok_or("agent is starting")?;
         if self.prompting
             || !self.asks.is_empty()
@@ -1202,6 +1199,9 @@ impl Acp {
     /// answer to the one before. A part the agent does not list, or cannot take now, is said in the chat and left as
     /// the agent has it.
     fn apply_want(&mut self, meta: &Session) {
+        if self.modes.in_flight() {
+            return;
+        }
         let Some(session) = self.session.clone() else {
             return;
         };
@@ -1239,8 +1239,9 @@ impl Acp {
 
     /// Sends the user's prompt as one turn.
     pub fn prompt(&mut self, meta: &Session, queue: &mut Queue, text: &str) -> Result<(), String> {
+        self.expire_mode_timeout();
         let session = self.session.clone().ok_or("agent is starting")?;
-        if self.prompting {
+        if self.prompting || self.modes.in_flight() {
             return Err("agent is busy".into());
         }
         self.flush();
@@ -1796,11 +1797,11 @@ mod tests {
     }
 
     fn model_option(options: &Value) -> Option<ModelOption> {
-        select_option(options, "model")
+        options::select_option(options, "model")
     }
     #[test]
     fn model_option_reads_groups_and_never_cuts_a_value() {
-        let long = "x".repeat(MODEL_TEXT_MAX + 1);
+        let long = "x".repeat(options::MODEL_TEXT_MAX + 1);
         let options = json!([
             {"id":"mode","category":"mode","type":"select","options":[{"value":"plan","name":"Plan"}]},
             {"id":"m","category":"model","type":"select","options":[

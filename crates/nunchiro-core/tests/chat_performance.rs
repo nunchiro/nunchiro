@@ -49,6 +49,7 @@ fn chat_release_100mb_poll_and_memory_budget() {
     let session = Session {
         side_chat: false,
         remote_worker: false,
+        machine_access: None,
         start_receipt: None,
         stopped_sends: Vec::new(),
         codex_home: None,
@@ -122,7 +123,6 @@ fn chat_release_100mb_poll_and_memory_budget() {
         folder_gone: false,
         ended_ask: None,
         modes: None,
-        machine_access: None,
     };
     // Public service seam used by both transports; synthetic source bypasses only discovery.
     let mut cache = Cache::new(&home);

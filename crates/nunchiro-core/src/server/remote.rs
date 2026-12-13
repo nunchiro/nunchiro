@@ -242,3 +242,16 @@ pub(crate) fn run_owner_chat_read(
         }
     }
 }
+
+/// Dispatches an owner socket request, flagging verified SSH relays lazily for `Request::SetMode`.
+pub(super) fn heard(
+    sessions: &mut Sessions,
+    home: &Path,
+    owner: bool,
+    peer: &std::io::Result<crate::peer::Peer>,
+    request: Request,
+) -> Response {
+    crate::sessions::model_mode::handle_heard_with_relay(sessions, request, || {
+        owner && peer.as_ref().is_ok_and(|p| crate::peer::is_relay(p, home))
+    })
+}

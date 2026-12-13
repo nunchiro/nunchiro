@@ -150,6 +150,10 @@ pub struct Session {
     pub start_receipt: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub remote_worker: bool,
+    /// Inbound `MachineAccess` ceiling captured when this session was started via `MachineStart`.
+    /// Omitted when absent so local sessions and older `sessions.json` records stay compatible.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine_access: Option<crate::machines::MachineAccess>,
     /// The core started this session on its own (`NO_MCP_ARG`, or a side chat outside Home), so it has no MCP server of
     /// the owner's and, for Codex, the Ask mode; a resume, a restart and a turnover start it the same way. Set by the
     /// core at spawn, never taken from a request.
@@ -291,10 +295,6 @@ pub struct Session {
     /// W35 picker: a Claude session's fast mode and ultracode as far as Nunchiro knows them (`sessions/claude_modes.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub modes: Option<Modes>,
-    /// Carbon M1 / Fable S2: persisted remote `MachineStart` access ceiling on Destination so `set_mode` and
-    /// `claude_mode_capped` stay bounded even when Destination's own `allow_full_access` is ON or after a core restart.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub machine_access: Option<crate::machines::MachineAccess>,
 }
 
 impl Session {

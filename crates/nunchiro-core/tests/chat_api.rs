@@ -25,6 +25,7 @@ mod no_transcript {
         Session {
             side_chat: false,
             remote_worker: false,
+            machine_access: None,
             start_receipt: None,
             stopped_sends: Vec::new(),
             codex_home: None,
@@ -98,7 +99,6 @@ mod no_transcript {
             folder_gone: false,
             ended_ask: None,
             modes: None,
-            machine_access: None,
         }
     }
     fn home(tag: &str) -> PathBuf {

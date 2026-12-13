@@ -836,48 +836,369 @@ fn tokenize_rust(code: &str) -> Vec<Tok> {
 }
 
 fn parse_manifest_sections(manifest: &str) -> (Vec<(String, String)>, Vec<String>, Vec<String>) {
-    let mut section = String::new();
+    let mut section: Vec<String> = Vec::new();
     let mut deps = Vec::new();
     let mut dev_deps = Vec::new();
     let mut build_deps = Vec::new();
     for line in manifest.lines() {
-        let trimmed = line.split('#').next().unwrap_or("").trim();
+        let trimmed = strip_toml_comment(line).trim();
         if trimmed.is_empty() {
             continue;
         }
-        if trimmed.starts_with('[') && trimmed.ends_with(']') {
-            section = trimmed.to_string();
-            if let Some(sub) = section
-                .strip_prefix("[dependencies.")
-                .and_then(|s| s.strip_suffix(']'))
-            {
-                deps.push((sub.to_string(), String::new()));
-            } else if let Some(sub) = section
-                .strip_prefix("[dev-dependencies.")
-                .and_then(|s| s.strip_suffix(']'))
-            {
-                dev_deps.push(sub.to_string());
-            } else if let Some(sub) = section
-                .strip_prefix("[build-dependencies.")
-                .and_then(|s| s.strip_suffix(']'))
-            {
-                build_deps.push(sub.to_string());
+        if let Some(inner) = trimmed
+            .strip_prefix("[[")
+            .and_then(|s| s.strip_suffix("]]"))
+            .or_else(|| trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')))
+        {
+            section = split_toml_key_path(inner);
+            match section.first().map(String::as_str) {
+                Some("dependencies") if section.len() >= 2 => {
+                    deps.push((section[1].clone(), String::new()));
+                }
+                Some("dev-dependencies") if section.len() >= 2 => {
+                    dev_deps.push(section[1].clone());
+                }
+                Some("build-dependencies") if section.len() >= 2 => {
+                    build_deps.push(section[1].clone());
+                }
+                _ => {}
             }
             continue;
         }
         if let Some((key, val)) = trimmed.split_once('=') {
-            let base_key = key.trim().split('.').next().unwrap_or("").to_string();
+            let base_key = split_toml_key_path(key)
+                .into_iter()
+                .next()
+                .unwrap_or_default();
             let v = val.trim().to_string();
-            if section == "[dependencies]" {
-                deps.push((base_key, v));
-            } else if section == "[dev-dependencies]" {
-                dev_deps.push(base_key);
-            } else if section == "[build-dependencies]" {
-                build_deps.push(base_key);
+            match section.as_slice() {
+                [s] if s == "dependencies" => deps.push((base_key, v)),
+                [s] if s == "dev-dependencies" => dev_deps.push(base_key),
+                [s] if s == "build-dependencies" => build_deps.push(base_key),
+                _ => {}
             }
         }
     }
     (deps, dev_deps, build_deps)
+}
+
+fn strip_toml_comment(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_double {
+            if b == b'\\' {
+                i += 2;
+                continue;
+            }
+            if b == b'"' {
+                in_double = false;
+            }
+        } else if in_single {
+            if b == b'\'' {
+                in_single = false;
+            }
+        } else {
+            match b {
+                b'"' => in_double = true,
+                b'\'' => in_single = true,
+                b'#' => return &line[..i],
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    line
+}
+
+fn split_toml_key_path(raw: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut cur = String::new();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    for ch in raw.chars() {
+        if in_double {
+            if escaped {
+                cur.push(ch);
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_double = false;
+            } else {
+                cur.push(ch);
+            }
+        } else if in_single {
+            if ch == '\'' {
+                in_single = false;
+            } else {
+                cur.push(ch);
+            }
+        } else {
+            match ch {
+                '"' => in_double = true,
+                '\'' => in_single = true,
+                '.' => {
+                    parts.push(cur.trim().to_string());
+                    cur.clear();
+                }
+                _ => cur.push(ch),
+            }
+        }
+    }
+    if !cur.trim().is_empty() || !parts.is_empty() {
+        parts.push(cur.trim().to_string());
+    }
+    parts
+}
+
+fn inline_table_has_key(rhs: &str, needle: &str) -> bool {
+    let trimmed = rhs.trim();
+    let Some(inner) = trimmed.strip_prefix('{').and_then(|s| s.strip_suffix('}')) else {
+        return false;
+    };
+    inner.split(',').any(|entry| {
+        entry.split_once('=').is_some_and(|(k, _)| {
+            split_toml_key_path(k).first().map(String::as_str) == Some(needle)
+        })
+    })
+}
+
+fn check_manifest_no_custom_build_or_lib_path(
+    manifest: &str,
+    crate_name: &str,
+) -> Result<(), String> {
+    let mut section: Vec<String> = Vec::new();
+    for line in manifest.lines() {
+        let trimmed = strip_toml_comment(line).trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(inner) = trimmed
+            .strip_prefix("[[")
+            .and_then(|s| s.strip_suffix("]]"))
+            .or_else(|| trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')))
+        {
+            section = split_toml_key_path(inner);
+            if section.first().map(String::as_str) == Some("package")
+                && section.get(1).map(String::as_str) == Some("build")
+            {
+                return Err(format!(
+                    "{crate_name} Cargo.toml must not define `[package.build]`"
+                ));
+            }
+            if section.first().map(String::as_str) == Some("lib")
+                && section.get(1).map(String::as_str) == Some("path")
+            {
+                return Err(format!(
+                    "{crate_name} Cargo.toml must not define `[lib.path]`"
+                ));
+            }
+            continue;
+        }
+        if let Some((lhs, rhs)) = trimmed.split_once('=') {
+            let mut full = section.clone();
+            full.extend(split_toml_key_path(lhs));
+            if full.first().map(String::as_str) == Some("package")
+                && full.get(1).map(String::as_str) == Some("build")
+            {
+                return Err(format!(
+                    "{crate_name} Cargo.toml must not set `build` under `[package]`"
+                ));
+            }
+            if full.first().map(String::as_str) == Some("lib")
+                && full.get(1).map(String::as_str) == Some("path")
+            {
+                return Err(format!(
+                    "{crate_name} Cargo.toml must not set `path` under `[lib]`"
+                ));
+            }
+            if full.as_slice() == ["package"] && inline_table_has_key(rhs, "build") {
+                return Err(format!(
+                    "{crate_name} Cargo.toml must not set inline `package.build`"
+                ));
+            }
+            if full.as_slice() == ["lib"] && inline_table_has_key(rhs, "path") {
+                return Err(format!(
+                    "{crate_name} Cargo.toml must not set inline `lib.path`"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn has_inner_no_std_attr(toks: &[Tok]) -> bool {
+    let mut brace_depth = 0usize;
+    for (i, tok) in toks.iter().enumerate() {
+        match tok {
+            Tok::Punct('{') => brace_depth += 1,
+            Tok::Punct('}') => brace_depth = brace_depth.saturating_sub(1),
+            Tok::Punct('#')
+                if brace_depth == 0
+                    && toks.get(i..i + 5)
+                        == Some(&[
+                            Tok::Punct('#'),
+                            Tok::Punct('!'),
+                            Tok::Punct('['),
+                            Tok::Ident("no_std".into()),
+                            Tok::Punct(']'),
+                        ]) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+fn audit_source_file_purity(
+    text: &str,
+    is_lib_rs: bool,
+    label: &str,
+    forbid_token_ranges: &[(usize, usize)],
+) -> Result<(), String> {
+    let code = strip_comments_and_strings(text);
+    let toks = tokenize_rust(&code);
+
+    // 1. Forbid `#[allow(`, `#![allow(`, `#[path`, `#![path`, and nested `allow(` / `path =`
+    //    inside any attribute (e.g. `#[cfg_attr(..., path = "...")]`).
+    for w in 0..toks.len() {
+        if toks[w] != Tok::Punct('#') {
+            continue;
+        }
+        let next = if toks.get(w + 1) == Some(&Tok::Punct('!')) {
+            w + 2
+        } else {
+            w + 1
+        };
+        if toks.get(next) != Some(&Tok::Punct('[')) {
+            continue;
+        }
+        if toks.get(next + 1) == Some(&Tok::Ident("path".into())) {
+            return Err(format!("forbidden #[path] / #![path] attribute in {label}"));
+        }
+        let mut k = next + 1;
+        let mut depth = 1usize;
+        while k < toks.len() && depth > 0 {
+            match &toks[k] {
+                Tok::Punct('[') => depth += 1,
+                Tok::Punct(']') => depth -= 1,
+                Tok::Ident(id) if id == "allow" && toks.get(k + 1) == Some(&Tok::Punct('(')) => {
+                    return Err(format!(
+                        "forbidden #[allow(...)] / #![allow(...)] attribute in {label}"
+                    ));
+                }
+                Tok::Ident(id) if id == "path" && toks.get(k + 1) == Some(&Tok::Punct('=')) => {
+                    return Err(format!("forbidden `path = ...` attribute in {label}"));
+                }
+                _ => {}
+            }
+            k += 1;
+        }
+    }
+
+    // 2. Compiler-enforced `#![no_std]`: forbid ANY `std` identifier token anywhere in `src/`,
+    //    and forbid ANY `extern` keyword except the single exact line `extern crate alloc;` in `lib.rs`.
+    let mut extern_alloc_count = 0usize;
+    for (pos, tok) in toks.iter().enumerate() {
+        if tok == &Tok::Ident("std".into()) {
+            return Err(format!(
+                "forbidden `std` identifier in {label} (nunchiro-safety is #![no_std])"
+            ));
+        }
+        if tok == &Tok::Ident("extern".into()) {
+            let is_exact_alloc = is_lib_rs
+                && toks.get(pos + 1) == Some(&Tok::Ident("crate".into()))
+                && toks.get(pos + 2) == Some(&Tok::Ident("alloc".into()))
+                && toks.get(pos + 3) == Some(&Tok::Punct(';'));
+            if !is_exact_alloc {
+                return Err(format!(
+                    "forbidden `extern` keyword in {label} (only `extern crate alloc;` in lib.rs is allowed)"
+                ));
+            }
+            extern_alloc_count += 1;
+            if extern_alloc_count > 1 {
+                return Err(format!(
+                    "duplicate `extern crate alloc;` in {label} (must appear exactly once)"
+                ));
+            }
+        }
+    }
+    if is_lib_rs {
+        if !has_inner_no_std_attr(&toks) {
+            return Err(format!("{label} must declare unconditional `#![no_std]`"));
+        }
+        let extern_lines: Vec<&str> = code
+            .lines()
+            .map(str::trim)
+            .filter(|line| {
+                tokenize_rust(line)
+                    .iter()
+                    .any(|t| t == &Tok::Ident("extern".into()))
+            })
+            .collect();
+        if extern_lines != vec!["extern crate alloc;"] {
+            return Err(format!(
+                "{label} must contain the single exact line `extern crate alloc;`; found: {extern_lines:?}"
+            ));
+        }
+    }
+
+    // 3. Token-scan for forbidden methods, macros, unsafe, and lint escape hatches.
+    let in_lib_forbid = |pos: usize| {
+        is_lib_rs
+            && forbid_token_ranges
+                .iter()
+                .any(|&(a, b)| pos >= a && pos <= b)
+    };
+    for (pos, tok) in toks.iter().enumerate() {
+        if let Tok::Ident(id) = tok {
+            for banned in [
+                "read_link",
+                "is_symlink",
+                "try_exists",
+                "include_str",
+                "include_bytes",
+                "include",
+                "option_env",
+                "unsafe",
+            ] {
+                if id == banned {
+                    return Err(format!("forbidden impure token `{banned}` in {label}"));
+                }
+            }
+            if !in_lib_forbid(pos) {
+                for banned_lint in [
+                    "unsafe_code",
+                    "disallowed_methods",
+                    "disallowed_types",
+                    "disallowed_macros",
+                ] {
+                    if id == banned_lint {
+                        return Err(format!(
+                            "unexpected lint token `{banned_lint}` outside #![forbid(...)] in {label}"
+                        ));
+                    }
+                }
+            }
+            if toks.get(pos + 1) == Some(&Tok::Punct('!')) {
+                for banned_macro in ["env", "println", "eprintln", "print", "eprint", "dbg"] {
+                    if id == banned_macro {
+                        return Err(format!(
+                            "forbidden impure macro `{banned_macro}!` in {label}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 #[test]
@@ -903,6 +1224,8 @@ fn dependency_closure_allows_only_vocab() {
 
     let manifest = std::fs::read_to_string(crate_root().join("Cargo.toml"))
         .expect("read nunchiro-safety Cargo.toml");
+    check_manifest_no_custom_build_or_lib_path(&manifest, "nunchiro-safety")
+        .expect("nunchiro-safety Cargo.toml manifest purity");
     let (deps, dev_deps, build_deps) = parse_manifest_sections(&manifest);
     let dep_names: Vec<&str> = deps.iter().map(|(k, _)| k.as_str()).collect();
     assert_eq!(
@@ -928,6 +1251,8 @@ fn dependency_closure_allows_only_vocab() {
     let vocab_manifest =
         std::fs::read_to_string(workspace_root().join("crates/nunchiro-vocab/Cargo.toml"))
             .expect("read nunchiro-vocab Cargo.toml");
+    check_manifest_no_custom_build_or_lib_path(&vocab_manifest, "nunchiro-vocab")
+        .expect("nunchiro-vocab Cargo.toml manifest purity");
     let (vocab_deps, _vocab_dev, vocab_build) = parse_manifest_sections(&vocab_manifest);
     assert!(
         vocab_build.is_empty(),
@@ -1087,6 +1412,10 @@ fn purity_proof_bans_unsafe_and_io() {
     let lib_rs = std::fs::read_to_string(root.join("src/lib.rs")).expect("read src/lib.rs");
     let lib_code = strip_comments_and_strings(&lib_rs);
     let lib_toks = tokenize_rust(&lib_code);
+    assert!(
+        has_inner_no_std_attr(&lib_toks),
+        "nunchiro-safety/src/lib.rs must declare unconditional `#![no_std]`"
+    );
 
     // Locate `#![forbid(...)]` in stripped lib.rs tokens and collect all forbidden lints.
     let mut forbid_lints: Vec<String> = Vec::new();
@@ -1148,7 +1477,11 @@ fn purity_proof_bans_unsafe_and_io() {
         "std::fs::hard_link",
         "std::fs::set_permissions",
         "std::os::unix::fs::symlink",
+        "std::os::unix::fs::chown",
         "std::os::unix::net::UnixDatagram",
+        "std::collections::HashMap",
+        "std::thread::sleep",
+        "std::thread::available_parallelism",
         "std::process::Command",
         "std::process::exit",
         "std::process::abort",
@@ -1193,9 +1526,6 @@ fn purity_proof_bans_unsafe_and_io() {
         );
     }
 
-    // Strict allowlist of the ONLY std modules `crates/nunchiro-safety/src/` may reference.
-    const ALLOWED_STD_MODULES: &[&str] = &["fmt", "mem", "ops"];
-
     let mut stack = vec![root.join("src")];
     let mut checked = 0usize;
     while let Some(dir) = stack.pop() {
@@ -1211,130 +1541,105 @@ fn purity_proof_bans_unsafe_and_io() {
             checked += 1;
             let is_lib_rs = path == root.join("src/lib.rs");
             let text = std::fs::read_to_string(&path).expect("read rs source");
-            let code = strip_comments_and_strings(&text);
-            let toks = tokenize_rust(&code);
-
-            // 1. Forbid ANY `#[allow(` or `#![allow(` attribute anywhere in `src/`.
-            for w in 0..toks.len() {
-                if toks[w] == Tok::Punct('#') {
-                    let next = if toks.get(w + 1) == Some(&Tok::Punct('!')) {
-                        w + 2
-                    } else {
-                        w + 1
-                    };
-                    assert!(
-                        !(toks.get(next) == Some(&Tok::Punct('['))
-                            && toks.get(next + 1) == Some(&Tok::Ident("allow".into()))
-                            && toks.get(next + 2) == Some(&Tok::Punct('('))),
-                        "forbidden #[allow(...)] / #![allow(...)] attribute in {}",
-                        path.display()
-                    );
-                }
-            }
-
-            // 2. Strict `std::` module allowlist (handles `std::x`, `::std::x`, and `use std::{a, b::c}`).
-            for t in 0..toks.len() {
-                if toks[t] == Tok::Ident("std".into()) && toks.get(t + 1) == Some(&Tok::ColonColon)
-                {
-                    match toks.get(t + 2) {
-                        Some(Tok::Ident(mod_name)) => {
-                            assert!(
-                                ALLOWED_STD_MODULES.contains(&mod_name.as_str()),
-                                "disallowed `std::{mod_name}` in {} (allowed: {ALLOWED_STD_MODULES:?})",
-                                path.display()
-                            );
-                        }
-                        Some(Tok::Punct('{')) => {
-                            let mut k = t + 3;
-                            let mut depth = 1usize;
-                            let mut expect_head = true;
-                            while k < toks.len() && depth > 0 {
-                                match &toks[k] {
-                                    Tok::Punct('{') => depth += 1,
-                                    Tok::Punct('}') => depth -= 1,
-                                    Tok::Punct(',') if depth == 1 => expect_head = true,
-                                    Tok::Ident(mod_name) if depth == 1 && expect_head => {
-                                        assert!(
-                                            ALLOWED_STD_MODULES.contains(&mod_name.as_str()),
-                                            "disallowed `std::{{{mod_name}}}` in {} (allowed: {ALLOWED_STD_MODULES:?})",
-                                            path.display()
-                                        );
-                                        expect_head = false;
-                                    }
-                                    other if depth == 1 && expect_head => {
-                                        panic!(
-                                            "disallowed std group import token {other:?} in {}",
-                                            path.display()
-                                        );
-                                    }
-                                    _ => {}
-                                }
-                                k += 1;
-                            }
-                        }
-                        other => panic!(
-                            "unexpected token after `std::`: {other:?} in {}",
-                            path.display()
-                        ),
-                    }
-                }
-            }
-
-            // 3. Token-scan for forbidden methods, macros, unsafe, and lint escape hatches.
-            let in_lib_forbid = |pos: usize| {
-                is_lib_rs
-                    && forbid_token_ranges
-                        .iter()
-                        .any(|&(a, b)| pos >= a && pos <= b)
-            };
-            for (pos, tok) in toks.iter().enumerate() {
-                if let Tok::Ident(id) = tok {
-                    for banned in [
-                        "read_link",
-                        "is_symlink",
-                        "try_exists",
-                        "include_str",
-                        "include_bytes",
-                        "include",
-                        "option_env",
-                        "unsafe",
-                    ] {
-                        assert!(
-                            id != banned,
-                            "forbidden impure token `{banned}` in {}",
-                            path.display()
-                        );
-                    }
-                    if !in_lib_forbid(pos) {
-                        for banned_lint in [
-                            "unsafe_code",
-                            "disallowed_methods",
-                            "disallowed_types",
-                            "disallowed_macros",
-                        ] {
-                            assert!(
-                                id != banned_lint,
-                                "unexpected lint token `{banned_lint}` outside #![forbid(...)] in {}",
-                                path.display()
-                            );
-                        }
-                    }
-                    if toks.get(pos + 1) == Some(&Tok::Punct('!')) {
-                        for banned_macro in ["env", "println", "eprintln", "print", "eprint", "dbg"]
-                        {
-                            assert!(
-                                id != banned_macro,
-                                "forbidden impure macro `{banned_macro}!` in {}",
-                                path.display()
-                            );
-                        }
-                    }
-                }
-            }
+            let label = path.display().to_string();
+            audit_source_file_purity(&text, is_lib_rs, &label, &forbid_token_ranges)
+                .unwrap_or_else(|e| panic!("{e}"));
         }
     }
     assert!(
         checked >= 5,
         "expected to audit at least 5 source files in nunchiro-safety/src/, audited {checked}"
     );
+}
+
+#[test]
+fn purity_audit_rejects_std_alias_and_extern_crate_std() {
+    let std_alias_probe = r#"
+        pub fn probe() {
+            use std as s;
+            let _ = s::os::unix::fs::chown("/tmp/probe", None, None);
+            s::thread::sleep(core::time::Duration::from_millis(0));
+        }
+    "#;
+    assert!(
+        audit_source_file_purity(std_alias_probe, false, "probe.rs", &[]).is_err(),
+        "audit must reject `use std as s;` bypass probe"
+    );
+
+    let extern_std = "extern crate std;\npub fn f() {}\n";
+    assert!(
+        audit_source_file_purity(extern_std, true, "lib.rs", &[]).is_err(),
+        "audit must reject `extern crate std;` in lib.rs"
+    );
+
+    let extern_alloc_in_submod = "extern crate alloc;\npub fn f() {}\n";
+    assert!(
+        audit_source_file_purity(extern_alloc_in_submod, false, "sub.rs", &[]).is_err(),
+        "audit must reject `extern` outside lib.rs"
+    );
+
+    let extern_c = "#![no_std]\nextern crate alloc;\nextern \"C\" fn f() {}\n";
+    assert!(
+        audit_source_file_purity(extern_c, true, "lib.rs", &[]).is_err(),
+        "audit must reject `extern \"C\"` in lib.rs"
+    );
+
+    let missing_no_std = "extern crate alloc;\npub fn f() {}\n";
+    assert!(
+        audit_source_file_purity(missing_no_std, true, "lib.rs", &[]).is_err(),
+        "audit must reject lib.rs missing `#![no_std]`"
+    );
+
+    let gated_no_std = "#![cfg_attr(not(test), no_std)]\nextern crate alloc;\npub fn f() {}\n";
+    assert!(
+        audit_source_file_purity(gated_no_std, true, "lib.rs", &[]).is_err(),
+        "audit must reject conditional `#![cfg_attr(..., no_std)]` in lib.rs"
+    );
+
+    let valid_lib = "#![no_std]\nextern crate alloc;\npub fn f() {}\n";
+    assert!(
+        audit_source_file_purity(valid_lib, true, "lib.rs", &[]).is_ok(),
+        "valid `#![no_std]` + `extern crate alloc;` lib.rs should pass"
+    );
+}
+
+#[test]
+fn purity_audit_rejects_path_attribute_outside_src() {
+    for probe in [
+        "#[path = \"../extra/evil.rs\"]\nmod evil;\n",
+        "#[ path = \"../extra/evil.rs\" ]\nmod evil;\n",
+        "#![path = \"../extra/evil.rs\"]\n",
+        "#[cfg_attr(all(), path = \"../extra/evil.rs\")]\nmod evil;\n",
+    ] {
+        assert!(
+            audit_source_file_purity(probe, false, "probe.rs", &[]).is_err(),
+            "audit must reject #[path] fixture: {probe}"
+        );
+    }
+    // Comments and strings mentioning #[path] must not false-positive.
+    let benign = "// #[path = \"../extra/evil.rs\"]\npub const S: &str = \"#[path = \\\"../evil.rs\\\"]\";\n";
+    assert!(
+        audit_source_file_purity(benign, false, "benign.rs", &[]).is_ok(),
+        "comments/strings mentioning #[path] should be ignored"
+    );
+}
+
+#[test]
+fn manifest_purity_rejects_custom_build_and_lib_path() {
+    let valid = "[package]\nname = \"nunchiro-safety\"\n\n[dependencies]\nnunchiro-vocab = { path = \"../nunchiro-vocab\" }\n";
+    assert!(check_manifest_no_custom_build_or_lib_path(valid, "nunchiro-safety").is_ok());
+
+    for bad in [
+        "[package]\nname = \"nunchiro-safety\"\nbuild = \"custom_build.rs\"\n",
+        "[ package ]\nname = \"nunchiro-safety\"\n\"build\" = \"custom_build.rs\"\n",
+        "package.build = \"custom_build.rs\"\n",
+        "[package]\nname = \"nunchiro-safety\"\n\n[lib]\npath = \"../outside/evil.rs\"\n",
+        "[ lib ]\n\"path\" = \"../outside/evil.rs\"\n",
+        "lib.path = \"../outside/evil.rs\"\n",
+    ] {
+        assert!(
+            check_manifest_no_custom_build_or_lib_path(bad, "fixture").is_err(),
+            "manifest audit must reject: {bad}"
+        );
+    }
 }

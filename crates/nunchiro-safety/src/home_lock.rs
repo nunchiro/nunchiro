@@ -4,7 +4,13 @@
 //! (`canonical_ancestor`, `SOUL.md` canonicalization, verified Home-only server lookup, and socket
 //! `spend`) remain in `nunchiro-core::home_lock` and pass closed booleans here.
 use crate::outward::{CALENDAR, MAIL, publishes_in_home};
-use std::fmt;
+use alloc::{
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
+use core::fmt;
 
 /// Read-only connector tools allowed according to the Home seat mode.
 const READ_ALLOW: &[(&str, &str)] = &[

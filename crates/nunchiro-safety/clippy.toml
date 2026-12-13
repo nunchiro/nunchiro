@@ -12,6 +12,7 @@ disallowed-types = [
     { path = "std::os::unix::net::UnixStream", reason = "nunchiro-safety must remain pure with no socket I/O" },
     { path = "std::os::unix::net::UnixListener", reason = "nunchiro-safety must remain pure with no socket I/O" },
     { path = "std::os::unix::net::UnixDatagram", reason = "nunchiro-safety must remain pure with no socket I/O" },
+    { path = "std::collections::HashMap", reason = "nunchiro-safety must remain deterministic with no randomized hash state" },
 ]
 
 disallowed-methods = [
@@ -34,6 +35,9 @@ disallowed-methods = [
     { path = "std::fs::hard_link", reason = "nunchiro-safety must remain pure with no filesystem I/O" },
     { path = "std::fs::set_permissions", reason = "nunchiro-safety must remain pure with no filesystem I/O" },
     { path = "std::os::unix::fs::symlink", reason = "nunchiro-safety must remain pure with no filesystem I/O" },
+    { path = "std::os::unix::fs::chown", reason = "nunchiro-safety must remain pure with no filesystem I/O" },
+    { path = "std::thread::sleep", reason = "nunchiro-safety must remain pure with no thread blocking or clock waits" },
+    { path = "std::thread::available_parallelism", reason = "nunchiro-safety must remain pure with no host environment probing" },
     { path = "std::env::var", reason = "nunchiro-safety must remain pure with no environment reads" },
     { path = "std::env::var_os", reason = "nunchiro-safety must remain pure with no environment reads" },
     { path = "std::env::vars", reason = "nunchiro-safety must remain pure with no environment reads" },

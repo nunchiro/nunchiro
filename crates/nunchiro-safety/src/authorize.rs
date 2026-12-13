@@ -1,9 +1,10 @@
 //! Pure request authorization, non-`Clone` `Authorized<R>` token, and local-only seat rules (ADR 0002, ADR 0003).
+use alloc::string::{String, ToString};
+use core::fmt;
 use nunchiro_vocab::{
     AccessRow, AgentAccess, BrowserAccess, ClassifiedRequest, HomeLockedAccess, OwnerAccess,
     PeerAccess, SeatClass, TokenAccess,
 };
-use std::fmt;
 
 /// Outside-token scope for static request authorization.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

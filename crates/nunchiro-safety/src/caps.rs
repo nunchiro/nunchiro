@@ -2,8 +2,8 @@
 //!
 //! Zero filesystem or settings reads: disk loaders (`resolve_own`, `claude_limits`, settings JSON
 //! parsing) remain in `nunchiro-core` and pass closed facts here.
+use core::ops::RangeInclusive;
 use nunchiro_vocab::{AgentKind, PermissionChoice};
-use std::ops::RangeInclusive;
 
 /// Default maximum spawn lineage depth from the owner's root.
 pub const DEPTH_DEFAULT: u8 = 3;

@@ -1,9 +1,11 @@
 //! Pure safety decision kernel for Nunchiro (ADR 0003).
 //!
-//! Depends only on `nunchiro-vocab` and `std`, with `#![forbid(unsafe_code, ...)]` and Clippy I/O,
-//! process, network, environment, and clock bans enforced in `clippy.toml`. Every decision takes
-//! closed facts and returns a typed verdict or non-`Clone` consuming permit with a private
-//! constructor. OS and disk fact loaders stay in `nunchiro-core`.
+//! Enforces `#![no_std]` (with `extern crate alloc;` only), depends solely on `nunchiro-vocab`,
+//! and combines `#![forbid(unsafe_code, ...)]` with Clippy I/O, process, network, environment,
+//! and clock bans in `clippy.toml`. Every decision takes closed facts and returns a typed verdict
+//! or non-`Clone` consuming permit with a private constructor. OS and disk fact loaders stay in
+//! `nunchiro-core`.
+#![no_std]
 #![forbid(
     unsafe_code,
     clippy::disallowed_methods,
@@ -13,6 +15,8 @@
     clippy::print_stderr,
     clippy::dbg_macro
 )]
+
+extern crate alloc;
 
 pub mod authorize;
 pub mod caps;

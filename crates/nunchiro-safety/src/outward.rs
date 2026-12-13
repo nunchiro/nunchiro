@@ -2,7 +2,13 @@
 //!
 //! Zero filesystem, process, network, or JSON library dependencies: callers extract command text
 //! and approval fingerprints in `nunchiro-core` and pass closed facts here.
-use std::fmt;
+use alloc::{
+    format,
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
+use core::{fmt, mem};
 
 /// The claude.ai Gmail connector as the CLI names its tools (`mcp__claude_ai_Gmail__*`).
 pub const MAIL: &str = "claude_ai_Gmail";
@@ -650,7 +656,7 @@ pub fn tokenize_statements(command: &str) -> Option<(Vec<Vec<Vec<String>>>, bool
                 .last_mut()
                 .and_then(|s| s.last_mut())
                 .expect("non-empty statements")
-                .push(std::mem::take(word));
+                .push(mem::take(word));
             *in_word = false;
         }
     };
@@ -849,7 +855,7 @@ fn strip_message_flags(w: &[&str], flags: &[&str]) -> Vec<String> {
     let mut out = Vec::new();
     let mut skip = false;
     for x in w {
-        if std::mem::take(&mut skip) {
+        if mem::take(&mut skip) {
             continue;
         } else if flags.contains(x) {
             skip = true;

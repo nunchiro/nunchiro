@@ -19,12 +19,12 @@ Nunchiro is a local-first macOS workspace for running coding agents in parallel.
                    /                       \
                   /                         \
         nunchiro-wire                  nunchiro-safety
-  (vocab + serde + serde_json;     (vocab + std only; pure decisions:
-   domain Request/Reply enums,      fn(facts) -> Result<Permit, Refusal>,
+  (vocab + serde + serde_json;     (vocab only; #![no_std] + alloc;
+   domain Request/Reply enums,      pure decisions: fn(facts) -> Result,
    access rows beside variants,     authorize() -> Authorized<R>,
    domain refusal codes, Envelope,  target-bound consuming permits;
-   Unknown { kind, raw } rule,      forbid(unsafe_code), Clippy I/O ban,
-   off-by-default `schema` feature) dependency-closure allow list)
+   Unknown { kind, raw } rule,      7 #![forbid] lints, Clippy bans,
+   off-by-default `schema` feature) closure + manifest + purity proofs)
                    \                       /
                     \                     /
                          nunchiro-core
@@ -62,7 +62,7 @@ Generated surfaces (never hand-edited once generated):
 | No personal paths, personal emails, leaked secrets, or private work IDs enter tracked files or commit/PR messages | `scripts/check-personal-data.sh`, `scripts/check-messages.sh`, `gitleaks` (CI `lint`) |
 | Memory is context, never permission (safety gates cannot elevate authority from memory content) | `crates/nunchiro-core/src/gate_memory_tests.rs` (retired per gate only after pure `nunchiro-safety` proof) |
 | Refusal messages stay typed and mapped without uncoded regressions | `web/tests/errors-core-reasons.spec.ts` (with `web/tests/core-reasons.ts`; CI page-free `lint` + `web`) |
-| Pure `nunchiro-safety` crate cannot perform filesystem, process, network, env, or wall-clock I/O | `#![forbid(unsafe_code)]`, `crates/nunchiro-safety/clippy.toml` (`disallowed-methods`/`disallowed-types`), `crates/nunchiro-safety/tests/safety.rs` (dependency-closure & purity proofs) |
+| Pure `nunchiro-safety` crate cannot perform filesystem, process, network, env, or wall-clock I/O | `#![no_std]` (`extern crate alloc;` only), `#![forbid(unsafe_code, clippy::disallowed_methods, clippy::disallowed_types, clippy::disallowed_macros, clippy::print_stdout, clippy::print_stderr, clippy::dbg_macro)]`, `crates/nunchiro-safety/clippy.toml` (`disallowed-{methods,types,macros}`), `crates/nunchiro-safety/tests/safety.rs` (dependency-closure, manifest, & purity proofs) |
 | Every outward sink (seat text write, outbox emit, subprocess spawn) consumes a target-bound, non-`Clone` permit from `nunchiro-safety` | unenforced (permit types landed in `crates/nunchiro-safety`; 0 core sinks consume them yet) |
 | Exhaustive default-deny `Access` rows cover every `Request` variant with no `_` wildcard and fresh `docs/api/access/*.snap` | `crates/nunchiro-core/src/access/{table,corpus_tests,oracle_tests,transport_tests}.rs` + `docs/api/access/requests.snap` ([ADR 0002](docs/adr/0002-default-deny-request-access.md)) |
 

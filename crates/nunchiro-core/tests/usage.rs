@@ -417,20 +417,32 @@ fn usage_caps_total_work() {
 }
 
 #[test]
-fn machine_forwarding_refuses_account_usage() {
+fn machine_forwarding_allows_owner_usage_reads() {
     let core = Core::new();
-    let err = call(
-        &core.home,
-        Request::Remote {
-            machine: "elsewhere".into(),
-            request: Box::new(Request::AccountUsage {
-                limits: false,
-                refresh: false,
-            }),
+    for req in [
+        Request::AccountUsage {
+            limits: false,
+            refresh: false,
         },
-    )
-    .unwrap_err();
-    assert!(err.contains("local owner-only"), "{err}");
+        Request::UsageDetail {
+            days: 30,
+            account: None,
+            sessions: None,
+        },
+    ] {
+        let err = call(
+            &core.home,
+            Request::Remote {
+                machine: "elsewhere".into(),
+                request: Box::new(req),
+            },
+        )
+        .unwrap_err();
+        assert!(
+            !err.contains("local owner-only") && !err.contains("read_only_link"),
+            "owner usage read should pass remote access gates (got: {err})"
+        );
+    }
 }
 
 struct Core {

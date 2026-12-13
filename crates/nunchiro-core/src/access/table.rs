@@ -359,6 +359,21 @@ const OWNER_RO_WATCH_OFFLOCK: AccessRow = row(
     false,
     true,
 );
+// Owner-only, forwardable on read-only peer links (usage totals, breakdown, and limits)
+const OWNER_RO_OFFLOCK: AccessRow = row(
+    Ow::Any,
+    Ag::Deny,
+    Tk::Never,
+    Hl::Deny,
+    Br::Deny,
+    Pr::ReadOnly,
+    Rt::Forwardable,
+    Lk::OffLock,
+    Nc::None,
+    Rf::None,
+    false,
+    true,
+);
 
 // Ask-owner rows (intercepted by `ask_owner` for session callers; refused to tokens)
 const ASK_OWNER_LOCAL: AccessRow = row(
@@ -1342,7 +1357,7 @@ pub(crate) fn access_row(req: &Request) -> AccessRow {
         AccountAdd { .. } => OWNER_LOCAL_OFFLOCK, AccountCheck { .. } => OWNER_LOCAL_OFFLOCK, AccountList => OWNER_LOCAL_OFFLOCK,
         AccountRemove { .. } => OWNER_LOCAL_OFFLOCK, AccountRename { .. } => OWNER_LOCAL_OFFLOCK, AccountSignIn { .. } => OWNER_LOCAL_LOCKED,
         AccountSignInCancel { .. } => OWNER_LOCAL_LOCKED, AccountSignInCode { .. } => OWNER_LOCAL_LOCKED, AccountSignInState { .. } => OWNER_LOCAL_LOCKED,
-        AccountUsage { .. } => OWNER_LOCAL_OFFLOCK, AcpAgentAdd { .. } => OWNER_LOCAL_OFFLOCK, AcpAgentCheck { .. } => OWNER_LOCAL_OFFLOCK,
+        AccountUsage { .. } => OWNER_RO_OFFLOCK, AcpAgentAdd { .. } => OWNER_LOCAL_OFFLOCK, AcpAgentCheck { .. } => OWNER_LOCAL_OFFLOCK,
         AcpAgentGrant { .. } => OWNER_LOCAL_LOCKED, AcpAgentLogin { .. } => OWNER_LOCAL_OFFLOCK, AcpAgentSignIn { .. } => OWNER_LOCAL_OFFLOCK,
         AcpAgentSignInCancel { .. } => OWNER_LOCAL_OFFLOCK, AcpAgentSignInState { .. } => OWNER_LOCAL_OFFLOCK, AcpAgentSignOut { .. } => OWNER_LOCAL_OFFLOCK,
         AcpAgentStatus { .. } => OWNER_LOCAL_LOCKED, AcpAgentTry { .. } => OWNER_LOCAL_OFFLOCK, AcpAgents => OWNER_LOCAL_OFFLOCK,
@@ -1416,7 +1431,7 @@ pub(crate) fn access_row(req: &Request) -> AccessRow {
         TeamOpen { .. } => SEAT_TEAM_OPEN, TokenCreate { .. } => OWNER_LOCAL_SOCKET, TokenList => OWNER_LOCAL_SOCKET_QUIET,
         TokenRevoke { .. } => OWNER_LOCAL_SOCKET, TreeEdit { .. } => OWNER_FWD_OFFLOCK, TreeGet => OWNER_FWD_WATCH_IDLE,
         Trigger { .. } => TRIGGER_ROW, TriggerPropose { .. } => SEAT_LOCAL_LOCKED, Typing { .. } => OWNER_LOCAL_LOCKED,
-        UsageDetail { .. } => OWNER_LOCAL_OFFLOCK, UserCommands { .. } => OWNER_LOCAL_WATCH_OFFLOCK, WidgetAct { .. } => OWNER_LOCAL_OFFLOCK,
+        UsageDetail { .. } => OWNER_RO_OFFLOCK, UserCommands { .. } => OWNER_LOCAL_WATCH_OFFLOCK, WidgetAct { .. } => OWNER_LOCAL_OFFLOCK,
         WidgetList => OWNER_LOCAL_IDLE, WidgetPage { .. } => OWNER_LOCAL_LOCKED, WidgetPageData { .. } => OWNER_LOCAL_LOCKED,
         WidgetRun { .. } => OWNER_LOCAL_LOCKED, WindowAnswer { .. } => RELAY_WINDOW_ANSWER, WindowAuth => APP_WINDOW_AUTH,
         Worktree { operation, .. } => row_worktree(operation),

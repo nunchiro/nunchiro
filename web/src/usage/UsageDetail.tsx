@@ -8,6 +8,8 @@ import { AgentLogo } from '../tree/AgentLogo';
 import { openExternal } from '../sandbox/link';
 import { tokens } from '../settings/accounts/AccountsPage';
 import { CodexResetSettings, ResetLineView, ResetLog, type LogProblem, type ResetEntry, type ResetLine } from './CodexResets';
+import { formatCacheAge, type DedupedAgyLimit, type MachineFreshness } from './fleetMerge';
+import { THIS_MAC } from '../machines/fleet';
 import { fmtTok, fmtUsd } from './UsageChart';
 
 type T = (key: Key, args?: Record<string, string | number>) => string;
@@ -41,6 +43,9 @@ export type Group = Sum & {
   account?: string;
   cwd?: string;
   by_provider?: ProviderBreakdown;
+  /** Multi-machine attribution attached during fleet merge (never sent by single-machine core). */
+  machine?: string;
+  machine_id?: string;
 };
 export type Detail = {
   days: number;
@@ -308,12 +313,20 @@ function worktreeOf(folder: string, project: string) {
   return /^(.*\/\.?worktrees?\/[^/]+)/.exec(folder)?.[1] ?? null;
 }
 
-export function byProject(folders: Group[], sessions: Session[], rollup = true) {
-  const homes = homesOf(sessions);
+function stripWorktreeRoot(folder: string): { root: string; tree: string | null } {
+  const m = /^(.*?)(\/\.?worktrees?\/[^/]+)(?:\/.*)?$/.exec(folder);
+  if (!m || !m[1]) return { root: folder, tree: null };
+  return { root: m[1], tree: `${m[1]}${m[2]}` };
+}
+
+export function byProject(folders: Group[], sessions: Session[], rollup = true, multiMachine = false, singleRemote = false) {
+  const localHomes = homesOf(sessions.filter((s) => !s.machine));
   const out = new Map<
     string,
     {
       project: string | null;
+      machineId?: string;
+      machineName?: string;
       tokens: number;
       cost: number;
       unpriced: number;
@@ -330,10 +343,36 @@ export function byProject(folders: Group[], sessions: Session[], rollup = true) 
     }
   >();
   for (const g of folders) {
-    const matched = g.key ? projectOf(g.key, homes) : null;
-    const mapKey = rollup ? (matched ?? '__other__') : (g.key || '__other__');
+    const isRemote = singleRemote || Boolean(g.machine_id && g.machine_id !== THIS_MAC);
+    const machineHomes = isRemote
+      ? homesOf(sessions.filter((s) => (g.machine_id ? s.machine === g.machine_id : Boolean(s.machine))))
+      : localHomes;
+    const matched = g.key ? projectOf(g.key, machineHomes) : null;
+    let resolvedProject: string | null;
+    let extraTree: string | null = null;
+    if (isRemote) {
+      if (rollup && g.key) {
+        if (matched) {
+          resolvedProject = matched;
+          extraTree = worktreeOf(g.key, matched);
+        } else {
+          const stripped = stripWorktreeRoot(g.key);
+          resolvedProject = stripped.root || null;
+          extraTree = stripped.tree;
+        }
+      } else {
+        resolvedProject = g.key || null;
+      }
+    } else {
+      resolvedProject = rollup ? matched : (g.key || null);
+      if (rollup && matched) extraTree = worktreeOf(g.key, matched);
+    }
+    const baseKey = resolvedProject ?? '__other__';
+    const mapKey = multiMachine ? `${g.machine_id ?? THIS_MAC}\0${baseKey}` : baseKey;
     const row = out.get(mapKey) ?? {
-      project: rollup ? matched : (g.key || null),
+      project: resolvedProject,
+      machineId: multiMachine ? (g.machine_id ?? THIS_MAC) : undefined,
+      machineName: multiMachine ? g.machine : undefined,
       tokens: 0,
       cost: 0,
       unpriced: 0,
@@ -347,10 +386,7 @@ export function byProject(folders: Group[], sessions: Session[], rollup = true) 
       xCost: 0,
       aCost: 0,
     };
-    if (rollup && matched) {
-      const tree = worktreeOf(g.key, matched);
-      if (tree) row.trees.add(tree);
-    }
+    if (extraTree) row.trees.add(extraTree);
     row.tokens += g.tokens;
     row.cost += g.cost_micro;
     row.unpriced += g.unpriced;
@@ -390,6 +426,8 @@ export function UsageBreakdown({
   onGran30,
   worktreeRollup,
   onWorktreeRollup,
+  multiMachine = false,
+  singleRemote = false,
 }: {
   t: T;
   detail: Detail | null;
@@ -405,6 +443,8 @@ export function UsageBreakdown({
   onGran30: (g: Gran30) => void;
   worktreeRollup: boolean;
   onWorktreeRollup: (v: boolean) => void;
+  multiMachine?: boolean;
+  singleRemote?: boolean;
 }) {
   const rangeText =
     days === '1' ? t('usage.col.day') : days === '7' ? t('usage.col.week') : days === '30' ? t('usage.v4.d30') : t('usage.v4.d90');
@@ -602,7 +642,7 @@ export function UsageBreakdown({
       </table>
     );
   } else {
-    const projects = byProject(detail?.folders ?? [], sessions, worktreeRollup);
+    const projects = byProject(detail?.folders ?? [], sessions, worktreeRollup, multiMachine, singleRemote);
     const metricOf = (p: (typeof projects)[number]) => (isCost ? p.cost / 1e6 : p.tokens);
     const maxV = Math.max(...projects.map(metricOf), 0);
     const totSum = projects.reduce((s, p) => s + metricOf(p), 0) || 1;
@@ -640,11 +680,17 @@ export function UsageBreakdown({
               const cVal = isCost ? r.cCost : r.cTok;
               const xVal = isCost ? r.xCost : r.xTok;
               const aVal = isCost ? r.aCost : r.aTok;
+              const rowKey = r.machineId ? `${r.machineId}:${r.project ?? '__other__'}` : (r.project ?? '__other__');
               return (
-                <tr key={r.project ?? '__other__'}>
+                <tr key={rowKey} data-project-machine={r.machineId}>
                   <td title={r.project ?? t('usage.v4.other')}>
                     <div className="u5-name-cell">
                       <span className="u5-name-main">{r.project === null ? t('usage.v4.other') : base(r.project)}</span>
+                      {r.machineName && (
+                        <span className="u5-chip u5-mach-chip" data-project-machine-chip={r.machineId}>
+                          {r.machineName}
+                        </span>
+                      )}
                       {sub && <span className="u5-name-sub">{sub}</span>}
                     </div>
                   </td>
@@ -786,20 +832,52 @@ function WideMeter({
   );
 }
 
+function limitSourceLabel(
+  t: T,
+  now: number,
+  machineName?: string,
+  freshness?: MachineFreshness,
+  cachedAt?: number | null,
+  showSource = false,
+): string | null {
+  if (!machineName) return null;
+  if (freshness === 'cached' && cachedAt != null) {
+    return t('usage.v5.fleet.cachedMachine', { machine: machineName, age: formatCacheAge(cachedAt, now, t) });
+  }
+  if (showSource) {
+    return t('usage.v5.fleet.limitFrom', { machine: machineName });
+  }
+  return null;
+}
+
 function AgyLimitsCard({
   t,
   agyLimits,
   now,
   onSpotlightAgy,
+  cardKey = 'antigravity:local',
+  accountLabel,
+  machineId,
+  machineName,
+  freshness,
+  cachedAt,
+  showSource = false,
 }: {
   t: T;
   agyLimits: AgyLimits | null;
   now: number;
   onSpotlightAgy: () => void;
+  cardKey?: string;
+  accountLabel?: string;
+  machineId?: string;
+  machineName?: string;
+  freshness?: MachineFreshness;
+  cachedAt?: number | null;
+  showSource?: boolean;
 }) {
   if (!agyLimits || agyLimits.groups.length === 0) {
     return (
-      <div className="u5-limit-card" data-limit="antigravity:local" tabIndex={-1}>
+      <div className="u5-limit-card" data-limit={cardKey} tabIndex={-1}>
         <div className="u5-limit-head">
           <div className="u5-limit-who agy">
             <AgentLogo kind="acp" name="Antigravity" size={14} />
@@ -820,6 +898,7 @@ function AgyLimitsCard({
 
   const lang = document.documentElement.lang || undefined;
   const updatedTime = new Date(agyLimits.updated_at * 1000).toLocaleTimeString(lang, { hour: 'numeric', minute: '2-digit' });
+  const sourceChip = limitSourceLabel(t, now, machineName, freshness, cachedAt, showSource);
   const isAhead = agyLimits.groups.some((g) =>
     g.buckets.some((b) => {
       if (b.disabled || b.resets_at == null || b.resets_at <= 0) return false;
@@ -831,14 +910,25 @@ function AgyLimitsCard({
   );
 
   return (
-    <div className="u5-limit-card" data-limit="antigravity:local" tabIndex={-1}>
+    <div
+      className="u5-limit-card"
+      data-limit={cardKey}
+      data-limit-source={machineId}
+      data-limit-freshness={freshness}
+      tabIndex={-1}
+    >
       <div className="u5-limit-head">
         <div className="u5-limit-who agy">
           <AgentLogo kind="acp" name="Antigravity" size={14} />
-          <span>Antigravity</span>
+          <span>{accountLabel ? `Antigravity · ${accountLabel}` : 'Antigravity'}</span>
           <span className="u5-chip" title={t('usage.v5.agyCliHint')}>
             {t('usage.v5.agyCliChip')}
           </span>
+          {sourceChip && (
+            <span className="u5-chip" data-limit-source-chip>
+              {sourceChip}
+            </span>
+          )}
           <span className="u5-updated" data-agy-updated>
             {t('usage.v4.updated', { time: updatedTime })}
           </span>
@@ -914,11 +1004,26 @@ function AgyLimitsCard({
   );
 }
 
+export interface UsageLimitAccountItem {
+  r: AccountUsage;
+  agent: AccountAgent;
+  title: string;
+  key: string;
+  displayLabel?: string;
+  machineId?: string;
+  machineName?: string;
+  local?: boolean;
+  freshness?: MachineFreshness;
+  cachedAt?: number | null;
+}
+
 export function UsageLimits({
   t,
   core,
   accounts,
   agyLimits,
+  agyCards,
+  showMachineSource = false,
   rowsLoaded,
   filteredByAccount,
   nameOf,
@@ -932,8 +1037,10 @@ export function UsageLimits({
 }: {
   t: T;
   core: CoreClient;
-  accounts: { r: AccountUsage; agent: AccountAgent; title: string; key: string }[];
+  accounts: UsageLimitAccountItem[];
   agyLimits?: AgyLimits | null;
+  agyCards?: DedupedAgyLimit[];
+  showMachineSource?: boolean;
   rowsLoaded: boolean;
   filteredByAccount?: boolean;
   nameOf: (r: AccountUsage) => string;
@@ -954,14 +1061,16 @@ export function UsageLimits({
   let renderedCodexPrefs = false;
   return (
     <div className="u5-limits-list" role="group" aria-label={t('usage.v4.limits')}>
-      {accounts.map(({ r, agent, title, key }) => {
-        const readLine = agent === 'codex' ? resets.lines[r.id]?.read : undefined;
+      {accounts.map(({ r, agent, title, key, displayLabel, machineId, machineName, local, freshness, cachedAt }) => {
+        const isLocal = local !== false;
+        const readLine = agent === 'codex' && isLocal ? resets.lines[r.id]?.read : undefined;
         const sessionLim = readLine?.session ?? r.session;
         const weeklyLim = readLine?.weekly ?? r.weekly;
         const extraLims = r.extra_limits ?? [];
         const hasAny = Boolean(sessionLim || weeklyLim || extraLims.length > 0);
         const showPrefs = agent === 'codex' && !renderedCodexPrefs;
         if (showPrefs) renderedCodexPrefs = true;
+        const sourceChip = limitSourceLabel(t, now, machineName, freshness, cachedAt, showMachineSource);
 
         const isAhead = [
           sessionLim ? { lim: sessionLim, span: 5 * 3600 } : null,
@@ -974,12 +1083,19 @@ export function UsageLimits({
         });
 
         return (
-          <div key={key} className="u5-limit-card" data-limit={key} tabIndex={-1}>
+          <div
+            key={key}
+            className="u5-limit-card"
+            data-limit={key}
+            data-limit-source={machineId}
+            data-limit-freshness={freshness}
+            tabIndex={-1}
+          >
             <div className="u5-limit-head">
               <div className={`u5-limit-who ${agent}`}>
                 <AgentLogo kind={agent} size={14} />
                 <span>
-                  {title} · {nameOf(r)}
+                  {title} · {displayLabel ?? nameOf(r)}
                 </span>
                 <span className="u5-chip">
                   {t(
@@ -990,13 +1106,18 @@ export function UsageLimits({
                         : 'usage.v5.localRecordsChip',
                   )}
                 </span>
+                {sourceChip && (
+                  <span className="u5-chip" data-limit-source-chip>
+                    {sourceChip}
+                  </span>
+                )}
               </div>
               <span className={`u5-chip${hasAny && !isAhead ? ' ok' : ''}`}>
                 {hasAny ? t(isAhead ? 'usage.v5.aheadChip' : 'usage.v5.withinPace') : t('usage.v4.noRecords')}
               </span>
             </div>
 
-            {r.link && <div className="u5-link-note">{linkNote(r)}</div>}
+            {isLocal && r.link && <div className="u5-link-note">{linkNote(r)}</div>}
 
             {sessionLim && (
               <WideMeter
@@ -1053,7 +1174,7 @@ export function UsageLimits({
               </div>
             )}
 
-            {agent === 'codex' && resetsOn && (
+            {isLocal && agent === 'codex' && resetsOn && (
               <div className="u5-reset-row">
                 <ResetLineView
                   t={t}
@@ -1099,8 +1220,28 @@ export function UsageLimits({
         </div>
       )}
 
-      {/* Antigravity limits card: real group meters when agy CLI snapshot is available, honest local notice fallback otherwise. */}
-      {!filteredByAccount && <AgyLimitsCard t={t} agyLimits={agyLimits ?? null} now={now} onSpotlightAgy={onSpotlightAgy} />}
+      {/* Antigravity limits card(s): deduplicated per account in fleet view, honest local notice fallback otherwise. */}
+      {!filteredByAccount &&
+        (agyCards && agyCards.length > 0 ? (
+          agyCards.map((card, idx) => (
+            <AgyLimitsCard
+              key={card.key}
+              t={t}
+              agyLimits={card.limits}
+              now={now}
+              onSpotlightAgy={onSpotlightAgy}
+              cardKey={agyCards.length === 1 && card.accountKey === 'default' ? 'antigravity:local' : `${card.key}:${idx}`}
+              accountLabel={card.accountLabel}
+              machineId={card.machineId}
+              machineName={card.machineName}
+              freshness={card.freshness}
+              cachedAt={card.cachedAt}
+              showSource={showMachineSource}
+            />
+          ))
+        ) : (
+          <AgyLimitsCard t={t} agyLimits={agyLimits ?? null} now={now} onSpotlightAgy={onSpotlightAgy} />
+        ))}
     </div>
   );
 }

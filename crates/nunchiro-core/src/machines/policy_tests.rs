@@ -381,6 +381,8 @@ fn read_only_link_refuses_every_non_read_request() {
         "agent_list",
         "chat_page",
         "session_context",
+        "account_usage",
+        "usage_detail",
     ]);
     let mut ops_seen = BTreeSet::new();
     let mut tested_ops = BTreeSet::new();
@@ -1221,4 +1223,57 @@ fn s2_s4_s1_narrow_widen_preserves_folders_caps_over_64_and_legacy_forget_read_o
     assert!(is_read_only(h.path(), "robox").unwrap());
     crate::sessions::forget_machine(&sessions, "robox").unwrap();
     assert!(!is_read_only(h.path(), "robox").unwrap());
+}
+
+#[test]
+fn usage_reads_allowed_on_read_only_link_and_refused_to_agents() {
+    let h = TempHome::new("pol-ro-usage");
+    seed_read_only(h.path(), "vps");
+
+    let reqs = [
+        Request::AccountUsage {
+            limits: false,
+            refresh: false,
+        },
+        Request::AccountUsage {
+            limits: false,
+            refresh: true,
+        },
+        Request::AccountUsage {
+            limits: true,
+            refresh: false,
+        },
+        Request::UsageDetail {
+            days: 30,
+            account: None,
+            sessions: None,
+        },
+    ];
+    let mut sessions = crate::sessions::Sessions::open(h.path()).unwrap();
+    let caller = crate::grants::Caller {
+        id: "agent-sess-1".into(),
+        project: h.path().to_path_buf(),
+    };
+    for req in &reqs {
+        assert!(read_only::is_read(req), "expected read-only usage op: {req:?}");
+        assert!(
+            read_only::check_read_only_send(h.path(), "vps", req).is_ok(),
+            "owner usage read should pass ReadOnly link check: {req:?}"
+        );
+        assert!(
+            sessions.check_agent(&caller, req).is_err(),
+            "session agent must be refused local usage read: {req:?}"
+        );
+        assert!(
+            sessions
+                .remote_authorize(Some(&caller), "vps", None, req)
+                .is_err(),
+            "session agent must be refused remote usage read: {req:?}"
+        );
+        let frame = serde_json::json!({ "id": 1, "request": req }).to_string();
+        assert!(
+            crate::http::browser::allowed(&frame).is_err(),
+            "paired browser must be refused usage read: {req:?}"
+        );
+    }
 }

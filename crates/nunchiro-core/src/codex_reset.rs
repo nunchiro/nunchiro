@@ -117,16 +117,22 @@ pub struct Entry {
 pub struct Summary {
     pub available: u64,
     pub next_expires_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<crate::usage::Limit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weekly: Option<crate::usage::Limit>,
 }
 
 /// A read as the policy needs it; `weekly_used` is the weekly window's used percentage.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 struct Limits {
     available: u64,
     next_expires_at: Option<i64>,
     /// The id of that earliest available credit (held for one use, never stored or shown).
     next_id: Option<String>,
     weekly_used: Option<f64>,
+    session: Option<crate::usage::Limit>,
+    weekly: Option<crate::usage::Limit>,
 }
 
 /// The account a request is for: its folder (`None` = "Your own") and label.
@@ -404,7 +410,32 @@ fn error_kind(e: &Value) -> Fail {
     }
 }
 
+/// Parse one `rateLimits` window into a `Limit` when `usedPercent` and a positive `resetsAt` are present.
+fn parse_window_limit(w: &Value) -> Option<crate::usage::Limit> {
+    let used = w["usedPercent"].as_f64().filter(|u| u.is_finite())?;
+    let resets_at = match &w["resetsAt"] {
+        Value::Number(n) => n
+            .as_i64()
+            .or_else(|| n.as_f64().filter(|f| f.is_finite()).map(|f| f as i64)),
+        Value::String(t) => t.parse::<i64>().ok().or_else(|| crate::usage::epoch(t)),
+        _ => None,
+    }?;
+    if resets_at <= 0 {
+        return None;
+    }
+    let resets_at = if resets_at > 10_000_000_000 {
+        resets_at / 1000
+    } else {
+        resets_at
+    };
+    Some(crate::usage::Limit {
+        left_pct: (100.0 - used.clamp(0.0, 100.0)).round() as u8,
+        resets_at,
+    })
+}
+
 /// `account/rateLimits/read`'s result reduced to what the page and the policy use.
+/// Windows are classified strictly by `windowDurationMins` (300 = 5h, 10080 = 7d), never by position.
 fn parse_read(v: &Value) -> Limits {
     let credits = &v["rateLimitResetCredits"];
     let next = credits["credits"]
@@ -415,19 +446,25 @@ fn parse_read(v: &Value) -> Limits {
         .filter_map(|c| Some((c["expiresAt"].as_i64()?, c["id"].as_str())))
         .min_by_key(|(at, _)| *at);
     let limits = &v["rateLimits"];
-    let weekly = [&limits["primary"], &limits["secondary"]]
-        .into_iter()
-        .find(|w| {
-            w["windowDurationMins"]
-                .as_u64()
-                .is_some_and(|m| m >= 7 * 24 * 60)
-        })
-        .unwrap_or(&limits["secondary"]);
+    let (mut session, mut weekly, mut weekly_used) = (None, None, None);
+    for w in [&limits["primary"], &limits["secondary"]] {
+        let Some(mins) = w["windowDurationMins"].as_u64() else {
+            continue;
+        };
+        if (1..=720).contains(&mins) {
+            session = parse_window_limit(w);
+        } else if mins >= 7 * 24 * 60 {
+            weekly_used = w["usedPercent"].as_f64().filter(|u| u.is_finite());
+            weekly = parse_window_limit(w);
+        }
+    }
     Limits {
         available: credits["availableCount"].as_u64().unwrap_or(0),
         next_expires_at: next.map(|(at, _)| at),
         next_id: next.and_then(|(_, id)| id.map(str::to_string)),
-        weekly_used: weekly["usedPercent"].as_f64(),
+        weekly_used,
+        session,
+        weekly,
     }
 }
 fn read(t: &Target) -> Result<Limits, String> {
@@ -731,6 +768,8 @@ pub(crate) fn owner_read(home: &Path, id: &str) -> Response {
         account: id.into(),
         available: r.available,
         next_expires_at: r.next_expires_at,
+        session: r.session,
+        weekly: r.weekly,
     })
 }
 /// The owner's confirmed "Use a reset" (the window's confirm, or the CLI's `--yes`): one use, then one read again.
@@ -746,6 +785,8 @@ pub(crate) fn owner_use(home: &Path, id: &str) -> Response {
     let after = read(&t).ok().map(|r| Summary {
         available: r.available,
         next_expires_at: r.next_expires_at,
+        session: r.session,
+        weekly: r.weekly,
     });
     Ok(Reply::CodexResetUsed { outcome, after })
 }
@@ -993,8 +1034,8 @@ mod tests {
         Limits {
             available,
             next_expires_at: next,
-            next_id: None,
             weekly_used: weekly,
+            ..Default::default()
         }
     }
 
@@ -1071,7 +1112,7 @@ mod tests {
             {"id": "used", "status": "redeemed", "expiresAt": 5}]}});
         assert_eq!(parse_read(&with_id).next_id.as_deref(), Some("soon"));
         let bare = json!({"rateLimits": {"secondary": {"usedPercent": 7.0}}, "rateLimitResetCredits": null});
-        assert_eq!(parse_read(&bare), r(0, None, Some(7.0)));
+        assert_eq!(parse_read(&bare), r(0, None, None));
     }
 
     // Codex's error text picks a fixed kind and is never passed on.

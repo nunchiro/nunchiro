@@ -45,15 +45,17 @@ test('usage_tab_reachable: Settings then Usage, two clicks, and the numbers come
   await app.keyboard.press('Meta+Comma'); // click 1: Settings
   await goPage(app, 'Usage'); // click 2
   const usage = app.locator('#s-usage');
-  await usage.getByRole('tab', { name: 'Agent' }).click();
-  const card = (agent: string) => usage.locator(`.prov[data-agent-name="${agent}"]`);
-  await expect(card('Claude')).toContainText('2M');
-  await expect(card('Claude')).toContainText('$8.00');
-  // 2M Codex tokens at gpt-5 input price $1.25/M: $2.50; 25 % and 60 % used.
-  await expect(card('Codex')).toContainText('2M');
-  await expect(card('Codex')).toContainText('$2.50');
-  await expect(usage.locator('[data-limit="codex:own"]')).toContainText('25% used');
-  await expect(usage.locator('[data-limit="codex:own"]')).toContainText('60% used');
+  // Cost tab: provider spotlight cards show local cost ($8.00 Claude, $2.50 Codex).
+  await expect(usage.locator('[data-spot="claude"]')).toContainText('$8.00');
+  await expect(usage.locator('[data-spot="codex"]')).toContainText('$2.50');
+  // Tokens tab: 2M Claude, 2M Codex.
+  await usage.locator('[data-usage-modes] [role="tab"][data-mode="tokens"]').click();
+  await expect(usage.locator('[data-spot="claude"]')).toContainText('2M');
+  await expect(usage.locator('[data-spot="codex"]')).toContainText('2M');
+  // Limits tab: Codex 25% and 60% used; Claude has no local limit data (absent 5h window hidden cleanly).
+  await usage.locator('[data-usage-modes] [role="tab"][data-mode="limits"]').click();
+  await expect(usage.locator('[data-limit="codex:own"]')).toContainText('25%');
+  await expect(usage.locator('[data-limit="codex:own"]')).toContainText('60%');
   await expect(usage.locator('[data-limit="claude:own"]')).toContainText('No limit in its records');
   expect(outside).toEqual([]);
 });

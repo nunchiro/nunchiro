@@ -222,6 +222,15 @@ def on_prompt(message):
     elif text.startswith("say:"):
         update(session, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text[4:]}})
         end_turn()
+    elif text.startswith("usage:"):
+        _, used, size = text.split(":")
+        update(session, {"sessionUpdate": "usage_update", "used": int(used), "size": int(size)})
+        end_turn()
+    elif text.startswith("usage-cost:"):
+        _, used, size, amt = text.split(":")
+        update(session, {"sessionUpdate": "usage_update", "used": int(used), "size": int(size),
+                         "cost": {"amount": float(amt), "currency": "USD"}})
+        end_turn()
     elif text == "say-control":
         update(session, {"sessionUpdate": "agent_message_chunk", "content": {
             "type": "text", "text": "red\x1b[31mX\x1b]52;c;aGk=\x07 \x9b2J\rfake\x7f\tend"}})

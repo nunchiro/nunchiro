@@ -2751,6 +2751,63 @@
       ],
       "type": "object"
     },
+    "Bucket": {
+      "description": "One range-matched time bucket for Trend/Bars charts and Timeline Breakdown (`1d` hourly, `7d`/`30d` daily, `90d` weekly).",
+      "properties": {
+        "antigravity": {
+          "$ref": "#/$defs/ProviderSplit"
+        },
+        "claude": {
+          "$ref": "#/$defs/ProviderSplit"
+        },
+        "codex": {
+          "$ref": "#/$defs/ProviderSplit"
+        },
+        "day": {
+          "description": "Local day number (days since 1970-01-01 in local time) of bucket start.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "hour": {
+          "description": "Local hour (`0..23`) for `1d` hourly buckets; omitted for daily/weekly buckets.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "span_days": {
+          "description": "Number of local days covered (`1` for hourly/daily, `6` or `7` for weekly).",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "span_secs": {
+          "description": "Bucket duration in seconds (`3600` for 1h, `86400` for 1d, `6*86400`/`7*86400` for 1w).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "start": {
+          "description": "Bucket start Unix epoch seconds.",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start",
+        "span_secs",
+        "day",
+        "span_days",
+        "claude",
+        "codex",
+        "antigravity"
+      ],
+      "type": "object"
+    },
     "By": {
       "oneOf": [
         {
@@ -4174,6 +4231,13 @@
         "partial": {
           "type": "boolean"
         },
+        "series": {
+          "description": "Range-matched per-provider series: 24 hourly buckets (`1d`), 7/30 daily buckets (`7d`/`30d`), or 13 weekly buckets (`90d`).",
+          "items": {
+            "$ref": "#/$defs/Bucket"
+          },
+          "type": "array"
+        },
         "sessions": {
           "items": {
             "$ref": "#/$defs/Group"
@@ -4941,6 +5005,31 @@
         "name",
         "kind",
         "source"
+      ],
+      "type": "object"
+    },
+    "ExtraLimit": {
+      "description": "Additional model- or tier-specific rate-limit window reported by the agent (e.g. `seven_day_opus`).",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "limit": {
+          "$ref": "#/$defs/Limit"
+        },
+        "window_mins": {
+          "description": "Window duration in minutes when known (e.g. `10080` for `seven_day_*`).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "key",
+        "limit"
       ],
       "type": "object"
     },
@@ -5763,6 +5852,23 @@
               "type": "null"
             }
           ]
+        },
+        "by_provider": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProviderBreakdown"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Per-provider token & cost breakdown within this group (used by Project stacked mini-bars)."
+        },
+        "cache_saved_micro": {
+          "description": "Estimated list-price savings from cache reads vs uncached input, in micro-dollars.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         },
         "cost_micro": {
           "format": "uint64",
@@ -11582,6 +11688,52 @@
       ],
       "type": "object"
     },
+    "ProviderBreakdown": {
+      "description": "Three-provider split carried by time-series buckets and project folder groups.",
+      "properties": {
+        "antigravity": {
+          "$ref": "#/$defs/ProviderSplit"
+        },
+        "claude": {
+          "$ref": "#/$defs/ProviderSplit"
+        },
+        "codex": {
+          "$ref": "#/$defs/ProviderSplit"
+        }
+      },
+      "required": [
+        "claude",
+        "codex",
+        "antigravity"
+      ],
+      "type": "object"
+    },
+    "ProviderSplit": {
+      "description": "Per-provider totals (tokens and list-price micro-dollars) inside one bucket or folder row.",
+      "properties": {
+        "cost_micro": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tokens": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unpriced": {
+          "description": "Tokens of models `PRICES` does not list (in `tokens`, left out of `cost_micro`).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "tokens",
+        "cost_micro"
+      ],
+      "type": "object"
+    },
     "PushTo": {
       "description": "Where a push of the checked-out branch goes and how many commits it carries; part of `diff::GitFacts`, so the strip\nshows what the core will push.",
       "properties": {
@@ -12434,9 +12586,29 @@
                 "null"
               ]
             },
+            "session": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Limit"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "type": {
               "const": "codex_resets",
               "type": "string"
+            },
+            "weekly": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Limit"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -23978,6 +24150,12 @@
     "Sum": {
       "description": "The v4 Usage page (usage.html v4, lane v25c-usage-split): sums over a rolling range for its tiles, token mix, busy\nhours and tabs, and the 42 local days of its intensity grid. Read from the same local records as `rows`, in the\nsame budget; nothing is stored. Lifted from Orca (MIT License, Copyright (c) 2026 Lovecast Inc.; 1.4.214): the\ncache share (cache read / (new input + cache read), `usage-overview-model.ts:72-73`) and the 42-day window\n(`UsageOverviewPane.tsx:13`).",
       "properties": {
+        "cache_saved_micro": {
+          "description": "Estimated list-price savings from cache reads vs uncached input, in micro-dollars.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "cost_micro": {
           "format": "uint64",
           "minimum": 0,
@@ -24033,6 +24211,26 @@
           "type": [
             "integer",
             "null"
+          ]
+        },
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Limit"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "weekly": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Limit"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -25267,6 +25465,13 @@
       "properties": {
         "agent": {
           "$ref": "#/$defs/AccountsAgent"
+        },
+        "extra_limits": {
+          "description": "Additional model- or tier-specific windows (e.g. `seven_day_opus`) still ahead of `now`.",
+          "items": {
+            "$ref": "#/$defs/ExtraLimit"
+          },
+          "type": "array"
         },
         "id": {
           "type": "string"

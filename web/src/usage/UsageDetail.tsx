@@ -1,35 +1,105 @@
-// The v4 Usage page's parts (docs/design/usage-1106/usage.html v4, owner 2026-11-06 15:40 "대체적으로 시안 좋은데 배치만
-// 신경쓰면 좋겠다"): summary tiles, the limits card, the 6-week grid, the token mix, busy hours and the four tabs. Their
-// numbers come from the core's `usage_detail` (one read of the local records, nothing stored); the per-account table
-// and limits from `account_usage`. Lifted from Orca (MIT License, Copyright (c) 2026 Lovecast Inc.; 1.4.214): the
-// intensity steps by share of the best day (0, <=25%, <=50%, <=75%, above; `usage-overview-daily-series.ts:8-24`), the
-// token mix bar and the cache share (`usage-overview-sections.tsx:38-126`, `usage-overview-model.ts:72-73`).
+// Redesigned Usage page components: Provider Spotlight, Token Mix, Range-Synced Breakdown, and Limits.
+// Every figure comes from local records via core `usage_detail` and `account_usage` (ADR 0001: zero vendor API calls).
 import type { KeyboardEvent, ReactNode } from 'react';
-import type { AccountAgent } from '../api';
+import type { AccountAgent, AccountUsage as CoreUsage, CoreClient, ExtraUsageLimit } from '../api';
 import type { Key } from '../i18n';
 import type { Session } from '../types';
-import { openSession } from '../tree';
+import { AgentLogo } from '../tree/AgentLogo';
+import { openExternal } from '../sandbox/link';
 import { tokens } from '../settings/accounts/AccountsPage';
+import { CodexResetSettings, ResetLineView, ResetLog, type LogProblem, type ResetEntry, type ResetLine } from './CodexResets';
+import { fmtTok, fmtUsd } from './UsageChart';
 
 type T = (key: Key, args?: Record<string, string | number>) => string;
-export type Sum = { tokens: number; parts: [number, number, number, number]; cost_micro: number; unpriced: number; turns: number };
-export type Group = Sum & { key: string; sessions: number; top_model?: string; agent?: 'claude' | 'codex'; account?: string; cwd?: string };
-export type Detail = { days: number; total: Sum; active_days: number; first_day: number; daily: number[]; hours: number[]; agents: Group[]; models: Group[]; folders: Group[]; sessions: Group[]; partial: boolean };
+export type Days = '1' | '7' | '30' | '90';
+export type Mode = 'cost' | 'tokens' | 'limits';
+export type ChartKind = 'trend' | 'bars';
+export type Dim = 'model' | 'period' | 'project';
+export type Gran30 = 'day' | 'week';
+export type ProviderId = 'claude' | 'codex' | 'antigravity';
+
+export type ProviderSplit = { tokens: number; cost_micro: number; unpriced?: number };
+export type SplitTotals = { tokens: number; cost_micro: number; unpriced: number };
+export type ProviderBreakdown = { claude: ProviderSplit; codex: ProviderSplit; antigravity: ProviderSplit };
+export type Bucket = {
+  start: number;
+  span_secs: number;
+  hour?: number;
+  day: number;
+  span_days: number;
+  claude: ProviderSplit;
+  codex: ProviderSplit;
+  antigravity: ProviderSplit;
+};
+export type Sum = { tokens: number; parts: [number, number, number, number]; cost_micro: number; cache_saved_micro?: number; unpriced: number; turns: number };
+export type Group = Sum & {
+  key: string;
+  sessions: number;
+  top_model?: string;
+  agent?: 'claude' | 'codex';
+  account?: string;
+  cwd?: string;
+  by_provider?: ProviderBreakdown;
+};
+export type Detail = {
+  days: number;
+  total: Sum;
+  active_days: number;
+  first_day: number;
+  daily: number[];
+  hours: number[];
+  series?: Bucket[];
+  agents: Group[];
+  models: Group[];
+  folders: Group[];
+  sessions: Group[];
+  partial: boolean;
+};
 export type Limit = { left_pct: number; resets_at: number };
-export const TABS = ['agent', 'model', 'project', 'session'] as const;
+export type ExtraLimit = ExtraUsageLimit;
+export type AccountUsage = CoreUsage & { link?: { target: string; status: 'followed' | 'capped' | 'outside' | 'unsafe' }; unpriced_models?: string[] };
+
+export type SeriesPoint = {
+  d: string;
+  short: string;
+  wd?: string;
+  wknd: boolean;
+  c: number;
+  x: number;
+  a: number;
+  total: number;
+  cSplit: SplitTotals;
+  xSplit: SplitTotals;
+  aSplit: SplitTotals;
+  totSplit: SplitTotals;
+};
+
 export const AGENTS: [AccountAgent, string][] = [
   ['claude', 'Claude'],
   ['codex', 'Codex'],
 ];
-export type Tab = (typeof TABS)[number];
+
+const PROVIDERS: { id: ProviderId; name: string; key: 'claude' | 'codex' | 'agy' }[] = [
+  { id: 'claude', name: 'Claude', key: 'claude' },
+  { id: 'codex', name: 'Codex', key: 'codex' },
+  { id: 'antigravity', name: 'Antigravity', key: 'agy' },
+];
+
+export const CLAUDE_USAGE_URL = 'https://claude.ai/settings/usage';
 
 /** Millionths of a dollar as `$3.00`; below a cent `<$0.01`. */
 export const dollars = (micro: number) => (micro > 0 && micro < 10_000 ? '<$0.01' : `$${(micro / 1e6).toFixed(2)}`);
-const pct = (n: number, of: number) => (of > 0 ? Math.round((100 * n) / of) : 0);
-const dayLabel = (day: number) => new Date(day * 86_400_000).toLocaleDateString(document.documentElement.lang || undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
-/** Orca's five steps by share of the best value. */
-const step = (v: number, max: number) => (v <= 0 || max <= 0 ? 0 : v <= max * 0.25 ? 1 : v <= max * 0.5 ? 2 : v <= max * 0.75 ? 3 : 4);
+export const pct = (n: number, of: number) => (of > 0 ? Math.round((100 * n) / of) : 0);
 const base = (p: string) => p.split('/').filter(Boolean).pop() ?? p;
+
+const dayShort = (day: number) =>
+  new Date(day * 86_400_000).toLocaleDateString(document.documentElement.lang || undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+
+const weekdayOf = (day: number, names: string[]) => {
+  // 1970-01-01 was a Thursday; Mon = 0 .. Sun = 6.
+  const idx = (((day + 3) % 7) + 7) % 7;
+  return { idx, label: names[idx] ?? '', wknd: idx === 5 || idx === 6 };
+};
 
 /** U-18: unpriced usage renders `—` (never `$0`); partially priced aggregates render `≥$x` with a missing-rates title. */
 export function formatCost(sum: { tokens: number; cost_micro: number; unpriced: number }, t: T): { text: string; title?: string } {
@@ -42,404 +112,436 @@ export function formatCost(sum: { tokens: number; cost_micro: number; unpriced: 
   return { text: dollars(sum.cost_micro) };
 }
 
-export function Tiles({ t, d, loading = false }: { t: T; d: Detail | null; loading?: boolean }) {
-  const tile = (k: string, v: string, s?: string, vTitle?: string) => (
-    <div className="tile">
-      <span className="k">{k}</span>
-      <span className="v" title={vTitle}>
-        {v}
-      </span>
-      {s ? <span className="s">{s}</span> : null}
-    </div>
+const normSplit = (s?: ProviderSplit): SplitTotals => ({
+  tokens: s?.tokens ?? 0,
+  cost_micro: s?.cost_micro ?? 0,
+  unpriced: s?.unpriced ?? 0,
+});
+const sumSplits = (list: SplitTotals[]): SplitTotals =>
+  list.reduce(
+    (acc, s) => ({ tokens: acc.tokens + s.tokens, cost_micro: acc.cost_micro + s.cost_micro, unpriced: acc.unpriced + s.unpriced }),
+    { tokens: 0, cost_micro: 0, unpriced: 0 },
   );
-  if (!d || d.total.tokens === 0) {
-    return (
-      <div className="u4-card u4-summary" role="group" aria-label={t('usage.v4.summary')}>
-        <div className="tiles">
-          {tile(t('usage.v4.total'), '—')}
-          {tile(t('usage.v4.cost'), '—')}
-          {tile(t('usage.v4.active'), '—')}
-          {tile(t('usage.v4.cache'), '—')}
-        </div>
-        {!d && loading && (
-          <p className="dim u4-empty-note" role="status">
-            {t('usage.v4.loading')}
-          </p>
-        )}
-        {d && d.total.tokens === 0 && (
-          <p className="dim u4-empty-note" role="status">
-            {t('usage.v4.noRange')}
-          </p>
-        )}
-      </div>
-    );
+
+/** Format one cost/token cell honestly (U-18: unpriced usage renders `—` instead of `$0.00`). */
+function formatCell(val: number, split: SplitTotals, isCost: boolean, t: T): { text: string; title?: string } {
+  if (!isCost) return { text: fmtTok(val) };
+  if (split.tokens > 0 && split.unpriced >= split.tokens) {
+    return { text: '—', title: t('usage.v4.costSome') };
   }
-  const of = (agent: string) => d.agents.find((g) => g.key === agent)?.tokens ?? 0;
-  // The grid is always the last 42 days; only its last `days` are inside the range, so the best day cannot outweigh the total.
-  const inRange = d.daily.slice(-d.days);
-  const peak = Math.max(0, ...inRange);
-  const best = d.first_day + d.daily.length - inRange.length + inRange.indexOf(peak);
-  const cache = pct(d.total.parts[3], d.total.parts[0] + d.total.parts[3]);
-  const cost = formatCost(d.total, t);
+  if (split.tokens > 0 && split.unpriced > 0) {
+    return { text: `≥${dollars(split.cost_micro)}`, title: t('usage.v4.costSome') };
+  }
+  return { text: fmtUsd(val) };
+}
+
+/** Convert core `Detail.series` into chart & timeline points for Cost ($) or Tokens mode. */
+export function buildSeries(d: Detail | null, days: Days, isCost: boolean, t: T): SeriesPoint[] {
+  const wdNames = t('usage.v4.weekdays').split(' ');
+  const buckets = Array.isArray(d?.series) ? d.series : [];
+  if (buckets.length === 0) return [];
+  const valOf = (s: SplitTotals) => (isCost ? s.cost_micro / 1e6 : s.tokens);
+  return buckets.map((b) => {
+    const cSplit = normSplit(b.claude);
+    const xSplit = normSplit(b.codex);
+    const aSplit = normSplit(b.antigravity);
+    const totSplit = sumSplits([cSplit, xSplit, aSplit]);
+    const c = valOf(cSplit);
+    const x = valOf(xSplit);
+    const a = valOf(aSplit);
+    const total = c + x + a;
+    if (days === '1') {
+      const h = b.hour ?? 0;
+      const hh = String(h).padStart(2, '0');
+      return { d: `${hh}:00`, short: `${hh}h`, wknd: false, c, x, a, total, cSplit, xSplit, aSplit, totSplit };
+    }
+    if (days === '90' || b.span_days > 1) {
+      const startLbl = dayShort(b.day);
+      const endLbl = dayShort(b.day + Math.max(0, b.span_days - 1));
+      return { d: b.span_days > 1 ? `${startLbl}–${endLbl}` : startLbl, short: startLbl, wknd: false, c, x, a, total, cSplit, xSplit, aSplit, totSplit };
+    }
+    const { label: wd, wknd } = weekdayOf(b.day, wdNames);
+    const lbl = dayShort(b.day);
+    const short = days === '7' ? `${wd} ${new Date(b.day * 86_400_000).getUTCDate()}` : lbl;
+    return { d: lbl, short, wd, wknd, c, x, a, total, cSplit, xSplit, aSplit, totSplit };
+  });
+}
+
+function ProviderMark({ id, size = 13 }: { id: ProviderId; size?: number }) {
+  if (id === 'claude') return <AgentLogo kind="claude" size={size} />;
+  if (id === 'codex') return <AgentLogo kind="codex" size={size} />;
+  return <AgentLogo kind="acp" name="Antigravity" size={size} />;
+}
+
+function modelProvider(g: Group): ProviderId {
+  if (g.agent === 'codex' || /^gpt-|^o[134]-|^codex/i.test(g.key)) return 'codex';
+  if (/^gemini-/i.test(g.key)) return 'antigravity';
+  return 'claude';
+}
+
+export function ProviderSpotlight({
+  t,
+  values,
+  splits,
+  isCost,
+  spot,
+  onToggle,
+  onClear,
+}: {
+  t: T;
+  values: Record<ProviderId, number>;
+  splits: Record<ProviderId, SplitTotals>;
+  isCost: boolean;
+  spot: ProviderId | null;
+  onToggle: (p: ProviderId) => void;
+  onClear: () => void;
+}) {
+  const total = values.claude + values.codex + values.antigravity;
+  const sum = total || 1;
+  const spottedName = PROVIDERS.find((p) => p.id === spot)?.name ?? '';
+
   return (
-    <div className="u4-card u4-summary" role="group" aria-label={t('usage.v4.summary')}>
-      <div className="tiles">
-        {tile(t('usage.v4.total'), tokens(d.total.tokens), t('usage.v4.totalSub', { claude: tokens(of('claude')), codex: tokens(of('codex')) }))}
-        {tile(t('usage.v4.cost'), cost.text, t(d.total.unpriced > 0 ? 'usage.v4.costSome' : 'usage.v4.costAll'), cost.title)}
-        {tile(t('usage.v4.active'), t('usage.v4.activeVal', { n: d.active_days, days: d.days }), peak > 0 ? t('usage.v4.bestDay', { day: dayLabel(best), tokens: tokens(peak) }) : '')}
-        {tile(t('usage.v4.cache'), `${cache}%`, t('usage.v4.cacheSub'))}
+    <div className="u5-prov-share">
+      <div className="u5-prov-hint-row">
+        <span className="u5-spot-hint">{spot ? t('usage.v5.spotActive', { name: spottedName }) : t('usage.v5.spotHint')}</span>
+        {spot && (
+          <button type="button" className="u5-spot-clear" data-spot-clear onClick={onClear}>
+            {t('usage.v5.spotClear')}
+          </button>
+        )}
+      </div>
+      <div className="u5-prov-rows">
+        {PROVIDERS.map((p) => {
+          const val = values[p.id];
+          const split = splits[p.id];
+          const allUnpriced = isCost && split.tokens > 0 && split.unpriced >= split.tokens;
+          const cell = formatCell(val, split, isCost, t);
+          const share = total > 0 ? Math.round((100 * val) / sum) : 0;
+          const cls = spot ? (spot === p.id ? ` spotted ${p.key}` : ' dimmed') : '';
+          return (
+            <button
+              key={p.id}
+              type="button"
+              className={`u5-prov-mini${cls}`}
+              data-spot={p.id}
+              aria-pressed={spot === p.id}
+              title={cell.title}
+              onClick={() => onToggle(p.id)}
+            >
+              <div className="u5-prov-head">
+                <span className={`u5-prov-head-left ${p.key}`}>
+                  <ProviderMark id={p.id} size={13} />
+                  <span>{p.name}</span>
+                </span>
+                <span className={`u5-spot-dot ${p.key}`} />
+              </div>
+              <div className="u5-prov-num">{cell.text}</div>
+              <div className="u5-prov-pct">{allUnpriced ? '—' : t('usage.v5.sharePct', { pct: share })}</div>
+            </button>
+          );
+        })}
+      </div>
+      <div className="u5-share-bar" aria-hidden="true">
+        {PROVIDERS.map((p) => {
+          const val = values[p.id];
+          const cls = spot ? (spot === p.id ? 'spotted' : 'dimmed') : '';
+          return <span key={p.id} className={`${p.key}${cls ? ` ${cls}` : ''}`} style={{ width: `${total > 0 ? (100 * val) / sum : 0}%` }} />;
+        })}
       </div>
     </div>
   );
 }
 
-/** One window's bar: used share, and a line at the share of the window already gone (T3 Code's pace, ticket 218). */
-export function Meter({ t, label, limit, span, now, seen }: { t: T; label: string; limit?: Limit; span: number; now: number; seen?: number }) {
-  if (!limit)
-    return (
-      <div className="meter off">
-        <div className="t">
-          <span>{label}</span>
-          {/* Ticket 1045: a record that exists but has no window ahead says when it was last seen. */}
-          <span>{seen ? t('usageBar.asOf', { time: new Date(seen * 1000).toLocaleTimeString(document.documentElement.lang || undefined, { hour: 'numeric', minute: '2-digit' }) }) : t('usage.v4.noLimit')}</span>
-        </div>
-        <div className="track" />
-      </div>
-    );
-  const used = 100 - limit.left_pct;
-  const gone = Math.min(100, Math.max(0, 100 * (1 - (limit.resets_at - now / 1000) / span)));
-  const lang = document.documentElement.lang || undefined;
-  const time = new Date(limit.resets_at * 1000).toLocaleString(lang, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
-  // The floor estimate is a straight line through the window so far (usage.html: 단순 선형), shown only when it lands
-  // before the reset and at least 5% of the window has passed (earlier, a handful of tokens swings the line wildly).
-  const empties = used > gone && gone >= 5 && used < 100 ? now + (((100 - used) / used) * (gone / 100) * span * 1000) : null;
-  const pace = empties
-    ? t('usage.v4.paceFloor', { when: new Date(empties).toLocaleString(lang, { weekday: 'long', dayPeriod: 'long' }) })
-    : t(used > gone ? 'usage.v4.paceFast' : used < gone * 0.6 ? 'usage.v4.paceSlack' : 'usage.v4.paceNormal');
+export function TokenMix({ t, sum }: { t: T; sum: Sum }) {
+  const all = sum.parts.reduce((a, b) => a + b, 0);
+  const share = sum.parts.map((p) => pct(p, all));
+  const items: { key: Key; cls: string; val: number; p: number }[] = [
+    { key: 'usage.v4.in', cls: 'm-in', val: sum.parts[0], p: share[0] },
+    { key: 'usage.v4.out', cls: 'm-out', val: sum.parts[1], p: share[1] },
+    { key: 'usage.v4.cw', cls: 'm-cw', val: sum.parts[2], p: share[2] },
+    { key: 'usage.v4.cr', cls: 'm-cr', val: sum.parts[3], p: share[3] },
+  ];
   return (
-    <div className="meter">
-      <div className="t">
-        <span>{label}</span>
-        <span>{t('usage.v4.used', { pct: used, time })}</span>
-      </div>
-      <div className={`track${used >= 100 ? ' hot full' : used > gone ? ' hot' : ''}`}>
-        <span className="used" style={{ width: `${used}%` }} />
-        <span className="pace" style={{ left: `${gone}%` }} />
-      </div>
-      <span className="u4-pace">{pace}</span>
-    </div>
-  );
-}
-
-export function Daily({ t, d }: { t: T; d: Detail }) {
-  const today = d.first_day + d.daily.length - 1;
-  // Six Monday-first weeks ending with this one; 1970-01-01 was a Thursday. The core's 42 days always cover them.
-  const start = today - ((today + 3) % 7) - 35;
-  const of = (day: number) => d.daily[day - d.first_day] ?? 0;
-  const shown = Array.from({ length: today - start + 1 }, (_, i) => of(start + i));
-  const max = Math.max(0, ...shown);
-  const best = start + shown.indexOf(max);
-  const names = t('usage.v4.weekdays').split(' ');
-  return (
-    <div className="u4-card u4-daily">
-      <div className="hm-head">
-        <div>
-          <h4>{t('usage.v4.daily')}</h4>
-          <p>{t('usage.v4.dailySub')}</p>
-        </div>
-      </div>
-      <table className="u4-cal" role="table" aria-labelledby="u4-cal-cap">
-        <caption id="u4-cal-cap" className="sr">
-          {t('usage.v4.dailyAria')}
-        </caption>
-        <thead role="rowgroup">
-          <tr role="row">
-            <td />
-            {names.map((name, c) => (
-              <th key={c} scope="col" role="columnheader" className="u4-wd">
-                {name}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody role="rowgroup">
-          {Array.from({ length: 6 }, (_, w) => {
-            const weekStart = start + w * 7;
-            return (
-              <tr key={w} role="row">
-                <th scope="row" role="rowheader" className="u4-wk">
-                  {dayLabel(weekStart)}
-                </th>
-                {names.map((_, c) => {
-                  const day = weekStart + c;
-                  const label = dayLabel(day);
-                  if (day > today) {
-                    return (
-                      <td key={day} role="cell" className="cell fut" title={label}>
-                        <span className="sr">{label}</span>
-                      </td>
-                    );
-                  }
-                  const count = of(day);
-                  return (
-                    <td key={day} role="cell" className={`cell h${step(count, max)}${day === best && max > 0 ? ' best' : ''}`} title={`${label} · ${tokens(count)}`}>
-                      <span className="sr">{`${label}: ${t('usage.tokens', { n: tokens(count) })}`}</span>
-                    </td>
-                  );
-                })}
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-      <div className="hm-foot">
-        <span className="steps" aria-hidden>
-          {t('usage.v4.less')} {[0, 1, 2, 3, 4].map((h) => <i key={h} className={`cell h${h}`} />)} {t('usage.v4.more')}
-        </span>
-        {max > 0 && <span className="acct-badge">{t('usage.v4.best', { day: dayLabel(best) })}</span>}
-      </div>
-    </div>
-  );
-}
-
-export function Mix({ t, d, range }: { t: T; d: Sum; range: string }) {
-  const all = d.parts.reduce((a, b) => a + b, 0);
-  const share = d.parts.map((p) => pct(p, all));
-  const names: Key[] = ['usage.v4.in', 'usage.v4.out', 'usage.v4.cw', 'usage.v4.cr'];
-  const cls = ['m-in', 'm-out', 'm-cw', 'm-cr'];
-  const sub = t('usage.v4.mixSub', { range });
-  return (
-    <div className="u4-card u4-mix">
-      <div className="hm-head u4-inline">
-        <h4>{t('usage.v4.mix')}</h4>
-        <p title={sub}>{sub}</p>
-      </div>
-      <div className="mix" role="img" aria-label={t('usage.v4.mixAria', { a: share[0], b: share[1], c: share[2], d: share[3] })}>
-        {d.parts.map((p, i) => (
-          <span key={i} className={cls[i]} style={{ width: `${all ? (100 * p) / all : 0}%` }} />
+    <div className="u5-mix-strip">
+      <div className="u5-mix-bar" role="img" aria-label={t('usage.v4.mixAria', { a: share[0], b: share[1], c: share[2], d: share[3] })}>
+        {items.map((it) => (
+          <span key={it.cls} className={it.cls} style={{ width: `${all > 0 ? (100 * it.val) / all : 0}%` }} />
         ))}
       </div>
-      <div className="mixleg">
-        {d.parts.map((p, i) => (
-          <div key={i}>
-            <i className={`sw ${cls[i]}`} />
-            {t(names[i])}
-            <b>{tokens(p)}</b>
-          </div>
+      <div className="u5-mix-leg">
+        {items.map((it) => (
+          <span key={it.cls} className="u5-mix-item">
+            <i className={`u5-leg-dot ${it.cls}`} />
+            {t(it.key)} <b>{fmtTok(it.val)}</b> <span className="u5-mix-p">{it.p}%</span>
+          </span>
         ))}
       </div>
     </div>
   );
 }
 
-export function Hours({ t, d, range }: { t: T; d: Detail; range: string }) {
-  const max = Math.max(0, ...d.hours);
-  const days = t('usage.v4.weekdays').split(' ');
+function StackedMiniBar({ c, x, a, maxVal, spot }: { c: number; x: number; a: number; maxVal: number; spot: ProviderId | null }) {
+  const tot = c + x + a;
+  const barPct = maxVal > 0 ? Math.min(100, (100 * tot) / maxVal) : 0;
+  const wC = tot > 0 ? (barPct * c) / tot : 0;
+  const wX = tot > 0 ? (barPct * x) / tot : 0;
+  const wA = tot > 0 ? (barPct * a) / tot : 0;
+  const segCls = (p: ProviderId, key: string) => `u5-mini-seg ${key}${!spot ? '' : spot === p ? ' spotted' : ' dimmed'}`;
   return (
-    <div className="u4-card u4-hours-card">
-      <div className="hm-head">
-        <div>
-          <h4>{t('usage.v4.hours')}</h4>
-          <p>{t('usage.v4.hoursSub', { range })}</p>
-        </div>
-      </div>
-      <table className="u4-hours" role="table" aria-labelledby="u4-hours-cap">
-        <caption id="u4-hours-cap" className="sr">
-          {t('usage.v4.hoursAria')}
-        </caption>
-        <thead role="rowgroup">
-          <tr role="row">
-            <td />
-            {Array.from({ length: 24 }, (_, h) => (
-              <th key={h} scope="col" role="columnheader" className="u4-hl">
-                {h % 6 === 0 ? (
-                  <>
-                    {h}
-                    <span className="sr">:00</span>
-                  </>
-                ) : (
-                  <span className="sr">{`${h}:00`}</span>
-                )}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody role="rowgroup">
-          {days.map((name, w) => (
-            <tr key={w} role="row">
-              <th scope="row" role="rowheader" className="u4-wd-row">
-                {name}
-              </th>
-              {d.hours.slice(w * 24, w * 24 + 24).map((v, h) => (
-                <td key={`${w}-${h}`} role="cell" className={`cell h${step(v, max)}`} title={`${name} ${h}:00 · ${tokens(v)}`}>
-                  <span className="sr">{`${name} ${h}:00: ${t('usage.tokens', { n: tokens(v) })}`}</span>
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <span className="u5-mini-track" aria-hidden="true">
+      <span className={segCls('claude', 'claude')} style={{ width: `${wC.toFixed(1)}%` }} />
+      <span className={segCls('codex', 'codex')} style={{ width: `${wX.toFixed(1)}%` }} />
+      <span className={segCls('antigravity', 'agy')} style={{ width: `${wA.toFixed(1)}%` }} />
+    </span>
   );
 }
 
-/** Folders to Nunchiro projects: a folder inside a session's folder or a project root counts for that project
- *  (longest match first, so a worktree counts for its project); any other folder is "Other". Orca's
- *  worktree-attribution.ts does the same against worktrees (idea only). */
-const homesOf = (sessions: Session[]) => [...new Map(sessions.flatMap((s) => [[s.cwd, s.project] as const, [s.project, s.project] as const])).entries()].sort((a, b) => b[0].length - a[0].length);
+const homesOf = (sessions: Session[]) =>
+  [...new Map(sessions.flatMap((s) => [[s.cwd, s.project] as const, [s.project, s.project] as const])).entries()].sort((a, b) => b[0].length - a[0].length);
 const projectOf = (folder: string, homes: ReturnType<typeof homesOf>) => homes.find(([p]) => folder === p || folder.startsWith(`${p}/`))?.[1] ?? null;
-/** The worktree a project's folder belongs to, or null for the project's own folders.
- *  ponytail: read from the path (outside the root, or under a `worktrees` folder); ask git in the core if it miscounts. */
+
 function worktreeOf(folder: string, project: string) {
   if (folder === project) return null;
   if (!folder.startsWith(`${project}/`)) return folder;
   return /^(.*\/\.?worktrees?\/[^/]+)/.exec(folder)?.[1] ?? null;
 }
 
-export function byProject(folders: Group[], sessions: Session[]) {
+export function byProject(folders: Group[], sessions: Session[], rollup = true) {
   const homes = homesOf(sessions);
-  const out = new Map<string | null, { tokens: number; cost: number; unpriced: number; sessions: number; top?: string; topTokens: number; trees: Set<string> }>();
+  const out = new Map<
+    string,
+    {
+      project: string | null;
+      tokens: number;
+      cost: number;
+      unpriced: number;
+      sessions: number;
+      top?: string;
+      topTokens: number;
+      trees: Set<string>;
+      cTok: number;
+      xTok: number;
+      aTok: number;
+      cCost: number;
+      xCost: number;
+      aCost: number;
+    }
+  >();
   for (const g of folders) {
-    const key = g.key ? projectOf(g.key, homes) : null;
-    const row = out.get(key) ?? { tokens: 0, cost: 0, unpriced: 0, sessions: 0, topTokens: 0, trees: new Set<string>() };
-    const tree = key === null ? null : worktreeOf(g.key, key);
-    if (tree) row.trees.add(tree);
+    const matched = g.key ? projectOf(g.key, homes) : null;
+    const mapKey = rollup ? (matched ?? '__other__') : (g.key || '__other__');
+    const row = out.get(mapKey) ?? {
+      project: rollup ? matched : (g.key || null),
+      tokens: 0,
+      cost: 0,
+      unpriced: 0,
+      sessions: 0,
+      topTokens: 0,
+      trees: new Set<string>(),
+      cTok: 0,
+      xTok: 0,
+      aTok: 0,
+      cCost: 0,
+      xCost: 0,
+      aCost: 0,
+    };
+    if (rollup && matched) {
+      const tree = worktreeOf(g.key, matched);
+      if (tree) row.trees.add(tree);
+    }
     row.tokens += g.tokens;
     row.cost += g.cost_micro;
     row.unpriced += g.unpriced;
     row.sessions += g.sessions;
+    if (g.by_provider) {
+      row.cTok += g.by_provider.claude.tokens;
+      row.xTok += g.by_provider.codex.tokens;
+      row.aTok += g.by_provider.antigravity.tokens;
+      row.cCost += g.by_provider.claude.cost_micro / 1e6;
+      row.xCost += g.by_provider.codex.cost_micro / 1e6;
+      row.aCost += g.by_provider.antigravity.cost_micro / 1e6;
+    } else if (g.agent === 'codex') {
+      row.xTok += g.tokens;
+      row.xCost += g.cost_micro / 1e6;
+    } else {
+      row.cTok += g.tokens;
+      row.cCost += g.cost_micro / 1e6;
+    }
     if (g.tokens > row.topTokens) Object.assign(row, { top: g.top_model, topTokens: g.tokens });
-    out.set(key, row);
+    out.set(mapKey, row);
   }
-  return [...out.entries()].map(([project, r]) => ({ project, ...r })).sort((a, b) => (a.project === null ? 1 : b.project === null ? -1 : b.tokens - a.tokens));
+  return [...out.values()].sort((a, b) => (a.project === null ? 1 : b.project === null ? -1 : b.tokens - a.tokens));
 }
 
-function Share({ n, of }: { n: number; of: number }) {
-  const p = pct(n, of);
-  return (
-    <td className="share">
-      <span className="bar-in" aria-hidden>
-        <span style={{ width: `${p}%` }} />
-      </span>
-      {p}%
-    </td>
-  );
-}
+export function UsageBreakdown({
+  t,
+  detail,
+  loading,
+  days,
+  isCost,
+  spot,
+  series,
+  sessions,
+  dim,
+  onDim,
+  gran30,
+  onGran30,
+  worktreeRollup,
+  onWorktreeRollup,
+}: {
+  t: T;
+  detail: Detail | null;
+  loading: boolean;
+  days: Days;
+  isCost: boolean;
+  spot: ProviderId | null;
+  series: SeriesPoint[];
+  sessions: Session[];
+  dim: Dim;
+  onDim: (d: Dim) => void;
+  gran30: Gran30;
+  onGran30: (g: Gran30) => void;
+  worktreeRollup: boolean;
+  onWorktreeRollup: (v: boolean) => void;
+}) {
+  const rangeText =
+    days === '1' ? t('usage.col.day') : days === '7' ? t('usage.col.week') : days === '30' ? t('usage.v4.d30') : t('usage.v4.d90');
 
-/** The Agent tab (usage.html `provs`): a card per provider, then the agents that keep no token record. */
-export function Providers({ t, d, sessions, counts, only, filtered }: { t: T; d: Detail; sessions: Session[]; counts: Record<string, number>; only: string; filtered: boolean }) {
-  const homes = homesOf(sessions);
-  return (
-    <div className="provs">
-      {AGENTS.filter(([agent]) => !only || only.startsWith(`${agent}:`)).map(([agent, title]) => {
-        const g = d.agents.find((x) => x.key === agent);
-        // ponytail: the agent's biggest folder, named by its project; sum per project in the core if a split project misleads.
-        const main = g ? [g.top_model, g.cwd && base(projectOf(g.cwd, homes) ?? g.cwd)].filter(Boolean) : [];
-        const cost = g ? formatCost(g, t) : { text: '—' };
-        return (
-          <div key={agent} className={`prov${g ? '' : ' none'}`} data-agent-name={title}>
-            <div className="h">
-              <b>{title}</b>
-              <span className={`chip${g ? ' ok' : ''}`}>{t(g ? 'usage.v4.hasRecords' : filtered ? 'usage.v4.noRange' : 'usage.v4.noLocal')}</span>
-              <span className="dim">{t('usage.v4.nAccounts', { n: counts[agent] ?? 0 })}</span>
-            </div>
-            {g && (
-              <>
-                {main.length > 0 && <div className="sub">{main.map((name) => t('usage.v4.mainly', { name: name! })).join(' · ')}</div>}
-                <div className="nums">
-                  <span>
-                    {t('usage.v4.colTokens')}
-                    <b>{tokens(g.tokens)}</b>
-                  </span>
-                  <span>
-                    {t('usage.v4.colSessionsTurns')}
-                    <b>
-                      {g.sessions} · {g.turns.toLocaleString()}
-                    </b>
-                  </span>
-                  <span>
-                    {t('usage.v4.colCost')}
-                    <b title={cost.title}>{cost.text}</b>
-                  </span>
-                </div>
-                <div className="share" aria-hidden>
-                  <span style={{ width: `${pct(g.tokens, d.total.tokens)}%` }} />
-                </div>
-              </>
-            )}
-          </div>
-        );
-      })}
-      {!only && (
-        <div className="prov none">
-          <div className="h">
-            <b>Gemini, OpenCode</b>
-            <span className="chip">{t('usage.v4.noLocal')}</span>
-          </div>
-          <div className="sub">{t('usage.v4.acp')}</div>
-        </div>
-      )}
-    </div>
-  );
-}
+  const periodTabLabel =
+    days === '1'
+      ? t('usage.v5.byHour')
+      : days === '7'
+        ? t('usage.v5.byDay')
+        : days === '30'
+          ? gran30 === 'week'
+            ? t('usage.v5.byWeek')
+            : t('usage.v5.byDay')
+          : t('usage.v5.byWeek');
 
-/** Row 4: one card, four tabs (mockup `tabbar`); arrow keys move between tabs (basic interactions). */
-export function Tabs({ t, tab, onTab, d, sessions, ownName, agentPanel }: { t: T; tab: Tab; onTab: (t: Tab) => void; d: Detail | null; sessions: Session[]; ownName: (agent: string) => string; agentPanel: ReactNode }) {
-  const names: Record<Tab, Key> = { agent: 'usage.v4.tabAgent', model: 'usage.v4.tabModel', project: 'usage.v4.tabProject', session: 'usage.v4.tabSession' };
-  const onKey = (e: KeyboardEvent) => {
-    const i = TABS.indexOf(tab);
-    const next = e.key === 'ArrowRight' ? TABS[(i + 1) % TABS.length] : e.key === 'ArrowLeft' ? TABS[(i + TABS.length - 1) % TABS.length] : null;
+  const periodColLabel =
+    days === '1'
+      ? t('usage.v5.colHour')
+      : days === '7'
+        ? t('usage.v5.colDay')
+        : days === '30'
+          ? gran30 === 'week'
+            ? t('usage.v5.colWeek')
+            : t('usage.v5.colDay')
+          : t('usage.v5.colWeek');
+
+  const weekChunks30 = () => {
+    const out: SeriesPoint[] = [];
+    for (let i = 0; i < series.length; i += 6) {
+      const chunk = series.slice(i, i + 6);
+      if (chunk.length === 0) continue;
+      const lbl = chunk.length > 1 ? `${chunk[0].d}–${chunk[chunk.length - 1].d}` : chunk[0].d;
+      out.push({
+        d: lbl,
+        short: chunk[0].short,
+        wknd: false,
+        c: chunk.reduce((s, p) => s + p.c, 0),
+        x: chunk.reduce((s, p) => s + p.x, 0),
+        a: chunk.reduce((s, p) => s + p.a, 0),
+        total: chunk.reduce((s, p) => s + p.total, 0),
+        cSplit: sumSplits(chunk.map((p) => p.cSplit)),
+        xSplit: sumSplits(chunk.map((p) => p.xSplit)),
+        aSplit: sumSplits(chunk.map((p) => p.aSplit)),
+        totSplit: sumSplits(chunk.map((p) => p.totSplit)),
+      });
+    }
+    return out.reverse();
+  };
+
+  const timelineRows = days === '30' && gran30 === 'week' ? weekChunks30() : [...series].reverse();
+  const scopePill =
+    dim === 'period'
+      ? days === '1'
+        ? `${t('usage.v5.range1d')} · ${t('usage.v5.countHours', { n: timelineRows.length })}`
+        : days === '90'
+          ? `${rangeText} · ${t('usage.v5.countWeeks', { n: timelineRows.length })}`
+          : days === '30' && gran30 === 'week'
+            ? `${rangeText} · ${t('usage.v5.countWeeks', { n: timelineRows.length })}`
+            : `${rangeText} · ${t('usage.v5.countDays', { n: timelineRows.length })}`
+      : rangeText;
+
+  const dims: { id: Dim; label: string }[] = [
+    { id: 'model', label: t('usage.v4.tabModel') },
+    { id: 'period', label: periodTabLabel },
+    { id: 'project', label: t('usage.v4.tabProject') },
+  ];
+
+  const onDimKey = (e: KeyboardEvent) => {
+    const i = dims.findIndex((d) => d.id === dim);
+    const next = e.key === 'ArrowRight' ? dims[(i + 1) % dims.length] : e.key === 'ArrowLeft' ? dims[(i + dims.length - 1) % dims.length] : null;
     if (!next) return;
     e.preventDefault();
-    onTab(next);
-    document.getElementById(`u4-t-${next}`)?.focus();
+    onDim(next.id);
+    document.getElementById(`u5-dim-${next.id}`)?.focus();
   };
-  const total = d?.total.tokens ?? 0;
-  const th = (k: Key, cls?: string) => <th className={cls}>{t(k)}</th>;
-  let panel: ReactNode = agentPanel;
-  if (!d) panel = <p className="dim u4-tab-loading">{t('usage.v4.loading')}</p>;
-  else if (tab === 'model') {
-    const models = [...d.models].sort((a, b) => Number(a.unpriced >= a.tokens) - Number(b.unpriced >= b.tokens));
-    panel = (
-      <table className="u4-t u4-t-model">
-        <colgroup>
-          <col />
-          <col style={{ width: 96 }} />
-          <col style={{ width: 80 }} />
-          <col style={{ width: 96 }} />
-          <col style={{ width: 160 }} />
-        </colgroup>
+
+  let body: ReactNode = null;
+  if (!detail && loading) {
+    body = <p className="dim u5-empty-note">{t('usage.v4.loading')}</p>;
+  } else if (dim === 'model') {
+    const models = [...(detail?.models ?? [])].sort((a, b) =>
+      isCost ? b.cost_micro - a.cost_micro || b.tokens - a.tokens : b.tokens - a.tokens,
+    );
+    const tot = models.reduce((s, m) => s + (isCost ? m.cost_micro : m.tokens), 0) || 1;
+    body = (
+      <table className="u5-bt">
         <thead>
           <tr>
-            {th('usage.v4.colModel')}
-            {th('usage.v4.colTokens', 'n')}
-            {th('usage.v4.colTurns', 'n')}
-            {th('usage.v4.colCost', 'n')}
-            {th('usage.v4.colShare', 'share')}
+            <th>{t('usage.v4.colModel')}</th>
+            <th className="r">{t(isCost ? 'usage.v4.colCost' : 'usage.v4.colTokens')}</th>
+            <th className="r">{t(isCost ? 'usage.v4.colTokens' : 'usage.v4.colCost')}</th>
+            <th className="r">{t('usage.v4.colCache')}</th>
+            <th className="r">{t('usage.v4.colShare')}</th>
           </tr>
         </thead>
         <tbody>
           {models.length === 0 ? (
             <tr>
-              <td colSpan={5} className="u4-empty">
+              <td colSpan={5} className="u5-empty">
                 {t('usage.v4.noRange')}
               </td>
             </tr>
           ) : (
-            models.map((g) => {
-              const label = !g.key ? t('usage.v4.noModel') : g.unpriced >= g.tokens ? t('usage.costUnknown', { models: g.key }) : g.key;
-              const cost = formatCost(g, t);
+            models.map((m) => {
+              const prov = modelProvider(m);
+              const pKey = prov === 'antigravity' ? 'agy' : prov;
+              const cost = formatCost(m, t);
+              const label = !m.key ? t('usage.v4.noModel') : m.unpriced >= m.tokens ? t('usage.costUnknown', { models: m.key }) : m.key;
+              const cachePct = pct(m.parts[3], m.parts[0] + m.parts[3]);
+              const allUnpriced = isCost && m.tokens > 0 && m.unpriced >= m.tokens;
+              const share = Math.round((100 * (isCost ? m.cost_micro : m.tokens)) / tot);
+              const dimRow = spot && spot !== prov ? 'dim-row' : undefined;
               return (
-                <tr key={g.key}>
-                  <td className="mono" title={label}>
-                    {label}
+                <tr key={m.key || '__none__'} className={dimRow}>
+                  <td>
+                    <div className="u5-name-cell">
+                      <span className={`u5-prov-ic ${pKey}`}>
+                        <ProviderMark id={prov} size={13} />
+                      </span>
+                      <span className="u5-name-main mono" title={label}>
+                        {label}
+                      </span>
+                    </div>
                   </td>
-                  <td className="n">{tokens(g.tokens)}</td>
-                  <td className="n">{g.turns}</td>
-                  <td className="n" title={cost.title}>
-                    {cost.text}
+                  <td className="r" title={isCost ? cost.title : undefined}>
+                    <b>{isCost ? cost.text : tokens(m.tokens)}</b>
                   </td>
-                  <Share n={g.tokens} of={total} />
+                  <td className="r u5-muted" title={!isCost ? cost.title : undefined}>
+                    {isCost ? tokens(m.tokens) : cost.text}
+                  </td>
+                  <td className="r u5-muted">{cachePct}%</td>
+                  <td className="r" title={allUnpriced ? cost.title : undefined}>
+                    <span className="u5-mini-bar-wrap">
+                      <span className="u5-mini-track" aria-hidden="true">
+                        <span className={`u5-mini-fill ${pKey}`} style={{ width: `${allUnpriced ? 0 : share}%` }} />
+                      </span>
+                      <span className="mono">{allUnpriced ? '—' : `${share}%`}</span>
+                    </span>
+                  </td>
                 </tr>
               );
             })
@@ -447,129 +549,115 @@ export function Tabs({ t, tab, onTab, d, sessions, ownName, agentPanel }: { t: T
         </tbody>
       </table>
     );
-  } else if (tab === 'project') {
-    const projects = byProject(d.folders, sessions);
-    panel = (
-      <table className="u4-t u4-t-project">
-        <colgroup>
-          <col />
-          <col style={{ width: 80 }} />
-          <col style={{ width: 80 }} />
-          <col style={{ width: 80 }} />
-          <col style={{ width: 120 }} />
-          <col style={{ width: 170 }} />
-        </colgroup>
+  } else if (dim === 'period') {
+    const maxV = Math.max(...timelineRows.map((r) => r.total), 0);
+    body = (
+      <table className="u5-bt">
         <thead>
           <tr>
-            {th('usage.v4.colProject')}
-            {th('usage.v4.colSessions', 'n')}
-            {th('usage.v4.colTokens', 'n')}
-            {th('usage.v4.colCost', 'n')}
-            {th('usage.v4.colShare', 'share')}
-            {th('usage.v4.colTopModel')}
+            <th>{periodColLabel}</th>
+            <th className={`r${spot === 'claude' ? ' spot-col' : ''}`}>Claude</th>
+            <th className={`r${spot === 'codex' ? ' spot-col' : ''}`}>Codex</th>
+            <th className={`r${spot === 'antigravity' ? ' spot-col' : ''}`}>Antigravity</th>
+            <th className="r">{t('usage.v5.colTotal')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {timelineRows.length === 0 ? (
+            <tr>
+              <td colSpan={5} className="u5-empty">
+                {t('usage.v4.noRange')}
+              </td>
+            </tr>
+          ) : (
+            timelineRows.map((r, i) => {
+              const cCell = formatCell(r.c, r.cSplit, isCost, t);
+              const xCell = formatCell(r.x, r.xSplit, isCost, t);
+              const aCell = formatCell(r.a, r.aSplit, isCost, t);
+              const totCell = formatCell(r.total, r.totSplit, isCost, t);
+              return (
+                <tr key={`${r.d}-${i}`}>
+                  <td>
+                    <span className="u5-name-main mono">
+                      {r.d}
+                      {r.wd ? <span className="u5-wd-tag"> {r.wd}</span> : null}
+                    </span>
+                  </td>
+                  <td className={`r u5-muted${spot === 'claude' ? ' spot-col' : ''}`} title={cCell.title}>{cCell.text}</td>
+                  <td className={`r u5-muted${spot === 'codex' ? ' spot-col' : ''}`} title={xCell.title}>{xCell.text}</td>
+                  <td className={`r u5-muted${spot === 'antigravity' ? ' spot-col' : ''}`} title={aCell.title}>{aCell.text}</td>
+                  <td className="r" title={totCell.title}>
+                    <span className="u5-mini-bar-wrap">
+                      <StackedMiniBar c={r.c} x={r.x} a={r.a} maxVal={maxV} spot={spot} />
+                      <b>{totCell.text}</b>
+                    </span>
+                  </td>
+                </tr>
+              );
+            })
+          )}
+        </tbody>
+      </table>
+    );
+  } else {
+    const projects = byProject(detail?.folders ?? [], sessions, worktreeRollup);
+    const metricOf = (p: (typeof projects)[number]) => (isCost ? p.cost / 1e6 : p.tokens);
+    const maxV = Math.max(...projects.map(metricOf), 0);
+    const totSum = projects.reduce((s, p) => s + metricOf(p), 0) || 1;
+    body = (
+      <table className="u5-bt">
+        <thead>
+          <tr>
+            <th>{t('usage.v4.colProject')}</th>
+            <th className="r">{t(isCost ? 'usage.v4.colCost' : 'usage.v4.colTokens')}</th>
+            <th className="r">{t(isCost ? 'usage.v4.colTokens' : 'usage.v4.colCost')}</th>
+            <th className="r">{t('usage.v4.colSessions')}</th>
+            <th className="r">{t('usage.v5.colMixShare')}</th>
           </tr>
         </thead>
         <tbody>
           {projects.length === 0 ? (
             <tr>
-              <td colSpan={6} className="u4-empty">
+              <td colSpan={5} className="u5-empty">
                 {t('usage.v4.noRange')}
               </td>
             </tr>
           ) : (
             projects.map((r) => {
               const cost = formatCost({ tokens: r.tokens, cost_micro: r.cost, unpriced: r.unpriced }, t);
-              const projectTitle = r.project ?? t('usage.v4.other');
+              const allUnpriced = isCost && r.tokens > 0 && r.unpriced >= r.tokens;
+              const share = Math.round((100 * metricOf(r)) / totSum);
+              const sub =
+                r.project === null
+                  ? t('usage.v5.outsideProjects')
+                  : r.trees.size > 0
+                    ? t('usage.v5.worktreesSub', { n: r.trees.size })
+                    : !worktreeRollup
+                      ? t('usage.v5.separateFolders')
+                      : '';
+              const cVal = isCost ? r.cCost : r.cTok;
+              const xVal = isCost ? r.xCost : r.xTok;
+              const aVal = isCost ? r.aCost : r.aTok;
               return (
-                <tr key={r.project ?? ''}>
-                  <td title={projectTitle}>
-                    {r.project === null ? <span className="dim">{t('usage.v4.other')}</span> : <b>{base(r.project)}</b>}
-                    {r.trees.size > 0 && <span className="dim"> {t('usage.v4.worktrees', { n: r.trees.size })}</span>}
+                <tr key={r.project ?? '__other__'}>
+                  <td title={r.project ?? t('usage.v4.other')}>
+                    <div className="u5-name-cell">
+                      <span className="u5-name-main">{r.project === null ? t('usage.v4.other') : base(r.project)}</span>
+                      {sub && <span className="u5-name-sub">{sub}</span>}
+                    </div>
                   </td>
-                  <td className="n">{r.sessions}</td>
-                  <td className="n">{tokens(r.tokens)}</td>
-                  <td className="n" title={cost.title}>
-                    {cost.text}
+                  <td className="r" title={isCost ? cost.title : undefined}>
+                    <b>{isCost ? cost.text : tokens(r.tokens)}</b>
                   </td>
-                  <Share n={r.tokens} of={total} />
-                  <td className="mono" title={r.top ?? undefined}>
-                    {r.top ?? '—'}
+                  <td className="r u5-muted" title={!isCost ? cost.title : undefined}>
+                    {isCost ? tokens(r.tokens) : cost.text}
                   </td>
-                </tr>
-              );
-            })
-          )}
-        </tbody>
-      </table>
-    );
-  } else if (tab === 'session') {
-    panel = (
-      <table className="u4-t u4-t-session">
-        <colgroup>
-          <col />
-          <col style={{ width: 120 }} />
-          <col style={{ width: 96 }} />
-          <col style={{ width: 150 }} />
-          <col style={{ width: 56 }} />
-          <col style={{ width: 72 }} />
-          <col style={{ width: 72 }} />
-          <col style={{ width: 92 }} />
-          <col style={{ width: 64 }} />
-        </colgroup>
-        <thead>
-          <tr>
-            {th('usage.v4.colSession')}
-            {th('usage.v4.colProject')}
-            {th('usage.v4.colAccount')}
-            {th('usage.v4.colModel')}
-            {th('usage.v4.colTurns', 'n')}
-            {th('usage.v4.colTokens', 'n')}
-            {th('usage.v4.colCost', 'n')}
-            {th('usage.v4.colCache', 'n')}
-            <th className="u4-act">
-              <span className="sr">{t('usage.v4.open')}</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {d.sessions.length === 0 ? (
-            <tr>
-              <td colSpan={9} className="u4-empty">
-                {t('usage.v4.noRange')}
-              </td>
-            </tr>
-          ) : (
-            d.sessions.map((g) => {
-              const id = g.key.slice(g.key.indexOf(':') + 1);
-              const s = sessions.find((x) => x.agent_session_id === id);
-              const cache = pct(g.parts[3], g.parts[0] + g.parts[3]);
-              const agent = g.agent === 'codex' ? 'Codex' : 'Claude';
-              const projName = s ? base(s.project) : g.cwd ? base(g.cwd) : '—';
-              const projTitle = s?.project ?? g.cwd ?? undefined;
-              const acctText = `${agent} · ${g.account === 'own' || !g.account ? ownName(g.agent ?? 'claude') : g.account.slice(0, 8)}`;
-              const cost = formatCost(g, t);
-              return (
-                <tr key={g.key}>
-                  <td title={s?.label ? `${s.label} (${id})` : id}>{s?.label || id.slice(0, 8)}</td>
-                  <td title={projTitle}>{projName}</td>
-                  <td title={acctText}>{acctText}</td>
-                  <td className="mono" title={g.top_model ?? undefined}>
-                    {g.top_model ?? '—'}
-                  </td>
-                  <td className="n">{g.turns}</td>
-                  <td className="n">{tokens(g.tokens)}</td>
-                  <td className="n" title={cost.title}>
-                    {cost.text}
-                  </td>
-                  <td className="n">
-                    {cache}%{g.parts[0] + g.parts[3] > 0 && cache < 30 && <span className="low"> {t('usage.v4.lowCache')}</span>}
-                  </td>
-                  <td className="u4-act">
-                    {s && (
-                      <button type="button" className="btn sm" onClick={() => openSession(s.id)}>
-                        {t('usage.v4.open')}
-                      </button>
-                    )}
+                  <td className="r u5-muted">{r.sessions}</td>
+                  <td className="r" title={allUnpriced ? cost.title : undefined}>
+                    <span className="u5-mini-bar-wrap">
+                      <StackedMiniBar c={cVal} x={xVal} a={aVal} maxVal={maxV} spot={spot} />
+                      <span className="mono">{allUnpriced ? '—' : `${share}%`}</span>
+                    </span>
                   </td>
                 </tr>
               );
@@ -579,18 +667,323 @@ export function Tabs({ t, tab, onTab, d, sessions, ownName, agentPanel }: { t: T
       </table>
     );
   }
+
   return (
-    <div className="scard u4-tabs">
-      <div className="u4-tabbar" role="tablist" aria-label={t('usage.v4.by')} onKeyDown={onKey}>
-        {TABS.map((k) => (
-          <button key={k} type="button" role="tab" id={`u4-t-${k}`} aria-controls={`u4-p-${k}`} aria-selected={tab === k} tabIndex={tab === k ? 0 : -1} onClick={() => onTab(k)}>
-            {t(names[k])}
-          </button>
-        ))}
+    <div className="u5-card">
+      <div className="u5-break-head">
+        <div className="u5-break-title">
+          <h2>{t('usage.v5.breakdown')}</h2>
+          <span className="u5-peak-pill">{scopePill}</span>
+        </div>
+        <div className="u5-break-controls">
+          {dim === 'period' && days === '30' && (
+            <div className="u5-seg sm" role="group" aria-label={t('usage.v5.granAria')}>
+              <button type="button" data-gran="day" aria-pressed={gran30 === 'day'} onClick={() => onGran30('day')}>
+                {t('usage.v5.granDaily', { n: series.length || 30 })}
+              </button>
+              <button type="button" data-gran="week" aria-pressed={gran30 === 'week'} onClick={() => onGran30('week')}>
+                {t('usage.v5.granWeekly', { n: weekChunks30().length || 5 })}
+              </button>
+            </div>
+          )}
+          {dim === 'project' && (
+            <label className="u5-inline-check" data-worktree-rollup>
+              <input type="checkbox" checked={worktreeRollup} onChange={(e) => onWorktreeRollup(e.target.checked)} />
+              <span>{t('usage.v5.rollupWorktrees')}</span>
+            </label>
+          )}
+          <div className="u5-seg sm" role="tablist" aria-label={t('usage.v4.by')} onKeyDown={onDimKey}>
+            {dims.map((d) => (
+              <button
+                key={d.id}
+                id={`u5-dim-${d.id}`}
+                type="button"
+                role="tab"
+                data-dim={d.id}
+                aria-selected={dim === d.id}
+                tabIndex={dim === d.id ? 0 : -1}
+                onClick={() => onDim(d.id)}
+              >
+                {d.label}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
-      <div role="tabpanel" id={`u4-p-${tab}`} aria-labelledby={`u4-t-${tab}`} className="u4-panel">
-        {panel}
+      <div className="u5-table-scroll" role="tabpanel" aria-labelledby={`u5-dim-${dim}`}>
+        {body}
       </div>
+      <div className="u5-foot-note">
+        <span>{t('usage.v5.footNote')}</span>
+        <span>{t('usage.v5.localOnly')}</span>
+      </div>
+    </div>
+  );
+}
+
+function extraWindowLabel(t: T, key: string) {
+  const rest = key.replace(/^seven_day[_-]?/, '').replace(/^five_hour[_-]?/, '');
+  if (!rest) return t('usage.v5.windowWeekly');
+  const pretty = rest
+    .split(/[_-]+/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(' ');
+  return t('usage.v5.windowWeeklyExtra', { name: pretty });
+}
+
+function WideMeter({
+  t,
+  label,
+  badge,
+  limit,
+  span,
+  now,
+  colorClass,
+}: {
+  t: T;
+  label: string;
+  badge: string;
+  limit: Limit;
+  span: number;
+  now: number;
+  colorClass: 'claude' | 'codex';
+}) {
+  const used = Math.max(0, Math.min(100, 100 - limit.left_pct));
+  const left = Math.max(0, 100 - used);
+  const pace = Math.round(Math.min(100, Math.max(0, 100 * (1 - (limit.resets_at - now / 1000) / span))));
+  const lang = document.documentElement.lang || undefined;
+  const resetTime = new Date(limit.resets_at * 1000).toLocaleString(lang, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+  const ahead = used > pace + 4;
+  const empties = used > pace && pace >= 5 && used < 100 ? now + (((100 - used) / used) * (pace / 100) * span * 1000) : null;
+  const paceLine = empties
+    ? t('usage.v4.paceFloor', { when: new Date(empties).toLocaleString(lang, { weekday: 'long', dayPeriod: 'long' }) })
+    : ahead
+      ? t('usage.v5.paceAhead', { pace })
+      : t('usage.v5.paceOn', { pace });
+
+  return (
+    <div className="u5-meter-row">
+      <div className="u5-meter-top">
+        <span className="u5-meter-label">
+          {label} <span className="u5-chip">{badge}</span>
+        </span>
+        <span className="u5-meter-figures">{t('usage.v5.meterFigures', { used, left, time: resetTime })}</span>
+      </div>
+      <div className={`u5-meter-track${used >= 100 ? ' full' : used > pace ? ' hot' : ''}`}>
+        <span className={`u5-meter-fill ${colorClass}`} style={{ width: `${used}%` }} />
+        <span className="u5-meter-pace" style={{ left: `${pace}%` }} title={t('usage.v5.paceLegend')} />
+      </div>
+      <div className="u5-meter-sub">
+        <span>{paceLine}</span>
+        <span>{t('usage.v5.paceLegend')}</span>
+      </div>
+    </div>
+  );
+}
+
+export function UsageLimits({
+  t,
+  core,
+  accounts,
+  rowsLoaded,
+  filteredByAccount,
+  nameOf,
+  now,
+  resetsOn,
+  resets,
+  prefsOpen,
+  onTogglePrefs,
+  linkNote,
+  onSpotlightAgy,
+}: {
+  t: T;
+  core: CoreClient;
+  accounts: { r: AccountUsage; agent: AccountAgent; title: string; key: string }[];
+  rowsLoaded: boolean;
+  filteredByAccount?: boolean;
+  nameOf: (r: AccountUsage) => string;
+  now: number;
+  resetsOn: boolean;
+  resets: {
+    lines: Record<string, ResetLine>;
+    log: ResetEntry[];
+    logProblem?: LogProblem;
+    use: (id: string) => Promise<void>;
+    confirm: (id: string, open: boolean) => void;
+  };
+  prefsOpen: boolean;
+  onTogglePrefs: (open: boolean) => void;
+  linkNote: (r: AccountUsage) => ReactNode;
+  onSpotlightAgy: () => void;
+}) {
+  let renderedCodexPrefs = false;
+  return (
+    <div className="u5-limits-list" role="group" aria-label={t('usage.v4.limits')}>
+      {accounts.map(({ r, agent, title, key }) => {
+        const readLine = agent === 'codex' ? resets.lines[r.id]?.read : undefined;
+        const sessionLim = readLine?.session ?? r.session;
+        const weeklyLim = readLine?.weekly ?? r.weekly;
+        const extraLims = r.extra_limits ?? [];
+        const hasAny = Boolean(sessionLim || weeklyLim || extraLims.length > 0);
+        const showPrefs = agent === 'codex' && !renderedCodexPrefs;
+        if (showPrefs) renderedCodexPrefs = true;
+
+        const isAhead = [
+          sessionLim ? { lim: sessionLim, span: 5 * 3600 } : null,
+          weeklyLim ? { lim: weeklyLim, span: 7 * 86_400 } : null,
+        ].some((item) => {
+          if (!item) return false;
+          const used = 100 - item.lim.left_pct;
+          const pace = Math.min(100, Math.max(0, 100 * (1 - (item.lim.resets_at - now / 1000) / item.span)));
+          return used > pace + 4;
+        });
+
+        return (
+          <div key={key} className="u5-limit-card" data-limit={key} tabIndex={-1}>
+            <div className="u5-limit-head">
+              <div className={`u5-limit-who ${agent}`}>
+                <AgentLogo kind={agent} size={14} />
+                <span>
+                  {title} · {nameOf(r)}
+                </span>
+                <span className="u5-chip">
+                  {t(
+                    agent === 'claude'
+                      ? 'usage.v5.statuslineHook'
+                      : readLine?.session || readLine?.weekly
+                        ? 'usage.v5.appServerChip'
+                        : 'usage.v5.localRecordsChip',
+                  )}
+                </span>
+              </div>
+              <span className={`u5-chip${hasAny && !isAhead ? ' ok' : ''}`}>
+                {hasAny ? t(isAhead ? 'usage.v5.aheadChip' : 'usage.v5.withinPace') : t('usage.v4.noRecords')}
+              </span>
+            </div>
+
+            {r.link && <div className="u5-link-note">{linkNote(r)}</div>}
+
+            {sessionLim && (
+              <WideMeter
+                t={t}
+                label={t('usage.v5.window5h')}
+                badge={t('usage.v5.badge5h')}
+                limit={sessionLim}
+                span={5 * 3600}
+                now={now}
+                colorClass={agent}
+              />
+            )}
+
+            {weeklyLim && (
+              <WideMeter
+                t={t}
+                label={t('usage.v5.windowWeekly')}
+                badge={t('usage.v5.badge7d')}
+                limit={weeklyLim}
+                span={7 * 86_400}
+                now={now}
+                colorClass={agent}
+              />
+            )}
+
+            {extraLims.map((ex) => (
+              <WideMeter
+                key={ex.key}
+                t={t}
+                label={extraWindowLabel(t, ex.key)}
+                badge={t(ex.window_mins === 300 ? 'usage.v5.badge5h' : 'usage.v5.badge7d')}
+                limit={ex.limit}
+                span={(ex.window_mins ?? 7 * 24 * 60) * 60}
+                now={now}
+                colorClass={agent}
+              />
+            ))}
+
+            {agent === 'claude' && !sessionLim && (
+              <div className="u5-absent-hint">
+                <span>{t('usage.v5.claude5hAbsent')}</span>
+                <a
+                  href={CLAUDE_USAGE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="u5-ext-link"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    void openExternal(CLAUDE_USAGE_URL);
+                  }}
+                >
+                  {t('usage.v5.openClaudeUsage')}
+                </a>
+              </div>
+            )}
+
+            {agent === 'codex' && resetsOn && (
+              <div className="u5-reset-row">
+                <ResetLineView
+                  t={t}
+                  line={resets.lines[r.id] ?? {}}
+                  onAsk={() => resets.confirm(r.id, true)}
+                  onUse={() => void resets.use(r.id)}
+                  onCancel={() => resets.confirm(r.id, false)}
+                />
+              </div>
+            )}
+
+            {showPrefs && (
+              <details
+                className="u5-quiet-prefs"
+                open={prefsOpen}
+                onToggle={(e) => onTogglePrefs((e.currentTarget as HTMLDetailsElement).open)}
+              >
+                <summary>{t('usage.v5.codexResetPrefs')}</summary>
+                <div className="u5-prefs-body">
+                  <CodexResetSettings t={t} core={core} />
+                  {resetsOn && <ResetLog t={t} log={resets.log} problem={resets.logProblem} />}
+                </div>
+              </details>
+            )}
+          </div>
+        );
+      })}
+
+      {/* Fallback Codex reset preferences card once accounts finish loading with no Codex account shown, so Settings search & palette always reach these fields without remounting focus mid-load. */}
+      {rowsLoaded && !renderedCodexPrefs && (
+        <div className="u5-limit-card" data-codex-reset-prefs tabIndex={-1}>
+          <details
+            className="u5-quiet-prefs"
+            open={prefsOpen}
+            onToggle={(e) => onTogglePrefs((e.currentTarget as HTMLDetailsElement).open)}
+          >
+            <summary>{t('usage.v5.codexResetPrefs')}</summary>
+            <div className="u5-prefs-body">
+              <CodexResetSettings t={t} core={core} />
+              {resetsOn && <ResetLog t={t} log={resets.log} problem={resets.logProblem} />}
+            </div>
+          </details>
+        </div>
+      )}
+
+      {/* Honest Antigravity local card — no fabricated 5h/7d quota bars. */}
+      {!filteredByAccount && (
+        <div className="u5-limit-card" data-limit="antigravity:local" tabIndex={-1}>
+          <div className="u5-limit-head">
+            <div className="u5-limit-who agy">
+              <AgentLogo kind="acp" name="Antigravity" size={14} />
+              <span>{t('usage.v5.agyTitle')}</span>
+              <span className="u5-chip">{t('usage.v5.acpLocalChip')}</span>
+            </div>
+            <span className="u5-chip">{t('usage.v5.agyUnavailable')}</span>
+          </div>
+          <div className="u5-honest-row">
+            <span>{t('usage.v5.agyHonest')}</span>
+            <button type="button" className="btn sm" data-agy-spotlight onClick={onSpotlightAgy}>
+              {t('usage.v5.agySpotlight')}
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

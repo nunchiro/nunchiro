@@ -211,11 +211,9 @@ test('M-6 M-8 M-9: scope bar visibility, 4 scoped pages, remote write isolation,
   await expect(app.locator('[data-setting="worktreeRoot"]')).toHaveValue('/srv/macbook/worktrees');
   await expect(app.locator('.git-root').getByRole('button', { name: 'Browse' })).toHaveCount(0);
 
-  // Providers page under remote scope marks window-store defaults as This Mac (disabled) and CodexResets as local-only.
+  // Providers page under remote scope marks window-store defaults as This Mac (disabled).
   await goPage(app, 'providers');
   await expect(app.locator('[data-row="newDefaultAgent"] select')).toBeDisabled();
-  await app.locator('.settings').getByRole('listbox', { name: 'Agents' }).getByRole('option', { name: 'Codex' }).click();
-  await expect(app.locator('#s-codex-resets[data-remote-local-only]')).toBeVisible();
 
   // Close & reopen Settings: machine scope resets to This Mac!
   await closeSettings(app);

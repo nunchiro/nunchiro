@@ -30,13 +30,14 @@ test('usage_refused_link_offers_allow_and_counts_after_it', async ({ app, core }
   await openWindow(app);
   await openSettings(app); // click 1: Settings
   await goPage(app, 'Usage'); // click 2
+  const usage = app.locator('#s-usage');
+  await usage.locator('[data-usage-modes] [role="tab"][data-mode="tokens"]').click();
+  await expect(usage.locator('[data-spot="codex"]')).toContainText('0');
+  await usage.locator('[data-usage-modes] [role="tab"][data-mode="limits"]').click();
   const row = app.locator('#s-usage [data-limit="codex:own"]');
   const real = fs.realpathSync(target);
   await expect(row).toContainText("Not counted: this account’s folder is a link to a folder outside your user folder");
   await expect(row.locator(`[data-menu="path"][title="${real}"]`)).toHaveCount(1); // the path is the tooltip; the sentence is not mono since 9d44ad7ba
-  await app.locator('#s-usage').getByRole('tab', { name: 'Agent' }).click();
-  const card = app.locator('#s-usage .prov[data-agent-name="Codex"]');
-  await expect(card).toContainText('No records in this range');
 
   // The path is a path reference: right-click offers Copy path (Reveal needs the app).
   await row.locator('[data-menu="path"]').click({ button: 'right' });
@@ -50,14 +51,16 @@ test('usage_refused_link_offers_allow_and_counts_after_it', async ({ app, core }
   await expect(allow).toBeFocused();
   await app.keyboard.press('Enter');
   await expect(row).toContainText(`via link: ${real}`);
-  await expect(card).toContainText('1.5k');
   await expect(row.getByRole('button', { name: /Allow this folder/ })).toHaveCount(0);
+  await usage.locator('[data-usage-modes] [role="tab"][data-mode="tokens"]').click();
+  await expect(usage.locator('[data-spot="codex"]')).toContainText('1.5k');
 
   // It sticks: the core stored the folder, so a reload still counts.
   await app.reload();
   await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
   await openSettings(app);
   await goPage(app, 'Usage');
+  await app.locator('#s-usage [data-usage-modes] [role="tab"][data-mode="limits"]').click();
   await expect(app.locator('#s-usage [data-limit="codex:own"]')).toContainText(`via link: ${real}`);
 });
 
@@ -69,6 +72,7 @@ test('usage_allow_with_no_read_in_flight_reads_once', async ({ app, core }) => {
   await openWindow(app);
   await openSettings(app);
   await goPage(app, 'Usage');
+  await app.locator('#s-usage [data-usage-modes] [role="tab"][data-mode="limits"]').click();
   const row = app.locator('#s-usage [data-limit="codex:own"]');
   const real = fs.realpathSync(target);
   await expect(row).toContainText("Not counted: this account’s folder is a link to a folder outside your user folder");

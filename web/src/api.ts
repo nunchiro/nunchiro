@@ -266,8 +266,15 @@ export interface AccountUsage {
   /** The agent's own record of its session and weekly limit still ahead (Codex); absent when no local source has one. */
   session?: UsageLimit;
   weekly?: UsageLimit;
+  /** Additional model- or tier-specific windows (e.g. `seven_day_opus`) still ahead. */
+  extra_limits?: ExtraUsageLimit[];
   /** Ticket 1036: when Claude Code last handed this Claude account's limits to its status line (epoch seconds). */
   limits_at?: number;
+}
+export interface ExtraUsageLimit {
+  key: string;
+  limit: UsageLimit;
+  window_mins?: number;
 }
 export interface UsageWindow {
   tokens: number;

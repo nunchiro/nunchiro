@@ -197,17 +197,21 @@ test('T-9 settings_field_set_complete_and_selectors_resolve: sorted FIELDS basel
     }
 
     if (page === 'providers') {
-      // Select Codex in the provider split so usage.codex_resets / usage.codex_reset_agent mount.
-      const codexRow = app.locator('.settings .psplit-opt[role="option"]').filter({ hasText: 'Codex' }).first();
-      await expect(codexRow).toBeVisible();
-      await codexRow.click();
-      // T-12 Web: verify usage.codex_reset_week_max remains intact under Codex limit resets.
-      await app.locator('.settings input[name="cxr-agent"][value="allow"]').click();
-      await expect(app.locator('.settings .cxr-cap input[type="number"]')).toBeVisible();
       // Pick a specific default agent so Model and Permissions rows appear.
       const agentSelect = app.locator('.settings [data-row="newDefaultAgent"] select');
       await expect(agentSelect).toBeVisible();
       await agentSelect.selectOption('claude');
+    }
+
+    if (page === 'usage') {
+      // Switch to Limits tab and expand Codex reset preferences so usage.codex_resets / usage.codex_reset_agent mount.
+      await app.locator('#s-usage [data-usage-modes] [role="tab"][data-mode="limits"]').click();
+      const prefs = app.locator('#s-usage details.u5-quiet-prefs');
+      await expect(prefs).toBeVisible();
+      await prefs.locator('summary').click();
+      // T-12 Web: verify usage.codex_reset_week_max remains intact under Codex limit resets.
+      await app.locator('.settings input[name="cxr-agent"][value="allow"]').click();
+      await expect(app.locator('.settings .cxr-cap input[type="number"]')).toBeVisible();
     }
 
     if (page === 'team') {

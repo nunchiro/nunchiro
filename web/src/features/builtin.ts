@@ -78,8 +78,8 @@ export const MOVED_PAGE_ANCHORS: Record<string, string> = {
 /** Every built-in setting by page: the Settings search lists these, the palette has `settings.<page>.<key>` for each, and
  *  `at` finds the field to focus (a radio group's checked radio first). */
 export const BUILTIN_FIELDS: Field[] = [
-  { page: 'providers', key: 'usage.codex_resets', at: '[data-setting="usage.codex_resets"]' }, // needs 225
-  { page: 'providers', key: 'usage.codex_reset_agent', at: '[data-setting="usage.codex_reset_agent"]' },
+  { page: 'usage', key: 'usage.codex_resets', at: '[data-setting="usage.codex_resets"]' }, // needs 225
+  { page: 'usage', key: 'usage.codex_reset_agent', at: '[data-setting="usage.codex_reset_agent"]' },
   { page: 'machines', key: 'machines', at: '#h-machines' },
   { page: 'browser', key: 'browserAccess', at: '[data-setting="browserAccess"]' }, // V2.5-15
   { page: 'appearance', key: 'density', at: '[data-setting="density"]' }, // D-20261108-07: the row height stepper (key kept; any language)

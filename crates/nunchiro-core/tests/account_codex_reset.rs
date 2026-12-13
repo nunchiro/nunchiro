@@ -348,6 +348,74 @@ fn codex_reset_read_fixed_argv_count_and_earliest_expiry() {
     );
 }
 
+#[test]
+fn codex_weekly_window_in_primary_is_classified_by_duration() {
+    let core = Core::new("cxprimary");
+    core.on();
+    let t_5h = now() + 2 * 3600;
+    let t_7d = now() + 4 * DAY;
+    fs::write(
+        core.codex.join("read.json"),
+        json!({"id": 2, "result": {
+            "rateLimits": {
+                "primary": {"usedPercent": 74.0, "windowDurationMins": 10080, "resetsAt": t_7d},
+                "secondary": {"usedPercent": 34.0, "windowDurationMins": 300, "resetsAt": t_5h}
+            },
+            "rateLimitResetCredits": {"availableCount": 1, "credits": []}
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let r = core.ok(json!({"op": "codex_reset_read", "account": "own"}));
+    assert_eq!(r["session"]["left_pct"], 66, "5h window in secondary: {r}");
+    assert_eq!(r["session"]["resets_at"], t_5h, "{r}");
+    assert_eq!(r["weekly"]["left_pct"], 26, "7d window in primary: {r}");
+    assert_eq!(r["weekly"]["resets_at"], t_7d, "{r}");
+
+    // Missing windowDurationMins must never be classified by primary/secondary position.
+    fs::write(
+        core.codex.join("read.json"),
+        json!({"id": 2, "result": {
+            "rateLimits": {
+                "primary": {"usedPercent": 20.0, "windowDurationMins": 300, "resetsAt": t_5h},
+                "secondary": {"usedPercent": 50.0, "resetsAt": t_7d}
+            },
+            "rateLimitResetCredits": {"availableCount": 0, "credits": []}
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let r2 = core.ok(json!({"op": "codex_reset_read", "account": "own"}));
+    assert_eq!(r2["session"]["left_pct"], 80, "{r2}");
+    assert!(
+        r2.get("weekly").is_none() || r2["weekly"].is_null(),
+        "position must not classify missing duration: {r2}"
+    );
+
+    // Non-positive resetsAt (0 or negative) must be rejected so countdowns never go negative.
+    fs::write(
+        core.codex.join("read.json"),
+        json!({"id": 2, "result": {
+            "rateLimits": {
+                "primary": {"usedPercent": 40.0, "windowDurationMins": 300, "resetsAt": 0},
+                "secondary": {"usedPercent": 50.0, "windowDurationMins": 10080, "resetsAt": -100}
+            },
+            "rateLimitResetCredits": {"availableCount": 0, "credits": []}
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let r3 = core.ok(json!({"op": "codex_reset_read", "account": "own"}));
+    assert!(
+        r3.get("session").is_none() || r3["session"].is_null(),
+        "resetsAt == 0 must be rejected: {r3}"
+    );
+    assert!(
+        r3.get("weekly").is_none() || r3["weekly"].is_null(),
+        "resetsAt < 0 must be rejected: {r3}"
+    );
+}
+
 // "Use a reset" from the window or the owner socket: each use is one consume with a fresh UUID key and no credit id,
 // recorded in the log as the owner's; the owner CLI asks for --yes first and sends nothing without it.
 #[test]

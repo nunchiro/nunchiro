@@ -1,0 +1,31 @@
+//! Pure safety decision kernel for Nunchiro (ADR 0003).
+//!
+//! Depends only on `nunchiro-vocab` and `std`, with `#![forbid(unsafe_code)]` and Clippy I/O,
+//! process, network, environment, and clock bans enforced in `clippy.toml`. Every decision takes
+//! closed facts and returns a typed verdict or non-`Clone` consuming permit with a private
+//! constructor. OS and disk fact loaders stay in `nunchiro-core`.
+#![forbid(unsafe_code)]
+
+pub mod authorize;
+pub mod caps;
+pub mod home_lock;
+pub mod outward;
+
+pub use authorize::{
+    AuthRefusal, Authorized, BrowserRole, CallerClass, TokenScope, authorize, check_access,
+    local_only, local_only_sentence,
+};
+pub use caps::{
+    CapsCore, CapsCoreAsk, CapsCoreRefusal, ClaudeLimits, DEPTH_DEFAULT, DEPTH_RANGE, Limits,
+    ceiling, clamp_core, effective_depth_limit, meet, name as permission_name, offers, rank,
+    resolve, step_down,
+};
+pub use home_lock::{
+    ASK_SHELL, Decision as HomeLockDecision, HomeLockFacts, HomeLockPermit, HomeLockRefusal,
+    Mode as HomeLockMode, NO_CARD, NO_MCP_FLAG, decide_facts as decide_home_lock_facts,
+    decide_verdict as decide_home_lock,
+};
+pub use outward::{
+    CALENDAR, Kind as OutwardKind, MAIL, OutwardFacts, OutwardPermit, OutwardRefusal, OutwardSink,
+    OutwardTarget, classify_tool, classify_tool_in_home, decide_outward, publishes_in_home,
+};

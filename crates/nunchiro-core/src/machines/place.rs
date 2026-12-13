@@ -67,70 +67,8 @@ pub fn reason_sentence(code: &str) -> &'static str {
     }
 }
 
-/// Closed seat classification for local-only enforcement (§5.11.3, §5.11.6).
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum SeatClass {
-    #[default]
-    Worker,
-    OwnerSession,
-    HomeBot,
-    PrivateBot,
-    ChiefOfStaff,
-    Lead,
-    Hands,
-    Pay,
-    ProfileBound,
-}
-
-impl SeatClass {
-    pub fn parse_cli(raw: &str) -> Result<Self, String> {
-        match raw.trim() {
-            "worker" => Ok(Self::Worker),
-            "owner_session" | "owner-session" => Ok(Self::OwnerSession),
-            "home_bot" | "home-bot" => Ok(Self::HomeBot),
-            "private_bot" | "private-bot" => Ok(Self::PrivateBot),
-            "chief_of_staff" | "chief-of-staff" => Ok(Self::ChiefOfStaff),
-            "lead" => Ok(Self::Lead),
-            "hands" => Ok(Self::Hands),
-            "pay" => Ok(Self::Pay),
-            "profile_bound" | "profile-bound" => Ok(Self::ProfileBound),
-            other => Err(format!(
-                "invalid seat class {other:?}; use worker, owner_session, home_bot, private_bot, chief_of_staff, lead, hands, pay, or profile_bound"
-            )),
-        }
-    }
-}
-
-/// Single core predicate deciding which seat classes must NEVER be placed on another machine.
-/// Extends the prior Home / chief-of-staff lock rules across all sensitive seat classes.
-pub const fn local_only(class: SeatClass) -> bool {
-    matches!(
-        class,
-        SeatClass::HomeBot
-            | SeatClass::PrivateBot
-            | SeatClass::ChiefOfStaff
-            | SeatClass::Lead
-            | SeatClass::Hands
-            | SeatClass::Pay
-            | SeatClass::ProfileBound
-    )
-}
-
-/// Plain human refusal sentence for a local-only seat class.
-pub const fn local_only_sentence(class: SeatClass) -> &'static str {
-    match class {
-        SeatClass::HomeBot => "A Home bot always runs on this Mac.",
-        SeatClass::PrivateBot => "A private bot always runs on this Mac.",
-        SeatClass::ChiefOfStaff => "The chief of staff's seat always runs on this Mac.",
-        SeatClass::Lead => "A Lead always runs on this Mac.",
-        SeatClass::Hands => "A Hands seat always runs on this Mac.",
-        SeatClass::Pay => "A Pay seat always runs on this Mac.",
-        SeatClass::ProfileBound => "A browser profile-bound seat always runs on this Mac.",
-        SeatClass::Worker | SeatClass::OwnerSession => "This seat runs on this Mac only.",
-    }
-}
+pub use nunchiro_safety::authorize::{local_only, local_only_sentence};
+pub use nunchiro_vocab::SeatClass;
 
 /// Typed `local_only:` refusal string for a seat class.
 pub fn local_only_refusal(class: SeatClass) -> String {

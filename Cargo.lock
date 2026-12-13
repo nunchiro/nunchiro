@@ -313,6 +313,7 @@ version = "0.1.101"
 dependencies = [
  "ignore",
  "libc",
+ "nunchiro-safety",
  "nunchiro-vocab",
  "nunchiro-wire",
  "portable-pty",
@@ -324,6 +325,13 @@ dependencies = [
  "toml",
  "toml_edit",
  "tungstenite",
+]
+
+[[package]]
+name = "nunchiro-safety"
+version = "0.1.101"
+dependencies = [
+ "nunchiro-vocab",
 ]
 
 [[package]]

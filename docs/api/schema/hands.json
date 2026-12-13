@@ -1,0 +1,175 @@
+{
+  "$defs": {
+    "HandsRefusalCode": {
+      "enum": [
+        "hands_helper_offline",
+        "hands_local_only",
+        "hands_permission_denied",
+        "hands_app_not_allowed",
+        "hands_unsupported_op"
+      ],
+      "type": "string"
+    },
+    "HandsReply": {
+      "oneOf": [
+        {
+          "properties": {
+            "protocol_version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": {
+              "const": "hands_pong",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "protocol_version"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "available": {
+              "type": "boolean"
+            },
+            "granted_apps": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "helper_version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "hands_status",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "available",
+            "granted_apps"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "ops": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "protocol_version": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "supported": {
+              "type": "boolean"
+            },
+            "target": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "type": {
+              "const": "hands_capabilities",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "protocol_version",
+            "ops",
+            "supported"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "HandsReq": {
+      "oneOf": [
+        {
+          "properties": {
+            "op": {
+              "const": "hands_ping",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "hands_status",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "op": {
+              "const": "hands_capabilities",
+              "type": "string"
+            },
+            "target": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        }
+      ]
+    }
+  },
+  "$id": "https://raw.githubusercontent.com/nunchiro/nunchiro/main/docs/api/schema/hands.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "allOf": [
+        {
+          "$ref": "#/$defs/HandsReq"
+        }
+      ],
+      "title": "request"
+    },
+    {
+      "allOf": [
+        {
+          "$ref": "#/$defs/HandsReply"
+        }
+      ],
+      "title": "reply"
+    },
+    {
+      "allOf": [
+        {
+          "$ref": "#/$defs/HandsRefusalCode"
+        }
+      ],
+      "title": "refusal_code"
+    }
+  ],
+  "title": "Nunchiro hands domain wire contract"
+}

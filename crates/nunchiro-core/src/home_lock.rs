@@ -22,122 +22,24 @@ pub(crate) const CONNECTORS_OFF_KEY: &str = "home.connectors_off";
 pub use crate::outbox::{COMMAND, bound};
 /// The two connectors (the Google Calendar one did not load in the CLI on 2026-11-20); one list with the outward hook's.
 pub use crate::outward::{CALENDAR, MAIL};
-/// The tools the seat may call as the mode allows. No draft tools: a draft is an Outbox card's own hashed copy.
-const READ_ALLOW: &[(&str, &str)] = &[
-    (MAIL, "search_threads"),
-    (MAIL, "get_thread"),
-    (MAIL, "get_message"),
-    (MAIL, "list_labels"),
-    (MAIL, "list_drafts"),
-    (MAIL, "get_draft"),
-    (CALENDAR, "list_calendars"),
-    (CALENDAR, "list_events"),
-    (CALENDAR, "get_event"),
-    (CALENDAR, "search_events"),
-    (CALENDAR, "suggest_time"),
-];
-/// Look v31 a S2-1: `tool` (the hook's `mcp__<server>__<tool>` name) is on the read allow list, so a locked seat's
-/// permission card shows it as a read (`Queue::annotate`).
-pub(crate) fn reads(tool: &str) -> bool {
-    tool.strip_prefix("mcp__")
-        .and_then(|rest| rest.split_once("__"))
-        .is_some_and(|t| READ_ALLOW.contains(&t))
-}
-/// Owner decision A (2026-11-20): a yes on an Outbox card really sends. These run only when the core spends a card the
-/// owner said yes to for this exact call (`spend`); they stay visible to the seat, so they are not in layer 1. Fable
-/// check M7a: only tools whose recipients are in their own arguments; `reply` and `forward` resolve them from a message
-/// id, so they stay denied.
-const GATED: &[(&str, &str)] = &[(MAIL, "send_message"), (CALENDAR, "create_event")];
-/// The two connectors' other tools as known on 2026-11-20. Layer 1 only: the hook refuses one a later version adds.
-const WRITE: &[(&str, &str)] = &[
-    (MAIL, "reply"),
-    (MAIL, "forward"),
-    (MAIL, "create_draft"),
-    (MAIL, "update_draft"),
-    (MAIL, "delete_draft"),
-    (MAIL, "trash_message"),
-    (MAIL, "trash_thread"),
-    (MAIL, "untrash_message"),
-    (MAIL, "untrash_thread"),
-    (MAIL, "label_message"),
-    (MAIL, "label_thread"),
-    (MAIL, "unlabel_message"),
-    (MAIL, "unlabel_thread"),
-    (MAIL, "update_message_labels"),
-    (MAIL, "create_label"),
-    (MAIL, "update_label"),
-    (MAIL, "delete_label"),
-    (MAIL, "mark_message_spam"),
-    (MAIL, "mark_thread_spam"),
-    (MAIL, "unmark_message_spam"),
-    (MAIL, "unmark_thread_spam"),
-    (MAIL, "apply_sensitive_message_label"),
-    (MAIL, "apply_sensitive_thread_label"),
-    (MAIL, "download_gmail_attachment"),
-    (CALENDAR, "update_event"),
-    (CALENDAR, "delete_event"),
-    (CALENDAR, "respond_to_event"),
-];
-/// Fable check M6: the seat's only built-in tools (`--tools`); the hook refuses every other name, one a later Claude adds
-/// too. Agent, WebFetch, RemoteTrigger, SendMessage, Monitor and the rest leave the machine or run code without Bash.
-const BUILTIN: &[&str] = &["Read", "Grep", "Glob", "Edit", "Write", "Bash"];
-/// The deny flag's first words; `locked` finds the lock in a launch's arguments by them. Claude's own settings files
-/// carry hooks that run at the next start without asking, so no mode may write them (probe: Full access did).
-/// Final review S6: `.git/**` (hooks run later) and `.mcp.json` (a server started at the next start) too.
-const DENY_HEAD: &str = "--disallowedTools=Write(.claude/**),Edit(.claude/**),Write(~/.claude/**),Edit(~/.claude/**),Write(.git/**),Edit(.git/**),Write(.mcp.json),Edit(.mcp.json)";
-
-/// The four modes of Settings > Permissions & Approvals, stored by these names: never rename one. Fable check M3: no mode
-/// is Claude's Skip permissions (`--restricted` refuses it); Full access is the lock hook's `allow` answers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Mode {
-    Ask,
-    AcceptEdits,
-    /// The hook allows MCP reads and the listed `nunchiro` lines; other shell commands ask; edits follow Accept edits.
-    Full,
-    /// As Full, and every shell command runs unasked: the Outbox card is not enforced (the page says so).
-    FullShell,
-}
-const NAMES: [(&str, Mode); 4] = [
-    ("ask", Mode::Ask),
-    ("accept-edits", Mode::AcceptEdits),
-    ("full-access", Mode::Full),
-    ("full-access-shell", Mode::FullShell),
-];
+#[cfg(test)]
+use nunchiro_safety::home_lock::GATED;
+#[allow(unused_imports)]
+pub use nunchiro_safety::home_lock::{
+    ASK_SHELL, Decision, HomeLockFacts, HomeLockPermit, HomeLockRefusal, MODE_NAMES, Mode, NO_CARD,
+    NO_MCP_FLAG, args, decide_facts, decide_verdict, deny_arg, deny_servers, effective, locked,
+    name, named, nunchiro_line, reads, stage_line,
+};
 
 pub(crate) fn mode(stored: Option<&Value>) -> Mode {
     named(stored.and_then(Value::as_str).unwrap_or_default())
-}
-
-/// A stored or hook-line name; anything else is Ask, the strictest.
-pub fn named(name: &str) -> Mode {
-    NAMES
-        .iter()
-        .find(|(n, _)| *n == name)
-        .map_or(Mode::Ask, |(_, m)| *m)
-}
-
-pub fn name(mode: Mode) -> &'static str {
-    NAMES
-        .iter()
-        .find(|(_, m)| *m == mode)
-        .map_or("ask", |(n, _)| n)
-}
-
-/// Concept rule 6 and Fable check M8: a seat the owner did not open from the window (a schedule, a lead's open, a
-/// session's child) never runs above Accept edits, so a brief read with nobody present never has a free shell.
-pub(crate) fn effective(mode: Mode, owner: bool) -> Mode {
-    if owner {
-        mode
-    } else {
-        mode.min(Mode::AcceptEdits)
-    }
 }
 
 /// Settings save: null (back to Ask) or one of the four names.
 pub(crate) fn check(value: &Value) -> Result<(), String> {
     match value {
         Value::Null => Ok(()),
-        Value::String(s) if NAMES.iter().any(|(n, _)| n == s) => Ok(()),
+        Value::String(s) if MODE_NAMES.iter().any(|(n, _)| n == s) => Ok(()),
         _ => Err(format!(
             "{MODE_KEY}: expected \"ask\", \"accept-edits\", \"full-access\" or \"full-access-shell\""
         )),
@@ -188,55 +90,12 @@ pub(crate) fn in_home(home: &Path, cwd: &Path) -> bool {
     cwd_dir.starts_with(&home_dir)
 }
 
-/// One `--disallowedTools=` word (the flag is variadic: the `=` form ends at its own value; probe: a comma list parses).
-pub(crate) fn deny_arg(servers: &[String]) -> String {
-    let mut out = DENY_HEAD.to_string();
-    for (server, tool) in WRITE {
-        out.push_str(&format!(",mcp__{server}__{tool}"));
-    }
-    for server in servers {
-        out.push_str(&format!(",mcp__{server}__*"));
-    }
-    out
-}
-
-/// The lock's launch arguments (`mode` already `effective`). Fable check M3: `--restricted` keeps the claude.ai
-/// connectors, `--settings` hooks and `--plugin-dir` (probe 2026-11-20), ignores user, project and local settings,
-/// confines the file tools to the working folders and refuses Skip permissions; `--tools` names the built-ins.
-/// `connectors_off` (`CONNECTORS_OFF_KEY`) adds the strict empty MCP config, after the first two words (a side chat
-/// drops those).
-pub(crate) fn args(mode: Mode, servers: &[String], connectors_off: bool) -> Vec<String> {
-    let claude_mode = if mode == Mode::Ask {
-        "manual"
-    } else {
-        "acceptEdits"
-    };
-    let mut out = vec![
-        "--permission-mode".into(),
-        claude_mode.into(),
-        "--restricted".into(),
-        format!("--tools={}", BUILTIN.join(",")),
-        deny_arg(servers),
-    ];
-    if connectors_off {
-        // The `=` form: `--mcp-config` is variadic, so a bare value list could swallow a later word.
-        out.push("--strict-mcp-config".into());
-        out.push(r#"--mcp-config={"mcpServers":{}}"#.into());
-    }
-    out
-}
-
 /// Settings save for `CONNECTORS_OFF_KEY`: null or a boolean.
 pub(crate) fn check_connectors_off(value: &Value) -> Result<(), String> {
     match value {
         Value::Null | Value::Bool(_) => Ok(()),
         _ => Err(format!("{CONNECTORS_OFF_KEY}: expected true or false")),
     }
-}
-
-/// The arguments carry the lock (`args` or `deny_arg`).
-pub(crate) fn locked(args: &[String]) -> bool {
-    args.iter().any(|a| a.starts_with(DENY_HEAD))
 }
 
 /// A start argument that would widen or replace the lock.
@@ -269,79 +128,9 @@ pub(crate) fn widening(args: &[String]) -> Option<&str> {
     })
 }
 
-/// Layer 1's wildcard list: the user's own Claude servers, Nunchiro's own sealed servers (owner R2: denied for a locked
-/// seat too) and the claude.ai connectors other than mail and calendar. Only names that fit the comma list; any other
-/// is refused by the hook.
-pub(crate) fn deny_servers(user: Vec<String>, connectors: Vec<String>) -> Vec<String> {
-    let mut out: Vec<String> = user
-        .into_iter()
-        .chain(connectors.into_iter().map(|name| {
-            // As the CLI names a connector's tools: "claude.ai Claude Docs" is `mcp__claude_ai_Claude_Docs__*`.
-            name.chars()
-                .map(|c| {
-                    if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
-                        c
-                    } else {
-                        '_'
-                    }
-                })
-                .collect()
-        }))
-        .filter(|s| {
-            !s.is_empty()
-                && s != MAIL
-                && s != CALENDAR
-                && s.bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-        })
-        .collect();
-    out.sort();
-    out.dedup();
-    out
-}
-
-/// What the hook does with one tool call.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Decision {
-    /// Claude's own mode decides.
-    Mode,
-    Allow(&'static str),
-    Ask(&'static str),
-    Deny(&'static str),
-    /// An outward tool: allowed only when the core spends a yes for this exact call (`spend`).
-    Spend,
-}
-pub const NO_CARD: &str = "Home seat: an outward action runs only after the owner's yes on its Outbox card, for exactly this content";
-const FULL: &str = "Home seat: Full access (Settings > Permissions & Approvals)";
-
-/// The `nunchiro` verbs that only ask the core (which judges them, `check_locked`). Fable review R1b: the others act in
-/// the CLI before the core sees them (`serve restart` starts a helper outside every session), so they ask.
-const UNASKED_VERBS: &[&str] = &[
-    "agent", "task", "schedule", "role", "note", "team", "outbox", "events", "skill",
-    // The core finds the bot by the seat and turns a write after a mail read into a proposal (`team::memory`).
-    "memory",
-];
-
-/// Only ASCII letters, digits, marks and the plain space: the shell splits words on its own whitespace only, so a
-/// no-break space (or any other Unicode or control space) would join what `split(' ')` reads as two words.
+/// Only ASCII letters, digits, marks and the plain space: used by `setup_line` for local `cat` checks.
 fn plain(command: &str) -> bool {
     command.bytes().all(|b| b.is_ascii_graphic() || b == b' ')
-}
-
-/// Fable check S3: one `nunchiro` command on the verb list and nothing else: no separator, redirect, substitution,
-/// subshell, line break, leading `VAR=` or `--machine`.
-pub fn nunchiro_line(command: &str) -> bool {
-    let command = command.trim_matches(' ');
-    let mut words = command.split(' ').filter(|w| !w.is_empty());
-    plain(command)
-        && words.next() == Some("nunchiro")
-        && words
-            .next()
-            .is_some_and(|verb| UNASKED_VERBS.contains(&verb))
-        && !command.split(' ').any(|w| w.starts_with("--machine"))
-        && !command.contains([
-            ';', '&', '|', '<', '>', '(', ')', '$', '`', '\\', '\n', '\r',
-        ])
 }
 
 /// The bare `nunchiro` that `command` starts with is the CLI the core ships (`exe`, the hook's own binary): the first
@@ -394,20 +183,6 @@ pub fn pin_cli(command: &str, exe: &Path) -> Option<String> {
     nunchiro_line(command).then(|| format!("{quoted}{rest}"))
 }
 
-/// One plain-ASCII `nunchiro outbox stage` line (`nunchiro_line`'s checks). It sends nothing, so the hook lets it
-/// through before a named send command's check: its `--command` line names the program, as it must.
-pub fn stage_line(command: &str) -> bool {
-    command.is_ascii()
-        && nunchiro_line(command)
-        && command.split_whitespace().nth(1) == Some("outbox")
-        && command.split_whitespace().nth(2) == Some("stage")
-}
-
-/// Why a shell command asks.
-pub const ASK_SHELL: &str = "Home seat: shell commands always ask (ticket 1002)";
-
-const SETUP: &str = "Home seat: a setup step of its brief";
-
 /// The setup steps a seat's brief names, unasked in every mode (they asked before the seat was ready):
 /// `nunchiro task list`, reading a built-in guide the brief or the `nunchiro` skill sends it to (`skill get team`,
 /// `skill get nunchiro --file run.md`; neither is ever replaced by a user's file), and `cat` of a bot's SOUL file in
@@ -455,113 +230,42 @@ pub fn setup_line(home: &Path, command: &str) -> bool {
     }
 }
 
-/// Fail closed: a built-in runs only from `BUILTIN`, an MCP tool only by exact read name or as a spent outward call.
-/// `input` is the call's `tool_input` (a Bash line is read from it). Fable review R3: the file tools are never allowed
-/// by the hook (Claude's own mode and `--restricted` decide them), so no path outside the folder gets a hook yes.
+/// Gathers OS/disk facts for a Home-locked tool call and delegates the pure decision to
+/// `nunchiro_safety::home_lock::decide_facts`.
 pub fn decide(tool: &str, input: &Value, mode: Mode, home: &Path) -> Decision {
-    let full = mode >= Mode::Full;
-    let allow_full = if full {
-        Decision::Allow(FULL)
-    } else {
-        Decision::Mode
-    };
-    let Some(rest) = tool.strip_prefix("mcp__") else {
-        return match tool {
-            "Bash"
-                if input
-                    .get("command")
-                    .and_then(Value::as_str)
-                    .is_some_and(crate::outward::publishes_in_home) =>
-            {
-                Decision::Ask(crate::outward::Kind::Publish.reason())
-            }
-            "Bash" if mode == Mode::FullShell => Decision::Allow(FULL),
-            "Bash"
-                if input
-                    .get("command")
-                    .and_then(Value::as_str)
-                    .is_some_and(|c| setup_line(home, c)) =>
-            {
-                Decision::Allow(SETUP)
-            }
-            "Bash"
-                if full
-                    && input
-                        .get("command")
-                        .and_then(Value::as_str)
-                        .is_some_and(nunchiro_line) =>
-            {
-                Decision::Allow(FULL)
-            }
-            // The room's check only reads this seat's own messages, and the core itself tells the seat to run it
-            // ("1 new message: run nunchiro agent check"): exactly that line, in any mode. The hook pins its first
-            // word to the shipped CLI, and a `nunchiro` that is not that CLI asked before this (`hook::home_lock`).
-            "Bash"
-                if input.get("command").and_then(Value::as_str) == Some("nunchiro agent check") =>
-            {
-                Decision::Allow("Home seat: the room check only reads this seat's own messages")
-            }
-            // Staging a card sends nothing (the card is the owner's ask), so it never asks first, in any mode.
-            "Bash"
-                if input
-                    .get("command")
-                    .and_then(Value::as_str)
-                    .is_some_and(stage_line) =>
-            {
-                Decision::Allow("Home seat: staging an Outbox card sends nothing")
-            }
-            // A line a command card could hold runs only as that card's spent yes (`spend`); otherwise it asks.
-            "Bash"
-                if input
-                    .get("command")
-                    .and_then(Value::as_str)
-                    .is_some_and(|c| crate::outbox::command_words(c).is_ok())
-                    // A call that asks to run outside Claude's sandbox never spends a card: it asks.
-                    && input
-                        .get("dangerouslyDisableSandbox")
-                        .is_none_or(|v| v == &Value::Bool(false)) =>
-            {
-                Decision::Spend
-            }
-            // E2: shell commands ask in every other case, over any allow rule (probe: a hook ask beats one).
-            "Bash" => Decision::Ask(ASK_SHELL),
-            t if BUILTIN.contains(&t) => Decision::Mode,
-            _ => Decision::Deny(
-                "Home seat: this tool is not on the chief of staff's list (ticket 1002)",
-            ),
-        };
-    };
-    let Some((server, name)) = rest.split_once("__") else {
-        return Decision::Deny(NO_CARD);
-    };
-    if GATED.contains(&(server, name)) {
-        Decision::Spend
-    } else if READ_ALLOW.contains(&(server, name)) {
-        allow_full
-    } else if !name.is_empty()
-        && server != MAIL
-        && server != CALENDAR
-        && crate::extensions::is_verified_home_only_server(home, server)
-    {
-        Decision::Ask("Home seat: confirm call to a Home-only MCP server")
-    } else {
-        Decision::Deny(
-            "Home seat: mail and calendar are read only and other connectors are off; an outward action needs an Outbox card",
-        )
-    }
+    decide_locked(tool, input, mode, home, false)
 }
 
-/// The hook flag `spawn` adds when the seat started with connectors off (its arguments hold `--strict-mcp-config`).
-pub const NO_MCP_FLAG: &str = "--no-mcp";
-
-/// Layer 2 of connectors off: with `no_mcp`, every MCP tool is refused, whatever server it came from; otherwise `decide`.
+/// Layer 2 of connectors off: gathers closed OS/disk facts (setup-line `SOUL.md` check, outbox
+/// command parse, and verified Home-only server lookup) and calls the pure decision kernel.
 pub fn decide_locked(tool: &str, input: &Value, mode: Mode, home: &Path, no_mcp: bool) -> Decision {
-    if no_mcp && tool.starts_with("mcp__") {
-        return Decision::Deny(
-            "Home seat: account connectors are off (Settings > Permissions & Approvals)",
-        );
-    }
-    decide(tool, input, mode, home)
+    let command = input.get("command").and_then(Value::as_str);
+    let dangerously_disable_sandbox = input
+        .get("dangerouslyDisableSandbox")
+        .is_some_and(|v| v != &Value::Bool(false));
+    let is_setup_line = tool == "Bash" && command.is_some_and(|c| setup_line(home, c));
+    let is_outbox_command =
+        tool == "Bash" && command.is_some_and(|c| crate::outbox::command_words(c).is_ok());
+    let is_verified_home_only_server = !no_mcp
+        && tool
+            .strip_prefix("mcp__")
+            .and_then(|rest| rest.split_once("__"))
+            .is_some_and(|(server, name)| {
+                !name.is_empty()
+                    && server != MAIL
+                    && server != CALENDAR
+                    && crate::extensions::is_verified_home_only_server(home, server)
+            });
+    decide_facts(&HomeLockFacts {
+        tool,
+        command,
+        dangerously_disable_sandbox,
+        mode,
+        no_mcp,
+        is_setup_line,
+        is_outbox_command,
+        is_verified_home_only_server,
+    })
 }
 
 /// Asks the core over `sock` to spend the owner's yes for this exact call (`Request::OutboxSpend`, lane 2: the card's

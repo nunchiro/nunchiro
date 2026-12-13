@@ -8,6 +8,10 @@
 mod table;
 mod types;
 
+#[allow(unused_imports)]
+pub(crate) use nunchiro_safety::authorize::{
+    AuthRefusal, Authorized, BrowserRole, CallerClass, TokenScope, authorize, check_access,
+};
 pub(crate) use table::access_row;
 #[cfg(test)]
 pub(crate) use table::variant_name;

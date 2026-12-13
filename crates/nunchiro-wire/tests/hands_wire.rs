@@ -1,0 +1,363 @@
+//! Pilot domain wire tests and deterministic TypeScript / JSON Schema freshness checks
+//! (ADR 0002, ADR 0004).
+use nunchiro_vocab::{
+    AccessRow, AgentAccess, BrowserAccess, HUMAN_ONLY, HomeLockedAccess, LockKind, OwnerAccess,
+    PeerAccess, RouteKind, TokenAccess,
+};
+use nunchiro_wire::{
+    HANDS_ALL_OPS, HANDS_PROTOCOL_VERSION, HandsRefusalCode, HandsReply, HandsReq, UnknownVariant,
+    WireEnvelope, WireResponse,
+};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+
+fn repo_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("workspace root")
+        .to_path_buf()
+}
+
+fn render_hands_ts() -> String {
+    let ops_union = HANDS_ALL_OPS
+        .iter()
+        .map(|op| format!("'{op}'"))
+        .collect::<Vec<_>>()
+        .join(" | ");
+    let ops_array = HANDS_ALL_OPS
+        .iter()
+        .map(|op| format!("  '{op}',"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let refusal_union = HandsRefusalCode::KNOWN_CODES
+        .iter()
+        .map(|code| format!("  | '{code}'"))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    format!(
+        r#"// GENERATED — DO NOT HAND-EDIT
+// Source: crates/nunchiro-wire/src/hands.rs
+// Regenerate: NUNCHIRO_UPDATE_WIRE_TS=1 cargo test -p nunchiro-wire hands_ts_is_current
+
+export const HANDS_PROTOCOL_VERSION = {HANDS_PROTOCOL_VERSION} as const;
+
+export const HANDS_OPS = [
+{ops_array}
+] as const;
+
+export type HandsOp = {ops_union};
+
+export type HandsReq =
+  | {{ readonly op: 'hands_ping' }}
+  | {{ readonly op: 'hands_status' }}
+  | {{ readonly op: 'hands_capabilities'; readonly target?: string | null }};
+
+export interface UnknownWireVariant {{
+  readonly kind: string;
+  readonly raw: unknown;
+}}
+
+export type HandsReply =
+  | {{
+      readonly type: 'hands_pong';
+      readonly protocol_version: number;
+    }}
+  | {{
+      readonly type: 'hands_status';
+      readonly available: boolean;
+      readonly helper_version?: string | null;
+      readonly granted_apps: readonly string[];
+    }}
+  | {{
+      readonly type: 'hands_capabilities';
+      readonly protocol_version: number;
+      readonly ops: readonly string[];
+      readonly target?: string | null;
+      readonly supported: boolean;
+    }}
+  | {{
+      readonly type: string;
+      readonly [key: string]: unknown;
+    }};
+
+export type KnownHandsRefusalCode =
+{refusal_union};
+
+export type HandsRefusalCode =
+  | KnownHandsRefusalCode
+  | {{ readonly kind: string; readonly raw: unknown }};
+"#
+    )
+}
+
+#[test]
+fn hands_req_and_reply_round_trip_every_variant() {
+    let reqs = [
+        HandsReq::Ping,
+        HandsReq::Status,
+        HandsReq::Capabilities { target: None },
+        HandsReq::Capabilities {
+            target: Some("com.apple.TextEdit".into()),
+        },
+    ];
+    for req in &reqs {
+        let encoded = serde_json::to_string(req).expect("serialize HandsReq");
+        let decoded: HandsReq = serde_json::from_str(&encoded).expect("deserialize HandsReq");
+        assert_eq!(&decoded, req);
+        let val: Value = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(val["op"].as_str(), Some(req.op_name()));
+    }
+    assert_eq!(
+        serde_json::to_value(HandsReq::Ping).unwrap(),
+        json!({"op": "hands_ping"})
+    );
+    assert_eq!(
+        serde_json::to_value(HandsReq::Capabilities { target: None }).unwrap(),
+        json!({"op": "hands_capabilities"})
+    );
+
+    let env = WireEnvelope {
+        token: "secret-tok".into(),
+        request: HandsReq::Status,
+    };
+    let env_val = serde_json::to_value(&env).unwrap();
+    assert_eq!(env_val["request"], json!({"op": "hands_status"}));
+
+    let replies = [
+        HandsReply::Pong {
+            protocol_version: HANDS_PROTOCOL_VERSION,
+        },
+        HandsReply::Status {
+            available: true,
+            helper_version: Some("0.1.0".into()),
+            granted_apps: vec!["com.apple.Finder".into()],
+        },
+        HandsReply::Status {
+            available: false,
+            helper_version: None,
+            granted_apps: vec![],
+        },
+        HandsReply::Capabilities {
+            protocol_version: HANDS_PROTOCOL_VERSION,
+            ops: HANDS_ALL_OPS.iter().map(|s| (*s).to_string()).collect(),
+            target: Some("com.apple.Finder".into()),
+            supported: true,
+        },
+    ];
+    for reply in &replies {
+        let resp: WireResponse<HandsReply> = Ok(reply.clone());
+        let encoded = serde_json::to_string(&resp).expect("serialize HandsReply");
+        let decoded: WireResponse<HandsReply> =
+            serde_json::from_str(&encoded).expect("deserialize HandsReply");
+        assert_eq!(decoded, Ok(reply.clone()));
+    }
+}
+
+#[test]
+fn hands_req_unknown_op_preserves_exact_serde_unknown_variant_wording() {
+    let err = serde_json::from_str::<HandsReq>(r#"{"op":"hands_click"}"#).unwrap_err();
+    let msg = err.to_string();
+    assert!(
+        msg.contains("unknown variant `hands_click`"),
+        "expected exact serde unknown_variant wording, got: {msg}"
+    );
+    for op in HANDS_ALL_OPS {
+        assert!(
+            msg.contains(&format!("`{op}`")),
+            "expected `{op}` in ALL_OPS error wording, got: {msg}"
+        );
+    }
+}
+
+#[test]
+fn hands_req_rejects_duplicate_tags_and_malformed_known_ops() {
+    // Duplicate `"op"` tag must fail closed.
+    let dup_op = serde_json::from_str::<HandsReq>(r#"{"op":"hands_ping","op":"hands_status"}"#)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        dup_op.contains("duplicate field `op`"),
+        "expected duplicate op error, got: {dup_op}"
+    );
+
+    // Duplicate payload field must fail closed.
+    let dup_target = serde_json::from_str::<HandsReq>(
+        r#"{"op":"hands_capabilities","target":"a","target":"b"}"#,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        dup_target.contains("duplicate field `target`"),
+        "expected duplicate field error, got: {dup_target}"
+    );
+
+    // Missing `"op"` tag fails closed.
+    let missing = serde_json::from_str::<HandsReq>(r#"{}"#)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        missing.contains("missing field `op`"),
+        "expected missing op error, got: {missing}"
+    );
+
+    // Extra field on unit op fails closed.
+    let extra = serde_json::from_str::<HandsReq>(r#"{"op":"hands_ping","extra":1}"#)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        extra.contains("unknown field `extra`"),
+        "expected unknown field error, got: {extra}"
+    );
+
+    // Wrong field type on known op fails closed.
+    let bad_type = serde_json::from_str::<HandsReq>(r#"{"op":"hands_capabilities","target":42}"#)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        bad_type.contains("target"),
+        "expected target type error, got: {bad_type}"
+    );
+}
+
+#[test]
+fn hands_reply_and_refusal_code_decode_unknown_variants_forward_compatibly() {
+    let future_reply = json!({
+        "type": "hands_future_snapshot",
+        "window_count": 3,
+        "safe": true
+    });
+    let decoded: HandsReply =
+        serde_json::from_value(future_reply.clone()).expect("unknown reply decodes");
+    assert_eq!(
+        decoded,
+        HandsReply::Unknown(UnknownVariant {
+            kind: "hands_future_snapshot".into(),
+            raw: future_reply.clone(),
+        })
+    );
+    assert_eq!(serde_json::to_value(&decoded).unwrap(), future_reply);
+
+    // Known reply with duplicate tag still fails closed.
+    let dup = serde_json::from_str::<HandsReply>(
+        r#"{"type":"hands_pong","type":"hands_status","protocol_version":1}"#,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(dup.contains("duplicate field `type`"), "got: {dup}");
+
+    // Known refusal codes round-trip both serde and exact `<code>: <message>` wire prefix.
+    let known = [
+        HandsRefusalCode::HelperOffline,
+        HandsRefusalCode::LocalOnly,
+        HandsRefusalCode::PermissionDenied,
+        HandsRefusalCode::AppNotAllowed,
+        HandsRefusalCode::UnsupportedOp,
+    ];
+    for code in &known {
+        let encoded = serde_json::to_value(code).unwrap();
+        let decoded: HandsRefusalCode = serde_json::from_value(encoded).unwrap();
+        assert_eq!(&decoded, code);
+        let line = code.format("helper unavailable");
+        assert_eq!(HandsRefusalCode::parse(&line), Some(code.clone()));
+        assert_eq!(code.format(&line), line);
+    }
+    assert_eq!(HandsRefusalCode::parse("hands_future: nope"), None);
+
+    // Future refusal code string decodes cleanly into `Unknown { kind, raw }`.
+    let future_code: HandsRefusalCode =
+        serde_json::from_value(json!("hands_future_refusal")).unwrap();
+    assert_eq!(
+        future_code,
+        HandsRefusalCode::Unknown {
+            kind: "hands_future_refusal".into(),
+            raw: json!("hands_future_refusal"),
+        }
+    );
+
+    // Future structured refusal payload also decodes cleanly into `Unknown { kind, raw }`.
+    let future_obj = json!({"kind": "hands_rate_limited", "retry_after_ms": 500});
+    let future_code_obj: HandsRefusalCode = serde_json::from_value(future_obj.clone()).unwrap();
+    assert_eq!(
+        future_code_obj,
+        HandsRefusalCode::Unknown {
+            kind: "hands_rate_limited".into(),
+            raw: future_obj,
+        }
+    );
+}
+
+#[test]
+fn hands_req_access_is_exhaustive_and_default_deny() {
+    let all_variants = [
+        HandsReq::Ping,
+        HandsReq::Status,
+        HandsReq::Capabilities { target: None },
+    ];
+    let op_names: Vec<&str> = all_variants.iter().map(HandsReq::op_name).collect();
+    assert_eq!(op_names.as_slice(), HANDS_ALL_OPS);
+
+    for req in &all_variants {
+        let row: AccessRow = req.access();
+        assert_eq!(row.owner, OwnerAccess::Any);
+        assert_eq!(row.agent_session, AgentAccess::Deny);
+        assert_eq!(row.token_session, TokenAccess::Never);
+        assert_eq!(row.home_locked, HomeLockedAccess::Deny);
+        assert_eq!(row.paired_browser, BrowserAccess::Deny);
+        assert_eq!(row.peer_machine, PeerAccess::LocalOnly);
+        assert_eq!(row.route, RouteKind::LocalOnly);
+        assert_eq!(row.lock_kind, LockKind::OffLock);
+        assert!(row.idle_read);
+        assert!(!row.holds_active);
+        assert_eq!(row.nested_check, HUMAN_ONLY.nested_check);
+        assert_eq!(row.response_filter, HUMAN_ONLY.response_filter);
+    }
+}
+
+#[test]
+fn hands_ts_is_current() {
+    let target = repo_root().join("web/src/wire/hands.gen.ts");
+    let generated = render_hands_ts();
+    if std::env::var_os("NUNCHIRO_UPDATE_WIRE_TS").is_some() {
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(&target, &generated).unwrap();
+    }
+    let committed = std::fs::read_to_string(&target).unwrap_or_default();
+    assert_eq!(
+        committed, generated,
+        "web/src/wire/hands.gen.ts is stale; run NUNCHIRO_UPDATE_WIRE_TS=1 cargo test -p nunchiro-wire hands_ts_is_current"
+    );
+}
+
+#[cfg(feature = "schema")]
+#[test]
+fn hands_schema_is_current() {
+    let mut generator = schemars::generate::SchemaSettings::draft2020_12().into_generator();
+    let req_ref = generator.subschema_for::<HandsReq>();
+    let reply_ref = generator.subschema_for::<HandsReply>();
+    let refusal_ref = generator.subschema_for::<HandsRefusalCode>();
+    let defs = serde_json::to_value(generator.definitions()).unwrap();
+    let doc = json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://raw.githubusercontent.com/nunchiro/nunchiro/main/docs/api/schema/hands.json",
+        "title": "Nunchiro hands domain wire contract",
+        "anyOf": [
+            {"title": "request", "allOf": [req_ref]},
+            {"title": "reply", "allOf": [reply_ref]},
+            {"title": "refusal_code", "allOf": [refusal_ref]},
+        ],
+        "$defs": defs,
+    });
+    let generated = serde_json::to_string_pretty(&doc).unwrap() + "\n";
+    let target = repo_root().join("docs/api/schema/hands.json");
+    if std::env::var_os("NUNCHIRO_UPDATE_WIRE_SCHEMA").is_some() {
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(&target, &generated).unwrap();
+    }
+    let committed = std::fs::read_to_string(&target).unwrap_or_default();
+    assert_eq!(
+        committed, generated,
+        "docs/api/schema/hands.json is stale; run NUNCHIRO_UPDATE_WIRE_SCHEMA=1 cargo test -p nunchiro-wire --features schema hands_schema_is_current"
+    );
+}

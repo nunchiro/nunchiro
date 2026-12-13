@@ -6,7 +6,7 @@ Checks against baselines in architecture/:
      (only falls; unlisted files cap at 50 lines, and any newly added inline test body over 50 lines fails).
   2. architecture/path-attr.baseline: #[path = "..."] in production src/ is allowed only on #[cfg(test)]
      modules pointing to a sibling `*_tests.rs` or `tests/fixtures/`; existing baselined uses may only shrink.
-  3. architecture/metrics.baseline: structural metrics R3, R4, R5, R7, R8, R11 (all only fall).
+  3. architecture/metrics.baseline: structural metrics R2, R3, R4, R5, R7, R8, R11 (all only fall).
   4. R1 registration tax (report-only warning): warns if a PR adds a Request:: variant named in >3
      hand-written non-test files.
 
@@ -312,9 +312,17 @@ def scan_path_attrs(root: Path) -> set[tuple[str, str, str]]:
 
 
 def scan_metrics(root: Path) -> dict[str, int]:
-    """Measure structural metrics R3, R4, R5, R7, R8, R11 on root."""
+    """Measure structural metrics R2, R3, R4, R5, R7, R8, R11 on root."""
     core_src = root / "crates/nunchiro-core/src"
     all_rs = list_rs_files(root)
+
+    # R2: variants in legacy flat `pub enum Request` inside crates/nunchiro-core/src/api.rs
+    api_rs = core_src / "api.rs"
+    r2_legacy = (
+        len(extract_request_variants(api_rs.read_text(encoding="utf-8", errors="replace")))
+        if api_rs.is_file()
+        else 0
+    )
 
     # R3: Request:: in production code of server.rs, server/, http/, sessions.rs
     r3 = 0
@@ -455,6 +463,7 @@ def scan_metrics(root: Path) -> dict[str, int]:
         "r11_sessions_tests_external_modules": len(r11_mods),
         "r11_sessions_tests_fns": r11_fns,
         "r11_sessions_tests_helpers": r11_helpers,
+        "r2_legacy_request_variants": r2_legacy,
         "r3_transport_request_refs": r3,
         "r4_mutex_sessions_refs": r4,
         "r5_tauri_json_op": r5_tauri,
@@ -589,7 +598,7 @@ def format_path_attr_baseline(entries: set[tuple[str, str, str]]) -> str:
 
 def format_metrics_baseline(metrics: dict[str, int]) -> str:
     lines = [
-        "# Structural architecture metrics (R3, R4, R5, R7, R8, R11). Numbers may only fall.",
+        "# Structural architecture metrics (R2, R3, R4, R5, R7, R8, R11). Numbers may only fall.",
     ]
     for k in sorted(metrics):
         lines.append(f"{k} {metrics[k]}")
@@ -734,6 +743,7 @@ def self_test() -> None:
 
         assert inl == {"crates/nunchiro-core/src/other/mod.rs": [13]}, inl
         assert paths == set(), paths
+        assert metrics["r2_legacy_request_variants"] == 2, metrics
         assert metrics["r3_transport_request_refs"] == 1, metrics
         assert metrics["r4_mutex_sessions_refs"] == 1, metrics
         assert metrics["r5_web_op_literals"] == 1, metrics  # *.gen.ts ignored!
@@ -775,6 +785,14 @@ def self_test() -> None:
         bad = evaluate_all(inl, inl, inl_base, inl_base, paths, paths, path_base, path_base, metrics_qual, metrics, met_base, met_base)
         assert len(bad) == 1 and "r4_mutex_sessions_refs" in bad[0], bad
         (core / "other/qual.rs").unlink()
+
+        # Red: adding a variant to legacy `pub enum Request` increments R2 and fails
+        (core / "api.rs").write_text("pub enum Request { Ping, Pong, ExtraLegacyOp }\n")
+        metrics_r2 = scan_metrics(root)
+        assert metrics_r2["r2_legacy_request_variants"] == metrics["r2_legacy_request_variants"] + 1, metrics_r2
+        bad = evaluate_all(inl, inl, inl_base, inl_base, paths, paths, path_base, path_base, metrics_r2, metrics, met_base, met_base)
+        assert len(bad) == 1 and "r2_legacy_request_variants" in bad[0], bad
+        (core / "api.rs").write_text("pub enum Request { Ping, Pong }\n")
 
         # Red: each structural metric rising by 1 fails
         for key in sorted(metrics):

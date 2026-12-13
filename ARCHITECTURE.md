@@ -50,20 +50,20 @@ Generated surfaces (never hand-edited once generated):
   docs/api/access/<domain>.snap, docs/cli/<group>.md
 ```
 
-**Current state vs. target:** Today the workspace has four Rust crates (`crates/nunchiro-vocab`, `crates/nunchiro-wire` v0, `crates/nunchiro-core`, and `crates/nunchiro`) plus the separate `app/src-tauri` workspace. `architecture/layers.toml` enforces the `L1`–`L5` boundaries inside `crates/nunchiro-core/src/` now; `nunchiro-safety` and per-domain wire migrations follow along these borders under the crate admission rule ([ADR 0003](docs/adr/0003-workspace-crate-admission.md)).
+**Current state vs. target:** The workspace now has all five planned Rust runtime crates (`crates/nunchiro-vocab`, `crates/nunchiro-wire` with the `HandsReq`/`HandsReply` pilot and generated `web/src/wire/hands.gen.ts` + `docs/api/schema/hands.json`, `crates/nunchiro-safety`, `crates/nunchiro-core`, and `crates/nunchiro`) plus the separate `app/src-tauri` workspace. `architecture/layers.toml` enforces the `L1`–`L5` boundaries inside `crates/nunchiro-core/src/`, `r2_legacy_request_variants` freezes the legacy flat `Request` enum so new domains land in `nunchiro-wire`, and remaining per-domain wire migrations follow along these borders under the crate admission rule ([ADR 0003](docs/adr/0003-workspace-crate-admission.md), [ADR 0004](docs/adr/0004-single-wire-contract-no-dto.md)).
 
 ## Absence Invariants
 
 | Invariant | Enforcer |
 |---|---|
 | Lower `nunchiro-core` layers never gain new upward imports (`L1`..`L5`) or new production `use super::*` | `scripts/arch-edges.py` + `architecture/layers.toml` + `architecture/back-edges.baseline` (CI `lint` via `.github/scripts/ratchets.py`) |
-| No new `Request::` routing in transports (`server/`, `http/`, `sessions.rs`), no spread of `Mutex<Sessions>`, no growth in `Sessions` surface, no new `include_str!(*.rs)` scans, no new hand-typed `op:` / `json!({"op"` copies, and no new external imports of `sessions::tests` | `scripts/arch-ratchet.py` + `architecture/metrics.baseline` (CI `lint`) |
+| No new variants in legacy flat `Request` (`R2`), no new `Request::` routing in transports (`server/`, `http/`, `sessions.rs`), no spread of `Mutex<Sessions>`, no growth in `Sessions` surface, no new `include_str!(*.rs)` scans, no new hand-typed `op:` / `json!({"op"` copies, and no new external imports of `sessions::tests` | `scripts/arch-ratchet.py` + `architecture/metrics.baseline` (CI `lint`) |
 | Production source files stay `<= 2,000` lines; functions stay `<= 100` code lines keyed by `path::Type::name`; inline `#[cfg(test)]` stays `<= 50` lines in unlisted files; `#[path]` is restricted to `#[cfg(test)]` sibling `*_tests.rs` or `tests/fixtures/` | `.github/scripts/ratchets.py`, `scripts/file-size-ratchet.sh`, `scripts/fn-sizes.py`, `scripts/arch-ratchet.py` (`architecture/{fn-sizes,inline-tests,path-attr}.baseline`) |
 | No personal paths, personal emails, leaked secrets, or private work IDs enter tracked files or commit/PR messages | `scripts/check-personal-data.sh`, `scripts/check-messages.sh`, `gitleaks` (CI `lint`) |
 | Memory is context, never permission (safety gates cannot elevate authority from memory content) | `crates/nunchiro-core/src/gate_memory_tests.rs` (retired per gate only after pure `nunchiro-safety` proof) |
 | Refusal messages stay typed and mapped without uncoded regressions | `web/tests/errors-core-reasons.spec.ts` (with `web/tests/core-reasons.ts`; CI page-free `lint` + `web`) |
-| Pure `nunchiro-safety` crate cannot perform filesystem, process, network, env, or wall-clock I/O | `unenforced` (activates when `nunchiro-safety` crate lands: `#![forbid(unsafe_code)]`, Clippy `disallowed_methods`/`disallowed_types`, dependency-closure check) |
-| Every outward sink (seat text write, outbox emit, subprocess spawn) consumes a target-bound, non-`Clone` permit from `nunchiro-safety` | `unenforced` (activates with `Authorized<R>` and sink permits in `nunchiro-safety`) |
+| Pure `nunchiro-safety` crate cannot perform filesystem, process, network, env, or wall-clock I/O | `#![forbid(unsafe_code)]`, `crates/nunchiro-safety/clippy.toml` (`disallowed-methods`/`disallowed-types`), `crates/nunchiro-safety/tests/safety.rs` (dependency-closure & purity proofs) |
+| Every outward sink (seat text write, outbox emit, subprocess spawn) consumes a target-bound, non-`Clone` permit from `nunchiro-safety` | `crates/nunchiro-safety/src/{authorize,outward}.rs` (`Authorized<R>`, `OutwardPermit`) + `crates/nunchiro-safety/tests/safety.rs` (core sink migration in progress) |
 | Exhaustive default-deny `Access` rows cover every `Request` variant with no `_` wildcard and fresh `docs/api/access/*.snap` | `crates/nunchiro-core/src/access/{table,corpus_tests,oracle_tests,transport_tests}.rs` + `docs/api/access/requests.snap` ([ADR 0002](docs/adr/0002-default-deny-request-access.md)) |
 
 ## Where Does X Go?

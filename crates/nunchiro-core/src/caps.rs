@@ -44,8 +44,10 @@ pub use widen::{names_reach_widening, names_widening};
 /// The `settings.json` `features` key of the depth fence. Only the owner's settings write reaches it
 /// (`Sessions::quit_settings`); no session, remote caller or browser role does.
 pub(crate) const DEPTH_KEY: &str = "orch.depth";
-pub const DEPTH_DEFAULT: u8 = 3;
-const DEPTH_RANGE: std::ops::RangeInclusive<u8> = 1..=6;
+use nunchiro_safety::caps::{
+    CapsCore, CapsCoreAsk, CapsCoreRefusal, DEPTH_RANGE, Limits as SafetyLimits, clamp_core,
+};
+pub use nunchiro_safety::caps::{DEPTH_DEFAULT, ceiling, meet, name, rank, resolve, step_down};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -243,134 +245,55 @@ impl From<Refusal> for String {
     }
 }
 
-/// The order of the resolved choices: Ask 0 < AcceptEdits 1 < Auto 2 < FullAccess 3. `Own` has no rank (None), which is
-/// why `PermissionChoice` derives no `Ord`: it must be resolved first (`resolve`).
-pub fn rank(p: PermissionChoice) -> Option<u8> {
-    match p {
-        PermissionChoice::Own => None,
-        PermissionChoice::Ask => Some(0),
-        PermissionChoice::AcceptEdits => Some(1),
-        PermissionChoice::Auto => Some(2),
-        PermissionChoice::FullAccess => Some(3),
-    }
-}
-
-/// The stored name, as `--permission` takes it.
-pub fn name(p: PermissionChoice) -> &'static str {
-    match p {
-        PermissionChoice::Own => "own",
-        PermissionChoice::Ask => "ask",
-        PermissionChoice::AcceptEdits => "accept-edits",
-        PermissionChoice::Auto => "auto",
-        PermissionChoice::FullAccess => "full-access",
-    }
-}
-
-/// Step 1: `Own` becomes what the agent's own configuration gives; unread (None, or itself `Own`) is `Ask`.
-pub fn resolve(p: PermissionChoice, own: Option<PermissionChoice>) -> PermissionChoice {
-    match p {
-        PermissionChoice::Own => own
-            .filter(|o| *o != PermissionChoice::Own)
-            .unwrap_or(PermissionChoice::Ask),
-        p => p,
-    }
-}
-
-/// Step 2: the place's ceiling from `Place.seats`. A value this build does not know is `Ask` (fail closed).
-pub fn ceiling(seats: &str) -> PermissionChoice {
-    match seats {
-        "edits" => PermissionChoice::AcceptEdits,
-        "auto" => PermissionChoice::Auto,
-        _ => PermissionChoice::Ask,
-    }
-}
-
-/// The narrower of two choices. An unresolved one counts as `Ask` (fail closed).
-pub(crate) fn meet(a: PermissionChoice, b: PermissionChoice) -> PermissionChoice {
-    let [a, b] = [a, b].map(|p| resolve(p, None));
-    if rank(a) <= rank(b) { a } else { b }
-}
-
-/// Step 6: what `kind` offers. Codex has no accept-edits mode; ACP and shell starts get no permission flag of the core's,
-/// so only `Ask` is claimed for them. Claude's own settings may turn auto or bypass off.
-fn offers(kind: AgentKind, p: PermissionChoice, claude: ClaudeLimits) -> bool {
-    use PermissionChoice::*;
-    match (kind, p) {
-        (_, Ask) => true,
-        (AgentKind::Claude, AcceptEdits) => true,
-        (AgentKind::Claude, Auto) => !claude.auto_disabled,
-        (AgentKind::Claude, FullAccess) => !claude.bypass_disabled,
-        (AgentKind::Codex, Auto | FullAccess) => true,
-        _ => false,
-    }
-}
-
-/// Step 6: the nearest value at or below `p` that `kind` offers; `Ask` when none fits. Never up.
-pub(crate) fn step_down(
-    kind: AgentKind,
-    p: PermissionChoice,
-    claude: ClaudeLimits,
-) -> PermissionChoice {
-    use PermissionChoice::*;
-    let p = resolve(p, None);
-    [FullAccess, Auto, AcceptEdits]
-        .into_iter()
-        .filter(|c| rank(*c) <= rank(p))
-        .find(|c| offers(kind, *c, claude))
-        .unwrap_or(Ask)
-}
-
-/// K3: the child's capabilities, in the order of the spec (§2.1). The depth fence comes first: a lineage at the owner's
-/// limit starts nothing, whatever it asks.
+/// K3: the child's capabilities, in the order of the spec (§2.1). Pure ceiling/clamp rules run in
+/// `nunchiro_safety::caps::clamp_core`; CLI flag widening and Reach checks run right after.
 pub fn clamp(
     parent: &Caps,
     place: &crate::ledger::Place,
     limits: &Limits,
     ask: &CapsAsk,
 ) -> Result<Caps, Refusal> {
-    // A hand-built `Limits` out of range reads as the default, as a damaged settings file does.
-    let limit = Some(limits.depth)
-        .filter(|d| DEPTH_RANGE.contains(d))
-        .unwrap_or(DEPTH_DEFAULT);
-    if parent.depth >= limit {
-        return Err(Refusal::Depth { limit });
-    }
-    if !parent.spawn {
-        return Err(Refusal::Spawn);
-    }
-    let depth = parent.depth + 1;
-    // 1. Own first, for the request and for the parent.
-    let requested = ask.permission.map(|p| resolve(p, ask.own));
-    let parent_permission = resolve(parent.permission, ask.parent_own);
-    // 2-3. The ceiling is the meet of the parent and the place; an omitted request inherits it.
-    let cap = meet(parent_permission, ceiling(&place.seats));
-    // 4. An explicit request above the ceiling is refused, with the command that would start it.
-    if let Some(r) = requested
-        && rank(r) > rank(cap)
-    {
-        return Err(Refusal::Escalation {
-            ceiling: name(cap).into(),
-            next: format!("--permission {}", name(cap)),
-        });
-    }
-    if ask.write == Some(true) && !parent.write {
-        return Err(Refusal::Escalation {
+    let parent_core = CapsCore {
+        write: parent.write,
+        permission: parent.permission,
+        depth: parent.depth,
+        spawn: parent.spawn,
+        owner_mcp: parent.owner_mcp,
+    };
+    let core = clamp_core(
+        parent_core,
+        SafetyLimits {
+            depth: limits.depth,
+        },
+        CapsCoreAsk {
+            kind: ask.kind,
+            place_seats: &place.seats,
+            write: ask.write,
+            permission: ask.permission,
+            spawn: ask.spawn,
+            owner_mcp: ask.owner_mcp,
+            own: ask.own,
+            parent_own: ask.parent_own,
+            claude: ask.claude,
+        },
+    )
+    .map_err(|err| match err {
+        CapsCoreRefusal::Depth { limit } => Refusal::Depth { limit },
+        CapsCoreRefusal::Spawn => Refusal::Spawn,
+        CapsCoreRefusal::PermissionEscalation { ceiling } => Refusal::Escalation {
+            ceiling: name(ceiling).into(),
+            next: format!("--permission {}", name(ceiling)),
+        },
+        CapsCoreRefusal::WriteEscalation => Refusal::Escalation {
             ceiling: "read-only".into(),
             next: "--read-only".into(),
-        });
-    }
-    if ask.owner_mcp == Some(true) && !parent.owner_mcp {
-        return Err(Refusal::Escalation {
+        },
+        CapsCoreRefusal::OwnerMcpEscalation => Refusal::Escalation {
             ceiling: "no private connectors or servers".into(),
             next: "no private connector or server".into(),
-        });
-    }
-    // 6. A value the agent does not offer steps down, never up.
-    let permission = step_down(
-        ask.kind,
-        requested.map_or(cap, |r| meet(r, cap)),
-        ask.claude,
-    );
+        },
+    })?;
+    let permission = core.permission;
     // 5. A caller's bypass flag is refused below full access, judged after step 6: a full-access ceiling the agent
     // does not offer (Claude with bypass turned off) holds no flag either. The core strips its own: `strip_bypass`.
     if permission != PermissionChoice::FullAccess
@@ -388,7 +311,7 @@ pub fn clamp(
             ceiling: name(permission).into(),
         });
     }
-    let owner_mcp = ask.owner_mcp.unwrap_or(parent.owner_mcp) && parent.owner_mcp;
+    let owner_mcp = core.owner_mcp;
     let reach = match ask.reach {
         Some(mut reach_ask) => {
             let parent_reach =
@@ -406,10 +329,10 @@ pub fn clamp(
         None => Reach::default(),
     };
     Ok(Caps {
-        write: ask.write.unwrap_or(parent.write) && parent.write,
+        write: core.write,
         permission,
-        depth,
-        spawn: ask.spawn.unwrap_or(true) && depth < limit,
+        depth: core.depth,
+        spawn: core.spawn,
         owner_mcp,
         reach,
     })

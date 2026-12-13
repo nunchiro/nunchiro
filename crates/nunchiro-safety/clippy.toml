@@ -1,0 +1,47 @@
+# Pure safety decision kernel I/O and wall-clock bans (ADR 0003).
+# Enforced by `cargo clippy -p nunchiro-safety --all-targets -- -D warnings`.
+
+disallowed-types = [
+    { path = "std::fs::File", reason = "nunchiro-safety must remain pure with no filesystem I/O" },
+    { path = "std::fs::OpenOptions", reason = "nunchiro-safety must remain pure with no filesystem I/O" },
+    { path = "std::fs::DirBuilder", reason = "nunchiro-safety must remain pure with no filesystem I/O" },
+    { path = "std::process::Command", reason = "nunchiro-safety must remain pure with no process spawning" },
+    { path = "std::net::TcpStream", reason = "nunchiro-safety must remain pure with no network I/O" },
+    { path = "std::net::TcpListener", reason = "nunchiro-safety must remain pure with no network I/O" },
+    { path = "std::net::UdpSocket", reason = "nunchiro-safety must remain pure with no network I/O" },
+    { path = "std::os::unix::net::UnixStream", reason = "nunchiro-safety must remain pure with no socket I/O" },
+    { path = "std::os::unix::net::UnixListener", reason = "nunchiro-safety must remain pure with no socket I/O" },
+]
+
+disallowed-methods = [
+    { path = "std::fs::read", reason = "nunchiro-safety must remain pure with no filesystem I/O" },
+    { path = "std::fs::read_to_string", reason = "nunchiro-safety must remain pure with no filesystem I/O" },
+    { path = "std::fs::write", reason = "nunchiro-safety must remain pure with no filesystem I/O" },
+    { path = "std::fs::read_dir", reason = "nunchiro-safety must remain pure with no filesystem I/O" },
+    { path = "std::fs::metadata", reason = "nunchiro-safety must remain pure with no filesystem I/O" },
+    { path = "std::fs::symlink_metadata", reason = "nunchiro-safety must remain pure with no filesystem I/O" },
+    { path = "std::fs::canonicalize", reason = "nunchiro-safety must remain pure with no filesystem I/O" },
+    { path = "std::fs::create_dir", reason = "nunchiro-safety must remain pure with no filesystem I/O" },
+    { path = "std::fs::create_dir_all", reason = "nunchiro-safety must remain pure with no filesystem I/O" },
+    { path = "std::fs::remove_file", reason = "nunchiro-safety must remain pure with no filesystem I/O" },
+    { path = "std::fs::remove_dir", reason = "nunchiro-safety must remain pure with no filesystem I/O" },
+    { path = "std::fs::remove_dir_all", reason = "nunchiro-safety must remain pure with no filesystem I/O" },
+    { path = "std::fs::rename", reason = "nunchiro-safety must remain pure with no filesystem I/O" },
+    { path = "std::fs::copy", reason = "nunchiro-safety must remain pure with no filesystem I/O" },
+    { path = "std::fs::exists", reason = "nunchiro-safety must remain pure with no filesystem I/O" },
+    { path = "std::env::var", reason = "nunchiro-safety must remain pure with no environment reads" },
+    { path = "std::env::var_os", reason = "nunchiro-safety must remain pure with no environment reads" },
+    { path = "std::env::vars", reason = "nunchiro-safety must remain pure with no environment reads" },
+    { path = "std::env::vars_os", reason = "nunchiro-safety must remain pure with no environment reads" },
+    { path = "std::env::current_dir", reason = "nunchiro-safety must remain pure with no environment reads" },
+    { path = "std::env::current_exe", reason = "nunchiro-safety must remain pure with no environment reads" },
+    { path = "std::time::SystemTime::now", reason = "nunchiro-safety must remain pure with no wall-clock reads" },
+    { path = "std::time::Instant::now", reason = "nunchiro-safety must remain pure with no monotonic-clock reads" },
+    { path = "std::path::Path::exists", reason = "nunchiro-safety must remain pure with no filesystem probes" },
+    { path = "std::path::Path::is_file", reason = "nunchiro-safety must remain pure with no filesystem probes" },
+    { path = "std::path::Path::is_dir", reason = "nunchiro-safety must remain pure with no filesystem probes" },
+    { path = "std::path::Path::canonicalize", reason = "nunchiro-safety must remain pure with no filesystem probes" },
+    { path = "std::path::Path::metadata", reason = "nunchiro-safety must remain pure with no filesystem probes" },
+    { path = "std::path::Path::symlink_metadata", reason = "nunchiro-safety must remain pure with no filesystem probes" },
+    { path = "std::path::Path::read_dir", reason = "nunchiro-safety must remain pure with no filesystem probes" },
+]

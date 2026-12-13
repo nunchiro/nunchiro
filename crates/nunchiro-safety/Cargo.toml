@@ -1,0 +1,10 @@
+[package]
+name = "nunchiro-safety"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Pure safety decision kernel (ADR 0003): depends ONLY on `nunchiro-vocab` and `std`.
+# Never add `nunchiro-wire`, `serde`, `serde_json`, or any I/O / third-party runtime crate here.
+[dependencies]
+nunchiro-vocab = { path = "../nunchiro-vocab" }

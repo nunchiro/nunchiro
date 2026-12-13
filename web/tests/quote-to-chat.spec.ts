@@ -344,7 +344,10 @@ test('drag_ends_off_a_line: upward, across a removed line, onto a hunk header, b
   const view = await openFile(page, s.id);
   const editor = (await view.locator('.cm-scroller').boundingBox())!;
   await sweep(page, await at(fileLine(view, 3)), { x: editor.x + 80, y: editor.y + editor.height - 4 });
-  await one('+ Quote L3–L9');
+  // The file has 8 lines: the empty one CodeMirror shows after the last newline is not one of them.
+  await one('+ Quote L3–L8');
+  await sweep(page, await at(fileLine(view, 3)), await at(lineNumber(view, 9).last(), 4));
+  await one('+ Quote L3–L8');
   await sweep(page, await at(fileLine(view, 3)), { x: editor.x + 80, y: editor.y - 6 });
   await one('+ Quote L1–L3');
 });

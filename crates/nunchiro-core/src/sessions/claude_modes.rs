@@ -846,19 +846,16 @@ impl Sessions {
             }
             permission = crate::agent_permission::home_codex_args();
         }
-        let daily_sandbox = if home_lock && matches!(meta.kind, AgentKind::Codex | AgentKind::Acp) {
-            let granted =
+        let mut daily_sandbox = self.entry(id)?.daily_sandbox.clone();
+        if home_lock
+            && matches!(meta.kind, AgentKind::Codex | AgentKind::Acp)
+            && let Some(ref mut s) = daily_sandbox
+        {
+            s.granted_folders =
                 super::launch::load_granted_folders(&self.home, &[id.to_string()], &meta.folders);
-            let mut spec = self.entry(id)?.daily_sandbox.clone();
-            if let Some(ref mut s) = spec {
-                s.granted_folders = granted;
-                s.account_dir = account.as_ref().map(|(folder, _)| folder.clone());
-                let _ = crate::sandbox::daily::daily_lock_policy(s)?;
-            }
-            spec
-        } else {
-            self.entry(id)?.daily_sandbox.clone()
-        };
+            s.account_dir = account.as_ref().map(|(folder, _)| folder.clone());
+            let _ = crate::sandbox::daily::daily_lock_policy(s)?;
+        }
         let mut launch = Launch {
             env: Default::default(), // never stored (ticket 573): a start with --env has no launch record and is refused
             origin: meta.token_origin.clone(), // a switch keeps it (and `spawn` refuses it)
@@ -893,6 +890,7 @@ impl Sessions {
             owner: false,
             owner_terminal: false,
             machine: None,
+            inherited_machine_cap: meta.machine_access,
             home_lock,
             home_mode: None,
             no_mcp: meta.no_mcp, // Codex keeps its flags in `permission`; Claude's are added back above

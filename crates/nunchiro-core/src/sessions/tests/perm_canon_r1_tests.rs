@@ -381,7 +381,11 @@ fn carbon_m5_and_m6_acp_argv_safety_and_non_owner_readonly_resume() {
         "non-Antigravity ACP must not receive --dangerously-skip-permissions: {:?}",
         gemini_launch.permission
     );
-    assert_eq!(gemini_launch.ran_mode.as_deref(), Some("full-access"));
+    assert_eq!(
+        gemini_launch.ran_mode.as_deref(),
+        Some("auto"),
+        "non-skip ACP agent steps FullAccess down to Auto so ran_mode stays honest"
+    );
 
     // Carbon #6: non-owner ACP resume clears carried `ran_mode = "auto"`.
     let mut resumed = core.launch(StartSession {
@@ -445,6 +449,7 @@ fn carbon_m5_and_m6_acp_argv_safety_and_non_owner_readonly_resume() {
         home_mode: None,
         start_receipt: None,
         remote_worker: false,
+        machine_access: None,
         permission_mode: None,
         canonical_mode: None,
         starting: false,
@@ -472,7 +477,6 @@ fn carbon_m5_and_m6_acp_argv_safety_and_non_owner_readonly_resume() {
         folder_gone: false,
         ended_ask: None,
         modes: None,
-        machine_access: None,
         side_chat: false,
         stopped_sends: vec![],
         codex_home: None,

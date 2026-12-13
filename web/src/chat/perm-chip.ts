@@ -61,3 +61,38 @@ export function modeRows(s: Session): ModeRow[] {
   }));
 }
 
+export interface AcpModeRow {
+  canonical: CanonicalMode;
+  current: boolean;
+  live: boolean;
+  appliesAfterRestart: boolean;
+  pendingRestart: boolean;
+  disabled?: 'mode.skipUnavailable' | 'mode.skipLocked';
+}
+
+/** Running local ACP sessions that report canonical mode capabilities (`mode_state.available`). */
+export const acpChipShown = (s: Session | null): boolean =>
+  !!s && s.kind === 'acp' && s.state === 'running' && !s.machine && (s.mode_state?.available?.length ?? 0) > 0;
+
+/** Canonical mode rows for a running ACP session, marking live-switchable vs launch-only (`Applies after restart`). */
+export function acpModeRows(s: Session): AcpModeRow[] {
+  const skip = s.mode_state?.skip ?? 'unavailable';
+  const pending = s.mode_state?.pending_restart_mode;
+  return (s.mode_state?.available ?? []).map((opt) => ({
+    canonical: opt.canonical,
+    current: s.canonical_mode === opt.canonical,
+    live: opt.live,
+    appliesAfterRestart: !!opt.applies_after_restart,
+    pendingRestart: pending === opt.canonical,
+    disabled:
+      opt.canonical !== 'full-access'
+        ? undefined
+        : skip === 'locked'
+          ? 'mode.skipLocked'
+          : s.canonical_mode === 'full-access' || skip === 'available'
+            ? undefined
+            : 'mode.skipUnavailable',
+  }));
+}
+
+

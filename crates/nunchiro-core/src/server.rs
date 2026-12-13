@@ -126,11 +126,10 @@ fn connection(
             env.token = session_token;
             owner = false;
         }
-        if !owner {
-            presented = Some(env.token.clone());
-        }
+        presented = (!owner).then(|| env.token.clone());
         let (request, start_flags) =
             crate::machines::admission::unwrap_start_envelope(sessions, home, env.request, owner)?;
+        let from_relay = remote::eager_set_mode_relay(owner, &request, &peer);
         env.request = request;
         post_holds = cadence::holds_active(&env.request);
         if let Request::WindowAuth = env.request {
@@ -843,7 +842,7 @@ fn connection(
                 })
             }
             (Some(caller), None) => sessions.handle_agent(caller, env.request), // v1a-23
-            (None, None) => sessions.handle_heard(env.request),
+            (None, None) => remote::heard(&mut sessions, from_relay, env.request),
         };
         if let Some(event) = hook_event.filter(|_| reply.is_ok()) {
             let (wait, long) =

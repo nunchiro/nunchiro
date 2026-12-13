@@ -146,6 +146,7 @@ struct Plan {
     start_commit: Option<crate::diff::Base>,
     prior_account: Option<String>,
     prior_project: PathBuf,
+    machine_access: Option<crate::machines::MachineAccess>,
     carried_args: Vec<String>,
     launch: Option<Launch>,
 }
@@ -318,6 +319,7 @@ fn build_plan(
         start_commit: meta.start_commit.clone(),
         prior_account: meta.account.clone(),
         prior_project: meta.project.clone(),
+        machine_access: meta.machine_access,
         carried_args,
         launch: Some(launch),
     })))
@@ -601,6 +603,7 @@ fn build_failover_launch(
         account: Some(target_account.to_string()),
     };
     let mut launch = sessions.launch(start);
+    launch = launch.with_inherited_machine_cap(meta.machine_access);
     launch.no_mcp = meta.no_mcp;
     launch.read_only = read_only;
     launch.keep_open = keep_open;
@@ -634,6 +637,13 @@ fn restore_failover_permission(
     if !is_owner {
         crate::caps::strip_bypass(&mut rl.args, PermissionChoice::Ask);
         crate::caps::strip_bypass(&mut rl.permission, PermissionChoice::Ask);
+    }
+    if let Some(access) = meta.machine_access
+        && access < crate::machines::MachineAccess::FullAccess
+    {
+        let cap = crate::agent_permission::capped_choice(access, PermissionChoice::FullAccess);
+        crate::caps::strip_bypass(&mut rl.args, cap);
+        crate::caps::strip_bypass(&mut rl.permission, cap);
     }
     if meta.kind == AgentKind::Claude {
         if read_only {
@@ -886,10 +896,22 @@ fn restore_failover_meta(sessions: &mut Sessions, session: &mut Session, plan: &
         if let Some(commit) = &plan.start_commit {
             entry.meta.start_commit = Some(commit.clone());
         }
+        if let Some(access) = plan.machine_access {
+            entry.meta.machine_access = Some(
+                entry
+                    .meta
+                    .machine_access
+                    .map_or(access, |prev| prev.min(access)),
+            );
+        }
         entry.args = Some(plan.carried_args.clone());
         entry.launch = Some(plan.carried_args.clone());
     }
     session.teammate = plan.teammate.clone();
+    session.machine_access = sessions
+        .entries
+        .get(&session.id)
+        .and_then(|e| e.meta.machine_access);
     let _ = sessions.save();
 }
 

@@ -185,7 +185,8 @@ impl Sessions {
                 account: meta.account.clone().filter(|_| resume.is_none()),
                 resume,
             })
-            .owner_start();
+            .owner_start()
+            .with_inherited_machine_cap(meta.machine_access);
         launch.teammate = meta.teammate.clone();
         launch.home_lock |= meta.home_lock;
         launch.no_mcp |= meta.no_mcp;
@@ -269,6 +270,26 @@ fn clear_acp_prior(queue: &mut queue::Queue, old: &str, id: &str) -> Result<(), 
         }
     }
     Ok(())
+}
+
+fn launch_granted_folders(launch: &Launch) -> Vec<PathBuf> {
+    launch
+        .daily_sandbox
+        .as_ref()
+        .map_or_else(Vec::new, |s| s.granted_folders.clone())
+}
+
+fn acp_machine_access(
+    entries: &BTreeMap<String, Entry>,
+    launch: &Launch,
+    prior: &[String],
+) -> Option<crate::machines::MachineAccess> {
+    launch
+        .capped()
+        .or_else(|| launch.effective_machine_access())
+        .into_iter()
+        .chain(super::start::prior_machine_access(entries, prior))
+        .min()
 }
 
 fn acp_entry(meta: Session, token: String, launch: &Launch, acp: crate::acp::Acp) -> Entry {
@@ -442,6 +463,7 @@ impl Sessions {
             home_mode: None,
             start_receipt: None,
             remote_worker: false,
+            machine_access: acp_machine_access(&self.entries, launch, &prior),
             permission_mode: None,
             canonical_mode: None,
             starting: false,
@@ -457,7 +479,7 @@ impl Sessions {
             teammate: self.acp_teammate(launch, &prior),
             resumed_from: vec![],
             owned_from: vec![],
-            folders: daily_folders(launch),
+            folders: launch_granted_folders(launch),
             level: None,
             schedule: None,
             token_origin: None, // ticket 573: an ACP agent or a failed start; `spawn_acp` refuses a token's
@@ -469,7 +491,6 @@ impl Sessions {
             folder_gone: false, // look 1117 v13: set per snapshot
             ended_ask: None,    // look 1117 v10 N10-S3-3: set per snapshot
             modes: None,
-            machine_access: super::start::prior_machine_access(&self.entries, &prior),
         };
         // Ticket 1130 B-L3 round 3: the rows this run continues stay until `session/load` has succeeded (`refresh`
         // drops them then): the agent loads after this start, and a load that fails must leave the conversation, with
@@ -661,6 +682,7 @@ fn failed_session_meta(
         home_mode: None,
         start_receipt: None,
         remote_worker: false,
+        machine_access: None,
         permission_mode: None, // CHAT-PERMCHIP
         canonical_mode: None,
         starting: false,
@@ -688,17 +710,10 @@ fn failed_session_meta(
         folder_gone: false, // look 1117 v13: set per snapshot
         ended_ask: None,    // look 1117 v10 N10-S3-3: set per snapshot
         modes: None,
-        machine_access: None,
         acp_agent, // V2-4b: the sheet and the install page need the name
     }
 }
 
-fn daily_folders(launch: &Launch) -> Vec<PathBuf> {
-    launch
-        .daily_sandbox
-        .as_ref()
-        .map_or_else(Vec::new, |s| s.granted_folders.clone())
-}
 fn failed_entry(meta: Session, args: Vec<String>, read_only: bool) -> Entry {
     Entry {
         meta,

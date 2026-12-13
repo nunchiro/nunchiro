@@ -440,16 +440,22 @@ impl Sessions {
         if self.left {
             return Err("core is stopping".into());
         }
-        let has_live_claude = self.entries.values().any(|e| {
-            e.meta.kind == AgentKind::Claude
+        let has_live_mode_session = self.entries.values().any(|e| {
+            matches!(e.meta.kind, AgentKind::Claude | AgentKind::Acp)
                 && e.meta.state == SessionState::Running
                 && !(e.agent_ended && e.card_due.is_none())
         });
-        let allow_full =
-            has_live_claude.then(|| super::settings::allow_full_access(&self.settings, &self.home));
+        let has_live_acp = self.entries.values().any(|e| {
+            e.meta.kind == AgentKind::Acp
+                && e.meta.state == SessionState::Running
+                && !(e.agent_ended && e.card_due.is_none())
+        });
+        let allow_full = has_live_mode_session
+            .then(|| super::settings::allow_full_access(&self.settings, &self.home));
+        let ledger = has_live_acp.then(|| crate::ledger::Ledger::open(&self.home).load_snapshot());
         let sessions: Vec<Session> = self
             .started_order()
-            .map(|e| self.snapshot_session_with(&e.meta, allow_full))
+            .map(|e| self.snapshot_session_with(&e.meta, allow_full, ledger.as_ref()))
             .collect();
         let owner_decisions = self.owner_items_read(); // v1a-23
         let asks = queue::view::all(&sessions, &owner_decisions, dev);
@@ -501,7 +507,13 @@ impl Sessions {
                 .is_some_and(|p| crate::project_notes::undo_open(&self.home, p));
         }
     }
-    fn snapshot_mode_fields(&self, meta: &mut Session, live: bool, allow_full: Option<bool>) {
+    fn snapshot_mode_fields(
+        &self,
+        meta: &mut Session,
+        live: bool,
+        allow_full: Option<bool>,
+        ledger: Option<&crate::ledger::LedgerSnapshot>,
+    ) {
         // CHAT-PERMCHIP: read from the live screen, never stored. S9: read once per screen change, not per snapshot.
         let observer = self
             .entries
@@ -510,6 +522,39 @@ impl Sessions {
             .map(|e| &e.observer);
         meta.starting = observer.is_some_and(|o| o.starting());
         meta.start_held = observer.is_some_and(|o| o.start_holds());
+        let allow = || {
+            allow_full
+                .unwrap_or_else(|| super::settings::allow_full_access(&self.settings, &self.home))
+        };
+        if live
+            && meta.kind == AgentKind::Acp
+            && let Some(entry) = self.entries.get(&meta.id)
+            && let Some(acp) = entry.acp.as_ref()
+        {
+            let allow_val = allow();
+            let owned_ledger = ledger
+                .is_none()
+                .then(|| crate::ledger::Ledger::open(&self.home).load_snapshot());
+            let led = ledger.or(owned_ledger.as_ref()).unwrap();
+            let ceiling =
+                super::model_mode::acp_mode_ceiling_with(self, led, &meta.id, meta, allow_val);
+            let launch_only =
+                super::model_mode::acp_launch_only_allowed(self, led, &meta.id, meta, acp, false);
+            let core_auto_active = super::refresh::acp_answers_permissions_with(
+                &self.settings,
+                &self.home,
+                meta,
+                entry.linked.as_deref(),
+                ceiling,
+                Some(led),
+            );
+            let (perm, canon) = effective_acp_mode(acp, meta, ceiling, allow_val, core_auto_active);
+            meta.permission_mode = perm;
+            meta.canonical_mode = canon;
+            meta.modes = self.shown_modes(meta, live); // W35
+            meta.mode_state = Some(acp.mode_state(ceiling, allow_val, launch_only));
+            return;
+        }
         meta.permission_mode = self
             .entries
             .get(&meta.id)
@@ -539,22 +584,46 @@ impl Sessions {
             });
         meta.canonical_mode = canonical_mode_of(meta, live);
         meta.modes = self.shown_modes(meta, live); // W35
-        meta.mode_state = snapshot_mode_state(
-            self.entries.get(&meta.id),
-            meta,
-            live,
-            self.claude_asks(),
-            || {
-                allow_full.unwrap_or_else(|| {
-                    super::settings::allow_full_access(&self.settings, &self.home)
-                })
-            },
-        ); // CHAT-MODELIST
+        meta.mode_state = self.snapshot_mode_state(meta, live, allow); // CHAT-MODELIST
+    }
+    fn snapshot_mode_state(
+        &self,
+        meta: &Session,
+        live: bool,
+        allow_full: impl FnOnce() -> bool,
+    ) -> Option<ModeState> {
+        let e = self.entries.get(&meta.id).filter(|_| live)?;
+        match meta.kind {
+            AgentKind::Claude => Some(ModeState {
+                skip: skip_state(
+                    e,
+                    meta.permission_mode.as_deref(),
+                    self.claude_asks(),
+                    allow_full(),
+                ),
+                walk: e
+                    .walk
+                    .as_ref()
+                    .map(|w| ModeWalk {
+                        target: w.target.clone(),
+                        error: None,
+                    })
+                    .or_else(|| e.walk_error.clone()),
+                available: vec![],
+                pending_restart_mode: None,
+            }),
+            _ => None,
+        }
     }
     pub(super) fn snapshot_session(&self, meta: &Session) -> Session {
-        self.snapshot_session_with(meta, None)
+        self.snapshot_session_with(meta, None, None)
     }
-    fn snapshot_session_with(&self, meta: &Session, allow_full: Option<bool>) -> Session {
+    fn snapshot_session_with(
+        &self,
+        meta: &Session,
+        allow_full: Option<bool>,
+        ledger: Option<&crate::ledger::LedgerSnapshot>,
+    ) -> Session {
         #[cfg(test)]
         self.snapshots
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -609,7 +678,7 @@ impl Sessions {
             .is_some_and(|e| e.agent_ended && e.card_due.is_none());
         meta.agent_ended = shell_left;
         let live = meta.state == SessionState::Running && !shell_left;
-        self.snapshot_mode_fields(&mut meta, live, allow_full);
+        self.snapshot_mode_fields(&mut meta, live, allow_full, ledger);
         meta.limit = self.session_limit(&meta.id, live, queue::now_ms() as i64 / 1000); // ticket 372
         // Look 1117 v13 (Home S3-5): only an ended local row is looked at, so a live one costs no stat per snapshot.
         meta.folder_gone = !live
@@ -775,25 +844,53 @@ pub(crate) struct DigestFacts {
     pub seats_failed: std::collections::BTreeSet<String>,
     pub seats_live: std::collections::BTreeSet<String>,
 }
-fn snapshot_mode_state(
-    entry: Option<&Entry>,
+fn effective_acp_mode(
+    acp: &crate::acp::Acp,
     meta: &Session,
-    live: bool,
-    asks: bool,
-    allow_full: impl FnOnce() -> bool,
-) -> Option<ModeState> {
-    let e = entry.filter(|_| live && meta.kind == AgentKind::Claude)?;
-    Some(ModeState {
-        skip: skip_state(e, meta.permission_mode.as_deref(), asks, allow_full()),
-        walk: e
-            .walk
-            .as_ref()
-            .map(|w| ModeWalk {
-                target: w.target.clone(),
-                error: None,
-            })
-            .or_else(|| e.walk_error.clone()),
-    })
+    ceiling: PermissionChoice,
+    allow_full: bool,
+    core_auto_active: bool,
+) -> (Option<String>, Option<crate::api::CanonicalMode>) {
+    use crate::acp::modes::mode_rank;
+    use crate::api::CanonicalMode;
+    if acp.spawned_with_skip() {
+        return (
+            Some(CanonicalMode::FullAccess.as_str().into()),
+            Some(CanonicalMode::FullAccess),
+        );
+    }
+    let cap_rank = crate::caps::rank(crate::caps::resolve(ceiling, None)).unwrap_or(0);
+    let clamp = |c: CanonicalMode| -> Option<CanonicalMode> {
+        if c == CanonicalMode::FullAccess && !allow_full {
+            return None;
+        }
+        (mode_rank(c) <= cap_rank).then_some(c)
+    };
+    let peer_raw = acp.current_mode();
+    let peer_canon = peer_raw
+        .and_then(|r| crate::caps::canonical::from_native(AgentKind::Acp, r))
+        .and_then(clamp);
+    let ran_canon = meta
+        .ran_mode
+        .as_deref()
+        .and_then(|r| crate::caps::canonical::from_native(AgentKind::Acp, r))
+        .and_then(clamp);
+    if core_auto_active && peer_canon.is_none_or(|p| mode_rank(p) < mode_rank(CanonicalMode::Auto))
+    {
+        return (
+            Some(CanonicalMode::Auto.as_str().into()),
+            Some(CanonicalMode::Auto),
+        );
+    }
+    if let Some(p) = peer_canon {
+        return (peer_raw.map(String::from), Some(p));
+    }
+    if let Some(r) = ran_canon
+        && (r != CanonicalMode::Auto || core_auto_active)
+    {
+        return (Some(r.as_str().into()), Some(r));
+    }
+    (None, None)
 }
 
 fn canonical_mode_of(meta: &Session, live: bool) -> Option<crate::api::CanonicalMode> {

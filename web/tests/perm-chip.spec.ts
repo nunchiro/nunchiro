@@ -73,9 +73,9 @@ test('no_chip_for_codex: a shell session has no permission chip (a Codex one wit
 
 const claude = (over: Partial<Session> = {}) => ({ kind: 'claude', state: 'running', pending: [], attention: { working: false }, ...over }) as unknown as Session;
 
-test('perm_chip_remote_session: a session of another machine has no chip (its core refuses Shift+Tab from a forwarded caller)', () => {
+test('perm_chip_remote_session: remote running Claude sessions show the chip over the owner SSH relay', () => {
   expect(chipShown(claude())).toBe(true);
-  expect(chipShown(claude({ machine: 'box' }))).toBe(false);
+  expect(chipShown(claude({ machine: 'box' }))).toBe(true);
   expect(chipShown(claude({ kind: 'codex' }))).toBe(false);
   expect(chipShown(claude({ state: 'exited' }))).toBe(false);
   expect(chipShown(null)).toBe(false);
@@ -156,7 +156,7 @@ test('codex_chip_modes_and_words: the four stored names, nothing else, and eight
   expect(codexMode(codex({ permission_mode: 'manual' }))).toBeNull(); // not a Codex mode
   expect(codexMode(codex({ permission_mode: 'toString' }))).toBeNull();
   expect(codexMode(codex({ permission_mode: 'ask', state: 'exited' }))).toBeNull();
-  expect(codexMode(codex({ permission_mode: 'ask', machine: 'box' }))).toBeNull();
+  expect(codexMode(codex({ permission_mode: 'ask', machine: 'box' }))).toBe('ask');
   expect(codexMode(codex({ permission_mode: 'ask', kind: 'claude' }))).toBeNull();
   expect(codexMode(null)).toBeNull();
   const keys = [...Object.values(CODEX_MODES), 'mode.codexStart'];

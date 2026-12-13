@@ -242,3 +242,19 @@ pub(crate) fn run_owner_chat_read(
         }
     }
 }
+
+/// Computes fail-closed relay detection eagerly on arrival for `Request::SetMode`.
+pub(super) fn eager_set_mode_relay(
+    owner: bool,
+    request: &Request,
+    peer: &std::io::Result<crate::peer::Peer>,
+) -> bool {
+    owner
+        && crate::sessions::model_mode::is_set_mode_request(request)
+        && crate::peer::maybe_relay(peer)
+}
+
+/// Dispatches an owner socket request with the eagerly-computed fail-closed `from_relay` flag.
+pub(super) fn heard(sessions: &mut Sessions, from_relay: bool, request: Request) -> Response {
+    crate::sessions::model_mode::handle_heard_with_relay(sessions, request, from_relay)
+}

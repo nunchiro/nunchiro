@@ -9,7 +9,8 @@ import { Icon } from '../icons/Icon';
 import type { T } from '../i18n';
 import { plainError, rawError } from '../errors';
 import type { Session } from '../types';
-import { CANONICAL_KEYS, chipDisabled, chipShown, CODEX_MODES, codexMode, isSkip, modeRows, type Mode } from './perm-chip';
+import { AcpPermChip } from './AcpPermChip';
+import { acpChipShown, CANONICAL_KEYS, chipDisabled, chipShown, CODEX_MODES, codexMode, isSkip, modeRows, type Mode } from './perm-chip';
 import './perm-chip.css';
 
 export function PermChip({ core, session, connected, t, sideChat = false, typed = false }: { sideChat?: boolean; core: CoreClient; session: Session | null; connected: boolean; t: T; typed?: boolean }) {
@@ -78,6 +79,7 @@ export function PermChip({ core, session, connected, t, sideChat = false, typed 
       </span>
     );
   }
+  if (session && acpChipShown(session)) return <AcpPermChip core={core} session={session} connected={connected} t={t} typed={typed} />;
   if (!chipShown(session)) return null;
   const rows = modeRows(session);
   const walking = !!wait || (!!walk && !walk.error);

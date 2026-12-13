@@ -181,6 +181,31 @@
       ],
       "type": "string"
     },
+    "AcpModeOption": {
+      "description": "One canonical mode entry for a live ACP session: live-switchable (`availableModes`) vs\nlaunch-only (`applies_after_restart`, updating stored startup permission only).",
+      "properties": {
+        "applies_after_restart": {
+          "type": "boolean"
+        },
+        "canonical": {
+          "$ref": "#/$defs/CanonicalMode"
+        },
+        "live": {
+          "type": "boolean"
+        },
+        "native": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "canonical",
+        "live"
+      ],
+      "type": "object"
+    },
     "AcpModel": {
       "description": "Ticket 358: one model an agent reported in its Session Config Options; `value` goes back to it exactly as it came.",
       "properties": {
@@ -8609,6 +8634,24 @@
     "ModeState": {
       "description": "CHAT-MODELIST: the mode list's per-session facts.",
       "properties": {
+        "available": {
+          "description": "ACP canonical modes supported by this session (live-switchable vs launch-only). Omitted for non-ACP.",
+          "items": {
+            "$ref": "#/$defs/AcpModeOption"
+          },
+          "type": "array"
+        },
+        "pending_restart_mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CanonicalMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Stored startup mode updated mid-session for a launch-only ACP choice (`Applies after restart`)."
+        },
         "skip": {
           "$ref": "#/$defs/SkipPermissions"
         },
@@ -15927,6 +15970,30 @@
             "projects"
           ],
           "type": "object"
+        },
+        {
+          "description": "Outcome of an ACP `set_mode` request: applied live via `session/set_mode`, or saved to\nstartup settings only (`applies_after_restart = true`).",
+          "properties": {
+            "applies_after_restart": {
+              "type": "boolean"
+            },
+            "live": {
+              "type": "boolean"
+            },
+            "mode": {
+              "$ref": "#/$defs/CanonicalMode"
+            },
+            "type": {
+              "const": "mode_updated",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "mode",
+            "live"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -23086,7 +23153,7 @@
               "type": "null"
             }
           ],
-          "description": "Carbon M1 / Fable S2: persisted remote `MachineStart` access ceiling on Destination so `set_mode` and\n`claude_mode_capped` stay bounded even when Destination's own `allow_full_access` is ON or after a core restart."
+          "description": "Inbound `MachineAccess` ceiling captured when this session was started via `MachineStart`.\nOmitted when absent so local sessions and older `sessions.json` records stay compatible."
         },
         "mode_state": {
           "anyOf": [

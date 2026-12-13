@@ -887,6 +887,14 @@ pub enum Reply {
     ImportProjects {
         projects: std::collections::BTreeMap<String, Vec<crate::import::Item>>,
     },
+    /// Outcome of an ACP `set_mode` request: applied live via `session/set_mode`, or saved to
+    /// startup settings only (`applies_after_restart = true`).
+    ModeUpdated {
+        mode: CanonicalMode,
+        live: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        applies_after_restart: bool,
+    },
 }
 
 impl Reply {

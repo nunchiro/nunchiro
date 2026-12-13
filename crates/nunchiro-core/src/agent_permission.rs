@@ -188,7 +188,7 @@ pub(crate) fn acp_launch_args(
     existing: &[String],
     supports_skip: bool,
 ) -> Vec<String> {
-    if names(existing, "--mode") || names(existing, START_IN_SKIP) {
+    if has_explicit_acp_mode(existing) {
         return vec![];
     }
     match choice {
@@ -199,13 +199,20 @@ pub(crate) fn acp_launch_args(
 
 /// Canonical `ran_mode` string recorded for an ACP startup permission choice.
 pub(crate) fn acp_mode_name(choice: PermissionChoice) -> Option<&'static str> {
-    match choice {
-        PermissionChoice::Own => None,
-        PermissionChoice::Ask => Some("manual"),
-        PermissionChoice::AcceptEdits => Some("accept-edits"),
-        PermissionChoice::Auto => Some("auto"),
-        PermissionChoice::FullAccess => Some("full-access"),
-    }
+    crate::caps::canonical::from_choice(choice).map(crate::api::CanonicalMode::as_str)
+}
+
+/// True when `args` already specifies an explicit ACP `--mode` or bypass/skip permission flag.
+pub(crate) fn has_explicit_acp_mode(args: &[String]) -> bool {
+    let explicit_mode = args.iter().any(|arg| {
+        let bare = arg.trim().trim_matches(['"', '\'']).trim();
+        bare.eq_ignore_ascii_case("--mode")
+            || bare
+                .get(..7)
+                .is_some_and(|head| head.eq_ignore_ascii_case("--mode="))
+            || bare.eq_ignore_ascii_case(START_IN_SKIP)
+    });
+    explicit_mode || crate::caps::names_bypass(args).is_some()
 }
 
 /// Strips any `--mode <v>` / `--mode=<v>` argument whose canonical choice exceeds `ceiling`
@@ -450,7 +457,7 @@ pub(crate) fn launch_args(
     }
 }
 
-fn names(user: &[String], flag: &str) -> bool {
+pub(crate) fn names(user: &[String], flag: &str) -> bool {
     user.iter()
         .any(|a| a == flag || a.strip_prefix(flag).is_some_and(|r| r.starts_with('=')))
 }

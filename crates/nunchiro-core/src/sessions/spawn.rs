@@ -677,8 +677,7 @@ impl Sessions {
             closed_by_command: false,
             // Ticket 1017: a resume that keeps the first message's name keeps it numbered as one.
             auto_label: prior_ids.iter().any(|id| {
-                let m = &self.entries[id].meta;
-                m.auto_label && m.label == start.label
+                self.entries[id].meta.auto_label && self.entries[id].meta.label == start.label
             }),
             state: SessionState::Running,
             agent_session_id,
@@ -723,6 +722,7 @@ impl Sessions {
             home_mode: home_mode.map(|m| crate::home_lock::name(m).to_string()),
             start_receipt: None,
             remote_worker: false,
+            machine_access: super::start::prior_machine_access(&self.entries, &prior_ids),
             no_history,
             account_tab,
             permission_mode: None, // CHAT-PERMCHIP
@@ -769,7 +769,6 @@ impl Sessions {
             folder_gone: false,   // look 1117 v13: set per snapshot
             ended_ask: None,      // look 1117 v10 N10-S3-3: set per snapshot
             modes: self.run_modes(ultracode, start.kind),
-            machine_access: super::start::prior_machine_access(&self.entries, &prior_ids),
             // R2-MF-2: kept on the row, so a core restart keeps the run read-only (`start` sets it for `--read-only`).
             read_only: crate::caps::launched_read_only(start.kind, &start.args),
         };

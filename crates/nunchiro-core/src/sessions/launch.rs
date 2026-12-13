@@ -89,6 +89,9 @@ pub struct Launch {
     pub(super) owner_terminal: bool,
     /// Started by another Mac's owner through its relay (`machine_start`), under that machine's access ceiling.
     pub(super) machine: Option<crate::machines::MachineAccess>,
+    /// Machine access ceiling inherited from prior runs (resume/restart/failover). Caps permissions and
+    /// carries onto `Session.machine_access` without granting remote-owner authority.
+    pub(super) inherited_machine_cap: Option<crate::machines::MachineAccess>,
     /// Ticket 1002 lane 1: this start carries the Home seat lock whatever its folder: it resumes a locked run, is a side
     /// chat of one, or a locked session starts it (`launch_as`). `prepare` also sets it for a Claude start in Home.
     pub(super) home_lock: bool,
@@ -186,8 +189,30 @@ impl Launch {
     }
     /// A start another Mac's owner sent with that machine's access (`machine_start`); `prepare` keeps it under it.
     pub(crate) fn on_machine(mut self, access: Option<crate::machines::MachineAccess>) -> Self {
-        self.machine = access;
+        self.machine = match (self.machine, access) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
         self
+    }
+    /// Machine access ceiling inherited from prior runs (resume/restart/failover) without granting remote-owner authority.
+    pub(crate) fn with_inherited_machine_cap(
+        mut self,
+        access: Option<crate::machines::MachineAccess>,
+    ) -> Self {
+        self.inherited_machine_cap = match (self.inherited_machine_cap, access) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        self
+    }
+    /// Effective machine access ceiling across both an active remote-owner relay (`machine`) and any
+    /// inherited cap from prior runs (`inherited_machine_cap`).
+    pub(super) fn effective_machine_access(&self) -> Option<crate::machines::MachineAccess> {
+        match (self.machine, self.inherited_machine_cap) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
     /// Ticket 322: a login or logout tab the core starts for an account; the window files it on Settings > Accounts.
     pub(crate) fn with_account_tab(mut self) -> Self {
@@ -531,7 +556,7 @@ impl Launch {
         }
         if self.home_lock {
             self.prepare_home_lock(limits)?;
-        } else if self.owner || self.machine.is_some() {
+        } else if self.permission.is_empty() && (self.owner || self.machine.is_some()) {
             self.apply_permission(limits)?;
         }
         self.settle_no_mcp(limits)?;
@@ -727,7 +752,10 @@ impl Launch {
         if choice == PermissionChoice::FullAccess && !self.allow_full_access() {
             return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
         }
-        let supports_skip = acp_agent == "antigravity";
+        let supports_skip = crate::acp::supports_skip_permissions_for_name(&self.home, acp_agent);
+        if choice == PermissionChoice::FullAccess && !supports_skip {
+            choice = PermissionChoice::Auto;
+        }
         self.permission = crate::agent_permission::acp_launch_args(choice, &[], supports_skip);
         self.ran_mode = crate::agent_permission::acp_mode_name(choice).map(String::from);
         Ok(())
@@ -840,7 +868,7 @@ impl Launch {
     }
     /// The machine's access when it is below Full access (or clamped from Full access to Auto while locked): then the cap applies.
     pub(super) fn capped(&self) -> Option<crate::machines::MachineAccess> {
-        self.machine.and_then(|a| {
+        self.effective_machine_access().and_then(|a| {
             let eff =
                 if a == crate::machines::MachineAccess::FullAccess && !self.allow_full_access() {
                     crate::machines::MachineAccess::Auto

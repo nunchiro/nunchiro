@@ -41,11 +41,12 @@ const FIRST_PROMPT: u64 = 2;
 
 #[derive(Debug)]
 pub enum Event {
-    /// The handshake finished: the agent's session id, whether it declared `loadSession`, and its config options.
+    /// The handshake finished: the agent's session id, whether it declared `loadSession`, its config options, and modes.
     Ready {
         session: String,
         load: bool,
         config: Value,
+        modes: Value,
     },
     /// The handshake failed or the agent speaks another protocol version; the child is being ended.
     Failed(String),
@@ -59,6 +60,8 @@ pub enum Event {
     Update(Value),
     /// Ticket 358: the answer to `session/set_config_option`: the agent's config options (`Null` when it sent none), or its error.
     ConfigSet(Result<Value, String>),
+    /// Answer to `session/set_mode` (or mode `session/set_config_option`): optional reported mode id, or error.
+    ModeSet(Result<Option<String>, String>),
     /// A prompt's response: its stop reason, or the error.
     TurnEnd(Result<String, String>),
     /// The agent's stdout closed.
@@ -75,6 +78,7 @@ pub struct Client {
     /// The id of the `session/set_config_option` in flight (0: none). A newer one replaces it, so an agent that never
     /// answers cannot lock the choice.
     setting: Arc<AtomicU64>,
+    mode_setting: Arc<AtomicU64>,
     terminals: Arc<Terminals>,
 }
 
@@ -181,6 +185,7 @@ impl Client {
         });
         let prompting = Arc::new(AtomicU64::new(0));
         let setting = Arc::new(AtomicU64::new(0));
+        let mode_setting = Arc::new(AtomicU64::new(0));
         let reader = Reader {
             root: root.to_path_buf(),
             denied,
@@ -190,6 +195,7 @@ impl Client {
             terminals: terminals.clone(),
             prompting: prompting.clone(),
             setting: setting.clone(),
+            mode_setting: mode_setting.clone(),
             session: None,
             load: false,
             initialized: false,
@@ -212,6 +218,7 @@ impl Client {
             next: FIRST_PROMPT,
             prompting,
             setting,
+            mode_setting,
             terminals,
         })
     }
@@ -281,6 +288,34 @@ impl Client {
         }
         sent
     }
+    /// Live `session/set_mode` / mode `session/set_config_option`, guarded by `caps::check_acp_mode_option`.
+    /// When `track` is false (best-effort revert), `mode_setting` is left untouched.
+    pub(super) fn send_mode_rpc(
+        &mut self,
+        method: &str,
+        value: &str,
+        params: Value,
+        ceiling: crate::api::PermissionChoice,
+        track: bool,
+    ) -> Result<(), String> {
+        crate::caps::check_acp_mode_option(ceiling, value)?;
+        let id = self.next;
+        self.next += 1;
+        if track {
+            self.mode_setting.store(id, Ordering::SeqCst);
+        }
+        let sent = self.send(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}));
+        if track && sent.is_err() {
+            self.mode_setting.store(0, Ordering::SeqCst);
+        }
+        sent
+    }
+    pub(super) fn clear_setting(&self) {
+        self.setting.store(0, Ordering::SeqCst);
+    }
+    pub(super) fn clear_mode_setting(&self) {
+        self.mode_setting.store(0, Ordering::SeqCst);
+    }
     pub fn cancel(&self, session: &str) -> Result<(), String> {
         self.send(json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":session}}))
     }
@@ -343,6 +378,7 @@ struct Reader {
     terminals: Arc<Terminals>,
     prompting: Arc<AtomicU64>,
     setting: Arc<AtomicU64>,
+    mode_setting: Arc<AtomicU64>,
     session: Option<String>,
     load: bool,
     initialized: bool,
@@ -445,52 +481,31 @@ impl Reader {
                 let _ = self.out.send(open);
                 true
             }
-            Some(OPEN) if self.initialized && !self.opened => {
-                self.opened = true;
-                if let Some(e) = error {
-                    return self.fail(format!("session start: {e}"));
-                }
-                let session = match (&self.resume, m["result"]["sessionId"].as_str()) {
-                    (Some(id), _) => id.clone(),
-                    (None, Some(id)) if !id.is_empty() && id.len() <= 256 => id.into(),
-                    _ => return self.fail("session/new answered no session id".into()),
-                };
-                self.session = Some(session.clone());
-                let _ = self.tell.send(Event::Ready {
-                    session,
-                    load: self.load,
-                    config: m["result"]["configOptions"].clone(),
-                });
+            Some(OPEN) if self.initialized && !self.opened => self.handle_open(m, error),
+            Some(id) if id >= FIRST_PROMPT && self.take_id(&self.mode_setting, id) => {
+                let res = error.map_or_else(
+                    || Ok(super::modes::extract_set_mode_reply(&m["result"])),
+                    Err,
+                );
+                let _ = self.tell.send(Event::ModeSet(res));
                 true
             }
-            Some(id)
-                if id >= FIRST_PROMPT
-                    && self
-                        .setting
-                        .compare_exchange(id, 0, Ordering::SeqCst, Ordering::SeqCst)
-                        .is_ok() =>
-            {
-                let _ = self.tell.send(Event::ConfigSet(match error {
-                    Some(e) => Err(e),
-                    None => Ok(m["result"]["configOptions"].clone()),
-                }));
+            Some(id) if id >= FIRST_PROMPT && self.take_id(&self.setting, id) => {
+                let res = error.map_or_else(|| Ok(m["result"]["configOptions"].clone()), Err);
+                let _ = self.tell.send(Event::ConfigSet(res));
                 true
             }
             // Only the prompt in flight ends a turn; any other id (forged, repeated, late) is ignored.
-            Some(id)
-                if id >= FIRST_PROMPT
-                    && self
-                        .prompting
-                        .compare_exchange(id, 0, Ordering::SeqCst, Ordering::SeqCst)
-                        .is_ok() =>
-            {
-                let end = match error {
-                    Some(e) => Err(e),
-                    None => Ok(m["result"]["stopReason"]
-                        .as_str()
-                        .unwrap_or("end_turn")
-                        .to_string()),
-                };
+            Some(id) if id >= FIRST_PROMPT && self.take_id(&self.prompting, id) => {
+                let end = error.map_or_else(
+                    || {
+                        Ok(m["result"]["stopReason"]
+                            .as_str()
+                            .unwrap_or("end_turn")
+                            .to_string())
+                    },
+                    Err,
+                );
                 let _ = self.tell.send(Event::TurnEnd(end));
                 true
             }
@@ -499,6 +514,29 @@ impl Reader {
                 true
             }
         }
+    }
+    fn take_id(&self, slot: &AtomicU64, id: u64) -> bool {
+        slot.compare_exchange(id, 0, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    }
+    fn handle_open(&mut self, m: &Value, error: Option<String>) -> bool {
+        self.opened = true;
+        if let Some(e) = error {
+            return self.fail(format!("session start: {e}"));
+        }
+        let session = match (&self.resume, m["result"]["sessionId"].as_str()) {
+            (Some(id), _) => id.clone(),
+            (None, Some(id)) if !id.is_empty() && id.len() <= 256 => id.into(),
+            _ => return self.fail("session/new answered no session id".into()),
+        };
+        self.session = Some(session.clone());
+        let _ = self.tell.send(Event::Ready {
+            session,
+            load: self.load,
+            config: m["result"]["configOptions"].clone(),
+            modes: super::modes::extract_ready_modes(&m["result"]),
+        });
+        true
     }
     fn request(&mut self, rpc: Value, method: &str, params: Value) {
         let reply = |result: Result<Value, String>| {
@@ -1705,35 +1743,7 @@ mod tests {
     /// Round 3: the reader cuts an agent message before it is queued, so the bounded channel holds bounded bytes.
     #[test]
     fn acp_reader_cuts_before_queueing() {
-        let (out, _outgoing) = mpsc::sync_channel(8);
-        let (tell, events) = mpsc::sync_channel(8);
-        let mut reader = Reader {
-            root: PathBuf::from("/nonexistent"),
-            denied: vec![],
-            out: out.clone(),
-            tell,
-            resume: None,
-            terminals: Arc::new(Terminals {
-                root: PathBuf::from("/nonexistent"),
-                env: vec![],
-                out,
-                list: Mutex::new(BTreeMap::new()),
-                readonly_policy: None,
-                home_lock: false,
-                daily_write_allow: None,
-                daily_tmpdir: None,
-            }),
-            prompting: Arc::new(AtomicU64::new(0)),
-            setting: Arc::new(AtomicU64::new(0)),
-            session: Some("s".into()),
-            load: false,
-            initialized: true,
-            opened: true,
-            read_only: false,
-            home_lock: false,
-            daily_read_allow: Vec::new(),
-            daily_write_allow: None,
-        };
+        let (mut reader, events) = open_reader();
         let big = "z".repeat(900 * 1024);
         let wide: Vec<Value> = (0..5000)
             .map(|i| json!({"n": i, "pad": "p".repeat(200)}))
@@ -1848,6 +1858,7 @@ mod tests {
             }),
             prompting: Arc::new(AtomicU64::new(0)),
             setting: Arc::new(AtomicU64::new(0)),
+            mode_setting: Arc::new(AtomicU64::new(0)),
             session: Some("s".into()),
             load: false,
             initialized: true,

@@ -411,6 +411,33 @@ pub(crate) fn is_relay(peer: &Peer, home: &std::path::Path) -> bool {
             && std::env::var_os("NUNCHIRO_TEST_ALLOW_FAKE_SSH_RELAY").is_some());
     ssh_ok && read(peer.pid).is_ok_and(|p| p.version == peer.version)
 }
+/// Fail-closed relay detector for restricting side effects (e.g., blocking Destination
+/// `agents.permission` mutation on relayed `Request::SetMode`). Returns `true` whenever peer
+/// credentials are unavailable, the peer exited or its PID was reused, `argv` cannot be read,
+/// `argv` matches `[_, "machine", "relay", ..]` (regardless of binary path or sshd), or the peer
+/// descends from `sshd`.
+pub(crate) fn maybe_relay(peer: &std::io::Result<Peer>) -> bool {
+    let Ok(peer) = peer else {
+        return true;
+    };
+    if !read(peer.pid).is_ok_and(|p| p.version == peer.version) {
+        return true;
+    }
+    let Ok(args) = argv(peer.pid) else {
+        return true;
+    };
+    if !read(peer.pid).is_ok_and(|p| p.version == peer.version) {
+        return true;
+    }
+    let relay_argv = args.get(1..).is_some_and(|rest| {
+        rest.windows(2)
+            .any(|w| w[0] == b"machine" && w[1] == b"relay")
+    });
+    relay_argv || descends_from_sshd(peer)
+}
+#[cfg(test)]
+#[path = "peer_tests.rs"]
+pub(crate) mod peer_tests;
 /// A home whose resolved path has a `.nunchiro*` folder in it (the owner's, or a copy); unresolvable counts as one.
 fn owner_home(home: &std::path::Path) -> bool {
     home.canonicalize().map_or(true, |h| {

@@ -11,7 +11,7 @@ import type { Locator, Page } from '@playwright/test';
 import { REPO, expect, openWindow, test, type Core } from './fixtures';
 import { installHost } from './fixtures/artifacts/cards/host';
 import { cardOf, openBoard, seed as boardSeed } from './fixtures/board/coord';
-import { fakes, gitRepo as decisionRepo, PERMISSION, show } from './decision-rows-seed';
+import { fakes, gitRepo as decisionRepo, PERMISSION, show, asking } from './decision-rows-seed';
 import { append, openChat, rec, test as chatTest } from './fixtures/chat/harness';
 import { openFile, setup as filesSetup, view as fileView } from './fixtures/files/harness';
 import { hits, search as findText, setup as searchSetup, status as searchStatus } from './fixtures/search/harness';
@@ -595,15 +595,11 @@ test('552 dialogs: add project, new project, clone, new session, decision card, 
   await both(app, 'dialog-new-session');
   await app.keyboard.press('Escape');
 
-  // A permission asked: the tree's decision line, the decision card from "details", and the deny instruction box.
+  // A permission asked: the tree's waiting row and the decision card.
   show(agent.cwd, 'go-a', PERMISSION('touch out-a'));
-  const line = app.locator(`.q[data-line="${agent.id}"]`);
-  await expect(line).toBeVisible({ timeout: 8000 });
-  await both(app, 'tree-decision-line', app.locator('aside.sbar[data-side="left"]'));
-  await line.locator('[data-act="deny"]').click();
-  await expect(app.locator('.dn input')).toBeVisible();
-  await both(app, 'decision-deny-instruction', app.locator('aside.sbar[data-side="left"]'));
-  await line.locator('[data-act="details"]').click();
+  await expect(asking(app, agent.id)).toBeVisible({ timeout: 8000 });
+  await both(app, 'tree-waiting-row', app.locator('aside.sbar[data-side="left"]'));
+  await icon(app, 'right', 'Decisions').click();
   await expect(app.locator('.deccard .dc-note')).toBeVisible();
   await both(app, 'decision-card');
   await app.keyboard.press('Escape');
@@ -1317,18 +1313,6 @@ test('running sessions: removing a worktree with a live agent', { tag: '@shots' 
   await both(app, 'dialog-running-sessions');
 });
 
-test('decision peek: what, why, allow and deny', { tag: '@shots' }, async ({ app, core }) => {
-  fakes(core);
-  const a = core.agent(decisionRepo(core, 'repo'), 'wt-a', 'go-a', true);
-  await openWindow(app);
-  show(a.cwd, 'go-a', PERMISSION('touch out-a'));
-  const line = app.locator(`.q[data-line="${a.id}"]`);
-  await expect(line).toBeVisible({ timeout: 8000 });
-  await line.locator('[data-act="peek"]').click();
-  await expect(app.locator('.peek code')).toContainText('touch out-a');
-  await both(app, 'decision-peek');
-});
-
 test('usage popover: Claude limits', { tag: '@shots' }, async ({ app, core }) => {
   usageRecord(core, 30);
   core.shell(core.project('demo'), 'alpha');
@@ -1343,10 +1327,10 @@ test('done popover: the sessions finished today', { tag: '@shots' }, async ({ ap
   core.shell(dir, 'keep');
   await doneEnded(core, dir, 'today-1', 'today-2');
   await openWindow(app);
-  const bars = app.locator('.grp[data-project="demo"] > .row.head button.dbar');
-  await expect(bars).toHaveAttribute('data-done-bars', '2');
+  const bars = app.locator('.grp[data-project="demo"] > .row.head .hbars > .hb[data-tone="done"]');
+  await expect(bars).toHaveAttribute('data-n', '2');
   await bars.click();
-  await expect(app.getByRole('dialog', { name: 'demo · 2 finished' }).locator('[data-done-item]')).toHaveCount(2);
+  await expect(app.getByRole('dialog', { name: 'demo · Done: 2' }).locator('.hpop-row')).toHaveCount(2);
   await both(app, 'done-popover');
 });
 

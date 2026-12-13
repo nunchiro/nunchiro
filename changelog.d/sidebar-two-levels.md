@@ -1,0 +1,6 @@
+- The sidebar now shows two levels: projects, then the sessions you started yourself. Agents that a session started are hidden under it; the session shows a face with a coloured ring and a `· N` count that opens them in the Inspector. Turn on `Show running subagents in sidebar` in the new View menu to list the running ones under it.
+- Every sidebar row now ends with the same quiet column: a time or count, then a small fixed mark for needs you, failed, working, idle or done. Rows no longer animate, and a coloured bar on the left shows the state.
+- A project header now shows up to four bars: working, needs you, failed and done. A bar with one item opens it at once; a bar with more opens a short list. The done list has a `Clean N merged` button that replaces the old "Ready to clean up" line.
+- With a second machine linked, the sidebar can filter by machine and group by machine. Rows on another machine carry its name. With one Mac, nothing changes.
+- The floating pill that pointed at urgent rows above or below the visible part of the sidebar is gone, so it never covers the last row.
+- A waiting row no longer shows the command and its buttons under it. Answer on the card above the message box or in Decisions.

@@ -6,7 +6,7 @@ import { createElement, type ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { openWindow, test as app } from './fixtures';
 import { icon, sidebar } from './d5b';
-import { fakes, gitRepo, QUESTION, show as screen } from './decision-rows-seed';
+import { fakes, gitRepo, QUESTION, show as screen, asking } from './decision-rows-seed';
 import { NotifyLevel } from '../src/queue/notify';
 import { questionText, rowState } from '../src/tree';
 import { WtRow } from '../src/tree/RowIcon';
@@ -119,7 +119,7 @@ app('disabled_reason_described: a disabled option carries its tooltip reason as 
   const a = core.agent(gitRepo(core, 'repo'), 'wt-a', 'go-a', true);
   await openWindow(page);
   screen(a.cwd, 'go-a', QUESTION);
-  await expect(page.locator(`.q[data-line="${a.id}"]`)).toBeVisible({ timeout: 8000 });
+  await expect(asking(page, a.id)).toBeVisible({ timeout: 8000 });
   await icon(page, 'right', 'Decisions').click();
   const opt = sidebar(page, 'right').locator('[data-act="option"]', { hasText: '3 Always pick red from now on' });
   await expect(opt).toHaveCount(1);

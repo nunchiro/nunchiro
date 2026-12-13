@@ -60,8 +60,8 @@ function fill(core: Core) {
 const shotsDir = process.env.SHOTS_DIR;
 const style = (l: Locator, prop: 'color' | 'backgroundColor') => l.evaluate((e, p) => getComputedStyle(e)[p], prop);
 const rowOf = (app: Page, label: string) => app.locator('.row.wt2').filter({ has: app.locator('.nm').getByText(label, { exact: true }) }).first();
-// Design book (tree rows): the row's state light is its 8 px dot (tree-dots.spec.ts).
-const rail = (row: Locator) => row.locator('.sdot').evaluate((e) => getComputedStyle(e).backgroundColor);
+// The quiet row grammar: the row's state light is its left bar (tree/tp2.css `.row.wt2::before`).
+const rail = (row: Locator) => row.evaluate((e) => getComputedStyle(e, '::before').backgroundColor);
 
 for (const pick of PICKS)
   for (const scheme of ['light', 'dark'] as const)

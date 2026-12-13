@@ -54,7 +54,7 @@ async function compose(app: Page, text: string, leaveLast = false) {
 
 // needs 81, 128 (and the folded group's shared waiting-row budget, needs 130): a folded group shows at most two waiting rows
 // in all, then "+N waiting" for the rest. Before the budget was shared, the rule was per project (2 rows plus "+1 waiting" for alpha).
-test('folded_group_shows_waiting_row_answerable: 5 waiting items in a folded group show 2 rows plus "+3 waiting", answerable without unfolding', async ({ app, core }) => {
+test('folded_group_shows_waiting_rows: 5 waiting items in a folded group show 2 rows plus "+3 waiting", reachable without unfolding', async ({ app, core }) => {
   clearing(core);
   const p = ['alpha', 'beta', 'gamma'].map((n) => core.project(n));
   const agents = [0, 1, 2].map((i) => core.agent(p[0], `a${i}`, `go-${i}`)).concat([core.agent(p[1], 'b0', 'go-b'), core.agent(p[2], 'c0', 'go-c')]);
@@ -62,33 +62,26 @@ test('folded_group_shows_waiting_row_answerable: 5 waiting items in a folded gro
   await openWindow(app);
   await app.mouse.move(900, 400);
   const web = group(app, 'Web');
+  const rows = web.locator('button.row.wt2[data-mark="need"]');
   await expect(web.locator('.ghead')).toBeVisible();
   await expect(web.locator('.grp')).toHaveCount(0);
   [0, 1, 2].forEach((i) => arrive(p[0], `go-${i}`));
   arrive(p[1], 'go-b');
   arrive(p[2], 'go-c');
   // The two oldest are alpha's own; the group's overflow line counts the other three (alpha's third, beta's, gamma's).
-  await expect(web.locator('.q')).toHaveCount(2, { timeout: 5000 });
-  await expect(web.locator('.grp[data-project="alpha"] .q')).toHaveCount(2);
+  await expect(rows).toHaveCount(2, { timeout: 5000 });
+  await expect(web.locator('.grp[data-project="alpha"] button.row.wt2[data-mark="need"]')).toHaveCount(2);
   await expect(web.locator('.more')).toHaveText('+3 waiting');
-  await expect(web.locator(':scope > .sess, :scope > .more')).toHaveCount(0);
-  // Answerable from the row: V2-8e (HIDEROWS), it opens that session's panel card instead of the strip card.
-  await app.evaluate(() => {
-    (window as unknown as { focused: unknown[] }).focused = [];
-    window.addEventListener('nunchiro:queue.focus', (e) => (window as unknown as { focused: unknown[] }).focused.push((e as CustomEvent).detail));
-  });
-  const session = (await web.locator('.q').first().getAttribute('data-line'))!;
-  await web.locator('.q').first().click();
-  const focused = await app.evaluate(() => (window as unknown as { focused: { id: string; session: string }[] }).focused);
-  expect(focused).toHaveLength(0);
+  await expect(web.locator(':scope > .more, .q')).toHaveCount(0);
+  const session = (await rows.first().getAttribute('data-menu-session'))!;
   expect(agents.map((a) => a.id)).toContain(session);
-  await expect(app.locator(`aside.sbar[data-side="right"] .deccard[data-session="${session}"]`)).toBeVisible(); // DECISIONW
-  // The right sidebar narrows the main zone below the minimum columns, so V1A-60 folds the tree: close the widget to bring it back.
-  await app.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: 'Decisions' }).click();
+  await rows.first().click();
+  await expect(app.locator(`.tab[data-tab="${session}"]`)).toHaveAttribute('aria-selected', 'true');
   answerAgent(core, session);
+  await app.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await app.mouse.move(900, 400); // the click parked the pointer in the tree: the answered row stays until it leaves
   await expect(web.locator('.more')).toHaveText('+2 waiting', { timeout: 5000 }); // four items are left: the third took the answered row's place
-  await expect(web.locator('.q')).toHaveCount(2);
+  await expect(rows).toHaveCount(2);
   await expect(web.locator('.row.wt2')).toHaveCount(2); // only the waiting rows: a folded group draws no project or worktree row
   await expect(web.locator('.ghead').getByRole('button', { name: /Expand group Web/ })).toHaveAttribute('aria-expanded', 'false');
 });
@@ -107,11 +100,11 @@ test('pointer_in_tree_shows_new_chip_not_row: a folded group shows "N new" while
   const web = group(app, 'Web');
   await expect(web).toHaveAttribute('data-urgency', 'waiting', { timeout: 5000 });
   await expect(web.locator('.ghead .chip')).toHaveText('1 new');
-  await expect(web.locator('.q')).toHaveCount(0);
+  await expect(web.locator('button.row.wt2')).toHaveCount(0);
   // The Needs you tray always reserves its slot, so neither the tray, composer, tree row, nor tab moves.
   expect(unmoved(before, await boxes(app))).toEqual([]);
   await app.mouse.move(900, 400);
-  await expect(web.locator('.q')).toHaveCount(1);
+  await expect(web.locator('button.row.wt2[data-mark="need"]')).toHaveCount(1);
   await expect(web.locator('.ghead .chip')).toHaveText('');
 });
 

@@ -79,8 +79,9 @@ test('levels994_seats: a seat shows the model it runs on the tree row, the heade
   const row = (id: string) => app.locator(`.row.wt2[data-hint-session="${id}"]`);
   const resting = app.getByRole('button', { name: /resting$/ });
   if (await resting.count()) await resting.first().click();
-  // Ticket 1115 (owner 11-24, workers as work): a lead's worker folds under the lead row; "▸ 1 more" shows its row.
-  await app.locator('.crew').getByRole('button', { name: /^▸ 1 more/ }).click();
+  // A lead's worker is its child: it has a row only at Level 2, under the View menu's toggle.
+  await app.getByRole('button', { name: 'View options' }).click();
+  await app.getByRole('menu', { name: 'View options' }).getByRole('menuitemcheckbox', { name: 'Show running subagents in sidebar' }).click();
   // (A tree row is a narrow place: Codex's "Default · low" is drawn as the effort alone there; levels994_narrow.)
   for (const [seat, level, text, drawn] of [
     [inbox, 'light', 'Haiku', 'Haiku'],
@@ -371,7 +372,9 @@ test('levels994_narrow: narrow places draw the effort alone for an unset model, 
   asSeat(core, token, 'team', 'open', 'Inbox', '--level', 'light');
   const resting = app.getByRole('button', { name: /resting$/ });
   if (await resting.count()) await resting.first().click();
-  await app.locator('.crew').getByRole('button', { name: /^▸ 1 more/ }).click(); // ticket 1115: the worker folds under Main
+  // The worker is Main's child: its row is at Level 2, under the View menu's toggle.
+  await app.getByRole('button', { name: 'View options' }).click();
+  await app.getByRole('menu', { name: 'View options' }).getByRole('menuitemcheckbox', { name: 'Show running subagents in sidebar' }).click();
   const row = app.locator(`.row.wt2[data-hint-session="${code}"]`);
   await expect(row.locator('.lvl-mark')).toHaveText('low');
   await expect(row).toHaveAttribute('aria-label', /Runs on Default · low/);

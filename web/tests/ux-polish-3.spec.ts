@@ -6,7 +6,7 @@ import type { Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, openWindow, REPO, test } from './fixtures';
-import { fakes, gitRepo, PERMISSION, show } from './decision-rows-seed';
+import { gitRepo } from './decision-rows-seed';
 import { openQuiet } from './tree-seed';
 import { openChat, test as chatTest } from './fixtures/chat/harness';
 import { goPage } from './settings-nav';
@@ -57,38 +57,6 @@ test('project_row_worktree_button: hover and focus show "+ session" and "⌄ wor
   await add.focus();
   await app.keyboard.press('Enter');
   await expect(app.getByRole('dialog', { name: 'New worktree' })).toBeVisible();
-});
-
-test('decision_text_at_256: a short question shows in full; a long one keeps one line with an ellipsis and its full text in the tooltip (HIDEROWS r6, STYLE 2026-10-28)', async ({ app, core }) => {
-  fakes(core);
-  const p = gitRepo(core, 'repo');
-  const a = core.agent(p, 'wt-a', 'go-a', true) as { id: string; cwd: string };
-  const b = core.agent(p, 'wt-b', 'go-b', true) as { id: string; cwd: string };
-  await openWindow(app);
-  const line = (x: { id: string }) => app.locator(`.q[data-line="${x.id}"]`);
-  show(a.cwd, 'go-a', PERMISSION('npm test'));
-  show(b.cwd, 'go-b', PERMISSION('npm run build-everything and then deploy staging and run smoke checks afterwards'));
-  await expect(line(a)).toBeVisible({ timeout: 8000 });
-  await expect(line(b)).toBeVisible({ timeout: 8000 });
-  await app.evaluate(() => document.querySelectorAll<HTMLElement>('aside').forEach((e) => (e.getBoundingClientRect().width > 200 && e.getBoundingClientRect().width < 400 ? (e.style.width = '256px') : 0)));
-  const text = line(a).locator('.qt');
-  // HIDEROWS r6 (needs 92, 95; 02be66ec): a risky question leads with its red Caution label inside the same span.
-  await expect(text).toHaveText('Caution Run npm test'); // B20 (ticket 991): the line names the ask
-  expect(await text.evaluate((e) => e.scrollWidth <= e.clientWidth && e.getClientRects()[0].height < 20)).toBe(true);
-  const long = line(b).locator('.qt');
-  const lh = await long.evaluate((e) => parseFloat(getComputedStyle(e).lineHeight) || 16);
-  const h = (await long.boundingBox())!.height;
-  expect(h).toBeLessThan(lh * 1.5); // one line, as ko/hiderows-r6.html draws it
-  expect(await long.evaluate((e) => e.scrollWidth > e.clientWidth && getComputedStyle(e).textOverflow === 'ellipsis')).toBe(true);
-  await expect(long).toHaveAttribute('title', /npm run build-everything and then deploy staging and run smoke checks afterwards/); // the full prompt
-  // Settled colours before axe reads them: the rows re-sort once the git worktree list names them (data-menu turns
-  // "worktree"), and a row React moves replays its 150 ms fade-in (`qin`), which axe reads as low contrast. Wait for both
-  // rows to be listed, then for every finite animation in the tree to end (Orca tab-hover-card.spec.ts, MIT: getAnimations).
-  await expect(app.locator('.sess .row.wt2[data-menu="worktree"]')).toHaveCount(2);
-  await expect
-    .poll(() => app.locator('aside.dock.l').evaluate((e) => e.getAnimations({ subtree: true }).filter((x) => x.playState === 'running' && x.effect?.getTiming().iterations !== Infinity).length))
-    .toBe(0);
-  await axe(app, '.sess');
 });
 
 // AGENTVIEW: the Chat | Terminal switch is gone (the terminal is the side pane's PTY tab), in every locale.

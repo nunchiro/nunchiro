@@ -6,8 +6,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test, type Core } from './fixtures';
-import { mockupTree, MOCKUP_WAITING, tree } from './fixtures/fid-tree';
+import { mockupTree, tree } from './fixtures/fid-tree';
 import { seed } from './tree-seed';
+import { icon } from './d5b';
 import { koRows, outDir, patchSnapshots, repo, show, trading, worktree, type Scheme } from './visual/compare';
 import { MOCKUPS, mockup } from './visual/mockups';
 
@@ -16,11 +17,11 @@ test.use({ deviceScaleFactor: 2, viewport: { width: 1440, height: 900 } });
 
 const SCHEMES = ['light', 'dark'] as const;
 const FOLDS = 'v2-8a-a-folds.html';
-// Ticket 388 (mock final/388.html) replaced these mockups' head pills (.cnt) and per-row bar with the colour strip, pinned by
-// tree-strip.spec.ts: the crops compare everything else, with both right ends left out.
+// Ticket 388 replaced these mockups' head pills (.cnt) and per-row bar; the head bars (HeadBars.tsx, tree-strip.spec.ts)
+// replaced that strip: the crops compare everything else, with both right ends left out.
 test.beforeEach(({ app }) => koRows(app)); // the ko/ mockups' 30 px rows and 29 px .q (ticket 1041 lane 1)
-/** How many sessions a head's strip counts. */
-const counted = (head: import('@playwright/test').Locator) => head.locator('.cstrip > .sg').evaluateAll((es) => es.reduce((n, e) => n + Number(e.getAttribute('data-n')), 0));
+/** How many sessions a head's bars count (working, needs you, failed, done; idle ones have no bar). */
+const counted = (head: import('@playwright/test').Locator) => head.locator(':scope > .hbars > .hb').evaluateAll((es) => es.reduce((n, e) => n + Number(e.getAttribute('data-n')), 0));
 const GROUPS = 'v2-8a-groups.html';
 
 /** v2-8a-a-folds section ①/②: nunchiro's worktrees lcfollow (your turn), v2-palette (working), v2-spaces (broken). */
@@ -56,19 +57,15 @@ for (const scheme of SCHEMES) {
 // clean-up line. Chromium only where a crop is compared; shapes are checked on both.
 test.describe('fidelity bar: tree rows equal or better than the mockup', { tag: '@chromium' }, () => {
 
-  // ② "내가 접은 프로젝트: 색 바 + 결정 대기 줄은 그대로 보임": one 3x12 segment per session, never one wide bar.
+  // ② "내가 접은 프로젝트: 색 바 + 결정 대기 줄은 그대로 보임": the folded head's bars stay, full strength.
   test('folded_project_colour_strip', async ({ app, core }) => {
     const g = await mockupTree(app, core, 'light', false);
     await app.getByRole('button', { name: 'Collapse lumen', exact: true }).click();
     const head = g.locator('.grp[data-project="lumen"] > .row.head');
-    const segs = head.locator('.cstrip i');
-    // lumen has a main session and one worktree: one bar per session, the waiting one first (ticket 388: orange, then grey).
-    await expect(segs).toHaveCount(2);
-    expect(await head.locator('.cstrip > .sg').evaluateAll((es) => es.map((e) => e.getAttribute('data-tone')))).toEqual(['o', 'g']);
-    // Each session is its own 8 px state dot (design book, was a 3 px bar), never one merged slab.
-    const boxes = await segs.evaluateAll((es) => es.map((e) => [(e as HTMLElement).offsetWidth, (e as HTMLElement).offsetHeight]));
-    expect(boxes).toEqual([[8, 8], [8, 8]]);
-    const bar = await head.locator('.cstrip').boundingBox();
+    // lumen has a waiting worktree and an idle main session: one bare orange bar (idle sessions have none).
+    expect(await head.locator(':scope > .hbars > .hb').evaluateAll((es) => es.map((e) => [e.getAttribute('data-tone'), e.getAttribute('data-n')]))).toEqual([['need', '1']]);
+    await expect(head.locator(':scope > .hbars')).toHaveCSS('opacity', '1');
+    const bar = await head.locator(':scope > .hbars').boundingBox();
     expect(await head.boundingBox()).not.toBeNull();
     // The bar stays inside its row: no overflow past the row's right edge.
     const row = (await head.boundingBox())!;
@@ -80,12 +77,12 @@ test.describe('fidelity bar: tree rows equal or better than the mockup', { tag: 
   test('folded_group_strip_and_more', async ({ app, core }) => {
     const g = await mockupTree(app, core, 'light');
     const head = g.locator('> .row.ghead');
-    // The merged strip: one bar per session in the group (lumen main+worktree, tide main+worktree).
-    await expect.poll(() => counted(head)).toBe(4);
+    // The summed bars: the group's two waiting worktrees (lumen and tide); their idle main sessions have no bar.
+    await expect.poll(() => counted(head)).toBe(2);
     // "2 projects" after the counts, the mockup's muted ".d".
     await expect(head.locator('.d')).toHaveText('2 projects');
     // Waiting rows name the project and the session.
-    await expect(g.locator('.q')).toHaveCount(2);
+    await expect(g.locator('button.row.wt2[data-mark="need"]')).toHaveCount(2);
     const names = g.locator('.row.wt2 .n');
     await expect(names.first()).toContainText('lumen · backtest-runner');
     await expect(names.nth(1)).toContainText('tide · sealed-read-backend');
@@ -100,40 +97,26 @@ test.describe('fidelity bar: tree rows equal or better than the mockup', { tag: 
     await patchSnapshots(app, { 'backtest-runner': { waiting: 'permission' }, broke: { waiting: 'permission' }, tests: { waiting: 'permission' } });
     await show(app, 'light');
     const g = app.locator('.pgrp[data-group="Trading"]');
-    await expect(g.locator('.q')).toHaveCount(2);
+    await expect(g.locator('button.row.wt2[data-mark="need"]')).toHaveCount(2);
     await expect(g.locator('.more')).toHaveText('+1 waiting');
-    // Ticket 388: the strip counts all four sessions (three waiting are one orange bar and "3").
-    expect(await counted(g.locator('> .row.ghead'))).toBe(4);
-    await expect(g.locator('> .row.ghead .sg[data-tone="o"] .num')).toHaveText('3');
+    // The bars count the three waiting sessions as one orange bar and "3"; the idle main session has none.
+    expect(await counted(g.locator('> .row.ghead'))).toBe(3);
+    await expect(g.locator('> .row.ghead .hb[data-tone="need"] .hbn')).toHaveText('3');
   });
 
-  // ① "Ready to clean up (2) · Clean up…": merged worktrees leave the rows for one line under them, link included.
+  // ① "Ready to clean up (2) · Clean up…", now the green bar: merged worktrees leave the rows; its popover cleans them.
   test('cleanup_row_present', async ({ app, core }) => {
     await mockupTree(app, core, 'light', true, true);
     await show(app, 'light');
     const grp = app.locator('.grp[data-project="nunchiro"]');
     await expect(grp).toBeVisible();
-    const line = grp.locator('.cleanup');
-    await expect(line.locator('> summary')).toContainText('Ready to clean up (2)');
-    await expect(line.locator('.cu')).toHaveText('Clean up…');
-    // One line that holds its words: at the real sidebar width the base's fixed-height summary wrapped to three lines and
-    // cut them ("Clean / up…"). Two lines is the mockup's own wrap at this width; nothing may be clipped.
-    const [h, sh] = await line.locator('> summary').evaluate((e) => [e.getBoundingClientRect().height, e.scrollHeight]);
-    expect(sh, `the summary needs ${sh}px and its box is ${Math.round(h)}px`).toBeLessThanOrEqual(Math.round(h) + 1);
-    expect(h).toBeLessThanOrEqual(30);
-    // Merged worktrees stay inside the fold; the follow-up removes the redundant loose remove rows.
-    await expect(grp.locator('.cleanup .row.sub')).toHaveCount(2);
+    await expect(grp.locator('.cleanup')).toHaveCount(0);
+    const done = grp.locator('> .row.head .hb[data-tone="done"]');
+    await expect(done).toHaveAttribute('data-n', '2');
+    await done.click();
+    await expect(app.getByRole('dialog', { name: /^nunchiro · Done/ }).getByRole('button', { name: 'Clean 2 merged' })).toBeVisible();
   });
 
-  // The mockup's "Caution" chip: a risky permission is a chip on the row, not words in the question.
-  test('risky_row_carries_caution_chip', async ({ app, core }) => {
-    const g = await mockupTree(app, core, 'light');
-    const q = g.locator('.q').first();
-    await expect(q.locator('.warn')).toHaveText('Caution');
-    // The chip rides inside the question's span, before its words (hiderows-r6), so the two share one line.
-    await expect(q.locator('.qt .warn')).toHaveText('Caution');
-    await expect(q.locator('.qt')).toContainText(MOCKUP_WAITING);
-  });
 });
 
 // The acceptance page: mockup and app, same data, light and dark, written to `.scratch/fid-tree/side/` for
@@ -147,8 +130,8 @@ test('same_data_side_by_side', async ({ app, core, page }) => {
   await m.setViewportSize(page.viewportSize()!);
   for (const scheme of SCHEMES) {
     await show(app, scheme);
-    // The merged chips arrive over the socket, so wait for the line they produce before the shot.
-    await expect(app.locator('.grp[data-project="nunchiro"] .cleanup')).toBeVisible();
+    // The merged chips arrive over the socket, so wait for the green bar they produce before the shot.
+    await expect(app.locator('.grp[data-project="nunchiro"] > .row.head .hb[data-tone="done"]')).toBeVisible();
     await tree(app).screenshot({ path: path.join(dir, `app-${scheme}.png`), animations: 'disabled' });
     // The mockup draws both schemes on one page (`.pane.lt` and `.pane.dk`), so the scheme picks the pane, not the media.
     await m.goto(`file://${mockup(FOLDS)}`);
@@ -161,27 +144,6 @@ test('same_data_side_by_side', async ({ app, core, page }) => {
 // Gap 1 and gap 4 are the same row at the sidebar's real width: the button must stay one line, and the name must not be
 // cut while the row still has room for it.
 test.describe('fidelity bar: waiting rows at the real sidebar width', { tag: '@chromium' }, () => {
-
-  // ① "Open in panel" wraps onto three lines and pushes the row: one line, never wider than the row allows.
-  test('open_in_panel_one_line', async ({ app, core }) => {
-    const g = await mockupTree(app, core, 'light');
-    const q = g.locator('.q').first();
-    const btn = q.locator('[data-act="details"]');
-    await expect(btn).toBeVisible();
-    // The accessible name stays the words; the button may show an icon instead.
-    await expect(btn).toHaveAccessibleName('Open in panel');
-    // One line: an icon button, at most one 22px line box, never the 3 wrapped lines of the words.
-    const box = (await btn.boundingBox())!;
-    expect(box.height).toBeLessThanOrEqual(22);
-    // The row is the one-line height (mockup .q 29px), not pushed taller by the button.
-    expect((await q.boundingBox())!.height).toBeLessThanOrEqual(30);
-    // And the question keeps the row: the words take most of it, not the button (on the base the text button was 93px of
-    // a 193px row and left the question 16px, cut to "npm…").
-    const [qtCw, rowW] = await q.evaluate((e) => [(e.querySelector('.qt') as HTMLElement).clientWidth, e.getBoundingClientRect().width]);
-    expect(qtCw, `the question gets ${Math.round(qtCw)}px of a ${Math.round(rowW)}px row`).toBeGreaterThan(rowW / 2);
-    // Never wider than the row allows.
-    expect(box.x + box.width).toBeLessThanOrEqual((await q.boundingBox())!.x + (await q.boundingBox())!.width);
-  });
 
   // ④ "names_not_cut_early": "backtest-..." in a 240 px sidebar though the row has room for the whole name.
   test('names_not_cut_early', async ({ app, core }) => {
@@ -199,10 +161,6 @@ test.describe('fidelity bar: waiting rows at the real sidebar width', { tag: '@c
       });
       expect(scroll, `${name} is cut to ${box}px at a ${Math.round(wide)}px sidebar`).toBeLessThanOrEqual(client + 1);
     }
-    // A waiting row's question is not cut either when the row has room for it (the second one carries no chip).
-    const qt = g.locator('.q').nth(1).locator('.qt');
-    const [qs, qc] = await qt.evaluate((e) => [(e as HTMLElement).scrollWidth, (e as HTMLElement).clientWidth]);
-    expect(qs).toBeLessThanOrEqual(qc + 1);
   });
 });
 
@@ -216,10 +174,9 @@ test.describe('micro headers and tooltip', () => {
       document.body.append(e);
       return getComputedStyle(e).color;
     });
-    for (const [loc, text] of [
-      [app.locator('.ph', { hasText: 'Projects' }), 'Projects'],
-      [app.locator('.mach').first(), 'This Mac'],
-    ] as const) {
+    // With one Mac there is no machine header at all (tree-and-permissions spec §1.8).
+    await expect(app.locator('.tree .mach')).toHaveCount(0);
+    for (const [loc, text] of [[app.locator('.ph', { hasText: 'Projects' }), 'Projects']] as const) {
       await expect(loc).toBeVisible();
       const css = await loc.evaluate((e) => {
         const c = getComputedStyle(e);
@@ -231,8 +188,8 @@ test.describe('micro headers and tooltip', () => {
   });
 
   test('tooltip_bubble_matches_tip', async ({ app, core }) => {
-    const grp = await rows(app, core, 'light');
-    await grp.locator('.q .qib.al').first().hover();
+    await rows(app, core, 'light');
+    await icon(app, 'right', 'Decisions').hover();
     const tip = app.locator('.apptip');
     await expect(tip).toBeVisible();
     const css = await tip.evaluate((e) => {
@@ -244,12 +201,12 @@ test.describe('micro headers and tooltip', () => {
     // shadow; it replaced the ko/v2-8a-a-folds.html .tip (12 px, --hov text, no shadow).
     expect(css).toEqual({ bg: 'rgb(35, 39, 43)', color: 'rgb(250, 251, 249)', // Stone Light's --text and --panel (the default light theme)
       fs: '11px', lh: '15.4px', pad: '4px 8px', r: '6px', shadow: 'rgba(0, 0, 0, 0.14) 0px 12px 32px 0px, rgba(0, 0, 0, 0.08) 0px 1px 3px 0px' });
-    await expect(tip).toHaveText('Allow (1)');
+    await expect(tip).toContainText('Decisions');
   });
 });
 
 test.describe('tree has no duplicate controls and passes axe', () => {
-  /** A tree with every row kind: worktree rows in each state, a decision line, a folded and an unfolded group. */
+  /** A tree with every row kind: worktree rows in each state, a waiting row, a folded and an unfolded group. */
   async function everything(app: Page, core: Core, scheme: Scheme) {
     const g = await trading(app, core, scheme, false);
     const [a, b] = ['q1', 'q2'].map((n) => core.project(n));
@@ -260,7 +217,7 @@ test.describe('tree has no duplicate controls and passes axe', () => {
 
   test('nodup_tree', async ({ app, core }) => {
     await everything(app, core, 'light');
-    await expect(app.locator('.sess .q').first()).toBeVisible();
+    await expect(app.locator('.tree button.row.wt2[data-mark="need"]').first()).toBeVisible();
     const dup = await app.locator('.tree .row, .tree .q').evaluateAll((els) =>
       els.flatMap((row) => {
         const acts = [...row.querySelectorAll<HTMLElement>('button:not(.n), [role=button]:not(.n)')].map((b) => (b.getAttribute('aria-label') ?? b.textContent ?? '').trim()).filter(Boolean);
@@ -277,10 +234,10 @@ test.describe('tree has no duplicate controls and passes axe', () => {
   for (const scheme of SCHEMES) {
     test(`axe_tree (${scheme})`, async ({ app, core }) => {
       await everything(app, core, scheme);
-      const q = app.locator('.sess .q').first();
+      const q = app.locator('.tree button.row.wt2[data-mark="need"]').first();
       await expect(q).toBeVisible();
-      await q.locator('.qib.al').hover(); // a tooltip showing
-      await expect(app.locator('.apptip')).toBeVisible();
+      await q.hover(); // its tip showing
+      await expect(q.locator('.tip')).toBeVisible();
       const r = await new AxeBuilder({ page: app }).include('.dock.l').analyze();
       expect(r.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`)).toEqual([]);
     });

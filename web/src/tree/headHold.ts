@@ -8,7 +8,7 @@
 import { useReducer, useRef, type FocusEvent, type PointerEventHandler, type RefCallback } from 'react';
 import type { Session } from '../types';
 
-/** `strip`: the sessions the head's colour strip draws (ticket 388), held like the counts so no bar moves under the pointer. */
+/** `strip`: the seats the head's bars count (HeadBars.tsx), held like the counts so no bar moves under the pointer. */
 export type HeadCounts = { waiting: number; failed: number; fresh: number; strip?: Session[] };
 type Hold = { snap: HeadCounts; ptr: boolean; foc: boolean };
 

@@ -34,7 +34,7 @@ test('closed_worktree_row_leaves: a worktree row whose only session is closed is
   await openWindow(app);
   await expect(row(app, 'main-shell')).toBeVisible();
   await expect(row(app, 'feature/closed')).toHaveCount(0);
-  await expect(head(app, 'repo').locator('.dbar')).toHaveAttribute('data-done-bars', '1');
+  await expect(head(app, 'repo').locator(':scope > .hbars > .hb[data-tone="done"]')).toHaveAttribute('data-n', '1');
 });
 
 test('rows_without_record_and_mixed_rows: no record makes no row; a closed and a running session keep it; a failed row stays', async ({ app, core }) => {
@@ -86,5 +86,5 @@ test('move_to_done_on_worktree_row: the worktree row menu moves its idle session
   await app.getByRole('menu').locator('[data-command="session.settle"]').click();
   await expect(r).toHaveCount(0);
   expect(state(core, s.id)).toBe('running');
-  await expect(head(app, 'repo').locator('.dbar')).toHaveAttribute('data-done-bars', '1');
+  await expect(head(app, 'repo').locator(':scope > .hbars > .hb[data-tone="done"]')).toHaveAttribute('data-n', '1');
 });

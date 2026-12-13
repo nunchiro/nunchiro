@@ -1,7 +1,7 @@
 // TREEROWS: the row icons (GitHub-style outline, stroke 2, round caps, currentColor) and the row pieces that render
 // without the sidebar's state, so a spec can render them node side. Paths are the approved mockup's (v2-8a-d).
 import { StrokeIcon } from '../settings/shell/NavIcon';
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import type { RowState } from '../tree';
 import { enT, type T } from './state';
 import { isLevel, LevelMark, pairShort, seatText, type Pair } from '../lead/level';
@@ -9,11 +9,10 @@ import { useReported } from '../chat/ContextRing';
 import type { Session } from '../types';
 import { isCut } from '../Tooltip';
 import { CacheTimer } from './CacheTimer'; // ticket 257
-import { askTitle, whatWhy, type Waiting } from './decisions';
-import { showTeamTab, type TeamAt } from '../lead/team';
-import { sessionName } from '../sessionNames';
-import { clock, dotOfRow, shortAge } from '../stateDot';
 import type { Key } from '../i18n';
+import { Icon } from '../icons/Icon';
+import { AgentLogo } from './AgentLogo';
+import { rowSlot, type Ring, type Slot } from './marks';
 
 export const ICONS = ['hand', 'ask', 'fail', 'work', 'pr', 'merge', 'new', 'gone', 'stale', 'idle', 'limit', 'done', 'rest'] as const;
 export type IconKind = (typeof ICONS)[number];
@@ -136,6 +135,16 @@ export interface WtRowProps {
   seat?: Session;
   /** Ticket 257: the row's sessions, for the prompt-cache countdown (the one with the least time left). */
   cacheIds?: string[];
+  /** The row's sessions, for its slot `[time] [mark]` and its provider mark; absent, the slot reads `state` alone. */
+  sessions?: Session[];
+  /** A Lead (a Level 1 session with children): its face takes the place of the left bar, its ring the bar's colour. */
+  lead?: { face: ReactNode; ring: Ring };
+  /** The Lead's live children: `· N` after the name, which opens the Inspector's Lineage. */
+  pill?: { n: number; tone?: 'need' | 'fail'; label: string; onOpen: () => void };
+  /** The pill of the machine the row runs on (Sidebar.tsx draws it), when that is not the context machine. */
+  machine?: ReactNode;
+  /** A Lead drawn in a machine's block for its workers there: its name is muted and the tip says why. */
+  pinned?: string;
   t?: T;
 }
 
@@ -155,19 +164,18 @@ export function HeadName({ name, path, children, ...rest }: { name: string; path
   );
 }
 
-/** A working row's elapsed time, ticking each second. */
-function Elapsed({ since }: { since: number }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, []);
-  return <>{clock(now - since)}</>;
+/** The row's lead mark: the agent's logo (a shell's terminal, a bare worktree's branch). The left bar carries the state,
+ *  so no second dot sits on it. */
+export function Provider({ s }: { s?: Session }) {
+  if (!s) return <Icon name="git-branch" size={13} />;
+  if (s.kind === 'shell') return <Icon name="terminal" size={13} />;
+  return <AgentLogo kind={s.kind} name={s.acp_agent ?? undefined} size={13} />;
 }
 
-/** One worktree row: its state dot (design book), name, optional `#53`, the 11 px state word (ticket 1041, owner 11-22: "needs you",
- *  "failed", "Limit"; a working row's word is its age), one icon; the tooltip and the label keep the whole words. */
-export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpen, menu = 'tree', menuTitle, since, jumpKey, tag, flag, note, seat, cacheIds, t = enT }: WtRowProps) {
+/** One sidebar row in the shared grammar (docs/design/tree-and-permissions.md): a left status bar or a Lead's face and ring,
+ *  the provider mark, the name with its count and machine pills, then the static `[time] [mark]` slot. The tooltip and the
+ *  label keep the whole words. */
+export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpen, menu = 'tree', menuTitle, since, jumpKey, tag, flag, note, seat, cacheIds, sessions, lead, pill, machine, pinned, t = enT }: WtRowProps) {
   const [tap, setTap] = useState(false); // touch has no hover or focus ring: a tap shows the tooltip until the next tap elsewhere
   const [off, setOff] = useState(false); // Escape hides it until the pointer or focus comes back
   const [hot, setHot] = useState(false); // pointer or focus is on the row: Escape is listened for on the window, as the app's tooltip does
@@ -178,6 +186,24 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
   const [cut, setCut] = useState(false); // needs 72: the name is cut by the row's width, measured when the pointer or focus comes
   const measure = () => setCut(isCut(nm.current));
   const touched = useRef(false); // the last press was a touch: the first tap shows the tooltip, the next one opens
+  // The count pill is drawn in the name cluster (it moves with the name) and pressed through a sibling button laid over it:
+  // a button cannot hold a button.
+  const cp = useRef<HTMLSpanElement>(null);
+  const hit = useRef<HTMLButtonElement>(null);
+  // Placed when the pill or its neighbours change size, not on every render. The offsets are read against `.wtwrap`
+  // (position: relative), so rows arriving above do not move it.
+  useLayoutEffect(() => {
+    const [a, b, r] = [cp.current, hit.current, row.current];
+    if (!a || !b || !r) return;
+    const place = () => {
+      const [x, y] = [a.getBoundingClientRect(), r.getBoundingClientRect()];
+      Object.assign(b.style, { left: `${r.offsetLeft + x.left - y.left}px`, top: `${r.offsetTop + x.top - y.top}px`, width: `${x.width}px`, height: `${x.height}px` });
+    };
+    const ro = new ResizeObserver(place);
+    for (const el of [r, a, ...(a.parentElement ? [a.parentElement, ...a.parentElement.children] : [])]) ro.observe(el);
+    place();
+    return () => ro.disconnect();
+  }, [pill?.n, name, !!machine]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!tap) return;
     const away = (e: PointerEvent) => !row.current?.contains(e.target as Node) && setTap(false);
@@ -197,11 +223,18 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
   const runs = level && seat ? seatText(t, seat, undefined, effort) : '';
   const tips = [...state.tip, state.skip, runs && t('level.runs', { pair: runs })].filter(Boolean).join('. ');
   const label = count ? t('tree.row.labelWaiting', { name, count, tips }) : t('tree.row.label', { name, tips });
+  // A Home row passes its seat alone: its slot reads that seat, not the state's tone.
+  const live = sessions ?? (seat ? [seat] : undefined);
+  const slot: Slot = live ? rowSlot(live, Date.now()) : { mark: state.tone === 'you' ? 'need' : state.tone === 'bad' ? 'fail' : state.tone === 'run' ? 'work' : 'old', ms: state.at ? Date.now() - state.at : since !== undefined ? Date.now() - since : undefined, asks: count ?? 0 };
   return (
+    <>
     <button
       ref={row}
       className={`row wt2 ${state.tone}${sub ? ' sub' : ''}`}
       data-kind={state.kind}
+      data-mark={sub || lead ? undefined : slot.mark}
+      data-lead={lead ? '' : undefined}
+      data-pinned={pinned ? '' : undefined}
       data-skip={state.skip ? true : undefined}
       data-menu={sub ? undefined : menu}
       data-menu-session={sessionId}
@@ -223,7 +256,16 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
       onFocus={() => (measure(), setOff(false), setHot(true))}
       onBlur={() => (setHot(false), setOff(false))}
     >
-      {!sub && <i className="sdot" data-dot={dotOfRow(state)} aria-hidden />}
+      {!sub &&
+        (lead ? (
+          <span className="lface" data-ring={lead.ring} aria-hidden>
+            {lead.face}
+          </span>
+        ) : (
+          <span className="pm" aria-hidden>
+            <Provider s={sessions?.[0] ?? seat} />
+          </span>
+        ))}
       <span className="n">
         {pre && <span className="pre">{pre} · </span>}
         <span className="nm wordcut" ref={nm}>
@@ -231,6 +273,20 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
           {state.pr !== undefined && <i className="prn"> #{state.pr}</i>}
         </span>
         {tag && <span className="lead-tag">{tag}</span>}
+        {pill && pill.n > 0 && (
+          <span className="cpill" ref={cp} data-tone={pill.tone} aria-hidden>
+            · {pill.n}
+          </span>
+        )}
+        {machine}
+        {pinned && (
+          <span className="pinm" role="img" aria-label={pinned} title={pinned}>
+            <svg width={11} height={11} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M8 14.5s4.5-4.2 4.5-7.8a4.5 4.5 0 0 0-9 0c0 3.6 4.5 7.8 4.5 7.8z" />
+              <circle cx="8" cy="6.7" r="1.6" />
+            </svg>
+          </span>
+        )}
         {state.skip && (
           <span className="skipm" role="img" aria-label={state.skip} title={state.skip}>
             !
@@ -243,34 +299,15 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
           <StrokeIcon name="flag" size={11} />
         </span>
       )}
-      {/* Design book (tree rows): every light has its word on the right. Needs you, failed and "Limit" in the word slot;
-          working its elapsed time (tabular, ticking); idle, stale and done their word and how long ago. Exit codes do not
-          reach the window, so failed says the word alone. */}
-      {!sub && state.tone === 'run' && <span className="tm" data-word="run">{since !== undefined ? <Elapsed since={since} /> : t('mw.status.working')}</span>}
-      {!sub && (state.tone === 'you' || state.tone === 'bad' || state.kind === 'limit') && <span className={`sw${state.kind === 'limit' ? ' tm lim' : ''}`} data-word={state.tone}>{t(state.tone === 'you' ? 'lead.state.needs' : state.tone === 'bad' ? 'tree.status.failed' : 'limit.row')}</span>}
-      {!sub && state.tone === 'idle' && (state.kind === 'idle' || state.kind === 'stale') && (
-        <span className="tm" data-word={state.rest ? 'done' : state.kind}>
-          {/* The age is its own box: where the row is short it goes before the word (tree.css). */}
-          <span>{t(state.rest ? 'mw.status.done' : state.kind === 'stale' ? 'mw.status.stale' : 'mw.status.idle')}</span>
-          {state.ago !== undefined && <span className="tm-ago">{` · ${shortAge(Date.now() - state.ago)}`}</span>}
-        </span>
-      )}
       {note && <span className="tm">{note}</span>}
       {cacheIds && <CacheTimer ids={cacheIds} t={t} /> /* ticket 257 */}
-      {count !== undefined && <span className="two">{count}</span>}
       {level && seat && <LevelMark t={t} level={level} text={runs} short={pairShort(seat.kind, seat as Pair, seat.acp_agent)} />}
-      {/* The dot and the word carry the state; a glyph stays only where it says more than they do (a PR, a merge, a new or
-          gone worktree). */}
-      {['pr', 'merge', 'new', 'gone'].includes(state.kind) && (
-        <span className="ic">
-          <RowIcon kind={state.kind} />
-        </span>
-      )}
       {jumpKey && (
         <kbd className="kbd tkey" aria-hidden>
           {jumpKey}
         </kbd>
       )}
+      {!sub && <RowSlot state={slot.mark} ms={slot.ms} asks={slot.asks} t={t} />}
       <span className="tip glass" aria-hidden="true">
         {/* needs 72: the whole name leads the tip when (and only when) the row cuts it; the state lines stay below it */}
         {cut && (
@@ -293,67 +330,16 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
             {state.skip}
           </>
         )}
+        {pinned && (
+          <>
+            <br />
+            {pinned}
+          </>
+        )}
       </span>
     </button>
-  );
-}
-
-/** Ticket 1067 (mockup 1): with a lead, what only the owner can answer for its team is one pill on the lead's row; the
- *  number is the Team view's (tree/decisions.ts `teamWaiting`). The row's sibling: a button cannot hold a button. */
-export function NeedYou({ t, n, tip, onOpen }: { t: T; n: number; tip: string; onOpen: () => void }) {
-  if (n <= 0) return null;
-  const say = t('tree.needYou', { n });
-  return (
-    <button className="needyou" title={tip} aria-label={`${say}. ${tip}`} onClick={onOpen}>
-      <i className="sdot" data-dot="you" aria-hidden />
-      {say}
-    </button>
-  );
-}
-/** The pill's title: up to five items, oldest first, "Builder · ticket 1059: Run npm test". */
-export const needTip = (t: T, items: Waiting[]) =>
-  items
-    .slice(0, 5)
-    .map(({ d, s }) => ((what) => (s ? `${sessionName(s)}: ${what}` : what))((d.kind === 'permission' && askTitle(d, t)) || whatWhy(d, t).what))
-    .join('\n');
-/** As the lead header chip's press (CentreView `openTeam`): show the place's Team tab, or open its side view (true: focus it then). */
-export const teamOpen = (at: TeamAt, put: (next: TeamAt) => void, folder: string) => (at.tab ? (showTeamTab(folder), false) : (at.open || put({ ...at, open: true }), true));
-
-/** "Ready to clean up (N)": a closed fold at the end of a project's rows. The button is drawn only when the parent passes `onCleanUp` (the sheet is V2-8a). */
-export function CleanupLine({ items, open, onToggle, onCleanUp, t = enT }: { items: (WtRowProps & { key: string })[]; open: boolean; onToggle: (open: boolean) => void; onCleanUp?: () => void; t?: T }) {
-  if (!items.length) return null;
-  return (
-    <details className="cleanup" open={open} onToggle={(e) => e.currentTarget.open !== open && onToggle(e.currentTarget.open)}>
-      <summary>
-        <span className="chev" aria-hidden="true">{open ? '▾' : '▸'}</span>
-        <span>{t('tree.cleanup.summary', { n: items.length })}</span>
-        {/* Keep the separator and action together on the single cleanup line (needs 130). */}
-        {onCleanUp && (
-          <span className="cua">
-            {' · '}
-            <button className="cu" onClick={(e) => (e.preventDefault(), e.stopPropagation(), onCleanUp())}>
-              {t('tree.cleanup.action')}
-            </button>
-          </span>
-        )}
-      </summary>
-      {items.map(({ key, ...r }) => (
-        <WtRow key={key} t={t} {...r} sub />
-      ))}
-    </details>
-  );
-}
-
-/** A project or group head's colour bar, folded or open (needs 196): one 3x12 segment per row, then `+N`. Decoration; the counts and the label carry the words. */
-export function Bar({ tones, more }: { tones: RowState['tone'][]; more: number }) {
-  if (!tones.length) return null;
-  return (
-    <span className="bar" aria-hidden="true">
-      {tones.map((t, i) => (
-        <i key={i} className="seg" data-tone={t} />
-      ))}
-      {more > 0 && <span className="plus">+{more}</span>}
-    </span>
+    {pill && pill.n > 0 && <button type="button" ref={hit} className="cpill-hit" data-hint-quiet aria-label={pill.label} title={pill.label} onClick={pill.onOpen} />}
+    </>
   );
 }
 

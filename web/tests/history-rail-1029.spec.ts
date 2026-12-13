@@ -100,7 +100,7 @@ test('history_rail_rows: a row is a hollow rail, the agent icon, the bold name w
   }
 });
 
-test('done_popover_says_stopped (inventory N008, ticket 1025): in the tree\'s finished popover a session you stopped says so beside its time, with History\'s word; one that ended by itself has its time alone', async ({ app, core }) => {
+test('done_popover_says_stopped (inventory N008): the tree\'s done popover lists a stopped and a finished session in the quiet row grammar; History says which one you stopped', async ({ app, core }) => {
   const { quick, halt, set } = await three(app, core);
   // The bars count today only, and a session just closed is a fading row for 10 minutes before it counts in them. So the
   // window's clock is fixed at noon and both ends are 11 minutes before it: the test runs at any hour, midnight too.
@@ -109,10 +109,15 @@ test('done_popover_says_stopped (inventory N008, ticket 1025): in the tree\'s fi
   set({ boom: { failed: true }, quick: { at }, halt: { at } });
   await app.clock.install({ time: now });
   await openWindow(app);
-  await app.locator('.grp[data-project="demo"] > .row.head button.dbar').click();
-  const item = (id: string) => app.locator(`[data-done-pop] [data-done-item="${id}"] .tm`);
-  await expect(item(halt)).toHaveText(/\S · Stopped$/);
-  await expect(item(quick)).toHaveText(/^[^·]+$/);
+  await app.locator('.grp[data-project="demo"] > .row.head .hbars > .hb[data-tone="done"]').click();
+  // The tree's done popover keeps the quiet row grammar (name, run length, mark); the stopped word lives in History.
+  const item = (id: string) => app.locator(`.hpop[data-tone="done"] .hpop-row[data-row="${id}"]`);
+  await expect(item(halt)).toBeVisible();
+  await expect(item(quick)).toBeVisible();
+  await expect(item(halt)).not.toContainText('Stopped');
+  await openHistory(app);
+  await expect(app.locator(`[data-history-view] [data-history="${halt}"] .hr-mk`)).toHaveAccessibleName('Stopped');
+  await expect(app.locator(`[data-history-view] [data-history="${quick}"]`)).not.toHaveAttribute('data-end', 'stop');
 });
 
 test('history_hover_icons: three icon buttons take the time\'s place on hover, reachable by Tab, named in every language', async ({ app, core, browserName }) => {

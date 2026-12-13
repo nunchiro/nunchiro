@@ -4,7 +4,7 @@
 // so the item text carries the characters whatever the core's own screen reader keeps.
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
-import { behind, fakes, gitRepo, pending, PERMISSION, proxy, QUESTION, show } from './decision-rows-seed';
+import { behind, fakes, gitRepo, pending, PERMISSION, proxy, QUESTION, show, asking } from './decision-rows-seed';
 import { icon, sidebar } from './d5b';
 import { makeT } from './i18n-tables';
 
@@ -22,7 +22,7 @@ async function open(app: Page, core: Core, cmd: string, edit: (d: Item) => void)
   await openWindow(app);
   await behind(app, a.id); // ticket 1030: these check the Decisions card
   show(a.cwd, 'go-a', PERMISSION(cmd));
-  await expect(app.locator(`.q[data-line="${a.id}"]`)).toBeVisible({ timeout: 8000 });
+  await expect(asking(app, a.id)).toBeVisible({ timeout: 8000 });
   await icon(app, 'right', 'Decisions').click();
   const side = sidebar(app, 'right');
   await expect(side).toHaveAttribute('data-widget', 'decisions');
@@ -103,7 +103,7 @@ test('card_note_for_choice_label: a hidden character only in a choice label show
   await openWindow(app);
   await behind(app, a.id); // ticket 1030: these check the Decisions card
   show(a.cwd, 'go-a', QUESTION);
-  await expect(app.locator(`.q[data-line="${a.id}"]`)).toBeVisible({ timeout: 8000 });
+  await expect(asking(app, a.id)).toBeVisible({ timeout: 8000 });
   await icon(app, 'right', 'Decisions').click();
   const item = sidebar(app, 'right').locator('.dc-item').first();
   await expect(item.locator('[data-n="1"]')).toContainText('red');

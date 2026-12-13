@@ -68,8 +68,8 @@ for (const pick of [undefined, ...PICKS]) {
   test(`second_cue_head_strip: on the head's colour strip (ticket 388, which took the pills out) a broken bar and a your-turn bar are both solid and the same size${tag}`, { tag: '@chromium' }, async ({ app, core }) => {
     await setup(app, core, pick);
     const head = app.locator('.tree .grp[data-project] .row.head').first(); // ticket 1032: the Assistants group comes first
-    const you = head.locator('.cstrip > .sg[data-tone="o"]');
-    const bad = head.locator('.cstrip > .sg[data-tone="r"]');
+    const you = head.locator('.hbars > .hb[data-tone="need"]');
+    const bad = head.locator('.hbars > .hb[data-tone="fail"]');
     await expect(you).toBeVisible({ timeout: 15_000 });
     await shot(app, pick, 'head-pills', head, app.locator('.tree .grp[data-project] .row.wt2').first());
     // The words are in each colour's accessible name and the hover summary; the shape is the second cue.

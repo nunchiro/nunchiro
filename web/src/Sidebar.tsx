@@ -6,19 +6,28 @@
 import { ErrorDetails, tipError } from './errors';
 import { createPortal } from 'react-dom';
 import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKey, type ReactNode } from 'react';
-import { buildTree, isReviewer, leadWorkers, withNames, withoutSeatAsks, withoutClosedHeads, byUrgency, cleanable, EXPAND_ALL, failedIn, foldGroup, expandedList, groupFolded, leaves, place, rowState, sameKeys, urgencyOf, withListed, listedName, type Group, type Machine, type ProjectGroup, type RowState, type Worktree, type WorktreeFact } from './tree';
-import { asks, decisionLines, placeOfCard, teamWaiting, waitingItems, type Item, type Line } from './tree/decisions'; // V2-8e
-import { DecisionRow, type OnAnswer } from './tree/DecisionLine'; // V2-8e
+import { buildTree, failedIn, leadWorkers, withNames, withoutClosedHeads, byUrgency, cleanable, EXPAND_ALL, foldGroup, expandedList, groupFolded, leaves, place, rowState, sameKeys, urgencyOf, withListed, listedName, type Group, type Machine, type ProjectGroup, type RowState, type Worktree, type WorktreeFact } from './tree';
+import { asks, decisionLines } from './tree/decisions'; // V2-8e
 import { Knocks, setKnown } from './queue/Knock';
-import { CleanupLine, HeadName, NeedYou, needTip, teamOpen, WtRow } from './tree/RowIcon';
-import { Gather, placeOf, Strip, stripSessions, urgentQueue, useHidden, type Tone } from './tree/strip'; // ticket 388
-import { DoneBars, DonePopover, JustRow } from './tree/DoneBars'; // ticket 1022 (replaces ticket 294's "N done" fold)
+import { HeadName, RowSlot, WtRow } from './tree/RowIcon';
+import { placeOf, stripSessions, urgentQueue, type Tone } from './tree/strip'; // ticket 388
+import { JustRow } from './tree/DoneBars'; // ticket 1022 (replaces ticket 294's "N done" fold)
 import { ended, finishedAt, isJust, isToday, JUST_MS, nextMidnight, noteEnds } from './tree/finished';
 import { enT, plural, type ProjectTree, type T } from './tree/state';
 import { RenameField, type Worktrees } from './tree/worktrees'; // V2-8a
 import './tree/tree.css';
 import { SubViews, type SubViewsCtx } from './tree/SubViews';
-import { KidCount, Kids, useKids, type Nest } from './tree/kids'; // V2-CF4
+import { useKids, type Nest } from './tree/kids'; // V2-CF4
+import { HeadBars } from './tree/HeadBars';
+import { MachineFilter, useTreeView, ViewMenu } from './tree/ViewMenu';
+import { barTone, byProject, childOwners, liveKid, liveKids, machineOf, onMachine, pillTone, ringOf, sessionSlot, type BarTone } from './tree/marks';
+import { kidRow } from './inspector/rows';
+import { openInspector } from './inspector/open';
+import { multiMachine, THIS_MAC, useFleet } from './machines/fleet';
+import { MachinePill, StateDot, dotOf } from './machines/MachinePill';
+import { Face } from './bots/Face';
+import { openHistory } from './history/history';
+import './tree/tp2.css';
 import { KidPeek, type Peek } from './tree/KidPeek'; // needs 169
 import { Icon } from './icons/Icon';
 import { useHeadHold } from './tree/headHold'; // TREEHEAD-FREEZE
@@ -44,10 +53,9 @@ const overlay = (n: EventTarget | null) => n instanceof Element && !!n.closest('
 
 import { leadOf, leadSeatMate, refreshTeam, useTeam } from './lead/lead'; // ticket 990
 import { coordinate, coordinates, mayCoordinate } from './lead/coordinator'; // lead structure F1
-import { focusTeam, useTeamAt } from './lead/team'; // ticket 1067
 import { useAcpNames } from './lead/level';
 import { askLeader } from './lead/LeaderDialog';
-import { HomeGroup, homeMates } from './lead/HomeGroup';
+import { HomeGroup } from './lead/HomeGroup';
 export { sessionName } from './sessionNames'; // ticket 491: the naming rule moved there, shared with the card and strip
 import { sessionName } from './sessionNames';
 const withoutNotes = (session: Session): Session => ({ ...session, pending: asks(session.pending) });
@@ -68,11 +76,8 @@ interface Props {
   keyOf?: (project: string) => string;
   /** Ticket 377: the key that opens a session's tab, as the chip its row wears while ⌘ is held; empty when the session is not in the visible project's first nine tabs. */
   tabKeyOf?: (sessionId: string) => string;
-  onAction: (d: Decision) => void;
   /** v1b-18: board decision items (kind `board`), placed by project. */
   board?: Decision[];
-  /** Ticket 1067: what the lead's pill counts, as the Team view does (`teamWaiting`): Decisions' sessions and the owner cards. */
-  needYou?: { sessions: Session[]; owner: Decision[] };
   /** V2-9a: groups, pins and fold state from tree.toml. */
   projects: ProjectTree;
   /** TREEROWS: what V2-8a and V2-8b know about each worktree, by path (PR state, folder gone, new). Empty today. */
@@ -81,10 +86,6 @@ interface Props {
   onCleanUp?: (project: string) => void;
   /** V2-8a: the core's worktree list and the row actions (rename inline, remove, open, the progress rows). */
   wt?: Worktrees;
-  /** V2-8e: answers from a decision row or its peek (one per item, see `answerOnce`). Absent, rows offer details only. */
-  onAnswer?: OnAnswer;
-  /** V2-8e: details, a row click or Enter: jump to the session's panel and its decision card. */
-  onDetails?: (d: Decision) => void;
   /** D5b lane B: widgets nested under a project row as sub-views. Absent, the tree shows none. */
   subviews?: SubViewsCtx;
   /** V2-14c: the window text for the chosen language; absent, English. */
@@ -102,18 +103,15 @@ export function Tree(p: Props) {
   const lead = leadAgent(defaultAgent, p.sessions);
   const quickKind: QuickKind | undefined = lead === 'terminal' ? 'shell' : lead === 'claude' || lead === 'codex' || lead?.startsWith('acp:') ? (lead as QuickKind) : undefined;
   const [toolError, setToolError] = useState('');
-  // V2-CF4: one read per running session, window only; a shell or a silent ACP agent contributes none. `now` is that
-  // read's own clock, so a child's "working 1m" moves with it and not on a timer of its own.
-  const { map: kids, now: kidsNow } = useKids(p.core as CoreClient, !!p.core, p.sessions);
-  // Which sessions' children are open. Folded is the default, and a row opens or folds every session it draws.
-  const [kidsOpen, setKidsOpen] = useState<ReadonlySet<string>>(new Set());
-  const toggleKids = (ids: string[]) =>
-    setKidsOpen((s) => {
-      const n = new Set(s);
-      const all = ids.every((id) => n.has(id));
-      for (const id of ids) all ? n.delete(id) : n.add(id);
-      return n;
-    });
+  // The view choices of the top row: the Level 2 toggle, `Group by` and the machine filter (tree/ViewMenu.tsx).
+  const [view, setView] = useTreeView();
+  const fleet = useFleet();
+  const multi = multiMachine(fleet.machines);
+  /** The filtered machine as a session names it ('' This Mac), or null for all machines. */
+  const filterAt = multi && view.machine && fleet.machines.some((m) => m.id === view.machine) ? (view.machine === THIS_MAC ? '' : view.machine) : null;
+  // V2-CF4: the transcript children are read only while the toggle shows them (one read per running session); hidden,
+  // the sidebar sends no `subagents` read at all (the Inspector's Lineage reads its own session's). `now` is that read's clock.
+  const { map: kids, now: kidsNow } = useKids(p.core as CoreClient, !!p.core && view.kids, p.sessions);
   // needs 169: the one sub-agent output panel (a transcript child's own rows, read only), and the status line it may leave.
   const [peek, setPeek] = useState<Peek | null>(null);
   const [kidNote, setKidNote] = useState('');
@@ -122,15 +120,6 @@ export function Tree(p: Props) {
   const peekGone = peek && !p.sessions.some((s) => s.id === peek.session && s.state === 'running');
   const flat = (list: Nest[]): Nest[] => list.flatMap((k) => [k, ...flat(k.kids ?? [])]);
   const peekKid = peek && (flat(kids.get(peek.session) ?? []).find((k) => k.id === peek.kid.id) ?? peek.kid); // its state word follows the row
-  /** The row's own session children, while open, right under it (option A: nothing extra while folded). */
-  const kidsUnder = (sessions: Session[]) =>
-    sessions.map((s) => <Kids key={`kids-${s.id}`} id={s.id} kids={kidsOf(s.id)} open={kidsOpen.has(s.id)} now={kidsNow} onOpen={(k) => openKid(s.id, k)} t={t} />);
-  /** The row's `↳ N`, at its right end; the words are in the label and the tooltip only. */
-  const kidsCount = (sessions: Session[], name: string, over = false) => {
-    const list = sessions.flatMap((s) => kidsOf(s.id));
-    const ids = sessions.map((s) => s.id);
-    return list.length ? <KidCount ids={ids} name={name} kids={list} open={ids.every((id) => kidsOpen.has(id))} onToggle={() => toggleKids(ids)} over={over} t={t} /> : null;
-  };
   const listed = p.wt?.list;
   // Ticket 990 slice d: while a Home teammate exists, the Home folder's sessions sit in the Home group, not as a project.
   const team = useTeam(p.core as CoreClient, !!p.core);
@@ -142,31 +131,19 @@ export function Tree(p: Props) {
   useAcpNames(p.core, p.sessions.some((s) => s.kind === 'acp' && !!s.level)); // ticket 994
   // A store that throws (private window, blocked site data) must not take the window down: the suggestion shows, off for this run only.
   const [leadOff, setLeadOff] = useState(() => { try { return localStorage.getItem(LEAD_OFF) === '1'; } catch { return false; } });
-  // Ticket 1032: the group itself shows with no Home teammate too (its "Set up" row); 1130 C7: its sessions sit there too.
-  const homeOn = !!team.home && homeMates(team).length > 0;
-  // Ticket 1067: a seat (parent or teammate set, not the lead) of a project with a lead shows no owner-waiting mark; its asks are the lead row's pill.
-  // Ticket 1115 step 1: a running lead's workers fold under its row (renderProject). `rawOf` is a worker as the core sent
-  // it, with any asks withoutSeatAsks moved to the lead's pill, so one that needs the owner comes up on its own row.
+  // Ticket 1115 step 1: the seats a running lead staffed; they are its children (marks.ts `childOwners`).
   const workers = useMemo(() => leadWorkers(p.sessions, team, listed ?? []), [p.sessions, team, listed]);
-  // Review r2 (mockup panel 2): in an open project and group a worker's ask stays on the worker's own row (no pill, the
-  // lead keeps its own state); folded, the 1067 pill on the lead's row carries it, as there is no worker row to see.
-  const pt = p.projects.tree;
-  const kept = useMemo(() => {
-    const open = (project: string) => !p.collapsed.includes(project) && !(homeOn && project === team.home) && !pt.groups.some((gr) => gr.projects.includes(project) && groupFolded(pt, gr.name));
-    return new Set(p.sessions.filter((s) => workers.has(s.id) && open(s.project)).map((s) => s.id));
-  }, [p.sessions, workers, p.collapsed, pt, homeOn, team.home]);
-  const { sessions: quietSeats, hushed } = useMemo(() => withoutSeatAsks(p.sessions, team, kept), [p.sessions, team, kept]);
-  // The pill counts what the lead's row carries: not a kept worker's ask, which its own row shows.
-  const needShown = useMemo(() => p.needYou && { ...p.needYou, sessions: p.needYou.sessions.filter((s) => !kept.has(s.id)) }, [p.needYou, kept]);
-  const rawOf = (s: Session) => p.sessions.find((x) => x.id === s.id) ?? s;
-  // A worker that folds under its lead is no `↳` child of the lead's row as well.
-  const kidsOf = (id: string) => (kids.get(id) ?? []).filter((k) => !(k.session && workers.has(k.id)));
+  // Children (a `parent` link, or a seat a Lead staffed) leave the sidebar for the Inspector's Lineage; each keeps its own
+  // asks and state, which bubble to its Lead's ring and pill and count on its project's bars.
+  const quietSeats = p.sessions;
+  const leadSeatOf = (s: Session) => p.sessions.find((x) => x.project === s.project && agentState(x) === 'running' && !!leadSeatMate(x, team))?.id;
+  const owners = useMemo(() => childOwners(p.sessions, workers, leadSeatOf), [p.sessions, workers, team]); // eslint-disable-line react-hooks/exhaustive-deps
   // Ticket 1130 C7: with no Home teammate too, the group lists the folder's sessions (under its set-up row).
   const treeSessions = useMemo(() => (team.home ? quietSeats.filter((s) => s.project !== team.home) : quietSeats), [team.home, quietSeats]);
   // Look 1117 v11 C NC6: with no Home teammate the Home folder is a project head; it reads "Home", never its folder's "home".
   const homeWord = t('assistants.title');
   const named = useMemo(() => (team.home ? { ...p.projects.tree, names: { [team.home]: homeWord, ...p.projects.tree.names } } : p.projects.tree), [team.home, p.projects.tree, homeWord]);
-  const live = useMemo(() => withNames(withListed(withoutClosedHeads(buildTree(treeSessions, p.order, p.board, p.projects.tree.added, hushed), p.projects.tree), listed ?? []), named), [treeSessions, p.order, p.board, p.projects.tree, listed, named, hushed]); // v1b-18: board; V2-8a: listed worktrees
+  const live = useMemo(() => withNames(withListed(withoutClosedHeads(buildTree(treeSessions, p.order, p.board, p.projects.tree.added), p.projects.tree), listed ?? []), named), [treeSessions, p.order, p.board, p.projects.tree, listed, named]); // v1b-18: board; V2-8a: listed worktrees
   const facts = p.wt?.facts ?? p.facts;
   const [held, setHeld] = useState<{ tree: Machine[]; items: Map<string, Decision[]>; pt: TreeState } | null>(null);
   // V2-8a: a worktree created, renamed or removed is the user's own act: the held rows take it at once.
@@ -188,10 +165,9 @@ export function Tree(p: Props) {
   const hold = () => {
     window.clearTimeout(timer.current);
     setLeaving(false);
-    successor.current = null; // a re-freeze cancels a pending focus move
     window.clearTimeout(idle.current);
-    idle.current = window.setTimeout(() => drop.current(true, true), IDLE_MS);
-    if (!held) setHeld({ tree: live, items: new Map(live.flatMap((m) => m.groups.map((g) => [g.project, g.items] as const))), pt: p.projects.tree });
+    idle.current = window.setTimeout(() => drop.current(true), IDLE_MS);
+    if (!held) setHeld({ tree: live, items: new Map(byProject(live).map((g) => [g.project, g.items] as const)) /* every machine's asks: a later machine must not replace the first */, pt: p.projects.tree });
   };
   // Pending changes apply ~150 ms after leaving: answered rows fade out first, new ones fade in as they mount.
   const release = () => {
@@ -205,34 +181,14 @@ export function Tree(p: Props) {
   };
   // Every way the pointer or focus can be lost without a leave/blur event also releases: window blur, page hidden,
   // pointercancel, the pointer leaving the window, and the idle bound above.
-  const drop = useRef((_focusToo: boolean, _keepFocus?: boolean) => {});
-  drop.current = (focusToo, keepFocus) => {
+  const drop = useRef((_focusToo: boolean) => {});
+  drop.current = (focusToo) => {
     window.clearTimeout(idle.current);
     pointer.current = false;
     if (focusToo) focus.current = false;
-    if (keepFocus) successor.current = successorOfFocus(aside.current);
     release();
   };
-  // needs 49 / v1a-28: when the idle release removes the answered row that holds focus, focus moves to a neighbor
-  // instead of falling to body. The move is silent: it neither re-freezes the tree nor touches the live region.
   const aside = useRef<HTMLElement>(null);
-  const successor = useRef<{ item?: string; project: string; from?: string } | null>(null);
-  const moving = useRef(false);
-  useEffect(() => {
-    const to = successor.current;
-    if (held || !to) return;
-    successor.current = null;
-    // The tree's own zone section (clicked empty space) is no choice among the rows, like body; another zone's is.
-    const f = document.activeElement;
-    // Since needs 213 the answered session's row stays (idle), whether or not React remounts it: focus still on that row moves too.
-    const stays = !!to.from && f?.closest<HTMLElement>('.row.wt2')?.dataset.menuSession === to.from;
-    if (f && f !== document.body && !stays && !(f.matches('.lz') && aside.current && f.contains(aside.current))) return; // the user already put focus somewhere
-    const grp = [...(aside.current?.querySelectorAll<HTMLElement>('.grp') ?? [])].find((g) => g.dataset.project === to.project);
-    const el = (to.item && grp?.querySelector<HTMLElement>(`.q[data-item="${CSS.escape(to.item)}"]`)?.closest('.sess')?.querySelector<HTMLElement>('.row.wt2, .q[tabindex]')) || grp?.querySelector<HTMLElement>('.head .n');
-    moving.current = true;
-    el?.focus();
-    moving.current = false;
-  }, [held]);
   useEffect(() => {
     const away = () => drop.current(true);
     const onBlur = () => {
@@ -282,9 +238,10 @@ export function Tree(p: Props) {
     const id = document.activeElement?.closest<HTMLElement>('.row.wt2')?.dataset.menuSession;
     // Ticket 1115 step 1: the core keeps a closed row listed (for Undo), so "closed" counts as gone here too; without it a
     // row closed from its own menu stayed in the tree while focus was in it.
-    if (id && (byId.get(id)?.state ?? 'closed') === 'closed') drop.current(true, true);
+    if (id && (byId.get(id)?.state ?? 'closed') === 'closed') drop.current(true);
   }, [p.sessions, held]); // eslint-disable-line react-hooks/exhaustive-deps
-  const liveGroup = new Map(live.flatMap((m) => m.groups.map((g) => [g.project, g] as const)));
+  // One project on several machines is one group here (marks.ts `byProject`): a later machine must not replace the first.
+  const liveGroup = new Map(byProject(live).map((g) => [g.project, g] as const));
   const shown = held?.tree ?? live;
   const [openWt, setOpenWt] = useState<Set<string>>(new Set());
   // Groups, pins and folds hold still with the rows (a dissolve prunes fold keys, which would move them); the user's own
@@ -372,10 +329,6 @@ export function Tree(p: Props) {
     window.addEventListener('keydown', onF2, true);
     return () => window.removeEventListener('keydown', onF2, true);
   }, []);
-  // V2-8e: a decision's details jump to its session's card; a board item (no session) opens its strip card.
-  // A stale flag or a background note is a row state, not a decision (asks()): its row opens the session like any quiet row.
-  const details = (d: Item) => (d.session_id && !asks([d]).length ? p.onOpen(d.session_id) : d.session_id && p.onDetails ? p.onDetails(d) : p.onAction(d));
-  const noAnswer: OnAnswer = () => null;
   // needs 171: "+N" is a button that shows the rows it counts in place; the key is the project or group it sits under. Not stored.
   const [moreOpen, setMoreOpen] = useState<ReadonlySet<string>>(new Set());
   // Ticket 1022: a project's finished main-folder sessions (failed ones keep their row): those in their 10 minutes, and
@@ -390,11 +343,10 @@ export function Tree(p: Props) {
     const rows = g.worktrees.filter((w) => w.sessions.length && w.sessions.every((s) => done(liveOf(s))));
     const fading = rows.filter((w) => managed(w.path) && !w.sessions.every((s) => liveOf(s).state === 'closed')).flatMap((w) => w.sessions.map(liveOf));
     // Ticket 1115 step 1: a session closed by hand, and a lead's worker, leave at once: no "just finished" row (History keeps them).
-    const justs = [...quiet, ...fading].filter((s) => !settled(s) && s.state !== 'closed' && !workers.has(s.id) && isJust(s, now));
-    return { justs, today: [...quiet, ...rows.flatMap((w) => w.sessions.map(liveOf))].filter((s) => !justs.includes(s) && isToday(s, now)), rows: new Set(rows.map((w) => w.path)) };
+    // A child leaves with its Lead's Lineage (Previous agents): no "just finished" row and no place in the done bar.
+    const justs = [...quiet, ...fading].filter((s) => !settled(s) && s.state !== 'closed' && !workers.has(s.id) && !owners.has(s.id) && isJust(s, now));
+    return { justs, today: [...quiet, ...rows.flatMap((w) => w.sessions.map(liveOf))].filter((s) => !justs.includes(s) && !owners.has(s.id) && isToday(s, now)), rows: new Set(rows.map((w) => w.path)) };
   };
-  // Ticket 1022: the project whose hollow bars' popover is open, and the bars it hangs from.
-  const [donePop, setDonePop] = useState<{ project: string; anchor: HTMLButtonElement } | null>(null);
   // Ticket 1022: a finished session's end is noted as this window sees it; the tree draws again when a "just finished"
   // row's 10 minutes end, and each minute while one shows (its "N min").
   noteEnds(p.sessions, (s) => ended(s) || !!p.wt?.settled.has(s.id), !!p.core?.snapped);
@@ -426,16 +378,8 @@ export function Tree(p: Props) {
     if (!g) return;
     const group = tree.groups.find((x) => x.projects.includes(g.project))?.name;
     setAuto({ project: p.collapsed.includes(g.project) && !deepOpen.has(g.project) ? g.project : undefined, group: group && groupFolded(tree, group) ? group : undefined });
-    target.current = { id: s.id, how, tone, at: Date.now() };
+    target.current = { id: owners.get(s.id) ?? s.id, how, tone, at: Date.now() }; // a hidden child is drawn as its Lead's row
     if (how === 'open') p.onOpen(s.id);
-  };
-  // The same colour clicked again goes to its next session.
-  const lastPick = useRef<{ key: string; i: number } | null>(null);
-  const pick = (key: string) => (tone: Tone, list: Session[]) => {
-    const k = `${key}:${tone}`;
-    const i = lastPick.current?.key === k ? (lastPick.current.i + 1) % list.length : 0;
-    lastPick.current = { key: k, i };
-    go(list[i], 'open', tone);
   };
   const queue = urgentQueue(liveSessions);
   const walked = useRef<string | null>(null);
@@ -443,7 +387,6 @@ export function Tree(p: Props) {
     const at = queue.findIndex((s) => s.id === walked.current);
     return queue[at < 0 ? (dir > 0 ? 0 : queue.length - 1) : (at + dir + queue.length) % queue.length];
   };
-  const nextUp = queue.length ? sessionName(stepTo(1)) : undefined;
   /** "]" and "[" walk the urgent queue while the sidebar has focus: the path opens and focus lands on the row. */
   const bracket = (e: ReactKey<HTMLElement>) => {
     // keyCode 229: WebKit's keydown right after compositionend (the IME's last key), not a "]" the user meant for the tree.
@@ -457,16 +400,63 @@ export function Tree(p: Props) {
   };
   /** needs 170 (1): the tip line of an unread session on this row. */
   const unreadLine = (sessions: Session[]) => (sessions.some((s) => p.projects.unreadSessions.has(s.id)) ? t('tree.status.unreadTip') : undefined);
-  const lineRow = (l: Line, head: boolean, row?: (details: () => void) => ReactNode, folded = false) => (
-    <DecisionRow key={`line:${l.key}`} t={t} line={l} head={head} folded={folded} session={byId.get(l.session)} onAnswer={p.onAnswer ?? noAnswer} onDetails={details} row={row} />
-  );
   // F2 routes by the focused element (useGlobalKeys). WebKit (the app's webview) does not focus a button on a mouse click, so a
   // press on the row itself focuses it: F2 then renames the row, not the tab. Not a touch: its compat mouse events focus the row
   // after the pointer has left, which the row's tooltip (WtRow `hot`) relies on. A script focus in pointerdown comes before the
   // browser sees the mouse, so it would count as keyboard focus (:focus-visible: the ring and ⋯ over the row's time).
   const focusRow = (e: { target: EventTarget; pointerType: string }) => e.pointerType !== 'touch' && (e.target as Element).closest<HTMLElement>('.row.wt2')?.focus({ focusVisible: false });
+  /** The machine the rows being drawn are read against ('' This Mac), and the Leads drawn there as context pins. Set by
+   *  renderProject before it draws its rows; each row reads it when it is made. */
+  const ctxNow: { machine: string; filter: string | null; pinned: ReadonlySet<string> } = { machine: '', filter: null, pinned: new Set() };
+  /** Level 2: a Lead's running children in the row grammar, needs you first, then failed, then the longest working; its
+   *  transcript subagents (read only while the toggle is on) after them, opening their read-only peek. */
+  /** A session's running transcript subagents; read only while the toggle is on (the scale rule), so empty when it is off. */
+  const runSubs = (id: string) => flat(kids.get(id) ?? []).filter((k) => !k.session && (k.state === 'working' || (k.state === 'unknown' && k.started_at !== undefined)));
+  /** A Level 1 session with children (or a lead bot's seat): the live and failed ones the window knows, and the count its
+   *  pill shows. A core that sends its own `children` count covers the transcript subagents the sidebar does not read. */
+  const leadInfo = (own: Session) => {
+    if (owners.has(own.id)) return null;
+    const kidList = liveKids(own.id, p.sessions, owners);
+    const n = Math.max(kidList.length + (view.kids ? runSubs(own.id).length : 0), own.children?.total ?? 0);
+    return n > 0 || leadSeatMate(own, team) ? { kidList, n } : null;
+  };
+  const botOf = (s: Session) => (s.teammate ? team.bots?.find((b) => b.id === s.teammate) : undefined);
+  const faceOf = (own: Session) => {
+    const bot = botOf(own);
+    return <Face t={t} face={bot?.face ?? LEAD_FACE} name={bot?.name ?? sessionName(own)} eyes={shownStatus(own) === 'working' ? 'work' : 'rest'} size={18} botId={bot?.id} sidecar={bot ? team.faces?.[bot.id] : undefined} />;
+  };
+  const showLineage = (own: Session) => (p.onOpen(own.id), openInspector('lineage'));
+  const pillOf = (name: string, machine: string) => {
+    const ro = !!fleet.machines.find((m) => m.id === machine)?.readOnly;
+    const label = t('machineUi.runsHere', { machine: name });
+    return <MachinePill name={name} readOnly={ro} label={ro ? `${label} · ${t('treeView.readOnly')}` : label} />;
+  };
+  /** `ctx`: the machine filter or band the rows are drawn under; only that machine's children show there. */
+  const kidsBlock = (own: Session, ctx: string | null) => {
+    const now = Date.now();
+    const rank = (s: Session) => ['need', 'fail', 'work', 'idle', 'done', 'old'].indexOf(sessionSlot(s, now).mark);
+    const mine = liveKids(own.id, p.sessions, owners).filter((k) => ctx === null || machineOf(k) === ctx).sort((a, b) => rank(a) - rank(b) || (a.attention.working_since || 0) - (b.attention.working_since || 0));
+    const subs = ctx === null || machineOf(own) === ctx ? runSubs(own.id) : [];
+    if (!mine.length && !subs.length) return null;
+    return (
+      <div key={`l2-${own.id}`} className="l2" data-owner={own.id} role="group" aria-label={t('treeView.kids', { n: mine.length + subs.length })}>
+        {mine.map((k) => wtRow({ path: `main:${k.id}`, name: sessionName(k), sessions: [k] }, rowState({ path: k.cwd, name: sessionName(k), sessions: [k] }, [k], undefined, now, undefined, t), [k], k.id))}
+        {subs.map((k) => {
+          const r = kidRow(k, own, kidsNow);
+          return (
+            <button key={k.id} type="button" className="row wt2" data-mark={r.mark} data-kid={k.id} data-label={k.label} title={t('tree.subagents.open', { name: k.label })} onClick={() => openKid(own.id, k)}>
+              <span className="n">
+                <span className="nm wordcut">{k.label}</span>
+              </span>
+              <RowSlot state={r.mark} ms={r.ms} asks={0} t={t} />
+            </button>
+          );
+        })}
+      </div>
+    );
+  };
   // `pre`: under a folded group the row is the only one for its project, so it names the project too (mockup ③ "lumen · rehfix").
-  const wtRow = (w: Worktree, state: ReturnType<typeof rowState>, sessions: Session[], sid: string | undefined, lines: Line[] = [], folded = false, pre?: string, tag?: string) => {
+  const wtRow = (w: Worktree, state: ReturnType<typeof rowState>, sessions: Session[], sid: string | undefined, folded = false, pre?: string) => {
     const l = managed(w.path);
     const wt = p.wt;
     // V2.5-55 (needs 178 B1): a working or waiting main-folder session's own row (path `main:<id>`): its menu is `treerow`, F2 renames it.
@@ -478,17 +468,29 @@ export function Tree(p: Props) {
     // connector or MCP tool. Run…" / "…Reply…") are cut to the same text, so names that share their first 20 characters count.
     const one = main ? sessions[0] : undefined;
     if (one?.label && p.sessions.some((o) => o.id !== one.id && o.project === one.project && o.kind !== one.kind && o.state !== 'closed' && sessionName(o).slice(0, 20) === name.slice(0, 20))) pre ??= one.kind;
-    const selected = sessions.some((s) => s.id === p.current) || (!sessions.length && !!l && wt?.selected === l.path); // a row with a session shows the active session, not a focus selection
-    const count = asks(lines[0]?.items ?? []).length; // N12-S2-4: a background note is no ask to count
+    // A hidden child's thread is open: its Lead's row is the selected one (the child has no row while the toggle is off).
+    const cur = p.current ? byId.get(p.current) : undefined;
+    const curHidden = !!cur && !(view.kids && liveKid(cur));
+    const selected = sessions.some((s) => s.id === p.current || (curHidden && owners.get(p.current!) === s.id)) || (!sessions.length && !!l && wt?.selected === l.path); // a row with a session shows the active session, not a focus selection
     const pr = facts?.get(w.path)?.pr?.number;
-    const make = (onOpen: () => void) => <WtRow name={name} pre={pre} state={pr ? { ...state, pr } : state} sessionId={sid} jumpKey={sid ? p.tabKeyOf?.(sid) : undefined} selected={selected} count={count > 1 ? count : undefined} since={state.at || undefined} onOpen={onOpen} seat={sessions.length === 1 ? sessions[0] : undefined} cacheIds={sessions.map((s) => s.id)} menu={l && wt ? 'worktree' : main ? 'treerow' : undefined} menuTitle={l && wt ? t('tree.rowMenuTitle', { name }) : main ? t('tree.sessionMenuTitle', { name }) : undefined} tag={tag} flag={sessions.length === 1 && coordinates(team, p.sessions, sessions[0])} t={t} />;
+    const live = sessions.map((s) => byId.get(s.id) ?? s);
+    const count = live.reduce((n, s) => n + asks(s.pending).length, 0); // N12-S2-4: a background note is no ask to count
+    // A Lead: its face replaces the left bar; the ring and the pill read its children as well as its own state.
+    const own = live.length === 1 ? live[0] : undefined;
+    const info = own ? leadInfo(own) : null;
+    const isLead = !!info;
+    const now = Date.now();
+    const lead = info && own ? { ring: ringOf(own, info.kidList, now), face: faceOf(own) } : undefined;
+    const pill = info && own && info.n ? { n: info.n, tone: pillTone(info.kidList, now), label: t('treeView.kids', { n: info.n }), onOpen: () => showLineage(own) } : undefined;
+    // The machine pill: only with two or more machines, never on a Lead, never on the context machine.
+    const where = live[0] ? machineOf(live[0]) : '';
+    const at = multi && !isLead && live.length > 0 && where !== ctxNow.machine ? where || fleet.machines.find((m) => m.local)?.name : undefined;
+    // Drawn here, not in RowIcon.tsx: the pill brings its stylesheet, and the specs render RowIcon in Node.
+    const machine = at ? pillOf(at, where) : undefined;
+    const onCtx = info && ctxNow.machine !== null ? info.kidList.filter((k) => machineOf(k) === ctxNow.machine).length : 0;
+    const pinned = own && ctxNow.pinned.has(own.id) ? t('treeView.pinTip', { n: onCtx, lead: where || t('tree.thisMac'), machine: ctxNow.machine || t('tree.thisMac') }) : undefined;
+    const make = (onOpen: () => void) => <WtRow name={name} pre={pre} state={pr ? { ...state, pr } : state} sessionId={sid} jumpKey={sid ? p.tabKeyOf?.(sid) : undefined} selected={selected} count={count > 1 ? count : undefined} since={state.at || undefined} onOpen={onOpen} seat={sessions.length === 1 ? sessions[0] : undefined} cacheIds={sessions.map((s) => s.id)} sessions={live} lead={lead} pill={pill} machine={machine} pinned={pinned} menu={l && wt ? 'worktree' : main ? 'treerow' : undefined} menuTitle={l && wt ? t('tree.rowMenuTitle', { name }) : main ? t('tree.sessionMenuTitle', { name }) : undefined} flag={sessions.length === 1 && coordinates(team, p.sessions, sessions[0])} t={t} />;
     const openIt = () => (sid ? p.onOpen(sid) : l && !l.missing && void wt?.open(l.path));
-    // V2-CF4: the count rides on the row's right end. The row is a button, so the count is its sibling in the wrap.
-    const kidsOn = kidsCount(sessions, w.name, true);
-    // Ticket 1067: a project lead's row carries its team's "N need you" (the Home lead's is in the Home group).
-    const seat = sessions.find((s) => !!leadSeatMate(s, team)?.project);
-    const place = seat && leadSeatMate(seat, team)?.project;
-    const pill = seat && place && needShown && <LeadPill t={t} place={place} need={needShown} onOpen={() => p.onOpen(seat.id)} />;
     // V2-CF3: the row's menu from a visible, labelled control (a right-click is not the only way in); Q6 A14: every row with a menu.
     const more = (
       <button
@@ -513,8 +515,6 @@ export function Tree(p: Props) {
         // A row that is no managed worktree clears the selection: the menu and palette then act on its own project.
         <span className="wtwrap" onFocusCapture={() => wt?.select(null)} onContextMenu={() => wt?.select(null)} onPointerDown={focusRow}>
           {row}
-          {pill}
-          {kidsOn}
           {knocks}
           {main && more}
         </span>
@@ -533,7 +533,7 @@ export function Tree(p: Props) {
             else if ((e.key === 'Backspace' || e.key === 'Delete') && !e.metaKey && !e.altKey && !e.ctrlKey) (e.preventDefault(), wt.remove(l.path));
           }}
           onClickCapture={(e) => {
-            if ((e.target as Element).closest('.wtmore, .needyou, .knocks')) return;
+            if ((e.target as Element).closest('.wtmore, .cpill-hit, .knocks')) return;
             if (e.detail === 0) {
               // Enter or Space on the row
               if (!sid) (e.stopPropagation(), openIt());
@@ -550,8 +550,6 @@ export function Tree(p: Props) {
           onDoubleClick={() => (window.clearTimeout(nameTimer.current), openIt())}
         >
           {row}
-          {pill}
-          {kidsOn}
           {knocks}
           {more}
         </span>
@@ -580,18 +578,8 @@ export function Tree(p: Props) {
     }
     if (l && wt?.renaming === l.path)
       return <RenameField key={w.path} t={t} initial={listedName(l, wt.sessions)} onSave={(label) => wt.rename(l.path, label)} onClose={() => (wt.setRenaming(null), refocus(l.path))} />;
-    // V2-CF4: the session's sub-agents fold under its row; nothing is drawn for a session the core reports none for.
-    const under = !folded && kidsUnder(sessions);
-    // V2-8e: a your-turn row carries its decision line. Look 1117 v3: a click on the row opens its session, as on any row;
-    // the line's ⓘ, Enter and 2 are the jump to the card.
-    if (lines.length)
-      return (
-        <Fragment key={w.path}>
-          {lineRow(lines[0], false, () => wrap(make(openIt)), folded)}
-          {lines.slice(1).map((x) => lineRow(x, true, undefined, folded))}
-          {under}
-        </Fragment>
-      );
+    // Level 2 (the View menu's toggle): the Lead's running and failed children, one step in under its row.
+    const under = !folded && view.kids && isLead && own ? kidsBlock(own, ctxNow.filter) : null;
     return (
       <Fragment key={w.path}>
         {wrap(make(() => sid && p.onOpen(sid)))}
@@ -603,45 +591,55 @@ export function Tree(p: Props) {
     const clean = withoutNotes(session);
     return rowState(worktree, [clean], status(clean) === 'failed' ? undefined : facts?.get(worktree.path), undefined, undefined, t);
   };
-  type FoldedRow = { group: Group; session: Session; worktree: Worktree; state: RowState } | { group: Group; line: Line };
-  const foldedRows = (groups: Group[]): FoldedRow[] => {
+  type FoldedRow = { group: Group; session: Session; worktree: Worktree; state: RowState };
+  const foldedRows = (groups: Group[], ctx: string | null): FoldedRow[] => {
     const rows: FoldedRow[] = [];
     for (const group of groups) {
       const sessions = [...group.main, ...group.worktrees.flatMap((w) => w.sessions)];
       for (const session of sessions) {
+        if (owners.has(session.id) || (ctx !== null && machineOf(session) !== ctx)) continue; // a child's ask is on its Lead and the bars
         const worktree = group.worktrees.find((w) => w.path === session.cwd) ?? { path: session.cwd, name: sessionName(session), sessions: [session] };
         const state = foldedState(worktree, session);
         if (state.tone === 'you' || state.kind === 'fail') rows.push({ group, session, worktree, state });
       }
-      // Board decisions have no session row, but must stay reachable under a folded group too.
-      for (const line of decisionLines(asks(group.items), null).lines) if (!rows.some((r) => 'session' in r && r.session.id === (byId.get(line.session)?.id ?? line.session))) rows.push({ group, line }); // a line whose asker has no row here stands alone
     }
-    return rows.sort((a, b) => Number('state' in b && b.state.kind === 'fail') - Number('state' in a && a.state.kind === 'fail'));
+    return rows.sort((a, b) => Number(b.state.kind === 'fail') - Number(a.state.kind === 'fail'));
   };
   const renderFolded = (rows: FoldedRow[], key: string) => (
     <>
       {rows.slice(0, moreOpen.has(key) ? rows.length : 2).map((r) => {
-        const lines = decisionLines(asks(liveGroup.get(r.group.project)?.items ?? []), held ? asks(held.items.get(r.group.project) ?? []) : null).lines;
-        const session = 'session' in r ? byId.get(r.session.id) ?? r.session : null;
-        const row = 'session' in r && session
-          ? wtRow({ ...r.worktree, name: sessionName(r.session) }, foldedState(r.worktree, session), [session], session.id, lines.filter((l) => (byId.get(l.session)?.id ?? l.session) === session.id), true, r.group.name)
-          : 'line' in r ? lineRow(lines.find((l) => l.key === r.line.key) ?? r.line, true, undefined, true) : null;
-        const key = 'session' in r ? r.session.id : r.line.key;
-        return <div key={key} className="grp" data-project={r.group.name}>{row}</div>;
+        const session = byId.get(r.session.id) ?? r.session;
+        return (
+          <div key={r.session.id} className="grp" data-project={r.group.name}>
+            {wtRow({ ...r.worktree, name: sessionName(r.session) }, foldedState(r.worktree, session), [session], session.id, true, r.group.name)}
+          </div>
+        );
       })}
-      {rows.length > 2 && moreBtn(key, rows.length - 2, t(rows.slice(2).some((r) => 'state' in r && r.state.kind === 'fail') ? 'tree.more' : 'tree.moreWaiting', { n: rows.length - 2 }))}
+      {rows.length > 2 && moreBtn(key, rows.length - 2, t(rows.slice(2).some((r) => r.state.kind === 'fail') ? 'tree.more' : 'tree.moreWaiting', { n: rows.length - 2 }))}
     </>
   );
-  const renderProject = (frozenGroup: Group) => {
-              const g: Group = liveGroup.get(frozenGroup.project) ?? frozenGroup;
+  const renderProject = (frozenAll: Group, ctx: string | null = null, nobars = false) => {
+              // Every seat of the project on every machine: the bars count these whatever the filter or band shows.
+              const full: Group = liveGroup.get(frozenAll.project) ?? frozenAll;
+              const seats = [...full.main, ...full.worktrees.flatMap((w) => w.sessions)].map((s) => byId.get(s.id) ?? s);
+              // A remote-only project names its machine once, on its head; its rows then take no pill.
+              const places = new Set(seats.map(machineOf));
+              const remoteOnly = multi && places.size === 1 && !places.has('') ? [...places][0] : null;
+              // Smart Lead pin: cut to one machine, a Lead elsewhere stays as a context pin only for its live workers there.
+              const pinned = new Set(ctx === null ? [] : seats.filter((s) => machineOf(s) !== ctx && !owners.has(s.id) && liveKids(s.id, p.sessions, owners).some((k) => machineOf(k) === ctx)).map((s) => s.id));
+              const keep = (s: Session) => pinned.has(s.id);
+              const g: Group = ctx === null ? full : onMachine(full, ctx, keep);
+              const frozenGroup = ctx === null ? frozenAll : onMachine(frozenAll, ctx, keep, (s) => byId.get(s.id) ?? s); // held rows: the live machine
+              ctxNow.machine = ctx ?? remoteOnly ?? '';
+              ctxNow.filter = ctx;
+              ctxNow.pinned = pinned;
               // A2 (look 1117): a hold keeps the order, never a worktree row whose folder and sessions are both gone.
               const structure = held ? { ...frozenGroup, worktrees: frozenGroup.worktrees.filter((w) => g.worktrees.some((x) => x.path === w.path) || w.sessions.some((s) => byId.has(s.id))) } : g;
               const collapsed = p.collapsed.includes(g.project) && !deepOpen.has(g.project) && auto.project !== g.project;
-              // V2-8e: one decision line per asking session, on its row; a main-folder or project-level one under the header.
-              const { lines, fresh } = decisionLines(liveGroup.get(g.project)?.items ?? [], held ? (held.items.get(g.project) ?? []) : null);
+              // V2-8e: the asks that arrived while the rows hold still, for the head's "new N".
+              const { fresh } = decisionLines(liveGroup.get(g.project)?.items ?? [], held ? (held.items.get(g.project) ?? []) : null);
               const folded = collapsed;
               const mainId = structure.main[0]?.id ?? structure.worktrees[0]?.sessions[0]?.id;
-              const cleanOpen = openWt.has(g.project);
               const mainLive = structure.main.map((s) => byId.get(s.id) ?? s);
               // needs 92 (ticket 180, RC gap 3): a working or waiting main-folder session gets its own row (blue arc, or orange
               // your-turn with its line under it, needs 95); the head stands for the folder, not for it. Which sessions get one
@@ -651,76 +649,43 @@ export function Tree(p: Props) {
               // finished" row, then the head's history mark); they never had a strip bar, so the strip is as it was.
               // Real-app 11-10 defect 4: a failed agent ended too, but it needs you, so it keeps its own row outside the fold.
               const workIds = new Set(structure.main.filter((s) => !(ended(s) || p.wt?.settled.has(s.id)) || status(s) === 'failed').map((s) => s.id));
-              const mainQuiet = mainLive.filter((s) => !workIds.has(s.id));
               const all = [...mainLive, ...structure.worktrees.flatMap((w) => w.sessions.map((s) => byId.get(s.id) ?? s))];
-              const failed = failedIn([g]);
               // From the live group, not the frozen structure: the strip updates while the rows hold still (needs 49), and holds with the head's counts.
               const stripOf = stripSessions({ main: g.main.filter((s) => !p.wt?.settled.has(s.id)).map((s) => byId.get(s.id) ?? s) /* item 13: a row moved to done is no idle bar */, worktrees: g.worktrees.map((w) => ({ ...w, sessions: w.sessions.filter((s) => !p.wt?.settled.has(s.id)).map((s) => byId.get(s.id) ?? s) })) }, facts);
               // Ticket 419 (after 372): a limited session counts with waiting here too, as its group head's label counts it.
               const limited = stripOf.filter((s) => status(s) === 'limited').length;
+              const failed = failedIn([g]);
               const counts = t('tree.counts', { running: all.filter((s) => agentState(s) === 'running').length, working: g.counts.working, waiting: g.counts.waiting + limited, attention: g.counts.attention });
-              const shown = headHold.shown(g.project, { waiting: g.counts.waiting, failed, fresh, strip: stripOf }); // TREEHEAD-FREEZE: what the head drew when the hover or focus began
+              const shown = headHold.shown(g.project, { waiting: g.counts.waiting, failed, fresh, strip: seats }); // TREEHEAD-FREEZE: what the head drew when the hover or focus began
               // TREEROWS: one row per worktree. The order is the one at freeze (frozen sessions); the state shown is live.
               const now = Date.now();
-              const { justs, today, rows: finishedRows } = finishedOf(structure, now);
+              const { justs, rows: finishedRows } = finishedOf(structure, now);
               const mainRows = structure.main
                 .filter((s) => workIds.has(s.id))
                 .map((s) => ({ path: `main:${s.id}`, name: sessionName(s), sessions: [s] }));
-              const wtOf = new Map([...mainRows, ...structure.worktrees].flatMap((w) => w.sessions.map((s) => [s.id, w.path] as const)));
-              const rowOf = (l: Line) => wtOf.get(byId.get(l.session)?.id ?? l.session); // a resumed asker's old id finds its row
-              const linesOf = (w: Worktree) => lines.filter((l) => rowOf(l) === w.path);
-              const headLines = lines.filter((l) => !rowOf(l));
               const wtRows = [...mainRows, ...structure.worktrees].map((w) => {
                 const fact = facts?.get(w.path);
                 // Held, the row keeps its place but takes the live sessions of its folder: a shell restarted there names it (verify look, ticket 991 A7).
                 const sessions = (g.worktrees.find((x) => x.path === w.path) ?? w).sessions.map((s) => byId.get(s.id) ?? s);
                 const order = rowState(w, w.sessions, fact, now, unreadLine(w.sessions.map((s) => byId.get(s.id) ?? s)), t);
-                // needs 49: while held, a row whose line still shows keeps its frozen look (an answered row's tone flip moved its line 1px).
-                return { w, sessions, order, state: held && linesOf(w).length ? order : rowState(w, sessions, fact, now, unreadLine(sessions), t) };
+                return { w, sessions, order, state: rowState(w, sessions, fact, now, unreadLine(sessions), t) };
               });
               const ordered = byUrgency(wtRows.map((r) => ({ ...r, state: r.order })));
               // Owner 11-17: the lead's row is the project's first row, whatever the urgency order says; the rest keep that order.
-              const leads = (r: (typeof wtRows)[number]) => (r.sessions.some((s) => leadSeatMate(s, team)) ? 0 : 1);
+              const leads = (r: (typeof wtRows)[number]) => (r.sessions.some((s) => leadInfo(byId.get(s.id) ?? s)) ? 0 : 1);
               const listedWt = ordered.filter((r) => !leaves(r.state) && !finishedRows.has(r.w.path)).map((r) => wtRows.find((x) => x.w === r.w)!).sort((a, b) => leads(a) - leads(b));
-              // Ticket 1115 step 1 (mockup docs/design/workers-1115, panel 2): under a drawn lead row its workers fold. One that
-              // needs the owner (asks, failed, blocked, waits for an answer) comes up under the lead; the others that run wait
-              // behind "▸ N more working". An ended one and a Reviewer (a stage of its task) have no row; the lead row says how many work.
-              const leadDrawn = listedWt.some((r) => leads(r) === 0);
-              const isCrew = (r: (typeof wtRows)[number]) => leadDrawn && r.sessions.length > 0 && r.sessions.every((s) => workers.has(s.id));
-              const shownWt = listedWt.filter((r) => !isCrew(r));
-              const needsYou = (s: Session) => ['waiting', 'failed'].includes(status(rawOf(s))) || shownStatus(rawOf(s)) === 'asked';
-              // Review r1: a Reviewer that needs the owner comes up like any worker; one that runs or idles has no row.
-              const crew = listedWt.filter(isCrew);
-              const crewUp = crew.filter((r) => r.sessions.some(needsYou));
-              const crewRest = crew.filter((r) => !crewUp.includes(r) && !r.sessions.every(isReviewer) && r.sessions.some((s) => agentState(s) === 'running'));
-              // Review r1: "N working" counts the seats whose turn runs now, not every open seat; an idle one folds as "▸ N more".
-              const busyOf = (r: (typeof wtRows)[number]) => r.sessions.some((s) => shownStatus(rawOf(s)) === 'working');
-              const busy = crew.filter((r) => !r.sessions.every(isReviewer) && busyOf(r)).length;
-              // Review r1 (default 250 px tree): beside the "N need you" pill the lead row has room for the lead's name only, so
-              // the count goes to the line under the lead, which has the tree's whole width.
-              const pillOn = !!needShown && teamWaiting(needShown.sessions, needShown.owner, g.project, false) > 0;
-              const crewSum = pillOn && busy ? t('tree.workers.badge', { n: busy }) : '';
-              const moreWord = t(crewRest.every(busyOf) ? 'tree.workers.more' : 'tree.workers.moreIdle', { n: crewRest.length });
-              const crewKey = `crew:${g.project}`;
-              const crewLine = (r: (typeof wtRows)[number]) => {
-                const raw = r.sessions.map(rawOf);
-                return wtRow(r.w, rowState(r.w, raw, facts?.get(r.w.path), now, unreadLine(raw), t), raw, open(raw), linesOf(r.w));
-              };
-              const badge = (r: (typeof wtRows)[number]) => (leads(r) === 0 && busy && !pillOn ? t('tree.workers.badge', { n: busy }) : undefined);
-              const gone = ordered.filter((r) => leaves(r.state)).map((r) => wtRows.find((x) => x.w === r.w)!);
-              // A waiting main-folder row sits with the header's lines, so the needs 49 cap (two, then "+N") still holds for it.
-              // Ticket 1067: folded, the lead's row stays while its pill holds seat asks (they have no line of their own).
-              const pillN = (r: (typeof shownWt)[number]) => (leads(r) === 0 ? (hushed.get(g.project) ?? 0) : 0);
-              const atHead = (r: (typeof shownWt)[number]) => (linesOf(r.w).length > 0 && (folded || mainRows.includes(r.w))) || (folded && pillN(r) > 0);
-              const units: ({ line: Line } | { r: (typeof shownWt)[number] })[] = [...headLines.map((line) => ({ line })), ...shownWt.filter(atHead).map((r) => ({ r }))];
-              const more = units.slice(2).reduce((n, u) => n + ('line' in u ? u.line.items.length : linesOf(u.r.w).reduce((m, l) => m + l.items.length, pillN(u.r))), 0);
+              // Two levels: a row whose sessions are all children has no sidebar row (Lineage, or Level 2 under its Lead).
+              const shownWt = listedWt.filter((r) => !(r.sessions.length > 0 && r.sessions.every((s) => owners.has(s.id))));
+              // The head's bars and its folded wash read every seat (hidden children too), never the filtered rows.
+              const wash = folded ? (seats.some((s) => barTone(s) === 'need') ? 'need' : seats.some((s) => barTone(s) === 'fail') ? 'fail' : undefined) : undefined;
+                            const onClean = p.onCleanUp ? () => p.onCleanUp!(g.project) : p.wt ? () => p.wt!.setAsk({ kind: 'tidy', project: g.project }) : undefined;
               const remote = all.find((x) => x.machine)?.machine;
               const plusKind = !remote && p.onStartIn ? quickKind : undefined;
               const plusName = plusKind === 'claude' || plusKind === 'codex' ? t('firstUse.rowPlus', { agent: plusKind === 'codex' ? 'Codex' : 'Claude', name: g.name }) : t('tree.newSession', { name: g.name });
               const open = (sessions: Session[]) => (sessions.find((s) => status(s) === 'waiting') ?? sessions.find((s) => status(s) === 'failed') ?? sessions.find((s) => status(s) === 'working') ?? sessions.find((s) => agentState(s) === 'running') ?? sessions[0])?.id;
               return (
                 <div key={g.project} className="grp" data-urgency={g.urgency} data-project={g.name} role="group" aria-label={t('tree.projectLabel', { name: g.name, urgency: t(`mw.status.${g.urgency}`) })}>
-                  <div className="row head" data-project-path={g.project} onPointerDown={(e) => pdrag.start(e, g.project, g.name)} {...headHold.bind(g.project, { waiting: g.counts.waiting, failed, fresh, strip: stripOf })} onContextMenu={() => (p.projects.setMenuProject(g.project), p.wt?.select(null))} aria-current={structure.main.some((s) => s.id === p.current) ? 'true' : undefined} data-selected={p.selected === g.project ? '' : undefined}>
+                  <div className="row head" data-wash={wash} data-project-path={g.project} onPointerDown={(e) => pdrag.start(e, g.project, g.name)} {...headHold.bind(g.project, { waiting: g.counts.waiting, failed, fresh, strip: seats })} onContextMenu={() => (p.projects.setMenuProject(g.project), p.wt?.select(null))} aria-current={structure.main.some((s) => s.id === p.current) ? 'true' : undefined} data-selected={p.selected === g.project ? '' : undefined}>
                     <button className="chev" data-hint-quiet aria-expanded={!collapsed} aria-label={t(collapsed ? 'tree.expand' : 'tree.collapse', { name: g.name })} onClick={() => (auto.project === g.project ? setAuto((a) => ({ ...a, project: undefined })) : deepOpen.has(g.project) ? setDeepOpen((s) => toggle(s as Set<string>, g.project)) : p.onToggle(g.project))}>
                       <Icon name={folded ? 'chevron-right' : 'chevron-down'} size={10} />
                     </button>
@@ -728,6 +693,7 @@ export function Tree(p: Props) {
                       {p.core && <ProjectIcon core={p.core} project={g.project} />}
                       <b>{g.name}</b>
                     </HeadName>
+                    {remoteOnly && ctx !== remoteOnly && pillOf(remoteOnly, remoteOnly)}
                     {tree.pins.includes(g.project) && (
                       <span className="pin-mark" role="img" aria-label={t('tree.pinned')} title={t('tree.pinned')}>
                         ⊤
@@ -742,11 +708,7 @@ export function Tree(p: Props) {
                     <span className="chip" role="status" aria-live="polite" aria-label={fresh > 0 ? plural(t, 'tree.newWaiting', fresh) : undefined} data-shown={shown.fresh !== fresh ? (shown.fresh > 0 ? t('tree.newChip', { n: shown.fresh }) : '') : undefined}>
                       {fresh > 0 ? t('tree.newChip', { n: fresh }) : ''}
                     </span>
-                    {today.length > 0 && <DoneBars n={today.length} open={donePop?.project === g.project} onClick={(el) => setDonePop((d) => (d?.project === g.project ? null : { project: g.project, anchor: el }))} t={t} />}
-                    <Strip sessions={shown.strip ?? stripOf} dim={!collapsed} next={nextUp} onPick={pick(`p:${g.project}`)} t={t} />
-                    {/* V2-CF4: a main-folder session has no row of its own, so the head row is its session row and `↳ N`
-                        is that row's right end, after the name and "main" (option A: "fix-queue claude ↳ 3"). */}
-                    {kidsCount(mainQuiet, g.name)}
+                    {!nobars && <HeadBars sessions={shown.strip ?? seats} done={finishedOf(full, now).today} merged={cleanable(full, facts ?? new Map()).length} {...popMarks} dim={!collapsed} name={g.name} onJump={(s, tone) => go(s, 'open', PULSE[tone])} onClean={onClean} onHistory={() => openHistory(g.project)} t={t} />}
                     {/* V2.5-15: Open in editor and Set icon, hover buttons like "+" */}
                     {p.core && <ProjectTools core={p.core} project={g.project} name={g.name} onError={setToolError} t={t} />}
                     {/* F15: an added project with no session leaves the tree the way it came: its own remove */}
@@ -764,15 +726,10 @@ export function Tree(p: Props) {
                       </button>
                     )}
                   </div>
-                  {/* V2-8e: a waiting main-folder session's row with its line, or a project-level decision, sits right under the header. Folding hides only quiet
-                      rows: your-turn rows and their lines stay (HIDEROWS). Under the header, and folded, at most two show
-                      and the rest count as "+N" (the V2-9 waiting-row rule). */}
-                  {units.slice(0, moreOpen.has(`project:${g.project}`) ? units.length : 2).map((u) => 'line' in u ? lineRow(u.line, true, undefined, folded) : wtRow(u.r.w, u.r.state, u.r.sessions, open(u.r.sessions), linesOf(u.r.w), folded, undefined, badge(u.r)))}
-                  {more > 0 && moreBtn(`project:${g.project}`, more, t(folded ? 'tree.moreWaiting' : 'tree.more', { n: more }))}
                   {!folded && (
                     <>
-                      {/* V2-CF4: the main folder has no worktree row of its own: its sessions' children sit here. */}
-                      {kidsUnder(mainQuiet)}
+                      {/* A Lead is always the first Level 1 row of its project block, under every filter and grouping. */}
+                      {shownWt.filter((r) => leads(r) === 0).map((r) => wtRow(r.w, r.state, r.sessions, open(r.sessions)))}
                       {notesByProject[g.project] && (
                         <button type="button" className="row wt2 idle notes-row" data-notes-row={g.project} onClick={() => openNotes(g.project)}>
                           <span className="nicon" aria-hidden>
@@ -782,39 +739,18 @@ export function Tree(p: Props) {
                           <span className="tm">{t('pnotes.updated', { time: shortAge(Date.now() - notesByProject[g.project].updated) })}</span>
                         </button>
                       )}
-                      {/* Ticket 1022 (owner, mockup 5; lead first, owner 11-17): the lead's row, then main-folder rows (a
-                          just-finished one last among them), then worktree rows, then the clean-up fold; each part in urgency order. */}
-                      {shownWt.filter((r) => !atHead(r) && leads(r) === 0).map((r) => wtRow(r.w, r.state, r.sessions, open(r.sessions), linesOf(r.w), false, undefined, badge(r)))}
-                      {crewUp.length + crewRest.length > 0 && (
-                        <div className="crew" data-crew={g.project}>
-                          {crewUp.map(crewLine)}
-                          {(crewSum || crewRest.length > 0) && (
-                            <div className="crewsum">
-                              {crewSum && <span className="crewn">{crewSum}</span>}
-                              {crewRest.length > 0 && moreBtn(crewKey, crewRest.length, moreWord)}
-                            </div>
-                          )}
-                          {moreOpen.has(crewKey) && crewRest.map(crewLine)}
-                        </div>
-                      )}
-                      {shownWt.filter((r) => !atHead(r) && leads(r) === 1 && mainRows.includes(r.w)).map((r) => wtRow(r.w, r.state, r.sessions, open(r.sessions), linesOf(r.w)))}
+                      {/* Ticket 1022 (owner, mockup 5): then main-folder rows (a just-finished one last among them), then
+                          worktree rows; each part in urgency order. */}
+                      {shownWt.filter((r) => leads(r) === 1 && mainRows.includes(r.w)).map((r) => wtRow(r.w, r.state, r.sessions, open(r.sessions)))}
                       {justs.map((s) => <JustRow key={`just:${s.id}`} s={s} now={now} t={t} onOpen={() => p.onOpen(s.id)} />)}
-                      {shownWt.filter((r) => !atHead(r) && leads(r) === 1 && !mainRows.includes(r.w)).map((r) => wtRow(r.w, r.state, r.sessions, open(r.sessions), linesOf(r.w)))}
+                      {shownWt.filter((r) => leads(r) === 1 && !mainRows.includes(r.w)).map((r) => wtRow(r.w, r.state, r.sessions, open(r.sessions)))}
                       {p.wt?.creating
                         .filter((c) => c.project === g.project)
                         .map((c) => (
-                          <span key={`creating-${c.key}`} className="row wt2 idle creating" role="status" aria-label={t('tree.creatingLabel', { name: c.name })}>
-                            <i className="sdot" data-dot="run" aria-hidden />
+                          <span key={`creating-${c.key}`} className="row wt2 idle creating" data-mark="work" role="status" aria-label={t('tree.creatingLabel', { name: c.name })}>
                             <span className="n">{c.name}</span> <span className="dim">{t('tree.creating')}</span>
                           </span>
                         ))}
-                      <CleanupLine
-                        t={t}
-                        items={gone.map((r) => ({ key: r.w.path, name: r.w.name, state: r.state, sessionId: open(r.sessions), onOpen: () => open(r.sessions) && p.onOpen(open(r.sessions)!) }))}
-                        open={cleanOpen}
-                        onToggle={(o) => setOpenWt((s) => (o === s.has(g.project) ? s : toggle(s, g.project)))}
-                        onCleanUp={p.onCleanUp ? () => p.onCleanUp!(g.project) : p.wt ? () => p.wt!.setAsk({ kind: 'tidy', project: g.project }) : undefined}
-                      />
                       {/* Owner 11-17: with two or more agents at work and no leader, one quiet line says a leader can run them; closed once, it never shows again. */}
                       {/* Lead structure F1: the coordinator session closed; the place says so until the user names another. */}
                       {g.project !== team.home && !leadOf(team, g.project) && !team.coordinators?.[g.project] && team.gone?.[g.project] && (
@@ -854,9 +790,6 @@ export function Tree(p: Props) {
                       <SubViews project={g.project} name={g.name} ctx={p.subviews} t={t} />
                     </>
                   )}
-                  {donePop?.project === g.project && p.core && (
-                    <DonePopover core={p.core} anchor={donePop.anchor} name={g.name} project={g.project} sessions={today} t={t} onOpen={p.onOpen} onClose={(back) => (setDonePop(null), back && donePop.anchor.focus())} />
-                  )}
                 </div>
               );
   };
@@ -883,8 +816,6 @@ export function Tree(p: Props) {
     el.dataset.pulse = to.tone;
     window.setTimeout(() => delete el.dataset.pulse, 1000);
   });
-  const hidden = useHidden(nav, queue);
-  const scrollTo = (id: string) => nav.current && placeOf(nav.current, id)?.scrollIntoView({ block: 'nearest' });
   const navKey = (e: ReactKey<HTMLElement>) => {
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.nativeEvent.isComposing) return;
     const { els, rows } = treeRows(e.currentTarget);
@@ -901,11 +832,20 @@ export function Tree(p: Props) {
 
   const edit = p.projects.edit;
   const toggleFold = (key: string, present: boolean) => (setFolds(present ? tree.folded.filter((k) => k !== key) : [...tree.folded, key]), void edit({ op: 'fold', key, folded: !present }));
-  const renderPlaced = (pg: ProjectGroup) => {
+  /** What the head bars' popover draws for a row, in the sidebar's own marks; its context machine is This Mac. */
+  const popMarks = {
+    owners,
+    leadOf: (s: Session) => {
+      const info = leadInfo(s);
+      return info ? { face: faceOf(s), n: info.n, label: t('treeView.kids', { n: info.n }), onOpen: () => showLineage(s) } : null;
+    },
+    machineOf: (s: Session) => (multi && s.machine ? pillOf(s.machine, s.machine) : null),
+  };
+  const renderPlaced = (pg: ProjectGroup, ctx: string | null = null, nobars = false) => {
     const name = pg.name ?? '';
     const folded = pg.name !== null && groupFolded(tree, pg.name) && auto.group !== pg.name;
     const groups = [...pg.pinned, ...pg.open];
-    const inner = folded ? renderFolded(foldedRows(groups), `group:${name}`) : groups.map((g) => renderProject(g));
+    const inner = folded ? renderFolded(foldedRows(groups, ctx), `group:${name}`) : groups.map((g) => renderProject(g, ctx, nobars));
     if (pg.name === null) return <div key="~ungrouped">{inner}</div>;
     const members = new Set(groups.map((g) => g.project));
     const mine = [...members].map((m) => liveGroup.get(m)).filter((g): g is Group => !!g);
@@ -915,8 +855,7 @@ export function Tree(p: Props) {
     // The header's bar and counts follow the live projects while the rows hold still (needs 49).
     const sessions = mine.flatMap((g) => [...g.main, ...g.worktrees.flatMap((w) => w.sessions)]).map(withoutNotes);
     const states = sessions.map(status);
-    // Ticket 1067: a lead marked your-turn for its seats' asks counts them (its pill's), not one.
-    const waiting = asks(liveItems).length + sessions.filter((s) => s.attention.waiting && !s.pending.length && !(hushed.has(s.project) && leadSeatMate(s, team))).length + mine.reduce((n, g) => n + (hushed.get(g.project) ?? 0), 0);
+    const waiting = asks(liveItems).length + sessions.filter((s) => s.attention.waiting && !s.pending.length).length;
     const urgency = urgencyOf(waiting ? [...states, 'waiting'] : states);
     const counts = t('tree.countsGroup', { working: sessions.filter((s) => shownStatus(s) === 'working').length, waiting: waiting + states.filter((s) => s === 'limited').length, attention: states.filter((s) => s === 'failed' || s === 'stale').length });
     // FIDELITY BAR (needs 130, mockup ③; open too, needs 196): a group head carries its project rows' strips merged, in the same
@@ -941,9 +880,8 @@ export function Tree(p: Props) {
           </span>
           {/* Mockup ③ ".d": how many projects the folded group holds, where a project head shows "main". */}
           {folded && <span className="d">{plural(t, 'tree.projects', members.size)}</span>}
-          {/* Ticket 1022: a group head sums its projects' finished sessions of today. */}
-          {((n) => n > 0 && <DoneBars n={n} t={t} />)(mine.reduce((n, g) => n + finishedOf(g, Date.now()).today.length, 0))}
-          <Strip sessions={mine.flatMap((g) => stripSessions(g, facts))} dim={!folded} next={nextUp} onPick={pick(`g:${name}`)} t={t} />
+          {/* A group head's bars sum its projects' seats, hidden children included, and their finished sessions of today. */}
+          {!nobars && <HeadBars sessions={sessions.map((s) => byId.get(s.id) ?? s)} done={mine.flatMap((g) => finishedOf(g, Date.now()).today)} merged={mine.reduce((n, g) => n + cleanable(g, facts ?? new Map()).length, 0)} {...popMarks} dim={!folded} name={name} onJump={(s, tone) => go(s, 'open', PULSE[tone])} t={t} />}
           {pdrag.drag?.over === name && <span className="droplabel" role="status">{t('tree.drag.over', { group: name })}</span>}
         </div>
         {/* needs 130: the folded body contains only the shared waiting-row budget. */}
@@ -954,7 +892,81 @@ export function Tree(p: Props) {
     );
   };
 
+  // The machine views (tree/ViewMenu.tsx): a session names its machine by alias, '' on This Mac.
+  const keyOf = (m: { local: boolean; id: string }) => (m.local ? '' : m.id);
+  const allGroups = byProject(shown);
+  const seatsOf = (g: Group) => [...g.main, ...g.worktrees.flatMap((w) => w.sessions)].map((s) => byId.get(s.id) ?? s);
+  // The Home folder's seats sit in the Home group, not in a project, and still count for their machine.
+  const homeSeats = team.home ? p.sessions.filter((s) => s.project === team.home && s.state !== 'closed' && !s.account_tab && !s.side_chat) : [];
+  const everySeat = [...liveSessions, ...homeSeats];
+  const loadOf = (at: string) => {
+    const on = everySeat.filter((s) => machineOf(s) === at && s.state !== 'closed');
+    return { need: on.filter((s) => barTone(s) === 'need').length, active: on.filter((s) => barTone(s) === 'work').length };
+  };
+  // A project shows under a machine when a seat runs there (or a Lead there is pinned for its workers); bare folders stay on This Mac.
+  const onIt = (g: Group, at: string) => seatsOf(g).some((s) => machineOf(s) === at) || (at === '' && seatsOf(g).length === 0);
+  const hiddenBy = (at: string) => allGroups.filter((g) => !onIt(g, at) && !seatsOf(g).some((s) => liveKids(s.id, p.sessions, owners).some((k) => machineOf(k) === at)));
+  const machineNote = (at: string) => {
+    const off = hiddenBy(at);
+    if (!off.length) return null;
+    const need = off.flatMap(seatsOf).filter((s) => barTone(s) === 'need').length;
+    return (
+      <p className="mnote" role="note">
+        {t('treeView.hidden', { n: off.length })}
+        {need > 0 && <> · <span data-tone="need">{t('treeView.hiddenNeeds', { n: need })}</span></>}{' '}
+        <button type="button" className="btn" onClick={() => setView({ machine: null })}>{t('treeView.showAll')}</button>
+      </p>
+    );
+  };
+  const projectsAt = (at: string | null) => (at === null ? allGroups : allGroups.filter((g) => !hiddenBy(at).includes(g)));
   const homeGroup = (core: CoreClient) => <HomeGroup t={t} core={core} team={team} sessions={p.sessions} current={p.current} onOpen={p.onOpen} />;
+  /** A band's four bars: every seat on its machine, hidden children included, its finished sessions of today and the merged
+   *  worktrees a clean can take there (never on a read-only link or an offline machine). */
+  const bandBars = (m: (typeof fleet.machines)[number]) => {
+    const at = keyOf(m);
+    const groups = [...liveGroup.values()];
+    const now = Date.now();
+    const merged = m.online && !m.readOnly ? groups.map((g) => ({ project: g.project, n: cleanable(onMachine(g, at), facts ?? new Map()).length })).filter((x) => x.n) : [];
+    // A clean is one project's dialog: with merged worktrees in several projects the band offers none, each head does.
+    const one = merged.length === 1 ? merged[0].project : null;
+    const onClean = one === null ? undefined : p.onCleanUp ? () => p.onCleanUp!(one) : p.wt ? () => p.wt!.setAsk({ kind: 'tidy', project: one }) : undefined;
+    return (
+      <HeadBars
+        sessions={everySeat.map((s) => byId.get(s.id) ?? s).filter((s) => machineOf(s) === at)}
+        done={groups.flatMap((g) => finishedOf(onMachine(g, at), now).today)}
+        merged={merged.reduce((n, x) => n + x.n, 0)}
+        {...popMarks}
+        dim={false}
+        name={m.name}
+        onJump={(s, tone) => go(s, 'open', PULSE[tone])}
+        onClean={onClean}
+        t={t}
+      />
+    );
+  };
+  const machineBands = () => {
+    const bands = fleet.machines.filter((m) => filterAt === null || keyOf(m) === filterAt).map((m) => ({ m, groups: projectsAt(keyOf(m)), home: m.local && !!team.home && !!p.core }));
+    const drawn = bands.filter((b) => b.groups.length || b.home);
+    const empty = bands.length - drawn.length;
+    return (
+      <>
+        {drawn.map(({ m, groups, home }) => (
+          <div key={m.id} role="group" aria-label={m.name} data-machine={m.id}>
+            <div className="mach">
+              <StateDot state={dotOf(m)} />
+              <span>{m.name}</span>
+              {(m.local || !m.online || m.readOnly) && <span className="tvtag mtag">{t(m.local ? 'treeView.home' : !m.online ? 'treeView.offlineTag' : 'treeView.readOnly')}</span>}
+              {bandBars(m)}
+            </div>
+            {home && p.core && homeGroup(p.core)}
+            {place(groups, tree).map((pg) => renderPlaced(pg, keyOf(m), true))}
+          </div>
+        ))}
+        {filterAt !== null && machineNote(filterAt)}
+        {empty > 0 && <p className="mnote">{t('treeView.noSessions', { n: empty })}</p>}
+      </>
+    );
+  };
   return (
     <aside
       ref={aside}
@@ -967,7 +979,7 @@ export function Tree(p: Props) {
       onPointerLeave={(e) => !overlay(e.relatedTarget) && drop.current(false)}
       onPointerCancel={() => drop.current(false)}
       onKeyDown={(e) => ((focus.current = true), hold(), bracket(e))}
-      onFocus={() => !moving.current && ((focus.current = true), hold())}
+      onFocus={() => ((focus.current = true), hold())}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node) && !overlay(e.relatedTarget)) {
           focus.current = false;
@@ -983,6 +995,17 @@ export function Tree(p: Props) {
           <span>{t('tree.projectsTitle')}</span>
         </span>
         <span className="r">
+          {multi && (
+            <MachineFilter
+              machines={fleet.machines}
+              value={filterAt === null ? null : view.machine}
+              load={(id) => loadOf(id === THIS_MAC ? '' : id)}
+              elsewhere={filterAt !== null && everySeat.some((s) => machineOf(s) !== filterAt && barTone(s) === 'need')}
+              onPick={(id) => setView({ machine: id })}
+              t={t}
+            />
+          )}
+          <ViewMenu view={view} set={setView} multi={multi} t={t} />
           <button className="btn sm addproj" title={t('tree.addProjectHint')} onClick={askAddProject}>
             {t('tree.addProject')}
           </button>
@@ -1043,7 +1066,6 @@ export function Tree(p: Props) {
         </div>
       )}
       <nav ref={nav} className="tree" aria-label={t('tree.projectsTitle')} onKeyDown={navKey} onFocus={(e) => e.target.matches(ROW) && (roving.current = rove(e.currentTarget, e.target))}>
-        <Gather side="top" at={hidden.top} sessions={liveSessions} onScroll={scrollTo} onPick={pick('top')} t={t} />
         {shown.length === 0 && (
           <p className="empty">
             {t('tree.empty')}{' '}
@@ -1052,42 +1074,30 @@ export function Tree(p: Props) {
             </button>
           </p>
         )}
-        {team.home && p.core && !shown.some((m) => m.name === 'this Mac') && homeGroup(p.core)}
-        {shown.map((m) => (
-          <div key={m.name} role="group" aria-label={m.name === 'this Mac' ? t('tree.thisMac') : m.name}>
-            <div className="mach">{m.name === 'this Mac' ? t('tree.thisMac') : m.name}</div>
-            {m.name === 'this Mac' && team.home && p.core && homeGroup(p.core)}
-            {place(m.groups, tree).map(renderPlaced)}
-          </div>
-        ))}
-        <Gather side="bottom" at={hidden.bottom} sessions={liveSessions} onScroll={scrollTo} onPick={pick('bottom')} t={t} />
+        {/* A filter on another machine hides Home: its seats run on This Mac. */}
+        {(!multi || view.groupBy === 'project') && !filterAt && team.home && p.core && homeGroup(p.core)}
+        {/* One Mac, or Group by Project: one list of projects with no machine chrome; a filter hides rows, never the bars' counts. */}
+        {(!multi || view.groupBy === 'project') && (
+          <>
+            {place(projectsAt(filterAt), tree).map((pg) => renderPlaced(pg, filterAt))}
+            {filterAt !== null && machineNote(filterAt)}
+          </>
+        )}
+        {/* Group by Machine: one band per machine, in the fleet's order; the band adds no indent. */}
+        {multi && view.groupBy === 'machine' && machineBands()}
       </nav>
     </aside>
   );
 }
 
-/** The surviving block to focus when the focused answered one goes: next, else previous, else the project head. */
-function successorOfFocus(aside: HTMLElement | null) {
-  const cur = document.activeElement as HTMLElement | null;
-  const grp = cur?.closest<HTMLElement>('.grp');
-  const block = cur?.closest<HTMLElement>('.sess');
-  if (!aside || !cur || !grp || !block || !aside.contains(cur) || !block.querySelector('.q.answered')) return null;
-  const all = [...grp.querySelectorAll<HTMLElement>('.sess')];
-  const keep = all.filter((e) => !e.querySelector('.q.answered'));
-  const at = all.indexOf(block);
-  const next = keep.find((e) => all.indexOf(e) > at) ?? keep.reverse().find((e) => all.indexOf(e) < at);
-  return { item: next?.querySelector<HTMLElement>('.q')?.dataset.item, project: grp.dataset.project!, from: cur.closest<HTMLElement>('.row.wt2')?.dataset.menuSession };
-}
-
 /** The "a leader can run these" line was closed once (this window's storage): it stays away. */
 const LEAD_OFF = 'nunchiro.leadSuggestOff';
 
-/** Ticket 1067: the lead row's pill opens the lead's seat, then its place's Team view where it lives (CentreView `openTeam`). */
-function LeadPill({ t, place, need, onOpen }: { t: T; place: string; need: { sessions: Session[]; owner: Decision[] }; onOpen: () => void }) {
-  const [at, put] = useTeamAt(place);
-  const items = waitingItems(need.sessions.filter((s) => s.project === place), need.owner.filter((d) => placeOfCard(d) === place));
-  return <NeedYou t={t} n={teamWaiting(need.sessions, need.owner, place, false)} tip={needTip(t, items)} onOpen={() => (onOpen(), teamOpen(at, put, place) && focusTeam())} />;
-}
+/** The row a bar jumps to glows in that bar's colour for a second (tree.css `[data-pulse]`). */
+const PULSE: Record<BarTone, Tone> = { need: 'o', fail: 'r', work: 'b', done: 'g' };
+
+/** A Lead with no bot record (a session that started children) wears the default face. */
+const LEAD_FACE = { shape: 'bot', tile: 'slate' };
 
 export function orderSessions(sessions: Session[], order: string[]) {
   const rank = new Map(order.map((id, i) => [id, i]));

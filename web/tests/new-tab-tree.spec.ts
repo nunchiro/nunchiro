@@ -101,15 +101,15 @@ test('new_tab_basic_interactions_card_and_done_row: Esc and focus return on the 
   await app.keyboard.press('Escape');
   await expect(card(app)).toHaveCount(0);
   await expect(trigger).toBeFocused(); // focus returns to the opener
-  // Ticket 1022: the bars are a button with a name and an expanded state; Enter opens the popover, Esc closes it to them.
-  const bars = app.locator('.grp[data-project="alpha"] .row.head > button.dbar');
+  // The done bar is a button with a name and an expanded state; Enter opens the popover, Esc closes it to the bar.
+  const bars = app.locator('.grp[data-project="alpha"] .row.head .hbars > .hb[data-tone="done"]');
   await expect(bars).toHaveAttribute('aria-expanded', 'false');
   await bars.focus();
   await app.keyboard.press('Enter');
   await expect(bars).toHaveAttribute('aria-expanded', 'true');
-  const pop = app.getByRole('dialog', { name: /alpha · 1 finished/ });
-  await expect(pop.locator('[data-done-item]')).toHaveCount(1);
-  await expect(pop.locator('[data-done-item]').first()).toBeFocused();
+  const pop = app.getByRole('dialog', { name: /^alpha · Done: 1/ });
+  await expect(pop.locator('.hpop-row')).toHaveCount(1);
+  await expect(pop.locator('.hpop-row .hpop-go').first()).toBeFocused();
   await app.keyboard.press('Escape');
   await expect(pop).toHaveCount(0);
   await expect(bars).toBeFocused();

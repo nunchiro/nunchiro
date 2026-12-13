@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { type Core, expect, openWindow, REPO, test } from './fixtures';
+import { asking } from './decision-rows-seed';
 
 function fakeClaude(core: Core) {
   const src = path.join(REPO, 'crates/nunchiro-core/tests/fixtures/claude-mode');
@@ -48,10 +49,9 @@ test('composer_sends_gated_enter: send_text then send_keys ["enter"] with compos
   await expect(app.locator('.composer .send')).toBeVisible();
   const ids = pendingIds(core, s.id);
   // `seen` is what the window itself holds for the session (App `target.pending`), not the core's snapshot: polling the CLI
-  // proves only that the core queued the dialog. Wait until the window has drawn that item (its decision line on the tree
-  // row, needs 92); typing before then makes the core refuse the text, as `composer_text_refused_when_dialog_unseen` pins
+  // proves only that the core queued the dialog. Wait until the window has drawn that item (the mark on its tree row); typing before then makes the core refuse the text, as `composer_text_refused_when_dialog_unseen` pins
   // (`seen: []` and "a request you have not seen is pending", round 4 log). No timeout is lengthened and no assertion below changes.
-  await expect(app.locator(`.tree .q[data-item="${ids[0]}"]`)).toBeVisible();
+  await expect(asking(app, s.id)).toBeVisible();
   await ta.fill('second');
   await ta.press('Enter');
   await expect.poll(() => sent.filter((r) => r.op === 'send_keys').length).toBe(2);

@@ -1,6 +1,6 @@
 // TREEHEAD (c), owner 2026-11-02 (tree4 r2): while a project head is hovered or has focus inside, its tools sit LEFT of the count
 // pills and overlap nothing; the name truncates further to make room. Tools and every pill stay clickable at every sidebar width.
-// Ticket 388: the pills are gone; the colour strip in the head's right column takes their place in every check here.
+// Ticket 388: the pills are gone; the head's bars (HeadBars.tsx) in its right column take their place in every check here.
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
@@ -9,8 +9,8 @@ import { openQuiet } from './tree-seed';
 import { ownerOk } from './acp-fakes';
 
 const WIDTHS = [0, 320, 240]; // 0 = the default width
-/** The head's orange (your turn) strip colour; `data-n` is its session count. */
-const you = (head: import('@playwright/test').Locator) => head.locator(':scope > .cstrip > .sg[data-tone="o"]');
+/** The head's orange (needs you) bar; `data-n` is its session count. */
+const you = (head: import('@playwright/test').Locator) => head.locator(':scope > .hbars > .hb[data-tone="need"]');
 const TOOLS = ':scope > :is(.ptool, .padd)';
 
 async function seeded(app: Page, core: Core, name = 'nunchiro') {
@@ -39,7 +39,7 @@ test('tools_left_of_counts: hovered head at 240 px, 320 px and the default width
     await app.mouse.move(900, 600);
     await head.hover({ position: { x: 30, y: 8 } });
     const tools = await boxes(head, TOOLS);
-    const pills = await boxes(head, ':scope > .cstrip > .sg');
+    const pills = await boxes(head, ':scope > .hbars > .hb');
     expect(tools.length, `${w}px tools`).toBeGreaterThanOrEqual(4);
     expect(pills.length).toBeGreaterThanOrEqual(1);
     const firstPill = Math.min(...pills.map((b) => b.l));
@@ -55,7 +55,7 @@ test('tools_clickable_on_hover: Open in editor and Set icon (and the pill beside
   await app.mouse.move(900, 600);
   await head.hover({ position: { x: 30, y: 8 } });
   // trial: the full actionability check, including "nothing else receives the click", without opening an editor or a file chooser.
-  for (const sel of ['.ped', '.pic', '.padd:not(.wtadd)', '.wtadd', '.cstrip > .sg[data-tone="o"]']) {
+  for (const sel of ['.ped', '.pic', '.padd:not(.wtadd)', '.wtadd', '.hbars > .hb[data-tone="need"]']) {
     await head.locator(`:scope > ${sel}, :scope > .r ${sel}`).first().click({ trial: true, timeout: 5000 });
   }
   // the "+" really answers: one press starts the default agent in the project (tree-start-1130.spec.ts has the details).
@@ -86,12 +86,13 @@ test('name_truncates_not_overflows: a long name ellipsizes while the tools show,
   }
 });
 
-test('strip_click_still_opens_session: the orange strip colour on a hovered head opens a waiting session, at 240 px too', async ({ app, core }) => {
+test('strip_click_still_opens_session: the orange bar on a hovered head lists the waiting sessions; the first opens, at 240 px too', async ({ app, core }) => {
   const head = await seeded(app, core);
   await width(app, 240);
   await app.mouse.move(900, 600);
   const ids = (await you(head).getAttribute('data-ids'))!.split(' ');
-  await you(head).click();
+  await you(head).click(); // two waiting: a popover, longest waiting first
+  await app.getByRole('dialog', { name: /needs you/i }).locator('.hpop-row').first().click();
   await expect.poll(() => app.locator('.tab[aria-selected="true"]').getAttribute('data-tab')).toBe(ids[0]); // the longest waiting
 });
 

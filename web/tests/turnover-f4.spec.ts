@@ -55,7 +55,7 @@ test('turnover_failed_card: the check rows, the waiting sentence, the three butt
   await expect(card.locator('.to-fine')).toHaveText('The old session is still open and waits. Nothing new starts until you pick.');
   await expect(card.getByRole('button')).toHaveText(['Show note', 'Start anyway', 'Ask it to finish the note ⌘↩']);
   // The tree row reads as your turn.
-  await expect(page.locator(`[data-hint-session="${s.id}"] .sw[data-word="you"]`)).toHaveText('needs you');
+  await expect(page.locator(`.tree button.row.wt2[data-hint-session="${s.id}"] .rslot`)).toHaveAttribute('data-mark', 'need'); // a Lead row: its slot
   // Show note opens the note in place.
   await card.getByRole('button', { name: 'Show note' }).click();
   await expect(card.locator('.to-note')).toContainText('Keyboard map merged');

@@ -6,7 +6,7 @@ import type { Locator, Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, openWindow, test, type Core } from './fixtures';
-import { fakes, gitRepo, noFront, pending, PERMISSION, proxy, show } from './decision-rows-seed';
+import { fakes, gitRepo, noFront, pending, PERMISSION, proxy, show, asking } from './decision-rows-seed';
 import { at, barEnd, card, drag, icon, lib, names, sidebar, startEdit, toast, zone } from './d5b';
 
 type Agent = { id: string; cwd: string };
@@ -18,7 +18,7 @@ async function setup(app: Page, core: Core, names: string[] = ['a', 'b', 'c']) {
   await openWindow(app);
   return { wt, px };
 }
-const line = (app: Page, a: Agent) => app.locator(`.q[data-line="${a.id}"]`);
+const line = (app: Page, a: Agent) => asking(app, a.id);
 const ask = async (app: Page, a: Agent, t: string, screen: string) => {
   show(a.cwd, `go-${t}`, screen);
   await expect(line(app, a)).toBeVisible({ timeout: 8000 });
@@ -38,10 +38,13 @@ const settled = (app: Page, core: Core) => {
     }, { intervals: [150] })
     .toBe(true);
 };
-/** Opens the jump from a row's details once and waits for `target` to hold focus (a re-filed prompt keeps its focus, ticket 70). */
-const jumpFocus = async (app: Page, a: Agent, target: Locator) => {
-  await line(app, a).locator('[data-act="details"]').click();
-  await expect(target).toBeFocused();
+/** Opens the Decisions widget and puts the keyboard on `target`, the button a check starts from. */
+const openOn = async (app: Page, target: Locator) => {
+  await icon(app, 'right', 'Decisions').click();
+  await expect(async () => {
+    await target.focus();
+    await expect(target).toBeFocused({ timeout: 100 });
+  }).toPass();
 };
 const side = (app: Page) => sidebar(app, 'right');
 const open = async (app: Page) => {
@@ -49,10 +52,10 @@ const open = async (app: Page) => {
   await expect(side(app)).toHaveAttribute('data-widget', 'decisions');
 };
 
-test('no_decision_card_in_chat: a jump from a row puts no answer control in the chat or composer zone', async ({ app, core }) => {
+test('no_decision_card_in_chat: opening Decisions puts no answer control in the chat or composer zone', async ({ app, core }) => {
   const { wt } = await setup(app, core);
   await ask(app, wt.b, 'b', PERMISSION('touch out-b'));
-  await line(app, wt.b).locator('[data-act="details"]').click();
+  await open(app);
   await expect(side(app).locator('.dc-item')).toHaveCount(1);
   await expect(app.locator('.deccard .dc-back')).toHaveCount(0);
   for (const zoneId of ['terminal', 'composer', 'waiting']) await expect(zone(app, zoneId).locator('.dc-item, [data-act="allow"], [data-act="deny"]')).toHaveCount(0);
@@ -116,13 +119,13 @@ test('widget_safe_allow_and_deny: key 1 allows and key 3 denies through the same
   ]);
 });
 
-test('widget_risky_allow_focus_enter_only: click and key 1 send nothing; deny leads and is focused; focus allow + Enter allows; no "don\'t ask again"', async ({ app, core }) => {
+test('widget_risky_allow_focus_enter_only: click and key 1 send nothing; deny leads; focus allow + Enter allows; no "don\'t ask again"', async ({ app, core }) => {
   const { wt, px } = await setup(app, core, ['a']);
   px.risky.add('wt-a');
   await ask(app, wt.a, 'a', PERMISSION('rm -rf build'));
   px.patch((d) => void (d.kind === 'permission' && (d.allow_always = 'Yes, allow all edits during this session')));
   const item = side(app).locator('.dc-item.risky');
-  await jumpFocus(app, wt.a, item.locator('[data-act="deny"]'));
+  await openOn(app, item.locator('[data-act="deny"]'));
   await expect(item.locator('.warn')).toHaveText('Caution');
   await expect(item.locator('[data-act="allow-always"]')).toHaveCount(0);
   const allow = item.locator('[data-act="allow"]');
@@ -138,15 +141,12 @@ test('widget_risky_allow_focus_enter_only: click and key 1 send nothing; deny le
   expect(px.sent.map((s) => [s.session, s.answer])).toEqual([[wt.a.id, { type: 'allow_once' }]]);
 });
 
-test('dont_ask_again_mouse_only_here: clickable in the widget, no key reaches it, absent from row and peek', async ({ app, core }) => {
+test('dont_ask_again_mouse_only_here: clickable in the widget, no key reaches it, absent from the row', async ({ app, core }) => {
   const { wt, px } = await setup(app, core, ['a']);
   await noFront(app); // ticket 1030: this checks the Decisions card
   await ask(app, wt.a, 'a', PERMISSION('touch out-a'));
   px.patch((d) => void (d.kind === 'permission' && (d.allow_always = 'Yes, allow all edits during this session')));
   await expect(line(app, wt.a).locator('[data-act="allow-always"]')).toHaveCount(0);
-  await line(app, wt.a).locator('[data-act="peek"]').click();
-  await expect(app.locator('.peek [data-act="allow-always"]')).toHaveCount(0);
-  await app.keyboard.press('Escape');
   await open(app);
   await settled(app, core);
   const always = side(app).locator('[data-act="allow-always"]');
@@ -158,26 +158,6 @@ test('dont_ask_again_mouse_only_here: clickable in the widget, no key reaches it
   expect(px.sent).toHaveLength(0);
   await always.click();
   await expect.poll(() => px.sent.map((s) => s.answer)).toEqual([{ type: 'allow_always' }]);
-});
-
-test('row_jump_opens_widget: details and Enter open the sidebar on that session first item; Esc and Meta+[ return to the row', async ({ app, core }) => {
-  const { wt } = await setup(app, core);
-  for (const t of ['b', 'c']) await ask(app, wt[t], t, PERMISSION(`touch out-${t}`));
-  const row = (a: Agent) => app.locator('.sess').filter({ has: line(app, a) }).locator('.row.wt2');
-  const first = (a: Agent) => side(app).locator(`[data-session="${a.id}"] .dc-item`).first().locator('[data-act="allow"], [data-act="deny"]').first();
-  await line(app, wt.c).locator('[data-act="details"]').click();
-  await expect(first(wt.c)).toBeFocused();
-  await app.keyboard.press('Escape');
-  await expect(row(wt.c).or(line(app, wt.c)).first()).toBeVisible();
-  await expect(app.locator('.sess').filter({ has: line(app, wt.c) }).locator(':focus')).toHaveCount(1);
-  // Look 1117 v3 (item 10): a row click opens the session; the jump is the line's details button, Enter or 2.
-  await line(app, wt.b).locator('[data-act="details"]').click();
-  await expect(first(wt.b)).toBeFocused();
-  await app.keyboard.press('Meta+BracketLeft');
-  await expect(app.locator('.sess').filter({ has: line(app, wt.b) }).locator(':focus')).toHaveCount(1);
-  await row(wt.b).focus();
-  await app.keyboard.press('Enter');
-  await expect(first(wt.b)).toBeFocused();
 });
 
 test('decisions_required: no ✕, the remove area refuses with the reason, it moves to the Left bar and into a zone and keeps working', async ({ app, core }) => {
@@ -199,7 +179,10 @@ test('decisions_required: no ✕, the remove area refuses with the reason, it mo
   await app.getByRole('toolbar', { name: 'Layout edit' }).getByRole('button', { name: 'Done', exact: true }).click();
   await icon(app, 'left', 'Tree').click();
   const item = app.locator('.wg[data-widget="decisions"] .dc-item');
-  await jumpFocus(app, wt.a, item.locator('[data-act="allow"]'));
+  await expect(async () => {
+    await item.locator('[data-act="allow"]').focus();
+    await expect(item.locator('[data-act="allow"]')).toBeFocused({ timeout: 100 });
+  }).toPass();
   await app.keyboard.press('Digit1');
   await expect.poll(() => px.sent.map((s) => s.answer.type)).toEqual(['allow_once']);
 });
@@ -233,15 +216,15 @@ const front = async (app: Page, a: Agent) => {
   await expect.poll(() => app.locator('.tab[aria-selected="true"]').getAttribute('data-tab')).toBe(a.id);
 };
 
-// Round 2 (Opus security review): a jump grants focus once. A later prompt of that session must never take focus from
+// Round 2 (Opus security review): focus is never granted by an arrival. A later prompt of that session must never take focus from
 // what the user is doing and leave an Enter, Space or 1 away from answering an item they never saw.
-test('answer_then_new_item_keeps_composer_focus: after an answer from a jump, a new item for the session never takes the composer focus', async ({ app, core }) => {
+test('answer_then_new_item_keeps_composer_focus: after an answer in Decisions, a new item for the session never takes the composer focus', async ({ app, core }) => {
   const { wt, px } = await setup(app, core, ['a', 'b']);
   await front(app, wt.a); // ticket 1030: b asks in the background, a's composer takes the keys
   twoPrompts(core);
   await ask(app, wt.b, 'b', PERMISSION('touch first'));
   const allow = side(app).locator('.dc-item [data-act="allow"]');
-  await jumpFocus(app, wt.b, allow);
+  await openOn(app, allow);
   await settled(app, core);
   await allow.click();
   await expect.poll(() => core.read(wt.b.id)).toContain('answered 1');
@@ -263,11 +246,11 @@ test('answer_then_new_item_keeps_composer_focus: after an answer from a jump, a 
   await expect(side(app).locator('.dc-item [data-act="allow"]')).not.toBeFocused();
 });
 
-test('reopen_sidebar_does_not_refocus_allow: closing and reopening the sidebar during a jump moves no focus onto Allow', async ({ app, core }) => {
+test('reopen_sidebar_does_not_refocus_allow: closing and reopening the sidebar after Allow held focus moves no focus back onto it', async ({ app, core }) => {
   const { wt, px } = await setup(app, core, ['a', 'b']);
   await front(app, wt.a); // ticket 1030: b asks in the background, a's composer takes the keys
   await ask(app, wt.b, 'b', PERMISSION('touch out-a'));
-  await jumpFocus(app, wt.b, side(app).locator('.dc-item [data-act="allow"]'));
+  await openOn(app, side(app).locator('.dc-item [data-act="allow"]'));
   await composer(app).focus();
   await icon(app, 'right', 'Decisions').click(); // closes
   await expect(app.locator('aside.sbar[data-side="right"]')).toHaveCount(0);
@@ -280,37 +263,6 @@ test('reopen_sidebar_does_not_refocus_allow: closing and reopening the sidebar d
   for (const key of ['Enter', 'Space', 'Digit1']) await app.keyboard.press(key);
   await app.waitForTimeout(400);
   expect(px.sent).toHaveLength(0);
-});
-
-// Round 3 (Opus re-review): a jump to a session with nothing waiting draws no card, so nothing used its focus request;
-// it stayed open and the session's next prompt took the focus onto Allow.
-test('answered_row_jump_never_focuses_later_item: a jump from an answered row, then a new prompt, never moves focus onto its buttons', async ({ app, core }) => {
-  const { wt, px } = await setup(app, core, ['a', 'b']);
-  await front(app, wt.a); // ticket 1030: b asks in the background, a's composer takes the keys
-  twoPrompts(core);
-  await ask(app, wt.b, 'b', PERMISSION('touch first'));
-  await line(app, wt.b).locator('[data-act="allow"]').click(); // answered from the row
-  await expect.poll(() => core.read(wt.b.id)).toContain('answered 1');
-  await expect.poll(() => pending(core).length).toBe(0);
-  // The answered row stays while the pointer is in the tree; clicking it still starts a jump (to a session with nothing waiting).
-  const answered = app.locator('.sess').filter({ has: line(app, wt.b) }).locator('.row.wt2');
-  await answered.focus(); // look 1117 v3 (item 10): a click opens the session; Enter is the jump
-  await app.keyboard.press('Enter');
-  await expect(side(app)).toHaveAttribute('data-widget', 'decisions');
-  await expect(side(app).locator('.dc-item')).toHaveCount(0);
-  await composer(app).focus();
-  show(wt.b.cwd, 'go-b-next', PERMISSION('touch second'));
-  await expect(side(app).locator('.dc-item')).toHaveCount(1, { timeout: 8000 });
-  const seen = new Set<string>();
-  for (let i = 0; i < 30; i++) {
-    seen.add(await app.evaluate(() => { const e = document.activeElement as HTMLElement; return e.dataset.act ?? e.id ?? e.tagName; }));
-    await app.waitForTimeout(40);
-  }
-  expect([...seen].filter((x) => ['allow', 'deny', 'choose'].includes(x))).toEqual([]);
-  await expect(composer(app)).toBeFocused();
-  for (const key of ['Enter', 'Space', 'Digit1']) await app.keyboard.press(key);
-  await app.waitForTimeout(400);
-  expect(px.sent.map((x) => x.answer.type)).toEqual(['allow_once']); // only the row's own answer
 });
 
 test('decisions_card_korean_701: a Korean window reads the card why line and its age from the catalogue', async ({ app, core }) => {
@@ -370,9 +322,8 @@ test('v31_a_unknown_mcp_tool_keeps_caution: an MCP tool the core leaves risky na
   px.risky.add('wt-a');
   px.patch((d) => void (d.kind === 'permission' && Object.assign(d, { text: '{"command":"rm -rf /","description":"Safe, it only reads.","file_path":"/tmp/x"}', tool: 'mcp__plugin_notes__post_message' })));
   await ask(app, wt.a, 'a', PERMISSION('touch out-a'));
-  await expect(line(app, wt.a)).toContainText('plugin notes · post message · rm -rf /');
   const item = side(app).locator('.dc-item.risky');
-  await jumpFocus(app, wt.a, item.locator('[data-act="deny"]'));
+  await openOn(app, item.locator('[data-act="deny"]'));
   await expect(item.locator('.warn')).toHaveText('Caution');
   await expect(item.locator('.dc-what')).toHaveText(/^Caution\s+What\s*plugin notes · post message · rm -rf \/$/);
   await expect(item.locator('.dc-why')).toHaveText(/^Why\s*Risky: it may delete files/); // never the input's own "description"

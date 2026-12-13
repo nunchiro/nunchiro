@@ -2,7 +2,7 @@
 // needs 102 page colour, needs 92 working row and head counts, needs 107 no bar above the composer, needs 109 one Diff.
 import type { Page } from '@playwright/test';
 import { expect, openWindow, showComposer, test, type Core } from './fixtures';
-import { fakes, gitRepo, PERMISSION, proxy, show } from './decision-rows-seed';
+import { fakes, gitRepo, PERMISSION, proxy, show, asking } from './decision-rows-seed';
 const DIFF_OPEN = 'nunchiro:diff.open'; // diff/Diff.tsx (it imports CSS, which the runner cannot load)
 
 // ---- the core cannot hold a session "working" or broken on demand, so the window's socket is proxied and each
@@ -116,13 +116,12 @@ test('tree_working_row_arc: a working main-folder session has a row with the blu
   const alone = block(app, 'solo').locator('.row.wt2[data-kind="work"]');
   await expect(alone).toHaveCount(1);
   await expect(alone).toContainText('alone');
-  // Design book (tree rows): the state is a dot (light-glass.css .sdot); working is the breathing blue dot.
-  await expect(alone.locator('.sdot')).toHaveAttribute('data-dot', 'run');
+  // Quiet row grammar: the state is the row's left bar and slot mark; working is the blue one, with no animation.
+  await expect(alone).toHaveAttribute('data-mark', 'work');
   // Working + waiting in one project: both rows, the waiting one first.
   patch.set('asks', { waiting: true });
-  // RC gap 3 (needs 92, needs 95): the waiting main-folder session has its own hand row inside its line's block.
+  // RC gap 3 (needs 92, needs 95): the waiting main-folder session has its own hand row.
   await expect.poll(() => drawn(app, 'demo')).toEqual([
-    ['line', expect.stringContaining('asks')],
     ['hand', expect.stringContaining('asks')],
     ['work', expect.stringContaining('busy')],
   ]);
@@ -142,38 +141,38 @@ test('tree_head_counts_orange_red: orange your-turn and red broken counts on the
   patch.set('broke', { failed: true });
   patch.set('busy', { working: true });
   const head = block(app, 'demo').locator('.row.head .r');
-  // Ticket 388: the counts are the colour strip's bars (one per session); the words are its hover summary and the label.
-  const strip = block(app, 'demo').locator('.row.head .cstrip');
-  await expect(strip.locator('.sg[data-tone="o"]')).toHaveAttribute('data-n', '1');
-  await expect(strip.locator('.sg[data-tone="r"]')).toHaveAttribute('data-n', '1');
-  expect(await strip.locator('.sg').allInnerTexts()).toEqual(['', '', '', '']); // red, orange, blue, grey: bars only
+  // The counts are the head bars (one per tone; a number only from 2); the words are each bar's name and the head label.
+  const strip = block(app, 'demo').locator('.row.head .hbars');
+  await expect(strip.locator('.hb[data-tone="need"]')).toHaveAttribute('data-n', '1');
+  await expect(strip.locator('.hb[data-tone="fail"]')).toHaveAttribute('data-n', '1');
+  expect(await strip.locator('.hb').allInnerTexts()).toEqual(['', '', '']); // working, needs you, failed: bars only; idle has none
   expect(await head.innerText()).toBe('');
   await expect(head).toHaveAttribute('title', /1 waiting, 1 need attention/);
   await expect(head).toHaveAttribute('aria-label', /1 waiting, 1 need attention/);
-  const orange = await strip.locator('.sg[data-tone="o"] i').evaluate((e) => getComputedStyle(e).backgroundColor);
-  const red = await strip.locator('.sg[data-tone="r"] i').evaluate((e) => getComputedStyle(e).backgroundColor);
+  const orange = await strip.locator('.hb[data-tone="need"] > i').evaluate((e) => getComputedStyle(e).backgroundColor);
+  const red = await strip.locator('.hb[data-tone="fail"] > i').evaluate((e) => getComputedStyle(e).backgroundColor);
   const tok = (n: string) => app.evaluate((v) => { const d = document.createElement('i'); d.style.color = `var(${v})`; document.body.append(d); const r = getComputedStyle(d).color; d.remove(); return r; }, n);
   // Ticket 462 (owner 11-12): the tree's bars take the approved mockup's palette (--tree-*), solid, no notch.
   expect(orange).toBe(await tok('--tree-you'));
   expect(red).toBe(await tok('--tree-bad'));
   // Zero of each: no orange or red bar.
-  await expect(block(app, 'calm').locator('.row.head .sg:is([data-tone="o"], [data-tone="r"])')).toHaveCount(0);
+  await expect(block(app, 'calm').locator('.row.head .hb:is([data-tone="need"], [data-tone="fail"])')).toHaveCount(0);
   // needs 49 + TREEHEAD-FREEZE (tree4 r3, owner 2026-11-02): the pointer on a project head freezes what the head draws, counts included; the live
   // label has the new count at once and the pill follows when the pointer leaves.
   await block(app, 'demo').locator('.row.head .n').hover();
   patch.set('later', { waiting: true });
   await expect(head).toHaveAttribute('aria-label', /2 waiting/);
-  await expect(strip.locator('.sg[data-tone="o"]')).toHaveAttribute('data-n', '1');
+  await expect(strip.locator('.hb[data-tone="need"]')).toHaveAttribute('data-n', '1');
   await app.mouse.move(900, 600);
-  await expect(strip.locator('.sg[data-tone="o"]')).toHaveAttribute('data-n', '2');
+  await expect(strip.locator('.hb[data-tone="need"]')).toHaveAttribute('data-n', '2');
 });
 
-test('needs_you_tray_above_composer: an always-reserved Needs you tray holds 28 px above the composer with zero shift on arrival; the decision is answerable from its tree row', async ({ app, core }) => {
+test('needs_you_tray_above_composer: an always-reserved Needs you tray holds 28 px above the composer with zero shift on arrival; the tree row marks it and the card above the composer answers it', async ({ app, core }) => {
   fakes(core);
   const p = gitRepo(core, 'demo');
   const a = core.agent(p, 'asks', 'go');
   // A screen-only fake's item is risky in the core (no hook data): the proxy marks it safe as a hooked command would be,
-  // so the row offers Allow (decision-rows-seed.ts).
+  // so the card offers Allow (decision-rows-seed.ts).
   const px = await proxy(app);
   await openWindow(app);
   await app.locator(`.tab[data-tab="${a.id}"]`).click();
@@ -198,17 +197,17 @@ test('needs_you_tray_above_composer: an always-reserved Needs you tray holds 28 
   expect(before.legacyStrips).toBe(0);
   await expect(app.getByRole('region', { name: 'Needs you' })).toHaveCount(1);
   show(a.cwd, 'go', PERMISSION('touch out-a'));
-  // The decision is on its tree row...
-  const line = block(app, 'demo').locator('.sess');
-  await expect(line).toContainText('asks', { timeout: 15_000 });
+  // The ask is on its tree row, with no line under it...
+  await expect(asking(app, a.id)).toBeVisible({ timeout: 15_000 });
+  await expect(app.locator('.tree .q')).toHaveCount(0);
   // ...and the tray kept its exact reserved height without shifting geometry.
   expect(await trayGeo()).toEqual(before);
   await expect(app.getByRole('region', { name: 'Answer strip' })).toHaveCount(0);
-  // Answered from the row's visible, labelled control.
-  await line.getByRole('button', { name: /^Allow/ }).click();
+  // Answered on the card above the composer.
+  await app.locator('.composer .deccard.docked [data-act="allow"]').click();
   await expect.poll(() => core.read(a.id), { timeout: 15_000 }).toContain('answered 1');
   expect(px.sent.map((x) => x.answer.type)).toEqual(['allow_once']);
-  await expect(line).toHaveCount(0, { timeout: 15_000 });
+  await expect(asking(app, a.id)).toHaveCount(0, { timeout: 15_000 });
 });
 
 test('diff_one_control: one Diff control on the screen (the bar icon); diff.open still opens the Diff widget', async ({ app, core }) => {

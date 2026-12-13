@@ -4,7 +4,7 @@
 // driven here by the proxy (`px.patch` gives the item a new id), not by resizing under load.
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
-import { behind, fakes, gitRepo, PERMISSION, proxy, show } from './decision-rows-seed';
+import { behind, fakes, gitRepo, PERMISSION, proxy, show, asking } from './decision-rows-seed';
 import { icon, sidebar } from './d5b';
 
 async function setup(app: Page, core: Core, risky: boolean) {
@@ -26,7 +26,7 @@ async function setup(app: Page, core: Core, risky: boolean) {
   await openWindow(app);
   await behind(app, a.id); // ticket 1030: these check the Decisions card
   show(a.cwd, 'go-a', PERMISSION(risky ? 'rm -rf build' : 'touch out-a'));
-  await expect(app.locator(`.q[data-line="${a.id}"]`)).toBeVisible({ timeout: 8000 });
+  await expect(asking(app, a.id)).toBeVisible({ timeout: 8000 });
   await icon(app, 'right', 'Decisions').click();
   const side = sidebar(app, 'right');
   await expect(side).toHaveAttribute('data-widget', 'decisions');

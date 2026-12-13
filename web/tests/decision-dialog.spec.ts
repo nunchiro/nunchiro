@@ -3,7 +3,7 @@
 // what its one sent key (Esc) does. Never a lone "Deny" under "Needs permission". A real core and fake agents (decision-card-options).
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
-import { fakes, gitRepo, pending, proxy, show } from './decision-rows-seed';
+import { fakes, gitRepo, pending, proxy, show, asking } from './decision-rows-seed';
 import { icon, sidebar } from './d5b';
 
 // Claude's own folder-trust prompt (its numbered choices and footer), and one the screen shows without readable choices.
@@ -18,7 +18,7 @@ async function ask(app: Page, core: Core, screen: string) {
   const px = await proxy(app);
   await openWindow(app);
   show(a.cwd, 'go-a', screen);
-  await expect(app.locator(`.q[data-line="${a.id}"]`)).toBeVisible({ timeout: 8000 });
+  await expect(asking(app, a.id)).toBeVisible({ timeout: 8000 });
   await icon(app, 'right', 'Decisions').click();
   const card = sidebar(app, 'right').locator('.dc-item');
   await expect(card).toHaveCount(1);

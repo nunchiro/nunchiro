@@ -1,20 +1,21 @@
 // Main reds 11-10, PRODUCT BUG 3: a project head's chevron, name and colour bars take the pointer over 24x24 px
 // (WCAG 2.5.8) while their glyphs stay put; where two colours' hit boxes meet, a bar's own box wins over its neighbour's.
 // Ticket 401: the layout's resize edges no longer reach into the sidebar (sidebar-edge-hit.spec.ts), so the chevron's box
-// answers all 24px (the --hit token) at every sidebar width, and the edge strip's arrow (.gch) takes a 24x24 box too.
+// answers all 24px (the --hit token) at every sidebar width. The head's bars (HeadBars.tsx) keep the 24px rule.
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, openWindow, test } from './fixtures';
 
-test('head_targets_take_24px: chevron, name and each colour bar answer the pointer 24px wide, a bar never loses its own glyph', async ({ app, core }) => {
+test('head_targets_take_24px: chevron, name and the colour bar answer the pointer 24px wide, a bar never loses its own glyph', async ({ app, core }) => {
   const p = core.project('nunchiro');
   core.agent(p, 'agent-a', 'go-a');
-  core.shell(p, 'sh-1');
+  core.agent(p, 'agent-b', 'go-b');
   await openWindow(app);
   fs.writeFileSync(path.join(p, 'go-a'), '');
+  fs.writeFileSync(path.join(p, 'go-b'), '');
   const head = app.locator('.grp[data-project="nunchiro"] .row.head');
-  await expect(head.locator(':scope > .cstrip > .sg')).toHaveCount(2, { timeout: 10_000 }); // your turn (o) and idle (g)
-  await expect(head.locator(':scope > .cstrip')).toHaveAttribute('data-dim', 'true'); // the open head's faded strip
+  await expect(head.locator(':scope > .hbars > .hb[data-tone="need"]')).toHaveAttribute('data-n', '2', { timeout: 10_000 });
+  await expect(head.locator(':scope > .hbars')).toHaveAttribute('data-dim', 'true'); // the open head's faded bars
   const hits = await head.evaluate((h) => {
     const at = (x: number, y: number) => {
       const b = document.elementFromPoint(x, y)?.closest('button');
@@ -24,21 +25,24 @@ test('head_targets_take_24px: chevron, name and each colour bar answer the point
     const row = r(h);
     const chev = r(h.querySelector(':scope > .chev svg')!);
     const name = r(h.querySelector(':scope > .n')!);
-    const [o, g] = [...h.querySelectorAll(':scope > .cstrip > .sg')].map((e) => [...e.querySelectorAll('i')].map(r));
+    const bar = h.querySelector(':scope > .hbars > .hb[data-tone="need"]')!;
+    const [glyph, box] = [r(bar.querySelector('i')!), r(bar)];
     const cy = chev.top + chev.height / 2;
+    const by = box.top + box.height / 2;
+    // Every whole pixel across a 24px span centred on the bar, at its middle row, answers as the bar.
+    const mid = box.left + box.width / 2;
+    const across = Array.from({ length: 24 }, (_, i) => at(Math.round(mid - 12) + i, by)).filter((c) => c === 'hb need').length;
     return {
       chev: [at(chev.left - 7, cy), at(chev.right + 5, cy), at(chev.left + 5, chev.top - 6), at(chev.left + 5, chev.bottom + 6)],
       name: [at(name.left + name.width / 2, row.top + 1), at(name.left + name.width / 2, row.bottom - 1)],
-      // o's own last bar, then 9px left of its first; g's own first bar, then 4px right of its last (the edge of the sidebar's
-      // 3px resize zone) and 3px over its button.
-      o: [at(o.at(-1)!.right - 1, o.at(-1)!.bottom - 2), at(o[0].left - 9, o[0].bottom - 2)],
-      g: [at(g[0].left + 1, g[0].bottom - 2), at(g.at(-1)!.right + 4, g.at(-1)!.bottom - 2), at(g[0].left + 1, r(h.querySelector(':scope > .cstrip > .sg[data-tone="g"]')!).top - 3)],
+      bar: [at(glyph.left + 1, glyph.top + 1), at(glyph.right - 1, glyph.bottom - 1), at(mid, box.top - 3), at(mid, box.bottom + 2)],
+      across,
     };
   });
-  expect(hits).toEqual({ chev: Array(4).fill('chev'), name: ['n', 'n'], o: ['sg o', 'sg o'], g: ['sg g', 'sg g', 'sg g'] });
+  expect(hits).toEqual({ chev: Array(4).fill('chev'), name: ['n', 'n'], bar: Array(4).fill('hb need'), across: 24 });
 });
 
-test('chevron_and_strip_arrow_take_24px: the head chevron answers 24px wide at three sidebar widths; the edge strip arrow is a 24x24 box', async ({ app, core }) => {
+test('chevron_takes_24px: the head chevron answers 24px wide at three sidebar widths', async ({ app, core }) => {
   const ps = ['a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7', 'a8', 'a9', 'b1'].map((n) => core.project(n));
   for (const p of ps) core.agent(p, `${path.basename(p)}-ag`, 'go');
   await openWindow(app);
@@ -66,26 +70,15 @@ test('chevron_and_strip_arrow_take_24px: the head chevron answers 24px wide at t
     expect(got).toEqual({ w: 24, h: 24, free: 24, before: false });
   }
   expect(new Set(widths).size).toBe(3);
-  // A short window: the your-turn heads below the edge gather in the bottom strip, whose arrow scrolls to them.
-  for (const p of ps) fs.writeFileSync(path.join(p, 'go'), '');
-  await app.setViewportSize({ width: 1440, height: 300 });
-  await app.mouse.move(900, 200);
-  const gch = app.locator('.gat.bottom .gch');
-  await expect(gch).toBeVisible({ timeout: 10_000 });
-  const box = await gch.evaluate((b) => {
-    const r = b.getBoundingClientRect();
-    const on = (x: number, y: number) => document.elementFromPoint(x, y)?.closest('button') === b;
-    const [l, t, rt, bt] = [Math.ceil(r.left), Math.ceil(r.top), Math.floor(r.right) - 1, Math.floor(r.bottom) - 1];
-    return { w: r.width, h: r.height, corners: [on(l, t), on(rt, t), on(l, bt), on(rt, bt)] };
-  });
-  expect(box).toEqual({ w: 24, h: 24, corners: [true, true, true, true] });
 });
 
-// Ticket 991 A7: a lone one-bar colour (one idle shell) answers the pointer across 24px, not only its 5px button.
+// Ticket 991 A7: a lone bare bar (one waiting agent) answers the pointer across 24px, not only its glyph.
 test('A7 lone_bar_takes_24px', async ({ app, core }) => {
-  core.shell(core.project('solo'), 'sh-1');
+  const p = core.project('solo');
+  core.agent(p, 'agent-a', 'go-a');
   await openWindow(app);
-  const g = app.locator('.grp[data-project="solo"] .row.head > .cstrip > .sg[data-tone="g"]');
+  fs.writeFileSync(path.join(p, 'go-a'), '');
+  const g = app.locator('.grp[data-project="solo"] .row.head > .hbars > .hb[data-tone="need"]');
   await expect(g).toHaveAttribute('data-n', '1', { timeout: 10_000 });
   const wide = await g.evaluate((b) => {
     const r = b.getBoundingClientRect();

@@ -1,33 +1,24 @@
-// Ticket 1022 (mockup docs/design/tree-done-1121, 4b): finished main-folder sessions leave the tree. A "just finished"
-// row for 10 minutes (a hollow rail that fades), then hollow bars on the project head left of the colour strip (the
-// strip itself unchanged), a popover of the latest five, and one History widget.
+// Ticket 1022: finished main-folder sessions leave the tree. A "just finished" row for 10 minutes (a done bar that fades),
+// then the head's green Done bar (HeadBars.tsx), whose popover lists them newest first, and one History widget.
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, openWindow, REPO, test } from './fixtures';
 import { append, rec, test as chatTest } from './fixtures/chat/harness';
 import { patchSnapshots } from './tree-mock-states';
-import { mockup } from './visual/mockups';
 import { seed } from './tree-seed';
 import { repo, worktree } from './visual/compare';
 import { ended, snap } from './tree-done-seed';
 
 const SHOTS = path.join(REPO, '.scratch/shots');
-const MOCK = mockup('tree-done.html');
 const head = (app: Page, name: string) => app.locator(`.grp[data-project="${name}"] > .row.head`);
 const narrow = (app: Page) => app.locator('.sbar.l').evaluate((e) => void ((e as HTMLElement).style.width = '300px'));
 
-/** Runs in the page: the strip's box, and per colour its tone, its number and each bar's box. */
-const stripOf = (h: Element) => {
-  const s = h.querySelector('.cstrip')!;
-  const box = (e: Element) => Object.values(e.getBoundingClientRect().toJSON()).map((v) => Math.round((v as number) * 100) / 100);
-  return {
-    box: box(s),
-    bars: [...s.querySelectorAll<HTMLElement>('.sg')].map((g) => ({ tone: g.dataset.tone, text: g.textContent, i: [...g.querySelectorAll('i')].map(box) })),
-    done: h.querySelector('.dbar') ? { right: h.querySelector('.dbar')!.getBoundingClientRect().right, n: (h.querySelector('.dbar') as HTMLElement).dataset.doneBars } : null,
-  };
-};
+/** The head's green Done bar. */
+const doneBar = (app: Page, name: string) => head(app, name).locator(':scope > .hbars > .hb[data-tone="done"]');
+/** The Done popover of a project, by its count. */
+const donePop = (app: Page, name: string, n: number) => app.getByRole('dialog', { name: `${name} · Done: ${n}` });
 
-test('strip_unchanged_by_hollow_bars: the colour strip keeps its box and bars with the hollow bars beside it, dark and light', async ({ app, core }) => {
+test('done_bar_counts_finished: finished sessions leave the tree for the green bar; the other bars are unchanged, dark and light', async ({ app, core }) => {
   const dir = core.project('demo');
   for (const l of ['ask-1', 'failed-1', 'cl1', 'rest-1']) core.shell(dir, l);
   await ended(core, dir, 'fix-login', 'docs-cli', 'bench-1');
@@ -39,30 +30,17 @@ test('strip_unchanged_by_hollow_bars: the colour strip keeps its box and bars wi
     await narrow(app);
     await app.mouse.move(900, 600);
     const h = head(app, 'demo');
-    // Rule 3: three or more are one hollow bar and the number.
-    await expect(h.locator('.dbar')).toHaveAttribute('data-done-bars', '3');
-    await expect(h.locator('.dbar i')).toHaveCount(1);
-    await expect(h.locator('.dbar .num')).toHaveText('3');
+    await expect(doneBar(app, 'demo')).toHaveAttribute('data-n', '3');
+    await expect(doneBar(app, 'demo').locator('.hbn')).toHaveText('3');
     await expect(app.locator('.tree .row.wt2', { hasText: 'fix-login' })).toHaveCount(0);
     await expect(app.locator('.tree .row.done:not(.wt2)')).toHaveCount(0); // no "N done" fold
-    const withBars = await h.evaluate(stripOf);
+    // Finished sessions add only the green bar: the order is blue, orange, red, green.
+    expect(await h.locator(':scope > .hbars > .hb').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.tone))).toEqual(['need', 'fail', 'done']);
     await app.locator('.sbar.l').screenshot({ path: path.join(SHOTS, `1022-tree-${scheme}.png`) });
-    // The same head without the bars (taken out of the page, so no rule about them applies): the strip as before 1022.
-    const without = await h.evaluate((e, src) => (e.querySelector('.dbar')!.remove(), (new Function(`return ${src}`)() as typeof stripOf)(e)), stripOf.toString());
-    expect(withBars.box, scheme).toEqual(without.box);
-    expect(withBars.bars, scheme).toEqual(without.bars);
-    expect(withBars.box[2]).toBe(64); // the strip's fixed column
-    expect(withBars.bars.map((b) => b.tone)).toEqual(['r', 'o', 'g']); // finished sessions add no bar
-    // The bars' distance to the strip is the mockup's (its `.dbar` 6px margin in a 6px-gap row).
-    const m = await app.context().newPage();
-    await m.goto(`file://${MOCK}`);
-    const gap = await m.locator('.tree.dark:not(.old) .r .dbar').first().evaluate((d) => d.nextElementSibling!.getBoundingClientRect().left - d.getBoundingClientRect().right);
-    await m.close();
-    expect(withBars.box[0] - withBars.done!.right).toBeCloseTo(gap, 0);
   }
 });
 
-test('hollow_bars_rule_and_group_sum: one or two are bars, a group head sums its projects', async ({ app, core }) => {
+test('hollow_bars_rule_and_group_sum: one is a bare bar, two a bar and 2; a group head sums its projects', async ({ app, core }) => {
   const a = core.project('alpha');
   const b = core.project('beta');
   core.shell(a, 'a-live');
@@ -71,11 +49,11 @@ test('hollow_bars_rule_and_group_sum: one or two are bars, a group head sums its
   await ended(core, b, 'b-d1', 'b-d2');
   seed(core, { op: 'group_create', name: 'Trading', project: a }, { op: 'project_move', project: b, group: 'Trading' });
   await openWindow(app);
-  await expect(head(app, 'alpha').locator('.dbar i')).toHaveCount(1);
-  await expect(head(app, 'beta').locator('.dbar i')).toHaveCount(2);
-  await expect(head(app, 'beta').locator('.dbar .num')).toHaveCount(0);
-  await expect(head(app, 'beta').locator('.dbar')).toHaveAttribute('data-tip', 'done 2 · today');
-  await expect(app.locator('.pgrp[data-group="Trading"] > .row.ghead > .dbar')).toHaveAttribute('data-done-bars', '3');
+  await expect(doneBar(app, 'alpha')).toHaveAttribute('data-n', '1');
+  await expect(doneBar(app, 'alpha').locator('.hbn')).toHaveCount(0); // 1 is a bare bar
+  await expect(doneBar(app, 'beta').locator('.hbn')).toHaveText('2');
+  await expect(doneBar(app, 'beta')).toHaveAccessibleName('Done: 2');
+  await expect(app.locator('.pgrp[data-group="Trading"] > .row.ghead > .hbars > .hb[data-tone="done"]')).toHaveAttribute('data-n', '3');
 });
 
 test('today_only_in_bars_and_popover: a session that ended yesterday is in History, not in the count or the popover', async ({ app, core }) => {
@@ -86,14 +64,14 @@ test('today_only_in_bars_and_popover: a session that ended yesterday is in Histo
   const yesterday = new Date(new Date().setHours(0, 0, 0, 0) - 3 * 3600_000).getTime(); // 21:00 yesterday
   set({ 'old-1': { at: yesterday } });
   await openWindow(app);
-  const bars = head(app, 'demo').locator('button.dbar');
-  await expect(bars).toHaveAttribute('data-done-bars', '1');
-  await bars.click();
-  const pop = app.getByRole('dialog', { name: 'demo · 1 finished' });
-  await expect(pop.locator('[data-done-item]')).toHaveCount(1);
-  await expect(pop.locator('[data-done-item]')).toContainText('today-1');
-  // The popover's item has its time, as its History row does.
-  await expect(pop.locator('[data-done-item] .tm')).not.toHaveText('');
+  const bars = doneBar(app, 'demo');
+  await expect(bars).toHaveAttribute('data-n', '1');
+  await bars.click(); // Done always opens its popover
+  const pop = donePop(app, 'demo', 1);
+  await expect(pop.locator('.hpop-row')).toHaveCount(1);
+  await expect(pop.locator('.hpop-row')).toContainText('today-1');
+  // The popover's row has its time, as its History row does.
+  await expect(pop.locator('.hpop-row .rslot-t')).not.toHaveText('');
   // Ticket 1025: Esc closes the popover and focus goes back to the bars.
   await app.keyboard.press('Escape');
   await expect(pop).toHaveCount(0);
@@ -121,11 +99,11 @@ test('settled_running_session_in_history: a session moved to done while it runs 
   await app.getByRole('menu', { name: 'Actions' }).getByRole('menuitem', { name: 'Move to done' }).click();
   await expect(row).toHaveCount(0);
   expect(snap(core).find((s) => s.id === calm.id)?.state).toBe('running'); // still running: only the tree let go of it
-  const bars = head(app, 'demo').locator('button.dbar');
-  await expect(bars).toHaveAttribute('data-done-bars', '2');
+  const bars = doneBar(app, 'demo');
+  await expect(bars).toHaveAttribute('data-n', '2');
   await bars.click();
-  const pop = app.getByRole('dialog', { name: 'demo · 2 finished' });
-  await expect(pop.locator('[data-done-item]')).toHaveCount(2);
+  const pop = donePop(app, 'demo', 2);
+  await expect(pop.locator('.hpop-row')).toHaveCount(2);
   await pop.getByRole('button', { name: /View all in History/ }).click();
   const hist = app.locator('[data-history-view]');
   await expect(hist.locator('[data-history]')).toHaveCount(2);
@@ -139,8 +117,8 @@ test('history_rows_keep_the_row_menu: an ended shell is closed from History; a p
   const id = snap(core).find((s) => s.label === 'old-sh')!.id;
   await openWindow(app);
   const menu = app.getByRole('menu', { name: 'Actions' });
-  await head(app, 'demo').locator('button.dbar').click();
-  await app.locator(`[data-done-pop] [data-done-item="${id}"]`).click({ button: 'right' });
+  await doneBar(app, 'demo').click();
+  await donePop(app, 'demo', 1).locator(`.hpop-row[data-row="${id}"]`).click({ button: 'right' });
   await expect(menu.getByRole('menuitem', { name: 'Restart session' })).not.toHaveAttribute('aria-disabled', 'true');
   await app.keyboard.press('Escape');
   await app.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: 'History', exact: true }).click();
@@ -162,11 +140,11 @@ test('just_finished_row_for_ten_minutes: a session that ends stays as a fading r
   const just = grp.locator('.row.wt2.just', { hasText: 'quick' });
   await expect(just).toBeVisible();
   await expect(just).toHaveAttribute('aria-label', /^quick, Just finished · /);
-  const fade = () => just.locator('.sdot').evaluate((e) => Number(getComputedStyle(e).opacity)); // design book: the done ring fades
+  const fade = () => just.evaluate((e) => Number(getComputedStyle(e, '::before').opacity)); // the done bar fades
   expect(await fade()).toBeCloseTo(0.85, 1);
   await app.locator('.sbar.l').screenshot({ path: path.join(SHOTS, '1022-tree-just.png') });
   // A just-finished row is not counted until it leaves.
-  await expect(head(app, 'demo').locator('.dbar')).toHaveCount(0);
+  await expect(doneBar(app, 'demo')).toHaveCount(0);
   // Failed and your-turn sessions are not finished: they keep their rows.
   await expect(grp.locator('.row.wt2:not(.just)', { hasText: 'boom' })).toBeVisible();
   await expect(grp.locator('.row.wt2:not(.just)', { hasText: 'asks' })).toBeVisible();
@@ -175,7 +153,7 @@ test('just_finished_row_for_ten_minutes: a session that ends stays as a fading r
   expect(await fade()).toBeLessThan(0.4);
   await app.clock.fastForward('01:01');
   await expect(just).toHaveCount(0);
-  await expect(head(app, 'demo').locator('.dbar')).toHaveAttribute('data-done-bars', '1');
+  await expect(doneBar(app, 'demo')).toHaveAttribute('data-n', '1');
 });
 
 // Owner 11-21 (lane w43-tree): a resumable session (an agent whose run ended with the core at an app quit or a reboot) kept
@@ -196,7 +174,7 @@ test('resumable_session_leaves_the_tree: a resumable session fades for 10 minute
   await expect(grp.locator('.row.wt2:not(.just)', { hasText: 'res-old' })).toBeVisible(); // running: untouched
   await app.clock.fastForward('10:01');
   await expect(row('res-now')).toHaveCount(0);
-  await expect(head(app, 'demo').locator('.dbar')).toHaveAttribute('data-done-bars', '1');
+  await expect(doneBar(app, 'demo')).toHaveAttribute('data-n', '1');
   // The window opens on sessions that were resumable already (the owner's case after a reboot): no row at all.
   const yesterday = new Date(new Date(today).setHours(0, 0, 0, 0) - 3 * 3600_000).getTime();
   set({ 'res-now': { resumable: true, at: today }, 'res-asks': { resumable: true, waiting: true, at: today }, 'res-old': { resumable: true, at: today }, 'res-yday': { resumable: true, at: yesterday } });
@@ -204,7 +182,7 @@ test('resumable_session_leaves_the_tree: a resumable session fades for 10 minute
   await expect(row('keep')).toBeVisible();
   await expect(row('res-asks')).toBeVisible();
   for (const name of ['res-now', 'res-old', 'res-yday']) await expect(row(name)).toHaveCount(0);
-  await expect(head(app, 'demo').locator('.dbar')).toHaveAttribute('data-done-bars', '2'); // yesterday's is not counted
+  await expect(doneBar(app, 'demo')).toHaveAttribute('data-n', '2'); // yesterday's is not counted
   await app.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: 'History', exact: true }).click();
   const hist = app.locator('[data-history-view]');
   const day = (label: string) => hist.locator('section', { has: app.locator('.histv-day b', { hasText: new RegExp(`^${label}$`) }) });
@@ -214,9 +192,9 @@ test('resumable_session_leaves_the_tree: a resumable session fades for 10 minute
   await expect(day('Yesterday').locator('[data-history] .hr-acts button[aria-label="Continue"]')).toHaveCount(1); // shown on hover
 });
 
-// Ticket 1025 (look v26 a): the hollow bars and the strip keep their place under a hovered head, and a finished session's
-// tab and header dot are its tree rail (the hollow bar), not the purple done dot.
-test('polish_1025: the bars and the strip hold still when the tools of the head show; the tab and header dot of a finished session are the hollow bar', async ({ app, core }) => {
+// Ticket 1025 (look v26 a): the head's bars keep their place under a hovered head, and a finished session's tab and header
+// dot are the done ring, not the purple done dot.
+test('polish_1025: the bars hold still when the tools of the head show; the tab and header dot of a finished session are the done ring', async ({ app, core }) => {
   const dir = core.project('demo');
   core.shell(dir, 'keep');
   await ended(core, dir, 'gone-1');
@@ -225,23 +203,22 @@ test('polish_1025: the bars and the strip hold still when the tools of the head 
   await narrow(app);
   await app.mouse.move(900, 600);
   const h = head(app, 'demo');
-  const boxes = () => h.evaluate((e) => ['.dbar', '.cstrip'].map((q) => [e.querySelector(q)!.getBoundingClientRect().left, e.querySelector(q)!.getBoundingClientRect().right]));
+  const boxes = () => h.evaluate((e) => [...e.querySelectorAll(':scope > .hbars > .hb')].map((b) => [b.getBoundingClientRect().left, b.getBoundingClientRect().right]));
   const rest = await boxes();
   await h.hover();
   await expect(h.locator('.padd').first()).toBeVisible();
   expect(await boxes()).toEqual(rest);
-  await h.locator('button.dbar').click();
-  await app.locator(`[data-done-pop] [data-done-item="${id}"]`).click();
+  await doneBar(app, 'demo').click();
+  await donePop(app, 'demo', 1).locator(`.hpop-row[data-row="${id}"]`).click();
   const look = (q: string) => app.locator(q).evaluate((e) => [e.getAttribute('data-s'), getComputedStyle(e).width, getComputedStyle(e).height, getComputedStyle(e).boxShadow]);
-  // Design book: one look for done, the 8 px ring in --light-done, on the tab, the header and the head's count.
+  // Design book: one look for done, the 8 px ring in --light-done, on the tab and the header.
   const ring = await app.evaluate(() => { const d = document.createElement('i'); d.style.boxShadow = 'inset 0 0 0 1.5px var(--light-done)'; document.body.append(d); const c = getComputedStyle(d).boxShadow; d.remove(); return c; });
-  expect(await head(app, 'demo').locator('.dbar i').first().evaluate((e) => getComputedStyle(e).boxShadow)).toBe(ring); // the head's rings, the same look
   const bar = ['done', '8px', '8px', ring];
   await expect.poll(() => look(`.tab[data-tab="${id}"] .tdot`)).toEqual(bar);
   expect(await look('.shead > .st')).toEqual(bar);
 });
 
-chatTest('popover_and_history_widget: the bars list the latest finished with their last answer; History groups, filters and searches', async ({ page, chatCore }) => {
+chatTest('popover_and_history_widget: the green bar lists the finished sessions; History groups, filters and searches', async ({ page, chatCore }) => {
   const talker = chatCore.chat('talker', true, false, 'demo');
   append(talker.file, rec.user('fix the login'), rec.assistant('Login redirect fixed, 12 tests pass.\nSecond line stays out.'));
   const quiet = chatCore.chat('quiet', false, false, 'demo'); // no transcript: its label is its line
@@ -258,12 +235,13 @@ chatTest('popover_and_history_widget: the bars list the latest finished with the
       await openWindow(page, {}, chatCore);
       await page.clock.fastForward('11:00'); // the closed one has its end time: past its 10 minutes in the tree
       await narrow(page);
-      const bars = head(page, 'demo').locator('button.dbar');
-      await expect(bars).toHaveAttribute('data-done-bars', '2');
+      const bars = doneBar(page, 'demo');
+      await expect(bars).toHaveAttribute('data-n', '2');
       await bars.click();
-      const pop = page.getByRole('dialog', { name: 'demo · 2 finished' });
-      await expect(pop.locator(`[data-done-item="${talker.id}"] .dpop-sub`)).toHaveText('Login redirect fixed, 12 tests pass.');
-      await expect(pop.locator(`[data-done-item="${quiet.id}"] .dpop-sub`)).toHaveText('quiet');
+      const pop = donePop(page, 'demo', 2);
+      // Level 1 rows, newest first, each with its [time] [mark] slot; the last answer is in History.
+      await expect(pop.locator('.hpop-row')).toHaveCount(2);
+      await expect(pop.locator(`.hpop-row[data-row="${talker.id}"] .rslot`)).toHaveAttribute('data-mark', /^(done|old)$/);
       // The popover stays inside the window.
       const box = (await pop.boundingBox())!;
       expect(box.x).toBeGreaterThanOrEqual(0);
@@ -323,7 +301,7 @@ chatTest('history_wide_tab_and_continue: History opens as a wide tab; Continue r
   await page.keyboard.press('Meta+KeyW');
 });
 
-test('expanded_project_order: the lead row first (here in a worktree), then main-folder rows, then worktree rows, then the clean-up fold', async ({ app, core }) => {
+test('expanded_project_order: the lead row first (here in a worktree), then main-folder rows, then worktree rows; a merged one is in the green bar', async ({ app, core }) => {
   const p = repo(core, 'demo');
   worktree(core, p, 'wt-lead');
   worktree(core, p, 'wt-live');
@@ -354,9 +332,11 @@ test('expanded_project_order: the lead row first (here in a worktree), then main
   });
   await openWindow(app);
   const grp = app.locator('.grp[data-project="demo"]');
-  await expect(grp.locator('.cleanup')).toBeVisible();
-  const order = await grp.evaluate((g) =>
-    [...g.querySelectorAll('.row.wt2, .cleanup')].filter((e) => e.matches('.cleanup') || !e.closest('.cleanup')).map((e) => (e.matches('.cleanup') ? 'cleanup' : e.textContent!.includes('wt-lead') ? 'lead' : e.closest('[data-wt]') ? 'wt' : 'main')),
-  );
-  expect(order).toEqual(['lead', 'main', 'main', 'wt', 'cleanup']);
+  // The merged worktree left the rows: the green bar counts it and its popover offers Clean 1 merged.
+  await expect(doneBar(app, 'demo')).toHaveAttribute('data-n', '1');
+  await expect(grp.locator('.cleanup')).toHaveCount(0);
+  const order = await grp.evaluate((g) => [...g.querySelectorAll('.row.wt2')].map((e) => (e.textContent!.includes('wt-lead') ? 'lead' : e.closest('[data-wt]') ? 'wt' : 'main')));
+  expect(order).toEqual(['lead', 'main', 'main', 'wt']);
+  await doneBar(app, 'demo').click();
+  await expect(donePop(app, 'demo', 1).getByRole('button', { name: 'Clean 1 merged' })).toBeVisible();
 });

@@ -57,9 +57,9 @@
   width: 64px;
 }
 
-/* A just-finished row (mockup 4b `.r.just`): its dot is the done ring (design book), fading from 85 % to 25 % over its
-   10 minutes (`--fade`, DoneBars.tsx); the name at 65 %; no icon and no words (they are the row's tip and label). */
-.row.wt2.just > .sdot {
+/* A just-finished row: its done bar fades from 85 % to 25 % over its 10 minutes (`--fade`, DoneBars.tsx); the name at
+   65 %; the words are the row's tip and label. */
+.tree .row.wt2.just::before {
   opacity: var(--fade, 0.85);
 }
 .row.wt2.just .nm {

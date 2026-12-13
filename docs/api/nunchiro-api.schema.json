@@ -6000,6 +6000,13 @@
           "minItems": 4,
           "type": "array"
         },
+        "provider": {
+          "description": "Canonical provider (`\"claude\"`, `\"codex\"`, or `\"antigravity\"`) for single-provider rows (agents, models, sessions).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "sessions": {
           "description": "Distinct agent sessions in the row.",
           "format": "uint64",

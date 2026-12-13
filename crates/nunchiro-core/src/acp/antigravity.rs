@@ -249,12 +249,22 @@ pub(super) fn runtime_env(
 const SESSION_ENV: &[&str] = &["HOME", "PATH", "TMPDIR", "USER", "SHELL", "LANG"];
 
 /// True when `entry` or `command` targets Antigravity or a managed Antigravity runtime under `home`.
-fn applies(home: &Path, entry: &Entry, command: &Path) -> bool {
+pub(super) fn applies(home: &Path, entry: &Entry, command: &Path) -> bool {
     entry.name == NAME
         || runtime::is_in_runtime(home, &entry.command)
         || command
             .to_str()
             .is_some_and(|c| runtime::is_in_runtime(home, c))
+}
+
+/// Canonical usage-ledger provider key: `"antigravity"` when `entry` targets Antigravity or `agy`, else `"acp:<name>"`.
+pub(super) fn usage_provider(home: &Path, entry: &Entry, resolved: Option<&Path>) -> String {
+    let cmd = resolved.unwrap_or_else(|| Path::new(&entry.command));
+    if applies(home, entry, cmd) || cmd.file_name().is_some_and(|n| n == "agy") {
+        NAME.to_string()
+    } else {
+        format!("acp:{}", entry.name)
+    }
 }
 
 /// True only when `entry` / `resolved` is Antigravity 1.5+ (`agy acp` CLI or managed `Layout::Current`),

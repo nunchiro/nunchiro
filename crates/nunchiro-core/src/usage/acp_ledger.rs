@@ -1,13 +1,16 @@
 //! Local append-only ACP turn usage ledger (`<home>/usage/acp.jsonl`, mode 0600, symlink-refused, bounded rotation).
 //! Records verified per-turn token usage from ACP `session/prompt` responses only — never live `usage_update` context
 //! occupancy. ADR #0001 strict: zero OAuth token reads, zero outbound network calls.
-use super::{Budget, Event, MAX_LINE, MAX_NAME, MAX_PATH, next_line, open_regular, price_of};
+use super::{Budget, Event, MAX_LINE, MAX_NAME, MAX_PATH, next_line, open_regular};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     fs::{self, OpenOptions},
     io::{BufReader, Read, Write},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    os::unix::{
+        fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+        io::AsRawFd,
+    },
     path::Path,
     sync::Mutex,
 };
@@ -15,8 +18,11 @@ use std::{
 const LEDGER_DIR: &str = "usage";
 const LEDGER_FILE: &str = "acp.jsonl";
 const LEDGER_PREV: &str = "acp.jsonl.1";
+const LEDGER_LOCK_FILE: &str = "acp.jsonl.lock";
 /// Rotate `acp.jsonl` -> `acp.jsonl.1` once it reaches 4 MiB (<= 8 MiB total on disk).
 const LEDGER_MAX_BYTES: u64 = 4 << 20;
+/// Upper bound on any single agent-reported token counter (1e12) to prevent overflow/DoS.
+const MAX_TURN_TOKENS: u64 = 1_000_000_000_000;
 
 static LEDGER_LOCK: Mutex<()> = Mutex::new(());
 
@@ -53,8 +59,10 @@ pub struct AcpTurnRecord {
     pub cache_write: u64,
     #[serde(default)]
     pub thinking: u64,
-    #[serde(default)]
-    pub cost_micro: u64,
+    /// Last persisted cumulative `[input, output, cache_read, cache_write, thinking]` watermark for this session,
+    /// so a resumed/reconnected ACP process never double-counts prior cumulative totals.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cum: Option<[u64; 5]>,
 }
 
 /// Tracks cumulative token totals reported on `session/prompt` results for one live ACP session,
@@ -62,11 +70,59 @@ pub struct AcpTurnRecord {
 #[derive(Debug, Default)]
 pub(crate) struct CumulativeTracker {
     last: Option<[u64; 5]>,
+    hydrated_session: Option<String>,
+}
+
+fn tokens_within_bounds(vals: &[u64]) -> bool {
+    vals.iter().all(|&v| v <= MAX_TURN_TOKENS)
 }
 
 impl CumulativeTracker {
+    /// Hydrates the cumulative baseline for `(provider, session)` once from existing ledger files
+    /// so resuming or reopening a seat only records deltas above the previously persisted total.
+    pub(crate) fn hydrate_from_ledger(&mut self, home: &Path, provider: &str, session: &str) {
+        if self.hydrated_session.as_deref() == Some(session) {
+            return;
+        }
+        self.hydrated_session = Some(session.to_string());
+        if self.last.is_some() {
+            return;
+        }
+        let dir = home.join(LEDGER_DIR);
+        if !fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_dir()) {
+            return;
+        }
+        let mut last_cum: Option<[u64; 5]> = None;
+        let mut buf = Vec::with_capacity(MAX_LINE.min(64 << 10));
+        for name in [LEDGER_PREV, LEDGER_FILE] {
+            let Some((file, meta)) = open_regular(&dir.join(name)) else {
+                continue;
+            };
+            let len = meta.len().min(LEDGER_MAX_BYTES * 2);
+            let mut reader = BufReader::with_capacity(64 << 10, file.take(len));
+            while let Ok(true) = next_line(&mut reader, &mut buf) {
+                let Ok(line) = std::str::from_utf8(&buf) else {
+                    continue;
+                };
+                let Ok(rec) = serde_json::from_str::<AcpTurnRecord>(line) else {
+                    continue;
+                };
+                if rec.provider != provider || rec.session.as_deref() != Some(session) {
+                    continue;
+                }
+                if let Some(c) = rec.cum.filter(|c| tokens_within_bounds(c)) {
+                    last_cum = Some(c);
+                }
+            }
+        }
+        self.last = last_cum;
+    }
+
     pub(crate) fn delta(&mut self, u: &PromptUsage) -> Option<PromptUsage> {
         let cur = [u.input, u.output, u.cache_read, u.cache_write, u.thinking];
+        if !tokens_within_bounds(&cur) {
+            return None;
+        }
         let prev = self.last.replace(cur);
         let diff = match prev {
             None => cur,
@@ -83,7 +139,7 @@ impl CumulativeTracker {
                 ]
             }
         };
-        if diff.iter().sum::<u64>() == 0 {
+        if diff.iter().copied().fold(0u64, u64::saturating_add) == 0 {
             return None;
         }
         Some(PromptUsage {
@@ -159,6 +215,11 @@ fn parse_usage_obj(obj: &Value, root: &Value, cumulative: bool) -> Option<Prompt
     let cache_write = first_u64(obj, CACHE_WRITE_KEYS).unwrap_or(0);
     let thinking = first_u64(obj, THINKING_KEYS).unwrap_or(0);
     let total = first_u64(obj, TOTAL_KEYS);
+    if !tokens_within_bounds(&[raw_input, raw_output, cache_read, cache_write, thinking])
+        || total.is_some_and(|t| t > MAX_TURN_TOKENS)
+    {
+        return None;
+    }
     let gemini_shape = obj.get("promptTokenCount").is_some();
     let input = if cache_read > 0
         && cache_read <= raw_input
@@ -253,13 +314,23 @@ pub(crate) fn record_turn(
     now: i64,
 ) {
     let Some(usage) = usage else { return };
-    let resolved = if usage.cumulative {
+    let (resolved, cum) = if usage.cumulative {
+        if let Some(sid) = meta.session {
+            tracker.hydrate_from_ledger(home, meta.provider, sid);
+        }
+        let cur = [
+            usage.input,
+            usage.output,
+            usage.cache_read,
+            usage.cache_write,
+            usage.thinking,
+        ];
         let Some(delta) = tracker.delta(&usage) else {
             return;
         };
-        delta
+        (delta, Some(cur))
     } else {
-        usage
+        (usage, None)
     };
     let model = resolved.model.as_deref().or(meta.fallback_model);
     append_turn(
@@ -269,10 +340,12 @@ pub(crate) fn record_turn(
         meta.project,
         meta.session,
         &resolved,
+        cum,
         now,
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn append_turn(
     home: &Path,
     provider: &str,
@@ -280,9 +353,19 @@ pub(crate) fn append_turn(
     project: Option<&Path>,
     session: Option<&str>,
     usage: &PromptUsage,
+    cum: Option<[u64; 5]>,
     now: i64,
 ) {
     if provider.is_empty() || provider.len() > MAX_NAME || now <= 0 {
+        return;
+    }
+    if !tokens_within_bounds(&[
+        usage.input,
+        usage.output,
+        usage.cache_read,
+        usage.cache_write,
+        usage.thinking,
+    ]) {
         return;
     }
     let parts = [
@@ -291,7 +374,7 @@ pub(crate) fn append_turn(
         usage.cache_write,
         usage.cache_read,
     ];
-    if parts.iter().sum::<u64>() == 0 {
+    if parts.iter().copied().fold(0u64, u64::saturating_add) == 0 {
         return;
     }
     let model = model
@@ -304,10 +387,6 @@ pub(crate) fn append_turn(
     let session = session
         .filter(|s| !s.is_empty() && s.len() <= MAX_NAME)
         .map(String::from);
-    let cost_micro = model
-        .as_deref()
-        .and_then(price_of)
-        .map_or(0, |p| parts.iter().zip(p).map(|(n, r)| n * r / 1000).sum());
     let rec = AcpTurnRecord {
         ts: now,
         provider: provider.to_string(),
@@ -319,7 +398,7 @@ pub(crate) fn append_turn(
         cache_read: usage.cache_read,
         cache_write: usage.cache_write,
         thinking: usage.thinking,
-        cost_micro,
+        cum: cum.filter(|c| tokens_within_bounds(c)),
     };
     let Ok(mut line) = serde_json::to_vec(&rec) else {
         return;
@@ -332,14 +411,31 @@ fn write_line(home: &Path, line: &[u8]) -> Option<()> {
     let dir = home.join(LEDGER_DIR);
     crate::store::private_dir(&dir).ok()?;
     let _guard = LEDGER_LOCK.lock().ok()?;
+    // Cross-process advisory lock so two cores sharing `home` cannot clobber rotation.
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(dir.join(LEDGER_LOCK_FILE))
+        .ok()?;
+    let lock_meta = lock.metadata().ok()?;
+    if !lock_meta.is_file() || lock_meta.nlink() != 1 {
+        return None;
+    }
+    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) } != 0 {
+        return None;
+    }
     let path = dir.join(LEDGER_FILE);
     if let Ok(meta) = fs::symlink_metadata(&path) {
-        if !meta.file_type().is_file() {
+        if !meta.file_type().is_file() || meta.nlink() != 1 {
             return None;
         }
         if meta.len() >= LEDGER_MAX_BYTES {
             let prev = dir.join(LEDGER_PREV);
-            if fs::symlink_metadata(&prev).is_ok_and(|m| !m.file_type().is_file()) {
+            if fs::symlink_metadata(&prev).is_ok_and(|m| !m.file_type().is_file() || m.nlink() != 1)
+            {
                 return None;
             }
             let _ = fs::rename(&path, &prev);
@@ -353,7 +449,7 @@ fn write_line(home: &Path, line: &[u8]) -> Option<()> {
         .open(&path)
         .ok()?;
     let meta = file.metadata().ok()?;
-    if !meta.is_file() {
+    if !meta.is_file() || meta.nlink() != 1 {
         return None;
     }
     let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
@@ -402,13 +498,22 @@ pub(crate) fn scan_ledger(
             {
                 continue;
             }
+            if !tokens_within_bounds(&[
+                rec.input,
+                rec.output,
+                rec.cache_read,
+                rec.cache_write,
+                rec.thinking,
+            ]) {
+                continue;
+            }
             let parts = [
                 rec.input,
                 rec.output.saturating_add(rec.thinking),
                 rec.cache_write,
                 rec.cache_read,
             ];
-            let tokens: u64 = parts.iter().sum();
+            let tokens: u64 = parts.iter().copied().fold(0u64, u64::saturating_add);
             if tokens == 0 {
                 continue;
             }

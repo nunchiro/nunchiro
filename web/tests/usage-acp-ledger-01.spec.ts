@@ -198,4 +198,75 @@ test('antigravity_limits_falls_back_honestly_when_agy_missing_or_fails', async (
   await expect(card).toBeVisible();
   await expect(card.locator('.u5-meter-row')).toHaveCount(0);
   await expect(card).toContainText('Quota % unavailable locally');
+  await expect(card).toContainText('when the agy CLI is installed and signed in');
+});
+
+test('antigravity_served_claude_and_gpt_models_keep_antigravity_provider_in_model_breakdown', async ({ app, core }) => {
+  const demo = core.project('agy-s4');
+  const nowSec = Math.floor(Date.now() / 1000);
+  const nowIso = new Date((nowSec - 1200) * 1000).toISOString();
+  // Seed a Claude Code transcript using claude-opus-5-5 (10k tokens).
+  writeJsonl(path.join(core.home, 'claude-home/projects/p/a.jsonl'), [
+    {
+      type: 'assistant',
+      timestamp: nowIso,
+      cwd: demo,
+      sessionId: 'cc-s1',
+      message: {
+        id: 'm1',
+        model: 'claude-opus-5-5',
+        usage: { input_tokens: 8_000, output_tokens: 2_000 },
+      },
+    },
+  ]);
+  // Seed Antigravity ACP ledger using BOTH claude-opus-5-5 (50k tokens) and gpt-5 (20k tokens).
+  writeJsonl(path.join(core.home, 'usage/acp.jsonl'), [
+    {
+      ts: nowSec - 900,
+      provider: 'antigravity',
+      model: 'claude-opus-5-5',
+      project: demo,
+      session: 'agy-s1',
+      input: 40_000,
+      output: 10_000,
+      cache_read: 0,
+      cache_write: 0,
+      thinking: 0,
+    },
+    {
+      ts: nowSec - 600,
+      provider: 'antigravity',
+      model: 'gpt-5',
+      project: demo,
+      session: 'agy-s2',
+      input: 15_000,
+      output: 5_000,
+      cache_read: 0,
+      cache_write: 0,
+      thinking: 0,
+    },
+  ]);
+  core.shell(demo, 'alpha');
+
+  const root = await openUsage(app);
+  await root.locator('[data-usage-modes] [role="tab"][data-mode="tokens"]').click();
+  await root.locator('[data-dim="model"]').click();
+
+  // Model table must render separate rows for Antigravity claude-opus-5-5 and Claude Code claude-opus-5-5,
+  // plus Antigravity gpt-5 (never mislabeled as Codex).
+  const agyClaudeRow = root.locator('table.u5-bt tbody tr[data-model-provider="antigravity"]', { hasText: 'claude-opus-5-5' });
+  const ccClaudeRow = root.locator('table.u5-bt tbody tr[data-model-provider="claude"]', { hasText: 'claude-opus-5-5' });
+  const agyGptRow = root.locator('table.u5-bt tbody tr[data-model-provider="antigravity"]', { hasText: 'gpt-5' });
+  await expect(agyClaudeRow).toBeVisible();
+  await expect(agyClaudeRow).toContainText('50k');
+  await expect(ccClaudeRow).toBeVisible();
+  await expect(ccClaudeRow).toContainText('10k');
+  await expect(agyGptRow).toBeVisible();
+  await expect(agyGptRow).toContainText('20k');
+
+  // Spotlighting Antigravity dims Claude Code's claude-opus-5-5 row while keeping Antigravity's rows bright.
+  await root.locator('[data-spot="antigravity"]').click();
+  await expect(ccClaudeRow).toHaveClass(/dim-row/);
+  await expect(agyClaudeRow).not.toHaveClass(/dim-row/);
+  await expect(agyGptRow).not.toHaveClass(/dim-row/);
 });

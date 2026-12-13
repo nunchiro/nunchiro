@@ -1,9 +1,11 @@
 import { useEffect } from 'react';
 import type { CoreClient } from '../../api';
+import { useFleetLoader } from '../../machines/fleet';
 
 /** A Mac that woke or came back online does not wait out the channel's backoff (up to 30 s): when the window is seen
  *  again or the network returns, every machine that is not up gets one retry, at most once per 10 s. */
-export function useMachineWake(core: CoreClient, connected: boolean) {
+export function useMachineWake(core: CoreClient, connected: boolean, thisMacLabel?: string) {
+  useFleetLoader(core, connected, thisMacLabel ?? '');
   useEffect(() => {
     if (!connected) return;
     let last = 0;

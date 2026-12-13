@@ -1,4 +1,4 @@
-// Pure multi-machine Usage aggregation, bounded offline snapshot cache, and account-scoped Limits deduplication.
+// Pure multi-machine Usage aggregation, bounded offline snapshot cache, and per-machine Limits collation.
 // Zero network calls, zero OAuth/Keychain reads (ADR 0001).
 import type { Account, AccountAgent, AgyLimits } from '../api';
 import type { Key } from '../i18n';
@@ -6,8 +6,12 @@ import type { AccountUsage, Bucket, Detail, Group, ProviderBreakdown, ProviderSp
 
 export const ALL_MACHINES = 'all' as const;
 export type MachineScope = typeof ALL_MACHINES | string;
-export type MachineFreshness = 'live' | 'cached' | 'offline';
+export type MachineFreshness = 'live' | 'cached' | 'offline' | 'loading' | 'error';
 export const REMOTE_USAGE_TIMEOUT_MS = 8_000;
+/** Live remote snapshots age to cached/stale after 2 minutes without a fresh reply. */
+export const LIVE_STALE_AFTER_MS = 2 * 60_000;
+/** Strict total byte budget for persisted fleet cache in localStorage. */
+export const FLEET_CACHE_MAX_BYTES = 512 * 1024;
 
 export interface MachineDetailInput {
   machineId: string;
@@ -16,23 +20,8 @@ export interface MachineDetailInput {
   detail: Detail;
 }
 
-export type FleetAccountRow = AccountUsage & {
-  email?: string;
-  account_email?: string;
-  label?: string;
-  account_label?: string;
-  account_id?: string;
-  fetched_at?: number;
-  observed_at?: number;
-};
-
-export type FleetAgyLimits = AgyLimits & {
-  account?: string;
-  email?: string;
-  label?: string;
-  fetched_at?: number;
-  observed_at?: number;
-};
+export type FleetAccountRow = AccountUsage;
+export type FleetAgyLimits = AgyLimits;
 
 export interface FleetLimitsInput {
   machineId: string;
@@ -40,6 +29,7 @@ export interface FleetLimitsInput {
   local: boolean;
   freshness: MachineFreshness;
   cachedAt: number | null;
+  fetchedAt?: number | null;
   rows: FleetAccountRow[];
   agyLimits: FleetAgyLimits | null;
   labels?: Account[];
@@ -146,12 +136,68 @@ export function canonicalModelProvider(g: Group): string {
   return 'claude';
 }
 
+function bucketSpanSecs(b: Bucket): number {
+  if (b.span_secs > 0) return b.span_secs;
+  if (b.hour != null) return 3600;
+  return Math.max(1, b.span_days || 1) * 86_400;
+}
+
 function bucketKey(b: Bucket): string {
   if (b.hour != null) {
     return b.start > 0 ? `h:${Math.trunc(b.start)}` : `h:${Math.trunc(b.day)}:${b.hour}`;
   }
   if (b.span_days > 1) return `w:${Math.trunc(b.day)}:${b.span_days}`;
   return `d:${Math.trunc(b.day)}`;
+}
+
+function buildEpochGrid(inputs: MachineDetailInput[]): Bucket[] | null {
+  const refInput =
+    inputs.find((i) => i.local && Array.isArray(i.detail.series) && i.detail.series.length > 0) ??
+    inputs.find((i) => Array.isArray(i.detail.series) && i.detail.series.length > 0);
+  if (!refInput || !refInput.detail.series || refInput.detail.series.length === 0) return null;
+  if (!refInput.detail.series.every((b) => b.start > 0)) return null;
+
+  const byStart = new Map<number, Bucket>();
+  for (const b of refInput.detail.series) {
+    const start = Math.trunc(b.start);
+    if (!byStart.has(start)) {
+      byStart.set(start, {
+        start,
+        span_secs: bucketSpanSecs(b),
+        hour: b.hour,
+        day: b.day,
+        span_days: b.span_days,
+        claude: emptySplit(),
+        codex: emptySplit(),
+        antigravity: emptySplit(),
+      });
+    }
+  }
+  return [...byStart.values()].sort((a, b) => a.start - b.start || a.day - b.day || (a.hour ?? -1) - (b.hour ?? -1));
+}
+
+function findGridSlot(grid: Bucket[], b: Bucket): Bucket {
+  const span = bucketSpanSecs(b);
+  const mid = b.start + span / 2;
+  for (const slot of grid) {
+    const slotEnd = slot.start + bucketSpanSecs(slot);
+    if (mid >= slot.start && mid < slotEnd) return slot;
+  }
+  const first = grid[0]!;
+  if (mid < first.start) return first;
+  const last = grid[grid.length - 1]!;
+  if (mid >= last.start + bucketSpanSecs(last)) return last;
+  let best = first;
+  let bestDist = Math.abs(mid - (first.start + bucketSpanSecs(first) / 2));
+  for (let i = 1; i < grid.length; i++) {
+    const slot = grid[i]!;
+    const dist = Math.abs(mid - (slot.start + bucketSpanSecs(slot) / 2));
+    if (dist < bestDist) {
+      best = slot;
+      bestDist = dist;
+    }
+  }
+  return best;
 }
 
 /** Deterministically merge `Detail` snapshots across multiple machines. */
@@ -166,6 +212,7 @@ export function mergeDetails(inputs: MachineDetailInput[]): Detail | null {
   const modelMap = new Map<string, Group>();
   const folderMap = new Map<string, Group>();
   const sessionMap = new Map<string, Group>();
+  const epochGrid = buildEpochGrid(inputs);
   const bucketMap = new Map<string, Bucket>();
   const dailyByDay = new Map<number, number>();
   const hours = new Array<number>(7 * 24).fill(0);
@@ -258,6 +305,13 @@ export function mergeDetails(inputs: MachineDetailInput[]): Detail | null {
     }
 
     for (const b of d.series ?? []) {
+      if (epochGrid && epochGrid.length > 0 && b.start > 0) {
+        const slot = findGridSlot(epochGrid, b);
+        addSplit(slot.claude, b.claude);
+        addSplit(slot.codex, b.codex);
+        addSplit(slot.antigravity, b.antigravity);
+        continue;
+      }
       const k = bucketKey(b);
       let acc = bucketMap.get(k);
       if (!acc) {
@@ -294,9 +348,11 @@ export function mergeDetails(inputs: MachineDetailInput[]): Detail | null {
     }
   }
 
-  const series = [...bucketMap.values()].sort(
-    (a, b) => a.start - b.start || a.day - b.day || (a.hour ?? -1) - (b.hour ?? -1),
-  );
+  const series = epochGrid
+    ? epochGrid
+    : [...bucketMap.values()].sort(
+        (a, b) => a.start - b.start || a.day - b.day || (a.hour ?? -1) - (b.hour ?? -1),
+      );
 
   let first_day = inputs[0]?.detail.first_day ?? 0;
   let daily: number[] = [];
@@ -353,13 +409,20 @@ export function mergeDetails(inputs: MachineDetailInput[]): Detail | null {
 }
 
 // ---------------------------------------------------------------------------
-// Account-Scoped Limits Deduplication
+// Per-Machine Limits Collation, Freshness Aging & Expired Window Pruning
 // ---------------------------------------------------------------------------
 
-const GENERIC_LABELS = new Set(['default', 'your own', 'own']);
-
-function normId(s: string | undefined | null): string {
-  return typeof s === 'string' ? s.trim().toLowerCase() : '';
+/** Age a live remote snapshot to `'cached'` after `staleAfterMs` without a fresh reply. */
+export function effectiveFreshness(
+  freshness: MachineFreshness,
+  fetchedAt: number | null | undefined,
+  now: number,
+  staleAfterMs = LIVE_STALE_AFTER_MS,
+): MachineFreshness {
+  if (freshness === 'live' && typeof fetchedAt === 'number' && Number.isFinite(fetchedAt) && now - fetchedAt > staleAfterMs) {
+    return 'cached';
+  }
+  return freshness;
 }
 
 function toEpochMs(ts: number | undefined | null): number | null {
@@ -371,29 +434,47 @@ function rowHasLimits(r: FleetAccountRow): boolean {
   return Boolean(r.session || r.weekly || (Array.isArray(r.extra_limits) && r.extra_limits.length > 0));
 }
 
-function rowObservedMs(r: FleetAccountRow): number | null {
-  return toEpochMs(r.fetched_at) ?? toEpochMs(r.observed_at) ?? toEpochMs(r.limits_at);
+function pruneExpiredRow(row: FleetAccountRow, nowSec: number): FleetAccountRow {
+  const session = row.session && (row.session.resets_at <= 0 || row.session.resets_at >= nowSec) ? row.session : undefined;
+  const weekly = row.weekly && (row.weekly.resets_at <= 0 || row.weekly.resets_at >= nowSec) ? row.weekly : undefined;
+  const extra_limits = Array.isArray(row.extra_limits)
+    ? row.extra_limits.filter((ex) => ex.limit.resets_at <= 0 || ex.limit.resets_at >= nowSec)
+    : row.extra_limits;
+  return {
+    ...row,
+    session,
+    weekly,
+    extra_limits,
+  };
 }
 
-function agyObservedMs(a: FleetAgyLimits): number | null {
-  return toEpochMs(a.fetched_at) ?? toEpochMs(a.observed_at) ?? toEpochMs(a.updated_at);
+function pruneExpiredAgy(agy: FleetAgyLimits, nowSec: number): FleetAgyLimits | null {
+  if (!Array.isArray(agy.groups)) return null;
+  const groups = agy.groups
+    .map((g) => ({
+      ...g,
+      buckets: g.buckets.filter((b) => b.disabled || b.resets_at == null || b.resets_at <= 0 || b.resets_at >= nowSec),
+    }))
+    .filter((g) => g.buckets.length > 0);
+  if (groups.length === 0) return null;
+  return { ...agy, groups };
 }
 
 interface FreshnessRank {
+  isLive: boolean;
   hasData: boolean;
   observedAt: number | null;
-  isLive: boolean;
   cachedAt: number;
   local: boolean;
   machineId: string;
 }
 
 function isFresherCandidate(cand: FreshnessRank, cur: FreshnessRank): boolean {
+  if (cand.isLive !== cur.isLive) return cand.isLive;
   if (cand.hasData !== cur.hasData) return cand.hasData;
   if (cand.observedAt !== null && cur.observedAt !== null && cand.observedAt !== cur.observedAt) {
     return cand.observedAt > cur.observedAt;
   }
-  if (cand.isLive !== cur.isLive) return cand.isLive;
   const candTs = cand.observedAt ?? cand.cachedAt;
   const curTs = cur.observedAt ?? cur.cachedAt;
   if (candTs !== curTs) return candTs > curTs;
@@ -401,71 +482,53 @@ function isFresherCandidate(cand: FreshnessRank, cur: FreshnessRank): boolean {
   return cand.machineId.localeCompare(cur.machineId) < 0;
 }
 
-function resolveAccountIdentity(row: FleetAccountRow, labels?: Account[]): { accountKey: string; displayLabel: string } {
+function resolveDisplayLabel(row: FleetAccountRow, labels?: Account[]): string {
   const matchedLabel =
     row.id === 'own'
       ? labels?.find((a) => a.agent === row.agent && a.default)?.label
       : labels?.find((a) => a.agent === row.agent && a.id === row.id)?.label;
-  const rawEmail = row.email ?? row.account_email;
-  const rawLabel = row.label ?? row.account_label ?? matchedLabel;
-  const email = normId(rawEmail);
-  const extId = normId(row.account_id);
-  const labelNorm = normId(rawLabel);
-
-  const displayLabel =
-    (typeof rawLabel === 'string' && rawLabel.trim()) ||
-    (typeof rawEmail === 'string' && rawEmail.trim()) ||
-    (row.id === 'own' ? 'Default' : row.id.slice(0, 8));
-
-  if (email) return { accountKey: `email:${email}`, displayLabel };
-  if (extId) return { accountKey: `acct:${extId}`, displayLabel };
-  if (labelNorm && !GENERIC_LABELS.has(labelNorm)) return { accountKey: `label:${labelNorm}`, displayLabel };
-  if (row.id === 'own') return { accountKey: 'own', displayLabel };
-  return { accountKey: `id:${normId(row.id)}`, displayLabel };
-}
-
-function resolveAgyIdentity(agy: FleetAgyLimits): { accountKey: string; accountLabel?: string } {
-  const email = normId(agy.email);
-  const acct = normId(agy.account);
-  const label = normId(agy.label);
-  const accountLabel =
-    (typeof agy.label === 'string' && agy.label.trim()) ||
-    (typeof agy.email === 'string' && agy.email.trim()) ||
-    (typeof agy.account === 'string' && agy.account.trim()) ||
-    undefined;
-
-  if (email) return { accountKey: `email:${email}`, accountLabel };
-  if (acct) return { accountKey: `acct:${acct}`, accountLabel };
-  if (label && !GENERIC_LABELS.has(label)) return { accountKey: `label:${label}`, accountLabel };
-  return { accountKey: 'default', accountLabel };
+  if (typeof matchedLabel === 'string' && matchedLabel.trim()) return matchedLabel.trim();
+  return row.id === 'own' ? 'Default' : row.id.slice(0, 8);
 }
 
 /**
- * Deduplicate account-scoped limits (Claude, Codex, Antigravity) across the fleet.
- * Identical `(provider, accountKey)` collapses to ONE card keeping the freshest observation;
- * distinct accounts across machines each render once. Percentages are NEVER summed.
+ * Collate account-scoped limits (Claude, Codex, Antigravity) per machine across the fleet.
+ * Until core sends a verified cross-machine account identity, cards are keyed per machine
+ * (`(machineId, agent, id)` for Claude/Codex, `machineId` for Antigravity) so accounts on
+ * different machines never hide each other and percentages are NEVER summed.
+ * For the same machine/account, live snapshots strictly beat cached snapshots (even post-reset empty),
+ * and expired cached windows (`resets_at < now`) are dropped.
  */
-export function dedupeFleetLimits(inputs: FleetLimitsInput[]): {
+export function dedupeFleetLimits(
+  inputs: FleetLimitsInput[],
+  now = Date.now(),
+): {
   accounts: DedupedAccountLimit[];
   agy: DedupedAgyLimit[];
 } {
+  const nowSec = now / 1000;
   const accountWinners = new Map<string, { item: DedupedAccountLimit; rank: FreshnessRank; order: number }>();
   const agyWinners = new Map<string, { item: DedupedAgyLimit; rank: FreshnessRank; order: number }>();
   let seq = 0;
 
   for (const input of inputs) {
-    const isLive = input.freshness === 'live';
-    const cachedAt = input.cachedAt ?? 0;
+    const effFreshness = input.local
+      ? input.freshness
+      : effectiveFreshness(input.freshness, input.fetchedAt, now);
+    const isLive = effFreshness === 'live';
+    const cachedAt = input.cachedAt ?? input.fetchedAt ?? 0;
 
-    for (const row of input.rows) {
-      if (row.agent !== 'claude' && row.agent !== 'codex') continue;
-      const { accountKey, displayLabel } = resolveAccountIdentity(row, input.labels);
-      const key = `${row.agent}:${accountKey}`;
-      const observedAt = rowObservedMs(row);
+    for (const rawRow of input.rows) {
+      if (rawRow.agent !== 'claude' && rawRow.agent !== 'codex') continue;
+      const row = isLive ? rawRow : pruneExpiredRow(rawRow, nowSec);
+      const displayLabel = resolveDisplayLabel(row, input.labels);
+      const accountKey = `${input.machineId}:${row.id}`;
+      const key = `${row.agent}:${input.machineId}:${row.id}`;
+      const observedAt = toEpochMs(row.limits_at);
       const rank: FreshnessRank = {
+        isLive,
         hasData: rowHasLimits(row),
         observedAt,
-        isLive,
         cachedAt,
         local: input.local,
         machineId: input.machineId,
@@ -479,8 +542,8 @@ export function dedupeFleetLimits(inputs: FleetLimitsInput[]): {
         machineId: input.machineId,
         machineName: input.machineName,
         local: input.local,
-        freshness: input.freshness,
-        cachedAt: input.cachedAt,
+        freshness: effFreshness,
+        cachedAt: input.cachedAt ?? input.fetchedAt ?? null,
         observedAt,
       };
       const existing = accountWinners.get(key);
@@ -492,34 +555,36 @@ export function dedupeFleetLimits(inputs: FleetLimitsInput[]): {
     }
 
     if (input.agyLimits && Array.isArray(input.agyLimits.groups) && input.agyLimits.groups.length > 0) {
-      const { accountKey, accountLabel } = resolveAgyIdentity(input.agyLimits);
-      const key = `antigravity:${accountKey}`;
-      const observedAt = agyObservedMs(input.agyLimits);
-      const rank: FreshnessRank = {
-        hasData: true,
-        observedAt,
-        isLive,
-        cachedAt,
-        local: input.local,
-        machineId: input.machineId,
-      };
-      const item: DedupedAgyLimit = {
-        key,
-        accountKey,
-        limits: input.agyLimits,
-        accountLabel,
-        machineId: input.machineId,
-        machineName: input.machineName,
-        local: input.local,
-        freshness: input.freshness,
-        cachedAt: input.cachedAt,
-        observedAt,
-      };
-      const existing = agyWinners.get(key);
-      if (!existing) {
-        agyWinners.set(key, { item, rank, order: seq++ });
-      } else if (isFresherCandidate(rank, existing.rank)) {
-        agyWinners.set(key, { item, rank, order: existing.order });
+      const agyLimits = isLive ? input.agyLimits : pruneExpiredAgy(input.agyLimits, nowSec);
+      if (agyLimits && agyLimits.groups.length > 0) {
+        const accountKey = input.machineId;
+        const key = `antigravity:${input.machineId}`;
+        const observedAt = toEpochMs(agyLimits.updated_at);
+        const rank: FreshnessRank = {
+          isLive,
+          hasData: true,
+          observedAt,
+          cachedAt,
+          local: input.local,
+          machineId: input.machineId,
+        };
+        const item: DedupedAgyLimit = {
+          key,
+          accountKey,
+          limits: agyLimits,
+          machineId: input.machineId,
+          machineName: input.machineName,
+          local: input.local,
+          freshness: effFreshness,
+          cachedAt: input.cachedAt ?? input.fetchedAt ?? null,
+          observedAt,
+        };
+        const existing = agyWinners.get(key);
+        if (!existing) {
+          agyWinners.set(key, { item, rank, order: seq++ });
+        } else if (isFresherCandidate(rank, existing.rank)) {
+          agyWinners.set(key, { item, rank, order: existing.order });
+        }
       }
     }
   }
@@ -536,7 +601,7 @@ export function dedupeFleetLimits(inputs: FleetLimitsInput[]): {
 }
 
 // ---------------------------------------------------------------------------
-// Bounded Offline Snapshot Cache
+// Bounded Offline Snapshot Cache (sanitized, byte-budgeted, in-memory synced)
 // ---------------------------------------------------------------------------
 
 export const FLEET_CACHE_KEY = 'nunchiro.usage.fleetCache.v1';
@@ -564,12 +629,59 @@ interface FleetCachePayload {
 
 const emptyCache = (): FleetCachePayload => ({ v: 1, details: [], accounts: [] });
 
+// Module-level parsed cache keyed by StorageLike so render paths never call JSON.parse.
+const memCache = new WeakMap<StorageLike, FleetCachePayload>();
+let storageListenerBound = false;
+
 function defaultStorage(): StorageLike | null {
   try {
-    return typeof localStorage !== 'undefined' ? localStorage : null;
+    if (typeof localStorage === 'undefined') return null;
+    if (!storageListenerBound && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      storageListenerBound = true;
+      window.addEventListener('storage', (e) => {
+        if (e.key === null || e.key === FLEET_CACHE_KEY) {
+          memCache.delete(localStorage);
+        }
+      });
+    }
+    return localStorage;
   } catch {
     return null;
   }
+}
+
+function byteLength(s: string): number {
+  if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(s).length;
+  return s.length * 2;
+}
+
+function sanitizeFolderKey(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  const wt = /(?:^|\/)([^/]+\/\.?worktrees?\/[^/]+)(?:\/.*)?$/.exec(trimmed);
+  if (wt && wt[1]) return wt[1];
+  const idx = trimmed.lastIndexOf('/');
+  return idx >= 0 ? trimmed.slice(idx + 1) : trimmed;
+}
+
+function sanitizeGroup(g: Group, stripFolderPath: boolean): Group {
+  const { cwd: _cwd, ...rest } = g;
+  return stripFolderPath ? { ...rest, key: sanitizeFolderKey(g.key) } : rest;
+}
+
+function sanitizeDetailForCache(detail: Detail): Detail {
+  return {
+    ...detail,
+    agents: (detail.agents ?? []).map((g) => sanitizeGroup(g, false)),
+    models: (detail.models ?? []).map((g) => sanitizeGroup(g, false)),
+    folders: (detail.folders ?? []).map((g) => sanitizeGroup(g, true)),
+    sessions: [],
+  };
+}
+
+function sanitizeRowForCache(row: FleetAccountRow): FleetAccountRow {
+  const { link: _link, ...rest } = row;
+  return rest;
 }
 
 function validDetail(d: unknown): d is Detail {
@@ -584,14 +696,59 @@ function validDetail(d: unknown): d is Detail {
   );
 }
 
+function evictOldestEntry(payload: FleetCachePayload): boolean {
+  const dLen = payload.details.length;
+  const aLen = payload.accounts.length;
+  if (dLen === 0 && aLen === 0) return false;
+  if (dLen > 0 && aLen === 0) {
+    payload.details.pop();
+    return true;
+  }
+  if (aLen > 0 && dLen === 0) {
+    payload.accounts.pop();
+    return true;
+  }
+  const oldestDetail = payload.details[dLen - 1]!;
+  const oldestAccount = payload.accounts[aLen - 1]!;
+  if (oldestDetail.cachedAt <= oldestAccount.cachedAt) {
+    payload.details.pop();
+  } else {
+    payload.accounts.pop();
+  }
+  return true;
+}
+
+function trimToByteBudget(payload: FleetCachePayload, maxBytes = FLEET_CACHE_MAX_BYTES): FleetCachePayload {
+  const next: FleetCachePayload = {
+    v: 1,
+    details: [...payload.details].sort((a, b) => b.cachedAt - a.cachedAt).slice(0, MAX_DETAIL_ENTRIES),
+    accounts: [...payload.accounts].sort((a, b) => b.cachedAt - a.cachedAt).slice(0, MAX_ACCOUNT_ENTRIES),
+  };
+  let serialized = JSON.stringify(next);
+  while (byteLength(serialized) > maxBytes && evictOldestEntry(next)) {
+    serialized = JSON.stringify(next);
+  }
+  return next;
+}
+
 function loadCache(storage?: StorageLike | null): FleetCachePayload {
   const store = storage === undefined ? defaultStorage() : storage;
   if (!store) return emptyCache();
+  const cached = memCache.get(store);
+  if (cached) return cached;
   try {
     const raw = store.getItem(FLEET_CACHE_KEY);
-    if (!raw) return emptyCache();
+    if (!raw) {
+      const empty = emptyCache();
+      memCache.set(store, empty);
+      return empty;
+    }
     const parsed = JSON.parse(raw) as Partial<FleetCachePayload>;
-    if (!parsed || parsed.v !== 1) return emptyCache();
+    if (!parsed || parsed.v !== 1) {
+      const empty = emptyCache();
+      memCache.set(store, empty);
+      return empty;
+    }
     const details = Array.isArray(parsed.details)
       ? parsed.details.filter(
           (e): e is CachedDetailEntry =>
@@ -612,11 +769,13 @@ function loadCache(storage?: StorageLike | null): FleetCachePayload {
             Array.isArray(e.rows),
         )
       : [];
-    return {
+    const loaded: FleetCachePayload = {
       v: 1,
       details: details.slice(0, MAX_DETAIL_ENTRIES),
       accounts: accounts.slice(0, MAX_ACCOUNT_ENTRIES),
     };
+    memCache.set(store, loaded);
+    return loaded;
   } catch {
     return emptyCache();
   }
@@ -625,19 +784,18 @@ function loadCache(storage?: StorageLike | null): FleetCachePayload {
 function saveCache(payload: FleetCachePayload, storage?: StorageLike | null): void {
   const store = storage === undefined ? defaultStorage() : storage;
   if (!store) return;
-  try {
-    store.setItem(FLEET_CACHE_KEY, JSON.stringify(payload));
-  } catch {
-    // Quota tight: trim older detail snapshots and retry once.
+  const candidate = trimToByteBudget(payload, FLEET_CACHE_MAX_BYTES);
+  while (true) {
     try {
-      const trimmed: FleetCachePayload = {
-        v: 1,
-        details: payload.details.slice(0, Math.max(4, Math.floor(payload.details.length / 2))),
-        accounts: payload.accounts.slice(0, Math.max(4, Math.floor(payload.accounts.length / 2))),
-      };
-      store.setItem(FLEET_CACHE_KEY, JSON.stringify(trimmed));
+      store.setItem(FLEET_CACHE_KEY, JSON.stringify(candidate));
+      memCache.set(store, candidate);
+      return;
     } catch {
-      // Storage unavailable or full: stay functional in memory.
+      if (!evictOldestEntry(candidate)) {
+        // Storage unavailable or completely full: keep latest candidate in memory.
+        memCache.set(store, candidate);
+        return;
+      }
     }
   }
 }
@@ -662,7 +820,8 @@ export function writeCachedDetail(
 ): void {
   if (!validDetail(detail) || !Number.isFinite(cachedAt)) return;
   const cache = loadCache(storage);
-  const nextDetails = [{ key, cachedAt, detail }, ...cache.details.filter((e) => e.key !== key)]
+  const sanitized = sanitizeDetailForCache(detail);
+  const nextDetails = [{ key, cachedAt, detail: sanitized }, ...cache.details.filter((e) => e.key !== key)]
     .sort((a, b) => b.cachedAt - a.cachedAt)
     .slice(0, MAX_DETAIL_ENTRIES);
   saveCache({ ...cache, details: nextDetails }, storage);
@@ -685,13 +844,28 @@ export function writeCachedAccounts(
 ): void {
   if (!Array.isArray(rows) || !Number.isFinite(cachedAt)) return;
   const cache = loadCache(storage);
+  const sanitizedRows = rows.map(sanitizeRowForCache);
   const nextAccounts = [
-    { machineId, cachedAt, rows, agyLimits: agyLimits ?? null },
+    { machineId, cachedAt, rows: sanitizedRows, agyLimits: agyLimits ?? null },
     ...cache.accounts.filter((e) => e.machineId !== machineId),
   ]
     .sort((a, b) => b.cachedAt - a.cachedAt)
     .slice(0, MAX_ACCOUNT_ENTRIES);
   saveCache({ ...cache, accounts: nextAccounts }, storage);
+}
+
+/** Evict cached snapshots for any machine IDs no longer present in the linked fleet. */
+export function pruneUnlinkedMachines(allowedMachineIds: Iterable<string>, storage?: StorageLike | null): void {
+  const allowed = new Set(allowedMachineIds);
+  const cache = loadCache(storage);
+  const nextDetails = cache.details.filter((e) => {
+    const sep = e.key.indexOf('|');
+    const machineId = sep >= 0 ? e.key.slice(0, sep) : e.key;
+    return allowed.has(machineId);
+  });
+  const nextAccounts = cache.accounts.filter((e) => allowed.has(e.machineId));
+  if (nextDetails.length === cache.details.length && nextAccounts.length === cache.accounts.length) return;
+  saveCache({ v: 1, details: nextDetails, accounts: nextAccounts }, storage);
 }
 
 // ---------------------------------------------------------------------------

@@ -1322,9 +1322,16 @@
   color: var(--warn-text);
 }
 
-.usage4 .u5-fleet-pill.offline {
+.usage4 .u5-fleet-pill.offline,
+.usage4 .u5-fleet-pill.loading {
   background: var(--tint-1);
   color: var(--muted);
+}
+
+.usage4 .u5-fleet-pill.error {
+  background: color-mix(in srgb, var(--light-bad, var(--light-warn)) 14%, transparent);
+  border-color: color-mix(in srgb, var(--light-bad, var(--light-warn)) 34%, var(--line));
+  color: var(--warn-text);
 }
 
 .usage4 .u5-mach-chip {

@@ -3,9 +3,12 @@ import { expect, test } from '@playwright/test';
 import type { AccountUsage, Detail } from '../src/usage/UsageDetail';
 import type { AgyLimits } from '../src/api';
 import {
+  LIVE_STALE_AFTER_MS,
   dedupeFleetLimits,
   detailCacheKey,
+  effectiveFreshness,
   mergeDetails,
+  pruneUnlinkedMachines,
   readCachedAccounts,
   readCachedDetail,
   withTimeout,
@@ -78,7 +81,7 @@ test('mergeDetails sums totals, provider splits, series buckets, models by (prov
     ],
     folders: [
       {
-        key: '/Users/dev/nunchiro',
+        key: '/Users/alice/nunchiro',
         tokens: 160_000,
         parts: [80_000, 30_000, 10_000, 40_000],
         cost_micro: 1_500_000,
@@ -130,7 +133,7 @@ test('mergeDetails sums totals, provider splits, series buckets, models by (prov
     ],
     folders: [
       {
-        key: '/home/ubuntu/nunchiro',
+        key: '/home/user/nunchiro',
         tokens: 90_000,
         parts: [50_000, 20_000, 0, 20_000],
         cost_micro: 900_000,
@@ -185,30 +188,33 @@ test('mergeDetails sums totals, provider splits, series buckets, models by (prov
 
   // Projects keep machine attribution when two machines share the same folder basename ("nunchiro")
   expect(merged.folders).toHaveLength(2);
-  expect(merged.folders.find((f) => f.machine_id === 'this-mac')?.key).toBe('/Users/dev/nunchiro');
-  expect(merged.folders.find((f) => f.machine_id === 'build-vps')?.key).toBe('/home/ubuntu/nunchiro');
+  expect(merged.folders.find((f) => f.machine_id === 'this-mac')?.key).toBe('/Users/alice/nunchiro');
+  expect(merged.folders.find((f) => f.machine_id === 'build-vps')?.key).toBe('/home/user/nunchiro');
 });
 
-test('dedupeFleetLimits deduplicates identical accounts keeping freshest and preserves distinct accounts', () => {
-  const rowBase = (overrides: Partial<AccountUsage> & Record<string, unknown>): AccountUsage =>
-    ({
-      agent: 'claude',
-      id: 'own',
-      today: 1000,
-      week: 5000,
-      partial: false,
-      last_24h: { tokens: 1000, cost_micro: 100, unpriced: 0 },
-      last_7d: { tokens: 5000, cost_micro: 500, unpriced: 0 },
-      ...overrides,
-    }) as AccountUsage;
+test('M1: dedupeFleetLimits keeps per-machine cards separate for core-shaped rows and Antigravity limits without hiding accounts', () => {
+  const rowBase = (overrides: Partial<AccountUsage>): AccountUsage => ({
+    agent: 'claude',
+    id: 'own',
+    today: 1000,
+    week: 5000,
+    partial: false,
+    last_24h: { tokens: 1000, cost_micro: 100, unpriced: 0 },
+    last_7d: { tokens: 5000, cost_micro: 500, unpriced: 0 },
+    ...overrides,
+  });
 
-  const agyOld: AgyLimits = {
-    updated_at: 1_700_000_100,
-    groups: [{ name: 'Gemini Models', buckets: [{ id: 'g5', window: '5h', left_pct: 80, resets_at: 1_700_010_000 }] }],
+  const nowSec = 1_700_000_600;
+  const reset5h = nowSec + 3 * 3600;
+  const reset7d = nowSec + 4 * 86_400;
+
+  const agyLocal: AgyLimits = {
+    updated_at: nowSec - 100,
+    groups: [{ name: 'Gemini Models', buckets: [{ id: 'g5', window: '5h', left_pct: 80, resets_at: reset5h }] }],
   };
-  const agyFresh: AgyLimits = {
-    updated_at: 1_700_000_500,
-    groups: [{ name: 'Gemini Models', buckets: [{ id: 'g5', window: '5h', left_pct: 65, resets_at: 1_700_010_000 }] }],
+  const agyPeer: AgyLimits = {
+    updated_at: nowSec - 20,
+    groups: [{ name: 'Gemini Models', buckets: [{ id: 'g5', window: '5h', left_pct: 15, resets_at: reset5h }] }],
   };
 
   const res = dedupeFleetLimits([
@@ -217,66 +223,362 @@ test('dedupeFleetLimits deduplicates identical accounts keeping freshest and pre
       machineName: 'This Mac',
       local: true,
       freshness: 'live',
-      cachedAt: 1_700_000_200_000,
+      cachedAt: nowSec * 1000,
       rows: [
+        // Real core-shaped Row: no email/account_id/label, id === 'own', 20% used (80% left)
         rowBase({
           agent: 'claude',
           id: 'own',
-          email: 'alice@example.com',
-          limits_at: 1_700_000_100,
-          weekly: { left_pct: 70, resets_at: 1_700_500_000 },
+          limits_at: nowSec - 10,
+          weekly: { left_pct: 80, resets_at: reset7d },
         }),
         rowBase({
           agent: 'codex',
           id: 'own',
-          label: 'Personal',
-          session: { left_pct: 85, resets_at: 1_700_010_000 },
+          session: { left_pct: 85, resets_at: reset5h },
         }),
       ],
-      agyLimits: agyOld,
+      agyLimits: agyLocal,
     },
     {
       machineId: 'macbook',
       machineName: 'MacBook Pro',
       local: false,
       freshness: 'live',
-      cachedAt: 1_700_000_600_000,
+      cachedAt: nowSec * 1000,
       rows: [
-        // Same Claude account by email, fresher limits_at -> MUST win and NOT sum percentages!
+        // Second Mac's own Claude account at 95% used (5% left) -> MUST NOT be hidden behind This Mac's 20%!
         rowBase({
           agent: 'claude',
-          id: 'acct-macbook',
-          email: 'ALICE@example.com',
-          limits_at: 1_700_000_500,
-          weekly: { left_pct: 55, resets_at: 1_700_500_000 },
+          id: 'own',
+          limits_at: nowSec - 50,
+          weekly: { left_pct: 5, resets_at: reset7d },
         }),
-        // Distinct Codex account (Work) -> MUST render separately alongside Personal!
         rowBase({
           agent: 'codex',
-          id: 'work-codex',
-          label: 'Work',
-          session: { left_pct: 40, resets_at: 1_700_010_000 },
+          id: 'own',
+          session: { left_pct: 40, resets_at: reset5h },
         }),
       ],
-      agyLimits: agyFresh,
+      agyLimits: agyPeer,
     },
   ]);
 
-  // Claude deduplicated to 1 card, freshest (MacBook Pro, 55% left) wins
+  // Both machines' Claude `own` accounts render separately (neither hides the other, never summed)
   const claudeCards = res.accounts.filter((a) => a.agent === 'claude');
-  expect(claudeCards).toHaveLength(1);
-  expect(claudeCards[0]!.machineId).toBe('macbook');
-  expect(claudeCards[0]!.row.weekly?.left_pct).toBe(55);
+  expect(claudeCards).toHaveLength(2);
+  expect(claudeCards.find((c) => c.machineId === 'this-mac')?.row.weekly?.left_pct).toBe(80);
+  expect(claudeCards.find((c) => c.machineId === 'macbook')?.row.weekly?.left_pct).toBe(5);
 
-  // Two distinct Codex accounts (Personal + Work) both rendered
+  // Both machines' Codex `own` accounts render separately
   const codexCards = res.accounts.filter((a) => a.agent === 'codex');
   expect(codexCards).toHaveLength(2);
-  expect(codexCards.map((c) => c.displayLabel).sort()).toEqual(['Personal', 'Work']);
+  expect(codexCards.find((c) => c.machineId === 'this-mac')?.row.session?.left_pct).toBe(85);
+  expect(codexCards.find((c) => c.machineId === 'macbook')?.row.session?.left_pct).toBe(40);
 
-  // Antigravity deduplicated to 1 card, freshest (MacBook Pro, 65% left) wins
-  expect(res.agy).toHaveLength(1);
-  expect(res.agy[0]!.machineId).toBe('macbook');
-  expect(res.agy[0]!.limits.groups[0]!.buckets[0]!.left_pct).toBe(65);
+  // Both machines' Antigravity limits render separately keyed by machineId
+  expect(res.agy).toHaveLength(2);
+  expect(res.agy.find((c) => c.machineId === 'this-mac')?.limits.groups[0]!.buckets[0]!.left_pct).toBe(80);
+  expect(res.agy.find((c) => c.machineId === 'macbook')?.limits.groups[0]!.buckets[0]!.left_pct).toBe(15);
+});
+
+test('M2: live post-reset empty limits beat stale cached non-empty limits and expired cached windows are dropped', () => {
+  const nowMs = 1_700_050_000_000;
+  const nowSec = Math.floor(nowMs / 1000);
+  const rowBase = (overrides: Partial<AccountUsage>): AccountUsage => ({
+    agent: 'claude',
+    id: 'own',
+    today: 0,
+    week: 0,
+    partial: false,
+    last_24h: { tokens: 0, cost_micro: 0, unpriced: 0 },
+    last_7d: { tokens: 0, cost_micro: 0, unpriced: 0 },
+    ...overrides,
+  });
+
+  // (a) Live post-reset empty limits MUST beat stale cached non-empty limits for the same machine/account
+  const liveVsCached = dedupeFleetLimits(
+    [
+      {
+        machineId: 'macbook',
+        machineName: 'MacBook Pro',
+        local: false,
+        freshness: 'cached',
+        cachedAt: nowMs - 600_000,
+        rows: [
+          rowBase({
+            agent: 'claude',
+            id: 'own',
+            limits_at: nowSec - 600,
+            session: { left_pct: 10, resets_at: nowSec + 3600 },
+            weekly: { left_pct: 20, resets_at: nowSec + 86_400 },
+          }),
+        ],
+        agyLimits: null,
+      },
+      {
+        machineId: 'macbook',
+        machineName: 'MacBook Pro',
+        local: false,
+        freshness: 'live',
+        cachedAt: nowMs,
+        rows: [rowBase({ agent: 'claude', id: 'own' })],
+        agyLimits: null,
+      },
+    ],
+  );
+  expect(liveVsCached.accounts).toHaveLength(1);
+  expect(liveVsCached.accounts[0]!.freshness).toBe('live');
+  expect(liveVsCached.accounts[0]!.row.session).toBeUndefined();
+  expect(liveVsCached.accounts[0]!.row.weekly).toBeUndefined();
+
+  // (b) Expired cached limits (resets_at < now) are dropped while unexpired ones survive
+  const expiredRes = dedupeFleetLimits([
+    {
+      machineId: 'offline-mac',
+      machineName: 'Offline Mac',
+      local: false,
+      freshness: 'cached',
+      cachedAt: nowMs - 7_200_000,
+      rows: [
+        rowBase({
+          agent: 'claude',
+          id: 'own',
+          session: { left_pct: 5, resets_at: Math.floor(Date.now() / 1000) - 3600 },
+          weekly: { left_pct: 60, resets_at: Math.floor(Date.now() / 1000) + 86_400 },
+        }),
+      ],
+      agyLimits: {
+        updated_at: Math.floor(Date.now() / 1000) - 7200,
+        groups: [
+          {
+            name: 'Gemini Models',
+            buckets: [{ id: 'g5', window: '5h', left_pct: 10, resets_at: Math.floor(Date.now() / 1000) - 1800 }],
+          },
+        ],
+      },
+    },
+  ]);
+  expect(expiredRes.accounts[0]!.row.session).toBeUndefined();
+  expect(expiredRes.accounts[0]!.row.weekly?.left_pct).toBe(60);
+  expect(expiredRes.agy).toHaveLength(0);
+
+  // (c) Live peer snapshot ages honestly to 'cached' after > 2 minutes without fresh reply
+  const fetchedAt = nowMs - LIVE_STALE_AFTER_MS - 1_000;
+  expect(effectiveFreshness('live', nowMs - 30_000, nowMs)).toBe('live');
+  expect(effectiveFreshness('live', fetchedAt, nowMs)).toBe('cached');
+  const agedRes = dedupeFleetLimits(
+    [
+      {
+        machineId: 'stale-mac',
+        machineName: 'Stale Mac',
+        local: false,
+        freshness: 'live',
+        cachedAt: fetchedAt,
+        fetchedAt,
+        rows: [
+          rowBase({
+            agent: 'claude',
+            id: 'own',
+            session: { left_pct: 50, resets_at: nowSec - 60 },
+            weekly: { left_pct: 70, resets_at: nowSec + 86_400 },
+          }),
+        ],
+        agyLimits: null,
+      },
+    ],
+    nowMs,
+  );
+  expect(agedRes.accounts[0]!.freshness).toBe('cached');
+  expect(agedRes.accounts[0]!.row.session).toBeUndefined();
+  expect(agedRes.accounts[0]!.row.weekly?.left_pct).toBe(70);
+});
+
+test('S1: mergeDetails aligns cross-timezone UTC peer onto KST local 30d daily and 90d weekly grids preserving exact totals', () => {
+  // Simulate 2026-06-15 03:00 KST (= 2026-06-14 18:00 UTC)
+  // KST (+09:00) midnight for 2026-06-15 is 2026-06-14 15:00:00 UTC
+  const kstTodayStart = Date.UTC(2026, 5, 14, 15, 0, 0) / 1000;
+  const utcTodayStart = Date.UTC(2026, 5, 14, 0, 0, 0) / 1000;
+  const kstTodayDay = 20_619;
+  const utcTodayDay = 20_618;
+
+  // 30d daily grid
+  const kstDailySeries = Array.from({ length: 30 }, (_, i) => ({
+    start: kstTodayStart - (29 - i) * 86_400,
+    span_secs: 86_400,
+    day: kstTodayDay - (29 - i),
+    span_days: 1,
+    claude: { tokens: 1_000, cost_micro: 10_000 },
+    codex: { tokens: 0, cost_micro: 0 },
+    antigravity: { tokens: 0, cost_micro: 0 },
+  }));
+  const utcDailySeries = Array.from({ length: 30 }, (_, i) => ({
+    start: utcTodayStart - (29 - i) * 86_400,
+    span_secs: 86_400,
+    day: utcTodayDay - (29 - i),
+    span_days: 1,
+    claude: { tokens: 500, cost_micro: 5_000 },
+    codex: { tokens: 0, cost_micro: 0 },
+    antigravity: { tokens: 0, cost_micro: 0 },
+  }));
+
+  const mergedDaily = mergeDetails([
+    {
+      machineId: 'this-mac',
+      machineName: 'This Mac',
+      local: true,
+      detail: makeDetail({
+        days: 30,
+        total: { tokens: 30_000, parts: [30_000, 0, 0, 0], cost_micro: 300_000, unpriced: 0, turns: 30 },
+        series: kstDailySeries,
+      }),
+    },
+    {
+      machineId: 'utc-vps',
+      machineName: 'utc-vps',
+      local: false,
+      detail: makeDetail({
+        days: 30,
+        total: { tokens: 15_000, parts: [15_000, 0, 0, 0], cost_micro: 150_000, unpriced: 0, turns: 30 },
+        series: utcDailySeries,
+      }),
+    },
+  ])!;
+
+  expect(mergedDaily.series).toHaveLength(30);
+  const dailySumTok = mergedDaily.series!.reduce((s, b) => s + b.claude.tokens, 0);
+  expect(dailySumTok).toBe(45_000);
+
+  // 90d weekly grid (13 weeks)
+  const weekSecs = 7 * 86_400;
+  const kstWeeklySeries = Array.from({ length: 13 }, (_, i) => ({
+    start: kstTodayStart - (12 - i) * weekSecs,
+    span_secs: weekSecs,
+    day: kstTodayDay - (12 - i) * 7,
+    span_days: 7,
+    claude: { tokens: 2_000, cost_micro: 20_000 },
+    codex: { tokens: 0, cost_micro: 0 },
+    antigravity: { tokens: 0, cost_micro: 0 },
+  }));
+  const utcWeeklySeries = Array.from({ length: 13 }, (_, i) => ({
+    start: utcTodayStart - (12 - i) * weekSecs,
+    span_secs: weekSecs,
+    day: utcTodayDay - (12 - i) * 7,
+    span_days: 7,
+    claude: { tokens: 1_000, cost_micro: 10_000 },
+    codex: { tokens: 0, cost_micro: 0 },
+    antigravity: { tokens: 0, cost_micro: 0 },
+  }));
+
+  const mergedWeekly = mergeDetails([
+    {
+      machineId: 'this-mac',
+      machineName: 'This Mac',
+      local: true,
+      detail: makeDetail({
+        days: 90,
+        total: { tokens: 26_000, parts: [26_000, 0, 0, 0], cost_micro: 260_000, unpriced: 0, turns: 13 },
+        series: kstWeeklySeries,
+      }),
+    },
+    {
+      machineId: 'utc-vps',
+      machineName: 'utc-vps',
+      local: false,
+      detail: makeDetail({
+        days: 90,
+        total: { tokens: 13_000, parts: [13_000, 0, 0, 0], cost_micro: 130_000, unpriced: 0, turns: 13 },
+        series: utcWeeklySeries,
+      }),
+    },
+  ])!;
+
+  expect(mergedWeekly.series).toHaveLength(13);
+  const weeklySumTok = mergedWeekly.series!.reduce((s, b) => s + b.claude.tokens, 0);
+  expect(weeklySumTok).toBe(39_000);
+});
+
+test('S3: cache strips sessions, cwd, and raw parent paths, enforces <= 512 KiB budget, and recovers on QuotaExceededError', () => {
+  const storage = makeMemoryStorage();
+  const key = detailCacheKey('macbook', 30, 'mac');
+  const sensitive = makeDetail({
+    days: 30,
+    total: { tokens: 12_345, parts: [10_000, 2_345, 0, 0], cost_micro: 120_000, unpriced: 0, turns: 2 },
+    folders: [
+      {
+        key: '/Users/alice/private/my-repo',
+        cwd: '/Users/alice/private/my-repo',
+        tokens: 12_345,
+        parts: [10_000, 2_345, 0, 0],
+        cost_micro: 120_000,
+        unpriced: 0,
+        turns: 2,
+        sessions: 1,
+      },
+    ],
+    sessions: [
+      {
+        key: 'sess-secret-1',
+        cwd: '/Users/alice/private/my-repo',
+        tokens: 12_345,
+        parts: [10_000, 2_345, 0, 0],
+        cost_micro: 120_000,
+        unpriced: 0,
+        turns: 2,
+        sessions: 1,
+      },
+    ],
+  });
+
+  writeCachedDetail(key, sensitive, 1_700_000_000_000, storage);
+  const rawJson = storage.raw.get('nunchiro.usage.fleetCache.v1') ?? '';
+  expect(rawJson).not.toContain('/Users/alice');
+  expect(rawJson).not.toContain('private');
+  expect(rawJson).not.toContain('sess-secret-1');
+  expect(rawJson).not.toContain('"cwd"');
+  const got = readCachedDetail(key, storage);
+  expect(got?.detail.sessions).toEqual([]);
+  expect(got?.detail.folders[0]!.key).toBe('my-repo');
+
+  // Byte budget eviction: writing > 512 KiB of entries evicts oldest entries to stay <= 512 KiB
+  const budgetStorage = makeMemoryStorage();
+  const bigModels = Array.from({ length: 120 }, (_, i) => ({
+    key: `model-${i}-${'x'.repeat(80)}`,
+    provider: 'claude',
+    tokens: 1000,
+    parts: [1000, 0, 0, 0] as [number, number, number, number],
+    cost_micro: 1000,
+    unpriced: 0,
+    turns: 1,
+    sessions: 1,
+  }));
+  for (let i = 0; i < 40; i++) {
+    writeCachedDetail(
+      detailCacheKey(`peer-${i}`, 30, 'mac'),
+      makeDetail({ days: 30, models: bigModels }),
+      1_700_000_000_000 + i * 1000,
+      budgetStorage,
+    );
+  }
+  const persisted = budgetStorage.raw.get('nunchiro.usage.fleetCache.v1') ?? '';
+  expect(new TextEncoder().encode(persisted).length).toBeLessThanOrEqual(512 * 1024);
+  expect(readCachedDetail(detailCacheKey('peer-39', 30, 'mac'), budgetStorage)).not.toBeNull();
+  expect(readCachedDetail(detailCacheKey('peer-0', 30, 'mac'), budgetStorage)).toBeNull();
+
+  // QuotaExceededError recovery: storage enforces a tight 2 KiB cap; writing a new entry prunes older entries instead of sticking
+  const tightMap = new Map<string, string>();
+  const tightStorage: StorageLike = {
+    getItem: (k) => tightMap.get(k) ?? null,
+    setItem: (k, v) => {
+      if (v.length > 2_000) throw new Error('QuotaExceededError');
+      tightMap.set(k, v);
+    },
+  };
+  writeCachedDetail(detailCacheKey('old-peer', 30, 'mac'), makeDetail({ days: 30 }), 1_700_000_001_000, tightStorage);
+  writeCachedDetail(detailCacheKey('mid-peer', 30, 'mac'), makeDetail({ days: 30 }), 1_700_000_002_000, tightStorage);
+  writeCachedDetail(detailCacheKey('new-peer', 30, 'mac'), makeDetail({ days: 30 }), 1_700_000_003_000, tightStorage);
+  const tightRaw = tightMap.get('nunchiro.usage.fleetCache.v1') ?? '';
+  expect(tightRaw).toContain('new-peer');
 });
 
 test('fleet snapshot cache persists, bounds entries, and handles corrupt or unavailable storage gracefully', () => {
@@ -295,10 +597,40 @@ test('fleet snapshot cache persists, bounds entries, and handles corrupt or unav
   writeCachedAccounts('macbook', [], null, 1_700_000_000_000, storage);
   expect(readCachedAccounts('macbook', storage)?.cachedAt).toBe(1_700_000_000_000);
 
-  // Corrupt JSON degrades gracefully to null
-  storage.setItem('nunchiro.usage.fleetCache.v1', '{not valid json');
-  expect(readCachedDetail(key, storage)).toBeNull();
-  expect(readCachedAccounts('macbook', storage)).toBeNull();
+  // Corrupt JSON on fresh storage degrades gracefully to null
+  const corruptStorage = makeMemoryStorage();
+  corruptStorage.setItem('nunchiro.usage.fleetCache.v1', '{not valid json');
+  expect(readCachedDetail(key, corruptStorage)).toBeNull();
+  expect(readCachedAccounts('macbook', corruptStorage)).toBeNull();
+
+  // In-memory cache: repeated reads never re-read or re-parse storage
+  let getItemCalls = 0;
+  const countingMap = new Map<string, string>();
+  const countingStorage: StorageLike = {
+    getItem: (k) => {
+      getItemCalls += 1;
+      return countingMap.get(k) ?? null;
+    },
+    setItem: (k, v) => {
+      countingMap.set(k, v);
+    },
+  };
+  writeCachedDetail(key, sample, 1_700_000_000_000, countingStorage);
+  const callsAfterWrite = getItemCalls;
+  for (let i = 0; i < 10; i++) {
+    expect(readCachedDetail(key, countingStorage)?.detail.total.tokens).toBe(12_345);
+  }
+  expect(getItemCalls).toBe(callsAfterWrite);
+
+  // S5: pruneUnlinkedMachines immediately evicts unlinked peers from details and accounts
+  writeCachedDetail(detailCacheKey('removed-mac', 30, 'mac'), sample, 1_700_000_000_000, countingStorage);
+  writeCachedAccounts('removed-mac', [], null, 1_700_000_000_000, countingStorage);
+  writeCachedAccounts('macbook', [], null, 1_700_000_000_000, countingStorage);
+  pruneUnlinkedMachines(['macbook'], countingStorage);
+  expect(readCachedDetail(detailCacheKey('removed-mac', 30, 'mac'), countingStorage)).toBeNull();
+  expect(readCachedAccounts('removed-mac', countingStorage)).toBeNull();
+  expect(readCachedDetail(key, countingStorage)).not.toBeNull();
+  expect(readCachedAccounts('macbook', countingStorage)).not.toBeNull();
 
   // Throwing storage degrades gracefully without throwing
   const broken: StorageLike = {

@@ -359,7 +359,8 @@ const OWNER_RO_WATCH_OFFLOCK: AccessRow = row(
     false,
     true,
 );
-// Owner-only, forwardable on read-only peer links (usage totals, breakdown, and limits)
+// Owner-only, forwardable on read-only peer links (usage totals, breakdown, and limits);
+// remote AccountUsage triggers `account_near::after_usage`, matching the peer's own idempotent 60s poll.
 const OWNER_RO_OFFLOCK: AccessRow = row(
     Ow::Any,
     Ag::Deny,

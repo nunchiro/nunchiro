@@ -96,6 +96,10 @@ declare module '../index' {
     'usage.v5.fleet.cachedMachine': true;
     'usage.v5.fleet.offlineNoCache': true;
     'usage.v5.fleet.offlineMachineNoCache': true;
+    'usage.v5.fleet.loadingPeer': true;
+    'usage.v5.fleet.loadingMachine': true;
+    'usage.v5.fleet.errorPeer': true;
+    'usage.v5.fleet.errorMachine': true;
     'usage.v5.fleet.limitFrom': true;
   }
 }
@@ -196,6 +200,10 @@ export const en = {
   'usage.v5.fleet.cachedMachine': '{machine} · cached {age}',
   'usage.v5.fleet.offlineNoCache': 'Offline · no cached data',
   'usage.v5.fleet.offlineMachineNoCache': '{machine} · offline · no cached data',
+  'usage.v5.fleet.loadingPeer': 'Loading…',
+  'usage.v5.fleet.loadingMachine': '{machine} · loading…',
+  'usage.v5.fleet.errorPeer': 'Unavailable · request failed',
+  'usage.v5.fleet.errorMachine': '{machine} · unavailable',
   'usage.v5.fleet.limitFrom': 'from {machine}',
 };
 
@@ -295,6 +303,10 @@ export const ko = {
   'usage.v5.fleet.cachedMachine': '{machine} · 캐시됨 {age}',
   'usage.v5.fleet.offlineNoCache': '오프라인 · 캐시된 데이터 없음',
   'usage.v5.fleet.offlineMachineNoCache': '{machine} · 오프라인 · 캐시된 데이터 없음',
+  'usage.v5.fleet.loadingPeer': '불러오는 중…',
+  'usage.v5.fleet.loadingMachine': '{machine} · 불러오는 중…',
+  'usage.v5.fleet.errorPeer': '사용할 수 없음 · 요청 실패',
+  'usage.v5.fleet.errorMachine': '{machine} · 사용할 수 없음',
   'usage.v5.fleet.limitFrom': '{machine} 기준',
 };
 
@@ -394,6 +406,10 @@ export const ja = {
   'usage.v5.fleet.cachedMachine': '{machine} · キャッシュ {age}',
   'usage.v5.fleet.offlineNoCache': 'オフライン · キャッシュなし',
   'usage.v5.fleet.offlineMachineNoCache': '{machine} · オフライン · キャッシュなし',
+  'usage.v5.fleet.loadingPeer': '読み込み中…',
+  'usage.v5.fleet.loadingMachine': '{machine} · 読み込み中…',
+  'usage.v5.fleet.errorPeer': '利用不可 · 取得に失敗',
+  'usage.v5.fleet.errorMachine': '{machine} · 利用不可',
   'usage.v5.fleet.limitFrom': '{machine} から取得',
 };
 
@@ -493,6 +509,10 @@ const zhHans = {
   'usage.v5.fleet.cachedMachine': '{machine} · 已缓存 {age}',
   'usage.v5.fleet.offlineNoCache': '离线 · 无缓存数据',
   'usage.v5.fleet.offlineMachineNoCache': '{machine} · 离线 · 无缓存数据',
+  'usage.v5.fleet.loadingPeer': '加载中…',
+  'usage.v5.fleet.loadingMachine': '{machine} · 加载中…',
+  'usage.v5.fleet.errorPeer': '不可用 · 请求失败',
+  'usage.v5.fleet.errorMachine': '{machine} · 不可用',
   'usage.v5.fleet.limitFrom': '来自 {machine}',
 };
 
@@ -592,6 +612,10 @@ const zhHant = {
   'usage.v5.fleet.cachedMachine': '{machine} · 已快取 {age}',
   'usage.v5.fleet.offlineNoCache': '離線 · 無快取資料',
   'usage.v5.fleet.offlineMachineNoCache': '{machine} · 離線 · 無快取資料',
+  'usage.v5.fleet.loadingPeer': '載入中…',
+  'usage.v5.fleet.loadingMachine': '{machine} · 載入中…',
+  'usage.v5.fleet.errorPeer': '無法使用 · 請求失敗',
+  'usage.v5.fleet.errorMachine': '{machine} · 無法使用',
   'usage.v5.fleet.limitFrom': '來自 {machine}',
 };
 
@@ -691,6 +715,10 @@ export const es = {
   'usage.v5.fleet.cachedMachine': '{machine} · en caché {age}',
   'usage.v5.fleet.offlineNoCache': 'Sin conexión · sin datos en caché',
   'usage.v5.fleet.offlineMachineNoCache': '{machine} · sin conexión · sin datos en caché',
+  'usage.v5.fleet.loadingPeer': 'Cargando…',
+  'usage.v5.fleet.loadingMachine': '{machine} · cargando…',
+  'usage.v5.fleet.errorPeer': 'No disponible · error en la solicitud',
+  'usage.v5.fleet.errorMachine': '{machine} · no disponible',
   'usage.v5.fleet.limitFrom': 'de {machine}',
 };
 
@@ -790,6 +818,10 @@ export const fr = {
   'usage.v5.fleet.cachedMachine': '{machine} · en cache {age}',
   'usage.v5.fleet.offlineNoCache': 'Hors ligne · aucune donnée en cache',
   'usage.v5.fleet.offlineMachineNoCache': '{machine} · hors ligne · aucune donnée en cache',
+  'usage.v5.fleet.loadingPeer': 'Chargement…',
+  'usage.v5.fleet.loadingMachine': '{machine} · chargement…',
+  'usage.v5.fleet.errorPeer': 'Indisponible · échec de la requête',
+  'usage.v5.fleet.errorMachine': '{machine} · indisponible',
   'usage.v5.fleet.limitFrom': 'depuis {machine}',
 };
 
@@ -889,6 +921,10 @@ export const pt = {
   'usage.v5.fleet.cachedMachine': '{machine} · em cache {age}',
   'usage.v5.fleet.offlineNoCache': 'Offline · sem dados em cache',
   'usage.v5.fleet.offlineMachineNoCache': '{machine} · offline · sem dados em cache',
+  'usage.v5.fleet.loadingPeer': 'Carregando…',
+  'usage.v5.fleet.loadingMachine': '{machine} · carregando…',
+  'usage.v5.fleet.errorPeer': 'Indisponível · falha na solicitação',
+  'usage.v5.fleet.errorMachine': '{machine} · indisponível',
   'usage.v5.fleet.limitFrom': 'de {machine}',
 };
 

@@ -319,7 +319,7 @@ function stripWorktreeRoot(folder: string): { root: string; tree: string | null 
   return { root: m[1], tree: `${m[1]}${m[2]}` };
 }
 
-export function byProject(folders: Group[], sessions: Session[], rollup = true, multiMachine = false, singleRemote = false) {
+export function byProject(folders: Group[], sessions: Session[], rollup = true, multiMachine = false, singleRemoteAlias?: string | null) {
   const localHomes = homesOf(sessions.filter((s) => !s.machine));
   const out = new Map<
     string,
@@ -343,9 +343,10 @@ export function byProject(folders: Group[], sessions: Session[], rollup = true, 
     }
   >();
   for (const g of folders) {
-    const isRemote = singleRemote || Boolean(g.machine_id && g.machine_id !== THIS_MAC);
+    const remoteAlias = g.machine_id && g.machine_id !== THIS_MAC ? g.machine_id : (singleRemoteAlias ?? null);
+    const isRemote = Boolean(remoteAlias);
     const machineHomes = isRemote
-      ? homesOf(sessions.filter((s) => (g.machine_id ? s.machine === g.machine_id : Boolean(s.machine))))
+      ? homesOf(sessions.filter((s) => s.machine === remoteAlias))
       : localHomes;
     const matched = g.key ? projectOf(g.key, machineHomes) : null;
     let resolvedProject: string | null;
@@ -427,7 +428,7 @@ export function UsageBreakdown({
   worktreeRollup,
   onWorktreeRollup,
   multiMachine = false,
-  singleRemote = false,
+  singleRemoteAlias = null,
 }: {
   t: T;
   detail: Detail | null;
@@ -444,7 +445,7 @@ export function UsageBreakdown({
   worktreeRollup: boolean;
   onWorktreeRollup: (v: boolean) => void;
   multiMachine?: boolean;
-  singleRemote?: boolean;
+  singleRemoteAlias?: string | null;
 }) {
   const rangeText =
     days === '1' ? t('usage.col.day') : days === '7' ? t('usage.col.week') : days === '30' ? t('usage.v4.d30') : t('usage.v4.d90');
@@ -642,7 +643,7 @@ export function UsageBreakdown({
       </table>
     );
   } else {
-    const projects = byProject(detail?.folders ?? [], sessions, worktreeRollup, multiMachine, singleRemote);
+    const projects = byProject(detail?.folders ?? [], sessions, worktreeRollup, multiMachine, singleRemoteAlias);
     const metricOf = (p: (typeof projects)[number]) => (isCost ? p.cost / 1e6 : p.tokens);
     const maxV = Math.max(...projects.map(metricOf), 0);
     const totSum = projects.reduce((s, p) => s + metricOf(p), 0) || 1;
@@ -1220,17 +1221,17 @@ export function UsageLimits({
         </div>
       )}
 
-      {/* Antigravity limits card(s): deduplicated per account in fleet view, honest local notice fallback otherwise. */}
+      {/* Antigravity limits card(s): per-machine in fleet view, honest local notice fallback otherwise. */}
       {!filteredByAccount &&
         (agyCards && agyCards.length > 0 ? (
-          agyCards.map((card, idx) => (
+          agyCards.map((card) => (
             <AgyLimitsCard
               key={card.key}
               t={t}
               agyLimits={card.limits}
               now={now}
               onSpotlightAgy={onSpotlightAgy}
-              cardKey={agyCards.length === 1 && card.accountKey === 'default' ? 'antigravity:local' : `${card.key}:${idx}`}
+              cardKey={agyCards.length === 1 && card.local ? 'antigravity:local' : card.key}
               accountLabel={card.accountLabel}
               machineId={card.machineId}
               machineName={card.machineName}

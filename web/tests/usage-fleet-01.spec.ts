@@ -14,9 +14,10 @@ type MockPeer = {
   online: boolean;
   access?: string;
   detail?: Detail | null;
-  rows?: (AccountUsage & Record<string, unknown>)[];
-  agyLimits?: (AgyLimits & { account?: string; email?: string; label?: string }) | null;
+  rows?: AccountUsage[];
+  agyLimits?: AgyLimits | null;
   failUsage?: boolean;
+  delayMs?: number;
 };
 
 function writeJsonl(file: string, lines: unknown[]) {
@@ -56,7 +57,7 @@ function makeBucketSeries(todayDay: number, todayStart: number, cTok: number, cC
   ];
 }
 
-function makeAccountRow(overrides: Partial<AccountUsage> & Record<string, unknown>): AccountUsage & Record<string, unknown> {
+function makeAccountRow(overrides: Partial<AccountUsage>): AccountUsage {
   return {
     agent: 'claude',
     id: 'own',
@@ -74,8 +75,8 @@ async function routeFleetUsage(
   peers: MockPeer[],
   localOverride?: {
     detail?: Detail;
-    rows?: (AccountUsage & Record<string, unknown>)[];
-    agyLimits?: (AgyLimits & { account?: string; email?: string; label?: string }) | null;
+    rows?: AccountUsage[];
+    agyLimits?: AgyLimits | null;
   },
 ) {
   const remoteCalls: { machine: string; op: string; refresh?: boolean }[] = [];
@@ -121,24 +122,32 @@ async function routeFleetUsage(
         const peer = peers.find((p) => p.machine === r.machine);
         if (peer && (r.request.op === 'usage_detail' || r.request.op === 'account_usage')) {
           remoteCalls.push({ machine: r.machine, op: r.request.op, refresh: r.request.refresh });
-          if (!peer.online || peer.failUsage) {
-            reply(msg.id, { Err: 'offline: machine unreachable' });
+          const sendReply = () => {
+            if (!peer.online || peer.failUsage) {
+              reply(msg.id, { Err: 'offline: machine unreachable' });
+              return;
+            }
+            if (r.request!.op === 'usage_detail' && peer.detail) {
+              reply(msg.id, { Ok: { type: 'usage_detail', detail: peer.detail } });
+              return;
+            }
+            if (r.request!.op === 'account_usage') {
+              reply(msg.id, {
+                Ok: {
+                  type: 'account_usage',
+                  rows: peer.rows ?? [],
+                  ...(peer.agyLimits ? { agy_limits: peer.agyLimits } : {}),
+                },
+              });
+              return;
+            }
+          };
+          if (peer.delayMs && peer.delayMs > 0) {
+            setTimeout(sendReply, peer.delayMs);
             return;
           }
-          if (r.request.op === 'usage_detail' && peer.detail) {
-            reply(msg.id, { Ok: { type: 'usage_detail', detail: peer.detail } });
-            return;
-          }
-          if (r.request.op === 'account_usage') {
-            reply(msg.id, {
-              Ok: {
-                type: 'account_usage',
-                rows: peer.rows ?? [],
-                ...(peer.agyLimits ? { agy_limits: peer.agyLimits } : {}),
-              },
-            });
-            return;
-          }
+          sendReply();
+          return;
         }
       }
       server.send(raw);
@@ -234,7 +243,7 @@ test('multi_machine_merges_totals_providers_models_projects_and_switches_scopes_
     ],
     folders: [
       {
-        key: '/Users/laptop/nunchiro',
+        key: '/Users/alice/nunchiro',
         tokens: 100_000,
         parts: [60_000, 20_000, 0, 20_000],
         cost_micro: 1_000_000,
@@ -268,7 +277,7 @@ test('multi_machine_merges_totals_providers_models_projects_and_switches_scopes_
     ],
     folders: [
       {
-        key: '/home/ubuntu/worker-api',
+        key: '/home/user/worker-api',
         tokens: 50_000,
         parts: [30_000, 10_000, 0, 10_000],
         cost_micro: 500_000,
@@ -380,7 +389,7 @@ test('offline_peer_uses_cached_snapshot_with_honest_cue_and_uncached_offline_deg
     models: [
       { key: 'claude-opus-5-5', provider: 'claude', agent: 'claude', tokens: 50_000, parts: [40_000, 10_000, 0, 0], cost_micro: 2_500_000, unpriced: 0, turns: 3, sessions: 1 },
     ],
-    folders: [{ key: '/Users/laptop/cached-repo', tokens: 50_000, parts: [40_000, 10_000, 0, 0], cost_micro: 2_500_000, unpriced: 0, turns: 3, sessions: 1 }],
+    folders: [{ key: '/Users/alice/cached-repo', tokens: 50_000, parts: [40_000, 10_000, 0, 0], cost_micro: 2_500_000, unpriced: 0, turns: 3, sessions: 1 }],
     sessions: [],
     partial: false,
   };
@@ -439,7 +448,7 @@ test('offline_peer_uses_cached_snapshot_with_honest_cue_and_uncached_offline_deg
   await expect(root.locator('[data-machine-cue="never-synced-box"]')).toContainText('Offline · no cached data');
 });
 
-test('limits_deduplicates_identical_accounts_keeping_freshest_and_renders_distinct_accounts', async ({ app, core }) => {
+test('limits_keeps_per_machine_cards_with_chips_for_real_core_payloads', async ({ app, core }) => {
   const demo = core.project('limits-fleet');
   core.shell(demo, 'alpha');
 
@@ -447,54 +456,36 @@ test('limits_deduplicates_identical_accounts_keeping_freshest_and_renders_distin
   const reset5h = nowSec + 3 * 3600;
   const reset7d = nowSec + 4 * 86_400;
 
+  // Real core-shaped Row payloads (no email/account_id/label):
+  // This Mac: 20% used (80% left); macbook-pro: 95% used (5% left).
   const localRows = [
-    // Shared Claude account (older reading: 70% left -> 30% used)
     makeAccountRow({
       agent: 'claude',
       id: 'own',
-      email: 'team@example.com',
-      limits_at: nowSec - 600,
-      session: { left_pct: 70, resets_at: reset5h },
+      limits_at: nowSec - 10,
+      session: { left_pct: 80, resets_at: reset5h },
       weekly: { left_pct: 80, resets_at: reset7d },
-    }),
-    // Distinct Codex account #1 (Personal: 90% left -> 10% used)
-    makeAccountRow({
-      agent: 'codex',
-      id: 'own',
-      label: 'Personal',
-      limits_at: nowSec - 120,
-      session: { left_pct: 90, resets_at: reset5h },
     }),
   ];
 
   const macbookRows = [
-    // SAME Claude account (fresher reading: 45% left -> 55% used) -> MUST deduplicate to ONE card showing 55% used!
     makeAccountRow({
       agent: 'claude',
-      id: 'work-claude',
-      email: 'TEAM@example.com',
-      limits_at: nowSec - 30,
-      session: { left_pct: 45, resets_at: reset5h },
-      weekly: { left_pct: 60, resets_at: reset7d },
-    }),
-    // Distinct Codex account #2 (Work: 40% left -> 60% used) -> MUST render BOTH Codex accounts!
-    makeAccountRow({
-      agent: 'codex',
-      id: 'codex-work',
-      label: 'Work',
+      id: 'own',
       limits_at: nowSec - 60,
-      session: { left_pct: 40, resets_at: reset5h },
+      session: { left_pct: 5, resets_at: reset5h },
+      weekly: { left_pct: 5, resets_at: reset7d },
     }),
   ];
 
-  // Shared Antigravity account across both machines: macbook has fresher updated_at (65% left -> 35% used)
+  // Real core-shaped AgyLimits payloads (no email/account metadata) on two machines
   const localAgy: AgyLimits = {
-    updated_at: nowSec - 900,
+    updated_at: nowSec - 30,
     groups: [{ name: 'Gemini Models', buckets: [{ id: 'g5', window: '5h', left_pct: 85, resets_at: reset5h }] }],
   };
   const macbookAgy: AgyLimits = {
-    updated_at: nowSec - 20,
-    groups: [{ name: 'Gemini Models', buckets: [{ id: 'g5', window: '5h', left_pct: 65, resets_at: reset5h }] }],
+    updated_at: nowSec - 90,
+    groups: [{ name: 'Gemini Models', buckets: [{ id: 'g5', window: '5h', left_pct: 25, resets_at: reset5h }] }],
   };
 
   await routeFleetUsage(
@@ -506,21 +497,153 @@ test('limits_deduplicates_identical_accounts_keeping_freshest_and_renders_distin
   const root = await openUsage(app);
   await root.locator('[data-usage-modes] [role="tab"][data-mode="limits"]').click();
 
-  // Claude: exactly ONE card (deduped across This Mac + macbook-pro), showing freshest reading (55% used from macbook-pro)
+  // Claude: BOTH machines' `own` accounts render with machine chips (neither hides the 95% account, never summed)
   const claudeCards = root.locator('[data-limit^="claude:"]');
-  await expect(claudeCards).toHaveCount(1);
-  await expect(claudeCards.first()).toContainText('55% used · 45% left');
-  await expect(claudeCards.first().locator('[data-limit-source-chip]')).toContainText('from macbook-pro');
+  await expect(claudeCards).toHaveCount(2);
+  const localClaude = root.locator('[data-limit^="claude:"][data-limit-source="this-mac"]');
+  const peerClaude = root.locator('[data-limit^="claude:"][data-limit-source="macbook-pro"]');
+  await expect(localClaude).toContainText('20% used · 80% left');
+  await expect(localClaude.locator('[data-limit-source-chip]')).toContainText('from This Mac');
+  await expect(peerClaude).toContainText('95% used · 5% left');
+  await expect(peerClaude.locator('[data-limit-source-chip]')).toContainText('from macbook-pro');
 
-  // Codex: TWO distinct accounts (Personal from This Mac, Work from macbook-pro)
-  const codexCards = root.locator('[data-limit^="codex:"]');
-  await expect(codexCards).toHaveCount(2);
-  await expect(codexCards.filter({ hasText: 'Personal' })).toContainText('10% used · 90% left');
-  await expect(codexCards.filter({ hasText: 'Work' })).toContainText('60% used · 40% left');
-
-  // Antigravity: exactly ONE card (deduped across both machines), freshest reading (35% used from macbook-pro)
+  // Antigravity: BOTH machines' limits render separately with machine chips
   const agyCards = root.locator('[data-limit^="antigravity:"]');
-  await expect(agyCards).toHaveCount(1);
-  await expect(agyCards.first()).toContainText('35% used · 65% left');
-  await expect(agyCards.first().locator('[data-limit-source-chip]')).toContainText('from macbook-pro');
+  await expect(agyCards).toHaveCount(2);
+  await expect(root.locator('[data-limit^="antigravity:"][data-limit-source="this-mac"]')).toContainText('15% used · 85% left');
+  await expect(root.locator('[data-limit^="antigravity:"][data-limit-source="macbook-pro"]')).toContainText('75% used · 25% left');
+});
+
+test('S2: online_peer_shows_explicit_loading_and_error_cues_never_mislabeled_offline', async ({ app, core }) => {
+  const demo = core.project('s2-cues');
+  core.shell(demo, 'alpha');
+
+  const todayDay = Math.floor(Date.now() / 86_400_000);
+  const todayStart = todayDay * 86_400;
+  const localDetail: Detail = {
+    days: 30,
+    total: { tokens: 10_000, parts: [10_000, 0, 0, 0], cost_micro: 100_000, unpriced: 0, turns: 1 },
+    active_days: 1,
+    first_day: todayDay - 1,
+    daily: [0, 10_000],
+    hours: [],
+    series: makeBucketSeries(todayDay, todayStart, 10_000, 100_000, 0, 0, 0, 0),
+    agents: [{ key: 'claude', tokens: 10_000, parts: [10_000, 0, 0, 0], cost_micro: 100_000, unpriced: 0, turns: 1, sessions: 1 }],
+    models: [],
+    folders: [],
+    sessions: [],
+    partial: false,
+  };
+
+  await routeFleetUsage(
+    app,
+    [
+      { machine: 'slow-peer', online: true, access: 'auto', delayMs: 2500, detail: localDetail, rows: [] },
+      { machine: 'flaky-peer', online: true, access: 'auto', failUsage: true },
+    ],
+    { detail: localDetail, rows: [makeAccountRow({ agent: 'claude', id: 'own' })] },
+  );
+
+  const root = await openUsage(app);
+
+  // In-flight online peer with no cache shows explicit loading cue (never silently omitted)
+  const slowCue = root.locator('[data-machine-cue="slow-peer"]');
+  await expect(slowCue).toBeVisible();
+  await expect(slowCue).toHaveAttribute('data-freshness', 'loading');
+
+  // Failed online peer with no cache shows explicit error/unavailable cue (NEVER mislabeled "offline")
+  const flakyCue = root.locator('[data-machine-cue="flaky-peer"]');
+  await expect(flakyCue).toBeVisible();
+  await expect(flakyCue).toHaveAttribute('data-freshness', 'error');
+  await expect(flakyCue).not.toContainText(/offline/i);
+
+  // Switching to flaky-peer shows error cue, NOT "Offline · no cached data"
+  await root.locator('[data-usage-machine-select]').selectOption('flaky-peer');
+  await expect(root.locator('[data-machine-cue="flaky-peer"]')).toHaveAttribute('data-freshness', 'error');
+  await expect(root.locator('.u5-headline-sub')).not.toContainText(/offline/i);
+});
+
+test('S5: unlinking_peer_evicts_cached_snapshots_immediately', async ({ app, core }) => {
+  const demo = core.project('s5-evict');
+  core.shell(demo, 'alpha');
+
+  const todayDay = Math.floor(Date.now() / 86_400_000);
+  const todayStart = todayDay * 86_400;
+  const sampleDetail: Detail = {
+    days: 30,
+    total: { tokens: 10_000, parts: [10_000, 0, 0, 0], cost_micro: 100_000, unpriced: 0, turns: 1 },
+    active_days: 1,
+    first_day: todayDay - 1,
+    daily: [0, 10_000],
+    hours: [],
+    series: makeBucketSeries(todayDay, todayStart, 10_000, 100_000, 0, 0, 0, 0),
+    agents: [{ key: 'claude', tokens: 10_000, parts: [10_000, 0, 0, 0], cost_micro: 100_000, unpriced: 0, turns: 1, sessions: 1 }],
+    models: [],
+    folders: [],
+    sessions: [],
+    partial: false,
+  };
+
+  const peers: MockPeer[] = [
+    { machine: 'old-box', online: true, access: 'auto', detail: sampleDetail, rows: [makeAccountRow({ agent: 'claude', id: 'own' })] },
+    { machine: 'keep-box', online: true, access: 'auto', detail: sampleDetail, rows: [makeAccountRow({ agent: 'claude', id: 'own' })] },
+  ];
+
+  await routeFleetUsage(app, peers, { detail: sampleDetail, rows: [makeAccountRow({ agent: 'claude', id: 'own' })] });
+
+  const root = await openUsage(app);
+  await expect(root.locator('[data-usage-machine-select]')).toBeVisible();
+  // Wait for both peers to populate localStorage cache
+  await expect.poll(async () => app.evaluate(() => localStorage.getItem('nunchiro.usage.fleetCache.v1') ?? '')).toContain('old-box');
+
+  // Unlink old-box and fire MACHINES_CHANGED_EVENT
+  peers.splice(0, 1);
+  await app.evaluate(() => window.dispatchEvent(new Event('nunchiro:machines-changed')));
+
+  // old-box must be evicted from localStorage immediately while keep-box stays
+  await expect.poll(async () => app.evaluate(() => localStorage.getItem('nunchiro.usage.fleetCache.v1') ?? '')).not.toContain('old-box');
+  const afterRaw = await app.evaluate(() => localStorage.getItem('nunchiro.usage.fleetCache.v1') ?? '');
+  expect(afterRaw).toContain('keep-box');
+});
+
+test('S4: refresh_sends_single_remote_usage_detail_per_online_peer', async ({ app, core }) => {
+  const demo = core.project('s4-refresh');
+  core.shell(demo, 'alpha');
+
+  const todayDay = Math.floor(Date.now() / 86_400_000);
+  const todayStart = todayDay * 86_400;
+  const sampleDetail: Detail = {
+    days: 30,
+    total: { tokens: 10_000, parts: [10_000, 0, 0, 0], cost_micro: 100_000, unpriced: 0, turns: 1 },
+    active_days: 1,
+    first_day: todayDay - 1,
+    daily: [0, 10_000],
+    hours: [],
+    series: makeBucketSeries(todayDay, todayStart, 10_000, 100_000, 0, 0, 0, 0),
+    agents: [{ key: 'claude', tokens: 10_000, parts: [10_000, 0, 0, 0], cost_micro: 100_000, unpriced: 0, turns: 1, sessions: 1 }],
+    models: [],
+    folders: [],
+    sessions: [],
+    partial: false,
+  };
+
+  const remoteCalls = await routeFleetUsage(
+    app,
+    [{ machine: 'macbook-pro', online: true, access: 'auto', detail: sampleDetail, rows: [makeAccountRow({ agent: 'claude', id: 'own' })] }],
+    { detail: sampleDetail, rows: [makeAccountRow({ agent: 'claude', id: 'own' })] },
+  );
+
+  const root = await openUsage(app);
+  await expect(root.locator('.u5-headline-val')).toContainText('$0.20');
+
+  const beforeCount = remoteCalls.filter((c) => c.machine === 'macbook-pro' && c.op === 'usage_detail').length;
+  await root.locator('.u5-refresh button').click();
+  await app.waitForTimeout(400);
+  const afterCount = remoteCalls.filter((c) => c.machine === 'macbook-pro' && c.op === 'usage_detail').length;
+  expect(afterCount - beforeCount).toBe(1);
+
+  // M2: focus / 60s tick also refreshes online peer account_usage limits
+  const beforeAcct = remoteCalls.filter((c) => c.machine === 'macbook-pro' && c.op === 'account_usage').length;
+  await app.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect.poll(() => remoteCalls.filter((c) => c.machine === 'macbook-pro' && c.op === 'account_usage').length).toBeGreaterThan(beforeAcct);
 });

@@ -27,8 +27,10 @@ import {
   REMOTE_USAGE_TIMEOUT_MS,
   dedupeFleetLimits,
   detailCacheKey,
+  effectiveFreshness,
   formatCacheAge,
   mergeDetails,
+  pruneUnlinkedMachines,
   readCachedAccounts,
   readCachedDetail,
   withTimeout,
@@ -101,6 +103,7 @@ type RemoteAccountState = {
   agyLimits: FleetAgyLimits | null;
   freshness: MachineFreshness;
   cachedAt: number | null;
+  fetchedAt: number | null;
 };
 
 type RemoteDetailState = {
@@ -108,6 +111,7 @@ type RemoteDetailState = {
   detail: Detail | null;
   freshness: MachineFreshness;
   cachedAt: number | null;
+  fetchedAt: number | null;
 };
 
 /** The note under an account name when its default folder is a link: where it goes, or why it was not read. */
@@ -225,6 +229,7 @@ export function UsagePage({
   const remotePeersKey = useMemo(() => remotePeers.map((m) => `${m.id}:${m.online ? 1 : 0}`).join(','), [remotePeers]);
   const remotePeersRef = useRef(remotePeers);
   remotePeersRef.current = remotePeers;
+  const loadRemoteAccountsRef = useRef<(peers: FleetMachine[], forceRefresh?: boolean) => Promise<void>>(async () => {});
 
   const [pickedMachine, setPickedMachine] = useState<MachineScope | null>(null);
   const machineScope: MachineScope = useMemo(() => {
@@ -299,7 +304,14 @@ export function UsagePage({
       (r) => setLabels(r.accounts),
       () => {},
     );
-    const tick = () => document.visibilityState === 'visible' && void load();
+    const tick = () => {
+      if (document.visibilityState !== 'visible') return;
+      setNow(Date.now());
+      void load();
+      if (remotePeersRef.current.length > 0) {
+        void loadRemoteAccountsRef.current(remotePeersRef.current, false);
+      }
+    };
     const timer = setInterval(tick, REFRESH_MS);
     window.addEventListener('focus', tick);
     return () => {
@@ -334,6 +346,8 @@ export function UsagePage({
   }, []);
 
   const [sessions, setSessions] = useState<Session[]>([]);
+  const sessionsRef = useRef(sessions);
+  sessionsRef.current = sessions;
   const [now, setNow] = useState(() => Date.now());
   const [resetsOn] = useResetsOn(core);
   const resets = useResets(core);
@@ -412,6 +426,27 @@ export function UsagePage({
   const remoteAcctSeq = useRef(0);
   const remoteDetailSeq = useRef(0);
 
+  // Evict cached snapshots for any unlinked aliases whenever the linked fleet changes.
+  useEffect(() => {
+    if (!activeFleet?.loaded) return;
+    const allowedIds = new Set(activeFleet.machines.filter((m) => !m.local).map((m) => m.id));
+    pruneUnlinkedMachines(allowedIds);
+    setRemoteAccounts((cur) => {
+      const keys = Object.keys(cur);
+      if (keys.every((k) => allowedIds.has(k))) return cur;
+      const next: Record<string, RemoteAccountState> = {};
+      for (const k of keys) if (allowedIds.has(k)) next[k] = cur[k]!;
+      return next;
+    });
+    setRemoteDetails((cur) => {
+      const keys = Object.keys(cur);
+      if (keys.every((k) => allowedIds.has(k))) return cur;
+      const next: Record<string, RemoteDetailState> = {};
+      for (const k of keys) if (allowedIds.has(k)) next[k] = cur[k]!;
+      return next;
+    });
+  }, [activeFleet]);
+
   const loadRemoteAccounts = useCallback(
     async (peers: FleetMachine[], forceRefresh = false) => {
       if (peers.length === 0) return;
@@ -423,9 +458,11 @@ export function UsagePage({
           if (!next[m.id]) {
             const cached = readCachedAccounts(m.id);
             if (cached) {
-              next[m.id] = { rows: cached.rows, agyLimits: cached.agyLimits, freshness: 'cached', cachedAt: cached.cachedAt };
+              next[m.id] = { rows: cached.rows, agyLimits: cached.agyLimits, freshness: 'cached', cachedAt: cached.cachedAt, fetchedAt: null };
             } else if (!m.online) {
-              next[m.id] = { rows: [], agyLimits: null, freshness: 'offline', cachedAt: null };
+              next[m.id] = { rows: [], agyLimits: null, freshness: 'offline', cachedAt: null, fetchedAt: null };
+            } else {
+              next[m.id] = { rows: [], agyLimits: null, freshness: 'loading', cachedAt: null, fetchedAt: null };
             }
           }
         }
@@ -441,8 +478,8 @@ export function UsagePage({
             setRemoteAccounts((cur) => ({
               ...cur,
               [m.id]: cached
-                ? { rows: cached.rows, agyLimits: cached.agyLimits, freshness: 'cached', cachedAt: cached.cachedAt }
-                : { rows: [], agyLimits: null, freshness: 'offline', cachedAt: null },
+                ? { rows: cached.rows, agyLimits: cached.agyLimits, freshness: 'cached', cachedAt: cached.cachedAt, fetchedAt: null }
+                : { rows: [], agyLimits: null, freshness: 'offline', cachedAt: null, fetchedAt: null },
             }));
             return;
           }
@@ -458,7 +495,7 @@ export function UsagePage({
             writeCachedAccounts(m.id, peerRows, peerAgy, at);
             setRemoteAccounts((cur) => ({
               ...cur,
-              [m.id]: { rows: peerRows, agyLimits: peerAgy, freshness: 'live', cachedAt: at },
+              [m.id]: { rows: peerRows, agyLimits: peerAgy, freshness: 'live', cachedAt: at, fetchedAt: at },
             }));
           } catch {
             if (remoteAcctSeq.current !== seq) return;
@@ -466,8 +503,8 @@ export function UsagePage({
             setRemoteAccounts((cur) => ({
               ...cur,
               [m.id]: cached
-                ? { rows: cached.rows, agyLimits: cached.agyLimits, freshness: 'cached', cachedAt: cached.cachedAt }
-                : { rows: [], agyLimits: null, freshness: 'offline', cachedAt: null },
+                ? { rows: cached.rows, agyLimits: cached.agyLimits, freshness: 'cached', cachedAt: cached.cachedAt, fetchedAt: null }
+                : { rows: [], agyLimits: null, freshness: 'error', cachedAt: null, fetchedAt: null },
             }));
           }
         }),
@@ -475,6 +512,7 @@ export function UsagePage({
     },
     [core],
   );
+  loadRemoteAccountsRef.current = loadRemoteAccounts;
 
   const loadRemoteDetails = useCallback(
     async (peers: FleetMachine[], daysVal: Days, scopeVal: Scope, accountVal: string, allSessions: Session[]) => {
@@ -488,9 +526,11 @@ export function UsagePage({
           if (next[m.id]?.querySig === sig) continue;
           const cached = readCachedDetail(detailCacheKey(m.id, daysVal, scopeVal, accountVal));
           if (cached) {
-            next[m.id] = { querySig: sig, detail: cached.detail, freshness: 'cached', cachedAt: cached.cachedAt };
+            next[m.id] = { querySig: sig, detail: cached.detail, freshness: 'cached', cachedAt: cached.cachedAt, fetchedAt: null };
           } else if (!m.online) {
-            next[m.id] = { querySig: sig, detail: null, freshness: 'offline', cachedAt: null };
+            next[m.id] = { querySig: sig, detail: null, freshness: 'offline', cachedAt: null, fetchedAt: null };
+          } else {
+            next[m.id] = { querySig: sig, detail: null, freshness: 'loading', cachedAt: null, fetchedAt: null };
           }
         }
         return next;
@@ -506,8 +546,8 @@ export function UsagePage({
             setRemoteDetails((cur) => ({
               ...cur,
               [m.id]: cached
-                ? { querySig: sig, detail: cached.detail, freshness: 'cached', cachedAt: cached.cachedAt }
-                : { querySig: sig, detail: null, freshness: 'offline', cachedAt: null },
+                ? { querySig: sig, detail: cached.detail, freshness: 'cached', cachedAt: cached.cachedAt, fetchedAt: null }
+                : { querySig: sig, detail: null, freshness: 'offline', cachedAt: null, fetchedAt: null },
             }));
             return;
           }
@@ -532,7 +572,7 @@ export function UsagePage({
             writeCachedDetail(cKey, reply.detail, at);
             setRemoteDetails((cur) => ({
               ...cur,
-              [m.id]: { querySig: sig, detail: reply.detail, freshness: 'live', cachedAt: at },
+              [m.id]: { querySig: sig, detail: reply.detail, freshness: 'live', cachedAt: at, fetchedAt: at },
             }));
           } catch {
             if (remoteDetailSeq.current !== seq) return;
@@ -540,8 +580,8 @@ export function UsagePage({
             setRemoteDetails((cur) => ({
               ...cur,
               [m.id]: cached
-                ? { querySig: sig, detail: cached.detail, freshness: 'cached', cachedAt: cached.cachedAt }
-                : { querySig: sig, detail: null, freshness: 'offline', cachedAt: null },
+                ? { querySig: sig, detail: cached.detail, freshness: 'cached', cachedAt: cached.cachedAt, fetchedAt: null }
+                : { querySig: sig, detail: null, freshness: 'error', cachedAt: null, fetchedAt: null },
             }));
           }
         }),
@@ -576,10 +616,19 @@ export function UsagePage({
     void loadRemoteAccounts(remotePeersRef.current, false);
   }, [remotePeersKey, loadRemoteAccounts]);
 
+  const remoteNunchiroKey = useMemo(() => {
+    if (scope !== 'nunchiro') return '';
+    return sessions
+      .filter((s) => Boolean(s.machine))
+      .map((s) => `${s.machine}:${s.id}:${s.agent_session_id ?? ''}`)
+      .sort()
+      .join(',');
+  }, [scope, sessions]);
+
   useEffect(() => {
     if (!first || !remotePeersKey) return;
-    void loadRemoteDetails(remotePeersRef.current, days, scope, account, sessions);
-  }, [first, remotePeersKey, days, scope, account, sessions, loadRemoteDetails]);
+    void loadRemoteDetails(remotePeersRef.current, days, scope, account, sessionsRef.current);
+  }, [first, remotePeersKey, days, scope, account, remoteNunchiroKey, loadRemoteDetails]);
 
   const activeLocalDetail: DetailRecord = detailState.queryKey === query ? detailState : initialRecord(query);
   const localDetail = activeLocalDetail.data;
@@ -609,27 +658,33 @@ export function UsagePage({
     if (resetsOn) void resets.refresh((rows ?? []).filter((r) => r.agent === 'codex').map((r) => r.id));
   };
 
-  // Resolve per-peer detail & account entries (combining in-memory live state with bounded localStorage cache fallback).
+  // Resolve per-peer detail & account entries (combining in-memory live state with bounded in-memory-synced cache fallback).
   const peerDetailOf = useCallback(
     (m: FleetMachine): RemoteDetailState => {
       const state = remoteDetails[m.id];
-      if (state && state.querySig === querySig) return state;
+      if (state && state.querySig === querySig) {
+        const eff = effectiveFreshness(state.freshness, state.fetchedAt, now);
+        return eff === state.freshness ? state : { ...state, freshness: eff };
+      }
       const cached = readCachedDetail(detailCacheKey(m.id, days, scope, account));
-      if (cached) return { querySig, detail: cached.detail, freshness: 'cached', cachedAt: cached.cachedAt };
-      return { querySig, detail: null, freshness: m.online ? 'live' : 'offline', cachedAt: null };
+      if (cached) return { querySig, detail: cached.detail, freshness: 'cached', cachedAt: cached.cachedAt, fetchedAt: null };
+      return { querySig, detail: null, freshness: m.online ? 'loading' : 'offline', cachedAt: null, fetchedAt: null };
     },
-    [remoteDetails, querySig, days, scope, account],
+    [remoteDetails, querySig, days, scope, account, now],
   );
 
   const peerAccountOf = useCallback(
     (m: FleetMachine): RemoteAccountState => {
       const state = remoteAccounts[m.id];
-      if (state) return state;
+      if (state) {
+        const eff = effectiveFreshness(state.freshness, state.fetchedAt, now);
+        return eff === state.freshness ? state : { ...state, freshness: eff };
+      }
       const cached = readCachedAccounts(m.id);
-      if (cached) return { rows: cached.rows, agyLimits: cached.agyLimits, freshness: 'cached', cachedAt: cached.cachedAt };
-      return { rows: [], agyLimits: null, freshness: m.online ? 'live' : 'offline', cachedAt: null };
+      if (cached) return { rows: cached.rows, agyLimits: cached.agyLimits, freshness: 'cached', cachedAt: cached.cachedAt, fetchedAt: null };
+      return { rows: [], agyLimits: null, freshness: m.online ? 'loading' : 'offline', cachedAt: null, fetchedAt: null };
     },
-    [remoteAccounts],
+    [remoteAccounts, now],
   );
 
   // Active detail snapshot according to selected machine scope (computed synchronously -> zero $0 flash on switch).
@@ -699,13 +754,14 @@ export function UsagePage({
       }
       for (const peer of remotePeers) {
         const entry = peerAccountOf(peer);
-        if (entry.freshness === 'offline' && entry.rows.length === 0 && !entry.agyLimits) continue;
+        if ((entry.freshness === 'offline' || entry.freshness === 'loading' || entry.freshness === 'error') && entry.rows.length === 0 && !entry.agyLimits) continue;
         inputs.push({
           machineId: peer.id,
           machineName: peer.name,
           local: false,
           freshness: entry.freshness,
           cachedAt: entry.cachedAt,
+          fetchedAt: entry.fetchedAt,
           rows: entry.rows,
           agyLimits: entry.agyLimits,
         });
@@ -719,12 +775,13 @@ export function UsagePage({
           local: false,
           freshness: entry.freshness,
           cachedAt: entry.cachedAt,
+          fetchedAt: entry.fetchedAt,
           rows: entry.rows,
           agyLimits: entry.agyLimits,
         });
       }
     }
-    const deduped = dedupeFleetLimits(inputs);
+    const deduped = dedupeFleetLimits(inputs, now);
     const accounts: UsageLimitAccountItem[] = deduped.accounts.map((item) => {
       const title = item.agent === 'claude' ? 'Claude' : 'Codex';
       const displayLabel =
@@ -766,18 +823,25 @@ export function UsagePage({
   ]);
 
   const accounts = fleetLimits.accounts;
+  const peerAccountsLoading = useMemo(() => {
+    if (!isMultiMachine || machineScope === THIS_MAC) return false;
+    if (selectedPeer) return peerAccountOf(selectedPeer).freshness === 'loading';
+    return remotePeers.some((p) => peerAccountOf(p).freshness === 'loading');
+  }, [isMultiMachine, machineScope, selectedPeer, remotePeers, peerAccountOf]);
+
   useEffect(() => {
+    if (peerAccountsLoading) return;
     if (rows && account && !accounts.some((a) => `${a.agent}:${a.r.id}` === account || a.key === account)) {
       setAccount('');
     }
-  }, [rows, account, accounts]);
+  }, [rows, account, accounts, peerAccountsLoading]);
 
   const visibleAccounts = accounts.filter((a) => !account || `${a.agent}:${a.r.id}` === account || a.key === account);
 
-  // Calm honest freshness cues for offline/cached peers in active scope.
+  // Calm honest freshness cues for cached, offline, loading, or failed peers in active scope.
   const freshnessCues = useMemo(() => {
     if (!isMultiMachine || machineScope === THIS_MAC) return [];
-    const cues: { machineId: string; kind: 'cached' | 'offline'; text: string }[] = [];
+    const cues: { machineId: string; kind: 'cached' | 'offline' | 'loading' | 'error'; text: string }[] = [];
     if (machineScope === ALL_MACHINES) {
       for (const peer of remotePeers) {
         const entry = mode === 'limits' ? peerAccountOf(peer) : peerDetailOf(peer);
@@ -792,6 +856,18 @@ export function UsagePage({
             machineId: peer.id,
             kind: 'offline',
             text: t('usage.v5.fleet.offlineMachineNoCache', { machine: peer.name }),
+          });
+        } else if (entry.freshness === 'loading') {
+          cues.push({
+            machineId: peer.id,
+            kind: 'loading',
+            text: t('usage.v5.fleet.loadingMachine', { machine: peer.name }),
+          });
+        } else if (entry.freshness === 'error') {
+          cues.push({
+            machineId: peer.id,
+            kind: 'error',
+            text: t('usage.v5.fleet.errorMachine', { machine: peer.name }),
           });
         }
       }
@@ -811,14 +887,28 @@ export function UsagePage({
           kind: 'offline',
           text: t('usage.v5.fleet.offlineNoCache'),
         });
+      } else if (entry.freshness === 'loading') {
+        cues.push({
+          machineId: selectedPeer.id,
+          kind: 'loading',
+          text: t('usage.v5.fleet.loadingPeer'),
+        });
+      } else if (entry.freshness === 'error') {
+        cues.push({
+          machineId: selectedPeer.id,
+          kind: 'error',
+          text: t('usage.v5.fleet.errorPeer'),
+        });
       }
     }
     return cues;
   }, [isMultiMachine, machineScope, remotePeers, selectedPeer, mode, peerAccountOf, peerDetailOf, now, t]);
 
-  const selectedPeerOfflineNoCache = Boolean(
-    selectedPeer && (mode === 'limits' ? peerAccountOf(selectedPeer).freshness === 'offline' : peerDetailOf(selectedPeer).freshness === 'offline'),
-  );
+  const selectedPeerFreshness: MachineFreshness | null = selectedPeer
+    ? mode === 'limits'
+      ? peerAccountOf(selectedPeer).freshness
+      : peerDetailOf(selectedPeer).freshness
+    : null;
 
   const ranges: { id: Days; short: string; full: string }[] = [
     { id: '1', short: t('usage.v5.range1d'), full: t('usage.col.day') },
@@ -903,11 +993,15 @@ export function UsagePage({
       : t('usage.v5.activeDays', { n: detail?.active_days ?? 0, days: Number(days) });
 
   const heroSub = !detail
-    ? selectedPeerOfflineNoCache
+    ? selectedPeerFreshness === 'offline'
       ? t('usage.v5.fleet.offlineNoCache')
-      : activeLocalDetail.state === 'loading'
-        ? t('usage.v4.loading')
-        : ''
+      : selectedPeerFreshness === 'error'
+        ? t('usage.v5.fleet.errorPeer')
+        : selectedPeerFreshness === 'loading'
+          ? t('usage.v5.fleet.loadingPeer')
+          : activeLocalDetail.state === 'loading'
+            ? t('usage.v4.loading')
+            : ''
     : detail.total.tokens === 0
       ? t('usage.v4.noRange')
       : isCost
@@ -1163,7 +1257,7 @@ export function UsagePage({
           <UsageBreakdown
             t={t}
             detail={detail}
-            loading={!selectedPeerOfflineNoCache && activeLocalDetail.state === 'loading'}
+            loading={selectedPeer ? selectedPeerFreshness === 'loading' : activeLocalDetail.state === 'loading'}
             days={days}
             isCost={isCost}
             spot={spot}
@@ -1176,7 +1270,7 @@ export function UsagePage({
             worktreeRollup={worktreeRollup}
             onWorktreeRollup={setWorktreeRollup}
             multiMachine={isMultiMachine && machineScope === ALL_MACHINES}
-            singleRemote={Boolean(selectedPeer)}
+            singleRemoteAlias={selectedPeer?.alias ?? null}
           />
         </div>
       )}

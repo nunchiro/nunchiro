@@ -103,7 +103,7 @@ test('skip_badge_named_codex: a Codex YOLO row has the "!" badge, named "Bypass 
   await expect(mark).toHaveAttribute('title', 'Full access');
   expect(await button.locator('.tip').innerText()).toContain('Full access');
   // f51512194 (ko native read): Claude's own Korean word for the mode (`mode.bypass permissions`), no longer "YOLO 모드".
-  expect(makeT('ko', 'ko')('agents.new.permYolo')).toBe('권한 우회');
+  expect(makeT('ko', 'ko')('agents.new.permYolo')).toBe('전체 접근');
   for (const over of [{ kind: 'codex', permission_mode: 'ask' }, { kind: 'codex', permission_mode: 'auto' }, { kind: 'codex', permission_mode: 'own' }, { kind: 'codex', permission_mode: 'full-access', state: 'exited' }, { kind: 'claude', permission_mode: 'full-access' }]) {
     await show(page, row(ask('question', JSON_Q), over as Partial<Session>));
     await expect(page.locator('.skipm'), JSON.stringify(over)).toHaveCount(0);

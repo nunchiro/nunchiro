@@ -97,14 +97,16 @@ for (const kind of ['claude', 'codex'] as const)
     await box(app).pressSequentially('!');
     await expect(cbox(app)).toHaveAttribute('data-shell', '');
     await expect(chip).toBeVisible();
-    await expect(chip).toContainText('Shell');
-    await expect(chip).toContainText('Runs as a shell command in p');
+    // Bash mode takes the "!" out of the text (as Claude Code does); the compact pill names the mode, its tip the folder.
+    await expect(box(app)).toHaveValue('');
+    await expect(chip).toHaveText('bash');
+    await expect(chip).toHaveAttribute('title', /^Runs as a shell command in .*\/p$/);
     expect(await cbox(app).evaluate((e) => parseFloat(getComputedStyle(e).outlineWidth))).toBeGreaterThanOrEqual(2);
     await box(app).pressSequentially('ls');
     await shot(app, `shell-${kind}`);
     await box(app).press('Backspace');
     await box(app).press('Backspace');
-    await box(app).press('Backspace');
+    await box(app).press('Backspace'); // the box is empty: this Backspace leaves bash mode
     await expect(cbox(app)).not.toHaveAttribute('data-shell', '');
     await expect(chip).toBeHidden();
     await box(app).pressSequentially('!ls');

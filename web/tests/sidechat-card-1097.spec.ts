@@ -99,8 +99,10 @@ test('item2_shifted_digit_stays_text', async ({ app, core }) => {
   await expect(docked(app).locator('.dc-item[data-item="p1"]')).toHaveCount(1);
   await box(app).focus();
   await app.keyboard.press('Shift+Digit1');
-  await expect(box(app)).toHaveValue('!');
-  await box(app).fill('');
+  // A leading "!" turns on bash mode: the box keeps it as the data-shell cue, not as text.
+  await expect(box(app).locator('xpath=ancestor::*[contains(@class,"cbox")][1]')).toHaveAttribute('data-shell', '');
+  await expect(box(app)).toHaveValue('');
+  await app.keyboard.press('Backspace');
   st.items[a.id] = [question(a.id, 'q1')];
   st.push();
   await expect(docked(app).locator('.dc-item[data-item="q1"]')).toHaveCount(1);

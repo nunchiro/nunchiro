@@ -59,7 +59,7 @@ test('queued_list_above_box: while the agent works, the list sits on top of the 
   await tab(app, s.id).click();
   const ta = composer(app).locator('textarea');
   await working(app, core, s.id);
-  await expect(ta).toHaveAttribute('placeholder', 'Message ux-fix-2… (@ files, / commands)');
+  await expect(ta).toHaveAttribute('placeholder', 'Ask anything. @ files & apps, # sessions, / commands & skills, ! bash');
   const list = composer(app).locator('.qlist');
   await expect(list).toHaveCount(0);
   await ta.fill('stop touching the project rows');

@@ -362,7 +362,7 @@ test('t1130_outward_card_names_its_kind: a mail send card says "Send mail" and k
   const item = side(app).locator(`[data-session="${wt.b.id}"] .dc-item`);
   await expect(item.locator('.dc-outward')).toHaveText('Send mail');
   await expect(item.locator('.warn')).toHaveText('Caution');
-  await expect(item.locator('.dc-what')).toHaveText(/^Caution\s*Send mail\s*What\s*Gmail · send message · /);
+  await expect(item.locator('.dc-what')).toHaveText(/^Caution\s+Send mail\s+What\s*Gmail · send message · /);
 });
 
 test('v31_a_unknown_mcp_tool_keeps_caution: an MCP tool the core leaves risky names its server and tool and keeps the warning; no input field reads as a command or a file', async ({ app, core }) => {
@@ -374,7 +374,7 @@ test('v31_a_unknown_mcp_tool_keeps_caution: an MCP tool the core leaves risky na
   const item = side(app).locator('.dc-item.risky');
   await jumpFocus(app, wt.a, item.locator('[data-act="deny"]'));
   await expect(item.locator('.warn')).toHaveText('Caution');
-  await expect(item.locator('.dc-what')).toHaveText(/^Caution\s*What\s*plugin notes · post message · rm -rf \/$/);
+  await expect(item.locator('.dc-what')).toHaveText(/^Caution\s+What\s*plugin notes · post message · rm -rf \/$/);
   await expect(item.locator('.dc-why')).toHaveText(/^Why\s*Risky: it may delete files/); // never the input's own "description"
-  await expect(item.locator('[data-act="allow"]')).toHaveText('Allow (press Enter)');
+  await expect(item.locator('[data-act="allow"]')).toHaveText('Hold to allow');
 });

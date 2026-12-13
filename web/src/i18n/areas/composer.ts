@@ -109,13 +109,24 @@ declare module '../index' {
     "composer.mcp.sealed": true;
     "composer.mcp.kept": true;
     "composer.mcp.listed": true;
+    "composer.bashPlaceholder": true;
+    "composer.bash": true;
+    "composer.sec.commands": true;
+    "composer.sec.skills": true;
+    "composer.sec.apps": true;
+    "composer.sec.sessions": true;
+    "composer.pill.all": true;
+    "composer.pill.tab": true;
+    "composer.openHint": true;
+    "composer.context": true;
+    "composer.removeRef": true;
   }
 }
 
 export const en = {
   "composer.label": "Message {name}",
   "composer.sessionFallback": "session",
-  "composer.placeholder": "Message {name}… (@ files, / commands)",
+  "composer.placeholder": "Ask anything. @ files & apps, # sessions, / commands & skills, ! bash",
   "composer.notRunning": "{pin} is not running",
   "composer.open": "Open a session to type",
   "composer.exited": "{name} has exited: read only",
@@ -219,12 +230,23 @@ export const en = {
   "composer.mcp.sealed": "Sealed",
   "composer.mcp.kept": "The conversation is kept.",
   "composer.mcp.listed": "Listed in Settings > Skills & hooks, where you can remove it.",
+  "composer.bashPlaceholder": "Enter a shell command",
+  "composer.bash": "bash",
+  "composer.sec.commands": "Commands",
+  "composer.sec.skills": "Skills",
+  "composer.sec.apps": "Apps",
+  "composer.sec.sessions": "Sessions",
+  "composer.pill.all": "All",
+  "composer.pill.tab": "Tab ⇥",
+  "composer.openHint": "⌘↵ opens the session",
+  "composer.context": "Attached context",
+  "composer.removeRef": "Remove {name}",
 };
 
 export const ko = {
   "composer.label": "{name}에게 메시지 보내기",
   "composer.sessionFallback": "세션",
-  "composer.placeholder": "{name}에게 메시지… (@ 파일, / 명령)",
+  "composer.placeholder": "무엇이든 물어보세요. @ 파일·앱, # 세션, / 명령·스킬, ! 쉘",
   "composer.notRunning": "{pin}이(가) 실행 중이 아닙니다",
   "composer.open": "세션을 열면 입력할 수 있습니다",
   "composer.exited": "{name} 종료됨: 읽기 전용",
@@ -327,12 +349,23 @@ export const ko = {
   "composer.mcp.sealed": "잠김",
   "composer.mcp.kept": "대화는 유지됩니다.",
   "composer.mcp.listed": "설정 > 스킬·훅에 표시되며, 거기서 제거할 수 있습니다.",
+  "composer.bashPlaceholder": "쉘 명령어 입력",
+  "composer.bash": "bash",
+  "composer.sec.commands": "명령",
+  "composer.sec.skills": "스킬",
+  "composer.sec.apps": "앱",
+  "composer.sec.sessions": "세션",
+  "composer.pill.all": "전체",
+  "composer.pill.tab": "Tab ⇥",
+  "composer.openHint": "⌘↵ 세션 열기",
+  "composer.context": "첨부한 맥락",
+  "composer.removeRef": "{name} 빼기",
 };
 
 export const ja = {
   "composer.label": "{name} にメッセージ",
   "composer.sessionFallback": "セッション",
-  "composer.placeholder": "{name} にメッセージ…（@ ファイル、/ コマンド）",
+  "composer.placeholder": "何でも聞いてください。@ ファイルとアプリ、# セッション、/ コマンドとスキル、! bash",
   "composer.notRunning": "{pin} は実行されていません",
   "composer.open": "セッションを開いて入力します",
   "composer.exited": "{name} は終了しました：読み取り専用",
@@ -435,12 +468,23 @@ export const ja = {
   "composer.mcp.sealed": "封印済み",
   "composer.mcp.kept": "会話は保持されています。",
   "composer.mcp.listed": "設定 > スキル・フックに表示され、そこで削除できます。",
+  "composer.bashPlaceholder": "シェルコマンドを入力",
+  "composer.bash": "bash",
+  "composer.sec.commands": "コマンド",
+  "composer.sec.skills": "スキル",
+  "composer.sec.apps": "アプリ",
+  "composer.sec.sessions": "セッション",
+  "composer.pill.all": "すべて",
+  "composer.pill.tab": "Tab ⇥",
+  "composer.openHint": "⌘↵ でセッションを開く",
+  "composer.context": "添付したコンテキスト",
+  "composer.removeRef": "{name} を外す",
 };
 
 export const zhHans = {
   "composer.label": "给 {name} 发消息",
   "composer.sessionFallback": "会话",
-  "composer.placeholder": "给 {name} 发消息…（@ 文件，/ 命令）",
+  "composer.placeholder": "随便问。@ 文件和应用 · # 会话 · / 命令和技能 · ! bash",
   "composer.notRunning": "{pin} 未运行",
   "composer.open": "打开一个会话来输入",
   "composer.exited": "{name} 已退出：只读",
@@ -543,12 +587,23 @@ export const zhHans = {
   "composer.mcp.sealed": "已封存",
   "composer.mcp.kept": "对话已保留。",
   "composer.mcp.listed": "已列在“设置 > 技能与钩子”中，可在那里移除。",
+  "composer.bashPlaceholder": "输入 shell 命令",
+  "composer.bash": "bash",
+  "composer.sec.commands": "命令",
+  "composer.sec.skills": "技能",
+  "composer.sec.apps": "应用",
+  "composer.sec.sessions": "会话",
+  "composer.pill.all": "全部",
+  "composer.pill.tab": "Tab ⇥",
+  "composer.openHint": "⌘↵ 打开会话",
+  "composer.context": "附加的上下文",
+  "composer.removeRef": "移除 {name}",
 };
 
 export const zhHant = {
   "composer.label": "傳送訊息給 {name}",
   "composer.sessionFallback": "工作階段",
-  "composer.placeholder": "傳送訊息給 {name}…（@ 檔案，/ 指令）",
+  "composer.placeholder": "隨便問。@ 檔案和 App · # 工作階段 · / 指令和技能 · ! bash",
   "composer.notRunning": "{pin} 未執行",
   "composer.open": "開啟一個工作階段來輸入",
   "composer.exited": "{name} 已結束：唯讀",
@@ -651,12 +706,23 @@ export const zhHant = {
   "composer.mcp.sealed": "已封閉",
   "composer.mcp.kept": "對話已保留。",
   "composer.mcp.listed": "列在「設定 > 技能與掛鉤」中，可在那裡移除。",
+  "composer.bashPlaceholder": "輸入 shell 指令",
+  "composer.bash": "bash",
+  "composer.sec.commands": "指令",
+  "composer.sec.skills": "技能",
+  "composer.sec.apps": "App",
+  "composer.sec.sessions": "工作階段",
+  "composer.pill.all": "全部",
+  "composer.pill.tab": "Tab ⇥",
+  "composer.openHint": "⌘↵ 開啟工作階段",
+  "composer.context": "附加的脈絡",
+  "composer.removeRef": "移除 {name}",
 };
 
 export const es = {
   "composer.label": "Mensaje a {name}",
   "composer.sessionFallback": "sesión",
-  "composer.placeholder": "Mensaje a {name}… (@ archivos, / comandos)",
+  "composer.placeholder": "Pregunta lo que quieras. @ archivos y apps, # sesiones, / comandos y skills, ! bash",
   "composer.notRunning": "{pin} no se está ejecutando",
   "composer.open": "Abre una sesión para escribir",
   "composer.exited": "{name} ha terminado: solo lectura",
@@ -759,12 +825,23 @@ export const es = {
   "composer.mcp.sealed": "Sellada",
   "composer.mcp.kept": "La conversación se conserva.",
   "composer.mcp.listed": "Aparece en Ajustes > Skills y hooks, donde puedes quitarlo.",
+  "composer.bashPlaceholder": "Escribe un comando de shell",
+  "composer.bash": "bash",
+  "composer.sec.commands": "Comandos",
+  "composer.sec.skills": "Skills",
+  "composer.sec.apps": "Apps",
+  "composer.sec.sessions": "Sesiones",
+  "composer.pill.all": "Todo",
+  "composer.pill.tab": "Tab ⇥",
+  "composer.openHint": "⌘↵ abre la sesión",
+  "composer.context": "Contexto adjunto",
+  "composer.removeRef": "Quitar {name}",
 };
 
 export const fr = {
   "composer.label": "Message à {name}",
   "composer.sessionFallback": "session",
-  "composer.placeholder": "Message à {name}… (@ fichiers, / commandes)",
+  "composer.placeholder": "Demandez ce que vous voulez. @ fichiers et apps, # sessions, / commandes et skills, ! bash",
   "composer.notRunning": "{pin} n’est pas en cours d’exécution",
   "composer.open": "Ouvrez une session pour écrire",
   "composer.exited": "{name} est terminé : lecture seule",
@@ -867,12 +944,23 @@ export const fr = {
   "composer.mcp.sealed": "Scellé",
   "composer.mcp.kept": "La conversation est gardée.",
   "composer.mcp.listed": "Listé dans Réglages > Skills et hooks, où vous pouvez le retirer.",
+  "composer.bashPlaceholder": "Saisissez une commande shell",
+  "composer.bash": "bash",
+  "composer.sec.commands": "Commandes",
+  "composer.sec.skills": "Skills",
+  "composer.sec.apps": "Apps",
+  "composer.sec.sessions": "Sessions",
+  "composer.pill.all": "Tout",
+  "composer.pill.tab": "Tab ⇥",
+  "composer.openHint": "⌘↵ ouvre la session",
+  "composer.context": "Contexte joint",
+  "composer.removeRef": "Retirer {name}",
 };
 
 export const pt = {
   "composer.label": "Mensagem para {name}",
   "composer.sessionFallback": "sessão",
-  "composer.placeholder": "Mensagem para {name}… (@ arquivos, / comandos)",
+  "composer.placeholder": "Pergunte o que quiser. @ arquivos e apps, # sessões, / comandos e skills, ! bash",
   "composer.notRunning": "{pin} não está em execução",
   "composer.open": "Abra uma sessão para digitar",
   "composer.exited": "{name} foi encerrado: somente leitura",
@@ -975,6 +1063,17 @@ export const pt = {
   "composer.mcp.sealed": "Lacrado",
   "composer.mcp.kept": "A conversa foi mantida.",
   "composer.mcp.listed": "Listado em Configurações > Skills e hooks, onde você pode removê-lo.",
+  "composer.bashPlaceholder": "Digite um comando de shell",
+  "composer.bash": "bash",
+  "composer.sec.commands": "Comandos",
+  "composer.sec.skills": "Skills",
+  "composer.sec.apps": "Apps",
+  "composer.sec.sessions": "Sessões",
+  "composer.pill.all": "Tudo",
+  "composer.pill.tab": "Tab ⇥",
+  "composer.openHint": "⌘↵ abre a sessão",
+  "composer.context": "Contexto anexado",
+  "composer.removeRef": "Remover {name}",
 };
 
 export { zhHans as 'zh-Hans', zhHant as 'zh-Hant' };

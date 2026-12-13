@@ -20,11 +20,17 @@
   width: 330px;
   max-width: calc(100% - 2 * var(--sp-12));
   max-height: 280px;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
   padding: var(--sp-4);
   border-radius: var(--r-12);
   font-size: var(--fs-13);
   z-index: 5;
+}
+/* The list scrolls, not the menu: the filter pills stay in view and the listbox box stays inside the menu. */
+.composer-menu > [role='listbox'] {
+  min-height: 0;
+  overflow-y: auto;
 }
 .composer-menu .gh {
   padding: var(--sp-4) var(--sp-8);
@@ -72,4 +78,101 @@
 }
 .composer-menu .discard {
   color: var(--muted);
+}
+
+/* Four triggers (design "Variant B"): filter pills on top, an uppercase label per section, Tab moves the pills. */
+.composer-menu .pills {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-2) var(--sp-4) var(--sp-6);
+  margin-bottom: var(--sp-4);
+  border-bottom: 1px solid var(--line);
+}
+.composer-menu .pill {
+  padding: 1px var(--sp-8);
+  border-radius: var(--r-pill);
+  font-size: var(--fs-11);
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--hover);
+}
+.composer-menu .pill[aria-selected='true'] {
+  color: var(--bg);
+  background: var(--text);
+}
+.composer-menu .pills .hint {
+  margin-left: auto;
+  font-size: var(--fs-11);
+  color: var(--muted);
+}
+.composer-menu .sec {
+  padding: var(--sp-4) var(--sp-8) var(--sp-2);
+  color: var(--muted);
+  font-size: var(--fs-11);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-cap);
+}
+.composer-menu .i .sym,
+.composer-menu .i .fi,
+.composer-menu .i .alogo {
+  flex: none;
+  align-self: center;
+  width: 14px;
+  height: 14px;
+}
+.composer-menu .sym-cmd {
+  color: var(--tool-cmd);
+}
+.composer-menu .sym-skill {
+  color: var(--tool-skill);
+}
+/* A worker under its lead: indented, with the thin guide line of the tree. */
+.composer-menu .i.kid {
+  margin-left: var(--sp-12);
+  border-left: 1.5px solid var(--line);
+  border-radius: 0 var(--r-6) var(--r-6) 0;
+}
+
+/* Removable context chips above the input (design "Variant D"): attached files and sessions. */
+.cchips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4);
+  padding: var(--sp-6) var(--sp-8) 0;
+}
+.cchip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  max-width: 240px;
+  padding: 1px var(--sp-4) 1px var(--sp-6);
+  border: 1px solid var(--line);
+  border-radius: var(--r-6);
+  background: var(--hover);
+  font-size: var(--fs-12);
+}
+.cchip .fi {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+.cchip .hash {
+  color: var(--muted);
+  font-weight: 600;
+}
+.cchip-t {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cchip-x {
+  color: var(--muted);
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-4);
+}
+.cchip-x:hover {
+  color: var(--text);
+  background: var(--hover);
 }

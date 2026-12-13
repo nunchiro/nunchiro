@@ -14,6 +14,7 @@ import { Icon } from '../icons/Icon';
 import { sessionName } from '../Sidebar';
 import { ChromeIcon } from '../chrome/icons';
 import { ComposerMenu } from './ComposerMenu';
+import { ContextChips } from './ContextChips';
 import { ComposerStash } from './ComposerStash';
 import { getDraft, setDraft } from '../composer-drafts';
 import { ContextRing, useSessionContext } from './ContextRing';
@@ -42,7 +43,7 @@ import { plain as shown } from './pending';
 import type { OnAnswer } from '../tree/DecisionLine';
 import type { Decision } from '../types';
 import { useFeatureSetting } from '../settings/useFeatureSetting';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { composerOffer } from '../features/pasted-server';
 import './typed'; // the composer box's typed-only state (folder offers)
 import { restartKeeping } from '../features/restart-keeping';
@@ -145,6 +146,18 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
   /** Set a judge only: the words go with the core's direction step. Enter and the send button send what was typed. */
   const goalStep = (box: HTMLTextAreaElement) => goalOn && box.value.trim() && !box.value.includes(DIRECTION_STEP.trim()) && (box.value += DIRECTION_STEP);
   const homed = useHomed(target?.id); // words that came home from the terminal (draftHome.ts)
+  // Bash mode is the box's `data-shell` (useComposerSend grow sets it from a leading "!"); the placeholder follows it.
+  const cbox = useRef<HTMLDivElement>(null);
+  const [bash, setBash] = useState(false);
+  useEffect(() => {
+    const el = cbox.current;
+    if (!el) return;
+    const sync = () => setBash(el.hasAttribute('data-shell'));
+    sync();
+    const watch = new MutationObserver(sync);
+    watch.observe(el, { attributes: true, attributeFilter: ['data-shell'] });
+    return () => watch.disconnect();
+  }, []);
   // ⌘Z (nunchiroWrites.ts): the line a take-back leaves, by session.
   const [undone, setUndone] = useState<{ id: string; text: string } | null>(null);
   const setBox = (box: HTMLTextAreaElement, value: string) => {
@@ -413,7 +426,8 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
         </div>
       )}
       {/* v1b-05: paste and drop of images, and their chips */}
-      <div className="cbox" {...composerDrop(images, target?.id)}>
+      <div className="cbox" ref={cbox} {...composerDrop(images, target?.id)}>
+        {target && <ContextChips session={target} sessions={sessions} t={t} />}
         {target && <ImageChips chips={images.of(target.id)} error={images.error(target.id)} onRemove={(id) => images.remove(target.id, id)} />}
         {target && (handoff?.fork?.id ?? handoff?.from) === target.id && handoff && (
           <HandoffChip
@@ -474,7 +488,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
             // V2.5-54 A8: a box meeting another session than the one it last held (a tab switch, or a new box) keeps the old
             // session's text as its draft and shows this one's. The box's own text is the truth at that moment.
             if (el && target && el.dataset.draftFor !== target.id) {
-              if (el.dataset.draftFor) setDraft(el.dataset.draftFor, el.value);
+              if (el.dataset.draftFor) setDraft(el.dataset.draftFor, (el.closest('.cbox')?.hasAttribute('data-shell') ? '!' : '') + el.value);
               el.value = getDraft(target.id);
               el.dataset.draftFor = target.id;
               grow(el);
@@ -491,7 +505,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
           aria-describedby={first && target && agentState(target) !== 'running' ? 'composer-why' : undefined}
           // While Continue starts the session the box takes words (they follow the new id as its draft); Enter waits below.
           disabled={!connected || !target || (agentState(target) !== 'running' && !resuming)}
-          placeholder={target ? (agentState(target) === 'running' ? (target.kind !== 'shell' && asks(target) ? (answersText || t('composer.waitsHint')) + (asked?.kind === 'question' ? ` ${t('composer.digitsCard')}` : '') + (dockAsks.length ? ` ${t('composer.toCard')}` : '') : t('composer.placeholder', { name: sessionName(target).replace(/(\.\.\.|…)$/, '') }) /* N8: a name cut to "..." gets the placeholder's one "…" */) : '') : pin ? t('composer.notRunning', { pin }) : t('composer.open')}
+          placeholder={target ? (agentState(target) === 'running' ? (target.kind !== 'shell' && asks(target) ? (answersText || t('composer.waitsHint')) + (asked?.kind === 'question' ? ` ${t('composer.digitsCard')}` : '') + (dockAsks.length ? ` ${t('composer.toCard')}` : '') : bash ? t('composer.bashPlaceholder') : t('composer.placeholder')) : '') : pin ? t('composer.notRunning', { pin }) : t('composer.open')}
           onPaste={(e) => {
             const o = offers && target ? composerOffer(e.clipboardData.getData('text/plain')) : null;
             if (o && target) setOffer({ ...o, sid: target.id });
@@ -502,16 +516,18 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
             typingPing(core, target); // the gap rule: another sender's message waits while the owner types
             if (target) clearHomed(target.id); // his own edit: the line about the words from the terminal goes
             if (undone) setUndone(null);
-            grow(el);
+            grow(el, true);
             if (offer && offer.sid === target?.id && !el.value.includes(offer.line)) setOffer(null); // the pasted line was edited away
             if (!target) return;
             if (givenBack[target.id]) setGivenBack(({ [target.id]: _, ...rest }) => rest); // typed over: it is the user's now
             const typed = !!el.value;
             if (coordHere) setGoalHit(goalSignal(el.value, sessions.filter((s) => s.project === target.project && s.id !== target.id), goalTasks) ? target.id : null); // a new state only when the answer changes
             setDrafts((d) => (!!d[target.id] === typed ? d : { ...d, [target.id]: typed })); // same answer: no new object, no re-render per key
-            setDraft(target.id, el.value);
+            setDraft(target.id, (el.closest('.cbox')?.hasAttribute('data-shell') ? '!' : '') + el.value); // a draft keeps its bash mode
           }}
           onKeyDown={(e) => {
+            // Backspace in an empty bash-mode box leaves bash mode (Claude Code's own key).
+            if (e.key === 'Backspace' && !e.currentTarget.value && bash && !e.nativeEvent.isComposing) return (e.preventDefault(), e.currentTarget.closest('.cbox')?.removeAttribute('data-shell'));
             // ⌘Z takes out what Nunchiro put in (nunchiroWrites.ts); otherwise it is the box's own undo.
             if (e.code === 'KeyZ' && e.metaKey && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.nativeEvent.isComposing && undoWrite(e.currentTarget)) return e.preventDefault();
             // Ticket 1030: Shift+Tab goes to the card above (its first safe action), where 1 and 3 answer.
@@ -590,7 +606,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
         )}
         <div className="chips">
           {target && <PlusMenu disabled={agentState(target) !== 'running'} onFiles={(files) => void images.add(target.id, files)} />}
-          <ComposerMenu core={core} session={target} t={t} />
+          <ComposerMenu core={core} session={target} sessions={sessions} t={t} />
           <ComposerStash session={target} name={name ?? ''} images={images} t={t} />
           {pin && <span className="chip pin">📌 <span className="chip-t">{pin}</span></span>}
           {target && (
@@ -598,10 +614,10 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
               <Icon name="project" size={12} /> <span className="chip-t">{placeText(target)}</span>
             </span>
           )}
-          {/* Ticket 1087: shown by CSS while the box holds a "!" command (data-shell, set by grow) */}
+          {/* Ticket 1087: the bash pill, shown by CSS while the box is in bash mode (data-shell, set by grow) */}
           {target && (target.kind === 'claude' || target.kind === 'codex') && (
-            <span className="chip shellchip" title={t('composer.shellHint', { folder: target.cwd })}>
-              <b aria-hidden="true">!</b> {t('composer.shell')} <span className="chip-t">{t('composer.shellHint', { folder: target.cwd.split('/').filter(Boolean).pop() ?? target.cwd })}</span>
+            <span className="chip shellchip bashpill" title={t('composer.shellHint', { folder: target.cwd })}>
+              {t('composer.bash')}
             </span>
           )}
           <span className="sp" />

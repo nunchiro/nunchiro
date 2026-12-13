@@ -94,6 +94,7 @@ test('machines_esc_ignores_ime_remove: Esc that cancels a composition keeps the 
   const row = { machine: 'macbook', host: 'macbook.local', user: 'me', port: 22, keys: [], fingerprint: null, channel: null };
   const { sent } = await machines(app, [row]);
   await openRow(app, 'macbook');
+  await app.locator('[data-machine="macbook"]').getByRole('button', { name: 'More', exact: true }).click();
   await app.locator('[data-machine="macbook"]').getByRole('button', { name: 'Remove', exact: true }).click();
   const confirm = app.getByRole('group', { name: 'Remove macbook', exact: true });
   await expect(confirm).toBeVisible();

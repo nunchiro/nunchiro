@@ -60,7 +60,7 @@
 .mach-node-sub { font-size: var(--fs-12); color: var(--muted); }
 .mach-node-meter { display: flex; align-items: center; gap: var(--sp-6); font-size: var(--fs-12); }
 .mach-cells { display: inline-flex; gap: 1px; }
-.mach-cells i { width: 6px; height: 8px; border-radius: var(--r-2); background: var(--line); }
+.mach-cells i { width: 6px; height: 8px; border-radius: var(--r-2); background: color-mix(in srgb, var(--muted) 30%, transparent); }
 .mach-cells i.on { background: var(--ok); }
 .mach-edge { position: relative; display: flex; align-items: center; min-width: 120px; padding: 0 var(--sp-4); }
 .mach-edge-line { flex: 1; border-top: 1.5px solid var(--muted); }
@@ -84,6 +84,7 @@
 .mach-lh { cursor: default; font-size: var(--fs-12); color: var(--muted); background: var(--page); }
 .mach-l-name { display: flex; align-items: center; gap: var(--sp-6); min-width: 0; }
 .mach-l-btn { display: inline-flex; align-items: center; gap: var(--sp-6); min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.mach-lr .mach-cells + .mach-num { margin-left: var(--sp-6); }
 .mach-foot { margin: var(--sp-8) 0 0; font-size: var(--fs-12); color: var(--muted); }
 .mach-foot b { color: var(--text); font-weight: 600; }
 
@@ -91,6 +92,22 @@
 .mach-detail { margin: var(--sp-12) 0 0; padding: var(--sp-12) var(--sp-16); border: 1px solid var(--line); border-radius: var(--r-10); background: var(--panel); }
 .mach-dh { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); }
 .mach-dh h3 { margin: 0; font-size: var(--fs-15); }
+.mach-dh-acts { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-6); max-width: 100%; }
+.mach-icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--r-6); background: none; color: var(--muted); cursor: pointer; }
+.mach-icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.mach-icon-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.mach-rename-in { max-width: 220px; font-size: var(--fs-14); font-weight: 600; }
+.mach-menu-wrap { position: relative; display: inline-flex; }
+.machines-page .mach-more-btn { display: inline-flex; align-items: center; justify-content: center; padding: 3px 6px; }
+.mach-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 164px; padding: var(--sp-4); border: 1px solid var(--line); border-radius: var(--r-8); background: var(--raised); display: flex; flex-direction: column; gap: 1px;
+  box-shadow: var(--shadow-float);
+}
+.mach-menu-item { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: var(--sp-6) var(--sp-8); border: 0; border-radius: var(--r-6); background: none; color: var(--text); font: inherit; font-size: var(--fs-12); text-align: left; white-space: nowrap; cursor: pointer; }
+.mach-menu-item:hover:not(:disabled) { background: var(--hover); }
+.mach-menu-item:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.mach-menu-item:disabled { opacity: .6; cursor: wait; }
+.mach-menu-item.danger { color: var(--error); }
+.mach-menu-sep { border: 0; border-top: 1px solid var(--line); margin: var(--sp-4) 0; }
 .mach-ds { margin: var(--sp-12) 0 0; }
 .mach-ds h4 { margin: 0 0 var(--sp-6); font-size: var(--fs-11); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
 .mach-now { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-8); margin: 0; }
@@ -120,6 +137,7 @@
 .mach-modal h2 { margin: 0 0 var(--sp-12); font-size: var(--fs-16); }
 .mach-frow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); margin: var(--sp-8) 0 0; }
 .mach-frow > label, .mach-frow > span:first-child { min-width: 72px; font-size: var(--fs-13); color: var(--muted); }
+.mach-frow > .sinp, .settings[role='region'] .mach-frow > input.sinp { flex: 1; min-width: 0; max-width: 420px; }
 .mach-fixed { font-size: var(--fs-13); }
 .mach-check { margin: var(--sp-12) 0 0; padding: var(--sp-8) var(--sp-12); border-radius: var(--r-8); background: var(--page); font-size: var(--fs-12); }
 .mach-check p { margin: var(--sp-2) 0; }

@@ -111,6 +111,7 @@ test('remove_forgets_alias_only', async ({ app, core }) => {
   await goPage(app, 'SSH machines');
   await expand(app, 'macbook');
   await expect(card(app, 'macbook')).toContainText('me@macbook.local:22');
+  await card(app, 'macbook').getByRole('button', { name: 'More', exact: true }).click();
   await card(app, 'macbook').getByRole('button', { name: 'Remove', exact: true }).click();
   const confirm = app.getByRole('group', { name: 'Remove macbook', exact: true });
   await expect(confirm).toContainText('SSH config, known_hosts and key files stay untouched');

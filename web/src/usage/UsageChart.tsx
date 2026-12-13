@@ -334,25 +334,7 @@ export function UsageChart({
             ) : null,
           )}
 
-          {/* 4) Average reference line + left pill */}
-          {n > 0 && (
-            <g>
-              <line
-                x1={padL}
-                y1={avgY}
-                x2={W - padR}
-                y2={avgY}
-                className="u5-avg-line"
-                strokeDasharray="4 3"
-              />
-              <rect x={padL + 3} y={Math.max(2, avgY - 14)} width={avgPillW} height={13} rx={3} className="u5-avg-pill" />
-              <text x={padL + 8} y={Math.max(11.5, avgY - 4.5)} textAnchor="start" className="u5-avg-lbl">
-                {avgLbl}
-              </text>
-            </g>
-          )}
-
-          {/* 5) Series geometry: Trend vs Bars */}
+          {/* 4) Series geometry: Trend vs Bars */}
           {n > 0 && chart === 'trend' && (
             <g>
               <path d={areaBetween(ptsC, basePts)} fill={trendFill('claude')} opacity={trendOp('claude')} />
@@ -425,6 +407,24 @@ export function UsageChart({
                 className="u5-peak-lbl"
               >
                 {f(vals[peakI])} · {peakS.short}
+              </text>
+            </g>
+          )}
+
+          {/* 5) Average reference line + left pill (painted after series geometry so bars never cover the label) */}
+          {n > 0 && (
+            <g className="u5-avg-group" pointerEvents="none">
+              <line
+                x1={padL}
+                y1={avgY}
+                x2={W - padR}
+                y2={avgY}
+                className="u5-avg-line"
+                strokeDasharray="4 3"
+              />
+              <rect x={padL + 3} y={Math.max(2, avgY - 14)} width={avgPillW} height={13} rx={3} className="u5-avg-pill" />
+              <text x={padL + 8} y={Math.max(11.5, avgY - 4.5)} textAnchor="start" className="u5-avg-lbl">
+                {avgLbl}
               </text>
             </g>
           )}

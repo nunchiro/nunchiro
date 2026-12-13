@@ -14,8 +14,9 @@ import { readPermissions } from '../agents/newDefaults';
 import { aliasFor, MachineRow, sshPlain, SshError, target, type Alias, type Channel, type Machine, type RowActs, type T } from './MachineRow';
 import { PairMachine, type MachineSet } from './PairMachine';
 import { anyWritable, FleetRow, MachineList, MachineMap, SoloCard, type Placement } from './Overview';
-import { MachineDetail, type DetailActs, type PolicyPatch } from './MachineDetail';
+import { MACHINE_NAMES, MachineDetail, type DetailActs, type PolicyPatch } from './MachineDetail';
 import { LinkModal } from './LinkModal';
+import { useFeatureSetting } from '../useFeatureSetting';
 import { machineCall, policyCall, type PolicyOp } from '../../machines/wire';
 
 const metaTarget = (m: FleetMachine) => (m.local ? { kind: 'this_mac' as const } : { kind: 'alias' as const, alias: m.alias! });
@@ -23,6 +24,7 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
   const [rows, setRows] = useState<Machine[] | null>(null);
   const [fleet, setLocalFleet] = useState<Fleet | null>(null);
   const [links, setLinks] = useState<LinkView[]>([]);
+  const [names, setNames] = useFeatureSetting(MACHINE_NAMES);
   const notifyScope = () => window.dispatchEvent(new CustomEvent(MACHINES_CHANGED_EVENT));
   const [error, setError] = useState('');
   const [adding, setAdding] = useState(false);
@@ -131,6 +133,14 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
     when: (m, action) => policy('when', { target: metaTarget(m), action }),
     editLink: (m, link) => setLinking({ edit: { machine: m, link } }),
     openProjects: () => reveal?.('projects', '#h-projects'),
+    rename: (m, name) => {
+      const fallback = m.local ? t('machinesAccess.thisMac') : (m.alias ?? m.id);
+      const next = { ...names };
+      if (!name || name === fallback) delete next[m.id];
+      else next[m.id] = name;
+      setNames(next);
+    },
+    startLocal: () => { flushSync(() => closeSettings?.()); askNew(projects[0]); },
   };
   const acts: RowActs = {
     status,
@@ -148,7 +158,10 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
     // Ticket 980: a session on the machine: the folder is picked or typed in the row, the agent in the New session list that opens.
     start: (alias, folder) => { flushSync(() => closeSettings?.()); askNew(folder, undefined, alias); },
   };
-  const list = fleet?.machines ?? [];
+  const list = (fleet?.machines ?? []).map((m) => {
+    const custom = names[m.id]?.trim();
+    return custom ? { ...m, name: custom } : m;
+  });
   const peers = list.filter((m) => !m.local);
   const n = list.length;
   const big = n > 8;
@@ -190,8 +203,8 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
         : <MachineList t={t} list={list} big={big} open={open} onOpen={toggleOpen} onPlace={(m, p: Placement) => void detailActs.set(m, { placement: p })} />}
     </>}
     {/* A pair whose access or folders were not saved opens Connection, where its Retry is: it must not go unseen. */}
-    {opened && <MachineDetail key={opened.id} t={t} m={opened} list={list} links={links} busy={busy} acts={detailActs} projects={projects} connectionOpen={!!(opened.alias && setFailed[opened.alias])}
-      connection={row && <MachineRow m={row} t={t} busy={busy} isOpen toggle={() => {}} bare old={row.channel?.state === 'up' && oldValues[row.machine] === row.channel?.since_ms} offer={offerFor(row)} setFailed={setFailed[row.machine] && { retry: () => void retrySet(row.machine, setFailed[row.machine]!) }} acts={acts} />} />}
+    {opened && <MachineDetail key={opened.id} t={t} m={opened} list={list} links={links} busy={busy} acts={detailActs} projects={projects} row={row} rowActs={acts} connectionOpen={!!(opened.alias && setFailed[opened.alias])}
+      renderConnection={(hideError) => row && <MachineRow m={row} t={t} busy={busy} isOpen toggle={() => {}} bare hideError={hideError} old={row.channel?.state === 'up' && oldValues[row.machine] === row.channel?.since_ms} offer={offerFor(row)} setFailed={setFailed[row.machine] && { retry: () => void retrySet(row.machine, setFailed[row.machine]!) }} acts={acts} />} />}
     {linking && <LinkModal core={core} t={t} list={list} aliases={aliases} projects={projects} allowFull={allowFull} edit={linking.edit}
       onClose={() => { setLinking(null); addButton.current?.focus(); }}
       onOther={() => { setLinking(null); setPrefill(''); setFocusUser(false); setAdding(true); }}

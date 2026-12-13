@@ -103,6 +103,7 @@ test('machine_one_line: an SSH machine is one line in the List view (state dot, 
   await row.click();
   await expect(row).toHaveClass(/\bon\b/);
   await openRow(app, 'macbook');
+  await app.locator('[data-machine="macbook"]').getByRole('button', { name: 'More', exact: true }).click();
   await expect(app.locator('[data-machine="macbook"]').getByRole('button', { name: 'Remove', exact: true })).toBeVisible();
 });
 

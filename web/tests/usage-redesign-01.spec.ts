@@ -313,3 +313,41 @@ test('usage_redesign_r1_fixes_yaxis_unpriced_search_deeplink_and_esc', async ({ 
   await goPage(app, 'usage');
   await expect(root.locator('[data-usage-modes] [role="tab"][data-mode="cost"]')).toHaveAttribute('aria-selected', 'true');
 });
+
+test('usage_chart_bars_mode_renders_avg_line_and_pill_after_bars', async ({ app, core }) => {
+  const demo = core.project('demo');
+  seedUsage(core, demo);
+  core.shell(demo, 'alpha');
+
+  const root = await openUsage(app);
+  const chartTabs = root.locator('[data-chart-modes] [role="tab"]');
+  await chartTabs.nth(1).click();
+  await expect(chartTabs.nth(1)).toHaveAttribute('aria-selected', 'true');
+
+  const svg = root.locator('svg.u5-chart-svg');
+  await expect(svg.locator('rect.u5-bar').first()).toBeVisible();
+  await expect(svg.locator('.u5-avg-pill')).toBeVisible();
+  await expect(svg.locator('text.u5-avg-lbl')).toBeVisible();
+
+  const order = await svg.evaluate((el) => {
+    const bars = [...el.querySelectorAll('rect.u5-bar')];
+    const avgLine = el.querySelector('.u5-avg-line');
+    const avgPill = el.querySelector('.u5-avg-pill');
+    const avgLbl = el.querySelector('text.u5-avg-lbl');
+    const firstHit = el.querySelector('rect.u5-hit');
+    if (!bars.length || !avgLine || !avgPill || !avgLbl || !firstHit) return null;
+    const after = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    return {
+      barCount: bars.length,
+      lineAfterAllBars: bars.every((b) => after(b, avgLine)),
+      pillAfterAllBars: bars.every((b) => after(b, avgPill)),
+      lblAfterAllBars: bars.every((b) => after(b, avgLbl)),
+      lblBeforeHits: after(avgLbl, firstHit),
+    };
+  });
+  expect(order).not.toBeNull();
+  expect(order!.lineAfterAllBars).toBe(true);
+  expect(order!.pillAfterAllBars).toBe(true);
+  expect(order!.lblAfterAllBars).toBe(true);
+  expect(order!.lblBeforeHits).toBe(true);
+});

@@ -1,0 +1,2 @@
+- The machine detail header in Settings > Machines now shows the display-name rename button, New session here, Test (for linked machines), and the overflow menu (`⋯`) directly without expanding Connection, widens the Role note input to fit its placeholder, adds spacing between the worker meter and count in List view, and increases empty meter cell contrast on hovered cards in Light theme.
+- The Usage chart in Bars mode now renders the average reference line and label pill above the bars so tall bars no longer paint over the average label.

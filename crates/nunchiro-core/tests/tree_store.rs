@@ -952,6 +952,21 @@ fn project_folders_names_each_git_origin() {
 }
 
 #[test]
+fn project_folders_origin_drops_a_password_with_an_at_sign() {
+    let core = Core::new();
+    let repo = core.project("secret");
+    fs::create_dir_all(Path::new(&repo).join(".git")).unwrap();
+    fs::write(
+        Path::new(&repo).join(".git/config"),
+        "[remote \"origin\"]\n\turl = https://user:p@ss@github.com/acme/secret.git\n",
+    )
+    .unwrap();
+    let r = core.owner(json!({"op":"project_folders"}));
+    assert_eq!(r["Ok"]["origins"][&repo], "github.com/acme/secret", "{r}");
+    assert!(!r.to_string().contains("ss@"), "{r}");
+}
+
+#[test]
 fn locate_moves_everything_and_a_restart_keeps_it() {
     let mut core = Core::new();
     let old = located_fixture(&core, "old-blog");

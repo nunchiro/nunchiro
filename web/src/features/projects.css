@@ -87,6 +87,15 @@
   align-items: center;
   gap: var(--sp-6);
 }
+/* "All projects" with 2+ machines: `Folders N of M`, muted; amber only when it blocks something. */
+.pj-folders {
+  color: var(--muted);
+  font-size: var(--fs-12);
+  white-space: nowrap;
+}
+.pj-folders.warn {
+  color: var(--warn);
+}
 .pj-chv {
   color: var(--muted);
   font-size: var(--fs-12);

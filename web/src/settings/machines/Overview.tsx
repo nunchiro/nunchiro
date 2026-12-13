@@ -33,7 +33,7 @@ function ExceptionChip({ t, m }: { t: T; m: FleetMachine }) {
 function Meter({ m }: { m: FleetMachine }) {
   const scale = scaleOf(m);
   const filled = !m.online || m.active <= 0 || !scale ? 0 : Math.min(10, Math.max(1, Math.round((m.active / scale) * 10)));
-  return <span className="mach-cells" aria-hidden="true">{Array.from({ length: 10 }, (_, i) => <i key={i} className={i < filled ? 'f' : ''} />)}</span>;
+  return <span className="mach-cells" aria-hidden="true">{Array.from({ length: 10 }, (_, i) => <i key={i} className={i < filled ? 'on' : ''} />)}</span>;
 }
 const battery = (m: FleetMachine) => (m.health?.health.power?.source === 'battery' && m.health.health.power.pct != null ? m.health.health.power.pct : null);
 
@@ -43,7 +43,7 @@ export function SoloCard({ t, m, open, onOpen }: { t: T; m: FleetMachine; open: 
   const free = diskFree(m);
   return (
     <>
-      <button type="button" className="mach-solo" data-machine-card="this-mac" data-machine-node="this-mac" aria-expanded={open} onClick={(e) => (e.currentTarget.focus(), onOpen())}>
+      <button type="button" className={`mach-solo${open ? ' on' : ''}`} data-machine-card="this-mac" data-machine-node="this-mac" aria-expanded={open} onClick={(e) => (e.currentTarget.focus(), onOpen())}>
         <StrokeIcon name="server" />
         <span className="mach-solo-body">
           <span className="mach-solo-name">{t('machinesAccess.thisMac')}</span>

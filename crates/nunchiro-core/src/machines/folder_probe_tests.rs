@@ -31,6 +31,31 @@ fn normalize_origin_handles_https_ssh_scp_case_and_git_suffix() {
 }
 
 #[test]
+fn normalize_origin_strips_a_password_that_holds_an_at_sign() {
+    // The password must never reach the other machine, even in part (`ss@github.com/...`).
+    for raw in [
+        "https://user:p@ss@github.com/org/repo.git",
+        "https://user:p@ss@github.com:443/org/repo.git",
+        "ssh://user:p@ss@github.com/org/repo.git",
+    ] {
+        assert_eq!(
+            normalize_origin(raw).as_deref(),
+            Some("github.com/org/repo"),
+            "raw={raw}"
+        );
+    }
+    // An `@` in the path is part of the path, not a user.
+    assert_eq!(
+        normalize_origin("https://github.com/org/repo@main").as_deref(),
+        Some("github.com/org/repo@main")
+    );
+    assert_eq!(
+        normalize_origin("git@github.com:org/repo@main").as_deref(),
+        Some("github.com/org/repo@main")
+    );
+}
+
+#[test]
 fn probe_discovers_by_hint_and_roots_without_writing_and_respects_dir_bound() {
     let dir = std::env::temp_dir().join(format!("ns-fprobe-{}", store::new_id().unwrap()));
     fs::create_dir_all(&dir).unwrap();

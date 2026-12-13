@@ -21,7 +21,6 @@ declare module '../index' {
     'shell.widget.preview': true;
     'shell.widget.artifacts': true;
     'shell.widget.decisions': true;
-    'shell.widget.context': true;
     'shell.context.used': true;
     'shell.context.source': true;
     'shell.context.none': true;
@@ -100,7 +99,6 @@ export const en = {
   'shell.widget.preview': 'Preview',
   'shell.widget.artifacts': 'Artifacts',
   'shell.widget.decisions': 'Decisions',
-  'shell.widget.context': 'Context', // ticket 1048: English only until the ticket 1035 pass
   // Ticket 1048 (Context widget): English only until the ticket 1035 pass.
   'shell.context.used': '{pct}% used',
   'shell.context.source': 'From the last response',
@@ -219,7 +217,6 @@ export const ko = {
   "shell.crash.note": "세션은 백그라운드 서비스에서 계속 실행 중입니다. 창을 다시 불러오면 다시 보입니다.",
   'shell.crash.reload': '창 다시 불러오기',
   'shell.crash.copy': '세부 정보 복사',
-  'shell.widget.context': '컨텍스트',
   'shell.context.used': '{pct}% 사용',
   'shell.context.source': '마지막 응답 기준',
   'shell.context.none': '보이는 세션이 없습니다.',
@@ -299,7 +296,6 @@ export const ja = {
   "shell.crash.note": "セッションはバックグラウンドサービスで動き続けています。ウィンドウを再読み込みすると再び表示されます。",
   'shell.crash.reload': 'ウィンドウを再読み込み',
   'shell.crash.copy': '詳細をコピー',
-  'shell.widget.context': 'コンテキスト',
   'shell.context.used': '{pct}% 使用',
   'shell.context.source': '最後の応答から',
   'shell.context.none': '表示中のセッションはありません。',
@@ -379,7 +375,6 @@ export const zhHans = {
   "shell.crash.note": "会话仍在后台服务中运行。重新载入窗口即可再次看到它们。",
   'shell.crash.reload': '重新载入窗口',
   'shell.crash.copy': '复制详细信息',
-  'shell.widget.context': '上下文',
   'shell.context.used': '已用 {pct}%',
   'shell.context.source': '来自上一次回复',
   'shell.context.none': '当前没有显示会话。',
@@ -459,7 +454,6 @@ export const zhHant = {
   "shell.crash.note": "工作階段仍在背景服務中執行。重新載入視窗即可再次看到它們。",
   'shell.crash.reload': '重新載入視窗',
   'shell.crash.copy': '複製詳細資訊',
-  'shell.widget.context': '上下文',
   'shell.context.used': '已使用 {pct}%',
   'shell.context.source': '來自上一次回應',
   'shell.context.none': '畫面中沒有工作階段。',
@@ -539,7 +533,6 @@ export const es = {
   "shell.crash.note": "Tus sesiones siguen ejecutándose en el servicio en segundo plano. Recarga la ventana para volver a verlas.",
   'shell.crash.reload': 'Recargar ventana',
   'shell.crash.copy': 'Copiar detalles',
-  'shell.widget.context': 'Contexto',
   'shell.context.used': '{pct}% usado',
   'shell.context.source': 'De la última respuesta',
   'shell.context.none': 'No hay ninguna sesión a la vista.',
@@ -619,7 +612,6 @@ export const fr = {
   "shell.crash.note": "Vos sessions continuent de tourner dans le service d’arrière-plan. Rechargez la fenêtre pour les revoir.",
   'shell.crash.reload': 'Recharger la fenêtre',
   'shell.crash.copy': 'Copier les détails',
-  'shell.widget.context': 'Contexte',
   'shell.context.used': '{pct} % utilisés',
   'shell.context.source': 'D’après la dernière réponse',
   'shell.context.none': 'Aucune session affichée.',
@@ -699,7 +691,6 @@ export const pt = {
   "shell.crash.note": "Suas sessões continuam em execução no serviço em segundo plano. Recarregue a janela para vê-las de novo.",
   'shell.crash.reload': 'Recarregar janela',
   'shell.crash.copy': 'Copiar detalhes',
-  'shell.widget.context': 'Contexto',
   'shell.context.used': '{pct}% usado',
   'shell.context.source': 'Da última resposta',
   'shell.context.none': 'Nenhuma sessão à vista.',

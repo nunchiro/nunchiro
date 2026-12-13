@@ -5,6 +5,7 @@
 import { useEffect, useState } from 'react';
 import type { CoreClient } from '../api';
 import { plainError } from '../errors';
+import { editorApps } from '../files/open';
 import type { T } from '../i18n';
 import { Reset, Row, Sec, Select } from '../settings/shell/Row';
 import { useScope } from '../settings/shell/scope';
@@ -18,8 +19,8 @@ function EditorRow({ core, t }: { core: CoreClient; t: T }) {
   const [apps, setApps] = useState<string[]>([]);
   useEffect(() => {
     let live = true;
-    targetCore.request({ op: 'editor_apps' }).then(
-      (r) => live && setApps((r as { apps?: string[] }).apps ?? []),
+    editorApps(targetCore).then(
+      (a) => live && setApps(a),
       () => {},
     );
     return () => void (live = false);

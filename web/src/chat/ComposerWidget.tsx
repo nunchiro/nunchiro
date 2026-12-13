@@ -19,6 +19,7 @@ import { ComposerStash } from './ComposerStash';
 import { applyRestoreToBox, clearDockReveal, clearReviewStashFor, getReviewStash, getSavedSelection, saveSelection, takePendingRestore, useDockRevealedFor } from './reviewStash';
 import { getDraft, setDraft } from '../composer-drafts';
 import { ContextRing, useSessionContext } from './ContextRing';
+import { openInspector } from '../inspector/open';
 import { PlusMenu } from '../chrome/PlusMenu';
 import { agentState, status, stuckAgent, type Session } from '../types';
 import { Picker } from '../picker/Picker';
@@ -746,7 +747,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
           {/* Look v18 A-O1: the mode chip, ring and Send wrap as one, so Send never sits alone on a second line. */}
           <span className="tail">
             <PermChip core={core} session={target} connected={connected} t={t} typed={!!target && !!drafts[target.id]} sideChat={!!target && (target.side_chat || sideChats.includes(target.id))} />
-            <ContextRing value={context} t={t} />
+            <ContextRing value={context} t={t} onOpen={() => openInspector('context')} />
             {stopShows ? (
               <button className="send stop" aria-label={t('composer.stop')} title={t('composer.stopTitle')} onClick={() => stopAgent(target)}>
                 <Icon name="square-fill" size={16} />

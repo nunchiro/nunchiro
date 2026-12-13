@@ -476,7 +476,7 @@ export function stripBeside(core: { home: string }) {
  *  now, so the zone named `tree` holds Files. `retired` makes the second zone name the Agents widget of before ticket 1070, for the
  *  test that an old file still loads. */
 export function legacyLayout(core: Core, { strip = 'above' as 'above' | 'top' | 'beside', retired = false } = {}) {
-  const second = retired ? 'agents' : 'context'; // Context: a light widget with the old zone's 80 px minimum height
+  const second = retired ? 'agents' : 'inspector'; // Inspector: a light widget with the old zone's 80 px minimum height
   const term = '\n[[root.children.children]]\nid = "terminal"\nwidgets = ["terminal"]\n';
   const wait = '\n[[root.children.children]]\nid = "waiting"\nwidgets = ["waiting"]\n';
   // needs 107 (ticket 180): a strip right above the composer draws nothing; `top` puts it over the terminal, `beside` in

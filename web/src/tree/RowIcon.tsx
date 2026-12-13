@@ -13,6 +13,7 @@ import { askTitle, whatWhy, type Waiting } from './decisions';
 import { showTeamTab, type TeamAt } from '../lead/team';
 import { sessionName } from '../sessionNames';
 import { clock, dotOfRow, shortAge } from '../stateDot';
+import type { Key } from '../i18n';
 
 export const ICONS = ['hand', 'ask', 'fail', 'work', 'pr', 'merge', 'new', 'gone', 'stale', 'idle', 'limit', 'done', 'rest'] as const;
 export type IconKind = (typeof ICONS)[number];
@@ -352,6 +353,58 @@ export function Bar({ tones, more }: { tones: RowState['tone'][]; more: number }
         <i key={i} className="seg" data-tone={t} />
       ))}
       {more > 0 && <span className="plus">+{more}</span>}
+    </span>
+  );
+}
+
+// Shared row marks and slot (tree-and-permissions spec §1.5, OD-16): the tabular right column `[time] [14px mark]` that the
+// Inspector's Lineage draws now and the sidebar rows take later (UI-TP2). Static: no animation, so a row costs no CPU between
+// reads; only the time text changes. The paths are the spec's exact 16x16 SVGs (M04 from treeview-v05-unified.html); do
+// not re-tune a stroke. The look (bars, colours) is rowmark.css, imported by the surface that draws a row, since the pure
+// specs load this file in Node.
+/** `idle`: a live agent at rest (M04). `old`: history older than 10 minutes, whose slot stays empty but reserved. */
+export type MarkState = 'need' | 'fail' | 'work' | 'done' | 'idle' | 'old';
+const MARK: Record<Exclude<MarkState, 'old'>, { w: number; body: ReactNode }> = {
+  need: { w: 1.5, body: <><path d="M8 2.1 13 4v3.8c0 3.2-2.1 5.3-5 6.2-2.9-.9-5-3-5-6.2V4l5-1.9z" /><path d="M5.7 8.1 7.3 9.7 10.5 6.3" /></> }, // A2 Shield Check
+  fail: { w: 1.5, body: <><circle cx="8" cy="8" r="6" /><path d="M5.7 5.7l4.6 4.6M10.3 5.7l-4.6 4.6" /></> }, // F2 Circle Cross
+  work: { w: 1.45, body: <><path d="M8.8 2.4 13.6 7.2 11 9.8 6.2 5l2.6-2.6z" /><path d="M7.6 6.4 2.8 11.2a1.2 1.2 0 0 0 1.7 1.7L9.3 8.1" /></> }, // W53 Forge Mallet
+  done: { w: 1.7, body: <path d="M3.5 8.5 6.6 11.5 12.8 4.8" /> }, // ✓ Check
+  idle: { w: 1.45, body: <><path d="M9.6 12.2A5.2 5.2 0 0 1 6.2 3.4a5.4 5.4 0 1 0 3.4 8.8Z" /><path d="M9.2 6h2.4l-2.4 2.6h2.4" /><path d="M11.4 2.6h2.1l-2.1 2.3h2.1" strokeWidth={1.25} /></> }, // M04 thin crescent + zz
+};
+
+/** One static 14px mark; `old` draws nothing (the slot keeps its width). Decoration: the slot's label carries the words. */
+export function StatusMark({ state }: { state: MarkState }) {
+  if (state === 'old') return <i className="smark" data-mark="old" aria-hidden="true" />;
+  const m = MARK[state];
+  return (
+    <svg className="smark" data-mark={state} width={14} height={14} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={m.w} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+      {m.body}
+    </svg>
+  );
+}
+
+/** The slot's time: a working row's elapsed `H:MM` (`0:09`, `2:14`); any other row `<1m`, `12m`, `1h 42m`, `3d`. A time
+ *  always carries a unit or a colon, so a bare number in the slot is always a count of asks. */
+export function slotTime(ms: number, state: MarkState): string {
+  const m = Math.floor(Math.max(0, ms) / 60_000);
+  if (state === 'work') return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
+  if (m < 1) return '<1m';
+  if (m < 60) return `${m}m`;
+  if (m < 1440) return m % 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 60)}h`;
+  return `${Math.floor(m / 1440)}d`;
+}
+
+const MARK_WORD: Record<MarkState, Key> = { need: 'rowMark.need', fail: 'rowMark.fail', work: 'rowMark.work', done: 'rowMark.done', idle: 'rowMark.idle', old: 'rowMark.old' };
+
+/** The tabular right column `[time] [mark]`, with one label ("Needs you · 12m"). `asks` of 2 or more shows in place of the
+ *  time (`2 [A2]`); `ms` absent (a time the core never sent) leaves the time empty and the label the state word. */
+export function RowSlot({ state, ms, asks = 0, t = enT }: { state: MarkState; ms?: number; asks?: number; t?: T }) {
+  const time = asks >= 2 && state === 'need' ? String(asks) : ms === undefined ? '' : slotTime(ms, state);
+  const label = asks >= 2 && state === 'need' ? t('rowMark.needAsks', { n: asks }) : t(MARK_WORD[state], { time: time || '—' });
+  return (
+    <span className="rslot" data-mark={state} role="img" aria-label={label} title={label}>
+      <span className="rslot-t">{time}</span>
+      <StatusMark state={state} />
     </span>
   );
 }

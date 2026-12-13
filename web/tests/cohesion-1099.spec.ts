@@ -135,11 +135,11 @@ test('cohesion_gaps: every place has a palette row, the bar icons name their com
   await app.keyboard.press('Meta+KeyK');
   await app.locator('.palette [data-command]').first().waitFor();
   const ids = await app.locator('.palette [data-command]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.command));
-  for (const id of ['usage.page', 'team.page', 'assistants.page', 'keys.sheet', 'decisions.open', 'schedules.open', 'schedules.new', 'context.open', 'history.open', 'notify.session.all', 'notify.session.waiting', 'notify.session.off']) expect(ids, id).toContain(id);
+  for (const id of ['usage.page', 'team.page', 'assistants.page', 'keys.sheet', 'decisions.open', 'schedules.open', 'schedules.new', 'inspector.open', 'history.open', 'notify.session.all', 'notify.session.waiting', 'notify.session.off']) expect(ids, id).toContain(id);
   await app.keyboard.press('Escape');
-  // The Context widget opens from the palette (it was only in the Layout library).
-  await (await palette(app, 'context')).filter({ hasText: 'Open Context' }).first().click();
-  await expect(app.locator('.sbar[data-widget="context"]')).toBeVisible();
+  // The Inspector widget opens from the palette (the Context widget it replaced was only in the Layout library).
+  await (await palette(app, 'inspector')).filter({ hasText: 'Open Inspector' }).first().click();
+  await expect(app.locator('.sbar[data-widget="inspector"]')).toBeVisible();
   // New schedule… opens the widget with its form.
   await (await palette(app, 'new schedule')).first().click();
   await expect(app.locator('.schedv form, .schedv .sched-form').first()).toBeVisible();

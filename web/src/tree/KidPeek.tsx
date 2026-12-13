@@ -21,6 +21,8 @@ export interface Peek {
   /** The parent session, whose transcript the child's launch call sits in. */
   session: string;
   kid: Nest;
+  /** Opened from the Inspector's Lineage: focus goes back to its row there, not to the tree's. */
+  lineage?: boolean;
 }
 
 interface Opened {
@@ -35,9 +37,10 @@ const NOTHING = { session: null, boot: null, matched: new Map() };
 const BOTTOM = 8;
 
 /** Back to the row the panel was opened from (or the `↳ N` that holds it, when the row is folded away). */
-function restoreFocus({ session, kid }: Peek) {
+function restoreFocus({ session, kid, lineage }: Peek) {
   setTimeout(() => {
-    const row = document.querySelector<HTMLElement>(`.row.kid[data-kid="${CSS.escape(kid.id)}"]`);
+    const id = CSS.escape(kid.id);
+    const row = (lineage && document.querySelector<HTMLElement>(`.lrow[data-row="${id}"]`)) || document.querySelector<HTMLElement>(`.row.kid[data-kid="${id}"]`);
     (row ?? document.querySelector<HTMLElement>(`.kidcount[data-kids~="${CSS.escape(session)}"]`))?.focus();
   }, 0);
 }

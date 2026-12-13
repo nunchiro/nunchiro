@@ -14,7 +14,7 @@ import { status, type Session } from '../types';
 import './context-widget.css';
 
 /** "359.9K", "1M", "812": one decimal, as Claude Desktop writes the counts. */
-const count = (n: number) => (n >= 1_000_000 ? `${Math.round(n / 100_000) / 10}M` : n >= 1000 ? `${Math.round(n / 100) / 10}K` : String(n));
+export const count = (n: number) => (n >= 1_000_000 ? `${Math.round(n / 100_000) / 10}M` : n >= 1000 ? `${Math.round(n / 100) / 10}K` : String(n));
 const tone = (pct: number) => (pct >= 90 ? ' bad' : pct >= 80 ? ' warn' : '');
 
 export function ContextWidget({ core, session, t }: { core: CoreClient; session: Session | null; t: T }) {

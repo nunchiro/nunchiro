@@ -495,7 +495,7 @@ export function buildCommands({ resume, ordered, board, ownerList, current, t, o
     { id: 'decisions.open', title: t('coh.cmd.decisions'), run: openCmd('decisions') }, // the Outbox's cards are in Decisions
     { id: 'schedules.open', title: t('coh.cmd.schedules'), run: () => openSchedules() },
     { id: 'schedules.new', title: t('coh.cmd.scheduleNew'), run: () => openSchedules(NEW_SCHEDULE) },
-    { id: 'context.open', title: t('coh.cmd.context'), run: openCmd('context') }, // was only in the Layout library
+    { id: 'inspector.open', title: t('inspector.cmd'), run: openCmd('inspector') }, // was context.open (the Context widget)
     // Ids and titles say "alerts", not "notifications" or "mute": those words find Settings > Notifications first (palette-names.spec).
     ...([['all', 'all'], ['waiting', 'waiting'], ['off', 'muted']] as const).map(([word, level]): Command => ({ id: `notify.session.${word}`, title: t(`coh.cmd.alerts.${word}`), enabled: !!current, why: t('palette.why.noSession'), run: () => current && notify.setLevel(current.id, level) })),
   ];

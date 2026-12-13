@@ -432,6 +432,25 @@ a[href],
   mask: radial-gradient(circle var(--sp-6), transparent 98%, var(--text));
   margin: 0 var(--sp-4);
 }
+/* The composer's ring opens the Inspector's Context section: a bare button around it, 24px as every control. */
+.context-ring-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-4);
+  background: none;
+  cursor: pointer;
+}
+.context-ring-btn:hover {
+  background: var(--hover);
+}
+.context-ring-btn > .context-ring {
+  margin: 0;
+}
 
 /* Target size (WCAG 2.5.8, designer panel 2026-10-31): every control is at least 24px. Controls with a box grow to it;
    text-only controls in bars keep their look and get the room from an invisible hit box, so no bar grows. The tree,

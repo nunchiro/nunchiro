@@ -1,0 +1,320 @@
+/* The Session Inspector (session-inspector-final.html): quiet rows, hairline blocks, tokens only. Row marks and bars come
+   from tree/rowmark.css; the Context section is the Context widget's own view (layout/context-widget.css). */
+.insp {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-8);
+  padding: var(--sp-8) var(--sp-8) var(--sp-12);
+  font-size: var(--fs-2);
+  color: var(--text);
+  overflow-y: auto;
+  min-height: 0;
+}
+.insp-block,
+.insp-sec,
+.insp-loc {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding-bottom: var(--sp-8);
+  border-bottom: 1px solid var(--line);
+}
+.insp-sec:last-child {
+  border-bottom: 0;
+}
+.insp-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+}
+.insp-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.insp-body .ctxw {
+  padding: var(--sp-4);
+}
+.insp-grow {
+  flex: 1;
+  min-width: 0;
+}
+.insp-cut {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.insp-mono {
+  font-family: var(--font-mono);
+  font-size: var(--fs-1);
+}
+.insp-dim,
+.insp-note,
+.insp-tag {
+  color: var(--muted);
+}
+.insp-small,
+.insp-note,
+.insp-tag {
+  font-size: var(--fs-1);
+}
+.insp-note {
+  margin: 0;
+  padding: var(--sp-2) var(--sp-4);
+}
+.insp-stack {
+  display: flex;
+  flex-direction: column;
+}
+/* Every row-shaped control: a full-width native button with the quiet hover of a list row. */
+.insp-line,
+.insp-acc,
+.insp-item,
+.insp-more,
+.lrow {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  width: 100%;
+  min-height: 26px;
+  padding: var(--sp-2) var(--sp-6);
+  border: 0;
+  border-radius: var(--r-6);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.insp-line:hover:not(:disabled),
+.insp-acc:hover,
+.insp-item:hover,
+.insp-more:hover,
+.lrow:hover {
+  background: var(--hover);
+}
+.insp-line:disabled {
+  cursor: default;
+  color: var(--muted);
+}
+.insp-acc .oi,
+.insp-line .oi {
+  flex: none;
+  color: var(--muted);
+}
+.insp-acc[aria-expanded='false'] > .oi:last-child {
+  transform: rotate(-90deg);
+}
+.insp-title {
+  font-weight: 600;
+}
+.insp-count {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-1);
+  font-variant-numeric: tabular-nums;
+}
+.insp-count[data-tone='need'] {
+  color: var(--you-text);
+}
+.insp-count[data-tone='fail'] {
+  color: var(--bad-text);
+}
+.insp-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-height: 26px;
+  padding: 0 var(--sp-2);
+}
+.insp-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-6);
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+.insp-icon:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.insp-split {
+  display: flex;
+  align-items: center;
+}
+.insp-pop {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-8);
+  background: var(--raised);
+  box-shadow: var(--shadow-card);
+}
+.insp-item[aria-pressed='true'] {
+  background: var(--tint-1);
+}
+.insp-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  padding: var(--sp-4);
+}
+.insp-in {
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--sp-4) var(--sp-6);
+  border: 1px solid var(--line);
+  border-radius: var(--r-6);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+}
+.insp-btns {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-4);
+}
+.insp-add,
+.insp-more {
+  color: var(--muted);
+}
+.insp-sub {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-6);
+  padding: var(--sp-4) var(--sp-6) var(--sp-2);
+  color: var(--muted);
+  font-size: var(--fs-1);
+}
+.insp-list,
+.lin-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.insp-sublist {
+  padding-left: var(--sp-12);
+}
+.lrow {
+  padding-left: var(--sp-8);
+}
+.lrow-name {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  flex: 1;
+  min-width: 0;
+}
+.lrow-n {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lrow-role {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.insp-loc-cells {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-6);
+}
+.insp-loc-cells > * + *::before {
+  content: '·';
+  margin-right: var(--sp-6);
+  color: var(--muted);
+}
+.insp-path {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.insp-pr[data-state='checks_pass'] .insp-pr-st,
+.insp-pr[data-state='approved'] .insp-pr-st,
+.insp-add-n {
+  color: var(--ok-text);
+}
+.insp-pr[data-state='checks_fail'] .insp-pr-st,
+.insp-del-n {
+  color: var(--bad-text);
+}
+.insp-add-n,
+.insp-del-n {
+  font-family: var(--font-mono);
+  font-size: var(--fs-1);
+  font-variant-numeric: tabular-nums;
+}
+.insp-tool-mark {
+  flex: none;
+  width: var(--sp-8);
+  height: var(--sp-8);
+  border-radius: var(--r-2);
+}
+.insp-tool-mark[data-tool='skills'] {
+  background: var(--tool-skill);
+}
+.insp-tool-mark[data-tool='plugins'] {
+  background: var(--tool-plugin);
+}
+.insp-tool-mark[data-tool='mcp'] {
+  background: var(--tool-mcp);
+}
+/* A schedule's switch: a native button with role switch, drawn as the Settings switch. The button is --hit high (WCAG
+   2.5.8); the track and knob are drawn inside it. */
+.insp-switch {
+  flex: none;
+  position: relative;
+  width: var(--switch-w);
+  height: var(--hit);
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.insp-switch::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: calc((var(--hit) - var(--switch-h)) / 2);
+  width: var(--switch-w);
+  height: var(--switch-h);
+  border-radius: var(--r-pill);
+  background: var(--tint-2);
+}
+.insp-switch::after {
+  content: '';
+  position: absolute;
+  top: calc((var(--hit) - var(--knob-d)) / 2);
+  left: var(--sp-2);
+  width: var(--knob-d);
+  height: var(--knob-d);
+  border-radius: 50%;
+  background: var(--knob);
+  box-shadow: var(--shadow-knob);
+}
+.insp-switch[aria-checked='true']::before {
+  background: var(--light-run);
+}
+.insp-switch[aria-checked='true']::after {
+  left: auto;
+  right: var(--sp-2);
+}
+.insp-restart {
+  padding: var(--sp-4);
+  font-size: var(--fs-1);
+}

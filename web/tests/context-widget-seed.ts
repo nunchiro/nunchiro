@@ -1,4 +1,4 @@
-// The Context widget's counts on the socket and the way to add it (context-widget.spec.ts, and the themes sweep).
+// The Context section's counts on the socket and the way to add it (context-widget.spec.ts, and the themes sweep).
 import type { Page } from '@playwright/test';
 import { expect } from './fixtures/chat/harness';
 import type { Session } from '../src/types';
@@ -37,22 +37,25 @@ export async function fake(page: Page, counts: Counts, after?: unknown) {
   return { refreshes, state: (id: string, patch: Partial<Session> | ((s: Session) => Partial<Session>)) => { overrides.set(id, patch); pushes.forEach((p) => p()); } };
 }
 
-/** Adds the Context widget from the widget list (Enter on its card puts its icon in the left bar), moves the icon to the
- *  right bar (Alt+Right, as a user does in Layout), then opens it there. */
+/** Adds the Inspector from the widget list (Enter on its card puts its icon in the left bar), moves the icon to the right
+ *  bar (Alt+Right, as a user does in Layout), opens it there and unfolds its Context section: the Context widget's view
+ *  lives on as that section. */
 export async function addWidget(page: Page) {
   await page.locator('nav[data-bar="right"] .lay').click();
-  const card = page.locator('.lcard[data-card="context"]');
-  await expect(card).toHaveAttribute('aria-label', /^Context widget/);
+  const card = page.locator('.lcard[data-card="inspector"]');
+  await expect(card).toHaveAttribute('aria-label', /^Inspector widget/);
   await card.focus();
   await page.keyboard.press('Enter');
-  await page.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Context', exact: true }).focus();
+  await page.getByRole('navigation', { name: 'Left bar' }).getByRole('button', { name: 'Inspector', exact: true }).focus();
   await page.keyboard.press('Alt+ArrowRight');
   await page.getByRole('toolbar', { name: 'Layout edit' }).getByRole('button', { name: 'Done' }).click();
-  const w = page.locator('.sbar[data-widget="context"] .ctxw');
+  const sec = page.locator('.sbar[data-widget="inspector"] [data-sec="context"]');
   // The first click on an icon just moved in Layout is not taken (the bar's own behaviour, outside this ticket): click until it opens.
   await expect(async () => {
-    if (!(await w.count())) await page.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: 'Context', exact: true }).click();
-    await expect(w).toBeVisible({ timeout: 500 });
+    if (!(await sec.count())) await page.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: 'Inspector', exact: true }).click();
+    await expect(sec).toBeVisible({ timeout: 500 });
   }).toPass();
-  return w;
+  const head = sec.locator('.insp-acc').first();
+  if ((await head.getAttribute('aria-expanded')) !== 'true') await head.click();
+  return sec.locator('.ctxw');
 }

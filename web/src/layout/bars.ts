@@ -1,7 +1,7 @@
 // Icon bars (LAYOUT D5b, A01-A14): each icon is a widget on the left or right bar; a click opens it in that side's
 // sidebar, one at a time. The arrangement is window settings (settings.ts), not layout.toml, which keeps main zones only.
 // Pure: the pure specs load this file in Node. Drops go through `TARGETS`, the one drop-target list lane B extends.
-import { isUserKind, kindName, kindOf, RETIRED, type Dir, type Item } from './model';
+import { isUserKind, kindName, kindOf, migrateItem, RETIRED, type Dir, type Item } from './model';
 import { ENTRIES } from './registry';
 import type { Key } from '../i18n';
 
@@ -262,7 +262,7 @@ const known = (w: unknown): w is string => typeof w === 'string' && (ENTRIES.som
  *  kept as stored: the tree may be in a zone of layout.toml, which only the window sees (App.tsx puts it back on the
  *  Left bar when it is in neither). A preset keeps its bars as saved, so its dirty mark stays right. */
 export function cleanBars(v: unknown): Bars | null {
-  const r = v as Record<string, unknown> | null;
+  const r = renamed(v as Record<string, unknown> | null);
   if (!r || typeof r !== 'object') return null;
   const a = r.active as Record<string, unknown> | null;
   const ok = (l: unknown) => Array.isArray(l) && l.length <= SLOTS && l.every((x) => x === null || known(x) || x === RETIRED);
@@ -287,6 +287,21 @@ export function cleanBars(v: unknown): Bars | null {
   const widths = { ...(Object.keys(sides).length ? { sidebarW: sides } : {}), ...(Object.keys(each).length ? { widgetW: each } : {}), ...(inRange(r.barW, BAR_W + 1, BAR_MAX) ? { barW: Math.round(r.barW) } : {}) };
   return place({ left, right, active: { left: open(a.left), right: open(a.right) }, ...cleanNest(r.nest, r.open), placed, ...widths, ...(r.barsHidden === true ? { barsHidden: true } : {}), ...(r.barsAuto === true ? { barsAuto: true } : {}) });
 }
+/** A stored arrangement with each renamed kind under its new name (model.ts LEGACY_KINDS: the Context widget is the
+ *  Inspector now): its slot, its open sidebar, its nests and its width stay. Anything else is left for the checks. */
+function renamed(r: Record<string, unknown> | null): Record<string, unknown> | null {
+  if (!r || typeof r !== 'object') return r;
+  const item = (x: unknown) => (typeof x === 'string' ? migrateItem(x) : x);
+  const list = (l: unknown) => (Array.isArray(l) ? l.map(item) : l);
+  const obj = (o: unknown): o is Record<string, unknown> => !!o && typeof o === 'object' && !Array.isArray(o);
+  const keys = (o: unknown, key: (k: string) => string) => (obj(o) ? Object.fromEntries(Object.entries(o).map(([k, x]) => [key(k), x])) : o);
+  const out: Record<string, unknown> = { ...r, left: list(r.left), right: list(r.right) };
+  if (obj(r.active)) out.active = { left: item(r.active.left), right: item(r.active.right) };
+  if (obj(r.nest)) out.nest = Object.fromEntries(Object.entries(r.nest).map(([p, l]) => [p, list(l)]));
+  if (r.open !== undefined) out.open = keys(r.open, (k) => (k.includes('::') ? `${k.slice(0, k.lastIndexOf('::'))}::${migrateItem(k.slice(k.lastIndexOf('::') + 2))}` : k));
+  if (r.widgetW !== undefined) out.widgetW = keys(r.widgetW, migrateItem);
+  return out;
+}
 /** The nest and open maps of a stored arrangement. Old stores have none; garbage in either gives `{}` and the bars stay. */
 // (`refuses` is used here only as a yes or no: the identity `t` keeps its answer a non-empty string.)
 function cleanNest(stored: unknown, storedOpen: unknown): Pick<Bars, 'nest' | 'open'> {
@@ -304,7 +319,7 @@ function cleanNest(stored: unknown, storedOpen: unknown): Pick<Bars, 'nest' | 'o
 
 /** Short English names for the library's search; the mockup's Korean names match too (A17). */
 export const KOREAN: Record<string, string> = {
-  tree: '트리', settings: '설정', layout: '배치', needs_you: '확인 필요', terminal: '터미널', composer: '입력창', diff: '변경', files: '파일', board: '보드', search: '검색', preview: '미리보기', artifacts: '산출물', decisions: '결정',
+  tree: '트리', settings: '설정', layout: '배치', needs_you: '확인 필요', terminal: '터미널', composer: '입력창', diff: '변경', files: '파일', board: '보드', search: '검색', preview: '미리보기', artifacts: '산출물', decisions: '결정', inspector: '인스펙터',
 };
 
 /** The widget's name in the UI language (A12); English, the registry's title, where none is set (the pure specs). */

@@ -55,7 +55,7 @@ export const isLeaf = (n: Node): n is Leaf => 'widgets' in n;
 /** Ticket 1070: the Agents widget is gone; a stored arrangement or layout that still names it drops it on load. */
 export const RETIRED: string = 'agents';
 /** Renamed widget kinds migrated cleanly on load while preserving user layouts. */
-export const LEGACY_KINDS: Record<string, Kind> = { waiting: 'needs_you' };
+export const LEGACY_KINDS: Record<string, Kind> = { waiting: 'needs_you', context: 'inspector' };
 export const migrateItem = (w: Item): Item => {
   const k = w.split('@')[0];
   const next = Object.hasOwn(LEGACY_KINDS, k) ? LEGACY_KINDS[k] : undefined;

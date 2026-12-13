@@ -12,6 +12,9 @@ import type { Session } from '../types';
 
 const REFRESH_MS = 30_000;
 
+/** One `diff_list` read of the session's changes (an SSH session's over Remote, as Diff reads it). */
+export const readDiffList = (core: CoreClient, id: string, machine?: string) => core.request(diffRequest(machine, { op: 'diff_list', session: id })) as Promise<DiffList>;
+
 /** The session's own change counts, from `diff_list`; `null` when nothing changed since it started. */
 /** Ticket 374: `machine` (an SSH session's) reads the counts over Remote, as Diff does, so the two agree. */
 export function useDiffStat(core: CoreClient, id: string | undefined, machine?: string): { add: number; del: number } | null {
@@ -21,9 +24,8 @@ export function useDiffStat(core: CoreClient, id: string | undefined, machine?: 
     let live = true;
     setStat(null);
     const read = () => {
-      core.request(diffRequest(machine, { op: 'diff_list', session: id })).then(
-        (r) => {
-          const files = (r as DiffList).files;
+      readDiffList(core, id, machine).then(
+        ({ files }) => {
           if (live) setStat(files.length ? { add: files.reduce((n, f) => n + (f.additions ?? 0), 0), del: files.reduce((n, f) => n + (f.deletions ?? 0), 0) } : null);
         },
         () => {},
@@ -41,6 +43,12 @@ export function useDiffStat(core: CoreClient, id: string | undefined, machine?: 
 
 /** The session's PR chip, in its header beside +N −M. */
 export function SessionFacts({ core, boot, session, t }: { t: T; core: CoreClient; boot: Boot; session: Session }) {
+  const chip = useSessionPrChip(core, boot, session);
+  return chip && <PrChip chip={chip} now={Date.now()} from={{ id: session.id, shell: session.kind === 'shell' }} t={t} />;
+}
+
+/** The session's PR as its chip reads it (the header chip and the Inspector's PR row): the transcript's, else its branch's. */
+export function useSessionPrChip(core: CoreClient, boot: Boot, session: Session): PrChipData | null {
   const id = session.id;
   const [chip, setChip] = useState<PrChipData | null>(null);
   // The PR chip is read when the session changes, then once a minute (the chat's own chip keeps the 2 s debounce).
@@ -66,5 +74,5 @@ export function SessionFacts({ core, boot, session, t }: { t: T; core: CoreClien
       clearInterval(t);
     };
   }, [boot, core, id, agent, cwd, machine]);
-  return chip && <PrChip chip={chip} now={Date.now()} from={{ id, shell: !agent }} t={t} />;
+  return chip;
 }

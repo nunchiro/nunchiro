@@ -1,6 +1,6 @@
 // Settings > Machines, the top of the page: the calm 1-Mac card, the fleet default row, and the
 // `Map | List` view of 2 or more machines. A click on a machine opens its detail panel below (MachineDetail.tsx).
-import { useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type { LinkView } from '../../api';
 import { accessLabel, writableLinks, type FleetMachine } from '../../machines/fleet';
 import { dotOf, StateDot } from '../../machines/MachinePill';
@@ -71,59 +71,305 @@ export function FleetRow({ t, value, busy, onChange }: { t: T; value: 'this' | '
   );
 }
 
-function Node({ t, m, open, onOpen }: { t: T; m: FleetMachine; open: boolean; onOpen: () => void }) {
+const ZOOM_MIN = 0.5;
+const ZOOM_MAX = 1.75;
+const ZOOM_STEP = 0.25;
+const PAN_LIMIT = 400;
+const clampZoom = (z: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(z * 100) / 100));
+const clampPan = (v: number) => Math.min(PAN_LIMIT, Math.max(-PAN_LIMIT, Math.round(v)));
+
+export function matchesMachine(m: FleetMachine, query: string): boolean {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return true;
+  const hay = `${m.name} ${m.alias ?? ''} ${m.policy?.role_note ?? ''} ${(m.policy?.labels ?? []).join(' ')}`.toLowerCase();
+  return hay.includes(needle);
+}
+
+const linksOutCount = (m: FleetMachine, links: LinkView[], peerCount: number) =>
+  m.local ? links.filter((l) => l.editable !== false).length || peerCount : links.filter((l) => l.from === m.alias).length;
+
+const linksOutText = (t: T, n: number) =>
+  n === 0 ? t('machineUi.linksOut.none') : n === 1 ? t('machineUi.linksOut.one') : t('machineUi.linksOut.many', { n });
+
+const transportCue = (m: FleetMachine, link?: LinkView, host?: string | null) => {
+  if (link?.transport?.toLowerCase() === 'tailscale' || host?.toLowerCase().endsWith('.ts.net')) return 'Tailscale';
+  if (host && host !== m.alias) return host;
+  if (link?.transport) return link.transport.toLowerCase() === 'ssh' ? 'SSH' : link.transport;
+  return 'SSH';
+};
+
+type EdgeGeom = { w: number; h: number; sx: number; sy: number; ex: number; ey: number; c1x: number; c2x: number };
+const makeGeom = (w: number, h: number, sx: number, sy: number, ex: number, ey: number): EdgeGeom => {
+  const dx = ex - sx;
+  return { w, h, sx, sy, ex, ey, c1x: Math.round((sx + dx * 0.32) * 10) / 10, c2x: Math.round((sx + dx * 0.38) * 10) / 10 };
+};
+
+function relBox(el: HTMLElement, root: HTMLElement) {
+  let x = 0;
+  let y = 0;
+  let cur: HTMLElement | null = el;
+  while (cur && cur !== root) {
+    x += cur.offsetLeft;
+    y += cur.offsetTop;
+    cur = cur.offsetParent as HTMLElement | null;
+  }
+  return { x, y, w: el.offsetWidth, h: el.offsetHeight };
+}
+
+function Node({ t, m, open, linksOut, match, onOpen, onQuickLink }: {
+  t: T;
+  m: FleetMachine;
+  open: boolean;
+  linksOut: number;
+  match?: 'true' | 'false' | 'origin';
+  onOpen: () => void;
+  onQuickLink: () => void;
+}) {
   const pct = battery(m);
   return (
-    <button type="button" className={`mach-node${open ? ' on' : ''}${m.online ? '' : ' off'}`} data-machine-node={m.id} aria-pressed={open} aria-label={t('machineUi.open', { name: m.name })} onClick={(e) => (e.currentTarget.focus(), onOpen())}>
-      <span className="mach-node-top">
-        <StrokeIcon name="server" />
-        <span className="mach-node-name">{m.name}</span>
-        <ExceptionChip t={t} m={m} />
-      </span>
-      <span className={`mach-node-sub${m.local ? '' : ' mono'}`}>{m.local ? t('machinesAccess.thisMac') : m.alias}</span>
-      <span className="mach-node-meter">
-        {!m.readOnly && <Meter m={m} />}
-        <span className="mach-num">{m.online ? countText(t, m) : '—'}</span>
-        {!m.readOnly && m.policy?.placement && m.policy.placement !== 'normal' && <span className="mach-quiet">{t(`machines.placement.${m.policy.placement}`)}</span>}
-        {pct != null && <span className="mach-quiet">{t('machineUi.battery', { pct })}</span>}
-      </span>
-    </button>
+    <div className={`mach-node-wrap${match === 'true' ? ' match' : ''}`}>
+      <button
+        type="button"
+        className={`mach-node${open ? ' on' : ''}${m.online ? '' : ' off'}`}
+        data-machine-node={m.id}
+        data-match={match}
+        aria-pressed={open}
+        aria-label={t('machineUi.open', { name: m.name })}
+        onClick={(e) => (e.currentTarget.focus(), onOpen())}
+      >
+        <span className="mach-node-top">
+          <StrokeIcon name="server" />
+          <span className="mach-node-name">{m.name}</span>
+          <StateDot state={dotOf(m)} />
+          <ExceptionChip t={t} m={m} />
+        </span>
+        <span className={`mach-node-sub${m.local ? '' : ' mono'}`}>{m.local ? t('machinesAccess.thisMac') : m.alias}</span>
+        <span className="mach-node-meter">
+          {!m.readOnly && <Meter m={m} />}
+          <span className="mach-num">{m.online ? countText(t, m) : '—'}</span>
+          {!m.readOnly && m.policy?.placement && m.policy.placement !== 'normal' && <span className="mach-quiet">{t(`machines.placement.${m.policy.placement}`)}</span>}
+          {pct != null && <span className="mach-quiet">{t('machineUi.battery', { pct })}</span>}
+        </span>
+        <span className="mach-node-links">{linksOutText(t, linksOut)}</span>
+      </button>
+      <button
+        type="button"
+        className="mach-node-add"
+        data-quick-link={m.id}
+        aria-label={t('machineUi.quickLink', { name: m.name })}
+        title={t('machineUi.quickLink', { name: m.name })}
+        onClick={onQuickLink}
+      >
+        +
+      </button>
+    </div>
   );
 }
 
-/** The arrow from This Mac to a machine: liveness by line style, the access word always as text, a hollow head and an eye
- *  for `Read only`, an amber outline for `Full access`, and `Updating access` while a change is in flight. */
-function Edge({ t, m, link, onEdit }: { t: T; m: FleetMachine; link?: LinkView; onEdit: () => void }) {
+/** Curved SVG bezier link from This Mac to a peer: liveness by stroke style, transport cue + clickable access chip,
+ *  hollow arrowhead and eye glyph for `Read only`, amber outline for `Full access`, and `Updating access` while in flight. */
+function Edge({ t, m, link, host, geom, onEdit, setRef }: {
+  t: T;
+  m: FleetMachine;
+  link?: LinkView;
+  host?: string | null;
+  geom: EdgeGeom;
+  onEdit: () => void;
+  setRef: (el: HTMLSpanElement | null) => void;
+}) {
   const access = link?.access ?? m.access;
   const live = !m.online ? 'offline' : m.active > 0 ? 'inuse' : 'standby';
   const word = m.updating ? t('machineUi.updatingAccess') : accessLabel(t, access);
+  const cue = transportCue(m, link, host);
+  const pathD = `M ${geom.sx} ${geom.sy} C ${geom.c1x} ${geom.sy}, ${geom.c2x} ${geom.ey}, ${geom.ex} ${geom.ey}`;
+  const arrowD = `M ${geom.ex - 1} ${geom.ey - 4.5} L ${geom.ex + 7} ${geom.ey} L ${geom.ex - 1} ${geom.ey + 4.5} Z`;
   return (
-    <span className={`mach-edge ${live}${access === 'read-only' ? ' read' : ''}${access === 'full-access' ? ' full' : ''}${m.updating ? ' upd' : ''}`} data-edge={m.id}>
-      <span className="mach-edge-line" aria-hidden="true" />
-      <button type="button" className="mach-achip" aria-label={t('machineUi.edgeLabel', { from: t('machinesAccess.thisMac'), to: m.name, access: word })} onClick={onEdit}>
-        {access === 'read-only' && !m.updating && <StrokeIcon name="eye" size={12} />}
-        {word}
-      </button>
-      <span className="mach-edge-head" aria-hidden="true" />
+    <span ref={setRef} className={`mach-edge ${live}${access === 'read-only' ? ' read' : ''}${access === 'full-access' ? ' full' : ''}${m.updating ? ' upd' : ''}`} data-edge={m.id}>
+      <svg className="mach-edge-svg" width={geom.w} height={geom.h} viewBox={`0 0 ${geom.w} ${geom.h}`} aria-hidden="true" focusable="false">
+        <path className="mach-edge-path" d={pathD} />
+        <path className="mach-edge-arrow" d={arrowD} />
+      </svg>
+      <span className="mach-edge-mid">
+        <span className="mach-edge-transport">{cue}</span>
+        <button type="button" className="mach-achip" aria-label={t('machineUi.edgeLabel', { from: t('machinesAccess.thisMac'), to: m.name, access: word })} onClick={onEdit}>
+          {access === 'read-only' && !m.updating && <StrokeIcon name="eye" size={12} />}
+          {word}
+        </button>
+      </span>
     </span>
   );
 }
 
-/** 2-8 machines by default: a fixed computed layout, never saved. This Mac on the left, the others in columns of up to 4. */
-export function MachineMap({ t, list, links, open, onOpen, onEdit }: { t: T; list: FleetMachine[]; links: LinkView[]; open: string | null; onOpen: (id: string) => void; onEdit: (m: FleetMachine) => void }) {
+/** 2-8 machines by default: interactive dot-grid canvas with zoom/pan, status legend, and curved SVG links. */
+export function MachineMap({ t, list, links, hosts = {}, query = '', open, onOpen, onEdit, onQuickLink }: {
+  t: T;
+  list: FleetMachine[];
+  links: LinkView[];
+  hosts?: Record<string, string | null | undefined>;
+  query?: string;
+  open: string | null;
+  onOpen: (id: string) => void;
+  onEdit: (m: FleetMachine) => void;
+  onQuickLink: (m: FleetMachine) => void;
+}) {
   const home = list.find((m) => m.local)!;
   const peers = list.filter((m) => !m.local);
   const rows = Math.min(4, peers.length);
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [dragging, setDragging] = useState(false);
+  const [geoms, setGeoms] = useState<Record<string, EdgeGeom>>({});
+  const mapRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const homeRef = useRef<HTMLDivElement>(null);
+  const edgeRefs = useRef<Record<string, HTMLSpanElement | null>>({});
+  const dragRef = useRef<{ id: number; x: number; y: number; px: number; py: number } | null>(null);
+
+  const measure = () => {
+    const stage = stageRef.current;
+    const homeEl = homeRef.current;
+    if (!stage || !homeEl) return;
+    const hb = relBox(homeEl, stage);
+    const homeRight = hb.x + hb.w;
+    const homeMidY = hb.y + hb.h / 2;
+    const next: Record<string, EdgeGeom> = {};
+    peers.forEach((m, i) => {
+      const el = edgeRefs.current[m.id];
+      if (!el) return;
+      const eb = relBox(el, stage);
+      const col = Math.floor(i / rows);
+      const w = Math.max(120, eb.w);
+      const h = Math.max(64, eb.h);
+      const ex = w - 8;
+      const ey = h / 2;
+      const sx = col === 0 ? homeRight - eb.x : 0;
+      const sy = col === 0 ? homeMidY - eb.y : ey;
+      next[m.id] = makeGeom(w, h, sx, sy, ex, ey);
+    });
+    setGeoms(next);
+  };
+
+  const peerKey = peers.map((p) => `${p.id}:${p.online ? 1 : 0}:${p.policy?.role_note ?? ''}`).join('|');
+  useLayoutEffect(() => {
+    measure();
+    const stage = stageRef.current;
+    if (!stage || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => measure());
+    ro.observe(stage);
+    return () => ro.disconnect();
+  }, [peerKey, rows]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const el = mapRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const step = e.deltaY < 0 ? 0.1 : -0.1;
+      setZoom((z) => clampZoom(z + step));
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    if ((e.target as HTMLElement).closest('button, a, input, select, .mach-zoom, .mach-legend')) return;
+    dragRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY, px: pan.x, py: pan.y };
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDragging(true);
+  };
+  const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current;
+    if (!d || d.id !== e.pointerId) return;
+    setPan({ x: clampPan(d.px + e.clientX - d.x), y: clampPan(d.py + e.clientY - d.y) });
+  };
+  const endDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current || dragRef.current.id !== e.pointerId) return;
+    dragRef.current = null;
+    setDragging(false);
+  };
+
+  const fit = () => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  };
+
+  const searching = query.trim().length > 0;
+  const homeMatch = searching ? (matchesMachine(home, query) ? 'true' : 'origin') : undefined;
+  const anyMatch = !searching || matchesMachine(home, query) || peers.some((p) => matchesMachine(p, query));
+
   return (
-    <div className={`mach-map${peers.length > 8 ? ' compact' : ''}`}>
-      <div className="mach-map-home"><Node t={t} m={home} open={open === home.id} onOpen={() => onOpen(home.id)} /></div>
-      <div className="mach-map-peers" style={{ gridTemplateRows: `repeat(${rows}, auto)` }}>
-        {peers.map((m) => (
-          <div className="mach-lane" key={m.id}>
-            <Edge t={t} m={m} link={links.find((l) => l.to === m.alias && l.editable !== false)} onEdit={() => onEdit(m)} />
-            <Node t={t} m={m} open={open === m.id} onOpen={() => onOpen(m.id)} />
-          </div>
-        ))}
+    <div
+      ref={mapRef}
+      className={`mach-map${peers.length > 8 ? ' compact' : ''}${dragging ? ' dragging' : ''}`}
+      data-zoom={String(Math.round(zoom * 100))}
+      style={{ backgroundPosition: `${pan.x}px ${pan.y}px` }}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+    >
+      <div ref={stageRef} className="mach-stage" style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}>
+        <div ref={homeRef} className="mach-map-home">
+          <Node t={t} m={home} open={open === home.id} linksOut={linksOutCount(home, links, peers.length)} match={homeMatch} onOpen={() => onOpen(home.id)} onQuickLink={() => onQuickLink(home)} />
+        </div>
+        <div className="mach-map-peers" style={{ gridTemplateRows: `repeat(${rows}, auto)` }}>
+          {peers.map((m, i) => {
+            const matched = !searching || matchesMachine(m, query);
+            const fallbackY = 54 + ((rows - 1) / 2 - (i % rows)) * 116;
+            const geom = geoms[m.id] ?? makeGeom(156, 108, 0, Math.floor(i / rows) === 0 ? fallbackY : 54, 148, 54);
+            return (
+              <div className={`mach-lane${searching && !matched ? ' dimmed' : ''}`} key={m.id}>
+                <Edge
+                  t={t}
+                  m={m}
+                  link={links.find((l) => l.to === m.alias && l.editable !== false)}
+                  host={m.alias ? hosts[m.alias] : undefined}
+                  geom={geom}
+                  onEdit={() => onEdit(m)}
+                  setRef={(el) => { edgeRefs.current[m.id] = el; }}
+                />
+                <Node
+                  t={t}
+                  m={m}
+                  open={open === m.id}
+                  linksOut={linksOutCount(m, links, peers.length)}
+                  match={searching ? (matched ? 'true' : 'false') : undefined}
+                  onOpen={() => onOpen(m.id)}
+                  onQuickLink={() => onQuickLink(m)}
+                />
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      {!anyMatch && <p className="mach-map-empty" role="status">{t('machineUi.noMatch')}</p>}
+      <div className="mach-legend" role="list" aria-label={t('machineUi.legend')}>
+        <span className="mach-leg-item" role="listitem">
+          <svg className="mach-leg-sw mach-leg-sw-inuse" width="18" height="8" viewBox="0 0 18 8" aria-hidden="true" focusable="false"><path d="M1 4h16" /></svg>
+          {t('machineUi.state.inUse')}
+        </span>
+        <span className="mach-leg-item" role="listitem">
+          <svg className="mach-leg-sw mach-leg-sw-standby" width="18" height="8" viewBox="0 0 18 8" aria-hidden="true" focusable="false"><path d="M1 4h16" /></svg>
+          {t('machineUi.state.standby')}
+        </span>
+        <span className="mach-leg-item" role="listitem">
+          <svg className="mach-leg-sw mach-leg-sw-offline" width="18" height="8" viewBox="0 0 18 8" aria-hidden="true" focusable="false"><path d="M1 4h16" /></svg>
+          {t('machineUi.state.offline')}
+        </span>
+        <span className="mach-leg-item" role="listitem">
+          <svg className="mach-leg-sw mach-leg-sw-link" width="20" height="10" viewBox="0 0 20 10" aria-hidden="true" focusable="false">
+            <path d="M1 5h12" />
+            <path className="mach-leg-arrow" d="M11 2l6 3-6 3z" />
+          </svg>
+          {t('machineUi.legend.link')}
+        </span>
+      </div>
+      <div className="mach-zoom" role="group" aria-label={t('machineUi.mapZoom')}>
+        <button type="button" aria-label={t('machineUi.zoomOut')} disabled={zoom <= ZOOM_MIN} onClick={() => setZoom((z) => clampZoom(z - ZOOM_STEP))}>−</button>
+        <button type="button" aria-label={t('machineUi.zoomIn')} disabled={zoom >= ZOOM_MAX} onClick={() => setZoom((z) => clampZoom(z + ZOOM_STEP))}>+</button>
+        <button type="button" aria-label={t('machineUi.zoomFit')} title={t('machineUi.zoomFitHint')} onClick={fit}>{t('machineUi.zoomFit')}</button>
       </div>
     </div>
   );
@@ -133,12 +379,11 @@ const FILTERS = ['all', 'ready', 'attention', 'offline', 'read'] as const;
 type Filter = (typeof FILTERS)[number];
 /** 9 or more machines by default: one row per machine with the inline `Use for new work` select, the filter and the
  *  fleet footer (a `Read only` machine is never counted as room for work). */
-export function MachineList({ t, list, big, open, onOpen, onPlace }: { t: T; list: FleetMachine[]; big: boolean; open: string | null; onOpen: (id: string) => void; onPlace: (m: FleetMachine, p: Placement) => void }) {
+export function MachineList({ t, list, big, query = '', open, onOpen, onPlace }: { t: T; list: FleetMachine[]; big: boolean; query?: string; open: string | null; onOpen: (id: string) => void; onPlace: (m: FleetMachine, p: Placement) => void }) {
   const [filter, setFilter] = useState<Filter>('all');
-  const [q, setQ] = useState('');
   const matches = (m: FleetMachine, f: Filter) => (f === 'all' ? true : f === 'read' ? m.readOnly : statusOf(m) === f);
   const rank = (m: FleetMachine) => (statusOf(m) === 'attention' ? 0 : m.local ? 1 : 2);
-  const rows = list.filter((m) => matches(m, filter) && (!q || `${m.name} ${m.alias ?? ''} ${(m.policy?.labels ?? []).join(' ')}`.toLowerCase().includes(q.toLowerCase()))).sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+  const rows = list.filter((m) => matches(m, filter) && matchesMachine(m, query)).sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
   const writable = list.filter((m) => !m.readOnly);
   const workers = writable.reduce((s, m) => s + (m.online ? m.active : 0), 0);
   const ro = list.length - writable.length;
@@ -149,7 +394,6 @@ export function MachineList({ t, list, big, open, onOpen, onPlace }: { t: T; lis
           <div className="mach-fchips" role="group" aria-label={t('machineUi.filter')}>
             {FILTERS.map((f) => <button key={f} type="button" className="mach-fchip" aria-pressed={filter === f} onClick={() => setFilter(f)}>{t(`machineUi.filter.${f}`)} <b>{list.filter((m) => matches(m, f)).length}</b></button>)}
           </div>
-          <input className="sinp" type="search" aria-label={t('machineUi.search')} placeholder={t('machineUi.search')} value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
       )}
       <div className="mach-list" role="table" aria-label={t('page.machines')}>

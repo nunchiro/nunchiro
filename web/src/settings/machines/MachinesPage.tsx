@@ -33,6 +33,7 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
   // The one open machine: its detail panel shows inline below the machines (owner lock 2026-12-12), never as a drawer.
   const [open, setOpen] = useState<string | null>(null);
   const [view, setView] = useState<'map' | 'list' | null>(null);
+  const [query, setQuery] = useState('');
   const [linking, setLinking] = useState<{ edit?: { machine: FleetMachine; link?: LinkView } } | null>(null);
   const [allowFull, setAllowFull] = useState(true);
   // A pairing whose access and folders the core refused: the machine is paired at the defaults; Retry sends the same request.
@@ -182,13 +183,33 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
       {anyWritable(list) && <FleetRow t={t} value={fleet.runsOn} busy={busy} onChange={(v) => void policy('set', { target: { kind: 'this_mac' }, fleet_runs_on: v })} />}
       <div className="mach-sh">
         <h3>{t('page.machines')}</h3>
-        <div className="mach-view" role="group" aria-label={t('machineUi.view')}>
-          {(['map', 'list'] as const).map((v) => <button key={v} type="button" aria-pressed={shownView === v} onClick={() => setView(v)}>{t(v === 'map' ? 'machineUi.map' : 'machineUi.list')}</button>)}
+        <div className="mach-sh-tools">
+          <input
+            className="sinp mach-find"
+            type="search"
+            aria-label={t('machineUi.findMachine')}
+            placeholder={t('machineUi.findMachine')}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <div className="mach-view" role="group" aria-label={t('machineUi.view')}>
+            {(['map', 'list'] as const).map((v) => <button key={v} type="button" aria-pressed={shownView === v} onClick={() => setView(v)}>{t(v === 'map' ? 'machineUi.map' : 'machineUi.list')}</button>)}
+          </div>
         </div>
       </div>
       {shownView === 'map'
-        ? <MachineMap t={t} list={list} links={links} open={open} onOpen={toggleOpen} onEdit={(m) => setLinking({ edit: { machine: m, link: links.find((l) => l.to === m.alias) } })} />
-        : <MachineList t={t} list={list} big={big} open={open} onOpen={toggleOpen} onPlace={(m, p: Placement) => void detailActs.set(m, { placement: p })} />}
+        ? <MachineMap
+            t={t}
+            list={list}
+            links={links}
+            hosts={Object.fromEntries((rows ?? []).map((r) => [r.machine, r.host]))}
+            query={query}
+            open={open}
+            onOpen={toggleOpen}
+            onEdit={(m) => setLinking({ edit: { machine: m, link: links.find((l) => l.to === m.alias) } })}
+            onQuickLink={(m) => (m.local ? linkNew() : setLinking({ edit: { machine: m, link: links.find((l) => l.to === m.alias) } }))}
+          />
+        : <MachineList t={t} list={list} big={big} query={query} open={open} onOpen={toggleOpen} onPlace={(m, p: Placement) => void detailActs.set(m, { placement: p })} />}
     </>}
     {/* A pair whose access or folders were not saved opens Connection, where its Retry is: it must not go unseen. */}
     {opened && <MachineDetail key={opened.id} t={t} m={opened} list={list} links={links} busy={busy} acts={detailActs} projects={projects} row={row} rowActs={acts} connectionOpen={!!(opened.alias && setFailed[opened.alias])}

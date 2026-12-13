@@ -34,7 +34,9 @@
 .mach-solo-line, .mach-solo-state { font-size: var(--fs-12); color: var(--muted); }
 
 .mach-fleet { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); margin: 0 0 var(--sp-12); }
-.mach-sh { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-8); margin: var(--sp-8) 0; }
+.mach-sh { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-8); margin: var(--sp-8) 0; }
+.mach-sh-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); }
+.mach-find { min-width: 180px; }
 /* `Map | List` and the choice rows (.mach-seg): the Settings segmented control (.sseg): a tint track, the chosen part raised. */
 .mach-view, .mach-seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; border-radius: var(--seg-r); background: var(--tint-2); }
 .mach-view button, .mach-seg button { display: inline-flex; align-items: center; gap: var(--sp-4); border: 0; padding: var(--sp-2) var(--sp-8); border-radius: var(--r-6); background: none; color: var(--muted); font: inherit; font-size: var(--fs-12); font-weight: 500; cursor: pointer; }
@@ -43,12 +45,39 @@
   box-shadow: var(--shadow-card);
 }
 
-/* Map: This Mac on the left, the others in columns of up to 4; arrows are text chips on a line. */
-.mach-map { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: var(--sp-16); padding: var(--sp-16); border: 1px solid var(--line); border-radius: var(--r-10); background: var(--page); overflow-x: auto; }
+/* Interactive Map: dot-grid canvas, zoom/pan stage, bottom-left legend, bottom-right zoom controls, curved SVG links. */
+.mach-map {
+  position: relative;
+  overflow: hidden;
+  padding: var(--sp-16) var(--sp-16) 56px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-10);
+  background-color: var(--page);
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--muted) 28%, transparent) 1px, transparent 1px);
+  background-size: 16px 16px;
+  cursor: grab;
+  min-height: 220px;
+}
+.mach-map.dragging { cursor: grabbing; user-select: none; }
+.mach-stage {
+  position: relative;
+  display: inline-grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 0;
+  transform-origin: top left;
+}
+.mach-map-home { position: relative; z-index: 2; }
 .mach-map-peers { display: grid; grid-auto-flow: column; gap: var(--sp-12) var(--sp-16); }
-.mach-lane { display: flex; align-items: center; }
-.mach-node { display: flex; flex-direction: column; gap: var(--sp-4); width: 200px; min-height: 96px; padding: var(--sp-8) var(--sp-12); border: 1px solid var(--line); border-radius: var(--r-8); background: var(--panel); color: var(--text); text-align: left; font: inherit; cursor: pointer; }
-.mach-map.compact .mach-node { width: 160px; min-height: 64px; }
+.mach-lane { display: flex; align-items: center; transition: opacity var(--motion-fast) var(--ease-out); }
+.mach-lane.dimmed { opacity: 0.28; }
+.mach-node-wrap { position: relative; display: inline-flex; align-items: center; margin-right: var(--sp-12); }
+.mach-node-wrap.match .mach-node {
+  border-color: var(--run);
+  box-shadow: var(--ring-accent);
+}
+.mach-node { display: flex; flex-direction: column; gap: var(--sp-4); width: 204px; min-height: 102px; padding: var(--sp-8) var(--sp-12); border: 1px solid var(--line); border-radius: var(--r-8); background: var(--panel); color: var(--text); text-align: left; font: inherit; cursor: pointer; }
+.mach-map.compact .mach-node { width: 168px; min-height: 76px; }
 .mach-node:hover { background: var(--hover); }
 .mach-node.on {
   border-color: var(--run);
@@ -59,18 +88,143 @@
 .mach-node-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mach-node-sub { font-size: var(--fs-12); color: var(--muted); }
 .mach-node-meter { display: flex; align-items: center; gap: var(--sp-6); font-size: var(--fs-12); }
+.mach-node-links { font-size: var(--fs-11); color: var(--muted); }
+.mach-node-add {
+  position: absolute;
+  right: -12px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--hit);
+  height: var(--hit);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--raised);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  pointer-events: auto;
+  box-shadow: var(--shadow-card);
+}
+.mach-node-add:hover { border-color: var(--run); color: var(--run); background: var(--panel); }
+.mach-node-add:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .mach-cells { display: inline-flex; gap: 1px; }
 .mach-cells i { width: 6px; height: 8px; border-radius: var(--r-2); background: color-mix(in srgb, var(--muted) 30%, transparent); }
 .mach-cells i.on { background: var(--ok); }
-.mach-edge { position: relative; display: flex; align-items: center; min-width: 120px; padding: 0 var(--sp-4); }
-.mach-edge-line { flex: 1; border-top: 1.5px solid var(--muted); }
-.mach-edge.standby .mach-edge-line { border-top-color: var(--idle); }
-.mach-edge.offline .mach-edge-line { border-top-style: dashed; }
-.mach-edge-head { width: 0; height: 0; border-top: 5px solid transparent; border-bottom: 5px solid transparent; border-left: 7px solid var(--muted); }
-.mach-edge.read .mach-edge-head { border-left-color: var(--panel); filter: drop-shadow(1px 0 0 var(--muted)) drop-shadow(-1px 0 0 var(--muted)); }
-.mach-achip { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: inline-flex; align-items: center; gap: var(--sp-4); padding: 0 var(--sp-6); border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--panel); color: var(--text); font: inherit; font-size: var(--fs-11); white-space: nowrap; cursor: pointer; }
+.mach-edge { position: relative; display: flex; align-items: center; justify-content: flex-end; width: 164px; min-height: 102px; padding: 0 var(--sp-16) 0 var(--sp-12); flex: none; pointer-events: none; }
+.mach-edge.offline,
+.mach-edge.upd {
+  position: relative;
+  top: auto;
+  right: auto;
+  z-index: auto;
+  display: flex;
+  margin-left: 0;
+  padding: 0 var(--sp-16) 0 var(--sp-12);
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+}
+.mach-map.compact .mach-edge { width: 140px; min-height: 76px; }
+.mach-edge-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.mach-edge-path { fill: none; stroke: var(--idle); stroke-width: 1.75; stroke-linecap: round; }
+.mach-edge.inuse .mach-edge-path { stroke: var(--ok); stroke-width: 2; }
+.mach-edge.standby .mach-edge-path { stroke: var(--idle); }
+.mach-edge.offline .mach-edge-path { stroke: var(--muted); stroke-dasharray: 4 4; }
+.mach-edge-arrow { fill: var(--idle); stroke: none; }
+.mach-edge.inuse .mach-edge-arrow { fill: var(--ok); }
+.mach-edge.offline .mach-edge-arrow { fill: var(--muted); }
+.mach-edge.read .mach-edge-arrow { fill: var(--page); stroke: var(--muted); stroke-width: 1.5; }
+.mach-edge-mid { position: relative; z-index: 2; display: inline-flex; flex-direction: column; align-items: center; gap: var(--sp-2); transform: translateY(-9px); }
+.mach-edge-transport { font-size: var(--fs-10); color: var(--muted); background: var(--page); padding: 0 var(--sp-4); border-radius: var(--r-4); white-space: nowrap; max-width: 120px; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.mach-achip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: 1px var(--sp-8);
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-11);
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+  box-shadow: var(--shadow-card);
+}
+.mach-achip:hover { border-color: var(--run); }
+.mach-achip:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .mach-edge.full .mach-achip { border-color: var(--warn); color: var(--warn); }
 .mach-edge.upd .mach-achip { border-style: dashed; color: var(--run); }
+.mach-map-empty { position: relative; z-index: 2; margin: var(--sp-8) 0 0; font-size: var(--fs-12); color: var(--muted); }
+.mach-legend {
+  position: absolute;
+  left: var(--sp-12);
+  bottom: var(--sp-12);
+  z-index: 4;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-12);
+  padding: var(--sp-4) var(--sp-8);
+  border: 1px solid var(--line);
+  border-radius: var(--r-8);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: var(--fs-11);
+  box-shadow: var(--shadow-card);
+  cursor: default;
+}
+.mach-leg-item { display: inline-flex; align-items: center; gap: var(--sp-4); white-space: nowrap; }
+.mach-leg-sw { flex: none; fill: none; stroke: var(--idle); stroke-width: 1.75; stroke-linecap: round; }
+.mach-leg-sw-inuse { stroke: var(--ok); stroke-width: 2; }
+.mach-leg-sw-standby { stroke: var(--idle); }
+.mach-leg-sw-offline { stroke: var(--muted); stroke-dasharray: 3 3; }
+.mach-leg-sw-link { stroke: var(--muted); }
+.mach-leg-arrow { fill: var(--muted); stroke: none; }
+.mach-zoom {
+  position: absolute;
+  right: var(--sp-12);
+  bottom: var(--sp-12);
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: var(--r-8);
+  background: var(--panel);
+  overflow: hidden;
+  box-shadow: var(--shadow-card);
+  cursor: default;
+}
+.mach-zoom button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 26px;
+  padding: 0 var(--sp-8);
+  border: 0;
+  border-left: 1px solid var(--line);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-12);
+  font-weight: 500;
+  cursor: pointer;
+}
+.mach-zoom button:first-child { border-left: 0; }
+.mach-zoom button:hover:not(:disabled) { background: var(--hover); }
+.mach-zoom button:disabled { color: var(--muted); opacity: 0.5; cursor: default; }
+.mach-zoom button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 
 /* List. */
 .mach-filters { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-8); margin: 0 0 var(--sp-8); }

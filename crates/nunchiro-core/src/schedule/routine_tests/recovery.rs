@@ -6,7 +6,6 @@ use super::super::{Entry, Outcome, fire};
 use super::{MapFetcher, known, make_run, sample_cfg, temp_home};
 use crate::api::{Reply, Request};
 use crate::pressure::Who;
-use crate::queue::OwnerAsk;
 use crate::sessions::Sessions;
 use serde_json::json;
 use std::path::PathBuf;
@@ -75,17 +74,14 @@ fn corrupt_state_scheduled_fire_records_failed_and_raises_card() {
         Some(Outcome::Failed),
         "corrupt state on scheduled tick must record Outcome::Failed"
     );
-    let has_card = locked.queue.owner_items().iter().any(|item| {
-        matches!(
-            &item.owner,
-            Some(OwnerAsk::Schedule {
-                change,
-                id: Some(id),
-                ..
-            }) if change == "failed" && id == &entry.id
-        )
-    });
-    assert!(has_card, "corrupt state must raise a failed-run card");
+    assert!(
+        locked.queue.has_schedule_failed(&entry.id),
+        "corrupt state must record a failed-run receipt"
+    );
+    assert!(
+        locked.queue.owner_items().is_empty(),
+        "failed scheduled run must record a receipt, not an owner card"
+    );
     drop(locked);
     let _ = std::fs::remove_dir_all(&dir);
 }

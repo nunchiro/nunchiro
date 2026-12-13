@@ -437,6 +437,8 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": rid, "result": {}})
     elif method == "session/set_config_option" and "set-fails" in MODES:
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "model unavailable"}})
+    elif method == "session/set_config_option" and "set-hang" in MODES:
+        continue
     elif method == "session/set_config_option":
         next(o for o in CONFIG if o["id"] == message["params"]["configId"])["currentValue"] = message["params"]["value"]
         send({"jsonrpc": "2.0", "id": rid, "result": {"configOptions": CONFIG}})

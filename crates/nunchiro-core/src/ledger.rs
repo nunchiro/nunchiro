@@ -97,6 +97,35 @@ pub struct Ledger {
     file: PathBuf,
 }
 
+/// In-memory snapshot of `ledger.json` parsed once per snapshot or refresh pass.
+#[derive(Default)]
+pub struct LedgerSnapshot {
+    tasks: Vec<Task>,
+    places: std::collections::BTreeMap<PathBuf, Place>,
+}
+
+impl LedgerSnapshot {
+    pub fn of_seat(&self, session: &str) -> Option<&Task> {
+        self.tasks
+            .iter()
+            .find(|t| t.closed.is_none() && t.seats.iter().any(|s| s.session == session))
+    }
+
+    pub fn seats_read_only(&self, prior: &[String]) -> bool {
+        let held: Vec<&Seat> = self
+            .tasks
+            .iter()
+            .flat_map(|t| &t.seats)
+            .filter(|s| prior.contains(&s.session))
+            .collect();
+        !held.is_empty() && held.iter().all(|s| !s.writes)
+    }
+
+    pub fn place(&self, place: &Path) -> Place {
+        self.places.get(place).cloned().unwrap_or_default()
+    }
+}
+
 fn trimmed_opt(s: Option<&str>) -> Option<&str> {
     s.map(str::trim).filter(|s| !s.is_empty())
 }
@@ -125,6 +154,17 @@ impl Ledger {
     pub fn open(home: &Path) -> Self {
         Self {
             file: home.join("ledger.json"),
+        }
+    }
+
+    /// Reads and parses `ledger.json` once into an in-memory `LedgerSnapshot`.
+    pub fn load_snapshot(&self) -> LedgerSnapshot {
+        match self.read() {
+            Ok(stored) => LedgerSnapshot {
+                tasks: stored.tasks,
+                places: stored.places,
+            },
+            Err(_) => LedgerSnapshot::default(),
         }
     }
 

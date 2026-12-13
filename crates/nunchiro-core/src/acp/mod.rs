@@ -559,14 +559,16 @@ pub(crate) struct Acp {
     efforts: Option<ModelOption>,
     /// Live ACP session modes (`availableModes` / `configOptions` category `mode`) and switch state.
     modes: modes::ModeTracker,
-    /// Stored startup mode (`accept-edits` / `manual`) to apply via `session/set_mode` once ready & idle.
-    pending_startup_mode: Option<crate::api::CanonicalMode>,
+    /// Stored startup mode (`accept-edits` / `manual`) and queue timestamp to apply once ready & idle.
+    pending_startup_mode: Option<(crate::api::CanonicalMode, std::time::Instant)>,
+    /// Last observed `(ceiling, allow_full)` for best-effort timeout reverts.
+    last_ceiling: (crate::api::PermissionChoice, bool),
     /// True when `agents.toml` entry `args` hardcodes an explicit `--mode` or skip/bypass flag.
     entry_has_fixed_mode: bool,
     /// True when the spawned ACP subprocess actually received `--dangerously-skip-permissions`.
     spawned_with_skip: bool,
-    /// The `session/set_config_option` in flight: whether it sets the thinking level (else the model), and the value.
-    setting: Option<(bool, String)>,
+    /// The `session/set_config_option` in flight: whether it sets the thinking level (else the model), the value, and start time.
+    setting: Option<(bool, String, std::time::Instant)>,
     /// Ticket 994: the model and thinking level still to set (a seat's level slot, or a pick of both): one request at
     /// a time, each once the agent has listed its options. A prompt waits for it (`ready`).
     want: Option<(Option<String>, Option<String>)>,
@@ -675,6 +677,7 @@ impl Acp {
             efforts: None,
             modes: modes::ModeTracker::new(supports_skip),
             pending_startup_mode: None,
+            last_ceiling: (crate::api::PermissionChoice::Ask, false),
             entry_has_fixed_mode,
             spawned_with_skip,
             setting: None,
@@ -719,11 +722,14 @@ impl Acp {
     /// A prompt can go now: the handshake finished, no turn is in flight, no mode switch is in flight,
     /// and a seat's model is set (ticket 994: its first prompt must not run on the agent's default).
     pub fn ready(&self) -> bool {
+        let startup_pending = self
+            .pending_startup_mode
+            .is_some_and(|(_, since)| since.elapsed() < modes::MODE_SWITCH_TIMEOUT);
         self.session.is_some()
             && !self.prompting
             && self.want.is_none()
             && !self.modes.in_flight()
-            && self.pending_startup_mode.is_none()
+            && !startup_pending
     }
     /// V2-CF4: the children this agent announced (`subagent_update`), read-only.
     pub fn kids(&self) -> &crate::chat::kids::Kids {
@@ -797,7 +803,9 @@ impl Acp {
         ceiling: crate::api::PermissionChoice,
         allow_full: bool,
     ) -> Result<Result<bool, String>, String> {
-        self.expire_mode_timeout();
+        self.last_ceiling = (ceiling, allow_full);
+        self.expire_startup_mode_timeout();
+        self.expire_mode_timeout(Some(meta));
         let id = meta.id.clone();
         let runs = runs_of(meta);
         // Read before the events, so what the agent sent before it exited is still applied. Once it exited the whole
@@ -856,6 +864,7 @@ impl Acp {
                 Event::ModeSet(answer) => {
                     self.handle_mode_set(meta, answer, ceiling, allow_full);
                     self.apply_want(meta);
+                    self.apply_startup_mode_if_idle(meta, ceiling);
                 }
                 Event::TurnEnd(end) => {
                     self.flush();
@@ -885,6 +894,7 @@ impl Acp {
                 Event::Closed => return Ok(Ok(false)),
             }
         }
+        self.apply_startup_mode_if_idle(meta, ceiling);
         // Its stdout can outlive it in a child it left; the session ends with the agent (`stop` ends the group).
         let over = self.exited.is_some_and(|since| drain_over(since, quiet));
         Ok(Ok(!over))
@@ -897,12 +907,12 @@ impl Acp {
         allow_full: bool,
     ) {
         let set = self.setting.take();
-        let effort = set.as_ref().is_some_and(|(effort, _)| *effort);
+        let effort = set.as_ref().is_some_and(|(effort, _, _)| *effort);
         match answer {
             Ok(config) if config.is_array() => self.config(meta, &config, ceiling, allow_full),
             Ok(_) => match set {
-                Some((true, value)) => meta.effort = Some(value),
-                Some((false, value)) => meta.model = Some(value),
+                Some((true, value, _)) => meta.effort = Some(value),
+                Some((false, value, _)) => meta.model = Some(value),
                 None => {}
             },
             Err(error) => {
@@ -1173,7 +1183,8 @@ impl Acp {
         model: Option<String>,
         effort: Option<String>,
     ) -> Result<(), String> {
-        self.expire_mode_timeout();
+        self.expire_startup_mode_timeout();
+        self.expire_mode_timeout(Some(meta));
         self.session.as_ref().ok_or("agent is starting")?;
         if self.prompting
             || !self.asks.is_empty()
@@ -1229,7 +1240,7 @@ impl Acp {
                 .map(|o| o.id.clone())
                 .and_then(|option| self.client.set_config_option(&session, &option, &value));
             match sent {
-                Ok(()) => self.setting = Some((effort, value)),
+                Ok(()) => self.setting = Some((effort, value, std::time::Instant::now())),
                 Err(error) => {
                     let what = if effort { "thinking level" } else { "model" };
                     self.flush();
@@ -1242,7 +1253,8 @@ impl Acp {
 
     /// Sends the user's prompt as one turn.
     pub fn prompt(&mut self, meta: &Session, queue: &mut Queue, text: &str) -> Result<(), String> {
-        self.expire_mode_timeout();
+        self.expire_startup_mode_timeout();
+        self.expire_mode_timeout(Some(meta));
         let session = self.session.clone().ok_or("agent is starting")?;
         if self.prompting || self.modes.in_flight() {
             return Err("agent is busy".into());

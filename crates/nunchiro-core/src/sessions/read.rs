@@ -452,7 +452,7 @@ impl Sessions {
         });
         let allow_full = has_live_mode_session
             .then(|| super::settings::allow_full_access(&self.settings, &self.home));
-        let ledger = has_live_acp.then(|| crate::ledger::Ledger::open(&self.home));
+        let ledger = has_live_acp.then(|| crate::ledger::Ledger::open(&self.home).load_snapshot());
         let sessions: Vec<Session> = self
             .started_order()
             .map(|e| self.snapshot_session_with(&e.meta, allow_full, ledger.as_ref()))
@@ -512,7 +512,7 @@ impl Sessions {
         meta: &mut Session,
         live: bool,
         allow_full: Option<bool>,
-        ledger: Option<&crate::ledger::Ledger>,
+        ledger: Option<&crate::ledger::LedgerSnapshot>,
     ) {
         // CHAT-PERMCHIP: read from the live screen, never stored. S9: read once per screen change, not per snapshot.
         let observer = self
@@ -528,18 +528,27 @@ impl Sessions {
         };
         if live
             && meta.kind == AgentKind::Acp
-            && let Some(acp) = self.entries.get(&meta.id).and_then(|e| e.acp.as_ref())
+            && let Some(entry) = self.entries.get(&meta.id)
+            && let Some(acp) = entry.acp.as_ref()
         {
             let allow_val = allow();
             let owned_ledger = ledger
                 .is_none()
-                .then(|| crate::ledger::Ledger::open(&self.home));
+                .then(|| crate::ledger::Ledger::open(&self.home).load_snapshot());
             let led = ledger.or(owned_ledger.as_ref()).unwrap();
             let ceiling =
                 super::model_mode::acp_mode_ceiling_with(self, led, &meta.id, meta, allow_val);
             let launch_only =
                 super::model_mode::acp_launch_only_allowed(self, led, &meta.id, meta, acp, false);
-            let (perm, canon) = effective_acp_mode(acp, meta, &self.home, ceiling, allow_val);
+            let core_auto_active = super::refresh::acp_answers_permissions_with(
+                &self.settings,
+                &self.home,
+                meta,
+                entry.linked.as_deref(),
+                ceiling,
+                Some(led),
+            );
+            let (perm, canon) = effective_acp_mode(acp, meta, ceiling, allow_val, core_auto_active);
             meta.permission_mode = perm;
             meta.canonical_mode = canon;
             meta.modes = self.shown_modes(meta, live); // W35
@@ -613,7 +622,7 @@ impl Sessions {
         &self,
         meta: &Session,
         allow_full: Option<bool>,
-        ledger: Option<&crate::ledger::Ledger>,
+        ledger: Option<&crate::ledger::LedgerSnapshot>,
     ) -> Session {
         #[cfg(test)]
         self.snapshots
@@ -838,9 +847,9 @@ pub(crate) struct DigestFacts {
 fn effective_acp_mode(
     acp: &crate::acp::Acp,
     meta: &Session,
-    home: &Path,
     ceiling: PermissionChoice,
     allow_full: bool,
+    core_auto_active: bool,
 ) -> (Option<String>, Option<crate::api::CanonicalMode>) {
     use crate::acp::modes::mode_rank;
     use crate::api::CanonicalMode;
@@ -866,11 +875,6 @@ fn effective_acp_mode(
         .as_deref()
         .and_then(|r| crate::caps::canonical::from_native(AgentKind::Acp, r))
         .and_then(clamp);
-    let core_auto_active = meta.ran_mode.as_deref() == Some("auto")
-        && !meta.read_only
-        && !meta.home_lock
-        && !crate::home_lock::in_home(home, &meta.project)
-        && mode_rank(CanonicalMode::Auto) <= cap_rank;
     if core_auto_active && peer_canon.is_none_or(|p| mode_rank(p) < mode_rank(CanonicalMode::Auto))
     {
         return (
@@ -881,7 +885,9 @@ fn effective_acp_mode(
     if let Some(p) = peer_canon {
         return (peer_raw.map(String::from), Some(p));
     }
-    if let Some(r) = ran_canon {
+    if let Some(r) = ran_canon
+        && (r != CanonicalMode::Auto || core_auto_active)
+    {
         return (Some(r.as_str().into()), Some(r));
     }
     (None, None)

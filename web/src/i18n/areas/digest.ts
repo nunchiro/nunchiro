@@ -105,12 +105,14 @@ declare module '../index' {
     'digest.receipts': true;
     'digest.receiptsNote': true;
     'digest.act.undo': true;
+    'digest.act.tidyNow': true;
     'digest.receipt.undone': true;
     'digest.receipt.changedAfter': true;
     'digest.receipt.expired': true;
     'digest.receipt.notUndoable': true;
     'digest.receipt.alreadyUndone': true;
     'digest.receipt.missing': true;
+    'digest.receipt.loopsFull': true;
     'digest.receipt.afterReading': true;
   }
 }
@@ -217,14 +219,16 @@ export const en = {
   'field.digest.suggestions': 'Suggestions',
   'field.digest.shows': 'Digest shows',
   'digest.receipts': 'Receipts',
-  'digest.receiptsNote': '24-hour undo while core can restore',
+  'digest.receiptsNote': 'Undo stays available for 24 hours unless the data changed.',
   'digest.act.undo': 'Undo',
+  'digest.act.tidyNow': 'Tidy now',
   'digest.receipt.undone': 'Undone',
   'digest.receipt.changedAfter': 'Changed after this. Not undone.',
   'digest.receipt.expired': 'The 24-hour undo window has passed.',
   'digest.receipt.notUndoable': 'This item cannot be undone.',
   'digest.receipt.alreadyUndone': 'Already undone.',
   'digest.receipt.missing': 'That record is no longer there.',
+  'digest.receipt.loopsFull': 'There are already {count} open loops. Close some before reopening this one.',
   'digest.receipt.afterReading': 'after reading: {source}',
 };
 export const ko = {
@@ -329,14 +333,16 @@ export const ko = {
   'field.digest.suggestions': '제안',
   'field.digest.shows': '요약 표시',
   'digest.receipts': '처리 기록',
-  'digest.receiptsNote': '복원할 수 있는 동안 24시간 실행 취소',
+  'digest.receiptsNote': '데이터가 바뀌지 않은 한 24시간 동안 실행 취소할 수 있습니다.',
   'digest.act.undo': '실행 취소',
+  'digest.act.tidyNow': '지금 정리',
   'digest.receipt.undone': '실행 취소됨',
   'digest.receipt.changedAfter': '이후에 변경되어 실행 취소하지 않았습니다.',
   'digest.receipt.expired': '24시간 실행 취소 기간이 지났습니다.',
   'digest.receipt.notUndoable': '이 항목은 실행 취소할 수 없습니다.',
   'digest.receipt.alreadyUndone': '이미 실행 취소되었습니다.',
   'digest.receipt.missing': '해당 기록을 찾을 수 없습니다.',
+  'digest.receipt.loopsFull': '이미 미결 항목이 {count}개 있습니다. 일부를 닫은 뒤 다시 여세요.',
   'digest.receipt.afterReading': '읽은 뒤: {source}',
 };
 export const ja = {
@@ -441,14 +447,16 @@ export const ja = {
   'field.digest.suggestions': '提案',
   'field.digest.shows': 'ダイジェストの表示',
   'digest.receipts': '実行記録',
-  'digest.receiptsNote': '復元できる間は24時間取り消し可能',
+  'digest.receiptsNote': 'データが変更されていない限り、24時間以内は元に戻せます。',
   'digest.act.undo': '元に戻す',
+  'digest.act.tidyNow': '今すぐ整理',
   'digest.receipt.undone': '取り消しました',
   'digest.receipt.changedAfter': 'その後変更されたため、元に戻しませんでした。',
   'digest.receipt.expired': '24時間の取り消し期間を過ぎました。',
   'digest.receipt.notUndoable': 'この項目は元に戻せません。',
   'digest.receipt.alreadyUndone': 'すでに元に戻しています。',
   'digest.receipt.missing': 'その記録はもうありません。',
+  'digest.receipt.loopsFull': '未完了事項がすでに {count} 件あります。いくつかを閉じてから再度開いてください。',
   'digest.receipt.afterReading': '閲覧後：{source}',
 };
 export const zhHans = {
@@ -553,14 +561,16 @@ export const zhHans = {
   'field.digest.suggestions': '建议',
   'field.digest.shows': '摘要显示时机',
   'digest.receipts': '操作记录',
-  'digest.receiptsNote': '可恢复时支持24小时内撤销',
+  'digest.receiptsNote': '只要数据未更改，24小时内都可以撤销。',
   'digest.act.undo': '撤销',
+  'digest.act.tidyNow': '立即整理',
   'digest.receipt.undone': '已撤销',
   'digest.receipt.changedAfter': '此后已发生更改，未撤销。',
   'digest.receipt.expired': '已超过24小时撤销期限。',
   'digest.receipt.notUndoable': '此项无法撤销。',
   'digest.receipt.alreadyUndone': '已撤销。',
   'digest.receipt.missing': '该记录已不存在。',
+  'digest.receipt.loopsFull': '已有 {count} 个未结事项。请先关闭一些，再重新打开此项。',
   'digest.receipt.afterReading': '读取后：{source}',
 };
 export const zhHant = {
@@ -665,14 +675,16 @@ export const zhHant = {
   'field.digest.suggestions': '建議',
   'field.digest.shows': '摘要顯示時機',
   'digest.receipts': '佐證紀錄',
-  'digest.receiptsNote': '可恢復時支援24小時內復原',
+  'digest.receiptsNote': '只要資料未變更，24小時內都可以復原。',
   'digest.act.undo': '復原',
+  'digest.act.tidyNow': '立即整理',
   'digest.receipt.undone': '已復原',
   'digest.receipt.changedAfter': '此後已有變更，未復原。',
   'digest.receipt.expired': '已超過24小時復原期限。',
   'digest.receipt.notUndoable': '此項目無法復原。',
   'digest.receipt.alreadyUndone': '已復原。',
   'digest.receipt.missing': '該紀錄已不存在。',
+  'digest.receipt.loopsFull': '已有 {count} 個未結事項。請先結案一些，再重新開啟此項。',
   'digest.receipt.afterReading': '讀取後：{source}',
 };
 export const es = {
@@ -777,14 +789,16 @@ export const es = {
   'field.digest.suggestions': 'Sugerencias',
   'field.digest.shows': 'Cuándo se muestra el resumen',
   'digest.receipts': 'Registros',
-  'digest.receiptsNote': 'Deshacer durante 24 horas mientras se pueda restaurar',
+  'digest.receiptsNote': 'Puedes deshacer durante 24 horas si los datos no cambiaron.',
   'digest.act.undo': 'Deshacer',
+  'digest.act.tidyNow': 'Ordenar ahora',
   'digest.receipt.undone': 'Deshecho',
   'digest.receipt.changedAfter': 'Cambió después de esto. No se deshizo.',
   'digest.receipt.expired': 'Pasó el plazo de 24 horas para deshacer.',
   'digest.receipt.notUndoable': 'Este elemento no se puede deshacer.',
   'digest.receipt.alreadyUndone': 'Ya se deshizo.',
   'digest.receipt.missing': 'Ese registro ya no existe.',
+  'digest.receipt.loopsFull': 'Ya hay {count} asuntos pendientes. Cierra algunos antes de volver a abrir este.',
   'digest.receipt.afterReading': 'tras leer: {source}',
 };
 export const fr = {
@@ -889,14 +903,16 @@ export const fr = {
   'field.digest.suggestions': 'Propositions',
   'field.digest.shows': 'Affichage du résumé',
   'digest.receipts': 'Reçus',
-  'digest.receiptsNote': 'Annulation pendant 24 heures tant que la restauration est possible',
+  'digest.receiptsNote': 'Vous pouvez annuler pendant 24 heures tant que les données n’ont pas changé.',
   'digest.act.undo': 'Annuler',
+  'digest.act.tidyNow': 'Ranger maintenant',
   'digest.receipt.undone': 'Annulé',
   'digest.receipt.changedAfter': 'Modifié après cette action. Non annulé.',
   'digest.receipt.expired': 'Le délai d’annulation de 24 heures est dépassé.',
   'digest.receipt.notUndoable': 'Cet élément ne peut pas être annulé.',
   'digest.receipt.alreadyUndone': 'Déjà annulé.',
   'digest.receipt.missing': 'Ce reçu n’existe plus.',
+  'digest.receipt.loopsFull': 'Il y a déjà {count} points ouverts. Fermez-en quelques-uns avant de rouvrir celui-ci.',
   'digest.receipt.afterReading': 'après lecture : {source}',
 };
 export const pt = {
@@ -1001,13 +1017,15 @@ export const pt = {
   'field.digest.suggestions': 'Sugestões',
   'field.digest.shows': 'Exibição do resumo',
   'digest.receipts': 'Registros',
-  'digest.receiptsNote': 'Desfazer por 24 horas enquanto for possível restaurar',
+  'digest.receiptsNote': 'É possível desfazer por 24 horas se os dados não tiverem mudado.',
   'digest.act.undo': 'Desfazer',
+  'digest.act.tidyNow': 'Arrumar agora',
   'digest.receipt.undone': 'Desfeito',
   'digest.receipt.changedAfter': 'Alterado depois disso. Não foi desfeito.',
   'digest.receipt.expired': 'O prazo de 24 horas para desfazer terminou.',
   'digest.receipt.notUndoable': 'Este item não pode ser desfeito.',
   'digest.receipt.alreadyUndone': 'Já foi desfeito.',
   'digest.receipt.missing': 'Esse registro não existe mais.',
+  'digest.receipt.loopsFull': 'Já existem {count} pendências. Encerre algumas antes de reabrir esta.',
   'digest.receipt.afterReading': 'após ler: {source}',
 };

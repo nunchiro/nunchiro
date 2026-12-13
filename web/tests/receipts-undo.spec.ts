@@ -54,8 +54,19 @@ test('receipts_leave_decisions_and_render_with_honest_undo_in_digest', async ({ 
       kind: 'loop_add',
       text: 'Added open loop L1: promised to Mina: send Q4 notes',
       detail: 'from Chief',
+      taint: 'tool',
       undoable: true,
       undo_until: now + 24 * 60 * 60 * 1000 - 120_000,
+    },
+    {
+      id: 'rcpt-tidy-notice',
+      at: now - 100_000,
+      group: 'notes',
+      kind: 'tidy',
+      text: "Scout's MEMORY.md is over the 6 KB its brief quotes",
+      place: alpha,
+      can_tidy: true,
+      undoable: false,
     },
     {
       id: 'rcpt-roadmap-moved',
@@ -97,7 +108,9 @@ test('receipts_leave_decisions_and_render_with_honest_undo_in_digest', async ({ 
     },
   ];
   const undoneIds = new Set<string>();
+  const tidiedIds = new Set<string>();
   const undoCalls: string[] = [];
+  const tidyCalls: string[] = [];
 
   await app.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
@@ -108,9 +121,17 @@ test('receipts_leave_decisions_and_render_with_honest_undo_in_digest', async ({ 
         msg.owner_decisions = [...(msg.owner_decisions ?? []), ...receiptItems];
       }
       if (msg.response?.Ok?.type === 'daily') {
-        msg.response.Ok.digest.receipts = receipts.map((r) =>
-          undoneIds.has(r.id) ? { ...r, undoable: false, undone_at: now } : r,
-        );
+        msg.response.Ok.digest.modes.notes = 'card';
+        msg.response.Ok.digest.lines.push({
+          at: now - 90_000,
+          group: 'notes',
+          text: 'Legacy pre-upgrade roadmap line',
+          item: 'o-legacy-roadmap',
+          kind: 'roadmap',
+        });
+        msg.response.Ok.digest.receipts = receipts
+          .filter((r) => !tidiedIds.has(r.id))
+          .map((r) => (undoneIds.has(r.id) ? { ...r, undoable: false, undone_at: now } : r));
       }
       ws.send(JSON.stringify(msg));
     });
@@ -125,6 +146,32 @@ test('receipts_leave_decisions_and_render_with_honest_undo_in_digest', async ({ 
         }
         undoneIds.add(id);
         return ws.send(JSON.stringify({ id: parsed.id, response: { Ok: { type: 'ack' } } }));
+      }
+      if (parsed?.request?.op === 'task' && parsed?.request?.operation === 'digest-tidy') {
+        const id = String(parsed.request.text ?? '').trim();
+        tidyCalls.push(id);
+        tidiedIds.add(id);
+        return ws.send(
+          JSON.stringify({
+            id: parsed.id,
+            response: {
+              Ok: {
+                type: 'daily',
+                digest: {
+                  since: 0,
+                  modes: { notes: 'card', merged: 'digest', reviews: 'digest', schedules: 'digest', stalls: 'digest', suggestions: 'digest' },
+                  shows: 'first',
+                  counts: { merged: 0, reviews: 0, passed: 0, schedules: 0, wrong: 1 },
+                  lines: [],
+                  cards: 0,
+                  receipts: receipts
+                    .filter((r) => !tidiedIds.has(r.id))
+                    .map((r) => (undoneIds.has(r.id) ? { ...r, undoable: false, undone_at: now } : r)),
+                },
+              },
+            },
+          }),
+        );
       }
       server.send(m);
     });
@@ -141,12 +188,27 @@ test('receipts_leave_decisions_and_render_with_honest_undo_in_digest', async ({ 
   await app.locator('[data-digest-row]').click();
   const sec = app.locator('.dgv [data-receipts-section]');
   await expect(sec).toBeVisible();
+  await expect(sec).not.toContainText(/\bcore\b/i);
+
+  // Legacy pre-upgrade receipt-kind line still renders in Digest even when modes.notes === 'card'.
+  await expect(app.locator('.dgv')).toContainText('Legacy pre-upgrade roadmap line');
 
   const loopRow = sec.locator('[data-receipt="rcpt-loop-add"]');
   await expect(loopRow).toContainText('Added open loop L1: promised to Mina: send Q4 notes');
+  await expect(loopRow).toContainText('after reading: a tool');
   const loopUndo = loopRow.locator('button[type="button"][data-act="undo"]');
   await expect(loopUndo).toBeVisible();
   await expect(loopUndo).toHaveText('Undo');
+
+  // Pending oversize-memory Tidy receipt exposes native <button type="button"> "Tidy now" and invokes digest-tidy.
+  const tidyRow = sec.locator('[data-receipt="rcpt-tidy-notice"]');
+  const tidyBtn = tidyRow.locator('button[type="button"][data-act="tidy-now"]');
+  await expect(tidyBtn).toBeVisible();
+  await expect(tidyBtn).toHaveText('Tidy now');
+  await expect(tidyRow.locator('[data-act="undo"]')).toHaveCount(0);
+  await tidyBtn.click();
+  await expect.poll(() => tidyCalls).toContain('rcpt-tidy-notice');
+  await expect(sec.locator('[data-receipt="rcpt-tidy-notice"]')).toHaveCount(0);
 
   // Expired, unknown, and non-reversible receipts offer NO Undo button.
   await expect(sec.locator('[data-receipt="rcpt-expired"] [data-act="undo"]')).toHaveCount(0);

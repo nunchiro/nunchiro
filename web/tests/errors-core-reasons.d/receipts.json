@@ -1,3 +1,0 @@
-{
-  "{}/{} could not be read after write": "agent: only a coordinator session writes a roadmap receipt via task roadmap, never a window request"
-}

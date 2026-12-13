@@ -13,13 +13,14 @@ import { showTeamTab } from '../lead/team';
 import { answerOnce } from '../queue/answer';
 import { pauseSchedule, runScheduleNow } from '../schedule/schedules';
 import { age, basename } from '../tree';
-import { fetchDaily, markRead, readAt, undoReceipt, useDaily, type Line, type Receipt } from './digest';
+import { CONFIGURABLE_GROUPS, fetchDaily, markRead, readAt, tidyReceipt, undoReceipt, useDaily, type Group, type Line, type Receipt } from './digest';
 import './digest.css';
 
 const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 const day = (at: number) => new Date(at).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
 /** The yes of a line's item, by its kind (the card's own word); a stall's line only opens its task (mockup F3). */
-const YES: Record<string, Key> = { schedule: 'digest.act.runAgain', tidy: 'digest.act.tidy', loop: 'digest.act.yes', loop_overdue: 'digest.act.closeIt', bot: 'digest.act.create', role: 'digest.act.addRole' };
+const YES: Record<string, Key> = { schedule: 'digest.act.runAgain', tidy: 'digest.act.tidy', loop: 'digest.act.yes', roadmap: 'digest.act.yes', loop_overdue: 'digest.act.closeIt', bot: 'digest.act.create', role: 'digest.act.addRole' };
+const CARD_GROUPS = new Set<Group>(CONFIGURABLE_GROUPS);
 /** The no, where the card said more than Not now. */
 const NO: Record<string, Key> = { loop_overdue: 'digest.act.stillOpen', schedule: 'digest.act.keepOn' };
 /** Each group's small icon after the time. */
@@ -34,8 +35,8 @@ export function DigestView({ core, t, home, openDecisions }: { core: CoreClient;
   const [failed, setFailed] = useState<unknown>(null);
   const [movedIds, setMovedIds] = useState<Record<string, boolean>>({});
   if (!d) return <div className="dgv">{err ? <ErrorLine t={t} error={err} className="dc-hint err" /> : null}</div>;
-  // A group the user set to Card shows in Decisions instead.
-  const lines = d.lines.filter((l) => d.modes[l.group] !== 'card');
+  // Only configurable groups can move to Decisions; receipt-kind groups stay visible in Digest even under legacy card mode.
+  const lines = d.lines.filter((l) => !CARD_GROUPS.has(l.group) || d.modes[l.group] !== 'card');
   const receipts = d.receipts ?? [];
   const answer = (l: Line, yes: boolean) => {
     if (!l.item) return;
@@ -67,6 +68,13 @@ export function DigestView({ core, t, home, openDecisions }: { core: CoreClient;
     setFailed(null);
     void runScheduleNow(core, r.entry)
       .then(() => fetchDaily(core, since === 'today' ? dayStart : left || dayStart).then(set, () => {}), setFailed)
+      .finally(() => setBusy(null));
+  };
+  const tidyNow = (r: Receipt) => {
+    setBusy(r.id);
+    setFailed(null);
+    void tidyReceipt(core, r.id)
+      .then(set, setFailed)
       .finally(() => setBusy(null));
   };
   const undo = (r: Receipt) => {
@@ -149,7 +157,7 @@ export function DigestView({ core, t, home, openDecisions }: { core: CoreClient;
         <span className="dg-t">
           {plain(r.text)}
           {r.detail && <small> · {plain(r.detail)}</small>}
-          {r.taint && <small className="dg-taint"> · {t('digest.receipt.afterReading', { source: r.taint })}</small>}
+          {r.taint && <small className="dg-taint"> · {t('card.afterReading', { source: t(`card.source.${r.taint}`) })}</small>}
           <small className="dg-age"> · {age(t, Math.max(0, Date.now() - r.at))}</small>
           {r.undone_at && <small className="dg-undone"> · {t('digest.receipt.undone')}</small>}
           {moved && (
@@ -174,6 +182,11 @@ export function DigestView({ core, t, home, openDecisions }: { core: CoreClient;
                 {t('digest.act.pause')}
               </button>
             </>
+          )}
+          {r.kind === 'tidy' && r.can_tidy && (
+            <button type="button" className="dg-a" data-act="tidy-now" disabled={busy === r.id} onClick={() => tidyNow(r)}>
+              {t('digest.act.tidyNow')}
+            </button>
           )}
           {canUndo && (
             <button type="button" className="dg-a" data-act="undo" disabled={busy === r.id} onClick={() => undo(r)}>
@@ -275,7 +288,7 @@ export function DigestCards({ core, t }: { core: CoreClient; t: T }) {
   const [read, setRead] = useState(cardsRead);
   const dayStart = new Date(new Date().setHours(0, 0, 0, 0)).getTime();
   const { d } = useDaily(core, Math.max(read, dayStart));
-  const lines = (d?.lines ?? []).filter((l) => !l.item && d?.modes[l.group] === 'card' && l.at > read);
+  const lines = (d?.lines ?? []).filter((l) => !l.item && CARD_GROUPS.has(l.group) && d?.modes[l.group] === 'card' && l.at > read);
   if (!lines.length) return null;
   const done = () => {
     const at = Math.max(...lines.map((l) => l.at));

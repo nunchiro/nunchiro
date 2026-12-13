@@ -262,9 +262,21 @@ impl Memory {
     /// a `tidy` saved copy), the shown proposals settled (the checked kept), the lines not kept forgotten. False when
     /// the tidy was made from an index that changed since: its lines are dropped, not applied; the proposals still settle.
     pub fn apply_tidy(&self, checked: &Checked, now_ms: u64) -> Result<bool, String> {
+        self.apply_tidy_recorded(checked, now_ms)
+            .map(|(applied, _)| applied)
+    }
+
+    /// Same as `apply_tidy`, also returning `(before_text, after_sha256_hex)` computed directly from the written bytes
+    /// whenever `MEMORY.md` was actually rewritten, for recording a 24h Undo Receipt.
+    pub(crate) fn apply_tidy_recorded(
+        &self,
+        checked: &Checked,
+        now_ms: u64,
+    ) -> Result<(bool, Option<(String, String)>), String> {
         let _one = write_lock()?;
         let old = self.facts_now()?;
         let mut applied = true;
+        let mut rewritten = None;
         if let Some(p) = self.pending_tidy() {
             applied = p.base == self.index_hash();
         }
@@ -282,8 +294,11 @@ impl Memory {
                 .collect();
             new.sort_by(|a, b| b.date.cmp(&a.date));
             if new != old {
-                self.save_copy(&Self::read_text(&self.index()), "tidy", now_ms, false)?;
-                self.write_facts(&new)?;
+                let before = Self::read_text(&self.index());
+                self.save_copy(&before, "tidy", now_ms, false)?;
+                let after = self.write_facts_text(&new)?;
+                let after_hash = crate::team::face::sha256_hex(after.as_bytes());
+                rewritten = Some((before, after_hash));
             }
         }
         for p in self.proposals().0 {
@@ -297,7 +312,7 @@ impl Memory {
             self.write_waiting(&w)?;
         }
         let _ = fs::remove_file(self.tidy_file());
-        Ok(applied)
+        Ok((applied, rewritten))
     }
 }
 
@@ -597,17 +612,29 @@ pub(crate) fn window(
     let mates = team.list()?;
     // Each bot on its own: one bot's refusal never stops the others; it is reported by bot id.
     let (mut not_applied, mut stale) = (std::collections::BTreeMap::new(), vec![]);
+    let mut tidied_receipts: Vec<(String, String, PathBuf, String, String)> = vec![];
     if let Some(apply) = &apply {
         for (id, checked) in apply {
-            let applied = mates
-                .iter()
-                .find(|t| &t.id == id)
+            let mate = mates.iter().find(|t| &t.id == id);
+            let applied = mate
                 .ok_or_else(|| format!("no bot {id}"))
                 .and_then(|_| team.bot_memory(id))
-                .and_then(|m| m.apply_tidy(checked, now));
+                .and_then(|m| m.apply_tidy_recorded(checked, now));
             match applied {
-                Ok(true) => {}
-                Ok(false) => stale.push(id.clone()),
+                Ok((true, Some((before, after_hash)))) => {
+                    if let Some(m) = mate {
+                        let place = m.project.clone().unwrap_or_else(|| team.home());
+                        tidied_receipts.push((
+                            m.id.clone(),
+                            m.name.clone(),
+                            place,
+                            before,
+                            after_hash,
+                        ));
+                    }
+                }
+                Ok((true, None)) => {}
+                Ok((false, _)) => stale.push(id.clone()),
                 Err(e) => {
                     not_applied.insert(id.clone(), e);
                 }
@@ -630,11 +657,35 @@ pub(crate) fn window(
             matches!(&i.owner, Some(crate::queue::OwnerAsk::NightTidy { bots, .. })
                 if bots.iter().all(|b| !parts.iter().any(|p| &p.id == b)))
         };
-        let _ = registry
+        let mut sessions = registry
             .lock()
-            .map_err(|_| "session registry unavailable".to_string())?
-            .queue
-            .answer_owner(done);
+            .map_err(|_| "session registry unavailable".to_string())?;
+        let _ = sessions.queue.answer_owner(done);
+        for (teammate, name, place, before, after_hash) in tidied_receipts {
+            sessions.queue.clear_tidy_notice(&teammate, "MEMORY.md");
+            let Ok(receipt_id) = store::new_id() else {
+                continue;
+            };
+            let receipt = crate::queue::receipt::Receipt::new(
+                receipt_id,
+                now,
+                format!("Tidied {name}'s MEMORY.md"),
+                None,
+                Some(place.clone()),
+                None,
+                crate::queue::receipt::Effect::Tidy {
+                    teammate,
+                    name: name.clone(),
+                    file: "MEMORY.md".into(),
+                    place,
+                    before: Some(before),
+                    after_hash: Some(after_hash),
+                },
+            );
+            if let Err(e) = sessions.queue.record_receipt(receipt) {
+                eprintln!("teammate {name}: tidy undo receipt not recorded: {e}");
+            }
+        }
     }
     Ok(crate::api::Reply::MemoryTidy {
         parts,

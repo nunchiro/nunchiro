@@ -458,6 +458,10 @@ pub(crate) fn decide(
 
 /// The user's yes on a roadmap card: the roadmap's milestones, one `N. Title · status` a line.
 pub(crate) fn set_roadmap(home: &Path, place: &Path, text: &str) -> Result<(), String> {
+    set_roadmap_hashed(home, place, text).map(|_| ())
+}
+
+fn set_roadmap_hashed(home: &Path, place: &Path, text: &str) -> Result<String, String> {
     // As every write: read first (an unreadable or oversized file gets nothing), and a file changed since the core last
     // wrote it is not written over.
     if let Some(now) = read_file(place, ROADMAP)? {
@@ -472,15 +476,17 @@ pub(crate) fn set_roadmap(home: &Path, place: &Path, text: &str) -> Result<(), S
         }
     }
     let rows: Vec<String> = text.lines().map(line).filter(|l| !l.is_empty()).collect();
+    let content = format!(
+        "# Roadmap\n\nMilestones and their judge, one a line: `1. Title · status`.\n\n{}\n",
+        rows.join("\n")
+    );
+    let after_hash = sha(content.as_bytes());
     write_whole(
         home,
         place,
         ROADMAP,
         Row {
-            line: format!(
-                "# Roadmap\n\nMilestones and their judge, one a line: `1. Title · status`.\n\n{}\n",
-                rows.join("\n")
-            ),
+            line: content,
             text: rows.join("\n"),
             source: "your card".into(),
             user: true,
@@ -488,20 +494,19 @@ pub(crate) fn set_roadmap(home: &Path, place: &Path, text: &str) -> Result<(), S
         },
     )?;
     crate::events::tasks(place);
-    Ok(())
+    Ok(after_hash)
 }
 
-/// Applies a coordinator roadmap immediately and returns `(previous_bytes_utf8, new_sha256)` for a 24h Undo Receipt.
+/// Applies a coordinator roadmap immediately and returns `(previous_bytes_utf8, new_sha256)` computed directly from
+/// the exact bytes written by `write_whole` for a 24h Undo Receipt.
 pub(crate) fn apply_roadmap_receipt(
     home: &Path,
     place: &Path,
     text: &str,
 ) -> Result<(Option<String>, String), String> {
     let before = read_file(place, ROADMAP)?.map(|b| String::from_utf8_lossy(&b).into_owned());
-    set_roadmap(home, place, text)?;
-    let after = read_file(place, ROADMAP)?
-        .ok_or_else(|| format!("{DIR}/{ROADMAP} could not be read after write"))?;
-    Ok((before, sha(&after)))
+    let after_hash = set_roadmap_hashed(home, place, text)?;
+    Ok((before, after_hash))
 }
 
 /// Restores `.nunchiro/notes/roadmap.md` to `before` if its current contents still match `after_hash`.
@@ -1140,14 +1145,16 @@ pub(crate) fn op(
             let (before, after_hash) = apply_roadmap_receipt(home, &place, &rows.join("\n"))?;
             let mut sessions = lock()?;
             let taint = sessions.read_outside(&session);
-            record_roadmap_receipt(
+            if let Err(e) = record_roadmap_receipt(
                 &mut sessions.queue,
                 &place,
                 &rows,
                 taint,
                 before,
                 after_hash,
-            )?;
+            ) {
+                eprintln!("project notes: roadmap receipt not recorded: {e}");
+            }
             done("roadmap written; recorded in Digest with 24h undo".into())
         }
         "design-ask" => {

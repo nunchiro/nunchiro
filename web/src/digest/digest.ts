@@ -7,6 +7,8 @@ import { defineSetting, useFeatureSetting, writeFeature } from '../settings/useF
 import type { Decision } from '../types';
 
 export const GROUPS = ['merged', 'reviews', 'schedules', 'notes', 'stalls', 'suggestions'] as const;
+/** Groups that can still switch between Card and Digest in Settings (receipt-kind groups always stay in Digest). */
+export const CONFIGURABLE_GROUPS = ['merged', 'reviews', 'suggestions'] as const;
 export type Group = (typeof GROUPS)[number];
 export type Modes = Partial<Record<Group, 'card' | 'digest'>>;
 export type Shows = 'first' | 'morning' | 'off';
@@ -25,6 +27,7 @@ export type Receipt = {
   undone_at?: number;
   entry?: string;
   task?: string;
+  can_tidy?: boolean;
   wrong?: boolean;
 };
 export type Daily = {
@@ -119,6 +122,12 @@ export const setShows = async (core: CoreClient, when: Shows) =>
 export const undoReceipt = async (core: CoreClient, id: string): Promise<void> => {
   await core.request({ op: 'receipt_undo', id });
 };
+/** Triggers the teammate tidy wake for a pending oversize-memory Tidy receipt in Digest (owner-only). */
+export const tidyReceipt = async (core: CoreClient, id: string): Promise<Daily> => {
+  const d = ((await taskOp(core, 'digest-tidy', id)) as { digest: Daily }).digest;
+  publish(d);
+  return d;
+};
 
 /** The Digest as a centre tab, as the History tab (history/history.ts): a window choice, in no project's strip. */
 const DIGEST_AT = defineSetting<{ open?: boolean }>('digest.at', {}, (v) => (v && typeof v === 'object' && !Array.isArray(v) ? (v as { open?: boolean }) : undefined));
@@ -146,7 +155,7 @@ export function dueToday(shows: Shows, now = new Date()) {
 
 /** The tasks whose stall is a line under Went wrong now (the last page the core sent). */
 export function useWentWrong() {
-  const of = () => new Set((last?.lines ?? []).filter((l) => l.wrong && l.kind === 'stall' && l.task && last?.modes.stalls !== 'card').map((l) => l.task!));
+  const of = () => new Set((last?.lines ?? []).filter((l) => l.wrong && l.kind === 'stall' && l.task).map((l) => l.task!));
   const [set, put] = useState(of);
   useEffect(() => onDaily(() => put(of())), []);
   return set;

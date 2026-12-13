@@ -172,6 +172,7 @@ fn owner_line(d: &Decision, group: &str) -> Line {
             (Some(place), "schedule")
         }
         Some(OwnerAsk::Tidy { place, .. }) => (Some(place), "tidy"),
+        Some(OwnerAsk::Roadmap { place, .. }) => (Some(place), "roadmap"),
         Some(OwnerAsk::Bot { place, job, .. }) => {
             line.detail = Some(job.clone());
             (Some(place), "bot")
@@ -317,9 +318,16 @@ pub(crate) fn build(tasks: &[Task], i: Inputs, since: u64) -> Daily {
         }
     }
     for d in &i.owner {
-        let Some(group) = d.owner.as_ref().and_then(group_of).filter(|g| on(g)) else {
+        let Some(owner) = d.owner.as_ref() else {
             continue;
         };
+        let Some(group) = group_of(owner) else {
+            continue;
+        };
+        // Receipt-kind legacy pre-upgrade owner items stay out of Decisions and always show in Digest regardless of mode.
+        if !crate::queue::receipt::is_receipt_ask(owner) && !on(group) {
+            continue;
+        }
         let line = owner_line(d, group);
         counts.wrong += usize::from(line.wrong);
         lines.push(line);

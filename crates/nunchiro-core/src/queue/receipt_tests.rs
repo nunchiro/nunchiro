@@ -763,3 +763,366 @@ fn undo_reverts_loop_close_and_roadmap_and_refuses_moved_roadmap() {
     let _ = std::fs::remove_dir_all(home);
     let _ = std::fs::remove_dir_all(proj);
 }
+
+#[test]
+fn schedule_failed_survives_full_undoable_ring() {
+    let now = 20_000_000;
+    let mut ring = ReceiptRing::with_cap(MAX_RECEIPTS);
+    for i in 0..MAX_RECEIPTS {
+        ring.push(
+            Receipt::new(
+                format!("rcpt-undo-{i}"),
+                now + i as u64,
+                format!("Added open loop L{i}"),
+                None,
+                None,
+                None,
+                Effect::LoopAdd {
+                    loop_id: format!("L{i}"),
+                    row_hash: format!("h{i}"),
+                },
+            ),
+            now + i as u64,
+        );
+    }
+    ring.push(
+        Receipt::new(
+            "rcpt-sched-e1".into(),
+            now + MAX_RECEIPTS as u64 + 1,
+            "Schedule failed: Nightly".into(),
+            Some("exit 1".into()),
+            Some(PathBuf::from("/p")),
+            None,
+            Effect::ScheduleFailed {
+                entry: "e1".into(),
+                place: PathBuf::from("/p"),
+            },
+        ),
+        now + MAX_RECEIPTS as u64 + 1,
+    );
+    assert!(
+        ring.has_schedule_failed("e1"),
+        "failed-schedule notice must never be silently dropped when 256 active undoable rows fill the ring"
+    );
+    assert!(
+        ring.get("rcpt-undo-0").is_some(),
+        "active undoable rows must remain protected"
+    );
+}
+
+#[test]
+fn save_enforces_2mib_budget_for_large_tidy_snapshots_and_strips_expired_before() {
+    let home = temp_home("budget-12kb");
+    let now = 30_000_000;
+    let payload = "a".repeat(12 * 1024);
+    let mut ring = ReceiptRing::with_cap(MAX_RECEIPTS);
+    for i in 0..MAX_RECEIPTS {
+        ring.push(
+            Receipt::new(
+                format!("rcpt-tidy-{i}"),
+                now + i as u64,
+                format!("Tidied Scout's MEMORY.md #{i}"),
+                None,
+                Some(PathBuf::from("/p")),
+                None,
+                Effect::Tidy {
+                    teammate: format!("m{i}"),
+                    name: "Scout".into(),
+                    file: "MEMORY.md".into(),
+                    place: PathBuf::from("/p"),
+                    before: Some(payload.clone()),
+                    after_hash: Some(format!("hash-{i}")),
+                },
+            ),
+            now + i as u64,
+        );
+    }
+    ring.save(&home)
+        .expect("256 x 12 KB Tidy snapshots must save cleanly within the 2 MiB file budget");
+    let meta = std::fs::metadata(home.join("receipts.json")).unwrap();
+    assert!(
+        meta.len() <= 2 * 1024 * 1024,
+        "receipts.json must stay strictly within 2 MiB cap"
+    );
+    let reloaded = ReceiptRing::open(&home);
+    let newest = reloaded
+        .get(&format!("rcpt-tidy-{}", MAX_RECEIPTS - 1))
+        .unwrap();
+    assert!(
+        newest.is_undoable(now + MAX_RECEIPTS as u64 + 1),
+        "newest active tidy snapshot must remain undoable"
+    );
+    let oldest = reloaded.get("rcpt-tidy-0").unwrap();
+    assert!(
+        !oldest.is_undoable(now + MAX_RECEIPTS as u64 + 1),
+        "oldest pruned snapshot must fail closed as non-undoable"
+    );
+
+    // Expired before payload is stripped on save/prune.
+    let mut ring2 = ReceiptRing::with_cap(MAX_RECEIPTS);
+    ring2.push(
+        Receipt::new(
+            "rcpt-old-roadmap".into(),
+            now,
+            "Updated roadmap".into(),
+            None,
+            Some(PathBuf::from("/p")),
+            None,
+            Effect::Roadmap {
+                place: PathBuf::from("/p"),
+                before: Some(payload),
+                after_hash: "h".into(),
+            },
+        ),
+        now,
+    );
+    let after_expiry = now + UNDO_WINDOW_MS + 1;
+    ring2.push(
+        Receipt::new(
+            "rcpt-trigger-prune".into(),
+            after_expiry,
+            "Overdue loop".into(),
+            None,
+            None,
+            None,
+            Effect::LoopOverdue {
+                loop_id: "L9".into(),
+            },
+        ),
+        after_expiry,
+    );
+    ring2.save(&home).unwrap();
+    let reloaded2 = ReceiptRing::open(&home);
+    match &reloaded2.get("rcpt-old-roadmap").unwrap().effect {
+        Effect::Roadmap { before, .. } => assert!(
+            before.is_none(),
+            "expired receipt before payload must be stripped on save"
+        ),
+        other => panic!("unexpected effect: {other:?}"),
+    }
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
+fn apply_tidy_records_undoable_receipt_and_undo_tidy_restores_or_refuses_if_moved() {
+    use crate::sessions::Sessions;
+    use crate::team::{Source, Team, Teammate};
+    use std::sync::Mutex;
+
+    let home = temp_home("undo-tidy-e2e");
+    let team = Team::open(&home);
+    let mate = team
+        .save(
+            None,
+            Teammate {
+                id: String::new(),
+                name: "Scout".into(),
+                job: "tracks notes".into(),
+                kind: crate::api::AgentKind::Claude,
+                agent: None,
+                model: None,
+                effort: None,
+                project: None,
+                lead: false,
+                level: None,
+                level_max: None,
+                next_level: None,
+            },
+        )
+        .unwrap()
+        .remove(0);
+    let mem = team.bot_memory(&mate.id).unwrap();
+    let now = crate::queue::now_ms();
+    mem.add("Keep tests green.", Source::You, None, now)
+        .unwrap();
+    mem.add("Old log line to prune.", Source::You, None, now + 1)
+        .unwrap();
+    let before_bytes = std::fs::read_to_string(team.memory(&mate.id)).unwrap();
+    let (facts, base) = mem.tidy_input().unwrap();
+    let kept_only: Vec<_> = facts
+        .iter()
+        .filter(|f| f.text == "Keep tests green.")
+        .cloned()
+        .collect();
+    assert!(
+        mem.keep_tidy(kept_only, &base, "haiku", 10, now + 2)
+            .unwrap()
+    );
+
+    let registry = Mutex::new(Sessions::open(&home).unwrap());
+    let apply_json = format!(
+        r#"{{"op":"memory_tidy","apply":{{"{}":{{"drop":["Old log line to prune."]}}}}}}"#,
+        mate.id
+    );
+    crate::team::window(&registry, &home, serde_json::from_str(&apply_json).unwrap()).unwrap();
+    let after_bytes = std::fs::read_to_string(team.memory(&mate.id)).unwrap();
+    assert_ne!(after_bytes, before_bytes);
+
+    let rcpt = registry
+        .lock()
+        .unwrap()
+        .queue
+        .receipts()
+        .iter()
+        .find(|r| {
+            matches!(
+                &r.effect,
+                Effect::Tidy {
+                    teammate,
+                    before: Some(_),
+                    after_hash: Some(_),
+                    ..
+                } if teammate == &mate.id
+            )
+        })
+        .cloned()
+        .expect("applying a tidy that rewrites MEMORY.md must record an undoable Tidy receipt");
+
+    // Undo restores exact before bytes.
+    registry
+        .lock()
+        .unwrap()
+        .queue
+        .undo_receipt(&rcpt.id, now + 5_000)
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(team.memory(&mate.id)).unwrap(),
+        before_bytes
+    );
+
+    // Apply a second tidy, edit MEMORY.md externally, and verify Undo refuses with CHANGED_AFTER.
+    let (facts2, base2) = mem.tidy_input().unwrap();
+    let kept2: Vec<_> = facts2
+        .iter()
+        .filter(|f| f.text == "Keep tests green.")
+        .cloned()
+        .collect();
+    assert!(
+        mem.keep_tidy(kept2, &base2, "haiku", 10, now + 6_000)
+            .unwrap()
+    );
+    crate::team::window(&registry, &home, serde_json::from_str(&apply_json).unwrap()).unwrap();
+    let rcpt2 = registry
+        .lock()
+        .unwrap()
+        .queue
+        .receipts()
+        .iter()
+        .rev()
+        .find(|r| {
+            matches!(
+                &r.effect,
+                Effect::Tidy {
+                    teammate,
+                    before: Some(_),
+                    after_hash: Some(_),
+                    ..
+                } if teammate == &mate.id
+            )
+        })
+        .cloned()
+        .unwrap();
+
+    std::fs::write(team.memory(&mate.id), "# Edited externally\n").unwrap();
+    let err = registry
+        .lock()
+        .unwrap()
+        .queue
+        .undo_receipt(&rcpt2.id, now + 7_000)
+        .unwrap_err();
+    assert_eq!(err, CHANGED_AFTER);
+    assert_eq!(
+        std::fs::read_to_string(team.memory(&mate.id)).unwrap(),
+        "# Edited externally\n"
+    );
+
+    // Oversize-memory Tidy notice exposes can_tidy=true and digest_tidy wakes the teammate and consumes the notice.
+    let notice = Receipt::new(
+        "rcpt-tidy-notice".into(),
+        now + 8_000,
+        "Scout's MEMORY.md is over the 6 KB its brief quotes".into(),
+        None,
+        Some(team.home()),
+        None,
+        Effect::Tidy {
+            teammate: mate.id.clone(),
+            name: mate.name.clone(),
+            file: "MEMORY.md".into(),
+            place: team.home(),
+            before: None,
+            after_hash: None,
+        },
+    );
+    assert!(notice.view(now + 8_000).can_tidy);
+    assert!(!rcpt2.view(now + 8_000).can_tidy);
+    {
+        let mut sessions = registry.lock().unwrap();
+        sessions.queue.record_receipt(notice).unwrap();
+        sessions.digest_tidy("rcpt-tidy-notice").unwrap();
+        assert!(
+            sessions
+                .queue
+                .receipts()
+                .iter()
+                .all(|r| r.id != "rcpt-tidy-notice")
+        );
+        assert_eq!(sessions.goal_wakes.len(), 1);
+        assert_eq!(sessions.goal_wakes[0].0, mate.id);
+        assert!(sessions.goal_wakes[0].1.contains("tidy MEMORY.md now"));
+    }
+
+    let _ = std::fs::remove_dir_all(home);
+}
+
+#[test]
+fn legacy_receipt_owner_items_stay_in_digest_even_under_card_mode() {
+    let mk = |id: &str, text: &str, owner: serde_json::Value| -> super::Decision {
+        serde_json::from_value(json!({
+            "id": id, "session_id": "s", "scope": "owner", "kind": "owner", "text": text, "choices": [],
+            "sources": ["owner"], "observed_at": 50, "actionable": true, "reconciled": false,
+            "hook_event_id": null, "owner": owner,
+        }))
+        .unwrap()
+    };
+    let card_modes = crate::digest::modes(Some(&json!({
+        "notes": "card",
+        "schedules": "card",
+        "stalls": "card"
+    })));
+    let legacy_items = vec![
+        mk(
+            "i-tidy",
+            "Scout's MEMORY.md is over 6 KB",
+            json!({"type":"tidy","teammate":"m1","name":"Scout","file":"MEMORY.md","place":"/p"}),
+        ),
+        mk(
+            "i-roadmap",
+            "propose roadmap",
+            json!({"type":"roadmap","place":"/p","text":"1. Ship · open"}),
+        ),
+        mk(
+            "i-stall",
+            "task t1 is stuck",
+            json!({"type":"stall","task":"t1","title":"Tax","place":"/p","seat":"Builder"}),
+        ),
+        mk(
+            "i-sched-fail",
+            "run schedule again",
+            json!({"type":"schedule","change":"failed","id":"e1","run":{"kind":"claude","project":"/p","label":"x"},
+                   "when":{"at":"09:00","daily":true},"place":"/p","line":"x","reason":"exit 1"}),
+        ),
+    ];
+    let inputs = crate::digest::Inputs {
+        owner: legacy_items,
+        modes: card_modes,
+        shows: "first".into(),
+        ..crate::digest::Inputs::default()
+    };
+    let d = crate::digest::build(&[], inputs, 0);
+    assert_eq!(d.cards, 0, "receipt-kind items never enter Decisions cards");
+    assert_eq!(
+        d.lines.len(),
+        4,
+        "legacy receipt-kind owner items must remain visible in Digest even when modes are set to card"
+    );
+}

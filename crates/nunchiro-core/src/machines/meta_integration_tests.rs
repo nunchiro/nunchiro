@@ -747,19 +747,15 @@ fn machine_meta_set_display_name_and_owner_only_refusal() {
     core.handle_heard(req_peer).unwrap();
 
     let Reply::Machines {
-        machines,
-        local,
-        ..
+        machines, local, ..
     } = crate::machines::list_cached(&core, None).unwrap()
     else {
         panic!("expected Reply::Machines");
     };
     let local_json = serde_json::to_value(local.unwrap()).unwrap();
     assert_eq!(local_json["display_name"], "Primary Mac");
-    let mb_json = serde_json::to_value(
-        machines.iter().find(|m| m.machine == "macbook").unwrap(),
-    )
-    .unwrap();
+    let mb_json =
+        serde_json::to_value(machines.iter().find(|m| m.machine == "macbook").unwrap()).unwrap();
     assert_eq!(mb_json["display_name"], "Build Book");
 
     // Clear with empty string and null.
@@ -786,7 +782,12 @@ fn machine_meta_set_display_name_and_owner_only_refusal() {
     else {
         panic!("expected Reply::Machines");
     };
-    assert!(serde_json::to_value(l2.unwrap()).unwrap().get("display_name").is_none());
+    assert!(
+        serde_json::to_value(l2.unwrap())
+            .unwrap()
+            .get("display_name")
+            .is_none()
+    );
     assert!(
         serde_json::to_value(m2.iter().find(|m| m.machine == "macbook").unwrap())
             .unwrap()
@@ -807,4 +808,62 @@ fn machine_meta_set_display_name_and_owner_only_refusal() {
     .unwrap();
     let err = core.check_agent(&caller, &req_hijack).unwrap_err();
     assert!(err.contains("not granted"), "{err}");
+}
+
+#[test]
+fn machine_meta_set_refuses_read_only_host_and_wrong_case_without_orphan() {
+    let home = TempHome::new("ro-meta-set");
+    let mut v2 = crate::machines::policy::load_v2(home.path()).unwrap();
+    v2.machines.insert(
+        "studio".into(),
+        crate::machines::policy::MachineEntry {
+            read_only: Some(crate::machines::policy::ReadOnlyLink {
+                host: Some("studio.local".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    );
+    crate::machines::policy::save_v2(home.path(), &v2).unwrap();
+
+    let mut core = Sessions::open(home.path()).unwrap();
+    for bad_alias in ["studio.local", "Studio"] {
+        let req: Request = serde_json::from_value(serde_json::json!({
+            "op": "machine_meta_set",
+            "target": {"kind": "alias", "alias": bad_alias},
+            "display_name": "Orphan"
+        }))
+        .unwrap();
+        let err = core.handle_heard(req).unwrap_err();
+        assert!(err.contains("unknown machine"), "{bad_alias}: {err}");
+        let v2_after = crate::machines::policy::load_v2(home.path()).unwrap();
+        assert!(
+            !v2_after.machines.contains_key(bad_alias),
+            "must not write orphan entry for {bad_alias}"
+        );
+    }
+
+    // Exact stored read-only alias works cleanly and leaves read_only intact.
+    let ok_req: Request = serde_json::from_value(serde_json::json!({
+        "op": "machine_meta_set",
+        "target": {"kind": "alias", "alias": "studio"},
+        "display_name": "Watcher"
+    }))
+    .unwrap();
+    core.handle_heard(ok_req).unwrap();
+    let v2_final = crate::machines::policy::load_v2(home.path()).unwrap();
+    assert_eq!(v2_final.machines.len(), 1);
+    assert_eq!(
+        v2_final
+            .machines
+            .get("studio")
+            .and_then(|e| e.display_name.as_deref()),
+        Some("Watcher")
+    );
+    assert!(
+        v2_final
+            .machines
+            .get("studio")
+            .is_some_and(|e| e.read_only.is_some())
+    );
 }

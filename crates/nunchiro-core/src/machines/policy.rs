@@ -564,18 +564,16 @@ impl MetaFileV2 {
         }
     }
 
-    pub fn status_display_and_policy(&self, alias: &str) -> (Option<String>, Option<MachinePolicy>) {
+    pub fn status_display_and_policy(
+        &self,
+        alias: &str,
+    ) -> (Option<String>, Option<MachinePolicy>) {
         let Some(entry) = self.machines.get(alias) else {
             return (None, None);
         };
-        let display_name = entry
-            .display_name
-            .clone()
-            .or_else(|| entry.policy.display_name.clone());
+        let display_name = entry.display_name.clone();
         let mut pol = entry.policy.clone();
-        if pol.display_name.is_none() {
-            pol.display_name = display_name.clone();
-        }
+        pol.display_name = display_name.clone();
         (display_name, Some(pol))
     }
 
@@ -857,6 +855,11 @@ fn validate_v2(file: &MetaFileV2) -> Result<(), String> {
         valid_alias(alias)?;
         if let Some(name) = &entry.display_name {
             check_stored_display_name(name)?;
+        }
+        if entry.policy.display_name.is_some() {
+            return Err(format!(
+                "machine {alias} display_name must be stored on machine entry, not policy"
+            ));
         }
         validate_policy(&entry.policy)?;
         if let Some(ro) = &entry.read_only {

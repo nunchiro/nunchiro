@@ -6,14 +6,14 @@ import { expect, openWindow, REPO, test } from './fixtures';
 import { isKind, MIN, TITLE, WIDGETS } from '../src/layout/model';
 import { parse, tokenize } from '../src/layout/command';
 
-const KINDS = ['tree', 'waiting', 'terminal', 'composer', 'diff', 'files', 'board', 'search', 'preview', 'artifacts', 'decisions', 'room', 'context'];
+const KINDS = ['tree', 'needs_you', 'terminal', 'composer', 'diff', 'files', 'board', 'search', 'preview', 'artifacts', 'decisions', 'room', 'context'];
 const USER = 'widget:demo';
-const LIST = 'tree, waiting, terminal, composer, diff, files, board, search, preview, artifacts, decisions, room, context';
+const LIST = 'tree, needs_you, terminal, composer, diff, files, board, search, preview, artifacts, decisions, room, context';
 
 // Pre-refactor snapshot: kind -> [title, min w, min h].
 const PINNED: Record<string, [string, number, number]> = {
   tree: ['Tree', 160, 120],
-  waiting: ['Answer strip', 200, 40],
+  needs_you: ['Needs you', 200, 40],
   terminal: ['Terminal', 240, 120],
   composer: ['Composer', 240, 56],
   diff: ['Diff', 240, 120],
@@ -31,7 +31,7 @@ const PINNED: Record<string, [string, number, number]> = {
 // Drawer cards with no sessions: [data-card, aria-label, preview markup].
 const CARDS: [string, string, string][] = [
   ['tree', 'Tree widget: waiting slots', '<i class="bar"></i><i class="ln"></i><i class="ln"></i>'],
-  ['waiting', 'Answer strip widget: answer here', '<span class="txt">appears when waiting</span>'],
+  ['needs_you', 'Needs you widget: always-reserved tray', '<span class="txt">Nothing needs you</span>'],
   ['terminal', 'Terminal widget: follows or pinned', '<span class="txt mono">$ _</span>'],
   ['composer', 'Composer widget: hideable', '<span class="box"></span>'],
   ['diff', 'Diff widget: follows or pinned', '<span class="txt mono">±</span>'],
@@ -48,7 +48,7 @@ const CARDS: [string, string, string][] = [
 // The window's first rendered element per kind: tag.class.
 const RENDERED: Record<string, string> = {
   tree: 'aside.dock l',
-  waiting: 'section.strip',
+  needs_you: 'section.strip',
   terminal: 'div.centre',
   composer: 'div.composer',
   diff: 'aside.dock zone diff',
@@ -65,9 +65,10 @@ const RENDERED: Record<string, string> = {
 
 /** Every kind in its own zone: two columns of six. */
 function everyWidget(): string {
-  const all = [...KINDS.filter((k) => k !== 'tree'), USER]; // D5b: the tree is a sidebar widget, never a zone
+  // Keep composer in col b (not directly under terminal) so every kind renders its own LayoutView zone.
+  const all = [...KINDS.filter((k) => k !== 'tree' && k !== 'composer'), 'composer', USER];
   const col = (id: string, ks: string[]) =>
-    `[[root.children]]\nid = "${id}"\nsplit = "column"\n\n` + ks.map((k) => `[[root.children.children]]\nid = "${k.replace(':', '-')}"\nwidgets = ["${k}"]\n`).join('\n');
+    `[[root.children]]\nid = "${id}"\nsplit = "column"\n\n` + ks.map((k) => `[[root.children.children]]\nid = "${k.replace(/[^A-Za-z0-9-]/g, '-')}"\nwidgets = ["${k}"]\n`).join('\n');
   return `version = 1\nlocked = false\n\n[root]\nid = "main"\nsplit = "row"\n\n${col('a', all.slice(0, 6))}\n${col('b', all.slice(6))}`;
 }
 

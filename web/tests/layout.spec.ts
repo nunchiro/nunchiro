@@ -68,7 +68,9 @@ test('drag move: a zone grip dropped on the right of another zone moves the widg
   const t = (await zone(app, 'terminal').boundingBox())!;
   const a = (await zone(app, 'context').boundingBox())!;
   expect(a.x).toBeGreaterThan(t.x + t.width - 2);
-  expect(await zones(app)).toEqual(['tree', 'terminal', 'context', 'waiting', 'composer']);
+  expect(await zones(app)).toEqual(['tree', 'terminal', 'context']);
+  await expect(app.locator('.sview #waiting-strip')).toHaveCount(1);
+  await expect(app.locator('.sview .composer')).toHaveCount(1);
 });
 
 test('command move: the typed command does what the drag does', async ({ app, core }) => {
@@ -77,7 +79,9 @@ test('command move: the typed command does what the drag does', async ({ app, co
   await layoutCli(app, core, 'move context split right --zone terminal');
   await done(app);
   await expect.poll(() => read(core)).toContain('widgets = ["context"]');
-  expect(await zones(app)).toEqual(['tree', 'terminal', 'context', 'waiting', 'composer']);
+  expect(await zones(app)).toEqual(['tree', 'terminal', 'context']);
+  await expect(app.locator('.sview #waiting-strip')).toHaveCount(1);
+  await expect(app.locator('.sview .composer')).toHaveCount(1);
 });
 
 test('drop preview names the result, the sizes after Done, the session and the command', async ({ app }) => {
@@ -114,7 +118,9 @@ test('split minimum: a zone too small for both halves refuses the split and name
   await openWindow(app);
   // needs 153: typed through `nunchiro layout`, which reports the refusal itself.
   expect(() => core.cli('layout', 'split', 'down', 'terminal', '--zone', 'context')).toThrow('too small: context is 190 px high; split down needs 80 + 120 px');
-  expect(await zones(app)).toEqual(['tree', 'context', 'terminal', 'waiting', 'composer']);
+  expect(await zones(app)).toEqual(['tree', 'context', 'terminal']);
+  await expect(app.locator('.sview #waiting-strip')).toHaveCount(1);
+  await expect(app.locator('.sview .composer')).toHaveCount(1);
   await edit(app);
   // The drop preview says the same before anything is dropped.
   await grab(app, card(app, 'terminal'));
@@ -194,33 +200,32 @@ test('gutters: a gutter resizes without edit mode; an old `locked = true` file l
   await expect(app.getByRole('toolbar', { name: 'Layout edit' }).getByRole('button', { name: 'Locked' })).toHaveCount(0);
 });
 
-test('waiting-removal notice: removing the answer strip first says only signals remain and how to bring it back', async ({ app, core }) => {
-  legacyLayout(core, { strip: 'top' }); // needs 107 (ticket 180): the strip is not drawn above the composer
+test('needs-you zone removal: removing a custom Needs you zone needs no warning and returns the always-present tray above the composer', async ({ app, core }) => {
+  legacyLayout(core, { strip: 'top' });
   await openWindow(app);
   await edit(app);
-  await expect(zone(app, 'waiting').locator('.zwarn')).toContainText('Nunchiro shows waiting items only in');
-  await zone(app, 'waiting').getByRole('button', { name: 'Remove Answer strip from the Answer strip zone' }).click();
-  const notice = app.getByRole('alertdialog', { name: 'Remove the answer strip?' });
-  await expect(notice).toContainText('only signals remain: tree rows, AGENTS dots, tab dots and the menu bar count');
-  await expect(notice).toContainText("from Layout's widget library"); // needs 153: no ':add waiting'
-  await notice.getByRole('button', { name: 'Keep it' }).click();
-  await expect(app.locator('#waiting-strip')).toHaveCount(1);
-  await zone(app, 'waiting').getByRole('button', { name: 'Remove Answer strip from the Answer strip zone' }).click();
-  await notice.getByRole('button', { name: 'Remove' }).click();
-  await expect(app.locator('#waiting-strip')).toHaveCount(0);
-  await expect(app.locator('.emsg')).toContainText("the Answer strip card in Layout's widget library brings it back");
-  // A22: removing the last zone signal is accepted now (the Tree always shows waiting); was a refusal "waiting would show only in the menu bar".
+  await expect(zone(app, 'waiting').locator('.zwarn')).toHaveCount(0);
+  await zone(app, 'waiting').getByRole('button', { name: 'Remove Needs you from the Needs you zone' }).click();
+  await expect(app.getByRole('alertdialog')).toHaveCount(0);
+  await expect(zone(app, 'waiting')).toHaveCount(0);
+  await expect(app.locator('.emsg')).toHaveText('');
   await zone(app, 'context').getByRole('button', { name: /^Remove .* from the Context zone$/ }).click();
   await expect(zone(app, 'context')).toHaveCount(0);
   const undo = app.getByRole('toolbar', { name: 'Layout edit' }).getByRole('button', { name: /^Undo/ });
-  await undo.click(); // brings AGENTS back
-  await undo.click(); // brings the strip back
+  await undo.click(); // brings Context back
+  await undo.click(); // brings the custom Needs you zone back
   await done(app);
   await expect(app.locator('#waiting-strip')).toHaveCount(1);
-  // Default composer renders inside .sview when directly under terminal; waiting placed above terminal keeps its zone.
-  expect(await zones(app)).toEqual(['tree', 'context', 'waiting', 'terminal']); // ticket 180: strip placed on top
+  // Default composer renders inside .sview when directly under terminal; custom Needs you zone placed above terminal keeps its zone.
+  expect(await zones(app)).toEqual(['tree', 'context', 'waiting', 'terminal']);
   await expect(app.locator('.sview .composer')).toHaveCount(1);
-  await expect.poll(() => read(core)).toContain('widgets = ["waiting"]');
+  await expect.poll(() => read(core)).toContain('widgets = ["needs_you"]');
+  // Removing the custom Needs you zone and clicking Done returns the always-present tray above the composer outside edit mode too.
+  await edit(app);
+  await zone(app, 'waiting').getByRole('button', { name: 'Remove Needs you from the Needs you zone' }).click();
+  await done(app);
+  expect(await zones(app)).toEqual(['tree', 'context', 'terminal']);
+  await expect(app.locator('.sview #waiting-strip[data-needs-you-tray]')).toHaveCount(1);
 });
 
 test('Reset restores the default layout', async ({ app, core }) => {
@@ -242,7 +247,7 @@ test('3-step Undo: four changes, three undos back to after the first; a fourth f
   // needs 153: the four changes are the window's own (library drops and ✕), not typed lines.
   await dropOnEdge(app, 'context', 'right');
   const first = await zones(app);
-  await dropOnEdge(app, 'waiting', 'left');
+  await dropOnEdge(app, 'needs_you', 'left');
   await zone(app, 'composer').getByRole('button', { name: /^Remove .* from the Composer zone$/ }).click();
   await zone(app, 'tree').getByRole('button', { name: /^Remove .* from the Tree zone$/ }).click();
   const undo = app.getByRole('toolbar', { name: 'Layout edit' }).getByRole('button', { name: /^Undo/ });
@@ -274,8 +279,7 @@ test('Acceptance 14: split, stack, pin and remove give the same layout.toml from
   await app.mouse.move(tr.x, tr.y, { steps: 6 });
   await app.mouse.up();
   await layoutCli(app, core, 'pin alpha --zone terminal');
-  await zone(app, 'waiting').getByRole('button', { name: 'Remove Answer strip from the Answer strip zone' }).click();
-  await app.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click();
+  await zone(app, 'waiting').getByRole('button', { name: 'Remove Needs you from the Needs you zone' }).click();
   await done(app);
   // Done has saved: the removed zone is gone from the file ('terminal@alpha' was there already, from the pin's own save).
   await expect.poll(() => read(core)).not.toContain('id = "waiting"');
@@ -323,14 +327,15 @@ test('Acceptance 14: split, stack, pin and remove give the same layout.toml from
   expect(read(core)).toBe(gui);
 });
 
-test('nunchiro layout: removing the strip says what remains; a window in edit mode refuses; bad commands are named', async ({ app, core }) => {
+test('nunchiro layout: removing a custom needs_you zone keeps the default tray without misleading signals-only warning; edit mode refuses; bad commands are named', async ({ app, core }) => {
   await openWindow(app);
   const out = core.cli('layout', 'remove', 'waiting');
-  expect(out.text).toContain('answer strip removed: only signals remain');
-  expect(out.text).toContain('nunchiro layout add waiting');
+  expect(out.text).toContain('remove needs_you');
+  expect(out.text).not.toContain('only signals remain');
+  await expect(app.locator('.sview #waiting-strip[data-needs-you-tray]')).toHaveCount(1);
   expect(() => core.cli('layout', 'split', 'right', 'chat')).toThrow(/unknown widget "chat"/);
   await edit(app);
-  expect(() => core.cli('layout', 'add', 'waiting')).toThrow(/editing the layout: press Done or Cancel/);
+  expect(() => core.cli('layout', 'add', 'needs_you')).toThrow(/editing the layout: press Done or Cancel/);
 });
 
 test('invalid or newer layout.toml: kept untouched, the window keeps its last good layout and names the line', async ({ app, core }) => {
@@ -343,9 +348,11 @@ test('invalid or newer layout.toml: kept untouched, the window keeps its last go
   const line = bad.split('\n').findIndex((l) => l.includes('"chat"')) + 1;
   const alert = app.locator('.status .lerr');
   await expect(alert).toContainText(`layout.toml has a problem on line ${line}.`);
-  await expect(alert).toHaveAttribute('title', `layout.toml line ${line}: unknown widget "chat"; widgets: tree, waiting, terminal, composer, diff, files, board, search, preview, artifacts, decisions, room, context`);
+  await expect(alert).toHaveAttribute('title', `layout.toml line ${line}: unknown widget "chat"; widgets: tree, needs_you, terminal, composer, diff, files, board, search, preview, artifacts, decisions, room, context`);
   await expect(alert).toContainText('using the last good layout');
-  expect(await zones(app)).toEqual(['tree', 'context', 'terminal', 'waiting', 'composer']);
+  expect(await zones(app)).toEqual(['tree', 'context', 'terminal']);
+  await expect(app.locator('.sview #waiting-strip')).toHaveCount(1);
+  await expect(app.locator('.sview .composer')).toHaveCount(1);
   // A change in the window is not saved over the broken file.
   await nudge(app);
   await app.waitForTimeout(300);
@@ -367,14 +374,14 @@ test('two windows editing at once: last Done wins, and the other window shows it
   await edit(app);
   await edit(b);
   await dropOnEdge(app, 'context', 'right');
-  await dropOnEdge(b, 'waiting', 'left');
+  await dropOnEdge(b, 'needs_you', 'left');
   await done(app);
   await expect.poll(() => read(core)).toContain('context-2');
   await expect(b.locator('.emsg')).toContainText('layout.toml changed elsewhere. Done will overwrite it');
   await done(b);
-  await expect.poll(() => read(core)).toContain('waiting-2');
+  await expect.poll(() => read(core)).toContain('id = "needs-you"');
   expect(read(core)).not.toContain('context-2');
-  await expect.poll(() => zones(app)).toEqual(['waiting-2', 'tree', 'context', 'terminal', 'waiting', 'composer']);
+  await expect.poll(() => zones(app)).toEqual(['needs-you', 'tree', 'context', 'terminal']);
 });
 
 test('prefix L with a Korean input source enters edit mode; a Hangul session name pins through the CLI', async ({ app, core }) => {
@@ -418,9 +425,8 @@ for (const how of ['composer', 'terminal'] as const)
     await expect.poll(() => (core.cli('snapshot', '--json').sessions as { id: string; attention: { waiting: boolean } }[]).filter((s) => agents.includes(s.id) && s.attention.waiting).length, { timeout: 5000 }).toBe(3); // the tree is not drawn in edit mode
     // needs 107 (ticket 180): the strip fills its own zone beside the terminal, which keeps its size.
     await expect(app.locator('#waiting-strip .qcard')).toHaveCount(1);
-    // Ticket 370 (f6568f12): the quiet project is drawn open from the start, so its head and first row stay; only the rows
-    // under them change as the decision lines arrive. Ticket 1032: the Assistants head and its set-up row are tree-0 and 1.
-    expect(unmoved(before, await boxes(app))).toEqual(['tree-4', 'tree-5', 'tree-6', 'strip']);
+    // Always-reserved tray never shifts on arrival, so only the newly-expanded tree rows move.
+    expect(unmoved(before, await boxes(app))).toEqual(['tree-4', 'tree-5', 'tree-6']);
     expect(unmoved(zonesBefore, await zoneBoxes()).sort()).toEqual([]); // no zone, its label or the terminal moves
     expect(await target.evaluate((el) => el === document.activeElement)).toBe(true);
     if (cdp) {
@@ -436,9 +442,9 @@ for (const how of ['composer', 'terminal'] as const)
 test('an outside change clears the undo history and says so, so Undo never erases a hand edit', async ({ app, core }) => {
   await openWindow(app);
   await edit(app);
-  await dropOnEdge(app, 'waiting', 'right');
+  await dropOnEdge(app, 'needs_you', 'right');
   await done(app);
-  await expect.poll(() => read(core)).toContain('waiting-2');
+  await expect.poll(() => read(core)).toContain('id = "needs-you"');
   const hand = read(core).replace('size = 256', 'size = 300');
   fs.writeFileSync(file(core), hand);
   await expect(app.locator('.status .lnote')).toHaveText('layout.toml changed outside this window: undo history cleared');
@@ -463,11 +469,11 @@ test('nunchiro layout goes to one window: the newest, or the one last worked in;
   expect(() => core.cli('layout', 'add', 'waiting')).toThrow(/editing the layout/);
   // Back in b: b takes it while a is still editing.
   await b.locator('footer.status').click();
-  expect(core.cli('layout', 'add', 'waiting').type).toBe('text');
-  await expect.poll(() => read(core)).toContain('widgets = ["waiting"]'); // the file header names every widget kind
+  expect(core.cli('layout', 'add', 'needs_you').type).toBe('text');
+  await expect.poll(() => read(core)).toContain('widgets = ["needs_you"]'); // the file header names every widget kind
   // Undo is the file's, not a window's: it works with a still editing and no window history involved.
   expect(core.cli('layout', 'undo').text).toBe('undo');
-  await expect.poll(() => read(core)).not.toContain('widgets = ["waiting"]');
+  await expect.poll(() => read(core)).not.toContain('widgets = ["needs_you"]');
   expect(read(core)).toContain('widgets = ["context"]');
   // The first change is undone back to no file: the default layout.
   expect(core.cli('layout', 'undo').text).toBe('undo');
@@ -485,20 +491,20 @@ test('Done, then CLI undo at once: the window shows the undone layout and its ne
   for (let run = 0; run < 4; run++) {
     await edit(app);
     // needs 153: the two zones are library drops (no typed line).
-    await dropOnEdge(app, 'waiting', 'right');
-    await dropOnEdge(app, 'waiting', 'left');
+    await dropOnEdge(app, 'needs_you', 'right');
+    await dropOnEdge(app, 'needs_you', 'left');
     await done(app);
     // Undo the moment the save is on disk, inside one 250 ms watch interval.
-    await expect.poll(() => read(core), { intervals: [5] }).toContain('waiting-3');
+    await expect.poll(() => read(core), { intervals: [5] }).toContain('needs-you-2');
     core.cli('layout', 'undo');
     // Done saved both zones as one step: undo takes the file back to before it, and the window follows.
-    await expect.poll(() => zones(app)).not.toContain('waiting-3');
-    expect(await zones(app)).not.toContain('waiting-2');
+    await expect.poll(() => zones(app)).not.toContain('needs-you-2');
+    expect(await zones(app)).not.toContain('needs-you');
     // The window's next save (a gutter step) starts from the undone layout and must not bring the zones back.
     await nudge(app);
     await expect.poll(() => read(core)).toContain(`size = ${272 + 16 * run}`);
-    expect(read(core)).not.toContain('waiting-2');
-    expect(await zones(app)).not.toContain('waiting-2');
+    expect(read(core)).not.toContain('id = "needs-you"');
+    expect(await zones(app)).not.toContain('needs-you');
   }
 });
 

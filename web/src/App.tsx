@@ -98,11 +98,12 @@ import { useDecisionJump } from './decisions/useDecisionJump'; // needs 183
 import { useGlobalKeys, useKeySink } from './chrome/useGlobalKeys'; // needs 183
 import { usePaneMode } from './layout/usePaneMode'; // needs 183
 import { useBoardRail } from './board/useBoardRail'; // needs 183
-import { removesStrip, useRailFold, useRails } from './layout/useRails'; // needs 183
+import { useRailFold, useRails } from './layout/useRails'; // needs 183
 import { useSplitGlue } from './split/useSplitGlue'; // needs 183
 import { useCoreLink, useTurnCue } from './chrome/useCoreLink'; // needs 183
 import { useComposerSend } from './chat/useComposerSend'; // needs 183
 import { ComposerWidget, insertQuote, useQuoteHost } from './chat/ComposerWidget'; // needs 183
+import { openTrayReview, restoreReviewStash, useSyncReviewSession } from './chat/reviewStash';
 import { CentreView, place } from './chrome/CentreView'; // needs 183
 import { StatusBar } from './chrome/StatusBar'; // needs 183
 import { buildCommands } from './chrome/commands'; // needs 183
@@ -204,9 +205,6 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   const editing = store.editing;
   const [selected, setSelected] = useState<string | null>(null);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
-  const [ask, setAsk] = useState<{ op: Op } | null>(null);
-  const keepStrip = () => (setAsk(null), setTimeout(() => (askFrom.current as HTMLElement | null)?.focus?.(), 0));
-  const askFrom = useRef<Element | null>(null); // where focus was when the "Remove the answer strip?" dialog opened
   // v1b-05: chips per session; chat thumbnails read through this core and these sessions' folders. A layout effect:
   // it runs after render and before any thumbnail's (passive) load effect of the same commit.
   const images = useImages(core);
@@ -219,13 +217,12 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   const { layoutSeen } = useCoreLink({ seen, core, store, connected, setConnected, snapped, setSessions, setFirstSnapshot, setBoardList, setOwnerList, settings, setSettings, setTabs, setActive, shown: shownRef });
 
   const runOp = useCallback(
-    async (op: Op, confirmed = false) => {
-      if (!confirmed && removesStrip(store.current, op)) return (askFrom.current = document.activeElement, setAsk({ op }));
+    async (op: Op) => {
       if (op.op === 'undo') return void arrange.undo().catch((e: Error) => setMessage({ text: lineError(t, e), error: true }));
       try {
         const text = await store.run(op, measureDom);
         arrange.zoneStep(text); // needs 153: no ":" command syntax shown
-        setMessage(count(store.current, 'waiting') === 0 ? { text: t('leftovers.stripGone', { signals: t('leftovers.signalsLeft') }), error: false } : null);
+        setMessage(null);
       } catch (e) {
         setMessage({ text: lineError(t, e), error: true });
       }
@@ -500,7 +497,6 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
           onAction={onAction}
           onAnswer={onAnswer} // V2-8e
           onDetails={(d) => void (d.session_id === front && !alsoInDecisions(d) && focusCard(document.querySelector('.composer .deccard.docked')) || onDetails(d))} // V2-8e; ticket 1030: the session in front's card is above its composer
-          signal={strip === 'signal'} // v1a-08
           // N25 (look 1117 v3): a board card whose task waits on a merge card names that merge in the tree, as the card does.
           board={treeItems} // v1b-18
           needYou={{ sessions: deciding, owner: ownerList }} // ticket 1067: the lead row's pill says the Team view's number
@@ -545,27 +541,24 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
 
   useGlobalKeys({ editing, palette, finish, arrange, setMessage, drag, settings, update, setPaneNote, hints, copyId, bindings: withPluginKeys(bindings, plugins.keys), pane, paneApi, armed, setArmed, run, current, core, toSink, fromSink, inSettings: overlay === 'settings' });
 
-  const strip = settings.strip;
   const showInputSourceBanner = boot.ctrlSpaceTaken && !settings.inputSourceChecked && (bindings.prefix ?? []).includes('Control+Space');
   // A pin names a session by id or by its shown name; it may be one that is not running yet.
   const pinned = (pin: string) => sessions.find((s) => s.id === pin || sessionName(s) === pin) ?? null;
 
   const host = useMemo(() => chatHost(layout, editing), [layout, editing]);
-  const centreView = (hostChat: boolean, pin?: string) => <CentreView {...{ pin, t, projectCount: projectList.length, tabs, shown: pj.visible, project: pj.selected, byId, sessions, deciding, active, setActive, renaming, setRenaming, focusTab, closeTab, dragTab, moveTab, rename, moved, jumps, current, core, placeText, openSideChat, headStat, bars, notify, sideChats, connected, setTabs, open, windowCtx, boot, stripShows, composerView, pickSplit, pinSplit, closeSplit, splitState, settings, bindings, run, termTheme, paneTerm, composer, pinned }} chatComposer={hostChat && !pin && host.composer ? composerView(true) : null} chatStrip={hostChat && !pin && host.waiting ? stripWidget(true) : null} />;
+  useSyncReviewSession(active);
+  const restoreDraft = () => restoreReviewStash(composer.current, current?.id ?? null, open, grow);
+  const openFromTray = (d: Decision) => openTrayReview(d, composer.current, current?.id ?? null, onAction, () => focusCard(document.querySelector('.composer .deccard.docked')));
+  const centreView = (hostChat: boolean, pin?: string) => <CentreView {...{ pin, t, projectCount: projectList.length, tabs, shown: pj.visible, project: pj.selected, byId, sessions, deciding, active, setActive, renaming, setRenaming, focusTab, closeTab, dragTab, moveTab, rename, moved, jumps, current, core, placeText, openSideChat, headStat, bars, notify, sideChats, connected, setTabs, open, windowCtx, boot, composerView, pickSplit, pinSplit, closeSplit, splitState, settings, bindings, run, termTheme, paneTerm, composer, pinned }} chatComposer={hostChat && !pin && host.composer ? composerView(true) : null} chatStrip={hostChat && !pin && (host.needsYou || count(layout, 'needs_you') === 0) ? stripWidget(true) : null} />;
 
-  // needs 107, A22: no strip in the default layout; one the user places is drawn wherever it is (an old strip zone right above the
-  // composer is dropped once by the layout store).
-  // CHROME: the decision the answer strip shows (strip on and placed), so the chat's own line skips it.
-  const stripShows = strip === 'on' && count(layout, 'waiting') > 0 ? waitingOrder(ordered, board, ownerList)[0]?.id ?? null : null;
   const stripWidget = (first: boolean) => (
-      <section id={first ? 'waiting-strip' : undefined} className="strip" data-zone="strip" data-mode={strip} aria-label={t('shell.widget.waiting')}>
-        {/* v1a-08: strip content */}
-        <Strip mode={strip} sessions={ordered} core={core} hint={label(bindings['waiting.next']?.[0] ?? '', bindings)} onOpen={onAction} board={board} owner={ownerList} boardLevel={{ level: notify.levels[BOARD_LEVEL] ?? 'all', set: (l) => notify.setLevel(BOARD_LEVEL, l) }} />
+      <section id={first ? 'waiting-strip' : undefined} className="strip" data-needs-you-tray="" data-zone="needs_you" aria-label={t('shell.widget.needs_you')}>
+        <Strip sessions={ordered} core={core} hint={label(bindings['waiting.next']?.[0] ?? '', bindings)} onOpen={openFromTray} onRestoreDraft={restoreDraft} board={board} owner={ownerList} boardLevel={{ level: notify.levels[BOARD_LEVEL] ?? 'all', set: (l) => notify.setLevel(BOARD_LEVEL, l) }} />
       </section>
     );
 
   const treeItems = withMerges(board, ownerList, t); // N25: a merge card's line in its project's rows
-  const composerView = (first: boolean, pin?: string) => <ComposerWidget {...{ first, pin, composerHidden: composerHidden || isViewTab(active) /* ticket 571: the Room has its own composer; ticket 993: Schedules has none */, pinned, current, termComposer, connected, images, pressRow, t, core, setPaneNote, bindings, handoff, setHandoff, sideChats, send, uncertainSend, pendingEnter, composer, givenBack, setGivenBack, setDrafts, drafts, grow, steerNow, backgroundSend, stopAgent, closedText, run, placeText, sessions, follow, resume, resuming, front, onAnswer, owner: ownerList }} />;
+  const composerView = (first: boolean, pin?: string) => <ComposerWidget {...{ first, pin, composerHidden: composerHidden || isViewTab(active) /* ticket 571: the Room has its own composer; ticket 993: Schedules has none */, pinned, current, termComposer, connected, images, pressRow, t, core, setPaneNote, bindings, handoff, setHandoff, sideChats, send, uncertainSend, pendingEnter, composer, givenBack, setGivenBack, setDrafts, drafts, grow, steerNow, backgroundSend, stopAgent, closedText, run, placeText, sessions, follow, resume, resuming, front, onAnswer, onRestoreDraft: restoreDraft, owner: ownerList }} />;
 
   const widget = (item: Item, ctx: WidgetCtx) => renderWidget(item, ctx.first, windowCtx(), ctx.zone.id, () => void runOp({ op: 'remove', zone: ctx.zone.id, tab: ctx.tab + 1 }), host.zone === ctx.zone.id && host.tab === ctx.tab); // V2.5-38: the board's view is per zone
   // end v1b-28
@@ -685,21 +678,6 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
       {peek && <SplitOverlay widget={peek} onDrop={dropSplit} onBar={barHint} onEnd={endPeek} />}
       {drag && (
         <DragLayer source={drag} layout={layout} onDrop={(l) => land(l, drag)} onEnd={() => setDrag(null)} />
-      )}
-      {ask && (
-        // Esc = Keep, as StopAsk (NewSession.tsx) does; focus goes back to the button that asked. The Esc stays inside the dialog (Layout edit keeps going).
-        <div className="wnotice" role="alertdialog" aria-label={t('rest.shell.stripRemove.title')} aria-describedby="wnotice-text" onKeyDown={(e) => (e.stopPropagation(), e.key === 'Escape' && keepStrip())}>
-          <b>{t('rest.shell.stripRemove.title')}</b>
-          <p id="wnotice-text">{t('rest.shell.stripRemove.body', { signals: t('leftovers.signalsLeft') })}</p>
-          <div className="row">
-            <button className="btn" autoFocus onClick={keepStrip}>
-              {t('rest.shell.stripRemove.keep')}
-            </button>
-            <button className="btn p" onClick={() => (setAsk(null), void runOp(ask.op, true))}>
-              {t('rest.shell.stripRemove.remove')}
-            </button>
-          </div>
-        </div>
       )}
       {quit && <QuitDialog t={t} sessions={sessions} busy={quit.busy} error={quit.error} details={quit.details} onCancel={() => setQuit(null)} onConfirm={() => void confirmQuit()} />}
       {closeNotice && <CloseNotice t={t} fullQuit={`${label('Meta+Alt+KeyQ', bindings)} or the menu bar icon`} onClose={closeWindow} onCancel={() => setCloseNotice(false)} />}

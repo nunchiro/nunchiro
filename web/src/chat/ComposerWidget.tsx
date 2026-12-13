@@ -16,6 +16,7 @@ import { ChromeIcon } from '../chrome/icons';
 import { ComposerMenu } from './ComposerMenu';
 import { ContextChips } from './ContextChips';
 import { ComposerStash } from './ComposerStash';
+import { applyRestoreToBox, clearDockReveal, clearReviewStashFor, getReviewStash, getSavedSelection, saveSelection, takePendingRestore, useDockRevealedFor } from './reviewStash';
 import { getDraft, setDraft } from '../composer-drafts';
 import { ContextRing, useSessionContext } from './ContextRing';
 import { PlusMenu } from '../chrome/PlusMenu';
@@ -89,6 +90,7 @@ type Props = { first: boolean; pin?: string } & Pick<ReturnType<typeof useCompos
     /** Ticket 1030: the session in front, whose asks and Outbox cards show right above its composer (null: none). */
     front: string | null;
     onAnswer: OnAnswer;
+    onRestoreDraft?: () => boolean;
     owner: Decision[];
   };
 
@@ -130,7 +132,7 @@ export function ComposerWidget(props: Props) {
   return <ComposerBody {...props} target={target} />;
 }
 
-function ComposerBody({ first, pin, target, current, connected, images, pressRow, t, core, setPaneNote, bindings, handoff, setHandoff, sideChats, send, uncertainSend, pendingEnter, composer, givenBack, setGivenBack, setDrafts, drafts, grow, steerNow, backgroundSend, stopAgent, closedText, run, placeText, sessions, follow, resume, resuming, front, onAnswer, owner }: Props & { target: Session | null }) {
+function ComposerBody({ first, pin, target, current, connected, images, pressRow, t, core, setPaneNote, bindings, handoff, setHandoff, sideChats, send, uncertainSend, pendingEnter, composer, givenBack, setGivenBack, setDrafts, drafts, grow, steerNow, backgroundSend, stopAgent, closedText, run, placeText, sessions, follow, resume, resuming, front, onAnswer, onRestoreDraft, owner }: Props & { target: Session | null }) {
   const name = target ? sessionName(target) : pin;
   // v25-quiet-chat: the first message waiting for a startup dialog (held.ts); Cancel and Esc put the words back in the box.
   const held = useHeld(target?.id);
@@ -152,6 +154,10 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
   // Bash mode is the box's `data-shell` (useComposerSend grow sets it from a leading "!"); the placeholder follows it.
   const cbox = useRef<HTMLDivElement>(null);
   const [bash, setBash] = useState(false);
+  const [composerFocused, setComposerFocused] = useState(false);
+  const [imeComposing, setImeComposing] = useState(false);
+  const dockRevealedFor = useDockRevealedFor();
+  const dockTrack = useRef<{ sid: string | null; seen: Set<string>; deferred: Set<string> }>({ sid: null, seen: new Set(), deferred: new Set() });
   useEffect(() => {
     const el = cbox.current;
     if (!el) return;
@@ -254,9 +260,40 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
     const ahead = id ? heldLog.findIndex((r) => r.id === id) : -1;
     return ahead > 0 ? t('chat.held.behind', { n: ahead }) : t('chat.held.working');
   };
-  // Ticket 1030: the card of the session in front; its keys act only while it has focus (Shift+Tab from the box).
+  // Typing deferral: defer only newly arriving cards while actively typing / composing IME in the
+  // focused composer; cards already visible before typing started stay visible (Shift+Tab keeps working).
   const inFront = !pin && !!target && target.id === front;
-  const dockAsks = inFront ? waitingAsks(target.pending) : [];
+  const rawAsks = inFront ? waitingAsks(target.pending) : [];
+  const rawOut = inFront ? owner.filter((d) => d.owner?.type === 'outward' && d.session_id === target.id) : [];
+  // Night tidy's card docks in the chat of the bot it is for (the Chief's, or each bot's own without a Chief).
+  const rawNight = inFront ? owner.filter((d) => d.owner?.type === 'night_tidy' && !!target.teammate && d.session_id === target.teammate) : [];
+  const allDockIds = [...rawAsks, ...rawOut, ...rawNight].map((d) => d.id);
+  const activelyTyping = !!target && composerFocused && (!!drafts[target.id] || bash || imeComposing);
+  const revealed = !!target && dockRevealedFor === target.id;
+  const track = dockTrack.current;
+  const trackSid = inFront ? target.id : null;
+  if (track.sid !== trackSid) {
+    track.sid = trackSid;
+    track.seen = new Set(allDockIds);
+    track.deferred = new Set();
+  } else {
+    const liveSet = new Set(allDockIds);
+    for (const id of track.seen) if (!liveSet.has(id)) track.seen.delete(id);
+    for (const id of track.deferred) if (!liveSet.has(id)) track.deferred.delete(id);
+    if (!activelyTyping || revealed) {
+      track.deferred.clear();
+      for (const id of allDockIds) track.seen.add(id);
+    } else {
+      for (const id of allDockIds) {
+        if (!track.seen.has(id)) {
+          track.seen.add(id);
+          track.deferred.add(id);
+        }
+      }
+    }
+  }
+  // Ticket 1030: the card of the session in front; its keys act only while it has focus (Shift+Tab from the box).
+  const dockAsks = rawAsks.filter((d) => !track.deferred.has(d.id));
   // Ticket 1097: the card's first item is a question with a "Type something" option (the card's own box, S2-7): what the box
   // sends goes as that option's answer, as T3 Code's composer does, not as a message held behind the card.
   const asked = dockAsks[0] as Item | undefined;
@@ -268,6 +305,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
     if (!target || typeAt < 0 || !text || text.length > DENY_NOTE_MAX || images.of(target.id).length) return false;
     const p = onAnswer(asked!, { type: 'choose_with', index: typeAt, text });
     if (!p) return false;
+    clearReviewStashFor(target.id);
     box.value = '';
     grow(box);
     setDrafts((d) => ({ ...d, [target.id]: false }));
@@ -275,9 +313,8 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
     void p.catch((e) => (toBox(box, text), setPaneNote(errorNote(notePlain(t, e), e))));
     return true;
   };
-  const dockOut = inFront ? owner.filter((d) => d.owner?.type === 'outward' && d.session_id === target.id) : [];
-  // Night tidy's card docks in the chat of the bot it is for (the Chief's, or each bot's own without a Chief).
-  const dockNight = inFront ? owner.filter((d) => d.owner?.type === 'night_tidy' && !!target.teammate && d.session_id === target.teammate) : [];
+  const dockOut = rawOut.filter((d) => !track.deferred.has(d.id));
+  const dockNight = rawNight.filter((d) => !track.deferred.has(d.id));
   // Ticket 1130 C6 (owner Q2; mockup docs/design/first-use-b-1130/mockup.html #c6): a pasted stdio `claude mcp add` line
   // shows one offer row with the name and the whole command. Nothing is added before the click; the text stays in the box
   // and Enter still sends it. The add is Settings > Skills & hooks' own sealed `extensions_mcp_add` (env values never
@@ -383,7 +420,23 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
               <p className="dc-hint dc-also">{t('decisions.alsoInDecisions')}</p>
             </div>
           ))}
-          {dockAsks.length > 0 && <DecisionCard session={target} docked onAnswer={onAnswer} onBack={() => composer.current?.focus()} t={t} note={dockAsks.some(alsoInDecisions) ? t('decisions.alsoInDecisions') : undefined} />}
+          {dockAsks.length > 0 && (
+            <DecisionCard
+              session={target}
+              docked
+              onAnswer={onAnswer}
+              onBack={() => {
+                clearDockReveal();
+                if (!onRestoreDraft?.()) composer.current?.focus();
+              }}
+              onAnswered={() => {
+                clearDockReveal();
+                if (getReviewStash() && target.pending.length <= 1) onRestoreDraft?.();
+              }}
+              t={t}
+              note={dockAsks.some(alsoInDecisions) ? t('decisions.alsoInDecisions') : undefined}
+            />
+          )}
         </div>
       )}
       {shownOffer && (
@@ -493,11 +546,39 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
             // V2.5-54 A8: a box meeting another session than the one it last held (a tab switch, or a new box) keeps the old
             // session's text as its draft and shows this one's. The box's own text is the truth at that moment.
             if (el && target && el.dataset.draftFor !== target.id) {
-              if (el.dataset.draftFor) setDraft(el.dataset.draftFor, (el.closest('.cbox')?.hasAttribute('data-shell') ? '!' : '') + el.value);
-              el.value = getDraft(target.id);
-              el.dataset.draftFor = target.id;
-              grow(el);
+              if (el.dataset.draftFor) {
+                saveSelection(el.dataset.draftFor, el);
+                setDraft(el.dataset.draftFor, (el.closest('.cbox')?.hasAttribute('data-shell') ? '!' : '') + el.value);
+              }
+              const restore = takePendingRestore(target.id);
+              if (restore) {
+                applyRestoreToBox(el, restore, grow);
+                requestAnimationFrame(() => {
+                  if (el.isConnected && el.dataset.draftFor === restore.sessionId) {
+                    applyRestoreToBox(el, restore, grow);
+                  }
+                });
+              } else {
+                el.value = getDraft(target.id);
+                el.dataset.draftFor = target.id;
+                grow(el);
+                const savedSel = getSavedSelection(target.id);
+                if (savedSel && el.value) {
+                  try {
+                    el.setSelectionRange(savedSel.start, savedSel.end, savedSel.direction);
+                    el.scrollTop = savedSel.scrollTop;
+                  } catch {
+                    // Ignore selection errors on disabled textarea.
+                  }
+                }
+              }
               if (el.value) setDrafts((d) => (d[target.id] ? d : { ...d, [target.id]: true }));
+            } else if (el && target) {
+              const restore = takePendingRestore(target.id);
+              if (restore) {
+                applyRestoreToBox(el, restore, grow);
+                if (el.value) setDrafts((d) => (d[target.id] ? d : { ...d, [target.id]: true }));
+              }
             }
             const back = el && target ? givenBack[target.id] : '';
             if (el && back && !el.value) {
@@ -515,6 +596,13 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
             const o = offers && target ? composerOffer(e.clipboardData.getData('text/plain')) : null;
             if (o && target) setOffer({ ...o, sid: target.id });
           }}
+          onFocus={() => setComposerFocused(true)}
+          onBlur={(e) => {
+            setComposerFocused(false);
+            if (target) saveSelection(target.id, e.currentTarget);
+          }}
+          onCompositionStart={() => setImeComposing(true)}
+          onCompositionEnd={() => setImeComposing(false)}
           onCompositionUpdate={() => typingPing(core, target)}
           onInput={(e) => {
             const el = e.currentTarget; // read now: the updater below runs after the event is gone
@@ -527,6 +615,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
             grow(el, true, !ie.inputType || (ie.inputType === 'insertText' && !!ie.data?.startsWith('!') && el.selectionStart === ie.data.length));
             if (offer && offer.sid === target?.id && !el.value.includes(offer.line)) setOffer(null); // the pasted line was edited away
             if (!target) return;
+            clearReviewStashFor(target.id);
             if (givenBack[target.id]) setGivenBack(({ [target.id]: _, ...rest }) => rest); // typed over: it is the user's now
             const typed = !!el.value;
             if (coordHere) setGoalHit(goalSignal(el.value, sessions.filter((s) => s.project === target.project && s.id !== target.id), goalTasks) ? target.id : null); // a new state only when the answer changes

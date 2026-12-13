@@ -140,8 +140,8 @@ test('a Hangul 64 KiB question ellipsises in the strip, shows whole on expand, a
   cards(core, [flag('long', question)]);
   const c = card(app, 'integration:roadmap:long@1');
   await expect(c).toBeVisible();
-  // V1A-60b (needs 77): only the strip's own box changes as it appears.
-  expect(unmoved(before, await boxes(app))).toEqual(['strip']);
+  // The Needs you tray always reserves its slot, so nothing shifts when the card appears.
+  expect(unmoved(before, await boxes(app))).toEqual([]);
   const what = c.locator('.what');
   expect(await what.evaluate((e) => e.scrollWidth > e.clientWidth && getComputedStyle(e).textOverflow === 'ellipsis')).toBe(true);
   expect((await c.boundingBox())!.height).toBeLessThanOrEqual(24);
@@ -155,7 +155,7 @@ test('a Hangul 64 KiB question ellipsises in the strip, shows whole on expand, a
   const vw = app.viewportSize()!;
   expect(Math.abs(fb.x + fb.width / 2 - vw.width / 2)).toBeLessThan(2);
   expect(fb.y).toBeGreaterThan(0);
-  expect(unmoved(before, await boxes(app))).toEqual(['strip']);
+  expect(unmoved(before, await boxes(app))).toEqual([]);
   await app.keyboard.press('Escape');
   await expect(full).toBeHidden();
 });

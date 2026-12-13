@@ -166,7 +166,6 @@ type Props = { pin?: string } & Pick<ReturnType<typeof useTabs>, 'renaming' | 's
     open: (id: string) => void;
     windowCtx: () => WindowCtx;
     boot: Boot;
-    stripShows: string | null;
     composerView: (first: boolean, pin?: string) => ReactNode;
     settings: Settings;
     bindings: ReturnType<typeof merge>;
@@ -869,6 +868,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
           return <FileView key={id} core={core} file={f} cwd={byId.get(f.root)?.cwd} machine={byId.get(f.root)?.machine} visible={active === id} jump={jumps[id]} />;
         })}
       </div>
+      {chatStrip}
       {chatComposer && (
         <>
           <div
@@ -918,7 +918,6 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
           </div>
         </>
       )}
-      {chatStrip}
       </div>
       </SplitHost>
       <FreshToast t={t} />

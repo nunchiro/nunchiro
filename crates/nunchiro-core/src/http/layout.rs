@@ -173,33 +173,7 @@ fn check(
             }
             let mut out = Vec::new();
             for w in widgets.into_inner() {
-                let (kind, pin) = w.get_ref().split_once('@').unwrap_or((w.get_ref(), ""));
-                let pinned = w.get_ref().contains('@');
-                // v1b-19: `widget:<name>` names a user widget by syntax only, so a missing one still loads.
-                let user = kind
-                    .strip_prefix("widget:")
-                    .is_some_and(crate::approval::valid_name);
-                // Ticket 1070: the Agents widget is retired; an old file that names it still loads (the window drops it).
-                if !WIDGET_KINDS.contains(&kind) && kind != "agents" && !user {
-                    return Err(error(
-                        w.span().start,
-                        &format!(
-                            "unknown widget \"{kind}\"; widgets: {}",
-                            WIDGET_KINDS.join(", ")
-                        ),
-                    ));
-                }
-                if pinned
-                    && (pin.trim().is_empty()
-                        || pin.len() > 128
-                        || pin.chars().any(char::is_control))
-                {
-                    return Err(error(
-                        w.span().start,
-                        "pin must name a session (1 to 128 bytes)",
-                    ));
-                }
-                out.push(w.into_inner());
+                out.push(check_widget(w, &error)?);
             }
             (None, None, Some(out))
         }
@@ -217,6 +191,45 @@ fn check(
         widgets,
         active: n.active.map(Spanned::into_inner).filter(|a| *a > 0),
         children,
+    })
+}
+
+fn check_widget(
+    w: Spanned<String>,
+    error: &dyn Fn(usize, &str) -> String,
+) -> Result<String, String> {
+    let (raw_kind, pin) = w.get_ref().split_once('@').unwrap_or((w.get_ref(), ""));
+    let pinned = w.get_ref().contains('@');
+    let migrated = raw_kind == "waiting";
+    let kind = if migrated { "needs_you" } else { raw_kind };
+    // v1b-19: `widget:<name>` names a user widget by syntax only, so a missing one still loads.
+    let user = kind
+        .strip_prefix("widget:")
+        .is_some_and(crate::approval::valid_name);
+    // Ticket 1070: the Agents widget is retired; an old file that names it still loads (the window drops it).
+    if !WIDGET_KINDS.contains(&kind) && kind != "agents" && !user {
+        return Err(error(
+            w.span().start,
+            &format!(
+                "unknown widget \"{kind}\"; widgets: {}",
+                WIDGET_KINDS.join(", ")
+            ),
+        ));
+    }
+    if pinned && (pin.trim().is_empty() || pin.len() > 128 || pin.chars().any(char::is_control)) {
+        return Err(error(
+            w.span().start,
+            "pin must name a session (1 to 128 bytes)",
+        ));
+    }
+    Ok(if migrated {
+        if pinned {
+            format!("needs_you@{pin}")
+        } else {
+            "needs_you".to_string()
+        }
+    } else {
+        w.into_inner()
     })
 }
 
@@ -500,7 +513,7 @@ active = 1
 
 [[root.children.children]]
 id = "waiting"
-widgets = ["waiting"]
+widgets = ["needs_you"]
 
 [[root.children.children]]
 id = "composer"
@@ -551,12 +564,12 @@ widgets = ["composer"]
         let bad = DEFAULT.replace("widgets = [\"agents\"]", "widgets = [\"ask\"]");
         assert_eq!(
             parse(&bad).err().unwrap(),
-            "layout.toml line 20: unknown widget \"ask\"; widgets: tree, waiting, terminal, composer, diff, files, board, search, preview, artifacts, decisions, room, context"
+            "layout.toml line 20: unknown widget \"ask\"; widgets: tree, needs_you, terminal, composer, diff, files, board, search, preview, artifacts, decisions, room, context"
         );
         assert_eq!(
             header(),
             "# Nunchiro layout: written by the window and `nunchiro layout`, editable by hand.\n\
-# Widgets: tree, waiting, terminal, composer, diff, files, board, search, preview, artifacts, decisions, room, context; \"kind@session\" pins one to a session.\n\
+# Widgets: tree, needs_you, terminal, composer, diff, files, board, search, preview, artifacts, decisions, room, context; \"kind@session\" pins one to a session.\n\
 # size = pixels along the parent split (absent: share the rest). The window rewrites this file on each change.\n\n"
         );
     }
@@ -582,7 +595,7 @@ widgets = ["composer"]
         let bad = DEFAULT.replace("widgets = [\"agents\"]", "widgets = [\"chat\"]");
         assert_eq!(
             parse(&bad).err().unwrap(),
-            "layout.toml line 20: unknown widget \"chat\"; widgets: tree, waiting, terminal, composer, diff, files, board, search, preview, artifacts, decisions, room, context"
+            "layout.toml line 20: unknown widget \"chat\"; widgets: tree, needs_you, terminal, composer, diff, files, board, search, preview, artifacts, decisions, room, context"
         );
         let syntax = DEFAULT.replace("size = 190", "size = ");
         assert!(
@@ -632,7 +645,7 @@ widgets = ["composer"]
         let none = DEFAULT
             .replace("widgets = [\"tree\"]", "widgets = [\"terminal\"]")
             .replace("widgets = [\"agents\"]", "widgets = [\"composer\"]")
-            .replace("widgets = [\"waiting\"]", "widgets = [\"terminal\"]");
+            .replace("widgets = [\"needs_you\"]", "widgets = [\"terminal\"]");
         assert!(parse(&none).is_ok());
     }
 

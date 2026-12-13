@@ -99,7 +99,6 @@ export const BUILTIN_FIELDS: Field[] = [
   { page: 'appearance', key: 'themes', at: '[data-setting="themes"]' },
   { page: 'appearance', key: 'themeBrowse', at: '[data-setting="themeBrowse"]' },
   { page: 'appearance', key: 'themeImport', at: '[data-setting="themeImport"]' },
-  { page: 'alerts', key: 'strip', at: 'input[name="strip"]' },
   { page: 'alerts', key: 'notifyDefault', at: '[data-setting="notifyDefault"]' }, // ticket 608: "mute" found no setting; above the sounds, as on its page
   { page: 'alerts', key: 'soundDone', at: '[data-setting="soundDone"]' },
   { page: 'alerts', key: 'soundWaiting', at: '[data-setting="soundWaiting"]' },

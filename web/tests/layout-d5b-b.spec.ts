@@ -276,12 +276,12 @@ test('layout_b07_garbage_nest_falls_back', async ({ app, core }) => {
 
 test('nest_refusals', async ({ app, core }) => {
   await open(app, core);
-  const reasons = ['tree', 'settings', 'layout', 'terminal', 'composer', 'waiting', 'decisions', 'preview', 'widget:mine'].map((w) => refuses(w, 'nest', makeT('en', 'en')));
+  const reasons = ['tree', 'settings', 'layout', 'terminal', 'composer', 'needs_you', 'decisions', 'preview', 'widget:mine'].map((w) => refuses(w, 'nest', makeT('en', 'en')));
   expect(reasons.every((r) => typeof r === 'string' && r.length > 0)).toBe(true);
   expect(refuses('files', 'nest', makeT('en', 'en'))).toBeNull();
   await startEdit(app);
   const before = JSON.stringify(await stored(app));
-  for (const [kind, text] of [['terminal', /Terminal/], ['composer', /Composer/], ['waiting', /Answer strip/], ['preview', /Preview/]] as const) {
+  for (const [kind, text] of [['terminal', /Terminal/], ['composer', /Composer/], ['needs_you', /Needs you/], ['preview', /Preview/]] as const) {
     await drag(app, await lc(app, kind), head(app, 'nunchiro'));
     await expect(toast(app)).toContainText(text);
     await expect(toast(app).getByRole('button', { name: 'Undo' })).toHaveCount(0);

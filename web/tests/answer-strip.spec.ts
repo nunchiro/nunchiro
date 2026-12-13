@@ -82,15 +82,14 @@ const fake = (core: Core) => fs.writeFileSync(path.join(core.home, 'bin/claude')
 const arrive = (a: { cwd: string; go: string }) => fs.writeFileSync(path.join(a.cwd, a.go), '');
 const answer = (core: Core, a: { id: string }) => core.run(['session', 'send-keys', a.id, '1', 'enter']) // lane w102: send-text waits out a start question;
 
-test('answer-strip-empty-zero: with nothing waiting the strip takes 0 px and the terminal meets the composer', async ({ app, core }) => {
+test('answer-strip-empty-zero: with nothing waiting the Needs you tray keeps its always-reserved 28 px slot', async ({ app, core }) => {
   const a = { ...core.agent(core.project('demo'), 'asks', 'go'), go: 'go' };
   await asTerminal(app, [a.id]);
   await openWindow(app);
   await show(app, a);
   const strip = app.locator('#waiting-strip');
-  await expect(strip).toHaveCSS('height', '0px');
-  await expect(strip).toHaveCSS('border-top-width', '0px');
-  await expect(strip).not.toContainText('reserved');
+  await expect(strip).toHaveCSS('height', '28px');
+  await expect(strip).toContainText('Nothing needs you');
   const g = await geo(app);
   expect(g.pane.bottom).toBe(g.composer.top);
 });
@@ -113,16 +112,15 @@ test('answer-strip-arrival: one card line on top of the terminal, +N for the res
   await expect(strip.locator('.qcard')).toHaveCount(1);
   await expect(strip.locator('.qcard')).toContainText('asks-a');
   await expect(strip.locator('.qcard')).toBeInViewport();
-  // One line: the card and its +N share a row no taller than the approved 28 px.
+  // One line: the card and its +N share a fixed 28 px row with zero geometry or terminal row shift.
   const g = await geo(app);
-  expect(g.strip.height).toBeGreaterThan(0);
-  expect(g.strip.height).toBeLessThanOrEqual(28);
+  expect(g.strip.height).toBe(28);
   expect(g.composer).toEqual(before.composer);
   expect(g.strip.bottom).toBe(g.terminal.top);
   expect(g.pane.bottom).toBe(g.composer.top);
-  await expect.poll(async () => (await geo(app)).rows).toBe(g.fits);
+  await expect.poll(async () => (await geo(app)).rows).toBe(before.rows);
   const after = await geo(app);
-  expect(after.rows).toBeLessThan(before.rows);
+  expect(after.rows).toBe(before.rows);
   expect(after.lastBottom!).toBeLessThanOrEqual(after.terminal.bottom);
   expect(after.cursorBottom, 'the cursor row is drawn').not.toBeNull();
   expect(after.cursorBottom!).toBeLessThanOrEqual(after.terminal.bottom);
@@ -151,7 +149,7 @@ test('answer_strip_more_goes_next (ticket 199): clicking "+N" opens the next wai
   }
 });
 
-test('answer-strip-departure: answering the last item gives the space back and the rows return', async ({ app, core }) => {
+test('answer-strip-departure: answering the last item returns to calm empty state with constant 28 px height and unchanged rows', async ({ app, core }) => {
   fake(core);
   const a = { ...core.agent(core.project('demo'), 'asks', 'go'), go: 'go' };
   await asTerminal(app, [a.id]);
@@ -163,11 +161,12 @@ test('answer-strip-departure: answering the last item gives the space back and t
   await expect(strip.locator('.qcard[data-item]')).toHaveCount(1, { timeout: 15_000 });
   answer(core, a);
   await expect(strip.locator('.qcard')).toHaveCount(0, { timeout: 15_000 });
-  await expect(strip).toHaveCSS('height', '0px');
+  await expect(strip).toHaveCSS('height', '28px');
+  await expect(strip).toContainText('Nothing needs you');
   await expect.poll(async () => (await geo(app)).rows).toBe(start);
 });
 
-test('answer-strip-no-resize-storm: a burst of arrivals and answers refits at most once a frame', async ({ app, core }) => {
+test('answer-strip-no-resize-storm: a burst of arrivals and answers causes zero PTY resizes', async ({ app, core }) => {
   const p = core.project('demo');
   fake(core);
   const agents = ['a', 'b', 'c', 'd', 'e', 'f'].map((t) => ({ ...core.agent(p, `asks-${t}`, `go-${t}`), go: `go-${t}` }));
@@ -176,7 +175,6 @@ test('answer-strip-no-resize-storm: a burst of arrivals and answers refits at mo
   await show(app, agents[0]);
   const start = (await geo(app)).rows;
   await countResizes(app);
-  // Arrivals and answers land on different snapshots, so the strip's height changes in several frames in a row.
   agents.forEach(arrive);
   await expect(app.locator('#waiting-strip .qcard[data-item]')).toHaveCount(1, { timeout: 15_000 });
   await expect(app.locator('#waiting-strip .qmore')).toHaveText('+5', { timeout: 15_000 });
@@ -184,14 +182,11 @@ test('answer-strip-no-resize-storm: a burst of arrivals and answers refits at mo
   await expect(app.locator('#waiting-strip .qcard')).toHaveCount(0, { timeout: 15_000 });
   await expect.poll(async () => (await geo(app)).rows).toBe(start);
   const n = await counts(app);
-  expect(n.resizes).toBeGreaterThan(0);
-  expect(n.resizes).toBeLessThanOrEqual(n.frames);
-  // The strip appeared once and went once: two refits, not one per arrival or answer.
-  expect(n.resizes).toBeLessThanOrEqual(2);
+  expect(n.resizes).toBe(0);
 });
 
 for (const mode of ['off', 'signal'] as const)
-  test(`answer-strip-modes: "${mode}" stays 0 px and an arrival never changes the terminal's rows`, async ({ app, core }) => {
+  test(`answer-strip-modes: legacy "${mode}" migrates to always-reserved 28 px tray and arrival never changes terminal rows`, async ({ app, core }) => {
     await app.setViewportSize({ width: 1680, height: 900 });
     await app.addInitScript((m) => localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ strip: m })), mode);
     const a = { ...core.agent(core.project('demo'), 'asks', 'go'), go: 'go' };
@@ -201,24 +196,22 @@ for (const mode of ['off', 'signal'] as const)
     const before = await geo(app);
     arrive(a);
     await expect(app.locator(`button.row.wt2[data-menu-session="${a.id}"]`)).toHaveClass(/\byou\b/, { timeout: 15_000 });
-    // The arrival alone changes nothing.
+    // The arrival changes tray content only; terminal and composer geometry stay identical.
     const arrived = await geo(app);
     expect(arrived.rows).toBe(before.rows);
     expect(arrived.terminal).toEqual(before.terminal);
     expect(arrived.composer).toEqual(before.composer);
-    // DECISIONW: a row click opens the Decisions widget in the right sidebar (the user's act), never a strip card,
-    // and nothing in the chat area changes: the card no longer takes room from the output.
+    await expect(app.locator('#waiting-strip .qcard')).toHaveCount(1);
     if (mode === 'off') {
       await app.locator('.tree .q').first().click();
       await expect(app.locator('aside.sbar[data-side="right"] .deccard')).toHaveCount(1);
-      await expect(app.locator('#waiting-strip .qcard')).toHaveCount(0);
     }
     const g = await geo(app);
     expect(g.rows).toBe(before.rows);
     expect(g.terminal.top).toBe(before.terminal.top);
     expect(g.terminal.height).toBe(before.terminal.height);
     expect(g.composer).toEqual(before.composer);
-    if (mode === 'signal') await expect(app.locator('#waiting-strip')).toHaveCSS('height', '0px');
+    await expect(app.locator('#waiting-strip')).toHaveCSS('height', '28px');
   });
 
 // Outcome 3, chat half: the chat's scroller keeps its scrollTop when the strip shrinks it, so ChatView re-pins a
@@ -272,13 +265,13 @@ test('answer-strip-zoned: with the terminal zone split beside a Context zone, th
   const before = await geo(app);
   arrive(a);
   await expect(app.locator('#waiting-strip .qcard')).toHaveCount(1, { timeout: 15_000 });
-  await expect.poll(async () => (await geo(app)).rows).toBeLessThan(before.rows);
+  await expect.poll(async () => (await geo(app)).rows).toBe(before.rows);
   const g = await geo(app);
   expect(g.composer).toEqual(before.composer);
   expect(g.strip.bottom).toBe(g.terminal.top);
   expect(g.pane.bottom).toBe(g.composer.top);
   expect(await beside()).toBe(g.strip.bottom);
-  expect(g.rows).toBe(g.fits);
+  expect(g.rows).toBe(before.rows);
   expect(g.lastBottom!).toBeLessThanOrEqual(g.terminal.bottom);
   expect(g.cursorBottom, 'the cursor row is drawn').not.toBeNull();
   expect(g.cursorBottom!).toBeLessThanOrEqual(g.terminal.bottom);
@@ -306,12 +299,10 @@ test('answer-strip-scrolled-up: a reader scrolled up in the history stays there 
   expect(before[0]).toMatch(/^history \d+$/);
   arrive(a);
   await expect(app.locator('#waiting-strip .qcard')).toHaveCount(1, { timeout: 15_000 });
-  await expect.poll(async () => (await geo(app)).rows).toBeLessThan(before.length);
   await app.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
-  // The terminal shrinks keeping its bottom row: the same last row, the lines above it, never a jump to the dialog.
+  // With the always-reserved tray, the terminal never resizes or shifts the scrolled-up view at all.
   const after = await view();
-  expect(after.at(-1)).toBe(before.at(-1));
-  expect(after).toEqual(before.slice(before.length - after.length));
+  expect(after).toEqual(before);
 });
 
 test('answer-strip-own-zone: a strip placed in its own zone keeps the zone’s size, shows no empty text, and the terminal never resizes', async ({ app, core }) => {
@@ -319,12 +310,12 @@ test('answer-strip-own-zone: a strip placed in its own zone keeps the zone’s s
   await asTerminal(app, [a.id]);
   await openWindow(app);
   core.cli('layout', 'move', 'waiting', 'split', 'right', '--zone', 'terminal');
-  await expect.poll(() => app.evaluate(() => [...document.querySelectorAll<HTMLElement>('[data-zone-id]')].map((e) => e.dataset.zoneId))).toEqual(['terminal', 'waiting']);
+  await expect.poll(() => app.evaluate(() => [...document.querySelectorAll<HTMLElement>('[data-zone-id]')].map((e) => e.dataset.zoneId))).toEqual(['terminal', 'needs-you']);
   await expect(app.locator('.sview .composer:not([data-pinned])')).toBeVisible();
   await show(app, a);
-  const zone = () => app.locator('[data-zone-id="waiting"]').evaluate((e) => [e.getBoundingClientRect()].map((r) => [r.x, r.y, r.width, r.height].map(Math.round).join(','))[0]);
+  const zone = () => app.locator('[data-zone-id="needs-you"]').evaluate((e) => [e.getBoundingClientRect()].map((r) => [r.x, r.y, r.width, r.height].map(Math.round).join(','))[0]);
   const before = { zone: await zone(), geo: await geo(app) };
-  await expect(app.locator('[data-zone-id="waiting"]')).not.toContainText('reserved');
+  await expect(app.locator('[data-zone-id="needs-you"]')).not.toContainText('reserved');
   expect(before.geo.pane.bottom).toBe(before.geo.composer.top);
   arrive(a);
   await expect(app.locator('#waiting-strip .qcard')).toHaveCount(1, { timeout: 15_000 });

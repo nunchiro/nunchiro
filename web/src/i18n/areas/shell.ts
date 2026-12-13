@@ -90,7 +90,7 @@ export const en = {
   'shell.status.staleTip': 'Jump to a stale session',
   // V2.5-54 A12: the rails, their tooltips and the zone tab strip follow the language (English kind ids stay searchable).
   'shell.widget.tree': 'Tree',
-  'shell.widget.waiting': 'Answer strip',
+  'shell.widget.waiting': 'Needs you',
   'shell.widget.terminal': 'Terminal',
   'shell.widget.composer': 'Composer',
   'shell.widget.diff': 'Diff',
@@ -174,7 +174,7 @@ export const ko = {
   'shell.status.staleTip': "멈춘 세션으로 이동",
   // V2.5-54 A12: the rails, their tooltips and the zone tab strip follow the language (English kind ids stay searchable).
   'shell.widget.tree': '트리',
-  'shell.widget.waiting': '답변 띠',
+  'shell.widget.waiting': '확인 필요',
   'shell.widget.terminal': '터미널',
   'shell.widget.composer': '입력창',
   'shell.widget.diff': 'Diff',
@@ -254,7 +254,7 @@ export const ja = {
   'shell.status.staleTip': "停滞中のセッションへ移動",
   // V2.5-54 A12: the rails, their tooltips and the zone tab strip follow the language (English kind ids stay searchable).
   'shell.widget.tree': 'ツリー',
-  'shell.widget.waiting': "回答ストリップ",
+  'shell.widget.waiting': "要対応",
   'shell.widget.terminal': 'ターミナル',
   'shell.widget.composer': '入力欄',
   'shell.widget.diff': '差分',
@@ -334,7 +334,7 @@ export const zhHans = {
   'shell.status.staleTip': '跳到停滞的会话',
   // V2.5-54 A12: the rails, their tooltips and the zone tab strip follow the language (English kind ids stay searchable).
   'shell.widget.tree': '树',
-  'shell.widget.waiting': "回答栏",
+  'shell.widget.waiting': "需要你",
   'shell.widget.terminal': '终端',
   'shell.widget.composer': '输入框',
   'shell.widget.diff': '差异',
@@ -414,7 +414,7 @@ export const zhHant = {
   'shell.status.staleTip': '跳到停滯的工作階段',
   // V2.5-54 A12: the rails, their tooltips and the zone tab strip follow the language (English kind ids stay searchable).
   'shell.widget.tree': '樹狀清單',
-  'shell.widget.waiting': '回答列',
+  'shell.widget.waiting': '需要你',
   'shell.widget.terminal': '終端',
   'shell.widget.composer': '輸入框',
   'shell.widget.diff': '差異',
@@ -494,7 +494,7 @@ export const es = {
   'shell.status.staleTip': 'Ir a una sesión estancada',
   // V2.5-54 A12: the rails, their tooltips and the zone tab strip follow the language (English kind ids stay searchable).
   'shell.widget.tree': 'Árbol',
-  'shell.widget.waiting': "Franja de respuestas",
+  'shell.widget.waiting': "Te necesita",
   'shell.widget.terminal': 'Terminal',
   'shell.widget.composer': "Campo de escritura",
   'shell.widget.diff': 'Diff',
@@ -574,7 +574,7 @@ export const fr = {
   'shell.status.staleTip': "Aller à une session immobile",
   // V2.5-54 A12: the rails, their tooltips and the zone tab strip follow the language (English kind ids stay searchable).
   'shell.widget.tree': 'Arborescence',
-  'shell.widget.waiting': "Bande de réponse",
+  'shell.widget.waiting': "À traiter",
   'shell.widget.terminal': 'Terminal',
   'shell.widget.composer': 'Zone de saisie',
   'shell.widget.diff': 'Diff',
@@ -654,7 +654,7 @@ export const pt = {
   'shell.status.staleTip': 'Ir para uma sessão parada',
   // V2.5-54 A12: the rails, their tooltips and the zone tab strip follow the language (English kind ids stay searchable).
   'shell.widget.tree': 'Árvore',
-  'shell.widget.waiting': "Faixa de respostas",
+  'shell.widget.waiting': "Precisa de você",
   'shell.widget.terminal': 'Terminal',
   'shell.widget.composer': "Caixa de mensagem",
   'shell.widget.diff': 'Diff',

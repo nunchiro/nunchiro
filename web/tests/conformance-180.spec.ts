@@ -168,7 +168,7 @@ test('tree_head_counts_orange_red: orange your-turn and red broken counts on the
   await expect(strip.locator('.sg[data-tone="o"]')).toHaveAttribute('data-n', '2');
 });
 
-test('no_strip_above_composer: a waiting decision draws nothing between the transcript and the composer; it is answered from its tree row', async ({ app, core }) => {
+test('needs_you_tray_above_composer: an always-reserved Needs you tray holds 28 px above the composer with zero shift on arrival; the decision is answerable from its tree row', async ({ app, core }) => {
   fakes(core);
   const p = gitRepo(core, 'demo');
   const a = core.agent(p, 'asks', 'go');
@@ -179,22 +179,30 @@ test('no_strip_above_composer: a waiting decision draws nothing between the tran
   await app.locator(`.tab[data-tab="${a.id}"]`).click();
   await showComposer(app); // a session with no transcript yet shows its terminal (fixtures.ts)
   await expect(app.locator('.cbox textarea').first()).toBeVisible();
-  // A22: the default layout has no strip zone (it was right above the composer's): nothing takes room there
-  // and no strip is drawn.
-  const above = () =>
-    app.evaluate(() => ({
-      zone: Math.round(document.querySelector('[data-zone-id="waiting"]')?.getBoundingClientRect().height ?? 0),
-      strips: document.querySelectorAll('#waiting-strip, [aria-label="Answer strip"]').length,
-    }));
+  // AK-2: the always-reserved 28 px Needs you tray sits directly above the composer; no legacy "Answer strip" region exists.
+  const trayGeo = () =>
+    app.evaluate(() => {
+      const strip = document.querySelector('#waiting-strip')?.getBoundingClientRect();
+      const comp = document.querySelector('.sview .composer:not([data-pinned])')?.getBoundingClientRect();
+      return {
+        height: Math.round(strip?.height ?? 0),
+        aboveComposer: !!strip && !!comp && Math.round(strip.bottom) <= Math.round(comp.top) + 2,
+        legacyStrips: document.querySelectorAll('[aria-label="Answer strip"]').length,
+      };
+    });
   expect(await app.locator('.sview .composer:not([data-pinned])').count()).toBe(1);
-  expect(await app.evaluate(() => !!document.querySelector('[data-zone-id="waiting"], #waiting-strip'))).toBe(false); // A22: the default layout has no strip at all
-  expect(await above()).toEqual({ zone: 0, strips: 0 });
+  const before = await trayGeo();
+  expect(before.height).toBeGreaterThanOrEqual(24);
+  expect(before.height).toBeLessThanOrEqual(36);
+  expect(before.aboveComposer).toBe(true);
+  expect(before.legacyStrips).toBe(0);
+  await expect(app.getByRole('region', { name: 'Needs you' })).toHaveCount(1);
   show(a.cwd, 'go', PERMISSION('touch out-a'));
   // The decision is on its tree row...
   const line = block(app, 'demo').locator('.sess');
   await expect(line).toContainText('asks', { timeout: 15_000 });
-  // ...and nothing appeared above the composer.
-  expect(await above()).toEqual({ zone: 0, strips: 0 });
+  // ...and the tray kept its exact reserved height without shifting geometry.
+  expect(await trayGeo()).toEqual(before);
   await expect(app.getByRole('region', { name: 'Answer strip' })).toHaveCount(0);
   // Answered from the row's visible, labelled control.
   await line.getByRole('button', { name: /^Allow/ }).click();

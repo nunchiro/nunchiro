@@ -12,7 +12,7 @@ const legacy = (): Layout => ({
     split: 'row',
     children: [
       { id: 'left', size: 256, split: 'column', children: [{ id: 'tree', widgets: ['tree'] }, { id: 'context', size: 190, widgets: ['context'] }] },
-      { id: 'centre', split: 'column', children: [{ id: 'terminal', widgets: ['terminal'] }, { id: 'waiting', widgets: ['waiting'] }, { id: 'composer', widgets: ['composer'] }] },
+      { id: 'centre', split: 'column', children: [{ id: 'terminal', widgets: ['terminal'] }, { id: 'needs-you', widgets: ['needs_you'] }, { id: 'composer', widgets: ['composer'] }] },
     ],
   },
 });
@@ -24,7 +24,7 @@ test('default layout is the D5b centre column: terminal and composer (A22: no st
   expect(l).toMatchObject({ version: 1 });
   expect('locked' in l).toBe(false); // ticket 1031: the Lock switch and its state are gone
   expect(ids(l)).toEqual(['terminal:terminal', 'composer:composer']);
-  expect(ids(legacy())).toEqual(['tree:tree', 'context:context', 'terminal:terminal', 'waiting:waiting', 'composer:composer']);
+  expect(ids(legacy())).toEqual(['tree:tree', 'context:context', 'terminal:terminal', 'needs-you:needs_you', 'composer:composer']);
 });
 
 test('split right inserts a sibling in a row, split down wraps a column; ids stay unique', () => {
@@ -33,8 +33,8 @@ test('split right inserts a sibling in a row, split down wraps a column; ids sta
   const centre = find(l.root, 'centre')!;
   expect('children' in centre && centre.children[0]).toMatchObject({ split: 'row' });
   expect(ids(l)).toContain('terminal-2:terminal@v1a-03');
-  l = run(l, 'split right waiting --zone terminal-2');
-  expect(ids(l)).toContain('waiting-2:waiting');
+  l = run(l, 'split right needs_you --zone terminal-2');
+  expect(ids(l)).toContain('needs-you-2:needs_you');
   // Same axis: no extra nesting.
   const row = find(l.root, 'terminal')!;
   expect(ids(l).filter((x) => x.startsWith('terminal')).length).toBe(2);
@@ -45,18 +45,18 @@ test('stack adds a tab and makes it active; edge adds a zone at the window edge 
   let l = run(legacy(), 'stack context --zone terminal');
   expect((find(l.root, 'terminal') as Leaf).widgets).toEqual(['terminal', 'context']);
   expect((find(l.root, 'terminal') as Leaf).active).toBe(1);
-  l = run(l, 'edge right waiting');
+  l = run(l, 'edge right needs_you');
   expect(l.root).toMatchObject({ split: 'row' });
   const last = 'children' in l.root ? l.root.children.at(-1)! : null;
-  expect(last).toMatchObject({ id: 'waiting-2', widgets: ['waiting'], size: 264 });
+  expect(last).toMatchObject({ id: 'needs-you-2', widgets: ['needs_you'], size: 264 });
 });
 
 test('remove collapses empty zones and single-child splits; the last zone signal may go: the Tree always shows waiting', () => {
   let l = run(legacy(), 'remove context');
-  expect(ids(l)).toEqual(['tree:tree', 'terminal:terminal', 'waiting:waiting', 'composer:composer']);
+  expect(ids(l)).toEqual(['tree:tree', 'terminal:terminal', 'needs-you:needs_you', 'composer:composer']);
   // The left column had one child left, so it collapsed into that child (which keeps the column's width).
   expect(find(l.root, 'tree')).toMatchObject({ size: 256 });
-  l = run(l, 'remove waiting');
+  l = run(l, 'remove needs_you');
   expect(() => run(l, 'remove tree')).not.toThrow(); // was toThrow(/menu bar/): A22 drops the zone-only signal rule
   expect(() => run(run(l, 'remove composer'), 'remove --zone terminal')).not.toThrow();
 });
@@ -89,15 +89,18 @@ test('resize and reset; lock is no command any more (ticket 1031); unknown widge
 });
 
 test('parse and format round-trip: the drag echo is the typed command', () => {
-  for (const line of ['split right terminal --pin v1a-03 --zone terminal', 'stack context --zone terminal', 'edge left waiting', 'add waiting', 'move terminal split down --zone tree', 'remove --zone context --tab 1', 'pin "my session" --zone terminal', 'resize left 300', 'reset', 'undo'])
+  for (const line of ['split right terminal --pin v1a-03 --zone terminal', 'stack context --zone terminal', 'edge left needs_you', 'add needs_you', 'move terminal split down --zone tree', 'remove --zone context --tab 1', 'pin "my session" --zone terminal', 'resize left 300', 'reset', 'undo'])
     expect(format(parse(tokenize(line)))).toBe(line);
+  // Legacy `waiting` alias resolves cleanly to `needs_you`.
+  expect(format(parse(tokenize('add waiting')))).toBe('add needs_you');
+  expect(format(parse(tokenize('remove waiting')))).toBe('remove needs_you');
   // The default zone is the selected one.
   expect(format(parse(tokenize('split right context'), 'tree'))).toBe('split right context --zone tree');
 });
 
-test('add waiting puts the strip under the composer (needs 107)', () => {
-  const l = run(run(legacy(), 'remove waiting'), 'add waiting');
-  expect(ids(l)).toEqual(['tree:tree', 'context:context', 'terminal:terminal', 'composer:composer', 'waiting:waiting']);
+test('add needs_you puts the tray directly above the composer', () => {
+  const l = run(run(legacy(), 'remove needs_you'), 'add needs_you');
+  expect(ids(l)).toEqual(['tree:tree', 'context:context', 'terminal:terminal', 'needs-you:needs_you', 'composer:composer']);
 });
 
 test('completion offers commands, then their arguments', () => {
@@ -141,14 +144,14 @@ test('swap exchanges two zones\' widgets and active tab, sibling or not, and kee
   l = apply(l, { op: 'pin', session: 'x', zone: 'terminal', tab: 1 });
   const before = ids(l);
   const s = apply(l, { op: 'swap', a: 'terminal', b: 'tree' });
-  expect(ids(s)).toEqual(['tree:terminal@x+context', 'context:context', 'terminal:tree', 'waiting:waiting', 'composer:composer']);
+  expect(ids(s)).toEqual(['tree:terminal@x+context', 'context:context', 'terminal:tree', 'needs-you:needs_you', 'composer:composer']);
   expect((find(s.root, 'tree') as Leaf).active).toBe(1);
   expect((find(s.root, 'terminal') as Leaf).active ?? 0).toBe(0);
   expect(find(s.root, 'tree')).toMatchObject({ id: 'tree' });
   expect(find(s.root, 'left')).toMatchObject({ size: 256 });
   expect(find(s.root, 'context')).toMatchObject({ size: 190 });
   // Siblings too, and swapping back restores the layout.
-  expect(ids(apply(l, { op: 'swap', a: 'waiting', b: 'composer' }))).toContain('waiting:composer');
+  expect(ids(apply(l, { op: 'swap', a: 'needs-you', b: 'composer' }))).toContain('needs-you:composer');
   expect(apply(s, { op: 'swap', a: 'terminal', b: 'tree' })).toEqual(l);
   expect(ids(l)).toEqual(before);
   expect(() => apply(l, { op: 'swap', a: 'terminal', b: 'terminal' })).toThrow(/itself/);

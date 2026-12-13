@@ -29,19 +29,23 @@ def text(ln):
 
 
 def strip_rule(strip_frames, composer_frame):
-    """needs 162 (replaces needs 107): the Answer strip takes 0 px when empty and, when it shows, sits under the composer.
-    Frames are (x, y, w, h). A frame of 20 px or less is AX noise, as before; a taller one must start at or below the
-    composer's bottom edge (above it, or over it, fails). Returns (ok, detail)."""
+    """AK-2: the Needs you tray is an always-reserved 28 px slot directly above the composer.
+    Frames are (x, y, w, h). A frame of 20 px or less is AX noise; the reserved tray (24-36 px tall)
+    must be present and sit at or above the composer's top edge (missing, over, or below it fails).
+    Returns (ok, detail)."""
     shown = [f for f in strip_frames if f[3] > 20]
     if not shown:
-        return True, "Answer strip takes 0 px"
+        return False, "Needs you tray missing (expected 28 px reserved slot above the composer)"
     if composer_frame is None:
-        return False, f"Answer strip {shown[0]} drawn, composer text area not found"
-    bottom = composer_frame[1] + composer_frame[3]
-    bad = [f for f in shown if f[1] < bottom]
+        return False, f"Needs you tray {shown[0]} drawn, composer text area not found"
+    bad_height = [f for f in shown if not (24 <= f[3] <= 36)]
+    if bad_height:
+        return False, f"Needs you tray height {bad_height[0][3]} px is not the 28 px reserved slot"
+    top = composer_frame[1]
+    bad = [f for f in shown if f[1] + f[3] > top]
     if bad:
-        return False, f"Answer strip at y {bad[0][1]} (height {bad[0][3]}) is not under the composer (bottom {bottom})"
-    return True, f"Answer strip under the composer: y {shown[0][1]} >= {bottom}"
+        return False, f"Needs you tray at y {bad[0][1]} (height {bad[0][3]}) is not above the composer (top {top})"
+    return True, f"Needs you tray above the composer: y {shown[0][1]} (height {shown[0][3]}) <= {top}"
 
 
 BOARD_COLUMNS = ("Needs you", "Working", "Next", "Done")
@@ -110,8 +114,8 @@ def main_screen(r):
     count = [ln for ln in r.sidebar("1") if (f := ln_frame(ln)) and head and abs(f[1] - head[0][1]) < 12 and "AXStaticText" in ln]
     out["92-head-count"] = (bool(count), "orange count on the head" if count else "no count beside the project head", main)
 
-    # needs 162: the strip takes 0 px when empty and sits under the composer (the "Message" text area).
-    strips = [f for ln in repro.lines(a, "Answer strip") if (f := ln_frame(ln))]
+    # AK-2: the Needs you tray is an always-reserved 28 px slot directly above the composer ("Message" text area).
+    strips = [f for ln in repro.lines(a, "Needs you") if (f := ln_frame(ln))]
     composer = next((f for ln in repro.lines(a, "Message") if "AXTextArea" in ln and (f := ln_frame(ln))), None)
     ok, detail = strip_rule(strips, composer)
     out["107-no-strip"] = (ok, detail, main)

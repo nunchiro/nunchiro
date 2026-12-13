@@ -41,13 +41,19 @@ interface Props {
 }
 
 // Content-height widgets: in a column they take what they need unless a size is set.
-const AUTO = new Set(['waiting', 'composer']);
+const AUTO = new Set(['needs_you', 'composer']);
 const auto = (n: Node, parent: Split) => parent.split === 'column' && isLeaf(n) && n.size === undefined && AUTO.has(kindOf(n.widgets[n.active ?? 0]));
 
 /** A zone's name in the window (its header, Remove, tab list and, ticket 528, the drag preview): the zone that follows the
  * open session says Chat; a built-in zone is named after its widget; never the layout.toml id unless nothing else names it. */
 export const zoneLabel = (z: Leaf, active: number, t: T) =>
-  z.id === REQUIRED && kindOf(z.widgets[active]) === REQUIRED ? TITLE[REQUIRED] : kindOf(z.widgets[active]) === 'terminal' && !pinOf(z.widgets[active]) ? t('shell.zone.chat') : (TITLE[z.id as Kind] ?? z.id);
+  z.id === REQUIRED && kindOf(z.widgets[active]) === REQUIRED
+    ? TITLE[REQUIRED]
+    : kindOf(z.widgets[active]) === 'terminal' && !pinOf(z.widgets[active])
+      ? t('shell.zone.chat')
+      : (z.id === 'waiting' || z.id === 'needs-you') && kindOf(z.widgets[active]) === 'needs_you'
+        ? TITLE.needs_you
+        : (TITLE[z.id as Kind] ?? z.id);
 
 /** Ticket 811: a resize handle is named after what its zone shows (the active widget, as the zone header), never the zone id
  *  (layout data, possibly the user's own word); a split of zones takes a generic word. */
@@ -106,7 +112,6 @@ export function LayoutView(p: Props) {
             <span className="dim">
               {t('rest.layout.min', { w: min.w, h: min.h })}
             </span>
-            {z.widgets.some((w) => kindOf(w) === 'waiting') && <span className="zwarn">{t('rest.layout.waitingWarn')}</span>}
             {!isRequired(z.widgets[active]) && (
               <button aria-label={t('rest.layout.removeFrom', { name: TITLE[kindOf(z.widgets[active])], zone: zoneName })} onPointerDown={(e) => e.stopPropagation()} onClick={() => p.onRemove(z.id, active + 1)}>
                 <Icon name="x" size={12} />

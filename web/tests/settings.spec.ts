@@ -24,7 +24,7 @@ test('density defaults to comfortable (head 25 / 24 / 36 px, tab text 13 px; tic
   expect(await heights(app)).toEqual({ tree: 25, tabs: 36, tabFont: '13px' }); // the project head is the ko/ 25 px .proj; session rows are 32 (A+B+C)
 });
 
-test('density, tab font, waiting strip and theme persist across a reload', async ({ app, core }) => {
+test('density, tab font and theme persist across a reload while Needs you tray stays reserved', async ({ app, core }) => {
   core.shell(core.project('demo'), 'alpha');
   // V1A-62: the Theme page asks for the online index when it opens; answered by the test, never the network.
   await harness(app, [], () => {
@@ -36,9 +36,6 @@ test('density, tab font, waiting strip and theme persist across a reload', async
   await goPage(app, 'Appearance'); // v25-fix-settings: Settings opens on General
   await app.getByRole('spinbutton', { name: 'Row height' }).fill('24'); // D-20261108-07: the Density presets are gone; 24 px is compact's height (design book) // comfortable is the default (STYLE 2026-10-28)
   await app.getByRole('spinbutton', { name: 'Tab font size' }).fill('13'); // ticket 162: a number field with steppers
-  await goPage(app, 'Notifications');
-  await app.getByRole('radio', { name: /No answer strip/ }).check();
-  await goPage(app, 'Appearance');
   await app.getByRole('radio', { name: 'One theme' }).check();
   await app.getByRole('button', { name: 'Nunchiro Dark', exact: true }).press('Enter'); // ticket 162: a click previews, Enter keeps
   await app.reload();
@@ -47,7 +44,7 @@ test('density, tab font, waiting strip and theme persist across a reload', async
   await app.locator('.tab').first().click();
   // Design book: compact is the tree's 24 rows; the tab strip stays 36 (density shrinks rows, never controls).
   expect(await heights(app)).toEqual({ tree: 24, tabs: 36, tabFont: '13px' });
-  await expect(app.locator('#waiting-strip')).toHaveAttribute('data-mode', 'off');
+  await expect(app.locator('#waiting-strip')).toBeVisible();
   await expect(app.locator('html')).toHaveAttribute('data-theme', 'dark');
 });
 
@@ -56,14 +53,15 @@ test('a broken settings store falls back to defaults field by field', async ({ a
   await app.addInitScript(() => {
     if (!sessionStorage.getItem('seeded')) {
       sessionStorage.setItem('seeded', '1');
-      localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ density: 'huge', tabFont: '13', strip: 'off', bindings: { prefix: 'Control+KeyB' }, order: [1, 2] }));
+      localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ density: 'huge', tabFont: '13', strip: 'off', theme: 'dark', themeMode: 'fixed', bindings: { prefix: 'Control+KeyB' }, order: [1, 2] }));
     }
   });
   openQuiet(core); // V2-9a: quiet projects start folded
   await openWindow(app);
-  // Wrong values (density, tabFont as a string, bindings not a list) are dropped; the valid strip stays.
+  // Wrong values (density, tabFont as a string, bindings not a list) are dropped; retired strip is migrated cleanly; valid theme stays.
   expect(await heights(app)).toMatchObject({ tree: 25, tabFont: '13px' }); // the comfortable default's 25 px project head (STYLE 2026-10-28)
-  await expect(app.locator('#waiting-strip')).toHaveAttribute('data-mode', 'off');
+  await expect(app.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(app.locator('#waiting-strip')).toBeVisible();
   // The malformed prefix (a string, not a list) is dropped: Settings > Keys shows the default pair again.
   await app.keyboard.press('Meta+Comma');
   await goPage(app, 'Keyboard');
@@ -72,7 +70,7 @@ test('a broken settings store falls back to defaults field by field', async ({ a
   expect(JSON.parse((await app.evaluate(() => localStorage.getItem('nunchiro.settings.v1.bak')))!)).toMatchObject({ density: 'huge', tabFont: '13' });
   await app.evaluate(() => localStorage.setItem('nunchiro.settings.v1', '{not json'));
   await app.reload();
-  await expect(app.locator('#waiting-strip')).toHaveAttribute('data-mode', 'on');
+  await expect(app.locator('#waiting-strip')).toBeVisible();
   expect(await app.evaluate(() => localStorage.getItem('nunchiro.settings.v1.bak'))).toBe('{not json');
 });
 
@@ -88,7 +86,7 @@ test('a rejected field whose backup cannot be written keeps the rest of the stor
     },
   } as Storage;
   try {
-    expect(load()).toMatchObject({ density: DEFAULTS.density, strip: 'off', tabFont: 13 });
+    expect(load()).toMatchObject({ density: DEFAULTS.density, tabFont: 13 });
   } finally {
     globalThis.localStorage = was;
   }
@@ -194,9 +192,9 @@ test('sound settings default to Glass / Ping at full volume and fall back field 
   const ok = { ...DEFAULTS, soundDone: 'off', soundWaiting: 'Submarine', soundVolume: 0.25 };
   expect(parse(JSON.stringify(ok))).toEqual({ settings: ok, clean: true, undo: null });
   for (const patch of [{ soundDone: 'glass' }, { soundDone: '../../x' }, { soundWaiting: 3 }, { soundVolume: 1.5 }, { soundVolume: '0.5' }]) {
-    const { settings, clean } = parse(JSON.stringify({ strip: 'off', soundDone: 'Hero', soundWaiting: 'Pop', soundVolume: 0.5, ...patch }));
+    const { settings, clean } = parse(JSON.stringify({ density: 'spacious', soundDone: 'Hero', soundWaiting: 'Pop', soundVolume: 0.5, ...patch }));
     expect(clean).toBe(false);
-    expect(settings.strip).toBe('off');
+    expect(settings.density).toBe('spacious');
     const [k] = Object.keys(patch) as (keyof typeof DEFAULTS)[];
     expect(settings[k]).toBe(DEFAULTS[k]);
   }

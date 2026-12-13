@@ -11,7 +11,6 @@ import { LayoutStore } from '../layout/store';
 import { agentState, status, type BoardDecision, type Decision, type Session } from '../types';
 import { quietFor, useNotifications } from '../queue/notify';
 import { cue } from '../sound';
-import { removesStrip, SIGNALS_LEFT } from '../layout/useRails';
 import type { Settings } from '../settings';
 import { fileOfTab } from '../files/open';
 import { isImportedTab } from '../firstrun/imported';
@@ -143,9 +142,8 @@ export function useCoreLink({ seen, core, store, connected, setConnected, snappe
         setLayoutSeen(true);
         if (store.editing) throw new Error('this window is editing the layout: press Done or Cancel there first');
         const op = parse(args, undefined, store.current);
-        const strip = removesStrip(store.current, op);
         const text = await store.run(op, measureDom);
-        await core.layoutDone(seq, { text: strip ? `${text}\nanswer strip removed: ${SIGNALS_LEFT}; nunchiro layout add waiting brings it back` : text });
+        await core.layoutDone(seq, { text });
       } catch (e) {
         await core.layoutDone(seq, { error: rawError(e) }).catch(() => {});
       }

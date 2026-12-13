@@ -1,7 +1,7 @@
 // Layout presets (A23, A24): a preset is the main zones plus the bars (membership, order, the open widget per side).
 // Default, Review and Focus are built in; "Save as…" adds named ones to the window settings.
 import { defaultBars, members, type Bars } from './bars';
-import { defaultLayout, isKind, kindOf, RETIRED, withoutRetired, type Layout, type Node } from './model';
+import { defaultLayout, isKind, kindOf, LEGACY_KINDS, migrateNode, RETIRED, withoutRetired, type Layout, type Node } from './model';
 
 export interface Preset {
   name: string;
@@ -39,7 +39,7 @@ function node(v: unknown, depth = 0, ids = new Set<string>()): v is Node {
   ids.add(n.id);
   if (n.size !== undefined && !(typeof n.size === 'number' && Number.isFinite(n.size) && n.size > 0)) return false;
   if (Array.isArray(n.widgets))
-    return n.widgets.length > 0 && n.widgets.every((w) => typeof w === 'string' && (isKind(kindOf(w)) || kindOf(w) === RETIRED)) && (n.active === undefined || (Number.isInteger(n.active) && (n.active as number) < n.widgets.length));
+    return n.widgets.length > 0 && n.widgets.every((w) => typeof w === 'string' && (isKind(kindOf(w)) || kindOf(w) === RETIRED || Object.hasOwn(LEGACY_KINDS, kindOf(w)))) && (n.active === undefined || (Number.isInteger(n.active) && (n.active as number) < n.widgets.length));
   return (n.split === 'row' || n.split === 'column') && Array.isArray(n.children) && n.children.length > 0 && n.children.every((c) => node(c, depth + 1, ids));
 }
 /** Saved presets rebuilt from checked fields, or null when any is broken or two share a name. */
@@ -49,7 +49,7 @@ export function cleanPresets(v: unknown, cleanBars: (b: unknown) => Bars | null)
   for (const p of v as Record<string, unknown>[]) {
     const bars = cleanBars(p?.bars);
     if (!p || typeof p.name !== 'string' || !p.name.trim() || p.name.length > 60 || !bars || !node(p.root) || out.some((o) => o.name === p.name)) return null;
-    out.push({ name: p.name, root: withoutRetired(p.root as Node) ?? defaultLayout().root, bars }); // ticket 1070: a preset that still names Agents loads without it
+    out.push({ name: p.name, root: migrateNode(withoutRetired(p.root as Node) ?? defaultLayout().root), bars }); // ticket 1070: a preset that still names Agents loads without it; legacy waiting migrates to needs_you
   }
   return out;
 }

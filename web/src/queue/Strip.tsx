@@ -1,13 +1,11 @@
-// Answer strip content (spec Window (v1a) Waiting placement, needs 77): nothing while nothing waits; then one card
-// line, the focused item else the oldest, and "+N" for the rest. Arrivals never take focus. While the pointer or
-// focus is on the strip its line is frozen: new items wait as "new N" and an answered card keeps its line, so nothing
-// under the pointer moves.
-// With the strip off (or signal only) a tree row opens one card here, for that click only. As in R8, a card
-// shows "Open" until it has focus; its answer buttons and keys work only while it has focus, so a stray
-// click on a line that just arrived can never answer it.
+// Needs you tray content: always-reserved one-line slot directly above the composer.
+// Shows a calm muted state line when 0 items wait (never 0 px, never layout jump).
+// Arrivals never take focus. While the pointer, focus, IME composition, or a recent scroll
+// is on the tray its order is frozen: new items append at the tail behind "new N" and retired
+// cards keep their line as a calm receipt without swapping a Yes control underneath.
+// Child session asks (carrying `session.parent`) show as `Lead ▸ child` and open the child thread.
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { CoreClient } from '../api';
-import type { Strip as Mode } from '../settings';
 import { CHECK_MS, checking, kindKey, withResumed, type Decision, type Session } from '../types';
 import { answerOnce, plan, summary, withNote, type Act } from './answer';
 import { boardWho, resolveBoard } from './board'; // v1b-18
@@ -21,17 +19,27 @@ import './queue.css';
 import { lineError, rawError } from '../errors';
 import { words } from '../layout/store';
 import { AfterReading } from '../decisions/StepCard';
+import { useReviewStash } from '../chat/reviewStash';
+import { top } from '../room/room';
 
 const base = (p: string) => p.replace(/\/+$/, '').split('/').pop() || p;
-/** Ticket 473: two unlabeled sessions of one agent in one project read apart. Ticket 491: by the one rule the tab, tree,
- * palette and card use (sessionNames.ts: a number by place among the project's open same-name sessions), not a number among
- * the askers only, so the strip's "New Claude session 2" is the tab's too. */
-const name = (s: Session | undefined, d: Decision) => {
-  if (d.board) return boardWho(d.board); // v1b-18: board
-  return s ? sessionName(s) : words()('decisions.someSession');
-};
 
-// `queue.focus` can fire while the settings tab hides the strip; the strip picks it up when it mounts.
+/** Ticket 473: two unlabeled sessions of one agent in one project read apart. Ticket 491: by the one rule the tab, tree,
+ *  palette and card use (sessionNames.ts: a number by place among the project's open same-name sessions), not a number
+ *  among the askers only, so the tray's "New Claude session 2" is the tab's too. Child sessions carrying `session.parent`
+ *  resolve their Lead ancestor via `top` and render as `Lead ▸ child`; board items use the board label. */
+export function trayWho(s: Session | undefined, d: Decision, byId: ReadonlyMap<string, Session>): string {
+  if (d.board) return boardWho(d.board); // v1b-18: board
+  if (!s) return words()('decisions.someSession');
+  const child = sessionName(s);
+  if (s.parent) {
+    const lead = top(s, byId);
+    if (lead.id !== s.id) return `${sessionName(lead)} ▸ ${child}`;
+  }
+  return child;
+}
+
+// `queue.focus` can fire while an overlay hides the tray; the tray picks it up when it mounts.
 let request: { id: string; at: number } | null = null;
 const listeners = new Set<(id: string) => void>();
 window.addEventListener('nunchiro:queue.focus', (e) => {
@@ -41,12 +49,13 @@ window.addEventListener('nunchiro:queue.focus', (e) => {
 });
 
 interface Props {
-  mode: Mode;
   sessions: Session[];
   core: CoreClient;
   hint: string;
-  /** Opens the item's session tab and focuses its card (the tree row's action). */
+  /** Opens the item's session thread and stashes any active composer draft + selection for review return. */
   onOpen: (d: Decision) => void;
+  /** Restores a stashed draft + selection after leaving a review; returns true if a stash was restored. */
+  onRestoreDraft?: () => boolean;
   /** v1b-18: board decision items (kind `board`), queued with the session items. */
   board?: Decision[];
   /** v1b-18: the board decisions' notification level and its setter. */
@@ -55,7 +64,7 @@ interface Props {
   owner?: Decision[];
 }
 
-/** The strip's order, which waiting.next walks too: oldest first, with stale flags after the items that need an
+/** The tray's order, which waiting.next walks too: oldest first, with stale flags after the items that need an
  * answer, so a flag never pushes one into "+N". */
 export const waitingOrder = (sessions: Session[], board: Decision[], owner: Decision[]) =>
   [...sessions.flatMap((s) => s.pending), ...board, ...owner] // v1b-18: board; v1a-23: owner
@@ -67,9 +76,12 @@ const samePrompt = (old: Decision, d: Decision) =>
   d.id !== old.id && d.session_id === old.session_id && d.kind === old.kind &&
   (summary(d) === summary(old) || (!old.sources?.includes('hook') && !!d.sources?.includes('hook') && old.text.includes(summary(d))));
 
-export function Strip({ mode, sessions, core, hint, onOpen, board = [], boardLevel, owner = [] }: Props) {
+const SCROLL_FREEZE_MS = 600;
+
+export function Strip({ sessions, core, hint, onOpen, onRestoreDraft, board = [], boardLevel, owner = [] }: Props) {
   const t = useHtmlLangT();
   const rawId = useId();
+  const reviewStash = useReviewStash();
   const byId = useMemo(() => withResumed(new Map(sessions.map((s) => [s.id, s])), sessions), [sessions]); // a resumed asker's item keeps its old id
   const live = useMemo(() => waitingOrder(sessions, board, owner), [sessions, board, owner]);
   const liveById = useMemo(() => new Map(live.map((d) => [d.id, d])), [live]);
@@ -77,7 +89,7 @@ export function Strip({ mode, sessions, core, hint, onOpen, board = [], boardLev
   live.forEach((d) => last.current.set(d.id, d));
 
   const [want, setWant] = useState<{ id: string; n: number; at: number; follow?: boolean } | null>(null);
-  const [held, setHeld] = useState<{ shown: string[]; known: Set<string> } | null>(null);
+  const [held, setHeld] = useState<{ shown: string[]; order: string[]; known: Set<string> } | null>(null);
   const [result, setResult] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   // v1a-23: the widget an owner item asks to approve, open in the permission sheet.
@@ -90,20 +102,24 @@ export function Strip({ mode, sessions, core, hint, onOpen, board = [], boardLev
   const firstDue = Math.min(...live.filter(checking).map((d) => (restored.current.get(d.id) ?? now) + CHECK_MS).filter((t) => t > now));
   useEffect(() => {
     if (!Number.isFinite(firstDue)) return;
-    const t = setTimeout(() => setLate((n) => n + 1), firstDue - Date.now());
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => setLate((n) => n + 1), firstDue - Date.now());
+    return () => clearTimeout(timer);
   }, [firstDue]);
   const pointer = useRef(false);
+  const composing = useRef(false);
+  const scrollFreezeUntil = useRef(0);
+  const scrollTimer = useRef<number | null>(null);
   const before = useRef<HTMLElement | null>(null);
   const root = useRef<HTMLDivElement>(null);
 
   let ids: string[] = [];
   const target = want && liveById.has(want.id) ? want.id : null;
   if (target) ids = [target];
-  else if (mode === 'on') ids = live.slice(0, 1).map((d) => d.id);
+  else ids = live.slice(0, 1).map((d) => d.id);
   const shown = held?.shown ?? ids;
-  const fresh = held ? live.filter((d) => !held.known.has(d.id)).length : 0;
-  const more = mode === 'on' ? live.length - shown.filter((id) => liveById.has(id)).length - fresh : 0;
+  const freshList = held ? live.filter((d) => !held.known.has(d.id)) : [];
+  const fresh = freshList.length;
+  const more = Math.max(0, live.length - shown.filter((id) => liveById.has(id)).length - fresh);
 
   // When the wanted card's item vanishes, note when: a redraw of the same prompt may re-file it (see below).
   // shortcut: read during render and timed by the next render (snapshots arrive every 100 ms while items
@@ -112,24 +128,41 @@ export function Strip({ mode, sessions, core, hint, onOpen, board = [], boardLev
   if (want && !liveById.has(want.id) && gone.current?.id !== want.id) gone.current = { id: want.id, at: Date.now() };
   const following = !!want && !liveById.has(want.id) && Date.now() - (gone.current?.at ?? 0) < 3000;
   const hold = () => {
-    if (!held) setHeld({ shown: ids, known: new Set(live.map((d) => d.id)) });
+    // Freeze even when empty so an arrival never pops a card directly under a resting pointer (F6).
+    if (!held) setHeld({ shown: ids, order: live.map((d) => d.id), known: new Set(live.map((d) => d.id)) });
   };
   const release = () => {
     // Focus is read from the DOM: a focused button removed with its line leaves focus on the body without
-    // a blur event in Chromium, so a flag would keep the strip frozen.
+    // a blur event in Chromium, so a flag would keep the tray frozen.
     const active = document.activeElement;
-    if (pointer.current || (active && active !== document.body && root.current?.contains(active))) return;
+    if (pointer.current || composing.current || Date.now() < scrollFreezeUntil.current) return;
+    if (active && active !== document.body && root.current?.contains(active)) return;
     setHeld(null);
     setResult({});
-    // Strip off: the card was for that click only; strip on: the line goes back to the oldest item (V1A-60b). Not while
-    // its prompt is being redrawn (see below).
     if (!following) setWant(null);
   };
 
-  // A line removed from under the pointer can cost the strip its pointerleave (Chromium): while frozen, any
+  // A line removed from under the pointer can cost the tray its pointerleave (Chromium): while frozen, any
   // pointer move outside it counts as leaving.
+  const holdRef = useRef(hold);
+  holdRef.current = hold;
   const releaseRef = useRef(release);
   releaseRef.current = release;
+  useEffect(() => {
+    const onComp = (e: Event) => {
+      if (!(e.target instanceof Node) || !root.current?.contains(e.target)) return;
+      composing.current = e.type === 'compositionstart';
+      if (composing.current) holdRef.current();
+      else releaseRef.current();
+    };
+    document.addEventListener('compositionstart', onComp, true);
+    document.addEventListener('compositionend', onComp, true);
+    return () => {
+      document.removeEventListener('compositionstart', onComp, true);
+      document.removeEventListener('compositionend', onComp, true);
+      if (scrollTimer.current !== null) clearTimeout(scrollTimer.current);
+    };
+  }, []);
   useEffect(() => {
     if (!held) return;
     const move = (e: PointerEvent) => {
@@ -168,7 +201,11 @@ export function Strip({ mode, sessions, core, hint, onOpen, board = [], boardLev
     const old = last.current.get(want.id);
     const next = old && live.find((d) => samePrompt(old, d));
     if (!next) return;
-    setHeld((h) => h && { shown: h.shown.map((x) => (x === old.id ? next.id : x)), known: new Set([...h.known, next.id]) });
+    setHeld((h) => h && {
+      shown: h.shown.map((x) => (x === old.id ? next.id : x)),
+      order: h.order.map((x) => (x === old.id ? next.id : x)),
+      known: new Set([...h.known, next.id]),
+    });
     setWant({ ...want, id: next.id, follow: true });
     // No dependency list on purpose: it must see every snapshot during the 3 s.
   });
@@ -183,16 +220,21 @@ export function Strip({ mode, sessions, core, hint, onOpen, board = [], boardLev
       const next = old && live.find((d) => !held.known.has(d.id) && samePrompt(old, d) && d.observed_at - old.observed_at < 3000);
       if (next) swap.set(id, next.id);
     }
-    if (swap.size) setHeld({ shown: held.shown.map((x) => swap.get(x) ?? x), known: new Set([...held.known, ...swap.values()]) });
+    if (swap.size) {
+      setHeld({
+        shown: held.shown.map((x) => swap.get(x) ?? x),
+        order: held.order.map((x) => swap.get(x) ?? x),
+        known: new Set([...held.known, ...swap.values()]),
+      });
+    }
   });
 
-  /** Leaves a card: strip off closes it (it goes with the strip's place, so no pointer or focus is left on
-   * it to release); focus goes back to where the user was, and with the strip on the line returns to the oldest. */
+  /** Leaves a card: restores any stashed review draft/selection, or returns focus to where the user was. */
   const leave = () => {
-    if (mode !== 'on') {
-      pointer.current = false;
-      setHeld(null);
-      setWant(null);
+    if (onRestoreDraft?.()) {
+      before.current = null;
+      release();
+      return;
     }
     const back = before.current;
     before.current = null;
@@ -201,17 +243,32 @@ export function Strip({ mode, sessions, core, hint, onOpen, board = [], boardLev
     // Focus may have dropped to the body with no blur event (its line was replaced first): release here too.
     release();
   };
-  // Ticket 199: "+N" opens the next waiting item after the shown one (wrapping), as a tree row's click opens its card.
+  // Ticket 199 + F6 frozen order: "+N" walks the frozen order (wrapping) without reordering or pulling in new tail items.
   const next = () => {
-    const rest = live.filter((d) => !held || held.known.has(d.id));
-    const d = rest[(rest.findIndex((x) => x.id === shown[0]) + 1) % rest.length];
-    if (!d || d.id === shown[0]) return;
-    setHeld(null);
-    setWant((w) => ({ id: d.id, n: (w?.n ?? 0) + 1, at: Date.now() }));
+    const baseOrder = held
+      ? held.order.filter((id) => liveById.has(id))
+      : live.map((d) => d.id);
+    if (baseOrder.length <= 1) return;
+    const at = baseOrder.indexOf(shown[0]);
+    const nextId = baseOrder[(at + 1) % baseOrder.length];
+    if (!nextId || nextId === shown[0]) return;
+    if (held) setHeld({ ...held, shown: [nextId] });
+    setWant((w) => ({ id: nextId, n: (w?.n ?? 0) + 1, at: Date.now() }));
+  };
+  // Clicking the "new N" pill appends the new tail items into the frozen order and opens the first new item.
+  const showNew = () => {
+    if (!freshList.length) return;
+    const first = freshList[0];
+    setHeld((h) => h && {
+      shown: [first.id],
+      order: [...h.order, ...freshList.map((d) => d.id)],
+      known: new Set([...h.known, ...freshList.map((d) => d.id)]),
+    });
+    setWant((w) => ({ id: first.id, n: (w?.n ?? 0) + 1, at: Date.now() }));
   };
   const send = (d: Decision, a: Act) => {
     if (busy) return;
-    // V2-8e: one answer per item across the strip, the tree rows, the peek and the card.
+    // V2-8e: one answer per item across the tray, the tree rows, the peek and the card.
     const once = answerOnce(d.id, () => (d.board ? resolveBoard(core, d.board) : core.request({ op: 'answer', item: d.id, answer: withNote(d.id, a.answer), confirmed: false }))); // v1b-18
     if (!once) return;
     setBusy(d.id);
@@ -235,10 +292,12 @@ export function Strip({ mode, sessions, core, hint, onOpen, board = [], boardLev
     const seen = d ?? last.current.get(id);
     if (!seen) return null;
     const s = byId.get(seen.session_id);
+    const who = trayWho(s, seen, byId);
+    const isChild = !seen.board && !!s?.parent && who.includes(' ▸ ');
     if (!d)
       return (
         <div key={`gone-${id}`} className="qcard gone" data-gone={id}>
-          <span className="who">{name(s, seen)}</span>
+          <span className="who" data-lineage={isChild ? 'child' : undefined}>{who}</span>
           <span className="what">{result[id] === 'answered' ? t('rest.shell.strip.answered') : t('rest.shell.strip.gone')}</span>
         </div>
       );
@@ -258,7 +317,7 @@ export function Strip({ mode, sessions, core, hint, onOpen, board = [], boardLev
         tabIndex={0}
         onFocus={() => want?.id !== id && setWant({ id, n: want?.n ?? 0, at: Date.now() })}
         role="group"
-        aria-label={`${name(s, d)}, ${project ? base(project) : ''}: ${t(kindKey[d.kind])}. ${text}`}
+        aria-label={`${who}, ${project ? base(project) : ''}: ${t(kindKey[d.kind])}. ${text}`}
         onKeyDown={(e) => {
           // A key that belongs to an IME composition is the IME's, never an answer (keyCode 229 alone is not
           // composing: a Korean input source sends it for every key, 07a).
@@ -271,7 +330,7 @@ export function Strip({ mode, sessions, core, hint, onOpen, board = [], boardLev
         }}
       >
         <span className="tg">{t(`a11y.chip.${d.kind}`)}</span>
-        <span className="who">{name(s, d)}</span>
+        <span className="who" data-lineage={isChild ? 'child' : undefined}>{who}</span>
         <span className="what" title={d.text}>
           {text}
         </span>
@@ -294,24 +353,24 @@ export function Strip({ mode, sessions, core, hint, onOpen, board = [], boardLev
           </span>
         )}
         {/* Acts on press, before the card takes focus and swaps this for the answer buttons. */}
-        <button className="btn qopen" onMouseDown={(e) => (e.preventDefault(), onOpen(d))} onClick={(e) => e.detail === 0 && onOpen(d)}>
+        <button type="button" className="btn qopen" onMouseDown={(e) => (e.preventDefault(), onOpen(d))} onClick={(e) => e.detail === 0 && onOpen(d)}>
           {late ? t('rest.shell.strip.openTerminal') : t('rest.shell.strip.open')}
         </button>
         <span className="qacts">
           {p.acts.map((a) => (
-            <button key={a.label} className="btn" disabled={busy === id} onClick={() => send(d, a)}>
+            <button type="button" key={a.label} className="btn" disabled={busy === id} onClick={() => send(d, a)}>
               {a.label}
             </button>
           ))}
           {/* v1a-23: the core approves only what the sheet shows, at the hash it shows. */}
           {d.owner?.type === 'approval' && (
-            <button className="btn" onClick={() => d.owner?.type === 'approval' && setSheet({ name: d.owner.name, subject: d.owner.subject })}>
+            <button type="button" className="btn" onClick={() => d.owner?.type === 'approval' && setSheet({ name: d.owner.name, subject: d.owner.subject })}>
               {t('rest.shell.strip.review')}
             </button>
           )}
           {/* Ticket 259: the setup sheet reads the script from the worktree and approves exactly what it shows. */}
           {d.owner?.type === 'setup' && (
-            <button className="btn" onClick={() => d.owner?.type === 'setup' && setSheet({ name: d.owner.path, subject: 'setup' })}>
+            <button type="button" className="btn" onClick={() => d.owner?.type === 'setup' && setSheet({ name: d.owner.path, subject: 'setup' })}>
               {t('rest.shell.strip.review')}
             </button>
           )}
@@ -319,11 +378,11 @@ export function Strip({ mode, sessions, core, hint, onOpen, board = [], boardLev
               user's browser. */}
           {d.board && (
             <>
-              <button className="btn" popoverTarget={`qfull-${id}`}>
+              <button type="button" className="btn" popoverTarget={`qfull-${id}`}>
                 {t('rest.shell.strip.fullText')}
               </button>
               {d.board.url && (
-                <button className="btn" onClick={() => void openExternal(d.board!.url!)}>
+                <button type="button" className="btn" onClick={() => void openExternal(d.board!.url!)}>
                   {t('rest.shell.strip.open')}
                 </button>
               )}
@@ -331,9 +390,9 @@ export function Strip({ mode, sessions, core, hint, onOpen, board = [], boardLev
           )}
         </span>
         {d.board && (
-          <div className="qfull" id={`qfull-${id}`} popover="auto" role="dialog" aria-label={t('rest.shell.strip.fullQuestion', { name: name(s, d) })}>
+          <div className="qfull" id={`qfull-${id}`} popover="auto" role="dialog" aria-label={t('rest.shell.strip.fullQuestion', { name: who })}>
             <div className="qfull-h">
-              {name(s, d)}
+              {who}
               {project ? ` · ${base(project)}` : ''} · {d.board.title}
             </div>
             <p>{d.text}</p>
@@ -350,25 +409,41 @@ export function Strip({ mode, sessions, core, hint, onOpen, board = [], boardLev
       data-empty={shown.length === 0 ? '' : undefined}
       onPointerEnter={() => ((pointer.current = true), hold())}
       onPointerLeave={() => ((pointer.current = false), release())}
+      onScroll={() => {
+        scrollFreezeUntil.current = Date.now() + SCROLL_FREEZE_MS;
+        hold();
+        if (scrollTimer.current !== null) clearTimeout(scrollTimer.current);
+        scrollTimer.current = window.setTimeout(() => ((scrollTimer.current = null), releaseRef.current()), SCROLL_FREEZE_MS);
+      }}
       onFocus={hold}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node)) release();
       }}
     >
-      {/* Strip on: drawn after the card on its one line (queue.css); the title is for screen readers only. */}
+      {shown.length === 0 && <span className="qquiet">{t('needsYou.empty')}</span>}
       <div className="sh">
-        <span className={mode === 'on' ? 'sr' : undefined}>
-          {t('shell.widget.waiting')}
+        <span className="sr">
+          {t('shell.widget.needs_you')}
           <span aria-live="polite">{live.length > 0 ? ` · ${live.length} · ${t('rest.shell.strip.keepsFocus')}` : ''}</span>
         </span>
         <span className="sp" />
-        <span className="qnew">{fresh > 0 ? t('rest.shell.strip.new', { n: fresh }) : ''}</span>
+        {fresh > 0 ? (
+          <button type="button" className="qnew qnew-btn" onClick={showNew}>
+            {t('rest.shell.strip.new', { n: fresh })}
+          </button>
+        ) : (
+          <span className="qnew" />
+        )}
         {more > 0 && (
           <button type="button" className="qmore" title={t('chat.strip.next')} aria-label={`+${more}, ${t('chat.strip.next')}`} onClick={next}>
             +{more}
           </button>
         )}
-        {/* v1b-18 */}
+        {reviewStash && onRestoreDraft && (
+          <button type="button" className="btn qback" title={t('needsYou.backToDraftTip')} onClick={() => onRestoreDraft()}>
+            {t('needsYou.backToDraft')}
+          </button>
+        )}
         {boardLevel && board.length > 0 && <NotifyLevel t={tEn} session={BOARD_LEVEL} label={t('rest.shell.strip.boardDecisions')} level={boardLevel.level} onChange={(_, l) => boardLevel.set(l)} />}
         {shown.length > 0 && (
           <>

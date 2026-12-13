@@ -345,7 +345,7 @@ test('strip_under_composer_stays_in_chat_column', async ({ app, core }) => {
   await app.reload();
   await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
   await openTab(app, a.id);
-  // Inject a pending permission on session b so the answer strip renders a visible card under the composer.
+  // Inject a pending permission on session b so the Needs you tray renders a visible card directly above the composer.
   state.items[b.id] = [{ ...item(b.id, 'permission', ['hook']), text: 'Run tests?', actionable: true }];
   state.push();
   await expect(zone(app, 'waiting')).toHaveCount(0);
@@ -353,7 +353,7 @@ test('strip_under_composer_stays_in_chat_column', async ({ app, core }) => {
   const split = (await app.locator('[data-split-id="sp-r"]').boundingBox())!;
   const comp = (await app.locator('.sview .composer:not([data-pinned])').boundingBox())!;
   const strip = (await app.locator('.sview #waiting-strip').boundingBox())!;
-  expect(strip.y).toBeGreaterThanOrEqual(comp.y + comp.height - 2);
+  expect(strip.y + strip.height).toBeLessThanOrEqual(comp.y + 2);
   expect(strip.x + strip.width).toBeLessThanOrEqual(split.x + 1);
 });
 

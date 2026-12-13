@@ -149,10 +149,8 @@ test('tree C: two projects, pointer on one while the other receives items: neith
   core.shell(core.project('gamma'), 'g1');
   await app.waitForTimeout(400);
   await expect(app.locator('.grp[data-project]')).toHaveCount(2);
-  // V1A-60b (needs 77): the answer strip appears or goes; no tree row moves.
-  // v25-empty (needs 140): an idle session's composer sits inside its centred empty block, so the block re-centres by
-  // the strip's height and the composer moves with it. That is the block, not a tree row.
-  await expect.poll(async () => unmoved(before, await boxes(app)).sort(), { timeout: 3000 }).toEqual(['cbox', 'strip']); // ticket 600: the strip may draw a frame before the composer re-centres; a tree row that moves still fails
+  // The Needs you tray always reserves its slot, so neither the tray, the composer, nor any tree row moves.
+  await expect.poll(async () => unmoved(before, await boxes(app)).sort(), { timeout: 3000 }).toEqual([]);
   // Leaving the sidebar releases the freeze.
   await app.mouse.move(900, 400);
   await expect(alpha.locator('.q')).toHaveCount(2);
@@ -208,9 +206,8 @@ test('tree C: an item arriving while hovered changes no row and shows the new ch
   arrive(p, 'go-2');
   await expect(alpha.locator('.head .chip')).toHaveText('new 2');
   expect(await alpha.locator('.q').count()).toBe(0);
-  // V1A-60b (needs 77): the answer strip appears or goes; no tree row moves.
-  // v25-empty (needs 140): the idle session's composer rides in the centred empty block, so it re-centres with the strip.
-  await expect.poll(async () => unmoved(before, await boxes(app)).sort(), { timeout: 3000 }).toEqual(['cbox', 'strip']); // ticket 600: the strip may draw a frame before the composer re-centres; a tree row that moves still fails
+  // The Needs you tray always reserves its slot, so neither the tray, the composer, nor any tree row moves.
+  await expect.poll(async () => unmoved(before, await boxes(app)).sort(), { timeout: 3000 }).toEqual([]);
   await app.mouse.move(900, 400);
   await expect(alpha.locator('.q')).toHaveCount(2);
   await expect(alpha.locator('.head .chip')).toHaveText('');
@@ -271,9 +268,8 @@ test('tree C: answering while hovered keeps the row dimmed with a check until th
   // when the hover began, and the pill goes when the pointer leaves (below).
   await expect(alpha.locator('.head .r')).not.toHaveAttribute('aria-label', /1 waiting/, { timeout: 5000 });
   expect(await headWaiting(alpha)).toBe(1);
-  // V1A-60b (needs 77): the answer strip appears or goes; no tree row moves.
-  // v25-empty (needs 140): the idle session's composer rides in the centred empty block, so it re-centres with the strip.
-  await expect.poll(async () => unmoved(before, await boxes(app)).sort(), { timeout: 3000 }).toEqual(['cbox', 'strip']); // ticket 600: the strip may draw a frame before the composer re-centres; a tree row that moves still fails
+  // The Needs you tray always reserves its slot, so neither the tray, the composer, nor any tree row moves.
+  await expect.poll(async () => unmoved(before, await boxes(app)).sort(), { timeout: 3000 }).toEqual([]);
   // V1A-50: with the clock paused nothing can end the hold but the pointer, so no leave has started yet.
   await expect(app.locator('aside.dock.l')).not.toHaveAttribute('data-leaving', 'true');
   await app.mouse.move(900, 400);

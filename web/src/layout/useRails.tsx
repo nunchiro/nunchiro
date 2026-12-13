@@ -34,18 +34,6 @@ import { SchedulesView } from '../schedule/SchedulesView';
 import { onOpenHistory, showHistTab, useHistAt } from '../history/history'; // ticket 1022
 import { HistoryView } from '../history/HistoryView';
 
-// The CLI's reply (useCoreLink, `nunchiro layout`) stays English; the window shows t('leftovers.signalsLeft') (ticket 528).
-export const SIGNALS_LEFT = 'only signals remain: tree rows, AGENTS dots, tab dots and the menu bar count';
-
-/** True when `op` would take the last answer strip out of the layout (needs 26, 31: say so first). */
-export function removesStrip(l: Layout, op: Op) {
-  try {
-    return count(l, 'waiting') > 0 && op.op !== 'undo' && count(apply(l, op), 'waiting') === 0;
-  } catch {
-    return false;
-  }
-}
-
 const TIP_KEY: Record<string, Key> = Object.fromEntries(['tree', 'diff', 'terminal', 'artifacts'].map((k) => [k, `shell.tip.${k}` as Key]));
 
 type Set<T> = Dispatch<SetStateAction<T>>;
@@ -60,7 +48,7 @@ type Deps = {
   open: (id: string) => void;
   finish: () => Promise<void>;
   arrange: ReturnType<typeof useArrange>;
-  runOp: (op: Op, confirmed?: boolean) => Promise<void>;
+  runOp: (op: Op) => Promise<void>;
   paneSession: Session | null;
   paneState: ReturnType<typeof usePane>;
   showWidget: (w: string, toggleIt?: boolean) => void;

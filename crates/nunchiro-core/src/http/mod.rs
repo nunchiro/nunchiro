@@ -39,6 +39,8 @@
 // watches it afresh from its cursor, so both sides count from that watch's replay again.
 pub mod browser; // V2.5-15
 pub(crate) mod layout;
+#[cfg(test)]
+mod layout_tests;
 mod pair; // V2.5-15
 mod remote_tab; // Q10
 mod widget_kinds; // v1b-28

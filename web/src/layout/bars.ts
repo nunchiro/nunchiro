@@ -71,9 +71,9 @@ export const isRequired = (w: string) => Object.hasOwn(REQUIRED_WHY, kindOf(w));
 export const PSEUDO = ['settings', 'layout', 'browser'];
 /** Icons that can move but never leave the bars (the tree may leave them for a zone, needs 157 (2)). */
 export const FIXED = PSEUDO;
-/** Composer and Answer strip live in the main area only (A14). Terminal is bar-placeable since AGENTVIEW (TERMW): its icon
+/** Composer and Needs you tray live in the main area only (A14). Terminal is bar-placeable since AGENTVIEW (TERMW): its icon
  *  toggles the session's side pane. Preview is never on a bar (RIGHTBAR): it is the side pane's tab, or a main zone. */
-export const MAIN_ONLY = ['composer', 'waiting', 'preview'];
+export const MAIN_ONLY = ['composer', 'needs_you', 'preview'];
 /** Icons whose click opens no sidebar: Settings, Layout, Browser (side pane), Terminal (side pane), and History (own view). */
 const noSidebar = (w: string) => PSEUDO.includes(w) || kindOf(w) === 'terminal' || w === HISTORY;
 /** Ticket 1073: History is a placed icon like a widget's (it moves, it can be removed) whose click opens its own view over
@@ -304,7 +304,7 @@ function cleanNest(stored: unknown, storedOpen: unknown): Pick<Bars, 'nest' | 'o
 
 /** Short English names for the library's search; the mockup's Korean names match too (A17). */
 export const KOREAN: Record<string, string> = {
-  tree: '트리', settings: '설정', layout: '배치', waiting: '답변 띠', terminal: '터미널', composer: '입력창', diff: '변경', files: '파일', board: '보드', search: '검색', preview: '미리보기', artifacts: '산출물', decisions: '결정',
+  tree: '트리', settings: '설정', layout: '배치', needs_you: '확인 필요', terminal: '터미널', composer: '입력창', diff: '변경', files: '파일', board: '보드', search: '검색', preview: '미리보기', artifacts: '산출물', decisions: '결정',
 };
 
 /** The widget's name in the UI language (A12); English, the registry's title, where none is set (the pure specs). */

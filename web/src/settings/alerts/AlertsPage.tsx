@@ -6,37 +6,21 @@ import type { CoreClient } from '../../api';
 import { DigestSettings } from '../../digest/DigestSettings';
 import type { Key } from '../../i18n';
 import { askPermission, readPermission, sendTest, type Level, type Permission, type TestResult } from '../../queue/notify';
-import { DEFAULTS, SOUNDS, type Settings, type SoundChoice, type Strip } from '../../settings';
+import { DEFAULTS, SOUNDS, type Settings, type SoundChoice } from '../../settings';
 import { play } from '../../sound'; // v1a-38
 import { StrokeIcon } from '../shell/NavIcon';
 import { PageSummary } from '../shell/PageActions';
-import { RadioCards, Reset, Row, Sec, Seg, Select, Switch, Why } from '../shell/Row';
-
-const MODES: [Strip, Key, Key][] = [
-  // final.html order: the strip, signal only, no strip.
-  ['on', 'settings.alerts.onTitle', 'settings.alerts.onCap'],
-  ['signal', 'settings.alerts.signalTitle', 'settings.alerts.signalCap'],
-  ['off', 'settings.alerts.offTitle', 'settings.alerts.offCap'],
-];
+import { Reset, Row, Sec, Seg, Select, Switch, Why } from '../shell/Row';
 import { Icon } from '../../icons/Icon';
 
 type T = (key: Key, args?: Record<string, string | number>) => string;
 
 export function AlertsPage({ core, t, settings, update }: { core: CoreClient; t: T; settings: Settings; update: (patch: Partial<Settings>) => void }) {
-  // Ticket 250 r3: the final draft's three cards: when an answer is needed, sounds, macOS notifications.
-  const mode = MODES.find(([v]) => v === settings.strip);
   const level = LEVELS.find(([v]) => v === settings.notifyDefault);
   return (
     <>
-      <PageSummary parts={[[t('summary.answer'), mode && t(mode[1])], [t('summary.level'), level && t(level[1])]]} />
+      <PageSummary parts={[[t('summary.level'), level && t(level[1])]]} />
       <Sec id="h-alerts" title={t('settings.section.whenWaiting')}>
-        <Row
-          top
-          id="h-strip"
-          label={t('settingsReset.strip')}
-          reset={<Reset t={t} label={t('settingsReset.strip')} show={settings.strip !== DEFAULTS.strip} run={() => update({ strip: DEFAULTS.strip })} />}
-          extra={<RadioCards name="strip" labelledBy="h-strip" value={settings.strip} onChange={(v) => update({ strip: v })} options={MODES.map(([v, title, cap]): [Strip, string, string] => [v, t(title), t(cap)])} />}
-        />
         <Row
           id="h-notify-default"
           label={t('settingsA.notifyDefault')}

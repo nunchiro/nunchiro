@@ -1,9 +1,10 @@
 // Settings · Theme (needs 28, 55, 70, 146): one gallery of installed and online themes. Hover or arrow focus previews a
 // theme in the whole window without saving; a click, Enter or Space applies and saves it at once, and the undo line offers
 // "Back to <the old theme>" for 10 s (Cmd+Z too; D-20261108-12, owner F17: no Keep step to forget). Esc, the pointer leaving
-// the grid or leaving the page ends a preview that was never picked. Two light and two dark themes show first, the rest
-// behind Show all. System mode keeps a light and a dark pick and follows the OS (Ghostty `theme = light:X,dark:Y`); a
-// card goes to the selected slot row, which is the one showing now until the user selects a row (ticket 364).
+// the grid or leaving the page ends a preview that was never picked. Two light and two dark themes show first (the
+// defaults, Stone Light and Warm Charcoal, and the Nunchiro pair), the rest behind Show all. System mode keeps a light and
+// a dark pick and follows the OS (Ghostty `theme = light:X,dark:Y`); a card goes to the selected slot row, which is the one
+// showing now until the user selects a row (ticket 364).
 import { PLAIN } from '../../plainText';
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { CoreClient } from '../../api';
@@ -11,6 +12,7 @@ import type { Key } from '../../i18n';
 import { DEFAULTS, IMPORTS_CAP, type Settings } from '../../settings';
 import { previewTheme, useOsDark } from '../../themes/apply';
 import { luminance, themeColour } from '../../themes/derive';
+import { CLAUDE_STUDIO_THEMES } from '../../themes/claude-studio';
 import { parseGhostty, type ThemeColors } from '../../themes/ghostty';
 import { DARK_PICK, LIGHT_PICK, type ThemePick } from '../../themes/nunchiro';
 import { push as pushUndo } from '../../undo/store';
@@ -29,9 +31,9 @@ type Catalog = { state: 'loading' } | { state: 'error' } | ({ state: 'ok' } & Lo
 // The curated catalog is a lazy chunk: it loads when this page first opens, never at startup.
 let catalog: Promise<Loaded> | null = null;
 const loadCatalog = () =>
-  (catalog ??= Promise.all([import('../../themes/catalog/catalog.gen'), import('../../themes/catalog/NOTICES.md?raw'), import('../../themes/claude-studio')])
-    .then(([m, n, studio]) => ({
-      themes: [...Object.entries(m.THEMES).map(([name, text]) => ({ id: `catalog:${name}`, name, colors: parseGhostty(text) })), ...studio.CLAUDE_STUDIO_THEMES], // SET-IA-01: two opt-in themes, last
+  (catalog ??= Promise.all([import('../../themes/catalog/catalog.gen'), import('../../themes/catalog/NOTICES.md?raw')])
+    .then(([m, n]) => ({
+      themes: Object.entries(m.THEMES).map(([name, text]) => ({ id: `catalog:${name}`, name, colors: parseGhostty(text) })),
       licences: m.LICENCES,
       notices: n.default,
     }))
@@ -87,7 +89,7 @@ export function ThemePage({ t, core, settings, update }: { t: T; core: CoreClien
   const match = (name: string) => !q || name.toLowerCase().includes(q);
   const fits = (c: ThemeColors) => (chip === 'Dark' ? darkBg(c) : chip === 'Light' ? !darkBg(c) : true);
   const hidden = new Set(settings.themesHidden);
-  const builtIns = [LIGHT_PICK, DARK_PICK, ...(cat.state === 'ok' ? cat.themes : [])];
+  const builtIns = [...CLAUDE_STUDIO_THEMES, LIGHT_PICK, DARK_PICK, ...(cat.state === 'ok' ? cat.themes : [])];
   // A search or a chip looks through everything; otherwise the first two light and two dark built-ins (ticket 162).
   const expanded = all || !!q || chip !== 'All';
   const short = new Set(

@@ -1,8 +1,9 @@
-// Design book contrast (docs/design/design-book/index.html, pairs()): every bundled and catalog theme, run through the
+// Design book contrast (docs/design/design-book/index.html, pairs()): every bundled, default and catalog theme, run through the
 // window's derive rule, reads each word pair at 4.5:1 and each mark pair at 3:1 on every surface it sits on.
 // Pure functions, no page.
 import { expect, test } from '@playwright/test';
 import { THEMES } from '../src/themes/catalog/catalog.gen';
+import { CLAUDE_STUDIO_THEMES } from '../src/themes/claude-studio';
 import { contrast, deriveTokens } from '../src/themes/derive';
 import { parseGhostty, type ThemeColors } from '../src/themes/ghostty';
 import { DARK_PICK, LIGHT_PICK } from '../src/themes/nunchiro';
@@ -69,6 +70,7 @@ function pairs(t: Record<string, string>): Pair[] {
 const ALL: [string, ThemeColors][] = [
   ['Nunchiro Light', LIGHT_PICK.colors],
   ['Nunchiro Dark', DARK_PICK.colors],
+  ...CLAUDE_STUDIO_THEMES.map((p) => [p.name, p.colors] as [string, ThemeColors]), // Stone Light, Warm Charcoal: the defaults
   ...Object.entries(THEMES).map(([name, text]) => [name, parseGhostty(text)] as [string, ThemeColors]),
 ];
 
@@ -76,7 +78,7 @@ const ALL: [string, ThemeColors][] = [
  *  `theme: pair` -> the measured ratio. Each entry must still fail at that ratio, so a fixed theme drops off this list. */
 const ALLOWED: Record<string, number> = {};
 
-test('book_contrast: every bundled and catalog theme reads the book pairs through deriveTokens', { tag: '@chromium' }, () => {
+test('book_contrast: every bundled, default and catalog theme reads the book pairs through deriveTokens', { tag: '@chromium' }, () => {
   const failing: string[] = [];
   const allowed: string[] = [];
   for (const [name, c] of ALL) {

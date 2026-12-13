@@ -1,15 +1,16 @@
 // Settings store parse (V1A-34 fields): validated field by field, old stores still load. Pure, no page.
 import { expect, test } from '@playwright/test';
 import { DEFAULTS, isHelpDelay, parse } from '../src/settings';
+import { STONE_LIGHT_PICK, WARM_CHARCOAL_PICK } from '../src/themes/claude-studio';
 import { DARK_PICK, LIGHT_PICK } from '../src/themes/nunchiro';
 import { parseGhostty } from '../src/themes/ghostty';
 
 const mocha = { id: 'catalog:Catppuccin Mocha', name: 'Catppuccin Mocha', colors: parseGhostty('background = #1e1e2e\nforeground = #cdd6f4\n') };
 
-test('defaults: system mode with the two Nunchiro themes, terminal font as before, Appearance page', () => {
+test('defaults: system mode with Stone Light and Warm Charcoal, terminal font as before, Appearance page', () => {
   const { settings, clean } = parse(null);
   expect(clean).toBe(true);
-  expect(settings).toMatchObject({ themeMode: 'system', themeLight: LIGHT_PICK, themeDark: DARK_PICK, themeFixed: LIGHT_PICK, termFontSize: 12, settingsPage: 'general', themesImported: [] }); // v25-fix-settings: General is the first page
+  expect(settings).toMatchObject({ themeMode: 'system', themeLight: STONE_LIGHT_PICK, themeDark: WARM_CHARCOAL_PICK, themeFixed: STONE_LIGHT_PICK, termFontSize: 12, settingsPage: 'general', themesImported: [] }); // v25-fix-settings: General is the first page
   expect(settings.termFont).toBe(DEFAULTS.termFont);
   expect(DEFAULTS.termFont).toContain('SF Mono');
 });
@@ -66,7 +67,7 @@ test('picks are rebuilt from checked fields: Nunchiro ids keep their own colours
   expect(parse(JSON.stringify({ themeDark: { id: 'nunchiro:dark', name: 'Evil', colors: light } })).settings.themeDark).toEqual(DARK_PICK);
   const extra = parse(JSON.stringify({ themeLight: { ...mocha, extra: 1, colors: { ...mocha.colors, extra: 2 } } })).settings.themeLight;
   expect(extra).toEqual(mocha);
-  expect(parse(JSON.stringify({ themeLight: { ...mocha, id: 'x'.repeat(301) } }))).toMatchObject({ settings: { themeLight: LIGHT_PICK }, clean: false });
+  expect(parse(JSON.stringify({ themeLight: { ...mocha, id: 'x'.repeat(301) } }))).toMatchObject({ settings: { themeLight: STONE_LIGHT_PICK }, clean: false });
   const dup = { ...mocha, id: 'imported:A', name: 'A' };
   expect(parse(JSON.stringify({ themesImported: [dup, dup] }))).toMatchObject({ settings: { themesImported: [] }, clean: false });
 });

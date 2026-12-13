@@ -331,14 +331,14 @@ test('legend_and_curved_svg_edges_reflect_states_transport_and_readonly_eye', as
   const map = page(app).locator('.mach-map');
   const legend = map.locator('.mach-legend');
   await expect(legend).toBeVisible();
-  for (const label of ['In use', 'Standby', 'Offline', 'Link']) {
+  for (const label of ['Connected', 'Reconnecting', 'Offline', 'Link']) {
     await expect(legend).toContainText(label);
   }
 
   // Curved SVG bezier edges for each peer.
   for (const [alias, stateClass] of [
-    ['macbook', 'inuse'],
-    ['studio', 'standby'],
+    ['macbook', 'connected'],
+    ['studio', 'connected'],
     ['vps', 'offline'],
   ] as const) {
     const edge = map.locator(`[data-edge="${alias}"]`);
@@ -350,8 +350,8 @@ test('legend_and_curved_svg_edges_reflect_states_transport_and_readonly_eye', as
     await expect(edge.locator('svg.mach-edge-svg path.mach-edge-arrow')).toHaveCount(1);
   }
 
-  // In use is green solid, offline is dashed.
-  const inuseStroke = await map.locator('[data-edge="macbook"] path.mach-edge-path').evaluate((el) => getComputedStyle(el).stroke);
+  // Connected is green solid, offline is dashed.
+  const connectedStroke = await map.locator('[data-edge="macbook"] path.mach-edge-path').evaluate((el) => getComputedStyle(el).stroke);
   const okColor = await app.evaluate(() => {
     const probe = document.createElement('span');
     probe.style.color = 'var(--ok)';
@@ -360,16 +360,16 @@ test('legend_and_curved_svg_edges_reflect_states_transport_and_readonly_eye', as
     probe.remove();
     return c;
   });
-  expect(inuseStroke).toBe(okColor);
+  expect(connectedStroke).toBe(okColor);
 
   const offlineDash = await map.locator('[data-edge="vps"] path.mach-edge-path').evaluate((el) => getComputedStyle(el).strokeDasharray);
   expect(offlineDash).not.toBe('none');
 
-  // Transport cues map .ts.net and CGNAT 100.64.0.0/10 to Tailscale and never print raw LAN IPs.
-  await expect(map.locator('[data-edge="macbook"] .mach-edge-transport')).toHaveText('Tailscale');
-  await expect(map.locator('[data-edge="studio"] .mach-edge-transport')).toHaveText('SSH');
-  await expect(map.locator('[data-edge="vps"] .mach-edge-transport')).toHaveText('Tailscale');
-  await expect(map.locator('[data-edge="mini"] .mach-edge-transport')).toHaveText('SSH');
+  // Transport cues map .ts.net to Tailscale and never print raw LAN IPs; an offline or updating link names its state.
+  await expect(map.locator('[data-edge="macbook"] .mach-edge-transport')).toHaveText('Tailscale · 25ms');
+  await expect(map.locator('[data-edge="studio"] .mach-edge-transport')).toHaveText('SSH · 25ms');
+  await expect(map.locator('[data-edge="vps"] .mach-edge-transport')).toHaveText('Offline');
+  await expect(map.locator('[data-edge="mini"] .mach-edge-transport')).toHaveText('Updating…');
   await expect(map).not.toContainText('192.168.1.42');
 
   const roEdge = map.locator('[data-edge="vps"]');

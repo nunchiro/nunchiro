@@ -461,3 +461,61 @@
 }
 /* The interim machine sign: where the command runs, once 2 or more machines are linked. */
 .deccard .dc-on { margin: 0 0 var(--sp-6); font-size: var(--fs-12); color: var(--muted); font-family: var(--font-code); overflow-wrap: anywhere; }
+
+/* Hold-to-Allow on a risky Allow: while the pointer holds it, a lighter fill runs left to right over --hold-ms; the allow
+   goes when it is full. A shorter press shakes the button once and the hint line says how. */
+.deccard .b.hold {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.deccard .b.hold::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--on-status);
+  opacity: 0.32;
+  transform: scaleX(0);
+  transform-origin: left center;
+}
+.deccard .b.hold.holding::before {
+  animation: holdfill var(--hold-ms, 300ms) linear forwards;
+}
+.deccard .b.hold.shake {
+  animation: holdshake 0.32s ease-in-out;
+}
+@keyframes holdfill {
+  to {
+    transform: scaleX(1);
+  }
+}
+@keyframes holdshake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20%,
+  60% {
+    transform: translateX(-3px);
+  }
+  40%,
+  80% {
+    transform: translateX(3px);
+  }
+}
+/* Reduced motion: no sweep and no shake. The held state still shows, as a full steady tint, and the hint line still says how. */
+@media (prefers-reduced-motion: reduce) {
+  .deccard .b.hold.holding::before {
+    animation: none;
+    transform: scaleX(1);
+  }
+  .deccard .b.hold.shake {
+    animation: none;
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 1px;
+  }
+}

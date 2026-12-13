@@ -103,13 +103,15 @@ test('at_lists_existing_file_search', async ({ app, core }) => {
   expect(sent.some((r) => r.op === 'files_search')).toBe(true); // the core's existing search, no new op
 });
 
+// Four triggers: a picked file is a removable context chip (design "Variant D"); its `@path` goes with the send.
 test('at_pick_inserts_path', async ({ app, core }) => {
   setup(core);
   await openWindow(app);
   await ta(app).click();
   await ta(app).pressSequentially('look at @tree');
   await opt(files(app), 'src/tree/tree.css').click();
-  await expect(ta(app)).toHaveValue('look at @src/tree/tree.css ');
+  await expect(ta(app)).toHaveValue('look at ');
+  await expect(box(app).locator('.cchip[data-ref="file:src/tree/tree.css"]')).toBeVisible();
   await expect(files(app)).toHaveCount(0);
 });
 
@@ -237,7 +239,8 @@ test('menu_reachable_in_2_clicks', async ({ app, core }) => {
   await box(app).getByRole('button', { name: 'Mention a file' }).click(); // click 1
   await expect(files(app)).toBeVisible();
   await opt(files(app), 'README.md').click(); // click 2
-  await expect(ta(app)).toHaveValue('@README.md ');
+  await expect(ta(app)).toHaveValue('');
+  await expect(box(app).locator('.cchip[data-ref="file:README.md"]')).toBeVisible();
   // NODUP: the + menu no longer carries a second, disabled route to the same menu.
   await box(app).getByRole('button', { name: 'Add' }).click();
   await expect(app.getByRole('menuitem', { name: /Slash commands/ })).toHaveCount(0);
@@ -254,7 +257,8 @@ test('nothing_sent_without_user_send', async ({ app, core }) => {
   await opt(files(app), 'README.md').click();
   await app.waitForTimeout(400);
   expect(sent.filter(isSend)).toEqual([]);
-  await expect(ta(app)).toHaveValue('/context see @README.md ');
+  await expect(ta(app)).toHaveValue('/context see ');
+  await expect(box(app).locator('.cchip[data-ref="file:README.md"]')).toBeVisible();
   await box(app).getByRole('button', { name: 'Send' }).click();
   await expect.poll(() => sent.filter(isSend).length).toBeGreaterThan(0);
   expect(sent.find((r) => r.op === 'send_text')?.text).toContain('/context see @README.md');

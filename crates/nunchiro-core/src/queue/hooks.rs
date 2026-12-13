@@ -402,6 +402,9 @@ impl Queue {
             return;
         }
         let acp = item.sources.contains("acp");
+        // v1b-30: the answer path refuses an item with no live hook and no screen proof ("answer in the terminal"), so
+        // the card must not offer a button that can only fail. An ACP request is answered over ACP.
+        item.terminal_only = !acp && item.screen_text.is_none() && !self.hook_live(item, now_ms());
         let tool = self.tools.get(&item.id).filter(|t| !t.is_empty() && !acp);
         // The stored marks (`stamp_tool`, `acp_ask_with`) outlive the memory-only `tools`: an outward mark is never lost.
         let (kept_tool, kept_outward) = (item.tool.take(), item.outward.take());

@@ -53,6 +53,10 @@ declare module '../index' {
     "decisions.alsoInChat": true;
     "decisions.allowOnce": true;
     "decisions.focusEnter": true;
+    "decisions.holdAllow": true;
+    "decisions.holdTip": true;
+    "decisions.holdHint": true;
+    "decisions.terminalOnlyWhy": true;
   }
 }
 
@@ -111,6 +115,10 @@ export const en = {
   "decisions.outward.calendar": "Create a calendar event",
   "decisions.outward.post": "Send or post",
   "decisions.outward.publish": "Publish",
+  "decisions.holdAllow": "Hold to allow",
+  "decisions.holdTip": "Hold 0.3 s to allow, or focus this button and press Enter",
+  "decisions.holdHint": "Hold 0.3 s to allow, or focus the button and press Enter. A click alone does not allow a risky request.",
+  "decisions.terminalOnlyWhy": "This request is no longer held for the card, and the screen could not prove it. Answer it in the terminal.",
 };
 
 export const ko = {
@@ -166,6 +174,10 @@ export const ko = {
   "decisions.outward.calendar": "캘린더 일정 만들기",
   "decisions.outward.post": "보내기 또는 게시",
   "decisions.outward.publish": "공개",
+  "decisions.holdAllow": "길게 눌러 허용",
+  "decisions.holdTip": "0.3초 길게 눌러 허용하거나, 이 버튼에 포커스를 둔 뒤 Enter를 누르세요",
+  "decisions.holdHint": "0.3초 길게 눌러 허용하거나, 버튼에 포커스를 둔 뒤 Enter를 누르세요. 클릭만으로는 위험한 요청을 허용할 수 없습니다.",
+  "decisions.terminalOnlyWhy": "이 요청은 더 이상 카드로 답할 수 없고, 화면에서도 확인되지 않았습니다. 터미널에서 답하세요.",
 };
 
 export const ja = {
@@ -221,6 +233,10 @@ export const ja = {
   "decisions.outward.calendar": "カレンダーの予定を作成",
   "decisions.outward.post": "送信または投稿",
   "decisions.outward.publish": "公開",
+  "decisions.holdAllow": "長押しで許可",
+  "decisions.holdTip": "0.3 秒長押しで許可するか、このボタンにフォーカスして Enter を押します",
+  "decisions.holdHint": "0.3 秒長押しで許可するか、ボタンにフォーカスして Enter を押してください。クリックだけでは危険なリクエストは許可されません。",
+  "decisions.terminalOnlyWhy": "このリクエストはもうカードで答えられず、画面でも確認できませんでした。ターミナルで答えてください。",
 };
 
 export const zhHans = {
@@ -276,6 +292,10 @@ export const zhHans = {
   "decisions.outward.calendar": "创建日历事件",
   "decisions.outward.post": "发送或发布",
   "decisions.outward.publish": "发布",
+  "decisions.holdAllow": "按住以允许",
+  "decisions.holdTip": "按住 0.3 秒以允许，或聚焦此按钮后按 Enter",
+  "decisions.holdHint": "按住 0.3 秒以允许，或聚焦按钮后按 Enter。仅点击无法允许高风险请求。",
+  "decisions.terminalOnlyWhy": "此请求已不能在卡片上回答，屏幕也无法确认它。请在终端中回答。",
 };
 
 export const zhHant = {
@@ -331,6 +351,10 @@ export const zhHant = {
   "decisions.outward.calendar": "建立行事曆活動",
   "decisions.outward.post": "傳送或發布",
   "decisions.outward.publish": "發布",
+  "decisions.holdAllow": "按住以允許",
+  "decisions.holdTip": "按住 0.3 秒以允許，或聚焦此按鈕後按 Enter",
+  "decisions.holdHint": "按住 0.3 秒以允許，或聚焦按鈕後按 Enter。僅點擊無法允許高風險請求。",
+  "decisions.terminalOnlyWhy": "此請求已不能在卡片上回答，畫面也無法確認它。請在終端中回答。",
 };
 
 export const es = {
@@ -386,6 +410,10 @@ export const es = {
   "decisions.outward.calendar": "Crear un evento de calendario",
   "decisions.outward.post": "Enviar o publicar",
   "decisions.outward.publish": "Publicar",
+  "decisions.holdAllow": "Mantén pulsado para permitir",
+  "decisions.holdTip": "Mantén pulsado 0,3 s para permitir, o enfoca este botón y pulsa Enter",
+  "decisions.holdHint": "Mantén pulsado 0,3 s para permitir, o enfoca el botón y pulsa Enter. Un clic solo no permite una solicitud de riesgo.",
+  "decisions.terminalOnlyWhy": "Esta solicitud ya no espera en la tarjeta y la pantalla no pudo confirmarla. Respóndela en el terminal.",
 };
 
 export const fr = {
@@ -441,6 +469,10 @@ export const fr = {
   "decisions.outward.calendar": "Créer un événement d’agenda",
   "decisions.outward.post": "Envoyer ou publier",
   "decisions.outward.publish": "Publier",
+  "decisions.holdAllow": "Maintenir pour autoriser",
+  "decisions.holdTip": "Maintenez 0,3 s pour autoriser, ou placez le focus sur ce bouton et appuyez sur Entrée",
+  "decisions.holdHint": "Maintenez 0,3 s pour autoriser, ou placez le focus sur le bouton et appuyez sur Entrée. Un simple clic n’autorise pas une demande risquée.",
+  "decisions.terminalOnlyWhy": "Cette demande n’attend plus sur la carte et l’écran n’a pas pu la confirmer. Répondez-y dans le terminal.",
 };
 
 export const pt = {
@@ -496,6 +528,10 @@ export const pt = {
   "decisions.outward.calendar": "Criar um evento na agenda",
   "decisions.outward.post": "Enviar ou publicar",
   "decisions.outward.publish": "Publicar",
+  "decisions.holdAllow": "Segure para permitir",
+  "decisions.holdTip": "Segure 0,3 s para permitir, ou foque este botão e pressione Enter",
+  "decisions.holdHint": "Segure 0,3 s para permitir, ou foque o botão e pressione Enter. Um clique sozinho não permite um pedido arriscado.",
+  "decisions.terminalOnlyWhy": "Este pedido não espera mais no cartão e a tela não pôde confirmá-lo. Responda no terminal.",
 };
 
 export { zhHans as 'zh-Hans', zhHant as 'zh-Hant' };

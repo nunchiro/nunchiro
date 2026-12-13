@@ -19,9 +19,9 @@ test('acp_composer_send: typed words reach an ACP agent as one prompt, with no r
   await box.fill('hello from the composer');
   await box.press('Enter');
   const log = path.join(core.home, 'talker.log');
+  // The agent makes its log at its first message, which may come after the first poll: no file yet is no prompt yet.
   const prompts = () =>
-    fs
-      .readFileSync(log, 'utf8')
+    (fs.existsSync(log) ? fs.readFileSync(log, 'utf8') : '')
       .split('\n')
       .flatMap((l) => {
         try {

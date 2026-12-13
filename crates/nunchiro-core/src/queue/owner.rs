@@ -755,6 +755,7 @@ impl Queue {
             tool: None,
             outward: None,
             after_reading: None,
+            terminal_only: false,
         };
         let id = item.id.clone();
         self.change(|q| {

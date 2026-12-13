@@ -7,7 +7,7 @@ import { checking, type Decision, type OpenLoop, type Session } from '../types';
 import { askOf, takesWords } from '../ask/asks';
 
 /** The snapshot fields V2-8e adds to an item (crates/nunchiro-core/src/queue/mod.rs `Decision`). */
-export type Item = Decision & { risky?: boolean; deny_note?: boolean; allow_always?: string; allow_scope?: string; tool?: string; outward?: 'mail' | 'calendar' | 'post' | 'publish' };
+export type Item = Decision & { risky?: boolean; deny_note?: boolean; allow_always?: string; allow_scope?: string; terminal_only?: boolean; tool?: string; outward?: 'mail' | 'calendar' | 'post' | 'publish' };
 
 /** A permission is risky unless the core said `risky: false` (fail-closed: an absent field is risky). */
 export const isRisky = (d: Item) => d.kind === 'permission' && d.risky !== false;

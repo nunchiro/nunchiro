@@ -117,7 +117,7 @@ test('composer_as_drawn', async ({ app, core }) => {
   await openWindow(app);
   await showComposer(app); // V2.5-34: a shell's composer is asked for
   const ta = composer(app).getByRole('textbox');
-  await expect(ta).toHaveAttribute('placeholder', 'Message one… (@ files, / commands)'); // needs 130
+  await expect(ta).toHaveAttribute('placeholder', 'Ask anything. @ files & apps, # sessions, / commands & skills, ! bash'); // needs 130
   expect((await composer(app).locator('.cbox').boundingBox())!.width).toBeLessThanOrEqual(760);
   const send = composer(app).getByRole('button', { name: 'Send' });
   await expect(send).toHaveText('');

@@ -219,6 +219,10 @@ pub struct Decision {
     /// snapshot's copy only: every card says "after reading: <source>".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after_reading: Option<crate::team::Source>,
+    /// A permission no card can answer: its hook no longer waits and the screen never proved it, so only the terminal
+    /// can (`Queue::annotate`). Set on the snapshot's copy only; left out while false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub terminal_only: bool,
 }
 fn yes() -> bool {
     true
@@ -1419,11 +1423,7 @@ impl Queue {
         choices: Vec<Choice>,
         evidence: Evidence<'_>,
     ) -> Result<(), String> {
-        let Evidence {
-            source,
-            at: now,
-            hook,
-        } = evidence;
+        let (source, now, hook) = (evidence.source, evidence.at, evidence.hook);
         // v1b-12: hook events still waiting for an answer (a window holds the lease; at most 1.4 s each).
         let live: BTreeSet<String> = self
             .hook_until
@@ -1518,6 +1518,7 @@ impl Queue {
                         tool: None,
                         outward: None,
                         after_reading: None,
+                        terminal_only: false,
                     });
                 }
             }
@@ -1634,6 +1635,7 @@ impl Queue {
                 tool: None,
                 outward: None,
                 after_reading: None,
+                terminal_only: false,
             });
         }
         if let Some(text) = screen_text
@@ -1794,6 +1796,7 @@ impl Queue {
                 tool,
                 outward,
                 after_reading: None,
+                terminal_only: false,
             });
             s.attention.waiting = true;
             Ok(())

@@ -61,7 +61,20 @@ const BEFORE: Record<string, string> = {
   'composer.queue.notSent': "Not sent: {error}",
   'composer.queue.notSaved': "Not queued: the browser storage refused it. Your text is still in the box.",
   // needs 130: the working state moves into its own row above the input, so the placeholder keeps its idle words.
-  'composer.placeholder': 'Message {name}… (@ files, / commands)',
+  // Four triggers: the placeholder names @ files and apps, # sessions, / commands and skills, ! bash (no session name).
+  'composer.placeholder': 'Ask anything. @ files & apps, # sessions, / commands & skills, ! bash',
+  // Four triggers: bash mode, the menu's filter pills and section labels, and the removable context chips.
+  'composer.bashPlaceholder': 'Enter a shell command',
+  'composer.bash': 'bash',
+  'composer.sec.commands': 'Commands',
+  'composer.sec.skills': 'Skills',
+  'composer.sec.apps': 'Apps',
+  'composer.sec.sessions': 'Sessions',
+  'composer.pill.all': 'All',
+  'composer.pill.tab': 'Tab ⇥',
+  'composer.openHint': '⌘↵ opens the session',
+  'composer.context': 'Attached context',
+  'composer.removeRef': 'Remove {name}',
   'composer.notRunning': '{pin} is not running',
   'composer.open': 'Open a session to type',
   'composer.exited': '{name} has exited: read only',

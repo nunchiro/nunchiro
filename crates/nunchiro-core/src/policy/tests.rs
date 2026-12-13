@@ -378,6 +378,7 @@ fn prompt(at: u64) -> Decision {
         tool: None,
         outward: None,
         after_reading: None,
+        terminal_only: false,
     }
 }
 

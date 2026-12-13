@@ -199,7 +199,7 @@ test('typed_while_working_shows_the_list: only on its session, until its row goe
   const line = app.locator('.composer .qlist');
   await tab(app, a.id).click();
   await working(app, core, a.id, true);
-  await expect(ta).toHaveAttribute('placeholder', 'Message alpha… (@ files, / commands)');
+  await expect(ta).toHaveAttribute('placeholder', 'Ask anything. @ files & apps, # sessions, / commands & skills, ! bash');
   await ta.fill('stop touching the project rows');
   await ta.press('Enter');
   await expect(line).toContainText('stop touching the project rows');
@@ -212,7 +212,7 @@ test('typed_while_working_shows_the_list: only on its session, until its row goe
   // The turn ends: the row goes in and the list goes with it.
   hook(core, a.id, 'Stop');
   await expect(line).toHaveCount(0);
-  await expect(ta).toHaveAttribute('placeholder', 'Message alpha… (@ files, / commands)');
+  await expect(ta).toHaveAttribute('placeholder', 'Ask anything. @ files & apps, # sessions, / commands & skills, ! bash');
 });
 
 // Ticket 371 item 15: the list replaces the Claude-only line, so Codex now shows it too (it used to show nothing).

@@ -36,6 +36,8 @@ test('a leading ! marks the box; deleting it or sending clears it', async ({ app
   await expect(cbox(app)).toHaveAttribute('data-shell', '');
   await area(app).press('ControlOrMeta+a');
   await area(app).press('Backspace');
+  await expect(cbox(app)).toHaveAttribute('data-shell', ''); // the "!" left the text: the empty box stays in bash mode
+  await area(app).press('Backspace'); // Backspace on the empty box leaves it
   await expect(cbox(app)).not.toHaveAttribute('data-shell', '');
   await area(app).pressSequentially('!ls');
   await expect(cbox(app)).toHaveAttribute('data-shell', '');

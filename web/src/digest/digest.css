@@ -34,10 +34,12 @@
 .dg-sp {
   flex: 1;
 }
+/* The figures share one top line, so a label that wraps to a second line grows downward and never lifts its own "0"
+   above the others (centring did). The Decisions pill stays centred in the row. */
 .dg-figs {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--sp-16) calc(var(--sp-16) * 2);
 }
 .dg-fig {
@@ -53,12 +55,19 @@
   font-size: var(--fs-22);
   font-weight: 600;
   line-height: 1.2;
+  font-variant-numeric: tabular-nums; /* book rule 4 */
+}
+/* Hangul wraps at word spaces, not mid-word, in the figure labels and the page's one-line notes. */
+:lang(ko) :is(.dg-fig > span, .dg-foot, .dg-empty) {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 /* The one warm thing on the page: how many cards still wait (mockup `.n-btn.you`). */
 .dg-cards {
   display: inline-flex;
   align-items: center;
   gap: var(--sp-6);
+  align-self: center;
   margin-left: auto;
   padding: var(--sp-4) var(--sp-12);
   border: 1px solid var(--light-you);

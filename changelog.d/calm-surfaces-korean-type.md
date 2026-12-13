@@ -1,0 +1,8 @@
+- The message box now sits one step lighter than the chat, with one thin edge, in light and dark themes. In light themes it was darker than the chat behind it, and the text field inside drew a second edge.
+- In the `/`, `@` and `#` menus, the picked row now has a clear fill and a thin bar on its left, so you can see it in light themes too.
+- Cards in the waiting tray above the message box lost their outer frame. The coloured mark on the left still shows what needs you.
+- Digest: the figures at the top line up on one line even when a label wraps. When a receipt still offers Undo, the last line now says Undo stays there, instead of "Nothing here needs a press."
+- The Diff panel header keeps every part on one line and ends long names, including Korean ones, with "…".
+- The leader suggestion in the sidebar is smaller and quieter: shorter text lines, small buttons, and Korean words no longer break in the middle.
+- Small headings in Korean, Japanese and Chinese no longer get the extra letter spacing meant for capital letters.
+- A few small controls are now at least 24 pixels in each direction: a row's `⋯` menu, a short group name in the sidebar and the `+N` count in the waiting tray.

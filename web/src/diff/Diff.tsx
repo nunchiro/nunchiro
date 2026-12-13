@@ -536,7 +536,7 @@ export function DiffDock({ core, session, label, owner, focus, onClose, t, machi
           ⋮⋮
         </span>
         <span className="pt">
-          <Icon name="diff" size={14} /> {t('mw.diff.title')}
+          <Icon name="diff" size={14} /> <span className="pt-t">{t('mw.diff.title')}</span>
         </span>
         {base && base.kind !== 'not_git' && !list?.base_missing && (
           <span className="dbase" title={base.kind === 'commit' ? base.sha : undefined}>

@@ -964,6 +964,132 @@ console.log(JSON.stringify({ res, md, borderRes }));
         # Unrounded contrast < 4.5 must FAIL even when rounded to 4.50
         self.assertEqual(out["borderRes"]["surfaces"]["status"], "FAIL", out["borderRes"]["surfaces"])
 
+    # Shared in-page mock for the three checks below: elements with parents, pseudo styles and closest().
+    MOCK_DOM = """
+import { collectDomMetrics, extractMetrics, diffMetrics } from './scripts/visual-gate.mjs';
+const V = { display: 'block', visibility: 'visible', overflow: 'visible', overflowX: 'visible', overflowY: 'visible', position: 'static' };
+function el(tag, cls, style, rect, opts = {}) {
+  const e = {
+    tagName: tag.toUpperCase(), id: '', className: cls, style: {}, _style: { ...V, ...style }, _pseudo: opts.pseudo || {},
+    _rect: { x: rect.left, y: rect.top, width: rect.right - rect.left, height: rect.bottom - rect.top, ...rect },
+    _kids: [], parentElement: null, _role: opts.role || null,
+    clientWidth: opts.clientWidth ?? (rect.right - rect.left), scrollWidth: opts.scrollWidth ?? (rect.right - rect.left),
+    getAttribute(k) { return k === 'role' ? this._role : null; },
+    getBoundingClientRect() { return this._rect; },
+    closest(sel) { for (let p = this; p; p = p.parentElement) if (sel === '[role="separator"]' && p._role === 'separator') return p; return null; },
+    querySelectorAll(sel) { const all = []; const walk = (n) => n._kids.forEach((k) => { all.push(k); walk(k); }); walk(this); return sel === '*' ? all : all.filter((k) => /^(BUTTON|A)$/.test(k.tagName)); },
+    remove() {},
+  };
+  (opts.kids || []).forEach((k) => { k.parentElement = e; e._kids.push(k); });
+  return e;
+}
+function run(roots, overflowRoots = []) {
+  const all = []; const walk = (n) => { all.push(n); n._kids.forEach(walk); }; roots.forEach(walk);
+  globalThis.window = { innerWidth: 1440, innerHeight: 900, devicePixelRatio: 2 };
+  globalThis.matchMedia = () => ({ matches: false });
+  globalThis.getComputedStyle = (e, pseudo) => (pseudo ? (e._pseudo && e._pseudo[pseudo]) || { content: 'none' } : e._style || { ...V, backgroundColor: '', getPropertyValue: () => '' });
+  globalThis.document = {
+    documentElement: { scrollWidth: 1440, clientWidth: 1440, _style: { getPropertyValue: () => '' } },
+    body: { appendChild() {} },
+    createElement() { return { style: {}, remove() {}, _style: { backgroundColor: '' } }; },
+    querySelector() { return null; },
+    querySelectorAll(sel) {
+      if (sel === '*') return all;
+      if (sel === 'aside') return overflowRoots;
+      if (sel.includes('button')) return all.filter((k) => /^(BUTTON|A)$/.test(k.tagName));
+      return [];
+    },
+  };
+  const snap = extractMetrics(collectDomMetrics({ theme: 'stone-light' }));
+  snap.surfaces = { page: '#f1f2f0', panel: '#fafbf9', raised: '#ffffff', text: '#23272b', muted: '#51585d' };
+  return diffMetrics(snap, null);
+}
+"""
+
+    def test_hit_target_counts_a_positioned_pseudo_hit_box(self):
+        js = self.MOCK_DOM + """
+const r = { top: 0, left: 0, bottom: 18, right: 18 };
+const padded = el('button', 'hb', { position: 'relative' }, r, { pseudo: { '::after': { position: 'absolute', content: '""', width: '24px', height: '24px' } } });
+const bare = el('button', 'bare', { position: 'relative' }, r);
+const unanchored = el('button', 'loose', { position: 'static' }, r, { pseudo: { '::after': { position: 'absolute', content: '""', width: '400px', height: '400px' } } });
+const res = run([padded, bare, unanchored]);
+console.log(JSON.stringify(res.hitTargets.violations.map((v) => v.selector)));
+"""
+        r = run_node_eval(js)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(sorted(json.loads(r.stdout)), ["button.bare", "button.loose"])
+
+    def test_clipping_skips_rows_scrolled_inside_a_scroller_but_not_real_clips(self):
+        js = self.MOCK_DOM + """
+const row = el('button', 'row', {}, { top: 1200, left: 10, bottom: 1234, right: 230 });
+const tree = el('div', 'tree', { overflowX: 'hidden', overflowY: 'auto' }, { top: 100, left: 0, bottom: 800, right: 240 }, { kids: [row] });
+const cut = el('button', 'cut', {}, { top: 880, left: 300, bottom: 920, right: 400 });
+const html = el('html', '', { overflow: 'hidden', overflowX: 'hidden', overflowY: 'hidden' }, { top: 0, left: 0, bottom: 900, right: 1440 }, { kids: [tree, cut] });
+const res = run([html]);
+console.log(JSON.stringify(res.clipping.violations.map((v) => v.child)));
+"""
+        r = run_node_eval(js)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout), ["button.cut"])
+
+    def test_overflow_ignores_a_separator_handle_overhang_only(self):
+        js = self.MOCK_DOM + """
+const handle = el('div', 'sdiv', { position: 'absolute' }, { top: 0, left: 298, bottom: 900, right: 306 }, { role: 'separator' });
+const side = el('aside', 'sbar', {}, { top: 0, left: 49, bottom: 900, right: 298 }, { kids: [handle], clientWidth: 249, scrollWidth: 257 });
+const wide = el('div', 'wide', {}, { top: 0, left: 49, bottom: 20, right: 320 });
+const side2 = el('aside', 'sbar2', {}, { top: 0, left: 49, bottom: 900, right: 298 }, { kids: [wide], clientWidth: 249, scrollWidth: 271 });
+const res = run([side, side2], [side, side2]);
+console.log(JSON.stringify(res.overflow.violations.map((v) => v.selector)));
+"""
+        r = run_node_eval(js)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout), ["aside.sbar2"])
+
+    def _hit_violations(self, ctrl_style, pseudo_style, width=18, height=18):
+        js = self.MOCK_DOM + """
+const ctrl = el('button', 'x', { position: 'relative', ...%s }, { top: 0, left: 0, bottom: %d, right: %d },
+  { pseudo: { '::after': { position: 'absolute', content: '""', width: '24px', height: '24px', ...%s } } });
+console.log(JSON.stringify(run([ctrl]).hitTargets.violations.map((v) => v.selector)));
+""" % (json.dumps(ctrl_style), height, width, json.dumps(pseudo_style))
+        r = run_node_eval(js)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def test_hit_target_ignores_a_pseudo_box_with_pointer_events_none(self):
+        self.assertEqual(self._hit_violations({}, {"pointerEvents": "none"}), ["button.x"])
+
+    def test_hit_target_ignores_a_pseudo_box_that_is_not_rendered(self):
+        self.assertEqual(self._hit_violations({}, {"display": "none"}), ["button.x"])
+        self.assertEqual(self._hit_violations({}, {"visibility": "hidden"}), ["button.x"])
+
+    def test_hit_target_clamps_a_pseudo_box_to_a_control_that_clips_it(self):
+        for value in ("hidden", "clip"):
+            self.assertEqual(self._hit_violations({"overflowX": value, "overflowY": value}, {}), ["button.x"])
+
+    def test_hit_target_does_not_mix_axes_of_control_and_pseudo_box(self):
+        self.assertEqual(self._hit_violations({}, {"height": "2px"}, width=16, height=24), ["button.x"])
+
+    def test_clipping_keeps_a_scroller_that_overflows_a_clipping_ancestor(self):
+        js = self.MOCK_DOM + """
+const btn = el('button', 'cut', {}, { top: 20, left: 0, bottom: 38, right: 100 });
+const scroller = el('div', 'scroll', { overflowX: 'auto', overflowY: 'auto' }, { top: 0, left: 0, bottom: 40, right: 200 }, { kids: [btn] });
+const box = el('div', 'box', { overflow: 'hidden', overflowX: 'hidden', overflowY: 'hidden' }, { top: 0, left: 0, bottom: 26, right: 200 }, { kids: [scroller] });
+console.log(JSON.stringify(run([box]).clipping.violations.map((v) => v.child)));
+"""
+        r = run_node_eval(js)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout), ["button.cut"])
+
+    def test_overflow_keeps_content_that_passes_the_separator_handle(self):
+        js = self.MOCK_DOM + """
+const handle = el('div', 'sdiv', { position: 'absolute' }, { top: 0, left: 298, bottom: 900, right: 306 }, { role: 'separator' });
+const side = el('aside', 'sbar', {}, { top: 0, left: 49, bottom: 900, right: 298 }, { kids: [handle], clientWidth: 249, scrollWidth: 370 });
+console.log(JSON.stringify(run([side], [side]).overflow.violations.map((v) => v.selector)));
+"""
+        r = run_node_eval(js)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout), ["aside.sbar"])
+
 
 if __name__ == "__main__":
     unittest.main()

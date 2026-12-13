@@ -258,18 +258,23 @@ a[href],
   border-top: 0;
   padding: 8px 20px 4px;
 }
-/* needs 130 (focus_ring_rounded): the mockup's `.cmp`, a rounded box (design book: radius 14). Ticket 1041 (polish-1121
-   .comp): no border, one tint step; focus draws the neutral ring (1 px, 3:1) round the box, as the input itself draws none. */
+/* needs 130 (focus_ring_rounded): the mockup's `.cmp`, a rounded box (design book: radius 14). The box is the raised
+   tier (cards, dialogs, composer) with the book's one --line hairline drawn inside: a tint over a light --panel came out
+   darker than the chat it sits on (a tier inversion in light themes). Focus draws the neutral ring (1 px, 3:1) round
+   the box, as the input itself draws none. */
 .cbox {
   max-width: var(--chat-w, 700px); /* v25-chat-calm: the chat width setting; round 3: the mockup's own .cmp max-width, so the two sides shoot at one width */
   margin: 0 auto;
   border-radius: var(--composer-r);
-  background: var(--tint-1);
+  background: var(--raised);
+  box-shadow: var(--ring-line);
 }
 .cbox:focus-within {
   outline: 1px solid var(--focus-ring);
 }
+/* The global field look (styles.css) rings every textarea; inside the box that drew a second edge. */
 .cbox textarea {
+  box-shadow: none;
   height: auto;
   min-height: 38px;
   max-height: 220px;
@@ -1009,4 +1014,10 @@ html[data-resizing] * {
   color: var(--muted);
   font-size: var(--fs-12);
   pointer-events: none;
+}
+
+/* Caps captions track Latin capitals apart. Hangul, kana and Han have no case, so the same tracking only spaces their
+   characters out and the caption reads looser than the rows under it. */
+:is(:lang(ko), :lang(ja), :lang(zh)) :is(.ph, .mach, .tvcap, .dg-cap, .composer-menu .gh, .composer-menu .sec) {
+  letter-spacing: 0;
 }

@@ -898,21 +898,27 @@ button.lead-go {
   flex: 1 1 12em;
   min-width: 8em;
 }
-/* Owner 11-17: the tree's one-line "a leader can run these" suggestion (two or more agents at work, no leader). */
+/* Owner 11-17: the tree's one-line "a leader can run these" suggestion (two or more agents at work, no leader). It is a
+   quiet note, not a card: one tint step and no line (book rule 3; look v34 S3-3 rule A), small buttons, so it never
+   outweighs the session rows. The text takes its own line and the buttons sit under it (Lead structure F1: text and two
+   buttons do not fit a narrow tree). */
 .lead-suggest {
   display: flex;
-  flex-wrap: wrap; /* Lead structure F1: text and two buttons do not fit a narrow tree; the buttons go below */
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--sp-6);
+  gap: var(--sp-4);
   margin: var(--sp-4) var(--sp-8) var(--sp-4) var(--sp-16);
-  padding: var(--sp-4) var(--sp-6);
-  /* Look v34 S3-3 (rule A): a tint field, no dashed outline; its button is a quiet one. */
+  padding: var(--sp-4) var(--sp-4) var(--sp-4) var(--sp-8);
   border-radius: var(--r-6);
   background: var(--tint-1);
   color: var(--muted);
   font-size: var(--fs-11);
+  line-height: var(--lh-ui);
 }
 .lead-suggest > .btn {
+  height: var(--btn-h-sm);
+  padding: 0 var(--btn-pad-sm);
+  font-size: var(--fs-sm);
   border-color: transparent;
   background: var(--control-quiet-bg);
 }
@@ -920,16 +926,24 @@ button.lead-go {
   background: var(--control-quiet-hover);
 }
 .lead-suggest > span {
-  flex: 1 1 10em;
+  flex: 1 0 100%;
   min-width: 0;
   overflow-wrap: anywhere;
 }
+:lang(ko) .lead-suggest > span {
+  word-break: keep-all; /* Hangul wraps at word spaces, not mid-word */
+}
 .lead-suggest > .x {
+  margin-left: auto;
   color: var(--muted);
   display: grid;
   place-items: center;
-  width: 18px;
-  height: 18px;
+  width: var(--hit);
+  height: var(--hit);
+  border-radius: var(--r-6);
+}
+.lead-suggest > .x:hover {
+  background: var(--tint-1);
 }
 /* Ticket 992: a seat's level (level.tsx): three ascending bars in the quiet text colour, and the menu for the bot's next
    task (NotifyLevel's chip and menu). Ticket 994: after the bars, the model and effort they stand for (.lvl-mark), cut

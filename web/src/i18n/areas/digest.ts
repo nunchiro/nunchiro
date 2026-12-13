@@ -25,6 +25,7 @@ declare module '../index' {
     'digest.suggestionsNote': true;
     'digest.empty': true;
     'digest.foot': true;
+    'digest.footUndo': true;
     'digest.new': true;
     'digest.taskWrong': true;
     'digest.act.open': true;
@@ -141,6 +142,7 @@ export const en = {
   'digest.suggestionsNote': 'nothing happens unless you press',
   'digest.empty': 'Nothing new since then. Merges, reviews, schedule runs and suggestions show here as your agents work.',
   'digest.foot': 'Nothing here needs a press.',
+  'digest.footUndo': 'Nothing here needs you. Undo stays here if you change your mind.',
   'digest.new': '{n} new',
   'digest.taskWrong': 'went wrong',
   'digest.act.open': 'Open',
@@ -254,6 +256,7 @@ export const ko = {
   'digest.suggestionsNote': '누르지 않으면 아무 일도 일어나지 않습니다',
   'digest.empty': '그 뒤로 새 소식이 없습니다. 에이전트가 작업하면 병합, 검토, 예약 실행, 제안이 여기에 표시됩니다.',
   'digest.foot': '여기에는 누를 것이 없습니다.',
+  'digest.footUndo': '꼭 처리할 항목은 없습니다. 마음이 바뀌면 여기서 실행 취소할 수 있습니다.',
   'digest.new': '새 {n}',
   'digest.taskWrong': '문제 발생',
   'digest.act.open': '열기',
@@ -368,6 +371,7 @@ export const ja = {
   'digest.suggestionsNote': '押さない限り何も起きません',
   'digest.empty': 'それ以降、新しいことはありません。エージェントが作業を進めると、マージ、レビュー、スケジュール実行、提案がここに表示されます。',
   'digest.foot': 'ここには押す必要のあるものはありません。',
+  'digest.footUndo': '対応が必要なものはありません。気が変わったら、ここで元に戻せます。',
   'digest.new': '新着 {n}',
   'digest.taskWrong': '失敗',
   'digest.act.open': '開く',
@@ -482,6 +486,7 @@ export const zhHans = {
   'digest.suggestionsNote': '除非你点按，否则什么都不会发生',
   'digest.empty': '此后没有新内容。随着代理工作，合并、审查、定时任务运行和建议会显示在这里。',
   'digest.foot': '这里没有需要点按的内容。',
+  'digest.footUndo': '这里没有需要你处理的内容。改变主意时，可以在这里撤销。',
   'digest.new': '新 {n}',
   'digest.taskWrong': '出错',
   'digest.act.open': '打开',
@@ -596,6 +601,7 @@ export const zhHant = {
   'digest.suggestionsNote': '除非你按下，否則不會有任何動作',
   'digest.empty': '此後沒有新內容。隨著代理工作，合併、審查、排程執行和建議會顯示在這裡。',
   'digest.foot': '這裡沒有需要按下的項目。',
+  'digest.footUndo': '這裡沒有需要你處理的項目。改變主意時，可以在這裡復原。',
   'digest.new': '新 {n}',
   'digest.taskWrong': '出錯',
   'digest.act.open': '開啟',
@@ -710,6 +716,7 @@ export const es = {
   'digest.suggestionsNote': 'no pasa nada salvo que pulses',
   'digest.empty': 'Nada nuevo desde entonces. Las fusiones, revisiones, ejecuciones programadas y sugerencias aparecen aquí a medida que trabajan tus agentes.',
   'digest.foot': 'Aquí no hay nada que pulsar.',
+  'digest.footUndo': 'Aquí nada te necesita. Si cambias de idea, puedes deshacer desde aquí.',
   'digest.new': '{n} nuevos',
   'digest.taskWrong': 'salió mal',
   'digest.act.open': 'Abrir',
@@ -824,6 +831,7 @@ export const fr = {
   'digest.suggestionsNote': 'rien ne se passe tant que vous n’appuyez pas',
   'digest.empty': 'Rien de nouveau depuis. Les fusions, relectures, exécutions planifiées et propositions s’affichent ici à mesure que vos agents travaillent.',
   'digest.foot': 'Rien ici ne demande d’appuyer.',
+  'digest.footUndo': 'Rien ici n’a besoin de vous. Si vous changez d’avis, vous pouvez annuler ici.',
   'digest.new': '{n} nouveaux',
   'digest.taskWrong': 'a échoué',
   'digest.act.open': 'Ouvrir',
@@ -938,6 +946,7 @@ export const pt = {
   'digest.suggestionsNote': 'nada acontece a menos que você clique',
   'digest.empty': 'Nada de novo desde então. Mesclagens, revisões, execuções agendadas e sugestões aparecem aqui conforme seus agentes trabalham.',
   'digest.foot': 'Nada aqui precisa de um clique.',
+  'digest.footUndo': 'Nada aqui precisa de você. Se mudar de ideia, pode desfazer aqui.',
   'digest.new': '{n} novos',
   'digest.taskWrong': 'deu errado',
   'digest.act.open': 'Abrir',

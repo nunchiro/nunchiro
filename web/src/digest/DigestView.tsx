@@ -134,9 +134,9 @@ export function DigestView({ core, t, home, openDecisions }: { core: CoreClient;
       </span>
     </div>
   );
+  const canUndo = (r: Receipt) => !!r.undoable && !r.undone_at && !movedIds[r.id] && r.kind !== 'unknown';
   const receiptRow = (r: Receipt) => {
     const moved = !!movedIds[r.id];
-    const canUndo = !!r.undoable && !r.undone_at && !moved && r.kind !== 'unknown';
     return (
       <div
         key={r.id}
@@ -144,7 +144,7 @@ export function DigestView({ core, t, home, openDecisions }: { core: CoreClient;
         data-receipt={r.id}
         data-group={r.group}
         data-kind={r.kind}
-        data-undoable={canUndo ? 'true' : undefined}
+        data-undoable={canUndo(r) ? 'true' : undefined}
         data-undone={r.undone_at ? 'true' : undefined}
         data-wrong={r.wrong || undefined}
       >
@@ -188,7 +188,7 @@ export function DigestView({ core, t, home, openDecisions }: { core: CoreClient;
               {t('digest.act.tidyNow')}
             </button>
           )}
-          {canUndo && (
+          {canUndo(r) && (
             <button type="button" className="dg-a" data-act="undo" disabled={busy === r.id} onClick={() => undo(r)}>
               {t('digest.act.undo')}
             </button>
@@ -269,7 +269,8 @@ export function DigestView({ core, t, home, openDecisions }: { core: CoreClient;
       )}
       {section(t('digest.suggestions'), t('digest.suggestionsNote'), suggestions, 'suggestions')}
       {lines.length === 0 && receipts.length === 0 && !d.brief && <p className="dg-empty">{t('digest.empty')}</p>}
-      <p className="dg-foot">{t('digest.foot')}</p>
+      {/* "Nothing here needs a press" was untrue right under a receipt with an Undo button: then the line says Undo stays. */}
+      <p className="dg-foot">{t(receipts.some(canUndo) ? 'digest.footUndo' : 'digest.foot')}</p>
     </div>
   );
 }

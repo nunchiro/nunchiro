@@ -532,6 +532,10 @@
 .tree .row.head:is(:hover, :focus-within) > .hbars {
   order: 3;
 }
+/* Keep wrapped sidebar header lines on integer CSS pixels so rows and nested sub-views below never land on a sub-pixel Y offset. */
+.dock.l > .ph .pht {
+  line-height: var(--sp-16);
+}
 /* With the machine filter the top row's controls can be wider than the sidebar (ko "모두 펼치기" was cut): they wrap
    to a second line, right-aligned, instead of running past the edge. */
 .dock.l > .ph .r {

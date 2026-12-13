@@ -105,7 +105,7 @@
   color: var(--bg);
   background: var(--text);
 }
-.composer-menu .pills .hint {
+.composer-menu .pills .cm-hint {
   margin-left: auto;
   font-size: var(--fs-11);
   color: var(--muted);

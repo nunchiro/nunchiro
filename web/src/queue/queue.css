@@ -21,7 +21,7 @@
   order: -1;
   flex: 1;
   min-width: 0;
-  padding: 2px 0 2px 12px;
+  padding: 1px 0 1px 12px;
 }
 .strip .qquiet {
   order: -1;
@@ -74,7 +74,7 @@ button.qnew-btn:hover {
   min-height: 0;
 }
 .qcard {
-  height: 22px;
+  height: 24px;
   flex: none;
   display: flex;
   align-items: center;
@@ -103,6 +103,11 @@ button.qnew-btn:hover {
 }
 .qcard .who {
   font-weight: 600;
+  min-width: 0;
+  max-width: 30%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .qcard .what {
   flex: 1 1 80px;
@@ -121,12 +126,16 @@ button.qnew-btn:hover {
 }
 .qcard .dc-after {
   font-size: var(--fs-10);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .qcard .qterm,
 .qcard .note {
   font-size: var(--fs-10);
   color: var(--g6);
+  min-width: 0;
   max-width: 34%;
   overflow: hidden;
   text-overflow: ellipsis;

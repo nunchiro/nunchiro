@@ -126,12 +126,10 @@ export const BUILTIN_FIELDS: Field[] = [
   { page: 'libraries', key: 'artifactLibs', at: '[data-setting="artifactLibs"]' },
   // V2.5-31
   { page: 'extensions', key: 'orchEnabled', at: '[data-setting="orchEnabled"]' },
-  // D3 moved Reporting (Card vs Digest) from General to Team; SET-IA-01 moved it on to Notifications. All 7 configurable rows are searchable.
+  // D3 moved Reporting (Card vs Digest) from General to Team; SET-IA-01 moved it on to Notifications.
+  // Schedules, notes, and stalls always stay in Digest as Receipts; only configurable rows are listed.
   { page: 'alerts', key: 'digest.merged', at: '[data-setting="digest.merged"]' },
   { page: 'alerts', key: 'digest.reviews', at: '[data-setting="digest.reviews"]' },
-  { page: 'alerts', key: 'digest.schedules', at: '[data-setting="digest.schedules"]' },
-  { page: 'alerts', key: 'digest.notes', at: '[data-setting="digest.notes"]' },
-  { page: 'alerts', key: 'digest.stalls', at: '[data-setting="digest.stalls"]' },
   { page: 'alerts', key: 'digest.suggestions', at: '[data-setting="digest.suggestions"]' },
   { page: 'alerts', key: 'digest.shows', at: '[data-setting="digest.shows"]' },
 ];

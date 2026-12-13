@@ -11884,6 +11884,9 @@
           "minimum": 0,
           "type": "integer"
         },
+        "can_tidy": {
+          "type": "boolean"
+        },
         "detail": {
           "type": [
             "string",

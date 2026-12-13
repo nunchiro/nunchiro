@@ -1292,7 +1292,7 @@ impl Sessions {
                 effort,
                 ultracode,
                 fast,
-            } => digest::handle_switch_model(self, &id, model, effort, ultracode, fast),
+            } => model_mode::handle_switch_model(self, &id, model, effort, ultracode, fast),
         }
     }
     pub(crate) fn tick(&mut self) -> Result<(), String> {

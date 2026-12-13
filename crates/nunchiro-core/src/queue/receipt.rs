@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 pub const UNDO_WINDOW_MS: u64 = 24 * 60 * 60 * 1000;
 /// Maximum receipts kept in the persisted ring buffer.
 pub const MAX_RECEIPTS: usize = 256;
+/// Bounded extra slots reserved for operational notices (such as failed schedules) when all `MAX_RECEIPTS` slots hold active undoable rows.
+const MAX_NOTICE_OVERFLOW: usize = 64;
 /// Exact refusal message when target data moved after a receipt was recorded.
 pub const CHANGED_AFTER: &str = "Changed after this. Not undone.";
 const FILE_MAX: u64 = 2 * 1024 * 1024;
@@ -191,13 +193,35 @@ impl Effect {
         matches!(self, Effect::Stall { .. } | Effect::ScheduleFailed { .. })
     }
 
+    /// Operational notices (deduplicated row-state entries) that must not be silently dropped when undoable rows fill the ring.
+    pub fn is_notice(&self) -> bool {
+        matches!(
+            self,
+            Effect::ScheduleFailed { .. }
+                | Effect::Stall { .. }
+                | Effect::LoopOverdue { .. }
+                | Effect::Tidy {
+                    before: None,
+                    after_hash: None,
+                    ..
+                }
+        )
+    }
+
     fn dedup_key(&self) -> Option<String> {
         match self {
-            Effect::Tidy { teammate, file, .. } => Some(format!("tidy:{teammate}:{file}")),
+            Effect::Tidy {
+                teammate,
+                file,
+                before: None,
+                after_hash: None,
+                ..
+            } => Some(format!("tidy:{teammate}:{file}")),
             Effect::ScheduleFailed { entry, .. } => Some(format!("schedule_failed:{entry}")),
             Effect::Stall { task, .. } => Some(format!("stall:{task}")),
             Effect::LoopOverdue { loop_id } => Some(format!("loop_overdue:{loop_id}")),
-            Effect::LoopAdd { .. }
+            Effect::Tidy { .. }
+            | Effect::LoopAdd { .. }
             | Effect::LoopClose { .. }
             | Effect::Roadmap { .. }
             | Effect::Unknown => None,
@@ -230,6 +254,8 @@ pub struct ReceiptView {
     pub entry: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_tidy: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wrong: bool,
 }
@@ -291,6 +317,31 @@ impl Receipt {
             && self.undo_until.is_some_and(|until| now < until)
     }
 
+    /// Drops any inline `before` snapshot payload and closes undo (fail-closed so a stripped `Roadmap` never deletes
+    /// a pre-existing file). Returns the number of payload bytes freed.
+    fn strip_before(&mut self) -> usize {
+        self.undo_until = None;
+        match &mut self.effect {
+            Effect::Roadmap { before, .. } => before.take().map_or(0, |s| s.len()),
+            Effect::Tidy {
+                before, after_hash, ..
+            } => {
+                *after_hash = None;
+                before.take().map_or(0, |s| s.len())
+            }
+            _ => 0,
+        }
+    }
+
+    fn before_len(&self) -> usize {
+        match &self.effect {
+            Effect::Roadmap { before, .. } | Effect::Tidy { before, .. } => {
+                before.as_ref().map_or(0, String::len)
+            }
+            _ => 0,
+        }
+    }
+
     pub fn view(&self, now: u64) -> ReceiptView {
         let undoable = self.is_undoable(now);
         let entry = match &self.effect {
@@ -301,6 +352,14 @@ impl Receipt {
             Effect::Stall { task, .. } => Some(task.clone()),
             _ => None,
         };
+        let can_tidy = matches!(
+            &self.effect,
+            Effect::Tidy {
+                before: None,
+                after_hash: None,
+                ..
+            }
+        );
         ReceiptView {
             id: self.id.clone(),
             at: self.at,
@@ -315,6 +374,7 @@ impl Receipt {
             undone_at: self.undone_at,
             entry,
             task,
+            can_tidy,
             wrong: self.effect.wrong(),
         }
     }
@@ -326,10 +386,11 @@ struct StoredReceipts {
     rows: Vec<Receipt>,
 }
 
-/// Bounded ring buffer of Receipts that protects active undoable rows from eviction by non-undoable entries.
+/// Bounded ring buffer of Receipts that protects active undoable rows and operational notices from eviction.
 #[derive(Debug, Clone)]
 pub struct ReceiptRing {
     cap: usize,
+    last_now: u64,
     rows: Vec<Receipt>,
 }
 
@@ -337,6 +398,7 @@ impl ReceiptRing {
     pub fn with_cap(cap: usize) -> Self {
         Self {
             cap: cap.max(1),
+            last_now: 0,
             rows: Vec::new(),
         }
     }
@@ -350,6 +412,7 @@ impl ReceiptRing {
         match serde_json::from_slice::<StoredReceipts>(&bytes) {
             Ok(s) if s.version == 1 => {
                 let mut ring = Self::with_cap(MAX_RECEIPTS);
+                ring.last_now = s.rows.iter().map(|r| r.at).max().unwrap_or(0);
                 ring.rows = s.rows;
                 ring
             }
@@ -357,13 +420,57 @@ impl ReceiptRing {
         }
     }
 
+    fn prune_expired_in(rows: &mut [Receipt], now: u64) {
+        if now == 0 {
+            return;
+        }
+        for row in rows {
+            if !row.is_undoable(now) && row.before_len() > 0 {
+                row.strip_before();
+            }
+        }
+    }
+
+    /// Serializes `rows` strictly within `FILE_MAX` by stripping expired `before` snapshots first, then oldest
+    /// `before` payloads (failing closed on those rows), and finally dropping oldest non-notice rows if needed.
+    fn serialize_within_budget(mut rows: Vec<Receipt>, now: u64) -> Result<Vec<u8>, String> {
+        Self::prune_expired_in(&mut rows, now);
+        let max = FILE_MAX as usize;
+        loop {
+            let stored = StoredReceipts {
+                version: 1,
+                rows: rows.clone(),
+            };
+            let bytes = serde_json::to_vec(&stored).map_err(|e| e.to_string())?;
+            if bytes.len() <= max {
+                return Ok(bytes);
+            }
+            let excess = bytes.len() - max;
+            let mut freed = 0usize;
+            for row in &mut rows {
+                if row.before_len() > 0 {
+                    freed += row.strip_before();
+                    if freed >= excess + 1024 {
+                        break;
+                    }
+                }
+            }
+            if freed > 0 {
+                continue;
+            }
+            if let Some(idx) = rows.iter().position(|r| !r.effect.is_notice()) {
+                rows.remove(idx);
+            } else if !rows.is_empty() {
+                rows.remove(0);
+            } else {
+                return Ok(bytes);
+            }
+        }
+    }
+
     pub fn save(&self, home: &Path) -> Result<(), String> {
         let path = home.join(RECEIPTS_FILE);
-        let stored = StoredReceipts {
-            version: 1,
-            rows: self.rows.clone(),
-        };
-        let bytes = serde_json::to_vec(&stored).map_err(|e| e.to_string())?;
+        let bytes = Self::serialize_within_budget(self.rows.clone(), self.last_now)?;
         store::write_capped(&path, &bytes, FILE_MAX)
     }
 
@@ -379,22 +486,57 @@ impl ReceiptRing {
         self.rows.iter().map(|r| r.view(now)).collect()
     }
 
-    /// Inserts `receipt` while keeping the ring bounded at `cap`.
-    /// Oldest non-undoable (settled/expired/unknown) rows evict first so active undoable rows survive ring-full.
+    /// Inserts `receipt` while keeping the ring bounded and protecting both active undoable rows and operational
+    /// notices (such as failed schedules). Strips expired `before` payloads as time advances.
     pub fn push(&mut self, receipt: Receipt, now: u64) {
+        self.last_now = self.last_now.max(now);
+        Self::prune_expired_in(&mut self.rows, self.last_now);
         if let Some(key) = receipt.effect.dedup_key() {
             self.rows
                 .retain(|r| r.effect.dedup_key().as_deref() != Some(key.as_str()));
         }
+        let incoming_undoable = receipt.is_undoable(now);
+        let incoming_notice = receipt.effect.is_notice();
+        let max_total = self.cap + MAX_NOTICE_OVERFLOW;
         while self.rows.len() >= self.cap {
-            if let Some(idx) = self.rows.iter().position(|r| !r.is_undoable(now)) {
+            if let Some(idx) = self
+                .rows
+                .iter()
+                .position(|r| !r.is_undoable(now) && !r.effect.is_notice())
+            {
                 self.rows.remove(idx);
-            } else if receipt.is_undoable(now) {
-                self.rows.remove(0);
+                continue;
+            }
+            let active_undoable = self.rows.iter().filter(|r| r.is_undoable(now)).count();
+            if incoming_undoable {
+                if active_undoable >= self.cap {
+                    if let Some(idx) = self.rows.iter().position(|r| r.is_undoable(now)) {
+                        self.rows.remove(idx);
+                        continue;
+                    }
+                } else if let Some(idx) = self.rows.iter().position(|r| !r.is_undoable(now)) {
+                    self.rows.remove(idx);
+                    continue;
+                }
+            } else if incoming_notice {
+                if active_undoable < self.cap {
+                    if let Some(idx) = self.rows.iter().position(|r| !r.is_undoable(now)) {
+                        self.rows.remove(idx);
+                        continue;
+                    }
+                } else if self.rows.len() >= max_total {
+                    if let Some(idx) = self.rows.iter().position(|r| r.effect.is_notice()) {
+                        self.rows.remove(idx);
+                        continue;
+                    }
+                } else {
+                    break;
+                }
             } else {
-                // Every slot holds an active undoable receipt and the incoming row is not undoable: preserve undoable rows.
+                // Incoming row is neither undoable nor a notice, and all slots are active undoable rows or notices.
                 return;
             }
+            break;
         }
         self.rows.push(receipt);
     }
@@ -419,8 +561,50 @@ impl ReceiptRing {
         self.rows.len() != before
     }
 
+    pub fn clear_tidy_notice(&mut self, teammate: &str, file: &str) -> bool {
+        let before = self.rows.len();
+        self.rows.retain(|r| {
+            !matches!(
+                &r.effect,
+                Effect::Tidy {
+                    teammate: t,
+                    file: f,
+                    before: None,
+                    after_hash: None,
+                    ..
+                } if t == teammate && f == file
+            )
+        });
+        self.rows.len() != before
+    }
+
+    /// Consumes a pending oversize-memory Tidy notice receipt and returns `(teammate, file)` to wake for tidying.
+    pub fn take_tidy_notice(&mut self, id: &str) -> Result<(String, String), String> {
+        let idx = self
+            .rows
+            .iter()
+            .position(|r| {
+                r.id == id
+                    && matches!(
+                        &r.effect,
+                        Effect::Tidy {
+                            before: None,
+                            after_hash: None,
+                            ..
+                        }
+                    )
+            })
+            .ok_or_else(|| "no such receipt".to_string())?;
+        let removed = self.rows.remove(idx);
+        match removed.effect {
+            Effect::Tidy { teammate, file, .. } => Ok((teammate, file)),
+            _ => Err("no such receipt".into()),
+        }
+    }
+
     /// Restores the effect recorded by receipt `id` if still within 24h and target data has not moved.
     pub fn undo(&mut self, home: &Path, id: &str, now: u64) -> Result<Receipt, String> {
+        self.last_now = self.last_now.max(now);
         let idx = self
             .rows
             .iter()
@@ -437,8 +621,11 @@ impl ReceiptRing {
         }
         revert_effect(home, &self.rows[idx].effect)?;
         self.rows[idx].undone_at = Some(now);
+        self.rows[idx].strip_before();
         let updated = self.rows[idx].clone();
-        self.save(home)?;
+        if let Err(e) = self.save(home) {
+            eprintln!("receipts: undo state for {id} not persisted: {e}");
+        }
         Ok(updated)
     }
 }
@@ -479,16 +666,21 @@ fn undo_tidy(
     expected_hash: &str,
 ) -> Result<(), String> {
     let team = crate::team::Team::open(home);
-    let path = match file {
-        "USER.md" => team.user(),
-        "MEMORY.md" => team.memory(teammate),
-        _ => return Err("this receipt cannot be undone".into()),
-    };
-    let current = store::read_regular(&path).map_err(|_| CHANGED_AFTER.to_string())?;
-    if crate::team::face::sha256_hex(&current) != expected_hash {
-        return Err(CHANGED_AFTER.into());
+    match file {
+        "MEMORY.md" => team
+            .bot_memory(teammate)
+            .map_err(|_| "this receipt cannot be undone".to_string())?
+            .restore_index_if_hash(before, expected_hash),
+        "USER.md" => {
+            let path = team.user();
+            let current = store::read_regular(&path).map_err(|_| CHANGED_AFTER.to_string())?;
+            if crate::team::face::sha256_hex(&current) != expected_hash {
+                return Err(CHANGED_AFTER.into());
+            }
+            store::atomic_write(&path, before.as_bytes())
+        }
+        _ => Err("this receipt cannot be undone".into()),
     }
-    store::atomic_write(&path, before.as_bytes())
 }
 
 impl super::Queue {
@@ -539,5 +731,23 @@ impl super::Queue {
             self.revision
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
+    }
+
+    pub fn clear_tidy_notice(&mut self, teammate: &str, file: &str) {
+        if self.receipts.clear_tidy_notice(teammate, file) {
+            let _ = self.receipts.save(&self.home);
+            self.revision
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    pub fn take_tidy_notice(&mut self, id: &str) -> Result<(String, String), String> {
+        let taken = self.receipts.take_tidy_notice(id)?;
+        if let Err(e) = self.receipts.save(&self.home) {
+            eprintln!("receipts: tidy notice removal for {id} not persisted: {e}");
+        }
+        self.revision
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(taken)
     }
 }

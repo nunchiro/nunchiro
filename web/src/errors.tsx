@@ -60,6 +60,7 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^this receipt cannot be undone$/, 'digest.receipt.notUndoable'],
   [/^already undone$/, 'digest.receipt.alreadyUndone'],
   [/^no such receipt$/, 'digest.receipt.missing'],
+  [/^(?<count>\d+) open loops already: close some first$/, 'digest.receipt.loopsFull'],
   // The goal run's Start when the coordinator drafted again while the card was open.
   [/^the coordinator changed the direction; review it again/, 'goal.card.redrafted'],
   // The goal run's Start when the checkout moved after the card was drafted.

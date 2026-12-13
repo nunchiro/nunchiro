@@ -8,7 +8,7 @@ import type { Key, T } from '../i18n';
 import { Icon } from '../icons/Icon';
 import { Reset, Row, Sec, Seg } from '../settings/shell/Row';
 import { StrokeIcon } from '../settings/shell/NavIcon';
-import { fetchDaily, GROUPS, setMode, setShows, useDaily, type Group, type Shows } from './digest';
+import { CONFIGURABLE_GROUPS, fetchDaily, setMode, setShows, useDaily, type Group, type Shows } from './digest';
 import '../lead/lead.css';
 import './digest.css';
 
@@ -64,7 +64,7 @@ export function DigestSettings({
           </button>
         </div>
       )}
-      {GROUPS.map((g: Group) => (
+      {CONFIGURABLE_GROUPS.map((g: Group) => (
         <Row
           key={g}
           setting={`digest.${g}`}

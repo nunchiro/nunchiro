@@ -404,9 +404,30 @@ impl Memory {
     }
     /// The index as `facts`: every line is the core's, so every line is trusted (a distrusted one says `unknown`).
     fn write_facts(&self, facts: &[Fact]) -> Result<(), String> {
+        self.write_facts_text(facts).map(|_| ())
+    }
+    /// Same as `write_facts`, returning the exact UTF-8 text written to `MEMORY.md` so callers can hash it directly.
+    fn write_facts_text(&self, facts: &[Fact]) -> Result<String, String> {
         let text = mask_secrets(&Self::render(facts)).0;
         let lines: Vec<String> = text.lines().map(String::from).collect();
-        self.write_kept(&self.index(), &text, &lines)
+        self.write_kept(&self.index(), &text, &lines)?;
+        Ok(text)
+    }
+    /// Restores `MEMORY.md` to `before` under the memory write lock only if its current bytes still hash to
+    /// `expected_hash`; otherwise refuses with `CHANGED_AFTER`.
+    pub(crate) fn restore_index_if_hash(
+        &self,
+        before: &str,
+        expected_hash: &str,
+    ) -> Result<(), String> {
+        let _one = write_lock()?;
+        let path = self.index();
+        let current = store::read_regular(&path)
+            .map_err(|_| crate::queue::receipt::CHANGED_AFTER.to_string())?;
+        if crate::team::face::sha256_hex(&current) != expected_hash {
+            return Err(crate::queue::receipt::CHANGED_AFTER.into());
+        }
+        store::atomic_write(&path, before.as_bytes())
     }
 
     fn facts_now(&self) -> Result<Vec<Fact>, String> {

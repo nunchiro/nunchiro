@@ -65,11 +65,16 @@ fn record_loop_receipt(
     text: String,
     detail: Option<String>,
     effect: crate::queue::receipt::Effect,
-) -> Result<(), String> {
-    let receipt_id = crate::store::new_id()?;
+) {
+    let Ok(receipt_id) = crate::store::new_id() else {
+        eprintln!("open loop: receipt id not generated");
+        return;
+    };
     let receipt =
         crate::queue::receipt::Receipt::new(receipt_id, now, text, detail, None, taint, effect);
-    queue.record_receipt(receipt).map(|_| ())
+    if let Err(e) = queue.record_receipt(receipt) {
+        eprintln!("open loop: receipt not recorded: {e}");
+    }
 }
 
 enum LoopAdd {
@@ -174,7 +179,11 @@ fn daily(
     if who.session.is_some() && !home_lead {
         return Err("only the user and the Home lead read the Digest".into());
     }
-    if operation != "daily" {
+    let mut wake_tidy = false;
+    if operation == "digest-tidy" {
+        sessions.digest_tidy(text.trim())?;
+        wake_tidy = true;
+    } else if operation != "daily" {
         sessions.digest_set(operation, text)?;
     }
     let since = text.trim().parse::<u64>().unwrap_or(0);
@@ -182,7 +191,12 @@ fn daily(
         let _ = sessions.queue.clear_retired_budget_before(since);
     }
     let inputs = sessions.digest_inputs();
-    let tasks = Ledger::open(sessions.home()).list()?;
+    let home = sessions.home().to_path_buf();
+    drop(sessions);
+    if wake_tidy {
+        crate::team::wake_goals(registry);
+    }
+    let tasks = Ledger::open(&home).list()?;
     Ok(crate::api::Reply::Daily {
         digest: crate::digest::build(&tasks, inputs, since),
     })
@@ -200,7 +214,7 @@ pub(crate) fn dispatch(
             operation, text, ..
         } if matches!(
             operation.as_str(),
-            "daily" | "digest-group" | "digest-shows"
+            "daily" | "digest-group" | "digest-shows" | "digest-tidy"
         ) =>
         {
             daily(registry, caller, &operation, &text)
@@ -491,7 +505,7 @@ pub(crate) fn serve(
                         format!("Closed open loop {}: {words}", closed.id),
                         why.or_else(|| Some(format!("from {}", who.name))),
                         eff,
-                    )?;
+                    );
                     text(format!(
                         "Closed open loop {id}: {words}. Recorded in Digest with 24h undo."
                     ))
@@ -514,7 +528,7 @@ pub(crate) fn serve(
                             rcpt_text,
                             detail,
                             eff,
-                        )?;
+                        );
                         text(msg)
                     }
                 },

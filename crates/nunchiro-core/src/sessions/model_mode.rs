@@ -868,3 +868,24 @@ pub(super) fn skip_state(
         SkipPermissions::Unavailable
     }
 }
+
+pub(super) fn handle_switch_model(
+    sessions: &mut Sessions,
+    id: &str,
+    model: Option<String>,
+    effort: Option<String>,
+    ultracode: Option<bool>,
+    fast: Option<bool>,
+) -> Response {
+    if let Some(on) = ultracode {
+        return sessions.ultracode_toggle(id, on);
+    }
+    if let Some(on) = fast {
+        return sessions.fast_restart(id, on);
+    }
+    let result = sessions.switch_model(id, model.clone(), effort.clone());
+    if let Err(error) = &result {
+        switch_log(id, None, &model, &effort, &format!("refused: {error}"));
+    }
+    result
+}

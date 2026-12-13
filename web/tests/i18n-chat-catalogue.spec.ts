@@ -314,6 +314,7 @@ const BEFORE: Record<string, string> = {
   'composer.landing.placeholder': 'Ask anything to start a session in {project}',
   'composer.landing.noProject': 'Add a project to start a session',
   'composer.landing.lost': 'The session ended before it got your message: your text is back on the start screen',
+  'composer.landing.unsent': '{name} did not take your message: your text is back in its box',
   'chat.remote.olderProtocol': 'Older Nunchiro on {machine} does not support chat yet. Showing raw terminal.',
 };
 

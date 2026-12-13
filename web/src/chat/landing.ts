@@ -5,9 +5,11 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { CoreRefusal, type CoreClient } from '../api';
 import { getDraft, setDraft } from '../composer-drafts';
 import { errorNote, heldNote, notePlain, rawError, type Note } from '../errors';
+import { withoutEnvValues } from '../features/pasted-server';
 import type { T } from '../i18n';
 import { askNew, quickStart, type QuickKind } from '../NewSession';
 import { agentOff } from '../settings/agents/newDefaults';
+import { sessionName } from '../Sidebar';
 import { agentState, type Session } from '../types';
 import { agentName } from './conversation';
 import { holdText } from './held';
@@ -17,7 +19,14 @@ import { GATE } from './useComposerSend';
 const DRAFT = '@landing';
 /** Prompts the core still holds; stored, so a reload behind the trust question keeps the words. */
 const KEY = 'nunchiro.composer.landing.v1';
-type Held = { id: string; send: string; text: string; seen?: boolean };
+type Held = { id: string; send: string; text: string; at: number; seen?: boolean; cut?: number };
+/** A session that no snapshot has shown for this long is gone: its words are not kept for ever. */
+const UNSEEN_MS = 24 * 60 * 60_000;
+/** The core cancels an ending session's row up to 300 ms before it shows the agent ended (refresh.rs ENDED_MARK_WAIT),
+ *  so a cancel younger than this may be the end's own. */
+const CUT_MS = 5_000;
+/** Retries of a send the core refused before writing, each 150 ms longer than the last. */
+const GATE_RETRIES = 4;
 
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
@@ -25,19 +34,24 @@ const subscribe = (l: () => void) => (listeners.add(l), () => void listeners.del
 let busy = false;
 const isAcp = (k: QuickKind): k is `acp:${string}` => k.startsWith('acp:');
 
+// Memory first, as composer-drafts.ts: blocked storage loses the words only on a reload, and env values stay in memory.
+let mem: Held[] | undefined;
 const load = (): Held[] => {
+  if (mem) return mem;
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? '[]') as unknown;
-    return Array.isArray(raw) ? (raw as Held[]).filter((h) => typeof h?.id === 'string' && typeof h.text === 'string') : [];
+    mem = Array.isArray(raw) ? (raw as Held[]).filter((h) => typeof h?.id === 'string' && typeof h.text === 'string') : [];
   } catch {
-    return [];
+    mem = [];
   }
+  return mem;
 };
 const save = (rows: Held[]) => {
+  mem = rows.slice(-10);
   try {
-    localStorage.setItem(KEY, JSON.stringify(rows.slice(-10)));
+    localStorage.setItem(KEY, JSON.stringify(mem.map((h) => ({ ...h, text: withoutEnvValues(h.text) }))));
   } catch {
-    /* blocked storage: a reload behind the question then loses the words */
+    /* quota or blocked storage */
   }
 };
 
@@ -48,6 +62,19 @@ export const useLandingBusy = () => useSyncExternalStore(subscribe, () => busy);
 export const forgetPrompt = (send: string) => save(load().filter((h) => h.send !== send));
 
 type Start = { core: CoreClient; ordered: Session[]; kind: QuickKind; open: (s: Session) => void; setNote: (note: Note) => void; t: T };
+
+/** A screen not settled yet refuses before writing: a few retries get the words into the core's queue, tracked here. */
+async function firstPrompt(core: CoreClient, s: Session, text: string) {
+  for (let tried = 1; ; tried++) {
+    try {
+      return (await core.agentPrompt(s.id, text, s.machine)) as { send?: { id: string; status: string } };
+    } catch (e) {
+      if (tried > GATE_RETRIES || !gated(e)) throw e;
+      await new Promise((r) => setTimeout(r, 150 * tried));
+    }
+  }
+}
+const gated = (e: unknown) => e instanceof CoreRefusal && GATE.test(rawError(e));
 
 /** Starts a session in `project` and sends the draft to it. The draft goes only once a session has the words. */
 export async function startFromLanding(d: Start, project: string, anyway = false): Promise<void> {
@@ -67,11 +94,11 @@ export async function startFromLanding(d: Start, project: string, anyway = false
     // Nothing started: with the agent off, New tab says which are (an unapproved ACP default opens it by itself).
     if (!s) return void (agentOff(d.kind) && askNew(project));
     try {
-      const reply = (await d.core.agentPrompt(s.id, text)) as { send?: { id: string; status: string } };
-      if (reply.send?.status === 'queued') save([...load(), { id: s.id, send: reply.send.id, text }]);
+      const reply = await firstPrompt(d.core, s, text);
+      if (reply.send?.status === 'queued') save([...load(), { id: s.id, send: reply.send.id, text, at: Date.now() }]);
     } catch (e) {
-      // A screen not settled yet refuses before writing: the words wait as a first message does (held.ts).
-      if (e instanceof CoreRefusal && GATE.test(rawError(e))) holdText(s.id, text);
+      // Still not settled: the words wait as a first message does (held.ts).
+      if (gated(e)) holdText(s.id, text);
       else {
         setDraft(s.id, text); // the new session's own box takes what its prompt did not
         d.setNote(errorNote(d.t('composer.queue.notSent', { error: notePlain(d.t, e) }), e));
@@ -85,29 +112,46 @@ export async function startFromLanding(d: Start, project: string, anyway = false
   }
 }
 
-/** A held prompt whose session ended before the agent took it: back to the start screen, and its dead tab closes. */
-export function useLandingReturn(sessions: Session[], ready: boolean, active: string | null, close: (id: string) => void, setNote: (note: Note) => void, t: T) {
+/** A held prompt the agent did not take. Session ended: back to the start screen, and its dead tab closes. Still
+ *  running: back to that session's box. */
+export function useLandingReturn(sessions: Session[], ready: boolean, close: (ids: string[]) => void, toBox: (id: string, text: string) => void, setNote: (note: Note) => void, t: T) {
   useEffect(() => {
     if (!ready) return;
     const rows = load();
     if (!rows.length) return;
     const lost: Held[] = [];
+    const unsent: [Held, Session][] = [];
+    let changed = false;
     const kept = rows.filter((h) => {
       const s = sessions.find((x) => x.id === h.id) as (Session & { send_log?: { id: string; status: string }[] }) | undefined;
       const row = s && [...(s.send_queue ?? []), ...(s.send_log ?? [])].find((r) => r.id === h.send);
-      if (row) h.seen = true;
-      if (row?.status === 'delivered' || row?.status === 'failed') return false;
+      if (row && !h.seen) changed = h.seen = true;
+      if (row?.status === 'delivered') return false;
+      if (row?.status === 'canceled') {
+        // One that has stood past CUT_MS was someone taking the words back: never put back, also not at a later end.
+        if (h.cut === undefined) changed = !!(h.cut = Date.now());
+        else if (Date.now() - h.cut > CUT_MS) return false;
+      }
+      if (s && agentState(s) === 'running') {
+        if (row?.status !== 'failed') return true;
+        unsent.push([h, s]);
+        return false;
+      }
       // A session this window has not yet seen with the row may be missing from an older snapshot.
-      if (s ? agentState(s) === 'running' : !h.seen) return true;
+      if (!s && !h.seen) return Date.now() - h.at < UNSEEN_MS;
       lost.push(h);
       return false;
     });
-    save(kept);
+    if (changed || kept.length !== rows.length) save(kept);
+    for (const [h, s] of unsent) {
+      toBox(h.id, h.text);
+      setNote(t('composer.landing.unsent', { name: sessionName(s) }));
+    }
     for (const h of lost) {
       const now = getDraft(DRAFT);
       setLanding(now ? `${h.text}\n${now}` : h.text);
       setNote(t('composer.landing.lost'));
-      if (active === h.id) close(h.id);
     }
+    if (lost.length) close(lost.map((h) => h.id));
   }, [sessions, ready]); // eslint-disable-line react-hooks/exhaustive-deps
 }

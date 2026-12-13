@@ -561,7 +561,7 @@ export function useComposerSend({ core, sessions, current, ordered, images, hand
       setPaneNote((!started && heldNote(t, e, agentName(kind), () => void backgroundSend(el, box, { typed, refs }))) || errorNote(t('composer.backgroundFailed', { error: notePlain(t, e) }), e));
     }
   };
-  return { pendingEnter, uncertainSend, pressRow, drafts, setDrafts, givenBack, setGivenBack, grow, stopAgent, send, steerNow, backgroundSend };
+  return { pendingEnter, uncertainSend, pressRow, drafts, setDrafts, givenBack, setGivenBack, grow, stopAgent, send, steerNow, backgroundSend, rowsToDraft };
 }
 
 /** `folder_offer` for the owner's typed words; resolves once every folder it names is in `folders`, or after 35 s. */

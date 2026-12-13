@@ -51,6 +51,7 @@ declare module '../index' {
     "decisions.whyScreen": true;
     "decisions.alsoInDecisions": true;
     "decisions.alsoInChat": true;
+    "decisions.openCard": true;
     "decisions.allowOnce": true;
     "decisions.focusEnter": true;
     "decisions.holdAllow": true;
@@ -108,6 +109,7 @@ export const en = {
   // Ticket 1030 (owner 11-21: English first; other languages fall back to these).
   "decisions.alsoInDecisions": "Also in Decisions until answered.",
   "decisions.alsoInChat": "Also shown in its chat.",
+  "decisions.openCard": "Open card to review",
   "decisions.allowOnce": "Allow once",
   "decisions.focusEnter": "focus ⏎",
   // Ticket 1130 S1: the kind of an outward call, which asks in every session (English first).
@@ -168,6 +170,7 @@ export const ko = {
   "decisions.whyScreen": "Nunchiro가 이 요청을 에이전트의 요청과 맞춰 보지 못했습니다(예: 좁은 터미널에서 줄이 바뀐 경우). 그래서 위험한 요청으로 다룹니다.",
   "decisions.alsoInDecisions": "답할 때까지 결정에도 표시됩니다.",
   "decisions.alsoInChat": "채팅에도 표시됩니다.",
+  "decisions.openCard": "카드를 열어 확인하세요",
   "decisions.allowOnce": "한 번 허용",
   "decisions.focusEnter": "포커스 ⏎",
   "decisions.outward.mail": "메일 보내기",
@@ -227,6 +230,7 @@ export const ja = {
   "decisions.whyScreen": "Nunchiro はこのプロンプトをエージェントの要求と照合できませんでした（狭いターミナルで折り返された場合など）。そのため危険な要求として扱います。",
   "decisions.alsoInDecisions": "回答されるまで判断にも表示されます。",
   "decisions.alsoInChat": "そのチャットにも表示されます。",
+  "decisions.openCard": "カードを開いて確認",
   "decisions.allowOnce": "1 回だけ許可",
   "decisions.focusEnter": "フォーカス ⏎",
   "decisions.outward.mail": "メールを送信",
@@ -286,6 +290,7 @@ export const zhHans = {
   "decisions.whyScreen": "Nunchiro 无法将此提示与代理的请求对应（例如终端太窄导致换行），因此按有风险处理。",
   "decisions.alsoInDecisions": "回答前也会显示在决策中。",
   "decisions.alsoInChat": "也会显示在它的聊天中。",
+  "decisions.openCard": "打开卡片查看",
   "decisions.allowOnce": "允许一次",
   "decisions.focusEnter": "聚焦 ⏎",
   "decisions.outward.mail": "发送邮件",
@@ -345,6 +350,7 @@ export const zhHant = {
   "decisions.whyScreen": "Nunchiro 無法將此提示與代理的要求對應（例如終端太窄導致換行），因此視為有風險。",
   "decisions.alsoInDecisions": "回答之前也會顯示在「決策」中。",
   "decisions.alsoInChat": "也會顯示在它的聊天中。",
+  "decisions.openCard": "開啟卡片檢視",
   "decisions.allowOnce": "允許一次",
   "decisions.focusEnter": "聚焦 ⏎",
   "decisions.outward.mail": "傳送郵件",
@@ -404,6 +410,7 @@ export const es = {
   "decisions.whyScreen": "Nunchiro no pudo relacionar esta pregunta con la solicitud del agente (por ejemplo, un terminal estrecho la parte en líneas), así que se trata como arriesgada.",
   "decisions.alsoInDecisions": "También en Decisiones hasta que se responda.",
   "decisions.alsoInChat": "También se muestra en su chat.",
+  "decisions.openCard": "Abre la tarjeta para revisar",
   "decisions.allowOnce": "Permitir una vez",
   "decisions.focusEnter": "enfocar ⏎",
   "decisions.outward.mail": "Enviar correo",
@@ -463,6 +470,7 @@ export const fr = {
   "decisions.whyScreen": "Nunchiro n’a pas pu faire correspondre cette invite à la demande de l’agent (un terminal étroit la coupe, par exemple) : elle est donc traitée comme risquée.",
   "decisions.alsoInDecisions": "Aussi dans Décisions jusqu’à la réponse.",
   "decisions.alsoInChat": "Aussi affiché dans sa conversation.",
+  "decisions.openCard": "Ouvrez la carte pour vérifier",
   "decisions.allowOnce": "Autoriser une fois",
   "decisions.focusEnter": "focus ⏎",
   "decisions.outward.mail": "Envoyer un e-mail",
@@ -522,6 +530,7 @@ export const pt = {
   "decisions.whyScreen": "O Nunchiro não conseguiu associar este pedido à solicitação do agente (por exemplo, um terminal estreito quebra as linhas), então ele é tratado como arriscado.",
   "decisions.alsoInDecisions": "Também em Decisões até ser respondida.",
   "decisions.alsoInChat": "Também mostrada na conversa dela.",
+  "decisions.openCard": "Abrir o cartão para revisar",
   "decisions.allowOnce": "Permitir uma vez",
   "decisions.focusEnter": "focar ⏎",
   "decisions.outward.mail": "Enviar e-mail",

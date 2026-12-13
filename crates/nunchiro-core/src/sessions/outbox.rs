@@ -179,26 +179,6 @@ impl Sessions {
             );
         }
     }
-    /// Ticket 1003: the Home lead asks the user, on a card, to keep a new open loop (`change` "add") or to close one
-    /// ("close", with `why`). Nothing is stored before the yes.
-    pub(crate) fn ask_loop(
-        &mut self,
-        session: &str,
-        change: &str,
-        row: crate::loops::Row,
-        from: String,
-        why: Option<String>,
-    ) -> Result<String, String> {
-        self.queue.ask_owner(
-            session,
-            queue::OwnerAsk::Loop {
-                change: change.into(),
-                row,
-                from,
-                why,
-            },
-        )
-    }
     /// Ticket 1003: the open-loop cards waiting for the user.
     pub(crate) fn loop_card_count(&self) -> usize {
         self.queue

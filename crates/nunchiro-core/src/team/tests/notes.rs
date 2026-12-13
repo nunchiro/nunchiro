@@ -526,30 +526,36 @@ fn an_agents_roadmap_goes_through_a_card() {
             ask("roadmap", "1. Search box and index · not started", None),
         ))
         .unwrap();
-        assert!(said.contains("card"), "{said}");
-        assert!(
-            notes::view(&home, &proj).unwrap().roadmap.is_empty(),
-            "nothing before the yes"
-        );
-        let card = reg
-            .lock()
-            .unwrap()
-            .queue
-            .owner_items()
-            .into_iter()
-            .find(|i| matches!(i.owner, Some(crate::queue::OwnerAsk::Roadmap { .. })))
-            .unwrap();
-        reg.lock()
-            .unwrap()
-            .handle(Request::Answer {
-                item: card.id,
-                answer: crate::queue::Answer::AllowOnce,
-                confirmed: true,
-            })
-            .unwrap();
+        assert!(said.contains("Digest"), "{said}");
         assert_eq!(
             notes::view(&home, &proj).unwrap().roadmap[0].title,
             "Search box and index"
+        );
+        assert!(
+            reg.lock()
+                .unwrap()
+                .queue
+                .owner_items()
+                .iter()
+                .all(|i| !matches!(i.owner, Some(crate::queue::OwnerAsk::Roadmap { .. }))),
+            "roadmap leaves the interactive Decisions card list"
+        );
+        let rcpt = reg
+            .lock()
+            .unwrap()
+            .queue
+            .receipts()
+            .iter()
+            .find(|r| matches!(r.effect, crate::queue::receipt::Effect::Roadmap { .. }))
+            .cloned()
+            .unwrap();
+        reg.lock()
+            .unwrap()
+            .handle(Request::ReceiptUndo { id: rcpt.id })
+            .unwrap();
+        assert!(
+            notes::view(&home, &proj).unwrap().roadmap.is_empty(),
+            "undoing the roadmap receipt restores the previous empty state"
         );
     });
     notes::forget(&home);

@@ -137,7 +137,7 @@ test('card_fidelity_strip_card_only: a placed strip offers no yes for a playbook
     const line = app.locator(`#waiting-strip .qcard[data-item="${id}"]`);
     await expect(line, kind).toBeFocused();
     await expect(line.locator('.qacts .btn'), kind).toHaveText([no]);
-    await expect(line.locator('.note'), kind).toHaveText('Answer it on its card in Decisions');
+    await expect(line.locator('.note'), kind).toHaveText('Open card to review');
     await app.keyboard.press('y');
   }
   // The three Y presses applied nothing: no rule, no bot, no send, and each item still waits.

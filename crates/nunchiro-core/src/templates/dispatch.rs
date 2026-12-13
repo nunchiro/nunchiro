@@ -110,7 +110,7 @@ pub(crate) fn dispatch_off_lock(
                 Some(id) => {
                     if !confirmed {
                         return Err(
-                            "answer it on its card in Decisions: the card shows all of what the yes applies"
+                            "answer it on its card: the card shows all of what the yes applies"
                                 .into(),
                         );
                     }
@@ -190,8 +190,7 @@ pub(crate) fn try_answer_off_lock(
         }
         if yes && !confirmed {
             return Some(Err(
-                "answer it on its card in Decisions: the card shows all of what the yes applies"
-                    .into(),
+                "answer it on its card: the card shows all of what the yes applies".into(),
             ));
         }
         match answer {
@@ -240,7 +239,7 @@ pub(crate) fn handle_owner(sessions: &mut Sessions, request: Request) -> Respons
                 Some(id) => {
                     if !confirmed {
                         return Err(
-                            "answer it on its card in Decisions: the card shows all of what the yes applies"
+                            "answer it on its card: the card shows all of what the yes applies"
                                 .into(),
                         );
                     }

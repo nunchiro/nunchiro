@@ -4126,6 +4126,13 @@
           },
           "type": "object"
         },
+        "receipts": {
+          "description": "Quiet Receipts recorded by core (`Loop`, `Roadmap`, `Tidy`, `Stall`, failed `Schedule`), with 24h Undo when reversible.",
+          "items": {
+            "$ref": "#/$defs/ReceiptView"
+          },
+          "type": "array"
+        },
         "shows": {
           "type": "string"
         },
@@ -12063,6 +12070,92 @@
         "core"
       ],
       "type": "string"
+    },
+    "ReceiptView": {
+      "description": "Wire projection of one Receipt in `Digest` (omits internal restore payloads).",
+      "properties": {
+        "at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "entry": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "group": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "place": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "taint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Source"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "task": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "undo_until": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "undoable": {
+          "type": "boolean"
+        },
+        "undone_at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "wrong": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "at",
+        "group",
+        "kind",
+        "text"
+      ],
+      "type": "object"
     },
     "Record": {
       "description": "What one bot's work came to.",
@@ -20693,6 +20786,24 @@
           "required": [
             "op",
             "name"
+          ],
+          "type": "object",
+          "x-stability": "window"
+        },
+        {
+          "description": "Undoes one reversible Receipt in Digest within its 24-hour window if the target data has not moved.\nOwner-only: refused to sessions, outside tokens, remote forwarding, and paired browsers. Reply: `Ack`.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "op": {
+              "const": "receipt_undo",
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "id"
           ],
           "type": "object",
           "x-stability": "window"

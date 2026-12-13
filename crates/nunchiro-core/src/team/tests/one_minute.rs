@@ -507,9 +507,7 @@ fn a_bot_offers_a_new_bot_and_nothing_is_made_before_the_owners_yes() {
         confirmed: false,
     });
     assert!(
-        off_card
-            .as_ref()
-            .is_err_and(|e| e.contains("on its card in Decisions")),
+        off_card.as_ref().is_err_and(|e| e.contains("on its card")),
         "{off_card:?}"
     );
     assert_eq!(

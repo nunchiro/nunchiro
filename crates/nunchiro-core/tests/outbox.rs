@@ -504,16 +504,22 @@ fn outbox_card_stage_yes_no_and_expiry() {
     // The Home lead reads them; a project's lead does not.
     assert_eq!(loops(&chief_t)["Ok"]["loops"][0]["id"], "L1");
     assert!(loops(&main_t)["Err"].is_string());
-    // A promise the Home lead heard is a card first: no row before the user's yes, and the same ask twice is one card.
-    let loop_cards = |change: &str| -> Vec<Value> {
+    // A promise the Home lead heard applies immediately and records an undoable Receipt in Digest (0 Loop cards).
+    let loop_cards = || -> Vec<Value> {
         raw(&home, &owner, json!({"op":"snapshot"}))["Ok"]["owner_decisions"]
             .as_array()
             .map(|a| {
                 a.iter()
-                    .filter(|c| c["owner"]["type"] == "loop" && c["owner"]["change"] == change)
+                    .filter(|c| c["owner"]["type"] == "loop")
                     .cloned()
                     .collect()
             })
+            .unwrap_or_default()
+    };
+    let daily_receipts = || -> Vec<Value> {
+        task(&owner, json!({"op":"task","operation":"daily","text":"0"}))["Ok"]["digest"]["receipts"]
+            .as_array()
+            .cloned()
             .unwrap_or_default()
     };
     let promise = json!({"op":"task","operation":"promise","text":"the Q4 roadmap","who":"Mina Park","due":"2020-01-02"});
@@ -521,7 +527,7 @@ fn outbox_card_stage_yes_no_and_expiry() {
         task(&main_t, promise.clone())["Err"].is_string(),
         "a project's lead"
     );
-    // Hidden characters in an open loop's words are refused: the card would not show them, and the yes would keep them.
+    // Hidden characters in an open loop's words are still refused.
     for field in ["text", "who", "cites"] {
         let mut hidden = promise.clone();
         hidden[field] = json!("Mina\u{E0069}");
@@ -537,51 +543,40 @@ fn outbox_card_stage_yes_no_and_expiry() {
         let asked = task(&chief_t, promise.clone());
         assert!(asked["Err"].is_null(), "{asked}");
     }
-    let add = loop_cards("add");
-    assert_eq!(add.len(), 1, "{add:?}");
-    assert_eq!(
-        (
-            add[0]["owner"]["from"].as_str(),
-            add[0]["owner"]["row"]["who"].as_str()
-        ),
-        (Some("Chief"), Some("Mina Park"))
+    assert!(
+        loop_cards().is_empty(),
+        "loops leave interactive Decisions cards"
     );
-    assert_eq!(open().len(), 1, "nothing kept before the yes");
-    assert!(answer(&owner, &add[0], json!({"type":"allow_once"}))["Err"].is_null());
-    assert_eq!(open().len(), 2);
-    assert!(heard(&owner, "loop_yes"));
-    // Its due date has passed: one card of the core's own, counted. Dismissed, it stays overdue and never comes back.
-    wait("the overdue loop raised no card", || {
-        loop_cards("overdue").len() == 1
+    assert_eq!(open().len(), 2, "promise applied immediately");
+    assert!(
+        daily_receipts()
+            .iter()
+            .any(|r| r["kind"] == "loop_add" && r["undoable"] == true),
+        "loop_add recorded as undoable receipt: {:?}",
+        daily_receipts()
+    );
+    // Its due date has passed: recorded as an overdue receipt in Digest (0 owner cards).
+    wait("the overdue loop raised no receipt", || {
+        daily_receipts().iter().any(|r| r["kind"] == "loop_overdue")
     });
-    assert_eq!(loop_cards("overdue")[0]["owner"]["row"]["id"], "L2");
+    assert!(loop_cards().is_empty());
     assert_eq!(counts(), json!({"promises":1,"waiting":1,"overdue":1}));
-    let digest = task(&owner, json!({"op":"task","operation":"digest"}));
-    assert_eq!(
-        digest["Ok"]["loop_cards"], 1,
-        "the overdue card needs the user: {digest}"
-    );
-    assert!(answer(&owner, &loop_cards("overdue")[0], json!({"type":"deny"}))["Err"].is_null());
-    // The user's own shell keeps a row at once; that one is overdue too, and only it gets a card.
+    // The user's own shell keeps a row at once; that one is overdue too.
     let own = task(
         &owner,
         json!({"op":"task","operation":"waiting","text":"the signed contract","who":"Alex","due":"2020-01-01"}),
     );
     assert!(own["Err"].is_null(), "{own}");
-    wait("the second overdue loop raised no card", || {
-        loop_cards("overdue").len() == 1
+    wait("the second overdue loop raised no receipt", || {
+        daily_receipts()
+            .iter()
+            .filter(|r| r["kind"] == "loop_overdue")
+            .count()
+            >= 2
     });
-    thread::sleep(Duration::from_millis(2500));
-    let late = loop_cards("overdue");
-    assert_eq!(
-        late.iter()
-            .map(|c| c["owner"]["row"]["id"].as_str())
-            .collect::<Vec<_>>(),
-        [Some("L3")]
-    );
     assert_eq!(counts()["overdue"], 2);
-    // The lead found the promise done: a close card (one per loop); the yes closes it. A yes on the overdue card closes too.
-    // A reason with hidden characters is refused.
+    // The lead found the promise done: closes immediately and records an undoable loop_close receipt.
+    // A reason with hidden characters is still refused.
     let hidden = task(
         &chief_t,
         json!({"op":"task","operation":"loop-close","id":"L2","text":"sent\u{E0069}"}),
@@ -592,25 +587,28 @@ fn outbox_card_stage_yes_no_and_expiry() {
             .is_some_and(|e| e.contains("hidden characters")),
         "{hidden}"
     );
-    for _ in 0..2 {
-        let asked = task(
-            &chief_t,
-            json!({"op":"task","operation":"loop-close","id":"L2","text":"sent on Monday"}),
-        );
-        assert!(asked["Err"].is_null(), "{asked}");
-    }
-    let close = loop_cards("close");
-    assert_eq!(close.len(), 1, "{close:?}");
-    assert_eq!(close[0]["owner"]["why"], "sent on Monday");
-    assert_eq!(open().len(), 3, "open until the yes");
-    assert!(answer(&owner, &close[0], json!({"type":"allow_once"}))["Err"].is_null());
-    assert!(heard(&owner, "loop_closed"));
-    assert!(answer(&owner, &late[0], json!({"type":"allow_once"}))["Err"].is_null());
+    let closed_resp = task(
+        &chief_t,
+        json!({"op":"task","operation":"loop-close","id":"L2","text":"sent on Monday"}),
+    );
+    assert!(closed_resp["Err"].is_null(), "{closed_resp}");
+    assert!(loop_cards().is_empty());
+    assert!(
+        daily_receipts()
+            .iter()
+            .any(|r| r["kind"] == "loop_close" && r["undoable"] == true)
+    );
+    assert!(
+        task(
+            &owner,
+            json!({"op":"task","operation":"loop-close","id":"L3"})
+        )["Err"]
+            .is_null()
+    );
     assert_eq!(
         open().iter().map(|r| r["id"].as_str()).collect::<Vec<_>>(),
         [Some("L1")]
     );
-    assert!(loop_cards("overdue").is_empty() && loop_cards("close").is_empty());
     // The user's own shell closes a row at once.
     assert!(
         task(

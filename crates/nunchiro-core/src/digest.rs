@@ -32,7 +32,7 @@ pub fn group_of(o: &OwnerAsk) -> Option<&'static str> {
         OwnerAsk::Stall { .. } => Some("stalls"),
         // Raised only after one automatic retry (schedule `run_entry`).
         OwnerAsk::Schedule { change, .. } if change == "failed" => Some("schedules"),
-        OwnerAsk::Tidy { .. } | OwnerAsk::Loop { .. } => Some("notes"),
+        OwnerAsk::Tidy { .. } | OwnerAsk::Loop { .. } | OwnerAsk::Roadmap { .. } => Some("notes"),
         OwnerAsk::Bot { .. } => Some("suggestions"),
         _ => None,
     }
@@ -50,11 +50,12 @@ pub fn modes(stored: Option<&serde_json::Value>) -> BTreeMap<String, String> {
 }
 
 /// Whether this owner item shows as a digest line (not a card) under these modes.
+/// Receipt kinds (`Loop`, `Roadmap`, `Tidy`, `Stall`, failed `Schedule`) always stay out of the Decisions card list.
 pub fn in_digest(d: &Decision, modes: &BTreeMap<String, String>) -> bool {
-    d.owner
-        .as_ref()
-        .and_then(group_of)
-        .is_some_and(|g| modes.get(g).map(String::as_str) != Some("card"))
+    d.owner.as_ref().is_some_and(|o| {
+        crate::queue::receipt::is_receipt_ask(o)
+            || group_of(o).is_some_and(|g| modes.get(g).map(String::as_str) != Some("card"))
+    })
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -115,9 +116,13 @@ pub struct Daily {
     pub cards: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brief: Option<Brief>,
+    /// Quiet Receipts recorded by core (`Loop`, `Roadmap`, `Tidy`, `Stall`, failed `Schedule`), with 24h Undo when reversible.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub receipts: Vec<crate::queue::receipt::ReceiptView>,
 }
 
 /// What the core read for the page, gathered under the registry lock (`Sessions::digest_inputs`).
+#[derive(Default)]
 pub(crate) struct Inputs {
     pub owner: Vec<Decision>,
     pub modes: BTreeMap<String, String>,
@@ -126,6 +131,7 @@ pub(crate) struct Inputs {
     pub brief: Option<Brief>,
     pub retired_budget: Option<(u64, usize)>,
     pub machine_notices: Vec<crate::machines::meta::CleanupNotice>,
+    pub receipts: Vec<crate::queue::receipt::ReceiptView>,
 }
 
 /// An owner item of a group in the Digest, as its line: what its card said, the detail the card showed, and what a
@@ -266,6 +272,24 @@ fn task_lines(t: &Task, since: u64, counts: &mut Counts, lines: &mut Vec<Line>) 
     }
 }
 
+fn filter_receipts(
+    receipts: Vec<crate::queue::receipt::ReceiptView>,
+    since: u64,
+    counts: &mut Counts,
+) -> Vec<crate::queue::receipt::ReceiptView> {
+    let mut out: Vec<_> = receipts
+        .into_iter()
+        .filter(|r| r.at >= since || r.undoable)
+        .collect();
+    for r in &out {
+        if r.wrong && r.at >= since {
+            counts.wrong += 1;
+        }
+    }
+    out.sort_by_key(|r| std::cmp::Reverse(r.at));
+    out
+}
+
 /// The page for what happened since `since` (unix ms). Pure, so it is tested with no core.
 pub(crate) fn build(tasks: &[Task], i: Inputs, since: u64) -> Daily {
     let mut lines = vec![];
@@ -345,6 +369,7 @@ pub(crate) fn build(tasks: &[Task], i: Inputs, since: u64) -> Daily {
             });
         }
     }
+    let receipts = filter_receipts(i.receipts, since, &mut counts);
     // An owner item of a group set to Card is a card, not a line (above). A line with no item stays in every mode:
     // under Card the window shows it in Decisions until it is read (`DecisionsWidget`).
     lines.sort_by_key(|l| l.at);
@@ -357,6 +382,7 @@ pub(crate) fn build(tasks: &[Task], i: Inputs, since: u64) -> Daily {
         lines,
         cards,
         brief: i.brief.filter(|b| b.at >= since),
+        receipts,
     }
 }
 
@@ -378,10 +404,7 @@ mod tests {
             owner,
             modes,
             shows: "first".into(),
-            runs: vec![],
-            brief: None,
-            retired_budget: None,
-            machine_notices: vec![],
+            ..Inputs::default()
         }
     }
     fn bot() -> Decision {

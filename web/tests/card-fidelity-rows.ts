@@ -115,7 +115,6 @@ export const INPUTS = {
 // card, which shows all of what the yes applies. The kinds listed here keep a yes outside a card, each with why one cut
 // line is enough; every other kind, and a new one, is answered on its card only.
 export const YES_OFF_CARD: Record<string, string> = {
-  tidy: "the core's own card: the yes asks a teammate to tidy its own memory file, and applies no text",
   codex_reset: 'the yes spends one reset ticket of the named account; nothing of the reason an agent wrote is applied',
   permission_answers: "the core's own sentence and a project folder it resolved; this kind has no card",
   lead_accounts: "the core's own fixed sentence, with no text from an agent; this kind has no card",

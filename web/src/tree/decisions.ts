@@ -53,10 +53,15 @@ export interface Line {
 
 // N25 (look 1117 v5): a lead's merges are each the user's own decision (one card each), so each has its own line.
 const keyOf = (d: Decision) => (d.owner?.type === 'merge' ? `item:${d.id}` : d.session_id || `item:${d.id}`);
-/** An owner item answered on its own card in Decisions (a lead's merge, role, goal or schedule, the Home lead's Outbox
- *  card, a stalled task, a memory past its brief's limit): the widget's icon gets a dot. Tickets 1002 ('outward'), 1004 ('stall')
- *  and 1005 ('tidy'); ticket 1003: an open loop's card ('loop'). */
-export const hasCard = (d: Decision) => ['merge', 'bot', 'face_offer', 'install', 'goal', 'schedule', 'outward', 'stall', 'tidy', 'night_tidy', 'loop', 'session_close', 'playbook', 'goal_end', 'trigger', 'budget', 'roadmap', 'design', 'seal_agent_browser', 'skill_diff', 'step', 'lease', 'handoff', 'machine_policy'].includes(d.owner?.type ?? '') || isReply(d); // playbook, goal_end: lead/ProposalCard.tsx; trigger: a lead's proposed trigger
+/** Interactive owner items shown as cards (excludes Receipt kinds: loop, roadmap, tidy, stall, and failed schedule,
+ *  which record as Receipts in Digest). */
+export const hasCard = (d: Decision) => {
+  const o = d.owner;
+  if (!o) return isReply(d);
+  if (o.type === 'loop' || o.type === 'roadmap' || o.type === 'tidy' || o.type === 'stall') return false;
+  if (o.type === 'schedule' && o.change === 'failed') return false;
+  return ['merge', 'bot', 'face_offer', 'install', 'goal', 'schedule', 'outward', 'night_tidy', 'session_close', 'playbook', 'goal_end', 'trigger', 'budget', 'design', 'seal_agent_browser', 'skill_diff', 'step', 'lease', 'handoff', 'machine_policy'].includes(o.type) || isReply(d);
+};
 /** An owner item the core projects as a reply (ask/ReplyAsk.tsx in Decisions), read from its AskView, never its kind. */
 const isReply = (d: Decision) => d.kind === 'owner' && ((v) => !!v && takesWords(v))(askOf(d.id));
 /** N25 (look 1117 v3, v4f): a board card whose task waits on a merge names that merge, as its card does; a merge with no

@@ -163,6 +163,14 @@ pub fn same(a: &Row, b: &Row) -> bool {
         && a.what.to_lowercase() == b.what.to_lowercase()
 }
 
+/// Deterministic content hash of a loop row's mutable state for compare-and-swap receipt Undo.
+pub fn row_hash(row: &Row) -> String {
+    let payload = serde_json::json!([
+        row.id, row.kind, row.who, row.what, row.due, row.source, row.at, row.closed
+    ]);
+    crate::team::face::sha256_hex(payload.to_string().as_bytes())
+}
+
 /// The open rows as a block for the Home lead's brief; empty when there is none.
 pub fn quote(open: &[Row], today: &str) -> String {
     if open.is_empty() {
@@ -288,7 +296,7 @@ impl Loops {
         Ok(rows)
     }
 
-    /// Marks an open row asked: its overdue card is in the owner queue.
+    /// Marks an open row asked: its overdue notice was recorded.
     pub fn mark_asked(&self, id: &str) -> Result<(), String> {
         self.change(|stored| {
             if let Some(row) = stored
@@ -301,33 +309,76 @@ impl Loops {
             Ok(())
         })
     }
+
+    /// Reverts a newly added open loop if it is still open and unchanged since `expected_hash`.
+    pub fn undo_add(&self, id: &str, expected_hash: &str) -> Result<(), String> {
+        self.change(|stored| {
+            let idx = stored
+                .loops
+                .iter()
+                .position(|r| r.id == id)
+                .ok_or_else(|| crate::queue::receipt::CHANGED_AFTER.to_string())?;
+            let row = &stored.loops[idx];
+            if row.closed.is_some() || row_hash(row) != expected_hash {
+                return Err(crate::queue::receipt::CHANGED_AFTER.into());
+            }
+            stored.loops.remove(idx);
+            Ok(())
+        })
+    }
+
+    /// Reopens a closed loop if it is still closed and unchanged since `expected_hash`.
+    pub fn undo_close(&self, id: &str, expected_hash: &str) -> Result<(), String> {
+        self.change(|stored| {
+            if stored.loops.iter().filter(|r| r.closed.is_none()).count() >= OPEN_MAX {
+                return Err(format!("{OPEN_MAX} open loops already: close some first"));
+            }
+            let row = stored
+                .loops
+                .iter_mut()
+                .find(|r| r.id == id)
+                .ok_or_else(|| crate::queue::receipt::CHANGED_AFTER.to_string())?;
+            if row.closed.is_none() || row_hash(row) != expected_hash {
+                return Err(crate::queue::receipt::CHANGED_AFTER.into());
+            }
+            row.closed = None;
+            Ok(())
+        })
+    }
 }
 
-/// One pass over the overdue rows that are not asked about yet: each gets its card in the owner queue, and is marked
-/// asked only once that card is written. A row whose card the queue refused (it holds 64 items; a write failed) stays
-/// not asked and is tried again on the next pass, after a restart too. A row never has two cards: the queue keeps one
-/// card per loop, so a pass that finds the card already there (the core stopped between the two writes) only marks.
+/// One pass over the overdue rows that are not noticed yet: each records a non-undoable Receipt in Digest and is
+/// marked asked once written. Overdue rows never enter the interactive Decisions card list.
 pub(crate) fn raise_overdue(home: &Path, queue: &mut crate::queue::Queue, today: &str) {
     let loops = Loops::open(home);
     let rows = match loops.overdue_unasked(today) {
         Ok(rows) => rows,
         Err(e) => return eprintln!("open loops: overdue rows not read: {e}"),
     };
+    let now = crate::queue::now_ms();
     for row in rows {
         let id = row.id.clone();
-        let ask = crate::queue::OwnerAsk::Loop {
-            change: "overdue".into(),
-            row,
-            from: String::new(),
-            why: None,
+        let receipt_id = match crate::store::new_id() {
+            Ok(id) => id,
+            Err(e) => return eprintln!("open loops: overdue receipt id failed: {e}"),
         };
+        let receipt = crate::queue::receipt::Receipt::new(
+            receipt_id,
+            now,
+            format!("Overdue open loop {id}: {}", words(&row)),
+            None,
+            None,
+            None,
+            crate::queue::receipt::Effect::LoopOverdue {
+                loop_id: id.clone(),
+            },
+        );
         let done = queue
-            .ask_owner(&id, ask)
+            .record_receipt(receipt)
             .and_then(|_| loops.mark_asked(&id));
         if let Err(e) = done {
-            // The queue's own refusal (full, a failed write): the rows after this one would get the same, so one line.
             return eprintln!(
-                "open loops: overdue card of {id} and later rows wait for the next pass: {e}"
+                "open loops: overdue receipt of {id} and later rows wait for the next pass: {e}"
             );
         }
     }
@@ -483,11 +534,11 @@ mod tests {
         std::fs::remove_dir_all(home).unwrap();
     }
 
-    /// Codex look on 24d8796bc (MUST): a row was marked asked before its card was written, so a card the full owner
-    /// queue refused was never tried again. A row is asked only once its card is in the queue, and never has two.
+    /// Overdue open loops record one Receipt per overdue row in Digest (zero owner cards) and deduplicate across restarts.
     #[test]
     fn an_overdue_row_whose_card_failed_is_tried_again() {
-        use crate::queue::{OWNER_ITEMS, OwnerAsk, Queue};
+        use crate::queue::Queue;
+        use crate::queue::receipt::Effect;
         let home = home("full-queue");
         let loops = Loops::open(&home);
         let today = "2026-11-21";
@@ -495,62 +546,39 @@ mod tests {
             let row = draft("waiting", "Mina", what, Some("2026-11-20"), "s").unwrap();
             loops.add(row, 1).unwrap();
         }
-        // The owner queue has room for one more card.
         let mut queue = Queue::open(&home).unwrap();
-        let filler = |n: usize| OwnerAsk::Setup {
-            path: format!("/w{n}").into(),
-            hash: "h".into(),
-        };
-        for n in 0..OWNER_ITEMS - 1 {
-            queue.ask_owner("s", filler(n)).unwrap();
-        }
-        let cards = |queue: &Queue| -> Vec<String> {
+        let overdue_receipts = |queue: &Queue| -> Vec<String> {
             queue
-                .owner_items()
+                .receipts()
                 .iter()
-                .filter_map(|i| match &i.owner {
-                    Some(OwnerAsk::Loop { change, row, .. }) if change == "overdue" => {
-                        Some(row.id.clone())
-                    }
+                .filter_map(|r| match &r.effect {
+                    Effect::LoopOverdue { loop_id } => Some(loop_id.clone()),
                     _ => None,
                 })
                 .collect()
         };
         let asked = || -> Vec<bool> { loops.list().unwrap().iter().map(|r| r.asked).collect() };
         raise_overdue(&home, &mut queue, today);
-        assert_eq!(cards(&queue), ["L1"], "the queue is full after one card");
-        assert_eq!(asked(), [true, false], "the row with no card is not asked");
-        // Still full: nothing changes, and the row with a card gets no second one.
-        raise_overdue(&home, &mut queue, today);
-        assert_eq!(
-            (cards(&queue), asked()),
-            (vec!["L1".to_string()], vec![true, false])
+        assert!(
+            queue.owner_items().is_empty(),
+            "overdue loops never enter Decisions cards"
         );
-        // Room again (also after a restart: the queue and the rows are read from disk): the row gets its one card.
-        queue.answer_owner(|i| i.owner == Some(filler(0))).unwrap();
+        assert_eq!(overdue_receipts(&queue), ["L1", "L2"]);
+        assert_eq!(asked(), [true, true]);
+        // Running again (including after a restart) records no duplicate receipt.
         let mut queue = Queue::open(&home).unwrap();
         raise_overdue(&home, &mut queue, today);
-        assert_eq!(cards(&queue), ["L1", "L2"]);
+        assert_eq!(overdue_receipts(&queue), ["L1", "L2"]);
         assert_eq!(asked(), [true, true]);
-        raise_overdue(&home, &mut queue, today);
-        assert_eq!(cards(&queue), ["L1", "L2"], "one card per row");
-        // A stop between the card's write and the row's: the card is there, the row not asked. Still one card.
-        queue.answer_owner(|i| i.owner == Some(filler(1))).unwrap();
         let third = loops
             .add(
                 draft("promise", "Alex", "the slides", Some("2026-11-20"), "s").unwrap(),
                 1,
             )
             .unwrap();
-        let ask = OwnerAsk::Loop {
-            change: "overdue".into(),
-            row: third.clone(),
-            from: String::new(),
-            why: None,
-        };
-        queue.ask_owner(&third.id, ask).unwrap();
+        assert_eq!(third.id, "L3");
         raise_overdue(&home, &mut queue, today);
-        assert_eq!(cards(&queue), ["L1", "L2", "L3"]);
+        assert_eq!(overdue_receipts(&queue), ["L1", "L2", "L3"]);
         assert_eq!(asked(), [true, true, true]);
         std::fs::remove_dir_all(home).unwrap();
     }

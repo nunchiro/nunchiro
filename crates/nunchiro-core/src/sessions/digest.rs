@@ -34,6 +34,7 @@ impl Sessions {
             machine_notices: crate::machines::meta::load(&self.home)
                 .map(|m| m.notices)
                 .unwrap_or_default(),
+            receipts: self.queue.receipt_views(queue::now_ms()),
         }
     }
     /// The Home lead's last message to the user in the Home room (what its morning brief ends with).
@@ -100,4 +101,25 @@ impl Sessions {
         self.settings.features.insert(key.into(), value);
         Ok(())
     }
+}
+
+pub(super) fn handle_switch_model(
+    sessions: &mut Sessions,
+    id: &str,
+    model: Option<String>,
+    effort: Option<String>,
+    ultracode: Option<bool>,
+    fast: Option<bool>,
+) -> Response {
+    if let Some(on) = ultracode {
+        return sessions.ultracode_toggle(id, on);
+    }
+    if let Some(on) = fast {
+        return sessions.fast_restart(id, on);
+    }
+    let result = sessions.switch_model(id, model.clone(), effort.clone());
+    if let Err(error) = &result {
+        switch_log(id, None, &model, &effort, &format!("refused: {error}"));
+    }
+    result
 }

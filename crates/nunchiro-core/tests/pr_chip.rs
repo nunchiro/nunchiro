@@ -300,17 +300,19 @@ fn tier1_spawns_nothing() {
 }
 
 #[test]
-fn pr_chip_is_window_only() {
+fn pr_chip_is_owner_only() {
     let core = Core::new();
     let s = core.start(AgentKind::Claude, vec![]);
     core.transcript(&s, "{\"type\":\"user\",\"message\":{\"content\":\"hi\"}}\n");
     let reply = core.window(json!({"op":"pr_chip","id":s.id}));
     assert_eq!(reply["Ok"]["chip"], Value::Null, "{reply}");
     assert!(core.window(json!({"op":"pr_chip","id":"missing"}))["Err"].is_string());
-    // The owner socket answers only through the window dispatch.
+    // The owner socket answers PrChip directly and allows owner-only remote relay.
     let owner = call(&core.home, Request::PrChip { id: s.id.clone() });
-    assert!(owner.is_err(), "{owner:?}");
-    // Not forwardable to another machine.
+    assert!(
+        matches!(owner, Ok(Reply::PrChip { chip: None })),
+        "{owner:?}"
+    );
     let forwarded = call(
         &core.home,
         Request::Remote {
@@ -318,7 +320,8 @@ fn pr_chip_is_window_only() {
             request: Box::new(Request::PrChip { id: s.id }),
         },
     );
-    assert!(forwarded.unwrap_err().contains("local owner-only"));
+    let err = forwarded.unwrap_err();
+    assert!(!err.contains("local owner-only"), "{err}");
 }
 
 #[test]

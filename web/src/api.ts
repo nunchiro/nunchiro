@@ -197,6 +197,7 @@ import type { Answer } from './queue/answer'; // V2-8e
 import type { Layout } from './layout/model';
 import type { AskView, BoardDecision, Decision, Session, TreeEdit, TreeState } from './types';
 import { setAsks } from './ask/asks';
+import { on } from './files/api';
 import type { ListedWorktree } from './tree';
 import { makeT, type Language } from './i18n';
 
@@ -952,6 +953,10 @@ export class CoreClient {
     };
   }
 
+  /** The owner's words as one prompt; the core keeps them while the agent waits at a start question. */
+  agentPrompt(id: string, text: string, machine?: string) {
+    return this.request(on(machine, { op: 'agent_prompt', id, text }));
+  }
   /** `unheard`: a fork send (a handoff preview before the user's words), which the project notes do not count as the user's. */
   sendText(id: string, text: string, seen: string[] = [], composer = false, unheard = false) {
     return this.request({ op: 'send_text', id, text, ...(composer ? { composer, seen } : {}), ...(unheard ? { unheard } : {}) });

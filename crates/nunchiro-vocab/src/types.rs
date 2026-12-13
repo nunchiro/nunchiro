@@ -124,3 +124,39 @@ pub enum RemoveStep {
     // Ticket 322: "Your own" only: the agent login in a visible tab.
     Login,
 }
+
+/// Closed seat classification for local-only enforcement (§5.11.3, §5.11.6).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SeatClass {
+    #[default]
+    Worker,
+    OwnerSession,
+    HomeBot,
+    PrivateBot,
+    ChiefOfStaff,
+    Lead,
+    Hands,
+    Pay,
+    ProfileBound,
+}
+
+impl SeatClass {
+    pub fn parse_cli(raw: &str) -> Result<Self, String> {
+        match raw.trim() {
+            "worker" => Ok(Self::Worker),
+            "owner_session" | "owner-session" => Ok(Self::OwnerSession),
+            "home_bot" | "home-bot" => Ok(Self::HomeBot),
+            "private_bot" | "private-bot" => Ok(Self::PrivateBot),
+            "chief_of_staff" | "chief-of-staff" => Ok(Self::ChiefOfStaff),
+            "lead" => Ok(Self::Lead),
+            "hands" => Ok(Self::Hands),
+            "pay" => Ok(Self::Pay),
+            "profile_bound" | "profile-bound" => Ok(Self::ProfileBound),
+            other => Err(format!(
+                "invalid seat class {other:?}; use worker, owner_session, home_bot, private_bot, chief_of_staff, lead, hands, pay, or profile_bound"
+            )),
+        }
+    }
+}

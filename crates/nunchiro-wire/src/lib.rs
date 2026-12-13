@@ -5,12 +5,14 @@
 #![forbid(unsafe_code)]
 
 pub mod envelope;
+pub mod hands;
 pub mod refusal;
 pub mod session;
 pub mod settings;
 pub mod worktree;
 
 pub use envelope::{UnknownVariant, WireEnvelope, WireResponse};
+pub use hands::{HANDS_ALL_OPS, HANDS_PROTOCOL_VERSION, HandsRefusalCode, HandsReply, HandsReq};
 pub use nunchiro_vocab::{
     self, AgentKind, BlockedReason, CanonicalMode, HolderStatus, Lifetime, PermissionChoice,
     RemoveStep, SessionState, SkipPermissions,

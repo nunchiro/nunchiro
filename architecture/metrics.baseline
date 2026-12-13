@@ -1,8 +1,9 @@
-# Structural architecture metrics (R3, R4, R5, R7, R8, R11). Numbers may only fall.
+# Structural architecture metrics (R2, R3, R4, R5, R7, R8, R11). Numbers may only fall.
 r11_sessions_tests_external_files 5
 r11_sessions_tests_external_modules 3
 r11_sessions_tests_fns 455
 r11_sessions_tests_helpers 118
+r2_legacy_request_variants 242
 r3_transport_request_refs 523
 r4_mutex_sessions_refs 263
 r5_tauri_json_op 37

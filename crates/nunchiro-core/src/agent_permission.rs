@@ -354,12 +354,8 @@ pub(crate) fn check_feature_value(value: &Value, allow_full_access: bool) -> Res
     Ok(())
 }
 
-/// What Claude's own settings turn off (T3 Code's `claudeBypassAvailability`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ClaudeLimits {
-    pub bypass_disabled: bool,
-    pub auto_disabled: bool,
-}
+/// What Claude's own settings turn off (pure value defined in `nunchiro-safety::caps`).
+pub(crate) use nunchiro_safety::caps::ClaudeLimits;
 
 /// Any layer that says `disable` counts: managed, cached remote, the user's (or the account's) and the folder's. `config`
 /// is the account folder; none means Claude's own default, as for the process itself. A file that cannot be read says

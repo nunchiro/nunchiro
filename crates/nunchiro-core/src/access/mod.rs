@@ -8,7 +8,17 @@
 mod table;
 mod types;
 
+#[allow(unused_imports)]
+pub(crate) use nunchiro_safety::authorize::{
+    AuthRefusal, Authorized, BrowserRole, CallerClass, TokenScope, authorize, check_access,
+};
 pub(crate) use table::access_row;
+
+impl nunchiro_vocab::ClassifiedRequest for crate::api::Request {
+    fn access(&self) -> AccessRow {
+        access_row(self)
+    }
+}
 #[cfg(test)]
 pub(crate) use table::variant_name;
 #[allow(unused_imports)]

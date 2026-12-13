@@ -9,11 +9,11 @@ pub mod host;
 pub mod types;
 
 pub use access::{
-    AccessRow, AgentAccess, BrowserAccess, HUMAN_ONLY, HomeLockedAccess, LockKind, NestedCheck,
-    OwnerAccess, PeerAccess, ResponseFilter, RouteKind, TokenAccess,
+    AccessRow, AgentAccess, BrowserAccess, ClassifiedRequest, HUMAN_ONLY, HomeLockedAccess,
+    LockKind, NestedCheck, OwnerAccess, PeerAccess, ResponseFilter, RouteKind, TokenAccess,
 };
 pub use host::{HOST_MAX, normalize_host};
 pub use types::{
     AgentKind, BlockedReason, CanonicalMode, HolderStatus, Lifetime, PermissionChoice, RemoveStep,
-    SessionState, SkipPermissions,
+    SeatClass, SessionState, SkipPermissions,
 };

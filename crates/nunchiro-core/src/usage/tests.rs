@@ -863,3 +863,106 @@ fn detail_series_and_folder_splits_track_unpriced_tokens() {
     assert_eq!(bp.claude.unpriced, 6000);
     let _ = fs::remove_dir_all(&h);
 }
+
+#[test]
+fn agy_limits_parses_official_json_groups_and_disabled_buckets() {
+    let raw = br#"{
+      "status": "SUCCESS",
+      "command": {
+        "name": "usage",
+        "data": {
+          "groups": [
+            {
+              "name": "Gemini Models",
+              "buckets": [
+                {"id": "gemini-weekly", "window": "weekly", "remaining_fraction": 0.90, "reset_time": "2026-12-19T21:46:57Z"},
+                {"id": "gemini-5h", "window": "5h", "remaining_fraction": 0.91, "reset_time": "2026-12-13T11:12:37Z"}
+              ]
+            },
+            {
+              "name": "Claude and GPT models",
+              "buckets": [
+                {"id": "3p-weekly", "window": "weekly", "remaining_fraction": 0, "reset_time": "2026-12-19T14:24:54Z"},
+                {"id": "3p-5h", "window": "5h", "disabled": true, "remaining_fraction": 1}
+              ]
+            }
+          ]
+        }
+      }
+    }"#;
+    let parsed = agy_limits::parse_output(raw, NOW).expect("parses official agy JSON");
+    assert_eq!(parsed.updated_at, NOW);
+    assert_eq!(parsed.groups.len(), 2);
+    assert_eq!(parsed.groups[0].name, "Gemini Models");
+    assert_eq!(parsed.groups[0].buckets.len(), 2);
+    assert_eq!(parsed.groups[0].buckets[0].id, "gemini-weekly");
+    assert_eq!(parsed.groups[0].buckets[0].window, "weekly");
+    assert_eq!(parsed.groups[0].buckets[0].left_pct, 90);
+    assert_eq!(
+        parsed.groups[0].buckets[0].resets_at,
+        epoch("2026-12-19T21:46:57Z")
+    );
+    assert!(!parsed.groups[0].buckets[0].disabled);
+    assert_eq!(parsed.groups[0].buckets[1].id, "gemini-5h");
+    assert_eq!(parsed.groups[0].buckets[1].window, "5h");
+    assert_eq!(parsed.groups[0].buckets[1].left_pct, 91);
+    assert_eq!(parsed.groups[1].name, "Claude and GPT models");
+    assert_eq!(parsed.groups[1].buckets[0].id, "3p-weekly");
+    assert_eq!(parsed.groups[1].buckets[0].left_pct, 0);
+    assert!(!parsed.groups[1].buckets[0].disabled);
+    assert_eq!(parsed.groups[1].buckets[1].id, "3p-5h");
+    assert_eq!(parsed.groups[1].buckets[1].window, "5h");
+    assert_eq!(parsed.groups[1].buckets[1].left_pct, 100);
+    assert_eq!(parsed.groups[1].buckets[1].resets_at, None);
+    assert!(parsed.groups[1].buckets[1].disabled);
+}
+
+#[test]
+fn agy_limits_graceful_fallback_when_cli_missing_or_fails() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = home("agy-fallback");
+    // 1. Missing binary -> None cleanly.
+    assert_eq!(agy_limits::read_with_bin(None, &h, NOW, false), None);
+
+    // 2. Failing binary (non-zero exit) -> None cleanly.
+    let bad = h.join("fake-agy-fail");
+    fs::write(&bad, "#!/bin/sh\necho 'secret_token=abc' >&2\nexit 1\n").unwrap();
+    fs::set_permissions(&bad, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(agy_limits::read_with_bin(Some(&bad), &h, NOW, true), None);
+
+    // 3. Valid binary -> parses, caches to 0600 disk file, and honors TTL vs refresh!
+    let counter = h.join("calls.txt");
+    let good = h.join("fake-agy-ok");
+    fs::write(
+        &good,
+        format!(
+            "#!/bin/sh\n\
+             [ \"$1\" = \"--print\" ] && [ \"$2\" = \"/usage\" ] && [ \"$3\" = \"--output-format\" ] && [ \"$4\" = \"json\" ] || exit 2\n\
+             echo x >> \"{}\"\n\
+             cat <<'EOF'\n\
+             {{\"status\":\"SUCCESS\",\"command\":{{\"name\":\"usage\",\"data\":{{\"groups\":[{{\"name\":\"Gemini Models\",\"buckets\":[{{\"id\":\"gemini-5h\",\"window\":\"5h\",\"remaining_fraction\":0.85,\"reset_time\":\"2026-12-13T11:12:37Z\"}}]}}]}}}}}}\n\
+             EOF\n",
+            counter.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&good, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let first = agy_limits::read_with_bin(Some(&good), &h, NOW, true).expect("reads fake agy");
+    assert_eq!(first.groups[0].buckets[0].left_pct, 85);
+    let cache_meta = fs::symlink_metadata(h.join("antigravity-limits.json")).unwrap();
+    assert_eq!(cache_meta.permissions().mode() & 0o777, 0o600);
+    assert_eq!(fs::read_to_string(&counter).unwrap().lines().count(), 1);
+
+    // Within 120s TTL without refresh: served from cache without re-running binary.
+    let cached = agy_limits::read_with_bin(Some(&good), &h, NOW + 30, false).expect("cached");
+    assert_eq!(cached.groups[0].buckets[0].left_pct, 85);
+    assert_eq!(fs::read_to_string(&counter).unwrap().lines().count(), 1);
+
+    // Explicit refresh bypasses TTL and re-runs binary.
+    let refreshed = agy_limits::read_with_bin(Some(&good), &h, NOW + 35, true).expect("refreshed");
+    assert_eq!(refreshed.updated_at, NOW + 35);
+    assert_eq!(fs::read_to_string(&counter).unwrap().lines().count(), 2);
+
+    let _ = fs::remove_dir_all(&h);
+}

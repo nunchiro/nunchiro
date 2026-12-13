@@ -75,6 +75,9 @@ declare module '../index' {
     'usage.v5.openClaudeUsage': true;
     'usage.v5.codexResetPrefs': true;
     'usage.v5.agyTitle': true;
+    'usage.v5.agyCliChip': true;
+    'usage.v5.agyBucketDisabled': true;
+    'usage.v5.meterNoReset': true;
     'usage.v5.agyUnavailable': true;
     'usage.v5.agyHonest': true;
     'usage.v5.agySpotlight': true;
@@ -156,6 +159,9 @@ export const en = {
   'usage.v5.openClaudeUsage': 'Open Claude usage ↗',
   'usage.v5.codexResetPrefs': 'Codex reset preferences',
   'usage.v5.agyTitle': 'Antigravity · Local',
+  'usage.v5.agyCliChip': 'Live Antigravity limits',
+  'usage.v5.agyBucketDisabled': 'Disabled',
+  'usage.v5.meterNoReset': '{used}% used · {left}% left',
   'usage.v5.agyUnavailable': 'Quota % unavailable locally',
   'usage.v5.agyHonest': 'Antigravity does not report 5-hour or weekly limits locally. Per-session live Context % shows in chat and Inspector.',
   'usage.v5.agySpotlight': 'Spotlight Antigravity →',
@@ -236,6 +242,9 @@ export const ko = {
   'usage.v5.openClaudeUsage': 'Claude 사용량 열기 ↗',
   'usage.v5.codexResetPrefs': 'Codex 리셋권 설정',
   'usage.v5.agyTitle': 'Antigravity · 로컬',
+  'usage.v5.agyCliChip': '실시간 Antigravity 한도',
+  'usage.v5.agyBucketDisabled': '비활성화됨',
+  'usage.v5.meterNoReset': '{used}% 사용 · {left}% 남음',
   'usage.v5.agyUnavailable': '로컬 한도 % 미제공',
   'usage.v5.agyHonest': 'Antigravity는 로컬에서 5시간 또는 주간 한도를 보고하지 않습니다. 세션별 실시간 컨텍스트 %는 채팅과 인스펙터에 표시됩니다.',
   'usage.v5.agySpotlight': 'Antigravity 강조 →',
@@ -316,6 +325,9 @@ export const ja = {
   'usage.v5.openClaudeUsage': 'Claude の使用量を開く ↗',
   'usage.v5.codexResetPrefs': 'Codex リセット券の設定',
   'usage.v5.agyTitle': 'Antigravity · ローカル',
+  'usage.v5.agyCliChip': 'ライブ Antigravity 上限',
+  'usage.v5.agyBucketDisabled': '無効',
+  'usage.v5.meterNoReset': '{used}% 使用 · 残り {left}%',
   'usage.v5.agyUnavailable': 'ローカル上限 % 未提供',
   'usage.v5.agyHonest': 'Antigravity はローカルで 5 時間枠・週間枠の上限を通知しません。セッションごとのコンテキスト % はチャットとインスペクターに表示されます。',
   'usage.v5.agySpotlight': 'Antigravity を強調 →',
@@ -396,6 +408,9 @@ const zhHans = {
   'usage.v5.openClaudeUsage': '打开 Claude 用量 ↗',
   'usage.v5.codexResetPrefs': 'Codex 重置券偏好设置',
   'usage.v5.agyTitle': 'Antigravity · 本地',
+  'usage.v5.agyCliChip': '实时 Antigravity 限额',
+  'usage.v5.agyBucketDisabled': '已停用',
+  'usage.v5.meterNoReset': '已用 {used}% · 剩余 {left}%',
   'usage.v5.agyUnavailable': '本地无配额 %',
   'usage.v5.agyHonest': 'Antigravity 暂未在本地提供 5 小时或每周限额。各会话的实时上下文 % 显示在聊天与检查器中。',
   'usage.v5.agySpotlight': '高亮 Antigravity →',
@@ -476,6 +491,9 @@ const zhHant = {
   'usage.v5.openClaudeUsage': '開啟 Claude 用量 ↗',
   'usage.v5.codexResetPrefs': 'Codex 重置券偏好設定',
   'usage.v5.agyTitle': 'Antigravity · 本機',
+  'usage.v5.agyCliChip': '即時 Antigravity 限額',
+  'usage.v5.agyBucketDisabled': '已停用',
+  'usage.v5.meterNoReset': '已用 {used}% · 剩餘 {left}%',
   'usage.v5.agyUnavailable': '本機無配額 %',
   'usage.v5.agyHonest': 'Antigravity 暫未於本機提供 5 小時或每週限額。各工作階段的即時上下文 % 顯示於聊天與檢查器。',
   'usage.v5.agySpotlight': '醒目顯示 Antigravity →',
@@ -556,6 +574,9 @@ export const es = {
   'usage.v5.openClaudeUsage': 'Abrir uso de Claude ↗',
   'usage.v5.codexResetPrefs': 'Preferencias de reinicio de Codex',
   'usage.v5.agyTitle': 'Antigravity · Local',
+  'usage.v5.agyCliChip': 'Límites de Antigravity en vivo',
+  'usage.v5.agyBucketDisabled': 'Desactivado',
+  'usage.v5.meterNoReset': '{used}% usado · {left}% restante',
   'usage.v5.agyUnavailable': 'Cuota % no disponible localmente',
   'usage.v5.agyHonest': 'Antigravity no informa localmente límites de 5 horas ni semanales. El % de contexto en vivo por sesión aparece en el chat y el Inspector.',
   'usage.v5.agySpotlight': 'Resaltar Antigravity →',
@@ -636,6 +657,9 @@ export const fr = {
   'usage.v5.openClaudeUsage': 'Ouvrir l’usage Claude ↗',
   'usage.v5.codexResetPrefs': 'Préférences de réinitialisation Codex',
   'usage.v5.agyTitle': 'Antigravity · Local',
+  'usage.v5.agyCliChip': 'Limites Antigravity en direct',
+  'usage.v5.agyBucketDisabled': 'Désactivé',
+  'usage.v5.meterNoReset': '{used}% utilisé · {left}% restant',
   'usage.v5.agyUnavailable': 'Quota % indisponible localement',
   'usage.v5.agyHonest': 'Antigravity ne signale pas localement de limites de 5 heures ou hebdomadaires. Le % de contexte en direct par session s’affiche dans le chat et l’Inspecteur.',
   'usage.v5.agySpotlight': 'Mettre en avant Antigravity →',
@@ -716,6 +740,9 @@ export const pt = {
   'usage.v5.openClaudeUsage': 'Abrir uso do Claude ↗',
   'usage.v5.codexResetPrefs': 'Preferências de redefinição do Codex',
   'usage.v5.agyTitle': 'Antigravity · Local',
+  'usage.v5.agyCliChip': 'Limites do Antigravity ao vivo',
+  'usage.v5.agyBucketDisabled': 'Desativado',
+  'usage.v5.meterNoReset': '{used}% usado · {left}% restante',
   'usage.v5.agyUnavailable': 'Cota % indisponível localmente',
   'usage.v5.agyHonest': 'O Antigravity não informa localmente limites de 5 horas ou semanais. O % de contexto ao vivo por sessão aparece no chat e no Inspetor.',
   'usage.v5.agySpotlight': 'Destacar Antigravity →',

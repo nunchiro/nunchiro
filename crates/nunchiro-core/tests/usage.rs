@@ -423,7 +423,10 @@ fn machine_forwarding_refuses_account_usage() {
         &core.home,
         Request::Remote {
             machine: "elsewhere".into(),
-            request: Box::new(Request::AccountUsage { limits: false }),
+            request: Box::new(Request::AccountUsage {
+                limits: false,
+                refresh: false,
+            }),
         },
     )
     .unwrap_err();

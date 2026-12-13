@@ -87,9 +87,12 @@ def request(method, params, then):
     send({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
 
 
-def end_turn(reason="end_turn"):
+def end_turn(reason="end_turn", extra=None):
     if prompt["id"] is not None:
-        send({"jsonrpc": "2.0", "id": prompt["id"], "result": {"stopReason": reason}})
+        result = {"stopReason": reason}
+        if extra:
+            result.update(extra)
+        send({"jsonrpc": "2.0", "id": prompt["id"], "result": result})
         prompt["id"] = None
 
 
@@ -231,6 +234,18 @@ def on_prompt(message):
         update(session, {"sessionUpdate": "usage_update", "used": int(used), "size": int(size),
                          "cost": {"amount": float(amt), "currency": "USD"}})
         end_turn()
+    elif text.startswith("prompt-usage:"):
+        _, model, inp, out, cr, th = text.split(":")
+        end_turn(extra={"model": model, "usage": {
+            "inputTokens": int(inp), "outputTokens": int(out),
+            "cachedReadTokens": int(cr), "thoughtTokens": int(th)
+        }})
+    elif text.startswith("prompt-cum-usage:"):
+        _, model, inp, out, cr, th = text.split(":")
+        end_turn(extra={"model": model, "totalTokenUsage": {
+            "inputTokens": int(inp), "outputTokens": int(out),
+            "cachedReadTokens": int(cr), "thoughtTokens": int(th)
+        }})
     elif text == "say-control":
         update(session, {"sessionUpdate": "agent_message_chunk", "content": {
             "type": "text", "text": "red\x1b[31mX\x1b]52;c;aGk=\x07 \x9b2J\rfake\x7f\tend"}})

@@ -1800,3 +1800,116 @@ fn context_drop_on_compaction_adds_no_tokens() {
         "ACP usage_update cost must never sum into 90d ledger: {after}"
     );
 }
+
+#[test]
+fn acp_prompt_usage_appends_to_ledger_and_aggregates_in_usage_detail() {
+    const AGY_FAKE: &str = "[[agent]]\nname = \"antigravity\"\n{fake}, \"load\"]\n";
+    let core = Core::new("acpledg", AGY_FAKE);
+    core.approve("antigravity");
+    let start = core.start("antigravity", None);
+    let id = start["Ok"]["session"]["id"].as_str().unwrap().to_string();
+    wait_until("antigravity session ready", STALL, || {
+        let s = core.session(&id);
+        (s["model"].is_string().then_some(()), s.to_string())
+    });
+
+    // 1. Direct per-turn usage on session/prompt result.
+    core.prompt(&id, "prompt-usage:gemini-2.5-pro:10000:2000:4000:500");
+    wait_completion(&core, &id, 1);
+
+    // 2. Monotonic cumulative totals on session/prompt result: first establishes baseline & adds delta,
+    //    second adds only the delta, third drops (compaction/reset) and adds 0!
+    core.prompt(&id, "prompt-cum-usage:gemini-2.5-pro:1000:500:0:0");
+    wait_completion(&core, &id, 2);
+    core.prompt(&id, "prompt-cum-usage:gemini-2.5-pro:3000:1500:1000:0");
+    wait_completion(&core, &id, 3);
+    core.prompt(&id, "prompt-cum-usage:gemini-2.5-pro:500:100:0:0");
+    wait_completion(&core, &id, 4);
+
+    // Verify ledger file exists with 0600 permissions under <home>/usage/acp.jsonl.
+    let ledger = core.home.join("usage/acp.jsonl");
+    let meta = fs::symlink_metadata(&ledger).expect("usage/acp.jsonl written");
+    assert!(meta.file_type().is_file());
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+
+    // Expected totals:
+    // Turn 1: in=10000, out=2000, cache_read=4000, thinking=500 -> 16500 tokens
+    // Turn 2 (cum): in=1000, out=500 -> 1500 tokens
+    // Turn 3 (cum delta): in=2000, out=1000, cache_read=1000 -> 4000 tokens
+    // Turn 4 (cum drop): 0 tokens
+    // Total = 22000 tokens; parts = [13000, 4000, 0, 5000]
+    for days in [1u32, 7, 30, 90] {
+        let got = ws_ok(&core, json!({"op": "usage_detail", "days": days}));
+        let detail = &got["detail"];
+        assert_eq!(
+            detail["total"]["tokens"].as_u64(),
+            Some(22_000),
+            "days={days}: {got}"
+        );
+        assert!(
+            detail["total"]["cost_micro"].as_u64().unwrap_or(0) > 0,
+            "days={days}: {got}"
+        );
+        let agy_sum: u64 = detail["series"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b["antigravity"]["tokens"].as_u64().unwrap_or(0))
+            .sum();
+        assert_eq!(
+            agy_sum, 22_000,
+            "series antigravity split days={days}: {got}"
+        );
+        let agy_agent = detail["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["key"] == "antigravity")
+            .expect("antigravity in agents");
+        assert_eq!(agy_agent["tokens"].as_u64(), Some(22_000));
+        assert_eq!(agy_agent["sessions"].as_u64(), Some(1));
+        assert!(
+            detail["models"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m["key"] == "gemini-2.5-pro" && m["tokens"].as_u64() == Some(22_000)),
+            "gemini-2.5-pro in models: {got}"
+        );
+        let folder = detail["folders"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["by_provider"]["antigravity"]["tokens"].as_u64() == Some(22_000));
+        assert!(
+            folder.is_some(),
+            "antigravity in folders by_provider: {got}"
+        );
+    }
+
+    // Scope "Nunchiro only" using this session's agent_session_id matches the same 22000 tokens!
+    let agent_sid = core.session(&id)["agent_session_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let scoped = ws_ok(
+        &core,
+        json!({"op": "usage_detail", "days": 30, "sessions": [agent_sid]}),
+    );
+    assert_eq!(
+        scoped["detail"]["total"]["tokens"].as_u64(),
+        Some(22_000),
+        "{scoped}"
+    );
+    // Unrelated session filter excludes it.
+    let empty = ws_ok(
+        &core,
+        json!({"op": "usage_detail", "days": 30, "sessions": ["other-session"]}),
+    );
+    assert_eq!(
+        empty["detail"]["total"]["tokens"].as_u64(),
+        Some(0),
+        "{empty}"
+    );
+}

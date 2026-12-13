@@ -3,7 +3,7 @@
 // collapsible Codex reset preferences, and honest Antigravity local card (ADR 0001: zero billing API calls).
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Key } from '../i18n';
-import { accountName, type Account, type CoreClient } from '../api';
+import { accountName, type Account, type AgyLimits, type CoreClient } from '../api';
 import { usageAsk } from '../settings/accounts/AccountsPage';
 import { PageSummary } from '../settings/shell/PageActions';
 import type { Session } from '../types';
@@ -40,7 +40,7 @@ type T = (key: Key, args?: Record<string, string | number>) => string;
 const REFRESH_MS = 60_000;
 
 const LAST_KEY = 'nunchiro.usage.last.v1';
-type Kept = { rows?: AccountUsage[]; details?: [string, { detail: Detail; updated: number }][] };
+type Kept = { rows?: AccountUsage[]; agyLimits?: AgyLimits | null; details?: [string, { detail: Detail; updated: number }][] };
 let kept: Kept | null = null;
 const lastKept = (): Kept => {
   if (kept) return kept;
@@ -96,7 +96,8 @@ function LinkNote({ t, link, onAllow }: { t: T; link: NonNullable<AccountUsage['
 export async function warmUsage(core: CoreClient) {
   if (lastKept().rows) return;
   try {
-    keep({ rows: (await core.accountUsage()).rows as AccountUsage[] });
+    const replyUsage = await core.accountUsage();
+    keep({ rows: replyUsage.rows as AccountUsage[], agyLimits: replyUsage.agy_limits ?? null });
     const q = JSON.stringify({ days: 30 });
     const reply = (await core.request({ op: 'usage_detail', days: 30 })) as { detail: Detail };
     keep({ details: [[q, { detail: reply.detail, updated: Date.now() }]] });
@@ -130,6 +131,7 @@ export function UsagePage({
   focus?: { key: string; n: number; at?: string } | null;
 }) {
   const [rows, setRows] = useState<AccountUsage[] | null>(() => lastKept().rows ?? null);
+  const [agyLimits, setAgyLimits] = useState<AgyLimits | null>(() => lastKept().agyLimits ?? null);
   const [read, setRead] = useState(false);
   const [labels, setLabels] = useState<Account[]>([]);
   const [error, setError] = useState(false);
@@ -179,13 +181,16 @@ export function UsagePage({
     return () => document.removeEventListener('keydown', onKey);
   }, [spot]);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (forceRefresh = false) => {
     if (busy.current) return;
     busy.current = true;
     try {
-      const fresh = (await core.accountUsage()).rows as AccountUsage[];
+      const reply = await core.accountUsage(false, forceRefresh);
+      const fresh = reply.rows as AccountUsage[];
+      const freshAgy = reply.agy_limits ?? null;
       setRows(fresh);
-      keep({ rows: fresh });
+      setAgyLimits(freshAgy);
+      keep({ rows: fresh, agyLimits: freshAgy });
       setRead(true);
       setError(false);
     } catch {
@@ -252,7 +257,10 @@ export function UsagePage({
   const query = JSON.stringify({
     days: Number(days),
     account: account || undefined,
-    sessions: scope === 'nunchiro' ? sessions.flatMap((s) => (s.agent_session_id ? [s.agent_session_id] : [])) : undefined,
+    sessions:
+      scope === 'nunchiro'
+        ? [...new Set(sessions.flatMap((s) => (s.agent_session_id ? [s.agent_session_id, s.id] : [s.id])))]
+        : undefined,
   });
 
   type DetailRecord = {
@@ -349,7 +357,7 @@ export function UsagePage({
 
   const refresh = () => {
     setNow(Date.now());
-    void load();
+    void load(true);
     void loadSessions();
     void loadDetail(query);
     if (resetsOn) void resets.refresh((rows ?? []).filter((r) => r.agent === 'codex').map((r) => r.id));
@@ -373,29 +381,31 @@ export function UsagePage({
   const showMetrics = mode === 'cost' || mode === 'tokens';
   const series = buildSeries(detail, days, isCost, t);
 
-  const provGroup = (id: 'claude' | 'codex') => detail?.agents.find((g) => g.key === id);
+  const provGroup = (id: ProviderId) => detail?.agents.find((g) => g.key === id);
   const cGroup = provGroup('claude');
   const xGroup = provGroup('codex');
+  const aGroup = provGroup('antigravity');
 
   const provValues: Record<ProviderId, number> = {
     claude: isCost ? (cGroup?.cost_micro ?? 0) / 1e6 : (cGroup?.tokens ?? 0),
     codex: isCost ? (xGroup?.cost_micro ?? 0) / 1e6 : (xGroup?.tokens ?? 0),
-    antigravity: 0,
+    antigravity: isCost ? (aGroup?.cost_micro ?? 0) / 1e6 : (aGroup?.tokens ?? 0),
   };
   const provSplits: Record<ProviderId, SplitTotals> = {
     claude: { tokens: cGroup?.tokens ?? 0, cost_micro: cGroup?.cost_micro ?? 0, unpriced: cGroup?.unpriced ?? 0 },
     codex: { tokens: xGroup?.tokens ?? 0, cost_micro: xGroup?.cost_micro ?? 0, unpriced: xGroup?.unpriced ?? 0 },
-    antigravity: { tokens: 0, cost_micro: 0, unpriced: 0 },
+    antigravity: { tokens: aGroup?.tokens ?? 0, cost_micro: aGroup?.cost_micro ?? 0, unpriced: aGroup?.unpriced ?? 0 },
   };
 
+  const emptySum = { tokens: 0, parts: [0, 0, 0, 0] as [number, number, number, number], cost_micro: 0, cache_saved_micro: 0, unpriced: 0, turns: 0 };
   const activeSum =
     spot === 'claude'
-      ? cGroup ?? { tokens: 0, parts: [0, 0, 0, 0] as [number, number, number, number], cost_micro: 0, cache_saved_micro: 0, unpriced: 0, turns: 0 }
+      ? cGroup ?? emptySum
       : spot === 'codex'
-        ? xGroup ?? { tokens: 0, parts: [0, 0, 0, 0] as [number, number, number, number], cost_micro: 0, cache_saved_micro: 0, unpriced: 0, turns: 0 }
+        ? xGroup ?? emptySum
         : spot === 'antigravity'
-          ? { tokens: 0, parts: [0, 0, 0, 0] as [number, number, number, number], cost_micro: 0, cache_saved_micro: 0, unpriced: 0, turns: 0 }
-          : detail?.total ?? { tokens: 0, parts: [0, 0, 0, 0] as [number, number, number, number], cost_micro: 0, cache_saved_micro: 0, unpriced: 0, turns: 0 };
+          ? aGroup ?? emptySum
+          : detail?.total ?? emptySum;
 
   const activeSessions =
     spot === 'claude'
@@ -403,7 +413,7 @@ export function UsagePage({
       : spot === 'codex'
         ? xGroup?.sessions ?? 0
         : spot === 'antigravity'
-          ? 0
+          ? aGroup?.sessions ?? 0
           : (detail?.agents ?? []).reduce((s, g) => s + g.sessions, 0);
 
   const spotNames: Record<ProviderId, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' };
@@ -668,6 +678,7 @@ export function UsagePage({
           t={t}
           core={core}
           accounts={visibleAccounts}
+          agyLimits={agyLimits}
           rowsLoaded={rows !== null || error}
           filteredByAccount={account !== ''}
           nameOf={name}

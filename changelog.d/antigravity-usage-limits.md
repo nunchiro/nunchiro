@@ -1,0 +1,1 @@
+- Record verified ACP turn token usage locally and include Antigravity tokens, estimated cost, and official CLI 5-hour and weekly quota limits on the Usage page.

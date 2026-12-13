@@ -1502,6 +1502,79 @@
       ],
       "type": "object"
     },
+    "AgyBucket": {
+      "properties": {
+        "disabled": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "left_pct": {
+          "description": "Remaining share `0..=100` (from `remaining_fraction * 100`, clamped and rounded).",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "resets_at": {
+          "description": "Reset time as Unix epoch seconds, when reported and valid.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "window": {
+          "description": "`\"5h\"` or `\"weekly\"`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "window",
+        "left_pct"
+      ],
+      "type": "object"
+    },
+    "AgyGroup": {
+      "properties": {
+        "buckets": {
+          "items": {
+            "$ref": "#/$defs/AgyBucket"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "buckets"
+      ],
+      "type": "object"
+    },
+    "AgyLimits": {
+      "properties": {
+        "groups": {
+          "items": {
+            "$ref": "#/$defs/AgyGroup"
+          },
+          "type": "array"
+        },
+        "updated_at": {
+          "description": "Unix epoch seconds when this snapshot was collected.",
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "updated_at",
+        "groups"
+      ],
+      "type": "object"
+    },
     "Alias": {
       "description": "Ticket 1068: an alias with the `HostName` and `User` its config Host block names (first value wins, as in ssh).",
       "properties": {
@@ -12695,6 +12768,17 @@
         },
         {
           "properties": {
+            "agy_limits": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AgyLimits"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional Antigravity quota groups from `agy --print /usage --output-format json` (absent when unavailable)."
+            },
             "rows": {
               "items": {
                 "$ref": "#/$defs/UsageRow"
@@ -17338,6 +17422,11 @@
             "op": {
               "const": "account_usage",
               "type": "string"
+            },
+            "refresh": {
+              "default": false,
+              "description": "When true, bypasses the quiet TTL cache on the local `agy --print /usage --output-format json` probe.",
+              "type": "boolean"
             }
           },
           "required": [

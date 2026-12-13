@@ -91,9 +91,10 @@ impl Core {
     fn claude_row(&self) -> nunchiro_core::usage::Row {
         let until = Instant::now() + Duration::from_secs(5);
         loop {
-            let Ok(Reply::AccountUsage { rows }) =
-                self.request(Request::AccountUsage { limits: true })
-            else {
+            let Ok(Reply::AccountUsage { rows, .. }) = self.request(Request::AccountUsage {
+                limits: true,
+                refresh: false,
+            }) else {
                 panic!("no usage reply");
             };
             let row = rows

@@ -597,6 +597,8 @@ pub(crate) struct Acp {
     ended: bool,
     /// Effective argv passed to the spawned ACP subprocess (for deriving accurate `ran_mode`).
     spawned_args: Vec<String>,
+    /// Verified cumulative-usage baseline for `session/prompt` responses (never fed by `usage_update`).
+    usage_tracker: crate::usage::CumulativeTracker,
     /// Per-seat Antigravity profile directory (removed on drop after `client` exits).
     _seat_profile: Option<antigravity::SeatProfile>,
     /// Last, so a runtime folder stays until the agent above is gone (`antigravity_runtime::sweep_unused`).
@@ -695,6 +697,7 @@ impl Acp {
             exited: None,
             ended: false,
             spawned_args: args,
+            usage_tracker: Default::default(),
             _seat_profile: confined.guard,
             _in_use: in_use,
         })
@@ -870,10 +873,13 @@ impl Acp {
                     self.flush();
                     self.prompting = false;
                     let state = match &end {
-                        Ok(reason) if reason == "cancelled" => "interrupted",
+                        Ok((reason, _)) if reason == "cancelled" => "interrupted",
                         Ok(_) => "completed",
                         Err(_) => "interrupted",
                     };
+                    if let Ok((_, usage)) = &end {
+                        self.record_usage(meta, usage.clone());
+                    }
                     self.push(json!({"kind":"turn","turn_id":null,"state":state}));
                     if let Err(error) = end {
                         self.push(json!({"kind":"message","role":"assistant","text":format!("Agent error: {error}")}));
@@ -898,6 +904,31 @@ impl Acp {
         // Its stdout can outlive it in a child it left; the session ends with the agent (`stop` ends the group).
         let over = self.exited.is_some_and(|since| drain_over(since, quiet));
         Ok(Ok(!over))
+    }
+    fn record_usage(&mut self, meta: &Session, usage: Option<crate::usage::PromptUsage>) {
+        let session = meta
+            .agent_session_id
+            .as_deref()
+            .or(self.session.as_deref())
+            .or(Some(meta.id.as_str()));
+        let proj = if meta.cwd.as_os_str().is_empty() {
+            &meta.project
+        } else {
+            &meta.cwd
+        };
+        let tm = crate::usage::TurnMeta {
+            provider: &self.agent,
+            fallback_model: meta.model.as_deref(),
+            project: Some(proj.as_path()),
+            session,
+        };
+        crate::usage::record_turn(
+            &self.home,
+            tm,
+            &mut self.usage_tracker,
+            usage,
+            crate::queue::now_ms() as i64 / 1000,
+        );
     }
     fn handle_config_set(
         &mut self,

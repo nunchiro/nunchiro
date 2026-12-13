@@ -1182,11 +1182,11 @@ fn serve(
                     }
                     Ok(frame) if matches!(frame.request, Some(Request::AccountUsage { .. })) => {
                         let (home, registry) = (home.to_path_buf(), registry.clone());
-                        let Some(Request::AccountUsage { limits }) = frame.request else {
+                        let Some(Request::AccountUsage { limits, refresh }) = frame.request else {
                             unreachable!()
                         };
                         jobs.spawn(frame.id, move || {
-                            let reply = crate::usage::reply(&home, limits);
+                            let reply = crate::usage::reply(&home, limits, refresh);
                             crate::account_near::after_usage(
                                 &registry,
                                 &home,

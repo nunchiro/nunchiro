@@ -1,7 +1,7 @@
 // Redesigned Usage page components: Provider Spotlight, Token Mix, Range-Synced Breakdown, and Limits.
 // Every figure comes from local records via core `usage_detail` and `account_usage` (ADR 0001: zero vendor API calls).
 import type { KeyboardEvent, ReactNode } from 'react';
-import type { AccountAgent, AccountUsage as CoreUsage, CoreClient, ExtraUsageLimit } from '../api';
+import type { AccountAgent, AccountUsage as CoreUsage, AgyLimits, CoreClient, ExtraUsageLimit } from '../api';
 import type { Key } from '../i18n';
 import type { Session } from '../types';
 import { AgentLogo } from '../tree/AgentLogo';
@@ -175,7 +175,8 @@ function ProviderMark({ id, size = 13 }: { id: ProviderId; size?: number }) {
 
 function modelProvider(g: Group): ProviderId {
   if (g.agent === 'codex' || /^gpt-|^o[134]-|^codex/i.test(g.key)) return 'codex';
-  if (/^gemini-/i.test(g.key)) return 'antigravity';
+  if (g.agent === 'claude') return 'claude';
+  if (/^gemini-/i.test(g.key) || (!g.agent && !/^claude-/i.test(g.key))) return 'antigravity';
   return 'claude';
 }
 
@@ -740,6 +741,7 @@ function WideMeter({
   span,
   now,
   colorClass,
+  bucketId,
 }: {
   t: T;
   label: string;
@@ -747,7 +749,8 @@ function WideMeter({
   limit: Limit;
   span: number;
   now: number;
-  colorClass: 'claude' | 'codex';
+  colorClass: 'claude' | 'codex' | 'agy';
+  bucketId?: string;
 }) {
   const used = Math.max(0, Math.min(100, 100 - limit.left_pct));
   const left = Math.max(0, 100 - used);
@@ -763,7 +766,7 @@ function WideMeter({
       : t('usage.v5.paceOn', { pace });
 
   return (
-    <div className="u5-meter-row">
+    <div className="u5-meter-row" data-agy-bucket={bucketId}>
       <div className="u5-meter-top">
         <span className="u5-meter-label">
           {label} <span className="u5-chip">{badge}</span>
@@ -782,10 +785,137 @@ function WideMeter({
   );
 }
 
+function AgyLimitsCard({
+  t,
+  agyLimits,
+  now,
+  onSpotlightAgy,
+}: {
+  t: T;
+  agyLimits: AgyLimits | null;
+  now: number;
+  onSpotlightAgy: () => void;
+}) {
+  if (!agyLimits || agyLimits.groups.length === 0) {
+    return (
+      <div className="u5-limit-card" data-limit="antigravity:local" tabIndex={-1}>
+        <div className="u5-limit-head">
+          <div className="u5-limit-who agy">
+            <AgentLogo kind="acp" name="Antigravity" size={14} />
+            <span>{t('usage.v5.agyTitle')}</span>
+            <span className="u5-chip">{t('usage.v5.acpLocalChip')}</span>
+          </div>
+          <span className="u5-chip">{t('usage.v5.agyUnavailable')}</span>
+        </div>
+        <div className="u5-honest-row">
+          <span>{t('usage.v5.agyHonest')}</span>
+          <button type="button" className="btn sm" data-agy-spotlight onClick={onSpotlightAgy}>
+            {t('usage.v5.agySpotlight')}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const lang = document.documentElement.lang || undefined;
+  const updatedTime = new Date(agyLimits.updated_at * 1000).toLocaleTimeString(lang, { hour: 'numeric', minute: '2-digit' });
+  const isAhead = agyLimits.groups.some((g) =>
+    g.buckets.some((b) => {
+      if (b.disabled || b.resets_at == null || b.resets_at <= 0) return false;
+      const span = b.window === '5h' ? 5 * 3600 : 7 * 86_400;
+      const used = Math.max(0, Math.min(100, 100 - b.left_pct));
+      const pace = Math.min(100, Math.max(0, 100 * (1 - (b.resets_at - now / 1000) / span)));
+      return used >= 100 || used > pace + 4;
+    }),
+  );
+
+  return (
+    <div className="u5-limit-card" data-limit="antigravity:local" tabIndex={-1}>
+      <div className="u5-limit-head">
+        <div className="u5-limit-who agy">
+          <AgentLogo kind="acp" name="Antigravity" size={14} />
+          <span>Antigravity</span>
+          <span className="u5-chip">{t('usage.v5.agyCliChip')}</span>
+          <span className="u5-updated" data-agy-updated>
+            {t('usage.v4.updated', { time: updatedTime })}
+          </span>
+        </div>
+        <span className={`u5-chip${!isAhead ? ' ok' : ''}`}>{t(isAhead ? 'usage.v5.aheadChip' : 'usage.v5.withinPace')}</span>
+      </div>
+
+      {agyLimits.groups.map((group) => {
+        const ordered = [...group.buckets].sort((a, b) => (a.window === b.window ? 0 : a.window === '5h' ? -1 : 1));
+        return (
+          <div key={group.name} className="u5-agy-group" data-agy-group={group.name}>
+            <div className="u5-agy-group-title">{group.name}</div>
+            {ordered.map((b) => {
+              const is5h = b.window === '5h';
+              const label = t(is5h ? 'usage.v5.window5h' : 'usage.v5.windowWeekly');
+              const badge = t(is5h ? 'usage.v5.badge5h' : 'usage.v5.badge7d');
+              const span = is5h ? 5 * 3600 : 7 * 86_400;
+              if (b.disabled) {
+                return (
+                  <div key={b.id} className="u5-meter-row u5-meter-disabled" data-agy-bucket={b.id} data-disabled="true">
+                    <div className="u5-meter-top">
+                      <span className="u5-meter-label">
+                        {label} <span className="u5-chip">{badge}</span>
+                      </span>
+                      <span className="u5-meter-figures">{t('usage.v5.agyBucketDisabled')}</span>
+                    </div>
+                    <div className="u5-meter-track u5-meter-off" aria-hidden="true" />
+                  </div>
+                );
+              }
+              if (b.resets_at != null && b.resets_at > 0) {
+                return (
+                  <WideMeter
+                    key={b.id}
+                    t={t}
+                    label={label}
+                    badge={badge}
+                    limit={{ left_pct: b.left_pct, resets_at: b.resets_at }}
+                    span={span}
+                    now={now}
+                    colorClass="agy"
+                    bucketId={b.id}
+                  />
+                );
+              }
+              const used = Math.max(0, Math.min(100, 100 - b.left_pct));
+              const left = Math.max(0, 100 - used);
+              return (
+                <div key={b.id} className="u5-meter-row" data-agy-bucket={b.id}>
+                  <div className="u5-meter-top">
+                    <span className="u5-meter-label">
+                      {label} <span className="u5-chip">{badge}</span>
+                    </span>
+                    <span className="u5-meter-figures">{t('usage.v5.meterNoReset', { used, left })}</span>
+                  </div>
+                  <div className={`u5-meter-track${used >= 100 ? ' full' : ''}`}>
+                    <span className="u5-meter-fill agy" style={{ width: `${used}%` }} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        );
+      })}
+
+      <div className="u5-honest-row">
+        <span />
+        <button type="button" className="btn sm" data-agy-spotlight onClick={onSpotlightAgy}>
+          {t('usage.v5.agySpotlight')}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function UsageLimits({
   t,
   core,
   accounts,
+  agyLimits,
   rowsLoaded,
   filteredByAccount,
   nameOf,
@@ -800,6 +930,7 @@ export function UsageLimits({
   t: T;
   core: CoreClient;
   accounts: { r: AccountUsage; agent: AccountAgent; title: string; key: string }[];
+  agyLimits?: AgyLimits | null;
   rowsLoaded: boolean;
   filteredByAccount?: boolean;
   nameOf: (r: AccountUsage) => string;
@@ -965,25 +1096,8 @@ export function UsageLimits({
         </div>
       )}
 
-      {/* Honest Antigravity local card — no fabricated 5h/7d quota bars. */}
-      {!filteredByAccount && (
-        <div className="u5-limit-card" data-limit="antigravity:local" tabIndex={-1}>
-          <div className="u5-limit-head">
-            <div className="u5-limit-who agy">
-              <AgentLogo kind="acp" name="Antigravity" size={14} />
-              <span>{t('usage.v5.agyTitle')}</span>
-              <span className="u5-chip">{t('usage.v5.acpLocalChip')}</span>
-            </div>
-            <span className="u5-chip">{t('usage.v5.agyUnavailable')}</span>
-          </div>
-          <div className="u5-honest-row">
-            <span>{t('usage.v5.agyHonest')}</span>
-            <button type="button" className="btn sm" data-agy-spotlight onClick={onSpotlightAgy}>
-              {t('usage.v5.agySpotlight')}
-            </button>
-          </div>
-        </div>
-      )}
+      {/* Antigravity limits card: real group meters when agy CLI snapshot is available, honest local notice fallback otherwise. */}
+      {!filteredByAccount && <AgyLimitsCard t={t} agyLimits={agyLimits ?? null} now={now} onSpotlightAgy={onSpotlightAgy} />}
     </div>
   );
 }

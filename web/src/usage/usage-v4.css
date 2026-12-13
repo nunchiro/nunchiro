@@ -1146,6 +1146,39 @@
   background: var(--u-codex);
 }
 
+.usage4 .u5-meter-fill.agy {
+  background: var(--u-agy);
+}
+
+.usage4 .u5-agy-group {
+  padding-top: var(--sp-8);
+  margin-top: var(--sp-8);
+  border-top: 1px solid var(--line);
+}
+
+.usage4 .u5-agy-group:first-of-type {
+  padding-top: 0;
+  margin-top: 0;
+  border-top: 0;
+}
+
+.usage4 .u5-agy-group-title {
+  font-size: var(--fs-11);
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: var(--sp-6);
+}
+
+.usage4 .u5-meter-disabled {
+  opacity: 0.6;
+}
+
+.usage4 .u5-meter-track.u5-meter-off {
+  background: var(--tint-1);
+  border: 1px dashed var(--line);
+  box-sizing: border-box;
+}
+
 .usage4 .u5-meter-track.hot .u5-meter-fill {
   background: var(--light-warn);
 }

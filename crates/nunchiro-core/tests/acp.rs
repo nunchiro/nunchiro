@@ -1722,6 +1722,56 @@ fn acp_usage_update_sets_context_use() {
 #[test]
 fn context_drop_on_compaction_adds_no_tokens() {
     let core = Core::new("acpu2", FAKE);
+    // Seed a real non-empty Claude transcript so the ledger starts > 0 (proving before == after, not 0 == 0).
+    let now_secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let days = now_secs.div_euclid(86_400);
+    let rem = now_secs.rem_euclid(86_400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let mo = if mp < 10 { mp + 3 } else { mp - 9 };
+    let yr = y + i64::from(mo <= 2);
+    let ts = format!(
+        "{yr:04}-{mo:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60
+    );
+    let proj_dir = core.home.join("claude-home/projects/p");
+    fs::create_dir_all(&proj_dir).unwrap();
+    fs::write(
+        proj_dir.join("seed.jsonl"),
+        format!(
+            "{}\n",
+            json!({
+                "type": "assistant",
+                "timestamp": ts,
+                "cwd": core.project,
+                "sessionId": "seed-s1",
+                "message": {
+                    "id": "seed-m1",
+                    "model": "claude-sonnet-4-20250514",
+                    "usage": {"input_tokens": 50_000, "output_tokens": 10_000}
+                }
+            })
+        ),
+    )
+    .unwrap();
+
+    let before = ws_ok(&core, json!({"op": "usage_detail", "days": 90}));
+    let before_tokens = before["detail"]["total"]["tokens"].as_u64().unwrap();
+    let before_cost = before["detail"]["total"]["cost_micro"].as_u64().unwrap();
+    assert_eq!(before_tokens, 60_000, "seeded ledger tokens: {before}");
+    assert!(before_cost > 0, "seeded ledger cost must be > 0: {before}");
+
     let id = started(&core);
 
     core.prompt(&id, "usage-cost:160000:200000:1.25");
@@ -1738,13 +1788,15 @@ fn context_drop_on_compaction_adds_no_tokens() {
     assert_eq!(low["used"], 32000, "{low}");
     assert_eq!(low["window"], 200000, "{low}");
 
-    let detail = ws_ok(&core, json!({"op": "usage_detail", "days": 90}));
+    let after = ws_ok(&core, json!({"op": "usage_detail", "days": 90}));
     assert_eq!(
-        detail["detail"]["total"]["tokens"], 0,
-        "ACP usage_update must never sum into 90d ledger: {detail}"
+        after["detail"]["total"]["tokens"].as_u64().unwrap(),
+        before_tokens,
+        "ACP usage_update must never sum into 90d ledger: {after}"
     );
     assert_eq!(
-        detail["detail"]["total"]["cost_micro"], 0,
-        "ACP usage_update cost must never sum into 90d ledger: {detail}"
+        after["detail"]["total"]["cost_micro"].as_u64().unwrap(),
+        before_cost,
+        "ACP usage_update cost must never sum into 90d ledger: {after}"
     );
 }

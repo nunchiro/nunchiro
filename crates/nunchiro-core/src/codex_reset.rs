@@ -410,14 +410,19 @@ fn error_kind(e: &Value) -> Fail {
     }
 }
 
-/// Parse one `rateLimits` window into a `Limit` when `usedPercent` and `resetsAt` are present.
+/// Parse one `rateLimits` window into a `Limit` when `usedPercent` and a positive `resetsAt` are present.
 fn parse_window_limit(w: &Value) -> Option<crate::usage::Limit> {
     let used = w["usedPercent"].as_f64().filter(|u| u.is_finite())?;
     let resets_at = match &w["resetsAt"] {
-        Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f as i64)),
+        Value::Number(n) => n
+            .as_i64()
+            .or_else(|| n.as_f64().filter(|f| f.is_finite()).map(|f| f as i64)),
         Value::String(t) => t.parse::<i64>().ok().or_else(|| crate::usage::epoch(t)),
         _ => None,
     }?;
+    if resets_at <= 0 {
+        return None;
+    }
     let resets_at = if resets_at > 10_000_000_000 {
         resets_at / 1000
     } else {

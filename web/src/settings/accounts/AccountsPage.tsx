@@ -93,9 +93,6 @@ export { usageAsk };
 /** `agent:id` of accounts whose terminal login tab ended without a sign-in. */
 const loginEnded = new Set<string>();
 const accountKey = (a: Account) => `${a.agent}:${a.id}`;
-/** Which agent detail a search hit or palette jump selects, by field key (FIELDS). */
-const CARD_OF: Record<string, string> = {};
-const jumped: { last: object | null } = { last: null };
 const dirOf = (p: string) => p.replace(/\/[^/]*$/, '') || '/';
 
 export function AccountsPage({
@@ -103,7 +100,6 @@ export function AccountsPage({
   core,
   onViewUsage,
   open: asked,
-  focus,
   projects,
   onHooks,
   onOpenPage: _onOpenPage,
@@ -116,8 +112,6 @@ export function AccountsPage({
   onViewUsage: (agent: AccountAgent, id: string) => void;
   /** An agent's detail to select (the AGENTS event, `openAgents(name)`); `n` repeats it. */
   open?: { name: string; n: number } | null;
-  /** A search hit or palette jump on this page: a field inside a detail pane selects that agent first. */
-  focus?: { key: string; n: number } | null;
   /** Ticket 518: the window's project list; a stored override for any other path is a leftover and gets no tag. */
   projects?: string[];
   /** The custom-args hook chip: opens the hook switch wherever FIELDS holds it. */
@@ -245,19 +239,6 @@ export function AccountsPage({
     else accountsAsk.row = asked.name;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a new ask only
   }, [asked]);
-
-  useEffect(() => {
-    // Each jump once: Settings keeps its last one while the owner moves between pages.
-    if (!focus || focus === jumped.last) return;
-    jumped.last = focus;
-    const card = CARD_OF[focus.key];
-    if (card) {
-      setChanging('');
-      setRemoving('');
-      setSelected(card);
-      setNarrowDetail(true);
-    }
-  }, [focus]);
 
   // Check whether Claude's or Codex's command has arguments (shows the hooks-off chip inside the detail pane).
   useEffect(() => {

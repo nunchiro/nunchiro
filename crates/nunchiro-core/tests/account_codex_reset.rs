@@ -391,6 +391,29 @@ fn codex_weekly_window_in_primary_is_classified_by_duration() {
         r2.get("weekly").is_none() || r2["weekly"].is_null(),
         "position must not classify missing duration: {r2}"
     );
+
+    // Non-positive resetsAt (0 or negative) must be rejected so countdowns never go negative.
+    fs::write(
+        core.codex.join("read.json"),
+        json!({"id": 2, "result": {
+            "rateLimits": {
+                "primary": {"usedPercent": 40.0, "windowDurationMins": 300, "resetsAt": 0},
+                "secondary": {"usedPercent": 50.0, "windowDurationMins": 10080, "resetsAt": -100}
+            },
+            "rateLimitResetCredits": {"availableCount": 0, "credits": []}
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let r3 = core.ok(json!({"op": "codex_reset_read", "account": "own"}));
+    assert!(
+        r3.get("session").is_none() || r3["session"].is_null(),
+        "resetsAt == 0 must be rejected: {r3}"
+    );
+    assert!(
+        r3.get("weekly").is_none() || r3["weekly"].is_null(),
+        "resetsAt < 0 must be rejected: {r3}"
+    );
 }
 
 // "Use a reset" from the window or the owner socket: each use is one consume with a fresh UUID key and no credit id,

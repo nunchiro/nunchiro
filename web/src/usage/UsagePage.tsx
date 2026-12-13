@@ -20,6 +20,7 @@ import {
   type Gran30,
   type Mode,
   type ProviderId,
+  type SplitTotals,
   ProviderSpotlight,
   TokenMix,
   UsageBreakdown,
@@ -58,7 +59,10 @@ const keep = (patch: Kept) => {
     // memory only: this window still shows them
   }
 };
-const keptDetail = (q: string) => lastKept().details?.find(([k]) => k === q)?.[1];
+const keptDetail = (q: string) => {
+  const entry = lastKept().details?.find(([k]) => k === q)?.[1];
+  return entry && Array.isArray(entry.detail?.series) && entry.detail.series.length > 0 ? entry : undefined;
+};
 
 /** The note under an account name when its default folder is a link: where it goes, or why it was not read. */
 function LinkNote({ t, link, onAllow }: { t: T; link: NonNullable<AccountUsage['link']>; onAllow: (target: string) => Promise<void> }) {
@@ -132,35 +136,47 @@ export function UsagePage({
   const busy = useRef(false);
   const again = useRef(false);
 
-  const [mode, setMode] = useState<Mode>(() => (focusIntent(focus).limits ? 'limits' : 'cost'));
+  const rootRef = useRef<HTMLElement>(null);
+  const initialFocus = focus && focus !== jumped.last ? focusIntent(focus) : { limits: false, prefs: false };
+  const [mode, setMode] = useState<Mode>(() => (initialFocus.limits ? 'limits' : 'cost'));
   const [chart, setChart] = useState<ChartKind>('trend');
   const [spot, setSpot] = useState<ProviderId | null>(null);
   const [dim, setDim] = useState<Dim>('period');
   const [gran30, setGran30] = useState<Gran30>('week');
   const [worktreeRollup, setWorktreeRollup] = useState(true);
-  const [prefsOpen, setPrefsOpen] = useState(() => focusIntent(focus).prefs);
+  const [prefsOpen, setPrefsOpen] = useState(() => initialFocus.prefs);
 
-  // Switch to Limits tab (and expand reset preferences when jumping to a reset field) on palette/search/deep link.
+  // Switch to Limits tab (and expand reset preferences + clear account filter when jumping to a reset field) once per unique focus trigger.
   useEffect(() => {
     if (!focus || focus === jumped.last) return;
     jumped.last = focus;
     const intent = focusIntent(focus);
     if (intent.limits) setMode('limits');
-    if (intent.prefs) setPrefsOpen(true);
+    if (intent.prefs) {
+      setPrefsOpen(true);
+      setAccount('');
+    }
   }, [focus]);
 
-  // Esc clears active provider spotlight without closing Settings.
+  // Esc clears active provider spotlight in bubble phase (respecting IME, inputs, defaultPrevented, and open overlays).
   useEffect(() => {
     if (!spot) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        setSpot(null);
-      }
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+      const target = e.target as HTMLElement | null;
+      const active = document.activeElement as HTMLElement | null;
+      const fieldSel = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
+      if (target?.closest(fieldSel) || active?.closest(fieldSel)) return;
+      const host = rootRef.current?.closest('[role="dialog"]') ?? null;
+      const otherOverlay = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"]')].some(
+        (el) => el !== host,
+      );
+      if (otherOverlay) return;
+      e.preventDefault();
+      setSpot(null);
     };
-    document.addEventListener('keydown', onKey, true);
-    return () => document.removeEventListener('keydown', onKey, true);
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
   }, [spot]);
 
   const load = useCallback(async () => {
@@ -218,7 +234,7 @@ export function UsagePage({
   };
 
   const [scope, setScope] = useState<Scope>('mac');
-  const [account, setAccount] = useState(() => usageAsk.account || '');
+  const [account, setAccount] = useState(() => (initialFocus.prefs ? '' : usageAsk.account || ''));
   useEffect(() => {
     if (!usageAsk.account) return;
     setAccount(usageAsk.account);
@@ -366,6 +382,11 @@ export function UsagePage({
     codex: isCost ? (xGroup?.cost_micro ?? 0) / 1e6 : (xGroup?.tokens ?? 0),
     antigravity: 0,
   };
+  const provSplits: Record<ProviderId, SplitTotals> = {
+    claude: { tokens: cGroup?.tokens ?? 0, cost_micro: cGroup?.cost_micro ?? 0, unpriced: cGroup?.unpriced ?? 0 },
+    codex: { tokens: xGroup?.tokens ?? 0, cost_micro: xGroup?.cost_micro ?? 0, unpriced: xGroup?.unpriced ?? 0 },
+    antigravity: { tokens: 0, cost_micro: 0, unpriced: 0 },
+  };
 
   const activeSum =
     spot === 'claude'
@@ -432,7 +453,7 @@ export function UsagePage({
   ];
 
   return (
-    <section id="s-usage" aria-label={t('usage.title')} className="accounts ssec usage4">
+    <section id="s-usage" ref={rootRef} aria-label={t('usage.title')} className="accounts ssec usage4">
       <PageSummary parts={[[t('summary.range'), rangeName], [t('summary.accounts'), rows && accounts.length]]} />
 
       <div className="u5-mode-bar">
@@ -557,6 +578,7 @@ export function UsagePage({
               <ProviderSpotlight
                 t={t}
                 values={provValues}
+                splits={provSplits}
                 isCost={isCost}
                 spot={spot}
                 onToggle={toggleSpot}
@@ -646,6 +668,7 @@ export function UsagePage({
           t={t}
           core={core}
           accounts={visibleAccounts}
+          rowsLoaded={rows !== null || error}
           filteredByAccount={account !== ''}
           nameOf={name}
           now={now}

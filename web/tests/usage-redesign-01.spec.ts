@@ -209,12 +209,16 @@ test('usage_redesign_limits_hides_absent_claude_5h_and_houses_codex_prefs', asyn
   const extLink = claude.locator('a[href="https://claude.ai/settings/usage"]');
   await expect(extLink).toBeVisible();
 
-  // Codex card: 5h (300m) + 7d (7d) classified by duration (not primary/secondary position!) + collapsible reset preferences.
+  // Codex card: 5h + 7d classified by duration (not primary/secondary position!) + collapsible reset preferences.
   const codex = root.locator('[data-limit="codex:own"]');
   await expect(codex).toBeVisible();
   await expect(codex).toContainText('34%');
   await expect(codex).toContainText('74%');
-  await expect(codex).toContainText('300m');
+  await expect(codex).toContainText('5h');
+  // No internal jargon or doc IDs leaked to user-facing copy.
+  await expect(root).not.toContainText('ADR 0001');
+  await expect(root).not.toContainText('zero fake bars');
+  await expect(root).not.toContainText('app-server');
   const prefs = codex.locator('details.u5-quiet-prefs');
   await expect(prefs).toBeVisible();
   await expect(prefs).not.toHaveAttribute('open', '');
@@ -249,4 +253,63 @@ test('usage_redesign_zero_horizontal_overflow_desktop_and_mobile', async ({ app,
       expect(overflow, `overflow in ${mode} at ${vp.width}px`).toBeLessThanOrEqual(1);
     }
   }
+});
+
+test('usage_redesign_r1_fixes_yaxis_unpriced_search_deeplink_and_esc', async ({ app, core }) => {
+  const demo = core.project('demo');
+  seedUsage(core, demo);
+  // Add an unpriced model event to verify U-18 honesty (never "$0.00" / "0%" for unpriced usage).
+  writeJsonl(path.join(core.home, 'claude-home/projects/p/unpriced.jsonl'), [
+    {
+      type: 'assistant',
+      timestamp: iso(1 * H),
+      cwd: demo,
+      sessionId: 'sess-u1',
+      message: {
+        id: 'mu1',
+        model: 'claude-mystery-99',
+        usage: { input_tokens: 12_000, output_tokens: 3_000 },
+      },
+    },
+  ]);
+  core.shell(demo, 'alpha');
+
+  const root = await openUsage(app);
+  await expect(root.locator('svg.u5-chart-svg')).toBeVisible();
+
+  // 1. Y-axis ticks below $1 never render ugly "$0.3" or "$0.8" rounding.
+  const yLabels = await root.locator('svg.u5-chart-svg text.u5-axis-lbl').allTextContents();
+  for (const lbl of yLabels) {
+    expect(lbl).not.toMatch(/^\$0\.\d$/);
+  }
+
+  // 2. Unpriced model row renders "—" for cost and "—" for share (never "$0.00" or "0%").
+  await root.locator('[data-dim="model"]').click();
+  const mysteryRow = root.locator('table.u5-bt tbody tr', { hasText: 'claude-mystery-99' });
+  await expect(mysteryRow).toBeVisible();
+  await expect(mysteryRow.locator('td').nth(1)).toHaveText('—');
+  await expect(mysteryRow.locator('td').nth(4)).toContainText('—');
+
+  // 3. Esc in Settings search clears search without hijacking spotlight.
+  await root.locator('[data-spot="claude"]').click();
+  await expect(root.locator('[data-spot="claude"]')).toHaveAttribute('aria-pressed', 'true');
+  const search = app.locator('.settings input.search');
+  await search.focus();
+  await search.fill('Codex reset');
+  await app.keyboard.press('Escape');
+  await expect(search).toHaveValue('');
+  await expect(root.locator('[data-spot="claude"]')).toHaveAttribute('aria-pressed', 'true');
+
+  // 4. Settings search deep-link reaches Codex reset preferences and only fires once (revisiting Usage defaults back to Cost).
+  await search.fill('Codex reset');
+  const hit = app.locator('.smatches button.smatch').first();
+  await expect(hit).toBeVisible();
+  await hit.click();
+  await expect(root.locator('[data-usage-modes] [role="tab"][data-mode="limits"]')).toHaveAttribute('aria-selected', 'true');
+  await expect(root.locator('[data-setting="usage.codex_resets"]')).toBeVisible();
+
+  // Navigate away to Appearance and back to Usage: deep link must NOT re-force Limits!
+  await goPage(app, 'appearance');
+  await goPage(app, 'usage');
+  await expect(root.locator('[data-usage-modes] [role="tab"][data-mode="cost"]')).toHaveAttribute('aria-selected', 'true');
 });

@@ -9,7 +9,19 @@ type T = (key: Key, args?: Record<string, string | number>) => string;
 const CHART_H = 196;
 
 export function niceScale(maxVal: number, isCost: boolean) {
-  const raw = Math.max(maxVal * 1.15, isCost ? 1 : 4e5);
+  if (isCost) {
+    if (maxVal <= 0) return { step: 0.25, max: 1 };
+    const raw = maxVal * 1.15;
+    for (const s of [0.05, 0.1, 0.25, 0.5]) {
+      if (s * 4 >= raw) return { step: s, max: s * 4 };
+    }
+    const stepRaw = raw / 4;
+    const mag = Math.pow(10, Math.floor(Math.log10(stepRaw)));
+    const norm = stepRaw / mag;
+    const niceStep = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10) * mag;
+    return { step: niceStep, max: niceStep * 4 };
+  }
+  const raw = Math.max(maxVal * 1.15, 4e5);
   const stepRaw = raw / 4;
   const mag = Math.pow(10, Math.floor(Math.log10(stepRaw)));
   const norm = stepRaw / mag;
@@ -17,9 +29,10 @@ export function niceScale(maxVal: number, isCost: boolean) {
   return { step: niceStep, max: niceStep * 4 };
 }
 
-function fmtAxisUsd(v: number) {
+function fmtAxisUsd(v: number, step: number) {
+  if (step < 1) return `$${v.toFixed(2)}`;
   if (v === 0) return '$0';
-  return Number.isInteger(v) ? `$${v}` : `$${v.toFixed(1)}`;
+  return Number.isInteger(v) ? `$${v}` : `$${v.toFixed(2)}`;
 }
 
 export function fmtUsd(n: number) {
@@ -122,11 +135,17 @@ export function UsageChart({
   }, [days, chart, isCost, series.length]);
 
   const f = isCost ? fmtUsd : fmtTok;
+  const fmtSplit = (val: number, split: { tokens: number; cost_micro: number; unpriced: number }) => {
+    if (!isCost) return fmtTok(val);
+    if (split.tokens > 0 && split.unpriced >= split.tokens) return '—';
+    if (split.tokens > 0 && split.unpriced > 0) return `≥${fmtUsd(split.cost_micro / 1e6)}`;
+    return fmtUsd(val);
+  };
   const n = series.length;
   const W = width;
   const H = CHART_H;
   const narrow = W < 440;
-  const padL = narrow ? 38 : 44;
+  const padL = narrow ? 40 : 46;
   const padR = 10;
   const padT = 18;
   const padB = 28;
@@ -201,21 +220,21 @@ export function UsageChart({
                 <b>{hovPt.wd ? `${hovPt.wd}, ${hovPt.d}` : hovPt.d}</b>
               </span>
               <span className="u5-cds-item">
-                {t('usage.v5.colTotal')} <b>{f(hovPt.total)}</b>
+                {t('usage.v5.colTotal')} <b>{fmtSplit(hovPt.total, hovPt.totSplit)}</b>
               </span>
             </div>
             <div className="u5-cds-right">
               <span className="u5-cds-item">
                 <i className="u5-cds-dot claude" />
-                {f(hovPt.c)}
+                {fmtSplit(hovPt.c, hovPt.cSplit)}
               </span>
               <span className="u5-cds-item">
                 <i className="u5-cds-dot codex" />
-                {f(hovPt.x)}
+                {fmtSplit(hovPt.x, hovPt.xSplit)}
               </span>
               <span className="u5-cds-item">
                 <i className="u5-cds-dot agy" />
-                {f(hovPt.a)}
+                {fmtSplit(hovPt.a, hovPt.aSplit)}
               </span>
             </div>
           </>
@@ -282,7 +301,7 @@ export function UsageChart({
           {[0, 1, 2, 3, 4].map((k) => {
             const val = yStep * k;
             const y = yAt(val);
-            const lbl = isCost ? fmtAxisUsd(val) : val === 0 ? '0' : fmtTok(val);
+            const lbl = isCost ? fmtAxisUsd(val, yStep) : val === 0 ? '0' : fmtTok(val);
             return (
               <g key={`y-${k}`}>
                 <line
@@ -466,18 +485,18 @@ export function UsageChart({
         {hovPt && (
           <div className="u5-chart-tip" role="status">
             <div className="u5-tip-date">{hovPt.wd ? `${hovPt.wd}, ${hovPt.d}` : hovPt.d}</div>
-            <div className="u5-tip-total">{f(hovPt.total)}</div>
+            <div className="u5-tip-total">{fmtSplit(hovPt.total, hovPt.totSplit)}</div>
             <div className={`u5-tip-row${spot === 'claude' ? ' spot' : ''}`}>
               <span>Claude</span>
-              <span>{f(hovPt.c)}</span>
+              <span>{fmtSplit(hovPt.c, hovPt.cSplit)}</span>
             </div>
             <div className={`u5-tip-row${spot === 'codex' ? ' spot' : ''}`}>
               <span>Codex</span>
-              <span>{f(hovPt.x)}</span>
+              <span>{fmtSplit(hovPt.x, hovPt.xSplit)}</span>
             </div>
             <div className={`u5-tip-row${spot === 'antigravity' ? ' spot' : ''}`}>
               <span>Antigravity</span>
-              <span>{f(hovPt.a)}</span>
+              <span>{fmtSplit(hovPt.a, hovPt.aSplit)}</span>
             </div>
           </div>
         )}

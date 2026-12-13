@@ -26,7 +26,6 @@ declare module '../index' {
     'providersPage.upToDate': true;
     'providersPage.updateAvailable': true;
     'providersPage.update': true;
-    'providersPage.limitResets': true;
     'providersPage.signIn': true;
     'providersPage.try': true;
     'providersPage.setDefault': true;
@@ -64,7 +63,6 @@ export const en = {
   'providersPage.upToDate': 'Up to date',
   'providersPage.updateAvailable': 'Update available · {version}',
   'providersPage.update': 'Update',
-  'providersPage.limitResets': 'Limit resets',
   'providersPage.signIn': 'Sign in',
   'providersPage.try': 'Try',
   'providersPage.setDefault': 'Set as default',
@@ -100,7 +98,6 @@ export const ko = {
   'providersPage.upToDate': '최신 버전',
   'providersPage.updateAvailable': '업데이트 가능 · {version}',
   'providersPage.update': '업데이트',
-  'providersPage.limitResets': '한도 초기화',
   'providersPage.signIn': '로그인',
   'providersPage.try': '시험 실행',
   'providersPage.setDefault': '기본값으로 설정',
@@ -136,7 +133,6 @@ export const ja = {
   'providersPage.upToDate': '最新',
   'providersPage.updateAvailable': '更新あり · {version}',
   'providersPage.update': '更新',
-  'providersPage.limitResets': '上限リセット',
   'providersPage.signIn': 'ログイン',
   'providersPage.try': '試す',
   'providersPage.setDefault': 'デフォルトに設定',
@@ -172,7 +168,6 @@ export const zhHans = {
   'providersPage.upToDate': '已是最新',
   'providersPage.updateAvailable': '有可用更新 · {version}',
   'providersPage.update': '更新',
-  'providersPage.limitResets': '限额重置',
   'providersPage.signIn': '登录',
   'providersPage.try': '试用',
   'providersPage.setDefault': '设为默认',
@@ -208,7 +203,6 @@ export const zhHant = {
   'providersPage.upToDate': '已是最新',
   'providersPage.updateAvailable': '有可用更新 · {version}',
   'providersPage.update': '更新',
-  'providersPage.limitResets': '限額重置',
   'providersPage.signIn': '登入',
   'providersPage.try': '試用',
   'providersPage.setDefault': '設為預設',
@@ -244,7 +238,6 @@ export const es = {
   'providersPage.upToDate': 'Al día',
   'providersPage.updateAvailable': 'Actualización disponible · {version}',
   'providersPage.update': 'Actualizar',
-  'providersPage.limitResets': 'Reinicio de límites',
   'providersPage.signIn': 'Iniciar sesión',
   'providersPage.try': 'Probar',
   'providersPage.setDefault': 'Usar como predeterminado',
@@ -280,7 +273,6 @@ export const fr = {
   'providersPage.upToDate': 'À jour',
   'providersPage.updateAvailable': 'Mise à jour disponible · {version}',
   'providersPage.update': 'Mettre à jour',
-  'providersPage.limitResets': 'Réinitialisation des limites',
   'providersPage.signIn': 'Connexion',
   'providersPage.try': 'Essayer',
   'providersPage.setDefault': 'Définir par défaut',
@@ -316,7 +308,6 @@ export const pt = {
   'providersPage.upToDate': 'Atualizado',
   'providersPage.updateAvailable': 'Atualização disponível · {version}',
   'providersPage.update': 'Atualizar',
-  'providersPage.limitResets': 'Reinício de limites',
   'providersPage.signIn': 'Entrar',
   'providersPage.try': 'Testar',
   'providersPage.setDefault': 'Definir como padrão',

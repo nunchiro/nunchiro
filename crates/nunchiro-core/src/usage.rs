@@ -68,11 +68,15 @@ pub struct ExtraLimit {
 pub struct ProviderSplit {
     pub tokens: u64,
     pub cost_micro: u64,
+    /// Tokens of models `PRICES` does not list (in `tokens`, left out of `cost_micro`).
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub unpriced: u64,
 }
 impl ProviderSplit {
-    fn add(&mut self, tokens: u64, cost_micro: u64) {
+    fn add(&mut self, tokens: u64, cost_micro: u64, unpriced: u64) {
         self.tokens += tokens;
         self.cost_micro += cost_micro;
+        self.unpriced += unpriced;
     }
 }
 /// Three-provider split carried by time-series buckets and project folder groups.
@@ -84,10 +88,10 @@ pub struct ProviderBreakdown {
     pub antigravity: ProviderSplit,
 }
 impl ProviderBreakdown {
-    fn add(&mut self, agent: Agent, tokens: u64, cost_micro: u64) {
+    fn add(&mut self, agent: Agent, tokens: u64, cost_micro: u64, unpriced: u64) {
         match agent {
-            Agent::Claude => self.claude.add(tokens, cost_micro),
-            Agent::Codex => self.codex.add(tokens, cost_micro),
+            Agent::Claude => self.claude.add(tokens, cost_micro, unpriced),
+            Agent::Codex => self.codex.add(tokens, cost_micro, unpriced),
         }
     }
     fn is_empty(&self) -> bool {
@@ -660,7 +664,7 @@ impl Filter {
 }
 struct Detailer<'a> {
     days: u32,
-    since: i64,
+    today: i64,
     first_day: i64,
     /// Local hour index of `series[0]` when `days == 1`; local day of `series[0]` otherwise.
     series_start: i64,
@@ -743,7 +747,7 @@ impl<'a> Detailer<'a> {
         let (series_start, series) = init_series(now, days, offset);
         Self {
             days,
-            since: now - i64::from(days) * DAY,
+            today,
             first_day: today - (GRID_DAYS - 1),
             series_start,
             offset,
@@ -758,22 +762,35 @@ impl<'a> Detailer<'a> {
             full: false,
         }
     }
-    fn add_series(&mut self, agent: Agent, local: i64, day: i64, tokens: u64, cost_micro: u64) {
-        if self.series.is_empty() {
-            return;
-        }
-        let max_i = (self.series.len() - 1) as i64;
+    fn add_series(
+        &mut self,
+        agent: Agent,
+        local: i64,
+        day: i64,
+        tokens: u64,
+        cost_micro: u64,
+        unpriced: u64,
+    ) {
         let idx = if self.days == 1 {
-            (local.div_euclid(3600) - self.series_start).clamp(0, max_i) as usize
+            local.div_euclid(3600) - self.series_start
         } else if self.days == 90 {
-            ((day - self.series_start).clamp(0, 89) / 7).clamp(0, max_i) as usize
+            let delta = day - self.series_start;
+            if !(0..90).contains(&delta) {
+                return;
+            }
+            delta / 7
         } else {
-            (day - self.series_start).clamp(0, max_i) as usize
+            day - self.series_start
         };
-        let b = &mut self.series[idx];
+        let Ok(idx) = usize::try_from(idx) else {
+            return;
+        };
+        let Some(b) = self.series.get_mut(idx) else {
+            return;
+        };
         match agent {
-            Agent::Claude => b.claude.add(tokens, cost_micro),
-            Agent::Codex => b.codex.add(tokens, cost_micro),
+            Agent::Claude => b.claude.add(tokens, cost_micro, unpriced),
+            Agent::Codex => b.codex.add(tokens, cost_micro, unpriced),
         }
     }
     fn name(names: &mut HashSet<Arc<str>>, s: &str) -> Arc<str> {
@@ -812,12 +829,21 @@ impl<'a> Detailer<'a> {
         {
             *slot += e.tokens;
         }
-        if e.at <= self.since {
+        let in_window = if self.days == 1 {
+            let h = local.div_euclid(3600);
+            (self.series_start..self.series_start + 24).contains(&h)
+        } else {
+            (self.series_start..=self.today).contains(&day)
+        };
+        if !in_window {
             return true;
         }
         self.total.add(e);
-        let cost_micro = Sum::event_cost_micro(e).map_or(0, |(c, _)| c);
-        self.add_series(agent, local, day, e.tokens, cost_micro);
+        let (cost_micro, unpriced) = match Sum::event_cost_micro(e) {
+            Some((c, _)) => (c, 0),
+            None => (0, e.tokens),
+        };
+        self.add_series(agent, local, day, e.tokens, cost_micro, unpriced);
         self.active.insert(day);
         // 1970-01-01 was a Thursday: Monday is 0.
         let weekday = (day + 3).rem_euclid(7) as usize;
@@ -834,7 +860,7 @@ impl<'a> Detailer<'a> {
             let g = tab.get_mut(key).expect("inserted above");
             g.sum.add(e);
             if tab_i == 2 {
-                g.by_provider.add(agent, e.tokens, cost_micro);
+                g.by_provider.add(agent, e.tokens, cost_micro, unpriced);
             }
             if let Some(s) = &session {
                 self.entries += usize::from(g.sessions.insert(s.clone()));

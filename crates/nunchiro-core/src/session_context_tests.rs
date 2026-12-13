@@ -687,3 +687,139 @@ fn synthetic_zero_usage_record_is_skipped_in_parse() {
         })
     );
 }
+
+#[test]
+fn acp_usage_update_updates_live_context_but_sure_fill_stays_none() {
+    let home = root();
+    let mut core = crate::sessions::Sessions::open(&home).unwrap();
+    let start = crate::api::StartSession {
+        account: None,
+        kind: AgentKind::Acp,
+        project: home.clone(),
+        worktree: false,
+        label: String::new(),
+        args: vec!["fake".into()],
+        model: Some("gemini-pro".into()),
+        effort: None,
+        resume: None,
+    };
+    let Ok(Reply::Started { session, .. }) = core.start_failed(&start, "acp agent gone".into())
+    else {
+        panic!("expected started failed row");
+    };
+    let id = session.id;
+    let registry = Mutex::new(core);
+
+    observe_acp_usage(&id, &json!({"used": 190_000, "size": 200_000}));
+    let live = reply(&home, &registry, &id, false).unwrap();
+    assert!(
+        matches!(
+            live,
+            Reply::SessionContext {
+                used: 190_000,
+                window: 200_000,
+                ..
+            }
+        ),
+        "live session_context should reflect ACP usage_update: {live:?}"
+    );
+    assert_eq!(
+        sure_fill(&home, &registry, &id),
+        None,
+        "ACP usage_update must never feed sure_fill / automatic coordinator handover"
+    );
+    assert_eq!(
+        sure(
+            AgentKind::Acp,
+            None,
+            Reply::SessionContext {
+                used: 190_000,
+                window: 200_000,
+                used_percentage: None,
+                model: None,
+                effort: None,
+                breakdown: None,
+            }
+        ),
+        None,
+        "sure() must reject AgentKind::Acp"
+    );
+    let _ = fs::remove_dir_all(&home);
+}
+
+#[test]
+fn acp_usage_update_edge_cases() {
+    let id = "acp-edge-cases-session";
+    assert_eq!(acp_context_use(id), None);
+
+    // Invalid payloads before any valid reading must leave context use unset.
+    for bad in [
+        json!({"used": 0, "size": 0}),
+        json!({"used": 100, "size": 0}),
+        json!({"used": 250_000, "size": 200_000}),
+        json!({"used": -1, "size": 200_000}),
+        json!({"used": 100, "size": -200_000}),
+        json!({"used": -0.5, "size": 200_000}),
+        json!({"used": 1e20, "size": 1e21}),
+        json!({"used": 18_446_744_073_709_551_616.0_f64, "size": 200_000}),
+        json!({"used": 100, "size": 18_446_744_073_709_551_616.0_f64}),
+        json!({"used": "NaN", "size": 200_000}),
+        json!({"used": "Infinity", "size": 200_000}),
+        json!({"used": null, "size": 200_000}),
+    ] {
+        observe_acp_usage(id, &bad);
+        assert_eq!(acp_context_use(id), None, "expected rejection for {bad}");
+    }
+    // Directly verify parse_u64 rejects NaN / Infinity / -Infinity (which JSON cannot serialize) and > u64::MAX.
+    assert_eq!(parse_u64(&json!(f64::NAN)), None);
+    assert_eq!(parse_u64(&json!(f64::INFINITY)), None);
+    assert_eq!(parse_u64(&json!(f64::NEG_INFINITY)), None);
+    assert_eq!(parse_u64(&json!(1e20_f64)), None);
+    assert_eq!(parse_u64(&json!(u64::MAX as f64)), None);
+    assert_eq!(parse_u64(&json!(u64::MAX)), Some(u64::MAX));
+
+    // Valid reading is stored; subsequent invalid readings (size == 0, used > size, negative, > u64::MAX)
+    // are cleanly rejected without clobbering the prior valid reading.
+    observe_acp_usage(id, &json!({"used": 50_000, "size": 200_000}));
+    assert_eq!(
+        acp_context_use(id),
+        Some(ContextUse {
+            used: 50_000,
+            window: 200_000
+        })
+    );
+    for bad in [
+        json!({"used": 0, "size": 0}),
+        json!({"used": 200_001, "size": 200_000}),
+        json!({"used": -5, "size": 200_000}),
+        json!({"used": 1e25, "size": 1e26}),
+    ] {
+        observe_acp_usage(id, &bad);
+        assert_eq!(
+            acp_context_use(id),
+            Some(ContextUse {
+                used: 50_000,
+                window: 200_000
+            }),
+            "invalid {bad} must not overwrite prior valid ContextUse"
+        );
+    }
+
+    // Valid boundary values: 0 / size and size / size.
+    observe_acp_usage(id, &json!({"used": 0, "size": 200_000}));
+    assert_eq!(
+        acp_context_use(id),
+        Some(ContextUse {
+            used: 0,
+            window: 200_000
+        })
+    );
+    observe_acp_usage(id, &json!({"used": 200_000, "size": 200_000}));
+    assert_eq!(
+        acp_context_use(id),
+        Some(ContextUse {
+            used: 200_000,
+            window: 200_000
+        })
+    );
+}

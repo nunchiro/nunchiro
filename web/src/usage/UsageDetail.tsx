@@ -5,6 +5,7 @@ import type { AccountAgent, AccountUsage as CoreUsage, CoreClient, ExtraUsageLim
 import type { Key } from '../i18n';
 import type { Session } from '../types';
 import { AgentLogo } from '../tree/AgentLogo';
+import { openExternal } from '../sandbox/link';
 import { tokens } from '../settings/accounts/AccountsPage';
 import { CodexResetSettings, ResetLineView, ResetLog, type LogProblem, type ResetEntry, type ResetLine } from './CodexResets';
 import { fmtTok, fmtUsd } from './UsageChart';
@@ -17,7 +18,8 @@ export type Dim = 'model' | 'period' | 'project';
 export type Gran30 = 'day' | 'week';
 export type ProviderId = 'claude' | 'codex' | 'antigravity';
 
-export type ProviderSplit = { tokens: number; cost_micro: number };
+export type ProviderSplit = { tokens: number; cost_micro: number; unpriced?: number };
+export type SplitTotals = { tokens: number; cost_micro: number; unpriced: number };
 export type ProviderBreakdown = { claude: ProviderSplit; codex: ProviderSplit; antigravity: ProviderSplit };
 export type Bucket = {
   start: number;
@@ -66,6 +68,10 @@ export type SeriesPoint = {
   x: number;
   a: number;
   total: number;
+  cSplit: SplitTotals;
+  xSplit: SplitTotals;
+  aSplit: SplitTotals;
+  totSplit: SplitTotals;
 };
 
 export const AGENTS: [AccountAgent, string][] = [
@@ -106,31 +112,58 @@ export function formatCost(sum: { tokens: number; cost_micro: number; unpriced: 
   return { text: dollars(sum.cost_micro) };
 }
 
+const normSplit = (s?: ProviderSplit): SplitTotals => ({
+  tokens: s?.tokens ?? 0,
+  cost_micro: s?.cost_micro ?? 0,
+  unpriced: s?.unpriced ?? 0,
+});
+const sumSplits = (list: SplitTotals[]): SplitTotals =>
+  list.reduce(
+    (acc, s) => ({ tokens: acc.tokens + s.tokens, cost_micro: acc.cost_micro + s.cost_micro, unpriced: acc.unpriced + s.unpriced }),
+    { tokens: 0, cost_micro: 0, unpriced: 0 },
+  );
+
+/** Format one cost/token cell honestly (U-18: unpriced usage renders `—` instead of `$0.00`). */
+function formatCell(val: number, split: SplitTotals, isCost: boolean, t: T): { text: string; title?: string } {
+  if (!isCost) return { text: fmtTok(val) };
+  if (split.tokens > 0 && split.unpriced >= split.tokens) {
+    return { text: '—', title: t('usage.v4.costSome') };
+  }
+  if (split.tokens > 0 && split.unpriced > 0) {
+    return { text: `≥${dollars(split.cost_micro)}`, title: t('usage.v4.costSome') };
+  }
+  return { text: fmtUsd(val) };
+}
+
 /** Convert core `Detail.series` into chart & timeline points for Cost ($) or Tokens mode. */
 export function buildSeries(d: Detail | null, days: Days, isCost: boolean, t: T): SeriesPoint[] {
   const wdNames = t('usage.v4.weekdays').split(' ');
-  const buckets = d?.series ?? [];
+  const buckets = Array.isArray(d?.series) ? d.series : [];
   if (buckets.length === 0) return [];
-  const valOf = (s: ProviderSplit) => (isCost ? s.cost_micro / 1e6 : s.tokens);
+  const valOf = (s: SplitTotals) => (isCost ? s.cost_micro / 1e6 : s.tokens);
   return buckets.map((b) => {
-    const c = valOf(b.claude);
-    const x = valOf(b.codex);
-    const a = valOf(b.antigravity);
+    const cSplit = normSplit(b.claude);
+    const xSplit = normSplit(b.codex);
+    const aSplit = normSplit(b.antigravity);
+    const totSplit = sumSplits([cSplit, xSplit, aSplit]);
+    const c = valOf(cSplit);
+    const x = valOf(xSplit);
+    const a = valOf(aSplit);
     const total = c + x + a;
     if (days === '1') {
       const h = b.hour ?? 0;
       const hh = String(h).padStart(2, '0');
-      return { d: `${hh}:00`, short: `${hh}h`, wknd: false, c, x, a, total };
+      return { d: `${hh}:00`, short: `${hh}h`, wknd: false, c, x, a, total, cSplit, xSplit, aSplit, totSplit };
     }
     if (days === '90' || b.span_days > 1) {
       const startLbl = dayShort(b.day);
       const endLbl = dayShort(b.day + Math.max(0, b.span_days - 1));
-      return { d: b.span_days > 1 ? `${startLbl}–${endLbl}` : startLbl, short: startLbl, wknd: false, c, x, a, total };
+      return { d: b.span_days > 1 ? `${startLbl}–${endLbl}` : startLbl, short: startLbl, wknd: false, c, x, a, total, cSplit, xSplit, aSplit, totSplit };
     }
     const { label: wd, wknd } = weekdayOf(b.day, wdNames);
     const lbl = dayShort(b.day);
     const short = days === '7' ? `${wd} ${new Date(b.day * 86_400_000).getUTCDate()}` : lbl;
-    return { d: lbl, short, wd, wknd, c, x, a, total };
+    return { d: lbl, short, wd, wknd, c, x, a, total, cSplit, xSplit, aSplit, totSplit };
   });
 }
 
@@ -149,6 +182,7 @@ function modelProvider(g: Group): ProviderId {
 export function ProviderSpotlight({
   t,
   values,
+  splits,
   isCost,
   spot,
   onToggle,
@@ -156,12 +190,12 @@ export function ProviderSpotlight({
 }: {
   t: T;
   values: Record<ProviderId, number>;
+  splits: Record<ProviderId, SplitTotals>;
   isCost: boolean;
   spot: ProviderId | null;
   onToggle: (p: ProviderId) => void;
   onClear: () => void;
 }) {
-  const f = isCost ? fmtUsd : fmtTok;
   const total = values.claude + values.codex + values.antigravity;
   const sum = total || 1;
   const spottedName = PROVIDERS.find((p) => p.id === spot)?.name ?? '';
@@ -179,6 +213,9 @@ export function ProviderSpotlight({
       <div className="u5-prov-rows">
         {PROVIDERS.map((p) => {
           const val = values[p.id];
+          const split = splits[p.id];
+          const allUnpriced = isCost && split.tokens > 0 && split.unpriced >= split.tokens;
+          const cell = formatCell(val, split, isCost, t);
           const share = total > 0 ? Math.round((100 * val) / sum) : 0;
           const cls = spot ? (spot === p.id ? ` spotted ${p.key}` : ' dimmed') : '';
           return (
@@ -188,6 +225,7 @@ export function ProviderSpotlight({
               className={`u5-prov-mini${cls}`}
               data-spot={p.id}
               aria-pressed={spot === p.id}
+              title={cell.title}
               onClick={() => onToggle(p.id)}
             >
               <div className="u5-prov-head">
@@ -197,8 +235,8 @@ export function ProviderSpotlight({
                 </span>
                 <span className={`u5-spot-dot ${p.key}`} />
               </div>
-              <div className="u5-prov-num">{f(val)}</div>
-              <div className="u5-prov-pct">{t('usage.v5.sharePct', { pct: share })}</div>
+              <div className="u5-prov-num">{cell.text}</div>
+              <div className="u5-prov-pct">{allUnpriced ? '—' : t('usage.v5.sharePct', { pct: share })}</div>
             </button>
           );
         })}
@@ -366,7 +404,6 @@ export function UsageBreakdown({
   worktreeRollup: boolean;
   onWorktreeRollup: (v: boolean) => void;
 }) {
-  const f = isCost ? fmtUsd : fmtTok;
   const rangeText =
     days === '1' ? t('usage.col.day') : days === '7' ? t('usage.col.week') : days === '30' ? t('usage.v4.d30') : t('usage.v4.d90');
 
@@ -406,6 +443,10 @@ export function UsageBreakdown({
         x: chunk.reduce((s, p) => s + p.x, 0),
         a: chunk.reduce((s, p) => s + p.a, 0),
         total: chunk.reduce((s, p) => s + p.total, 0),
+        cSplit: sumSplits(chunk.map((p) => p.cSplit)),
+        xSplit: sumSplits(chunk.map((p) => p.xSplit)),
+        aSplit: sumSplits(chunk.map((p) => p.aSplit)),
+        totSplit: sumSplits(chunk.map((p) => p.totSplit)),
       });
     }
     return out.reverse();
@@ -471,6 +512,7 @@ export function UsageBreakdown({
               const cost = formatCost(m, t);
               const label = !m.key ? t('usage.v4.noModel') : m.unpriced >= m.tokens ? t('usage.costUnknown', { models: m.key }) : m.key;
               const cachePct = pct(m.parts[3], m.parts[0] + m.parts[3]);
+              const allUnpriced = isCost && m.tokens > 0 && m.unpriced >= m.tokens;
               const share = Math.round((100 * (isCost ? m.cost_micro : m.tokens)) / tot);
               const dimRow = spot && spot !== prov ? 'dim-row' : undefined;
               return (
@@ -492,12 +534,12 @@ export function UsageBreakdown({
                     {isCost ? tokens(m.tokens) : cost.text}
                   </td>
                   <td className="r u5-muted">{cachePct}%</td>
-                  <td className="r">
+                  <td className="r" title={allUnpriced ? cost.title : undefined}>
                     <span className="u5-mini-bar-wrap">
                       <span className="u5-mini-track" aria-hidden="true">
-                        <span className={`u5-mini-fill ${pKey}`} style={{ width: `${share}%` }} />
+                        <span className={`u5-mini-fill ${pKey}`} style={{ width: `${allUnpriced ? 0 : share}%` }} />
                       </span>
-                      <span className="mono">{share}%</span>
+                      <span className="mono">{allUnpriced ? '—' : `${share}%`}</span>
                     </span>
                   </td>
                 </tr>
@@ -528,25 +570,31 @@ export function UsageBreakdown({
               </td>
             </tr>
           ) : (
-            timelineRows.map((r, i) => (
-              <tr key={`${r.d}-${i}`}>
-                <td>
-                  <span className="u5-name-main mono">
-                    {r.d}
-                    {r.wd ? <span className="u5-wd-tag"> {r.wd}</span> : null}
-                  </span>
-                </td>
-                <td className={`r u5-muted${spot === 'claude' ? ' spot-col' : ''}`}>{f(r.c)}</td>
-                <td className={`r u5-muted${spot === 'codex' ? ' spot-col' : ''}`}>{f(r.x)}</td>
-                <td className={`r u5-muted${spot === 'antigravity' ? ' spot-col' : ''}`}>{f(r.a)}</td>
-                <td className="r">
-                  <span className="u5-mini-bar-wrap">
-                    <StackedMiniBar c={r.c} x={r.x} a={r.a} maxVal={maxV} spot={spot} />
-                    <b>{f(r.total)}</b>
-                  </span>
-                </td>
-              </tr>
-            ))
+            timelineRows.map((r, i) => {
+              const cCell = formatCell(r.c, r.cSplit, isCost, t);
+              const xCell = formatCell(r.x, r.xSplit, isCost, t);
+              const aCell = formatCell(r.a, r.aSplit, isCost, t);
+              const totCell = formatCell(r.total, r.totSplit, isCost, t);
+              return (
+                <tr key={`${r.d}-${i}`}>
+                  <td>
+                    <span className="u5-name-main mono">
+                      {r.d}
+                      {r.wd ? <span className="u5-wd-tag"> {r.wd}</span> : null}
+                    </span>
+                  </td>
+                  <td className={`r u5-muted${spot === 'claude' ? ' spot-col' : ''}`} title={cCell.title}>{cCell.text}</td>
+                  <td className={`r u5-muted${spot === 'codex' ? ' spot-col' : ''}`} title={xCell.title}>{xCell.text}</td>
+                  <td className={`r u5-muted${spot === 'antigravity' ? ' spot-col' : ''}`} title={aCell.title}>{aCell.text}</td>
+                  <td className="r" title={totCell.title}>
+                    <span className="u5-mini-bar-wrap">
+                      <StackedMiniBar c={r.c} x={r.x} a={r.a} maxVal={maxV} spot={spot} />
+                      <b>{totCell.text}</b>
+                    </span>
+                  </td>
+                </tr>
+              );
+            })
           )}
         </tbody>
       </table>
@@ -577,6 +625,7 @@ export function UsageBreakdown({
           ) : (
             projects.map((r) => {
               const cost = formatCost({ tokens: r.tokens, cost_micro: r.cost, unpriced: r.unpriced }, t);
+              const allUnpriced = isCost && r.tokens > 0 && r.unpriced >= r.tokens;
               const share = Math.round((100 * metricOf(r)) / totSum);
               const sub =
                 r.project === null
@@ -604,10 +653,10 @@ export function UsageBreakdown({
                     {isCost ? tokens(r.tokens) : cost.text}
                   </td>
                   <td className="r u5-muted">{r.sessions}</td>
-                  <td className="r">
+                  <td className="r" title={allUnpriced ? cost.title : undefined}>
                     <span className="u5-mini-bar-wrap">
                       <StackedMiniBar c={cVal} x={xVal} a={aVal} maxVal={maxV} spot={spot} />
-                      <span className="mono">{share}%</span>
+                      <span className="mono">{allUnpriced ? '—' : `${share}%`}</span>
                     </span>
                   </td>
                 </tr>
@@ -666,7 +715,7 @@ export function UsageBreakdown({
       </div>
       <div className="u5-foot-note">
         <span>{t('usage.v5.footNote')}</span>
-        <span className="mono">ADR 0001</span>
+        <span>{t('usage.v5.localOnly')}</span>
       </div>
     </div>
   );
@@ -737,6 +786,7 @@ export function UsageLimits({
   t,
   core,
   accounts,
+  rowsLoaded,
   filteredByAccount,
   nameOf,
   now,
@@ -750,6 +800,7 @@ export function UsageLimits({
   t: T;
   core: CoreClient;
   accounts: { r: AccountUsage; agent: AccountAgent; title: string; key: string }[];
+  rowsLoaded: boolean;
   filteredByAccount?: boolean;
   nameOf: (r: AccountUsage) => string;
   now: number;
@@ -817,7 +868,7 @@ export function UsageLimits({
               <WideMeter
                 t={t}
                 label={t('usage.v5.window5h')}
-                badge="300m"
+                badge={t('usage.v5.badge5h')}
                 limit={sessionLim}
                 span={5 * 3600}
                 now={now}
@@ -829,7 +880,7 @@ export function UsageLimits({
               <WideMeter
                 t={t}
                 label={t('usage.v5.windowWeekly')}
-                badge="7d"
+                badge={t('usage.v5.badge7d')}
                 limit={weeklyLim}
                 span={7 * 86_400}
                 now={now}
@@ -842,7 +893,7 @@ export function UsageLimits({
                 key={ex.key}
                 t={t}
                 label={extraWindowLabel(t, ex.key)}
-                badge={ex.window_mins === 300 ? '300m' : '7d'}
+                badge={t(ex.window_mins === 300 ? 'usage.v5.badge5h' : 'usage.v5.badge7d')}
                 limit={ex.limit}
                 span={(ex.window_mins ?? 7 * 24 * 60) * 60}
                 now={now}
@@ -853,7 +904,16 @@ export function UsageLimits({
             {agent === 'claude' && !sessionLim && (
               <div className="u5-absent-hint">
                 <span>{t('usage.v5.claude5hAbsent')}</span>
-                <a href={CLAUDE_USAGE_URL} target="_blank" rel="noopener noreferrer" className="u5-ext-link">
+                <a
+                  href={CLAUDE_USAGE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="u5-ext-link"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    void openExternal(CLAUDE_USAGE_URL);
+                  }}
+                >
                   {t('usage.v5.openClaudeUsage')}
                 </a>
               </div>
@@ -888,7 +948,24 @@ export function UsageLimits({
         );
       })}
 
-      {/* Honest Antigravity local card — zero fake 5h/7d quota bars (ADR 0001). */}
+      {/* Fallback Codex reset preferences card once accounts finish loading with no Codex account shown, so Settings search & palette always reach these fields without remounting focus mid-load. */}
+      {rowsLoaded && !renderedCodexPrefs && (
+        <div className="u5-limit-card" data-codex-reset-prefs tabIndex={-1}>
+          <details
+            className="u5-quiet-prefs"
+            open={prefsOpen}
+            onToggle={(e) => onTogglePrefs((e.currentTarget as HTMLDetailsElement).open)}
+          >
+            <summary>{t('usage.v5.codexResetPrefs')}</summary>
+            <div className="u5-prefs-body">
+              <CodexResetSettings t={t} core={core} />
+              {resetsOn && <ResetLog t={t} log={resets.log} problem={resets.logProblem} />}
+            </div>
+          </details>
+        </div>
+      )}
+
+      {/* Honest Antigravity local card — no fabricated 5h/7d quota bars. */}
       {!filteredByAccount && (
         <div className="u5-limit-card" data-limit="antigravity:local" tabIndex={-1}>
           <div className="u5-limit-head">

@@ -11720,6 +11720,12 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "unpriced": {
+          "description": "Tokens of models `PRICES` does not list (in `tokens`, left out of `cost_micro`).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "required": [

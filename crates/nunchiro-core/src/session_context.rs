@@ -190,8 +190,9 @@ static ACP_USAGE: Mutex<Vec<(String, ContextUse)>> = Mutex::new(Vec::new());
 
 fn parse_u64(v: &Value) -> Option<u64> {
     v.as_u64().or_else(|| {
+        // `u64::MAX as f64` rounds up to 2^64, so strict `<` rejects any float >= 2^64.
         v.as_f64()
-            .filter(|n| n.is_finite() && *n >= 0.0)
+            .filter(|n| n.is_finite() && *n >= 0.0 && *n < (u64::MAX as f64))
             .map(|n| n.round() as u64)
     })
 }
@@ -293,21 +294,20 @@ pub(crate) fn reply(home: &Path, registry: &Mutex<Sessions>, id: &str, refresh: 
 /// after a core restart) the model table may name a smaller window than the session has, so there is no reading.
 pub(crate) fn sure_fill(home: &Path, registry: &Mutex<Sessions>, id: &str) -> Option<Fill> {
     let kind = registry.lock().ok()?.context_target(id)?.kind;
+    // Untrusted ACP `usage_update` feeds only the live UI Context % bar (`reply`), never automatic coordinator handover.
     if kind == AgentKind::Acp {
-        let u = acp_context_use(id)?;
-        return Some(Fill {
-            used: u.used,
-            window: u.window,
-            used_percentage: None,
-        });
+        return None;
     }
     if kind == AgentKind::Claude && told(id).is_none() {
         return None;
     }
     sure(kind, told(id), reply(home, registry, id, false).ok()?)
 }
-/// `sure_fill`'s rule on a context reply: a Claude window only as its status line told it (`told`).
+/// `sure_fill`'s rule on a context reply: a Claude window only as its status line told it (`told`), never ACP.
 fn sure(kind: AgentKind, told: Option<Told>, reply: Reply) -> Option<Fill> {
+    if kind == AgentKind::Acp {
+        return None;
+    }
     match reply {
         Reply::SessionContext {
             used,

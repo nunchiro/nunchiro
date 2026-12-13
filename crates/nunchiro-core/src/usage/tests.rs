@@ -738,3 +738,128 @@ fn detail_1d_aggregates_hourly_buckets_per_provider() {
     assert_eq!(bp.codex.tokens, 4000);
     let _ = fs::remove_dir_all(&h);
 }
+
+fn utc_iso(ts: i64) -> String {
+    let days = ts.div_euclid(DAY);
+    let rem = ts.rem_euclid(DAY);
+    let (h, m, s) = (rem / 3600, (rem % 3600) / 60, rem % 60);
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let mo = if mp < 10 { mp + 3 } else { mp - 9 };
+    let yr = y + i64::from(mo <= 2);
+    format!("{yr:04}-{mo:02}-{d:02}T{h:02}:{m:02}:{s:02}Z")
+}
+
+#[test]
+fn detail_7d_30d_90d_bucket_boundaries_never_overcount_or_exceed_active_days() {
+    for (tag, local_hour) in [("01h", 1), ("21h", 21)] {
+        let now = local(2026, 10, 28, local_hour, 30);
+        let h = home(&format!("bounds-{tag}"));
+        let claude_dir = h.join("claude");
+        fs::create_dir_all(claude_dir.join("projects/p")).unwrap();
+        // Seed 1 event per hour from 92 days before `now` up to `now` (every hour has 100 tokens).
+        let start_ts = local(2026, 10, 28, 0, 15) - 92 * DAY;
+        let mut lines = String::new();
+        let mut ts = start_ts;
+        let mut seq = 0u64;
+        while ts <= now {
+            seq += 1;
+            lines.push_str(&format!(
+                r#"{{"type":"assistant","timestamp":"{}","cwd":"/p","sessionId":"s1","message":{{"id":"m{seq}","model":"claude-sonnet-4-20250514","usage":{{"input_tokens":100,"output_tokens":0}}}}}}"#,
+                utc_iso(ts)
+            ));
+            lines.push('\n');
+            ts += 3600;
+        }
+        fs::write(claude_dir.join("projects/p/a.jsonl"), &lines).unwrap();
+        let own = |a: Agent| (a == Agent::Claude).then(|| claude_dir.clone());
+
+        for days in [7u32, 30, 90] {
+            let d = detail(
+                &h,
+                &own,
+                now,
+                &seoul,
+                days,
+                &Filter::default(),
+                &mut Budget::request(),
+            )
+            .unwrap();
+            let expected_buckets = if days == 90 { 13 } else { days as usize };
+            assert_eq!(d.series.len(), expected_buckets, "{tag} {days}d");
+            assert!(
+                d.active_days <= days,
+                "{tag} {days}d active_days={} exceeded days={days}",
+                d.active_days
+            );
+            assert_eq!(
+                d.active_days, days,
+                "{tag} {days}d expected every day active"
+            );
+            for (i, b) in d.series.iter().enumerate() {
+                let max_tokens = u64::from(b.span_days) * 24 * 100;
+                assert!(
+                    b.claude.tokens <= max_tokens,
+                    "{tag} {days}d bucket {i} overcounted: got {} > max {max_tokens}",
+                    b.claude.tokens
+                );
+            }
+            let expected_b0 = if days == 90 { 7 * 24 * 100 } else { 24 * 100 };
+            assert_eq!(
+                d.series[0].claude.tokens, expected_b0,
+                "{tag} {days}d bucket 0 must hold exact first calendar bucket with zero pre-window spill"
+            );
+            let sum_series: u64 = d.series.iter().map(|b| b.claude.tokens).sum();
+            assert_eq!(
+                sum_series, d.total.tokens,
+                "{tag} {days}d series sum must equal detail.total.tokens"
+            );
+        }
+        let _ = fs::remove_dir_all(&h);
+    }
+}
+
+#[test]
+fn detail_series_and_folder_splits_track_unpriced_tokens() {
+    let h = home("unpriced-splits");
+    let claude_dir = h.join("claude");
+    fs::create_dir_all(claude_dir.join("projects/p")).unwrap();
+    fs::write(
+        claude_dir.join("projects/p/a.jsonl"),
+        concat!(
+            r#"{"type":"assistant","timestamp":"2026-10-28T11:30:00Z","cwd":"/proj/mystery","sessionId":"s1","message":{"id":"m1","model":"claude-future-99","usage":{"input_tokens":5000,"output_tokens":1000}}}"#,
+            "\n",
+        ),
+    )
+    .unwrap();
+    let own = |a: Agent| (a == Agent::Claude).then(|| claude_dir.clone());
+    let d = detail(
+        &h,
+        &own,
+        NOW,
+        &seoul,
+        7,
+        &Filter::default(),
+        &mut Budget::request(),
+    )
+    .unwrap();
+    assert_eq!(d.total.tokens, 6000);
+    assert_eq!(d.total.cost_micro, 0);
+    assert_eq!(d.total.unpriced, 6000);
+    let last = d.series.last().unwrap();
+    assert_eq!(last.claude.tokens, 6000);
+    assert_eq!(last.claude.cost_micro, 0);
+    assert_eq!(last.claude.unpriced, 6000);
+    let bp = d.folders[0].by_provider.as_ref().unwrap();
+    assert_eq!(bp.claude.tokens, 6000);
+    assert_eq!(bp.claude.cost_micro, 0);
+    assert_eq!(bp.claude.unpriced, 6000);
+    let _ = fs::remove_dir_all(&h);
+}

@@ -108,7 +108,11 @@ function quoting(quote: Quote): Extension {
     class {
       private sel: ReturnType<typeof lineSelect>;
       constructor(readonly view: EditorView) {
-        this.sel = lineSelect(view.dom, (e) => this.lineAt(e), (y) => this.lineNear(y), (range) => view.dispatch({ effects: setRange.of(range) }));
+        const picked = (e: MouseEvent) => {
+          const at = this.lineAt(e);
+          return at && { ...at, n: this.inFile(at.n) };
+        };
+        this.sel = lineSelect(view.dom, picked, (y) => this.lineNear(y), (range) => view.dispatch({ effects: setRange.of(range) }));
         drop = this.sel.clear;
         view.dom.addEventListener('mousemove', this.move);
         view.dom.addEventListener('mouseleave', this.leave);
@@ -131,9 +135,14 @@ function quoting(quote: Quote): Extension {
         const block = this.view.lineBlockAtHeight(y);
         return y > block.bottom ? null : { n: this.view.state.doc.lineAt(block.from).number, gutter: inGutter };
       }
-      /** Every CodeMirror line counts: the one at that height, the first or last one beyond the text. */
+      /** A final newline gives CodeMirror one more, empty line: the file ends on the line before it. */
+      inFile(n: number) {
+        const { doc } = this.view.state;
+        return n > 1 && n === doc.lines && !doc.line(n).length ? n - 1 : n;
+      }
+      /** The line at that height, or the first or last one beyond the text. */
       lineNear(y: number) {
-        return this.view.state.doc.lineAt(this.view.lineBlockAtHeight(y - this.view.documentTop).from).number;
+        return this.inFile(this.view.state.doc.lineAt(this.view.lineBlockAtHeight(y - this.view.documentTop).from).number);
       }
       hover(n: number | null) {
         if (n !== this.view.state.field(state).hot) this.view.dispatch({ effects: setHot.of(n) });

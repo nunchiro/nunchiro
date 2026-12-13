@@ -23,6 +23,7 @@ pub const KNOWN_FEATURES: &[&str] = &[
     "life.reach", // caps/reach.rs ("on" derives and enforces seat Reach; default "off")
     "permissions.allow_full_access", // caps/canonical.rs (synced Allow Full access master unlock; default true)
     "skills.night", // team/skills.rs: opt-in night skill drafting from clean lessons only (default false)
+    "providers.auto_update_idle", // agent_update.rs: opt-in idle auto-update for supported tools (default false)
 ];
 
 /// V2.5-31 (needs 145): the orchestration skill's switch, stored by the core under `orchestration` in settings.json and

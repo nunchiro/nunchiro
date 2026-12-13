@@ -7,17 +7,22 @@ import { plainError, tipError } from '../../errors';
 import { useScope } from '../shell/scope';
 
 const ACTIVE_MS = 1_000;
-const IDLE_MS = 5_000; // the core answers from memory; an update started elsewhere shows within this
+const IDLE_MS = 5_000; // Providers page is open: the core answers from memory, so updates started elsewhere show quickly
+const BACKGROUND_MS = 300_000; // StatusBar / closed Providers page: calm 5-minute background cadence when idle
+
+export type UpdatePollMode = 'active' | 'background';
 
 const formatBytes = (n: number) =>
   n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / (1024 * 1024)).toFixed(1)} MB`;
 
-// One poll for every row on the page, while any row is mounted.
+// One poll shared by all subscribers, using fast cadence only while an update runs or the Providers page is open.
 let rows: ToolUpdate[] = [];
 let polling: CoreClient | null = null;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let latest = 0;
+let lastRunningOrUnchecked = true;
 const listeners = new Set<() => void>();
+const activeListeners = new Set<() => void>();
 
 export async function poll(core: CoreClient) {
   clearTimeout(timer);
@@ -32,32 +37,79 @@ export async function poll(core: CoreClient) {
   } catch {
     if (mine !== latest) return; // a lost core: the next tick tries again
   }
-  timer = setTimeout(() => void poll(core), active ? ACTIVE_MS : IDLE_MS);
+  lastRunningOrUnchecked = active;
+  const delay = active ? ACTIVE_MS : activeListeners.size > 0 ? IDLE_MS : BACKGROUND_MS;
+  timer = setTimeout(() => void poll(core), delay);
 }
 
-function subscribe(core: CoreClient, listener: () => void) {
+function subscribe(core: CoreClient, listener: () => void, mode: UpdatePollMode) {
+  const hadActive = activeListeners.size > 0;
   listeners.add(listener);
+  if (mode === 'active') activeListeners.add(listener);
   if (polling !== core) {
     polling = core;
+    void poll(core);
+  } else if (!hadActive && activeListeners.size > 0) {
+    // Providers page opened while a calm background timer was sleeping: poll now and switch to active cadence.
     void poll(core);
   }
   return () => {
     listeners.delete(listener);
-    if (listeners.size) return;
-    polling = null;
-    latest++;
-    clearTimeout(timer);
-    rows = [];
+    activeListeners.delete(listener);
+    if (!listeners.size) {
+      polling = null;
+      latest++;
+      clearTimeout(timer);
+      rows = [];
+      lastRunningOrUnchecked = true;
+      return;
+    }
+    if (mode === 'active' && activeListeners.size === 0 && !lastRunningOrUnchecked && polling === core) {
+      // Providers page closed while idle: drop back to the calm background cadence immediately.
+      clearTimeout(timer);
+      timer = setTimeout(() => void poll(core), BACKGROUND_MS);
+    }
   };
 }
 
 const EMPTY_UPDATES: ToolUpdate[] = [];
 const noopSubscribe = () => () => {};
 
+/** Subscribes to the local core's tool update rows without requiring Settings ScopeProvider. */
+export function useLocalUpdates(core: CoreClient, enabled = true, mode: UpdatePollMode = 'background') {
+  const listen = useCallback((l: () => void) => (enabled ? subscribe(core, l, mode) : noopSubscribe()), [core, enabled, mode]);
+  return useSyncExternalStore(listen, () => (enabled ? rows : EMPTY_UPDATES));
+}
+
 export function useUpdates(core: CoreClient) {
   const { isRemote } = useScope();
-  const listen = useCallback((l: () => void) => (isRemote ? noopSubscribe() : subscribe(core, l)), [core, isRemote]);
-  return useSyncExternalStore(listen, () => (isRemote ? EMPTY_UPDATES : rows));
+  return useLocalUpdates(core, !isRemote, 'active');
+}
+
+/** Maps a core update tool id to its provider row id in Settings > Providers. */
+export function updateProviderId(tool: ToolUpdate['tool']): string {
+  return tool === 'antigravity_runtime' ? 'antigravity' : tool;
+}
+
+/** Count of distinct installed providers with a confirmed available update (excluding disabled tools and in-flight updates). */
+export function availableUpdateCount(updates: readonly ToolUpdate[], agentsOff: readonly string[] = []): number {
+  const providers = new Set<string>();
+  for (const r of updates) {
+    if (!r.newer || r.run?.phase === 'running') continue;
+    const id = updateProviderId(r.tool);
+    if (agentsOff.includes(id)) continue;
+    providers.add(id);
+  }
+  return providers.size;
+}
+
+/** Whether a specific provider row in Settings > Providers has a confirmed available update. */
+export function providerHasUpdate(updates: readonly ToolUpdate[], providerId: string, path?: string | null): boolean {
+  return updates.some((r) => {
+    if (!r.newer || r.run?.phase === 'running') return false;
+    if (providerId === 'antigravity' && r.tool === 'antigravity_runtime') return true;
+    return r.tool === providerId && (path == null || r.path === path);
+  });
 }
 
 export function UpdateRow({ t, core, tool, path, onChanged }: { t: T; core: CoreClient; tool: string; path?: string | null; onChanged: () => Promise<unknown> }) {

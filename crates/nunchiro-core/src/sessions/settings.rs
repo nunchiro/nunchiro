@@ -273,6 +273,9 @@ impl Sessions {
             if k == crate::home_lock::CONNECTORS_OFF_KEY {
                 crate::home_lock::check_connectors_off(v)?;
             }
+            if k == crate::agent_update::AUTO_UPDATE_IDLE_KEY {
+                crate::agent_update::check_auto_update_idle(v)?;
+            }
             if k == crate::browser::AGENT_DEFAULT_KEY {
                 crate::browser::check_agent_default(v)?;
             }
@@ -569,6 +572,58 @@ pub(super) fn allow_full_access(settings: &Settings, home: &Path) -> bool {
         }
         Some(serde_json::Value::Bool(b)) => *b,
         Some(_) => false,
+    }
+}
+fn auto_update_idle_enabled(sessions: &Sessions) -> bool {
+    crate::agent_update::auto_update_idle_enabled(
+        sessions
+            .settings
+            .features
+            .get(crate::agent_update::AUTO_UPDATE_IDLE_KEY),
+    )
+}
+pub(super) fn has_live_session_for_tool(
+    sessions: &Sessions,
+    tool: crate::agent_update::Tool,
+) -> bool {
+    if tool == crate::agent_update::Tool::Claude && crate::team::tidy_is_running() {
+        return true;
+    }
+    sessions.entries.values().any(|entry| {
+        entry.meta.state == SessionState::Running
+            && crate::agent_update::tool_matches_session(
+                &sessions.home,
+                tool,
+                entry.meta.kind,
+                entry.meta.acp_agent.as_deref(),
+            )
+    })
+}
+pub(super) fn is_tool_blocked_for_auto_update(
+    sessions: &Sessions,
+    tool: crate::agent_update::Tool,
+) -> bool {
+    crate::agent_update::tool_is_disabled(
+        tool,
+        sessions
+            .settings
+            .features
+            .get(crate::agent_update::AGENTS_OFF_KEY),
+    ) || has_live_session_for_tool(sessions, tool)
+}
+pub(super) fn handle_agent_update(sessions: &Sessions, request: Request) -> Response {
+    crate::agent_update::handle(
+        &sessions.home,
+        request,
+        auto_update_idle_enabled(sessions),
+        |tool| is_tool_blocked_for_auto_update(sessions, tool),
+    )
+}
+pub(super) fn tick_agent_auto_update(sessions: &Sessions) {
+    if auto_update_idle_enabled(sessions) {
+        crate::agent_update::maybe_auto_update(&sessions.home, |tool| {
+            is_tool_blocked_for_auto_update(sessions, tool)
+        });
     }
 }
 /// Ticket 250: the largest serialised feature value `quit_settings` stores.

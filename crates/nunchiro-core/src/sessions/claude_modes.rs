@@ -446,6 +446,7 @@ impl Sessions {
         &self,
         launch: &Launch,
     ) -> Result<(Option<crate::approval::CommandProof>, Option<String>), String> {
+        crate::agent_update::check_not_updating_start(&self.home, &launch.start)?;
         if self
             .removing_worktrees
             .iter()

@@ -11106,6 +11106,7 @@ fn approved_arguments_reach_owner_starts_only() {
 // Ticket 1002 lane 1: the Home seat lock's tests (kept apart: this file passed the publish scan's 1 MiB line).
 mod acp_read_tests; // agent read of an ACP seat's chat
 mod agent_turn_tests; // VC1 part A: the canary's own turn
+mod agent_update_tests; // idle auto-update live-session guards, agents.off, and launch gate
 mod budget_tests; // a goal run's and a day's budget
 mod caps_mode_tests; // ORCH-2 K3 step 5 inside a session: a mode change meets the ceiling
 mod codex_start_gate_tests; // the mark of a Codex start whose launch read no config

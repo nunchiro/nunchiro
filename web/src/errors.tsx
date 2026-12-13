@@ -208,7 +208,7 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^(project )?name must be 1-\d+ characters/, 'err.g.nameRule'], // tree.rs, projects/mod.rs
   [/^path is outside every project$/, 'err.g.pathProject'], // projects/mod.rs
   [/^this tool is not installed$/, 'err.g.updNotInstalled'], // agent_update.rs
-  [/^(this tool is already updating|another npm update is running)$/, 'err.g.updBusy'], // agent_update.rs
+  [/^(this tool is already updating|another npm update is running|this tool is updating; wait until the update finishes)$/, 'err.g.updBusy'], // agent_update.rs
   [/^(no confirmed update command for this tool|this install is not one its update command is for)$/, 'err.g.updManual'], // agent_update.rs
   // The subject is SubjectKind::label (approval/mod.rs) or `<agent> command` (approval/command.rs); `7` is the stand-in tests/core-reasons.ts gives a value.
   [/^(?:(?:widget|integration source|agent|agent command|7|\w+ command) (?:is not approved|changed since it was approved)|(?:widget|integration source|agent|agent command|7) changed since it was shown; review it again)$/, 'err.g.notApproved'],

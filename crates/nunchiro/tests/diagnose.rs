@@ -829,6 +829,7 @@ fn diagnose_features_drop_numbers() {
             "life.reach",
             "permissions.allow_full_access",
             "skills.night",
+            "providers.auto_update_idle",
         ],
         "add a known id below when one ships"
     );

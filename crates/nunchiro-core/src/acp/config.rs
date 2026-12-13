@@ -172,6 +172,14 @@ pub fn find(home: &Path, name: &str) -> Result<Entry, String> {
         .ok_or_else(|| format!("no agent {name:?} in agents.toml"))
 }
 
+/// Bundled default command name for a known agent (from `known.toml`), e.g. `"opencode"` for `"kimi"`.
+pub(crate) fn known_command(name: &str) -> Option<&'static str> {
+    super::known()
+        .iter()
+        .find(|k| k.name == name)
+        .map(|k| k.command.as_str())
+}
+
 /// Whether `s` names Claude: for each whitespace token (a shell string holds several) and the value after its first
 /// `=`, the last path segment (split on `/` and `\`, minus one `@version` and one known extension) holds "claude", or
 /// the package folder under a `node_modules/` does. A folder anywhere else in the path does not count.

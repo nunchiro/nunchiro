@@ -320,6 +320,13 @@ impl Launch {
         }
         Ok(())
     }
+    fn check_preconditions(&self) -> Result<(), String> {
+        self.check_start_args()?;
+        if self.start.label.len() > 256 {
+            return Err("label exceeds 256 bytes".into());
+        }
+        crate::agent_update::check_not_updating_start(&self.home, &self.start)
+    }
     pub fn prepare(mut self) -> Result<Self, String> {
         self.take_no_mcp_arg();
         if self.read_only
@@ -328,13 +335,10 @@ impl Launch {
         {
             return Err("read-only session cannot use writable sandbox flags".into());
         }
-        self.check_start_args()?;
+        self.check_preconditions()?;
         #[cfg(test)]
         if let Some(hook) = IN_PREPARE.take() {
             hook();
-        }
-        if self.start.label.len() > 256 {
-            return Err("label exceeds 256 bytes".into());
         }
         // Ticket 358: refused here, before any worktree exists; `start` reads it again under the lock.
         self.command = crate::approval::check_command(&self.home, self.start.kind)?;

@@ -26,6 +26,14 @@ declare module '../index' {
     'providerUpdate.alsoOnPath': true;
     'providerUpdate.alsoItem': true;
     'providerUpdate.caskHint': true;
+    'providerUpdate.statusOne': true;
+    'providerUpdate.statusMany': true;
+    'providerUpdate.statusTip': true;
+    'providerUpdate.rowBadge': true;
+    'providerUpdate.navLabelOne': true;
+    'providerUpdate.navLabelMany': true;
+    'providerUpdate.autoIdleLabel': true;
+    'providerUpdate.autoIdleDesc': true;
   }
 }
 
@@ -55,6 +63,14 @@ export const en = {
   'providerUpdate.alsoOnPath': 'Also on PATH: {list} (not used)',
   'providerUpdate.alsoItem': '{path} {version}',
   'providerUpdate.caskHint': 'Installed with Homebrew: run brew upgrade --cask {cask}',
+  'providerUpdate.statusOne': '{n} CLI update',
+  'providerUpdate.statusMany': '{n} CLI updates',
+  'providerUpdate.statusTip': 'Open Settings > Providers to review available updates',
+  'providerUpdate.rowBadge': 'New version',
+  'providerUpdate.navLabelOne': '{title}, {n} update available',
+  'providerUpdate.navLabelMany': '{title}, {n} updates available',
+  'providerUpdate.autoIdleLabel': 'Automatically update supported tools when idle',
+  'providerUpdate.autoIdleDesc': 'Updates only when no live sessions of that tool are running. Never modifies Homebrew Cask installs.',
 };
 
 export const ko = {
@@ -83,6 +99,14 @@ export const ko = {
   'providerUpdate.alsoOnPath': 'PATH에도 있음: {list} (사용하지 않음)',
   'providerUpdate.alsoItem': '{path} {version}',
   'providerUpdate.caskHint': 'Homebrew로 설치됨: brew upgrade --cask {cask} 를 실행하세요',
+  'providerUpdate.statusOne': 'CLI 업데이트 {n}개',
+  'providerUpdate.statusMany': 'CLI 업데이트 {n}개',
+  'providerUpdate.statusTip': '설정 > 제공자를 열어 사용 가능한 업데이트를 확인합니다',
+  'providerUpdate.rowBadge': '새 버전',
+  'providerUpdate.navLabelOne': '{title}, 업데이트 {n}개 사용 가능',
+  'providerUpdate.navLabelMany': '{title}, 업데이트 {n}개 사용 가능',
+  'providerUpdate.autoIdleLabel': '유휴 상태일 때 지원 도구 자동 업데이트',
+  'providerUpdate.autoIdleDesc': '해당 도구의 실행 중인 세션이 없을 때만 업데이트합니다. Homebrew Cask 설치는 변경하지 않습니다.',
 };
 
 export const ja = {
@@ -111,6 +135,14 @@ export const ja = {
   'providerUpdate.alsoOnPath': 'PATH 上の他の候補：{list}（使用されていません）',
   'providerUpdate.alsoItem': '{path} {version}',
   'providerUpdate.caskHint': 'Homebrew でインストール済み。brew upgrade --cask {cask} を実行してください',
+  'providerUpdate.statusOne': 'CLI アップデート {n} 件',
+  'providerUpdate.statusMany': 'CLI アップデート {n} 件',
+  'providerUpdate.statusTip': '設定 > プロバイダーを開いて利用可能なアップデートを確認します',
+  'providerUpdate.rowBadge': '新バージョン',
+  'providerUpdate.navLabelOne': '{title}、{n} 件のアップデートあり',
+  'providerUpdate.navLabelMany': '{title}、{n} 件のアップデートあり',
+  'providerUpdate.autoIdleLabel': 'アイドル時に対応ツールを自動アップデート',
+  'providerUpdate.autoIdleDesc': 'そのツールの実行中セッションがない場合のみアップデートします。Homebrew Cask でインストールされたツールは変更しません。',
 };
 
 export const zhHans = {
@@ -139,6 +171,14 @@ export const zhHans = {
   'providerUpdate.alsoOnPath': 'PATH 中还有：{list}（未使用）',
   'providerUpdate.alsoItem': '{path} {version}',
   'providerUpdate.caskHint': '通过 Homebrew 安装：请运行 brew upgrade --cask {cask}',
+  'providerUpdate.statusOne': '{n} 个 CLI 更新',
+  'providerUpdate.statusMany': '{n} 个 CLI 更新',
+  'providerUpdate.statusTip': '打开设置 > 提供商以查看可用更新',
+  'providerUpdate.rowBadge': '新版本',
+  'providerUpdate.navLabelOne': '{title}，有 {n} 个可用更新',
+  'providerUpdate.navLabelMany': '{title}，有 {n} 个可用更新',
+  'providerUpdate.autoIdleLabel': '空闲时自动更新受支持的工具',
+  'providerUpdate.autoIdleDesc': '仅在该工具没有运行中的会话时更新。不会修改 Homebrew Cask 安装的工具。',
 };
 
 export const zhHant = {
@@ -167,6 +207,14 @@ export const zhHant = {
   'providerUpdate.alsoOnPath': 'PATH 中還有：{list}（未使用）',
   'providerUpdate.alsoItem': '{path} {version}',
   'providerUpdate.caskHint': '透過 Homebrew 安裝：請執行 brew upgrade --cask {cask}',
+  'providerUpdate.statusOne': '{n} 個 CLI 更新',
+  'providerUpdate.statusMany': '{n} 個 CLI 更新',
+  'providerUpdate.statusTip': '開啟設定 > 提供者以檢視可用更新',
+  'providerUpdate.rowBadge': '新版本',
+  'providerUpdate.navLabelOne': '{title}，有 {n} 個可用更新',
+  'providerUpdate.navLabelMany': '{title}，有 {n} 個可用更新',
+  'providerUpdate.autoIdleLabel': '閒置時自動更新受支援的工具',
+  'providerUpdate.autoIdleDesc': '僅在該工具沒有執行中的工作階段時更新。不會修改 Homebrew Cask 安裝的工具。',
 };
 
 export const es = {
@@ -195,6 +243,14 @@ export const es = {
   'providerUpdate.alsoOnPath': 'También en el PATH: {list} (no se usa)',
   'providerUpdate.alsoItem': '{path} {version}',
   'providerUpdate.caskHint': 'Instalado con Homebrew: ejecuta brew upgrade --cask {cask}',
+  'providerUpdate.statusOne': '{n} actualización de CLI',
+  'providerUpdate.statusMany': '{n} actualizaciones de CLI',
+  'providerUpdate.statusTip': 'Abre Configuración > Proveedores para revisar las actualizaciones disponibles',
+  'providerUpdate.rowBadge': 'Nueva versión',
+  'providerUpdate.navLabelOne': '{title}, {n} actualización disponible',
+  'providerUpdate.navLabelMany': '{title}, {n} actualizaciones disponibles',
+  'providerUpdate.autoIdleLabel': 'Actualizar automáticamente las herramientas compatibles cuando estén inactivas',
+  'providerUpdate.autoIdleDesc': 'Solo actualiza cuando no hay sesiones activas de esa herramienta. Nunca modifica instalaciones de Homebrew Cask.',
 };
 
 export const fr = {
@@ -223,6 +279,14 @@ export const fr = {
   'providerUpdate.alsoOnPath': 'Aussi dans le PATH : {list} (non utilisé)',
   'providerUpdate.alsoItem': '{path} {version}',
   'providerUpdate.caskHint': 'Installé avec Homebrew : exécutez brew upgrade --cask {cask}',
+  'providerUpdate.statusOne': '{n} mise à jour CLI',
+  'providerUpdate.statusMany': '{n} mises à jour CLI',
+  'providerUpdate.statusTip': 'Ouvrir Réglages > Fournisseurs pour voir les mises à jour disponibles',
+  'providerUpdate.rowBadge': 'Nouvelle version',
+  'providerUpdate.navLabelOne': '{title}, {n} mise à jour disponible',
+  'providerUpdate.navLabelMany': '{title}, {n} mises à jour disponibles',
+  'providerUpdate.autoIdleLabel': 'Mettre à jour automatiquement les outils compatibles en cas d’inactivité',
+  'providerUpdate.autoIdleDesc': 'Met à jour uniquement lorsqu’aucune session active de cet outil n’est en cours. Ne modifie jamais les installations Homebrew Cask.',
 };
 
 export const pt = {
@@ -251,4 +315,12 @@ export const pt = {
   'providerUpdate.alsoOnPath': 'Também no PATH: {list} (não usado)',
   'providerUpdate.alsoItem': '{path} {version}',
   'providerUpdate.caskHint': 'Instalado com Homebrew: execute brew upgrade --cask {cask}',
+  'providerUpdate.statusOne': '{n} atualização de CLI',
+  'providerUpdate.statusMany': '{n} atualizações de CLI',
+  'providerUpdate.statusTip': 'Abra Configurações > Provedores para ver as atualizações disponíveis',
+  'providerUpdate.rowBadge': 'Nova versão',
+  'providerUpdate.navLabelOne': '{title}, {n} atualização disponível',
+  'providerUpdate.navLabelMany': '{title}, {n} atualizações disponíveis',
+  'providerUpdate.autoIdleLabel': 'Atualizar automaticamente as ferramentas compatíveis quando ociosas',
+  'providerUpdate.autoIdleDesc': 'Atualiza somente quando não há sessões ativas dessa ferramenta. Nunca altera instalações do Homebrew Cask.',
 };

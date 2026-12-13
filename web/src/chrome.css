@@ -147,9 +147,23 @@ a[href],
 .status .rcupdate:hover,
 .status .rclater:hover,
 .status .acsw-chip:hover,
-.status .acsw-chip[aria-expanded='true'] {
+.status .acsw-chip[aria-expanded='true'],
+.status .cliupd-chip:hover {
   background: var(--tint-1);
   border-radius: var(--r-6);
+}
+.status .cliupd-chip {
+  flex: none;
+  height: var(--btn-h-sm);
+  padding: 0 var(--sp-6);
+  border-radius: var(--r-6);
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.status .cliupd-chip:hover {
+  color: var(--text);
 }
 /* Ticket 1041: an update is news, not your turn: ink text, no orange. Design book, status-bar note: a 24 pill, radius 7,
    --tint-1, a 6 dot, the note in 11.5 --text; Install is its secondary small button, Later a quiet one. */

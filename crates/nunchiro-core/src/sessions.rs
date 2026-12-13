@@ -604,7 +604,7 @@ impl Sessions {
             // Ticket 358: each returns at once (the update and the version reads run on their own threads).
             request @ (Request::AgentUpdateStart { .. }
             | Request::AgentUpdateCancel { .. }
-            | Request::AgentUpdateState) => crate::agent_update::handle(&self.home, request),
+            | Request::AgentUpdateState) => settings::handle_agent_update(self, request),
             // Ticket 1100: Codex's own model list (or the fixed one); read-only, no path in the reply.
             Request::AgentModels => Ok(Reply::AgentModels {
                 codex: crate::agent_models::codex(),
@@ -1377,6 +1377,7 @@ impl Sessions {
             }
         }
         self.settle_idle()?;
+        settings::tick_agent_auto_update(self);
         // Ticket 999: one save for the whole pass, made before the tick goes on, also when the pass failed half way (its
         // first read was saved at once before). A send is still saved "attempting" before its bytes are written.
         let pass = self.delivery_pass();
@@ -1572,7 +1573,7 @@ impl Sessions {
             // Closing a closed shell again moves it to the newest place, never a second one.
             self.closed_views.retain(|other| other != id);
             self.closed_views.push_back(id.to_string());
-            while self.closed_views.len() > CLOSED_VIEWS {
+            while self.closed_views.len() > close::CLOSED_VIEWS {
                 let oldest = self.closed_views.pop_front().unwrap();
                 if let Some(entry) = self.entries.get_mut(&oldest) {
                     entry.saved = None.into();
@@ -1597,8 +1598,6 @@ impl Sessions {
         Ok(Reply::Ack)
     }
 }
-/// v1a-68 r3 (needs 2, 78): the closed shells whose view the core holds, at most `REPLAY_BYTES` each (16 MiB).
-const CLOSED_VIEWS: usize = 16;
 use crate::agent_permission::{ALLOW_SKIP, START_IN_SKIP};
 #[cfg(test)]
 mod test_hooks;

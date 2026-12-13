@@ -1,5 +1,7 @@
 //! Ending sessions: close's checks, leave, stop, and dropping old Closed rows and their files.
 use super::*;
+/// v1a-68 r3 (needs 2, 78): the closed shells whose view the core holds, at most `REPLAY_BYTES` each (16 MiB).
+pub(super) const CLOSED_VIEWS: usize = 16;
 /// Milliseconds since the first call in this process: the monotonic elapsed time plus the largest lead the wall clock
 /// ever had over it. A Mac sleep stops `Instant` but not the wall clock, so it adds its length to the lead and ends the
 /// Undo window; the lead never shrinks, so a wall clock set back afterwards cannot run this clock backwards and widen

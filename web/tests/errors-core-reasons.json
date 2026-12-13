@@ -550,7 +550,7 @@
  "a GitHub trigger needs a repository and an event": "guard: a request-shape check of Add trigger; the window's form sends a repository and an event exactly for a GitHub trigger and a label only for a labeled one",
  "only a GitHub trigger watches a repository": "guard: a request-shape check of Add trigger; the window's form sends a repository and an event exactly for a GitHub trigger and a label only for a labeled one",
  "only a labeled trigger has a label": "guard: a request-shape check of Add trigger; the window's form sends a repository and an event exactly for a GitHub trigger and a label only for a labeled one",
- "{}: expected true or false": "guard: the Settings save check of home.connectors_off; the Assistants page saves it only as true or false",
+ "{}: expected true or false": "guard: the Settings save check of home.connectors_off and providers.auto_update_idle; the Settings UI saves them only as true, false or null",
  "{}: expected a whole number from {} to {}": "guard: the Settings save check of orch.depth; no window control saves that key, so only a hand-made settings request sends it",
  "that session works in another project": "guard: the window offers Coordinate from this session only on a running main-folder session of its project (lead/coordinator.tsx), so it does not trip",
  "{} is on or off": "guard: Settings > Team's rule switches send only on or off (lead/place.tsx), so it does not trip",

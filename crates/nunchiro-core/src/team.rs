@@ -1747,14 +1747,17 @@ pub mod turnover;
 pub(crate) use bots::offered;
 pub use bots::{Bot, Face, First, ModelRule, Seat, V1, face_of};
 #[cfg(test)]
-pub(crate) use memory::tidy::night as memory_night;
+pub(crate) use memory::tidy::{night as memory_night, set_running as tidy_set_running};
 pub use memory::{
     Added, Change, Fact, KEEP_DAYS, MEMORY_KEY, Memory, NotKept, Proposal, SavedCopy,
     Settings as MemorySettings, Source, View as MemoryView, mark_outside, outside, outside_of,
     outside_of_argv, outside_of_with,
     tidy::{Part as TidyPart, Stats as TidyStats},
 };
-pub(crate) use memory::{check_settings as check_memory_settings, tidy::spawn as tidy_spawn};
+pub(crate) use memory::{
+    check_settings as check_memory_settings,
+    tidy::{is_running as tidy_is_running, spawn as tidy_spawn},
+};
 
 #[cfg(test)]
 mod context_tests;

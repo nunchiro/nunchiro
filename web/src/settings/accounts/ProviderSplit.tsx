@@ -15,7 +15,7 @@ import {
   type UpdateTool,
 } from '../../api';
 import { ageText } from '../../chat/PrChip';
-import { ErrorLine } from '../../errors';
+import { ErrorLine, plainError } from '../../errors';
 import { readCodexModels } from '../../picker/catalog';
 import { openExternal } from '../../sandbox/link';
 import { copyText } from '../../terminal/clipboard';
@@ -24,7 +24,9 @@ import { CodexResetSettings } from '../../usage/CodexResets';
 import { RefreshIcon } from '../git/logos';
 import { DOCS, INSTALL } from '../onboarding/state';
 import { StrokeIcon } from '../shell/NavIcon';
+import { Row, Switch } from '../shell/Row';
 import { useScope } from '../shell/scope';
+import { useCoreFeature } from '../useFeatureSetting';
 import { AcpLogin, AcpLoginChip } from './acpSignIn';
 import { AcpTry, TryChip } from './acpTry';
 import { AgentCommandRow } from './command';
@@ -45,7 +47,7 @@ import {
 } from './sections';
 import type { AgentCli } from '../agents/newDefaults';
 import { AcpSteps } from './steps';
-import { AntigravityRuntimeRow, UpdateRow, poll as pollUpdates, useUpdates } from './updateRow';
+import { AntigravityRuntimeRow, UpdateRow, poll as pollUpdates, providerHasUpdate, useUpdates } from './updateRow';
 import { UpdateAll, UpdateMark } from './updates';
 import './provider-split.css';
 
@@ -66,6 +68,7 @@ type ListItem = {
   defaultKey?: string;
   statusText: string;
   statusTone: 'neutral' | 'error' | 'off';
+  hasUpdate?: boolean;
   isAdd?: boolean;
 };
 
@@ -135,7 +138,7 @@ export type SplitProps = {
 };
 
 export function ProviderSplit(p: SplitProps) {
-  const { project: scopeProject } = useScope();
+  const { project: scopeProject, isRemote, localCore } = useScope();
   const {
     t,
     core,
@@ -188,6 +191,11 @@ export function ProviderSplit(p: SplitProps) {
   } = p;
 
   const updates = useUpdates(core);
+  const [autoUpdateIdle, setAutoUpdateIdle, autoUpdateErr] = useCoreFeature<boolean>(
+    'providers.auto_update_idle',
+    false,
+    isRemote && localCore ? localCore : undefined,
+  );
   const [updatingTool, setUpdatingTool] = useState('');
   const [updateErr, setUpdateErr] = useState<unknown>('');
   const optionRefs = useRef<(HTMLDivElement | null)[]>([]);
@@ -280,7 +288,8 @@ export function ProviderSplit(p: SplitProps) {
     } else {
       statusText = t('providers.couldNotCheck');
     }
-    return { id: agent, label: name, defaultKey: agent, statusText, statusTone };
+    const hasUpdate = !isOff && !missing && providerHasUpdate(updates, agent, found?.path);
+    return { id: agent, label: name, defaultKey: agent, statusText, statusTone, hasUpdate };
   });
 
   const acpItems: ListItem[] = listed
@@ -311,6 +320,7 @@ export function ProviderSplit(p: SplitProps) {
           defaultKey: `acp:${r.name}`,
           statusText,
           statusTone,
+          hasUpdate: !absent && providerHasUpdate(updates, r.name, r.found_path),
         };
       })
     : [];
@@ -911,6 +921,11 @@ export function ProviderSplit(p: SplitProps) {
                       <Mark name={item.id} service={item.service} size="sm" />
                       <span className="psplit-row-name">{item.label}</span>
                       <span className="psplit-row-right">
+                        {item.hasUpdate && (
+                          <span className="psplit-upd-badge" data-field="provider-update-badge">
+                            {t('providerUpdate.rowBadge')}
+                          </span>
+                        )}
                         {isDefault ? (
                           <span className="psplit-tag">{t('providers.default')}</span>
                         ) : item.statusTone === 'error' ? (
@@ -933,18 +948,44 @@ export function ProviderSplit(p: SplitProps) {
                 <span aria-hidden="true">‹</span> {t('providersPage.agents')}
               </button>
             </div>
-            {renderOtherSheets(activeId)}
-            {!accounts || !listed ? (
-              <p className="psplit-loading" role="status">
-                {t('agents.page.checking')}
-              </p>
-            ) : activeId === ADD_ID ? (
-              renderAddDetail()
-            ) : selectedCli ? (
-              renderCliDetail(selectedCli[0], selectedCli[1])
-            ) : selectedAcp ? (
-              renderAcpDetail(selectedAcp)
-            ) : null}
+            <div className="psplit-dscroll">
+              {renderOtherSheets(activeId)}
+              {!accounts || !listed ? (
+                <p className="psplit-loading" role="status">
+                  {t('agents.page.checking')}
+                </p>
+              ) : activeId === ADD_ID ? (
+                renderAddDetail()
+              ) : selectedCli ? (
+                renderCliDetail(selectedCli[0], selectedCli[1])
+              ) : selectedAcp ? (
+                renderAcpDetail(selectedAcp)
+              ) : null}
+            </div>
+            <div className="psplit-autoupd">
+              <Row
+                setting="providers.auto_update_idle"
+                label={t('providerUpdate.autoIdleLabel')}
+                chip={isRemote ? <span className="sbar-local-tag">{t('settings.scope.thisMac')}</span> : undefined}
+                desc={
+                  autoUpdateErr ? (
+                    <span role="alert" title={autoUpdateErr}>
+                      {plainError(t, autoUpdateErr)}
+                    </span>
+                  ) : (
+                    t('providerUpdate.autoIdleDesc')
+                  )
+                }
+                control={
+                  <Switch
+                    label={t('providerUpdate.autoIdleLabel')}
+                    checked={autoUpdateIdle}
+                    disabled={isRemote}
+                    onChange={(v) => void setAutoUpdateIdle(v ? true : null)}
+                  />
+                }
+              />
+            </div>
           </div>
         </div>
 

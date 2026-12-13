@@ -21,6 +21,8 @@ pub(crate) struct SeatSources<'a> {
     caller_args: Vec<String>,
     /// A recorded seat that started strict with only ordinary `--mcp-config` payloads (`Session::strict_mcp`).
     strict: bool,
+    /// Resolved launch grants when available (tracks opt-in Home connectors and sealed MCPs).
+    effective_grants: Option<&'a crate::api::EffectiveGrants>,
 }
 
 impl<'a> SeatSources<'a> {
@@ -57,6 +59,7 @@ impl<'a> SeatSources<'a> {
                 .cloned()
                 .collect(),
             strict: false,
+            effective_grants: launch.effective_grants.as_ref(),
         }
     }
     /// A recorded seat. Its start arguments are not kept, so its flags were judged at start only; a seat recorded as
@@ -73,6 +76,7 @@ impl<'a> SeatSources<'a> {
             args: Vec::new(),
             caller_args: Vec::new(),
             strict: meta.strict_mcp,
+            effective_grants: meta.effective_grants.as_ref(),
         }
     }
 }
@@ -190,8 +194,21 @@ impl Sessions {
             AgentKind::Claude | AgentKind::Codex => {}
         }
         let locked = seat.in_home && seat.kind == AgentKind::Claude;
-        // Home-only own servers reach Home seats alone (`extensions::sealed_for` skips them elsewhere).
+        // When resolved effective_grants show native_mcp == Off, no cloud connectors, and no sealed MCPs
+        // on a locked Home seat, the seat has no private MCP source.
         if seat.in_home
+            && let Some(eg) = seat.effective_grants
+        {
+            if eg.native_mcp == crate::api::NativeMcp::Off
+                && eg.mcp_servers.is_empty()
+                && !eg.home_connectors
+            {
+                return None;
+            }
+            if !eg.mcp_servers.is_empty() {
+                return Some("an own server marked home-only".into());
+            }
+        } else if seat.in_home
             && !crate::extensions::claude_home_only_mcp_flags(&self.home).is_empty()
             && !(locked && self.connectors_off())
         {

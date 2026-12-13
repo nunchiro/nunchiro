@@ -25,6 +25,10 @@ declare module '../index' {
     'approvals.sum.full': true;
     'approvals.sum.on': true;
     'approvals.sum.off': true;
+    'approvals.reachOff.label': true;
+    'approvals.reachOff.badge': true;
+    'approvals.reachOff.desc': true;
+    'approvals.reachOff.turnOn': true;
     'field.allowFullAccess': true;
     'field.pauseEverything': true;
     'git.s5.section': true;
@@ -60,6 +64,10 @@ export const en = {
   'approvals.sum.full': 'Full access',
   'approvals.sum.on': 'Allowed',
   'approvals.sum.off': 'Locked',
+  'approvals.reachOff.label': 'Reach clamp is off',
+  'approvals.reachOff.badge': 'Off',
+  'approvals.reachOff.desc': 'Private data and browser reach limits are not enforced while life.reach is off. Turn it on to isolate private seats from the open web.',
+  'approvals.reachOff.turnOn': 'Turn reach on',
   'field.allowFullAccess': 'Allow Full access',
   'field.pauseEverything': 'Pause everything',
   'git.s5.section': 'Merge queue and stale worktrees',
@@ -93,6 +101,10 @@ export const ko = {
   'approvals.sum.full': '전체 접근',
   'approvals.sum.on': '허용됨',
   'approvals.sum.off': '잠김',
+  'approvals.reachOff.label': '도달 범위 제한이 꺼져 있습니다',
+  'approvals.reachOff.badge': '꺼짐',
+  'approvals.reachOff.desc': 'life.reach가 꺼져 있으면 개인 데이터와 브라우저 도달 범위 제한이 적용되지 않습니다. 비공개 자리를 열린 웹에서 격리하려면 켜세요.',
+  'approvals.reachOff.turnOn': '제한 켜기',
   'field.allowFullAccess': '전체 접근 허용',
   'field.pauseEverything': '모두 일시 중지',
   'git.s5.section': '병합 대기열과 멈춘 워크트리',
@@ -126,6 +138,10 @@ export const ja = {
   'approvals.sum.full': 'フルアクセス',
   'approvals.sum.on': '許可',
   'approvals.sum.off': 'ロック中',
+  'approvals.reachOff.label': 'リーチ制限がオフです',
+  'approvals.reachOff.badge': 'オフ',
+  'approvals.reachOff.desc': 'life.reach がオフの間、個人データとブラウザのリーチ制限は適用されません。非公開の席をオープンなウェブから隔離するにはオンにしてください。',
+  'approvals.reachOff.turnOn': 'リーチ制限をオン',
   'field.allowFullAccess': 'フルアクセスを許可',
   'field.pauseEverything': 'すべて一時停止',
   'git.s5.section': 'マージキューと古いワークツリー',
@@ -159,6 +175,10 @@ export const zhHans = {
   'approvals.sum.full': '完全访问',
   'approvals.sum.on': '已允许',
   'approvals.sum.off': '已锁定',
+  'approvals.reachOff.label': '触达限制已关闭',
+  'approvals.reachOff.badge': '已关闭',
+  'approvals.reachOff.desc': 'life.reach 关闭时不会执行隐私数据和浏览器触达限制。开启后可将私密席位与公开网络隔离。',
+  'approvals.reachOff.turnOn': '开启触达限制',
   'field.allowFullAccess': '允许完全访问',
   'field.pauseEverything': '全部暂停',
   'git.s5.section': '合并队列与陈旧工作树',
@@ -192,6 +212,10 @@ export const zhHant = {
   'approvals.sum.full': '完整存取',
   'approvals.sum.on': '已允許',
   'approvals.sum.off': '已鎖定',
+  'approvals.reachOff.label': '觸達限制已關閉',
+  'approvals.reachOff.badge': '已關閉',
+  'approvals.reachOff.desc': 'life.reach 關閉時不會套用私密資料與瀏覽器觸達限制。開啟後可將私密角色與公開網路隔離。',
+  'approvals.reachOff.turnOn': '開啟觸達限制',
   'field.allowFullAccess': '允許完整存取',
   'field.pauseEverything': '全部暫停',
   'git.s5.section': '合併佇列與過舊的工作樹',
@@ -225,6 +249,10 @@ export const es = {
   'approvals.sum.full': 'Acceso total',
   'approvals.sum.on': 'Permitido',
   'approvals.sum.off': 'Bloqueado',
+  'approvals.reachOff.label': 'El límite de alcance está desactivado',
+  'approvals.reachOff.badge': 'Desactivado',
+  'approvals.reachOff.desc': 'Los límites de datos privados y de alcance del navegador no se aplican mientras life.reach está desactivado. Actívalo para aislar los puestos privados de la web abierta.',
+  'approvals.reachOff.turnOn': 'Activar alcance',
   'field.allowFullAccess': 'Permitir acceso total',
   'field.pauseEverything': 'Pausar todo',
   'git.s5.section': 'Cola de fusión y árboles de trabajo antiguos',
@@ -258,6 +286,10 @@ export const fr = {
   'approvals.sum.full': 'Accès complet',
   'approvals.sum.on': 'Autorisé',
   'approvals.sum.off': 'Verrouillé',
+  'approvals.reachOff.label': 'La limite de portée est désactivée',
+  'approvals.reachOff.badge': 'Désactivé',
+  'approvals.reachOff.desc': 'Les limites de données privées et de portée du navigateur ne s’appliquent pas tant que life.reach est désactivé. Activez-la pour isoler les sièges privés du web ouvert.',
+  'approvals.reachOff.turnOn': 'Activer la portée',
   'field.allowFullAccess': 'Autoriser l’accès complet',
   'field.pauseEverything': 'Tout mettre en pause',
   'git.s5.section': 'File de fusion et anciens arbres de travail',
@@ -291,6 +323,10 @@ export const pt = {
   'approvals.sum.full': 'Acesso total',
   'approvals.sum.on': 'Permitido',
   'approvals.sum.off': 'Bloqueado',
+  'approvals.reachOff.label': 'O limite de alcance está desativado',
+  'approvals.reachOff.badge': 'Desativado',
+  'approvals.reachOff.desc': 'Os limites de dados privados e de alcance do navegador não são aplicados enquanto life.reach estiver desativado. Ative para isolar assentos privados da web aberta.',
+  'approvals.reachOff.turnOn': 'Ativar alcance',
   'field.allowFullAccess': 'Permitir acesso total',
   'field.pauseEverything': 'Pausar tudo',
   'git.s5.section': 'Fila de mesclagem e árvores de trabalho paradas',

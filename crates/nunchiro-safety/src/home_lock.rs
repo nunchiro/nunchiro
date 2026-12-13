@@ -195,9 +195,13 @@ pub enum Decision {
 pub const NO_CARD: &str = "Home seat: an outward action runs only after the owner's yes on its Outbox card, for exactly this content";
 pub const ASK_SHELL: &str = "Home seat: shell commands always ask";
 pub const NO_MCP_FLAG: &str = "--no-mcp";
+pub const NO_HOME_CONNECTORS_FLAG: &str = "--no-home-connectors";
 
 const FULL: &str = "Home seat: Full access (Settings > Permissions & Approvals)";
 const SETUP: &str = "Home seat: a setup step of its brief";
+const SEAT_SKILL: &str = "Home seat: reading this seat's own skill";
+
+const RESERVED_SKILL_NAMES: &[&str] = &["orchestration", "classic", "nunchiro", "team"];
 
 const UNASKED_VERBS: &[&str] = &[
     "agent", "task", "schedule", "role", "note", "team", "outbox", "events", "skill", "memory",
@@ -230,6 +234,35 @@ pub fn stage_line(command: &str) -> bool {
         && command.split_whitespace().nth(2) == Some("stage")
 }
 
+/// Returns the skill name for a strict single-command `nunchiro skill get <name>` line
+/// (plain ASCII, no extra flags/args, no shell chaining, non-reserved valid skill name).
+pub fn skill_get_line(command: &str) -> Option<&str> {
+    if !nunchiro_line(command) {
+        return None;
+    }
+    let mut words = command
+        .trim_matches(' ')
+        .split(' ')
+        .filter(|w| !w.is_empty());
+    let (Some("nunchiro"), Some("skill"), Some("get"), Some(name), None) = (
+        words.next(),
+        words.next(),
+        words.next(),
+        words.next(),
+        words.next(),
+    ) else {
+        return None;
+    };
+    let valid = !name.is_empty()
+        && name.len() <= 64
+        && !name.starts_with('-')
+        && !RESERVED_SKILL_NAMES.contains(&name)
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    valid.then_some(name)
+}
+
 /// Closed facts gathered by `nunchiro-core`'s L2 adapter and passed to the pure Home-lock decision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HomeLockFacts<'a> {
@@ -238,11 +271,17 @@ pub struct HomeLockFacts<'a> {
     pub dangerously_disable_sandbox: bool,
     pub mode: Mode,
     pub no_mcp: bool,
+    /// True when legacy Claude Mail/Calendar cloud connectors are allowed for this Home seat.
+    pub allow_home_connectors: bool,
     /// True when the core's disk loader verified `command` is an allowed setup line.
     pub is_setup_line: bool,
+    /// True when the core's disk loader verified `command` is a `nunchiro skill get <name>` for
+    /// a verified skill belonging to this seat's own bot.
+    pub is_seat_skill_get: bool,
     /// True when `command` parsed as a single outbox-eligible command invocation.
     pub is_outbox_command: bool,
-    /// True when the core's extension loader verified the MCP server as Home-only.
+    /// True when the core's extension loader verified the MCP server as Home-only (and granted to
+    /// this bot when running as a bot seat).
     pub is_verified_home_only_server: bool,
 }
 
@@ -266,9 +305,17 @@ pub fn decide_facts(facts: &HomeLockFacts<'_>) -> Decision {
         return Decision::Deny(NO_CARD);
     };
     if GATED.contains(&(server, name)) {
-        Decision::Spend
+        if facts.allow_home_connectors {
+            Decision::Spend
+        } else {
+            Decision::Deny("Home seat: account connectors are not granted to this seat")
+        }
     } else if READ_ALLOW.contains(&(server, name)) {
-        allow_full
+        if facts.allow_home_connectors {
+            allow_full
+        } else {
+            Decision::Deny("Home seat: account connectors are not granted to this seat")
+        }
     } else if !name.is_empty()
         && server != MAIL
         && server != CALENDAR
@@ -289,6 +336,12 @@ fn decide_builtin(facts: &HomeLockFacts<'_>, full: bool) -> Decision {
         }
         "Bash" if facts.mode == Mode::FullShell => Decision::Allow(FULL),
         "Bash" if facts.is_setup_line => Decision::Allow(SETUP),
+        "Bash"
+            if facts.is_seat_skill_get
+                && facts.command.is_some_and(|c| skill_get_line(c).is_some()) =>
+        {
+            Decision::Allow(SEAT_SKILL)
+        }
         "Bash" if full && facts.command.is_some_and(nunchiro_line) => Decision::Allow(FULL),
         "Bash" if facts.command == Some("nunchiro agent check") => {
             Decision::Allow("Home seat: the room check only reads this seat's own messages")

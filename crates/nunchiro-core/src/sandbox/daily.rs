@@ -558,6 +558,18 @@ pub fn prepare_seat_codex_home(
     key: &str,
     source: Option<&Path>,
 ) -> Result<PathBuf, String> {
+    prepare_seat_codex_home_with_mcp(home, key, source, false)
+}
+
+/// Like `prepare_seat_codex_home`, and when `strip_mcp` is true removes all `[mcp_servers]`
+/// (including nested `profiles.*.mcp_servers`) from the per-seat copy of `config.toml` so
+/// `native_mcp == Off` is enforced without fragile `-c` overrides or editing `~/.codex/config.toml`.
+pub fn prepare_seat_codex_home_with_mcp(
+    home: &Path,
+    key: &str,
+    source: Option<&Path>,
+    strip_mcp: bool,
+) -> Result<PathBuf, String> {
     let dir = seat_codex_home(home, key)
         .ok_or_else(|| format!("daily sandbox Codex seat id {key:?} is not valid"))?;
     reject_symlink_path(&dir, Some(home), "codex seat home")?;
@@ -569,7 +581,40 @@ pub fn prepare_seat_codex_home(
         }
         copy_private_file(source.map(|s| s.join(name)).as_deref(), &dir.join(name))?;
     }
+    if strip_mcp {
+        strip_codex_mcp_servers(&dir.join("config.toml"))?;
+    }
     Ok(dir)
+}
+
+/// Removes top-level `[mcp_servers]` and any `profiles.<name>.mcp_servers` tables from a per-seat
+/// `config.toml` copy. Fails closed on unreadable or malformed TOML.
+fn strip_codex_mcp_servers(dst_config: &Path) -> Result<(), String> {
+    let raw = match crate::store::read_regular(dst_config) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("per-seat Codex config.toml unreadable: {e}")),
+    };
+    let text = String::from_utf8(raw)
+        .map_err(|_| "per-seat Codex config.toml is not valid UTF-8".to_string())?;
+    let mut doc: toml::Table = toml::from_str(&text)
+        .map_err(|e| format!("per-seat Codex config.toml invalid (cannot isolate MCP): {e}"))?;
+    let mut changed = doc.remove("mcp_servers").is_some();
+    if let Some(toml::Value::Table(profiles)) = doc.get_mut("profiles") {
+        for (_, profile) in profiles.iter_mut() {
+            if let toml::Value::Table(table) = profile
+                && table.remove("mcp_servers").is_some()
+            {
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        let out = toml::to_string(&doc)
+            .map_err(|e| format!("per-seat Codex config.toml serialize failed: {e}"))?;
+        crate::store::atomic_write(dst_config, out.as_bytes())?;
+    }
+    Ok(())
 }
 
 /// What a seat may have planted in its own Codex home for its next start: hooks and plugins (Codex would run them), and

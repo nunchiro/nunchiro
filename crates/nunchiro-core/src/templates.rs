@@ -179,11 +179,44 @@ pub struct SkillSpec {
 #[serde(deny_unknown_fields)]
 pub struct NeedsSpec {
     #[serde(default)]
-    pub bridges: Vec<String>,
-    #[serde(default)]
     pub hosts: Vec<String>,
     #[serde(default)]
     pub notes: Vec<String>,
+}
+
+/// Typed `[grants]` declaration in a template manifest (free-text `[needs] bridges` is gone).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct GrantsSpec {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub home_connectors: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_mcp: Option<crate::api::NativeMcp>,
+}
+
+impl GrantsSpec {
+    pub fn is_empty(&self) -> bool {
+        self.mcp.is_empty() && !self.home_connectors && self.native_mcp.is_none()
+    }
+
+    pub fn to_bot_grants(&self) -> crate::team::grants::BotGrants {
+        crate::team::grants::BotGrants {
+            mcp: self.mcp.clone(),
+            home_connectors: self.home_connectors,
+            native_mcp: self.native_mcp,
+        }
+    }
+
+    pub fn from_bot_grants(g: crate::team::grants::BotGrants) -> Self {
+        Self {
+            mcp: g.mcp,
+            home_connectors: g.home_connectors,
+            native_mcp: g.native_mcp,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -197,6 +230,8 @@ pub struct Manifest {
     pub triggers: Vec<TriggerSpec>,
     #[serde(default, rename = "skill")]
     pub skills: Vec<SkillSpec>,
+    #[serde(default, skip_serializing_if = "GrantsSpec::is_empty")]
+    pub grants: GrantsSpec,
     #[serde(default)]
     pub needs: NeedsSpec,
 }
@@ -277,6 +312,8 @@ pub struct InstallDetails {
     pub triggers: Vec<TriggerPreview>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skills: Vec<SkillPreview>,
+    #[serde(default, skip_serializing_if = "GrantsSpec::is_empty")]
+    pub grants: GrantsSpec,
 }
 
 /// Catalog summary returned to the window gallery and `nunchiro bot templates`.

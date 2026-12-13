@@ -1727,6 +1727,7 @@ pub fn window(
 pub mod bot_skills;
 mod bots;
 pub mod face;
+pub mod grants;
 pub mod reach;
 pub use face::{FaceSidecar, FaceSource};
 mod briefed;
@@ -1761,5 +1762,7 @@ pub(crate) use memory::{
 
 #[cfg(test)]
 mod context_tests;
+#[cfg(test)]
+mod grants_tests;
 #[cfg(test)]
 mod tests;

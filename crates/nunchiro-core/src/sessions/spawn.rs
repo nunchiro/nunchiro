@@ -114,7 +114,11 @@ impl Sessions {
         permission: &[String],
         project: &Path,
         cwd: &Path,
+        effective_grants: Option<&crate::api::EffectiveGrants>,
     ) -> Result<Vec<std::ffi::OsString>, String> {
+        if let Some(grants) = effective_grants {
+            return claude_ext_flags_for_grants(&self.home, &self.settings, locked, grants);
+        }
         let connectors_off = no_mcp || permission.iter().any(|a| a == "--strict-mcp-config");
         extension_flags(
             &self.home,
@@ -133,7 +137,11 @@ impl Sessions {
         project: &Path,
         cwd: &Path,
         config_dir: Option<&Path>,
+        effective_grants: Option<&crate::api::EffectiveGrants>,
     ) -> Result<Vec<std::ffi::OsString>, String> {
+        if let Some(grants) = effective_grants {
+            return codex_ext_flags_for_grants(&self.home, &self.settings, grants);
+        }
         let connectors_off = no_mcp
             || self
                 .settings
@@ -182,6 +190,8 @@ impl Sessions {
         readonly_sandbox: Option<&crate::sandbox::ReadOnlyCheckout>, // ORCH-2 Amendment 1 (§1.4)
         daily_sandbox: Option<&crate::sandbox::DailyLock>,
         teammate: Option<&str>,
+        effective_grants: Option<&crate::api::EffectiveGrants>,
+        isolated_codex_home: Option<&Path>,
     ) -> Result<Session, String> {
         let agent;
         let program = match start.kind {
@@ -258,7 +268,7 @@ impl Sessions {
             env,
             cwd,
         );
-        set_seat_codex_home(&mut cmd, daily_sandbox);
+        set_seat_codex_home_opt(&mut cmd, daily_sandbox, isolated_codex_home);
         // Ticket 1150 round 2: a Codex starts only as the Codex that was asked, off this lock, whether it runs the
         // outward hook (`Launch::ask_codex`, a model switch's `switch_hooks`), and said yes: the same program, folder,
         // environment and hook. Read here, before the session's own identity is added to the command.
@@ -334,6 +344,7 @@ impl Sessions {
                     permission,
                     project,
                     cwd,
+                    effective_grants,
                 )?);
             }
             AgentKind::Codex => {
@@ -366,9 +377,18 @@ impl Sessions {
                 // V2.5-31: Codex has no plugin folder; the pointer to the guide rides on this launch only (a global option, so before `resume`).
                 // Ticket 276: so do Nunchiro's own MCP servers.
                 // A confined seat's Codex reads the seat's own copy of the config: its servers are the ones named.
-                let seat = daily_sandbox.and_then(|spec| spec.codex_home.as_deref());
+                let seat = daily_sandbox
+                    .and_then(|spec| spec.codex_home.as_deref())
+                    .or(isolated_codex_home);
                 let ext = seat.or(config_dir.as_deref());
-                cmd.args(self.codex_ext_flags(is_home_locked, no_mcp, project, cwd, ext)?);
+                cmd.args(self.codex_ext_flags(
+                    is_home_locked,
+                    no_mcp,
+                    project,
+                    cwd,
+                    ext,
+                    effective_grants,
+                )?);
                 if let Some(resume) = &start.resume {
                     cmd.args(["resume", resume]);
                 }
@@ -524,30 +544,7 @@ impl Sessions {
         // never runs hook-less, whatever `without_hooks` or the hook setting says). M1: a failed or timed-out run blocks
         // the call (`onFailure`, probe 2026-11-20). M3: no settings layer may turn hooks or skill shell lines back on.
         if let Some(mode) = home_mode {
-            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-            let no_mcp = if permission.iter().any(|a| a == "--strict-mcp-config") {
-                format!(" {}", crate::home_lock::NO_MCP_FLAG)
-            } else {
-                String::new()
-            };
-            let command = format!(
-                "{} hook home-lock --mode {}{no_mcp}",
-                shell_quote(&exe.to_string_lossy()),
-                crate::home_lock::name(mode)
-            );
-            let block = serde_json::json!({"matcher": "*", "hooks": [{"type": "command", "command": command, "timeout": 10, "onFailure": "block"}]});
-            settings.insert("disableAllHooks".into(), false.into());
-            settings.insert("disableSkillShellExecution".into(), true.into());
-            let hooks = settings
-                .entry("hooks")
-                .or_insert_with(|| serde_json::json!({}));
-            match hooks.as_object_mut().map(|h| {
-                h.entry("PreToolUse")
-                    .or_insert_with(|| serde_json::json!([]))
-            }) {
-                Some(serde_json::Value::Array(pre)) => pre.push(block),
-                _ => return Err("the Home seat lock hook could not be written".into()),
-            }
+            install_home_lock_hook(&mut settings, mode, permission, teammate, effective_grants)?;
         }
         if start.kind == AgentKind::Claude {
             let mac = !self.settings.disable_hook_injection && !without_hooks;
@@ -664,7 +661,9 @@ impl Sessions {
         let meta = Session {
             side_chat: start.args.iter().any(|arg| arg == SIDE_CHAT_ARG),
             stopped_sends: Vec::new(),
-            codex_home: daily_sandbox.and_then(|spec| spec.codex_home.clone()),
+            codex_home: daily_sandbox
+                .and_then(|spec| spec.codex_home.clone())
+                .or_else(|| isolated_codex_home.map(Path::to_path_buf)),
             send_waits: Default::default(),
             side_parent: side_parent(start),
             side_split: side_split(start),
@@ -718,6 +717,7 @@ impl Sessions {
             strict_mcp: false, // set with the reach record (`record_start_reach`)
             home_lock: is_home_locked, // ticket 1002
             reach: None,
+            effective_grants: effective_grants.cloned(),
             browser_epoch: None,
             home_mode: home_mode.map(|m| crate::home_lock::name(m).to_string()),
             start_receipt: None,
@@ -1470,15 +1470,112 @@ fn codex_permission(
     Ok(out)
 }
 
-/// A confined Codex seat runs on its own Codex home (`DailyLock::codex_home`). The asked Codex and the started one
-/// both get it, so the start check compares the same environment.
+/// A confined Codex seat runs on its own Codex home (`DailyLock::codex_home` or `isolated_codex_home`).
 pub(super) fn set_seat_codex_home(
     cmd: &mut CommandBuilder,
     daily_sandbox: Option<&crate::sandbox::DailyLock>,
 ) {
-    if let Some(home) = daily_sandbox.and_then(|spec| spec.codex_home.as_ref()) {
+    set_seat_codex_home_opt(cmd, daily_sandbox, None);
+}
+
+fn set_seat_codex_home_opt(
+    cmd: &mut CommandBuilder,
+    daily_sandbox: Option<&crate::sandbox::DailyLock>,
+    isolated_codex_home: Option<&Path>,
+) {
+    if let Some(home) = daily_sandbox
+        .and_then(|spec| spec.codex_home.as_deref())
+        .or(isolated_codex_home)
+    {
         cmd.env("CODEX_HOME", home);
     }
+}
+
+fn claude_ext_flags_for_grants(
+    home: &Path,
+    settings: &Settings,
+    locked: bool,
+    grants: &crate::api::EffectiveGrants,
+) -> Result<Vec<std::ffi::OsString>, String> {
+    let on = crate::extensions::enabled(settings.feature(crate::extensions::ENABLED_KEY));
+    let mut out: Vec<std::ffi::OsString> = vec![];
+    if crate::extensions::default_on(&on) {
+        out.push("--plugin-dir".into());
+        out.push(skill::install(home, settings.orchestration.enabled)?.into_os_string());
+    }
+    if !locked {
+        out.extend(crate::extensions::claude_plugin_dir_flags(home, &on));
+        out.extend(crate::plugins::skills::claude_skill_flags(home));
+        out.extend(crate::team::skills::claude_skill_flags(home));
+    }
+    out.extend(crate::extensions::claude_mcp_flags_by_names(
+        home,
+        &grants.mcp_servers,
+    ));
+    Ok(out)
+}
+
+fn codex_ext_flags_for_grants(
+    home: &Path,
+    settings: &Settings,
+    grants: &crate::api::EffectiveGrants,
+) -> Result<Vec<std::ffi::OsString>, String> {
+    let on = crate::extensions::enabled(settings.feature(crate::extensions::ENABLED_KEY));
+    let mut out: Vec<std::ffi::OsString> = vec![];
+    if crate::extensions::default_on(&on) && settings.orchestration.enabled {
+        out.push("-c".into());
+        out.push(skill::CODEX_INSTRUCTION.into());
+    }
+    out.extend(crate::extensions::codex_mcp_flags_by_names(
+        home,
+        &grants.mcp_servers,
+    ));
+    Ok(out)
+}
+
+fn install_home_lock_hook(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+    mode: crate::home_lock::Mode,
+    permission: &[String],
+    teammate: Option<&str>,
+    effective_grants: Option<&crate::api::EffectiveGrants>,
+) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mcp_off = effective_grants.map_or_else(
+        || permission.iter().any(|a| a == "--strict-mcp-config"),
+        |g| g.native_mcp == crate::api::NativeMcp::Off && g.mcp_servers.is_empty(),
+    );
+    let mut flags = String::new();
+    if mcp_off {
+        flags.push(' ');
+        flags.push_str(crate::home_lock::NO_MCP_FLAG);
+    } else if effective_grants.is_some_and(|g| !g.home_connectors) {
+        flags.push(' ');
+        flags.push_str(crate::home_lock::NO_HOME_CONNECTORS_FLAG);
+    }
+    if let Some(bid) = teammate.filter(|id| crate::store::valid_id(id)) {
+        flags.push_str(" --bot ");
+        flags.push_str(bid);
+    }
+    let command = format!(
+        "{} hook home-lock --mode {}{flags}",
+        shell_quote(&exe.to_string_lossy()),
+        crate::home_lock::name(mode)
+    );
+    let block = serde_json::json!({"matcher": "*", "hooks": [{"type": "command", "command": command, "timeout": 10, "onFailure": "block"}]});
+    settings.insert("disableAllHooks".into(), false.into());
+    settings.insert("disableSkillShellExecution".into(), true.into());
+    let hooks = settings
+        .entry("hooks")
+        .or_insert_with(|| serde_json::json!({}));
+    match hooks.as_object_mut().map(|h| {
+        h.entry("PreToolUse")
+            .or_insert_with(|| serde_json::json!([]))
+    }) {
+        Some(serde_json::Value::Array(pre)) => pre.push(block),
+        _ => return Err("the Home seat lock hook could not be written".into()),
+    }
+    Ok(())
 }
 
 /// Outer Daily Lock Seatbelt enforces write confinement for Home Codex seats; disable Codex's

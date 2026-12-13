@@ -1301,6 +1301,45 @@ pub fn claude_home_only_mcp_flags(home: &Path) -> Vec<OsString> {
         .collect()
 }
 
+/// Inline `--mcp-config` containing only verified sealed own servers explicitly named in `allowed`.
+pub fn claude_mcp_flags_by_names(home: &Path, allowed: &[String]) -> Vec<OsString> {
+    if allowed.is_empty() {
+        return Vec::new();
+    }
+    let picked = sealed(home)
+        .into_iter()
+        .filter(|(name, _)| allowed.iter().any(|a| a == name))
+        .map(|(name, (c, a, _, _))| (name, c, a))
+        .collect();
+    claude_mcp_config_flag(picked).into_iter().collect()
+}
+
+/// Claude custom `--plugin-dir` flags for enabled custom extensions (without `--mcp-config`).
+pub fn claude_plugin_dir_flags(home: &Path, enabled: &[String]) -> Vec<OsString> {
+    let mut out = vec![];
+    for name in custom_names(home)
+        .into_iter()
+        .filter(|n| enabled.contains(&format!("{CUSTOM}{n}")))
+    {
+        out.push("--plugin-dir".into());
+        out.push(dir(home).join(&name).into_os_string());
+    }
+    out
+}
+
+/// Codex `-c mcp_servers.*` flags containing only verified sealed own servers named in `allowed`.
+pub fn codex_mcp_flags_by_names(home: &Path, allowed: &[String]) -> Vec<OsString> {
+    if allowed.is_empty() {
+        return Vec::new();
+    }
+    let picked = sealed(home)
+        .into_iter()
+        .filter(|(name, _)| allowed.iter().any(|a| a == name))
+        .map(|(name, (c, a, _, _))| (name, c, a))
+        .collect();
+    codex_mcp_flags(picked)
+}
+
 /// Codex: each sealed own server for `project` as `-c mcp_servers.<name>.command=…` and `.args=[…]`.
 /// shortcut: custom plugin folders do not reach Codex (it has no plugin folder flag); upgrade when Codex gets one.
 fn codex_mcp_flags(servers: Vec<(String, String, Vec<String>)>) -> Vec<OsString> {

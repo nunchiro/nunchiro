@@ -2,12 +2,13 @@
 //! into a new or empty folder via `openat(O_CREAT | O_EXCL | O_NOFOLLOW)`, never overwriting or
 //! following symlinks.
 use super::{
-    BotSpec, Manifest, NeedsSpec, ReachSpec, SeatHint, TemplateGroup, WebSpec, import::sanitize_key,
+    BotSpec, GrantsSpec, Manifest, NeedsSpec, ReachSpec, SeatHint, TemplateGroup, WebSpec,
+    import::sanitize_key,
 };
 use crate::caps::{Reach, WebReach};
 use crate::grants::Caller;
 use crate::store;
-use crate::team::{Team, Teammate, mask_secrets, reach as bot_reach};
+use crate::team::{Team, Teammate, grants as bot_grants, mask_secrets, reach as bot_reach};
 use std::ffi::{CStr, CString};
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -245,6 +246,11 @@ fn build_manifest(home: &Path, mate: &Teammate) -> Manifest {
         .flatten()
         .map(reach_to_spec)
         .unwrap_or_default();
+    let grants = bot_grants::load(home, &mate.id)
+        .ok()
+        .flatten()
+        .map(GrantsSpec::from_bot_grants)
+        .unwrap_or_default();
     Manifest {
         bot: BotSpec {
             key: sanitize_key(&mate.name),
@@ -260,6 +266,7 @@ fn build_manifest(home: &Path, mate: &Teammate) -> Manifest {
         routines: Vec::new(),
         triggers: Vec::new(),
         skills: Vec::new(),
+        grants,
         needs: NeedsSpec::default(),
     }
 }

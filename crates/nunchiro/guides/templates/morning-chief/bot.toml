@@ -20,5 +20,5 @@ task = "Write today's morning brief. Report only what is new or changed since ye
 [[skill]]
 name = "brief-style"
 
-[needs]
-bridges = ["calendar_read", "reminders_read"]
+[grants]
+home_connectors = true

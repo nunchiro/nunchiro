@@ -657,6 +657,9 @@ fn load_settings_and_detect_install(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Settings::default(), false),
         Err(e) => return Err(e.to_string()),
     };
+    if let Err(e) = crate::team::grants::migrate_home_connectors_off(home, &settings.features) {
+        eprintln!("home.connectors_off migration skipped: {e}");
+    }
     let existing = settings_existed
         || has_entries
         || [

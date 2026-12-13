@@ -34,21 +34,7 @@ impl Sessions {
             .any(|e| e.meta.home_lock);
         // MF-4: a resumed conversation that ran read-only (by its launch or its seats) resumes read-only, so its ACP
         // file writes stay refused and, with `orch.seatbelt` on, `prepare` wraps it in Seatbelt again.
-        let prior_runs: Vec<String> = start
-            .resume
-            .as_ref()
-            .map(|id| {
-                self.entries
-                    .values()
-                    .filter(|e| {
-                        e.meta.kind == start.kind
-                            && e.meta.owns_agent_session_id(id)
-                            && Some(&e.meta.project) == project.as_ref()
-                    })
-                    .map(|e| e.meta.id.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let prior_runs = prior_resume_runs(&self.entries, &start, project.as_ref());
         let read_only = prior_runs.iter().any(|id| self.launched_read_only(id))
             || (!prior_runs.is_empty()
                 && crate::ledger::Ledger::open(&self.home).seats_read_only(&prior_runs));
@@ -106,6 +92,9 @@ impl Sessions {
             env: BTreeMap::new(),
             origin: None,
             teammate,
+            effective_grants: None,
+            isolated_codex_home: None,
+            session_preset_mcp: Vec::new(),
         }
     }
     /// ACCOUNTPICK: a session caller (token or remote) starts sessions on its own session's account only: none given
@@ -245,20 +234,7 @@ impl Sessions {
         }
         // Ticket 1002 lane 1: a Home seat, or a session a locked one started, runs only as a Claude start with the lock
         // `prepare` built; a path that skipped it is refused here, under the lock that starts.
-        let claude = launch.start.kind == AgentKind::Claude;
-        let codex_or_acp = matches!(launch.start.kind, AgentKind::Codex | AgentKind::Acp);
-        let in_home = crate::home_lock::in_home(&self.home, &launch.cwd);
-        let has_lock =
-            (claude && launch.home_mode.is_some() && crate::home_lock::locked(&launch.permission))
-                || (codex_or_acp && launch.daily_sandbox.is_some());
-        if (launch.home_lock || ((claude || codex_or_acp) && in_home)) && !has_lock {
-            return Err(if claude || codex_or_acp {
-                "the Home seat lock is missing from this start".into()
-            } else {
-                "a Home seat starts only Claude, Codex, or ACP sessions (they carry its lock)"
-                    .into()
-            });
-        }
+        check_home_lock_present(&self.home, launch)?;
         let reach = self.derive_start_reach(launch, parent)?;
         let browser_epoch = self.derive_start_browser_epoch(launch, parent, reach);
         if launch.start.kind == AgentKind::Acp {
@@ -304,6 +280,8 @@ impl Sessions {
             launch.readonly_sandbox.as_ref(),
             launch.daily_sandbox.as_ref(),
             launch.teammate.as_deref(),
+            launch.effective_grants.as_ref(),
+            launch.isolated_codex_home.as_deref(),
         )?;
         self.apply_launch_flags(&mut session, launch);
         let strict = seat_private::launch_strict(launch);
@@ -790,6 +768,9 @@ impl Sessions {
     }
     fn apply_launch_flags(&mut self, session: &mut Session, launch: &Launch) {
         session.read_only |= self.record_launch_flags(&session.id, launch);
+        if let Some(grants) = &launch.effective_grants {
+            session.effective_grants = Some(grants.clone());
+        }
         if let Some(access) = self
             .entries
             .get(&session.id)
@@ -806,6 +787,11 @@ impl Sessions {
     pub(super) fn record_launch_flags(&mut self, id: &str, launch: &Launch) -> bool {
         let ro = launch.read_only
             || crate::caps::launched_read_only(launch.start.kind, &launch.start.args);
+        if let Some(grants) = &launch.effective_grants
+            && let Some(entry) = self.entries.get_mut(id)
+        {
+            entry.meta.effective_grants = Some(grants.clone());
+        }
         if ro {
             self.grants.read_only.insert(id.to_string());
             // R2-MF-2: on the row too, so a core restart reattaches (or resumes) it read-only, not as a writer.
@@ -1065,6 +1051,45 @@ impl Launch {
         self.no_mcp
     }
 }
+fn prior_resume_runs(
+    entries: &BTreeMap<String, Entry>,
+    start: &StartSession,
+    project: Option<&PathBuf>,
+) -> Vec<String> {
+    start
+        .resume
+        .as_ref()
+        .map(|id| {
+            entries
+                .values()
+                .filter(|e| {
+                    e.meta.kind == start.kind
+                        && e.meta.owns_agent_session_id(id)
+                        && Some(&e.meta.project) == project
+                })
+                .map(|e| e.meta.id.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn check_home_lock_present(home: &Path, launch: &Launch) -> Result<(), String> {
+    let claude = launch.start.kind == AgentKind::Claude;
+    let codex_or_acp = matches!(launch.start.kind, AgentKind::Codex | AgentKind::Acp);
+    let in_home = crate::home_lock::in_home(home, &launch.cwd);
+    let has_lock =
+        (claude && launch.home_mode.is_some() && crate::home_lock::locked(&launch.permission))
+            || (codex_or_acp && launch.daily_sandbox.is_some());
+    if (launch.home_lock || ((claude || codex_or_acp) && in_home)) && !has_lock {
+        return Err(if claude || codex_or_acp {
+            "the Home seat lock is missing from this start".into()
+        } else {
+            "a Home seat starts only Claude, Codex, or ACP sessions (they carry its lock)".into()
+        });
+    }
+    Ok(())
+}
+
 /// What the browser module's tests reach of the private check.
 #[cfg(test)]
 pub(crate) mod for_tests {

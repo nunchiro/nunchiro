@@ -50,7 +50,6 @@
   "template github trigger {} must declare an event": "cli: only custom template folders loaded via CLI can omit a GitHub trigger event",
   "template trigger repo invalid: {}": "cli: only custom template folders loaded via CLI can declare an invalid GitHub repository",
   "template declares too many needs notes": "cli: only custom template folders loaded via CLI can declare too many needs notes",
-  "template bridge name invalid: {}": "cli: only custom template folders loaded via CLI can declare an invalid bridge name",
   "template host invalid: {}": "cli: only custom template folders loaded via CLI can declare an invalid hostname",
   "template path is not a directory": "cli: only `nunchiro bot install <dir>` passes a path on disk that may not be a directory",
   "template file unreadable: {}": "cli: only `nunchiro bot install <dir>` reads files from a custom template directory on disk",

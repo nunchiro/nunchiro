@@ -4,8 +4,8 @@ use std::path::PathBuf;
 // Re-exported from `nunchiro-vocab` and `nunchiro-wire` (ADR 0003, ADR 0004) so all callers
 // across `nunchiro-core`, `nunchiro`, and tests compile unchanged with byte-identical JSON.
 pub use nunchiro_vocab::{
-    AgentKind, BlockedReason, CanonicalMode, HolderStatus, Lifetime, PermissionChoice, RemoveStep,
-    SessionState, SkipPermissions,
+    AgentKind, BlockedReason, CanonicalMode, EffectiveGrants, HolderStatus, Lifetime, NativeMcp,
+    PermissionChoice, RemoveStep, SessionState, SkipPermissions,
 };
 pub use nunchiro_wire::refusal;
 pub use nunchiro_wire::refusal::RefusalCode;
@@ -170,6 +170,10 @@ pub struct Session {
     /// Derived capabilities reach when `life.reach` is `"on"`; absent when off or on older rows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reach: Option<crate::caps::Reach>,
+    /// Resolved read-only launch grants (`mcp_servers`, `skills`, `native_mcp`, `home_connectors`);
+    /// populated at launch/snapshot, omitted when absent on older rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_grants: Option<EffectiveGrants>,
     /// Monotonic bot browser profile epoch captured when this seat started under a Named Bot Profile binding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub browser_epoch: Option<u64>,

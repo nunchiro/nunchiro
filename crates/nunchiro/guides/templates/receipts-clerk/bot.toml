@@ -16,5 +16,5 @@ mode = "alongside"
 page = "spend"
 task = "Read new receipt messages from today and summarize merchant, date, and amount. Never send mail or browse external links."
 
-[needs]
-bridges = ["mail_read"]
+[grants]
+home_connectors = true

@@ -184,18 +184,56 @@ pub fn write_skill(
     })
 }
 
+fn read_verified_skill(skills_fd: &OwnedFd, name: &str) -> Option<String> {
+    if !valid_name(name) {
+        return None;
+    }
+    let dir_fd = open_dir_nofollow(Some(skills_fd), Path::new(name)).ok()?;
+    let file = open_file_nofollow(&dir_fd, SKILL_FILE).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.file_type().is_file() || meta.len() > MAX_SKILL_BYTES as u64 {
+        return None;
+    }
+    let mut buf = Vec::with_capacity(meta.len() as usize);
+    if file
+        .take((MAX_SKILL_BYTES + 1) as u64)
+        .read_to_end(&mut buf)
+        .is_err()
+        || buf.len() > MAX_SKILL_BYTES
+    {
+        return None;
+    }
+    let text = String::from_utf8(buf).ok()?;
+    if check_skill(name, &text).is_err() {
+        return None;
+    }
+    if crate::ledger::redact::redact_secrets(&text) != text {
+        return None;
+    }
+    Some(text)
+}
+
+fn open_skills_root_fd(team_dir: &Path, bot_id: &str) -> Option<OwnedFd> {
+    validate_bot_id(bot_id).ok()?;
+    let team_fd = open_dir_nofollow(None, team_dir).ok()?;
+    let bot_fd = open_dir_nofollow(Some(&team_fd), Path::new(bot_id)).ok()?;
+    open_dir_nofollow(Some(&bot_fd), Path::new(SKILLS_DIR)).ok()
+}
+
+/// Loads one verified per-bot skill `<team_dir>/<bot_id>/skills/<name>/SKILL.md` without following symlinks.
+pub fn load_bot_skill(team_dir: &Path, bot_id: &str, name: &str) -> Option<String> {
+    let skills_fd = open_skills_root_fd(team_dir, bot_id)?;
+    read_verified_skill(&skills_fd, name)
+}
+
+/// True when `name` is a verified per-bot skill belonging to `bot_id`.
+pub fn has_bot_skill(team_dir: &Path, bot_id: &str, name: &str) -> bool {
+    load_bot_skill(team_dir, bot_id, name).is_some()
+}
+
 /// Loads all verified per-bot skills under `<team_dir>/<bot_id>/skills/<name>/SKILL.md`.
 pub fn load_bot_skills(team_dir: &Path, bot_id: &str) -> Vec<(String, String)> {
-    if validate_bot_id(bot_id).is_err() {
-        return vec![];
-    }
-    let Ok(team_fd) = open_dir_nofollow(None, team_dir) else {
-        return vec![];
-    };
-    let Ok(bot_fd) = open_dir_nofollow(Some(&team_fd), Path::new(bot_id)) else {
-        return vec![];
-    };
-    let Ok(skills_fd) = open_dir_nofollow(Some(&bot_fd), Path::new(SKILLS_DIR)) else {
+    let Some(skills_fd) = open_skills_root_fd(team_dir, bot_id) else {
         return vec![];
     };
     let skills_root = team_dir.join(bot_id).join(SKILLS_DIR);
@@ -210,50 +248,31 @@ pub fn load_bot_skills(team_dir: &Path, bot_id: &str) -> Vec<(String, String)> {
     names.sort();
     let mut out = Vec::new();
     for name in names.into_iter().take(MAX_BOT_SKILLS) {
-        let Ok(dir_fd) = open_dir_nofollow(Some(&skills_fd), Path::new(&name)) else {
-            continue;
-        };
-        let Ok(file) = open_file_nofollow(&dir_fd, SKILL_FILE) else {
-            continue;
-        };
-        let Ok(meta) = file.metadata() else {
-            continue;
-        };
-        if !meta.file_type().is_file() || meta.len() > MAX_SKILL_BYTES as u64 {
-            continue;
+        if let Some(text) = read_verified_skill(&skills_fd, &name) {
+            out.push((name, text));
         }
-        let mut buf = Vec::with_capacity(meta.len() as usize);
-        if file
-            .take((MAX_SKILL_BYTES + 1) as u64)
-            .read_to_end(&mut buf)
-            .is_err()
-            || buf.len() > MAX_SKILL_BYTES
-        {
-            continue;
-        }
-        let Ok(text) = String::from_utf8(buf) else {
-            continue;
-        };
-        if check_skill(&name, &text).is_err() {
-            continue;
-        }
-        if crate::ledger::redact::redact_secrets(&text) != text {
-            continue;
-        }
-        out.push((name, text));
     }
     out
 }
 
-/// Formats verified per-bot skills as a brief section so they take effect across all agent kinds and Home seats.
+/// Returns verified per-bot skill names for `bot_id`, sorted.
+pub fn list_bot_skill_names(team_dir: &Path, bot_id: &str) -> Vec<String> {
+    load_bot_skills(team_dir, bot_id)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// Formats verified per-bot skills as a lean brief index (names only; seat fetches bodies on demand
+/// via seat-scoped `nunchiro skill get <name>`).
 pub(crate) fn quote_brief(team_dir: &Path, bot_id: &str) -> String {
     let skills = load_bot_skills(team_dir, bot_id);
     if skills.is_empty() {
         return String::new();
     }
     let mut out = String::from("Your skills:\n");
-    for (name, text) in skills {
-        out.push_str(&format!("\n--- skill: {name} ---\n{}\n", text.trim_end()));
+    for (name, _) in skills {
+        out.push_str(&format!("- {name} (run `nunchiro skill get {name}`)\n"));
     }
     out
 }

@@ -71,13 +71,39 @@ fn invalid_hostnames_bridges_repos_and_pages_are_refused() {
         .is_ok()
     );
 
-    let bad_bridge = minimal_manifest("\n[needs]\nbridges = [\"../mail\"]\n");
+    // Free-text [needs] bridges is removed and refused (free text grants nothing).
+    for legacy_bridge in [
+        "\n[needs]\nbridges = [\"../mail\"]\n",
+        "\n[needs]\nbridges = [\"mail_read\"]\n",
+    ] {
+        let bad_bridge = minimal_manifest(legacy_bridge);
+        assert!(
+            check(
+                &minimal_bundle(bad_bridge, "# Soul\n".into(), BTreeMap::new()),
+                ReachCeiling::home()
+            )
+            .is_err(),
+            "free-text bridges must be refused: {legacy_bridge}"
+        );
+    }
+
+    // Typed [grants] validation: invalid MCP names and non-private Home connector opt-in are refused.
+    let bad_grant_mcp = minimal_manifest("\n[grants]\nmcp = [\"../evil\"]\n");
     assert!(
         check(
-            &minimal_bundle(bad_bridge, "# Soul\n".into(), BTreeMap::new()),
+            &minimal_bundle(bad_grant_mcp, "# Soul\n".into(), BTreeMap::new()),
             ReachCeiling::home()
         )
         .is_err()
+    );
+    let non_private_connectors = minimal_manifest("\n[grants]\nhome_connectors = true\n");
+    assert!(
+        check(
+            &minimal_bundle(non_private_connectors, "# Soul\n".into(), BTreeMap::new()),
+            ReachCeiling::home()
+        )
+        .is_err(),
+        "non-private Home bot must not grant home_connectors"
     );
 
     for bad_repo in ["only-one", "a/b/c", "../evil", "owner/.."] {

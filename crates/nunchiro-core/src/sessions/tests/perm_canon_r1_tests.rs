@@ -445,6 +445,7 @@ fn carbon_m5_and_m6_acp_argv_safety_and_non_owner_readonly_resume() {
         browser_epoch: None,
         no_mcp: false,
         strict_mcp: false,
+        effective_grants: None,
         read_only: true,
         home_mode: None,
         start_receipt: None,

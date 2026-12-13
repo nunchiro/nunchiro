@@ -285,3 +285,84 @@ fn team_file_arg_refuses_traversal_and_unknown_names() {
     }
     fs::remove_dir_all(h).unwrap();
 }
+
+#[test]
+fn skill_get_is_scoped_to_current_seats_bot() {
+    use std::io::{BufRead, BufReader, Write};
+    let h = std::env::temp_dir().join(format!("nsg-seat-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&h);
+    fs::create_dir_all(&h).unwrap();
+    let bot_a = "bot-alpha";
+    let bot_b = "bot-beta";
+    fs::create_dir_all(h.join(format!("team/{bot_a}/skills/morning-brief"))).unwrap();
+    fs::write(
+        h.join(format!("team/{bot_a}/skills/morning-brief/SKILL.md")),
+        "---\nname: morning-brief\ndescription: Morning brief\n---\n# Morning Brief\nRead notes first.\n",
+    )
+    .unwrap();
+    fs::create_dir_all(h.join(format!("team/{bot_b}/skills/secret-skill"))).unwrap();
+    fs::write(
+        h.join(format!("team/{bot_b}/skills/secret-skill/SKILL.md")),
+        "---\nname: secret-skill\ndescription: Other bot skill\n---\n# Secret\nOther bot only.\n",
+    )
+    .unwrap();
+
+    let sock = h.join("core.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    let server = std::thread::spawn(move || {
+        for _ in 0..3 {
+            let (stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            let req: serde_json::Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(req["request"]["op"], "agent_get");
+            assert_eq!(req["request"]["id"], "sess-1");
+            let reply = serde_json::json!({
+                "Ok": {
+                    "type": "agent",
+                    "session": {
+                        "id": "sess-1",
+                        "kind": "claude",
+                        "project": "/tmp/home",
+                        "cwd": "/tmp/home",
+                        "label": "Alpha",
+                        "state": "running",
+                        "agent_version": null,
+                        "untested": false,
+                        "pid": 1,
+                        "teammate": bot_a,
+                    }
+                }
+            });
+            (&stream)
+                .write_all(format!("{reply}\n").as_bytes())
+                .unwrap();
+        }
+    });
+
+    let run = |args: &[&str]| {
+        git_env::scrubbed(bin())
+            .args(args)
+            .env("NUNCHIRO_HOME", &h)
+            .env("NUNCHIRO_SESSION", "sess-1")
+            .env("NUNCHIRO_TOKEN", "tok-1")
+            .output()
+            .unwrap()
+    };
+
+    // 1) Seat can read its own bot's skill.
+    let own = ok(run(&["skill", "get", "morning-brief"]));
+    assert!(own.contains("Read notes first."), "{own}");
+
+    // 2) Seat cannot read another bot's skill.
+    let other = refused(run(&["skill", "get", "secret-skill"]));
+    assert!(other.contains("unknown skill"), "{other}");
+
+    // 3) `skill list` lists the seat's own skill and never another bot's skill.
+    let listed = ok(run(&["skill", "list"]));
+    assert!(listed.contains("morning-brief"), "{listed}");
+    assert!(!listed.contains("secret-skill"), "{listed}");
+
+    server.join().unwrap();
+    fs::remove_dir_all(h).unwrap();
+}

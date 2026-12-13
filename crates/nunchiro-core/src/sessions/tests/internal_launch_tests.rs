@@ -47,8 +47,9 @@ const ALL: [Internal; 8] = [
     WidgetAct,
 ];
 
-/// What a prepared launch runs with: its arguments in spawn's order, and whether the Home seat lock's hook goes in.
-fn prepared(launch: Launch) -> (Vec<String>, bool) {
+/// What a prepared launch runs with: its arguments in spawn's order, whether the Home seat lock's hook goes in,
+/// and any isolated per-seat `CODEX_HOME` prepared when native MCP is off.
+fn prepared_full(launch: Launch) -> (Vec<String>, bool, Option<PathBuf>) {
     let launch = launch.prepare().unwrap();
     let args = [
         &launch.permission[..],
@@ -56,7 +57,13 @@ fn prepared(launch: Launch) -> (Vec<String>, bool) {
         &launch.start.args[..],
     ]
     .concat();
-    (args, launch.home_mode.is_some())
+    let codex_home = launch.effective_codex_home().map(Path::to_path_buf);
+    (args, launch.home_mode.is_some(), codex_home)
+}
+
+fn prepared(launch: Launch) -> (Vec<String>, bool) {
+    let (args, hook, _) = prepared_full(launch);
+    (args, hook)
 }
 
 /// The command line of `launch` on `kind`; None where that agent is not offered for it.
@@ -65,7 +72,7 @@ fn argv(
     home: &Path,
     launch: Internal,
     kind: AgentKind,
-) -> Option<(Vec<String>, bool)> {
+) -> Option<(Vec<String>, bool, Option<PathBuf>)> {
     let start = |dir: &Path, args: Vec<String>| StartSession {
         kind,
         project: dir.to_path_buf(),
@@ -82,27 +89,29 @@ fn argv(
                 _ => ["--sandbox", "read-only"],
             };
             let args = words(&[first[0], first[1], SIDE_CHAT_ARG, "parent-id"]);
-            Some(prepared(core.launch(start(&project, args)).owner_start()))
+            Some(prepared_full(
+                core.launch(start(&project, args)).owner_start(),
+            ))
         }
         HomeSeat => (kind == AgentKind::Claude).then(|| {
             let seat = crate::team::Team::open(home).home();
-            prepared(core.launch(start(&seat, vec![])).owner_start())
+            prepared_full(core.launch(start(&seat, vec![])).owner_start())
         }),
         CanaryTurn => {
             let turn = crate::agent_canary::turn_start(kind, &project, "check");
-            Some(prepared(core.launch_as(None, turn, false).unwrap()))
+            Some(prepared_full(core.launch_as(None, turn, false).unwrap()))
         }
         StaffedSeat { writes, edits } => {
             let seats = if edits { "edits" } else { "ask" };
             let args = crate::ledger::seat_args(kind, writes, seats, false);
-            Some(prepared(core.launch(start(&project, args))))
+            Some(prepared_full(core.launch(start(&project, args))))
         }
         WidgetAct => {
             let act = crate::widgets::act::act_start(home, kind, &project, "act");
-            Some(prepared(core.launch(act)))
+            Some(prepared_full(core.launch(act)))
         }
         WriteWithAi => crate::text_gen::argv(kind)
-            .map(|(_, args)| (args.iter().map(|s| s.to_string()).collect(), false)),
+            .map(|(_, args)| (args.iter().map(|s| s.to_string()).collect(), false, None)),
     }
 }
 
@@ -145,7 +154,7 @@ fn every_internal_launch_names_its_mode_and_loads_no_mcp_server() {
     for launch in ALL {
         for kind in [AgentKind::Claude, AgentKind::Codex] {
             let at = format!("{launch:?} on {kind:?}");
-            let Some((args, hook)) = argv(&core, &home, launch, kind) else {
+            let Some((args, hook, codex_home)) = argv(&core, &home, launch, kind) else {
                 // Only these are not offered: a Home seat is Claude (Fable review R6), and Write with AI is Claude
                 // (Codex's exec mode keeps its shell tool).
                 assert!(
@@ -195,14 +204,24 @@ fn every_internal_launch_names_its_mode_and_loads_no_mcp_server() {
                     }
                 }
                 _ => {
-                    // Codex 0.161 has no switch for all MCP servers: each one in the config it reads is turned off by
-                    // name. Not covered (docs/cli.md): servers from a project `.codex/config.toml`, a profile or a
-                    // Codex plugin, and a name a `-c` key cannot spell, as "a.b" here.
-                    for name in ["mail", "db-2"] {
-                        let off = format!("mcp_servers.{name}.enabled=false");
-                        check!(has(&["-c", &off]), "{at}: {args:?}");
-                    }
-                    check!(!args.iter().any(|a| a.contains("a.b")), "{at}: {args:?}");
+                    // Codex uses a per-seat isolated CODEX_HOME with `[mcp_servers]` stripped
+                    // (including dotted names like `"a.b"`), never fragile `-c` deletion and never
+                    // editing the source `config.toml`.
+                    let Some(seat_codex_home) = codex_home.as_ref() else {
+                        check!(false, "{at}: missing isolated per-seat CODEX_HOME");
+                        continue;
+                    };
+                    let seat_cfg =
+                        fs::read_to_string(seat_codex_home.join("config.toml")).unwrap_or_default();
+                    check!(!seat_cfg.contains("mcp_servers"), "{at}: {seat_cfg}");
+                    check!(!seat_cfg.contains("a.b"), "{at}: {seat_cfg}");
+                    let source_cfg =
+                        fs::read_to_string(home.join("codex-home/config.toml")).unwrap_or_default();
+                    check!(
+                        source_cfg.contains("mcp_servers.mail"),
+                        "{at}: source edited"
+                    );
+                    check!(source_cfg.contains("\"a.b\""), "{at}: source edited");
                     let stated = ["-s", "--sandbox", "-a", "--ask-for-approval"];
                     check!(
                         args.iter().any(|a| stated.contains(&a.as_str())),
@@ -240,11 +259,6 @@ fn misses_as(kind: AgentKind, args: &[String], owner: bool) -> Vec<&'static str>
             }
         }
         _ => {
-            if !has(&["-c", "mcp_servers.mail.enabled=false"])
-                || !has(&["-c", "mcp_servers.db-2.enabled=false"])
-            {
-                out.push("every server off by name");
-            }
             if !has(&["-a", "on-request"]) && !args.iter().any(|a| a == "--sandbox") {
                 out.push("a stated mode");
             }
@@ -313,20 +327,30 @@ fn an_internal_session_keeps_its_flags_on_every_relaunch() {
             &core.restart_words(&id, &project).unwrap(),
         );
         let resume = core.launch(start(kind, vec![], Some(&conversation), None));
-        note(
-            format!("{kind:?} resume"),
-            kind,
-            true,
-            &prepared(resume.owner_start()).0,
-        );
+        let (resume_args, _, resume_codex_home) = prepared_full(resume.owner_start());
+        note(format!("{kind:?} resume"), kind, true, &resume_args);
+        if kind == AgentKind::Codex {
+            let cfg = fs::read_to_string(
+                resume_codex_home
+                    .expect("Codex resume keeps isolated CODEX_HOME")
+                    .join("config.toml"),
+            )
+            .unwrap_or_default();
+            assert!(!cfg.contains("mcp_servers"), "Codex resume: {cfg}");
+        }
         // Review finding F4: a lead's resume (not the owner's) names Claude's mode too, never Claude's own default.
         let lead = core.launch(start(kind, vec![], Some(&conversation), None));
-        note(
-            format!("{kind:?} lead resume"),
-            kind,
-            false,
-            &prepared(lead).0,
-        );
+        let (lead_args, _, lead_codex_home) = prepared_full(lead);
+        note(format!("{kind:?} lead resume"), kind, false, &lead_args);
+        if kind == AgentKind::Codex {
+            let cfg = fs::read_to_string(
+                lead_codex_home
+                    .expect("Codex lead resume keeps isolated CODEX_HOME")
+                    .join("config.toml"),
+            )
+            .unwrap_or_default();
+            assert!(!cfg.contains("mcp_servers"), "Codex lead resume: {cfg}");
+        }
         if kind == AgentKind::Claude {
             // A session last seen in Skip permissions comes back manual on a lead's resume.
             core.entries.get_mut(&id).unwrap().meta.ran_mode = Some("bypass permissions".into());
@@ -338,12 +362,18 @@ fn an_internal_session_keeps_its_flags_on_every_relaunch() {
             );
         }
         let replaced = core.launch_args(&id).unwrap();
-        note(
-            format!("{kind:?} turnover"),
-            kind,
-            false,
-            &prepared(core.launch(start(kind, replaced, None, None))).0,
-        );
+        let (turn_args, _, turn_codex_home) =
+            prepared_full(core.launch(start(kind, replaced, None, None)));
+        note(format!("{kind:?} turnover"), kind, false, &turn_args);
+        if kind == AgentKind::Codex {
+            let cfg = fs::read_to_string(
+                turn_codex_home
+                    .expect("Codex turnover keeps isolated CODEX_HOME")
+                    .join("config.toml"),
+            )
+            .unwrap_or_default();
+            assert!(!cfg.contains("mcp_servers"), "Codex turnover: {cfg}");
+        }
         core.close(&id, true, false).unwrap();
     }
     // Continued on another account (Claude only): from account A, where the conversation's record is, to account B.

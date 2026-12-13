@@ -20,6 +20,7 @@ extern crate alloc;
 
 pub mod authorize;
 pub mod caps;
+pub mod grants;
 pub mod home_lock;
 pub mod outward;
 
@@ -32,10 +33,11 @@ pub use caps::{
     ceiling, clamp_core, effective_depth_limit, meet, name as permission_name, offers, rank,
     resolve, step_down,
 };
+pub use grants::{GrantsRefusal, LaunchGrantsInput, ResolvedLaunchGrants, resolve_launch_grants};
 pub use home_lock::{
     ASK_SHELL, Decision as HomeLockDecision, HomeLockFacts, HomeLockPermit, HomeLockRefusal,
-    Mode as HomeLockMode, NO_CARD, NO_MCP_FLAG, decide_facts as decide_home_lock_facts,
-    decide_verdict as decide_home_lock,
+    Mode as HomeLockMode, NO_CARD, NO_HOME_CONNECTORS_FLAG, NO_MCP_FLAG,
+    decide_facts as decide_home_lock_facts, decide_verdict as decide_home_lock, skill_get_line,
 };
 pub use outward::{
     CALENDAR, Kind as OutwardKind, MAIL, OutwardApproval, OutwardFacts, OutwardPermit,

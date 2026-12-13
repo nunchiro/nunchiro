@@ -76,6 +76,7 @@ mod no_transcript {
             reach: None,
             browser_epoch: None,
             strict_mcp: false,
+            effective_grants: None,
             home_mode: None,
             permission_mode: None,
             canonical_mode: None,

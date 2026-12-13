@@ -34,6 +34,7 @@ impl Sessions {
             machine_notices: crate::machines::meta::load(&self.home)
                 .map(|m| m.notices)
                 .unwrap_or_default(),
+            receipts: self.queue.receipt_views(queue::now_ms()),
         }
     }
     /// The Home lead's last message to the user in the Home room (what its morning brief ends with).
@@ -98,6 +99,18 @@ impl Sessions {
             crate::store::SETTINGS_READ_MAX,
         )?;
         self.settings.features.insert(key.into(), value);
+        Ok(())
+    }
+
+    /// Wakes the teammate for a pending oversize-memory Tidy receipt in Digest (matching `sessions/answer.rs` Tidy).
+    pub(crate) fn digest_tidy(&mut self, receipt_id: &str) -> Result<(), String> {
+        let (teammate, file) = self.queue.take_tidy_notice(receipt_id)?;
+        self.goal_wakes.push((
+            teammate,
+            format!(
+                "The user asks you to tidy {file} now: it is over the 6 KB your brief quotes, so the rest does not reach you. Keep the user's rules and lasting facts, merge or drop old log lines, and bring it under 6 KB. Then say in one line what you removed."
+            ),
+        ));
         Ok(())
     }
 }

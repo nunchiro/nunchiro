@@ -7,10 +7,29 @@ import { defineSetting, useFeatureSetting, writeFeature } from '../settings/useF
 import type { Decision } from '../types';
 
 export const GROUPS = ['merged', 'reviews', 'schedules', 'notes', 'stalls', 'suggestions'] as const;
+/** Groups that can still switch between Card and Digest in Settings (receipt-kind groups always stay in Digest). */
+export const CONFIGURABLE_GROUPS = ['merged', 'reviews', 'suggestions'] as const;
 export type Group = (typeof GROUPS)[number];
 export type Modes = Partial<Record<Group, 'card' | 'digest'>>;
 export type Shows = 'first' | 'morning' | 'off';
 export type Line = { at: number; group: Group; text: string; detail?: string; place?: string; task?: string; item?: string; kind?: string; entry?: string; wrong?: boolean };
+export type Receipt = {
+  id: string;
+  at: number;
+  group: Group;
+  kind: string;
+  text: string;
+  detail?: string;
+  place?: string;
+  taint?: 'tool' | 'web' | 'mail';
+  undoable?: boolean;
+  undo_until?: number;
+  undone_at?: number;
+  entry?: string;
+  task?: string;
+  can_tidy?: boolean;
+  wrong?: boolean;
+};
 export type Daily = {
   since: number;
   modes: Modes;
@@ -19,12 +38,28 @@ export type Daily = {
   lines: Line[];
   cards: number;
   brief?: { from: string; at: number; text: string };
+  receipts?: Receipt[];
 };
+
+/** Whether an owner item is a Receipt kind that lives in Digest rather than the interactive Decisions card list. */
+export const isReceiptOwner = (o: Decision['owner']): boolean =>
+  !!o && (o.type === 'loop' || o.type === 'roadmap' || o.type === 'tidy' || o.type === 'stall' || (o.type === 'schedule' && o.change === 'failed'));
 
 /** digest.rs `group_of`: the group of an owner item that may be a line; null is always a card. */
 export const groupOf = (o: Decision['owner']): Group | null =>
-  !o ? null : o.type === 'stall' ? 'stalls' : o.type === 'schedule' && o.change === 'failed' ? 'schedules' : o.type === 'tidy' || o.type === 'loop' ? 'notes' : o.type === 'bot' ? 'suggestions' : null;
+  !o
+    ? null
+    : o.type === 'stall'
+      ? 'stalls'
+      : o.type === 'schedule' && o.change === 'failed'
+        ? 'schedules'
+        : o.type === 'tidy' || o.type === 'loop' || o.type === 'roadmap'
+          ? 'notes'
+          : o.type === 'bot'
+            ? 'suggestions'
+            : null;
 export const inDigest = (d: Decision, modes: Modes) => {
+  if (isReceiptOwner(d.owner)) return true;
   const g = groupOf(d.owner);
   return !!g && modes[g] !== 'card';
 };
@@ -54,10 +89,12 @@ export const markRead = (at = Date.now()) => {
 };
 const dayStart = () => new Date(new Date().setHours(0, 0, 0, 0)).getTime();
 
+const taskOp = (core: CoreClient, operation: string, text: string) => core.request({ op: 'task', operation, text });
+
 /** The page since `since` (0: since the last read, else the day's start), refreshed every minute. */
 export async function fetchDaily(core: CoreClient, since?: number): Promise<Daily> {
   const text = String(since ?? (readAt() || dayStart()));
-  const r = (await busyRetry(() => core.request({ op: 'task', operation: 'daily', text }))) as { digest?: Daily };
+  const r = (await busyRetry(() => taskOp(core, 'daily', text))) as { digest?: Daily };
   if (!r?.digest?.modes) throw new Error('no digest in the reply');
   publish(r.digest);
   return r.digest;
@@ -73,14 +110,24 @@ export function useDaily(core: CoreClient, since?: number) {
     return () => ((live = false), clearInterval(timer));
   }, [core, since]);
   // A switch elsewhere (Settings) sends a page of its own: only its modes and counts of cards are taken here.
-  useEffect(() => onDaily(() => setD((p) => (p && last ? { ...p, modes: last.modes, shows: last.shows, cards: last.cards } : last))), []);
+  useEffect(() => onDaily(() => setD((p) => (p && last ? { ...p, modes: last.modes, shows: last.shows, cards: last.cards, receipts: last.receipts ?? p.receipts } : last))), []);
   return { d, err, set: setD };
 }
 /** The user's switch (Settings > General > What comes to you); the core refuses it from an agent. */
 export const setMode = async (core: CoreClient, group: Group, mode: 'card' | 'digest') =>
-  publish(((await core.request({ op: 'task', operation: 'digest-group', text: `${group} ${mode}` })) as { digest: Daily }).digest);
+  publish(((await taskOp(core, 'digest-group', `${group} ${mode}`)) as { digest: Daily }).digest);
 export const setShows = async (core: CoreClient, when: Shows) =>
-  publish(((await core.request({ op: 'task', operation: 'digest-shows', text: when })) as { digest: Daily }).digest);
+  publish(((await taskOp(core, 'digest-shows', when)) as { digest: Daily }).digest);
+/** Undoes a reversible Digest receipt within its 24-hour window (owner-only). */
+export const undoReceipt = async (core: CoreClient, id: string): Promise<void> => {
+  await core.request({ op: 'receipt_undo', id });
+};
+/** Triggers the teammate tidy wake for a pending oversize-memory Tidy receipt in Digest (owner-only). */
+export const tidyReceipt = async (core: CoreClient, id: string): Promise<Daily> => {
+  const d = ((await taskOp(core, 'digest-tidy', id)) as { digest: Daily }).digest;
+  publish(d);
+  return d;
+};
 
 /** The Digest as a centre tab, as the History tab (history/history.ts): a window choice, in no project's strip. */
 const DIGEST_AT = defineSetting<{ open?: boolean }>('digest.at', {}, (v) => (v && typeof v === 'object' && !Array.isArray(v) ? (v as { open?: boolean }) : undefined));
@@ -108,7 +155,7 @@ export function dueToday(shows: Shows, now = new Date()) {
 
 /** The tasks whose stall is a line under Went wrong now (the last page the core sent). */
 export function useWentWrong() {
-  const of = () => new Set((last?.lines ?? []).filter((l) => l.wrong && l.kind === 'stall' && l.task && last?.modes.stalls !== 'card').map((l) => l.task!));
+  const of = () => new Set((last?.lines ?? []).filter((l) => l.wrong && l.kind === 'stall' && l.task).map((l) => l.task!));
   const [set, put] = useState(of);
   useEffect(() => onDaily(() => put(of())), []);
   return set;

@@ -38,6 +38,9 @@ mod hooks;
 pub mod journal;
 mod once;
 mod owner;
+pub mod receipt;
+#[cfg(test)]
+mod receipt_tests;
 mod retired;
 pub mod risk; // V2-8e
 mod screen;
@@ -418,6 +421,8 @@ pub struct Queue {
     compacting: BTreeMap<String, (bool, u64)>,
     /// HOLD-CAP-01: per-session hook hold cap (ms), memory only; restored from `store::Live.hook_hold_ms` on open.
     hold_caps: BTreeMap<String, u64>,
+    /// Bounded ring of internal Receipts with 24h Undo, persisted in `<home>/receipts.json`.
+    receipts: receipt::ReceiptRing,
 }
 /// v1b-40 r2: the integer `version` of an over-cap queue file, streamed without keeping the rest; `None` unless the
 /// file is one JSON object (as the in-cap path requires).

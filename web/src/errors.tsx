@@ -54,6 +54,13 @@ export const KNOWN: [RegExp, Key, Key?][] = [
   [/^(?<agent>\S+) could not write it: (?<reason>[\s\S]+?)\.?$/, 'gitActions.ai.failed'],
   // Lead structure: the playbook card's Apply when the file changed after the card was shown (a new card shows it).
   [/^playbook\.toml changed after this card was shown/, 'lead.rules.cardChanged'],
+  // Receipts & 24h Undo in Digest (queue/receipt.rs).
+  [/^Changed after this\. Not undone\.$/, 'digest.receipt.changedAfter'],
+  [/^the 24-hour undo window has passed$/, 'digest.receipt.expired'],
+  [/^this receipt cannot be undone$/, 'digest.receipt.notUndoable'],
+  [/^already undone$/, 'digest.receipt.alreadyUndone'],
+  [/^no such receipt$/, 'digest.receipt.missing'],
+  [/^(?<count>\d+) open loops already: close some first$/, 'digest.receipt.loopsFull'],
   // The goal run's Start when the coordinator drafted again while the card was open.
   [/^the coordinator changed the direction; review it again/, 'goal.card.redrafted'],
   // The goal run's Start when the checkout moved after the card was drafted.

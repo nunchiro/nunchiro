@@ -333,7 +333,6 @@ impl OwnerAsk {
             OwnerAsk::PermissionAnswers { .. }
                 | OwnerAsk::LeadAccounts
                 | OwnerAsk::SealAgentBrowser
-                | OwnerAsk::Tidy { .. }
                 | OwnerAsk::CodexReset { .. }
                 | OwnerAsk::Approval { .. }
                 | OwnerAsk::Setup { .. }

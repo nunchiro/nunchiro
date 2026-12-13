@@ -80,6 +80,7 @@ pub(super) fn reset_replaced_item(
 
 impl Queue {
     pub(super) fn from_disk(home: PathBuf, disk: Disk, foreign_owner: Vec<Value>) -> Self {
+        let receipts = receipt::ReceiptRing::open(&home);
         Self {
             home,
             disk,
@@ -101,6 +102,7 @@ impl Queue {
             revision: Default::default(),
             compacting: BTreeMap::new(),
             hold_caps: BTreeMap::new(),
+            receipts,
         }
     }
     /// Tracks shown-only compaction state from main-session hooks and clearing signals without touching turn state or disk.

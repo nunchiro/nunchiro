@@ -82,7 +82,6 @@ export const GROUPS: Record<string, string[]> = {
     'this command is too large to ask the user about', // acp/client.rs: an ACP agent's terminal command too large for the ask card
     "the ledger is full: close or drop tasks first", "the list holds at most {} notes; remove some first", "at most {} roles", // ledger.rs, notes.rs, roles.rs, sessions.rs: merge card, role card, Settings > Notes, way menu (ticket 991)
     "a team holds at most {} teammates", // team.rs (ticket 970)
-    "{} open loops already: close some first", // loops.rs: the yes on a "Keep track?" card (ticket 1003)
    
     'this conversation\'s record is too large to copy', 'deeper than {} folders; left in place', 'board seen marker limit exceeded', 'board manual card limit exceeded', 'board held drag limit exceeded',
     'at most 64 integration sources', 'search lists 1 to {} sessions', 'too many servers', '{} is larger than 256 KiB; it is not shown here', 'too many watched chat sessions', 'too many watched sessions', 'image over 20 MiB', 'a listing takes at most {} projects', 'import takes 1 to {} conversations',

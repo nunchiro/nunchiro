@@ -57,7 +57,10 @@ test('card_fidelity_kinds: every kind of owner card has a row, and the kinds not
 // The answer strip, a tree row, the chat card and a key show one cut line of an item. A card kind's yes is given on its
 // card, which shows all of what the yes applies. The kinds listed here keep a yes outside a card, each with why one cut
 // line is enough; every other kind, and a new one, is answered on its card only.
-// Kinds whose strip note says "Answer it on its card in Decisions" while the window has no card for them yet.
+// Receipt kinds (`loop`, `roadmap`, `tidy`, `stall`, plus failed `schedule`) leave interactive Decisions cards and
+// record in Digest instead.
+const RECEIPT_KINDS = ['loop', 'roadmap', 'tidy', 'stall'];
+// Kinds whose strip note points to a card while the window has no card for them yet.
 const NO_CARD_YET_MAX = 0; // may only fall
 const NO_CARD_YET: Record<string, string> = {};
 // Kinds the core projects as a reply in their conversation (an AskView with option chips and own words): the strip, a
@@ -74,6 +77,8 @@ test('card_fidelity_strip_kinds: every kind of owner card is answered on its car
   // The strip and the paired phone draw plan()'s acts; a new kind with no line of its own gets no yes.
   expect(kinds.filter((type) => plan(item(type), undefined, t).acts.some(approves))).toEqual(Object.keys(YES_OFF_CARD).sort());
   expect(plan(item('a_kind_added_later'), undefined, t).acts.some(approves)).toBe(false);
+  // Receipt kinds are never interactive Decisions cards.
+  for (const type of RECEIPT_KINDS) expect(hasCard(item(type)), `${type}: receipt kind must not be a card`).toBe(false);
   // A kind added later that the core projects as a reply is one too: the window never lists reply kinds by name.
   const later = { ...(item('a_kind_added_later') as object), id: 'later-reply' } as never;
   setAsks([...IN_CHAT.map(reply), reply('later-reply')]);
@@ -85,25 +90,26 @@ test('card_fidelity_strip_kinds: every kind of owner card is answered on its car
   for (const type of [...kinds, 'a_kind_added_later']) {
     if (type in YES_OFF_CARD || IN_CHAT.includes(type)) continue;
     const p = plan(item(type), undefined, t);
-    // What is left is the kind's own no. A kind with a card says where its yes is.
+    // What is left is the kind's own no. No kind bounces the user with "Answer it on its card in Decisions".
     expect(p.acts.map((a) => a.answer.type), type).toEqual(['deny']);
-    // (A widget, a source and a setup script are approved in the permission sheet, and a stalled task's card has no yes.)
-    if (!['approval', 'setup', 'stall'].includes(type)) expect(p.note, type).toBeTruthy();
-    // A note that sends the user to a card needs a card there, or a known gap above.
-    if (p.note === t('schedule.card.onCard') && type !== 'a_kind_added_later') expect.soft(hasCard(item(type)) || type in NO_CARD_YET, `${type}: no card in Decisions`).toBe(true);
+    expect(p.note ?? '', type).not.toMatch(/in Decisions/i);
+    // (Approval/setup go through the permission sheet; receipt kinds live in Digest.)
+    if (!['approval', 'setup', ...RECEIPT_KINDS].includes(type)) expect(p.note, type).toBe(t('decisions.openCard'));
+    // A note that asks the user to open the card needs a card there, or a known gap above.
+    if (p.note === t('decisions.openCard') && type !== 'a_kind_added_later') expect.soft(hasCard(item(type)) || type in NO_CARD_YET, `${type}: no card`).toBe(true);
     // The tree row and the chat card read the same plan: no yes there either.
     expect(rowPlan([item(type)], undefined, t).allow, type).toBeUndefined();
     expect(cardPlan(item(type), { state: 'running' } as never, t).accept, type).toBeUndefined();
   }
-  // A kind with a card keeps a yes outside it only when listed in YES_OFF_CARD (today: the memory tidy and the core's
-  // one-time card that seals the agents' browsers).
-  expect(kinds.filter((type) => hasCard(item(type)) && type in YES_OFF_CARD)).toEqual(['seal_agent_browser', 'tidy']);
+  // A kind with a card keeps a yes outside it only when listed in YES_OFF_CARD (today: the core's one-time card that
+  // seals the agents' browsers).
+  expect(kinds.filter((type) => hasCard(item(type)) && type in YES_OFF_CARD)).toEqual(['seal_agent_browser']);
   // A known gap whose card has come: remove it from NO_CARD_YET.
   // A stale entry fails too: each is still a schema kind that the strip sends to a card it does not have.
   expect(Object.keys(NO_CARD_YET).length).toBeLessThanOrEqual(NO_CARD_YET_MAX);
   for (const type of Object.keys(NO_CARD_YET)) {
     expect(kinds, type).toContain(type);
-    expect(plan(item(type), undefined, t).note, `${type}: no longer sent to its card`).toBe(t('schedule.card.onCard'));
+    expect(plan(item(type), undefined, t).note, `${type}: no longer sent to its card`).toBe(t('decisions.openCard'));
     expect(hasCard(item(type)), `${type}: has a card now`).toBe(false);
   }
 });
@@ -131,7 +137,8 @@ test('errors_plain_known_all_languages: each KNOWN line has its own words and it
   const levels = await import('../src/i18n/areas/levels'); // level.customOn: the line of team.rs's custom-model refusal
   const gitActions = await import('../src/i18n/areas/git-actions'); // gitActions.err.*: the Diff panel's Push refusals
   const stepCards = await import('../src/i18n/areas/step-cards'); // step.err.*: the Step, Lease and pay cards' refusals
-  const tables = mergeAreas({ en: {}, ko: {}, ja: {}, 'zh-Hans': {}, 'zh-Hant': {}, es: {}, fr: {}, pt: {} }, { errors, errorsCore, errorsGaps, errorsGroups, kit, dialog, about, exitWidgets, tree, providersManage, agents, schedule, levels, own, koreanA11y, machines, machinesAccess, leader, gitActions, projectNotes, turnover, leadRules, goalRun, settings, skillDiff, stepCards }) as unknown as Record<string, Record<string, string>>;
+  const digest = await import('../src/i18n/areas/digest'); // digest.receipt.*: receipt undo refusals
+  const tables = mergeAreas({ en: {}, ko: {}, ja: {}, 'zh-Hans': {}, 'zh-Hant': {}, es: {}, fr: {}, pt: {} }, { errors, errorsCore, errorsGaps, errorsGroups, kit, dialog, about, exitWidgets, tree, providersManage, agents, schedule, levels, own, koreanA11y, machines, machinesAccess, leader, gitActions, projectNotes, turnover, leadRules, goalRun, settings, skillDiff, stepCards, digest }) as unknown as Record<string, Record<string, string>>;
   expect(KNOWN.length).toBeGreaterThan(30);
   const missing: string[] = [];
   for (const lang of ALL_LANGS) {

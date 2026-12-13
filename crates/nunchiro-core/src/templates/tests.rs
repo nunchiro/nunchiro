@@ -410,7 +410,10 @@ fn install_card_is_card_only_mac_only_and_session_cannot_answer() {
             confirmed: false,
         })
         .unwrap_err();
-    assert!(err.contains("card in Decisions"), "unexpected err: {err}");
+    assert!(
+        err.contains("answer it on its card"),
+        "unexpected err: {err}"
+    );
 
     let err = sessions
         .handle(Request::BotTemplateInstall {
@@ -423,7 +426,10 @@ fn install_card_is_card_only_mac_only_and_session_cannot_answer() {
             review_all: false,
         })
         .unwrap_err();
-    assert!(err.contains("card in Decisions"), "unexpected err: {err}");
+    assert!(
+        err.contains("answer it on its card"),
+        "unexpected err: {err}"
+    );
 
     let caller = Caller {
         id: "sess-1".into(),

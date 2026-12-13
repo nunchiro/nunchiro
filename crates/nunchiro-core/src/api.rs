@@ -1474,6 +1474,11 @@ pub enum Request {
     SkillUndo {
         name: String,
     },
+    /// Undoes one reversible Receipt in Digest within its 24-hour window if the target data has not moved.
+    /// Owner-only: refused to sessions, outside tokens, remote forwarding, and paired browsers. Reply: `Ack`.
+    ReceiptUndo {
+        id: String,
+    },
     /// A bot's seat offers the user a new bot for work it saw come back (`nunchiro bot offer`): `why` is what it
     /// counted. Nothing is made: the user gets a card (`queue::OwnerAsk::Bot`) and only its yes makes the bot, in the
     /// offering bot's place. Refused to every caller that is no bot's seat.

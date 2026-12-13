@@ -78,14 +78,27 @@ pub(crate) fn memory_found(
         );
     }
     for file in &check.over {
-        let ask = crate::queue::OwnerAsk::Tidy {
-            teammate: mate.id.clone(),
-            name: mate.name.clone(),
-            file: (*file).into(),
-            place: place.to_path_buf(),
+        let Ok(receipt_id) = crate::store::new_id() else {
+            continue;
         };
-        if let Err(e) = sessions.queue.ask_owner(&mate.id, ask) {
-            eprintln!("teammate {}: tidy card not raised: {e}", mate.name);
+        let receipt = crate::queue::receipt::Receipt::new(
+            receipt_id,
+            crate::queue::now_ms(),
+            format!("{}'s {file} is over the 6 KB its brief quotes", mate.name),
+            None,
+            Some(place.to_path_buf()),
+            None,
+            crate::queue::receipt::Effect::Tidy {
+                teammate: mate.id.clone(),
+                name: mate.name.clone(),
+                file: (*file).into(),
+                place: place.to_path_buf(),
+                before: None,
+                after_hash: None,
+            },
+        );
+        if let Err(e) = sessions.queue.record_receipt(receipt) {
+            eprintln!("teammate {}: tidy receipt not recorded: {e}", mate.name);
         }
     }
 }

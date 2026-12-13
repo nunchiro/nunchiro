@@ -1,4 +1,4 @@
-//! Exhaustive default-deny request access table over all 241 `Request` variants (ADR 0002).
+//! Exhaustive default-deny request access table over all 242 `Request` variants (ADR 0002).
 //!
 //! Single live authority for session-agent (`sessions/agent_calls.rs`), outside-token
 //! (`sessions/tokens.rs`), Home-lock (`sessions/agent_calls.rs::check_locked`), paired-browser
@@ -1398,7 +1398,7 @@ pub(crate) fn access_row(req: &Request) -> AccessRow {
         ProjectCloneCancel { .. } => OWNER_FWD_LOCKED, ProjectCloneState { .. } => OWNER_FWD_LOCKED, ProjectCreate { .. } => OWNER_LOCAL_OFFLOCK,
         ProjectFolders => OWNER_FWD_OFFLOCK, ProjectIconGet { .. } => OWNER_FWD_LOCKED, ProjectIconSet { .. } => OWNER_FWD_LOCKED,
         ProjectLocate { .. } => OWNER_FWD_OFFLOCK, QueueConnect => OWNER_FWD_IDLE_QUIET, QuitSettings { patch } => row_quit_settings(patch),
-        Read { .. } => AGENT_READ_RO_WATCH, Remote { .. } => ENV_REMOTE, RemoteService { .. } => RELAY_SERVICE,
+        Read { .. } => AGENT_READ_RO_WATCH, ReceiptUndo { .. } => OWNER_LOCAL_LOCKED, Remote { .. } => ENV_REMOTE, RemoteService { .. } => RELAY_SERVICE,
         Resize { .. } => AGENT_FULL_FWD_LOCKED, Role { .. } => SEAT_LOCAL_OFFLOCK_HOMELOCK, RoomAnswer { .. } => AGENT_ROOM_READ_TOK,
         RoomCheck { .. } => AGENT_ROOM_READ_TOK, RoomPin { .. } => DENY_TX_FWD_ROOM_PIN, RoomRead { .. } => DENY_TX_FWD_ROOM_READ,
         RoomReply { .. } => AGENT_ROOM_SUP_TOK, RoomSend { .. } => AGENT_ROOM_SUP_TOK, RoomThread { .. } => AGENT_ROOM_READ_TOK,
@@ -1474,7 +1474,7 @@ pub(crate) fn variant_name(req: &Request) -> &'static str {
         PrWrite { .. } => "PrWrite", PrWriteCancel { .. } => "PrWriteCancel", ProblemFix { .. } => "ProblemFix", ProjectClone { .. } => "ProjectClone",
         ProjectCloneCancel { .. } => "ProjectCloneCancel", ProjectCloneState { .. } => "ProjectCloneState", ProjectCreate { .. } => "ProjectCreate", ProjectFolders => "ProjectFolders",
         ProjectIconGet { .. } => "ProjectIconGet", ProjectIconSet { .. } => "ProjectIconSet", ProjectLocate { .. } => "ProjectLocate", QueueConnect => "QueueConnect",
-        QuitSettings { .. } => "QuitSettings", Read { .. } => "Read", Remote { .. } => "Remote", RemoteService { .. } => "RemoteService",
+        QuitSettings { .. } => "QuitSettings", Read { .. } => "Read", ReceiptUndo { .. } => "ReceiptUndo", Remote { .. } => "Remote", RemoteService { .. } => "RemoteService",
         Resize { .. } => "Resize", Role { .. } => "Role", RoomAnswer { .. } => "RoomAnswer", RoomCheck { .. } => "RoomCheck",
         RoomPin { .. } => "RoomPin", RoomRead { .. } => "RoomRead", RoomReply { .. } => "RoomReply", RoomSend { .. } => "RoomSend",
         RoomThread { .. } => "RoomThread", Routine { .. } => "Routine", ScheduleAdd { .. } => "ScheduleAdd", ScheduleChange { .. } => "ScheduleChange",

@@ -131,8 +131,8 @@ fn brief_numbers_come_from_core() {
             brief.routines_due,
             brief.routines_failed
         ),
-        (1, 1, 1),
-        "the owner sees the core's counts"
+        (0, 1, 1),
+        "failed schedule is a receipt in Digest (0 waiting decisions), still counted in routines_failed"
     );
     assert_eq!((brief.open_loops, brief.overdue_loops), (0, 0));
     // A loop the user owes counts, as `task digest` counts it.

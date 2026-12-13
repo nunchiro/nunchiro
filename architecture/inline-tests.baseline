@@ -42,7 +42,7 @@
 390 crates/nunchiro-core/src/codex_sandbox.rs
 493 crates/nunchiro-core/src/diff/mod.rs
 340 crates/nunchiro-core/src/diff/stamp.rs
-136 crates/nunchiro-core/src/digest.rs
+133 crates/nunchiro-core/src/digest.rs
 314 crates/nunchiro-core/src/events.rs
 154 crates/nunchiro-core/src/extensions/mcp_detect.rs
 888 crates/nunchiro-core/src/folder_grant.rs
@@ -66,7 +66,7 @@
 142 crates/nunchiro-core/src/liveness/shadow.rs
 121 crates/nunchiro-core/src/login_path.rs
 95 crates/nunchiro-core/src/logs.rs
-231 crates/nunchiro-core/src/loops.rs
+208 crates/nunchiro-core/src/loops.rs
 220 crates/nunchiro-core/src/machines.rs
 166 crates/nunchiro-core/src/machines/admission.rs
 151 crates/nunchiro-core/src/machines/aliases.rs

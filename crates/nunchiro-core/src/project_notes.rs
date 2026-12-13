@@ -458,6 +458,10 @@ pub(crate) fn decide(
 
 /// The user's yes on a roadmap card: the roadmap's milestones, one `N. Title · status` a line.
 pub(crate) fn set_roadmap(home: &Path, place: &Path, text: &str) -> Result<(), String> {
+    set_roadmap_hashed(home, place, text).map(|_| ())
+}
+
+fn set_roadmap_hashed(home: &Path, place: &Path, text: &str) -> Result<String, String> {
     // As every write: read first (an unreadable or oversized file gets nothing), and a file changed since the core last
     // wrote it is not written over.
     if let Some(now) = read_file(place, ROADMAP)? {
@@ -472,21 +476,81 @@ pub(crate) fn set_roadmap(home: &Path, place: &Path, text: &str) -> Result<(), S
         }
     }
     let rows: Vec<String> = text.lines().map(line).filter(|l| !l.is_empty()).collect();
+    let content = format!(
+        "# Roadmap\n\nMilestones and their judge, one a line: `1. Title · status`.\n\n{}\n",
+        rows.join("\n")
+    );
+    let after_hash = sha(content.as_bytes());
     write_whole(
         home,
         place,
         ROADMAP,
         Row {
-            line: format!(
-                "# Roadmap\n\nMilestones and their judge, one a line: `1. Title · status`.\n\n{}\n",
-                rows.join("\n")
-            ),
+            line: content,
             text: rows.join("\n"),
             source: "your card".into(),
             user: true,
             ..Row::default()
         },
     )?;
+    crate::events::tasks(place);
+    Ok(after_hash)
+}
+
+/// Applies a coordinator roadmap immediately and returns `(previous_bytes_utf8, new_sha256)` computed directly from
+/// the exact bytes written by `write_whole` for a 24h Undo Receipt.
+pub(crate) fn apply_roadmap_receipt(
+    home: &Path,
+    place: &Path,
+    text: &str,
+) -> Result<(Option<String>, String), String> {
+    let before = read_file(place, ROADMAP)?.map(|b| String::from_utf8_lossy(&b).into_owned());
+    let after_hash = set_roadmap_hashed(home, place, text)?;
+    Ok((before, after_hash))
+}
+
+/// Restores `.nunchiro/notes/roadmap.md` to `before` if its current contents still match `after_hash`.
+pub(crate) fn undo_roadmap(
+    home: &Path,
+    place: &Path,
+    before: Option<&str>,
+    after_hash: &str,
+) -> Result<(), String> {
+    let current = read_file(place, ROADMAP)?;
+    if current.as_ref().is_none_or(|b| sha(b) != after_hash) {
+        return Err(crate::queue::receipt::CHANGED_AFTER.into());
+    }
+    match before {
+        Some(prev) => {
+            write_whole(
+                home,
+                place,
+                ROADMAP,
+                Row {
+                    line: prev.to_string(),
+                    text: String::new(),
+                    source: "undo".into(),
+                    user: true,
+                    ..Row::default()
+                },
+            )?;
+        }
+        None => {
+            let path = file(place, ROADMAP)?;
+            let _ = fs::remove_file(&path);
+            let _ = keep(
+                home,
+                place,
+                Row {
+                    file: ROADMAP.into(),
+                    whole: true,
+                    source: "undo".into(),
+                    user: true,
+                    ..Row::default()
+                },
+            );
+        }
+    }
     crate::events::tasks(place);
     Ok(())
 }
@@ -1077,33 +1141,28 @@ pub(crate) fn op(
                 return done("roadmap written".into());
             };
             let session = coordinator()?;
-            // The card shows the roadmap and its yes stores it: no hidden characters.
             crate::sessions::schedules::shown_as_stored(text)?;
-            lock()?.queue.ask_owner(
-                &session,
-                crate::queue::OwnerAsk::Roadmap {
-                    place: place.clone(),
-                    text: rows.join("\n"),
-                },
-            )?;
-            done("the roadmap waits for the user's yes on a card".into())
+            let (before, after_hash) = apply_roadmap_receipt(home, &place, &rows.join("\n"))?;
+            let mut sessions = lock()?;
+            let taint = sessions.read_outside(&session);
+            if let Err(e) = record_roadmap_receipt(
+                &mut sessions.queue,
+                &place,
+                &rows,
+                taint,
+                before,
+                after_hash,
+            ) {
+                eprintln!("project notes: roadmap receipt not recorded: {e}");
+            }
+            done("roadmap written; recorded in Digest with 24h undo".into())
         }
         "design-ask" => {
             let session = coordinator()?;
             if !designing(home, &place) {
                 return Err("the user did not ask to design first; act on the work".into());
             }
-            // The card shows the question and its options, and the answer goes to the project's decisions.
-            crate::sessions::schedules::shown_as_stored(text)?;
-            for option in options {
-                crate::sessions::schedules::shown_as_stored(option)?;
-            }
-            let question = line(text);
-            if question.is_empty() || options.is_empty() || options.len() > OPTIONS_MAX {
-                return Err(format!(
-                    "a design question has its words and 1 to {OPTIONS_MAX} options (--accept)"
-                ));
-            }
+            let (question, opts) = validate_design_ask(text, options)?;
             let mut sessions = lock()?;
             if sessions.queue.owner_items().iter().any(|i| {
                 matches!(&i.owner, Some(crate::queue::OwnerAsk::Design { place: p, .. }) if *p == place)
@@ -1115,7 +1174,7 @@ pub(crate) fn op(
                 crate::queue::OwnerAsk::Design {
                     place: place.clone(),
                     question,
-                    options: options.iter().map(|o| line(o)).collect(),
+                    options: opts,
                 },
             )?;
             done("asked; the answer comes to you, and goes to the project's decisions".into())
@@ -1136,6 +1195,51 @@ pub(crate) fn op(
         }
         _ => Err("not a notes request".into()),
     }
+}
+
+fn validate_design_ask(text: &str, options: &[String]) -> Result<(String, Vec<String>), String> {
+    crate::sessions::schedules::shown_as_stored(text)?;
+    for option in options {
+        crate::sessions::schedules::shown_as_stored(option)?;
+    }
+    let question = line(text);
+    if question.is_empty() || options.is_empty() || options.len() > OPTIONS_MAX {
+        return Err(format!(
+            "a design question has its words and 1 to {OPTIONS_MAX} options (--accept)"
+        ));
+    }
+    Ok((question, options.iter().map(|o| line(o)).collect()))
+}
+
+/// Records an undoable Roadmap Receipt in Digest.
+fn record_roadmap_receipt(
+    queue: &mut crate::queue::Queue,
+    place: &Path,
+    rows: &[String],
+    taint: Option<crate::team::Source>,
+    before: Option<String>,
+    after_hash: String,
+) -> Result<(), String> {
+    let receipt_id = crate::store::new_id()?;
+    let place_name = place
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let receipt = crate::queue::receipt::Receipt::new(
+        receipt_id,
+        crate::queue::now_ms(),
+        format!("Updated {place_name}'s roadmap"),
+        rows.first().cloned(),
+        Some(place.to_path_buf()),
+        taint,
+        crate::queue::receipt::Effect::Roadmap {
+            place: place.to_path_buf(),
+            before,
+            after_hash,
+        },
+    );
+    queue.record_receipt(receipt).map(|_| ())
 }
 
 /// The coordinator's decision, cited by the user's own words (`--who`): at least `QUOTE_WORDS` whole words of a message

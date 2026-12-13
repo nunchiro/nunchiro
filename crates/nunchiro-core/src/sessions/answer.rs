@@ -11,10 +11,7 @@ impl Sessions {
             && let Some(item) = self.queue.owner_decision(id)
             && !item.owner.as_ref().is_some_and(|o| o.yes_off_card())
         {
-            return Err(
-                "answer it on its card in Decisions: the card shows all of what the yes applies"
-                    .into(),
-            );
+            return Err("answer it on its card: the card shows all of what the yes applies".into());
         }
         if let Some(reply) = crate::project_notes::answer_card(self, id, &answer) {
             return reply;

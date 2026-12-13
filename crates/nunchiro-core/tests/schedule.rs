@@ -1718,11 +1718,11 @@ fn went_wrong(home: &Path, id: &str) -> bool {
         owner.trim(),
         json!({"op":"task","operation":"daily","text":"0"}),
     );
-    d["Ok"]["digest"]["lines"]
+    d["Ok"]["digest"]["receipts"]
         .as_array()
         .into_iter()
         .flatten()
-        .any(|l| l["wrong"] == true && l["kind"] == "schedule" && l["entry"] == id)
+        .any(|r| r["wrong"] == true && r["kind"] == "schedule_failed" && r["entry"] == id)
 }
 
 /// Lead structure m5 F3: a due run whose agent ends by itself mid-task (no close or key of the user's) is run again
@@ -2677,9 +2677,8 @@ fn a_once_entry_that_fired_stays_switched_off_with_its_run() {
 
 /// Look 11-17 v8 (Home S2-B): a failed run was listed under "Needs you" and nowhere else: the Team badge, the lead's
 /// chip and the Decisions count did not include it. A failed run is an owner card (`owner.type` "schedule", `change`
-/// "failed"), so every count is the same number. One card per schedule; allow_once runs it again now, deny dismisses
-/// the card (the entry keeps its failed last run); the card goes by itself when the entry is switched off, edited,
-/// removed, or runs well.
+/// A failed scheduled run records a Receipt in Digest (zero owner cards), deduplicated per schedule, counted in
+/// `failed_runs`, and cleared when the entry is paused, edited, removed, or runs well.
 #[test]
 fn a_failed_run_is_an_owner_card() {
     use nunchiro_core::schedule::Outcome;
@@ -2700,6 +2699,15 @@ fn a_failed_run_is_an_owner_card() {
             .as_array()
             .cloned()
             .unwrap_or_default()
+    };
+    let receipts = || -> Vec<Value> {
+        ask(json!({"op":"task","operation":"daily","text":"0"}))["Ok"]["digest"]["receipts"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|r| r["kind"] == "schedule_failed")
+            .collect()
     };
     let add = |task: &str| {
         let run = Run {
@@ -2723,43 +2731,23 @@ fn a_failed_run_is_an_owner_card() {
     let run_now = |id: &str| ask(json!({"op":"schedule_run_now","id":id}));
     let failed = run_now(&a);
     assert_eq!(failed["Err"], "Lister is no longer a teammate", "{failed}");
-    let all = cards();
-    assert_eq!(all.len(), 1, "{all:?}");
-    let card = all[0].clone();
-    let place = team.home();
-    assert_eq!(
-        card,
-        json!({
-            "id": card["id"], "session_id": a, "scope": "owner", "kind": "owner",
-            "text": "run the schedule again (it failed: Lister is no longer a teammate): Lister · Every day 3:30 AM: list the files",
-            "choices": [], "sources": ["owner"], "observed_at": card["observed_at"], "actionable": true,
-            "reconciled": false, "hook_event_id": null, "screen_text": null,
-            "owner": {
-                "type": "schedule", "change": "failed", "id": a,
-                "run": {"kind": "claude", "project": place, "label": "Lister", "task": "list the files", "teammate": lister.id},
-                "when": {"at": "03:30", "daily": true},
-                "place": place,
-                "line": "Lister · Every day 3:30 AM: list the files",
-                "reason": "Lister is no longer a teammate",
-            },
-        }),
-        "the card as the window sees it"
+    assert!(
+        cards().is_empty(),
+        "failed schedule leaves Decisions card list"
     );
-    // A second failure of the same schedule is the same one card; another schedule's is its own.
+    let all = receipts();
+    assert_eq!(all.len(), 1, "{all:?}");
+    let rcpt = &all[0];
+    assert_eq!(rcpt["entry"], a);
+    assert_eq!(rcpt["detail"], "Lister is no longer a teammate");
+    assert_eq!(rcpt["wrong"], true);
+    assert!(rcpt.get("undoable").is_none() || rcpt["undoable"] == false);
+    // A second failure of the same schedule deduplicates into one receipt; another schedule's is its own.
     run_now(&a);
-    assert_eq!(cards().len(), 1);
+    assert_eq!(receipts().len(), 1);
     run_now(&b);
-    assert_eq!(cards().len(), 2);
-    let card_of = |id: &str| cards().into_iter().find(|c| c["owner"]["id"] == id);
-    let answer = |card: &Value, kind: &str| {
-        ask(json!({"op":"answer","item":card["id"],"answer":{"type":kind},"confirmed":true}))
-    };
-    // Deny dismisses the card; the entry keeps its failed run (the row's red dot).
-    let dismissed = answer(&card_of(&b).unwrap(), "deny");
-    assert!(dismissed["Ok"].is_object(), "{dismissed}");
-    assert!(card_of(&b).is_none());
-    assert_eq!(entry(&home, &b).last.unwrap().result, Some(Outcome::Failed));
-    // Look 11-17 v9 (Home S2-1): dismissed is gone from Home's "Needs you" (the digest) too; `a`'s card still waits.
+    assert_eq!(receipts().len(), 2);
+    let rcpt_of = |id: &str| receipts().into_iter().find(|r| r["entry"] == id);
     let digest = ask(json!({"op":"task","operation":"digest"}));
     let listed: Vec<&str> = digest["Ok"]["failed_runs"]
         .as_array()
@@ -2767,24 +2755,18 @@ fn a_failed_run_is_an_owner_card() {
         .iter()
         .filter_map(|f| f["schedule"].as_str())
         .collect();
-    assert_eq!(listed, [a.as_str()], "{digest}");
-    // Switched off by the user: the card goes by itself. So does the card of an edited or removed entry.
-    run_now(&b);
-    assert!(card_of(&b).is_some());
+    assert!(
+        listed.contains(&a.as_str()) && listed.contains(&b.as_str()),
+        "{digest}"
+    );
+    // Switched off by the user: the receipt goes by itself; entry keeps its failed last run.
     ask(json!({"op":"schedule_pause","id":b,"paused":true}));
-    assert!(card_of(&b).is_none(), "switched off");
+    assert!(rcpt_of(&b).is_none(), "switched off");
+    assert_eq!(entry(&home, &b).last.unwrap().result, Some(Outcome::Failed));
     run_now(&b);
     ask(json!({"op":"schedule_remove","id":b}));
-    assert!(card_of(&b).is_none(), "removed");
-    // Allow once runs it again now (as Run now): it fails again, so the card is back with the newer failure.
-    let first = entry(&home, &a).last.unwrap().at;
-    let again = answer(&card_of(&a).unwrap(), "allow_once");
-    assert!(again["Ok"].is_object(), "{again}");
-    wait("the failed run was not run again", || {
-        entry(&home, &a).last.unwrap().at > first && card_of(&a).is_some()
-    });
-    // Look 11-17 v9 (Home S2-5): the teammate is added again under the same name (a new id). It takes the schedule
-    // over with no edit: the run starts its seat, the entry now names it and the card goes.
+    assert!(rcpt_of(&b).is_none(), "removed");
+    // Re-adding the teammate lets the schedule run well and clears the failed receipt.
     let back = team
         .save(None, teammate("Lister", None, false))
         .unwrap()
@@ -2795,23 +2777,21 @@ fn a_failed_run_is_an_owner_card() {
     let ran = run_now(&a);
     assert!(ran["Ok"].is_object(), "{ran}");
     assert_eq!(entry(&home, &a).run.teammate, Some(back.id.clone()));
-    assert!(cards().is_empty(), "{:?}", cards());
-    // A run whose session ends before the task is done is a failed run too: its card. The run before it failed as
-    // well (Allow once above), so the card names the streak (ticket 1002 lane 4).
+    assert!(receipts().is_empty(), "{:?}", receipts());
+    // A run whose session ends before the task is done records a failed receipt naming the streak.
     let session = entry(&home, &a).last.unwrap().session.unwrap();
     let since = cursor(&home);
     hook(&home, &session, "UserPromptSubmit");
     wait_state(&home, since, &session, "working");
     call(&home, Request::Close { id: session }).unwrap();
-    wait("a run that ended in its turn raised no card", || {
-        card_of(&a).is_some_and(|c| {
-            c["owner"]["reason"]
-                == "the session ended before the task was done · second time in a row"
+    wait("a run that ended in its turn raised no receipt", || {
+        rcpt_of(&a).is_some_and(|r| {
+            r["detail"] == "the session ended before the task was done · second time in a row"
         })
     });
-    // It runs well: the card goes by itself.
+    // It runs well: the receipt goes by itself.
     assert!(run_now(&a)["Ok"].is_object());
-    assert!(cards().is_empty());
+    assert!(receipts().is_empty());
 }
 
 /// Look 11-17 v13 N2: an edit of a schedule whose teammate was removed saves, and keeps its teammate target (the

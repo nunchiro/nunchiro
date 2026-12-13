@@ -1125,6 +1125,12 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
             },
         ),
         (
+            "ReceiptUndo",
+            Request::ReceiptUndo {
+                id: "rcpt-1".into(),
+            },
+        ),
+        (
             "Remote",
             Request::Remote {
                 machine: "peer".into(),
@@ -1824,7 +1830,7 @@ fn corpus_covers_every_request_variant_exhaustively_and_round_trips_json() {
     //    wildcard arm, so adding a variant fails to compile until classified.
     // 2. The loop above verifies every `canonical_corpus` entry maps to a unique `variant_name`.
     // 3. `seen.len()` must match both the generated JSON Schema `Request.oneOf` count and the
-    //    pinned 241 variant count so no variant can silently slip out of corpus and schema.
+    //    pinned 242 variant count so no variant can silently slip out of corpus and schema.
     let schema: serde_json::Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../docs/api/nunchiro-api.schema.json"
@@ -1840,7 +1846,7 @@ fn corpus_covers_every_request_variant_exhaustively_and_round_trips_json() {
         "corpus variant count ({}) must equal schema Request.oneOf count ({schema_variants})",
         seen.len()
     );
-    assert_eq!(seen.len(), 241, "expected 241 Request variants at SP2c");
+    assert_eq!(seen.len(), 242, "expected 242 Request variants");
 
     // Verify dynamic sub-cases are sorted and round-trip cleanly too.
     let mut prev_dyn: Option<&str> = None;

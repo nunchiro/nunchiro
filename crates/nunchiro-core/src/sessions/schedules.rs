@@ -311,10 +311,11 @@ impl Sessions {
         let all = self.schedules.list().unwrap_or_default();
         let cards = self.queue.owner_items();
         let carded = |entry: &str| {
-            cards.iter().any(|i| {
-                matches!(&i.owner, Some(queue::OwnerAsk::Schedule { change, id: Some(id), .. })
-                    if change == "failed" && id == entry)
-            })
+            self.queue.has_schedule_failed(entry)
+                || cards.iter().any(|i| {
+                    matches!(&i.owner, Some(queue::OwnerAsk::Schedule { change, id: Some(id), .. })
+                        if change == "failed" && id == entry)
+                })
         };
         all.iter()
             .filter_map(|e| {
@@ -365,19 +366,24 @@ impl Sessions {
         } else {
             reason.into()
         };
-        let ask = queue::OwnerAsk::Schedule {
-            change: "failed".into(),
-            id: Some(entry.id.clone()),
-            line: self.schedule_line(&entry.run, &when),
-            run: entry.run,
-            when,
-            place,
-            reason: Some(reason),
+        let line = self.schedule_line(&entry.run, &when);
+        let Ok(receipt_id) = crate::store::new_id() else {
+            return;
         };
-        // No session asked. The stored item needs an id in `session_id` (`queue::validate`, and a core from before
-        // this card must still load the file), so it carries the schedule's own id.
-        if let Err(e) = self.queue.ask_owner(id, ask) {
-            eprintln!("schedule {id}: no card for its failed run: {e}");
+        let receipt = queue::receipt::Receipt::new(
+            receipt_id,
+            queue::now_ms(),
+            format!("Schedule failed: {line}"),
+            Some(reason),
+            Some(place.clone()),
+            None,
+            queue::receipt::Effect::ScheduleFailed {
+                entry: entry.id.clone(),
+                place,
+            },
+        );
+        if let Err(e) = self.queue.record_receipt(receipt) {
+            eprintln!("schedule {id}: failed run receipt not recorded: {e}");
         }
     }
     /// A trigger that asks first fired: the owner's card, with the run its Start starts (the owner's task and the
@@ -478,6 +484,7 @@ impl Sessions {
         self.drop_failed_cards(|id| id == entry);
     }
     fn drop_failed_cards(&mut self, gone: impl Fn(&str) -> bool) {
+        self.queue.clear_schedule_failed(&gone);
         let failed = |i: &queue::Decision| {
             matches!(&i.owner, Some(queue::OwnerAsk::Schedule { change, id: Some(id), .. })
                 if change == "failed" && gone(id))

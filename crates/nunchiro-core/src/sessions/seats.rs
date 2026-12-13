@@ -840,7 +840,8 @@ impl Sessions {
                 eprintln!("board: task {task} cards not retired: {e}");
             }
         }
-        // Ticket 1004: nor a stall card. M2: nor an open item ask card.
+        // Ticket 1004: nor a stall card or receipt. M2: nor an open item ask card.
+        self.queue.clear_stall_receipt(task);
         self.queue.answer_owner(|i| {
             matches!(
                 &i.owner,

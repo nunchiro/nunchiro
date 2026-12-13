@@ -34,6 +34,7 @@ export async function scheduleOp(core: CoreClient, request: { op: string; [k: st
 export const listSchedules = (core: CoreClient) => scheduleOp(core, { op: 'schedule_list' });
 export const refreshSchedules = (core: CoreClient): Promise<void> => listSchedules(core).catch(() => {}); // not connected yet, or a core without schedules: the list stays as it is
 export const pauseSchedule = (core: CoreClient, id: string, paused: boolean) => scheduleOp(core, { op: 'schedule_pause', id, paused });
+export const runScheduleNow = (core: CoreClient, id: string) => scheduleOp(core, { op: 'schedule_run_now', id });
 /** One trigger request (docs/triggers.md); its reply is the whole list. */
 export const triggerOp = async <R>(core: CoreClient, action: Record<string, unknown>) => ((await core.request({ op: 'trigger', action })) as { triggers: R[] }).triggers;
 /** The list as last read, outside a render (after a request's reply). */

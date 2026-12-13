@@ -7,7 +7,7 @@ import { accountName } from '../api';
 import { DecisionCard } from '../chat/DecisionCard';
 import { plain } from '../chat/pending';
 import { whoOf, type Answer } from '../queue/answer';
-import { asks, loopLine, loopWords, waitingCount } from '../tree/decisions';
+import { asks, waitingCount } from '../tree/decisions';
 import { tEn, type OnAnswer, type T } from '../tree/DecisionLine';
 import { age, basename } from '../tree';
 import { withResumed, type Decision, type Session } from '../types';
@@ -16,7 +16,7 @@ import { ErrorLine, rawError } from '../errors';
 import { NightTidyCard } from '../bots/NightTidyCard';
 import type { CoreClient } from '../api';
 import { MergeCard } from '../notes/MergeCard';
-import { DesignAsk, RoadmapCard } from '../projectnotes/NotesCards'; // lead structure F5
+import { DesignAsk } from '../projectnotes/NotesCards'; // lead structure F5
 import { ReplyAsk } from '../ask/ReplyAsk';
 import { takesWords, useAsks } from '../ask/asks';
 import { BotOfferCard } from '../bots/BotOfferCard';
@@ -101,128 +101,6 @@ function ResetCard({ d, sessions, onAnswer, t }: { d: Decision; sessions: Sessio
           </button>
           <button type="button" className="b d" data-act="deny" disabled={done} onClick={() => send({ type: 'deny' })}>
             {t('decisions.deny')}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/** Ticket 1004: a task that stalled (the core's own card): the task, the seat that checked in last and its last error or
- *  that nothing changed. Dismiss only: the core takes the card away when the task moves again or closes. */
-function StallCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer; t: T }) {
-  const [err, setErr] = useState('');
-  const [done, setDone] = useState(false);
-  if (d.owner?.type !== 'stall') return null;
-  const { seat, error } = d.owner;
-  const title = t('stall.title', { title: plain(d.owner.title) });
-  const dismiss = () => {
-    const p = onAnswer(d, { type: 'deny' });
-    if (!p) return;
-    setDone(true);
-    p.then(
-      () => {},
-      (e: Error) => (setErr(rawError(e)), setDone(false)),
-    );
-  };
-  return (
-    <div className="deccard hosted" role="group" aria-label={title} data-item={d.id} data-stall={d.owner.task}>
-      <div className="dwh">
-        <b>{plain(seat)}</b>
-        <span className="tm">{age(t, Date.now() - d.observed_at)}</span>
-      </div>
-      <div className="dc-item">
-        <p className="dc-what">{title}</p>
-        <p className="dc-why">{error ? t('stall.error', { seat: plain(seat), error: plain(error) }) : t('stall.quiet', { seat: plain(seat) })}</p>
-        <ErrorLine t={t} error={err} className="dc-hint err" />
-        <div className="dc-btns">
-          <button type="button" className="b" data-act="dismiss" disabled={done} onClick={dismiss}>
-            {t('own.ans.dismiss')}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/** Ticket 1003: an open loop's card. Keep track or Close it is the user's yes (nothing is kept or closed before it); an
- *  overdue loop's card closes it or keeps it open. The whole row is on the card: what, its due date, where it came from. */
-function LoopCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer; t: T }) {
-  const [err, setErr] = useState('');
-  const [busy, setBusy] = useState(false);
-  if (d.owner?.type !== 'loop') return null;
-  const { change, row, from, why } = d.owner;
-  const title = loopLine(d.owner, t);
-  const words = plain(loopWords(row, t));
-  const send = async (yes: boolean) => {
-    setErr('');
-    setBusy(true);
-    try {
-      await onAnswer(d, { type: yes ? 'allow_once' : 'deny' }, yes);
-    } catch (e) {
-      setErr(rawError(e));
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="deccard hosted mcard rcard" role="group" aria-label={title} data-item={d.id} data-loop={d.id}>
-      <div className="mc-head">
-        <b>{t(`loops.title.${change}`)}</b>
-        <span className="tm">{age(t, Date.now() - d.observed_at)}</span>
-      </div>
-      <div className="rc-words">
-        <p>{from && change === 'add' ? t('loops.card.heard', { from: plain(from), words }) : words}</p>
-        {from && change === 'close' && why && <p>{t('loops.card.done', { from: plain(from), why: plain(why) })}</p>}
-        <p className="mc-quiet">{[row.due ? t('loops.card.due', { date: row.due }) : '', t('loops.card.source', { source: plain(row.source) })].filter(Boolean).join(' · ')}</p>
-      </div>
-      <ErrorLine t={t} error={err} className="dc-hint err" />
-      <div className="dc-btns mc-btns">
-        <button type="button" className="b y" data-act="yes" disabled={busy} onClick={() => void send(true)}>
-          {t(change === 'add' ? 'loops.act.keep' : change === 'close' ? 'loops.act.close' : 'loops.act.done')}
-        </button>
-        <button type="button" className="b" data-act="no" disabled={busy} onClick={() => void send(false)}>
-          {t(change === 'overdue' ? 'loops.act.open' : 'lead.roleCard.notNow')}
-        </button>
-        <span className="mc-quiet">{t(`loops.quiet.${change}`)}</span>
-      </div>
-    </div>
-  );
-}
-
-/** Ticket 1005: a teammate's memory file past the 6 KB its brief quotes (the core's own card): a yes asks the teammate to
- *  tidy it, Not now dismisses. Asked once per file, however often its seat starts. */
-function TidyCard({ d, onAnswer, t }: { d: Decision; onAnswer: OnAnswer; t: T }) {
-  const [err, setErr] = useState('');
-  const [done, setDone] = useState(false);
-  if (d.owner?.type !== 'tidy') return null;
-  const name = plain(d.owner.name);
-  const file = plain(d.owner.file);
-  const title = t('tidy.title', { name, file });
-  const send = (answer: Answer) => {
-    const p = onAnswer(d, answer);
-    if (!p) return;
-    setDone(true);
-    p.then(
-      () => {},
-      (e: Error) => (setErr(rawError(e)), setDone(false)),
-    );
-  };
-  return (
-    <div className="deccard hosted" role="group" aria-label={title} data-item={d.id} data-tidy={d.owner.teammate}>
-      <div className="dwh">
-        <b>{name}</b>
-        <span className="tm">{age(t, Date.now() - d.observed_at)}</span>
-      </div>
-      <div className="dc-item">
-        <p className="dc-what">{title}</p>
-        <p className="dc-why">{t('tidy.why', { name, file })}</p>
-        <ErrorLine t={t} error={err} className="dc-hint err" />
-        <div className="dc-btns">
-          <button type="button" className="b y" data-act="tidy" disabled={done} onClick={() => send({ type: 'allow_once' })}>
-            {t('tidy.yes')}
-          </button>
-          <button type="button" className="b" data-act="not-now" disabled={done} onClick={() => send({ type: 'deny' })}>
-            {t('lead.roleCard.notNow')}
           </button>
         </div>
       </div>
@@ -363,8 +241,6 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
     return () => clearTimeout(t);
   }, [ask?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   const waiting = sessions.filter((s) => asks(s.pending).length).sort((a, b) => oldest(a) - oldest(b));
-  const stalls = owner.filter((d) => d.owner?.type === 'stall'); // ticket 1004
-  const tidies = owner.filter((d) => d.owner?.type === 'tidy'); // ticket 1005
   const nights = owner.filter((d) => d.owner?.type === 'night_tidy');
   const skillDiffs = owner.filter((d) => d.owner?.type === 'skill_diff');
   const resets = owner.filter((d) => d.owner?.type === 'codex_reset');
@@ -378,9 +254,8 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
   const replies = projected.filter((v) => takesWords(v) && owner.some((d) => d.id === v.id));
   const proposed = owner.filter((d) => d.owner?.type === 'trigger');
   const goals = owner.filter((d) => d.owner?.type === 'goal');
-  const schedules = owner.filter((d) => d.owner?.type === 'schedule'); // ticket 993
+  const schedules = owner.filter((d) => d.owner?.type === 'schedule' && d.owner.change !== 'failed'); // failed schedules are Receipts in Digest
   const outbox = owner.filter((d) => d.owner?.type === 'outward'); // ticket 1002 lane 2
-  const loops = owner.filter((d) => d.owner?.type === 'loop'); // ticket 1003
   const proposals = owner.filter((d) => d.owner?.type === 'session_close' || d.owner?.type === 'playbook' || d.owner?.type === 'goal_end'); // ticket 1113; the playbook card
   const setups = owner.filter((d) => d.owner?.type === 'setup');
   const steps = owner.filter((d) => d.owner?.type === 'step' || d.owner?.type === 'lease' || d.owner?.type === 'handoff');
@@ -440,22 +315,10 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
           {outbox.map((d) => (
             <OutboxCard key={d.id} d={d} onAnswer={onAnswer} t={t} />
           ))}
-          {loops.map((d) =>
-            read(
-              d,
-              <LoopCard d={d} onAnswer={onAnswer} t={t} />,
-            ),
-          )}
           {schedules.map((d) =>
             read(
               d,
               <ScheduleCard d={d} sessions={sessions} core={core} onAnswer={onAnswer} t={t} />,
-            ),
-          )}
-          {owner.filter((d) => d.owner?.type === 'roadmap').map((d) =>
-            read(
-              d,
-              <RoadmapCard d={d} t={t} />,
             ),
           )}
           {owner.filter((d) => d.owner?.type === 'design').map((d) => (
@@ -494,18 +357,6 @@ export function DecisionsWidget({ sessions, onAnswer, ask, onBack, onFocused, on
             read(
               d,
               <ResetCard d={d} sessions={sessions} onAnswer={onAnswer} t={t} />,
-            ),
-          )}
-          {stalls.map((d) =>
-            read(
-              d,
-              <StallCard d={d} onAnswer={onAnswer} t={t} />,
-            ),
-          )}
-          {tidies.map((d) =>
-            read(
-              d,
-              <TidyCard d={d} onAnswer={onAnswer} t={t} />,
             ),
           )}
           {skillDiffs.map((d) =>

@@ -18,7 +18,7 @@ import { whoOf, type Answer } from '../queue/answer';
 import type { OnAnswer, T } from '../tree/DecisionLine';
 import type { Decision, Session } from '../types';
 import { CutWords, useCutText, waitsFor } from './cutText';
-import { failedRunCard, levelOf, nextExact, openSchedules, pauseSchedule, refreshSchedules, scheduleOp, useScheduleList, whenWords } from './schedules';
+import { failedRunCard, levelOf, nextExact, openSchedules, pauseSchedule, refreshSchedules, runScheduleNow, useScheduleList, whenWords } from './schedules';
 import '../notes/notes.css';
 import '../lead/lead.css';
 import './schedule.css';
@@ -43,7 +43,7 @@ export function ScheduleCard({ d, sessions, core, onAnswer, t }: { d: Decision; 
     try {
       // Look 1117 v12/v13 Home S3-4: Run again as the card's yes queued the run and its failure came back as the same
       // card, with no word. It is the row's Run now: a good run takes the card away, a failed one says so here.
-      if (failed && a.type === 'allow_once') await scheduleOp(core, { op: 'schedule_run_now', id: failed.schedule });
+      if (failed && a.type === 'allow_once') await runScheduleNow(core, failed.schedule);
       else await onAnswer(d, a, !!failed || a.type === 'allow_once'); // a failed run's card: both answers are the user's own (the core's shape)
     } catch (e) {
       if (failed && a.type === 'allow_once') void refreshSchedules(core); // the row's runs say whether it is a streak now

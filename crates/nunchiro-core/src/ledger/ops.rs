@@ -58,6 +58,98 @@ pub(crate) struct Ask {
     pub item: Option<Box<ItemParams>>,
 }
 
+fn record_loop_receipt(
+    queue: &mut crate::queue::Queue,
+    taint: Option<crate::team::Source>,
+    now: u64,
+    text: String,
+    detail: Option<String>,
+    effect: crate::queue::receipt::Effect,
+) {
+    let Ok(receipt_id) = crate::store::new_id() else {
+        eprintln!("open loop: receipt id not generated");
+        return;
+    };
+    let receipt =
+        crate::queue::receipt::Receipt::new(receipt_id, now, text, detail, None, taint, effect);
+    if let Err(e) = queue.record_receipt(receipt) {
+        eprintln!("open loop: receipt not recorded: {e}");
+    }
+}
+
+enum LoopAdd {
+    Done(String),
+    Recorded(
+        String,
+        Option<String>,
+        crate::queue::receipt::Effect,
+        String,
+    ),
+}
+
+fn apply_loop_add(
+    loops: &crate::loops::Loops,
+    kind: &str,
+    ask: &Ask,
+    owner: bool,
+    from: &str,
+    now: u64,
+) -> Result<LoopAdd, String> {
+    let source = if owner {
+        "the user"
+    } else {
+        "the user's words, heard by the Home lead"
+    };
+    let row = crate::loops::draft(
+        kind,
+        ask.who.as_deref().unwrap_or_default(),
+        &ask.text,
+        ask.due.as_deref(),
+        ask.cites.as_deref().unwrap_or(source),
+    )?;
+    let words = crate::loops::words(&row);
+    if owner {
+        let kept = loops.add(row, now)?;
+        return Ok(LoopAdd::Done(format!(
+            "Kept open loop {}: {words}.",
+            kept.id
+        )));
+    }
+    if let Some(open) = loops
+        .list()?
+        .into_iter()
+        .find(|r| crate::loops::same(r, &row))
+    {
+        return Ok(LoopAdd::Done(format!(
+            "Open loop {} already holds this: {}.",
+            open.id,
+            crate::loops::words(&open)
+        )));
+    }
+    validate_loop_text(ask)?;
+    let kept = loops.add(row, now)?;
+    let eff = crate::queue::receipt::Effect::LoopAdd {
+        loop_id: kept.id.clone(),
+        row_hash: crate::loops::row_hash(&kept),
+    };
+    Ok(LoopAdd::Recorded(
+        format!("Added open loop {}: {words}", kept.id),
+        Some(format!("from {from}")),
+        eff,
+        format!(
+            "Kept open loop {}: {words}. Recorded in Digest with 24h undo.",
+            kept.id
+        ),
+    ))
+}
+
+fn validate_loop_text(ask: &Ask) -> Result<(), String> {
+    for said in [Some(&ask.text), ask.who.as_ref(), ask.cites.as_ref()] {
+        crate::sessions::schedules::shown_as_stored(said.map_or("", String::as_str))?;
+    }
+    Ok(())
+}
+
 /// Lead structure m5 F3: the daily Digest (`task daily`: `text` is since when, ms), read by the user and the Home lead;
 /// `digest-group` and `digest-shows` are the user's alone: a session is refused, so no agent moves a kind out of the
 /// cards.
@@ -87,7 +179,11 @@ fn daily(
     if who.session.is_some() && !home_lead {
         return Err("only the user and the Home lead read the Digest".into());
     }
-    if operation != "daily" {
+    let mut wake_tidy = false;
+    if operation == "digest-tidy" {
+        sessions.digest_tidy(text.trim())?;
+        wake_tidy = true;
+    } else if operation != "daily" {
         sessions.digest_set(operation, text)?;
     }
     let since = text.trim().parse::<u64>().unwrap_or(0);
@@ -95,7 +191,12 @@ fn daily(
         let _ = sessions.queue.clear_retired_budget_before(since);
     }
     let inputs = sessions.digest_inputs();
-    let tasks = Ledger::open(sessions.home()).list()?;
+    let home = sessions.home().to_path_buf();
+    drop(sessions);
+    if wake_tidy {
+        crate::team::wake_goals(registry);
+    }
+    let tasks = Ledger::open(&home).list()?;
     Ok(crate::api::Reply::Daily {
         digest: crate::digest::build(&tasks, inputs, since),
     })
@@ -113,7 +214,7 @@ pub(crate) fn dispatch(
             operation, text, ..
         } if matches!(
             operation.as_str(),
-            "daily" | "digest-group" | "digest-shows"
+            "daily" | "digest-group" | "digest-shows" | "digest-tidy"
         ) =>
         {
             daily(registry, caller, &operation, &text)
@@ -389,52 +490,48 @@ pub(crate) fn serve(
                     }
                     crate::sessions::schedules::shown_as_stored(&ask.text)?;
                     let why = Some(line(&ask.text, 300)).filter(|w| !w.is_empty());
-                    lock()?.ask_loop(&session, "close", row, who.name.clone(), why)?;
-                    text(format!(
-                        "Asked the user to close open loop {id} ({words}). It stays open until their yes; the answer comes as a line in your room."
-                    ))
-                }
-                kind => {
-                    let source = if owner {
-                        "the user"
-                    } else {
-                        "the user's words, heard by the Home lead"
+                    let closed = loops.close(id, now)?;
+                    let mut sessions = lock()?;
+                    sessions.retire_loop_cards(id)?;
+                    let taint = sessions.read_outside(&session);
+                    let eff = crate::queue::receipt::Effect::LoopClose {
+                        loop_id: closed.id.clone(),
+                        row_hash: crate::loops::row_hash(&closed),
                     };
-                    let row = crate::loops::draft(
-                        kind,
-                        ask.who.as_deref().unwrap_or_default(),
-                        &ask.text,
-                        ask.due.as_deref(),
-                        ask.cites.as_deref().unwrap_or(source),
-                    )?;
-                    let words = crate::loops::words(&row);
-                    if owner {
-                        let kept = loops.add(row, now)?;
-                        lock()?.loops_changed();
-                        return text(format!("Kept open loop {}: {words}.", kept.id));
-                    }
-                    if let Some(open) = loops
-                        .list()?
-                        .into_iter()
-                        .find(|r| crate::loops::same(r, &row))
-                    {
-                        return text(format!(
-                            "Open loop {} already holds this: {}.",
-                            open.id,
-                            crate::loops::words(&open)
-                        ));
-                    }
-                    // The yes keeps the row as the card shows it: no hidden characters in its words.
-                    for said in [Some(&ask.text), ask.who.as_ref(), ask.cites.as_ref()] {
-                        crate::sessions::schedules::shown_as_stored(
-                            said.map_or("", String::as_str),
-                        )?;
-                    }
-                    lock()?.ask_loop(&session, "add", row, who.name.clone(), None)?;
+                    record_loop_receipt(
+                        &mut sessions.queue,
+                        taint,
+                        now,
+                        format!("Closed open loop {}: {words}", closed.id),
+                        why.or_else(|| Some(format!("from {}", who.name))),
+                        eff,
+                    );
                     text(format!(
-                        "Asked the user to keep this open loop: {words}. Nothing is kept before their yes; the answer comes as a line in your room."
+                        "Closed open loop {id}: {words}. Recorded in Digest with 24h undo."
                     ))
                 }
+                kind => match apply_loop_add(&loops, kind, &ask, owner, &who.name, now)? {
+                    LoopAdd::Done(msg) => {
+                        if owner {
+                            lock()?.loops_changed();
+                        }
+                        text(msg)
+                    }
+                    LoopAdd::Recorded(rcpt_text, detail, eff, msg) => {
+                        let mut sessions = lock()?;
+                        sessions.loops_changed();
+                        let taint = sessions.read_outside(&session);
+                        record_loop_receipt(
+                            &mut sessions.queue,
+                            taint,
+                            now,
+                            rcpt_text,
+                            detail,
+                            eff,
+                        );
+                        text(msg)
+                    }
+                },
             };
         }
         // Home view change 4: the Home lead asks to give a project's lead a goal. It becomes the user's card; nothing

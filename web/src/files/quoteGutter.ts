@@ -6,6 +6,7 @@ import { useEffect, type RefObject } from 'react';
 import { focusRangeButton, lineSelect, type LineRange } from '../chat/lineSelect';
 import '../chat/quote.css';
 import { makeT, type Lang } from '../i18n';
+import { PATHS } from '../icons/Icon';
 
 type Quote = (from: number, to: number) => void;
 const setRange = StateEffect.define<LineRange | null>();
@@ -30,7 +31,8 @@ class Plus extends GutterMarker {
     b.dataset.quoteLine = String(this.n);
     b.setAttribute('aria-label', this.label);
     b.setAttribute('data-tip', this.label);
-    b.textContent = '+';
+    // The Diff's glyph, in a span for the same reason as there.
+    b.appendChild(document.createElement('span')).innerHTML = `<svg class="oi" data-icon="plus" width="10" height="10" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="${PATHS.plus}"/></svg>`;
     b.addEventListener('click', this.run);
     return b;
   }
@@ -45,16 +47,18 @@ class RangeButton extends WidgetType {
     super();
   }
   eq(o: RangeButton) {
-    return o.range[0] === this.range[0] && o.range[1] === this.range[1];
+    return o.range[0] === this.range[0] && o.range[1] === this.range[1] && o.label === this.label;
   }
   toDOM() {
-    const b = document.createElement('button');
+    const end = document.createElement('span');
+    end.className = 'qend';
+    const b = end.appendChild(document.createElement('button'));
     b.type = 'button';
     b.className = 'qrange';
     b.textContent = this.label;
     b.addEventListener('click', this.run);
     requestAnimationFrame(() => focusRangeButton(b)); // once it is in the document
-    return b;
+    return end;
   }
 }
 
@@ -85,7 +89,8 @@ function quoting(quote: Quote): Extension {
   });
   const lines = (s: EditorState) => {
     const { range } = s.field(state);
-    if (!range) return Decoration.none;
+    // A range from before the text shrank can name lines it no longer has.
+    if (!range || range[0] < 1 || range[1] > s.doc.lines) return Decoration.none;
     const out = [];
     for (let n = range[0]; n <= range[1]; n++) out.push(Decoration.line({ class: 'cm-qsel' }).range(s.doc.line(n).from));
     if (range[0] < range[1]) {
@@ -96,20 +101,17 @@ function quoting(quote: Quote): Extension {
   };
   const hot = (s: EditorState) => {
     const { hot } = s.field(state);
-    return hot === null ? RangeSet.empty : RangeSet.of([HOT.range(s.doc.line(hot).from)]);
+    return hot === null || hot < 1 || hot > s.doc.lines ? RangeSet.empty : RangeSet.of([HOT.range(s.doc.line(hot).from)]);
   };
 
   const controls = ViewPlugin.fromClass(
     class {
-      private tab = 0; // the line whose + takes Tab
       private sel: ReturnType<typeof lineSelect>;
       constructor(readonly view: EditorView) {
-        this.sel = lineSelect(view.dom, (e) => this.lineAt(e), (range) => view.dispatch({ effects: setRange.of(range) }));
+        this.sel = lineSelect(view.dom, (e) => this.lineAt(e), (y) => this.lineNear(y), (range) => view.dispatch({ effects: setRange.of(range) }));
         drop = this.sel.clear;
         view.dom.addEventListener('mousemove', this.move);
         view.dom.addEventListener('mouseleave', this.leave);
-        view.dom.addEventListener('keydown', this.key);
-        view.dom.addEventListener('focusin', this.focus);
         this.rove();
       }
       update(u: ViewUpdate) {
@@ -120,8 +122,6 @@ function quoting(quote: Quote): Extension {
         this.sel.dispose();
         this.view.dom.removeEventListener('mousemove', this.move);
         this.view.dom.removeEventListener('mouseleave', this.leave);
-        this.view.dom.removeEventListener('keydown', this.key);
-        this.view.dom.removeEventListener('focusin', this.focus);
       }
       lineAt(e: MouseEvent) {
         const el = e.target as Element;
@@ -131,43 +131,28 @@ function quoting(quote: Quote): Extension {
         const block = this.view.lineBlockAtHeight(y);
         return y > block.bottom ? null : { n: this.view.state.doc.lineAt(block.from).number, gutter: inGutter };
       }
+      /** Every CodeMirror line counts: the one at that height, the first or last one beyond the text. */
+      lineNear(y: number) {
+        return this.view.state.doc.lineAt(this.view.lineBlockAtHeight(y - this.view.documentTop).from).number;
+      }
       hover(n: number | null) {
         if (n !== this.view.state.field(state).hot) this.view.dispatch({ effects: setHot.of(n) });
       }
       move = (e: MouseEvent) => this.hover(this.lineAt(e)?.n ?? null);
       leave = () => this.hover(null);
-      buttons() {
-        return [...this.view.dom.querySelectorAll<HTMLButtonElement>('.cm-qgutter button')];
-      }
-      /** One button in the tab order: the last one focused, else the first line on screen. */
+      /** One + in the tab order: the last one focused, else the first line on screen. */
       rove() {
         this.view.requestMeasure({
           key: this,
-          read: () => this.buttons(),
-          write: (all) => {
+          read: () => null,
+          write: () => {
             // CodeMirror hides its gutters from assistive technology; these hold buttons, so only the numbers stay hidden.
             this.view.dom.querySelector('.cm-gutters')?.removeAttribute('aria-hidden');
             this.view.dom.querySelector('.cm-lineNumbers')?.setAttribute('aria-hidden', 'true');
-            const first = this.view.state.doc.lineAt(this.view.viewport.from).number;
-            const keep = all.find((b) => Number(b.dataset.quoteLine) === this.tab) ?? all.find((b) => Number(b.dataset.quoteLine) >= first);
-            for (const b of all) b.tabIndex = b === keep ? 0 : -1;
+            this.sel.rove(this.view.state.doc.lineAt(this.view.viewport.from).number);
           },
         });
       }
-      focus = (e: FocusEvent) => {
-        const b = (e.target as Element).closest<HTMLButtonElement>('.cm-qgutter button');
-        if (!b) return;
-        this.tab = Number(b.dataset.quoteLine);
-        for (const other of this.buttons()) other.tabIndex = other === b ? 0 : -1;
-      };
-      key = (e: KeyboardEvent) => {
-        const step = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
-        const b = (e.target as Element).closest<HTMLButtonElement>('.cm-qgutter button');
-        if (!step || !b) return;
-        e.preventDefault();
-        const all = this.buttons();
-        all[all.indexOf(b) + step]?.focus();
-      };
     },
   );
   const plus = gutter({

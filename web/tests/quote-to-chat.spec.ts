@@ -267,3 +267,249 @@ test('quote_target_and_words: only a session that names the same file takes the 
   addRef('w', { kind: 'file', path: 'src/a.ts' });
   expect(withRefs('look', refsOf('w'))).toBe('look @src/a.ts:42-61 @src/a.ts:42 @src/a.ts');
 });
+
+/** Mouse drag from one spot to another, each a point. */
+async function sweep(page: Page, a: { x: number; y: number }, b: { x: number; y: number }) {
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.down();
+  await page.mouse.move(b.x, b.y, { steps: 4 });
+  await page.mouse.up();
+}
+const at = async (l: Locator, dx = 40) => {
+  const b = (await l.boundingBox())!;
+  return { x: b.x + dx, y: b.y + b.height / 2 };
+};
+/** What Esc on the page body does: true when a listener took it. */
+const bodyEsc = (page: Page) => page.evaluate(() => !document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+
+test('esc_stays_with_the_modal_and_the_hidden_tab: a picked range never takes another surface\'s Esc', async ({ page, chatCore }) => {
+  const s = session(chatCore);
+  await openChat(page, s.id);
+  const diff = await openDiff(page);
+  await drag(page, diffLine(diff, 2), diffLine(diff, 4));
+  await expect(rangeButton(page)).toHaveCount(1);
+  await page.keyboard.press('ControlOrMeta+Comma');
+  const settings = page.locator('.ovl[data-overlay="settings"]');
+  await expect(settings).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(settings).toHaveCount(0);
+  await expect(rangeButton(page)).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(rangeButton(page)).toHaveCount(0);
+
+  const view = await openFile(page, s.id);
+  await lineNumber(view, 3).click();
+  await lineNumber(view, 5).click({ modifiers: ['Shift'] });
+  await expect(rangeButton(page)).toHaveText('+ Quote L3–L5');
+  // Back to the session's tab: the file tab stays mounted, hidden.
+  await page.getByRole('tab', { name: /demo/ }).first().click();
+  await expect(view).toBeHidden();
+  expect(await bodyEsc(page)).toBe(false);
+});
+
+test('drag_ends_off_a_line: upward, across a removed line, onto a hunk header, below the last row or outside, one ordered range', async ({ page, chatCore }) => {
+  const s = session(chatCore);
+  await openChat(page, s.id);
+  const diff = await openDiff(page);
+  const one = async (label: string) => {
+    await expect(rangeButton(page)).toHaveCount(1);
+    await expect(rangeButton(page)).toHaveText(label);
+    await page.keyboard.press('Escape');
+    await expect(rangeButton(page)).toHaveCount(0);
+    await page.evaluate(() => window.getSelection()?.removeAllRanges());
+  };
+  const code = (n: number) => at(diffLine(diff, n));
+  // Upward.
+  await sweep(page, await code(4), await code(2));
+  await one('+ Quote L2–L4');
+  // Upward onto the removed line: it ends at the last line the pointer passed.
+  await sweep(page, await code(4), await at(diff.locator('tr.del td.c')));
+  await one('+ Quote L2–L4');
+  // Across the removed line, and onto the hunk header above the first line.
+  await sweep(page, await code(3), await at(diff.locator('tr.hunk td').first()));
+  await one('+ Quote L1–L3');
+  // Below the last row, inside the Diff.
+  const box = (await diff.locator('.dcode').boundingBox())!;
+  await sweep(page, await code(6), { x: box.x + 80, y: box.y + box.height - 4 });
+  await one('+ Quote L6–L8');
+  // Outside the Diff, on the composer below or beside it.
+  await sweep(page, await code(6), await at(composer(page)));
+  await one('+ Quote L6–L8');
+  // Shift+click above the first pick.
+  await diffLine(diff, 7).locator('xpath=preceding-sibling::td[1]').click();
+  await diffLine(diff, 5).click({ modifiers: ['Shift'] });
+  await one('+ Quote L5–L7');
+
+  // The file viewer: below the last line, and above the editor.
+  const view = await openFile(page, s.id);
+  const editor = (await view.locator('.cm-scroller').boundingBox())!;
+  await sweep(page, await at(fileLine(view, 3)), { x: editor.x + 80, y: editor.y + editor.height - 4 });
+  await one('+ Quote L3–L9');
+  await sweep(page, await at(fileLine(view, 3)), { x: editor.x + 80, y: editor.y - 6 });
+  await one('+ Quote L1–L3');
+});
+
+test('shift_click_in_the_note_field_selects_text: only a press on a code line is taken', async ({ page, chatCore }) => {
+  const s = session(chatCore);
+  await openChat(page, s.id);
+  const diff = await openDiff(page);
+  await diffLine(diff, 2).hover();
+  await diff.locator('tr.add').first().locator('.dplus').click();
+  const note = diff.locator('.dnotebox input');
+  await note.fill('select part of this note');
+  const box = (await note.boundingBox())!;
+  await page.mouse.click(box.x + 4, box.y + box.height / 2);
+  await page.keyboard.down('Shift');
+  await page.mouse.click(box.x + 90, box.y + box.height / 2);
+  await page.keyboard.up('Shift');
+  expect(await note.evaluate((i: HTMLInputElement) => i.selectionEnd! - i.selectionStart!)).toBeGreaterThan(3);
+});
+
+test('quoted_path_with_spaces: the words keep a spaced path in one piece', () => {
+  addRef('sp', { kind: 'file', path: 'my dir/a b.ts', lines: [2, 4] });
+  addRef('sp', { kind: 'file', path: 'my dir/c.ts' });
+  addRef('sp', { kind: 'file', path: 'src/a.ts', lines: [3, 3] });
+  expect(withRefs('look', refsOf('sp'))).toBe('look @"my dir/a b.ts:2-4" @"my dir/c.ts" @src/a.ts:3');
+});
+
+test('range_button_stays_in_view: a long line and a sideways scroll never push it off screen', async ({ page, chatCore }) => {
+  const s = session(chatCore);
+  const long = LINES.replace('const l4 = 4;', `const l4 = 4; // ${'long '.repeat(120)}`);
+  fs.writeFileSync(path.join(s.cwd, FILE), long);
+  await openChat(page, s.id);
+  /** The button lies inside its scroller's box, scrolled left and scrolled right, level with the range's last line. */
+  const stays = async (scroller: Locator, last: Locator) => {
+    for (const left of [0, 100_000]) {
+      await scroller.evaluate((el, x) => (el.scrollLeft = x), left);
+      await expect
+        .poll(async () => {
+          const [b, o] = [(await rangeButton(page).boundingBox())!, (await scroller.boundingBox())!];
+          const l = (await last.boundingBox())!;
+          return b.x >= o.x && b.x + b.width <= o.x + o.width && Math.abs(b.y + b.height / 2 - (l.y + l.height / 2)) < 4;
+        })
+        .toBe(true);
+      await shot(page, `long-${await rangeButton(page).textContent()}-${await scroller.getAttribute('class').then((c) => c!.split(' ')[0])}-${left ? 'right' : 'left'}`);
+    }
+  };
+  const diff = await openDiff(page);
+  for (const [from, to] of [[2, 4], [3, 5]]) {
+    // Line 4 is the long one: it ends one range and sits inside the other.
+    await diffLine(diff, from).locator('xpath=preceding-sibling::td[1]').click();
+    await diff.locator('td.c').filter({ hasText: `const l${to} = ${to};` }).locator('xpath=preceding-sibling::td[1]').click({ modifiers: ['Shift'] });
+    await stays(diff.locator('.dcode'), diff.locator('td.c').filter({ hasText: `const l${to} = ${to};` }));
+    await page.keyboard.press('Escape');
+  }
+  // A line's + scrolls with its line.
+  const gap = (x: number) =>
+    diff.locator('.dcode').evaluate((el, left) => {
+      el.scrollLeft = left;
+      const b = el.querySelector('td.c .qadd')!;
+      return b.getBoundingClientRect().x - b.closest('td')!.getBoundingClientRect().x;
+    }, x);
+  expect(await gap(100_000)).toBeCloseTo(await gap(0), 0);
+  /** Wrapped, the last line of a range is several lines high: the button is on its last one, inside the scroller. */
+  const onLastRow = async (scroller: Locator, last: Locator) => {
+    const [b, o, l] = [(await rangeButton(page).boundingBox())!, (await scroller.boundingBox())!, (await last.boundingBox())!];
+    expect(b.x).toBeGreaterThanOrEqual(o.x);
+    expect(b.x + b.width).toBeLessThanOrEqual(o.x + o.width);
+    expect(Math.abs(b.y + b.height - (l.y + l.height))).toBeLessThan(5);
+  };
+  await diff.locator('.dcode').evaluate((el) => (el.scrollLeft = 0));
+  for (const name of ['Wrap', 'Split']) {
+    await page.getByRole('region', { name: 'Diff view' }).getByRole('button', { name }).click();
+    await diffLine(diff, 2).last().locator('xpath=preceding-sibling::td[1]').click();
+    await diff.locator('td.c').filter({ hasText: 'const l4 = 4;' }).last().locator('xpath=preceding-sibling::td[1]').click({ modifiers: ['Shift'] });
+    await onLastRow(diff.locator('.dcode'), diff.locator('td.c').filter({ hasText: 'const l4 = 4;' }).last());
+    await page.keyboard.press('Escape');
+  }
+  const view = await openFile(page, s.id);
+  for (const [from, to] of [[2, 4], [3, 5]]) {
+    await lineNumber(view, from).click();
+    await lineNumber(view, to).click({ modifiers: ['Shift'] });
+    await stays(view.locator('.cm-scroller'), fileLine(view, to));
+    await page.keyboard.press('Escape');
+  }
+  await view.getByRole('button', { name: 'Wrap', exact: true }).click();
+  await view.locator('.cm-scroller').evaluate((el) => (el.scrollLeft = 0));
+  await lineNumber(view, 2).click();
+  await lineNumber(view, 4).click({ modifiers: ['Shift'] });
+  await onLastRow(view.locator('.cm-scroller'), fileLine(view, 4));
+});
+
+test('press_across_a_reload: a press held while the file shrinks picks nothing out of range', async ({ page, chatCore }) => {
+  const s = session(chatCore);
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  await openChat(page, s.id);
+  const view = await openFile(page, s.id);
+  const last = (await lineNumber(view, 8).boundingBox())!;
+  fs.writeFileSync(path.join(s.cwd, FILE), 'const l1 = 1;\nconst l2 = 2;\n');
+  const reload = view.getByRole('button', { name: 'Reload' });
+  await expect(reload).toBeVisible({ timeout: 10_000 });
+  await page.mouse.move(last.x + 4, last.y + last.height / 2);
+  await page.mouse.down();
+  await reload.evaluate((b: HTMLButtonElement) => b.click());
+  await expect(view.locator('.cm-content')).not.toContainText('const l8');
+  // Released on a line that is still there: the press named a line that is not.
+  const second = await at(lineNumber(view, 2), 4);
+  await page.mouse.move(second.x, second.y);
+  await page.mouse.up();
+  await expect(rangeButton(page)).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('diff_keyboard: one tab stop in the Diff, arrows move it, Esc from the range button keeps the focus', async ({ page, chatCore }) => {
+  const s = session(chatCore);
+  await openChat(page, s.id);
+  const diff = await openDiff(page);
+  await expect(diff.locator('.qadd[tabindex="0"]')).toHaveCount(1);
+  const plus = (n: number) => diff.getByRole('button', { name: `Quote line ${n}`, exact: true });
+  await plus(1).focus();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await expect(plus(3)).toBeFocused();
+  await expect(plus(3)).toHaveAttribute('tabindex', '0');
+  await expect(diff.locator('.qadd[tabindex="0"]')).toHaveCount(1);
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Shift+Enter');
+  await expect(rangeButton(page)).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(rangeButton(page)).toHaveCount(0);
+  await expect(plus(4)).toBeFocused();
+});
+
+test('center_preview_quotes: the Preview split opened from Files quotes into the composer beside it', async ({ page, chatCore }) => {
+  const s = session(chatCore);
+  await openChat(page, s.id);
+  await composer(page).fill('keep me');
+  await page.getByRole('button', { name: 'Files', exact: true }).click();
+  await page.locator('.frow[data-path="src"]').click();
+  await page.locator(`.frow[data-path="${FILE}"]`).click();
+  const view = page.locator(`[data-center-preview] .fview[data-file="${FILE}"]`);
+  await expect(view.locator('.cm-content')).toContainText('const l8');
+  await fileLine(view, 3).hover();
+  await view.getByRole('button', { name: 'Quote line 3', exact: true }).click();
+  await expect(chip(page, '3')).toBeVisible();
+  await expect(composer(page)).toBeFocused();
+  await expect(composer(page)).toHaveValue('keep me');
+  await expect(view).toBeVisible();
+});
+
+test('markdown_source_and_draft: the Source view quotes, and the draft is still there on the session tab', async ({ page, chatCore }) => {
+  const s = session(chatCore);
+  fs.writeFileSync(path.join(s.cwd, 'notes.md'), '# Title\n\nbody line\n');
+  await openChat(page, s.id);
+  await composer(page).fill('half a sentence');
+  await page.evaluate((r) => window.dispatchEvent(new CustomEvent('nunchiro:files.open', { detail: { root: r, path: 'notes.md' } })), s.id);
+  const view = page.locator('.fview[data-file="notes.md"]');
+  await view.getByRole('button', { name: 'Source', exact: true }).click();
+  await expect(view.locator('.cm-content')).toContainText('body line');
+  await expect(composer(page)).toBeHidden();
+  await view.locator('.cm-line').nth(2).hover();
+  await view.getByRole('button', { name: 'Quote line 3', exact: true }).click();
+  await expect(page.locator('.cbox .cchip[data-ref="file:notes.md:3"]')).toBeVisible();
+  await expect(composer(page)).toHaveValue('half a sentence');
+  await expect(composer(page)).toBeFocused();
+});

@@ -49,8 +49,9 @@ export function putRefs(sid: string, list: Ref[]) {
 
 /** The words the agent gets after the typed text: a slash command stays first, so the chips never go in front of it. */
 export function withRefs(typed: string, list: Ref[]) {
-  // A path with a space is quoted (`@"My Folder/a.md:2-4"`), as Claude Code reads it; unquoted it ends at the space.
-  const words = list.map((r) => (r.kind === 'file' ? (/\s/.test(r.path) ? `@"${r.path}${refLines(r)}"` : `@${r.path}${refLines(r)}`) : `#${r.name} (Nunchiro session ${r.id})`)).join(' ');
+  // Quotes keep a path with a space in one piece: `@"my dir/a.ts:3"`.
+  const file = (path: string) => (/\s/.test(path) ? `@"${path}"` : `@${path}`);
+  const words = list.map((r) => (r.kind === 'file' ? file(r.path + refLines(r)) : `#${r.name} (Nunchiro session ${r.id})`)).join(' ');
   return [typed.replace(/\s+$/, ''), words].filter(Boolean).join(' ');
 }
 

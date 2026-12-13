@@ -717,10 +717,28 @@ fn workspace_root() -> PathBuf {
         .to_path_buf()
 }
 
+fn is_rust_ident_start(ch: char) -> bool {
+    ch == '_' || ch.is_alphabetic()
+}
+
+fn is_rust_ident_cont(ch: char) -> bool {
+    ch == '_' || ch.is_alphanumeric()
+}
+
+fn consume_rust_ident(src: &str, mut i: usize) -> usize {
+    while let Some(ch) = src[i..].chars().next() {
+        if is_rust_ident_cont(ch) {
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    i
+}
+
 fn strip_comments_and_strings(src: &str) -> String {
     let b = src.as_bytes();
     let mut out = Vec::with_capacity(b.len());
-    let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
     let mut i = 0;
     while i < b.len() {
         let rest = &b[i..];
@@ -744,12 +762,17 @@ fn strip_comments_and_strings(src: &str) -> String {
                         break;
                     }
                 } else {
-                    out.push(if b[i] == b'\n' { b'\n' } else { b' ' });
-                    i += 1;
+                    let ch = src[i..].chars().next().expect("valid utf-8");
+                    let len = ch.len_utf8();
+                    if ch == '\n' {
+                        out.push(b'\n');
+                    } else {
+                        out.resize(out.len() + len, b' ');
+                    }
+                    i += len;
                 }
             }
         } else if (b[i] == b'r' || ((b[i] == b'b' || b[i] == b'c') && b.get(i + 1) == Some(&b'r')))
-            && (i == 0 || !ident(b[i - 1]))
             && let Some(r_pos) = Some(if b[i] == b'r' { i } else { i + 1 })
             && let Some(hashes) = b[r_pos + 1..].iter().position(|&c| c != b'#')
             && b.get(r_pos + 1 + hashes) == Some(&b'"')
@@ -766,16 +789,16 @@ fn strip_comments_and_strings(src: &str) -> String {
                 out.push(if c == b'\n' { b'\n' } else { b' ' });
             }
             i = end;
-        } else if b[i] == b'"'
-            || ((b[i] == b'b' || b[i] == b'c')
-                && b.get(i + 1) == Some(&b'"')
-                && (i == 0 || !ident(b[i - 1])))
-        {
+        } else if b[i] == b'"' || ((b[i] == b'b' || b[i] == b'c') && b.get(i + 1) == Some(&b'"')) {
             let start = if b[i] == b'"' { i + 1 } else { i + 2 };
             out.resize(out.len() + (start - i), b' ');
             i = start;
             while i < b.len() && b[i] != b'"' {
-                let step = if b[i] == b'\\' { 2 } else { 1 };
+                let step = if b[i] == b'\\' {
+                    1 + src[i + 1..].chars().next().map_or(0, char::len_utf8)
+                } else {
+                    src[i..].chars().next().map_or(1, char::len_utf8)
+                };
                 for &c in &b[i..(i + step).min(b.len())] {
                     out.push(if c == b'\n' { b'\n' } else { b' ' });
                 }
@@ -785,6 +808,13 @@ fn strip_comments_and_strings(src: &str) -> String {
                 out.push(b' ');
                 i += 1;
             }
+        } else if b[i] == b'r'
+            && b.get(i + 1) == Some(&b'#')
+            && src[i + 2..].chars().next().is_some_and(is_rust_ident_start)
+        {
+            let end = consume_rust_ident(src, i + 2);
+            out.extend_from_slice(&b[i..end]);
+            i = end;
         } else if b[i] == b'\''
             && let Some(ch) = src[i + 1..].chars().next()
             && (ch == '\\' || src[i + 1 + ch.len_utf8()..].starts_with('\''))
@@ -796,9 +826,30 @@ fn strip_comments_and_strings(src: &str) -> String {
                 .map_or(b.len(), |p| from + p + 1);
             out.resize(out.len() + (end - i), b' ');
             i = end;
+        } else if b[i] == b'\'' {
+            if b[i + 1..].starts_with(b"r#")
+                && src[i + 3..].chars().next().is_some_and(is_rust_ident_start)
+            {
+                let end = consume_rust_ident(src, i + 3);
+                out.extend_from_slice(&b[i..end]);
+                i = end;
+            } else if src[i + 1..].chars().next().is_some_and(is_rust_ident_start) {
+                let end = consume_rust_ident(src, i + 1);
+                out.extend_from_slice(&b[i..end]);
+                i = end;
+            } else {
+                out.push(b'\'');
+                i += 1;
+            }
+        } else if src[i..].chars().next().is_some_and(is_rust_ident_cont) {
+            let end = consume_rust_ident(src, i);
+            out.extend_from_slice(&b[i..end]);
+            i = end;
         } else {
-            out.push(b[i]);
-            i += 1;
+            let ch = src[i..].chars().next().expect("valid utf-8");
+            let len = ch.len_utf8();
+            out.extend_from_slice(&b[i..i + len]);
+            i += len;
         }
     }
     String::from_utf8(out).expect("utf-8 preserved")
@@ -1162,6 +1213,7 @@ fn validate_dep_inline_table(
             "{crate_name} Cargo.toml has empty inline table for `{dep_key}`"
         ));
     }
+    let mut saw_vocab_path = false;
     for entry in split_top_level_commas(inner) {
         let entry = entry.trim();
         let Some((k, v)) = split_top_level_once(entry, b'=') else {
@@ -1177,20 +1229,34 @@ fn validate_dep_inline_table(
             ));
         }
         match k {
-            "version" | "package" if is_toml_string_literal(v) => {}
+            "version" | "package"
+                if !(crate_name == "nunchiro-safety" && section == "[dependencies]")
+                    && is_toml_string_literal(v) => {}
             "optional" | "workspace" | "default-features" if matches!(v, "true" | "false") => {}
             "features" if is_toml_string_array(v) => {}
             "path"
                 if section == "[dependencies]"
                     && crate_name != "nunchiro-vocab"
                     && dep_key == "nunchiro-vocab"
-                    && v == "\"../nunchiro-vocab\"" => {}
+                    && v == "\"../nunchiro-vocab\"" =>
+            {
+                saw_vocab_path = true;
+            }
             _ => {
                 return Err(format!(
                     "{crate_name} Cargo.toml has disallowed dependency setting `{k} = {v}` for `{dep_key}`"
                 ));
             }
         }
+    }
+    if crate_name == "nunchiro-safety"
+        && section == "[dependencies]"
+        && dep_key == "nunchiro-vocab"
+        && !saw_vocab_path
+    {
+        return Err(format!(
+            "{crate_name} Cargo.toml must specify `path = \"../nunchiro-vocab\"` for `{dep_key}`"
+        ));
     }
     Ok(())
 }
@@ -1273,9 +1339,27 @@ fn check_manifest_no_custom_build_or_lib_path(
                         "{crate_name} Cargo.toml has disallowed `[features]` entry: `{trimmed}`"
                     ));
                 }
+                if key == "default"
+                    && !val
+                        .trim()
+                        .strip_prefix('[')
+                        .and_then(|s| s.strip_suffix(']'))
+                        .is_some_and(|inner| inner.trim().is_empty())
+                {
+                    return Err(format!(
+                        "{crate_name} Cargo.toml must keep `[features] default` empty (got `{val}`)"
+                    ));
+                }
             }
             "[dependencies]" | "[dev-dependencies]" => {
-                if let Some(crate_key) = key.strip_suffix(".workspace") {
+                if crate_name == "nunchiro-safety" && sec == "[dependencies]" {
+                    if key != "nunchiro-vocab" || !(val.starts_with('{') && val.ends_with('}')) {
+                        return Err(format!(
+                            "{crate_name} Cargo.toml `[dependencies]` must declare only `nunchiro-vocab = {{ path = \"../nunchiro-vocab\" }}`; got `{trimmed}`"
+                        ));
+                    }
+                    validate_dep_inline_table(crate_name, sec, key, val)?;
+                } else if let Some(crate_key) = key.strip_suffix(".workspace") {
                     if !is_bare_toml_ident(crate_key) || !matches!(val, "true" | "false") {
                         return Err(format!(
                             "{crate_name} Cargo.toml has disallowed `{sec}` workspace entry: `{trimmed}`"
@@ -1545,6 +1629,61 @@ fn audit_source_file_purity(
                             "forbidden impure macro `{banned_macro}!` in {label}"
                         ));
                     }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn audit_vocab_source_purity(text: &str, label: &str) -> Result<(), String> {
+    let code = strip_comments_and_strings(text);
+    let toks = tokenize_rust(&code);
+
+    for w in 0..toks.len() {
+        if toks[w] != Tok::Punct('#') {
+            continue;
+        }
+        let next = if toks.get(w + 1) == Some(&Tok::Punct('!')) {
+            w + 2
+        } else {
+            w + 1
+        };
+        if toks.get(next) != Some(&Tok::Punct('[')) {
+            continue;
+        }
+        if toks.get(next + 1) == Some(&Tok::Ident("path".into())) {
+            return Err(format!("forbidden #[path] / #![path] attribute in {label}"));
+        }
+        let mut k = next + 1;
+        let mut depth = 1usize;
+        while k < toks.len() && depth > 0 {
+            match &toks[k] {
+                Tok::Punct('[') => depth += 1,
+                Tok::Punct(']') => depth -= 1,
+                Tok::Ident(id) if id == "path" && toks.get(k + 1) == Some(&Tok::Punct('=')) => {
+                    return Err(format!("forbidden `path = ...` attribute in {label}"));
+                }
+                _ => {}
+            }
+            k += 1;
+        }
+    }
+
+    for tok in &toks {
+        if let Tok::Ident(id) = tok {
+            for banned in [
+                "macro_rules",
+                "macro_export",
+                "include",
+                "include_str",
+                "include_bytes",
+                "unsafe",
+            ] {
+                if id == banned {
+                    return Err(format!(
+                        "forbidden `{banned}` token in nunchiro-vocab source {label}"
+                    ));
                 }
             }
         }
@@ -1901,6 +2040,31 @@ fn purity_proof_bans_unsafe_and_io() {
         checked >= 5,
         "expected to audit at least 5 source files in nunchiro-safety/src/, audited {checked}"
     );
+
+    // Also audit nunchiro-vocab/src/ so cross-crate `#[macro_export] macro_rules!` cannot inject
+    // `#[path] mod` or `extern crate std;` into nunchiro-safety.
+    let mut vocab_stack = vec![workspace_root().join("crates/nunchiro-vocab/src")];
+    let mut vocab_checked = 0usize;
+    while let Some(dir) = vocab_stack.pop() {
+        for entry in std::fs::read_dir(&dir).expect("read vocab src dir") {
+            let path = entry.expect("dir entry").path();
+            if path.is_dir() {
+                vocab_stack.push(path);
+                continue;
+            }
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            vocab_checked += 1;
+            let text = std::fs::read_to_string(&path).expect("read vocab rs source");
+            let label = path.display().to_string();
+            audit_vocab_source_purity(&text, &label).unwrap_or_else(|e| panic!("{e}"));
+        }
+    }
+    assert!(
+        vocab_checked >= 4,
+        "expected to audit at least 4 source files in nunchiro-vocab/src/, audited {vocab_checked}"
+    );
 }
 
 #[test]
@@ -2094,5 +2258,92 @@ fn manifest_purity_rejects_toml_escapes_multiline_and_unlisted_sections() {
     assert!(
         check_manifest_no_custom_build_or_lib_path(vocab_with_path, "nunchiro-vocab").is_err(),
         "nunchiro-vocab must not allow path dependencies"
+    );
+
+    let safety_registry_vocab =
+        "[package]\nname = \"nunchiro-safety\"\n\n[dependencies]\nnunchiro-vocab = \"9\"\n";
+    assert!(
+        check_manifest_no_custom_build_or_lib_path(safety_registry_vocab, "nunchiro-safety")
+            .is_err(),
+        "nunchiro-safety must require path dependency for nunchiro-vocab, not registry form"
+    );
+
+    let safety_version_only_vocab = "[package]\nname = \"nunchiro-safety\"\n\n[dependencies]\nnunchiro-vocab = { version = \"9\" }\n";
+    assert!(
+        check_manifest_no_custom_build_or_lib_path(safety_version_only_vocab, "nunchiro-safety")
+            .is_err(),
+        "nunchiro-safety inline table for nunchiro-vocab must require path = \"../nunchiro-vocab\""
+    );
+
+    let vocab_default_schema = "[package]\nname = \"nunchiro-vocab\"\n\n[features]\ndefault = [\"schema\"]\nschema = [\"dep:schemars\"]\n";
+    assert!(
+        check_manifest_no_custom_build_or_lib_path(vocab_default_schema, "nunchiro-vocab").is_err(),
+        "nunchiro-vocab must reject non-empty default features"
+    );
+
+    let vocab_empty_default = "[package]\nname = \"nunchiro-vocab\"\n\n[features]\ndefault = []\nschema = [\"dep:schemars\"]\n";
+    assert!(
+        check_manifest_no_custom_build_or_lib_path(vocab_empty_default, "nunchiro-vocab").is_ok(),
+        "nunchiro-vocab empty default feature list should pass"
+    );
+}
+
+#[test]
+fn purity_audit_rejects_raw_string_prefix_desyncs() {
+    for probe in [
+        "const _D: &str = core::stringify!('r\"\\\"\");\n#[path = \"../extra/evil.rs\"]\npub mod evil; // \"\n",
+        "const _D: &str = core::stringify!('br\"\\\"\");\nextern crate std; // \"\n",
+        "const _D: &str = core::stringify!('cr\"\\\"\");\nmacro_rules! m { () => {} } // \"\n",
+        "const _D: &str = core::stringify!(r#r\"\\\"\");\n#[path = \"../extra/evil.rs\"]\npub mod evil; // \"\n",
+        "const _D: &str = core::stringify!('r#r\"\\\"\");\nextern crate std; // \"\n",
+        "const _D: &str = core::stringify!(0r\"\\\"\");\nextern crate std; // \"\n",
+        "const _D: &str = core::stringify!(αr\"\\\"\");\nextern crate std; // \"\n",
+    ] {
+        assert!(
+            audit_source_file_purity(probe, false, "probe.rs", &[]).is_err(),
+            "audit must reject raw-string prefix desync probe: {probe}"
+        );
+    }
+
+    let fake_no_std =
+        "const _D: &str = core::stringify!('r\"\\\")\" '\"' #![no_std]);\nextern crate alloc;\n";
+    assert!(
+        audit_source_file_purity(fake_no_std, true, "lib.rs", &[]).is_err(),
+        "audit must reject fake depth-0 #![no_std] via lifetime raw-string desync"
+    );
+
+    let benign = "\
+        pub const A: &str = r#\"extern crate std; #[path = \"../evil.rs\"]\"#;\n\
+        pub const B: &[u8] = br#\"macro_rules! x {}\"#;\n\
+        pub const Q: char = '\"';\n\
+        pub const BQ: u8 = b'\"';\n";
+    assert!(
+        audit_source_file_purity(benign, false, "benign.rs", &[]).is_ok(),
+        "real raw strings and quote char literals must not false-positive"
+    );
+}
+
+#[test]
+fn purity_audit_rejects_vocab_macros_and_path_escapes() {
+    for probe in [
+        "#[macro_export]\nmacro_rules! am { () => { #[path = \"../extra/evil.rs\"] pub mod evil; } }\n",
+        "macro_rules! local_only { () => {} }\n",
+        "#[macro_export]\npub fn bogus() {}\n",
+        "#[path = \"../extra/evil.rs\"]\nmod evil;\n",
+        "#[cfg_attr(all(), path = \"../extra/evil.rs\")]\nmod evil;\n",
+        "include!(\"../extra/evil.rs\");\n",
+        "const _D: &str = core::stringify!('r\"\\\"\");\n#[macro_export] macro_rules! am { () => {} } // \"\n",
+    ] {
+        assert!(
+            audit_vocab_source_purity(probe, "vocab_probe.rs").is_err(),
+            "vocab purity audit must reject probe: {probe}"
+        );
+    }
+
+    let benign_vocab =
+        "// #[macro_export] macro_rules! nope\n#[derive(Debug)]\npub enum Demo { A }\n";
+    assert!(
+        audit_vocab_source_purity(benign_vocab, "vocab_benign.rs").is_ok(),
+        "comments mentioning macro_export/macro_rules in vocab must not false-positive"
     );
 }

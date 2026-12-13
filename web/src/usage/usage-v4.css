@@ -1295,6 +1295,49 @@
   grid-column: 2;
 }
 
+.usage4 .u5-fleet-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-6);
+  margin-bottom: var(--sp-8);
+}
+
+.usage4 .u5-fleet-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--sp-2) var(--sp-8);
+  border-radius: var(--r-pill);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  line-height: 1.3;
+  border: 1px solid var(--line);
+  background: var(--tint-1);
+  color: var(--muted);
+}
+
+.usage4 .u5-fleet-pill.cached {
+  background: color-mix(in srgb, var(--light-warn) 14%, transparent);
+  border-color: color-mix(in srgb, var(--light-warn) 34%, var(--line));
+  color: var(--warn-text);
+}
+
+.usage4 .u5-fleet-pill.offline,
+.usage4 .u5-fleet-pill.loading {
+  background: var(--tint-1);
+  color: var(--muted);
+}
+
+.usage4 .u5-fleet-pill.error {
+  background: color-mix(in srgb, var(--light-bad, var(--light-warn)) 14%, transparent);
+  border-color: color-mix(in srgb, var(--light-bad, var(--light-warn)) 34%, var(--line));
+  color: var(--warn-text);
+}
+
+.usage4 .u5-mach-chip {
+  flex: 0 0 auto;
+}
+
 @container usage (max-width: 520px) {
   .usage4 .u5-prov-rows {
     grid-template-columns: minmax(0, 1fr);

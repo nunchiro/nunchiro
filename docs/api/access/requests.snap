@@ -11,7 +11,7 @@ AccountSignIn | owner=any agent=deny token=never home_lock=deny browser=deny pee
 AccountSignInCancel | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only route=local_only lock=locked nested=none filter=none idle_read=false holds_active=true
 AccountSignInCode | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only route=local_only lock=locked nested=none filter=none idle_read=false holds_active=true
 AccountSignInState | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only route=local_only lock=locked nested=none filter=none idle_read=false holds_active=true
-AccountUsage | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
+AccountUsage | owner=any agent=deny token=never home_lock=deny browser=deny peer=read_only route=forwardable lock=off_lock nested=none filter=none idle_read=false holds_active=true
 AcpAgentAdd | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
 AcpAgentCheck | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
 AcpAgentGrant | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only route=local_only lock=locked nested=none filter=none idle_read=false holds_active=true
@@ -234,7 +234,7 @@ TreeGet | owner=any agent=deny token=never home_lock=deny browser=watch peer=wri
 Trigger | owner=any agent=deny_transport token=trigger_only home_lock=deny browser=deny peer=writable_only route=forwardable lock=pre_lock nested=none filter=none idle_read=false holds_active=true
 TriggerPropose | owner=any agent=allow_check token=never home_lock=deny browser=deny peer=local_only route=local_only lock=locked nested=none filter=none idle_read=false holds_active=true
 Typing | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only route=local_only lock=locked nested=none filter=none idle_read=false holds_active=true
-UsageDetail | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
+UsageDetail | owner=any agent=deny token=never home_lock=deny browser=deny peer=read_only route=forwardable lock=off_lock nested=none filter=none idle_read=false holds_active=true
 UserCommands | owner=any agent=deny token=never home_lock=deny browser=watch peer=local_only route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
 WidgetAct | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only route=local_only lock=off_lock nested=none filter=none idle_read=false holds_active=true
 WidgetList | owner=any agent=deny token=never home_lock=deny browser=deny peer=local_only route=local_only lock=locked nested=none filter=none idle_read=true holds_active=true

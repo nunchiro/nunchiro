@@ -7,7 +7,7 @@ export type MachineOp = 'machine_status' | 'links' | 'machine_policy' | 'remote'
 /** `machine_policy` actions. */
 export type PolicyOp = 'set' | 'when' | 'link' | 'unlink' | 'folder_set';
 /** Requests a linked machine answers through `remote`. */
-export type RemoteOp = 'health' | 'folder_probe';
+export type RemoteOp = 'health' | 'folder_probe' | 'account_usage' | 'usage_detail';
 /** `when` rule actions. */
 export type RuleOp = 'remove' | 'reset';
 

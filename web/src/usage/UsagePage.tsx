@@ -1,15 +1,48 @@
 // Settings · Usage: 3-tab Cost | Tokens | Limits, clickable provider spotlight, unified Trend | Bars chart,
-// range-synced Breakdown, and Limits with hidden absent Claude 5h windows, duration-classified Codex 5h/7d,
-// collapsible Codex reset preferences, and honest Antigravity local card (ADR 0001: zero billing API calls).
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+// range-synced Breakdown, multi-machine fleet aggregation with bounded offline cache & account-deduped Limits,
+// collapsible Codex reset preferences, and honest Antigravity local/CLI card (ADR 0001: zero billing API calls).
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Key } from '../i18n';
 import { accountName, type Account, type AgyLimits, type CoreClient } from '../api';
+import {
+  THIS_MAC,
+  machineOrder,
+  multiMachine,
+  readFleet,
+  setFleet,
+  useFleet,
+  type Fleet,
+  type FleetMachine,
+} from '../machines/fleet';
+import { remoteCall } from '../machines/wire';
 import { usageAsk } from '../settings/accounts/AccountsPage';
 import { PageSummary } from '../settings/shell/PageActions';
+import { MACHINES_CHANGED_EVENT } from '../settings/shell/scope';
 import type { Session } from '../types';
 import '../settings/accounts/accounts.css';
 import { useResets, useResetsOn } from './CodexResets';
 import { UsageChart, fmtTok } from './UsageChart';
+import {
+  ALL_MACHINES,
+  REMOTE_USAGE_TIMEOUT_MS,
+  dedupeFleetLimits,
+  detailCacheKey,
+  effectiveFreshness,
+  formatCacheAge,
+  mergeDetails,
+  pruneUnlinkedMachines,
+  readCachedAccounts,
+  readCachedDetail,
+  withTimeout,
+  writeCachedAccounts,
+  writeCachedDetail,
+  type FleetAccountRow,
+  type FleetAgyLimits,
+  type FleetLimitsInput,
+  type MachineDetailInput,
+  type MachineFreshness,
+  type MachineScope,
+} from './fleetMerge';
 import {
   AGENTS,
   type AccountUsage,
@@ -21,6 +54,7 @@ import {
   type Mode,
   type ProviderId,
   type SplitTotals,
+  type UsageLimitAccountItem,
   ProviderSpotlight,
   TokenMix,
   UsageBreakdown,
@@ -62,6 +96,22 @@ const keep = (patch: Kept) => {
 const keptDetail = (q: string) => {
   const entry = lastKept().details?.find(([k]) => k === q)?.[1];
   return entry && Array.isArray(entry.detail?.series) && entry.detail.series.length > 0 ? entry : undefined;
+};
+
+type RemoteAccountState = {
+  rows: FleetAccountRow[];
+  agyLimits: FleetAgyLimits | null;
+  freshness: MachineFreshness;
+  cachedAt: number | null;
+  fetchedAt: number | null;
+};
+
+type RemoteDetailState = {
+  querySig: string;
+  detail: Detail | null;
+  freshness: MachineFreshness;
+  cachedAt: number | null;
+  fetchedAt: number | null;
 };
 
 /** The note under an account name when its default folder is a link: where it goes, or why it was not read. */
@@ -132,6 +182,7 @@ export function UsagePage({
 }) {
   const [rows, setRows] = useState<AccountUsage[] | null>(() => lastKept().rows ?? null);
   const [agyLimits, setAgyLimits] = useState<AgyLimits | null>(() => lastKept().agyLimits ?? null);
+  const [localAccountsAt, setLocalAccountsAt] = useState<number | null>(null);
   const [read, setRead] = useState(false);
   const [labels, setLabels] = useState<Account[]>([]);
   const [error, setError] = useState(false);
@@ -147,6 +198,46 @@ export function UsagePage({
   const [gran30, setGran30] = useState<Gran30>('week');
   const [worktreeRollup, setWorktreeRollup] = useState(true);
   const [prefsOpen, setPrefsOpen] = useState(() => initialFocus.prefs);
+
+  // Fleet state: read shared snapshot (populated on connect) with a local fallback fetch + live update listener.
+  const sharedFleet = useFleet();
+  const [ownFleet, setOwnFleet] = useState<Fleet | null>(null);
+  const thisMacLabel = t('usage.v5.fleet.thisMac');
+  const refreshFleet = useCallback(() => {
+    void readFleet(core, thisMacLabel).then(
+      (f) => {
+        setOwnFleet(f);
+        setFleet(f);
+      },
+      () => {},
+    );
+  }, [core, thisMacLabel]);
+
+  useEffect(() => {
+    if (!sharedFleet.loaded) refreshFleet();
+    window.addEventListener(MACHINES_CHANGED_EVENT, refreshFleet);
+    return () => window.removeEventListener(MACHINES_CHANGED_EVENT, refreshFleet);
+  }, [sharedFleet.loaded, refreshFleet]);
+
+  const activeFleet = sharedFleet.loaded ? sharedFleet : ownFleet;
+  const fleetMachines: FleetMachine[] = useMemo(() => {
+    if (!activeFleet || !multiMachine(activeFleet.machines)) return [];
+    return machineOrder(activeFleet.machines).map((m) => (m.local ? { ...m, name: thisMacLabel } : m));
+  }, [activeFleet, thisMacLabel]);
+  const isMultiMachine = fleetMachines.length >= 2;
+  const remotePeers = useMemo(() => fleetMachines.filter((m) => !m.local && m.alias), [fleetMachines]);
+  const remotePeersKey = useMemo(() => remotePeers.map((m) => `${m.id}:${m.online ? 1 : 0}`).join(','), [remotePeers]);
+  const remotePeersRef = useRef(remotePeers);
+  remotePeersRef.current = remotePeers;
+  const loadRemoteAccountsRef = useRef<(peers: FleetMachine[], forceRefresh?: boolean) => Promise<void>>(async () => {});
+
+  const [pickedMachine, setPickedMachine] = useState<MachineScope | null>(null);
+  const machineScope: MachineScope = useMemo(() => {
+    if (!isMultiMachine) return THIS_MAC;
+    if (pickedMachine === null) return ALL_MACHINES;
+    if (pickedMachine === ALL_MACHINES || pickedMachine === THIS_MAC) return pickedMachine;
+    return fleetMachines.some((m) => m.id === pickedMachine) ? pickedMachine : ALL_MACHINES;
+  }, [isMultiMachine, pickedMachine, fleetMachines]);
 
   // Switch to Limits tab (and expand reset preferences + clear account filter when jumping to a reset field) once per unique focus trigger.
   useEffect(() => {
@@ -190,6 +281,7 @@ export function UsagePage({
       const freshAgy = reply.agy_limits ?? null;
       setRows(fresh);
       setAgyLimits(freshAgy);
+      setLocalAccountsAt(Date.now());
       keep({ rows: fresh, agyLimits: freshAgy });
       setRead(true);
       setError(false);
@@ -212,7 +304,14 @@ export function UsagePage({
       (r) => setLabels(r.accounts),
       () => {},
     );
-    const tick = () => document.visibilityState === 'visible' && void load();
+    const tick = () => {
+      if (document.visibilityState !== 'visible') return;
+      setNow(Date.now());
+      void load();
+      if (remotePeersRef.current.length > 0) {
+        void loadRemoteAccountsRef.current(remotePeersRef.current, false);
+      }
+    };
     const timer = setInterval(tick, REFRESH_MS);
     window.addEventListener('focus', tick);
     return () => {
@@ -245,23 +344,25 @@ export function UsagePage({
     setAccount(usageAsk.account);
     usageAsk.account = '';
   }, []);
-  useEffect(() => {
-    if (rows && account && !rows.some((r) => `${r.agent}:${r.id}` === account)) setAccount('');
-  }, [rows, account]);
 
   const [sessions, setSessions] = useState<Session[]>([]);
+  const sessionsRef = useRef(sessions);
+  sessionsRef.current = sessions;
   const [now, setNow] = useState(() => Date.now());
   const [resetsOn] = useResetsOn(core);
   const resets = useResets(core);
 
+  const localSessionIds = useMemo(
+    () => [...new Set(sessions.filter((s) => !s.machine).flatMap((s) => (s.agent_session_id ? [s.agent_session_id, s.id] : [s.id])))],
+    [sessions],
+  );
+
   const query = JSON.stringify({
     days: Number(days),
     account: account || undefined,
-    sessions:
-      scope === 'nunchiro'
-        ? [...new Set(sessions.flatMap((s) => (s.agent_session_id ? [s.agent_session_id, s.id] : [s.id])))]
-        : undefined,
+    sessions: scope === 'nunchiro' ? localSessionIds : undefined,
   });
+  const querySig = `${days}|${scope}|${account}`;
 
   type DetailRecord = {
     queryKey: string;
@@ -319,6 +420,176 @@ export function UsagePage({
     [core],
   );
 
+  // Remote multi-machine parallel queries + offline cache hydration.
+  const [remoteAccounts, setRemoteAccounts] = useState<Record<string, RemoteAccountState>>({});
+  const [remoteDetails, setRemoteDetails] = useState<Record<string, RemoteDetailState>>({});
+  const remoteAcctSeq = useRef(0);
+  const remoteDetailSeq = useRef(0);
+
+  // Evict cached snapshots for any unlinked aliases whenever the linked fleet changes.
+  useEffect(() => {
+    if (!activeFleet?.loaded) return;
+    const allowedIds = new Set(activeFleet.machines.filter((m) => !m.local).map((m) => m.id));
+    pruneUnlinkedMachines(allowedIds);
+    setRemoteAccounts((cur) => {
+      const keys = Object.keys(cur);
+      if (keys.every((k) => allowedIds.has(k))) return cur;
+      const next: Record<string, RemoteAccountState> = {};
+      for (const k of keys) if (allowedIds.has(k)) next[k] = cur[k]!;
+      return next;
+    });
+    setRemoteDetails((cur) => {
+      const keys = Object.keys(cur);
+      if (keys.every((k) => allowedIds.has(k))) return cur;
+      const next: Record<string, RemoteDetailState> = {};
+      for (const k of keys) if (allowedIds.has(k)) next[k] = cur[k]!;
+      return next;
+    });
+  }, [activeFleet]);
+
+  const loadRemoteAccounts = useCallback(
+    async (peers: FleetMachine[], forceRefresh = false) => {
+      if (peers.length === 0) return;
+      const seq = ++remoteAcctSeq.current;
+      // Immediately seed from offline cache so offline peers and switches never flash $0 or empty limits.
+      setRemoteAccounts((cur) => {
+        const next = { ...cur };
+        for (const m of peers) {
+          if (!next[m.id]) {
+            const cached = readCachedAccounts(m.id);
+            if (cached) {
+              next[m.id] = { rows: cached.rows, agyLimits: cached.agyLimits, freshness: 'cached', cachedAt: cached.cachedAt, fetchedAt: null };
+            } else if (!m.online) {
+              next[m.id] = { rows: [], agyLimits: null, freshness: 'offline', cachedAt: null, fetchedAt: null };
+            } else {
+              next[m.id] = { rows: [], agyLimits: null, freshness: 'loading', cachedAt: null, fetchedAt: null };
+            }
+          }
+        }
+        return next;
+      });
+
+      await Promise.allSettled(
+        peers.map(async (m) => {
+          const alias = m.alias!;
+          if (!m.online) {
+            const cached = readCachedAccounts(m.id);
+            if (remoteAcctSeq.current !== seq) return;
+            setRemoteAccounts((cur) => ({
+              ...cur,
+              [m.id]: cached
+                ? { rows: cached.rows, agyLimits: cached.agyLimits, freshness: 'cached', cachedAt: cached.cachedAt, fetchedAt: null }
+                : { rows: [], agyLimits: null, freshness: 'offline', cachedAt: null, fetchedAt: null },
+            }));
+            return;
+          }
+          try {
+            const reply = (await withTimeout(
+              remoteCall(core, alias, 'account_usage', { limits: false, ...(forceRefresh ? { refresh: true } : {}) }),
+              REMOTE_USAGE_TIMEOUT_MS,
+            )) as { rows?: FleetAccountRow[]; agy_limits?: FleetAgyLimits | null };
+            if (remoteAcctSeq.current !== seq) return;
+            const at = Date.now();
+            const peerRows = Array.isArray(reply.rows) ? reply.rows : [];
+            const peerAgy = reply.agy_limits ?? null;
+            writeCachedAccounts(m.id, peerRows, peerAgy, at);
+            setRemoteAccounts((cur) => ({
+              ...cur,
+              [m.id]: { rows: peerRows, agyLimits: peerAgy, freshness: 'live', cachedAt: at, fetchedAt: at },
+            }));
+          } catch {
+            if (remoteAcctSeq.current !== seq) return;
+            const cached = readCachedAccounts(m.id);
+            setRemoteAccounts((cur) => ({
+              ...cur,
+              [m.id]: cached
+                ? { rows: cached.rows, agyLimits: cached.agyLimits, freshness: 'cached', cachedAt: cached.cachedAt, fetchedAt: null }
+                : { rows: [], agyLimits: null, freshness: 'error', cachedAt: null, fetchedAt: null },
+            }));
+          }
+        }),
+      );
+    },
+    [core],
+  );
+  loadRemoteAccountsRef.current = loadRemoteAccounts;
+
+  const loadRemoteDetails = useCallback(
+    async (peers: FleetMachine[], daysVal: Days, scopeVal: Scope, accountVal: string, allSessions: Session[]) => {
+      if (peers.length === 0) return;
+      const sig = `${daysVal}|${scopeVal}|${accountVal}`;
+      const seq = ++remoteDetailSeq.current;
+      // Seed immediately from bounded localStorage cache for this (machineId, days, source, account).
+      setRemoteDetails((cur) => {
+        const next = { ...cur };
+        for (const m of peers) {
+          if (next[m.id]?.querySig === sig) continue;
+          const cached = readCachedDetail(detailCacheKey(m.id, daysVal, scopeVal, accountVal));
+          if (cached) {
+            next[m.id] = { querySig: sig, detail: cached.detail, freshness: 'cached', cachedAt: cached.cachedAt, fetchedAt: null };
+          } else if (!m.online) {
+            next[m.id] = { querySig: sig, detail: null, freshness: 'offline', cachedAt: null, fetchedAt: null };
+          } else {
+            next[m.id] = { querySig: sig, detail: null, freshness: 'loading', cachedAt: null, fetchedAt: null };
+          }
+        }
+        return next;
+      });
+
+      await Promise.allSettled(
+        peers.map(async (m) => {
+          const alias = m.alias!;
+          const cKey = detailCacheKey(m.id, daysVal, scopeVal, accountVal);
+          if (!m.online) {
+            const cached = readCachedDetail(cKey);
+            if (remoteDetailSeq.current !== seq) return;
+            setRemoteDetails((cur) => ({
+              ...cur,
+              [m.id]: cached
+                ? { querySig: sig, detail: cached.detail, freshness: 'cached', cachedAt: cached.cachedAt, fetchedAt: null }
+                : { querySig: sig, detail: null, freshness: 'offline', cachedAt: null, fetchedAt: null },
+            }));
+            return;
+          }
+          const body: Record<string, unknown> = { days: Number(daysVal) };
+          if (accountVal) body.account = accountVal;
+          if (scopeVal === 'nunchiro') {
+            body.sessions = [
+              ...new Set(
+                allSessions
+                  .filter((s) => s.machine === alias)
+                  .flatMap((s) => (s.agent_session_id ? [s.agent_session_id, s.id] : [s.id])),
+              ),
+            ];
+          }
+          try {
+            const reply = (await withTimeout(
+              remoteCall(core, alias, 'usage_detail', body),
+              REMOTE_USAGE_TIMEOUT_MS,
+            )) as { detail: Detail };
+            if (remoteDetailSeq.current !== seq) return;
+            const at = Date.now();
+            writeCachedDetail(cKey, reply.detail, at);
+            setRemoteDetails((cur) => ({
+              ...cur,
+              [m.id]: { querySig: sig, detail: reply.detail, freshness: 'live', cachedAt: at, fetchedAt: at },
+            }));
+          } catch {
+            if (remoteDetailSeq.current !== seq) return;
+            const cached = readCachedDetail(cKey);
+            setRemoteDetails((cur) => ({
+              ...cur,
+              [m.id]: cached
+                ? { querySig: sig, detail: cached.detail, freshness: 'cached', cachedAt: cached.cachedAt, fetchedAt: null }
+                : { querySig: sig, detail: null, freshness: 'error', cachedAt: null, fetchedAt: null },
+            }));
+          }
+        }),
+      );
+    },
+    [core],
+  );
+
   const allow = async (target: string) => {
     setAllowError('');
     try {
@@ -340,10 +611,29 @@ export function UsagePage({
     if (first) void loadDetail(query);
   }, [first, query, loadDetail]);
 
-  const activeDetail: DetailRecord = detailState.queryKey === query ? detailState : initialRecord(query);
-  const detail = activeDetail.data;
-  const detailError = activeDetail.error;
-  const updated = activeDetail.updatedAt;
+  useEffect(() => {
+    if (!remotePeersKey) return;
+    void loadRemoteAccounts(remotePeersRef.current, false);
+  }, [remotePeersKey, loadRemoteAccounts]);
+
+  const remoteNunchiroKey = useMemo(() => {
+    if (scope !== 'nunchiro') return '';
+    return sessions
+      .filter((s) => Boolean(s.machine))
+      .map((s) => `${s.machine}:${s.id}:${s.agent_session_id ?? ''}`)
+      .sort()
+      .join(',');
+  }, [scope, sessions]);
+
+  useEffect(() => {
+    if (!first || !remotePeersKey) return;
+    void loadRemoteDetails(remotePeersRef.current, days, scope, account, sessionsRef.current);
+  }, [first, remotePeersKey, days, scope, account, remoteNunchiroKey, loadRemoteDetails]);
+
+  const activeLocalDetail: DetailRecord = detailState.queryKey === query ? detailState : initialRecord(query);
+  const localDetail = activeLocalDetail.data;
+  const detailError = activeLocalDetail.error;
+  const updated = activeLocalDetail.updatedAt;
 
   const loadSessions = useCallback(
     () =>
@@ -357,17 +647,268 @@ export function UsagePage({
 
   const refresh = () => {
     setNow(Date.now());
+    refreshFleet();
     void load(true);
     void loadSessions();
     void loadDetail(query);
+    if (remotePeers.length > 0) {
+      void loadRemoteAccounts(remotePeers, true);
+      void loadRemoteDetails(remotePeers, days, scope, account, sessions);
+    }
     if (resetsOn) void resets.refresh((rows ?? []).filter((r) => r.agent === 'codex').map((r) => r.id));
   };
 
-  const ownName = (agent: string) => accountName(t, labels.find((a) => a.agent === agent && a.default) ?? { default: true, label: 'Default' });
-  const name = (r: AccountUsage) => (r.id === 'own' ? ownName(r.agent) : labels.find((a) => a.agent === r.agent && a.id === r.id)?.label ?? r.id.slice(0, 8));
+  // Resolve per-peer detail & account entries (combining in-memory live state with bounded in-memory-synced cache fallback).
+  const peerDetailOf = useCallback(
+    (m: FleetMachine): RemoteDetailState => {
+      const state = remoteDetails[m.id];
+      if (state && state.querySig === querySig) {
+        const eff = effectiveFreshness(state.freshness, state.fetchedAt, now);
+        return eff === state.freshness ? state : { ...state, freshness: eff };
+      }
+      const cached = readCachedDetail(detailCacheKey(m.id, days, scope, account));
+      if (cached) return { querySig, detail: cached.detail, freshness: 'cached', cachedAt: cached.cachedAt, fetchedAt: null };
+      return { querySig, detail: null, freshness: m.online ? 'loading' : 'offline', cachedAt: null, fetchedAt: null };
+    },
+    [remoteDetails, querySig, days, scope, account, now],
+  );
 
-  const accounts = AGENTS.flatMap(([agent, title]) => (rows ?? []).filter((r) => r.agent === agent).map((r) => ({ r, agent, title, key: `${agent}:${r.id}` })));
-  const visibleAccounts = accounts.filter((a) => !account || a.key === account);
+  const peerAccountOf = useCallback(
+    (m: FleetMachine): RemoteAccountState => {
+      const state = remoteAccounts[m.id];
+      if (state) {
+        const eff = effectiveFreshness(state.freshness, state.fetchedAt, now);
+        return eff === state.freshness ? state : { ...state, freshness: eff };
+      }
+      const cached = readCachedAccounts(m.id);
+      if (cached) return { rows: cached.rows, agyLimits: cached.agyLimits, freshness: 'cached', cachedAt: cached.cachedAt, fetchedAt: null };
+      return { rows: [], agyLimits: null, freshness: m.online ? 'loading' : 'offline', cachedAt: null, fetchedAt: null };
+    },
+    [remoteAccounts, now],
+  );
+
+  // Active detail snapshot according to selected machine scope (computed synchronously -> zero $0 flash on switch).
+  const selectedPeer = useMemo(
+    () => (machineScope !== ALL_MACHINES && machineScope !== THIS_MAC ? remotePeers.find((m) => m.id === machineScope) ?? null : null),
+    [machineScope, remotePeers],
+  );
+
+  const detail: Detail | null = useMemo(() => {
+    if (!isMultiMachine || machineScope === THIS_MAC) return localDetail;
+    if (machineScope === ALL_MACHINES) {
+      const inputs: MachineDetailInput[] = [];
+      if (localDetail) {
+        inputs.push({ machineId: THIS_MAC, machineName: thisMacLabel, local: true, detail: localDetail });
+      }
+      for (const peer of remotePeers) {
+        const entry = peerDetailOf(peer);
+        if (entry.detail) {
+          inputs.push({ machineId: peer.id, machineName: peer.name, local: false, detail: entry.detail });
+        }
+      }
+      return mergeDetails(inputs);
+    }
+    return selectedPeer ? peerDetailOf(selectedPeer).detail : null;
+  }, [isMultiMachine, machineScope, localDetail, thisMacLabel, remotePeers, peerDetailOf, selectedPeer]);
+
+  const ownName = useCallback(
+    (agent: string) => accountName(t, labels.find((a) => a.agent === agent && a.default) ?? { default: true, label: 'Default' }),
+    [t, labels],
+  );
+  const name = useCallback(
+    (r: AccountUsage) =>
+      r.id === 'own' ? ownName(r.agent) : labels.find((a) => a.agent === r.agent && a.id === r.id)?.label ?? r.id.slice(0, 8),
+    [ownName, labels],
+  );
+
+  const localAccountItems: UsageLimitAccountItem[] = useMemo(
+    () =>
+      AGENTS.flatMap(([agent, title]) =>
+        (rows ?? []).filter((r) => r.agent === agent).map((r) => ({ r, agent, title, key: `${agent}:${r.id}`, local: true })),
+      ),
+    [rows],
+  );
+
+  // Account-deduped limits across selected machine scope.
+  const fleetLimits = useMemo(() => {
+    if (!isMultiMachine || machineScope === THIS_MAC) {
+      return {
+        accounts: localAccountItems,
+        agyCards: undefined,
+        showSource: false,
+      };
+    }
+    const inputs: FleetLimitsInput[] = [];
+    if (machineScope === ALL_MACHINES) {
+      if (rows !== null || agyLimits) {
+        inputs.push({
+          machineId: THIS_MAC,
+          machineName: thisMacLabel,
+          local: true,
+          freshness: 'live',
+          cachedAt: localAccountsAt ?? now,
+          rows: (rows ?? []) as FleetAccountRow[],
+          agyLimits: agyLimits as FleetAgyLimits | null,
+          labels,
+        });
+      }
+      for (const peer of remotePeers) {
+        const entry = peerAccountOf(peer);
+        if ((entry.freshness === 'offline' || entry.freshness === 'loading' || entry.freshness === 'error') && entry.rows.length === 0 && !entry.agyLimits) continue;
+        inputs.push({
+          machineId: peer.id,
+          machineName: peer.name,
+          local: false,
+          freshness: entry.freshness,
+          cachedAt: entry.cachedAt,
+          fetchedAt: entry.fetchedAt,
+          rows: entry.rows,
+          agyLimits: entry.agyLimits,
+        });
+      }
+    } else if (selectedPeer) {
+      const entry = peerAccountOf(selectedPeer);
+      if (entry.rows.length > 0 || entry.agyLimits) {
+        inputs.push({
+          machineId: selectedPeer.id,
+          machineName: selectedPeer.name,
+          local: false,
+          freshness: entry.freshness,
+          cachedAt: entry.cachedAt,
+          fetchedAt: entry.fetchedAt,
+          rows: entry.rows,
+          agyLimits: entry.agyLimits,
+        });
+      }
+    }
+    const deduped = dedupeFleetLimits(inputs, now);
+    const accounts: UsageLimitAccountItem[] = deduped.accounts.map((item) => {
+      const title = item.agent === 'claude' ? 'Claude' : 'Codex';
+      const displayLabel =
+        item.local && item.row.id === 'own' && item.displayLabel === 'Default'
+          ? ownName(item.agent)
+          : item.displayLabel === 'Default'
+            ? t('usage.own')
+            : item.displayLabel;
+      return {
+        r: item.row,
+        agent: item.agent,
+        title,
+        key: item.key,
+        displayLabel,
+        machineId: item.machineId,
+        machineName: item.machineName,
+        local: item.local,
+        freshness: item.freshness,
+        cachedAt: item.cachedAt,
+      };
+    });
+    const showSource = machineScope === ALL_MACHINES;
+    return { accounts, agyCards: deduped.agy, showSource };
+  }, [
+    isMultiMachine,
+    machineScope,
+    localAccountItems,
+    rows,
+    agyLimits,
+    thisMacLabel,
+    localAccountsAt,
+    now,
+    labels,
+    remotePeers,
+    peerAccountOf,
+    selectedPeer,
+    ownName,
+    t,
+  ]);
+
+  const accounts = fleetLimits.accounts;
+  const peerAccountsLoading = useMemo(() => {
+    if (!isMultiMachine || machineScope === THIS_MAC) return false;
+    if (selectedPeer) return peerAccountOf(selectedPeer).freshness === 'loading';
+    return remotePeers.some((p) => peerAccountOf(p).freshness === 'loading');
+  }, [isMultiMachine, machineScope, selectedPeer, remotePeers, peerAccountOf]);
+
+  useEffect(() => {
+    if (peerAccountsLoading) return;
+    if (rows && account && !accounts.some((a) => `${a.agent}:${a.r.id}` === account || a.key === account)) {
+      setAccount('');
+    }
+  }, [rows, account, accounts, peerAccountsLoading]);
+
+  const visibleAccounts = accounts.filter((a) => !account || `${a.agent}:${a.r.id}` === account || a.key === account);
+
+  // Calm honest freshness cues for cached, offline, loading, or failed peers in active scope.
+  const freshnessCues = useMemo(() => {
+    if (!isMultiMachine || machineScope === THIS_MAC) return [];
+    const cues: { machineId: string; kind: 'cached' | 'offline' | 'loading' | 'error'; text: string }[] = [];
+    if (machineScope === ALL_MACHINES) {
+      for (const peer of remotePeers) {
+        const entry = mode === 'limits' ? peerAccountOf(peer) : peerDetailOf(peer);
+        if (entry.freshness === 'cached' && entry.cachedAt != null) {
+          cues.push({
+            machineId: peer.id,
+            kind: 'cached',
+            text: t('usage.v5.fleet.cachedMachine', { machine: peer.name, age: formatCacheAge(entry.cachedAt, now, t) }),
+          });
+        } else if (entry.freshness === 'offline') {
+          cues.push({
+            machineId: peer.id,
+            kind: 'offline',
+            text: t('usage.v5.fleet.offlineMachineNoCache', { machine: peer.name }),
+          });
+        } else if (entry.freshness === 'loading') {
+          cues.push({
+            machineId: peer.id,
+            kind: 'loading',
+            text: t('usage.v5.fleet.loadingMachine', { machine: peer.name }),
+          });
+        } else if (entry.freshness === 'error') {
+          cues.push({
+            machineId: peer.id,
+            kind: 'error',
+            text: t('usage.v5.fleet.errorMachine', { machine: peer.name }),
+          });
+        }
+      }
+      return cues;
+    }
+    if (selectedPeer) {
+      const entry = mode === 'limits' ? peerAccountOf(selectedPeer) : peerDetailOf(selectedPeer);
+      if (entry.freshness === 'cached' && entry.cachedAt != null) {
+        cues.push({
+          machineId: selectedPeer.id,
+          kind: 'cached',
+          text: t('usage.v5.fleet.cachedBadge', { age: formatCacheAge(entry.cachedAt, now, t) }),
+        });
+      } else if (entry.freshness === 'offline') {
+        cues.push({
+          machineId: selectedPeer.id,
+          kind: 'offline',
+          text: t('usage.v5.fleet.offlineNoCache'),
+        });
+      } else if (entry.freshness === 'loading') {
+        cues.push({
+          machineId: selectedPeer.id,
+          kind: 'loading',
+          text: t('usage.v5.fleet.loadingPeer'),
+        });
+      } else if (entry.freshness === 'error') {
+        cues.push({
+          machineId: selectedPeer.id,
+          kind: 'error',
+          text: t('usage.v5.fleet.errorPeer'),
+        });
+      }
+    }
+    return cues;
+  }, [isMultiMachine, machineScope, remotePeers, selectedPeer, mode, peerAccountOf, peerDetailOf, now, t]);
+
+  const selectedPeerFreshness: MachineFreshness | null = selectedPeer
+    ? mode === 'limits'
+      ? peerAccountOf(selectedPeer).freshness
+      : peerDetailOf(selectedPeer).freshness
+    : null;
 
   const ranges: { id: Days; short: string; full: string }[] = [
     { id: '1', short: t('usage.v5.range1d'), full: t('usage.col.day') },
@@ -376,6 +917,13 @@ export function UsagePage({
     { id: '90', short: t('usage.v5.range90d'), full: t('usage.v4.d90') },
   ];
   const rangeName = ranges.find((r) => r.id === days)!.full;
+
+  const activeMachineName =
+    machineScope === ALL_MACHINES
+      ? t('usage.v5.fleet.allMachines')
+      : machineScope === THIS_MAC
+        ? thisMacLabel
+        : selectedPeer?.name ?? thisMacLabel;
 
   const isCost = mode === 'cost';
   const showMetrics = mode === 'cost' || mode === 'tokens';
@@ -445,9 +993,15 @@ export function UsagePage({
       : t('usage.v5.activeDays', { n: detail?.active_days ?? 0, days: Number(days) });
 
   const heroSub = !detail
-    ? activeDetail.state === 'loading'
-      ? t('usage.v4.loading')
-      : ''
+    ? selectedPeerFreshness === 'offline'
+      ? t('usage.v5.fleet.offlineNoCache')
+      : selectedPeerFreshness === 'error'
+        ? t('usage.v5.fleet.errorPeer')
+        : selectedPeerFreshness === 'loading'
+          ? t('usage.v5.fleet.loadingPeer')
+          : activeLocalDetail.state === 'loading'
+            ? t('usage.v4.loading')
+            : ''
     : detail.total.tokens === 0
       ? t('usage.v4.noRange')
       : isCost
@@ -462,9 +1016,23 @@ export function UsagePage({
     { id: 'antigravity', name: 'Antigravity', key: 'agy' },
   ];
 
+  const summaryParts: [string, string | number | null | undefined][] = isMultiMachine
+    ? [[t('usage.v5.fleet.summaryMachine'), activeMachineName], [t('summary.range'), rangeName], [t('summary.accounts'), rows && accounts.length]]
+    : [[t('summary.range'), rangeName], [t('summary.accounts'), rows && accounts.length]];
+
+  const peerOptionLabel = (m: FleetMachine) => {
+    if (m.online) return m.name;
+    const dEntry = peerDetailOf(m);
+    const aEntry = peerAccountOf(m);
+    if (dEntry.freshness === 'cached' || aEntry.freshness === 'cached') {
+      return t('usage.v5.fleet.optionCached', { machine: m.name });
+    }
+    return t('usage.v5.fleet.optionOffline', { machine: m.name });
+  };
+
   return (
     <section id="s-usage" ref={rootRef} aria-label={t('usage.title')} className="accounts ssec usage4">
-      <PageSummary parts={[[t('summary.range'), rangeName], [t('summary.accounts'), rows && accounts.length]]} />
+      <PageSummary parts={summaryParts} />
 
       <div className="u5-mode-bar">
         <div className="u5-seg" role="tablist" aria-label={t('usage.v5.viewAria')} data-usage-modes>
@@ -483,6 +1051,23 @@ export function UsagePage({
         </div>
 
         <div className="u5-mode-right">
+          {isMultiMachine && (
+            <select
+              className="u5-sel"
+              data-usage-machine-select
+              aria-label={t('usage.v5.fleet.machineAria')}
+              value={machineScope}
+              onChange={(e) => setPickedMachine(e.target.value)}
+            >
+              <option value={ALL_MACHINES}>{t('usage.v5.fleet.allMachines')}</option>
+              <option value={THIS_MAC}>{thisMacLabel}</option>
+              {remotePeers.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {peerOptionLabel(m)}
+                </option>
+              ))}
+            </select>
+          )}
           {showMetrics && (
             <>
               <div className="u5-seg sm" role="group" aria-label={t('usage.v4.range')}>
@@ -519,8 +1104,8 @@ export function UsagePage({
             >
               <option value="">{t('usage.v4.allAccounts')}</option>
               {accounts.map((a) => (
-                <option key={a.key} value={a.key}>
-                  {a.title} · {name(a.r)}
+                <option key={a.key} value={`${a.agent}:${a.r.id}`}>
+                  {a.title} · {a.displayLabel ?? name(a.r)}
                 </option>
               ))}
             </select>
@@ -546,6 +1131,21 @@ export function UsagePage({
           </div>
         </div>
       </div>
+
+      {freshnessCues.length > 0 && (
+        <div className="u5-fleet-strip" role="status" data-fleet-freshness>
+          {freshnessCues.map((cue) => (
+            <span
+              key={cue.machineId}
+              className={`u5-fleet-pill ${cue.kind}`}
+              data-machine-cue={cue.machineId}
+              data-freshness={cue.kind}
+            >
+              {cue.text}
+            </span>
+          ))}
+        </div>
+      )}
 
       {rows === null && !error && (
         <p className="dim u5-status" role="status">
@@ -657,7 +1257,7 @@ export function UsagePage({
           <UsageBreakdown
             t={t}
             detail={detail}
-            loading={activeDetail.state === 'loading'}
+            loading={selectedPeer ? selectedPeerFreshness === 'loading' : activeLocalDetail.state === 'loading'}
             days={days}
             isCost={isCost}
             spot={spot}
@@ -669,6 +1269,8 @@ export function UsagePage({
             onGran30={setGran30}
             worktreeRollup={worktreeRollup}
             onWorktreeRollup={setWorktreeRollup}
+            multiMachine={isMultiMachine && machineScope === ALL_MACHINES}
+            singleRemoteAlias={selectedPeer?.alias ?? null}
           />
         </div>
       )}
@@ -679,6 +1281,8 @@ export function UsagePage({
           core={core}
           accounts={visibleAccounts}
           agyLimits={agyLimits}
+          agyCards={fleetLimits.agyCards}
+          showMachineSource={fleetLimits.showSource}
           rowsLoaded={rows !== null || error}
           filteredByAccount={account !== ''}
           nameOf={name}

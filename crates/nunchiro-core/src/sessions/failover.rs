@@ -603,16 +603,13 @@ fn build_failover_launch(
         account: Some(target_account.to_string()),
     };
     let mut launch = sessions.launch(start);
+    launch = launch.with_inherited_machine_cap(meta.machine_access);
     launch.no_mcp = meta.no_mcp;
     launch.read_only = read_only;
     launch.keep_open = keep_open;
     launch.home_lock = meta.home_lock;
     launch.without_hooks = meta.without_hooks;
     launch.teammate = meta.teammate.clone();
-    launch.machine = match (launch.machine, meta.machine_access) {
-        (Some(a), Some(b)) => Some(a.min(b)),
-        (a, b) => a.or(b),
-    };
     launch.origin = meta.token_origin.clone();
     launch.permission = permission;
     launch.ran_mode = ran_mode;

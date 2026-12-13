@@ -52,8 +52,7 @@ impl Sessions {
         let read_only = prior_runs.iter().any(|id| self.launched_read_only(id))
             || (!prior_runs.is_empty()
                 && crate::ledger::Ledger::open(&self.home).seats_read_only(&prior_runs));
-        let inherited_folders = prior.map(|e| e.meta.folders.clone()).unwrap_or_default();
-        let machine = prior_machine_access(&self.entries, &prior_runs);
+        let inherited_machine_cap = prior_machine_access(&self.entries, &prior_runs);
         Launch {
             home: self.home.clone(),
             settings: self.settings.clone(),
@@ -74,7 +73,7 @@ impl Sessions {
             readonly_sandbox: None,
             daily_sandbox: None,
             grant_source_ids: prior_runs,
-            inherited_folders,
+            inherited_folders: prior.map(|e| e.meta.folders.clone()).unwrap_or_default(),
             codex_seat_key: prior.map(|e| e.meta.artifacts.clone().unwrap_or(e.meta.id.clone())),
             conversation_running,
             seat_home_made: None,
@@ -92,7 +91,8 @@ impl Sessions {
             account_tab: false,
             owner: false,
             owner_terminal: false,
-            machine,
+            machine: None,
+            inherited_machine_cap,
             home_lock,
             home_mode: None,
             no_mcp,
@@ -340,7 +340,9 @@ impl Sessions {
         };
         let next = match (
             entry.meta.machine_access,
-            launch.capped().or(launch.machine),
+            launch
+                .capped()
+                .or_else(|| launch.effective_machine_access()),
         ) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
@@ -788,8 +790,17 @@ impl Sessions {
     }
     fn apply_launch_flags(&mut self, session: &mut Session, launch: &Launch) {
         session.read_only |= self.record_launch_flags(&session.id, launch);
-        if launch.machine.is_some() {
-            session.machine_access = launch.machine;
+        if let Some(access) = self
+            .entries
+            .get(&session.id)
+            .and_then(|e| e.meta.machine_access)
+            .or_else(|| {
+                launch
+                    .capped()
+                    .or_else(|| launch.effective_machine_access())
+            })
+        {
+            session.machine_access = Some(access);
         }
     }
     pub(super) fn record_launch_flags(&mut self, id: &str, launch: &Launch) -> bool {

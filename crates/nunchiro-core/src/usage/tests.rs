@@ -863,3 +863,537 @@ fn detail_series_and_folder_splits_track_unpriced_tokens() {
     assert_eq!(bp.claude.unpriced, 6000);
     let _ = fs::remove_dir_all(&h);
 }
+
+#[test]
+fn agy_limits_parses_official_json_groups_and_disabled_buckets() {
+    let raw = br#"{
+      "status": "SUCCESS",
+      "command": {
+        "name": "usage",
+        "data": {
+          "groups": [
+            {
+              "name": "Gemini Models",
+              "buckets": [
+                {"id": "gemini-weekly", "window": "weekly", "remaining_fraction": 0.90, "reset_time": "2026-12-19T21:46:57Z"},
+                {"id": "gemini-5h", "window": "5h", "remaining_fraction": 0.91, "reset_time": "2026-12-13T11:12:37Z"}
+              ]
+            },
+            {
+              "name": "Claude and GPT models",
+              "buckets": [
+                {"id": "3p-weekly", "window": "weekly", "remaining_fraction": 0, "reset_time": "2026-12-19T14:24:54Z"},
+                {"id": "3p-5h", "window": "5h", "disabled": true, "remaining_fraction": 1}
+              ]
+            }
+          ]
+        }
+      }
+    }"#;
+    let parsed = agy_limits::parse_output(raw, NOW).expect("parses official agy JSON");
+    assert_eq!(parsed.updated_at, NOW);
+    assert_eq!(parsed.groups.len(), 2);
+    assert_eq!(parsed.groups[0].name, "Gemini Models");
+    assert_eq!(parsed.groups[0].buckets.len(), 2);
+    assert_eq!(parsed.groups[0].buckets[0].id, "gemini-weekly");
+    assert_eq!(parsed.groups[0].buckets[0].window, "weekly");
+    assert_eq!(parsed.groups[0].buckets[0].left_pct, 90);
+    assert_eq!(
+        parsed.groups[0].buckets[0].resets_at,
+        epoch("2026-12-19T21:46:57Z")
+    );
+    assert!(!parsed.groups[0].buckets[0].disabled);
+    assert_eq!(parsed.groups[0].buckets[1].id, "gemini-5h");
+    assert_eq!(parsed.groups[0].buckets[1].window, "5h");
+    assert_eq!(parsed.groups[0].buckets[1].left_pct, 91);
+    assert_eq!(parsed.groups[1].name, "Claude and GPT models");
+    assert_eq!(parsed.groups[1].buckets[0].id, "3p-weekly");
+    assert_eq!(parsed.groups[1].buckets[0].left_pct, 0);
+    assert!(!parsed.groups[1].buckets[0].disabled);
+    assert_eq!(parsed.groups[1].buckets[1].id, "3p-5h");
+    assert_eq!(parsed.groups[1].buckets[1].window, "5h");
+    assert_eq!(parsed.groups[1].buckets[1].left_pct, 100);
+    assert_eq!(parsed.groups[1].buckets[1].resets_at, None);
+    assert!(parsed.groups[1].buckets[1].disabled);
+}
+
+#[test]
+fn agy_limits_graceful_fallback_when_cli_missing_or_fails() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = home("agy-fallback");
+    // 1. Missing binary -> None cleanly.
+    assert_eq!(agy_limits::read_with_bin(None, &h, NOW, false), None);
+
+    // 2. Failing binary (non-zero exit) -> None cleanly.
+    let bad = h.join("fake-agy-fail");
+    fs::write(&bad, "#!/bin/sh\necho 'secret_token=abc' >&2\nexit 1\n").unwrap();
+    fs::set_permissions(&bad, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(agy_limits::read_with_bin(Some(&bad), &h, NOW, true), None);
+
+    // 3. Valid binary -> parses, caches to 0600 disk file, and honors TTL vs refresh!
+    let counter = h.join("calls.txt");
+    let good = h.join("fake-agy-ok");
+    fs::write(
+        &good,
+        format!(
+            "#!/bin/sh\n\
+             [ \"$1\" = \"--print\" ] && [ \"$2\" = \"/usage\" ] && [ \"$3\" = \"--output-format\" ] && [ \"$4\" = \"json\" ] || exit 2\n\
+             echo x >> \"{}\"\n\
+             cat <<'EOF'\n\
+             {{\"status\":\"SUCCESS\",\"command\":{{\"name\":\"usage\",\"data\":{{\"groups\":[{{\"name\":\"Gemini Models\",\"buckets\":[{{\"id\":\"gemini-5h\",\"window\":\"5h\",\"remaining_fraction\":0.85,\"reset_time\":\"2026-12-13T11:12:37Z\"}}]}}]}}}}}}\n\
+             EOF\n",
+            counter.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&good, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let first = agy_limits::read_with_bin(Some(&good), &h, NOW + 10, true).expect("reads fake agy");
+    assert_eq!(first.groups[0].buckets[0].left_pct, 85);
+    let cache_meta = fs::symlink_metadata(h.join("antigravity-limits.json")).unwrap();
+    assert_eq!(cache_meta.permissions().mode() & 0o777, 0o600);
+    assert_eq!(fs::read_to_string(&counter).unwrap().lines().count(), 1);
+
+    // Within 120s TTL without refresh: served from cache without re-running binary.
+    let cached = agy_limits::read_with_bin(Some(&good), &h, NOW + 40, false).expect("cached");
+    assert_eq!(cached.groups[0].buckets[0].left_pct, 85);
+    assert_eq!(fs::read_to_string(&counter).unwrap().lines().count(), 1);
+
+    // Explicit refresh after 5s cooldown bypasses TTL and re-runs binary.
+    let refreshed = agy_limits::read_with_bin(Some(&good), &h, NOW + 45, true).expect("refreshed");
+    assert_eq!(refreshed.updated_at, NOW + 45);
+    assert_eq!(fs::read_to_string(&counter).unwrap().lines().count(), 2);
+
+    let _ = fs::remove_dir_all(&h);
+}
+
+#[test]
+fn m1_reply_limits_only_skips_agy_probe() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = home("m1-limits-skip");
+    let counter = h.join("calls.txt");
+    let fake = h.join("fake-agy");
+    fs::write(
+        &fake,
+        format!(
+            "#!/bin/sh\necho x >> \"{}\"\ncat <<'EOF'\n{{\"status\":\"SUCCESS\",\"command\":{{\"name\":\"usage\",\"data\":{{\"groups\":[{{\"name\":\"Gemini Models\",\"buckets\":[{{\"id\":\"gemini-5h\",\"window\":\"5h\",\"remaining_fraction\":0.8,\"reset_time\":\"2026-12-13T11:12:37Z\"}}]}}]}}}}}}\nEOF\n",
+            counter.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&fake, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let res = reply_with_agy(&h, true, false, Some(&fake)).expect("reply ok");
+    match res {
+        Reply::AccountUsage { agy_limits, .. } => {
+            assert_eq!(agy_limits, None, "limits:true must return agy_limits: None");
+        }
+        other => panic!("unexpected reply: {other:?}"),
+    }
+    assert!(
+        !counter.exists(),
+        "limits:true must NEVER invoke the agy probe"
+    );
+
+    let full = reply_with_agy(&h, false, false, Some(&fake)).expect("reply ok");
+    match full {
+        Reply::AccountUsage { agy_limits, .. } => {
+            assert!(agy_limits.is_some(), "limits:false should read agy_limits");
+        }
+        other => panic!("unexpected reply: {other:?}"),
+    }
+    assert_eq!(fs::read_to_string(&counter).unwrap().lines().count(), 1);
+    let _ = fs::remove_dir_all(&h);
+}
+
+#[test]
+fn m2_acp_ledger_non_antigravity_providers_never_pollute_splits_or_drift_total() {
+    let h = home("m2-provider-isolation");
+    let codex_dir = h.join("codex");
+    fs::create_dir_all(codex_dir.join("sessions/2026")).unwrap();
+    fs::write(
+        codex_dir.join("sessions/2026/r.jsonl"),
+        concat!(
+            r#"{"timestamp":"2026-10-28T11:20:00Z","type":"session_meta","payload":{"id":"cx1","cwd":"/proj/app"}}"#,
+            "\n",
+            r#"{"timestamp":"2026-10-28T11:20:00Z","type":"turn_context","payload":{"model":"gpt-5"}}"#,
+            "\n",
+            r#"{"timestamp":"2026-10-28T11:25:00Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":1000},"last_token_usage":{"input_tokens":800,"cached_input_tokens":0,"output_tokens":200}}}}"#,
+            "\n"
+        ),
+    )
+    .unwrap();
+    // Seed ACP ledger with an Antigravity row + non-Antigravity rows named "codex", "acp:codex", and "goose".
+    let usage_dir = h.join("usage");
+    fs::create_dir_all(&usage_dir).unwrap();
+    fs::write(
+        usage_dir.join("acp.jsonl"),
+        format!(
+            concat!(
+                r#"{{"ts":{ts},"provider":"antigravity","model":"gemini-2.5-pro","project":"/proj/app","session":"s-agy","input":1500,"output":500,"cache_read":0,"cache_write":0,"thinking":0}}"#, "\n",
+                r#"{{"ts":{ts},"provider":"codex","model":"gpt-5","project":"/proj/app","session":"s-cx","input":4000,"output":1000,"cache_read":0,"cache_write":0,"thinking":0}}"#, "\n",
+                r#"{{"ts":{ts},"provider":"acp:codex","model":"gpt-5","project":"/proj/app","session":"s-acx","input":2000,"output":500,"cache_read":0,"cache_write":0,"thinking":0}}"#, "\n",
+                r#"{{"ts":{ts},"provider":"goose","model":"goose-1","project":"/proj/app","session":"s-g","input":2500,"output":500,"cache_read":0,"cache_write":0,"thinking":0}}"#, "\n"
+            ),
+            ts = NOW - 600
+        ),
+    )
+    .unwrap();
+    let own = |a: Agent| (a == Agent::Codex).then(|| codex_dir.clone());
+    let d = detail(
+        &h,
+        &own,
+        NOW,
+        &seoul,
+        7,
+        &Filter::default(),
+        &mut Budget::request(),
+    )
+    .unwrap();
+    let sum_claude: u64 = d.series.iter().map(|b| b.claude.tokens).sum();
+    let sum_codex: u64 = d.series.iter().map(|b| b.codex.tokens).sum();
+    let sum_agy: u64 = d.series.iter().map(|b| b.antigravity.tokens).sum();
+    assert_eq!(sum_claude, 0);
+    assert_eq!(
+        sum_codex, 1000,
+        "ACP row named codex must not pollute Codex"
+    );
+    assert_eq!(sum_agy, 2000, "Antigravity row must be counted");
+    assert_eq!(
+        d.total.tokens,
+        sum_claude + sum_codex + sum_agy,
+        "total.tokens must equal sum of provider splits"
+    );
+    let _ = fs::remove_dir_all(&h);
+}
+
+#[test]
+fn m3_cumulative_tracker_hydrates_watermark_across_fresh_spawn() {
+    let h = home("m3-cum-resume");
+    let proj = h.join("proj");
+    let mut t1 = CumulativeTracker::default();
+    let tm = || TurnMeta {
+        provider: "antigravity",
+        fallback_model: Some("gemini-2.5-pro"),
+        project: Some(proj.as_path()),
+        session: Some("sess-resume-1"),
+    };
+    record_turn(
+        &h,
+        tm(),
+        &mut t1,
+        Some(PromptUsage {
+            model: Some("gemini-2.5-pro".into()),
+            input: 1000,
+            output: 500,
+            cache_read: 0,
+            cache_write: 0,
+            thinking: 0,
+            cumulative: true,
+        }),
+        NOW - 300,
+    );
+    record_turn(
+        &h,
+        tm(),
+        &mut t1,
+        Some(PromptUsage {
+            model: Some("gemini-2.5-pro".into()),
+            input: 3000,
+            output: 1500,
+            cache_read: 1000,
+            cache_write: 0,
+            thinking: 0,
+            cumulative: true,
+        }),
+        NOW - 200,
+    );
+
+    // Simulate core restart / seat reopen: fresh CumulativeTracker for the same session!
+    let mut t2 = CumulativeTracker::default();
+    // Duplicate of previous cumulative total on reconnect -> 0 delta.
+    record_turn(
+        &h,
+        tm(),
+        &mut t2,
+        Some(PromptUsage {
+            model: Some("gemini-2.5-pro".into()),
+            input: 3000,
+            output: 1500,
+            cache_read: 1000,
+            cache_write: 0,
+            thinking: 0,
+            cumulative: true,
+        }),
+        NOW - 150,
+    );
+    // New turn adds +500 input, +300 output on top of 3000/1500/1000.
+    record_turn(
+        &h,
+        tm(),
+        &mut t2,
+        Some(PromptUsage {
+            model: Some("gemini-2.5-pro".into()),
+            input: 3500,
+            output: 1800,
+            cache_read: 1000,
+            cache_write: 0,
+            thinking: 0,
+            cumulative: true,
+        }),
+        NOW - 100,
+    );
+
+    let d = detail(
+        &h,
+        &|_| None,
+        NOW,
+        &seoul,
+        7,
+        &Filter::default(),
+        &mut Budget::request(),
+    )
+    .unwrap();
+    assert_eq!(
+        d.total.tokens, 6300,
+        "resumed session must not double-count previous cumulative total"
+    );
+    let _ = fs::remove_dir_all(&h);
+}
+
+#[test]
+fn s1_acp_ledger_bounds_huge_tokens_and_never_panics_on_u64_max() {
+    let h = home("s1-overflow");
+    // 1. JSON payload with u64::MAX must be rejected cleanly by extract_prompt_usage.
+    let huge_json = serde_json::json!({
+        "usage": {
+            "inputTokens": u64::MAX,
+            "outputTokens": 100
+        }
+    });
+    assert_eq!(
+        extract_prompt_usage(&huge_json),
+        None,
+        "huge token counts (> 1e12) must be rejected"
+    );
+    // 2. Direct append_turn with u64::MAX must not panic or write a corrupt row.
+    let mut tracker = CumulativeTracker::default();
+    record_turn(
+        &h,
+        TurnMeta {
+            provider: "antigravity",
+            fallback_model: Some("gemini-2.5-pro"),
+            project: None,
+            session: Some("s-huge"),
+        },
+        &mut tracker,
+        Some(PromptUsage {
+            model: Some("gemini-2.5-pro".into()),
+            input: u64::MAX,
+            output: 100,
+            cache_read: 0,
+            cache_write: 0,
+            thinking: 0,
+            cumulative: false,
+        }),
+        NOW - 60,
+    );
+    // 3. Raw hostile JSONL line with u64::MAX must not panic on scan_ledger / detail.
+    let usage_dir = h.join("usage");
+    fs::create_dir_all(&usage_dir).unwrap();
+    fs::write(
+        usage_dir.join("acp.jsonl"),
+        format!(
+            "{{\"ts\":{},\"provider\":\"antigravity\",\"model\":\"gemini-2.5-pro\",\"input\":{},\"output\":100}}\n",
+            NOW - 60,
+            u64::MAX
+        ),
+    )
+    .unwrap();
+    let d = detail(
+        &h,
+        &|_| None,
+        NOW,
+        &seoul,
+        7,
+        &Filter::default(),
+        &mut Budget::request(),
+    )
+    .unwrap();
+    assert_eq!(
+        d.total.tokens, 0,
+        "out-of-bounds ledger row must be skipped"
+    );
+    let _ = fs::remove_dir_all(&h);
+}
+
+#[test]
+fn s4_detail_model_groups_separate_antigravity_claude_and_gpt_models() {
+    let h = home("s4-model-provider");
+    let claude_dir = h.join("claude");
+    fs::create_dir_all(claude_dir.join("projects/p")).unwrap();
+    fs::write(
+        claude_dir.join("projects/p/a.jsonl"),
+        concat!(
+            r#"{"type":"assistant","timestamp":"2026-10-28T11:30:00Z","cwd":"/proj/app","sessionId":"cs1","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":800,"output_tokens":200}}}"#,
+            "\n",
+        ),
+    )
+    .unwrap();
+    let usage_dir = h.join("usage");
+    fs::create_dir_all(&usage_dir).unwrap();
+    fs::write(
+        usage_dir.join("acp.jsonl"),
+        format!(
+            concat!(
+                r#"{{"ts":{ts},"provider":"antigravity","model":"claude-opus-5-5","project":"/proj/app","session":"as1","input":1500,"output":500}}"#, "\n",
+                r#"{{"ts":{ts},"provider":"antigravity","model":"gpt-5","project":"/proj/app","session":"as2","input":300,"output":200}}"#, "\n"
+            ),
+            ts = NOW - 600
+        ),
+    )
+    .unwrap();
+    let own = |a: Agent| (a == Agent::Claude).then(|| claude_dir.clone());
+    let d = detail(
+        &h,
+        &own,
+        NOW,
+        &seoul,
+        7,
+        &Filter::default(),
+        &mut Budget::request(),
+    )
+    .unwrap();
+    assert_eq!(
+        d.models.len(),
+        3,
+        "Antigravity claude-opus-5-5 must not merge with Claude Code claude-opus-5-5: {:?}",
+        d.models
+    );
+    let agy_claude = d
+        .models
+        .iter()
+        .find(|m| m.key == "claude-opus-5-5" && m.provider.as_deref() == Some("antigravity"))
+        .expect("antigravity claude-opus-5-5 group");
+    assert_eq!(agy_claude.sum.tokens, 2000);
+    let cc_claude = d
+        .models
+        .iter()
+        .find(|m| m.key == "claude-opus-5-5" && m.provider.as_deref() == Some("claude"))
+        .expect("claude-code claude-opus-5-5 group");
+    assert_eq!(cc_claude.sum.tokens, 1000);
+    let agy_gpt = d
+        .models
+        .iter()
+        .find(|m| m.key == "gpt-5" && m.provider.as_deref() == Some("antigravity"))
+        .expect("antigravity gpt-5 group");
+    assert_eq!(agy_gpt.sum.tokens, 500);
+    let _ = fs::remove_dir_all(&h);
+}
+
+#[test]
+fn s3_agy_limits_single_flight_and_refresh_cooldown() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = home("s3-single-flight");
+    let counter = h.join("calls.txt");
+    let slow = h.join("fake-agy-slow");
+    fs::write(
+        &slow,
+        format!(
+            "#!/bin/sh\nsleep 0.25\necho x >> \"{}\"\ncat <<'EOF'\n{{\"status\":\"SUCCESS\",\"command\":{{\"name\":\"usage\",\"data\":{{\"groups\":[{{\"name\":\"Gemini Models\",\"buckets\":[{{\"id\":\"gemini-5h\",\"window\":\"5h\",\"remaining_fraction\":0.75,\"reset_time\":\"2026-12-13T11:12:37Z\"}}]}}]}}}}}}\nEOF\n",
+            counter.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&slow, fs::Permissions::from_mode(0o700)).unwrap();
+
+    // 4 concurrent callers on cold cache must share ONE `agy` process.
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(4));
+    let mut handles = Vec::new();
+    for _ in 0..4 {
+        let b = barrier.clone();
+        let bin = slow.clone();
+        let home_dir = h.clone();
+        handles.push(std::thread::spawn(move || {
+            b.wait();
+            agy_limits::read_with_bin(Some(&bin), &home_dir, NOW, false)
+        }));
+    }
+    for handle in handles {
+        let res = handle.join().unwrap().expect("shared probe result");
+        assert_eq!(res.groups[0].buckets[0].left_pct, 75);
+    }
+    assert_eq!(
+        fs::read_to_string(&counter).unwrap().lines().count(),
+        1,
+        "concurrent callers on cold cache must spawn only ONE agy process"
+    );
+
+    // First explicit refresh runs immediately (not blocked by initial cold load).
+    let r1 = agy_limits::read_with_bin(Some(&slow), &h, NOW + 1, true).expect("first refresh");
+    assert_eq!(r1.updated_at, NOW + 1);
+    assert_eq!(fs::read_to_string(&counter).unwrap().lines().count(), 2);
+
+    // Rapid second refresh within 5s cooldown returns cached without spawning agy.
+    let r2 = agy_limits::read_with_bin(Some(&slow), &h, NOW + 3, true).expect("cooldown hit");
+    assert_eq!(r2.updated_at, NOW + 1);
+    assert_eq!(fs::read_to_string(&counter).unwrap().lines().count(), 2);
+
+    // After 5s cooldown elapses, refresh runs again.
+    let r3 = agy_limits::read_with_bin(Some(&slow), &h, NOW + 6, true).expect("post-cooldown");
+    assert_eq!(r3.updated_at, NOW + 6);
+    assert_eq!(fs::read_to_string(&counter).unwrap().lines().count(), 3);
+
+    let _ = fs::remove_dir_all(&h);
+}
+
+#[test]
+fn n1_acp_ledger_refuses_hardlink() {
+    let h = home("n1-hardlink");
+    let usage_dir = h.join("usage");
+    fs::create_dir_all(&usage_dir).unwrap();
+    let ledger = usage_dir.join("acp.jsonl");
+    let decoy = h.join("decoy.jsonl");
+    fs::write(&ledger, "").unwrap();
+    fs::hard_link(&ledger, &decoy).unwrap();
+
+    let mut tracker = CumulativeTracker::default();
+    record_turn(
+        &h,
+        TurnMeta {
+            provider: "antigravity",
+            fallback_model: Some("gemini-2.5-pro"),
+            project: None,
+            session: Some("s-hl"),
+        },
+        &mut tracker,
+        Some(PromptUsage {
+            model: Some("gemini-2.5-pro".into()),
+            input: 100,
+            output: 50,
+            cache_read: 0,
+            cache_write: 0,
+            thinking: 0,
+            cumulative: false,
+        }),
+        NOW,
+    );
+    assert!(
+        fs::read_to_string(&ledger).unwrap().is_empty(),
+        "hardlinked acp.jsonl (nlink > 1) must be refused"
+    );
+    let _ = fs::remove_dir_all(&h);
+}
+
+#[test]
+fn n5_epoch_parses_rfc3339_offsets() {
+    let base = epoch("2026-10-24T01:00:05Z").expect("UTC Z");
+    assert_eq!(epoch("2026-10-24T01:00:05.123Z"), Some(base));
+    assert_eq!(epoch("2026-10-24T10:00:05+09:00"), Some(base));
+    assert_eq!(epoch("2026-10-24T10:00:05.500+09:00"), Some(base));
+    assert_eq!(epoch("2026-10-23T20:00:05-05:00"), Some(base));
+    assert_eq!(epoch("2026-10-24T01:00:05+00:00"), Some(base));
+    assert_eq!(epoch("2026-10-24T01:00:05+25:00"), None);
+    assert_eq!(epoch("2026-10-24T01:00:05"), None);
+    assert_eq!(epoch("2026-10-24T01:00:05.Z"), None);
+}

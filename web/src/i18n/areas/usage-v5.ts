@@ -75,9 +75,32 @@ declare module '../index' {
     'usage.v5.openClaudeUsage': true;
     'usage.v5.codexResetPrefs': true;
     'usage.v5.agyTitle': true;
+    'usage.v5.agyCliChip': true;
+    'usage.v5.agyCliHint': true;
+    'usage.v5.agyBucketDisabled': true;
+    'usage.v5.meterNoReset': true;
     'usage.v5.agyUnavailable': true;
     'usage.v5.agyHonest': true;
     'usage.v5.agySpotlight': true;
+    'usage.v5.fleet.machineAria': true;
+    'usage.v5.fleet.summaryMachine': true;
+    'usage.v5.fleet.allMachines': true;
+    'usage.v5.fleet.thisMac': true;
+    'usage.v5.fleet.optionCached': true;
+    'usage.v5.fleet.optionOffline': true;
+    'usage.v5.fleet.ageNow': true;
+    'usage.v5.fleet.ageMin': true;
+    'usage.v5.fleet.ageHour': true;
+    'usage.v5.fleet.ageDay': true;
+    'usage.v5.fleet.cachedBadge': true;
+    'usage.v5.fleet.cachedMachine': true;
+    'usage.v5.fleet.offlineNoCache': true;
+    'usage.v5.fleet.offlineMachineNoCache': true;
+    'usage.v5.fleet.loadingPeer': true;
+    'usage.v5.fleet.loadingMachine': true;
+    'usage.v5.fleet.errorPeer': true;
+    'usage.v5.fleet.errorMachine': true;
+    'usage.v5.fleet.limitFrom': true;
   }
 }
 
@@ -156,9 +179,32 @@ export const en = {
   'usage.v5.openClaudeUsage': 'Open Claude usage ↗',
   'usage.v5.codexResetPrefs': 'Codex reset preferences',
   'usage.v5.agyTitle': 'Antigravity · Local',
+  'usage.v5.agyCliChip': 'Live Antigravity limits',
+  'usage.v5.agyCliHint': 'Read from your local agy CLI sign-in.',
+  'usage.v5.agyBucketDisabled': 'Disabled',
+  'usage.v5.meterNoReset': '{used}% used · {left}% left',
   'usage.v5.agyUnavailable': 'Quota % unavailable locally',
-  'usage.v5.agyHonest': 'Antigravity does not report 5-hour or weekly limits locally. Per-session live Context % shows in chat and Inspector.',
+  'usage.v5.agyHonest': 'Antigravity 5-hour and weekly limits appear when the agy CLI is installed and signed in on this Mac. Per-session live Context % shows in chat and Inspector.',
   'usage.v5.agySpotlight': 'Spotlight Antigravity →',
+  'usage.v5.fleet.machineAria': 'Machine scope',
+  'usage.v5.fleet.summaryMachine': 'Machine',
+  'usage.v5.fleet.allMachines': 'All machines',
+  'usage.v5.fleet.thisMac': 'This Mac',
+  'usage.v5.fleet.optionCached': '{machine} · cached',
+  'usage.v5.fleet.optionOffline': '{machine} · offline',
+  'usage.v5.fleet.ageNow': 'just now',
+  'usage.v5.fleet.ageMin': '{n}m ago',
+  'usage.v5.fleet.ageHour': '{n}h ago',
+  'usage.v5.fleet.ageDay': '{n}d ago',
+  'usage.v5.fleet.cachedBadge': 'cached · {age}',
+  'usage.v5.fleet.cachedMachine': '{machine} · cached {age}',
+  'usage.v5.fleet.offlineNoCache': 'Offline · no cached data',
+  'usage.v5.fleet.offlineMachineNoCache': '{machine} · offline · no cached data',
+  'usage.v5.fleet.loadingPeer': 'Loading…',
+  'usage.v5.fleet.loadingMachine': '{machine} · loading…',
+  'usage.v5.fleet.errorPeer': 'Unavailable · request failed',
+  'usage.v5.fleet.errorMachine': '{machine} · unavailable',
+  'usage.v5.fleet.limitFrom': 'from {machine}',
 };
 
 export const ko = {
@@ -236,9 +282,32 @@ export const ko = {
   'usage.v5.openClaudeUsage': 'Claude 사용량 열기 ↗',
   'usage.v5.codexResetPrefs': 'Codex 리셋권 설정',
   'usage.v5.agyTitle': 'Antigravity · 로컬',
+  'usage.v5.agyCliChip': '실시간 Antigravity 한도',
+  'usage.v5.agyCliHint': '로컬 agy CLI 로그인 상태에서 읽어 옵니다.',
+  'usage.v5.agyBucketDisabled': '비활성화됨',
+  'usage.v5.meterNoReset': '{used}% 사용 · {left}% 남음',
   'usage.v5.agyUnavailable': '로컬 한도 % 미제공',
-  'usage.v5.agyHonest': 'Antigravity는 로컬에서 5시간 또는 주간 한도를 보고하지 않습니다. 세션별 실시간 컨텍스트 %는 채팅과 인스펙터에 표시됩니다.',
+  'usage.v5.agyHonest': '이 Mac에 agy CLI가 설치되어 로그인되어 있으면 Antigravity 5시간·주간 한도가 표시됩니다. 세션별 실시간 컨텍스트 %는 채팅과 인스펙터에 표시됩니다.',
   'usage.v5.agySpotlight': 'Antigravity 강조 →',
+  'usage.v5.fleet.machineAria': '머신 범위',
+  'usage.v5.fleet.summaryMachine': '머신',
+  'usage.v5.fleet.allMachines': '모든 머신',
+  'usage.v5.fleet.thisMac': '이 Mac',
+  'usage.v5.fleet.optionCached': '{machine} · 캐시됨',
+  'usage.v5.fleet.optionOffline': '{machine} · 오프라인',
+  'usage.v5.fleet.ageNow': '방금 전',
+  'usage.v5.fleet.ageMin': '{n}분 전',
+  'usage.v5.fleet.ageHour': '{n}시간 전',
+  'usage.v5.fleet.ageDay': '{n}일 전',
+  'usage.v5.fleet.cachedBadge': '캐시됨 · {age}',
+  'usage.v5.fleet.cachedMachine': '{machine} · 캐시됨 {age}',
+  'usage.v5.fleet.offlineNoCache': '오프라인 · 캐시된 데이터 없음',
+  'usage.v5.fleet.offlineMachineNoCache': '{machine} · 오프라인 · 캐시된 데이터 없음',
+  'usage.v5.fleet.loadingPeer': '불러오는 중…',
+  'usage.v5.fleet.loadingMachine': '{machine} · 불러오는 중…',
+  'usage.v5.fleet.errorPeer': '사용할 수 없음 · 요청 실패',
+  'usage.v5.fleet.errorMachine': '{machine} · 사용할 수 없음',
+  'usage.v5.fleet.limitFrom': '{machine} 기준',
 };
 
 export const ja = {
@@ -316,9 +385,32 @@ export const ja = {
   'usage.v5.openClaudeUsage': 'Claude の使用量を開く ↗',
   'usage.v5.codexResetPrefs': 'Codex リセット券の設定',
   'usage.v5.agyTitle': 'Antigravity · ローカル',
+  'usage.v5.agyCliChip': 'ライブ Antigravity 上限',
+  'usage.v5.agyCliHint': 'ローカルの agy CLI サインイン状態から取得します。',
+  'usage.v5.agyBucketDisabled': '無効',
+  'usage.v5.meterNoReset': '{used}% 使用 · 残り {left}%',
   'usage.v5.agyUnavailable': 'ローカル上限 % 未提供',
-  'usage.v5.agyHonest': 'Antigravity はローカルで 5 時間枠・週間枠の上限を通知しません。セッションごとのコンテキスト % はチャットとインスペクターに表示されます。',
+  'usage.v5.agyHonest': 'この Mac に agy CLI がインストールされサインイン済みの場合、Antigravity の 5 時間枠・週間枠の上限が表示されます。セッションごとのコンテキスト % はチャットとインスペクターに表示されます。',
   'usage.v5.agySpotlight': 'Antigravity を強調 →',
+  'usage.v5.fleet.machineAria': 'マシン範囲',
+  'usage.v5.fleet.summaryMachine': 'マシン',
+  'usage.v5.fleet.allMachines': 'すべてのマシン',
+  'usage.v5.fleet.thisMac': 'この Mac',
+  'usage.v5.fleet.optionCached': '{machine} · キャッシュ',
+  'usage.v5.fleet.optionOffline': '{machine} · オフライン',
+  'usage.v5.fleet.ageNow': 'たった今',
+  'usage.v5.fleet.ageMin': '{n}分前',
+  'usage.v5.fleet.ageHour': '{n}時間前',
+  'usage.v5.fleet.ageDay': '{n}日前',
+  'usage.v5.fleet.cachedBadge': 'キャッシュ · {age}',
+  'usage.v5.fleet.cachedMachine': '{machine} · キャッシュ {age}',
+  'usage.v5.fleet.offlineNoCache': 'オフライン · キャッシュなし',
+  'usage.v5.fleet.offlineMachineNoCache': '{machine} · オフライン · キャッシュなし',
+  'usage.v5.fleet.loadingPeer': '読み込み中…',
+  'usage.v5.fleet.loadingMachine': '{machine} · 読み込み中…',
+  'usage.v5.fleet.errorPeer': '利用不可 · 取得に失敗',
+  'usage.v5.fleet.errorMachine': '{machine} · 利用不可',
+  'usage.v5.fleet.limitFrom': '{machine} から取得',
 };
 
 const zhHans = {
@@ -396,9 +488,32 @@ const zhHans = {
   'usage.v5.openClaudeUsage': '打开 Claude 用量 ↗',
   'usage.v5.codexResetPrefs': 'Codex 重置券偏好设置',
   'usage.v5.agyTitle': 'Antigravity · 本地',
+  'usage.v5.agyCliChip': '实时 Antigravity 限额',
+  'usage.v5.agyCliHint': '从本机已登录的 agy CLI 读取。',
+  'usage.v5.agyBucketDisabled': '已停用',
+  'usage.v5.meterNoReset': '已用 {used}% · 剩余 {left}%',
   'usage.v5.agyUnavailable': '本地无配额 %',
-  'usage.v5.agyHonest': 'Antigravity 暂未在本地提供 5 小时或每周限额。各会话的实时上下文 % 显示在聊天与检查器中。',
+  'usage.v5.agyHonest': '在本机安装并登录 agy CLI 后，将显示 Antigravity 5 小时和每周限额。各会话的实时上下文 % 显示在聊天与检查器中。',
   'usage.v5.agySpotlight': '高亮 Antigravity →',
+  'usage.v5.fleet.machineAria': '机器范围',
+  'usage.v5.fleet.summaryMachine': '机器',
+  'usage.v5.fleet.allMachines': '全部机器',
+  'usage.v5.fleet.thisMac': '这台 Mac',
+  'usage.v5.fleet.optionCached': '{machine} · 已缓存',
+  'usage.v5.fleet.optionOffline': '{machine} · 离线',
+  'usage.v5.fleet.ageNow': '刚刚',
+  'usage.v5.fleet.ageMin': '{n}分钟前',
+  'usage.v5.fleet.ageHour': '{n}小时前',
+  'usage.v5.fleet.ageDay': '{n}天前',
+  'usage.v5.fleet.cachedBadge': '已缓存 · {age}',
+  'usage.v5.fleet.cachedMachine': '{machine} · 已缓存 {age}',
+  'usage.v5.fleet.offlineNoCache': '离线 · 无缓存数据',
+  'usage.v5.fleet.offlineMachineNoCache': '{machine} · 离线 · 无缓存数据',
+  'usage.v5.fleet.loadingPeer': '加载中…',
+  'usage.v5.fleet.loadingMachine': '{machine} · 加载中…',
+  'usage.v5.fleet.errorPeer': '不可用 · 请求失败',
+  'usage.v5.fleet.errorMachine': '{machine} · 不可用',
+  'usage.v5.fleet.limitFrom': '来自 {machine}',
 };
 
 const zhHant = {
@@ -476,9 +591,32 @@ const zhHant = {
   'usage.v5.openClaudeUsage': '開啟 Claude 用量 ↗',
   'usage.v5.codexResetPrefs': 'Codex 重置券偏好設定',
   'usage.v5.agyTitle': 'Antigravity · 本機',
+  'usage.v5.agyCliChip': '即時 Antigravity 限額',
+  'usage.v5.agyCliHint': '從本機已登入的 agy CLI 讀取。',
+  'usage.v5.agyBucketDisabled': '已停用',
+  'usage.v5.meterNoReset': '已用 {used}% · 剩餘 {left}%',
   'usage.v5.agyUnavailable': '本機無配額 %',
-  'usage.v5.agyHonest': 'Antigravity 暫未於本機提供 5 小時或每週限額。各工作階段的即時上下文 % 顯示於聊天與檢查器。',
+  'usage.v5.agyHonest': '在本機安裝並登入 agy CLI 後，將顯示 Antigravity 5 小時與每週限額。各工作階段的即時上下文 % 顯示於聊天與檢查器。',
   'usage.v5.agySpotlight': '醒目顯示 Antigravity →',
+  'usage.v5.fleet.machineAria': '機器範圍',
+  'usage.v5.fleet.summaryMachine': '機器',
+  'usage.v5.fleet.allMachines': '全部機器',
+  'usage.v5.fleet.thisMac': '這台 Mac',
+  'usage.v5.fleet.optionCached': '{machine} · 已快取',
+  'usage.v5.fleet.optionOffline': '{machine} · 離線',
+  'usage.v5.fleet.ageNow': '剛剛',
+  'usage.v5.fleet.ageMin': '{n}分鐘前',
+  'usage.v5.fleet.ageHour': '{n}小時前',
+  'usage.v5.fleet.ageDay': '{n}天前',
+  'usage.v5.fleet.cachedBadge': '已快取 · {age}',
+  'usage.v5.fleet.cachedMachine': '{machine} · 已快取 {age}',
+  'usage.v5.fleet.offlineNoCache': '離線 · 無快取資料',
+  'usage.v5.fleet.offlineMachineNoCache': '{machine} · 離線 · 無快取資料',
+  'usage.v5.fleet.loadingPeer': '載入中…',
+  'usage.v5.fleet.loadingMachine': '{machine} · 載入中…',
+  'usage.v5.fleet.errorPeer': '無法使用 · 請求失敗',
+  'usage.v5.fleet.errorMachine': '{machine} · 無法使用',
+  'usage.v5.fleet.limitFrom': '來自 {machine}',
 };
 
 export const es = {
@@ -556,9 +694,32 @@ export const es = {
   'usage.v5.openClaudeUsage': 'Abrir uso de Claude ↗',
   'usage.v5.codexResetPrefs': 'Preferencias de reinicio de Codex',
   'usage.v5.agyTitle': 'Antigravity · Local',
+  'usage.v5.agyCliChip': 'Límites de Antigravity en vivo',
+  'usage.v5.agyCliHint': 'Obtenido desde tu sesión local de agy CLI.',
+  'usage.v5.agyBucketDisabled': 'Desactivado',
+  'usage.v5.meterNoReset': '{used}% usado · {left}% restante',
   'usage.v5.agyUnavailable': 'Cuota % no disponible localmente',
-  'usage.v5.agyHonest': 'Antigravity no informa localmente límites de 5 horas ni semanales. El % de contexto en vivo por sesión aparece en el chat y el Inspector.',
+  'usage.v5.agyHonest': 'Los límites de 5 horas y semanales de Antigravity aparecen cuando agy CLI está instalado y con sesión iniciada en este Mac. El % de contexto en vivo por sesión aparece en el chat y el Inspector.',
   'usage.v5.agySpotlight': 'Resaltar Antigravity →',
+  'usage.v5.fleet.machineAria': 'Alcance de máquina',
+  'usage.v5.fleet.summaryMachine': 'Máquina',
+  'usage.v5.fleet.allMachines': 'Todas las máquinas',
+  'usage.v5.fleet.thisMac': 'Este Mac',
+  'usage.v5.fleet.optionCached': '{machine} · en caché',
+  'usage.v5.fleet.optionOffline': '{machine} · sin conexión',
+  'usage.v5.fleet.ageNow': 'ahora mismo',
+  'usage.v5.fleet.ageMin': 'hace {n}m',
+  'usage.v5.fleet.ageHour': 'hace {n}h',
+  'usage.v5.fleet.ageDay': 'hace {n}d',
+  'usage.v5.fleet.cachedBadge': 'en caché · {age}',
+  'usage.v5.fleet.cachedMachine': '{machine} · en caché {age}',
+  'usage.v5.fleet.offlineNoCache': 'Sin conexión · sin datos en caché',
+  'usage.v5.fleet.offlineMachineNoCache': '{machine} · sin conexión · sin datos en caché',
+  'usage.v5.fleet.loadingPeer': 'Cargando…',
+  'usage.v5.fleet.loadingMachine': '{machine} · cargando…',
+  'usage.v5.fleet.errorPeer': 'No disponible · error en la solicitud',
+  'usage.v5.fleet.errorMachine': '{machine} · no disponible',
+  'usage.v5.fleet.limitFrom': 'de {machine}',
 };
 
 export const fr = {
@@ -636,9 +797,32 @@ export const fr = {
   'usage.v5.openClaudeUsage': 'Ouvrir l’usage Claude ↗',
   'usage.v5.codexResetPrefs': 'Préférences de réinitialisation Codex',
   'usage.v5.agyTitle': 'Antigravity · Local',
+  'usage.v5.agyCliChip': 'Limites Antigravity en direct',
+  'usage.v5.agyCliHint': 'Lu depuis votre session locale agy CLI.',
+  'usage.v5.agyBucketDisabled': 'Désactivé',
+  'usage.v5.meterNoReset': '{used}% utilisé · {left}% restant',
   'usage.v5.agyUnavailable': 'Quota % indisponible localement',
-  'usage.v5.agyHonest': 'Antigravity ne signale pas localement de limites de 5 heures ou hebdomadaires. Le % de contexte en direct par session s’affiche dans le chat et l’Inspecteur.',
+  'usage.v5.agyHonest': 'Les limites de 5 heures et hebdomadaires d’Antigravity s’affichent lorsque agy CLI est installé et connecté sur ce Mac. Le % de contexte en direct par session s’affiche dans le chat et l’Inspecteur.',
   'usage.v5.agySpotlight': 'Mettre en avant Antigravity →',
+  'usage.v5.fleet.machineAria': 'Périmètre machine',
+  'usage.v5.fleet.summaryMachine': 'Machine',
+  'usage.v5.fleet.allMachines': 'Toutes les machines',
+  'usage.v5.fleet.thisMac': 'Ce Mac',
+  'usage.v5.fleet.optionCached': '{machine} · en cache',
+  'usage.v5.fleet.optionOffline': '{machine} · hors ligne',
+  'usage.v5.fleet.ageNow': 'à l’instant',
+  'usage.v5.fleet.ageMin': 'il y a {n} min',
+  'usage.v5.fleet.ageHour': 'il y a {n} h',
+  'usage.v5.fleet.ageDay': 'il y a {n} j',
+  'usage.v5.fleet.cachedBadge': 'en cache · {age}',
+  'usage.v5.fleet.cachedMachine': '{machine} · en cache {age}',
+  'usage.v5.fleet.offlineNoCache': 'Hors ligne · aucune donnée en cache',
+  'usage.v5.fleet.offlineMachineNoCache': '{machine} · hors ligne · aucune donnée en cache',
+  'usage.v5.fleet.loadingPeer': 'Chargement…',
+  'usage.v5.fleet.loadingMachine': '{machine} · chargement…',
+  'usage.v5.fleet.errorPeer': 'Indisponible · échec de la requête',
+  'usage.v5.fleet.errorMachine': '{machine} · indisponible',
+  'usage.v5.fleet.limitFrom': 'depuis {machine}',
 };
 
 export const pt = {
@@ -716,9 +900,32 @@ export const pt = {
   'usage.v5.openClaudeUsage': 'Abrir uso do Claude ↗',
   'usage.v5.codexResetPrefs': 'Preferências de redefinição do Codex',
   'usage.v5.agyTitle': 'Antigravity · Local',
+  'usage.v5.agyCliChip': 'Limites do Antigravity ao vivo',
+  'usage.v5.agyCliHint': 'Lido da sua sessão local do agy CLI.',
+  'usage.v5.agyBucketDisabled': 'Desativado',
+  'usage.v5.meterNoReset': '{used}% usado · {left}% restante',
   'usage.v5.agyUnavailable': 'Cota % indisponível localmente',
-  'usage.v5.agyHonest': 'O Antigravity não informa localmente limites de 5 horas ou semanais. O % de contexto ao vivo por sessão aparece no chat e no Inspetor.',
+  'usage.v5.agyHonest': 'Os limites de 5 horas e semanais do Antigravity aparecem quando o agy CLI está instalado e conectado neste Mac. O % de contexto ao vivo por sessão aparece no chat e no Inspetor.',
   'usage.v5.agySpotlight': 'Destacar Antigravity →',
+  'usage.v5.fleet.machineAria': 'Escopo de máquina',
+  'usage.v5.fleet.summaryMachine': 'Máquina',
+  'usage.v5.fleet.allMachines': 'Todas as máquinas',
+  'usage.v5.fleet.thisMac': 'Este Mac',
+  'usage.v5.fleet.optionCached': '{machine} · em cache',
+  'usage.v5.fleet.optionOffline': '{machine} · offline',
+  'usage.v5.fleet.ageNow': 'agora mesmo',
+  'usage.v5.fleet.ageMin': 'há {n}m',
+  'usage.v5.fleet.ageHour': 'há {n}h',
+  'usage.v5.fleet.ageDay': 'há {n}d',
+  'usage.v5.fleet.cachedBadge': 'em cache · {age}',
+  'usage.v5.fleet.cachedMachine': '{machine} · em cache {age}',
+  'usage.v5.fleet.offlineNoCache': 'Offline · sem dados em cache',
+  'usage.v5.fleet.offlineMachineNoCache': '{machine} · offline · sem dados em cache',
+  'usage.v5.fleet.loadingPeer': 'Carregando…',
+  'usage.v5.fleet.loadingMachine': '{machine} · carregando…',
+  'usage.v5.fleet.errorPeer': 'Indisponível · falha na solicitação',
+  'usage.v5.fleet.errorMachine': '{machine} · indisponível',
+  'usage.v5.fleet.limitFrom': 'de {machine}',
 };
 
 export { zhHans as 'zh-Hans', zhHant as 'zh-Hant' };

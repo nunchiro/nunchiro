@@ -396,7 +396,7 @@ mod tests {
             Request::AgentCommandStatus {
                 agent: AgentKind::Claude,
             },
-            Request::AccountUsage { limits: false },
+            serde_json::from_str(r#"{"op":"account_usage"}"#).unwrap(),
             Request::AccountAdd {
                 agent: crate::accounts::Agent::Claude,
                 label: "x".into(),

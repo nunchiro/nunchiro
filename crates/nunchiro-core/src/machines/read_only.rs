@@ -5,11 +5,22 @@ use crate::api::{RefusalCode, Request};
 use std::path::Path;
 
 /// Exhaustive read classification for `Read only` links, delegated to `access::access_row`.
-/// Only `Health`, `Links`, `List`, `Snapshot`, `FolderProbe`, and session reads (plus
-/// `Forwarded` wrapping one of them) are allowed. Every other `Request` variant is refused
-/// with `read_only_link`.
+/// Only `Health`, `Links`, `List`, `Snapshot`, `FolderProbe`, session reads, and owner usage reads
+/// (`AccountUsage`, `UsageDetail`), plus `Forwarded` wrapping one of them, are allowed. Every
+/// other `Request` variant is refused with `read_only_link`.
 pub fn is_read(request: &Request) -> bool {
     crate::access::access_row(request).peer_machine == crate::access::PeerAccess::ReadOnly
+}
+
+/// Read-only probes that must never implicitly persist an unknown alias in `settings.json`.
+pub fn skips_remember(request: &Request) -> bool {
+    matches!(
+        request,
+        Request::Health
+            | Request::FolderProbe { .. }
+            | Request::AccountUsage { .. }
+            | Request::UsageDetail { .. }
+    )
 }
 
 pub fn read_only_refusal(alias: &str) -> String {

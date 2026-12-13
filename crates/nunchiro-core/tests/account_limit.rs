@@ -136,8 +136,14 @@ impl Core {
     /// (agent, account id, mark) for every row of the usage reply.
     fn marks(&self) -> Vec<(Agent, String, Option<String>)> {
         call(&self.home, Request::Snapshot).unwrap();
-        match call(&self.home, Request::AccountUsage { limits: false }) {
-            Ok(Reply::AccountUsage { rows }) => rows
+        match call(
+            &self.home,
+            Request::AccountUsage {
+                limits: false,
+                refresh: false,
+            },
+        ) {
+            Ok(Reply::AccountUsage { rows, .. }) => rows
                 .into_iter()
                 .map(|r| (r.agent, r.id, r.limit_resets))
                 .collect(),

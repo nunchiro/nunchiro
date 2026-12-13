@@ -1800,3 +1800,208 @@ fn context_drop_on_compaction_adds_no_tokens() {
         "ACP usage_update cost must never sum into 90d ledger: {after}"
     );
 }
+
+#[test]
+fn acp_prompt_usage_appends_to_ledger_and_aggregates_in_usage_detail() {
+    const AGY_FAKE: &str = "[[agent]]\nname = \"antigravity\"\n{fake}, \"load\"]\n";
+    let core = Core::new("acpledg", AGY_FAKE);
+    core.approve("antigravity");
+    let start = core.start("antigravity", None);
+    let id = start["Ok"]["session"]["id"].as_str().unwrap().to_string();
+    wait_until("antigravity session ready", STALL, || {
+        let s = core.session(&id);
+        (s["model"].is_string().then_some(()), s.to_string())
+    });
+
+    // 1. Direct per-turn usage on session/prompt result.
+    core.prompt(&id, "prompt-usage:gemini-2.5-pro:10000:2000:4000:500");
+    wait_completion(&core, &id, 1);
+
+    // 2. Monotonic cumulative totals on session/prompt result: first establishes baseline & adds delta,
+    //    second adds only the delta, third drops (compaction/reset) and adds 0!
+    core.prompt(&id, "prompt-cum-usage:gemini-2.5-pro:1000:500:0:0");
+    wait_completion(&core, &id, 2);
+    core.prompt(&id, "prompt-cum-usage:gemini-2.5-pro:3000:1500:1000:0");
+    wait_completion(&core, &id, 3);
+    core.prompt(&id, "prompt-cum-usage:gemini-2.5-pro:500:100:0:0");
+    wait_completion(&core, &id, 4);
+
+    // Verify ledger file exists with 0600 permissions under <home>/usage/acp.jsonl.
+    let ledger = core.home.join("usage/acp.jsonl");
+    let meta = fs::symlink_metadata(&ledger).expect("usage/acp.jsonl written");
+    assert!(meta.file_type().is_file());
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+
+    // Expected totals:
+    // Turn 1: in=10000, out=2000, cache_read=4000, thinking=500 -> 16500 tokens
+    // Turn 2 (cum): in=1000, out=500 -> 1500 tokens
+    // Turn 3 (cum delta): in=2000, out=1000, cache_read=1000 -> 4000 tokens
+    // Turn 4 (cum drop): 0 tokens
+    // Total = 22000 tokens; parts = [13000, 4000, 0, 5000]
+    for days in [1u32, 7, 30, 90] {
+        let got = ws_ok(&core, json!({"op": "usage_detail", "days": days}));
+        let detail = &got["detail"];
+        assert_eq!(
+            detail["total"]["tokens"].as_u64(),
+            Some(22_000),
+            "days={days}: {got}"
+        );
+        assert!(
+            detail["total"]["cost_micro"].as_u64().unwrap_or(0) > 0,
+            "days={days}: {got}"
+        );
+        let agy_sum: u64 = detail["series"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b["antigravity"]["tokens"].as_u64().unwrap_or(0))
+            .sum();
+        assert_eq!(
+            agy_sum, 22_000,
+            "series antigravity split days={days}: {got}"
+        );
+        let agy_agent = detail["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["key"] == "antigravity")
+            .expect("antigravity in agents");
+        assert_eq!(agy_agent["tokens"].as_u64(), Some(22_000));
+        assert_eq!(agy_agent["sessions"].as_u64(), Some(1));
+        assert!(
+            detail["models"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m["key"] == "gemini-2.5-pro" && m["tokens"].as_u64() == Some(22_000)),
+            "gemini-2.5-pro in models: {got}"
+        );
+        let folder = detail["folders"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["by_provider"]["antigravity"]["tokens"].as_u64() == Some(22_000));
+        assert!(
+            folder.is_some(),
+            "antigravity in folders by_provider: {got}"
+        );
+    }
+
+    // Scope "Nunchiro only" using this session's agent_session_id matches the same 22000 tokens!
+    let agent_sid = core.session(&id)["agent_session_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let scoped = ws_ok(
+        &core,
+        json!({"op": "usage_detail", "days": 30, "sessions": [agent_sid]}),
+    );
+    assert_eq!(
+        scoped["detail"]["total"]["tokens"].as_u64(),
+        Some(22_000),
+        "{scoped}"
+    );
+    // Unrelated session filter excludes it.
+    let empty = ws_ok(
+        &core,
+        json!({"op": "usage_detail", "days": 30, "sessions": ["other-session"]}),
+    );
+    assert_eq!(
+        empty["detail"]["total"]["tokens"].as_u64(),
+        Some(0),
+        "{empty}"
+    );
+}
+
+#[test]
+fn acp_provider_classification_uses_antigravity_and_namespaces_others() {
+    use std::os::unix::fs::PermissionsExt;
+    let fake_script = format!(
+        "{}/tests/fixtures/acp/fake_agent.py",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let wrapper_dir = std::env::temp_dir().join(format!("ns-agy-alias-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&wrapper_dir);
+    fs::create_dir_all(&wrapper_dir).unwrap();
+    let agy_wrapper = wrapper_dir.join("agy");
+    fs::write(
+        &agy_wrapper,
+        format!("#!/bin/sh\nexec python3 \"{fake_script}\" \"$@\"\n"),
+    )
+    .unwrap();
+    fs::set_permissions(&agy_wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let toml = format!(
+        concat!(
+            "[[agent]]\nname = \"my-agy\"\ncommand = \"{agy}\"\nargs = [\"load\"]\n\n",
+            "[[agent]]\nname = \"codex\"\n{{fake}}, \"load\"]\n\n",
+            "[[agent]]\nname = \"goose\"\n{{fake}}, \"load\"]\n"
+        ),
+        agy = agy_wrapper.display()
+    );
+    let core = Core::new("acpprov", &toml);
+    for name in ["my-agy", "codex", "goose"] {
+        core.approve(name);
+    }
+
+    let run_one = |name: &str, prompt: &str| {
+        let start = core.start(name, None);
+        let id = start["Ok"]["session"]["id"].as_str().unwrap().to_string();
+        wait_until(&format!("{name} ready"), STALL, || {
+            let s = core.session(&id);
+            (s["model"].is_string().then_some(()), s.to_string())
+        });
+        core.prompt(&id, prompt);
+        wait_completion(&core, &id, 1);
+    };
+
+    // (a) Antigravity under custom name "my-agy" -> counted as "antigravity" (2500 tokens).
+    run_one("my-agy", "prompt-usage:gemini-2.5-pro:2000:500:0:0");
+    // (b) Non-Antigravity ACP agent named "codex" -> must NOT pollute Codex split.
+    run_one("codex", "prompt-usage:gpt-5:4000:1000:0:0");
+    // (c) Non-Antigravity ACP agent named "goose" -> must NOT drift total vs splits.
+    run_one("goose", "prompt-usage:goose-1:3000:500:0:0");
+
+    let ledger = fs::read_to_string(core.home.join("usage/acp.jsonl")).unwrap();
+    assert!(
+        ledger.contains(r#""provider":"antigravity""#),
+        "my-agy must record canonical antigravity provider: {ledger}"
+    );
+    assert!(
+        ledger.contains(r#""provider":"acp:codex""#),
+        "non-Antigravity codex ACP agent must be namespaced: {ledger}"
+    );
+    assert!(
+        ledger.contains(r#""provider":"acp:goose""#),
+        "non-Antigravity goose ACP agent must be namespaced: {ledger}"
+    );
+
+    let got = ws_ok(&core, json!({"op": "usage_detail", "days": 7}));
+    let detail = &got["detail"];
+    let series = detail["series"].as_array().unwrap();
+    let sum_claude: u64 = series
+        .iter()
+        .map(|b| b["claude"]["tokens"].as_u64().unwrap_or(0))
+        .sum();
+    let sum_codex: u64 = series
+        .iter()
+        .map(|b| b["codex"]["tokens"].as_u64().unwrap_or(0))
+        .sum();
+    let sum_agy: u64 = series
+        .iter()
+        .map(|b| b["antigravity"]["tokens"].as_u64().unwrap_or(0))
+        .sum();
+    assert_eq!(sum_claude, 0, "{got}");
+    assert_eq!(
+        sum_codex, 0,
+        "ACP codex must not pollute Codex split: {got}"
+    );
+    assert_eq!(sum_agy, 2500, "my-agy must count as antigravity: {got}");
+    assert_eq!(
+        detail["total"]["tokens"].as_u64(),
+        Some(sum_claude + sum_codex + sum_agy),
+        "total.tokens must equal sum of provider splits: {got}"
+    );
+    let _ = fs::remove_dir_all(&wrapper_dir);
+}

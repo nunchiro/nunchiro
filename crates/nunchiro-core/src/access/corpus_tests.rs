@@ -151,7 +151,13 @@ pub(super) fn canonical_corpus() -> Vec<(&'static str, Request)> {
                 attempt: "att-1".into(),
             },
         ),
-        ("AccountUsage", Request::AccountUsage { limits: false }),
+        (
+            "AccountUsage",
+            Request::AccountUsage {
+                limits: false,
+                refresh: false,
+            },
+        ),
         (
             "AcpAgentAdd",
             Request::AcpAgentAdd {

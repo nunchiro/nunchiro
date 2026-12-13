@@ -169,7 +169,7 @@ pub(crate) fn claude_weekly(home: &Path) -> BTreeMap<String, Limit> {
 /// it read. Codex's numbers live in its rollouts only, so this is where its card comes from; the rows are read off the
 /// registry lock, which is taken only to check and write.
 pub(crate) fn after_usage(registry: &Mutex<Sessions>, home: &Path, reply: &Response, now: i64) {
-    let Ok(Reply::AccountUsage { rows }) = reply else {
+    let Ok(Reply::AccountUsage { rows, .. }) = reply else {
         return;
     };
     let Ok(mut sessions) = registry.lock() else {

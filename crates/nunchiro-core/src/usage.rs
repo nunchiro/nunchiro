@@ -18,6 +18,12 @@ use crate::{
     accounts::{Agent, agent_of, real_folder, registered, variable},
     api::{AgentKind, Reply, Response},
 };
+mod acp_ledger;
+pub mod agy_limits;
+pub(crate) use acp_ledger::{
+    CumulativeTracker, PromptUsage, TurnMeta, extract_prompt_usage, record_turn,
+};
+pub use agy_limits::{AgyBucket, AgyGroup, AgyLimits};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -74,9 +80,9 @@ pub struct ProviderSplit {
 }
 impl ProviderSplit {
     fn add(&mut self, tokens: u64, cost_micro: u64, unpriced: u64) {
-        self.tokens += tokens;
-        self.cost_micro += cost_micro;
-        self.unpriced += unpriced;
+        self.tokens = self.tokens.saturating_add(tokens);
+        self.cost_micro = self.cost_micro.saturating_add(cost_micro);
+        self.unpriced = self.unpriced.saturating_add(unpriced);
     }
 }
 /// Three-provider split carried by time-series buckets and project folder groups.
@@ -88,10 +94,12 @@ pub struct ProviderBreakdown {
     pub antigravity: ProviderSplit,
 }
 impl ProviderBreakdown {
-    fn add(&mut self, agent: Agent, tokens: u64, cost_micro: u64, unpriced: u64) {
-        match agent {
-            Agent::Claude => self.claude.add(tokens, cost_micro, unpriced),
-            Agent::Codex => self.codex.add(tokens, cost_micro, unpriced),
+    fn add_provider(&mut self, provider: &str, tokens: u64, cost_micro: u64, unpriced: u64) {
+        match provider {
+            "claude" => self.claude.add(tokens, cost_micro, unpriced),
+            "codex" => self.codex.add(tokens, cost_micro, unpriced),
+            "antigravity" => self.antigravity.add(tokens, cost_micro, unpriced),
+            _ => {}
         }
     }
     fn is_empty(&self) -> bool {
@@ -204,6 +212,11 @@ const PRICES: &[(&str, [u64; 4])] = &[
     ("claude-haiku-5-5", [100, 500, 125, 10]),
     ("claude-haiku-4-5", [1000, 5000, 1250, 100]),
     ("gpt-5", [1250, 10000, 0, 125]),
+    // Google Gemini API standard list prices (<= 200k prompt tier), https://ai.google.dev/gemini-api/docs/pricing
+    ("gemini-2.5-pro", [1250, 10000, 0, 125]),
+    ("gemini-2.5-flash-lite", [100, 400, 0, 10]),
+    ("gemini-2.5-flash", [300, 2500, 0, 30]),
+    ("gemini-2.0-flash", [100, 400, 0, 25]),
 ];
 /// The price row of `model`, by the first matching prefix that does not end inside a number, so a dated
 /// `claude-fable-5-20261001` stays Fable 5 and is not read as Fable 5.2.
@@ -226,18 +239,19 @@ struct Event {
 }
 impl Window {
     fn add(&mut self, e: &Event) {
-        self.tokens += e.tokens;
+        self.tokens = self.tokens.saturating_add(e.tokens);
         let price = e.model.as_deref().and_then(price_of);
         match price {
             Some(p) => {
-                self.cost_micro += e
-                    .parts
-                    .iter()
-                    .zip(p)
-                    .map(|(n, p)| n * p / 1000)
-                    .sum::<u64>()
+                self.cost_micro = self.cost_micro.saturating_add(
+                    e.parts
+                        .iter()
+                        .zip(p)
+                        .map(|(n, p)| n.saturating_mul(p) / 1000)
+                        .fold(0u64, u64::saturating_add),
+                );
             }
-            None => self.unpriced += e.tokens,
+            None => self.unpriced = self.unpriced.saturating_add(e.tokens),
         }
     }
 }
@@ -384,7 +398,11 @@ fn now_secs() -> Result<i64, String> {
         .map_err(|e| e.to_string())?
         .as_secs() as i64)
 }
-pub fn reply(home: &Path, limits: bool) -> Response {
+pub fn reply(home: &Path, limits: bool, refresh: bool) -> Response {
+    let bin = agy_limits::default_bin();
+    reply_with_agy(home, limits, refresh, bin.as_deref())
+}
+fn reply_with_agy(home: &Path, limits: bool, refresh: bool, agy_bin: Option<&Path>) -> Response {
     let now = now_secs()?;
     let own = own_folder;
     // Canonical, as the accounts requests do, so `real_folder` opens the same path.
@@ -392,7 +410,11 @@ pub fn reply(home: &Path, limits: bool) -> Response {
     let mut budget = Budget::request();
     budget.link_roots = link_roots(&home);
     budget.limits_only = limits;
-    rows(&home, &own, now, &local_offset, &mut budget).map(|rows| Reply::AccountUsage { rows })
+    let rows = rows(&home, &own, now, &local_offset, &mut budget)?;
+    let agy_limits = (!limits)
+        .then(|| agy_limits::read_with_bin(agy_bin, &home, now, refresh))
+        .flatten();
+    Ok(Reply::AccountUsage { rows, agy_limits })
 }
 
 /// `own` names an agent's own config folder; an account's is reached through `accounts::real_folder`. A registry
@@ -543,23 +565,23 @@ impl Sum {
             .parts
             .iter()
             .zip(p)
-            .map(|(n, r)| n * r / 1000)
-            .sum::<u64>();
-        let saved = e.parts[3] * p[0].saturating_sub(p[3]) / 1000;
+            .map(|(n, r)| n.saturating_mul(r) / 1000)
+            .fold(0u64, u64::saturating_add);
+        let saved = e.parts[3].saturating_mul(p[0].saturating_sub(p[3])) / 1000;
         Some((cost, saved))
     }
     fn add(&mut self, e: &Event) {
-        self.tokens += e.tokens;
-        self.turns += 1;
+        self.tokens = self.tokens.saturating_add(e.tokens);
+        self.turns = self.turns.saturating_add(1);
         for (s, n) in self.parts.iter_mut().zip(e.parts) {
-            *s += n;
+            *s = s.saturating_add(n);
         }
         match Self::event_cost_micro(e) {
             Some((cost, saved)) => {
-                self.cost_micro += cost;
-                self.cache_saved_micro += saved;
+                self.cost_micro = self.cost_micro.saturating_add(cost);
+                self.cache_saved_micro = self.cache_saved_micro.saturating_add(saved);
             }
-            None => self.unpriced += e.tokens,
+            None => self.unpriced = self.unpriced.saturating_add(e.tokens),
         }
     }
 }
@@ -576,6 +598,9 @@ pub struct Group {
     pub top_model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<Agent>,
+    /// Canonical provider (`"claude"`, `"codex"`, or `"antigravity"`) for single-provider rows (agents, models, sessions).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
     /// The account id ("own" or a registry id) a session ran on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
@@ -629,10 +654,12 @@ fn short(v: &Value, max: usize) -> Option<String> {
 
 #[derive(Default)]
 struct Acc {
+    display_key: Option<Arc<str>>,
     sum: Sum,
     sessions: std::collections::BTreeSet<Arc<str>>,
     models: BTreeMap<Arc<str>, u64>,
     agent: Option<Agent>,
+    provider: Option<Arc<str>>,
     account: Option<Arc<str>>,
     cwds: BTreeMap<Arc<str>, u64>,
     by_provider: ProviderBreakdown,
@@ -655,6 +682,17 @@ impl Filter {
             .account
             .as_deref()
             .is_none_or(|a| a.split_once(':') == Some((crate::accounts::agent_name(agent), id)));
+        let of_session = self
+            .sessions
+            .as_ref()
+            .is_none_or(|ids| e.session.as_ref().is_some_and(|s| ids.contains(s)));
+        of_account && of_session
+    }
+    fn keeps_acp(&self, provider: &str, e: &Event) -> bool {
+        let of_account = self.account.as_deref().is_none_or(|a| {
+            a.split_once(':')
+                .is_some_and(|(p, id)| p == provider && matches!(id, "local" | "own"))
+        });
         let of_session = self
             .sessions
             .as_ref()
@@ -764,7 +802,7 @@ impl<'a> Detailer<'a> {
     }
     fn add_series(
         &mut self,
-        agent: Agent,
+        provider: &str,
         local: i64,
         day: i64,
         tokens: u64,
@@ -788,9 +826,11 @@ impl<'a> Detailer<'a> {
         let Some(b) = self.series.get_mut(idx) else {
             return;
         };
-        match agent {
-            Agent::Claude => b.claude.add(tokens, cost_micro, unpriced),
-            Agent::Codex => b.codex.add(tokens, cost_micro, unpriced),
+        match provider {
+            "claude" => b.claude.add(tokens, cost_micro, unpriced),
+            "codex" => b.codex.add(tokens, cost_micro, unpriced),
+            "antigravity" => b.antigravity.add(tokens, cost_micro, unpriced),
+            _ => {}
         }
     }
     fn name(names: &mut HashSet<Arc<str>>, s: &str) -> Arc<str> {
@@ -803,13 +843,21 @@ impl<'a> Detailer<'a> {
     }
     /// False once a cap is hit (the record is not kept): the reader stops.
     fn add(&mut self, agent: Agent, account: &str, e: &Event) -> bool {
-        let session = e
-            .session
-            .as_ref()
-            .map(|s| format!("{}:{s}", crate::accounts::agent_name(agent)));
+        self.add_record(crate::accounts::agent_name(agent), Some(agent), account, e)
+    }
+    fn add_record(
+        &mut self,
+        provider: &str,
+        agent: Option<Agent>,
+        account: &str,
+        e: &Event,
+    ) -> bool {
+        let session = e.session.as_ref().map(|s| format!("{provider}:{s}"));
+        let model_name = e.model.as_deref().unwrap_or_default();
+        let model_key = format!("{provider}\0{model_name}");
         let keys = [
-            Some(crate::accounts::agent_name(agent)),
-            Some(e.model.as_deref().unwrap_or_default()),
+            Some(provider),
+            Some(model_key.as_str()),
             Some(e.cwd.as_deref().unwrap_or_default()),
             session.as_deref(),
         ];
@@ -843,7 +891,7 @@ impl<'a> Detailer<'a> {
             Some((c, _)) => (c, 0),
             None => (0, e.tokens),
         };
-        self.add_series(agent, local, day, e.tokens, cost_micro, unpriced);
+        self.add_series(provider, local, day, e.tokens, cost_micro, unpriced);
         self.active.insert(day);
         // 1970-01-01 was a Thursday: Monday is 0.
         let weekday = (day + 3).rem_euclid(7) as usize;
@@ -859,8 +907,14 @@ impl<'a> Detailer<'a> {
             }
             let g = tab.get_mut(key).expect("inserted above");
             g.sum.add(e);
+            if tab_i == 1 && g.display_key.is_none() {
+                g.display_key = Some(Self::name(names, model_name));
+            }
             if tab_i == 2 {
-                g.by_provider.add(agent, e.tokens, cost_micro, unpriced);
+                g.by_provider
+                    .add_provider(provider, e.tokens, cost_micro, unpriced);
+            } else if g.provider.is_none() {
+                g.provider = Some(Self::name(names, provider));
             }
             if let Some(s) = &session {
                 self.entries += usize::from(g.sessions.insert(s.clone()));
@@ -872,7 +926,9 @@ impl<'a> Detailer<'a> {
                 });
                 *n += e.tokens;
             }
-            g.agent.get_or_insert(agent);
+            if let Some(a) = agent {
+                g.agent.get_or_insert(a);
+            }
             if g.account.is_none() {
                 g.account = Some(Self::name(names, account));
             }
@@ -898,7 +954,7 @@ impl<'a> Detailer<'a> {
             rows.truncate(MAX_GROUPS);
             rows.into_iter()
                 .map(|(key, a)| Group {
-                    key: key.to_string(),
+                    key: a.display_key.unwrap_or(key).to_string(),
                     sessions: a.sessions.len() as u64,
                     top_model: a
                         .models
@@ -906,6 +962,7 @@ impl<'a> Detailer<'a> {
                         .max_by_key(|(_, n)| *n)
                         .map(|(m, _)| m.to_string()),
                     agent: a.agent,
+                    provider: a.provider.map(|s| s.to_string()),
                     account: a.account.map(|s| s.to_string()),
                     cwd: a
                         .cwds
@@ -957,6 +1014,12 @@ pub fn detail(
         horizon,
         &mut |agent, id, e| !filter.keeps(agent, id, e) || d.add(agent, id, e),
     )?;
+    acp_ledger::scan_ledger(home, now, horizon, budget, &mut |provider, e| {
+        if provider != "antigravity" {
+            return true;
+        }
+        !filter.keeps_acp(provider, e) || d.add_record(provider, None, "local", e)
+    });
     Ok(d.finish(budget.partial))
 }
 /// The window's `usage_detail` request (owner and window only, like `account_usage`).
@@ -1837,26 +1900,56 @@ fn told_window(w: &Value) -> Option<Limit> {
     })
 }
 
-/// `2026-10-24T01:00:05.000Z` as epoch seconds; any other shape is `None`. V2-CF4 reads a launch record's own
-/// timestamp through the same parser, so the two never disagree about what a transcript time means.
+/// RFC 3339 timestamp (`2026-10-24T01:00:05.000Z`, `2026-10-24T10:00:05+09:00`, `-05:00`) as UTC epoch seconds;
+/// any other shape is `None`. V2-CF4 reads a launch record's own timestamp through the same parser, so the two never
+/// disagree about what a transcript time means.
 pub(crate) fn epoch(s: &str) -> Option<i64> {
     let b = s.as_bytes();
     if b.len() < 20
         || b[4] != b'-'
         || b[7] != b'-'
-        || b[10] != b'T'
+        || !matches!(b[10], b'T' | b't')
         || b[13] != b':'
         || b[16] != b':'
-        || !s.ends_with('Z')
     {
         return None;
     }
     let n = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
     let (y, m, d) = (n(0..4)?, n(5..7)?, n(8..10)?);
-    if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+    let (hh, mm, ss) = (n(11..13)?, n(14..16)?, n(17..19)?);
+    if !(1..=12).contains(&m)
+        || !(1..=31).contains(&d)
+        || !(0..=23).contains(&hh)
+        || !(0..=59).contains(&mm)
+        || !(0..=59).contains(&ss)
+    {
         return None;
     }
-    Some(days_from_civil(y, m, d) * DAY + n(11..13)? * 3600 + n(14..16)? * 60 + n(17..19)?)
+    let mut rest = &s[19..];
+    if let Some(after_dot) = rest.strip_prefix('.') {
+        let digits = after_dot.bytes().take_while(|c| c.is_ascii_digit()).count();
+        if digits == 0 {
+            return None;
+        }
+        rest = &after_dot[digits..];
+    }
+    let tz_offset = if rest == "Z" || rest == "z" {
+        0i64
+    } else if rest.len() == 6
+        && matches!(rest.as_bytes()[0], b'+' | b'-')
+        && rest.as_bytes()[3] == b':'
+    {
+        let sign = if rest.as_bytes()[0] == b'+' { 1 } else { -1 };
+        let oh = rest.get(1..3)?.parse::<i64>().ok()?;
+        let om = rest.get(4..6)?.parse::<i64>().ok()?;
+        if !(0..=23).contains(&oh) || !(0..=59).contains(&om) {
+            return None;
+        }
+        sign * (oh * 3600 + om * 60)
+    } else {
+        return None;
+    };
+    Some(days_from_civil(y, m, d) * DAY + hh * 3600 + mm * 60 + ss - tz_offset)
 }
 
 #[cfg(test)]

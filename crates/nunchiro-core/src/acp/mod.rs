@@ -553,6 +553,8 @@ pub(crate) struct Acp {
     /// Ticket 358: the core's home and this agent's entry name, where its model list is remembered.
     home: PathBuf,
     agent: String,
+    /// Canonical usage-ledger provider key: `"antigravity"` when `antigravity::applies`, else `"acp:<name>"`.
+    usage_provider: String,
     /// The model option the agent reports now; only its values are ever sent back.
     models: Option<ModelOption>,
     /// Ticket 994: its thinking level option (`thought_level`), likewise.
@@ -597,6 +599,8 @@ pub(crate) struct Acp {
     ended: bool,
     /// Effective argv passed to the spawned ACP subprocess (for deriving accurate `ran_mode`).
     spawned_args: Vec<String>,
+    /// Verified cumulative-usage baseline for `session/prompt` responses (never fed by `usage_update`).
+    usage_tracker: crate::usage::CumulativeTracker,
     /// Per-seat Antigravity profile directory (removed on drop after `client` exits).
     _seat_profile: Option<antigravity::SeatProfile>,
     /// Last, so a runtime folder stays until the agent above is gone (`antigravity_runtime::sweep_unused`).
@@ -634,6 +638,7 @@ impl Acp {
         let entry_has_fixed_mode = crate::agent_permission::has_explicit_acp_mode(&entry.args);
         let resolved = found(&entry.command);
         let path = resolved.as_deref();
+        let usage_provider = antigravity::usage_provider(home, entry, path);
         let supports_skip = antigravity::supports_skip_permissions(home, entry, path);
         let extra = antigravity::filter_permission_args(home, entry, path, extra_permission_args);
         let daily = daily_sandbox.is_some();
@@ -673,6 +678,7 @@ impl Acp {
             )?,
             home: home.to_path_buf(),
             agent: entry.name.clone(),
+            usage_provider,
             models: None,
             efforts: None,
             modes: modes::ModeTracker::new(supports_skip),
@@ -695,6 +701,7 @@ impl Acp {
             exited: None,
             ended: false,
             spawned_args: args,
+            usage_tracker: Default::default(),
             _seat_profile: confined.guard,
             _in_use: in_use,
         })
@@ -870,10 +877,13 @@ impl Acp {
                     self.flush();
                     self.prompting = false;
                     let state = match &end {
-                        Ok(reason) if reason == "cancelled" => "interrupted",
+                        Ok((reason, _)) if reason == "cancelled" => "interrupted",
                         Ok(_) => "completed",
                         Err(_) => "interrupted",
                     };
+                    if let Ok((_, usage)) = &end {
+                        self.record_usage(meta, usage.clone());
+                    }
                     self.push(json!({"kind":"turn","turn_id":null,"state":state}));
                     if let Err(error) = end {
                         self.push(json!({"kind":"message","role":"assistant","text":format!("Agent error: {error}")}));
@@ -898,6 +908,26 @@ impl Acp {
         // Its stdout can outlive it in a child it left; the session ends with the agent (`stop` ends the group).
         let over = self.exited.is_some_and(|since| drain_over(since, quiet));
         Ok(Ok(!over))
+    }
+    fn record_usage(&mut self, meta: &Session, usage: Option<crate::usage::PromptUsage>) {
+        let session = meta
+            .agent_session_id
+            .as_deref()
+            .or(self.session.as_deref())
+            .or(Some(meta.id.as_str()));
+        let proj = if meta.cwd.as_os_str().is_empty() {
+            &meta.project
+        } else {
+            &meta.cwd
+        };
+        let tm = crate::usage::TurnMeta {
+            provider: &self.usage_provider,
+            fallback_model: meta.model.as_deref(),
+            project: Some(proj.as_path()),
+            session,
+        };
+        let now = crate::queue::now_ms() as i64 / 1000;
+        crate::usage::record_turn(&self.home, tm, &mut self.usage_tracker, usage, now);
     }
     fn handle_config_set(
         &mut self,

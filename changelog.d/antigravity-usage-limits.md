@@ -1,0 +1,1 @@
+- Record local Antigravity turn token usage and show Antigravity tokens, estimated cost, and official CLI 5-hour and weekly quota limits on the Usage page.

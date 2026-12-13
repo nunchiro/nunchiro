@@ -155,7 +155,7 @@ pub(super) fn answer(
             Request::MachineStatus { label, retry } => {
                 crate::machines::status(registry, home, label, retry)
             }
-            Request::AccountUsage { limits } => crate::usage::reply(home, limits),
+            Request::AccountUsage { limits, refresh } => crate::usage::reply(home, limits, refresh),
             Request::UsageDetail {
                 days,
                 account,

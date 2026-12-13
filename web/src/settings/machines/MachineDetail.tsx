@@ -14,9 +14,10 @@ import { ruleAction } from '../../machines/wire';
 
 /** The core's worker cap range (`meta::validate_max_workers`). */
 const CAP_MAX = 64;
-export type PolicyPatch = { max_workers?: number | null; heavy_jobs?: number | null; placement?: Placement; pacing?: 'automatic' | 'off'; disk_low_gb?: number | null; role_note?: string | null; labels_add?: string[]; labels_remove?: string[] };
+export type PolicyPatch = { display_name?: string | null; max_workers?: number | null; heavy_jobs?: number | null; placement?: Placement; pacing?: 'automatic' | 'off'; disk_low_gb?: number | null; role_note?: string | null; labels_add?: string[]; labels_remove?: string[] };
 export type DetailActs = {
   set: (m: FleetMachine, patch: PolicyPatch) => Promise<boolean>;
+  rename?: (m: FleetMachine, displayName: string | null) => Promise<{ ok: boolean; error?: string }>;
   when: (m: FleetMachine, action: ReturnType<typeof ruleAction>) => Promise<boolean>;
   editLink: (m: FleetMachine, link?: LinkView) => void;
   openProjects: () => void;
@@ -92,12 +93,56 @@ function Labels({ t, m, busy, acts }: { t: T; m: FleetMachine; busy: boolean; ac
 export function MachineDetail({ t, m, list, links, busy, acts, projects, row, rowActs, renderConnection, connectionOpen }: { t: T; m: FleetMachine; list: FleetMachine[]; links: LinkView[]; busy: boolean; acts: DetailActs; projects: string[]; row?: Machine; rowActs?: RowActs; renderConnection?: (hideError: boolean) => ReactNode; connectionOpen?: boolean }) {
   const [over, setOver] = useState(false);
   const [role, setRole] = useState<string | null>(null);
+  const [nameDraft, setNameDraft] = useState<string | null>(null);
+  const [renameError, setRenameError] = useState('');
   const [starting, setStarting] = useState(false);
   const [tested, setTested] = useState<boolean | null>(null);
   const [more, setMore] = useState(false);
   const [diagOpen, setDiagOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const moreBtnRef = useRef<HTMLButtonElement>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const savedDisplayName = m.policy?.display_name?.trim() ?? '';
+  const defaultName = m.local ? t('machinesAccess.thisMac') : (m.alias ?? '');
+  const dirtyName = nameDraft !== null && nameDraft.trim() !== savedDisplayName;
+  const startRename = () => {
+    setNameDraft(savedDisplayName);
+    setRenameError('');
+    requestAnimationFrame(() => {
+      nameInputRef.current?.focus();
+      nameInputRef.current?.select();
+    });
+  };
+  const commitRename = async (raw: string) => {
+    const trimmed = raw.trim();
+    if (trimmed === savedDisplayName) {
+      setNameDraft(null);
+      setRenameError('');
+      return;
+    }
+    const next = trimmed || null;
+    if (acts.rename) {
+      const res = await acts.rename(m, next);
+      if (res.ok) {
+        setNameDraft(null);
+        setRenameError('');
+      } else {
+        setRenameError(res.error || t('machineUi.renameFailed'));
+      }
+      return;
+    }
+    try {
+      const ok = await acts.set(m, { display_name: next });
+      if (ok) {
+        setNameDraft(null);
+        setRenameError('');
+      } else {
+        setRenameError(t('machineUi.renameFailed'));
+      }
+    } catch (e) {
+      setRenameError(e instanceof Error ? e.message : String(e));
+    }
+  };
   const closeMenu = (refocus = false) => {
     setMore(false);
     if (refocus) moreBtnRef.current?.focus();
@@ -178,7 +223,7 @@ export function MachineDetail({ t, m, list, links, busy, acts, projects, row, ro
               className="mach-menu-wrap"
               ref={menuRef}
               onBlur={(e) => {
-                if (more && !menuRef.current?.contains(e.relatedTarget as Node | null)) setMore(false);
+                if (more && !busy && !menuRef.current?.contains(e.relatedTarget as Node | null)) setMore(false);
               }}
             >
               <button
@@ -224,6 +269,9 @@ export function MachineDetail({ t, m, list, links, busy, acts, projects, row, ro
                       {t('machinesAccess.editAddress')}
                     </button>
                   )}
+                  <button type="button" className="mach-menu-item" disabled={busy} aria-busy={busy || undefined} onClick={() => { closeMenu(false); startRename(); }}>
+                    {t('machineUi.rename')}
+                  </button>
                   <hr className="mach-menu-sep" />
                   <button type="button" className="mach-menu-item danger" disabled={busy} aria-busy={busy || undefined} onClick={() => { closeMenu(true); rowActs?.remove(m.alias!); }}>
                     {t('machines.remove')}
@@ -247,6 +295,49 @@ export function MachineDetail({ t, m, list, links, busy, acts, projects, row, ro
           {cell(t('machineUi.cell.power'), off || !h?.health.power ? dash : pct != null ? t('machineUi.battery', { pct }) : t('machineUi.adapter'))}
           {cell(t('machineUi.cell.other'), off || !h || h.health.cpu.idle_cores == null ? dash : t('machineUi.coresBusy', { n: Math.max(0, Math.round(cores - h.health.cpu.idle_cores)), of: cores }))}
         </dl>
+      </section>
+      <section className="mach-ds" aria-label={t('machineUi.displayName')}>
+        <div className="mach-frow">
+          <label htmlFor={`dn-${m.id}`}>{t('machineUi.displayName')}</label>
+          <input
+            {...PLAIN}
+            ref={nameInputRef}
+            id={`dn-${m.id}`}
+            className="sinp"
+            maxLength={80}
+            placeholder={defaultName}
+            disabled={busy}
+            value={nameDraft ?? savedDisplayName}
+            onChange={(e) => { setNameDraft(e.target.value); setRenameError(''); }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                void commitRename(nameDraft ?? savedDisplayName);
+              } else if (e.key === 'Escape' && !e.nativeEvent.isComposing && nameDraft !== null) {
+                e.preventDefault();
+                e.stopPropagation();
+                setNameDraft(null);
+                setRenameError('');
+              }
+            }}
+          />
+          {dirtyName && (
+            <>
+              <button type="button" className="machine-btn primary" disabled={busy} onClick={() => void commitRename(nameDraft!)}>
+                {t('machineUi.save')}
+              </button>
+              <button type="button" className="machine-btn" disabled={busy} onClick={() => { setNameDraft(null); setRenameError(''); }}>
+                {t('machines.cancel')}
+              </button>
+            </>
+          )}
+          {!dirtyName && savedDisplayName && (
+            <button type="button" className="mach-link" disabled={busy} onClick={() => void commitRename('')}>
+              {t('machineUi.resetName')}
+            </button>
+          )}
+        </div>
+        {renameError && <p className="mach-help bad" role="alert">{renameError}</p>}
       </section>
       {m.readOnly && <p className="mach-note"><StrokeIcon name="eye" size={12} /> {t('machineUi.readOnlyLine', { name: m.name })}</p>}
       {!m.readOnly && (

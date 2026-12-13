@@ -32,6 +32,7 @@ fn fleet_summary_prints_at_most_two_lines_only_when_linked_machines_exist() {
         machines: vec![],
         local: Some(nunchiro_core::machines::meta::LocalMachine {
             label: "This Mac".into(),
+            display_name: None,
             role_note: None,
             max_workers: None,
             active_workers: 0,
@@ -46,6 +47,7 @@ fn fleet_summary_prints_at_most_two_lines_only_when_linked_machines_exist() {
     let linked_fleet = FleetSummary {
         machines: vec![nunchiro_core::machines::Status {
             machine: "mbp".into(),
+            display_name: None,
             status: "reachable".into(),
             error: None,
             channel: None,
@@ -61,6 +63,7 @@ fn fleet_summary_prints_at_most_two_lines_only_when_linked_machines_exist() {
         }],
         local: Some(nunchiro_core::machines::meta::LocalMachine {
             label: "This Mac".into(),
+            display_name: None,
             role_note: None,
             max_workers: Some(4),
             active_workers: 0,

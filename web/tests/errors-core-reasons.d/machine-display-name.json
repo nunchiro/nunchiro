@@ -1,0 +1,3 @@
+{
+  "machine display name cannot be proposed from a machine proposal; ask the owner to change it directly": "cli: refuses display_name inside per-machine session proposals; no window request sends Action::Propose"
+}

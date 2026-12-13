@@ -202,6 +202,7 @@ fn machine_meta_set_wire_tri_state_and_owner_only() {
             },
             role_note: Some(Some("nope".into())),
             max_workers: None,
+            display_name: None,
         })
         .unwrap_err();
     assert!(err.contains("unknown machine"), "{err}");
@@ -218,6 +219,7 @@ fn machine_meta_set_wire_tri_state_and_owner_only() {
                 target: MetaTarget::ThisMac,
                 role_note: Some(Some("hijack".into())),
                 max_workers: None,
+                display_name: None,
             },
         )
         .unwrap_err();
@@ -230,6 +232,7 @@ fn machine_meta_set_wire_tri_state_and_owner_only() {
         target: MetaTarget::ThisMac,
         role_note: None,
         max_workers: None,
+        display_name: None,
     })
     .unwrap();
     assert!(crate::http::browser::allowed(&mm_json).is_err());
@@ -278,6 +281,7 @@ fn machine_list_cached_filters_session_projects_and_separates_local() {
         target: MetaTarget::ThisMac,
         role_note: Some(Some("Coordinator box".into())),
         max_workers: Some(Some(3)),
+        display_name: None,
     })
     .unwrap();
     core.handle_heard(Request::MachineMetaSet {
@@ -286,6 +290,7 @@ fn machine_list_cached_filters_session_projects_and_separates_local() {
         },
         role_note: Some(Some("GPU runner".into())),
         max_workers: Some(Some(6)),
+        display_name: None,
     })
     .unwrap();
 
@@ -376,6 +381,7 @@ fn forget_machine_clears_multi_project_default_machine_emits_one_digest_notice_a
         },
         role_note: Some(Some("Build Mac".into())),
         max_workers: Some(Some(2)),
+        display_name: None,
     })
     .unwrap();
 
@@ -705,4 +711,159 @@ fn add_machine_replace_with_changed_host_invalidates_routes() {
     let reloaded = crate::machines::routes::RouteStore::load(home.path(), &["macbook".into()]);
     assert_eq!(reloaded.machine_for("sess-1"), None);
     assert_eq!(reloaded.generations.get("macbook"), Some(&1));
+}
+
+#[test]
+fn machine_meta_set_display_name_and_owner_only_refusal() {
+    let home = TempHome::new("meta-display-name");
+    let proj = home.path().join("proj");
+    fs::create_dir_all(&proj).unwrap();
+
+    let mut core = Sessions::open(home.path()).unwrap();
+    core.handle_heard(Request::AddMachine {
+        alias: "macbook".into(),
+        host: "macbook.local".into(),
+        user: None,
+        port: None,
+        replace: false,
+    })
+    .unwrap();
+
+    // Set display_name via MachineMetaSet JSON for This Mac and peer alias.
+    let req_local: Request = serde_json::from_value(serde_json::json!({
+        "op": "machine_meta_set",
+        "target": {"kind": "this_mac"},
+        "display_name": "  Primary Mac  "
+    }))
+    .unwrap();
+    core.handle_heard(req_local).unwrap();
+
+    let req_peer: Request = serde_json::from_value(serde_json::json!({
+        "op": "machine_meta_set",
+        "target": {"kind": "alias", "alias": "macbook"},
+        "display_name": "  Build Book  "
+    }))
+    .unwrap();
+    core.handle_heard(req_peer).unwrap();
+
+    let Reply::Machines {
+        machines, local, ..
+    } = crate::machines::list_cached(&core, None).unwrap()
+    else {
+        panic!("expected Reply::Machines");
+    };
+    let local_json = serde_json::to_value(local.unwrap()).unwrap();
+    assert_eq!(local_json["display_name"], "Primary Mac");
+    let mb_json =
+        serde_json::to_value(machines.iter().find(|m| m.machine == "macbook").unwrap()).unwrap();
+    assert_eq!(mb_json["display_name"], "Build Book");
+
+    // Clear with empty string and null.
+    let clear_local: Request = serde_json::from_value(serde_json::json!({
+        "op": "machine_meta_set",
+        "target": {"kind": "this_mac"},
+        "display_name": "  "
+    }))
+    .unwrap();
+    core.handle_heard(clear_local).unwrap();
+    let clear_peer: Request = serde_json::from_value(serde_json::json!({
+        "op": "machine_meta_set",
+        "target": {"kind": "alias", "alias": "macbook"},
+        "display_name": null
+    }))
+    .unwrap();
+    core.handle_heard(clear_peer).unwrap();
+
+    let Reply::Machines {
+        machines: m2,
+        local: l2,
+        ..
+    } = crate::machines::list_cached(&core, None).unwrap()
+    else {
+        panic!("expected Reply::Machines");
+    };
+    assert!(
+        serde_json::to_value(l2.unwrap())
+            .unwrap()
+            .get("display_name")
+            .is_none()
+    );
+    assert!(
+        serde_json::to_value(m2.iter().find(|m| m.machine == "macbook").unwrap())
+            .unwrap()
+            .get("display_name")
+            .is_none()
+    );
+
+    // Session caller refused for MachineMetaSet with display_name.
+    let caller = Caller {
+        id: "sess-1".into(),
+        project: proj,
+    };
+    let req_hijack: Request = serde_json::from_value(serde_json::json!({
+        "op": "machine_meta_set",
+        "target": {"kind": "this_mac"},
+        "display_name": "hijack"
+    }))
+    .unwrap();
+    let err = core.check_agent(&caller, &req_hijack).unwrap_err();
+    assert!(err.contains("not granted"), "{err}");
+}
+
+#[test]
+fn machine_meta_set_refuses_read_only_host_and_wrong_case_without_orphan() {
+    let home = TempHome::new("ro-meta-set");
+    let mut v2 = crate::machines::policy::load_v2(home.path()).unwrap();
+    v2.machines.insert(
+        "studio".into(),
+        crate::machines::policy::MachineEntry {
+            read_only: Some(crate::machines::policy::ReadOnlyLink {
+                host: Some("studio.local".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+    );
+    crate::machines::policy::save_v2(home.path(), &v2).unwrap();
+
+    let mut core = Sessions::open(home.path()).unwrap();
+    for bad_alias in ["studio.local", "Studio"] {
+        let req: Request = serde_json::from_value(serde_json::json!({
+            "op": "machine_meta_set",
+            "target": {"kind": "alias", "alias": bad_alias},
+            "display_name": "Orphan"
+        }))
+        .unwrap();
+        let err = core.handle_heard(req).unwrap_err();
+        assert!(err.contains("unknown machine"), "{bad_alias}: {err}");
+        let v2_after = crate::machines::policy::load_v2(home.path()).unwrap();
+        assert!(
+            !v2_after.machines.contains_key(bad_alias),
+            "must not write orphan entry for {bad_alias}"
+        );
+    }
+
+    // Exact stored read-only alias works cleanly and leaves read_only intact.
+    let ok_req: Request = serde_json::from_value(serde_json::json!({
+        "op": "machine_meta_set",
+        "target": {"kind": "alias", "alias": "studio"},
+        "display_name": "Watcher"
+    }))
+    .unwrap();
+    core.handle_heard(ok_req).unwrap();
+    let v2_final = crate::machines::policy::load_v2(home.path()).unwrap();
+    assert_eq!(v2_final.machines.len(), 1);
+    assert_eq!(
+        v2_final
+            .machines
+            .get("studio")
+            .and_then(|e| e.display_name.as_deref()),
+        Some("Watcher")
+    );
+    assert!(
+        v2_final
+            .machines
+            .get("studio")
+            .is_some_and(|e| e.read_only.is_some())
+    );
 }

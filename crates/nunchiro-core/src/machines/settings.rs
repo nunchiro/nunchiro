@@ -431,11 +431,11 @@ mod tests {
                 project: PathBuf::from("/tmp/p"),
                 on: true,
             },
-            Request::MachineMetaSet {
-                target: crate::machines::meta::MetaTarget::ThisMac,
-                role_note: None,
-                max_workers: None,
-            },
+            serde_json::from_value(serde_json::json!({
+                "op": "machine_meta_set",
+                "target": { "kind": "this_mac" },
+            }))
+            .unwrap(),
             Request::Remote {
                 machine: "mbp".into(),
                 request: Box::new(Request::AccountList),

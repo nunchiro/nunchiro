@@ -127,8 +127,22 @@ export function MachinesPage({ core, t, toast, closeSettings, projects = [], rev
     } catch (e) { fail(e as Error); }
     finally { setBusy(false); }
   };
+  const rename = async (m: FleetMachine, displayName: string | null) => {
+    setBusy(true);
+    try {
+      await policyCall(core, 'set', { target: metaTarget(m), display_name: displayName });
+      await readFleet();
+      notifyScope();
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: rawError(e) };
+    } finally {
+      setBusy(false);
+    }
+  };
   const detailActs: DetailActs = {
     set: (m, patch: PolicyPatch) => policy('set', { target: metaTarget(m), ...patch }),
+    rename,
     when: (m, action) => policy('when', { target: metaTarget(m), action }),
     editLink: (m, link) => setLinking({ edit: { machine: m, link } }),
     openProjects: () => reveal?.('projects', '#h-projects'),

@@ -229,6 +229,7 @@ fn remote_authorize_wraps_starts_in_admit_with_origin_cap_and_checks_mapping_and
             },
             role_note: None,
             max_workers: Some(Some(3)),
+            display_name: None,
         })
         .unwrap();
 

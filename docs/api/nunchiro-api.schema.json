@@ -412,6 +412,12 @@
                 "null"
               ]
             },
+            "display_name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "fleet_runs_on": {
               "anyOf": [
                 {
@@ -630,6 +636,12 @@
               "minimum": 0,
               "type": [
                 "integer",
+                "null"
+              ]
+            },
+            "display_name": {
+              "type": [
+                "string",
                 "null"
               ]
             },
@@ -4392,6 +4404,12 @@
             }
           ]
         },
+        "display_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "error": {
           "type": [
             "string",
@@ -7999,6 +8017,12 @@
           "minimum": 0,
           "type": "integer"
         },
+        "display_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "label": {
           "type": "string"
         },
@@ -8174,6 +8198,12 @@
             "null"
           ]
         },
+        "display_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "heavy_jobs": {
           "format": "uint32",
           "minimum": 0,
@@ -8278,6 +8308,12 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "display_name": {
+          "type": [
+            "string",
+            "null"
           ]
         },
         "error": {
@@ -11214,6 +11250,12 @@
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "display_name": {
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -16334,8 +16376,14 @@
           "x-stability": "window"
         },
         {
-          "description": "SET-2: owner-only metadata edit (`machine-meta.v1.json`) for This Mac or a paired alias.",
+          "description": "SET-2: owner-only metadata edit (`machine-meta.v2.json`) for This Mac or a paired alias.",
           "properties": {
+            "display_name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "max_workers": {
               "default": null,
               "format": "uint32",

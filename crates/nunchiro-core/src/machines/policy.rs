@@ -346,6 +346,8 @@ pub fn default_when_rows() -> Vec<When> {
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct MachinePolicy {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role_note: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub labels: BTreeSet<String>,
@@ -371,7 +373,8 @@ impl MachinePolicy {
     }
 
     pub fn is_default(&self) -> bool {
-        self.role_note.is_none()
+        self.display_name.is_none()
+            && self.role_note.is_none()
             && self.labels.is_empty()
             && self.max_workers.is_none()
             && self.heavy_jobs.is_none()
@@ -558,6 +561,26 @@ impl MetaFileV2 {
                 .get(alias)
                 .map(|e| e.policy.clone())
                 .unwrap_or_default(),
+        }
+    }
+
+    pub fn status_display_and_policy(
+        &self,
+        alias: &str,
+    ) -> (Option<String>, Option<MachinePolicy>) {
+        let Some(entry) = self.machines.get(alias) else {
+            return (None, None);
+        };
+        let display_name = entry.display_name.clone();
+        let mut pol = entry.policy.clone();
+        pol.display_name = display_name.clone();
+        (display_name, Some(pol))
+    }
+
+    pub fn apply_local(&self, local: &mut Option<meta::LocalMachine>) {
+        if let Some(l) = local {
+            l.display_name = self.this_machine.display_name.clone();
+            l.max_workers = self.this_machine.max_workers;
         }
     }
 }
@@ -754,6 +777,9 @@ pub fn validate_when_rule(rule: &When) -> Result<(), String> {
 }
 
 fn validate_policy(p: &MachinePolicy) -> Result<(), String> {
+    if let Some(name) = &p.display_name {
+        check_stored_display_name(name)?;
+    }
     if let Some(note) = &p.role_note {
         let checked = meta::validate_role_note(note)?;
         if checked.as_deref() != Some(note.as_str()) {
@@ -788,7 +814,9 @@ fn validate_policy(p: &MachinePolicy) -> Result<(), String> {
     Ok(())
 }
 
-fn validate_display_name(raw: &str) -> Result<(), String> {
+/// Validate and normalize a machine display name input: trims whitespace, returns `Ok(None)`
+/// when empty (clearing the name), and rejects control, hidden/BiDi/tag, or oversize (> 80 chars) input.
+pub fn validate_display_name(raw: &str) -> Result<Option<String>, String> {
     if raw
         .chars()
         .any(|c| c.is_control() || meta::is_hidden_unicode(c))
@@ -796,13 +824,21 @@ fn validate_display_name(raw: &str) -> Result<(), String> {
         return Err("display name cannot contain control or hidden characters".into());
     }
     let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed != raw {
-        return Err("display name must be non-empty without leading or trailing whitespace".into());
+    if trimmed.is_empty() {
+        return Ok(None);
     }
     if trimmed.chars().count() > DISPLAY_NAME_MAX {
         return Err(format!(
             "display name must be at most {DISPLAY_NAME_MAX} characters"
         ));
+    }
+    Ok(Some(trimmed.to_string()))
+}
+
+fn check_stored_display_name(name: &str) -> Result<(), String> {
+    let checked = validate_display_name(name)?;
+    if checked.as_deref() != Some(name) {
+        return Err("display name must be non-empty without leading or trailing whitespace".into());
     }
     Ok(())
 }
@@ -818,7 +854,12 @@ fn validate_v2(file: &MetaFileV2) -> Result<(), String> {
     for (alias, entry) in &file.machines {
         valid_alias(alias)?;
         if let Some(name) = &entry.display_name {
-            validate_display_name(name)?;
+            check_stored_display_name(name)?;
+        }
+        if entry.policy.display_name.is_some() {
+            return Err(format!(
+                "machine {alias} display_name must be stored on machine entry, not policy"
+            ));
         }
         validate_policy(&entry.policy)?;
         if let Some(ro) = &entry.read_only {
@@ -1053,6 +1094,12 @@ pub fn compute_fleet_totals(
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct PolicyPatch {
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "meta::de_patch"
+    )]
+    pub display_name: Option<Option<String>>,
     #[serde(default, deserialize_with = "meta::de_patch")]
     pub role_note: Option<Option<String>>,
     #[serde(default, deserialize_with = "meta::de_patch")]
@@ -1073,9 +1120,21 @@ pub struct PolicyPatch {
     pub fleet_runs_on: Option<FleetRunsOn>,
 }
 
+fn sanitize_summary_text(s: &str) -> String {
+    s.chars()
+        .filter(|&c| !c.is_control() && !meta::is_hidden_unicode(c))
+        .map(|c| match c {
+            '"' => '\'',
+            c if c.is_whitespace() => ' ',
+            other => other,
+        })
+        .collect()
+}
+
 impl PolicyPatch {
     pub fn is_empty(&self) -> bool {
-        self.role_note.is_none()
+        self.display_name.is_none()
+            && self.role_note.is_none()
             && self.max_workers.is_none()
             && self.heavy_jobs.is_none()
             && self.placement.is_none()
@@ -1096,6 +1155,11 @@ impl PolicyPatch {
         if self.labels_add.len() > LABELS_MAX {
             return Err(format!("at most {LABELS_MAX} labels per machine"));
         }
+        let display_name = match &self.display_name {
+            Some(Some(raw)) => Some(validate_display_name(raw)?),
+            Some(None) => Some(None),
+            None => None,
+        };
         let role_note = match &self.role_note {
             Some(Some(raw)) => Some(meta::validate_role_note(raw)?),
             Some(None) => Some(None),
@@ -1122,6 +1186,7 @@ impl PolicyPatch {
             rem_set.insert(validate_label(l)?);
         }
         Ok(Self {
+            display_name,
             role_note,
             max_workers,
             heavy_jobs,
@@ -1140,20 +1205,15 @@ impl PolicyPatch {
         if let Some(f) = self.fleet_runs_on {
             parts.push(format!("fleet.runs_on={f:?}").to_lowercase());
         }
+        if let Some(name) = &self.display_name {
+            parts.push(match name {
+                Some(s) => format!("display_name=\"{}\"", sanitize_summary_text(s)),
+                None => "display_name=clear".into(),
+            });
+        }
         if let Some(note) = &self.role_note {
             parts.push(match note {
-                Some(s) => {
-                    let plain: String = s
-                        .chars()
-                        .filter(|&c| !c.is_control() && !meta::is_hidden_unicode(c))
-                        .map(|c| match c {
-                            '"' => '\'',
-                            c if c.is_whitespace() => ' ',
-                            other => other,
-                        })
-                        .collect();
-                    format!("role_note=\"{plain}\"")
-                }
+                Some(s) => format!("role_note=\"{}\"", sanitize_summary_text(s)),
                 None => "role_note=clear".into(),
             });
         }
@@ -1203,6 +1263,9 @@ pub fn apply_policy_patch(
     patch: &PolicyPatch,
 ) -> Result<(), String> {
     let clean = patch.normalized()?;
+    if let Some(name_opt) = clean.display_name {
+        policy.display_name = name_opt;
+    }
     if let Some(note_opt) = clean.role_note {
         policy.role_note = note_opt;
     }

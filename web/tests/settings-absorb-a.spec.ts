@@ -116,7 +116,8 @@ test('settings_search_filters_pages_and_rows_with_empty_state: pages and rows fi
   await search(app).fill('notifications');
   await expect(pages(app)).toHaveText(['Notifications']);
   await expect(app.getByRole('slider', { name: 'Sound volume' })).toBeVisible();
-  await expect(app.getByRole('radio', { name: /Answer strip/ }).first()).toBeVisible();
+  await expect(app.locator('.settings input[name="notify-default"]').first()).toBeVisible();
+  await expect(app.locator('.settings input[name="strip"]')).toHaveCount(0);
   // No match anywhere: one status card instead of the page, and no page in the nav.
   await search(app).fill('zzzz-nothing');
   const empty = app.locator('.settings .spage > .sbody').getByRole('status');

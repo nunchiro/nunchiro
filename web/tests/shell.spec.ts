@@ -22,8 +22,9 @@ test('shell: icon bars, tabs, collapsed right sidebar, empty strip, composer', a
   await expect(app.locator('.grp[data-project="nunchiro"] .head > .d')).toHaveText('main');
   await expect(app.getByRole('tab')).toHaveCount(3); // the project's two sessions and its Room tab (ticket 571)
   await expect(app.locator(`button.row.wt2[data-menu-session="${a.id}"]`)).toContainText('core-serve');
-  // The strip takes no space before anything waits (needs 77).
-  await expect(app.locator('#waiting-strip')).toHaveCSS('height', '0px');
+  // AK-2: the Needs you tray always reserves its 28 px slot even when nothing waits.
+  await expect(app.locator('#waiting-strip')).toHaveCSS('height', '28px');
+  await expect(app.locator('#waiting-strip')).toContainText('Nothing needs you');
   await expect(app.locator('.composer')).toHaveCount(0); // V2.5-34: a session that shows its terminal has no composer until asked
   await showComposer(app);
   await expect(app.getByLabel('Message core-serve')).toBeVisible();

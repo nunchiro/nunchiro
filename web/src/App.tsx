@@ -98,12 +98,12 @@ import { useDecisionJump } from './decisions/useDecisionJump'; // needs 183
 import { useGlobalKeys, useKeySink } from './chrome/useGlobalKeys'; // needs 183
 import { usePaneMode } from './layout/usePaneMode'; // needs 183
 import { useBoardRail } from './board/useBoardRail'; // needs 183
-import { removesStrip, useRailFold, useRails } from './layout/useRails'; // needs 183
+import { useRailFold, useRails } from './layout/useRails'; // needs 183
 import { useSplitGlue } from './split/useSplitGlue'; // needs 183
 import { useCoreLink, useTurnCue } from './chrome/useCoreLink'; // needs 183
 import { useComposerSend } from './chat/useComposerSend'; // needs 183
 import { ComposerWidget, insertQuote } from './chat/ComposerWidget'; // needs 183
-import { openTrayReview, restoreReviewStash } from './chat/reviewStash';
+import { openTrayReview, restoreReviewStash, useSyncReviewSession } from './chat/reviewStash';
 import { CentreView, place } from './chrome/CentreView'; // needs 183
 import { StatusBar } from './chrome/StatusBar'; // needs 183
 import { buildCommands } from './chrome/commands'; // needs 183
@@ -205,9 +205,6 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   const editing = store.editing;
   const [selected, setSelected] = useState<string | null>(null);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
-  const [ask, setAsk] = useState<{ op: Op } | null>(null);
-  const keepStrip = () => (setAsk(null), setTimeout(() => (askFrom.current as HTMLElement | null)?.focus?.(), 0));
-  const askFrom = useRef<Element | null>(null); // where focus was when the "Remove the answer strip?" dialog opened
   // v1b-05: chips per session; chat thumbnails read through this core and these sessions' folders. A layout effect:
   // it runs after render and before any thumbnail's (passive) load effect of the same commit.
   const images = useImages(core);
@@ -220,13 +217,12 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   const { layoutSeen } = useCoreLink({ seen, core, store, connected, setConnected, snapped, setSessions, setFirstSnapshot, setBoardList, setOwnerList, settings, setSettings, setTabs, setActive, shown: shownRef });
 
   const runOp = useCallback(
-    async (op: Op, confirmed = false) => {
-      if (!confirmed && removesStrip(store.current, op)) return (askFrom.current = document.activeElement, setAsk({ op }));
+    async (op: Op) => {
       if (op.op === 'undo') return void arrange.undo().catch((e: Error) => setMessage({ text: lineError(t, e), error: true }));
       try {
         const text = await store.run(op, measureDom);
         arrange.zoneStep(text); // needs 153: no ":" command syntax shown
-        setMessage(count(store.current, 'needs_you') === 0 ? { text: t('leftovers.stripGone', { signals: t('leftovers.signalsLeft') }), error: false } : null);
+        setMessage(null);
       } catch (e) {
         setMessage({ text: lineError(t, e), error: true });
       }
@@ -550,6 +546,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   const pinned = (pin: string) => sessions.find((s) => s.id === pin || sessionName(s) === pin) ?? null;
 
   const host = useMemo(() => chatHost(layout, editing), [layout, editing]);
+  useSyncReviewSession(active);
   const restoreDraft = () => restoreReviewStash(composer.current, current?.id ?? null, open, grow);
   const openFromTray = (d: Decision) => openTrayReview(d, composer.current, current?.id ?? null, onAction, () => focusCard(document.querySelector('.composer .deccard.docked')));
   const centreView = (hostChat: boolean, pin?: string) => <CentreView {...{ pin, t, projectCount: projectList.length, tabs, shown: pj.visible, project: pj.selected, byId, sessions, deciding, active, setActive, renaming, setRenaming, focusTab, closeTab, dragTab, moveTab, rename, moved, jumps, current, core, placeText, openSideChat, headStat, bars, notify, sideChats, connected, setTabs, open, windowCtx, boot, composerView, pickSplit, pinSplit, closeSplit, splitState, settings, bindings, run, termTheme, paneTerm, composer, pinned }} chatComposer={hostChat && !pin && host.composer ? composerView(true) : null} chatStrip={hostChat && !pin && (host.needsYou || count(layout, 'needs_you') === 0) ? stripWidget(true) : null} />;
@@ -681,21 +678,6 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
       {peek && <SplitOverlay widget={peek} onDrop={dropSplit} onBar={barHint} onEnd={endPeek} />}
       {drag && (
         <DragLayer source={drag} layout={layout} onDrop={(l) => land(l, drag)} onEnd={() => setDrag(null)} />
-      )}
-      {ask && (
-        // Esc = Keep, as StopAsk (NewSession.tsx) does; focus goes back to the button that asked. The Esc stays inside the dialog (Layout edit keeps going).
-        <div className="wnotice" role="alertdialog" aria-label={t('rest.shell.stripRemove.title')} aria-describedby="wnotice-text" onKeyDown={(e) => (e.stopPropagation(), e.key === 'Escape' && keepStrip())}>
-          <b>{t('rest.shell.stripRemove.title')}</b>
-          <p id="wnotice-text">{t('rest.shell.stripRemove.body', { signals: t('leftovers.signalsLeft') })}</p>
-          <div className="row">
-            <button className="btn" autoFocus onClick={keepStrip}>
-              {t('rest.shell.stripRemove.keep')}
-            </button>
-            <button className="btn p" onClick={() => (setAsk(null), void runOp(ask.op, true))}>
-              {t('rest.shell.stripRemove.remove')}
-            </button>
-          </div>
-        </div>
       )}
       {quit && <QuitDialog t={t} sessions={sessions} busy={quit.busy} error={quit.error} details={quit.details} onCancel={() => setQuit(null)} onConfirm={() => void confirmQuit()} />}
       {closeNotice && <CloseNotice t={t} fullQuit={`${label('Meta+Alt+KeyQ', bindings)} or the menu bar icon`} onClose={closeWindow} onCancel={() => setCloseNotice(false)} />}

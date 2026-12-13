@@ -20,24 +20,21 @@ import { lineError, rawError } from '../errors';
 import { words } from '../layout/store';
 import { AfterReading } from '../decisions/StepCard';
 import { useReviewStash } from '../chat/reviewStash';
+import { top } from '../room/room';
 
 const base = (p: string) => p.replace(/\/+$/, '').split('/').pop() || p;
 
-/** Labels the session on a tray row: child sessions carrying `session.parent` resolve their Lead ancestor and render as
- *  `Lead ▸ child`; standalone sessions use their standard session name; board items use the board label. */
+/** Ticket 473: two unlabeled sessions of one agent in one project read apart. Ticket 491: by the one rule the tab, tree,
+ *  palette and card use (sessionNames.ts: a number by place among the project's open same-name sessions), not a number
+ *  among the askers only, so the tray's "New Claude session 2" is the tab's too. Child sessions carrying `session.parent`
+ *  resolve their Lead ancestor via `top` and render as `Lead ▸ child`; board items use the board label. */
 export function trayWho(s: Session | undefined, d: Decision, byId: ReadonlyMap<string, Session>): string {
   if (d.board) return boardWho(d.board); // v1b-18: board
   if (!s) return words()('decisions.someSession');
   const child = sessionName(s);
   if (s.parent) {
-    let lead: Session | undefined;
-    const seen = new Set<string>([s.id]);
-    for (let cur = byId.get(s.parent), hops = 0; cur && !seen.has(cur.id) && hops < 8; hops++) {
-      seen.add(cur.id);
-      lead = cur;
-      cur = cur.parent ? byId.get(cur.parent) : undefined;
-    }
-    if (lead) return `${sessionName(lead)} ▸ ${child}`;
+    const lead = top(s, byId);
+    if (lead.id !== s.id) return `${sessionName(lead)} ▸ ${child}`;
   }
   return child;
 }
@@ -125,11 +122,14 @@ export function Strip({ sessions, core, hint, onOpen, onRestoreDraft, board = []
   const more = Math.max(0, live.length - shown.filter((id) => liveById.has(id)).length - fresh);
 
   // When the wanted card's item vanishes, note when: a redraw of the same prompt may re-file it (see below).
+  // shortcut: read during render and timed by the next render (snapshots arrive every 100 ms while items
+  // change); move to an effect with a timer if renders ever stop arriving during the 3 s.
   const gone = useRef<{ id: string; at: number } | null>(null);
   if (want && !liveById.has(want.id) && gone.current?.id !== want.id) gone.current = { id: want.id, at: Date.now() };
   const following = !!want && !liveById.has(want.id) && Date.now() - (gone.current?.at ?? 0) < 3000;
   const hold = () => {
-    if (!held && ids.length > 0) setHeld({ shown: ids, order: live.map((d) => d.id), known: new Set(live.map((d) => d.id)) });
+    // Freeze even when empty so an arrival never pops a card directly under a resting pointer (F6).
+    if (!held) setHeld({ shown: ids, order: live.map((d) => d.id), known: new Set(live.map((d) => d.id)) });
   };
   const release = () => {
     // Focus is read from the DOM: a focused button removed with its line leaves focus on the body without
@@ -193,7 +193,9 @@ export function Strip({ sessions, core, hint, onOpen, onRestoreDraft, board = []
     if (want.follow && active && active !== document.body && !root.current?.contains(active)) return;
     root.current?.querySelector<HTMLElement>(`.qcard[data-item="${CSS.escape(want.id)}"]`)?.focus();
   }, [want]);
-  // Follow a redrawn prompt (same session, kind and text within 3 s) to its new id.
+  // Opening a tab for the first time fits its terminal; the PTY resize makes the agent redraw, and the core
+  // may file the redrawn prompt under a new id. Follow the focused card to it: same session, kind and text,
+  // within 3 s. A different prompt never inherits focus.
   useEffect(() => {
     if (!want || !following) return;
     const old = last.current.get(want.id);
@@ -205,8 +207,11 @@ export function Strip({ sessions, core, hint, onOpen, onRestoreDraft, board = []
       known: new Set([...h.known, next.id]),
     });
     setWant({ ...want, id: next.id, follow: true });
+    // No dependency list on purpose: it must see every snapshot during the 3 s.
   });
-  // A line held under the pointer follows the same prompt to its new id too.
+  // A line held under the pointer follows the same prompt to its new id too (its drawn dialog is filed first and its hook
+  // ask takes over under a new id ms later): it stays the line it was, never "gone" with the prompt as "new 1". An
+  // answered line, another prompt or one filed 3 s later is a different item and waits as new.
   useEffect(() => {
     if (!held) return;
     const swap = new Map<string, string>();
@@ -235,6 +240,7 @@ export function Strip({ sessions, core, hint, onOpen, onRestoreDraft, board = []
     before.current = null;
     if (back) back.focus();
     else if (root.current?.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
+    // Focus may have dropped to the body with no blur event (its line was replaced first): release here too.
     release();
   };
   // Ticket 199 + F6 frozen order: "+N" walks the frozen order (wrapping) without reordering or pulling in new tail items.
@@ -262,14 +268,18 @@ export function Strip({ sessions, core, hint, onOpen, onRestoreDraft, board = []
   };
   const send = (d: Decision, a: Act) => {
     if (busy) return;
-    const once = answerOnce(d.id, () => (d.board ? resolveBoard(core, d.board) : core.request({ op: 'answer', item: d.id, answer: withNote(d.id, a.answer), confirmed: false })));
+    // V2-8e: one answer per item across the tray, the tree rows, the peek and the card.
+    const once = answerOnce(d.id, () => (d.board ? resolveBoard(core, d.board) : core.request({ op: 'answer', item: d.id, answer: withNote(d.id, a.answer), confirmed: false }))); // v1b-18
     if (!once) return;
     setBusy(d.id);
     once
       .then(() => {
         setResult((r) => ({ ...r, [d.id]: 'answered' }));
+        // The ack can land after the user moved on to another card: only the answered card closes or
+        // gives focus back.
         setWant((w) => (w?.id === d.id ? null : w));
         const active = document.activeElement as HTMLElement | null;
+        // Its line may already be gone with the focused button, leaving focus on the body.
         const onIt = !active || active === document.body || !!root.current?.querySelector(`.qcard[data-item="${CSS.escape(d.id)}"]`)?.contains(active);
         if (onIt) leave();
       })
@@ -294,8 +304,8 @@ export function Strip({ sessions, core, hint, onOpen, onRestoreDraft, board = []
     const p = plan(d, s, t);
     const late = checking(d) && now - (restored.current.get(d.id) ?? now) >= CHECK_MS; // V2-1b
     if (late) p.note = t('own.ans.notProved');
-    const text = d.board || d.owner ? d.text : summary(d);
-    const project = d.board ? d.board.project : s?.project;
+    const text = d.board || d.owner ? d.text : summary(d); // v1b-18: a board question is plain text; v1a-23: so is an owner item
+    const project = d.board ? d.board.project : s?.project; // v1b-18
     const error = result[id] && result[id] !== 'answered' ? result[id] : null;
     return (
       <div
@@ -309,7 +319,10 @@ export function Strip({ sessions, core, hint, onOpen, onRestoreDraft, board = []
         role="group"
         aria-label={`${who}, ${project ? base(project) : ''}: ${t(kindKey[d.kind])}. ${text}`}
         onKeyDown={(e) => {
+          // A key that belongs to an IME composition is the IME's, never an answer (keyCode 229 alone is not
+          // composing: a Korean input source sends it for every key, 07a).
           if (e.nativeEvent.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+          // v1b-18: an open full-text panel closes first (the browser closes it on this Escape).
           if (e.code === 'Escape' && e.currentTarget.querySelector('.qfull:popover-open')) return;
           if (e.code === 'Escape') return e.preventDefault(), leave();
           const act = p.acts.find((a) => a.code && a.code === e.code);
@@ -321,6 +334,7 @@ export function Strip({ sessions, core, hint, onOpen, onRestoreDraft, board = []
         <span className="what" title={d.text}>
           {text}
         </span>
+        {/* A rule change keeps its yes here: it says what the session read first, as calm metadata. */}
         {(d.owner?.type === 'permission_answers' || d.owner?.type === 'lead_accounts') && <AfterReading d={d} t={t} />}
         <span className="dim">{project ? base(project) : ''}</span>
         {p.terminal.length > 0 && (
@@ -348,16 +362,20 @@ export function Strip({ sessions, core, hint, onOpen, onRestoreDraft, board = []
               {a.label}
             </button>
           ))}
+          {/* v1a-23: the core approves only what the sheet shows, at the hash it shows. */}
           {d.owner?.type === 'approval' && (
             <button type="button" className="btn" onClick={() => d.owner?.type === 'approval' && setSheet({ name: d.owner.name, subject: d.owner.subject })}>
               {t('rest.shell.strip.review')}
             </button>
           )}
+          {/* Ticket 259: the setup sheet reads the script from the worktree and approves exactly what it shows. */}
           {d.owner?.type === 'setup' && (
             <button type="button" className="btn" onClick={() => d.owner?.type === 'setup' && setSheet({ name: d.owner.path, subject: 'setup' })}>
               {t('rest.shell.strip.review')}
             </button>
           )}
+          {/* v1b-18: the full question in the top layer, so nothing in the window moves; the link opens in the
+              user's browser. */}
           {d.board && (
             <>
               <button type="button" className="btn" popoverTarget={`qfull-${id}`}>
@@ -435,6 +453,7 @@ export function Strip({ sessions, core, hint, onOpen, onRestoreDraft, board = []
         )}
       </div>
       {shown.length > 0 && <div className="qcards">{cards}</div>}
+      {/* v1a-23: outside the cards, so keys typed in the sheet never reach a card's answer keys. */}
       {sheet && <PermissionSheet core={core} name={sheet.name} subject={sheet.subject} onClose={() => setSheet(null)} onGranted={() => setSheet(null)} />}
     </div>
   );

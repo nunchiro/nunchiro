@@ -1603,18 +1603,18 @@ nunchiro layout resize <zone> <px>
 nunchiro layout reset | undo
 ```
 
-- Widgets (v1a): `tree`, `waiting` (the answer strip), `terminal`, `composer`; v1b adds `diff` and `files` (the
+- Widgets (v1a): `tree`, `needs_you` (the Needs you tray; legacy `waiting` is accepted as an alias), `terminal`, `composer`; v1b adds `diff` and `files` (the
   focused session's folder, read only). A widget may appear more
   than once; an unpinned one follows the focused session, `--pin SESSION` (an id or the session's shown name)
   keeps it on one session.
-- Zones are named in the file (`id`); the default layout has `tree`, `terminal`, `waiting` and
-  `composer` zones, and new zones are named after their widget (`terminal-2`). Without `--zone` a command acts on
-  the first terminal zone.
+- Zones are named in the file (`id`); the default layout has `terminal` and `composer` zones (hosting the always-reserved
+  Needs you tray directly above the composer), and new zones are named after their widget (`terminal-2`, `needs-you`).
+  Without `--zone` a command acts on the first terminal zone.
 - `split` halves the zone (both halves share the space) and is refused when either half would go below its
-  widget's minimum size. `edge` adds a zone at a window edge (264 px wide or 160 px high). `add waiting` puts the
-  answer strip back above the composer.
-- `remove waiting` prints that only signals remain (tree rows, AGENTS dots, tab dots, menu bar count). No command
-  may remove the last tree, AGENTS and answer strip together.
+  widget's minimum size. `edge` adds a zone at a window edge (264 px wide or 160 px high). `add needs_you` places a
+  Needs you tray zone directly above the composer.
+- `remove needs_you` removes a custom Needs you zone and returns the always-reserved Needs you tray to its default slot
+  directly above the composer.
 - `reset` restores the default layout. `undo` steps back the file itself, up to 3 earlier versions written by
   Nunchiro (a window or the CLI), and needs no window. A hand edit, or any change
   Nunchiro did not write, ends that history: `undo` then says there is nothing to undo instead of dropping the

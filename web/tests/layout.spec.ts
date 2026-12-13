@@ -200,33 +200,32 @@ test('gutters: a gutter resizes without edit mode; an old `locked = true` file l
   await expect(app.getByRole('toolbar', { name: 'Layout edit' }).getByRole('button', { name: 'Locked' })).toHaveCount(0);
 });
 
-test('waiting-removal notice: removing the answer strip first says only signals remain and how to bring it back', async ({ app, core }) => {
-  legacyLayout(core, { strip: 'top' }); // needs 107 (ticket 180): the strip is not drawn above the composer
+test('needs-you zone removal: removing a custom Needs you zone needs no warning and returns the always-present tray above the composer', async ({ app, core }) => {
+  legacyLayout(core, { strip: 'top' });
   await openWindow(app);
   await edit(app);
-  await expect(zone(app, 'waiting').locator('.zwarn')).toContainText('Nunchiro shows waiting items only in');
+  await expect(zone(app, 'waiting').locator('.zwarn')).toHaveCount(0);
   await zone(app, 'waiting').getByRole('button', { name: 'Remove Needs you from the Needs you zone' }).click();
-  const notice = app.getByRole('alertdialog', { name: 'Remove the answer strip?' });
-  await expect(notice).toContainText('only signals remain: tree rows, AGENTS dots, tab dots and the menu bar count');
-  await expect(notice).toContainText("from Layout's widget library"); // needs 153: no ':add waiting'
-  await notice.getByRole('button', { name: 'Keep it' }).click();
-  await expect(app.locator('#waiting-strip')).toHaveCount(1);
-  await zone(app, 'waiting').getByRole('button', { name: 'Remove Needs you from the Needs you zone' }).click();
-  await notice.getByRole('button', { name: 'Remove' }).click();
-  await expect(app.locator('#waiting-strip')).toHaveCount(0);
-  await expect(app.locator('.emsg')).toContainText("the Answer strip card in Layout's widget library brings it back");
-  // A22: removing the last zone signal is accepted now (the Tree always shows waiting); was a refusal "waiting would show only in the menu bar".
+  await expect(app.getByRole('alertdialog')).toHaveCount(0);
+  await expect(zone(app, 'waiting')).toHaveCount(0);
+  await expect(app.locator('.emsg')).toHaveText('');
   await zone(app, 'context').getByRole('button', { name: /^Remove .* from the Context zone$/ }).click();
   await expect(zone(app, 'context')).toHaveCount(0);
   const undo = app.getByRole('toolbar', { name: 'Layout edit' }).getByRole('button', { name: /^Undo/ });
-  await undo.click(); // brings AGENTS back
-  await undo.click(); // brings the strip back
+  await undo.click(); // brings Context back
+  await undo.click(); // brings the custom Needs you zone back
   await done(app);
   await expect(app.locator('#waiting-strip')).toHaveCount(1);
-  // Default composer renders inside .sview when directly under terminal; waiting placed above terminal keeps its zone.
-  expect(await zones(app)).toEqual(['tree', 'context', 'waiting', 'terminal']); // ticket 180: strip placed on top
+  // Default composer renders inside .sview when directly under terminal; custom Needs you zone placed above terminal keeps its zone.
+  expect(await zones(app)).toEqual(['tree', 'context', 'waiting', 'terminal']);
   await expect(app.locator('.sview .composer')).toHaveCount(1);
   await expect.poll(() => read(core)).toContain('widgets = ["needs_you"]');
+  // Removing the custom Needs you zone and clicking Done returns the always-present tray above the composer outside edit mode too.
+  await edit(app);
+  await zone(app, 'waiting').getByRole('button', { name: 'Remove Needs you from the Needs you zone' }).click();
+  await done(app);
+  expect(await zones(app)).toEqual(['tree', 'context', 'terminal']);
+  await expect(app.locator('.sview #waiting-strip[data-needs-you-tray]')).toHaveCount(1);
 });
 
 test('Reset restores the default layout', async ({ app, core }) => {
@@ -281,7 +280,6 @@ test('Acceptance 14: split, stack, pin and remove give the same layout.toml from
   await app.mouse.up();
   await layoutCli(app, core, 'pin alpha --zone terminal');
   await zone(app, 'waiting').getByRole('button', { name: 'Remove Needs you from the Needs you zone' }).click();
-  await app.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click();
   await done(app);
   // Done has saved: the removed zone is gone from the file ('terminal@alpha' was there already, from the pin's own save).
   await expect.poll(() => read(core)).not.toContain('id = "waiting"');
@@ -329,11 +327,12 @@ test('Acceptance 14: split, stack, pin and remove give the same layout.toml from
   expect(read(core)).toBe(gui);
 });
 
-test('nunchiro layout: removing the strip says what remains; a window in edit mode refuses; bad commands are named', async ({ app, core }) => {
+test('nunchiro layout: removing a custom needs_you zone keeps the default tray without misleading signals-only warning; edit mode refuses; bad commands are named', async ({ app, core }) => {
   await openWindow(app);
   const out = core.cli('layout', 'remove', 'waiting');
-  expect(out.text).toContain('Needs you tray removed: only signals remain');
-  expect(out.text).toContain('nunchiro layout add needs_you');
+  expect(out.text).toContain('remove needs_you');
+  expect(out.text).not.toContain('only signals remain');
+  await expect(app.locator('.sview #waiting-strip[data-needs-you-tray]')).toHaveCount(1);
   expect(() => core.cli('layout', 'split', 'right', 'chat')).toThrow(/unknown widget "chat"/);
   await edit(app);
   expect(() => core.cli('layout', 'add', 'needs_you')).toThrow(/editing the layout: press Done or Cancel/);

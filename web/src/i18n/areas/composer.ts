@@ -120,6 +120,10 @@ declare module '../index' {
     "composer.openHint": true;
     "composer.context": true;
     "composer.removeRef": true;
+    "composer.landing.label": true;
+    "composer.landing.placeholder": true;
+    "composer.landing.noProject": true;
+    "composer.landing.lost": true;
   }
 }
 
@@ -241,6 +245,10 @@ export const en = {
   "composer.openHint": "⌘↵ opens the session",
   "composer.context": "Attached context",
   "composer.removeRef": "Remove {name}",
+  "composer.landing.label": "Message a new session",
+  "composer.landing.placeholder": "Ask anything to start a session in {project}",
+  "composer.landing.noProject": "Add a project to start a session",
+  "composer.landing.lost": "The session ended before it got your message: your text is back on the start screen",
 };
 
 export const ko = {
@@ -360,6 +368,10 @@ export const ko = {
   "composer.openHint": "⌘↵ 세션 열기",
   "composer.context": "첨부한 맥락",
   "composer.removeRef": "{name} 빼기",
+  "composer.landing.label": "새 세션에 메시지 보내기",
+  "composer.landing.placeholder": "무엇이든 물어보세요. {project}에서 세션이 시작됩니다",
+  "composer.landing.noProject": "프로젝트를 추가하면 세션을 시작할 수 있습니다",
+  "composer.landing.lost": "메시지를 받기 전에 세션이 끝났습니다. 입력한 글은 시작 화면에 다시 넣었습니다",
 };
 
 export const ja = {
@@ -479,6 +491,10 @@ export const ja = {
   "composer.openHint": "⌘↵ でセッションを開く",
   "composer.context": "添付したコンテキスト",
   "composer.removeRef": "{name} を外す",
+  "composer.landing.label": "新しいセッションにメッセージ",
+  "composer.landing.placeholder": "何でも聞いてください。{project} でセッションを開始します",
+  "composer.landing.noProject": "プロジェクトを追加するとセッションを開始できます",
+  "composer.landing.lost": "メッセージを受け取る前にセッションが終了しました。入力した文は開始画面に戻しました",
 };
 
 export const zhHans = {
@@ -598,6 +614,10 @@ export const zhHans = {
   "composer.openHint": "⌘↵ 打开会话",
   "composer.context": "附加的上下文",
   "composer.removeRef": "移除 {name}",
+  "composer.landing.label": "给新会话发消息",
+  "composer.landing.placeholder": "随便问，在 {project} 中开始会话",
+  "composer.landing.noProject": "添加项目后即可开始会话",
+  "composer.landing.lost": "会话在收到消息前已结束，你输入的内容已放回开始界面",
 };
 
 export const zhHant = {
@@ -717,6 +737,10 @@ export const zhHant = {
   "composer.openHint": "⌘↵ 開啟工作階段",
   "composer.context": "附加的脈絡",
   "composer.removeRef": "移除 {name}",
+  "composer.landing.label": "傳送訊息給新工作階段",
+  "composer.landing.placeholder": "隨便問，在 {project} 中開始工作階段",
+  "composer.landing.noProject": "新增專案後即可開始工作階段",
+  "composer.landing.lost": "工作階段在收到訊息前已結束，你輸入的內容已放回開始畫面",
 };
 
 export const es = {
@@ -836,6 +860,10 @@ export const es = {
   "composer.openHint": "⌘↵ abre la sesión",
   "composer.context": "Contexto adjunto",
   "composer.removeRef": "Quitar {name}",
+  "composer.landing.label": "Mensaje a una sesión nueva",
+  "composer.landing.placeholder": "Pregunta lo que quieras para iniciar una sesión en {project}",
+  "composer.landing.noProject": "Añade un proyecto para iniciar una sesión",
+  "composer.landing.lost": "La sesión terminó antes de recibir tu mensaje: el texto está de nuevo en la pantalla de inicio",
 };
 
 export const fr = {
@@ -955,6 +983,10 @@ export const fr = {
   "composer.openHint": "⌘↵ ouvre la session",
   "composer.context": "Contexte joint",
   "composer.removeRef": "Retirer {name}",
+  "composer.landing.label": "Message à une nouvelle session",
+  "composer.landing.placeholder": "Demandez ce que vous voulez pour démarrer une session dans {project}",
+  "composer.landing.noProject": "Ajoutez un projet pour démarrer une session",
+  "composer.landing.lost": "La session s’est terminée avant de recevoir votre message : le texte est revenu sur l’écran de départ",
 };
 
 export const pt = {
@@ -1074,6 +1106,10 @@ export const pt = {
   "composer.openHint": "⌘↵ abre a sessão",
   "composer.context": "Contexto anexado",
   "composer.removeRef": "Remover {name}",
+  "composer.landing.label": "Mensagem para uma nova sessão",
+  "composer.landing.placeholder": "Pergunte o que quiser para iniciar uma sessão em {project}",
+  "composer.landing.noProject": "Adicione um projeto para iniciar uma sessão",
+  "composer.landing.lost": "A sessão terminou antes de receber sua mensagem: o texto voltou para a tela inicial",
 };
 
 export { zhHans as 'zh-Hans', zhHant as 'zh-Hant' };

@@ -55,6 +55,8 @@ import { AttachedChips, typingPing } from '../queue/Knock';
 import { clearHomed, useHomed } from './draftHome';
 import { noteWrite, takeWrite } from './nunchiroWrites';
 import { useTeamNow } from '../lead/lead';
+import { forgetPrompt, useLandingReturn } from './landing';
+import { LandingComposer, type Landing } from './LandingComposer';
 
 /** A pane terminal's selection goes to the composer as a quote; nothing is sent. */
 export const insertQuote = (composer: RefObject<HTMLTextAreaElement | null>) => (text: string) => {
@@ -91,6 +93,7 @@ type Props = { first: boolean; pin?: string } & Pick<ReturnType<typeof useCompos
     onAnswer: OnAnswer;
     onRestoreDraft?: () => boolean;
     owner: Decision[];
+    landing: Landing;
   };
 
 /** Ticket 1030: the floating card's height as `--dock-h`, so the output's last lines and its "new" chip stay clear of it.
@@ -123,7 +126,10 @@ const boxOf = (from: HTMLElement) => from.closest('.composer')?.querySelector<HT
 export function ComposerWidget(props: Props) {
   const target = props.pin ? props.pinned(props.pin) : props.current;
   const olderRemote = useOlderRemoteChat(target?.id);
+  useLandingReturn(props.sessions, props.landing.ready, props.landing.active, props.landing.close, props.setPaneNote, props.t);
   if (props.composerHidden) return null;
+  // No tab in front: the box starts a session.
+  if (!props.pin && !props.landing.active) return <LandingComposer {...props} />;
   // A closed shell keeps its composer: Save to file and the temporary $EDITOR copy of its scrollback live in it. A composer the owner pinned stays.
   // A running shell shows its terminal, which takes the keys itself. Seventh look (A S3-2): any ended one (it exited, or its
   // run ended with the core, not only a closed one) shows the read-only line with Restart, as an ended agent's tab does.
@@ -222,6 +228,7 @@ function ComposerBody({ first, pin, target, current, connected, images, pressRow
     const id = target.id;
     return core.request({ op: 'cancel_send', id, send: row.id }).then(
       () => {
+        forgetPrompt(row.id); // the start screen's prompt: its words are in a box again
         if ((box.dataset.draftFor ?? id) === id) return toBox(box, row.content); // a box with no draftFor is not the shared one
         // shortcut: the saved draft is capped at 100,000 characters (composer-drafts.ts), so a held message and a draft
         // that together pass it lose the draft's end; needs a session switch inside the cancel round trip as well. Upgrade

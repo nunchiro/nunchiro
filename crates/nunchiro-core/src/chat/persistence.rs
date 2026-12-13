@@ -296,6 +296,18 @@ impl Store {
     pub fn refresh(&mut self, kind: AgentKind, path: &Path) -> Result<(), String> {
         self.refresh_with(kind, path, false, None)
     }
+    /// A cache indexed before something the chat now shows re-reads once, so a resumed chat gets it.
+    fn needs_backfill(&self, kind: AgentKind, artifacts: bool) -> bool {
+        let has = |k: &str| self.state.extra.contains_key(k);
+        !self.state.key.is_empty()
+            && ((artifacts && !has("artifacts"))
+                // Ticket 383: a Codex cache indexed before injected blocks were dropped loses them on a resume.
+                || (kind == AgentKind::Codex && !has("codex_injected"))
+                // CMD-CHAT-01: a Claude cache indexed before command and boundary rows.
+                || (kind == AgentKind::Claude && !has("cmd_rows"))
+                // Ticket 409: a cache that counted bookkeeping records as skipped re-reads once without them.
+                || (self.state.skipped > 0 && !has("skip_409")))
+    }
     // v1b-06: with a context, artifact events follow the events that confirm them. A cache indexed without
     // artifacts (no `artifacts` key, as main wrote it) starts a new generation once, so its history backfills.
     // `seat`: a confined seat's own transcript, opened with no link in any part of the path (`transcript::in_seat`).
@@ -306,12 +318,7 @@ impl Store {
         seat: bool,
         artifacts: Option<&artifacts::Context>,
     ) -> Result<(), String> {
-        // Ticket 383: a Codex cache indexed before injected blocks were dropped re-reads once, so a resumed chat loses them.
-        let backfill = !self.state.key.is_empty()
-            && ((artifacts.is_some() && !self.state.extra.contains_key("artifacts"))
-                || (kind == AgentKind::Codex && !self.state.extra.contains_key("codex_injected"))
-                // Ticket 409: a cache that counted bookkeeping records as skipped re-reads once without them.
-                || (self.state.skipped > 0 && !self.state.extra.contains_key("skip_409")));
+        let backfill = self.needs_backfill(kind, artifacts.is_some());
         // end v1b-06
         let mut source = transcript::open_transcript(path, seat).map_err(|e| e.to_string())?;
         let meta = source.metadata().map_err(|e| e.to_string())?;
@@ -408,6 +415,9 @@ impl Store {
                 state.extra.insert("codex_injected".into(), json!(1)); // ticket 383
             }
             state.extra.insert("skip_409".into(), json!(1));
+            if kind == AgentKind::Claude {
+                state.extra.insert("cmd_rows".into(), json!(1)); // CMD-CHAT-01
+            }
             self.save(state, events)?;
         }
         Ok(())

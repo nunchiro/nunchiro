@@ -35,6 +35,9 @@ import { MemoryHits, memoryHits } from './MemoryHits';
 import { MATH } from '../features/chat-type';
 import { useFeatureSetting } from '../settings/useFeatureSetting';
 
+/** CMD-CHAT-01: a context size as the ring writes it (205k, 1.2M). */
+const tokenCount = (n: number) => (n >= 1_000_000 ? `${Math.round(n / 100_000) / 10}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
+
 /** Ticket 1072: what the lead's "View in Team" line calls (CentreView's openTeam); null where no Team view exists (a peek). */
 export const TeamOpen = createContext<(() => void) | null>(null);
 
@@ -833,6 +836,32 @@ function RowBody({ row, session, control = false }: { row: Row; session: string;
           {row.output && <Capped id={row.key} text={plain(row.output)} />}
         </div>
       );
+    case 'command': // CMD-CHAT-01
+      return (
+        <div className="cmdrow">
+          {row.name && (
+            <div className="cmdc">
+              <span className="cmdn">{row.name}</span>
+              {row.args && <span className="cmda">{row.args}</span>}
+            </div>
+          )}
+          {row.output && <Capped id={row.key} text={plain(row.output)} className={row.error ? 'cmdo err' : 'cmdo'} />}
+        </div>
+      );
+    case 'boundary': {
+      // CMD-CHAT-01: counts only when the core gave both; a rule with the label centred on it.
+      const label =
+        row.reason === 'cleared'
+          ? t('chat.boundary.cleared')
+          : row.before !== undefined && row.after !== undefined
+            ? t('chat.boundary.compactedCounts', { before: tokenCount(row.before), after: tokenCount(row.after) })
+            : t('chat.boundary.compacted');
+      return (
+        <div className="bndry" role="separator" aria-label={label}>
+          <span>{label}</span>
+        </div>
+      );
+    }
     case 'artifact': // v1b-06
       return <ArtifactCard session={session} data={row.data} newest={!row.older} />;
     case 'summary':

@@ -14,6 +14,11 @@ const BEFORE: Record<string, string> = {
   'chat.held.cancelTip': 'Cancel send: put the words back in the box (Esc)',
   // Look 1117 v14 N14-S3-1: a message the core holds behind a permission or question card.
   'chat.held.card': 'Held until you answer:',
+  // CMD-CHAT-01: the compaction line and the boundary rule, all eight languages in areas/chat.ts.
+  'chat.command.compacting': 'Compacting…',
+  'chat.boundary.compacted': 'Conversation compacted',
+  'chat.boundary.compactedCounts': 'Conversation compacted · {before} → {after}',
+  'chat.boundary.cleared': 'Conversation cleared',
   'chat.v25.working': 'Working',
   'chat.v25.workingFor': 'Working for {time}',
   // ticket 212 (needs 178, lane L3): the waiting row and the no-transcript line, all eight languages in areas/chat.ts.

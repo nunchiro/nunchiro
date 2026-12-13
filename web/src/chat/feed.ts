@@ -28,6 +28,9 @@ export type Data =
   | { kind: 'version_banner'; agent: string; version: string }
   | { kind: 'final_text'; turn_id: string; text: string }
   | { kind: 'shell'; command?: string; output?: string } // ticket 1087: a "!" command the person ran (core chat/mod.rs shell_command)
+  // CMD-CHAT-01: a slash command (name, args) or its local answer, ANSI already stripped by the core (chat/mod.rs local_command).
+  | { kind: 'command'; name?: string; args?: string; output?: string; error?: boolean }
+  | { kind: 'boundary'; reason: 'compacted' | 'cleared'; before?: number; after?: number }
   | ArtifactData; // v1b-06
 
 export interface ChatEvent {

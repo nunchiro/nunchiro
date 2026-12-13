@@ -66,6 +66,82 @@ fn shell_command(text: &str) -> Option<Value> {
     )
 }
 
+/// CMD-CHAT-01: the text between `<tag>` and `</tag>`, or `None` when either end is missing.
+fn tagged<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
+    let (_, rest) = text.split_once(&format!("<{tag}>"))?;
+    rest.split_once(&format!("</{tag}>")).map(|(body, _)| body)
+}
+
+/// CMD-CHAT-01: today's Claude writes a slash command and its local answer as system `local_command` records, and a
+/// compaction as a `compact_boundary` record. They draw as `command` rows (name and args, then the answer with its
+/// escape sequences removed) and `boundary` rows; `/clear` is a boundary, not a command row. `None` for any other
+/// record. A command or answer whose tags cannot be read is one `skipped`, never a half row. A user record that
+/// carries a command (Claude 2.1.329) is not handled here: it keeps its bubble.
+fn local_command(record: &Value) -> Option<Vec<Value>> {
+    if record["type"] != "system" {
+        return None;
+    }
+    let skipped = || vec![json!({"kind":"skipped","count":1})];
+    match record::classify(AgentKind::Claude, record) {
+        Record::Boundary => {
+            let meta = &record["compactMetadata"];
+            let mut event = json!({"kind":"boundary","reason":"compacted"});
+            // A count that is no whole number is left out; the row stays.
+            for (key, from) in [("before", "preTokens"), ("after", "postTokens")] {
+                if let Some(n) = meta[from].as_u64() {
+                    event[key] = n.into();
+                }
+            }
+            Some(vec![event])
+        }
+        Record::Command => {
+            let text = record::claude_text(record);
+            let Some(name) = tagged(&text, "command-name")
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+            else {
+                return Some(skipped());
+            };
+            if name == "/clear" {
+                return Some(vec![json!({"kind":"boundary","reason":"cleared"})]);
+            }
+            if text.contains("<command-args>") && tagged(&text, "command-args").is_none() {
+                return Some(skipped());
+            }
+            let mut event = json!({"kind":"command","name":name});
+            if let Some(args) = tagged(&text, "command-args")
+                .map(str::trim)
+                .filter(|a| !a.is_empty())
+            {
+                event["args"] = args.into();
+            }
+            Some(vec![event])
+        }
+        Record::CommandOutput => {
+            let text = record::claude_text(record);
+            let mut out = vec![];
+            for (tag, error) in [
+                ("local-command-stdout", false),
+                ("local-command-stderr", true),
+            ] {
+                if !text.contains(&format!("<{tag}>")) {
+                    continue;
+                }
+                let Some(body) = tagged(&text, tag) else {
+                    return Some(skipped());
+                };
+                let body = crate::account_signin::strip_ansi(body);
+                let body = body.trim_matches('\n');
+                if !body.trim().is_empty() {
+                    out.push(json!({"kind":"command","output":body,"error":error}));
+                }
+            }
+            Some(out)
+        }
+        _ => None,
+    }
+}
+
 fn hidden(text: &str) -> bool {
     image_source_only(text)
         || matches!(
@@ -77,6 +153,27 @@ fn hidden(text: &str) -> bool {
 /// Ticket 383: shown for a turn that finished with no last message and no error message of its own.
 const CODEX_NO_REPLY: &str =
     "Codex ended this turn without a reply. Open the terminal for details.";
+
+/// A sub-agent's own record shows nothing in the chat, except its closing text, which is the `task_result` of its call.
+fn sidechain_result(record: &Value) -> Vec<Value> {
+    let mut out = vec![];
+    if record["type"] == "assistant"
+        && record["message"]["stop_reason"] == "end_turn"
+        && record["parentToolUseID"].is_string()
+        && let Some(blocks) = record["message"]["content"].as_array()
+    {
+        let text = blocks
+            .iter()
+            .filter_map(|b| b.as_str().or_else(|| b["text"].as_str()))
+            .filter(|t| !hidden(t))
+            .collect::<Vec<_>>()
+            .join("\n");
+        if !text.is_empty() {
+            out.push(json!({"kind":"task_result","tool_id":record["parentToolUseID"],"text":text}));
+        }
+    }
+    out
+}
 
 pub fn project(kind: AgentKind, record: &Value) -> Vec<Value> {
     project_record(kind, record)
@@ -114,24 +211,7 @@ fn project_record(kind: AgentKind, record: &Value) -> Vec<Value> {
         return out;
     }
     if kind == AgentKind::Claude && record["isSidechain"] == true {
-        if record["type"] == "assistant"
-            && record["message"]["stop_reason"] == "end_turn"
-            && record["parentToolUseID"].is_string()
-            && let Some(blocks) = record["message"]["content"].as_array()
-        {
-            let text = blocks
-                .iter()
-                .filter_map(|b| b.as_str().or_else(|| b["text"].as_str()))
-                .filter(|t| !hidden(t))
-                .collect::<Vec<_>>()
-                .join("\n");
-            if !text.is_empty() {
-                out.push(
-                    json!({"kind":"task_result","tool_id":record["parentToolUseID"],"text":text}),
-                );
-            }
-        }
-        return out;
+        return sidechain_result(record);
     }
     // Ticket 222: Claude closes each turn with a turn_duration record; the turn event carries that turn's files.
     if kind == AgentKind::Claude
@@ -139,6 +219,11 @@ fn project_record(kind: AgentKind, record: &Value) -> Vec<Value> {
         && record["subtype"] == "turn_duration"
     {
         return vec![json!({"kind":"turn","turn_id":record["uuid"],"state":"completed"})];
+    }
+    if kind == AgentKind::Claude
+        && let Some(events) = local_command(record)
+    {
+        return events;
     }
     // Q9 pop-J15-1: no whole-record drop on a hidden first block; the loops below hide each hidden block alone. Only
     // these records go whole: /context's table (ticket 1059; the chat keeps only the command's own row) and a
@@ -496,7 +581,19 @@ fn valid_data(data: &Value) -> bool {
         }
         Some("final_text") => text("turn_id") && text("text"),
         Some("shell") => text("command") || text("output"), // ticket 1087
-        Some("artifact") => artifacts::valid(data),         // v1b-06
+        // CMD-CHAT-01: a slash command's name with its args, or its answer (`error`: it came on stderr).
+        Some("command") => {
+            (text("name") || text("output"))
+                && (data["args"].is_null() || text("args"))
+                && (data["error"].is_null() || data["error"].is_boolean())
+        }
+        Some("boundary") => {
+            matches!(data["reason"].as_str(), Some("compacted" | "cleared"))
+                && ["before", "after"]
+                    .iter()
+                    .all(|k| data[k].is_null() || data[k].is_u64())
+        }
+        Some("artifact") => artifacts::valid(data), // v1b-06
         _ => false,
     }
 }

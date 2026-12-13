@@ -424,3 +424,49 @@ fn chat_refresh_survives_transcript_rotation_mid_index() {
         errors.first()
     );
 }
+
+/// CMD-CHAT-01: a Claude cache written before command and boundary rows re-reads once, so a resumed chat gets them.
+#[test]
+fn chat_old_claude_cache_rereads_once_for_command_rows() {
+    let home = home("cmd-chat-01");
+    let path = home.join("fixture.jsonl");
+    fs::write(
+        &path,
+        "{\"type\":\"system\",\"subtype\":\"local_command\",\"content\":\"<command-name>/effort</command-name>\"}\n",
+    )
+    .unwrap();
+    let mut store = Store::open(&home, "session-1").unwrap();
+    store.refresh(AgentKind::Claude, &path).unwrap();
+    let rows = |store: &Store| {
+        store
+            .page(
+                AgentKind::Claude,
+                Some("2.1.310 (Claude Code)"),
+                nunchiro_core::chat::TESTED_VERSIONS,
+                None,
+            )
+            .unwrap()
+            .events
+            .into_iter()
+            .filter(|e| e.data["kind"] == "command")
+            .count()
+    };
+    assert_eq!(rows(&store), 1);
+    let before = store.generation();
+    drop(store);
+    let meta = home.join("chat/session-1.json");
+    let mut state: serde_json::Value = serde_json::from_slice(&fs::read(&meta).unwrap()).unwrap();
+    state.as_object_mut().unwrap().remove("cmd_rows");
+    fs::write(&meta, serde_json::to_vec(&state).unwrap()).unwrap();
+    let mut store = Store::open(&home, "session-1").unwrap();
+    store.refresh(AgentKind::Claude, &path).unwrap();
+    assert_eq!(
+        store.generation(),
+        before + 1,
+        "the old cache is read again"
+    );
+    assert_eq!(rows(&store), 1);
+    store.refresh(AgentKind::Claude, &path).unwrap();
+    assert_eq!(store.generation(), before + 1, "once");
+    fs::remove_dir_all(home).unwrap();
+}

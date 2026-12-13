@@ -27,6 +27,10 @@
   font-size: var(--fs-13);
   z-index: 5;
 }
+/* A menu with no listbox (the saved drafts) scrolls itself. */
+.composer-menu:not(:has(> [role='listbox'])) {
+  overflow-y: auto;
+}
 /* The list scrolls, not the menu: the filter pills stay in view and the listbox box stays inside the menu. */
 .composer-menu > [role='listbox'] {
   min-height: 0;

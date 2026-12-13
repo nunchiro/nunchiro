@@ -8,6 +8,9 @@ export type Ref = { kind: 'file'; path: string } | { kind: 'session'; id: string
 export const refKey = (r: Ref) => (r.kind === 'file' ? `file:${r.path}` : `session:${r.id}`);
 export const refName = (r: Ref) => (r.kind === 'file' ? r.path.split('/').pop() || r.path : r.name);
 
+/** At most this many chips on one session's next message: past it, a pick adds nothing. */
+export const MAX_REFS = 20;
+
 const refs = new Map<string, Ref[]>();
 const subs = new Set<() => void>();
 const NONE: Ref[] = [];
@@ -16,16 +19,18 @@ const subscribe = (f: () => void) => (subs.add(f), () => void subs.delete(f));
 
 export const refsOf = (sid: string) => refs.get(sid) ?? NONE;
 
-/** Adds a chip once; the same file or session twice stays one chip. */
+/** Adds a chip once; the same file or session twice stays one chip, and a full list takes no more. */
 export function addRef(sid: string, r: Ref) {
   const now = refsOf(sid);
-  if (now.some((x) => refKey(x) === refKey(r))) return;
+  if (now.length >= MAX_REFS || now.some((x) => refKey(x) === refKey(r))) return;
   refs.set(sid, [...now, r]);
   emit();
 }
 
 export function dropRef(sid: string, key: string) {
-  refs.set(sid, refsOf(sid).filter((x) => refKey(x) !== key));
+  const left = refsOf(sid).filter((x) => refKey(x) !== key);
+  if (left.length) refs.set(sid, left);
+  else refs.delete(sid); // no empty entry stays behind for a closed session
   emit();
 }
 
@@ -42,7 +47,8 @@ export function putRefs(sid: string, list: Ref[]) {
 
 /** The words the agent gets after the typed text: a slash command stays first, so the chips never go in front of it. */
 export function withRefs(typed: string, list: Ref[]) {
-  const words = list.map((r) => (r.kind === 'file' ? `@${r.path}` : `#${r.name} (Nunchiro session ${r.id})`)).join(' ');
+  // A path with a space is quoted (`@"My Folder/a.md"`), as Claude Code reads it; unquoted it ends at the space.
+  const words = list.map((r) => (r.kind === 'file' ? (/\s/.test(r.path) ? `@"${r.path}"` : `@${r.path}`) : `#${r.name} (Nunchiro session ${r.id})`)).join(' ');
   return [typed.replace(/\s+$/, ''), words].filter(Boolean).join(' ');
 }
 

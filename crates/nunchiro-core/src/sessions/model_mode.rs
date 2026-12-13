@@ -425,6 +425,13 @@ impl Sessions {
         Ok(())
     }
     pub(super) fn set_mode(&mut self, sender: &str, id: &str, mode: &str) -> Response {
+        self.set_mode_inner(sender, id, mode, false)
+    }
+    #[cfg(test)]
+    pub(super) fn set_mode_relayed(&mut self, id: &str, mode: &str) -> Response {
+        self.set_mode_inner("user", id, mode, true)
+    }
+    fn set_mode_inner(&mut self, sender: &str, id: &str, mode: &str, from_relay: bool) -> Response {
         if sender != "user" {
             return Err("operation not granted".into());
         }
@@ -432,7 +439,7 @@ impl Sessions {
         self.observe()?;
         let meta = self.entry(id)?.meta.clone();
         if meta.kind == AgentKind::Acp {
-            return self.set_acp_mode(id, &meta, mode);
+            return self.set_acp_mode(id, &meta, mode, from_relay);
         }
         if !MODES.contains(&mode) {
             return Err(format!("unknown mode: {mode}"));
@@ -529,8 +536,8 @@ impl Sessions {
         Ok(())
     }
     /// Live `session/set_mode` for advertised ACP modes, or startup-only update (`Applies after restart`)
-    /// for launch-only modes. Enforces `Allow Full access` core lock and seat ceilings before any RPC or write.
-    fn set_acp_mode(&mut self, id: &str, meta: &Session, mode: &str) -> Response {
+    /// for launch-only modes on local owner sessions. Enforces `Allow Full access` core lock and seat ceilings.
+    fn set_acp_mode(&mut self, id: &str, meta: &Session, mode: &str, from_relay: bool) -> Response {
         use crate::api::CanonicalMode;
         let canonical = crate::caps::canonical::from_native(AgentKind::Acp, mode)
             .ok_or_else(|| format!("unknown mode: {mode}"))?;
@@ -538,14 +545,15 @@ impl Sessions {
         if canonical == CanonicalMode::FullAccess && !allow_full {
             return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
         }
-        let ceiling = acp_mode_ceiling(self, id, meta, allow_full);
+        let ledger = crate::ledger::Ledger::open(&self.home);
+        let ceiling = acp_mode_ceiling_with(self, &ledger, id, meta, allow_full);
         let check_val =
             crate::caps::canonical::to_native(AgentKind::Acp, canonical).unwrap_or("turbo");
         crate::caps::check_acp_mode_option(ceiling, check_val)?;
         if meta.state != SessionState::Running {
             return Err("agent is not running".into());
         }
-        let (has_live, can_launch) = {
+        let (has_live, can_launch, launch_only_allowed) = {
             let acp = self
                 .entries
                 .get(id)
@@ -557,11 +565,27 @@ impl Sessions {
             (
                 acp.has_live_mode(canonical),
                 acp.can_launch_only_mode(canonical),
+                acp_launch_only_allowed(self, &ledger, id, meta, acp, from_relay),
             )
         };
         if has_live {
-            let acp = self.entry(id)?.acp.as_mut().ok_or("agent is not running")?;
-            acp.start_live_mode_switch(canonical, ceiling)?;
+            let sent_rpc = self
+                .entry(id)?
+                .acp
+                .as_mut()
+                .ok_or("agent is not running")?
+                .start_live_mode_switch(canonical, ceiling)?;
+            let ran_canon = meta
+                .ran_mode
+                .as_deref()
+                .and_then(|r| crate::caps::canonical::from_native(AgentKind::Acp, r));
+            let downgrade = ran_canon.is_some_and(|r| {
+                crate::acp::modes::mode_rank(canonical) < crate::acp::modes::mode_rank(r)
+            });
+            if (!sent_rpc && ran_canon != Some(canonical)) || downgrade {
+                self.entry(id)?.meta.ran_mode = Some(canonical.as_str().into());
+                self.save()?;
+            }
             self.changed();
             return Ok(Reply::ModeUpdated {
                 mode: canonical,
@@ -571,6 +595,11 @@ impl Sessions {
         }
         if !can_launch {
             return Err("this agent does not support that mode".into());
+        }
+        if !launch_only_allowed {
+            return Err(
+                "launch-only mode changes are only available on local owner sessions".into(),
+            );
         }
         let choice = crate::caps::canonical::to_choice(canonical);
         self.set_agent_permission(AgentKind::Acp, choice, meta.acp_agent.as_deref())?;
@@ -889,15 +918,33 @@ impl Sessions {
     }
 }
 
+/// Dispatches an owner socket request, checking `is_relay` lazily only for `Request::SetMode` so
+/// relayed mode switches never mutate Destination's local `agents.permission`.
+pub(crate) fn handle_heard_with_relay(
+    sessions: &mut Sessions,
+    request: Request,
+    is_relay: impl FnOnce() -> bool,
+) -> Response {
+    if matches!(request, Request::SetMode { .. }) && is_relay() {
+        let Request::SetMode { id, mode } = request else {
+            unreachable!();
+        };
+        return sessions.set_mode_inner("user", &id, &mode, true);
+    }
+    sessions.handle_heard(request)
+}
+
 /// Effective ceiling for a live ACP session: `Ask` when read-only, `AcceptEdits` on a Home seat
-/// (`DL-A7`), parent/place ceiling for child or core-started seats, and `Auto` while `Allow Full access` is off.
-pub(super) fn acp_mode_ceiling(
+/// (`DL-A7`), `machine_access` cap for relayed starts, parent/place/ledger/schedule ceiling for child or
+/// staffed seats, and `Auto` while `Allow Full access` is off.
+pub(super) fn acp_mode_ceiling_with(
     sessions: &Sessions,
+    ledger: &crate::ledger::Ledger,
     id: &str,
     meta: &Session,
     allow_full: bool,
 ) -> PermissionChoice {
-    let ledger = crate::ledger::Ledger::open(&sessions.home);
+    let ledger_task = ledger.of_seat(id);
     let read_only = meta.read_only
         || sessions.launched_read_only(id)
         || ledger.seats_read_only(&[id.to_string()]);
@@ -909,13 +956,17 @@ pub(super) fn acp_mode_ceiling(
     } else {
         PermissionChoice::Auto
     };
+    if let Some(access) = meta.machine_access {
+        let mcap = crate::agent_permission::capped_choice(access, PermissionChoice::FullAccess);
+        cap = crate::caps::meet(cap, mcap);
+    }
     let home_lock = meta.home_lock
         || crate::home_lock::in_home(&sessions.home, &meta.cwd)
         || crate::home_lock::in_home(&sessions.home, &meta.project);
     if home_lock {
         cap = crate::caps::meet(cap, PermissionChoice::AcceptEdits);
     }
-    if meta.parent.is_some() || meta.no_mcp {
+    if meta.parent.is_some() || meta.no_mcp || ledger_task.is_some() || meta.schedule.is_some() {
         let place = ledger.place(&meta.project);
         let parent = meta.parent.as_deref().map(|p| {
             crate::caps::ran_choice(
@@ -927,8 +978,54 @@ pub(super) fn acp_mode_ceiling(
         });
         let seat_cap = crate::caps::session_ceiling(&place.seats, false, parent);
         cap = crate::caps::meet(cap, seat_cap);
+        if let Some(task) = &ledger_task
+            && let Some(seat) = task.seats.iter().find(|s| s.session == id)
+        {
+            if !seat.writes {
+                return PermissionChoice::Ask;
+            }
+            cap = crate::caps::meet(cap, crate::caps::of_seat(seat, &place).permission);
+        }
     }
     cap
+}
+
+/// Launch-only (`Applies after restart`) updates to global `agents.permission` are allowed only for
+/// local, writable, non-Home, non-child, non-staffed, non-scheduled, non-machine-relayed owner sessions
+/// whose `agents.toml` entry does not hardcode an explicit `--mode` or skip/bypass flag.
+pub(super) fn acp_launch_only_allowed(
+    sessions: &Sessions,
+    ledger: &crate::ledger::Ledger,
+    id: &str,
+    meta: &Session,
+    acp: &crate::acp::Acp,
+    from_relay: bool,
+) -> bool {
+    if from_relay
+        || meta.machine.is_some()
+        || meta.machine_access.is_some()
+        || meta.remote_worker
+        || meta.parent.is_some()
+        || meta.no_mcp
+        || meta.teammate.is_some()
+        || meta.schedule.is_some()
+        || meta.token_origin.is_some()
+        || meta.side_chat
+        || meta.read_only
+        || meta.home_lock
+        || acp.entry_has_fixed_mode()
+    {
+        return false;
+    }
+    if sessions.launched_read_only(id)
+        || crate::home_lock::in_home(&sessions.home, &meta.cwd)
+        || crate::home_lock::in_home(&sessions.home, &meta.project)
+        || ledger.of_seat(id).is_some()
+        || ledger.seats_read_only(&[id.to_string()])
+    {
+        return false;
+    }
+    true
 }
 
 /// A walk reached its target: it ends, its Skip confirm is kept, and a walk back from a failure says so.

@@ -71,6 +71,13 @@ test('acp_composer_mode_chip_live_and_restart_and_allow_full_lock', async ({ app
   const perms = ownerOk(core, { op: 'agent_permission_get' });
   expect(perms.acp_agents.antigravity).toBe('full-access');
 
+  // Reopen menu while Full access is pendingRestart: `Applies after restart` appears once (no duplicate subtitle).
+  await chip.click();
+  const pendingRow = app.getByRole('menu', { name: 'Permission modes' }).getByRole('menuitemradio', { name: /Full access/ });
+  const pendingText = (await pendingRow.textContent()) ?? '';
+  expect(pendingText.match(/Applies after restart/g)?.length ?? 0).toBe(1);
+  await app.keyboard.press('Escape');
+
   // Turn Allow Full access OFF -> Full access row is disabled with Settings lock note, and core refuses direct RPC.
   ownerOk(core, { op: 'quit_settings', patch: { features: { 'permissions.allow_full_access': false } } });
   await chip.click();

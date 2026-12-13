@@ -124,7 +124,7 @@ export function AcpPermChip({ core, session, connected, t, typed = false }: { co
               <span className="nm-col">
                 <span className="nm">{labelOf(r.canonical)}</span>
                 {r.canonical === 'full-access' && <span className="sub">{t('mode.fullSubtitle')}</span>}
-                {r.appliesAfterRestart && !r.current && <span className="sub">{t('mode.appliesAfterRestart')}</span>}
+                {r.appliesAfterRestart && !r.current && !r.pendingRestart && <span className="sub">{t('mode.appliesAfterRestart')}</span>}
               </span>
               {r.current ? <span className="d">{t('mode.current')}</span> : r.pendingRestart ? <span className="d">{t('mode.appliesAfterRestart')}</span> : null}
             </button>

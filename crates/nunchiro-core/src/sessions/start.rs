@@ -264,7 +264,7 @@ impl Sessions {
             // MF-2: an ACP resume takes its seats back too, so one writer per task holds across it as for Claude.
             self.resume_gate(&launch.start, &launch.project)?;
             let mut session = self.spawn_acp(launch)?; // V2-4a
-            session.read_only |= self.record_launch_flags(&session.id, launch);
+            self.apply_launch_flags(&mut session, launch);
             self.record_start_reach(&mut session, reach, browser_epoch, false);
             return Ok(session);
         }
@@ -304,7 +304,7 @@ impl Sessions {
             launch.daily_sandbox.as_ref(),
             launch.teammate.as_deref(),
         )?;
-        session.read_only |= self.record_launch_flags(&session.id, launch);
+        self.apply_launch_flags(&mut session, launch);
         let strict = seat_private::launch_strict(launch);
         self.record_start_reach(&mut session, reach, browser_epoch, strict);
         if let Some(entry) = self.entries.get_mut(&session.id) {
@@ -337,7 +337,7 @@ impl Sessions {
         let Some(entry) = self.entries.get_mut(id) else {
             return;
         };
-        let next = match (entry.meta.machine_access, launch.capped()) {
+        let next = match (entry.meta.machine_access, launch.capped().or(launch.machine)) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
@@ -780,6 +780,12 @@ impl Sessions {
         }) && ledger.reset_breaker(&task.id).unwrap_or(false)
         {
             let _ = self.retire_item_ask(&task.id);
+        }
+    }
+    fn apply_launch_flags(&mut self, session: &mut Session, launch: &Launch) {
+        session.read_only |= self.record_launch_flags(&session.id, launch);
+        if launch.machine.is_some() {
+            session.machine_access = launch.machine;
         }
     }
     pub(super) fn record_launch_flags(&mut self, id: &str, launch: &Launch) -> bool {

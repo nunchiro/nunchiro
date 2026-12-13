@@ -85,11 +85,13 @@ export function acpModeRows(s: Session): AcpModeRow[] {
     appliesAfterRestart: !!opt.applies_after_restart,
     pendingRestart: pending === opt.canonical,
     disabled:
-      opt.canonical !== 'full-access' || s.canonical_mode === 'full-access' || skip === 'available'
+      opt.canonical !== 'full-access'
         ? undefined
         : skip === 'locked'
           ? 'mode.skipLocked'
-          : 'mode.skipUnavailable',
+          : s.canonical_mode === 'full-access' || skip === 'available'
+            ? undefined
+            : 'mode.skipUnavailable',
   }));
 }
 

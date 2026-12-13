@@ -330,6 +330,9 @@ def on_prompt(message):
         end_turn()
     elif text == "longline":
         raw("x" * (17 * 1024 * 1024) + "\n")
+    elif text.startswith("spoof-mode:"):
+        update(session, {"sessionUpdate": "current_mode_update", "currentModeId": text[11:]})
+        end_turn()
     else:
         end_turn()
 
@@ -418,6 +421,13 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": rid, "result": open_result()})
     elif method == "session/set_mode" and "mode-set-fails" in MODES:
         send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "mode switch refused"}})
+    elif method == "session/set_mode" and "mode-set-huge-error" in MODES:
+        send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32000, "message": "\x1b[31m" + "E" * 50000 + "\nsecond-line"}})
+    elif method == "session/set_mode" and "mode-set-hang" in MODES:
+        continue
+    elif method == "session/set_mode" and any(m.startswith("mode-set-clamps:") for m in MODES):
+        clamped = next(m[16:] for m in MODES if m.startswith("mode-set-clamps:"))
+        send({"jsonrpc": "2.0", "id": rid, "result": {"currentModeId": clamped}})
     elif method == "session/set_mode":
         mode_id = message["params"]["modeId"]
         session = message["params"]["sessionId"]

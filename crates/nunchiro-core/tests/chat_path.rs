@@ -7,6 +7,7 @@ fn chat_codex_cannot_alias_another_rollout_through_a_symlink() {
         let s = Session {
             side_chat: false,
             remote_worker: false,
+            machine_access: None,
             start_receipt: None,
             stopped_sends: Vec::new(),
             codex_home: None,
@@ -80,7 +81,6 @@ fn chat_codex_cannot_alias_another_rollout_through_a_symlink() {
             folder_gone: false,
             ended_ask: None,
             modes: None,
-            machine_access: None,
         };
         let sessions = root.join("codex/sessions");
         fs::create_dir_all(&sessions).unwrap();

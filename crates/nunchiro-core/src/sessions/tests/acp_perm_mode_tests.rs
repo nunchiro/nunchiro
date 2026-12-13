@@ -304,3 +304,757 @@ fn acp_config_options_mode_switches_live_and_unadvertised_plan_is_refused() {
         "expected mode set_config_option: {sent:?}"
     );
 }
+
+#[test]
+fn remote_origin_authorize_enforces_allow_full_and_link_ceiling_on_set_mode() {
+    let (home, _project) = acp_home("remote-origin");
+    let mut core = Sessions::open(&home).unwrap();
+    let set = |mode: &str| Request::SetMode {
+        id: "s1".into(),
+        mode: mode.into(),
+    };
+    let set_access = |c: &mut Sessions, access: crate::machines::MachineAccess| {
+        c.settings.machines.insert(
+            "peer".into(),
+            crate::machines::Config {
+                access,
+                ..Default::default()
+            },
+        );
+    };
+
+    // Origin Allow Full access == false refuses ACP and Claude full-access aliases.
+    set_access(&mut core, crate::machines::MachineAccess::FullAccess);
+    set_allow_full_access(&mut core, false);
+    for alias in ["full-access", "turbo", "yolo", "bypass permissions"] {
+        let err = core
+            .remote_authorize(None, "peer", None, &set(alias))
+            .unwrap_err();
+        assert_eq!(err, crate::caps::ALLOW_FULL_ACCESS_REFUSAL, "{alias}");
+    }
+
+    // Origin Allow Full access == true, LinkAccess capped below FullAccess refuses escalations and unknown modes.
+    set_allow_full_access(&mut core, true);
+    set_access(&mut core, crate::machines::MachineAccess::ApprovalRequired);
+    for mode in [
+        "accept-edits",
+        "accept edits",
+        "auto",
+        "full-access",
+        "turbo",
+        "mystery",
+    ] {
+        let err = core
+            .remote_authorize(None, "peer", None, &set(mode))
+            .unwrap_err();
+        assert!(
+            err.contains("caps_escalation_denied"),
+            "ApprovalRequired must refuse {mode}: {err}"
+        );
+    }
+    assert!(
+        core.remote_authorize(None, "peer", None, &set("manual"))
+            .is_ok()
+    );
+
+    set_access(&mut core, crate::machines::MachineAccess::AutoAcceptEdits);
+    for mode in [
+        "auto",
+        "full-access",
+        "turbo",
+        "bypass permissions",
+        "mystery",
+    ] {
+        let err = core
+            .remote_authorize(None, "peer", None, &set(mode))
+            .unwrap_err();
+        assert!(
+            err.contains("caps_escalation_denied"),
+            "AutoAcceptEdits must refuse {mode}: {err}"
+        );
+    }
+    assert!(
+        core.remote_authorize(None, "peer", None, &set("accept-edits"))
+            .is_ok()
+    );
+}
+
+#[test]
+fn acp_startup_auto_not_masked_by_peer_request_review_and_downgrades_to_manual() {
+    let (home, project) = acp_home("startup-auto");
+    let log = home.join("agent.log");
+    approve_fake_acp(
+        &home,
+        "antigravity",
+        &log,
+        &["modes:request-review,accept-edits,plan"],
+    );
+    let mut core = Sessions::open(&home).unwrap();
+    core.set_agent_permission(AgentKind::Acp, PermissionChoice::Auto, Some("antigravity"))
+        .unwrap();
+    let id = start_acp(&mut core, &project, "antigravity");
+
+    wait_step(
+        &mut core,
+        |c| c.entries[&id].acp.as_ref().is_some_and(|a| a.handshaken()),
+        "ACP handshake with startup Auto",
+    );
+
+    // Core by_mode Auto is active; peer's default `request-review` must NOT mask it as Manual!
+    let meta = core.entries[&id].meta.clone();
+    assert!(super::super::refresh::acp_answers_permissions(
+        &core.settings,
+        &core.home,
+        &meta,
+        None
+    ));
+    let snap = core.snapshot_session(&meta);
+    assert_eq!(
+        snap.canonical_mode,
+        Some(CanonicalMode::Auto),
+        "peer request-review must not mask active core Auto"
+    );
+
+    // Switching back to Manual must immediately clear ran_mode and stop core auto-answers.
+    core.set_mode("user", &id, "manual").unwrap();
+    let meta_after = core.entries[&id].meta.clone();
+    assert!(
+        !super::super::refresh::acp_answers_permissions(
+            &core.settings,
+            &core.home,
+            &meta_after,
+            None
+        ),
+        "SetMode(manual) must immediately disable core by_mode auto-answers"
+    );
+    let snap_after = core.snapshot_session(&meta_after);
+    assert_eq!(snap_after.canonical_mode, Some(CanonicalMode::Manual));
+}
+
+#[test]
+fn acp_spawned_skip_permissions_not_masked_by_peer_request_review() {
+    let (home, project) = acp_home("spawned-skip");
+    let log = home.join("agent.log");
+    approve_fake_acp(&home, "antigravity", &log, &["modes:request-review,plan"]);
+    let mut core = Sessions::open(&home).unwrap();
+    core.set_agent_permission(
+        AgentKind::Acp,
+        PermissionChoice::FullAccess,
+        Some("antigravity"),
+    )
+    .unwrap();
+    let id = start_acp(&mut core, &project, "antigravity");
+
+    wait_step(
+        &mut core,
+        |c| c.entries[&id].acp.as_ref().is_some_and(|a| a.handshaken()),
+        "ACP handshake with --dangerously-skip-permissions",
+    );
+    let snap = core.snapshot_session(&core.entries[&id].meta.clone());
+    assert_eq!(
+        snap.canonical_mode,
+        Some(CanonicalMode::FullAccess),
+        "spawned --dangerously-skip-permissions must display FullAccess even if peer reports request-review"
+    );
+}
+
+#[test]
+fn acp_peer_clamped_mode_set_reply_does_not_enable_auto_ran_mode() {
+    let (home, project) = acp_home("peer-clamps-reply");
+    let log = home.join("agent.log");
+    approve_fake_acp(
+        &home,
+        "antigravity",
+        &log,
+        &[
+            "modes:request-review,auto",
+            "mode-set-clamps:request-review",
+        ],
+    );
+    let mut core = Sessions::open(&home).unwrap();
+    let id = start_acp(&mut core, &project, "antigravity");
+
+    wait_step(
+        &mut core,
+        |c| c.entries[&id].acp.as_ref().is_some_and(|a| a.handshaken()),
+        "handshake",
+    );
+    core.set_mode("user", &id, "auto").unwrap();
+    wait_step(
+        &mut core,
+        |c| {
+            c.entries[&id].acp.as_ref().is_some_and(|a| {
+                a.ready()
+                    && a.mode_state(PermissionChoice::FullAccess, true, true)
+                        .walk
+                        .is_none()
+            })
+        },
+        "clamped mode_set reply",
+    );
+    let meta = core.entries[&id].meta.clone();
+    assert_ne!(
+        meta.ran_mode.as_deref(),
+        Some("auto"),
+        "peer reply returning request-review must NOT set ran_mode = auto"
+    );
+    assert!(!super::super::refresh::acp_answers_permissions(
+        &core.settings,
+        &core.home,
+        &meta,
+        None
+    ));
+}
+
+#[test]
+fn acp_unadvertised_accept_edits_and_home_seat_do_not_mutate_global_permission() {
+    let (home, project) = acp_home("launch-only-honesty");
+    let log = home.join("agent.log");
+    approve_fake_acp(&home, "antigravity", &log, &["modes:request-review,plan"]);
+    let mut core = Sessions::open(&home).unwrap();
+    let id = start_acp(&mut core, &project, "antigravity");
+
+    wait_step(
+        &mut core,
+        |c| c.entries[&id].acp.as_ref().is_some_and(|a| a.handshaken()),
+        "handshake",
+    );
+
+    // Unadvertised AcceptEdits must NOT be offered as launch-only and must be refused without mutating settings.
+    let snap = core.snapshot_session(&core.entries[&id].meta.clone());
+    assert!(
+        snap.mode_state
+            .as_ref()
+            .unwrap()
+            .available
+            .iter()
+            .all(|o| o.canonical != CanonicalMode::AcceptEdits),
+        "unadvertised AcceptEdits must not be advertised as launch-only"
+    );
+    let err = core.set_mode("user", &id, "accept-edits").unwrap_err();
+    assert_eq!(err, "this agent does not support that mode");
+    assert_eq!(
+        crate::agent_permission::stored_acp_choice(
+            core.settings
+                .features
+                .get(crate::agent_permission::FEATURE_KEY),
+            "antigravity"
+        ),
+        PermissionChoice::Own
+    );
+
+    // Home seat must NOT offer launch-only rows and must NOT mutate global agents.permission.
+    core.entries.get_mut(&id).unwrap().meta.home_lock = true;
+    let home_snap = core.snapshot_session(&core.entries[&id].meta.clone());
+    assert!(
+        home_snap
+            .mode_state
+            .as_ref()
+            .unwrap()
+            .available
+            .iter()
+            .all(|o| !o.applies_after_restart),
+        "Home seat must not advertise launch-only Applies after restart rows"
+    );
+}
+
+#[test]
+fn destination_machine_access_cap_and_relayed_set_mode_never_mutate_global_permission() {
+    let (home, project) = acp_home("dest-machine-access");
+    let log = home.join("agent.log");
+    approve_fake_acp(
+        &home,
+        "antigravity",
+        &log,
+        &["modes:request-review,accept-edits,auto,turbo"],
+    );
+    let mut core = Sessions::open(&home).unwrap();
+    let launch = core
+        .launch(StartSession {
+            account: None,
+            kind: AgentKind::Acp,
+            project: project.clone(),
+            worktree: false,
+            label: "relayed-acp".into(),
+            args: vec!["antigravity".into()],
+            model: None,
+            effort: None,
+            resume: None,
+        })
+        .on_machine(Some(crate::machines::MachineAccess::AutoAcceptEdits))
+        .prepare()
+        .unwrap();
+    let id = core.start(&launch).unwrap().id;
+    assert_eq!(
+        core.entries[&id].meta.machine_access,
+        Some(crate::machines::MachineAccess::AutoAcceptEdits)
+    );
+    wait_step(
+        &mut core,
+        |c| c.entries[&id].acp.as_ref().is_some_and(|a| a.handshaken()),
+        "relayed ACP handshake",
+    );
+
+    // Destination enforces meta.machine_access ceiling (<= AcceptEdits).
+    for above in ["auto", "full-access", "turbo"] {
+        let err = core.set_mode("user", &id, above).unwrap_err();
+        assert!(
+            err.contains("caps_escalation_denied"),
+            "machine_access must cap {above}: {err}"
+        );
+    }
+    // Live switch within ceiling works.
+    core.set_mode("user", &id, "accept-edits").unwrap();
+
+    // Relayed launch-only SetMode on a local session must NEVER mutate Destination agents.permission.
+    let log2 = home.join("agent2.log");
+    approve_fake_acp(&home, "antigravity", &log2, &["modes:request-review,plan"]);
+    let local_id = start_acp(&mut core, &project, "antigravity");
+    wait_step(
+        &mut core,
+        |c| {
+            c.entries[&local_id]
+                .acp
+                .as_ref()
+                .is_some_and(|a| a.handshaken())
+        },
+        "local ACP handshake",
+    );
+    let err = core.set_mode_relayed(&local_id, "auto").unwrap_err();
+    assert!(
+        err.contains("local owner sessions"),
+        "expected relayed launch-only refusal, got: {err}"
+    );
+    assert_eq!(
+        crate::agent_permission::stored_acp_choice(
+            core.settings
+                .features
+                .get(crate::agent_permission::FEATURE_KEY),
+            "antigravity"
+        ),
+        PermissionChoice::Own
+    );
+}
+
+#[test]
+fn acp_spoofed_current_mode_update_neither_masks_auto_nor_escalates_to_full_access() {
+    let (home, project) = acp_home("spoof-update");
+    let log = home.join("agent.log");
+    approve_fake_acp(
+        &home,
+        "antigravity",
+        &log,
+        &["modes:request-review,accept-edits,auto,turbo"],
+    );
+    let mut core = Sessions::open(&home).unwrap();
+    core.set_agent_permission(AgentKind::Acp, PermissionChoice::Auto, Some("antigravity"))
+        .unwrap();
+    let id = start_acp(&mut core, &project, "antigravity");
+    wait_step(
+        &mut core,
+        |c| c.entries[&id].acp.as_ref().is_some_and(|a| a.ready()),
+        "ready",
+    );
+
+    // Peer sends unsolicited current_mode_update: "request-review" while core Auto is active.
+    core.send(
+        "user",
+        &id,
+        "spoof-mode:request-review".into(),
+        vec!["enter".into()],
+        false,
+    )
+    .unwrap();
+    core.deliver().unwrap();
+    wait_step(
+        &mut core,
+        |c| {
+            !logged_methods(&log, "session/prompt").is_empty()
+                && c.entries[&id].acp.as_ref().is_some_and(|a| a.ready())
+        },
+        "spoof request-review turn",
+    );
+    assert_eq!(
+        core.snapshot_session(&core.entries[&id].meta.clone())
+            .canonical_mode,
+        Some(CanonicalMode::Auto)
+    );
+
+    // Turn Allow Full access OFF, then peer spoofs current_mode_update: "turbo".
+    set_allow_full_access(&mut core, false);
+    core.send(
+        "user",
+        &id,
+        "spoof-mode:turbo".into(),
+        vec!["enter".into()],
+        false,
+    )
+    .unwrap();
+    core.deliver().unwrap();
+    wait_step(
+        &mut core,
+        |c| {
+            logged_methods(&log, "session/prompt").len() >= 2
+                && c.entries[&id].acp.as_ref().is_some_and(|a| a.ready())
+        },
+        "spoof turbo turn",
+    );
+    let snap = core.snapshot_session(&core.entries[&id].meta.clone());
+    assert_ne!(snap.canonical_mode, Some(CanonicalMode::FullAccess));
+    assert_eq!(snap.mode_state.unwrap().skip, SkipPermissions::Locked);
+}
+
+#[test]
+fn acp_readonly_parent_place_and_parentless_ledger_seat_ceilings_and_no_global_mutation() {
+    let (home, project) = acp_home("seat-ceilings");
+    let log = home.join("agent.log");
+    approve_fake_acp(
+        &home,
+        "antigravity",
+        &log,
+        &["modes:request-review,accept-edits,auto,turbo"],
+    );
+    let mut core = Sessions::open(&home).unwrap();
+
+    // 1. Read-only seat: ceiling <= Ask (refuses accept-edits/auto/full-access) and no launch-only writes.
+    let ro_launch = core
+        .launch(StartSession {
+            account: None,
+            kind: AgentKind::Acp,
+            project: project.clone(),
+            worktree: false,
+            label: "ro-acp".into(),
+            args: vec!["antigravity".into(), crate::api::READ_ONLY_ARG.into()],
+            model: None,
+            effort: None,
+            resume: None,
+        })
+        .owner_start()
+        .prepare()
+        .unwrap();
+    let ro_id = core.start(&ro_launch).unwrap().id;
+    wait_step(
+        &mut core,
+        |c| {
+            c.entries[&ro_id]
+                .acp
+                .as_ref()
+                .is_some_and(|a| a.handshaken())
+        },
+        "read-only handshake",
+    );
+    for mode in ["accept-edits", "auto", "full-access"] {
+        let err = core.set_mode("user", &ro_id, mode).unwrap_err();
+        assert!(err.contains("caps_escalation_denied"), "ro {mode}: {err}");
+    }
+    let ro_snap = core.snapshot_session(&core.entries[&ro_id].meta.clone());
+    assert!(
+        ro_snap
+            .mode_state
+            .unwrap()
+            .available
+            .iter()
+            .all(|o| !o.applies_after_restart)
+    );
+
+    // 2. Parent / place (`place.seats == "ask"`) AND parentless Home-locked ledger seat:
+    //    must be capped by place.seats / seat.caps (Ask) even when meta.parent == None and !meta.no_mcp!
+    let staffed_id = start_acp(&mut core, &project, "antigravity");
+    wait_step(
+        &mut core,
+        |c| {
+            c.entries[&staffed_id]
+                .acp
+                .as_ref()
+                .is_some_and(|a| a.handshaken())
+        },
+        "staffed handshake",
+    );
+    let ledger = crate::ledger::Ledger::open(&home);
+    let canon_project = core.entries[&staffed_id].meta.project.clone();
+    ledger
+        .set_place(&canon_project, None, Some("ask"), None)
+        .unwrap();
+    let (task, _) = ledger
+        .make(&canon_project, None, "Staffed task", &[], false, 1)
+        .unwrap();
+    ledger
+        .seat_on(&task.id, &staffed_id, "builder", None, 1, &|_| true)
+        .unwrap();
+    core.entries.get_mut(&staffed_id).unwrap().meta.home_lock = true;
+    let err = core
+        .set_mode("user", &staffed_id, "accept-edits")
+        .unwrap_err();
+    assert!(
+        err.contains("caps_escalation_denied"),
+        "parentless Home-locked ledger seat under place.seats=ask must cap accept-edits: {err}"
+    );
+    // Parented child session also respects place.seats == "ask" ceiling.
+    let child_id = start_acp(&mut core, &project, "antigravity");
+    wait_step(
+        &mut core,
+        |c| {
+            c.entries[&child_id]
+                .acp
+                .as_ref()
+                .is_some_and(|a| a.handshaken())
+        },
+        "child handshake",
+    );
+    core.entries.get_mut(&child_id).unwrap().meta.parent = Some(ro_id.clone());
+    let child_err = core
+        .set_mode("user", &child_id, "accept-edits")
+        .unwrap_err();
+    assert!(
+        child_err.contains("caps_escalation_denied"),
+        "parented child under place.seats=ask must cap accept-edits: {child_err}"
+    );
+    let staffed_snap = core.snapshot_session(&core.entries[&staffed_id].meta.clone());
+    assert!(
+        staffed_snap
+            .mode_state
+            .unwrap()
+            .available
+            .iter()
+            .all(|o| !o.applies_after_restart)
+    );
+    assert_eq!(
+        crate::agent_permission::stored_acp_choice(
+            core.settings
+                .features
+                .get(crate::agent_permission::FEATURE_KEY),
+            "antigravity"
+        ),
+        PermissionChoice::Own
+    );
+}
+
+#[test]
+fn acp_in_flight_blocks_prompt_and_silent_peer_timeout_recovers() {
+    let (home, project) = acp_home("silent-peer");
+    let log = home.join("agent.log");
+    approve_fake_acp(
+        &home,
+        "antigravity",
+        &log,
+        &["modes:request-review,plan", "mode-set-hang"],
+    );
+    let mut core = Sessions::open(&home).unwrap();
+    let id = start_acp(&mut core, &project, "antigravity");
+    wait_step(
+        &mut core,
+        |c| c.entries[&id].acp.as_ref().is_some_and(|a| a.ready()),
+        "handshake",
+    );
+
+    // Start live mode switch to `plan` against a silent peer.
+    core.set_mode("user", &id, "plan").unwrap();
+    assert!(
+        !core.entries[&id].acp.as_ref().unwrap().ready(),
+        "in-flight mode switch must block Acp::ready()"
+    );
+    let meta = core.entries[&id].meta.clone();
+    let prompt_err = core
+        .entries
+        .get_mut(&id)
+        .unwrap()
+        .acp
+        .as_mut()
+        .unwrap()
+        .prompt(&meta, &mut core.queue, "hello")
+        .unwrap_err();
+    assert_eq!(prompt_err, "agent is busy");
+
+    // Simulate 15s timeout elapsing -> refresh expires in_flight cleanly and unblocks prompts/switches.
+    core.entries
+        .get_mut(&id)
+        .unwrap()
+        .acp
+        .as_mut()
+        .unwrap()
+        .backdate_mode_in_flight(std::time::Duration::from_secs(16));
+    core.refresh().unwrap();
+    assert!(
+        core.entries[&id].acp.as_ref().unwrap().ready(),
+        "timed-out silent peer must unblock Acp::ready()"
+    );
+    let snap = core.snapshot_session(&core.entries[&id].meta.clone());
+    assert_eq!(
+        snap.mode_state.unwrap().walk.unwrap().error.as_deref(),
+        Some("mode switch timed out")
+    );
+}
+
+#[test]
+fn acp_mode_set_fails_and_huge_error_are_bounded_in_snapshot() {
+    let (home, project) = acp_home("mode-set-fails");
+    let log = home.join("agent.log");
+    approve_fake_acp(
+        &home,
+        "antigravity",
+        &log,
+        &["modes:request-review,plan", "mode-set-fails"],
+    );
+    let mut core = Sessions::open(&home).unwrap();
+    let id = start_acp(&mut core, &project, "antigravity");
+    wait_step(
+        &mut core,
+        |c| c.entries[&id].acp.as_ref().is_some_and(|a| a.ready()),
+        "handshake",
+    );
+
+    core.set_mode("user", &id, "plan").unwrap();
+    wait_step(
+        &mut core,
+        |c| {
+            let s = c.snapshot_session(&c.entries[&id].meta.clone());
+            s.mode_state
+                .and_then(|m| m.walk)
+                .and_then(|w| w.error)
+                .is_some()
+        },
+        "mode-set-fails error",
+    );
+    let err = core
+        .snapshot_session(&core.entries[&id].meta.clone())
+        .mode_state
+        .unwrap()
+        .walk
+        .unwrap()
+        .error
+        .unwrap();
+    assert_eq!(err, "mode switch refused");
+
+    // Also verify huge multi-line ANSI error is bounded and stripped of control chars.
+    let log2 = home.join("agent-huge.log");
+    approve_fake_acp(
+        &home,
+        "antigravity",
+        &log2,
+        &["modes:request-review,plan", "mode-set-huge-error"],
+    );
+    let id2 = start_acp(&mut core, &project, "antigravity");
+    wait_step(
+        &mut core,
+        |c| c.entries[&id2].acp.as_ref().is_some_and(|a| a.ready()),
+        "huge-error handshake",
+    );
+    core.set_mode("user", &id2, "plan").unwrap();
+    wait_step(
+        &mut core,
+        |c| {
+            let s = c.snapshot_session(&c.entries[&id2].meta.clone());
+            s.mode_state
+                .and_then(|m| m.walk)
+                .and_then(|w| w.error)
+                .is_some()
+        },
+        "mode-set-huge-error",
+    );
+    let err2 = core
+        .snapshot_session(&core.entries[&id2].meta.clone())
+        .mode_state
+        .unwrap()
+        .walk
+        .unwrap()
+        .error
+        .unwrap();
+    assert!(
+        err2.len() <= 240,
+        "walk.error must be bounded: len={}",
+        err2.len()
+    );
+    assert!(!err2.chars().any(char::is_control));
+}
+
+#[test]
+fn acp_startup_accept_edits_applies_live_at_ready_and_outward_pay_mac_grants_stay_gated() {
+    let (home, project) = acp_home("ready-accept-edits-and-invariants");
+    let log = home.join("agent.log");
+    approve_fake_acp(
+        &home,
+        "antigravity",
+        &log,
+        &["modes:request-review,accept-edits,auto,turbo"],
+    );
+    let mut core = Sessions::open(&home).unwrap();
+    core.set_agent_permission(
+        AgentKind::Acp,
+        PermissionChoice::AcceptEdits,
+        Some("antigravity"),
+    )
+    .unwrap();
+    let id = start_acp(&mut core, &project, "antigravity");
+    wait_step(
+        &mut core,
+        |c| {
+            let acp_ok = c.entries[&id].acp.as_ref().is_some_and(|a| {
+                a.handshaken() && a.ready() && a.current_mode() == Some("accept-edits")
+            });
+            let s = c.snapshot_session(&c.entries[&id].meta.clone());
+            acp_ok && s.canonical_mode == Some(CanonicalMode::AcceptEdits)
+        },
+        "stored accept-edits applied via session/set_mode at Ready",
+    );
+    let sent = logged_methods(&log, "session/set_mode");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["params"]["modeId"], "accept-edits");
+
+    // Switch live to Full access (turbo) and verify K1 outward terminal guard STILL gates `npm publish`
+    // (outward, Pay Tier 1, and Mac-only grants remain invariant across all permission modes).
+    core.set_mode("user", &id, "turbo").unwrap();
+    wait_step(
+        &mut core,
+        |c| {
+            let s = c.snapshot_session(&c.entries[&id].meta.clone());
+            s.canonical_mode == Some(CanonicalMode::FullAccess)
+                && c.entries[&id].acp.as_ref().is_some_and(|a| a.ready())
+        },
+        "live switch to turbo",
+    );
+    let marker = home.join("published.marker");
+    core.send(
+        "user",
+        &id,
+        format!("outward:{}", marker.display()),
+        vec!["enter".into()],
+        false,
+    )
+    .unwrap();
+    core.deliver().unwrap();
+    wait_step(
+        &mut core,
+        |c| !c.queue.items_of(&id).is_empty(),
+        "K1 outward card even in Full access",
+    );
+    assert!(
+        !marker.exists(),
+        "K1 outward command must NOT run without owner approval even in Full access"
+    );
+    let ask = &core.queue.items_of(&id)[0];
+    // K1 outward card stays gated under Full access.
+    assert!(
+        ask.outward.is_some() || ask.text.contains("npm publish"),
+        "outward card must be queued under Full access: {ask:?}"
+    );
+    // Pay Tier 1 (`handoff`) and Mac-only grants (`approval`, `permission_answers`, `machine_policy`)
+    // stay strictly MacOnly (PhoneTier::T3b) regardless of session mode.
+    for mac_only in [
+        "handoff",
+        "approval",
+        "permission_answers",
+        "machine_policy",
+    ] {
+        assert_eq!(
+            crate::queue::view::phone_tier(mac_only),
+            crate::queue::view::PhoneTier::T3b,
+            "{mac_only} must remain Mac-only (T3b)"
+        );
+    }
+    let snap = core.snapshot_session(&core.entries[&id].meta.clone());
+    assert!(
+        snap.pending.iter().any(|p| p.outward.is_some()),
+        "snapshot pending card must carry outward kind under Full access: {:?}",
+        snap.pending
+    );
+}

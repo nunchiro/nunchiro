@@ -727,7 +727,7 @@ impl Launch {
         if choice == PermissionChoice::FullAccess && !self.allow_full_access() {
             return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
         }
-        let supports_skip = acp_agent == "antigravity";
+        let supports_skip = crate::acp::supports_skip_permissions_for_name(&self.home, acp_agent);
         self.permission = crate::agent_permission::acp_launch_args(choice, &[], supports_skip);
         self.ran_mode = crate::agent_permission::acp_mode_name(choice).map(String::from);
         Ok(())

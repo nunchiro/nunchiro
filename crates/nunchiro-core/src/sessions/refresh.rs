@@ -1,6 +1,31 @@
 //! The per-tick refresh: which sessions still run, and an ended agent's marker and card.
 use super::*;
 impl Sessions {
+    /// Computes `(allow_full, per-session ceiling)` once per tick for live ACP entries using a single `Ledger::open`.
+    fn acp_pump_caps(&self) -> (bool, BTreeMap<String, PermissionChoice>) {
+        let live_acp: Vec<&Entry> = self
+            .entries
+            .values()
+            .filter(|e| e.meta.state == SessionState::Running && e.acp.is_some())
+            .collect();
+        if live_acp.is_empty() {
+            return (false, BTreeMap::new());
+        }
+        let allow_full = super::settings::allow_full_access(&self.settings, &self.home);
+        let ledger = crate::ledger::Ledger::open(&self.home);
+        let caps = live_acp
+            .into_iter()
+            .map(|e| {
+                (
+                    e.meta.id.clone(),
+                    super::model_mode::acp_mode_ceiling_with(
+                        self, &ledger, &e.meta.id, &e.meta, allow_full,
+                    ),
+                )
+            })
+            .collect();
+        (allow_full, caps)
+    }
     /// Renews the decision queue's 3 s window-presence lease in-process while an open window WebSocket stays alive.
     pub(crate) fn refresh_queue_client(&mut self) {
         if !self.left {
@@ -29,6 +54,7 @@ impl Sessions {
         let mut saves = vec![];
         let mut finished_workers = vec![];
         let mut acp_settled = vec![]; // ticket 1130 round 3: resumed ACP sessions whose load ended, and how
+        let (acp_allow_full, acp_caps) = self.acp_pump_caps();
         for entry in self.entries.values_mut() {
             // V1A-89: a probe that outlived Start's wait; a failed or hung one reads as a failed `--version` does.
             let answer = entry
@@ -120,48 +146,21 @@ impl Sessions {
             }
             // V2-4a: an ACP agent's messages since the last pass; it ends exited (resumable when it declared
             // `loadSession`) or failed.
-            if let Some(acp) = entry.acp.as_mut() {
-                let before = acp_meta_key(&entry.meta);
-                let linked = entry.linked.as_deref();
-                let auto_allow =
-                    acp_answers_permissions(&self.settings, &self.home, &entry.meta, linked);
-                let state = match acp.pump(&mut entry.meta, &mut self.queue, auto_allow)? {
-                    Ok(true) => {
-                        if acp.handshaken() && self.acp_loading.contains_key(&entry.meta.id) {
-                            acp_settled.push((entry.meta.id.clone(), true));
-                        }
-                        changed |= before != acp_meta_key(&entry.meta) || acp.take_mode_dirty();
-                        continue;
-                    }
-                    Ok(false) => resumable(&entry.meta),
-                    Err(reason) => {
-                        eprintln!("session {}: {reason}", entry.meta.id);
-                        // V2-4b: its card, from the handshake's own reason; a running session never gets one.
-                        // Only before the handshake finished: a running session's later failure is no "no answer".
-                        entry.meta.problem = entry
-                            .meta
-                            .acp_agent
-                            .as_deref()
-                            .filter(|_| !acp.handshaken())
-                            .and_then(|name| {
-                                crate::problems::acp_failed(&crate::acp::label_of(name), &reason)
-                            });
-                        SessionState::Failed
-                    }
-                };
-                acp_settled.push((entry.meta.id.clone(), false));
-                acp.stop();
-                entry.acp = None;
-                entry.meta.state = state;
-                entry.meta.ended_at.get_or_insert(queue::now_ms());
-                entry.meta.pid = None;
-                close_queue(
+            if entry.acp.is_some() {
+                let cap = acp_caps
+                    .get(&entry.meta.id)
+                    .copied()
+                    .unwrap_or(PermissionChoice::Ask);
+                changed |= pump_acp_entry(
+                    entry,
+                    &self.settings,
+                    &self.home,
                     &mut self.queue,
-                    &entry.meta.id,
-                    state == SessionState::Failed,
-                );
-                crate::sandbox::daily::remove_daily_profile(&self.home, &entry.meta.id);
-                changed = true;
+                    &self.acp_loading,
+                    &mut acp_settled,
+                    cap,
+                    acp_allow_full,
+                )?;
                 continue;
             }
             let state = match entry.pty.as_mut().map(|p| (p.alive(), p.lost())) {
@@ -521,6 +520,53 @@ pub(super) fn answer_marker(path: &Path, code: &str) -> std::io::Result<()> {
     }
     file.set_len(0)?;
     file.write_all(format!("seen {code}\n").as_bytes())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pump_acp_entry(
+    entry: &mut Entry,
+    settings: &Settings,
+    home: &Path,
+    queue: &mut queue::Queue,
+    acp_loading: &BTreeMap<String, Vec<String>>,
+    acp_settled: &mut Vec<(String, bool)>,
+    cap: PermissionChoice,
+    allow_full: bool,
+) -> Result<bool, String> {
+    let Some(acp) = entry.acp.as_mut() else {
+        return Ok(false);
+    };
+    let before = acp_meta_key(&entry.meta);
+    let linked = entry.linked.as_deref();
+    let auto_allow = acp_answers_permissions(settings, home, &entry.meta, linked);
+    let state = match acp.pump(&mut entry.meta, queue, auto_allow, cap, allow_full)? {
+        Ok(true) => {
+            if acp.handshaken() && acp_loading.contains_key(&entry.meta.id) {
+                acp_settled.push((entry.meta.id.clone(), true));
+            }
+            return Ok(before != acp_meta_key(&entry.meta) || acp.take_mode_dirty());
+        }
+        Ok(false) => resumable(&entry.meta),
+        Err(reason) => {
+            eprintln!("session {}: {reason}", entry.meta.id);
+            entry.meta.problem = entry
+                .meta
+                .acp_agent
+                .as_deref()
+                .filter(|_| !acp.handshaken())
+                .and_then(|name| crate::problems::acp_failed(&crate::acp::label_of(name), &reason));
+            SessionState::Failed
+        }
+    };
+    acp_settled.push((entry.meta.id.clone(), false));
+    acp.stop();
+    entry.acp = None;
+    entry.meta.state = state;
+    entry.meta.ended_at.get_or_insert(queue::now_ms());
+    entry.meta.pid = None;
+    close_queue(queue, &entry.meta.id, state == SessionState::Failed);
+    crate::sandbox::daily::remove_daily_profile(home, &entry.meta.id);
+    Ok(true)
 }
 
 /// Fields of an ACP session's metadata whose changes trigger a snapshot save.

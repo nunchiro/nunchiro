@@ -5,9 +5,13 @@ use crate::api::{
     AcpModeOption, AgentKind, CanonicalMode, ModeState, ModeWalk, PermissionChoice, SkipPermissions,
 };
 use serde_json::{Value, json};
+use std::time::{Duration, Instant};
 
 const MODES_MAX: usize = 64;
 const MODE_ID_MAX: usize = 100;
+const MODE_ERROR_MAX: usize = 240;
+/// Bounded wait for a peer's `session/set_mode` reply (matches the web UI wait).
+pub(crate) const MODE_SWITCH_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// How a live ACP mode change is sent to the agent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,15 +30,63 @@ pub(crate) struct AdvertisedMode {
 }
 
 #[derive(Debug, Clone)]
+struct InFlightMode {
+    canonical: CanonicalMode,
+    native_id: String,
+    started: Instant,
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct ModeTracker {
     advertised: Vec<AdvertisedMode>,
     from_session_modes: bool,
     current: Option<String>,
-    in_flight: Option<(CanonicalMode, String)>,
+    in_flight: Option<InFlightMode>,
     error: Option<(CanonicalMode, String)>,
     pending_restart: Option<CanonicalMode>,
     supports_skip: bool,
     dirty: bool,
+}
+
+/// Strictness rank of a canonical mode: `Plan`/`Manual` (0) < `AcceptEdits` (1) < `Auto` (2) < `FullAccess` (3).
+pub(crate) fn mode_rank(mode: CanonicalMode) -> u8 {
+    crate::caps::rank(crate::caps::canonical::to_choice(mode)).unwrap_or(0)
+}
+
+/// Bounds and sanitizes untrusted peer RPC error text via `client::fit` so `ModeState.walk.error`
+/// stays single-line, control-char free, and short.
+pub(crate) fn sanitize_error(raw: &str) -> String {
+    let mut val = Value::String(raw.to_string());
+    let _ = super::client::fit(&mut val);
+    let fitted = val.as_str().unwrap_or("");
+    let cleaned: String = fitted
+        .chars()
+        .filter_map(|c| match c {
+            '\n' | '\r' | '\t' => Some(' '),
+            c if c.is_control() => None,
+            c => Some(c),
+        })
+        .take(MODE_ERROR_MAX)
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        "mode switch failed".into()
+    } else {
+        trimmed.into()
+    }
+}
+
+fn within_ceiling(
+    mode_id: &str,
+    ceiling: PermissionChoice,
+    allow_full: bool,
+) -> Option<CanonicalMode> {
+    let canon = crate::caps::canonical::from_native(AgentKind::Acp, mode_id)?;
+    if canon == CanonicalMode::FullAccess && !allow_full {
+        return None;
+    }
+    let cap_rank = crate::caps::rank(crate::caps::resolve(ceiling, None)).unwrap_or(0);
+    (mode_rank(canon) <= cap_rank).then_some(canon)
 }
 
 impl ModeTracker {
@@ -56,7 +108,31 @@ impl ModeTracker {
     }
 
     pub(crate) fn in_flight(&self) -> bool {
-        self.in_flight.is_some()
+        self.in_flight
+            .as_ref()
+            .is_some_and(|f| f.started.elapsed() < MODE_SWITCH_TIMEOUT)
+    }
+
+    /// Expires an in-flight switch that exceeded `MODE_SWITCH_TIMEOUT`, unblocking prompts and switches.
+    pub(crate) fn expire_in_flight(&mut self) -> Option<CanonicalMode> {
+        let expired = self
+            .in_flight
+            .as_ref()
+            .is_some_and(|f| f.started.elapsed() >= MODE_SWITCH_TIMEOUT);
+        if !expired {
+            return None;
+        }
+        let f = self.in_flight.take()?;
+        self.error = Some((f.canonical, "mode switch timed out".into()));
+        self.dirty = true;
+        Some(f.canonical)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn backdate_in_flight(&mut self, ago: Duration) {
+        if let Some(f) = self.in_flight.as_mut() {
+            f.started = Instant::now().checked_sub(ago).unwrap_or(f.started);
+        }
     }
 
     pub(crate) fn take_dirty(&mut self) -> bool {
@@ -64,54 +140,67 @@ impl ModeTracker {
     }
 
     /// Parses mode state from `session/new` or `session/load` (`modes` plus fallback `configOptions`).
-    pub(crate) fn apply_ready(&mut self, modes: &Value, config: &Value) {
+    pub(crate) fn apply_ready(
+        &mut self,
+        modes: &Value,
+        config: &Value,
+        ceiling: PermissionChoice,
+        allow_full: bool,
+    ) {
         if let Some((list, current)) = parse_session_modes(modes) {
-            self.set_session_modes(list, current);
+            self.set_session_modes(list, current, ceiling, allow_full);
         }
-        self.apply_config(config);
+        self.apply_config(config, ceiling, allow_full);
     }
 
     /// Parses `category == "mode"` from ACP `configOptions` (handshake or `config_option_update`).
-    pub(crate) fn apply_config(&mut self, config: &Value) {
+    /// Never overwrites `current` or advertised modes once `session/modes` (`availableModes`) is authoritative.
+    pub(crate) fn apply_config(
+        &mut self,
+        config: &Value,
+        ceiling: PermissionChoice,
+        allow_full: bool,
+    ) {
+        if self.from_session_modes {
+            return;
+        }
         let Some((config_id, current, values)) = parse_config_mode_option(config) else {
             return;
         };
-        if let Some(cur) = current
-            && self.current.as_deref() != Some(cur.as_str())
-        {
-            self.current = Some(cur);
-            self.dirty = true;
+        if let Some(cur) = current {
+            self.set_current_checked(cur, ceiling, allow_full);
         }
-        if !self.from_session_modes {
-            let next: Vec<AdvertisedMode> = values
-                .into_iter()
-                .map(|id| AdvertisedMode {
-                    canonical: crate::caps::canonical::from_native(AgentKind::Acp, &id),
-                    native_id: id,
-                    source: ModeSource::ConfigOption(config_id.clone()),
-                })
-                .collect();
-            if self.advertised != next {
-                self.advertised = next;
-                self.dirty = true;
-            }
+        let next: Vec<AdvertisedMode> = values
+            .into_iter()
+            .map(|id| AdvertisedMode {
+                canonical: crate::caps::canonical::from_native(AgentKind::Acp, &id),
+                native_id: id,
+                source: ModeSource::ConfigOption(config_id.clone()),
+            })
+            .collect();
+        if self.advertised != next {
+            self.advertised = next;
+            self.dirty = true;
         }
     }
 
     /// Handles ACP `session/update` mode notifications (`current_mode_update`, `available_modes_update`,
     /// `modes_update`). Returns `true` when the update was a mode update.
-    pub(crate) fn apply_update(&mut self, u: &Value) -> bool {
+    pub(crate) fn apply_update(
+        &mut self,
+        u: &Value,
+        ceiling: PermissionChoice,
+        allow_full: bool,
+    ) -> bool {
         if u["truncated"] == true {
             return false;
         }
         match u["sessionUpdate"].as_str().unwrap_or_default() {
             "current_mode_update" => {
-                if let Some((list, current)) = parse_session_modes(u)
-                    && !list.is_empty()
-                {
-                    self.set_session_modes(list, current);
+                if let Some((list, current)) = parse_session_modes(u) {
+                    self.set_session_modes(list, current, ceiling, allow_full);
                 } else if let Some(cur) = current_mode_field(u) {
-                    self.set_current(cur);
+                    self.set_current_checked(cur, ceiling, allow_full);
                 }
                 true
             }
@@ -122,7 +211,7 @@ impl ModeTracker {
                     u
                 };
                 if let Some((list, current)) = parse_session_modes(target) {
-                    self.set_session_modes(list, current);
+                    self.set_session_modes(list, current, ceiling, allow_full);
                 }
                 true
             }
@@ -130,25 +219,51 @@ impl ModeTracker {
         }
     }
 
-    fn set_session_modes(&mut self, list: Vec<String>, current: Option<String>) {
-        if !list.is_empty() {
-            let next: Vec<AdvertisedMode> = list
-                .into_iter()
-                .map(|id| AdvertisedMode {
-                    canonical: crate::caps::canonical::from_native(AgentKind::Acp, &id),
-                    native_id: id,
-                    source: ModeSource::SessionMode,
-                })
-                .collect();
-            self.from_session_modes = true;
-            if self.advertised != next {
-                self.advertised = next;
-                self.dirty = true;
+    fn set_session_modes(
+        &mut self,
+        list: Option<Vec<String>>,
+        current: Option<String>,
+        ceiling: PermissionChoice,
+        allow_full: bool,
+    ) {
+        if let Some(list) = list {
+            if list.is_empty() {
+                if !self.advertised.is_empty() || self.from_session_modes {
+                    self.advertised.clear();
+                    self.from_session_modes = false;
+                    self.dirty = true;
+                }
+            } else {
+                let next: Vec<AdvertisedMode> = list
+                    .into_iter()
+                    .map(|id| AdvertisedMode {
+                        canonical: crate::caps::canonical::from_native(AgentKind::Acp, &id),
+                        native_id: id,
+                        source: ModeSource::SessionMode,
+                    })
+                    .collect();
+                self.from_session_modes = true;
+                if self.advertised != next {
+                    self.advertised = next;
+                    self.dirty = true;
+                }
             }
         }
         if let Some(cur) = current {
-            self.set_current(cur);
+            self.set_current_checked(cur, ceiling, allow_full);
         }
+    }
+
+    fn set_current_checked(
+        &mut self,
+        mode_id: String,
+        ceiling: PermissionChoice,
+        allow_full: bool,
+    ) {
+        if within_ceiling(&mode_id, ceiling, allow_full).is_none() {
+            return;
+        }
+        self.set_current(mode_id);
     }
 
     fn set_current(&mut self, mode_id: String) {
@@ -167,38 +282,72 @@ impl ModeTracker {
     }
 
     /// Whether `canonical` can be applied as a launch-only startup permission change (requires restart).
+    /// `AcceptEdits` and `Plan` have no launch-only CLI flag or core auto-answer mode, so they are live-only.
     pub(crate) fn can_launch_only(&self, canonical: CanonicalMode) -> bool {
         match canonical {
-            CanonicalMode::Plan => false,
+            CanonicalMode::Plan | CanonicalMode::AcceptEdits => false,
             CanonicalMode::FullAccess => self.supports_skip,
-            CanonicalMode::Manual | CanonicalMode::AcceptEdits | CanonicalMode::Auto => true,
+            CanonicalMode::Manual | CanonicalMode::Auto => true,
         }
     }
 
     pub(crate) fn begin_switch(&mut self, canonical: CanonicalMode, native_id: String) {
         self.error = None;
-        self.in_flight = Some((canonical, native_id));
+        self.in_flight = Some(InFlightMode {
+            canonical,
+            native_id,
+            started: Instant::now(),
+        });
         self.dirty = true;
     }
 
     pub(crate) fn finish_switch(
         &mut self,
         answer: Result<Option<String>, String>,
-    ) -> Option<(CanonicalMode, Result<(), String>)> {
-        let (canonical, requested) = self.in_flight.take()?;
+        ceiling: PermissionChoice,
+        allow_full: bool,
+    ) -> Option<(CanonicalMode, Result<CanonicalMode, String>)> {
+        let InFlightMode {
+            canonical,
+            native_id: requested,
+            ..
+        } = self.in_flight.take()?;
         self.dirty = true;
         match answer {
             Ok(reported) => {
-                self.set_current(reported.unwrap_or(requested));
+                let effective_id = reported.unwrap_or(requested);
+                let Some(effective) =
+                    crate::caps::canonical::from_native(AgentKind::Acp, &effective_id)
+                else {
+                    let msg = "agent reported an unsupported mode".to_string();
+                    self.error = Some((canonical, msg.clone()));
+                    return Some((canonical, Err(msg)));
+                };
+                if effective == CanonicalMode::FullAccess && !allow_full {
+                    let msg = crate::caps::ALLOW_FULL_ACCESS_REFUSAL.to_string();
+                    self.error = Some((canonical, msg.clone()));
+                    return Some((canonical, Err(msg)));
+                }
+                let cap_rank = crate::caps::rank(crate::caps::resolve(ceiling, None)).unwrap_or(0);
+                if mode_rank(effective) > cap_rank {
+                    let msg = format!(
+                        "caps_escalation_denied: ceiling is {}",
+                        crate::caps::name(crate::caps::resolve(ceiling, None))
+                    );
+                    self.error = Some((canonical, msg.clone()));
+                    return Some((canonical, Err(msg)));
+                }
+                self.set_current(effective_id);
                 self.error = None;
-                if self.pending_restart == Some(canonical) {
+                if self.pending_restart == Some(effective) {
                     self.pending_restart = None;
                 }
-                Some((canonical, Ok(())))
+                Some((canonical, Ok(effective)))
             }
             Err(err) => {
-                self.error = Some((canonical, err.clone()));
-                Some((canonical, Err(err)))
+                let clean = sanitize_error(&err);
+                self.error = Some((canonical, clean.clone()));
+                Some((canonical, Err(clean)))
             }
         }
     }
@@ -218,7 +367,12 @@ impl ModeTracker {
     }
 
     /// Builds `ModeState` for snapshots by iterating `caps::canonical()` (single source of truth).
-    pub(crate) fn mode_state(&self, ceiling: PermissionChoice, allow_full: bool) -> ModeState {
+    pub(crate) fn mode_state(
+        &self,
+        ceiling: PermissionChoice,
+        allow_full: bool,
+        launch_only_allowed: bool,
+    ) -> ModeState {
         let cap_rank = crate::caps::rank(crate::caps::resolve(ceiling, None));
         let mut available = Vec::new();
         let mut skip = SkipPermissions::Unavailable;
@@ -228,7 +382,8 @@ impl ModeTracker {
                 continue;
             }
             let live = self.live_target(info.id);
-            let launch_only = live.is_none() && self.can_launch_only(info.id);
+            let launch_only =
+                launch_only_allowed && live.is_none() && self.can_launch_only(info.id);
             let mode_rank = crate::caps::rank(crate::caps::canonical::to_choice(info.id));
 
             if info.id == CanonicalMode::FullAccess {
@@ -274,19 +429,21 @@ impl ModeTracker {
         let walk = self
             .in_flight
             .as_ref()
-            .map(|(c, _)| ModeWalk {
-                target: canonical_key(*c).into(),
+            .filter(|f| f.started.elapsed() < MODE_SWITCH_TIMEOUT)
+            .map(|f| ModeWalk {
+                target: f.canonical.as_str().into(),
                 error: None,
             })
             .or_else(|| {
                 self.error.as_ref().map(|(c, err)| ModeWalk {
-                    target: canonical_key(*c).into(),
+                    target: c.as_str().into(),
                     error: Some(err.clone()),
                 })
             });
 
         let pending_restart_mode = self
             .pending_restart
+            .filter(|_| launch_only_allowed)
             .filter(|m| *m != CanonicalMode::FullAccess || allow_full)
             .filter(|m| crate::caps::rank(crate::caps::canonical::to_choice(*m)) <= cap_rank);
 
@@ -296,16 +453,6 @@ impl ModeTracker {
             available,
             pending_restart_mode,
         }
-    }
-}
-
-pub(crate) fn canonical_key(mode: CanonicalMode) -> &'static str {
-    match mode {
-        CanonicalMode::Manual => "manual",
-        CanonicalMode::AcceptEdits => "accept-edits",
-        CanonicalMode::Plan => "plan",
-        CanonicalMode::Auto => "auto",
-        CanonicalMode::FullAccess => "full-access",
     }
 }
 
@@ -355,7 +502,7 @@ fn current_mode_field(v: &Value) -> Option<String> {
     None
 }
 
-fn parse_session_modes(v: &Value) -> Option<(Vec<String>, Option<String>)> {
+fn parse_session_modes(v: &Value) -> Option<(Option<Vec<String>>, Option<String>)> {
     if !v.is_object() {
         return None;
     }
@@ -364,20 +511,23 @@ fn parse_session_modes(v: &Value) -> Option<(Vec<String>, Option<String>)> {
         .get("availableModes")
         .or_else(|| v.get("available_modes"))
         .and_then(Value::as_array);
-    let mut ids = Vec::new();
-    for entry in raw_list.into_iter().flatten() {
-        let raw = entry
-            .as_str()
-            .or_else(|| entry.get("id").and_then(Value::as_str))
-            .or_else(|| entry.get("value").and_then(Value::as_str));
-        let Some(id) = raw.and_then(valid_mode_id) else {
-            continue;
-        };
-        if ids.len() < MODES_MAX && !ids.contains(&id) {
-            ids.push(id);
+    let list = raw_list.map(|arr| {
+        let mut ids = Vec::new();
+        for entry in arr {
+            let raw = entry
+                .as_str()
+                .or_else(|| entry.get("id").and_then(Value::as_str))
+                .or_else(|| entry.get("value").and_then(Value::as_str));
+            let Some(id) = raw.and_then(valid_mode_id) else {
+                continue;
+            };
+            if ids.len() < MODES_MAX && !ids.contains(&id) {
+                ids.push(id);
+            }
         }
-    }
-    (current.is_some() || !ids.is_empty()).then_some((ids, current))
+        ids
+    });
+    (current.is_some() || list.is_some()).then_some((list, current))
 }
 
 fn parse_config_mode_option(options: &Value) -> Option<(String, Option<String>, Vec<String>)> {
@@ -419,68 +569,29 @@ fn parse_config_mode_option(options: &Value) -> Option<(String, Option<String>, 
 #[path = "modes_tests.rs"]
 mod tests;
 
-/// Ticket 358: an agent's model option and its choices.
-pub(super) struct ModelOption {
-    pub(super) id: String,
-    pub(super) models: Vec<super::AcpModel>,
-}
-
-/// The first select option of `category` (`model`, or ticket 994's `thought_level`) and its choices, flat or in groups;
-/// `None` when it offers none. After t3code runtimeModel.ts `findModelConfigOption` and
-/// `collectSessionConfigOptionValues` (behaviour only).
-pub(super) fn select_option(options: &Value, category: &str) -> Option<ModelOption> {
-    let option = options.as_array()?.iter().find(|o| {
-        o["category"] == category
-            && o["type"] == "select"
-            && o["id"]
-                .as_str()
-                .is_some_and(|id| !id.trim().is_empty() && id.len() <= 256)
-    })?;
-    let mut models: Vec<super::AcpModel> = Vec::new();
-    for entry in option["options"]
-        .as_array()?
-        .iter()
-        .flat_map(|e| match e["options"].as_array() {
-            Some(group) => group.iter().collect::<Vec<_>>(),
-            None => vec![e],
-        })
-    {
-        let Some(value) = entry["value"]
-            .as_str()
-            .filter(|v| !v.is_empty() && v.chars().count() <= super::MODEL_TEXT_MAX)
-        else {
-            continue;
-        };
-        if models.len() < super::MODELS_MAX && !models.iter().any(|m| m.value == value) {
-            let name = entry["name"].as_str().filter(|n| !n.trim().is_empty());
-            models.push(super::AcpModel {
-                value: value.into(),
-                label: name
-                    .unwrap_or(value)
-                    .chars()
-                    .take(super::MODEL_TEXT_MAX)
-                    .collect(),
-            });
-        }
-    }
-    (!models.is_empty()).then(|| ModelOption {
-        id: option["id"].as_str().unwrap_or_default().into(),
-        models,
-    })
-}
-
-/// Model and effort from the Session Config Options (categories `model` and `thought_level`).
-pub(super) fn config_options(meta: &mut crate::api::Session, options: &Value) {
-    for o in options.as_array().into_iter().flatten() {
-        let value = o["currentValue"]
-            .as_str()
-            .map(|v| v.chars().take(100).collect::<String>());
-        match o["category"].as_str() {
-            Some("model") => meta.model = value,
-            Some("thought_level") => meta.effort = value,
-            _ => {}
-        }
-    }
+/// True when the configured (or bundled known) ACP agent `name` supports `--dangerously-skip-permissions`
+/// (Antigravity 1.5+ CLI or managed `Layout::Current`; false for legacy 1.4.1 or other agents).
+pub(crate) fn supports_skip_permissions_for_name(home: &std::path::Path, name: &str) -> bool {
+    let entry = super::config::load(home)
+        .ok()
+        .and_then(|entries| entries.into_iter().find(|e| e.name == name))
+        .or_else(|| {
+            super::known()
+                .iter()
+                .find(|k| k.name == name)
+                .map(|k| super::config::Entry {
+                    name: k.name.clone(),
+                    command: k.command.clone(),
+                    args: k.args.clone(),
+                    env: k.env.clone(),
+                    display: None,
+                })
+        });
+    let Some(entry) = entry else {
+        return false;
+    };
+    let resolved = super::found(&entry.command);
+    super::antigravity::supports_skip_permissions(home, &entry, resolved.as_deref())
 }
 
 impl super::Acp {
@@ -490,8 +601,14 @@ impl super::Acp {
     pub fn take_mode_dirty(&mut self) -> bool {
         self.modes.take_dirty()
     }
-    pub fn mode_state(&self, ceiling: PermissionChoice, allow_full: bool) -> ModeState {
-        self.modes.mode_state(ceiling, allow_full)
+    pub fn mode_state(
+        &self,
+        ceiling: PermissionChoice,
+        allow_full: bool,
+        launch_only_allowed: bool,
+    ) -> ModeState {
+        self.modes
+            .mode_state(ceiling, allow_full, launch_only_allowed)
     }
     pub fn has_live_mode(&self, canonical: CanonicalMode) -> bool {
         self.modes.live_target(canonical).is_some()
@@ -502,14 +619,74 @@ impl super::Acp {
     pub fn mark_pending_restart_mode(&mut self, canonical: CanonicalMode) {
         self.modes.mark_pending_restart(canonical);
     }
+    pub(super) fn expire_mode_timeout(&mut self) {
+        if self.modes.expire_in_flight().is_some() {
+            self.client.clear_mode_setting();
+            self.flush();
+            self.push(json!({"kind":"message","role":"assistant",
+                "text":"Mode change failed: mode switch timed out"}));
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn backdate_mode_in_flight(&mut self, ago: Duration) {
+        self.modes.backdate_in_flight(ago);
+    }
+    pub(super) fn queue_startup_mode(&mut self, meta: &crate::api::Session) {
+        if meta.read_only
+            || meta.parent.is_some()
+            || meta.no_mcp
+            || meta.teammate.is_some()
+            || meta.schedule.is_some()
+            || self.entry_has_fixed_mode
+        {
+            return;
+        }
+        if let Some(want @ (CanonicalMode::AcceptEdits | CanonicalMode::Manual)) = meta
+            .ran_mode
+            .as_deref()
+            .and_then(|r| crate::caps::canonical::from_native(AgentKind::Acp, r))
+        {
+            self.pending_startup_mode = Some(want);
+        }
+    }
+    pub(super) fn apply_startup_mode_if_idle(
+        &mut self,
+        meta: &crate::api::Session,
+        ceiling: PermissionChoice,
+    ) {
+        let Some(want) = self.pending_startup_mode else {
+            return;
+        };
+        if self.session.is_none()
+            || self.prompting
+            || !self.asks.is_empty()
+            || self.modes.in_flight()
+            || self.setting.is_some()
+            || self.want.is_some()
+        {
+            return;
+        }
+        self.pending_startup_mode = None;
+        if meta.read_only || self.entry_has_fixed_mode {
+            return;
+        }
+        if let Some((native_id, _)) = self.modes.live_target(want)
+            && self.modes.current() != Some(native_id)
+            && crate::caps::check_acp_mode_option(ceiling, native_id).is_ok()
+        {
+            let _ = self.start_live_mode_switch(want, ceiling);
+        }
+    }
     pub(super) fn handle_mode_set(
         &mut self,
         meta: &mut crate::api::Session,
         answer: Result<Option<String>, String>,
+        ceiling: PermissionChoice,
+        allow_full: bool,
     ) {
-        if let Some((canonical, outcome)) = self.modes.finish_switch(answer) {
+        if let Some((_, outcome)) = self.modes.finish_switch(answer, ceiling, allow_full) {
             match outcome {
-                Ok(()) => meta.ran_mode = Some(canonical_key(canonical).into()),
+                Ok(effective) => meta.ran_mode = Some(effective.as_str().into()),
                 Err(error) => {
                     self.flush();
                     self.push(json!({"kind":"message","role":"assistant",
@@ -524,8 +701,14 @@ impl super::Acp {
         canonical: CanonicalMode,
         ceiling: PermissionChoice,
     ) -> Result<bool, String> {
+        self.expire_mode_timeout();
         let session = self.session.clone().ok_or("agent is starting")?;
-        if self.prompting || !self.asks.is_empty() || self.modes.in_flight() {
+        if self.prompting
+            || !self.asks.is_empty()
+            || self.modes.in_flight()
+            || self.setting.is_some()
+            || self.want.is_some()
+        {
             return Err("switch when the agent is idle".into());
         }
         let (native_id, source) = self

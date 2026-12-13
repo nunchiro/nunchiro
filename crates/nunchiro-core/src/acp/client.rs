@@ -306,6 +306,10 @@ impl Client {
         }
         sent
     }
+    /// Clears the in-flight mode RPC id after a timeout so a late reply from a silent peer is ignored.
+    pub(super) fn clear_mode_setting(&self) {
+        self.mode_setting.store(0, Ordering::SeqCst);
+    }
     pub fn cancel(&self, session: &str) -> Result<(), String> {
         self.send(json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":session}}))
     }

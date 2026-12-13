@@ -49,7 +49,7 @@ mod machines;
 pub(crate) mod memory;
 pub(crate) mod placement;
 use send::retire_send;
-mod model_mode;
+pub(crate) mod model_mode;
 mod observe;
 mod outbox;
 mod pages;

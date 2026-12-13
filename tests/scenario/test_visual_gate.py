@@ -968,16 +968,17 @@ console.log(JSON.stringify({ res, md, borderRes }));
     MOCK_DOM = """
 import { collectDomMetrics, extractMetrics, diffMetrics } from './scripts/visual-gate.mjs';
 const V = { display: 'block', visibility: 'visible', overflow: 'visible', overflowX: 'visible', overflowY: 'visible', position: 'static' };
+const picks = (k, sel) => /^(BUTTON|A|SELECT)$/.test(k.tagName) || (sel.includes('-pill') && k.className.includes('-pill'));
 function el(tag, cls, style, rect, opts = {}) {
   const e = {
     tagName: tag.toUpperCase(), id: '', className: cls, style: {}, _style: { ...V, ...style }, _pseudo: opts.pseudo || {},
     _rect: { x: rect.left, y: rect.top, width: rect.right - rect.left, height: rect.bottom - rect.top, ...rect },
-    _kids: [], parentElement: null, _role: opts.role || null,
+    _kids: [], parentElement: null, _role: opts.role || null, open: !!opts.open,
     clientWidth: opts.clientWidth ?? (rect.right - rect.left), scrollWidth: opts.scrollWidth ?? (rect.right - rect.left),
     getAttribute(k) { return k === 'role' ? this._role : null; },
     getBoundingClientRect() { return this._rect; },
     closest(sel) { for (let p = this; p; p = p.parentElement) if (sel === '[role="separator"]' && p._role === 'separator') return p; return null; },
-    querySelectorAll(sel) { const all = []; const walk = (n) => n._kids.forEach((k) => { all.push(k); walk(k); }); walk(this); return sel === '*' ? all : all.filter((k) => /^(BUTTON|A)$/.test(k.tagName)); },
+    querySelectorAll(sel) { const all = []; const walk = (n) => n._kids.forEach((k) => { all.push(k); walk(k); }); walk(this); return sel === '*' ? all : all.filter((k) => picks(k, sel)); },
     remove() {},
   };
   (opts.kids || []).forEach((k) => { k.parentElement = e; e._kids.push(k); });
@@ -996,7 +997,7 @@ function run(roots, overflowRoots = []) {
     querySelectorAll(sel) {
       if (sel === '*') return all;
       if (sel === 'aside') return overflowRoots;
-      if (sel.includes('button')) return all.filter((k) => /^(BUTTON|A)$/.test(k.tagName));
+      if (sel.includes('button')) return all.filter((k) => picks(k, sel));
       return [];
     },
   };
@@ -1089,6 +1090,62 @@ console.log(JSON.stringify(run([side], [side]).overflow.violations.map((v) => v.
         r = run_node_eval(js)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads(r.stdout), ["aside.sbar"])
+
+    def test_clipping_skips_the_body_of_a_closed_details_but_not_its_summary_or_an_open_one(self):
+        js = self.MOCK_DOM + """
+const low = () => ({ top: 30, left: 0, bottom: 60, right: 100 });
+const summary = el('summary', 'head', {}, low(), { kids: [el('button', 'in-summary', {}, low())] });
+const shut = el('details', 'shut', {}, low(), { kids: [summary, el('div', 'body', {}, low(), { kids: [el('button', 'hidden', {}, low())] })] });
+const open = el('details', 'open', {}, low(), { open: true, kids: [el('button', 'shown', {}, low())] });
+const box = el('div', 'box', { overflow: 'hidden', overflowX: 'hidden', overflowY: 'hidden' }, { top: 0, left: 0, bottom: 20, right: 200 }, { kids: [shut, open] });
+console.log(JSON.stringify(run([box]).clipping.violations.map((v) => v.child)));
+"""
+        r = run_node_eval(js)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(sorted(json.loads(r.stdout)), ["button.in-summary", "button.shown"])
+
+    def _overlaps(self, body):
+        js = self.MOCK_DOM + """
+const at = (left, top, w = 100, h = 24) => ({ left, top, right: left + w, bottom: top + h });
+""" + body + """
+console.log(JSON.stringify(res.overlaps.violations.map((v) => [v.first, v.second].sort().join(' + ')).sort()));
+"""
+        r = run_node_eval(js)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def test_overlap_flags_a_pill_printed_over_a_control_and_two_stacked_pills(self):
+        got = self._overlaps("""
+const tools = el('div', 'tools', {}, at(0, 0, 400), { kids: [el('select', 'pick', {}, at(0, 0))] });
+const strip = el('div', 'strip', {}, at(0, 40, 400), { kids: [
+  el('span', 'u5-fleet-pill', { position: 'absolute' }, at(60, 4)), el('span', 'u5-fleet-pill two', { position: 'absolute' }, at(70, 6))] });
+const res = run([tools, strip]);
+""")
+        self.assertEqual(got, [
+            "select.pick + span.u5-fleet-pill",
+            "select.pick + span.u5-fleet-pill.two",
+            "span.u5-fleet-pill + span.u5-fleet-pill.two",
+        ])
+
+    def test_overlap_ignores_containment_overlays_menus_hidden_and_grazing_boxes(self):
+        got = self._overlaps("""
+const row = el('button', 'row', {}, at(0, 0, 200, 30));
+const hit = el('button', 'count-hit', { position: 'absolute' }, at(40, 3, 28, 24));
+const wrap = el('div', 'wrap', {}, at(0, 0, 200, 30), { kids: [row, hit] });
+const card = el('button', 'card', {}, at(0, 100, 200, 80));
+const add = el('button', 'add', { position: 'absolute' }, at(188, 128, 24, 24));
+const node = el('div', 'node', {}, at(0, 100, 200, 80), { kids: [card, add] });
+const menu = el('div', 'menu', {}, at(300, 0, 200, 200), { role: 'menu', kids: [el('button', 'item', {}, at(320, 10))] });
+const under = el('button', 'under', {}, at(310, 20));
+const gone = el('button', 'gone', { visibility: 'hidden' }, at(0, 300));
+const ghost = el('button', 'ghost', { opacity: '0' }, at(10, 300));
+const shown = el('button', 'shown', {}, at(20, 300));
+const near = el('button', 'near', {}, at(119, 300));
+const list = el('div', 'list', { overflowX: 'auto', overflowY: 'auto' }, at(0, 400, 200, 40), { kids: [el('button', 'scrolled-away', {}, at(0, 450))] });
+const below = el('button', 'below', {}, at(0, 450));
+const res = run([wrap, node, menu, under, gone, ghost, shown, near, list, below]);
+""")
+        self.assertEqual(got, [])
 
 
 if __name__ == "__main__":

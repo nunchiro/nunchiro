@@ -39,7 +39,7 @@
 .mach-find { min-width: 180px; }
 /* `Map | List` and the choice rows (.mach-seg): the Settings segmented control (.sseg): a tint track, the chosen part raised. */
 .mach-view, .mach-seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; border-radius: var(--seg-r); background: var(--tint-2); }
-.mach-view button, .mach-seg button { display: inline-flex; align-items: center; gap: var(--sp-4); border: 0; padding: var(--sp-2) var(--sp-8); border-radius: var(--r-6); background: none; color: var(--muted); font: inherit; font-size: var(--fs-12); font-weight: 500; cursor: pointer; }
+.mach-view button, .mach-seg button { display: inline-flex; align-items: center; gap: var(--sp-4); min-height: var(--hit); border: 0; padding: var(--sp-2) var(--sp-8); border-radius: var(--r-6); background: none; color: var(--muted); font: inherit; font-size: var(--fs-12); font-weight: 500; cursor: pointer; }
 .mach-view button:hover:not(:disabled), .mach-seg button:hover:not(:disabled) { color: var(--text); }
 .mach-view button[aria-pressed='true'], .mach-seg button[aria-checked='true'] { background: var(--raised); color: var(--text);
   box-shadow: var(--shadow-card);
@@ -75,8 +75,9 @@
   transform-origin: top left;
 }
 .mach-map-home { position: relative; z-index: 2; }
-.mach-map-peers { display: grid; grid-auto-flow: column; gap: var(--sp-12) var(--sp-16); }
-.mach-map.compact .mach-map-peers { gap: var(--sp-8) var(--sp-12); }
+/* One column: every line then runs from This Mac to its own card and never through another peer's. */
+.mach-map-peers { display: grid; gap: var(--sp-12); }
+.mach-map.compact .mach-map-peers { gap: var(--sp-8); }
 .mach-lane { display: flex; align-items: center; }
 .mach-lane .mach-edge,
 .mach-lane .mach-node-wrap { transition: opacity var(--motion-fast) var(--ease-out); }
@@ -167,7 +168,7 @@
 /* Two separate capsules on the line, both filled, so the curve passes behind them and never through their text:
    the transport above, the access pill centred on the line (the shift is half the transport row). */
 .mach-edge-mid { position: relative; z-index: 2; display: inline-flex; flex-direction: column; align-items: center; gap: var(--sp-4); transform: translateY(calc(-1 * var(--sp-8) - var(--sp-2))); }
-.mach-edge-transport { padding: 0 var(--sp-6); border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--page); color: var(--muted); font-size: var(--fs-10); font-weight: 500; letter-spacing: 0.02em; white-space: nowrap; max-width: 120px; overflow: hidden; text-overflow: ellipsis; pointer-events: none; font-variant-numeric: tabular-nums; }
+.mach-edge-transport { padding: 0 var(--sp-6); border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--page); color: var(--muted); font-size: var(--fs-11); font-weight: 500; letter-spacing: 0.02em; white-space: nowrap; max-width: 120px; overflow: hidden; text-overflow: ellipsis; pointer-events: none; font-variant-numeric: tabular-nums; }
 .mach-edge.connected .mach-edge-transport { border-color: color-mix(in srgb, var(--ok) 55%, var(--line)); }
 .mach-edge.reconnecting .mach-edge-transport { border-style: dashed; border-color: var(--warn); color: var(--warn); }
 .mach-edge.offline .mach-edge-transport { border-style: dashed; }
@@ -177,6 +178,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--sp-4);
+  min-height: var(--hit);
   padding: var(--sp-2) var(--sp-8);
   border: 1px solid var(--line);
   border-radius: var(--r-pill);
@@ -302,7 +304,7 @@
 .mach-now dd.warn { color: var(--warn); }
 .mach-now dd.bad { color: var(--bad-text); }
 .mach-step { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: var(--r-6); overflow: hidden; }
-.mach-step button { width: 28px; border: 0; background: var(--page); color: var(--text); font: inherit; cursor: pointer; }
+.mach-step button { width: 28px; min-height: var(--hit); border: 0; background: var(--page); color: var(--text); font: inherit; cursor: pointer; }
 .mach-step button:disabled { color: var(--muted); cursor: default; }
 .mach-step input { width: 96px; border: 0; border-inline: 1px solid var(--line); padding: var(--sp-4) var(--sp-6); background: var(--panel); color: var(--text); font: inherit; text-align: center; }
 .mach-seg button:disabled { color: var(--muted); cursor: default; }

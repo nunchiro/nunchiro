@@ -229,7 +229,8 @@ test('six_peers_fit_visibly_inside_map_on_render_and_after_pan_zoom_fit', async 
 
   const map = page(app).locator('.mach-map');
   await expect(map).toBeVisible();
-  await expect.poll(async () => Number(await map.getAttribute('data-zoom'))).toBeLessThan(100);
+  // Six peers stay at full size: fit never shrinks the map's text below 11px.
+  await expect(map).toHaveAttribute('data-zoom', '100');
   await expectAllNodesInsideMap(map, allIds, 'initial render (6 peers)');
 
   // Pan and zoom away, then click Fit: every node sits visibly inside .mach-map again and scroll resets to 0.

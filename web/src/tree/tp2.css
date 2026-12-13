@@ -140,6 +140,10 @@
   border-radius: var(--r-pill);
   background: transparent;
   cursor: pointer;
+  /* Centred on the drawn pill and never under the pointer minimum, so the pill itself stays small. */
+  min-width: var(--hit);
+  min-height: var(--hit);
+  transform: translate(-50%, -50%);
 }
 .cpill-hit:focus-visible {
   outline: 2px solid var(--accent);
@@ -396,13 +400,14 @@
   display: inline-flex;
   align-items: center;
   gap: var(--sp-4);
+  min-height: calc(var(--btn-h-sm) + var(--sp-2));
   padding: var(--sp-2) var(--sp-8);
   border: 1px solid var(--line);
   border-radius: var(--r-6);
   background: var(--panel);
   color: var(--text);
   font: inherit;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;

@@ -175,7 +175,10 @@ function Node({ t, m, open, linksOut, match, onOpen, onQuickLink }: {
 }) {
   const place = !m.readOnly && m.policy?.placement && m.policy.placement !== 'normal' ? t(`machines.placement.${m.policy.placement}`) : null;
   // A peer's line: Offline, Standby, or In use with its count. This Mac's line is its outgoing link count instead.
-  const status = !m.online || m.active <= 0 ? stateWord(t, m) : `${stateWord(t, m)} · ${countText(t, m)}`;
+  // A peer still on its way back reads as its line does, never `Offline` beside `Reconnecting…`.
+  const status = !m.online && connOf(m) === 'reconnecting'
+    ? t(m.updating ? 'machineUi.edge.updating' : 'machineUi.edge.reconnecting')
+    : !m.online || m.active <= 0 ? stateWord(t, m) : `${stateWord(t, m)} · ${countText(t, m)}`;
   const sub = osLine(m);
   return (
     <div className={`mach-node-wrap${match === 'true' ? ' match' : ''}`}>
@@ -267,7 +270,6 @@ export function MachineMap({ t, list, links, hosts = {}, query = '', open, onOpe
 }) {
   const home = list.find((m) => m.local)!;
   const peers = list.filter((m) => !m.local);
-  const rows = Math.min(4, peers.length);
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
@@ -288,18 +290,15 @@ export function MachineMap({ t, list, links, hosts = {}, query = '', open, onOpe
     const homeRight = hb.x + hb.w;
     const homeMidY = hb.y + hb.h / 2;
     const next: Record<string, EdgeGeom> = {};
-    peers.forEach((m, i) => {
+    peers.forEach((m) => {
       const el = edgeRefs.current[m.id];
       if (!el) return;
       const eb = relBox(el, stage);
-      const col = Math.floor(i / rows);
       const w = Math.max(120, eb.w);
       const h = Math.max(64, eb.h);
       const ex = w - 8;
       const ey = h / 2;
-      const sx = col === 0 ? homeRight - eb.x : 0;
-      const sy = col === 0 ? homeMidY - eb.y : ey;
-      next[m.id] = makeGeom(w, h, sx, sy, ex, ey);
+      next[m.id] = makeGeom(w, h, homeRight - eb.x, homeMidY - eb.y, ex, ey);
     });
     setGeoms(next);
   };
@@ -324,13 +323,13 @@ export function MachineMap({ t, list, links, hosts = {}, query = '', open, onOpe
     const availH = Math.max(1, vp.clientHeight - padY);
     const contentW = Math.max(1, stage.scrollWidth);
     const contentH = Math.max(1, stage.scrollHeight);
-    const raw = Math.min(1, availW / contentW, availH / contentH);
-    const fitScale = Math.min(1, Math.max(ZOOM_MIN, Math.floor(raw * 100) / 100));
+    // Fit never shrinks: the map's smallest text is 11px at scale 1. A stage wider than the view starts at This Mac
+    // and is dragged; only the owner's own zoom out goes below 1.
     const nextPan = {
-      x: clampPan((availW - contentW * fitScale) / 2),
-      y: clampPan((availH - contentH * fitScale) / 2),
+      x: clampPan(Math.max(0, availW - contentW) / 2),
+      y: clampPan(Math.max(0, availH - contentH) / 2),
     };
-    setZoom((z) => (z === fitScale ? z : fitScale));
+    setZoom(1);
     setPan((p) => (p.x === nextPan.x && p.y === nextPan.y ? p : nextPan));
   };
 
@@ -348,7 +347,7 @@ export function MachineMap({ t, list, links, hosts = {}, query = '', open, onOpe
     ro.observe(stage);
     if (vp) ro.observe(vp);
     return () => ro.disconnect();
-  }, [peerKey, rows]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [peerKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const el = mapRef.current;
@@ -429,11 +428,10 @@ export function MachineMap({ t, list, links, hosts = {}, query = '', open, onOpe
           <div ref={homeRef} className="mach-map-home">
             <Node t={t} m={home} open={open === home.id} linksOut={linkCount} match={homeMatch} onOpen={() => onOpen(home.id)} onQuickLink={onQuickLink} />
           </div>
-          <div className="mach-map-peers" style={{ gridTemplateRows: `repeat(${rows}, auto)` }}>
+          <div className="mach-map-peers">
             {peers.map((m, i) => {
               const matched = !searching || matchesMachine(m, query);
-              const fallbackY = 54 + ((rows - 1) / 2 - (i % rows)) * 116;
-              const geom = geoms[m.id] ?? makeGeom(156, 108, 0, Math.floor(i / rows) === 0 ? fallbackY : 54, 148, 54);
+              const geom = geoms[m.id] ?? makeGeom(156, 108, 0, 54 + ((peers.length - 1) / 2 - i) * 116, 148, 54);
               return (
                 <div className={`mach-lane${searching && !matched ? ' dimmed' : ''}`} key={m.id}>
                   <Edge

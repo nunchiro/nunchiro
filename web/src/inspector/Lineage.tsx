@@ -72,8 +72,10 @@ export function Lineage({ core, session, sessions, t }: { core: CoreClient; sess
       <li key={r.id}>
         <button type="button" className="lrow" data-mark={r.mark} data-row={r.id} onClick={() => go(r)}>
           <span className="lrow-name">
-            <span className="lrow-n">{r.name}</span>
-            <span className="lrow-role"> · {r.role}</span>
+            <span className="lrow-label">
+              <span className="lrow-n">{r.name}</span>
+              <span className="lrow-role"> · {r.role}</span>
+            </span>
             {pill && <MachinePill name={pill} label={t('machineUi.runsHere', { machine: pill })} />}
           </span>
           <RowSlot state={r.mark} ms={r.ms} asks={r.asks} t={t} />

@@ -217,17 +217,33 @@
   flex: 1;
   min-width: 0;
 }
+/* One line high: a role that does not fit beside the whole name wraps out of sight instead of being cut mid-word, and
+   the name keeps the width. */
+.lrow-label {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: min(100%, 8ch);
+  height: 1.5em;
+  line-height: 1.5;
+  overflow: hidden;
+}
 .lrow-n {
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .lrow-role {
+  white-space: nowrap;
+  color: var(--muted);
+}
+.lrow-name > .mach-pill {
+  min-width: 0;
+}
+.lrow-name > .mach-pill .mach-pill-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--muted);
 }
 .insp-loc-cells {
   display: flex;

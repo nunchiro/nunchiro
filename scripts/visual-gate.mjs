@@ -284,6 +284,13 @@ export function collectDomMetrics(config = {}) {
   const clipping = [];
   const interactiveSelector =
     'button, a[href], input, select, textarea, [role="button"], [role="menuitem"], [role="tab"]';
+  // Chromium keeps layout boxes for the body of a closed <details>, so its controls measure as real but never paint.
+  const inClosedDetails = (el) => {
+    for (let c = el, p = el.parentElement; p; c = p, p = p.parentElement) {
+      if (p.tagName === 'DETAILS' && !p.open && c.tagName !== 'SUMMARY') return true;
+    }
+    return false;
+  };
   const hiddenAncestors = [...document.querySelectorAll('*')].filter((el) => {
     const cs = getComputedStyle(el);
     if (cs.display === 'none' || cs.visibility === 'hidden') return false;
@@ -311,7 +318,7 @@ export function collectDomMetrics(config = {}) {
 
     for (const child of anc.querySelectorAll(interactiveSelector)) {
       const ccs = getComputedStyle(child);
-      if (ccs.display === 'none' || ccs.visibility === 'hidden') continue;
+      if (ccs.display === 'none' || ccs.visibility === 'hidden' || inClosedDetails(child)) continue;
       const cr = child.getBoundingClientRect();
       if (cr.width <= 0 || cr.height <= 0) continue;
       // A row past the fold of a scroller between the child and this ancestor is scrolled, not clipped, on that axis,
@@ -344,6 +351,53 @@ export function collectDomMetrics(config = {}) {
           right: Math.round(cr.right * 100) / 100,
         });
       }
+    }
+  }
+
+  // Controls and status pills printed over each other, each box cut to what its scrollers show. Deliberate layering is
+  // not a finding: one box inside the other, a positioned badge on its sibling anchor, or a menu, dialog or sticky bar
+  // over the content under it.
+  const isLayer = (el, cs) =>
+    cs.position === 'sticky' ||
+    ['menu', 'listbox', 'dialog', 'tooltip'].includes(el.getAttribute?.('role')) ||
+    (typeof el.className === 'string' && /(^|\s)(popover|menu)(\s|$)/.test(el.className));
+  const paintedBox = (el) => {
+    const cs = getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden' || inClosedDetails(el)) return null;
+    let { left, top, right, bottom } = el.getBoundingClientRect();
+    let layer = null;
+    const ancestors = new Set();
+    for (let p = el; p; p = p.parentElement) {
+      const ps = p === el ? cs : getComputedStyle(p);
+      if (ps.opacity === '0') return null;
+      if (!layer && isLayer(p, ps)) layer = p;
+      if (p === el) continue;
+      ancestors.add(p);
+      const pr = p.getBoundingClientRect();
+      if (ps.overflowX && ps.overflowX !== 'visible') [left, right] = [Math.max(left, pr.left), Math.min(right, pr.right)];
+      if (ps.overflowY && ps.overflowY !== 'visible') [top, bottom] = [Math.max(top, pr.top), Math.min(bottom, pr.bottom)];
+    }
+    if (right - left <= 0 || bottom - top <= 0) return null;
+    const floating = cs.position === 'absolute' || cs.position === 'fixed';
+    return { el, left, top, right, bottom, layer, ancestors, floating };
+  };
+  const within = (a, b) => a.left >= b.left - 0.5 && a.top >= b.top - 0.5 && a.right <= b.right + 0.5 && a.bottom <= b.bottom + 0.5;
+  const painted = [...document.querySelectorAll(`${interactiveSelector}, [data-freshness], .pill, [class*="-pill"]`)]
+    .map(paintedBox)
+    .filter(Boolean);
+  const overlaps = [];
+  for (let i = 0; i < painted.length; i++) {
+    for (let j = i + 1; j < painted.length; j++) {
+      const a = painted[i];
+      const b = painted[j];
+      const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+      const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+      if (w <= 1 || h <= 1 || a.layer !== b.layer) continue;
+      if (a.ancestors.has(b.el) || b.ancestors.has(a.el) || within(a, b) || within(b, a)) continue;
+      if (a.el.parentElement === b.el.parentElement && a.floating !== b.floating) continue;
+      const smaller = Math.min((a.right - a.left) * (a.bottom - a.top), (b.right - b.left) * (b.bottom - b.top));
+      if (w * h < smaller * 0.1) continue;
+      overlaps.push({ first: describe(a.el), second: describe(b.el), width: Math.round(w * 100) / 100, height: Math.round(h * 100) / 100 });
     }
   }
 
@@ -464,6 +518,7 @@ export function collectDomMetrics(config = {}) {
       containers,
     },
     clipping,
+    overlaps,
     fixedLeaks,
     hitTargets,
     landmarks,
@@ -520,6 +575,7 @@ function normalizeSnapshot(raw, overrides = {}) {
         : [],
     },
     clipping: Array.isArray(src.clipping) ? src.clipping.map((c) => ({ ...c })) : [],
+    overlaps: Array.isArray(src.overlaps) ? src.overlaps.map((o) => ({ ...o })) : [],
     fixedLeaks: Array.isArray(src.fixedLeaks) ? src.fixedLeaks.map((f) => ({ ...f })) : [],
     hitTargets: Array.isArray(src.hitTargets)
       ? src.hitTargets.map((t) => ({
@@ -821,6 +877,24 @@ function evaluateClipping(snapshot, opts, findings) {
   };
 }
 
+function evaluateOverlaps(snapshot, findings) {
+  const violations = [];
+  for (const o of snapshot.overlaps || []) {
+    const v = { first: String(o.first), second: String(o.second), width: safeNum(o.width), height: safeNum(o.height) };
+    violations.push(v);
+    findings.push({
+      id: `overlap-${violations.length}`,
+      category: 'control-overlap',
+      severity: 'FAIL',
+      bucket: 'Fix now',
+      landmark: v.first,
+      message: `"${v.first}" overlaps "${v.second}" (${v.width}x${v.height}px)`,
+      detail: v,
+    });
+  }
+  return { status: violations.length ? 'FAIL' : 'PASS', violations };
+}
+
 function evaluateFixedLeaks(snapshot, findings) {
   const violations = [];
   for (const leak of snapshot.fixedLeaks || []) {
@@ -970,13 +1044,14 @@ export function diffMetrics(targetInput, baselineInput = null, options = {}) {
   const surfaces = evaluateSurfaces(target, opts, findings);
   const overflow = evaluateOverflow(target, findings);
   const clipping = evaluateClipping(target, opts, findings);
+  const overlaps = evaluateOverlaps(target, findings);
   const fixedLeaks = evaluateFixedLeaks(target, findings);
   const hitTargets = evaluateHitTargets(target, opts, findings);
   const landmarks = evaluateLandmarks(target, baseline, opts, findings);
 
   const fixNowCount = findings.filter((f) => f.severity === 'FAIL').length;
   const warnCount = findings.filter((f) => f.severity === 'WARN').length;
-  const checks = [surfaces.status, overflow.status, clipping.status, fixedLeaks.status, hitTargets.status];
+  const checks = [surfaces.status, overflow.status, clipping.status, overlaps.status, fixedLeaks.status, hitTargets.status];
   const passCount = checks.filter((s) => s === 'PASS').length + landmarks.filter((l) => l.status === 'PASS').length;
   const verdict = fixNowCount > 0 ? 'FAIL' : warnCount > 0 ? 'WARN' : 'PASS';
 
@@ -993,6 +1068,7 @@ export function diffMetrics(targetInput, baselineInput = null, options = {}) {
     surfaces,
     overflow,
     clipping,
+    overlaps,
     fixedLeaks,
     hitTargets,
     landmarks,
@@ -1033,6 +1109,9 @@ export function formatMarkdownSummary(report) {
     );
     lines.push(
       `| ${esc(r.screen)} | ${esc(r.theme)} | ${esc(r.fixture)} | inner-box clipping | ${r.clipping.violations.length} clipped | 0 | - | ${r.clipping.status} |`,
+    );
+    lines.push(
+      `| ${esc(r.screen)} | ${esc(r.theme)} | ${esc(r.fixture)} | control overlap | ${r.overlaps?.violations.length ?? 0} pairs | 0 | - | ${r.overlaps?.status ?? 'PASS'} |`,
     );
     lines.push(
       `| ${esc(r.screen)} | ${esc(r.theme)} | ${esc(r.fixture)} | fixed-position leaks | ${r.fixedLeaks.violations.length} leaks | 0 | - | ${r.fixedLeaks.status} |`,
@@ -1121,6 +1200,17 @@ function renderDiffRows(diff) {
     <td><code>0</code></td>
     <td>${escapeHtml(clipViolations.map((v) => `${v.child} in ${v.ancestor}`).join('; ') || 'none')}</td>
     <td><span class="${pillClass(diff.clipping?.status)}">${escapeHtml(diff.clipping?.status)}</span></td>
+  </tr>`);
+
+  const pairs = Array.isArray(diff.overlaps?.violations) ? diff.overlaps.violations : [];
+  const overlapStatus = diff.overlaps?.status ?? 'PASS';
+  rows.push(`<tr>
+    <td>${fixtureLabel}</td>
+    <td>Control overlap</td>
+    <td><code>${escapeHtml(`${safeNum(pairs.length)} pair(s)`)}</code></td>
+    <td><code>0</code></td>
+    <td>${escapeHtml(pairs.map((v) => `${v.first} on ${v.second}`).join('; ') || 'none')}</td>
+    <td><span class="${pillClass(overlapStatus)}">${escapeHtml(overlapStatus)}</span></td>
   </tr>`);
 
   const leakViolations = Array.isArray(diff.fixedLeaks?.violations) ? diff.fixedLeaks.violations : [];

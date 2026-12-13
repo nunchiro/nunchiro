@@ -1137,7 +1137,7 @@ export function UsagePage({
           {freshnessCues.map((cue) => (
             <span
               key={cue.machineId}
-              className={`u5-fleet-pill ${cue.kind}`}
+              className={`u5-fleet-pill u5-fleet-pill-${cue.kind}`}
               data-machine-cue={cue.machineId}
               data-freshness={cue.kind}
             >

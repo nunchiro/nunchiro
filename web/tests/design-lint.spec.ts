@@ -1,11 +1,13 @@
 // Design lint ratchets: regression guards for visual-craft anti-patterns in the composer, its menu, the Needs-You tray
-// and the Diff header.
+// the Diff header, and pointer targets on the tree, Usage and Machines.
 import type { Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { type Core, expect, openWindow, REPO, test } from './fixtures';
 import { injectPending, item } from './agent-pane';
+import { openSettings } from './settings-modal';
+import { goPage } from './settings-nav';
 
 const SETTINGS_KEY = 'nunchiro.settings.v1';
 
@@ -280,4 +282,194 @@ test('diff_header_title_base_and_label_truncate_with_ellipsis_in_korean', async 
   const m = await label.evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth, h: el.getBoundingClientRect().height }));
   expect(m.sw, 'label overflows and truncates').toBeGreaterThan(m.cw);
   expect(m.h, 'label stays on one line').toBeLessThanOrEqual(20);
+});
+
+// Ratchets: pointer targets of 24px or more, 11px map text, and no pill on top of a control.
+type Box = { x: number; y: number; width: number; height: number };
+
+/** Answers the reads in `answer` in the core's place; `snapshot` may change each snapshot before the page reads it. */
+async function mockCore(
+  page: Page,
+  answer: (r: { op: string; label?: string; machine?: string; request?: { op: string } }) => object | undefined,
+  snapshot?: (sessions: Record<string, unknown>[]) => void,
+) {
+  await page.routeWebSocket(/\/ws$/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((m) => {
+      const frame = typeof m === 'string' ? JSON.parse(m) : null;
+      const own = frame?.request ? answer(frame.request) : undefined;
+      if (own) ws.send(JSON.stringify({ id: frame.id, response: 'Err' in own ? own : { Ok: own } }));
+      else server.send(m);
+    });
+    server.onMessage((m) => {
+      const frame = snapshot && typeof m === 'string' ? JSON.parse(m) : null;
+      if (frame?.event !== 'snapshot') return ws.send(m);
+      snapshot!(frame.sessions ?? []);
+      ws.send(JSON.stringify(frame));
+    });
+  });
+}
+
+const peer = (machine: string, state = 'up') => ({
+  machine,
+  status: 'x',
+  error: null,
+  channel: { state, since_ms: 0, local_protocol: 2, latency_ms: 25 },
+  access: 'auto',
+  projects: {},
+  active_workers: 0,
+  policy: { placement: 'normal', pacing: 'automatic', max_workers: null, role_note: null },
+  folders: {},
+});
+
+/** Every visible match is at least `--hit` (24px) on both sides; 23.94px fails. */
+async function expectHitTargets(page: Page, selector: string, label: string) {
+  await expect(page.locator(selector).first(), `${label}: ${selector} present`).toBeVisible();
+  const small = await page.locator(selector).evaluateAll((els) =>
+    els
+      .map((e) => ({ r: e.getBoundingClientRect(), name: `${e.className} "${(e.getAttribute('aria-label') ?? e.textContent ?? '').trim().slice(0, 30)}"` }))
+      .filter(({ r }) => r.width > 0 && r.height > 0 && (r.width < 23.99 || r.height < 23.99))
+      .map(({ r, name }) => `${name} ${r.width.toFixed(2)}x${r.height.toFixed(2)}`),
+  );
+  expect(small, `${label}: ${selector} below 24px`).toEqual([]);
+}
+
+async function openSettingsPage(page: Page, id: 'machines' | 'usage') {
+  await openSettings(page);
+  await goPage(page, id);
+}
+
+const setLanguage = async (page: Page, language: 'en' | 'ko') => {
+  await page.evaluate(([k, l]) => localStorage.setItem(k, JSON.stringify({ ...JSON.parse(localStorage.getItem(k) ?? '{}'), language: l })), [SETTINGS_KEY, language]);
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('lang', language);
+};
+
+test('usage_freshness_pills_stay_in_flow_and_never_cover_the_toolbar_dark_light_en_ko', async ({ app, core }) => {
+  core.shell(core.project('usage-pills'), 'alpha');
+  const peers = ['macbook-pro', 'studio-display-room', 'linux-build-box'];
+  await mockCore(app, (r) => {
+    if (r.op === 'machine_status') return { type: 'machines', machines: peers.map((p) => peer(p, 'down')) };
+    if (r.op === 'remote') return { Err: 'offline: machine unreachable' };
+  });
+  await openWindow(app);
+  await openSettingsPage(app, 'usage'); // in English; a reload keeps Settings open on this page
+  for (const [scheme, language] of [['dark', 'en'], ['light', 'ko']] as const) {
+    await app.emulateMedia({ colorScheme: scheme });
+    await setLanguage(app, language);
+    const cues = app.locator('#s-usage [data-machine-cue]');
+    await expect(cues).toHaveCount(peers.length);
+    // The bare `.offline` class is the terminal's floating banner: it lifts anything that wears it out of the flow.
+    await expect(app.locator('#s-usage .offline')).toHaveCount(0);
+    const positions = await cues.evaluateAll((els) => els.map((e) => getComputedStyle(e).position));
+    expect(positions, `${scheme} ${language}`).toEqual(peers.map(() => 'static'));
+    const controls: Box[] = [];
+    for (const c of await app.locator('#s-usage select:visible, #s-usage button:visible').all()) controls.push((await c.boundingBox())!);
+    for (const cue of await cues.all()) {
+      const box = (await cue.boundingBox())!;
+      for (const c of controls) expect(boxesOverlap(box, c), `${scheme} ${language}: a pill covers a control`).toBe(0);
+    }
+  }
+});
+
+test('usage_tabs_and_legend_buttons_are_24px_targets', async ({ app, core }) => {
+  core.shell(core.project('usage-hits'), 'alpha');
+  const day = Math.floor(Date.now() / 86_400_000);
+  const used = { tokens: 100_000, cost_micro: 1_000_000 };
+  const row = { key: 'claude', tokens: used.tokens, parts: [50_000, 20_000, 10_000, 20_000], cost_micro: used.cost_micro, cache_saved_micro: 0, unpriced: 0, turns: 3, sessions: 1 };
+  const detail = {
+    days: 30,
+    total: { ...row, turns: 3 },
+    active_days: 1,
+    first_day: day,
+    daily: [used.tokens],
+    hours: [],
+    series: [{ start: day * 86_400, span_secs: 86_400, day, span_days: 1, claude: used, codex: used, antigravity: used }],
+    agents: [row, { ...row, key: 'codex' }],
+    models: [],
+    folders: [],
+    sessions: [],
+    partial: false,
+  };
+  await mockCore(app, (r) => (r.op === 'usage_detail' ? { type: 'usage_detail', detail } : undefined));
+  await openWindow(app);
+  await openSettingsPage(app, 'usage');
+  await expectHitTargets(app, '#s-usage .u5-leg-btn', 'usage');
+  await expectHitTargets(app, '#s-usage .u5-seg button', 'usage');
+});
+
+test('tree_count_pill_and_machine_filter_are_24px_targets', async ({ app, core }) => {
+  const p = core.project('tree-hits');
+  const lead = core.shell(p, 'lead').id;
+  core.shell(p, 'kid');
+  await mockCore(
+    app,
+    (r) => {
+      if (r.op === 'machine_status' && !r.label) return { type: 'machines', machines: [{ machine: 'macbook', status: 'x', channel: { state: 'up' }, access: 'full' }] };
+    },
+    (sessions) => {
+      for (const s of sessions) {
+        if (s.label === 'lead') s.kind = 'claude';
+        if (s.label === 'kid') s.parent = lead;
+      }
+    },
+  );
+  await openWindow(app, {}, core);
+  await expectHitTargets(app, '.tree .cpill-hit', 'tree');
+  await expectHitTargets(app, '.mfilter', 'sidebar');
+  const filter = await app.locator('.mfilter').evaluate((e) => ({ h: e.getBoundingClientRect().height, size: getComputedStyle(e).fontSize }));
+  expect(filter).toEqual({ h: 26, size: '12px' });
+});
+
+test('machines_map_with_7_machines_keeps_11px_text_24px_targets_and_a_true_star', async ({ app, core }) => {
+  core.shell(core.project('map-hits'), 'alpha');
+  const names = ['macbook', 'studio', 'mini', 'linux-box', 'vps', 'lab'];
+  const machines = () => names.map((n) => peer(n, n === 'vps' ? 'reconnecting' : 'up'));
+  await mockCore(app, (r) => {
+    if (r.op === 'machine_status' && !r.label)
+      return { type: 'machines', machines: machines(), local: { label: 'This Mac', active_workers: 1, max_workers: null }, fleet: { runs_on: 'this' }, totals: { writable_machines: 7, read_only_machines: 0, active_workers: 1, capacity: 24 } };
+    if (r.op === 'machine_status') return { type: 'machines', machines: machines().filter((m) => m.machine === r.label) };
+    if (r.op === 'machine_details') return { type: 'machine_details', machines: names.map((n) => ({ machine: n, host: n, user: null, port: null, keys: [], fingerprint: null, channel: { state: 'up', since_ms: 0, local_protocol: 2 }, access: 'auto', projects: {} })), local: { label: 'This Mac', active_workers: 1 } };
+    if (r.op === 'links') return { type: 'links', machine_id: 'this', links: names.map((n) => ({ from: 'this', to: n, alias: n, access: 'auto', transport: 'ssh', state: 'standby', editable: true })) };
+    if (r.op === 'machine_aliases') return { type: 'machine_aliases', aliases: [] };
+  });
+  await openWindow(app);
+  await openSettingsPage(app, 'machines');
+  const map = app.locator('.machines-page .mach-map');
+  await expect(map).toBeVisible();
+  await expect(map.locator('[data-machine-node]')).toHaveCount(names.length + 1);
+
+  const zoom = Number(await map.getAttribute('data-zoom')) / 100;
+  const tiny = await map.locator('.mach-stage').evaluate((stage, z) => {
+    const out: string[] = [];
+    const walk = document.createTreeWalker(stage, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      const text = n.textContent!.trim();
+      const px = parseFloat(getComputedStyle(n.parentElement!).fontSize) * z;
+      if (text && px < 11) out.push(`${text}: ${px.toFixed(1)}px`);
+    }
+    return out;
+  }, zoom);
+  expect(tiny, 'map text below 11px').toEqual([]);
+  await expectHitTargets(app, '.machines-page .mach-map button', 'machines map');
+  await expectHitTargets(app, '.machines-page .mach-view button', 'machines view switch');
+
+  // Every line starts at the same point on This Mac, and no line crosses another machine's card.
+  const starts = await map.locator('[data-edge]').evaluateAll((edges) =>
+    edges.map((e) => {
+      const path = e.querySelector('path.mach-edge-path') as SVGPathElement;
+      const svg = e.querySelector('svg')!.getBoundingClientRect();
+      const a = path.getPointAtLength(0);
+      return `${Math.round(svg.x + a.x)},${Math.round(svg.y + a.y)}`;
+    }),
+  );
+  expect(new Set(starts).size, `edge starts: ${starts.join(' ')}`).toBe(1);
+  const lefts = await map.locator('.mach-map-peers .mach-node').evaluateAll((els) => new Set(els.map((e) => Math.round(e.getBoundingClientRect().x))).size);
+  expect(lefts, 'one column of peers').toBe(1);
+  // A reconnecting peer's card says the same as its line.
+  await expect(map.locator('[data-machine-node="vps"] .mach-node-meta')).toContainText('Reconnecting');
+  await expect(map.locator('[data-machine-node="vps"] .mach-node-meta')).not.toContainText('Offline');
+
+  await map.locator('[data-machine-node="studio"]').click();
+  await expectHitTargets(app, '.machines-page .mach-detail button:not(.mach-link)', 'machine detail');
 });

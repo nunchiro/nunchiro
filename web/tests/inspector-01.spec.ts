@@ -194,6 +194,25 @@ test('lineage_pill_only_on_remote_rows', async ({ page, chatCore }) => {
   await expect(w.locator('.insp-loc .insp-path')).toHaveText(s.cwd);
 });
 
+test('lineage_row_drops_the_role_whole_before_it_cuts_the_name', async ({ page, chatCore }) => {
+  const s = chatCore.chat('narrow');
+  await seed(page, { machines: ['macbook'], children: [{ id: 'long', label: 'test-runner-webkit', machine: 'macbook', teammate: 'adversarial-reviewer' }] });
+  const w = await inspector(page, s.id);
+  const row = w.locator('.lrow[data-row="long"]');
+  await expect(row.locator('.lrow-n')).toBeVisible();
+  const m = await row.evaluate((el) => {
+    const box = (q: string) => el.querySelector(q)!.getBoundingClientRect();
+    const label = box('.lrow-label');
+    const role = box('.lrow-role');
+    const name = el.querySelector('.lrow-n')!;
+    return { roleShown: role.top < label.bottom - 1, roleCut: role.right > label.right + 0.5 && role.top < label.bottom - 1, nameCut: name.scrollWidth > name.clientWidth, lines: Math.round(label.height / name.getBoundingClientRect().height) };
+  });
+  expect(m.roleCut, 'the role is whole or gone').toBe(false);
+  expect(m.lines).toBe(1);
+  if (m.nameCut) expect(m.roleShown, 'the role goes before the name is cut').toBe(false);
+  expect(m.roleShown, 'this pair cannot fit one row').toBe(false);
+});
+
 test('one_machine_shows_no_inspector_strip', async ({ page, chatCore }) => {
   const s = chatCore.chat('alone');
   await seed(page, { children: [{ id: 'remote', label: 'rev-remote', machine: 'macbook' }] });

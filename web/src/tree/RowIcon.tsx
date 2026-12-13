@@ -197,7 +197,7 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
     if (!a || !b || !r) return;
     const place = () => {
       const [x, y] = [a.getBoundingClientRect(), r.getBoundingClientRect()];
-      Object.assign(b.style, { left: `${r.offsetLeft + x.left - y.left}px`, top: `${r.offsetTop + x.top - y.top}px`, width: `${x.width}px`, height: `${x.height}px` });
+      Object.assign(b.style, { left: `${r.offsetLeft + x.left - y.left + x.width / 2}px`, top: `${r.offsetTop + x.top - y.top + x.height / 2}px`, width: `${x.width}px`, height: `${x.height}px` });
     };
     const ro = new ResizeObserver(place);
     for (const el of [r, a, ...(a.parentElement ? [a.parentElement, ...a.parentElement.children] : [])]) ro.observe(el);

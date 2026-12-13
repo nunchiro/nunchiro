@@ -51,8 +51,12 @@
   cursor: pointer;
   overflow-wrap: anywhere;
 }
+/* Selection is the book's --select-bg step plus a 2 px ink bar, so the picked row reads at a glance in light themes,
+   where the 5% hover tint almost vanished on the glass menu. */
 .composer-menu .i[aria-selected='true'] {
-  background: var(--hover);
+  background: var(--select-bg);
+  color: var(--select-text);
+  box-shadow: var(--select-bar);
 }
 .composer-menu .d {
   color: var(--muted);

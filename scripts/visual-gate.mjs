@@ -426,6 +426,21 @@ export function collectDomMetrics(config = {}) {
     muted: resolveTokenColor('--muted'),
   };
 
+  // A resize handle (role="separator") may reach past its sidebar's edge on purpose, so the drag zone sits on the border.
+  // When nothing else passes the right edge, the container does not overflow.
+  const onlySeparatorsOverhang = (el) => {
+    if (typeof el.getBoundingClientRect !== 'function' || typeof el.querySelectorAll !== 'function') return false;
+    const edge = el.getBoundingClientRect().left + el.clientWidth + 0.5;
+    let handle = false;
+    for (const d of el.querySelectorAll('*')) {
+      const r = d.getBoundingClientRect?.();
+      if (!r || r.width <= 0 || r.right <= edge) continue;
+      if (typeof d.closest === 'function' && d.closest('[role="separator"]')) handle = true;
+      else return false;
+    }
+    return handle;
+  };
+
   const root = document.documentElement;
   const containers = [];
   for (const sel of config.overflowSelectors || ['body', 'main', 'aside', '.pane', '.composer']) {
@@ -433,6 +448,7 @@ export function collectDomMetrics(config = {}) {
       const cs = getComputedStyle(el);
       if (cs.display === 'none' || cs.visibility === 'hidden') continue;
       if (el.clientWidth > 0 && el.scrollWidth > el.clientWidth) {
+        if (onlySeparatorsOverhang(el)) continue;
         containers.push({
           selector: describe(el),
           scrollWidth: Math.round(el.scrollWidth),
@@ -475,8 +491,16 @@ export function collectDomMetrics(config = {}) {
       if (ccs.display === 'none' || ccs.visibility === 'hidden') continue;
       const cr = child.getBoundingClientRect();
       if (cr.width <= 0 || cr.height <= 0) continue;
-      const clippedX = checkX && (cr.left < innerLeft - 0.5 || cr.right > innerRight + 0.5);
-      const clippedY = checkY && (cr.top < innerTop - 0.5 || cr.bottom > innerBottom + 0.5);
+      // A row past the fold of a scroller between the child and this ancestor is scrolled, not clipped, on that axis.
+      let scrollsX = false;
+      let scrollsY = false;
+      for (let p = child.parentElement; p && p !== anc; p = p.parentElement) {
+        const pcs = getComputedStyle(p);
+        if (pcs.overflowX === 'auto' || pcs.overflowX === 'scroll') scrollsX = true;
+        if (pcs.overflowY === 'auto' || pcs.overflowY === 'scroll') scrollsY = true;
+      }
+      const clippedX = checkX && !scrollsX && (cr.left < innerLeft - 0.5 || cr.right > innerRight + 0.5);
+      const clippedY = checkY && !scrollsY && (cr.top < innerTop - 0.5 || cr.bottom > innerBottom + 0.5);
       if (clippedX || clippedY) {
         clipping.push({
           ancestor: describe(anc),
@@ -528,10 +552,24 @@ export function collectDomMetrics(config = {}) {
     }
     const rect = ctrl.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) continue;
+    // A small glyph may answer the pointer over a larger ::before/::after box (WCAG 2.5.8 is about the target, not the
+    // glyph). Counted only when the control is that box's containing block (positioned) and the box is absolute.
+    let hitW = rect.width;
+    let hitH = rect.height;
+    if (cs.position && cs.position !== 'static') {
+      for (const pseudo of ['::before', '::after']) {
+        const ps = getComputedStyle(ctrl, pseudo);
+        if (!ps || ps === cs || ps.position !== 'absolute' || !ps.content || ps.content === 'none' || ps.content === 'normal') continue;
+        const pw = parseFloat(ps.width);
+        const ph = parseFloat(ps.height);
+        if (Number.isFinite(pw)) hitW = Math.max(hitW, pw);
+        if (Number.isFinite(ph)) hitH = Math.max(hitH, ph);
+      }
+    }
     hitTargets.push({
       selector: describe(ctrl),
-      width: Math.round(rect.width * 100) / 100,
-      height: Math.round(rect.height * 100) / 100,
+      width: Math.round(hitW * 100) / 100,
+      height: Math.round(hitH * 100) / 100,
     });
   }
 

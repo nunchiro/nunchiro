@@ -26,6 +26,12 @@ test('digest_no_bot: Home has a Digest row with no bot while something is new; i
   await expect(page.locator('.dg-h h2')).toHaveText('Digest');
   await expect(page).toContainText('counted by Nunchiro');
   await expect(page.locator('.dg-fig', { hasText: 'went wrong' }).locator('b')).toHaveText('0');
+  // The figures share one top line: a label that wraps grows downward and never lifts its own number.
+  await expect(page.locator('.dg-figs')).toHaveCSS('align-items', 'flex-start');
+  const tops = await page.locator('.dg-fig b').evaluateAll((bs) => bs.map((b) => Math.round(b.getBoundingClientRect().top)));
+  expect(new Set(tops).size, `figure tops ${tops.join(',')}`).toBe(1);
+  // Nothing on this page has an Undo, so the foot keeps its plain line.
+  await expect(page.locator('.dg-foot')).toHaveText('Nothing here needs a press.');
   await expect(page.locator('.dg-h .dg-m')).toContainText('counted by Nunchiro');
   await expect(page.getByRole('radiogroup', { name: 'Since' }).getByRole('radio', { name: 'Since you left' })).toBeChecked();
   await expect(page.locator('.dg-line')).toContainText('Schedule ran: Release notes');

@@ -441,7 +441,7 @@
 }
 /* The count keeps its room on a narrow head: the project name takes the shortfall, not "main" or the count. */
 .tree .row.head > .n {
-  min-width: 0;
+  min-width: var(--hit); /* a two-syllable Korean name ("비서") was a 22 px target */
 }
 .tree .row.head > .n b {
   display: block;
@@ -1242,9 +1242,9 @@
 .wtmore {
   position: absolute;
   top: 1px;
-  right: 34px;
+  right: 33px; /* centred where the 22 px button was; 24 wide for the WCAG 2.5.8 minimum target */
   height: 28px;
-  width: 22px;
+  width: var(--hit);
   padding: 0;
   color: var(--muted);
   opacity: 0;

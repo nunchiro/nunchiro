@@ -18,7 +18,7 @@ const grpOf = (app: import('@playwright/test').Page, name: string) => app.locato
 /** The head row's your-turn count (ticket 388: the orange strip colour's `data-n`), or 0 when it shows none. One read: an
  *  element counted and then read separately can vanish in between, and textContent() then waits forever (V1A-46). */
 const headWaiting = (grp: import('@playwright/test').Locator) =>
-  grp.locator('.head').first().evaluate((h) => Number(h.querySelector(':scope > .cstrip > .sg[data-tone="o"]')?.getAttribute('data-n') ?? 0));
+  grp.locator('.head').first().evaluate((h) => Number(h.querySelector(':scope > .hbars > .hb[data-tone="need"]')?.getAttribute('data-n') ?? 0));
 /** needs-decision board.toml with one file source, as in board-queue.spec. */
 function boardCard(core: Core, project: string) {
   const toml = `version = 1
@@ -309,7 +309,7 @@ test('tree C: the head count matches visible rows plus overflow', async ({ app, 
   for (const t of ['a', 'b', 'c']) arrive(p, `go-${t}`);
   await expect(alpha.locator('.more')).toHaveText('+1', { timeout: 5000 });
   expect((await alpha.locator('.q').count()) + 1).toBe(await headWaiting(alpha));
-  // A board item is a row but no waiting session: it shows as its row; the head's strip counts sessions only (ticket 388).
+  // A board item is a row but no waiting session: it shows as its row; the head's bars count sessions only (ticket 388).
   flag();
   await expect(beta.locator('.q')).toHaveCount(1, { timeout: 5000 });
   expect(await headWaiting(beta)).toBe(0);

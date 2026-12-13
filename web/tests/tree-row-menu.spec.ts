@@ -176,33 +176,30 @@ test('tree_main_row_has_the_same_more_button_A14', async ({ app, core }) => {
 
 test('tree_row_settle_folds_a_finished_row_into_done_Q7_4', async ({ app, core }) => {
   // Q7 point 4: Settle (Move to done) takes a finished main-folder row out of the tree; it comes back when it works again.
-  // Ticket 1022: it is counted by the head's hollow bars (no "N done" fold, no "just finished" row for a move).
+  // Ticket 1022: it is counted by the head's green Done bar (no "N done" fold, no "just finished" row for a move).
   const { patch } = await setup(app, core);
   const calm = block(app, 'demo').locator('.row.wt2', { hasText: 'calm' });
-  const mark = block(app, 'demo').locator('.row.head > .dbar');
+  const mark = block(app, 'demo').locator('.row.head > .hbars > .hb[data-tone="done"]');
   await expect(calm).toHaveCount(1);
-  const idleBars = () => block(app, 'demo').locator('.row.head > .cstrip > .sg[data-tone="g"]').evaluateAll((es) => es.reduce((n, e) => n + Number((e as HTMLElement).dataset.n), 0));
-  const idle0 = await idleBars();
-  const marked0 = (await mark.count()) ? Number(await mark.getAttribute('data-done-bars')) : 0;
+  const marked0 = (await mark.count()) ? Number(await mark.getAttribute('data-n')) : 0;
   await calm.click({ button: 'right' });
   await menu(app).getByRole('menuitem', { name: 'Move to done' }).click();
   await expect(calm).toHaveCount(0);
   await expect(block(app, 'demo').locator('.row.wt2.just')).toHaveCount(0);
-  await expect(mark).toHaveAttribute('data-done-bars', String(marked0 + 1));
+  await expect(mark).toHaveAttribute('data-n', String(marked0 + 1));
   // Seventh look (A S3-4): the move says what it did and offers Undo, as Close session does; Undo brings the row back.
   await app.getByRole('status').filter({ hasText: 'Moved calm to done' }).getByRole('button', { name: 'Undo' }).click();
   await expect(calm).toHaveCount(1);
-  if (marked0) await expect(mark).toHaveAttribute('data-done-bars', String(marked0));
+  if (marked0) await expect(mark).toHaveAttribute('data-n', String(marked0));
   else await expect(mark).toHaveCount(0);
   await calm.click({ button: 'right' });
   await menu(app).getByRole('menuitem', { name: 'Move to done' }).click();
   await expect(calm).toHaveCount(0);
-  // Look 1117 v3 (item 13): a moved row counts as done, not idle, in the head's strip, and stays moved after a reload.
-  await expect.poll(idleBars).toBe(idle0 - 1);
+  // Look 1117 v3 (item 13): a moved row counts as done in the head's bars, and stays moved after a reload.
+  await expect(mark).toHaveAttribute('data-n', String(marked0 + 1));
   await app.reload();
-  await expect(mark).toHaveAttribute('data-done-bars', String(marked0 + 1));
+  await expect(mark).toHaveAttribute('data-n', String(marked0 + 1));
   await expect(calm).toHaveCount(0);
-  await expect.poll(idleBars).toBe(idle0 - 1);
   patch.set('calm', { working: true });
   await expect(calm).toHaveCount(1);
 });
@@ -335,8 +332,8 @@ test('finished_row_menu_offers_no_stop', async ({ app, core }) => {
   await openWindow(app);
   // Ticket 1063: the finished worktree row leaves the tree; its session's menu is now the one in the head's done popover.
   await expect(app.locator('.row.wt2', { hasText: 'feature-x' })).toHaveCount(0);
-  await app.locator('.grp[data-project="lumen"] > .row.head button.dbar').click();
-  await app.locator(`[data-done-pop] [data-done-item="${s.id}"]`).click({ button: 'right' });
+  await app.locator('.grp[data-project="lumen"] > .row.head .hb[data-tone="done"]').click();
+  await app.locator(`.hpop .hpop-row[data-row="${s.id}"]`).click({ button: 'right' });
   await expect(menu(app)).toBeVisible();
   const ids = await commands(app);
   expect(ids).toContain('session.restart');
@@ -394,8 +391,9 @@ test('tree_rows_with_one_name_say_their_agent (seventh look, B S3): a Claude and
   await expect(rows).toHaveCount(3);
   expect((await rows.filter({ hasText: 'same' }).locator('.pre').allInnerTexts()).map((x) => x.trim()).sort()).toEqual(['claude ·', 'shell ·']);
   await expect(rows.filter({ hasText: 'other' }).locator('.pre')).toHaveCount(0);
-  // Words only: a row's icon stays its state (no agent face in the tree).
-  await expect(rows.locator('.agent-logo, .lead-av')).toHaveCount(0);
+  // The row grammar: each row leads with its provider mark (the agent's logo, a shell's terminal), never a face.
+  await expect(rows.locator(':scope > .pm')).toHaveCount(3);
+  await expect(rows.locator('.lead-av')).toHaveCount(0);
   // Eighth look (B6-S3-3): two first messages that start alike are cut to the same text in a row; they say their agent too.
   core.shell(p, 'Use no connector or MCP tool. Run the tests');
   core.agent(p, 'Use no connector or MCP tool. Reply with pong', 'go');

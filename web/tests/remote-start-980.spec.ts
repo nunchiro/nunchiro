@@ -79,7 +79,9 @@ test('remote_start_from_the_tree: the plus of a project on a machine starts the 
   await expect(list).toHaveCount(0);
   // The machine's rows reach the window with the next snapshot; a local change makes the core send one.
   core.shell(core.project('local'), 'beta');
-  // The project sits under its machine, not under This Mac; its plus (shown on hover) starts on that machine.
+  // Grouped by machine, the project sits under its machine, not under This Mac; its plus (shown on hover) starts on that machine.
+  await app.getByRole('button', { name: 'View options' }).click();
+  await app.getByRole('menu', { name: 'View options' }).getByRole('menuitemradio', { name: 'Machine' }).click();
   const machine = app.getByRole('navigation', { name: 'Projects' }).getByRole('group', { name: 'macbook', exact: true });
   await expect(machine.locator('.grp[data-project="app"]')).toHaveCount(1);
   await expect(app.getByRole('navigation', { name: 'Projects' }).getByRole('group', { name: 'This Mac', exact: true }).locator('.grp[data-project="app"]')).toHaveCount(0);

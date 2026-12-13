@@ -18,7 +18,8 @@ test('waiting_row_shows_elapsed_time_from_the_mockup', async ({ app, core }) => 
   await expect(row).toBeVisible();
   // Ticket 1041 (mockup polish-1121): the row shows its word, not its age; the age (observed 2 min ago) is in the tip.
   await expect(row.locator('.tm')).toHaveCount(0);
-  await expect(row.locator('.sw')).toHaveText('needs you');
+  // The sidebar's quiet row grammar: the left bar and the slot's mark say it, no word.
+  await expect(row).toHaveAttribute('data-mark', 'need');
   await expect(row.locator('.tip')).toContainText('2 min');
   // Design book: the dot and the word say it; no glyph follows the word.
   await expect(row.locator('.ic')).toHaveCount(0);
@@ -66,13 +67,15 @@ test('folded_head_at_256_keeps_the_strip_and_plus_whole', async ({ app, core }) 
   const group = await trading(app, core, 'light');
   const head = group.locator('> .row.ghead');
   await expect(head.locator('.d')).toHaveText('3 projects');
-  await expect(head.locator('.cstrip .num')).toHaveText(['3', '4']); // ticket 388: three waiting and four idle, each one bar and its number
+  // The head bars count work, need, fail and done only: the three waiting are one bar and its number, idle has no bar.
+  await expect(head.locator('.hbars > .hb[data-tone="need"]')).toHaveAttribute('data-n', '3');
+  await expect(head.locator('.hbars > .hb[data-tone="need"] .hbn')).toHaveText('3');
   // scrollWidth counts the row's 8px right padding, so the clip is measured against the padding box's inner edge, the
   // place the mockup's own drawing stops (its bar ends at 250px of the same 239px row).
   const measure = (width?: number) =>
     head.evaluate((el, w) => {
       el.style.width = w ? `${w}px` : '';
-      const bar = el.querySelector<HTMLElement>(':scope > .cstrip')!;
+      const bar = el.querySelector<HTMLElement>(':scope > .hbars')!;
       const d = el.querySelector<HTMLElement>(':scope > .d')!;
       const edge = el.getBoundingClientRect().right - parseFloat(getComputedStyle(el).paddingRight);
       return { width: el.clientWidth, barOver: Math.round(bar.getBoundingClientRect().right - edge), dLines: Math.round(d.getBoundingClientRect().height / 16) };

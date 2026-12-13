@@ -1,10 +1,10 @@
-// Ticket 1115 step 1 (mockup docs/design/workers-1115/mockup.html, panel 2): the tree shows the lead, not its workers.
-// A running lead's worker seats fold under its row with a "N working" tag; one that needs the owner comes up on its own
-// row; an ended one and a Reviewer have no row; a session the owner closed leaves at once; the owner's own sessions stay.
+// Ticket 1115 step 1: the tree shows the lead, not its workers. A running lead's worker seats are its children: the lead
+// row carries a `· N` pill and its ring, the View toggle lists them one step in; an ended one has no row; a session the
+// owner closed leaves at once; the owner's own sessions stay.
 import path from 'node:path';
 import type { Locator } from '@playwright/test';
 import { expect, openWindow, REPO, test } from './fixtures';
-import { isReviewer, leadWorkers } from '../src/tree';
+import { leadWorkers } from '../src/tree';
 import type { Team } from '../src/lead/lead';
 import type { Session } from '../src/types';
 import { mates, openSeat, repo, tokenClaude, tokenOf, worker } from './leader-990';
@@ -26,11 +26,9 @@ test('lead_workers_pure: seats of a running lead are workers; the owner\'s own s
   const elsewhere = session({ parent: lead.id, project: '/q', cwd: '/q' });
   expect([...leadWorkers([lead, builder, grandchild, mine, elsewhere], TEAM)]).toEqual([builder.id, grandchild.id]);
   expect(leadWorkers([{ ...lead, state: 'resumable' }, builder], TEAM).size, 'no running lead: nothing folds').toBe(0);
-  expect(isReviewer(session({ label: 'Reviewer · ticket 1108' }))).toBe(true);
-  expect(isReviewer(session({ label: 'Builder · review the docs' }))).toBe(false);
 });
 
-test('workers_fold_under_lead: tag, a waiting worker comes up, ended and Reviewer rows are gone, a closed session leaves, the owner\'s rows stay', async ({ app, core }) => {
+test('workers_fold_under_lead: a Lead row with a `· N` pill, workers only under the toggle, an ended worker gone, a closed session leaves, the owner\'s rows stay', async ({ app, core }) => {
   tokenClaude(core);
   const project = repo(core, 'nunchiro');
   mates(core, [{ id: 'lead-main', name: 'Main', project, lead: true }]);
@@ -65,69 +63,49 @@ test('workers_fold_under_lead: tag, a waiting worker comes up, ended and Reviewe
   const grp = app.locator('.tree .grp[data-project="nunchiro"]');
   const row = (id: string) => grp.locator(`button.row.wt2[data-menu-session="${id}"]`);
   const leadRow = row(lead);
-  const crew = grp.locator('.crew');
+  const pill = leadRow.locator('.cpill');
   await expect(leadRow).toBeVisible();
-  // Mockup panel 2 (review r2): the worker that asks has its own orange row under the lead and keeps its ask there; the
-  // lead's row stays in its own state with no "need you" pill, and its "N working" tag; the rest fold.
-  await expect(crew.locator(`[data-menu-session="${ids['Builder · asks']}"]`)).toBeVisible();
-  await expect(row(ids['Builder · asks'])).toHaveClass(/\bwt2 you\b/);
-  await expect(leadRow.locator('xpath=..').locator('.needyou')).toHaveCount(0);
-  await expect(leadRow).not.toHaveClass(/\bwt2 you\b/);
-  await expect(leadRow.locator('.lead-tag')).toHaveText('2 working'); // the two Builders whose turn runs; not the one that asks
-  await expect(crew.locator('.crewn')).toHaveCount(0);
-  for (const l of ['Builder · one', 'Builder · two']) await expect(row(ids[l])).toHaveCount(0);
-  // The head counts the one ask once.
+  // Two levels: the lead is a Lead row (face, ring, `· N` pill); its running workers have no row of their own by default.
+  // The pill counts every running worker (the one that asks, the two at work, the Reviewer), not the ended one, and takes
+  // the ask's orange; the ring shows the ask too.
+  await expect(leadRow).toHaveAttribute('data-lead', '');
+  await expect(pill).toHaveText('· 4');
+  await expect(pill).toHaveAttribute('data-tone', 'need');
+  await expect(leadRow.locator('.lface')).toHaveAttribute('data-ring', 'need');
+  for (const l of ['Builder · asks', 'Builder · one', 'Builder · two', 'Builder · done', 'Reviewer · one']) await expect(row(ids[l])).toHaveCount(0);
+  // The head counts the one ask once, hidden or not.
   await expect(grp.locator('.row.head .r')).toHaveAttribute('aria-label', /\b1 waiting\b/);
-  const more = crew.getByRole('button', { name: '▸ 2 more working' });
-  await expect(more).toBeVisible();
+  await expect(grp.locator('.row.head .hbars > .hb[data-tone="need"]')).toHaveAttribute('data-n', '1');
   await shot('after');
-  // At the default width (250 px) the lead's name, its tag and the fold are whole.
+  // At the default width (250 px) the lead's name and its pill are whole.
   await width(250);
   expect(await whole(leadRow.locator('.nm')), 'lead name at 250 px').toBe(true);
-  expect(await whole(leadRow.locator('.lead-tag')), 'tag at 250 px').toBe(true);
-  expect(await whole(more), 'fold at 250 px').toBe(true);
+  expect(await whole(pill), 'pill at 250 px').toBe(true);
   await shot('after-250');
   await width(300);
-  // Folded, the project shows no worker row: the ask is the 1067 pill on the lead's row, as before.
-  await grp.getByRole('button', { name: 'Collapse nunchiro' }).click();
+  // The View menu's toggle lists the running workers one step in, the one that asks first; the ended one stays out.
+  await app.getByRole('button', { name: 'View options' }).click();
+  await app.getByRole('menu', { name: 'View options' }).getByRole('menuitemcheckbox', { name: 'Show running subagents in sidebar' }).click();
   await away();
-  await expect(row(ids['Builder · asks'])).toHaveCount(0);
-  await expect(leadRow.locator('xpath=..').locator('.needyou')).toHaveText('1 need you');
-  await expect(grp.locator('.row.head .r')).toHaveAttribute('aria-label', /\b1 waiting\b/);
-  await grp.getByRole('button', { name: 'Expand nunchiro' }).click();
-  await away();
-  await expect(row(ids['Builder · asks'])).toBeVisible();
-  await more.click();
-  for (const l of ['Builder · one', 'Builder · two']) await expect(crew.locator(`[data-menu-session="${ids[l]}"]`)).toBeVisible();
-  await crew.getByRole('button', { name: 'Show fewer' }).click();
-  await expect(crew.locator(`[data-menu-session="${ids['Builder · one']}"]`)).toHaveCount(0);
-  await more.click();
-  await shot('after-open');
-  await crew.getByRole('button', { name: 'Show fewer' }).click();
-  // An ended worker and a working Reviewer have no row anywhere in the tree, and no "just finished" row either.
-  await expect(row(ids['Builder · done'])).toHaveCount(0);
+  const kids = grp.locator(`.l2[data-owner="${lead}"] button.row.wt2`);
+  await expect(kids).toHaveCount(4);
+  await expect(kids.first()).toHaveAttribute('data-menu-session', ids['Builder · asks']);
+  await expect(kids.first()).toHaveAttribute('data-mark', 'need');
+  await expect(grp.locator(`.l2 [data-menu-session="${ids['Builder · done']}"]`)).toHaveCount(0);
   await expect(grp.locator('.row.wt2.just')).toHaveCount(0);
-  await expect(row(ids['Reviewer · one'])).toHaveCount(0);
-  // The lead's `↳` count does not list its workers a second time.
-  await expect(leadRow.locator('xpath=..').locator('.kidcount')).toHaveCount(0);
-  // The owner's own session keeps its row, outside the fold.
+  await shot('after-open');
+  // The owner's own session keeps its Level 1 row, outside the Lead's block.
   await expect(row(mine.id)).toBeVisible();
-  await expect(crew.locator(`[data-menu-session="${mine.id}"]`)).toHaveCount(0);
+  await expect(grp.locator(`.l2 [data-menu-session="${mine.id}"]`)).toHaveCount(0);
 
-  // Nothing waits now (no pill), the asking Builder is idle and the Reviewer failed: the tag is on the lead's row and whole
-  // beside the whole name at 250 px; it still counts only the two at work; the fold says "more", not "more working"; the
-  // failed Reviewer comes up.
+  // Nothing waits now and the Reviewer failed: the pill turns red, the failed Reviewer leads Level 2.
   set({ ...base, 'Reviewer · one': { failed: true } });
   await away();
-  await expect(leadRow.locator('xpath=..').locator('.needyou')).toHaveCount(0);
-  await expect(leadRow.locator('.lead-tag')).toHaveText('2 working');
-  await expect(crew.locator('.crewn')).toHaveCount(0);
-  await expect(crew.getByRole('button', { name: '▸ 3 more' })).toBeVisible();
-  await expect(crew.locator(`[data-menu-session="${ids['Reviewer · one']}"]`)).toBeVisible();
-  await expect(row(ids['Reviewer · one'])).toHaveClass(/\bwt2 bad\b/);
+  await expect(pill).toHaveAttribute('data-tone', 'fail');
+  await expect(kids.first()).toHaveAttribute('data-menu-session', ids['Reviewer · one']);
+  await expect(kids.first()).toHaveAttribute('data-mark', 'fail');
   await width(250);
-  expect(await whole(leadRow.locator('.nm')), 'lead name at 250 px, no pill').toBe(true);
-  expect(await whole(leadRow.locator('.lead-tag')), 'tag at 250 px, no pill').toBe(true);
+  expect(await whole(leadRow.locator('.nm')), 'lead name at 250 px, red pill').toBe(true);
   await shot('after-250-nopill');
   await width(300);
 

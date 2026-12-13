@@ -36,12 +36,12 @@ const NOTHING = { session: null, boot: null, matched: new Map() };
 /** Pixels from the end that still count as "at the bottom": the panel then follows new rows. */
 const BOTTOM = 8;
 
-/** Back to the row the panel was opened from (or the `↳ N` that holds it, when the row is folded away). */
+/** Back to the row the panel was opened from (or its Lead's row, when the Level 2 rows were hidden meanwhile). */
 function restoreFocus({ session, kid, lineage }: Peek) {
   setTimeout(() => {
     const id = CSS.escape(kid.id);
-    const row = (lineage && document.querySelector<HTMLElement>(`.lrow[data-row="${id}"]`)) || document.querySelector<HTMLElement>(`.row.kid[data-kid="${id}"]`);
-    (row ?? document.querySelector<HTMLElement>(`.kidcount[data-kids~="${CSS.escape(session)}"]`))?.focus();
+    const row = (lineage && document.querySelector<HTMLElement>(`.lrow[data-row="${id}"]`)) || document.querySelector<HTMLElement>(`.tree .l2 [data-kid="${id}"]`);
+    (row ?? document.querySelector<HTMLElement>(`.tree button.row.wt2[data-menu-session="${CSS.escape(session)}"]`))?.focus();
   }, 0);
 }
 

@@ -43,10 +43,9 @@ test('main_waiting_row: a waiting main-folder session has its own orange your-tu
   await expect(row).toHaveClass(/\byou\b/);
   await expect(row).toHaveAttribute('data-kind', 'hand');
   await expect(row.locator('.tip')).toContainText(/\d+\s*(min|s|h)|now/); // ticket 1041: the age is in the tip; the row shows its word
-  // Design book (tree rows): no rail or edge; the row's needs-you dot in --light-you, and its word.
-  await expect(row.locator('.sdot')).toHaveAttribute('data-dot', 'you');
-  await expect(row.locator('.sw')).toHaveText('needs you');
-  expect(await row.locator('.sdot').evaluate((e) => getComputedStyle(e).backgroundColor)).toBe(await tokenColour(app, 'var(--light-you)'));
+  // Quiet row grammar: the row's left bar in --light-you and the slot's need mark; no dot or word.
+  await expect(row).toHaveAttribute('data-mark', 'need');
+  expect(await row.evaluate((e) => getComputedStyle(e, '::before').backgroundColor)).toBe(await tokenColour(app, 'var(--light-you)'));
   await expect(row).toContainText('main-a');
 });
 

@@ -227,9 +227,11 @@ test('removed_outside_nunchiro_shows_gone: the row turns gone, fades, then its r
   await expect(row(app, 'outside')).toBeVisible();
   git(p, 'worktree', 'remove', '--', w.path);
   await app.reload();
-  await expect(app.locator('.cleanup summary')).toContainText('Ready to clean up (1)');
+  // A gone worktree counts in the head's green bar until its record is cleaned.
+  const done = app.locator('.tree .row.head .hbars > .hb[data-tone="done"]');
+  await expect(done).toHaveAttribute('data-n', '1');
   await expect.poll(() => (core.cli('worktree', 'list').worktrees as Listed[]).length, { timeout: 15_000 }).toBe(0);
-  await expect(app.locator('.cleanup')).toHaveCount(0);
+  await expect(done).toHaveCount(0);
 });
 
 test('merged_row_folds_into_cleanup: a merged PR (seeded chip) folds the worktree into "Ready to clean up (1)", and the clean-up there removes it', async ({ app, core }) => {
@@ -252,14 +254,13 @@ test('merged_row_folds_into_cleanup: a merged PR (seeded chip) folds the worktre
     });
   });
   await start(app, core, p);
-  // TREEROWS (needs 92): merged and gone rows fold into "Ready to clean up (N)"; no per-row "Merged - remove" button is left.
-  const fold = app.locator('.cleanup');
-  await expect(fold.locator('summary')).toContainText('Ready to clean up (1)');
+  // Merged and gone worktrees count in the head's green bar; its popover's "Clean N merged" is the clean-up path. No
+  // per-row "Merged - remove" button is left.
+  const done = app.locator('.tree .row.head .hbars > .hb[data-tone="done"]');
+  await expect(done).toHaveAttribute('data-n', '1');
   await expect(app.getByRole('button', { name: 'shipped: Merged - remove' })).toHaveCount(0);
-  await fold.locator('summary').click(); // opened by its summary: the merged row is listed in it
-  await expect(fold.locator('.row.wt2')).toHaveCount(1);
-  await expect(fold.locator('.row.wt2')).toContainText('shipped');
-  await fold.getByRole('button', { name: 'Clean up…' }).click(); // the clean-up path: the Tidy sheet, the merged worktree already chosen
+  await done.click();
+  await app.locator('.hpop[data-tone="done"]').getByRole('button', { name: 'Clean 1 merged' }).click(); // the Tidy sheet, the merged worktree already chosen
   await app.getByRole('dialog', { name: /^Tidy/ }).getByRole('button', { name: /^Remove 1 selected$/ }).click();
   await expect(app.getByRole('status').filter({ hasText: 'Removed 1 worktree · branches kept' })).toBeVisible();
   await expect.poll(() => fs.existsSync(w.path)).toBe(false);

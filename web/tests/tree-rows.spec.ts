@@ -29,7 +29,8 @@ test0('row_icon_per_state: eight states plus stale give distinct svg, each on cu
 type Patch = { working?: boolean; stale?: boolean; failed?: boolean; waiting?: 'permission' | 'question' | 'dialog'; at?: number; state?: string };
 const ago = (ms: number) => Date.now() - ms;
 /** Ticket 388: a head's colour strip as "tone+count" per colour (one bar per session; red, orange, yellow, blue, grey). */
-const strip = (head: Locator) => head.locator(':scope > .cstrip > .sg').evaluateAll((es) => es.map((e) => `${(e as HTMLElement).dataset.tone}${(e as HTMLElement).dataset.n}`).join(' '));
+/** A head's bars (HeadBars.tsx) as "tone+count", in their order. */
+const strip = (head: Locator) => head.locator(':scope > .hbars > .hb').evaluateAll((es) => es.map((e) => `${(e as HTMLElement).dataset.tone}${(e as HTMLElement).dataset.n}`).join(' '));
 
 async function patchSnapshots(app: Page) {
   const patches = new Map<string, Patch>();
@@ -126,27 +127,26 @@ test('rows_in_urgency_order: your turn (oldest first), broken, then the rest as 
   await expect.poll(() => kinds(rows)).toEqual(['hand', 'hand', 'ask', 'fail', 'work']);
 });
 
-// Ticket 462 (owner 11-12): icons take the approved 388 mockup's palette (--tree-*). Ticket 1041 (C): the rail and the
-// --you-bg tint are gone; the state is a light in the --light-* colours (your turn: a warm edge and wash on its block).
-test('your_turn_orange_tinted_broken_red_untinted: the state lights and icon colours come from the tokens in both themes', async ({ app, core }) => {
+// Ticket 462 (owner 11-12): the tree's palette comes from the tokens. The row grammar (docs/design/tree-and-permissions.md):
+// the state is the row's left bar in the --light-* colours (your turn also a warm wash on its block).
+test('your_turn_orange_tinted_broken_red_untinted: the state bars and slot marks come from the tokens in both themes', async ({ app, core }) => {
   await five(app, core);
   for (const theme of ['light', 'dark']) {
     await app.emulateMedia({ colorScheme: theme as 'light' | 'dark' }); // the app's theme engine follows the OS scheme
     await expect(app.locator('html')).toHaveAttribute('data-theme', theme);
     const probe = (c: string) => app.evaluate((v) => { const d = document.createElement('i'); d.style.color = v; document.querySelector('.tree')!.append(d); const r = getComputedStyle(d).color; d.remove(); return r; }, c);
     const row = (k: string) => app.locator(`.grp[data-project="repo"] .row.wt2[data-kind="${k}"]`).first();
-    expect(await css(row('fail'), 'background-color')).toBe('rgba(0, 0, 0, 0)');
-    for (const k of ['hand', 'fail', 'work']) expect(await row(k).evaluate((e) => getComputedStyle(e, '::before').content), `${k}: no rail`).toBe('none');
-    // Design book: your turn is the warm dot and the warm wash on its block (the row, or the row and its decision line);
-    // failed and working are their dots, no edge and no line.
+    // Your turn: the warm bar and the warm wash on its block (the row, or the row and its decision line).
     const block = row('hand').locator('xpath=ancestor-or-self::*[contains(concat(" ", normalize-space(@class), " "), " sess ")][1]');
     const own = (await block.count()) ? block : row('hand');
-    const dot = (k: string) => row(k).locator('.sdot').evaluate((e) => getComputedStyle(e).backgroundColor);
-    expect(await dot('hand')).toBe(await probe('var(--light-you)'));
+    const bar = (k: string) => row(k).evaluate((e) => getComputedStyle(e, '::before').backgroundColor);
+    expect(await bar('hand')).toBe(await probe('var(--light-you)'));
     expect(await css(own, 'background-image')).toContain('linear-gradient');
-    expect(await dot('fail')).toBe(await probe('var(--light-bad)'));
-    expect(await dot('work')).toBe(await probe('var(--light-run)'));
-    expect(await css(row('hand').locator('.sw'), 'color')).toBe(await probe('var(--you-text)')); // its word, no glyph
+    expect(await bar('fail')).toBe(await probe('var(--light-bad)'));
+    expect(await bar('work')).toBe(await probe('var(--light-run)'));
+    // No state word and no hand glyph: the slot's static mark says it.
+    await expect(row('hand').locator('.sw, [data-icon="hand"]')).toHaveCount(0);
+    await expect(row('hand').locator('.rslot')).toHaveAttribute('data-mark', 'need');
   }
 });
 
@@ -225,52 +225,41 @@ test.describe('tap', () => {
   });
 });
 
-// Design book: the working light is the row's breathing dot; reduced motion holds it still and it stays drawn.
-test('spinner_static_under_reduced_motion: the working dot breathes normally and stands still when motion is reduced', async ({ app, core }) => {
+// The row grammar: a working row is static (its bar, its streamline and its elapsed time), with or without reduced motion.
+test('spinner_static_under_reduced_motion: the working row draws no animation, so reduced motion changes nothing', async ({ app, core }) => {
   await five(app, core);
   const work = app.locator('.row.wt2[data-kind="work"]').first();
-  await expect(work.locator('.arc')).toHaveCount(0);
-  const light = () => work.locator('.sdot').evaluate((e) => ({ anim: getComputedStyle(e).animationName, opacity: getComputedStyle(e).opacity }));
-  await expect.poll(async () => (await light()).anim).toBe('breathe');
+  await expect(work.locator('.arc, .sdot')).toHaveCount(0);
+  const anims = () => work.evaluate((e) => [e, ...e.querySelectorAll('*')].flatMap((x) => [getComputedStyle(x).animationName, getComputedStyle(x, '::before').animationName, getComputedStyle(x, '::after').animationName]).filter((n) => n !== 'none'));
+  await expect(work.locator('.rslot')).toHaveAttribute('data-mark', 'work');
+  expect(await anims()).toEqual([]);
   await app.emulateMedia({ reducedMotion: 'reduce' });
-  await expect.poll(light).toEqual({ anim: 'none', opacity: '1' });
+  expect(await anims()).toEqual([]);
 });
 
 test('head_counts_split_orange_red: 2 waiting and 1 failed give an orange 2 and a red 1; stale is not in red; the label keeps every count', async ({ app, core }) => {
   const { p } = await five(app, core);
   const grp = app.locator(`.grp[data-project="repo"]`);
-  await expect(grp.locator('.head .cstrip > .sg[data-tone="o"]')).toHaveAttribute('data-n', '2');
-  await expect(grp.locator('.head .cstrip > .sg[data-tone="r"]')).toHaveAttribute('data-n', '1');
+  await expect(grp.locator('.head .hbars > .hb[data-tone="need"]')).toHaveAttribute('data-n', '2');
+  await expect(grp.locator('.head .hbars > .hb[data-tone="fail"]')).toHaveAttribute('data-n', '1');
   await expect(grp.locator('.head .r')).toHaveAttribute('aria-label', /0 running|\d running, 1 working, 2 waiting, \d need attention/);
   await expect(grp.locator('.head .st')).toHaveCount(0);
   void p;
 });
 
-test('strip_on_every_head: an open project shows the strip too (needs 196); folded it shows one bar per session, red, orange, blue, grey', async ({ app, core }) => {
+test('strip_on_every_head: an open project shows the bars too (needs 196), dimmed; folded they are full: blue, orange, red', async ({ app, core }) => {
   await five(app, core);
   const grp = app.locator('.grp[data-project="repo"]');
   const head = grp.locator('> .row.head');
-  // needs 196, ticket 388: every project head carries the strip, open (dimmed) or folded.
-  await expect.poll(() => strip(head)).toBe('r1 o2 b1 g2');
-  await expect(head.locator('.cstrip')).toHaveAttribute('data-dim', 'true');
+  // needs 196: every project head carries the bars, open (dimmed) or folded. Idle sessions draw none.
+  await expect.poll(() => strip(head)).toBe('work1 need2 fail1');
+  await expect(head.locator('.hbars')).toHaveAttribute('data-dim', 'true');
   await grp.getByRole('button', { name: 'Collapse repo' }).click();
   // V2-8e (HIDEROWS, needs 95): folding hides only quiet rows; the two your-turn rows (perm, asks) stay.
   await expect(rowsOf(app)).toHaveCount(2);
   // 5 worktree sessions and the main folder's idle shell.
-  expect(await strip(head)).toBe('r1 o2 b1 g2');
-  await expect(head.locator('.cstrip')).not.toHaveAttribute('data-dim', /.*/);
-});
-
-test('strip_counts_from_three (eleven): a project with 11 idle sessions shows one grey bar and 11; the clean-up line has none', async ({ app, core }) => {
-  const p = gitRepo(core, 'big');
-  for (let i = 0; i < 11; i++) wtSession(core, p, `w${i}`);
-  await openWindow(app);
-  const grp = app.locator('.grp[data-project="big"]');
-  await grp.getByRole('button', { name: 'Collapse big' }).click();
-  expect(await strip(grp.locator('> .row.head'))).toBe('g11');
-  await expect(grp.locator('.cstrip i')).toHaveCount(1);
-  await expect(grp.locator('.cstrip .num')).toHaveText('11');
-  await expect(app.locator('.cleanup .cstrip')).toHaveCount(0);
+  expect(await strip(head)).toBe('work1 need2 fail1');
+  await expect(head.locator('.hbars')).not.toHaveAttribute('data-dim', /.*/);
 });
 
 test('decision_rows_stay_under_folded_headers: a folded project keeps its answerable rows; 3 waiting show 2 rows and +1', async ({ app, core }) => {
@@ -307,15 +296,15 @@ test('group_fold_keeps_urgent_rows: a folded group keeps split counts, the merge
   patch.set('b', { failed: true });
   const group = app.locator('.pgrp[data-group="Web"]');
   await expect(group.locator('.grp[data-project="repo"] .head')).toHaveCount(0);
-  await expect(group.locator('.ghead .cstrip > .sg[data-tone="o"]')).toHaveAttribute('data-n', '1');
-  await expect(group.locator('.ghead .cstrip > .sg[data-tone="r"]')).toHaveAttribute('data-n', '1');
-  await expect.poll(() => strip(group.locator('> .ghead'))).toBe('r1 o1 g1');
+  await expect(group.locator('.ghead .hbars > .hb[data-tone="need"]')).toHaveAttribute('data-n', '1');
+  await expect(group.locator('.ghead .hbars > .hb[data-tone="fail"]')).toHaveAttribute('data-n', '1');
+  await expect.poll(() => strip(group.locator('> .ghead'))).toBe('need1 fail1');
   // Round 2: quiet rows fold, while broken b precedes waiting a across the group.
   await expect(group.locator('.row.wt2')).toHaveCount(2);
   await expect(group.locator('.row.wt2 .n')).toHaveText(['repo · b', 'repo · a']);
   // needs 130 (FIDELITY BAR, 2026-10-29), mockup ③, supersedes TREEROWS G2 here: the folded group head carries its
-  // projects' strips merged.
-  await expect(group.locator('.ghead .cstrip .sg')).not.toHaveCount(0);
+  // projects' bars summed.
+  await expect(group.locator('.ghead .hbars .hb')).not.toHaveCount(0);
   // The waiting row keeps its project context and decision line without a project header.
   await expect(group.locator('.grp[data-project="repo"] .q')).toHaveCount(1);
   await expect(group.locator(':scope > .sess')).toHaveCount(0);
@@ -324,23 +313,6 @@ test('group_fold_keeps_urgent_rows: a folded group keeps split counts, the merge
 test('cleanup_line_counts_only: absent in the live tree (no facts exist on main)', async ({ app, core }) => {
   await five(app, core);
   await expect(app.locator('.cleanup')).toHaveCount(0);
-});
-
-test0('cleanup_line_counts_only: the fold is a keyboard-operable details with the count, and the button needs onCleanUp', async () => {
-  const { createElement } = await import('react');
-  const { renderToStaticMarkup } = await import('react-dom/server');
-  const { CleanupLine } = await import('../src/tree/RowIcon');
-  const items = [{ key: 'a', name: 'v1a-62', state: { kind: 'merge' as const, tone: 'done' as const, tip: ['Merged · PR #48 · 2d', 'Branch kept'] as [string, string] } }, { key: 'b', name: 'v1a-60', state: { kind: 'gone' as const, tone: 'idle' as const, tip: ['Folder gone'] as [string] } }];
-  // Under the Playwright runner the product's own catalogue is empty (areas load through Vite): the node-side lookup, as i18n-tree-catalogue.spec uses.
-  const { makeT } = await import('./i18n-tables');
-  const t = makeT('en', 'en-US');
-  const html = (extra = {}) => renderToStaticMarkup(createElement(CleanupLine, { items, open: false, onToggle: () => {}, t, ...extra }));
-  expect(html()).toContain('<details');
-  expect(html()).toContain('<summary');
-  expect(html()).toContain('Ready to clean up (2)');
-  expect(html()).not.toContain('Clean up…');
-  expect(html({ onCleanUp: () => {} })).toContain('Clean up…');
-  expect(renderToStaticMarkup(createElement(CleanupLine, { items: [], open: false, onToggle: () => {}, t }))).toBe('');
 });
 
 test('no_axe_violation_on_the_tree: light and dark, and the screenshots of every state main can produce', async ({ app, core, browserName }) => {

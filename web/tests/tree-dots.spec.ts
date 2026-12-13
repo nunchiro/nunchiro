@@ -1,7 +1,7 @@
-// Design book, tree rows and the five states: state is a small light plus a word. Rows are 34 high (compact 24), radius 8,
-// padding 0 10 0 24. Working breathes (3.6 s, one shared phase for every dot on screen), needs you glows and holds still,
-// failed is a still dot, done and idle are rings. Tabs carry the same dot; the open tab is the reading surface joined to
-// the sheet. A face that needs you wears the warm outline and glow. Reduced motion stills every dot.
+// Design book, tree rows and the five states, in the row grammar (docs/design/tree-and-permissions.md): rows are 34 high
+// (compact 24), radius 8; the state is the left bar and the static `[time] [mark]` slot, with no dot, no word and no
+// animation. Tabs carry the state dot; the open tab is the reading surface joined to the sheet. A face that needs you
+// wears the warm outline and glow.
 import type { Locator, Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { patchSnapshots } from './tree-mock-states';
@@ -31,89 +31,41 @@ async function seed(app: Page, core: Core, density?: 'compact') {
   await expect(app.locator('.tree .row.wt2.just', { hasText: 'quick' })).toBeVisible();
 }
 
-test('row_size_and_dot_per_state: 34 high, radius 8, padding 0 10 0 24; one dot kind and its word per state', async ({ app, core }) => {
+test('row_size_and_dot_per_state: 34 high, radius 8; one bar and one slot mark per state, no dot, no word, nothing moves', async ({ app, core }) => {
   await seed(app, core);
   for (const name of ['asks', 'works', 'broke', 'rests', 'quick']) {
     const r = row(app, name);
-    expect(await css(r, 'height', 'border-top-left-radius', 'padding-left', 'padding-right'), name).toEqual({ height: '34px', 'border-top-left-radius': '8px', 'padding-left': '24px', 'padding-right': '10px' });
+    expect(await css(r, 'height', 'border-top-left-radius'), name).toEqual({ height: '34px', 'border-top-left-radius': '8px' });
   }
-  // Every light has its word on the right (the seed's working turn has no start time, so it says the word alone).
+  // Every row ends with its slot: the time (or count) and a 14 px static mark. The seed's working turn has no start time.
   const want: [string, string, RegExp][] = [
-    ['asks', 'you', /^needs you$/],
-    ['works', 'run', /^working$/],
-    ['broke', 'bad', /^failed$/],
-    ['limited', 'warn', /^Limit$/],
-    ['rests', 'idle', /^idle · (<1m|\d+[mhd])$/],
-    ['quick', 'done', /^done · (<1m|\d+m)$/],
+    ['asks', 'need', /^(<1m|\d+[mhd]|\d+h \d+m)$/],
+    ['works', 'work', /^(\d+:\d\d)?$/],
+    ['broke', 'fail', /^(<1m|\d+[mhd]|\d+h \d+m)?$/],
+    ['limited', 'need', /^(<1m|\d+[mhd]|\d+h \d+m)?$/],
+    ['rests', 'idle', /^(<1m|\d+[mhd]|\d+h \d+m)$/],
+    ['quick', 'done', /^(<1m|\d+m)?$/],
   ];
-  for (const [name, dot, word] of want) {
-    const d = row(app, name).locator('.sdot');
-    await expect(d, name).toHaveCount(1);
-    await expect(d, name).toHaveAttribute('data-dot', dot);
-    expect(await d.evaluate((e) => [(e as HTMLElement).offsetWidth, (e as HTMLElement).offsetHeight]), `${name}: an 8 px light`).toEqual([8, 8]);
-    const w = row(app, name).locator(':scope > :is(.sw, .tm)');
-    await expect(w, name).toHaveCount(1);
-    await expect(w, name).toHaveText(word);
-    expect((await css(w, 'font-size', 'font-variant-numeric'))).toEqual({ 'font-size': '11.5px', 'font-variant-numeric': 'tabular-nums' });
-    // No state glyph after the word: the dot and the word say it.
-    await expect(row(app, name).locator('.ic'), name).toHaveCount(0);
+  for (const [name, mark, time] of want) {
+    const slot = row(app, name).locator(':scope > .rslot');
+    await expect(slot, name).toHaveAttribute('data-mark', mark);
+    await expect(slot.locator('.rslot-t'), name).toHaveText(time);
+    expect(await slot.locator('.smark').evaluate((e) => (e as HTMLElement).getBoundingClientRect().width), `${name}: a 14 px mark`).toBe(14);
+    await expect(row(app, name).locator('.sdot, .sw, .ic'), name).toHaveCount(0);
   }
-  expect((await css(row(app, 'rests').locator('.tm'), 'color')).color).toBe(await token(app, '--muted'));
-  // The travelling line and the edge lights are gone: no ::after light on any row, no breathing edge on the your-turn block.
-  for (const name of ['asks', 'works', 'broke', 'limited'])
-    expect(await row(app, name).evaluate((e) => getComputedStyle(e, '::after').content), `${name}: no row light`).toBe('none');
-  // Needs you: the glow ring and the wash; its word in --you-text, failed in --bad-text.
-  expect((await css(row(app, 'asks').locator('.sdot'), 'box-shadow'))['box-shadow']).toContain('10px 2px');
   // The wash is on the row, or on its block when its decision line shows under it.
   expect(await row(app, 'asks').evaluate((e) => getComputedStyle(e.closest('.sess:has(> .q)') ?? e).backgroundImage)).toContain('linear-gradient');
-  expect((await css(row(app, 'asks').locator('.sw'), 'color')).color).toBe(await token(app, '--you-text'));
-  expect((await css(row(app, 'broke').locator('.sw'), 'color')).color).toBe(await token(app, '--bad-text'));
-  // Failed is still and does not glow; idle and done are rings (no fill).
-  expect(await css(row(app, 'broke').locator('.sdot'), 'animation-name', 'box-shadow')).toEqual({ 'animation-name': 'none', 'box-shadow': 'none' });
-  for (const name of ['rests', 'quick']) expect((await css(row(app, name).locator('.sdot'), 'background-color'))['background-color'], name).toBe('rgba(0, 0, 0, 0)');
-  // Working breathes on opacity and transform only.
-  expect((await css(row(app, 'works').locator('.sdot'), 'animation-name'))['animation-name']).toBe('breathe');
-  const frames = await app.evaluate(() => {
-    for (const sheet of document.styleSheets)
-      for (const r of sheet.cssRules) if (r instanceof CSSKeyframesRule && r.name === 'breathe') return [...r.cssRules].flatMap((k) => [...(k as CSSKeyframeRule).style]);
-    return null;
-  });
-  expect(new Set(frames)).toEqual(new Set(['opacity', 'transform']));
+  // The state colours: the bars take the light tokens.
+  expect(await row(app, 'asks').evaluate((e) => getComputedStyle(e, '::before').backgroundColor)).toBe(await token(app, '--light-you'));
+  expect(await row(app, 'broke').evaluate((e) => getComputedStyle(e, '::before').backgroundColor)).toBe(await token(app, '--light-bad'));
+  // Nothing on a row animates.
+  for (const name of ['asks', 'works', 'broke', 'limited', 'rests', 'quick'])
+    expect(await row(app, name).evaluate((e) => [e, ...e.querySelectorAll('*')].flatMap((x) => [getComputedStyle(x).animationName, getComputedStyle(x, '::before').animationName]).filter((n) => n !== 'none')), name).toEqual([]);
 });
 
 test('compact_rows_are_24', async ({ app, core }) => {
   await seed(app, core, 'compact');
   for (const name of ['asks', 'works', 'broke']) expect((await css(row(app, name), 'height')).height, name).toBe('24px');
-});
-
-test('shared_phase: thirty working dots breathe as one, a late one joins the same phase', async ({ app, core }) => {
-  const dir = core.project('many');
-  const names = Array.from({ length: 30 }, (_, i) => `w${String(i + 1).padStart(2, '0')}`);
-  for (const l of names) core.shell(dir, l);
-  const set = await patchSnapshots(app);
-  const working = (list: string[]) => Object.fromEntries(list.map((l) => [l, { working: true, wt: true }]));
-  set(working(names.slice(0, 29)));
-  await openWindow(app);
-  await expect(app.locator('.tree .sdot[data-dot="run"]')).toHaveCount(29);
-  await app.waitForTimeout(700); // the last one starts a beat later than the rest
-  set(working(names));
-  await expect(app.locator('.tree .sdot[data-dot="run"]')).toHaveCount(30);
-  await app.waitForTimeout(200);
-  const phases = await app.locator('.tree .sdot[data-dot="run"]').evaluateAll((dots) =>
-    dots.map((d) => {
-      const a = d.getAnimations().find((x) => (x as CSSAnimation).animationName === 'breathe')!;
-      return Math.round(Number(a.currentTime) % 3600);
-    }),
-  );
-  expect(phases).toHaveLength(30);
-  expect(Math.max(...phases) - Math.min(...phases), `phases ${phases.join(' ')}`).toBeLessThanOrEqual(20);
-});
-
-test('reduced_motion_stills_the_dots: no animation, the words stay', async ({ app, core }) => {
-  await app.emulateMedia({ reducedMotion: 'reduce' });
-  await seed(app, core);
-  expect((await css(row(app, 'works').locator('.sdot'), 'animation-name', 'opacity'))).toEqual({ 'animation-name': 'none', opacity: '1' });
-  await expect(row(app, 'asks').locator('.sw')).toHaveText('needs you');
 });
 
 test('tabs_join_the_sheet: 30 high, radius 8 8 0 0, the open tab on the reading surface, the same dots', async ({ app, core }) => {

@@ -681,11 +681,15 @@ def evaluate_all(
             bad.append(f"metric `{k}` rose to {n} (allowed {allowed}): reduce structural debt instead of adding to it")
     if head_metrics_listed is not None:
         for k, n in sorted(head_metrics_listed.items()):
+            if k not in head_metrics:
+                continue
             allowed = max(base_metrics_listed.get(k, 0), (base_metrics or {}).get(k, 0))
             if n > allowed:
                 bad.append(f"architecture/metrics.baseline raised `{k}` to {n} (allowed {allowed})")
     active_metrics = head_metrics_listed if head_metrics_listed is not None else base_metrics_listed
     for k, cap in sorted(active_metrics.items()):
+        if k not in head_metrics:
+            continue
         cur = head_metrics.get(k, 0)
         if cur < cap:
             bad.append(
@@ -797,6 +801,16 @@ def self_test() -> None:
         bad = evaluate_all(inl, inl, inl_base, inl_base, paths, paths, stale_path, stale_path, metrics, metrics, met_base, met_base)
         assert len(bad) == 1 and "tighten architecture/path-attr.baseline" in bad[0], bad
         assert evaluate_all(inl, inl, inl_base, inl_base, paths, paths, stale_path, set(), metrics, metrics, met_base, met_base) == []
+
+        # Forward-compat: a newer PR's baseline may list a metric key the base scanner does not measure yet,
+        # while every known metric key remains strictly enforced.
+        future_m_base = dict(met_base)
+        future_m_base["r99_future_metric"] = 242
+        assert evaluate_all(inl, inl, inl_base, inl_base, paths, paths, path_base, path_base, metrics, metrics, met_base, future_m_base) == []
+        bumped_known = dict(future_m_base)
+        bumped_known["r4_mutex_sessions_refs"] += 1
+        bad_future = evaluate_all(inl, inl, inl_base, inl_base, paths, paths, path_base, path_base, metrics, metrics, met_base, bumped_known)
+        assert any("raised `r4_mutex_sessions_refs`" in b for b in bad_future) and not any("r99_future_metric" in b for b in bad_future), bad_future
 
         # R1 registration tax: <= 3 files clean, 4 files warns
         base_api = "pub enum Request { Ping }\n"

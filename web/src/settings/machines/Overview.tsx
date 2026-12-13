@@ -35,7 +35,24 @@ function Meter({ m }: { m: FleetMachine }) {
   const filled = !m.online || m.active <= 0 || !scale ? 0 : Math.min(10, Math.max(1, Math.round((m.active / scale) * 10)));
   return <span className="mach-cells" aria-hidden="true">{Array.from({ length: 10 }, (_, i) => <i key={i} className={i < filled ? 'on' : ''} />)}</span>;
 }
-const battery = (m: FleetMachine) => (m.health?.health.power?.source === 'battery' && m.health.health.power.pct != null ? m.health.health.power.pct : null);
+
+type Device = 'laptop' | 'desktop' | 'server';
+/** A map card's icon: the owner's own name first (MacBook, Air, mini, Studio, iMac), then the form the machine
+ *  reports, then its OS (a Mac with no other sign draws as a desktop, anything else as a server). */
+export function deviceOf(m: FleetMachine): Device {
+  const name = `${m.name} ${m.alias ?? ''}`.toLowerCase();
+  if (/macbook|\bair\b|\bpro\b|laptop/.test(name)) return 'laptop';
+  if (/\bmini\b|studio|imac|desktop/.test(name)) return 'desktop';
+  const form = m.health?.machine.form;
+  if (form === 'laptop' || form === 'desktop' || form === 'server') return form;
+  return m.health?.machine.os === 'macos' ? 'desktop' : 'server';
+}
+const OS_NAMES: Record<string, string> = { macos: 'macOS', linux: 'Linux', windows: 'Windows' };
+/** The card's quiet subtitle: the OS the machine reports (a proper noun, not translated); none while it is unknown. */
+const osLine = (m: FleetMachine) => {
+  const os = m.health?.machine.os;
+  return os ? [OS_NAMES[os] ?? os, m.health?.machine.os_version].filter(Boolean).join(' ') : null;
+};
 
 /** 1 Mac: one calm card. No map, no balancing word, no access word. */
 export function SoloCard({ t, m, open, onOpen }: { t: T; m: FleetMachine; open: boolean; onOpen: () => void }) {
@@ -131,7 +148,10 @@ function Node({ t, m, open, linksOut, match, onOpen, onQuickLink }: {
   onOpen: () => void;
   onQuickLink?: () => void;
 }) {
-  const pct = battery(m);
+  const place = !m.readOnly && m.policy?.placement && m.policy.placement !== 'normal' ? t(`machines.placement.${m.policy.placement}`) : null;
+  // A peer's line: Offline, Standby, or In use with its count. This Mac's line is its outgoing link count instead.
+  const status = !m.online || m.active <= 0 ? stateWord(t, m) : `${stateWord(t, m)} · ${countText(t, m)}`;
+  const sub = osLine(m);
   return (
     <div className={`mach-node-wrap${match === 'true' ? ' match' : ''}`}>
       <button
@@ -144,19 +164,19 @@ function Node({ t, m, open, linksOut, match, onOpen, onQuickLink }: {
         onClick={(e) => (e.currentTarget.focus(), onOpen())}
       >
         <span className="mach-node-top">
-          <StrokeIcon name="server" />
+          <span className="mach-node-ico"><StrokeIcon name={deviceOf(m)} /></span>
           <span className="mach-node-name">{m.name}</span>
+          {/* Offline is already the status line; the chip stays for the other exceptions. */}
+          {(m.online || m.updating) && <ExceptionChip t={t} m={m} />}
+        </span>
+        <span className="mach-node-meta">
           <StateDot state={dotOf(m)} />
-          <ExceptionChip t={t} m={m} />
+          {linksOut != null
+            ? <span className="mach-node-links">{linksOutText(t, linksOut)}</span>
+            : <span className="mach-num">{status}</span>}
+          {place && <span className="mach-quiet">· {place}</span>}
         </span>
-        <span className={`mach-node-sub${m.local ? '' : ' mono'}`}>{m.local ? t('machinesAccess.thisMac') : m.alias}</span>
-        <span className="mach-node-meter">
-          {!m.readOnly && <Meter m={m} />}
-          <span className="mach-num">{m.online ? countText(t, m) : '—'}</span>
-          {!m.readOnly && m.policy?.placement && m.policy.placement !== 'normal' && <span className="mach-quiet">{t(`machines.placement.${m.policy.placement}`)}</span>}
-          {pct != null && <span className="mach-quiet">{t('machineUi.battery', { pct })}</span>}
-        </span>
-        {linksOut != null && <span className="mach-node-links">{linksOutText(t, linksOut)}</span>}
+        {sub && <span className="mach-node-sub">{sub}</span>}
       </button>
       {onQuickLink && (
         <button
@@ -167,7 +187,7 @@ function Node({ t, m, open, linksOut, match, onOpen, onQuickLink }: {
           title={t('machineUi.quickLink', { name: m.name })}
           onClick={onQuickLink}
         >
-          +
+          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M6 2v8M2 6h8" /></svg>
         </button>
       )}
     </div>
@@ -200,7 +220,7 @@ function Edge({ t, m, link, host, geom, onEdit, setRef }: {
       <span className="mach-edge-mid">
         <span className="mach-edge-transport">{cue}</span>
         <button type="button" className="mach-achip" aria-label={t('machineUi.edgeLabel', { from: t('machinesAccess.thisMac'), to: m.name, access: word })} onClick={onEdit}>
-          {access === 'read-only' && !m.updating && <StrokeIcon name="eye" size={12} />}
+          {!m.updating && <StrokeIcon name={access === 'read-only' ? 'eye' : 'usage'} size={12} />}
           {word}
         </button>
       </span>
@@ -364,8 +384,10 @@ export function MachineMap({ t, list, links, hosts = {}, query = '', open, onOpe
   const searching = query.trim().length > 0;
   const homeMatch = searching ? (matchesMachine(home, query) ? 'true' : 'origin') : undefined;
   const anyMatch = !searching || matchesMachine(home, query) || peers.some((p) => matchesMachine(p, query));
+  const linkCount = linksOutCount(links, peers.length);
 
   return (
+    <>
     <div
       ref={mapRef}
       className={`mach-map${peers.length > 8 ? ' compact' : ''}${dragging ? ' dragging' : ''}`}
@@ -380,7 +402,7 @@ export function MachineMap({ t, list, links, hosts = {}, query = '', open, onOpe
       <div ref={viewportRef} className="mach-viewport">
         <div ref={stageRef} className="mach-stage" style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}>
           <div ref={homeRef} className="mach-map-home">
-            <Node t={t} m={home} open={open === home.id} linksOut={linksOutCount(links, peers.length)} match={homeMatch} onOpen={() => onOpen(home.id)} onQuickLink={onQuickLink} />
+            <Node t={t} m={home} open={open === home.id} linksOut={linkCount} match={homeMatch} onOpen={() => onOpen(home.id)} onQuickLink={onQuickLink} />
           </div>
           <div className="mach-map-peers" style={{ gridTemplateRows: `repeat(${rows}, auto)` }}>
             {peers.map((m, i) => {
@@ -437,10 +459,12 @@ export function MachineMap({ t, list, links, hosts = {}, query = '', open, onOpe
         <div className="mach-zoom" role="group" aria-label={t('machineUi.mapZoom')}>
           <button type="button" aria-label={t('machineUi.zoomOut')} disabled={zoom <= ZOOM_MIN} onClick={() => { userMovedRef.current = true; setZoom((z) => clampZoom(z - ZOOM_STEP)); }}>−</button>
           <button type="button" aria-label={t('machineUi.zoomIn')} disabled={zoom >= ZOOM_MAX} onClick={() => { userMovedRef.current = true; setZoom((z) => clampZoom(z + ZOOM_STEP)); }}>+</button>
-          <button type="button" aria-label={t('machineUi.zoomFit')} title={t('machineUi.zoomFitHint')} onClick={fit}>{t('machineUi.zoomFit')}</button>
+          <button type="button" aria-label={t('machineUi.zoomFit')} title={t('machineUi.zoomFitHint')} onClick={fit}><StrokeIcon name="fit" size={14} /></button>
         </div>
       </div>
     </div>
+    <p className="mach-map-sum">{t(linkCount === 1 ? 'machineUi.mapSum.one' : 'machineUi.mapSum.many', { n: list.length, m: linkCount })}</p>
+    </>
   );
 }
 

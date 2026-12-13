@@ -34,6 +34,10 @@ const STROKE: Record<string, string[]> = {
   eye: ['M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8z', 'M8 9.75a1.75 1.75 0 1 0 0-3.5 1.75 1.75 0 0 0 0 3.5z'],
   lock: ['M5 7V5a3 3 0 0 1 6 0v2', 'M3.5 7h9v6.5h-9z'],
   download: ['M8 2.5v7.5', 'M4.75 7.25 8 10.5l3.25-3.25', 'M3 13h10'],
+  // Machines map cards and zoom bar (drawn for Nunchiro): a laptop, a desktop screen on its stand, and the four Fit corners.
+  laptop: ['M3.5 3.5h9a1 1 0 0 1 1 1v6h-11v-6a1 1 0 0 1 1-1z', 'M1.5 12.5h13'],
+  desktop: ['M2.5 2.5h11a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1z', 'M8 10.5v3M5.5 13.5h5'],
+  fit: ['M2.5 5.5v-3h3M10.5 2.5h3v3M13.5 10.5v3h-3M5.5 13.5h-3v-3'],
 };
 
 /** Each built-in page's icon (final.html NAV), and a registered page's when it has one; any other draws the gear. */

@@ -317,12 +317,16 @@ test('decision_card_names_machine_and_path: On <machine> · <path> on the card w
   await expect(card.locator('.dc-on')).toHaveText(`On This Mac · ${a.cwd}`);
 });
 
-test('capacity_meter_lights_filled_cells: the 10-cell meter marks active/scale cells .on, and .on is drawn in the ok colour', async ({ app, core }) => {
+test('capacity_meter_lights_filled_cells: the List 10-cell meter marks active/scale cells .on, and .on is drawn in the ok colour', async ({ app, core }) => {
   core.shell(core.project('demo'), 'alpha');
   // 12 active of a suggested 24: 5 of 10 cells.
   await fleet(app, [{ alias: 'macbook', access: 'auto', active: 12 }]);
   await openMachines(app);
-  const cells = page(app).locator('[data-machine-node="macbook"] .mach-cells i');
+  // The map card stays calm: no cell meter, only its status line.
+  await expect(page(app).locator('[data-machine-node="macbook"] .mach-cells')).toHaveCount(0);
+  await expect(page(app).locator('[data-machine-node="macbook"]')).toContainText('In use · 12');
+  await page(app).getByRole('group', { name: 'View' }).getByRole('button', { name: 'List', exact: true }).click();
+  const cells = page(app).locator('[data-machine-item="macbook"] .mach-cells i');
   await expect(cells).toHaveCount(10);
   await expect(cells.and(app.locator('.on'))).toHaveCount(5);
   const [on, off] = await Promise.all([cells.nth(0), cells.nth(9)].map((c) => c.evaluate((el) => getComputedStyle(el).backgroundColor)));
@@ -466,9 +470,11 @@ test('role_note_input_and_list_meter_gap_and_light_empty_cells: role note fits p
   await fleet(app, [{ alias: 'macbook', access: 'auto', active: 3 }, { alias: 'studio', access: 'approval-required', active: 1, max: 4 }]);
   await openMachines(app);
 
-  // 1. Empty decorative (aria-hidden) meter cells stay visually distinct from the hovered light card (RGB delta >= 20).
-  const node = page(app).locator('[data-machine-node="macbook"]');
-  await node.click();
+  // 1. Empty decorative (aria-hidden) meter cells stay visually distinct from the hovered light List row (RGB delta >= 20).
+  //    The map card has no cell meter any more, so the List row is where the cells live.
+  await page(app).locator('[data-machine-node="macbook"]').click();
+  await page(app).getByRole('group', { name: 'View' }).getByRole('button', { name: 'List', exact: true }).click();
+  const node = page(app).locator('[data-machine-item="macbook"]');
   await node.hover();
   const contrast = await node.evaluate((el) => {
     const parse = (c: string) => {
@@ -481,8 +487,15 @@ test('role_note_input_and_list_meter_gap_and_light_empty_cells: role note fits p
       fg[2] * fg[3] + bg[2] * (1 - fg[3]),
       1,
     ];
-    const mapBg = parse(getComputedStyle(el.closest('.mach-map')!).backgroundColor);
-    const cardEffective = over(parse(getComputedStyle(el).backgroundColor), mapBg);
+    // The row's own fill is see-through: lay each ancestor's fill over the first opaque one below it.
+    const fills: number[][] = [];
+    for (let cur: Element | null = el; cur; cur = cur.parentElement) {
+      const f = parse(getComputedStyle(cur).backgroundColor);
+      if (getComputedStyle(cur).backgroundColor === 'rgba(0, 0, 0, 0)') continue;
+      fills.push(f);
+      if (f[3] === 1) break;
+    }
+    const cardEffective = fills.reduceRight((bg, fg) => over(fg, bg), [255, 255, 255, 1]);
     const cell = el.querySelector('.mach-cells i:not(.on)')!;
     const cellRaw = getComputedStyle(cell).backgroundColor;
     const cellEffective = over(parse(cellRaw), cardEffective);
@@ -501,7 +514,6 @@ test('role_note_input_and_list_meter_gap_and_light_empty_cells: role note fits p
   expect(roleBox.width).toBeGreaterThanOrEqual(280);
 
   // 3. List view has >= 6px gap between .mach-cells and .mach-num.
-  await page(app).getByRole('group', { name: 'View' }).getByRole('button', { name: 'List', exact: true }).click();
   const row = page(app).locator('[data-machine-item="macbook"]');
   const cellsBox = (await row.locator('.mach-cells').boundingBox())!;
   const numBox = (await row.locator('.mach-num').boundingBox())!;

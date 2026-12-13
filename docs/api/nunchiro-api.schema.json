@@ -20405,6 +20405,13 @@
         {
           "description": "V2.5-15: opens a known project, or a file inside one, in the user's editor (`open -t`, or `open -a` the app in\n`editor-app`); a path outside every known project is refused. Owner and window only. Ticket 375: also a\nsession's folder or a managed worktree; the app chosen in Settings (`editor.app`) wins over `editor-app`; `line`\njumps there in an editor with a URL handler (VS Code, Cursor, Zed), else the file opens at its top.",
           "properties": {
+            "app": {
+              "description": "The Inspector's Finder and Terminal entries: an `open -a` app for this open only, over `editor.app`; a value\nthat is not a plain app name is refused. Absent: the stored choice.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "line": {
               "format": "uint32",
               "minimum": 0,

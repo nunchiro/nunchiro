@@ -215,7 +215,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
 
   const arrange = useArrange(store, settings, update, setMessage);
 
-  useMachineWake(core, connected);
+  useMachineWake(core, connected, t('machinesAccess.thisMac'));
   const { layoutSeen } = useCoreLink({ seen, core, store, connected, setConnected, snapped, setSessions, setFirstSnapshot, setBoardList, setOwnerList, settings, setSettings, setTabs, setActive, shown: shownRef });
 
   const runOp = useCallback(

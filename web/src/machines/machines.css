@@ -1,0 +1,143 @@
+/* The Machines page, the Projects `Machines` section and the shared machine pieces.
+   Tokens only (tokens.css). The detail panel sits inline under the cards: it is never a fixed drawer. */
+.mach-dot { display: inline-block; width: 7px; height: 7px; border-radius: var(--r-pill); background: var(--idle); flex: none; }
+.mach-dot.ok { background: var(--ok); }
+.mach-dot.standby { background: var(--idle); }
+.mach-dot.off {
+  background: transparent;
+  box-shadow: var(--ring-check);
+}
+.mach-dot.read { background: var(--run); }
+.mach-pill { display: inline-flex; align-items: center; gap: var(--sp-4); padding: 1px var(--sp-8); border: 1px solid var(--line); border-radius: var(--r-pill); font-size: var(--fs-12); color: var(--text); background: var(--panel); white-space: nowrap; }
+.mach-pill-name { font-family: var(--font-code); }
+
+.mach-help { margin: var(--sp-4) 0 0; font-size: var(--fs-12); color: var(--muted); }
+.mach-help.warn { color: var(--warn); }
+.mach-help.bad { color: var(--bad-text); }
+.mach-note { margin: var(--sp-8) 0 0; font-size: var(--fs-12); color: var(--muted); }
+.mach-quiet { font-size: var(--fs-12); color: var(--muted); }
+.mach-num { font-variant-numeric: tabular-nums; }
+.mach-link { border: 0; padding: 0; background: none; color: var(--run); font: inherit; cursor: pointer; text-decoration: underline; }
+
+.mach-chip { display: inline-flex; align-items: center; gap: var(--sp-4); padding: 0 var(--sp-6); border: 1px solid var(--line); border-radius: var(--r-pill); font-size: var(--fs-11); color: var(--muted); white-space: nowrap; }
+.mach-chip.warn { color: var(--warn); border-color: var(--warn); }
+.mach-chip.bad { color: var(--bad-text); border-color: var(--bad); }
+.mach-chip.acc { color: var(--run); border-color: var(--run); }
+.mach-chip.mut { color: var(--muted); }
+
+/* One Mac: the calm card. */
+.mach-solo { display: flex; align-items: center; gap: var(--sp-12); width: 100%; padding: var(--sp-12) var(--sp-16); border: 1px solid var(--line); border-radius: var(--r-10); background: var(--panel); color: var(--text); text-align: left; font: inherit; cursor: pointer; }
+.mach-solo:hover { background: var(--hover); }
+.mach-solo.on { border-color: var(--run); }
+.mach-solo-body { display: flex; flex-direction: column; gap: var(--sp-2); }
+.mach-solo-name { font-weight: 600; }
+.mach-solo-line, .mach-solo-state { font-size: var(--fs-12); color: var(--muted); }
+
+.mach-fleet { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); margin: 0 0 var(--sp-12); }
+.mach-sh { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-8); margin: var(--sp-8) 0; }
+/* `Map | List` and the choice rows (.mach-seg): the Settings segmented control (.sseg): a tint track, the chosen part raised. */
+.mach-view, .mach-seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; border-radius: var(--seg-r); background: var(--tint-2); }
+.mach-view button, .mach-seg button { display: inline-flex; align-items: center; gap: var(--sp-4); border: 0; padding: var(--sp-2) var(--sp-8); border-radius: var(--r-6); background: none; color: var(--muted); font: inherit; font-size: var(--fs-12); font-weight: 500; cursor: pointer; }
+.mach-view button:hover:not(:disabled), .mach-seg button:hover:not(:disabled) { color: var(--text); }
+.mach-view button[aria-pressed='true'], .mach-seg button[aria-checked='true'] { background: var(--raised); color: var(--text);
+  box-shadow: var(--shadow-card);
+}
+
+/* Map: This Mac on the left, the others in columns of up to 4; arrows are text chips on a line. */
+.mach-map { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: var(--sp-16); padding: var(--sp-16); border: 1px solid var(--line); border-radius: var(--r-10); background: var(--page); overflow-x: auto; }
+.mach-map-peers { display: grid; grid-auto-flow: column; gap: var(--sp-12) var(--sp-16); }
+.mach-lane { display: flex; align-items: center; }
+.mach-node { display: flex; flex-direction: column; gap: var(--sp-4); width: 200px; min-height: 96px; padding: var(--sp-8) var(--sp-12); border: 1px solid var(--line); border-radius: var(--r-8); background: var(--panel); color: var(--text); text-align: left; font: inherit; cursor: pointer; }
+.mach-map.compact .mach-node { width: 160px; min-height: 64px; }
+.mach-node:hover { background: var(--hover); }
+.mach-node.on {
+  border-color: var(--run);
+  box-shadow: var(--ring-focus);
+}
+.mach-node.off { border-style: dashed; }
+.mach-node-top { display: flex; align-items: center; gap: var(--sp-6); }
+.mach-node-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mach-node-sub { font-size: var(--fs-12); color: var(--muted); }
+.mach-node-meter { display: flex; align-items: center; gap: var(--sp-6); font-size: var(--fs-12); }
+.mach-cells { display: inline-flex; gap: 1px; }
+.mach-cells i { width: 6px; height: 8px; border-radius: var(--r-2); background: var(--line); }
+.mach-cells i.on { background: var(--ok); }
+.mach-edge { position: relative; display: flex; align-items: center; min-width: 120px; padding: 0 var(--sp-4); }
+.mach-edge-line { flex: 1; border-top: 1.5px solid var(--muted); }
+.mach-edge.standby .mach-edge-line { border-top-color: var(--idle); }
+.mach-edge.offline .mach-edge-line { border-top-style: dashed; }
+.mach-edge-head { width: 0; height: 0; border-top: 5px solid transparent; border-bottom: 5px solid transparent; border-left: 7px solid var(--muted); }
+.mach-edge.read .mach-edge-head { border-left-color: var(--panel); filter: drop-shadow(1px 0 0 var(--muted)) drop-shadow(-1px 0 0 var(--muted)); }
+.mach-achip { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: inline-flex; align-items: center; gap: var(--sp-4); padding: 0 var(--sp-6); border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--panel); color: var(--text); font: inherit; font-size: var(--fs-11); white-space: nowrap; cursor: pointer; }
+.mach-edge.full .mach-achip { border-color: var(--warn); color: var(--warn); }
+.mach-edge.upd .mach-achip { border-style: dashed; color: var(--run); }
+
+/* List. */
+.mach-filters { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-8); margin: 0 0 var(--sp-8); }
+.mach-fchips { display: flex; flex-wrap: wrap; gap: var(--sp-4); }
+.mach-fchip { padding: var(--sp-2) var(--sp-8); border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--panel); color: var(--muted); font: inherit; font-size: var(--fs-12); cursor: pointer; }
+.mach-fchip[aria-pressed='true'] { color: var(--text); border-color: var(--text); }
+.mach-list { border: 1px solid var(--line); border-radius: var(--r-8); overflow: hidden; }
+.mach-lr { display: grid; grid-template-columns: 2fr 1.2fr 1fr 1.2fr 1fr; align-items: center; gap: var(--sp-8); padding: var(--sp-6) var(--sp-12); border-top: 1px solid var(--line); font-size: var(--fs-13); cursor: pointer; }
+.mach-lr:first-child { border-top: 0; }
+.mach-lr:hover, .mach-lr.on { background: var(--hover); }
+.mach-lh { cursor: default; font-size: var(--fs-12); color: var(--muted); background: var(--page); }
+.mach-l-name { display: flex; align-items: center; gap: var(--sp-6); min-width: 0; }
+.mach-l-btn { display: inline-flex; align-items: center; gap: var(--sp-6); min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.mach-foot { margin: var(--sp-8) 0 0; font-size: var(--fs-12); color: var(--muted); }
+.mach-foot b { color: var(--text); font-weight: 600; }
+
+/* The detail panel: inline, directly under the cards. */
+.mach-detail { margin: var(--sp-12) 0 0; padding: var(--sp-12) var(--sp-16); border: 1px solid var(--line); border-radius: var(--r-10); background: var(--panel); }
+.mach-dh { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); }
+.mach-dh h3 { margin: 0; font-size: var(--fs-15); }
+.mach-ds { margin: var(--sp-12) 0 0; }
+.mach-ds h4 { margin: 0 0 var(--sp-6); font-size: var(--fs-11); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.mach-now { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-8); margin: 0; }
+.mach-now dt { font-size: var(--fs-11); color: var(--muted); }
+.mach-now dd { margin: 0; font-size: var(--fs-13); }
+.mach-now dd.warn { color: var(--warn); }
+.mach-now dd.bad { color: var(--bad-text); }
+.mach-step { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: var(--r-6); overflow: hidden; }
+.mach-step button { width: 28px; border: 0; background: var(--page); color: var(--text); font: inherit; cursor: pointer; }
+.mach-step button:disabled { color: var(--muted); cursor: default; }
+.mach-step input { width: 96px; border: 0; border-inline: 1px solid var(--line); padding: var(--sp-4) var(--sp-6); background: var(--panel); color: var(--text); font: inherit; text-align: center; }
+.mach-seg button:disabled { color: var(--muted); cursor: default; }
+.mach-labels { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); }
+.mach-lab { display: inline-flex; align-items: center; gap: var(--sp-2); padding: 0 var(--sp-6); border: 1px solid var(--line); border-radius: var(--r-pill); font-size: var(--fs-12); }
+.mach-lab button { border: 0; padding: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+.mach-coll { display: flex; align-items: center; gap: var(--sp-6); width: 100%; margin: var(--sp-12) 0 0; padding: var(--sp-4) 0; border: 0; border-top: 1px solid var(--line); background: none; color: var(--text); font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+.mach-coll em { font-style: normal; font-weight: 400; color: var(--muted); }
+.mach-cbody { padding: var(--sp-4) 0 0 var(--sp-16); }
+.mach-rule { display: flex; align-items: center; gap: var(--sp-8); padding: var(--sp-2) 0; font-size: var(--fs-13); }
+.mach-rule button { border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+.mach-links { margin: 0; padding: 0; list-style: none; }
+
+/* The Link modal (one component for a new and an existing link). */
+.mach-modal { width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 64px); overflow: auto; padding: var(--sp-16); border: 1px solid var(--line); border-radius: var(--r-12); background: var(--raised); color: var(--text);
+  box-shadow: var(--shadow-float);
+}
+.mach-modal h2 { margin: 0 0 var(--sp-12); font-size: var(--fs-16); }
+.mach-frow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); margin: var(--sp-8) 0 0; }
+.mach-frow > label, .mach-frow > span:first-child { min-width: 72px; font-size: var(--fs-13); color: var(--muted); }
+.mach-fixed { font-size: var(--fs-13); }
+.mach-check { margin: var(--sp-12) 0 0; padding: var(--sp-8) var(--sp-12); border-radius: var(--r-8); background: var(--page); font-size: var(--fs-12); }
+.mach-check p { margin: var(--sp-2) 0; }
+.mach-mf { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-8); margin: var(--sp-16) 0 0; }
+.mach-unlink { margin-inline-end: auto; }
+
+/* Settings > Projects: Machines section. */
+.mach-across { display: inline-flex; align-items: center; gap: var(--sp-6); margin: 0 0 var(--sp-8); font-size: var(--fs-13); color: var(--muted); }
+.mach-folders { padding: var(--sp-8) 0; }
+.mach-fhead { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-8); margin: 0 0 var(--sp-6); }
+.mach-ftable { width: 100%; border-collapse: collapse; font-size: var(--fs-13); }
+.mach-ftable th, .mach-ftable td { padding: var(--sp-4) var(--sp-8); border-top: 1px solid var(--line); text-align: left; vertical-align: middle; }
+.mach-ftable th { font-weight: 600; white-space: nowrap; }
+.mach-ftable td.mut { color: var(--muted); }
+.mach-facts { text-align: right; white-space: nowrap; }
+.mach-choose { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-8); margin: var(--sp-8) 0 0; }
+.mach-choose label { display: flex; flex-direction: column; gap: var(--sp-2); font-size: var(--fs-12); color: var(--muted); }
+
+/* The connection line inside the detail's Connection part: text, not a row button. */
+.settings[role='region'] .machine-row.machine-conn { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-8); cursor: default; }
+.settings[role='region'] .machine-row.machine-conn:hover { background: none; }

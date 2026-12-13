@@ -2,6 +2,7 @@
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test } from './fixtures';
 import { goPage } from './settings-nav';
+import { openPairForm, openRow } from './machines-mock';
 
 type Req = { op: string; alias?: string };
 const HOST = 'Adas-MacBook-Pro.local';
@@ -18,6 +19,8 @@ async function machines(app: Page) {
       const msg = JSON.parse(String(raw)) as { id: number; request?: Req };
       if (msg.request?.op === 'machine_aliases') ok(msg.id, { type: 'machine_aliases', aliases: [ALIAS, { name: 'mini' }] });
       else if (msg.request?.op === 'machine_details') ok(msg.id, { type: 'machine_details', machines: [row] });
+      // The Machines page draws its map from the fleet status (no label).
+      else if (msg.request?.op === 'machine_status' && !(msg.request as { label?: string }).label) ok(msg.id, { type: 'machines', machines: [{ machine: HOST, status: 'unreachable', channel: row.channel }] });
       else server.send(raw);
     });
     server.onMessage((raw) => ws.send(raw));
@@ -31,7 +34,7 @@ const host = (app: Page) => app.getByRole('combobox', { name: 'Host', exact: tru
 
 test('machine_login_add_form_offers_the_alias: typing the HostName shows the offer and pressing it picks the alias', async ({ app }) => {
   await machines(app);
-  await app.getByRole('button', { name: 'Pair a machine', exact: true }).click();
+  await openPairForm(app);
   await host(app).fill(HOST.toLowerCase());
   await app.getByRole('button', { name: 'Use alias macbook (user ada)' }).click();
   await expect(host(app)).toHaveValue('macbook');
@@ -40,7 +43,7 @@ test('machine_login_add_form_offers_the_alias: typing the HostName shows the off
 
 test('machine_login_card_names_the_login: a key refusal with no saved user says who logged in; Edit focuses User', async ({ app }) => {
   await machines(app);
-  await app.locator('button.machine-row').click();
+  await openRow(app, HOST);
   const problem = app.locator('.machine-problem');
   await expect(problem).toContainText(`It logged in as ${LOGIN}.`);
   await expect(problem.getByRole('button', { name: 'Use alias macbook (user ada)' })).toBeVisible();

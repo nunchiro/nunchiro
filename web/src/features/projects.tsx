@@ -13,11 +13,12 @@ import { Icon } from '../icons/Icon';
 import { askAddProject } from '../NewSession';
 import { pickFolder } from '../pickFolder';
 import { PLAIN } from '../plainText';
+import { AcrossFilter, FoldersCount, ProjectMachines, useFleetHere } from './project-machines';
 import { ModelDefaults } from '../settings/accounts/defaults';
 import { AGENTS_OFF, NEW_DEFAULTS, type AgentCli } from '../settings/agents/newDefaults';
 import { Reset, Row, Sec, Select, tilde } from '../settings/shell/Row';
 import { PageSummary } from '../settings/shell/PageActions';
-import { MACHINES_CHANGED_EVENT, SCOPE_PROJECT, useScope, useScopeOverrides } from '../settings/shell/scope';
+import { SCOPE_PROJECT, useScope, useScopeOverrides } from '../settings/shell/scope';
 import { currentFeature, useFeatureSetting, writeFeature } from '../settings/useFeatureSetting';
 import { copyText } from '../terminal/clipboard';
 import { basename, EMPTY_TREE, projectName, TREE_SET } from '../tree';
@@ -167,94 +168,6 @@ function moveWindowValues(from: string, to: string) {
   const stored = currentFeature(NEW_DEFAULTS);
   const { [from]: mine, ...rest } = stored.projects;
   if (mine) writeFeature(NEW_DEFAULTS, { ...stored, projects: { ...rest, [to]: mine } });
-}
-
-function DefaultMachineRow({ core, t, project }: { core: CoreClient; t: T; project: string }) {
-  const [value, setValue] = useState<string>('');
-  const [machines, setMachines] = useState<{ machine: string; role_note?: string | null }[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    let live = true;
-    const readPlace = () => {
-      void core
-        .request({ op: 'task', operation: 'list', project, all: true })
-        .then((r) => {
-          if (!live) return;
-          const dm = (r as { place?: { default_machine?: string | null } }).place?.default_machine ?? '';
-          setValue(dm);
-        })
-        .catch(() => {});
-    };
-    const readMachines = () => {
-      void core
-        .request({ op: 'machine_details' })
-        .then((r) => {
-          if (!live) return;
-          setMachines((r as { machines?: { machine: string; role_note?: string | null }[] }).machines ?? []);
-        })
-        .catch(() => {});
-    };
-    readPlace();
-    readMachines();
-    const onChanged = () => {
-      readMachines();
-      readPlace();
-    };
-    window.addEventListener(MACHINES_CHANGED_EVENT, onChanged);
-    return () => {
-      live = false;
-      window.removeEventListener(MACHINES_CHANGED_EVENT, onChanged);
-    };
-  }, [core, project]);
-
-  const save = async (next: string) => {
-    const prev = value;
-    setValue(next);
-    setBusy(true);
-    setError('');
-    try {
-      const r = (await core.request({
-        op: 'task',
-        operation: 'default-machine',
-        project,
-        text: next || 'this-mac',
-      })) as { place?: { default_machine?: string | null } };
-      setValue(r.place?.default_machine ?? next);
-    } catch (e) {
-      setValue(prev);
-      setError(plainError(t, e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Row
-      setting="projects.defaultMachine"
-      label={t('projectsPage.defaultMachine')}
-      desc={t('projectsPage.defaultMachineDesc')}
-      reset={<Reset t={t} label={t('projectsPage.defaultMachine')} show={value !== ''} run={() => void save('')} />}
-      extra={<ErrorLine t={t} error={error} className="err" />}
-      control={
-        <Select
-          label={t('projectsPage.defaultMachine')}
-          value={value}
-          disabled={busy}
-          onChange={(v) => void save(v)}
-        >
-          <option value="">{t('settings.scope.thisMac')}</option>
-          {machines.map((m) => (
-            <option key={m.machine} value={m.machine}>
-              {m.role_note ? `${m.machine} — ${m.role_note}` : m.machine}
-            </option>
-          ))}
-          {value && !machines.some((m) => m.machine === value) && <option value={value}>{value}</option>}
-        </Select>
-      }
-    />
-  );
 }
 
 function DefaultBaseBranchRow({ core, t, project }: { core: CoreClient; t: T; project: string }) {
@@ -470,8 +383,8 @@ function OneProject({ ctx, project, tree, folder, back, locate }: { ctx: PageCon
             </>
           }
         />
-        <DefaultMachineRow core={core} t={t} project={project} />
       </Sec>
+      <ProjectMachines key={`m:${project}`} core={core} t={t} project={project} />
       <Sec
         label={t('projectsPage.card.sessions')}
         title={
@@ -523,6 +436,8 @@ function ProjectsPage(ctx: PageContext) {
   const { project: scopeProject, setProject } = useScope();
   const [asking, setAsking] = useState<{ project: string; to: string } | null>(null);
   const [error, setError] = useState('');
+  const [across, setAcross] = useState<{ id: string; has: ((p: string) => boolean) | null }>({ id: '', has: null });
+  const fleet = useFleetHere(core, t);
   const state = (p: string): Folder => folders[p] ?? 'ok';
   const locate = (project: string) => {
     setError('');
@@ -565,6 +480,7 @@ function ProjectsPage(ctx: PageContext) {
       {/* Ticket 1043: the count line is the page's summary under its title. */}
       <PageSummary parts={[[t('summary.projects'), projects.length], [t('summary.notFound'), missing > 0 && <span className="pj-missing">{missing}</span>]]} />
       <ErrorLine t={t} error={error} className="err" />
+      {projects.length > 0 && <AcrossFilter core={core} t={t} value={across.id} onChange={(id, m) => setAcross({ id, has: m && !m.local ? (p) => !!m.projects[p] : null })} />}
       {projects.length === 0 ? (
         <Sec label={t('settings.page.projects')}>
           <div className="sempty-card">
@@ -577,7 +493,7 @@ function ProjectsPage(ctx: PageContext) {
         </Sec>
       ) : (
         <ul className="pj-list" aria-label={t('settings.page.projects')}>
-          {treeOrder(projects, tree).map((p) => {
+          {treeOrder(projects, tree).filter((p) => !across.has || across.has(p)).map((p) => {
             const [name, folder, group] = [projectName(tree, p), state(p), groupOf(tree, p)];
             return (
               <li key={p} className="pj-row" data-project={p} data-folder={folder}>
@@ -591,6 +507,7 @@ function ProjectsPage(ctx: PageContext) {
                   {folder === 'offline' ? <span className="pj-path disk">{t('projectsPage.onDisk', { name: basename(p), disk: diskOf(p) })}</span> : <code className="pj-path">{tilde(p)}</code>}
                 </button>
                 <span className="pj-st">
+                  <FoldersCount t={t} fleet={fleet} project={p} />
                   <StateChip t={t} folder={folder} />
                   {folder === 'missing' && (
                     <button type="button" className="btn" onClick={() => locate(p)}>

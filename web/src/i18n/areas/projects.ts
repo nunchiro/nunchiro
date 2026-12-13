@@ -19,8 +19,6 @@ declare module '../index' {
     'projects.icon': true;
     'projects.iconTitle': true;
     'projects.iconBad': true;
-    'projectsPage.defaultMachine': true;
-    'projectsPage.defaultMachineDesc': true;
     'projectsPage.defaultBranch': true;
     'projectsPage.defaultBranchDesc': true;
     'projectsPage.defaultBranchAuto': true;
@@ -47,8 +45,6 @@ export const en = {
   'projects.icon': 'Set icon',
   'projects.iconTitle': 'Choose an image as the icon of {name}',
   'projects.iconBad': 'The icon must be a PNG, JPEG or SVG image of at most 256 KiB.',
-  'projectsPage.defaultMachine': 'Default machine',
-  'projectsPage.defaultMachineDesc': 'Where new workers for this project start when no machine is named.',
   'projectsPage.defaultBranch': 'Project default branch',
   'projectsPage.defaultBranchDesc': 'Starting branch for new worktrees when no base is named, and the branch treated as the project default for merge rules.',
   'projectsPage.defaultBranchAuto': 'Automatic (repository default)',
@@ -74,8 +70,6 @@ export const ko = {
   'projects.icon': '아이콘 설정',
   'projects.iconTitle': '{name}의 아이콘으로 쓸 이미지 선택',
   'projects.iconBad': '아이콘은 256 KiB 이하의 PNG, JPEG 또는 SVG 이미지여야 합니다.',
-  'projectsPage.defaultMachine': '기본 머신',
-  'projectsPage.defaultMachineDesc': '머신을 따로 지정하지 않을 때 이 프로젝트의 새 워커가 시작되는 위치입니다.',
   'projectsPage.defaultBranch': '프로젝트 기본 브랜치',
   'projectsPage.defaultBranchDesc': '기준 브랜치를 지정하지 않을 때 새 워크트리가 시작되는 브랜치이며, 병합 규칙에서 프로젝트 기본 브랜치로 취급됩니다.',
   'projectsPage.defaultBranchAuto': '자동 (저장소 기본 브랜치)',
@@ -101,8 +95,6 @@ export const ja = {
   'projects.icon': 'アイコンを設定',
   'projects.iconTitle': '{name} のアイコンにする画像を選択',
   'projects.iconBad': 'アイコンは 256 KiB 以下の PNG、JPEG、SVG 画像にしてください。',
-  'projectsPage.defaultMachine': '既定のマシン',
-  'projectsPage.defaultMachineDesc': 'マシンを指定しないときに、このプロジェクトの新しいワーカーが起動する先です。',
   'projectsPage.defaultBranch': 'プロジェクトの既定ブランチ',
   'projectsPage.defaultBranchDesc': 'ベースを指定しないときに新しいワークツリーが分岐するブランチであり、マージ規則でプロジェクトの既定ブランチとして扱われます。',
   'projectsPage.defaultBranchAuto': '自動（リポジトリの既定）',
@@ -128,8 +120,6 @@ export const zhHans = {
   'projects.icon': '设置图标',
   'projects.iconTitle': '为 {name} 选择图标图片',
   'projects.iconBad': '图标必须是不超过 256 KiB 的 PNG、JPEG 或 SVG 图片。',
-  'projectsPage.defaultMachine': '默认机器',
-  'projectsPage.defaultMachineDesc': '未指定机器时，此项目的新工作进程默认启动的位置。',
   'projectsPage.defaultBranch': '项目默认分支',
   'projectsPage.defaultBranchDesc': '未指定基准时新工作树的起始分支，也作为合并规则中的项目默认分支。',
   'projectsPage.defaultBranchAuto': '自动（仓库默认）',
@@ -155,8 +145,6 @@ export const zhHant = {
   'projects.icon': '設定圖示',
   'projects.iconTitle': '為 {name} 選擇圖示圖片',
   'projects.iconBad': '圖示必須是不超過 256 KiB 的 PNG、JPEG 或 SVG 圖片。',
-  'projectsPage.defaultMachine': '預設機器',
-  'projectsPage.defaultMachineDesc': '未指定機器時，此專案的新工作程序預設啟動的位置。',
   'projectsPage.defaultBranch': '專案預設分支',
   'projectsPage.defaultBranchDesc': '未指定基準時新工作樹的起始分支，也作為合併規則中的專案預設分支。',
   'projectsPage.defaultBranchAuto': '自動（儲存庫預設）',
@@ -182,8 +170,6 @@ export const es = {
   'projects.icon': 'Definir icono',
   'projects.iconTitle': 'Elegir una imagen como icono de {name}',
   'projects.iconBad': 'El icono debe ser una imagen PNG, JPEG o SVG de 256 KiB como máximo.',
-  'projectsPage.defaultMachine': 'Máquina predeterminada',
-  'projectsPage.defaultMachineDesc': 'Dónde se inician los nuevos trabajadores de este proyecto si no se indica otra máquina.',
   'projectsPage.defaultBranch': 'Rama predeterminada del proyecto',
   'projectsPage.defaultBranchDesc': 'Rama inicial para nuevos árboles de trabajo cuando no se indica una base, y la rama considerada predeterminada del proyecto para las reglas de fusión.',
   'projectsPage.defaultBranchAuto': 'Automática (predeterminada del repositorio)',
@@ -209,8 +195,6 @@ export const fr = {
   'projects.icon': 'Définir l’icône',
   'projects.iconTitle': 'Choisir une image comme icône de {name}',
   'projects.iconBad': 'L’icône doit être une image PNG, JPEG ou SVG de 256 Kio au plus.',
-  'projectsPage.defaultMachine': 'Machine par défaut',
-  'projectsPage.defaultMachineDesc': 'Où démarrent les nouveaux exécutants de ce projet lorsqu’aucune machine n’est précisée.',
   'projectsPage.defaultBranch': 'Branche par défaut du projet',
   'projectsPage.defaultBranchDesc': 'Branche de départ des nouveaux arbres de travail lorsqu’aucune base n’est précisée, et branche considérée par défaut pour les règles de fusion du projet.',
   'projectsPage.defaultBranchAuto': 'Automatique (branche par défaut du dépôt)',
@@ -236,8 +220,6 @@ export const pt = {
   'projects.icon': 'Definir ícone',
   'projects.iconTitle': 'Escolher uma imagem como ícone de {name}',
   'projects.iconBad': 'O ícone deve ser uma imagem PNG, JPEG ou SVG de no máximo 256 KiB.',
-  'projectsPage.defaultMachine': 'Máquina padrão',
-  'projectsPage.defaultMachineDesc': 'Onde novos executores deste projeto iniciam quando nenhuma máquina é informada.',
   'projectsPage.defaultBranch': 'Branch padrão do projeto',
   'projectsPage.defaultBranchDesc': 'Branch inicial para novas árvores de trabalho quando nenhuma base é informada, e o branch considerado padrão do projeto nas regras de mesclagem.',
   'projectsPage.defaultBranchAuto': 'Automático (padrão do repositório)',

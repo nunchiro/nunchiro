@@ -76,6 +76,7 @@ import { useSplitGlue } from '../split/useSplitGlue';
 import { insertQuote } from '../chat/ComposerWidget';
 import type { Key, T } from '../i18n';
 import type { Bars } from '../layout/bars';
+import { SessionMachinePill } from '../machines/MachinePill';
 import type { Settings } from '../settings';
 
 export const base = (p: string) => p.replace(/\/+$/, '').split('/').pop() || p;
@@ -718,6 +719,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
           {/* Mockup bots-1166 panel 3: any bot's own chat has its face at the header's left, as a lead's has. */}
           {!leadMate && seatBot && <Face t={t} face={seatBot.face} name={seatBot.name} eyes={eyesOf(sessions, seatBot.id)} size={22} botId={seatBot.id} sidecar={team.faces?.[seatBot.id]} />}
           <b data-tip={sessionName(current)} data-tip-clip>{sessionName(current)}</b>
+          <SessionMachinePill t={t} session={current} />
           {leadMate && <span className="lead-tag">{t('lead.tag')}</span>}
           {/* Ticket 992: a seat's level, and the menu for the bot's next task. */}
           {current.teammate && current.level && <LevelChip t={t} core={core} session={current} />}
@@ -935,6 +937,7 @@ export function CentreView({ pin, t, projectCount, tabs, shown: strip, project, 
             📌 {pin}
           </span>
           {s ? <i className="st" data-s={shownStatus(s)} /> : null}
+          {s && <SessionMachinePill t={t} session={s} />}
           <span className="dim">{s ? `${base(s.project)} · ${t(statusKey(s))}` : t('rest.st.notRunning')}</span>
         </div>
         <div className="pane">{s?.state === 'running' ? <TerminalView core={core} id={s.id} active fontSize={settings.termFontSize} fontFamily={settings.termFont} theme={termTheme} connected={connected} name={sessionName(s)} kind={s.kind} copyOnSelect={settings.copyOnSelect} osc52={settings.osc52} atBox={!!s.at_box} remote={!!s.machine} /> : <div className="empty">{t('rest.st.pinNotRunning', { name: pin })}</div>}</div>

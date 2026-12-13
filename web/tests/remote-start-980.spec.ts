@@ -5,6 +5,7 @@ import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
 import { startOf } from './start-op';
 import { goPage } from './settings-nav';
+import { openRow } from './machines-mock';
 
 const UP = { machine: 'macbook', host: 'macbook.local', user: 'me', port: 22, keys: [], fingerprint: null, channel: { state: 'up', since_ms: Date.now(), remote_version: '0.9.4', remote_protocol: 2, local_protocol: 2 } };
 type Sent = { op: string; machine?: string; request?: { op: string; session: Record<string, unknown> } };
@@ -18,6 +19,8 @@ async function wire(app: Page, core: Core) {
       const msg = JSON.parse(String(raw));
       const r = msg.request as Sent | undefined;
       if (r?.op === 'machine_details') return ws.send(JSON.stringify({ id: msg.id, response: { Ok: { type: 'machine_details', machines: [UP] } } }));
+      // The Machines page draws its map from the fleet status (no label).
+      if (r?.op === 'machine_status' && !(r as { label?: string }).label) return ws.send(JSON.stringify({ id: msg.id, response: { Ok: { type: 'machines', machines: [{ machine: 'macbook', status: 'up', channel: UP.channel, access: 'auto', projects: {} }] } } }));
       const start = r?.op === 'remote' ? startOf(r.request) : null;
       if (r && start) {
         sent.push(r);
@@ -44,7 +47,7 @@ test('remote_start_from_machines_page: the folder is typed on the machine, the a
   await app.getByRole('button', { name: 'Settings', exact: true }).click();
   await goPage(app, 'SSH machines');
   const card = app.locator('[data-machine="macbook"]');
-  await card.locator('.machine-row').click();
+  await openRow(app, 'macbook');
   await card.getByRole('button', { name: 'New session here', exact: true }).click();
   const form = card.getByRole('group', { name: 'New session', exact: true });
   const folder = form.getByRole('textbox', { name: 'Folder on macbook', exact: true });

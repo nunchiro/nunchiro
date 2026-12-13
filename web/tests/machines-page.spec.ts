@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { test, expect, openWindow } from './fixtures';
 import { goPage } from './settings-nav';
+import { openPairForm, openRow } from './machines-mock';
 
 test.use({ locale: 'en-AU' });
 test.setTimeout(30_000);
@@ -19,6 +20,8 @@ async function fixture(app: Page) {
     ws.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
       if (msg.request?.op === 'machine_details') ws.send(JSON.stringify({ id: msg.id, response: { Ok: { type: 'machine_details', machines: data } } }));
+      // The fleet read (unlabelled): the same machines, so the page draws them.
+      else if (msg.request?.op === 'machine_status' && !msg.request.label) ws.send(JSON.stringify({ id: msg.id, response: { Ok: { type: 'machines', machines: data.map((d) => ({ machine: d.machine, status: 'x', channel: d.channel })) } } }));
       else server.send(raw);
     });
     server.onMessage((raw) => ws.send(raw));
@@ -32,7 +35,7 @@ async function machines(app: Page) {
   await expect(app.locator('.machines-page')).toBeVisible();
 }
 const card = (app: Page, alias: string) => app.locator(`[data-machine="${alias}"]`);
-const expand = (app: Page, alias: string) => card(app, alias).locator('.machine-row').click();
+const expand = (app: Page, alias: string) => openRow(app, alias);
 
 test('machines_page_shows_every_field', async ({ app }) => {
   await machines(app);
@@ -64,30 +67,30 @@ test('machines_text_from_catalogue', async ({ app }) => {
   expect(hardcoded('<input aria-label="Injected English" />')).toEqual(['Injected English']);
 });
 // machines_match_mockup removed: it pinned the needs 122 card's pixels, which ticket 336 replaced with the row list.
-test('machines_row_opens_and_closes: click, Enter and Space open the row; Esc closes it, keeps Settings open and returns focus', async ({ app }) => {
+test('machines_detail_opens_and_closes: click, Enter and Space open the panel; Esc closes it, keeps Settings open and returns focus', async ({ app }) => {
   await machines(app);
-  const row = card(app, 'macbook').locator('.machine-row');
-  const detail = card(app, 'macbook').getByRole('button', { name: 'Remove', exact: true });
-  await expect(row).toContainText('ssh macbook · Nunchiro 0.9.4, protocol 2');
-  await expect(row.locator('.pchip')).toHaveCount(1);
+  const node = app.locator('[data-machine-node="macbook"]');
+  const detail = app.locator('[data-machine-detail="macbook"]');
   await expect(detail).toHaveCount(0);
-  await row.click();
-  await expect(row).toHaveAttribute('aria-expanded', 'true');
+  await node.click();
+  await expect(node).toHaveAttribute('aria-pressed', 'true');
   await expect(detail).toBeVisible();
   await app.keyboard.press('Escape');
   await expect(detail).toHaveCount(0);
-  await expect(row).toBeFocused();
+  await expect(node).toBeFocused();
   await expect(app.locator('.machines-page')).toBeVisible();
   for (const key of ['Enter', 'Space']) {
-    await row.press(key);
+    await node.press(key);
     await expect(detail).toBeVisible();
-    await row.press(key);
+    await node.press(key);
     await expect(detail).toHaveCount(0);
   }
-  await row.press('Enter');
-  await detail.press('Escape');
+  // Esc from inside the panel closes it too and gives focus back to the machine.
+  await node.press('Enter');
+  await detail.getByRole('button', { name: /^Connection/ }).press('Escape');
   await expect(detail).toHaveCount(0);
-  await expect(row).toBeFocused();
+  await expect(node).toBeFocused();
+  await expect(app.locator('.machines-page')).toBeVisible();
 });
 
 test('remove_forgets_alias_only', async ({ app, core }) => {
@@ -119,7 +122,7 @@ test('remove_forgets_alias_only', async ({ app, core }) => {
   expect(fs.readFileSync(path.join(core.home, 'discovery.log'), 'utf8')).toBe(log);
   paths.forEach((p, i) => { expect(fs.readFileSync(p)).toEqual(before[i].bytes); expect(fs.statSync(p).mtimeMs).toBe(before[i].mtime); });
   // Adding the alias uses the same owner settings operation and the existing SSH config, with no edit to it.
-  await app.getByRole('button', { name: 'Pair a machine', exact: true }).click();
+  await openPairForm(app);
   await app.getByRole('combobox', { name: 'Host', exact: true }).fill('macbook');
   // Q6 C15: the form's buttons are the Settings pages' shared buttons, not the page's own style (each pair step's own).
   for (const name of ['Continue', 'Cancel']) await expect(app.locator('.machine-add').getByRole('button', { name, exact: true })).toHaveClass(/(^| )btn( |$)/);

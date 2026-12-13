@@ -4,6 +4,7 @@ import type { Page } from '@playwright/test';
 import { stripOnTop, expect, openWindow, test } from './fixtures';
 import { openSettings } from './settings-modal';
 import { goPage } from './settings-nav';
+import { openRow } from './machines-mock';
 
 test.beforeEach(({ core }) => stripOnTop(core));
 
@@ -73,13 +74,15 @@ test('machines_refresh: the SSH machines list is read again every 10 s while the
   await expect.poll(() => reads).toBe(before + 2);
 });
 
-test('machine_one_line: an SSH machine is one line (icon, name, ssh line, chip, chevron); a long version ends in an ellipsis; a click still opens it', async ({ app }) => {
+test('machine_one_line: an SSH machine is one line in the List view (state dot, name, alias, workers, access); a click still opens it', async ({ app }) => {
   const long = { state: 'up', since_ms: Date.now(), remote_version: `0.9.4-${'x'.repeat(200)}`, remote_protocol: 2, local_protocol: 2 };
   await app.routeWebSocket(/\/ws$/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
       if (msg.request?.op === 'machine_details') ws.send(JSON.stringify({ id: msg.id, response: { Ok: { type: 'machine_details', machines: [{ machine: 'macbook', host: 'macbook.local', user: 'me', port: 22, keys: [], fingerprint: null, channel: long }] } } }));
+      // The page draws its machines from the fleet status (no label).
+      else if (msg.request?.op === 'machine_status' && !msg.request.label) ws.send(JSON.stringify({ id: msg.id, response: { Ok: { type: 'machines', machines: [{ machine: 'macbook', status: 'up', channel: long, access: 'auto', projects: {} }] } } }));
       else server.send(raw);
     });
     server.onMessage((raw) => ws.send(raw));
@@ -87,17 +90,19 @@ test('machine_one_line: an SSH machine is one line (icon, name, ssh line, chip, 
   await openWindow(app);
   await openSettings(app);
   await page(app, 'Machines');
-  const row = app.locator('[data-machine="macbook"] .machine-row');
-  await expect(app.locator('.settings .phd .ssum')).toHaveText('Machines 1 · Connected 1 · Unreachable 0');
-  const parts = [row.locator('svg').first(), row.locator('.prv-name'), row.locator('.machine-line'), row.locator('.pchip'), row.locator('.sctl')];
+  // The count includes This Mac.
+  await expect(app.locator('.settings .phd .ssum')).toHaveText('Machines 2 · Links 1 · Offline 0');
+  await app.getByRole('group', { name: 'View' }).getByRole('button', { name: 'List', exact: true }).click();
+  const row = app.locator('[data-machine-item="macbook"]');
+  const parts = [row.locator('.mach-dot'), row.locator('.mach-l-name b'), row.locator('.mach-l-name .mach-quiet'), row.locator('.mach-num'), row.getByRole('cell').last()];
   const mids = await Promise.all(parts.map(async (p) => { const b = (await p.boundingBox())!; return b.y + b.height / 2; }));
   for (const m of mids) expect(Math.abs(m - mids[0])).toBeLessThan(4);
   expect((await row.boundingBox())!.height).toBeLessThan(60);
-  await expect(row.locator('.machine-line .machine-mono')).toBeVisible();
-  expect(await row.locator('.machine-line').evaluate((e) => e.scrollWidth > e.clientWidth && getComputedStyle(e).textOverflow)).toBe('ellipsis');
+  // The remote version is no longer on the row; it is in the machine's Connection part.
   await app.locator('.machines-page').screenshot({ path: `../.scratch/shots/machine-one-line-${test.info().project.name}.png` });
   await row.click();
-  await expect(row).toHaveAttribute('aria-expanded', 'true');
+  await expect(row).toHaveClass(/\bon\b/);
+  await openRow(app, 'macbook');
   await expect(app.locator('[data-machine="macbook"]').getByRole('button', { name: 'Remove', exact: true })).toBeVisible();
 });
 

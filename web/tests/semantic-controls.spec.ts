@@ -89,6 +89,7 @@ const NOT_CONTROLS: { file: string; needle: string; why: string }[] = [
   { file: 'settings/accounts/head.tsx', needle: 'data-row={id}', why: 'the head row: a larger pointer target over two native buttons (the name and the chevron)' },
   { file: 'settings/accounts/sections.tsx', needle: 'className="acct-menu"', why: 'closes the ⋯ menu after one of its buttons ran' },
   { file: 'settings/accounts/updates.tsx', needle: 'upd-pop', why: 'stops a click in the update popover from reaching the head row; it is a details with a summary' },
+  { file: 'settings/machines/Overview.tsx', needle: 'data-machine-item={m.id}', why: 'table row holds a select and a native button for the machine name; row click is a larger pointer target' },
   { file: 'settings/shell/Row.tsx', needle: '<span id={id}', why: 'a row name that works as the label of the row\'s switch (an input with role=switch)' },
   { file: 'tree/DecisionLine.tsx', needle: 'data-line={line.key}', why: 'a group with a tab stop and keys; a click on the line opens details, which its info button does' },
 ];

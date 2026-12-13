@@ -1536,3 +1536,38 @@ fn machine_set_for_a_remembered_only_alias_creates_its_config() {
     assert!(saved["host"].is_null(), "{saved}");
     assert_eq!(c.list()[0]["access"], "auto");
 }
+/// The link dialog checks a machine (Health, then FolderProbe) before the owner clicks `Link`. That check must save
+/// nothing: an alias it remembered would make the later `link` look like an existing link, and an existing link never
+/// auto-maps the found folders.
+#[test]
+fn pre_link_check_saves_nothing_and_link_maps_found_folders() {
+    let c = core();
+    let remembered = c.root.join("machines.json");
+    let before = fs::read_to_string(&remembered).unwrap();
+    for request in [
+        json!({"op":"health"}),
+        json!({"op":"folder_probe","repos":["github.com/org/repo"],"hints":[]}),
+    ] {
+        // The fake machine's answer does not matter here: only what the core saved before it sent the request.
+        c.call(json!({"op":"remote","machine":"macbook","request":request}));
+        assert_eq!(
+            fs::read_to_string(&remembered).unwrap(),
+            before,
+            "a read-only check remembered the machine"
+        );
+    }
+    let project = c.root.join("proj");
+    fs::create_dir_all(&project).unwrap();
+    let project = project.canonicalize().unwrap();
+    let r = c.call(json!({"op":"machine_policy","action":{"op":"link","to":"macbook","access":"approval-required","preview_folders":{project.to_str().unwrap():["/srv/proj"]}}}));
+    assert!(r["Ok"].is_object(), "{r}");
+    let meta: Value =
+        serde_json::from_slice(&fs::read(c.root.join("machine-meta.v2.json")).unwrap()).unwrap();
+    let note = &meta["machines"]["macbook"]["folders"][project.to_str().unwrap()];
+    assert_eq!(note["path"], "/srv/proj", "{meta}");
+    assert_eq!(note["state"], "ready", "{meta}");
+    assert_eq!(
+        settings(&c)["machines"]["macbook"]["projects"][project.to_str().unwrap()],
+        "/srv/proj"
+    );
+}

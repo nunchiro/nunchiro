@@ -4,6 +4,7 @@ import type { Page } from '@playwright/test';
 import { expect, openWindow, test } from './fixtures';
 import { startOf } from './start-op';
 import { goPage } from './settings-nav';
+import { openPairForm, openRow } from './machines-mock';
 
 type Req = { op: string; host?: string; user?: string; port?: number; alias?: string; label?: string; retry?: boolean; replace?: boolean; session?: unknown };
 const ALIASES = ['macbook', 'macbook-lan', 'mini', 'studio'];
@@ -42,7 +43,7 @@ const form = (app: Page) => app.locator('form.machine-add');
 
 test('machines_guided_filter_pick: typing filters the aliases; a click or Enter picks one', async ({ app }) => {
   await machines(app);
-  await app.getByRole('button', { name: 'Pair a machine', exact: true }).click();
+  await openPairForm(app);
   await expect(host(app)).toBeFocused();
   await expect(options(app)).toHaveText(ALIASES);
   await host(app).fill('mac');
@@ -68,7 +69,7 @@ test('machines_guided_filter_pick: typing filters the aliases; a click or Enter 
 
 test('machines_guided_test_add_toast: Test shows reachable or the ssh error; one click adds, closes the form and toasts', async ({ app }) => {
   const { sent, added } = await machines(app);
-  await app.getByRole('button', { name: 'Pair a machine', exact: true }).click();
+  await openPairForm(app);
   await host(app).fill('studio');
   await form(app).getByRole('button', { name: 'Continue', exact: true }).click();
   await form(app).getByRole('button', { name: 'Test', exact: true }).click();
@@ -91,7 +92,8 @@ test('machines_guided_test_add_toast: Test shows reachable or the ssh error; one
   await form(app).getByRole('button', { name: 'Pair machine', exact: true }).click();
   await expect(form(app)).toHaveCount(0);
   await expect(app.locator('.toast')).toContainText('Added mini');
-  await expect(app.locator('[data-machine="mini"]')).toBeVisible();
+  // The new machine is on the map and its detail panel is open.
+  await expect(app.locator('[data-machine-detail="mini"]')).toBeVisible();
   expect(sent.find((r) => r.op === 'add_machine')).toEqual({ op: 'add_machine', alias: 'mini', host: 'mini', user: 'me', port: 2222 });
   await expect.poll(() => sent.some((r) => r.op === 'machine_status' && r.label === 'mini')).toBe(true);
 });
@@ -100,27 +102,29 @@ test('machines_guided_card_connect_test: every card has Connect (Reconnect when 
   const { sent } = await machines(app, [row('studio'), row('mini', 'up')]);
   const studio = app.locator('[data-machine="studio"]');
   const mini = app.locator('[data-machine="mini"]');
-  await studio.locator('.machine-row').click();
-  await mini.locator('.machine-row').click();
-  for (const card of [studio, mini]) await card.getByRole('button', { name: 'More', exact: true }).click();
-  await expect(mini.getByRole('button', { name: 'Reconnect', exact: true })).toBeVisible();
+  // One detail panel at a time: studio's Connection first, then mini's.
+  await openRow(app, 'studio');
+  await studio.getByRole('button', { name: 'More', exact: true }).click();
   await studio.getByRole('button', { name: 'Connect', exact: true }).click();
   await expect.poll(() => sent.some((r) => r.op === 'machine_status' && r.label === 'studio' && r.retry === true)).toBe(true);
   await studio.getByRole('button', { name: 'Test', exact: true }).click();
   await expect(studio.getByRole('status')).toHaveText('⚠ not reachable');
   // The error itself shows once, in the card's problem line.
   await expect(studio.getByText('ssh: connect to host studio port 22: Connection refused')).toHaveCount(1);
-  await mini.getByRole('button', { name: 'Test', exact: true }).click();
-  await expect(mini.getByRole('status')).toHaveText('✓ reachable');
   await expect(studio.getByRole('button', { name: 'Diagnostics', exact: true })).toBeVisible();
   await expect(studio.getByRole('button', { name: 'Remove', exact: true })).toBeVisible();
+  await openRow(app, 'mini');
+  await mini.getByRole('button', { name: 'More', exact: true }).click();
+  await expect(mini.getByRole('button', { name: 'Reconnect', exact: true })).toBeVisible();
+  await mini.getByRole('button', { name: 'Test', exact: true }).click();
+  await expect(mini.getByRole('status')).toHaveText('✓ reachable');
 });
 
 const SAVED = { ...row('studio'), saved: { host: 'studio.lan', user: 'me', port: 2222 } };
 test('machines_edit: Edit reopens the form with what was saved and saves over the same machine; unchanged values send nothing', async ({ app }) => {
   const { sent } = await machines(app, [SAVED]);
   const studio = app.locator('[data-machine="studio"]');
-  await studio.locator('.machine-row').click();
+  await openRow(app, 'studio');
   await expect(studio.locator('.machine-row')).toContainText('ssh studio · studio.lan'); // C5: the saved host, not only the alias
   await studio.getByRole('button', { name: 'More', exact: true }).click();
   await studio.getByRole('button', { name: 'Edit address', exact: true }).click();
@@ -145,7 +149,7 @@ test('machines_edit: Edit reopens the form with what was saved and saves over th
 test('machines_open_terminal: Open terminal starts a local shell tab running ssh with the saved overrides as separate arguments', async ({ app }) => {
   const { sent } = await machines(app, [SAVED]);
   const studio = app.locator('[data-machine="studio"]');
-  await studio.locator('.machine-row').click();
+  await openRow(app, 'studio');
   await studio.getByRole('button', { name: 'More', exact: true }).click();
   await studio.getByRole('button', { name: 'Open terminal', exact: true }).click();
   await expect(app.locator('.toast')).toContainText('Opened a terminal tab: ssh studio');
@@ -158,8 +162,10 @@ test('machines_retry_on_wake: coming back to the window retries every machine th
   expect(retries()).toEqual([]);
   await app.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await expect.poll(retries).toEqual(['studio']);
+  const reads = sent.filter((r) => r.op === 'machine_status' && !r.label).length;
   await app.evaluate(() => { window.dispatchEvent(new Event('online')); document.dispatchEvent(new Event('visibilitychange')); });
   await app.waitForTimeout(400);
   expect(retries()).toEqual(['studio']);
-  expect(sent.filter((r) => r.op === 'machine_status' && !r.label)).toHaveLength(1);
+  // Within 10 s the second wake reads nothing more (the page's own fleet reads came before it).
+  expect(sent.filter((r) => r.op === 'machine_status' && !r.label)).toHaveLength(reads);
 });

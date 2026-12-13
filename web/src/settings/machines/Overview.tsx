@@ -85,18 +85,24 @@ export function matchesMachine(m: FleetMachine, query: string): boolean {
   return hay.includes(needle);
 }
 
-const linksOutCount = (m: FleetMachine, links: LinkView[], peerCount: number) =>
-  m.local ? links.filter((l) => l.editable !== false).length || peerCount : links.filter((l) => l.from === m.alias).length;
+const linksOutCount = (links: LinkView[], peerCount: number) =>
+  links.filter((l) => l.editable !== false).length || peerCount;
 
 const linksOutText = (t: T, n: number) =>
   n === 0 ? t('machineUi.linksOut.none') : n === 1 ? t('machineUi.linksOut.one') : t('machineUi.linksOut.many', { n });
 
-const transportCue = (m: FleetMachine, link?: LinkView, host?: string | null) => {
-  if (link?.transport?.toLowerCase() === 'tailscale' || host?.toLowerCase().endsWith('.ts.net')) return 'Tailscale';
-  if (host && host !== m.alias) return host;
-  if (link?.transport) return link.transport.toLowerCase() === 'ssh' ? 'SSH' : link.transport;
-  return 'SSH';
+const isTailscaleHost = (host?: string | null): boolean => {
+  if (!host) return false;
+  const h = host.trim().toLowerCase();
+  if (h.endsWith('.ts.net')) return true;
+  const m = h.match(/^100\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return false;
+  const [b, c, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  return b >= 64 && b <= 127 && c <= 255 && d <= 255;
 };
+
+const transportCue = (link?: LinkView, host?: string | null) =>
+  link?.transport?.toLowerCase() === 'tailscale' || isTailscaleHost(host) ? 'Tailscale' : 'SSH';
 
 type EdgeGeom = { w: number; h: number; sx: number; sy: number; ex: number; ey: number; c1x: number; c2x: number };
 const makeGeom = (w: number, h: number, sx: number, sy: number, ex: number, ey: number): EdgeGeom => {
@@ -120,10 +126,10 @@ function Node({ t, m, open, linksOut, match, onOpen, onQuickLink }: {
   t: T;
   m: FleetMachine;
   open: boolean;
-  linksOut: number;
+  linksOut?: number;
   match?: 'true' | 'false' | 'origin';
   onOpen: () => void;
-  onQuickLink: () => void;
+  onQuickLink?: () => void;
 }) {
   const pct = battery(m);
   return (
@@ -150,18 +156,20 @@ function Node({ t, m, open, linksOut, match, onOpen, onQuickLink }: {
           {!m.readOnly && m.policy?.placement && m.policy.placement !== 'normal' && <span className="mach-quiet">{t(`machines.placement.${m.policy.placement}`)}</span>}
           {pct != null && <span className="mach-quiet">{t('machineUi.battery', { pct })}</span>}
         </span>
-        <span className="mach-node-links">{linksOutText(t, linksOut)}</span>
+        {linksOut != null && <span className="mach-node-links">{linksOutText(t, linksOut)}</span>}
       </button>
-      <button
-        type="button"
-        className="mach-node-add"
-        data-quick-link={m.id}
-        aria-label={t('machineUi.quickLink', { name: m.name })}
-        title={t('machineUi.quickLink', { name: m.name })}
-        onClick={onQuickLink}
-      >
-        +
-      </button>
+      {onQuickLink && (
+        <button
+          type="button"
+          className="mach-node-add"
+          data-quick-link={m.id}
+          aria-label={t('machineUi.quickLink', { name: m.name })}
+          title={t('machineUi.quickLink', { name: m.name })}
+          onClick={onQuickLink}
+        >
+          +
+        </button>
+      )}
     </div>
   );
 }
@@ -180,7 +188,7 @@ function Edge({ t, m, link, host, geom, onEdit, setRef }: {
   const access = link?.access ?? m.access;
   const live = !m.online ? 'offline' : m.active > 0 ? 'inuse' : 'standby';
   const word = m.updating ? t('machineUi.updatingAccess') : accessLabel(t, access);
-  const cue = transportCue(m, link, host);
+  const cue = transportCue(link, host);
   const pathD = `M ${geom.sx} ${geom.sy} C ${geom.c1x} ${geom.sy}, ${geom.c2x} ${geom.ey}, ${geom.ex} ${geom.ey}`;
   const arrowD = `M ${geom.ex - 1} ${geom.ey - 4.5} L ${geom.ex + 7} ${geom.ey} L ${geom.ex - 1} ${geom.ey + 4.5} Z`;
   return (
@@ -210,7 +218,7 @@ export function MachineMap({ t, list, links, hosts = {}, query = '', open, onOpe
   open: string | null;
   onOpen: (id: string) => void;
   onEdit: (m: FleetMachine) => void;
-  onQuickLink: (m: FleetMachine) => void;
+  onQuickLink: () => void;
 }) {
   const home = list.find((m) => m.local)!;
   const peers = list.filter((m) => !m.local);
@@ -220,10 +228,12 @@ export function MachineMap({ t, list, links, hosts = {}, query = '', open, onOpe
   const [dragging, setDragging] = useState(false);
   const [geoms, setGeoms] = useState<Record<string, EdgeGeom>>({});
   const mapRef = useRef<HTMLDivElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const homeRef = useRef<HTMLDivElement>(null);
   const edgeRefs = useRef<Record<string, HTMLSpanElement | null>>({});
   const dragRef = useRef<{ id: number; x: number; y: number; px: number; py: number } | null>(null);
+  const userMovedRef = useRef(false);
 
   const measure = () => {
     const stage = stageRef.current;
@@ -249,13 +259,49 @@ export function MachineMap({ t, list, links, hosts = {}, query = '', open, onOpe
     setGeoms(next);
   };
 
+  const applyFit = () => {
+    const mapEl = mapRef.current;
+    const vp = viewportRef.current;
+    const stage = stageRef.current;
+    if (mapEl) {
+      mapEl.scrollLeft = 0;
+      mapEl.scrollTop = 0;
+    }
+    if (vp) {
+      vp.scrollLeft = 0;
+      vp.scrollTop = 0;
+    }
+    if (!vp || !stage) return;
+    const cs = getComputedStyle(vp);
+    const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+    const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+    const availW = Math.max(1, vp.clientWidth - padX);
+    const availH = Math.max(1, vp.clientHeight - padY);
+    const contentW = Math.max(1, stage.scrollWidth);
+    const contentH = Math.max(1, stage.scrollHeight);
+    const raw = Math.min(1, availW / contentW, availH / contentH);
+    const fitScale = Math.min(1, Math.max(ZOOM_MIN, Math.floor(raw * 100) / 100));
+    const nextPan = {
+      x: clampPan((availW - contentW * fitScale) / 2),
+      y: clampPan((availH - contentH * fitScale) / 2),
+    };
+    setZoom((z) => (z === fitScale ? z : fitScale));
+    setPan((p) => (p.x === nextPan.x && p.y === nextPan.y ? p : nextPan));
+  };
+
   const peerKey = peers.map((p) => `${p.id}:${p.online ? 1 : 0}:${p.policy?.role_note ?? ''}`).join('|');
   useLayoutEffect(() => {
     measure();
+    if (!userMovedRef.current) applyFit();
     const stage = stageRef.current;
+    const vp = viewportRef.current;
     if (!stage || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => measure());
+    const ro = new ResizeObserver(() => {
+      measure();
+      if (!userMovedRef.current) applyFit();
+    });
     ro.observe(stage);
+    if (vp) ro.observe(vp);
     return () => ro.disconnect();
   }, [peerKey, rows]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -265,34 +311,54 @@ export function MachineMap({ t, list, links, hosts = {}, query = '', open, onOpe
     const onWheel = (e: WheelEvent) => {
       if (!e.ctrlKey && !e.metaKey) return;
       e.preventDefault();
-      const step = e.deltaY < 0 ? 0.1 : -0.1;
-      setZoom((z) => clampZoom(z + step));
+      const delta = Math.max(-0.15, Math.min(0.15, -e.deltaY * 0.0025));
+      if (delta === 0) return;
+      userMovedRef.current = true;
+      setZoom((z) => clampZoom(z + delta));
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
 
+  const clearDrag = () => {
+    if (!dragRef.current) return;
+    dragRef.current = null;
+    setDragging(false);
+  };
+
+  useEffect(() => {
+    if (!dragging) return;
+    window.addEventListener('blur', clearDrag);
+    return () => window.removeEventListener('blur', clearDrag);
+  }, [dragging]);
+
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
-    if ((e.target as HTMLElement).closest('button, a, input, select, .mach-zoom, .mach-legend')) return;
+    if ((e.target as HTMLElement).closest('button, a, input, select, .mach-map-bar, .mach-zoom, .mach-legend')) return;
     dragRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY, px: pan.x, py: pan.y };
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* synthetic events may not hold capture */ }
     setDragging(true);
   };
   const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     const d = dragRef.current;
     if (!d || d.id !== e.pointerId) return;
-    setPan({ x: clampPan(d.px + e.clientX - d.x), y: clampPan(d.py + e.clientY - d.y) });
+    if (!(e.buttons & 1)) {
+      clearDrag();
+      return;
+    }
+    const dx = e.clientX - d.x;
+    const dy = e.clientY - d.y;
+    if (dx !== 0 || dy !== 0) userMovedRef.current = true;
+    setPan({ x: clampPan(d.px + dx), y: clampPan(d.py + dy) });
   };
   const endDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (!dragRef.current || dragRef.current.id !== e.pointerId) return;
-    dragRef.current = null;
-    setDragging(false);
+    clearDrag();
   };
 
   const fit = () => {
-    setZoom(1);
-    setPan({ x: 0, y: 0 });
+    userMovedRef.current = false;
+    applyFit();
   };
 
   const searching = query.trim().length > 0;
@@ -309,67 +375,70 @@ export function MachineMap({ t, list, links, hosts = {}, query = '', open, onOpe
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
+      onLostPointerCapture={endDrag}
     >
-      <div ref={stageRef} className="mach-stage" style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}>
-        <div ref={homeRef} className="mach-map-home">
-          <Node t={t} m={home} open={open === home.id} linksOut={linksOutCount(home, links, peers.length)} match={homeMatch} onOpen={() => onOpen(home.id)} onQuickLink={() => onQuickLink(home)} />
+      <div ref={viewportRef} className="mach-viewport">
+        <div ref={stageRef} className="mach-stage" style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}>
+          <div ref={homeRef} className="mach-map-home">
+            <Node t={t} m={home} open={open === home.id} linksOut={linksOutCount(links, peers.length)} match={homeMatch} onOpen={() => onOpen(home.id)} onQuickLink={onQuickLink} />
+          </div>
+          <div className="mach-map-peers" style={{ gridTemplateRows: `repeat(${rows}, auto)` }}>
+            {peers.map((m, i) => {
+              const matched = !searching || matchesMachine(m, query);
+              const fallbackY = 54 + ((rows - 1) / 2 - (i % rows)) * 116;
+              const geom = geoms[m.id] ?? makeGeom(156, 108, 0, Math.floor(i / rows) === 0 ? fallbackY : 54, 148, 54);
+              return (
+                <div className={`mach-lane${searching && !matched ? ' dimmed' : ''}`} key={m.id}>
+                  <Edge
+                    t={t}
+                    m={m}
+                    link={links.find((l) => l.to === m.alias && l.editable !== false)}
+                    host={m.alias ? hosts[m.alias] : undefined}
+                    geom={geom}
+                    onEdit={() => onEdit(m)}
+                    setRef={(el) => { edgeRefs.current[m.id] = el; }}
+                  />
+                  <Node
+                    t={t}
+                    m={m}
+                    open={open === m.id}
+                    match={searching ? (matched ? 'true' : 'false') : undefined}
+                    onOpen={() => onOpen(m.id)}
+                  />
+                </div>
+              );
+            })}
+          </div>
         </div>
-        <div className="mach-map-peers" style={{ gridTemplateRows: `repeat(${rows}, auto)` }}>
-          {peers.map((m, i) => {
-            const matched = !searching || matchesMachine(m, query);
-            const fallbackY = 54 + ((rows - 1) / 2 - (i % rows)) * 116;
-            const geom = geoms[m.id] ?? makeGeom(156, 108, 0, Math.floor(i / rows) === 0 ? fallbackY : 54, 148, 54);
-            return (
-              <div className={`mach-lane${searching && !matched ? ' dimmed' : ''}`} key={m.id}>
-                <Edge
-                  t={t}
-                  m={m}
-                  link={links.find((l) => l.to === m.alias && l.editable !== false)}
-                  host={m.alias ? hosts[m.alias] : undefined}
-                  geom={geom}
-                  onEdit={() => onEdit(m)}
-                  setRef={(el) => { edgeRefs.current[m.id] = el; }}
-                />
-                <Node
-                  t={t}
-                  m={m}
-                  open={open === m.id}
-                  linksOut={linksOutCount(m, links, peers.length)}
-                  match={searching ? (matched ? 'true' : 'false') : undefined}
-                  onOpen={() => onOpen(m.id)}
-                  onQuickLink={() => onQuickLink(m)}
-                />
-              </div>
-            );
-          })}
+        {!anyMatch && <p className="mach-map-empty" role="status">{t('machineUi.noMatch')}</p>}
+      </div>
+      <div className="mach-map-bar">
+        <div className="mach-legend" role="list" aria-label={t('machineUi.legend')}>
+          <span className="mach-leg-item" role="listitem">
+            <svg className="mach-leg-sw mach-leg-sw-inuse" width="18" height="8" viewBox="0 0 18 8" aria-hidden="true" focusable="false"><path d="M1 4h16" /></svg>
+            {t('machineUi.state.inUse')}
+          </span>
+          <span className="mach-leg-item" role="listitem">
+            <svg className="mach-leg-sw mach-leg-sw-standby" width="18" height="8" viewBox="0 0 18 8" aria-hidden="true" focusable="false"><path d="M1 4h16" /></svg>
+            {t('machineUi.state.standby')}
+          </span>
+          <span className="mach-leg-item" role="listitem">
+            <svg className="mach-leg-sw mach-leg-sw-offline" width="18" height="8" viewBox="0 0 18 8" aria-hidden="true" focusable="false"><path d="M1 4h16" /></svg>
+            {t('machineUi.state.offline')}
+          </span>
+          <span className="mach-leg-item" role="listitem">
+            <svg className="mach-leg-sw mach-leg-sw-link" width="20" height="10" viewBox="0 0 20 10" aria-hidden="true" focusable="false">
+              <path d="M1 5h12" />
+              <path className="mach-leg-arrow" d="M11 2l6 3-6 3z" />
+            </svg>
+            {t('machineUi.legend.link')}
+          </span>
         </div>
-      </div>
-      {!anyMatch && <p className="mach-map-empty" role="status">{t('machineUi.noMatch')}</p>}
-      <div className="mach-legend" role="list" aria-label={t('machineUi.legend')}>
-        <span className="mach-leg-item" role="listitem">
-          <svg className="mach-leg-sw mach-leg-sw-inuse" width="18" height="8" viewBox="0 0 18 8" aria-hidden="true" focusable="false"><path d="M1 4h16" /></svg>
-          {t('machineUi.state.inUse')}
-        </span>
-        <span className="mach-leg-item" role="listitem">
-          <svg className="mach-leg-sw mach-leg-sw-standby" width="18" height="8" viewBox="0 0 18 8" aria-hidden="true" focusable="false"><path d="M1 4h16" /></svg>
-          {t('machineUi.state.standby')}
-        </span>
-        <span className="mach-leg-item" role="listitem">
-          <svg className="mach-leg-sw mach-leg-sw-offline" width="18" height="8" viewBox="0 0 18 8" aria-hidden="true" focusable="false"><path d="M1 4h16" /></svg>
-          {t('machineUi.state.offline')}
-        </span>
-        <span className="mach-leg-item" role="listitem">
-          <svg className="mach-leg-sw mach-leg-sw-link" width="20" height="10" viewBox="0 0 20 10" aria-hidden="true" focusable="false">
-            <path d="M1 5h12" />
-            <path className="mach-leg-arrow" d="M11 2l6 3-6 3z" />
-          </svg>
-          {t('machineUi.legend.link')}
-        </span>
-      </div>
-      <div className="mach-zoom" role="group" aria-label={t('machineUi.mapZoom')}>
-        <button type="button" aria-label={t('machineUi.zoomOut')} disabled={zoom <= ZOOM_MIN} onClick={() => setZoom((z) => clampZoom(z - ZOOM_STEP))}>−</button>
-        <button type="button" aria-label={t('machineUi.zoomIn')} disabled={zoom >= ZOOM_MAX} onClick={() => setZoom((z) => clampZoom(z + ZOOM_STEP))}>+</button>
-        <button type="button" aria-label={t('machineUi.zoomFit')} title={t('machineUi.zoomFitHint')} onClick={fit}>{t('machineUi.zoomFit')}</button>
+        <div className="mach-zoom" role="group" aria-label={t('machineUi.mapZoom')}>
+          <button type="button" aria-label={t('machineUi.zoomOut')} disabled={zoom <= ZOOM_MIN} onClick={() => { userMovedRef.current = true; setZoom((z) => clampZoom(z - ZOOM_STEP)); }}>−</button>
+          <button type="button" aria-label={t('machineUi.zoomIn')} disabled={zoom >= ZOOM_MAX} onClick={() => { userMovedRef.current = true; setZoom((z) => clampZoom(z + ZOOM_STEP)); }}>+</button>
+          <button type="button" aria-label={t('machineUi.zoomFit')} title={t('machineUi.zoomFitHint')} onClick={fit}>{t('machineUi.zoomFit')}</button>
+        </div>
       </div>
     </div>
   );

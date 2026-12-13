@@ -1127,11 +1127,11 @@ default (`origin/HEAD`) or a value of git's `init.defaultBranch`: what git says 
 the default one, never take the named one's place. A tag never counts as a branch.
 
 ### `nunchiro task default-machine <alias>|this-mac|""`
-`nunchiro task default-machine <alias> --project DIR` sets the project's default target environment for delegated and
+`nunchiro task default-machine <alias> --project DIR` sets the project's default target machine for delegated and
 staffed workers. It is owner-only: a session asking it is refused. `""` or `this-mac` resets the default to This Mac;
 a named alias must already be configured or remembered on this Mac and must have a folder mapped for the project
 (`nunchiro projects folders`), or the command is refused. Host-local SSH aliases are never written to the
-project's `playbook.toml`. When a paired environment is removed, any project referencing it resets to This Mac with a
+project's `playbook.toml`. When a paired machine is removed, any project referencing it resets to This Mac with a
 single digest notice.
 
 ### `nunchiro task main-ask on|off | coordinator <session id>|""`

@@ -111,7 +111,7 @@ export const en = {
   'settings.scope.readOnlyShort': 'read-only',
   'settings.scope.offline': 'Offline',
   'settings.scope.offlineShort': 'offline',
-  'settings.scope.removed': 'Environment removed',
+  'settings.scope.removed': 'Machine removed',
   'settings.scope.backToThisMac': 'Back to This Mac',
   'settings.scope.uncertain': 'Could not confirm the change.',
   'settings.scope.readAgain': 'Read again',

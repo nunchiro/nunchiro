@@ -100,11 +100,17 @@ fn default_machine_without_folder_is_refused() {
         None
     );
 
-    // `This Mac` and clearing never need a folder.
+    // `This Mac` and clearing (`""`) never need a folder.
     ledger::dispatch(
         &registry,
         None,
         task_req("default-machine", "this-mac", canon.clone()),
+    )
+    .unwrap();
+    ledger::dispatch(
+        &registry,
+        None,
+        task_req("default-machine", "", canon.clone()),
     )
     .unwrap();
 
@@ -121,6 +127,16 @@ fn default_machine_without_folder_is_refused() {
             .default_machine
             .as_deref(),
         Some("macbook")
+    );
+    ledger::dispatch(
+        &registry,
+        None,
+        task_req("default-machine", "", canon.clone()),
+    )
+    .unwrap();
+    assert_eq!(
+        Ledger::open(home.path()).place(&canon).default_machine,
+        None
     );
 }
 

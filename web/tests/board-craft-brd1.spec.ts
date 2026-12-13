@@ -297,7 +297,7 @@ test('board_craft_state_glyphs_never_fold: your turn and broken show their glyph
   const turn = you.locator('.bchips > .bchip-slot').first().locator('.bra');
   await expect(turn).toHaveText('qaHaiku ◆ needs you');
   await expect(turn).toBeVisible();
-  await expect(you.locator('.bchip-more')).not.toHaveAttribute('title', /your turn/);
+  await expect(you.locator('.bchip-more')).not.toHaveAttribute('title', /needs you/);
 
   // Watch: the same glyphs lead the card's first row.
   await board.getByRole('button', { name: 'View options' }).click();

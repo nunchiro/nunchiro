@@ -30,13 +30,9 @@ const SHOWS: Shows[] = ['first', 'morning', 'off'];
 export function DigestSettings({
   core,
   t,
-  leadOff = false,
-  scopeTag,
 }: {
   core: CoreClient;
   t: T;
-  leadOff?: boolean;
-  scopeTag?: string;
 }) {
   const { d, err, set } = useDaily(core);
   const [failed, setFailed] = useState(false);
@@ -142,23 +138,9 @@ export function DigestSettings({
       id="h-digest"
       title={t('digest.set.reportingTitle')}
       help={t('digest.set.coreNote')}
-      scopeTag={scopeTag}
       className="dg-set"
     >
-      {leadOff ? (
-        <div className="dg-off">
-          <p>{t('digest.set.leadOff')}</p>
-          <details className="dg-fold" data-digest-disclosure="lead-off">
-            <summary>
-              <Icon name="chevron-right" size={12} />
-              {t('digest.set.show')}
-            </summary>
-            {body}
-          </details>
-        </div>
-      ) : (
-        body
-      )}
+      {body}
     </Sec>
   );
 }

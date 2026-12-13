@@ -8,11 +8,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const AREAS_DIR = join(dirname(fileURLToPath(import.meta.url)), '../src/i18n/areas');
 
-const RETIRED: { name: string; re: RegExp; allowKeys?: Set<string> }[] = [
+const RETIRED: { name: string; re: RegExp }[] = [
   { name: 'Environments (now Machines)', re: /\benvironments\b/i },
   { name: 'Sharing & access (now Phone & web access)', re: /\bsharing (&|and) access\b/i },
   { name: 'Phone and web access (now Phone & web access)', re: /\bphone and web access\b/i },
-  { name: 'Phones (now Phone & web access)', re: /^phones$/i },
+  { name: 'Phones (now Phone & web access)', re: /\bphones\b/i },
   { name: 'Your turn (now Needs you)', re: /\byour turn\b/i },
   { name: 'Automations (now Schedules)', re: /\bautomations?\b/i },
   { name: 'Scheduled as a noun (now Schedules)', re: /^scheduled$/i },
@@ -36,7 +36,6 @@ test('english_i18n_bans_retired_settings_nouns', async () => {
   const violations: string[] = [];
   for (const { file, key, text } of all) {
     for (const rule of RETIRED) {
-      if (rule.allowKeys?.has(key)) continue;
       if (rule.re.test(text)) violations.push(`${file} [${key}] matched retired "${rule.name}": ${JSON.stringify(text)}`);
     }
   }
@@ -46,7 +45,23 @@ test('english_i18n_bans_retired_settings_nouns', async () => {
 test('new_ia_strings_avoid_assistant_and_teammate', async () => {
   // SP2e adds no Bot or Lead noun; the strings it edits must not reach for the words BOT-NOUN-01 owns.
   const all = await loadEnglish();
-  const edited = ['settings.page.machines', 'settings.page.browser', 'settings.row.browserTitle', 'page.browser', 'summary.access', 'palette.state.you'];
+  const edited = [
+    'settings.page.machines',
+    'settings.page.browser',
+    'settings.row.browserTitle',
+    'page.browser',
+    'summary.access',
+    'palette.state.you',
+    'field.browserAccess',
+    'settings.row.browserAllow',
+    'board.watch.opt.you',
+    'board.task.yourTurn',
+    'board.filter.you',
+    'extView.hooksNunchiroNote',
+    'tree.strip.o',
+    'settings.scope.removed',
+    'machines.muteAlerts',
+  ];
   for (const k of edited) {
     const row = all.find((e) => e.key === k);
     expect(row, k).toBeDefined();

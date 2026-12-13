@@ -31,6 +31,8 @@ const GATES: &[&str] = &[
     "machines/admission.rs",
     "outbox.rs",
     "outbox/effect.rs",
+    "hands.rs",
+    "hands",
     "judge.rs",
     "libs/mod.rs",
     "agent_permission.rs",

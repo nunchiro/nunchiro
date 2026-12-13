@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>Nunchiro Hands</string>
+	<key>CFBundleExecutable</key>
+	<string>Nunchiro Hands</string>
+	<key>CFBundleIdentifier</key>
+	<string>__BUNDLE_ID__</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Nunchiro Hands</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>__VERSION__</string>
+	<key>CFBundleVersion</key>
+	<string>__BUILD__</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>15.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Nunchiro Hands reads and updates your calendars when you allow a bot or approve an Outbox card.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Nunchiro Hands reads and updates your reminders when you allow a bot or approve an Outbox card.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Nunchiro Hands reads Apple Notes on your behalf through an isolated background helper.</string>
+</dict>
+</plist>

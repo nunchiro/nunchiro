@@ -1,70 +1,252 @@
 use super::schema_impl::{HandsRefusalCodeMirror, HandsReplyMirror, HandsReqMirror};
 use super::{HandsRefusalCode, HandsReply, HandsReq};
-use serde_json::to_string;
+use serde_json::{json, to_string};
 
 #[test]
 fn real_types_and_schema_mirrors_serialize_byte_equally() {
-    assert_eq!(
-        to_string(&HandsReq::Ping).unwrap(),
-        to_string(&HandsReqMirror::Ping).unwrap()
-    );
-    assert_eq!(
-        to_string(&HandsReq::Status).unwrap(),
-        to_string(&HandsReqMirror::Status).unwrap()
-    );
-    for target in [None, Some("com.apple.Finder".to_string())] {
-        assert_eq!(
-            to_string(&HandsReq::Capabilities {
-                target: target.clone()
-            })
-            .unwrap(),
-            to_string(&HandsReqMirror::Capabilities { target }).unwrap(),
-        );
+    let req_pairs = [
+        (HandsReq::Ping, HandsReqMirror::Ping),
+        (HandsReq::Status, HandsReqMirror::Status),
+        (
+            HandsReq::Capabilities { target: None },
+            HandsReqMirror::Capabilities { target: None },
+        ),
+        (
+            HandsReq::Capabilities {
+                target: Some("com.apple.Finder".into()),
+            },
+            HandsReqMirror::Capabilities {
+                target: Some("com.apple.Finder".into()),
+            },
+        ),
+        (HandsReq::TccCheck, HandsReqMirror::TccCheck),
+        (
+            HandsReq::HelperNext {
+                helper_version: Some("0.1.0".into()),
+                granted_apps: vec!["com.apple.Notes".into()],
+            },
+            HandsReqMirror::HelperNext {
+                helper_version: Some("0.1.0".into()),
+                granted_apps: vec!["com.apple.Notes".into()],
+            },
+        ),
+        (
+            HandsReq::HelperDone {
+                id: 3,
+                ok: true,
+                result: Some(json!({"ok": true})),
+                error: None,
+            },
+            HandsReqMirror::HelperDone {
+                id: 3,
+                ok: true,
+                result: Some(json!({"ok": true})),
+                error: None,
+            },
+        ),
+        (
+            HandsReq::CalendarList {
+                from: Some("2026-12-14T00:00:00Z".into()),
+                to: None,
+                calendar: Some("Home".into()),
+            },
+            HandsReqMirror::CalendarList {
+                from: Some("2026-12-14T00:00:00Z".into()),
+                to: None,
+                calendar: Some("Home".into()),
+            },
+        ),
+        (
+            HandsReq::CalendarGet {
+                event_id: "e1".into(),
+                calendar: None,
+            },
+            HandsReqMirror::CalendarGet {
+                event_id: "e1".into(),
+                calendar: None,
+            },
+        ),
+        (
+            HandsReq::RemindersList {
+                list: Some("Tasks".into()),
+                include_completed: true,
+            },
+            HandsReqMirror::RemindersList {
+                list: Some("Tasks".into()),
+                include_completed: true,
+            },
+        ),
+        (
+            HandsReq::NotesSearch {
+                query: "plan".into(),
+                limit: Some(5),
+            },
+            HandsReqMirror::NotesSearch {
+                query: "plan".into(),
+                limit: Some(5),
+            },
+        ),
+        (
+            HandsReq::NotesRead {
+                note_id: "n1".into(),
+            },
+            HandsReqMirror::NotesRead {
+                note_id: "n1".into(),
+            },
+        ),
+        (HandsReq::ShortcutList, HandsReqMirror::ShortcutList),
+        (
+            HandsReq::BridgeStage {
+                op: "reminder_add".into(),
+                args: json!({"title": "Milk"}),
+                source: Some("chat".into()),
+            },
+            HandsReqMirror::BridgeStage {
+                bridge_op: "reminder_add".into(),
+                args: json!({"title": "Milk"}),
+                source: Some("chat".into()),
+            },
+        ),
+        (
+            HandsReq::BridgeExecute {
+                effect_id: "eff-1".into(),
+                op: "reminder_add".into(),
+                args: json!({"title": "Milk"}),
+            },
+            HandsReqMirror::BridgeExecute {
+                effect_id: "eff-1".into(),
+                bridge_op: "reminder_add".into(),
+                args: json!({"title": "Milk"}),
+            },
+        ),
+        (
+            HandsReq::BridgeReconcile {
+                effect_id: "eff-1".into(),
+                applied: false,
+            },
+            HandsReqMirror::BridgeReconcile {
+                effect_id: "eff-1".into(),
+                applied: false,
+            },
+        ),
+        (
+            HandsReq::ShortcutAllow {
+                name: "Brief".into(),
+                content_sha256: "a".repeat(64),
+            },
+            HandsReqMirror::ShortcutAllow {
+                name: "Brief".into(),
+                content_sha256: "a".repeat(64),
+            },
+        ),
+        (
+            HandsReq::ShortcutRevoke {
+                name: "Brief".into(),
+            },
+            HandsReqMirror::ShortcutRevoke {
+                name: "Brief".into(),
+            },
+        ),
+        (
+            HandsReq::ShortcutAllowlist,
+            HandsReqMirror::ShortcutAllowlist,
+        ),
+    ];
+    for (real, mirror) in req_pairs {
+        assert_eq!(to_string(&real).unwrap(), to_string(&mirror).unwrap());
     }
 
-    assert_eq!(
-        to_string(&HandsReply::Pong {
-            protocol_version: 1
-        })
-        .unwrap(),
-        to_string(&HandsReplyMirror::Pong {
-            protocol_version: 1
-        })
-        .unwrap(),
-    );
-    for hv in [None, Some("0.1.0".to_string())] {
-        assert_eq!(
-            to_string(&HandsReply::Status {
+    let reply_pairs = [
+        (
+            HandsReply::Pong {
+                protocol_version: 1,
+            },
+            HandsReplyMirror::Pong {
+                protocol_version: 1,
+            },
+        ),
+        (
+            HandsReply::Status {
                 available: true,
-                helper_version: hv.clone(),
+                helper_version: Some("0.1.0".into()),
                 granted_apps: vec!["a".into()],
-            })
-            .unwrap(),
-            to_string(&HandsReplyMirror::Status {
+            },
+            HandsReplyMirror::Status {
                 available: true,
-                helper_version: hv,
+                helper_version: Some("0.1.0".into()),
                 granted_apps: vec!["a".into()],
-            })
-            .unwrap(),
-        );
-    }
-    for target in [None, Some("com.apple.TextEdit".to_string())] {
-        assert_eq!(
-            to_string(&HandsReply::Capabilities {
+            },
+        ),
+        (
+            HandsReply::Capabilities {
                 protocol_version: 1,
                 ops: vec!["hands_ping".into()],
-                target: target.clone(),
+                target: Some("com.apple.TextEdit".into()),
                 supported: true,
-            })
-            .unwrap(),
-            to_string(&HandsReplyMirror::Capabilities {
+            },
+            HandsReplyMirror::Capabilities {
                 protocol_version: 1,
                 ops: vec!["hands_ping".into()],
-                target,
+                target: Some("com.apple.TextEdit".into()),
                 supported: true,
-            })
-            .unwrap(),
-        );
+            },
+        ),
+        (
+            HandsReply::TccCheck {
+                warning: true,
+                held: vec!["accessibility".into()],
+                grants: json!({"accessibility": true}),
+            },
+            HandsReplyMirror::TccCheck {
+                warning: true,
+                held: vec!["accessibility".into()],
+                grants: json!({"accessibility": true}),
+            },
+        ),
+        (
+            HandsReply::HelperJob {
+                job: Some(json!({"id": 1})),
+            },
+            HandsReplyMirror::HelperJob {
+                job: Some(json!({"id": 1})),
+            },
+        ),
+        (HandsReply::Ack, HandsReplyMirror::Ack),
+        (
+            HandsReply::BridgeResult {
+                op: "calendar_list".into(),
+                data: json!([]),
+            },
+            HandsReplyMirror::BridgeResult {
+                op: "calendar_list".into(),
+                data: json!([]),
+            },
+        ),
+        (
+            HandsReply::BridgeStaged {
+                card_id: "c1".into(),
+                effect_id: "e1".into(),
+                op: "calendar_create".into(),
+                args_hash: "b".repeat(64),
+            },
+            HandsReplyMirror::BridgeStaged {
+                card_id: "c1".into(),
+                effect_id: "e1".into(),
+                op: "calendar_create".into(),
+                args_hash: "b".repeat(64),
+            },
+        ),
+        (
+            HandsReply::ShortcutAllowlist {
+                entries: vec![json!({"name": "Brief"})],
+            },
+            HandsReplyMirror::ShortcutAllowlist {
+                entries: vec![json!({"name": "Brief"})],
+            },
+        ),
+    ];
+    for (real, mirror) in reply_pairs {
+        assert_eq!(to_string(&real).unwrap(), to_string(&mirror).unwrap());
     }
 
     let codes = [
@@ -87,6 +269,22 @@ fn real_types_and_schema_mirrors_serialize_byte_equally() {
         (
             HandsRefusalCode::UnsupportedOp,
             HandsRefusalCodeMirror::UnsupportedOp,
+        ),
+        (
+            HandsRefusalCode::ReachDenied,
+            HandsRefusalCodeMirror::ReachDenied,
+        ),
+        (
+            HandsRefusalCode::ShortcutRevoked,
+            HandsRefusalCodeMirror::ShortcutRevoked,
+        ),
+        (
+            HandsRefusalCode::EffectBlocked,
+            HandsRefusalCodeMirror::EffectBlocked,
+        ),
+        (
+            HandsRefusalCode::PeerUntrusted,
+            HandsRefusalCodeMirror::PeerUntrusted,
         ),
     ];
     for (real, mirror) in codes {

@@ -1,36 +1,181 @@
-//! Pilot domain sub-enum for local desktop hands helper IPC (ADR 0002, ADR 0004).
+//! Domain sub-enum for local desktop hands helper IPC and Layer 1 bridges (ADR 0002, ADR 0004).
 //!
-//! Demonstrates per-domain request/reply/refusal enums with co-located exhaustive default-deny
-//! `AccessRow` classification, hand-written flat-wire `Deserialize` preserving exact
+//! Per-domain request/reply/refusal enums with co-located exhaustive default-deny `AccessRow`
+//! classification, hand-written flat-wire `Deserialize` preserving exact
 //! `serde::de::Error::unknown_variant(op, HANDS_ALL_OPS)` wording, and forward-compatible
 //! `Unknown` decoding on client-read enums.
 use crate::envelope::UnknownVariant;
-use nunchiro_vocab::{AccessRow, HUMAN_ONLY, LockKind};
+use nunchiro_vocab::{AccessRow, AgentAccess, HUMAN_ONLY, HomeLockedAccess, LockKind, OwnerAccess};
 use serde::de::{self, MapAccess, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map as JsonMap, Value};
 use std::fmt;
 
-/// Protocol version spoken by the pilot hands wire contract.
+/// Protocol version spoken by the hands wire contract.
 pub const HANDS_PROTOCOL_VERSION: u32 = 1;
 
 /// Exact list of valid `op` discriminator values for `HandsReq`.
-pub const HANDS_ALL_OPS: &[&str] = &["hands_ping", "hands_status", "hands_capabilities"];
+pub const HANDS_ALL_OPS: &[&str] = &[
+    "hands_ping",
+    "hands_status",
+    "hands_capabilities",
+    "hands_tcc_check",
+    "hands_next",
+    "hands_done",
+    "hands_calendar_list",
+    "hands_calendar_get",
+    "hands_reminders_list",
+    "hands_notes_search",
+    "hands_notes_read",
+    "hands_shortcut_list",
+    "hands_bridge_stage",
+    "hands_bridge_execute",
+    "hands_bridge_reconcile",
+    "hands_shortcut_allow",
+    "hands_shortcut_revoke",
+    "hands_shortcut_allowlist",
+];
 
 /// Exact list of known `type` discriminator values for `HandsReply`.
-const HANDS_REPLY_TYPES: &[&str] = &["hands_pong", "hands_status", "hands_capabilities"];
+const HANDS_REPLY_TYPES: &[&str] = &[
+    "hands_pong",
+    "hands_status",
+    "hands_capabilities",
+    "hands_tcc_check",
+    "hands_job",
+    "hands_ack",
+    "hands_bridge_result",
+    "hands_bridge_staged",
+    "hands_shortcut_allowlist",
+];
 
-/// Read-only, local-only pilot request sub-enum for the hands domain.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Local-only request sub-enum for the hands helper and Layer 1 bridges.
+#[derive(Debug, Clone, PartialEq)]
 pub enum HandsReq {
     /// Lightweight liveness probe for the local hands helper.
     Ping,
     /// Query helper availability, version, and granted desktop apps.
     Status,
-    /// Query supported pilot operations, optionally scoped to one target app bundle id.
+    /// Query supported operations, optionally scoped to one target app bundle id.
     Capabilities { target: Option<String> },
+    /// Read-only check of whether the main app or core holds forbidden macOS TCC grants.
+    TccCheck,
+    /// Helper-only long-poll for the next queued bridge job (requires verified peer signature).
+    HelperNext {
+        helper_version: Option<String>,
+        granted_apps: Vec<String>,
+    },
+    /// Helper-only completion report for one queued bridge job (requires verified peer signature).
+    HelperDone {
+        id: u64,
+        ok: bool,
+        result: Option<Value>,
+        error: Option<String>,
+    },
+    /// Free read (`private` Reach): list Calendar events in a date window.
+    CalendarList {
+        from: Option<String>,
+        to: Option<String>,
+        calendar: Option<String>,
+    },
+    /// Free read (`private` Reach): fetch one Calendar event by identifier.
+    CalendarGet {
+        event_id: String,
+        calendar: Option<String>,
+    },
+    /// Free read (`private` Reach): list Reminders items.
+    RemindersList {
+        list: Option<String>,
+        include_completed: bool,
+    },
+    /// Free read (`private` Reach): search Notes via in-process helper Apple Events.
+    NotesSearch { query: String, limit: Option<u32> },
+    /// Free read (`private` Reach): read one Note by identifier via in-process helper Apple Events.
+    NotesRead { note_id: String },
+    /// Free read (`private` Reach): list macOS Shortcuts and their content SHA-256 digests.
+    ShortcutList,
+    /// Stage one Exact-card Layer 1 bridge write in the Outbox and Effect State Machine.
+    BridgeStage {
+        op: String,
+        args: Value,
+        source: Option<String>,
+    },
+    /// Spend an approved Exact-card permit and dispatch the write through the Effect State Machine.
+    BridgeExecute {
+        effect_id: String,
+        op: String,
+        args: Value,
+    },
+    /// Owner-only reconciliation of an `Unknown` effect record.
+    BridgeReconcile { effect_id: String, applied: bool },
+    /// Owner-only: pin a Shortcut name to its SHA-256 content hash on the allowlist.
+    ShortcutAllow {
+        name: String,
+        content_sha256: String,
+    },
+    /// Owner-only: revoke a Shortcut from the allowlist.
+    ShortcutRevoke { name: String },
+    /// Owner-only: list allowlisted and revoked Shortcut pins.
+    ShortcutAllowlist,
 }
+
+const OWNER_IDLE_READ: AccessRow = AccessRow {
+    lock_kind: LockKind::OffLock,
+    idle_read: true,
+    holds_active: false,
+    ..HUMAN_ONLY
+};
+
+const OWNER_OFFLOCK_WRITE: AccessRow = AccessRow {
+    lock_kind: LockKind::OffLock,
+    idle_read: false,
+    holds_active: true,
+    ..HUMAN_ONLY
+};
+
+const HELPER_POLL: AccessRow = AccessRow {
+    owner: OwnerAccess::SocketOnly,
+    lock_kind: LockKind::PreLock,
+    idle_read: true,
+    holds_active: false,
+    ..HUMAN_ONLY
+};
+
+const HELPER_DONE: AccessRow = AccessRow {
+    owner: OwnerAccess::SocketOnly,
+    lock_kind: LockKind::PreLock,
+    idle_read: false,
+    holds_active: false,
+    ..HUMAN_ONLY
+};
+
+const PRIVATE_READ: AccessRow = AccessRow {
+    agent_session: AgentAccess::AllowWithCheck,
+    home_locked: HomeLockedAccess::AllowWithCheck,
+    lock_kind: LockKind::OffLock,
+    idle_read: true,
+    holds_active: false,
+    ..HUMAN_ONLY
+};
+
+const BRIDGE_STAGE: AccessRow = AccessRow {
+    agent_session: AgentAccess::AllowWithCheck,
+    home_locked: HomeLockedAccess::AllowWithCheck,
+    lock_kind: LockKind::Locked,
+    idle_read: false,
+    holds_active: true,
+    ..HUMAN_ONLY
+};
+
+const BRIDGE_EXECUTE: AccessRow = AccessRow {
+    agent_session: AgentAccess::AllowWithCheck,
+    home_locked: HomeLockedAccess::AllowWithCheck,
+    lock_kind: LockKind::OffLock,
+    idle_read: false,
+    holds_active: true,
+    ..HUMAN_ONLY
+};
 
 impl HandsReq {
     /// Exhaustive flat-wire `op` tag for this request variant.
@@ -39,34 +184,48 @@ impl HandsReq {
             Self::Ping => "hands_ping",
             Self::Status => "hands_status",
             Self::Capabilities { .. } => "hands_capabilities",
+            Self::TccCheck => "hands_tcc_check",
+            Self::HelperNext { .. } => "hands_next",
+            Self::HelperDone { .. } => "hands_done",
+            Self::CalendarList { .. } => "hands_calendar_list",
+            Self::CalendarGet { .. } => "hands_calendar_get",
+            Self::RemindersList { .. } => "hands_reminders_list",
+            Self::NotesSearch { .. } => "hands_notes_search",
+            Self::NotesRead { .. } => "hands_notes_read",
+            Self::ShortcutList => "hands_shortcut_list",
+            Self::BridgeStage { .. } => "hands_bridge_stage",
+            Self::BridgeExecute { .. } => "hands_bridge_execute",
+            Self::BridgeReconcile { .. } => "hands_bridge_reconcile",
+            Self::ShortcutAllow { .. } => "hands_shortcut_allow",
+            Self::ShortcutRevoke { .. } => "hands_shortcut_revoke",
+            Self::ShortcutAllowlist => "hands_shortcut_allowlist",
         }
     }
 
     /// Co-located exhaustive static access policy (ADR 0002).
     ///
     /// No `_` wildcard arm: adding a new `HandsReq` variant forces an explicit classification at
-    /// compile time. Every pilot operation stays default-deny `HUMAN_ONLY` (owner-only, local-only,
-    /// `TokenAccess::Never`, agents/browsers/peers refused) while running off-lock as an idle read.
+    /// compile time. Every operation is strictly `LocalOnly` with `TokenAccess::Never` and
+    /// `BrowserAccess::Deny`.
     pub const fn access(&self) -> AccessRow {
         match self {
-            Self::Ping => AccessRow {
-                lock_kind: LockKind::OffLock,
-                idle_read: true,
-                holds_active: false,
-                ..HUMAN_ONLY
-            },
-            Self::Status => AccessRow {
-                lock_kind: LockKind::OffLock,
-                idle_read: true,
-                holds_active: false,
-                ..HUMAN_ONLY
-            },
-            Self::Capabilities { .. } => AccessRow {
-                lock_kind: LockKind::OffLock,
-                idle_read: true,
-                holds_active: false,
-                ..HUMAN_ONLY
-            },
+            Self::Ping | Self::Status | Self::Capabilities { .. } | Self::TccCheck => {
+                OWNER_IDLE_READ
+            }
+            Self::ShortcutAllowlist => OWNER_IDLE_READ,
+            Self::HelperNext { .. } => HELPER_POLL,
+            Self::HelperDone { .. } => HELPER_DONE,
+            Self::CalendarList { .. }
+            | Self::CalendarGet { .. }
+            | Self::RemindersList { .. }
+            | Self::NotesSearch { .. }
+            | Self::NotesRead { .. }
+            | Self::ShortcutList => PRIVATE_READ,
+            Self::BridgeStage { .. } => BRIDGE_STAGE,
+            Self::BridgeExecute { .. } => BRIDGE_EXECUTE,
+            Self::BridgeReconcile { .. }
+            | Self::ShortcutAllow { .. }
+            | Self::ShortcutRevoke { .. } => OWNER_OFFLOCK_WRITE,
         }
     }
 }
@@ -77,19 +236,104 @@ impl nunchiro_vocab::ClassifiedRequest for HandsReq {
     }
 }
 
+fn serialize_unit_op<S: Serializer>(op: &'static str, serializer: S) -> Result<S::Ok, S::Error> {
+    let mut map = serializer.serialize_map(Some(1))?;
+    map.serialize_entry("op", op)?;
+    map.end()
+}
+
+fn serialize_helper_req<S: Serializer>(req: &HandsReq, serializer: S) -> Result<S::Ok, S::Error> {
+    match req {
+        HandsReq::HelperNext {
+            helper_version,
+            granted_apps,
+        } => {
+            let len = 2 + usize::from(helper_version.is_some());
+            let mut map = serializer.serialize_map(Some(len))?;
+            map.serialize_entry("op", "hands_next")?;
+            if let Some(v) = helper_version {
+                map.serialize_entry("helper_version", v)?;
+            }
+            map.serialize_entry("granted_apps", granted_apps)?;
+            map.end()
+        }
+        HandsReq::HelperDone {
+            id,
+            ok,
+            result,
+            error,
+        } => {
+            let len = 3 + usize::from(result.is_some()) + usize::from(error.is_some());
+            let mut map = serializer.serialize_map(Some(len))?;
+            map.serialize_entry("op", "hands_done")?;
+            map.serialize_entry("id", id)?;
+            map.serialize_entry("ok", ok)?;
+            if let Some(r) = result {
+                map.serialize_entry("result", r)?;
+            }
+            if let Some(e) = error {
+                map.serialize_entry("error", e)?;
+            }
+            map.end()
+        }
+        HandsReq::BridgeStage { op, args, source } => {
+            let len = 3 + usize::from(source.is_some());
+            let mut map = serializer.serialize_map(Some(len))?;
+            map.serialize_entry("op", "hands_bridge_stage")?;
+            map.serialize_entry("bridge_op", op)?;
+            map.serialize_entry("args", args)?;
+            if let Some(s) = source {
+                map.serialize_entry("source", s)?;
+            }
+            map.end()
+        }
+        HandsReq::BridgeExecute {
+            effect_id,
+            op,
+            args,
+        } => {
+            let mut map = serializer.serialize_map(Some(4))?;
+            map.serialize_entry("op", "hands_bridge_execute")?;
+            map.serialize_entry("effect_id", effect_id)?;
+            map.serialize_entry("bridge_op", op)?;
+            map.serialize_entry("args", args)?;
+            map.end()
+        }
+        HandsReq::BridgeReconcile { effect_id, applied } => {
+            let mut map = serializer.serialize_map(Some(3))?;
+            map.serialize_entry("op", "hands_bridge_reconcile")?;
+            map.serialize_entry("effect_id", effect_id)?;
+            map.serialize_entry("applied", applied)?;
+            map.end()
+        }
+        HandsReq::ShortcutAllow {
+            name,
+            content_sha256,
+        } => {
+            let mut map = serializer.serialize_map(Some(3))?;
+            map.serialize_entry("op", "hands_shortcut_allow")?;
+            map.serialize_entry("name", name)?;
+            map.serialize_entry("content_sha256", content_sha256)?;
+            map.end()
+        }
+        HandsReq::ShortcutRevoke { name } => {
+            let mut map = serializer.serialize_map(Some(2))?;
+            map.serialize_entry("op", "hands_shortcut_revoke")?;
+            map.serialize_entry("name", name)?;
+            map.end()
+        }
+        _ => unreachable!(),
+    }
+}
+
 impl Serialize for HandsReq {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
-            Self::Ping => {
-                let mut map = serializer.serialize_map(Some(1))?;
-                map.serialize_entry("op", "hands_ping")?;
-                map.end()
-            }
-            Self::Status => {
-                let mut map = serializer.serialize_map(Some(1))?;
-                map.serialize_entry("op", "hands_status")?;
-                map.end()
-            }
+            Self::Ping => serialize_unit_op("hands_ping", serializer),
+            Self::Status => serialize_unit_op("hands_status", serializer),
+            Self::TccCheck => serialize_unit_op("hands_tcc_check", serializer),
+            Self::ShortcutList => serialize_unit_op("hands_shortcut_list", serializer),
+            Self::ShortcutAllowlist => serialize_unit_op("hands_shortcut_allowlist", serializer),
             Self::Capabilities { target } => {
                 let len = 1 + usize::from(target.is_some());
                 let mut map = serializer.serialize_map(Some(len))?;
@@ -99,6 +343,64 @@ impl Serialize for HandsReq {
                 }
                 map.end()
             }
+            Self::CalendarList { from, to, calendar } => {
+                let len = 1
+                    + usize::from(from.is_some())
+                    + usize::from(to.is_some())
+                    + usize::from(calendar.is_some());
+                let mut map = serializer.serialize_map(Some(len))?;
+                map.serialize_entry("op", "hands_calendar_list")?;
+                if let Some(f) = from {
+                    map.serialize_entry("from", f)?;
+                }
+                if let Some(t) = to {
+                    map.serialize_entry("to", t)?;
+                }
+                if let Some(c) = calendar {
+                    map.serialize_entry("calendar", c)?;
+                }
+                map.end()
+            }
+            Self::CalendarGet { event_id, calendar } => {
+                let len = 2 + usize::from(calendar.is_some());
+                let mut map = serializer.serialize_map(Some(len))?;
+                map.serialize_entry("op", "hands_calendar_get")?;
+                map.serialize_entry("event_id", event_id)?;
+                if let Some(c) = calendar {
+                    map.serialize_entry("calendar", c)?;
+                }
+                map.end()
+            }
+            Self::RemindersList {
+                list,
+                include_completed,
+            } => {
+                let len = 2 + usize::from(list.is_some());
+                let mut map = serializer.serialize_map(Some(len))?;
+                map.serialize_entry("op", "hands_reminders_list")?;
+                if let Some(l) = list {
+                    map.serialize_entry("list", l)?;
+                }
+                map.serialize_entry("include_completed", include_completed)?;
+                map.end()
+            }
+            Self::NotesSearch { query, limit } => {
+                let len = 2 + usize::from(limit.is_some());
+                let mut map = serializer.serialize_map(Some(len))?;
+                map.serialize_entry("op", "hands_notes_search")?;
+                map.serialize_entry("query", query)?;
+                if let Some(l) = limit {
+                    map.serialize_entry("limit", l)?;
+                }
+                map.end()
+            }
+            Self::NotesRead { note_id } => {
+                let mut map = serializer.serialize_map(Some(2))?;
+                map.serialize_entry("op", "hands_notes_read")?;
+                map.serialize_entry("note_id", note_id)?;
+                map.end()
+            }
+            other => serialize_helper_req(other, serializer),
         }
     }
 }
@@ -127,6 +429,165 @@ fn read_unique_map<'de, A: MapAccess<'de>>(
     Ok((tag, fields))
 }
 
+fn reject_extra<E: de::Error>(
+    fields: &JsonMap<String, Value>,
+    expected: &'static [&'static str],
+) -> Result<(), E> {
+    if let Some(extra) = fields.keys().next() {
+        return Err(de::Error::unknown_field(extra, expected));
+    }
+    Ok(())
+}
+
+fn take_typed<T: serde::de::DeserializeOwned, E: de::Error>(
+    fields: &mut JsonMap<String, Value>,
+    key: &'static str,
+) -> Result<T, E> {
+    let val = fields
+        .remove(key)
+        .ok_or_else(|| de::Error::missing_field(key))?;
+    serde_json::from_value(val).map_err(|e| de::Error::custom(format!("field `{key}`: {e}")))
+}
+
+fn take_opt_typed<T: serde::de::DeserializeOwned, E: de::Error>(
+    fields: &mut JsonMap<String, Value>,
+    key: &'static str,
+) -> Result<Option<T>, E> {
+    match fields.remove(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(val) => serde_json::from_value(val)
+            .map(Some)
+            .map_err(|e| de::Error::custom(format!("field `{key}`: {e}"))),
+    }
+}
+
+fn take_opt_string<E: de::Error>(
+    fields: &mut JsonMap<String, Value>,
+    key: &'static str,
+) -> Result<Option<String>, E> {
+    match fields.remove(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s)),
+        Some(_) => Err(de::Error::custom(format!(
+            "invalid type for field `{key}`: expected string or null"
+        ))),
+    }
+}
+
+fn decode_bridge_write<E: de::Error>(
+    op: &str,
+    fields: &mut JsonMap<String, Value>,
+) -> Result<HandsReq, E> {
+    match op {
+        "hands_bridge_stage" => {
+            let op = take_typed(fields, "bridge_op")?;
+            let args = take_typed(fields, "args")?;
+            let source = take_opt_string(fields, "source")?;
+            reject_extra(fields, &["op", "bridge_op", "args", "source"])?;
+            Ok(HandsReq::BridgeStage { op, args, source })
+        }
+        "hands_bridge_execute" => {
+            let effect_id = take_typed(fields, "effect_id")?;
+            let op = take_typed(fields, "bridge_op")?;
+            let args = take_typed(fields, "args")?;
+            reject_extra(fields, &["op", "effect_id", "bridge_op", "args"])?;
+            Ok(HandsReq::BridgeExecute {
+                effect_id,
+                op,
+                args,
+            })
+        }
+        "hands_bridge_reconcile" => {
+            let effect_id = take_typed(fields, "effect_id")?;
+            let applied = take_typed(fields, "applied")?;
+            reject_extra(fields, &["op", "effect_id", "applied"])?;
+            Ok(HandsReq::BridgeReconcile { effect_id, applied })
+        }
+        "hands_shortcut_allow" => {
+            let name = take_typed(fields, "name")?;
+            let content_sha256 = take_typed(fields, "content_sha256")?;
+            reject_extra(fields, &["op", "name", "content_sha256"])?;
+            Ok(HandsReq::ShortcutAllow {
+                name,
+                content_sha256,
+            })
+        }
+        "hands_shortcut_revoke" => {
+            let name = take_typed(fields, "name")?;
+            reject_extra(fields, &["op", "name"])?;
+            Ok(HandsReq::ShortcutRevoke { name })
+        }
+        other => Err(de::Error::unknown_variant(other, HANDS_ALL_OPS)),
+    }
+}
+
+fn decode_bridge_req<E: de::Error>(
+    op: &str,
+    fields: &mut JsonMap<String, Value>,
+) -> Result<HandsReq, E> {
+    match op {
+        "hands_next" => {
+            let helper_version = take_opt_string(fields, "helper_version")?;
+            let granted_apps = take_opt_typed(fields, "granted_apps")?.unwrap_or_default();
+            reject_extra(fields, &["op", "helper_version", "granted_apps"])?;
+            Ok(HandsReq::HelperNext {
+                helper_version,
+                granted_apps,
+            })
+        }
+        "hands_done" => {
+            let id = take_typed(fields, "id")?;
+            let ok = take_typed(fields, "ok")?;
+            let result = match fields.remove("result") {
+                None | Some(Value::Null) => None,
+                Some(v) => Some(v),
+            };
+            let error = take_opt_string(fields, "error")?;
+            reject_extra(fields, &["op", "id", "ok", "result", "error"])?;
+            Ok(HandsReq::HelperDone {
+                id,
+                ok,
+                result,
+                error,
+            })
+        }
+        "hands_calendar_list" => {
+            let from = take_opt_string(fields, "from")?;
+            let to = take_opt_string(fields, "to")?;
+            let calendar = take_opt_string(fields, "calendar")?;
+            reject_extra(fields, &["op", "from", "to", "calendar"])?;
+            Ok(HandsReq::CalendarList { from, to, calendar })
+        }
+        "hands_calendar_get" => {
+            let event_id = take_typed(fields, "event_id")?;
+            let calendar = take_opt_string(fields, "calendar")?;
+            reject_extra(fields, &["op", "event_id", "calendar"])?;
+            Ok(HandsReq::CalendarGet { event_id, calendar })
+        }
+        "hands_reminders_list" => {
+            let list = take_opt_string(fields, "list")?;
+            let include_completed = take_opt_typed(fields, "include_completed")?.unwrap_or(false);
+            reject_extra(fields, &["op", "list", "include_completed"])?;
+            Ok(HandsReq::RemindersList {
+                list,
+                include_completed,
+            })
+        }
+        "hands_notes_search" => {
+            let query = take_typed(fields, "query")?;
+            let limit = take_opt_typed(fields, "limit")?;
+            reject_extra(fields, &["op", "query", "limit"])?;
+            Ok(HandsReq::NotesSearch { query, limit })
+        }
+        "hands_notes_read" => {
+            let note_id = take_typed(fields, "note_id")?;
+            reject_extra(fields, &["op", "note_id"])?;
+            Ok(HandsReq::NotesRead { note_id })
+        }
+        other => decode_bridge_write(other, fields),
+    }
+}
+
 impl<'de> Deserialize<'de> for HandsReq {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct HandsReqVisitor;
@@ -142,33 +603,31 @@ impl<'de> Deserialize<'de> for HandsReq {
                 let (op, mut fields) = read_unique_map(map, "op")?;
                 match op.as_str() {
                     "hands_ping" => {
-                        if let Some(extra) = fields.keys().next() {
-                            return Err(de::Error::unknown_field(extra, &["op"]));
-                        }
+                        reject_extra(&fields, &["op"])?;
                         Ok(HandsReq::Ping)
                     }
                     "hands_status" => {
-                        if let Some(extra) = fields.keys().next() {
-                            return Err(de::Error::unknown_field(extra, &["op"]));
-                        }
+                        reject_extra(&fields, &["op"])?;
                         Ok(HandsReq::Status)
                     }
+                    "hands_tcc_check" => {
+                        reject_extra(&fields, &["op"])?;
+                        Ok(HandsReq::TccCheck)
+                    }
+                    "hands_shortcut_list" => {
+                        reject_extra(&fields, &["op"])?;
+                        Ok(HandsReq::ShortcutList)
+                    }
+                    "hands_shortcut_allowlist" => {
+                        reject_extra(&fields, &["op"])?;
+                        Ok(HandsReq::ShortcutAllowlist)
+                    }
                     "hands_capabilities" => {
-                        let target = match fields.remove("target") {
-                            None | Some(Value::Null) => None,
-                            Some(Value::String(s)) => Some(s),
-                            Some(_) => {
-                                return Err(de::Error::custom(
-                                    "invalid type for field `target`: expected string or null",
-                                ));
-                            }
-                        };
-                        if let Some(extra) = fields.keys().next() {
-                            return Err(de::Error::unknown_field(extra, &["op", "target"]));
-                        }
+                        let target = take_opt_string(&mut fields, "target")?;
+                        reject_extra(&fields, &["op", "target"])?;
                         Ok(HandsReq::Capabilities { target })
                     }
-                    other => Err(de::Error::unknown_variant(other, HANDS_ALL_OPS)),
+                    other => decode_bridge_req(other, &mut fields),
                 }
             }
         }
@@ -194,7 +653,120 @@ pub enum HandsReply {
         target: Option<String>,
         supported: bool,
     },
+    TccCheck {
+        warning: bool,
+        held: Vec<String>,
+        grants: Value,
+    },
+    HelperJob {
+        job: Option<Value>,
+    },
+    Ack,
+    BridgeResult {
+        op: String,
+        data: Value,
+    },
+    BridgeStaged {
+        card_id: String,
+        effect_id: String,
+        op: String,
+        args_hash: String,
+    },
+    ShortcutAllowlist {
+        entries: Vec<Value>,
+    },
     Unknown(UnknownVariant),
+}
+
+fn serialize_unknown_reply<S: Serializer>(
+    u: &UnknownVariant,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    if HANDS_REPLY_TYPES.contains(&u.kind.as_str()) {
+        return Err(serde::ser::Error::custom(format!(
+            "HandsReply::Unknown cannot serialize known reply type `{}`",
+            u.kind
+        )));
+    }
+    if let Value::Object(obj) = &u.raw {
+        let len = obj.len() + usize::from(!obj.contains_key("type"));
+        let mut map = serializer.serialize_map(Some(len))?;
+        map.serialize_entry("type", &u.kind)?;
+        for (k, v) in obj {
+            if k != "type" {
+                map.serialize_entry(k, v)?;
+            }
+        }
+        map.end()
+    } else {
+        let mut map = serializer.serialize_map(Some(2))?;
+        map.serialize_entry("type", &u.kind)?;
+        map.serialize_entry("raw", &u.raw)?;
+        map.end()
+    }
+}
+
+fn serialize_bridge_reply<S: Serializer>(
+    reply: &HandsReply,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    match reply {
+        HandsReply::TccCheck {
+            warning,
+            held,
+            grants,
+        } => {
+            let mut map = serializer.serialize_map(Some(4))?;
+            map.serialize_entry("type", "hands_tcc_check")?;
+            map.serialize_entry("warning", warning)?;
+            map.serialize_entry("held", held)?;
+            map.serialize_entry("grants", grants)?;
+            map.end()
+        }
+        HandsReply::HelperJob { job } => {
+            let len = 1 + usize::from(job.is_some());
+            let mut map = serializer.serialize_map(Some(len))?;
+            map.serialize_entry("type", "hands_job")?;
+            if let Some(j) = job {
+                map.serialize_entry("job", j)?;
+            }
+            map.end()
+        }
+        HandsReply::Ack => {
+            let mut map = serializer.serialize_map(Some(1))?;
+            map.serialize_entry("type", "hands_ack")?;
+            map.end()
+        }
+        HandsReply::BridgeResult { op, data } => {
+            let mut map = serializer.serialize_map(Some(3))?;
+            map.serialize_entry("type", "hands_bridge_result")?;
+            map.serialize_entry("op", op)?;
+            map.serialize_entry("data", data)?;
+            map.end()
+        }
+        HandsReply::BridgeStaged {
+            card_id,
+            effect_id,
+            op,
+            args_hash,
+        } => {
+            let mut map = serializer.serialize_map(Some(5))?;
+            map.serialize_entry("type", "hands_bridge_staged")?;
+            map.serialize_entry("card_id", card_id)?;
+            map.serialize_entry("effect_id", effect_id)?;
+            map.serialize_entry("op", op)?;
+            map.serialize_entry("args_hash", args_hash)?;
+            map.end()
+        }
+        HandsReply::ShortcutAllowlist { entries } => {
+            let mut map = serializer.serialize_map(Some(2))?;
+            map.serialize_entry("type", "hands_shortcut_allowlist")?;
+            map.serialize_entry("entries", entries)?;
+            map.end()
+        }
+        HandsReply::Unknown(u) => serialize_unknown_reply(u, serializer),
+        _ => unreachable!(),
+    }
 }
 
 impl Serialize for HandsReply {
@@ -238,54 +810,8 @@ impl Serialize for HandsReply {
                 map.serialize_entry("supported", supported)?;
                 map.end()
             }
-            Self::Unknown(u) => {
-                if HANDS_REPLY_TYPES.contains(&u.kind.as_str()) {
-                    return Err(serde::ser::Error::custom(format!(
-                        "HandsReply::Unknown cannot serialize known reply type `{}`",
-                        u.kind
-                    )));
-                }
-                if let Value::Object(obj) = &u.raw {
-                    let len = obj.len() + usize::from(!obj.contains_key("type"));
-                    let mut map = serializer.serialize_map(Some(len))?;
-                    map.serialize_entry("type", &u.kind)?;
-                    for (k, v) in obj {
-                        if k != "type" {
-                            map.serialize_entry(k, v)?;
-                        }
-                    }
-                    map.end()
-                } else {
-                    let mut map = serializer.serialize_map(Some(2))?;
-                    map.serialize_entry("type", &u.kind)?;
-                    map.serialize_entry("raw", &u.raw)?;
-                    map.end()
-                }
-            }
+            other => serialize_bridge_reply(other, serializer),
         }
-    }
-}
-
-fn take_typed<T: serde::de::DeserializeOwned, E: de::Error>(
-    fields: &mut JsonMap<String, Value>,
-    key: &'static str,
-) -> Result<T, E> {
-    let val = fields
-        .remove(key)
-        .ok_or_else(|| de::Error::missing_field(key))?;
-    serde_json::from_value(val).map_err(|e| de::Error::custom(format!("field `{key}`: {e}")))
-}
-
-fn take_opt_string<E: de::Error>(
-    fields: &mut JsonMap<String, Value>,
-    key: &'static str,
-) -> Result<Option<String>, E> {
-    match fields.remove(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(s)) => Ok(Some(s)),
-        Some(_) => Err(de::Error::custom(format!(
-            "invalid type for field `{key}`: expected string or null"
-        ))),
     }
 }
 
@@ -303,32 +829,45 @@ impl<'de> Deserialize<'de> for HandsReply {
             fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
                 let (kind, mut fields) = read_unique_map(map, "type")?;
                 match kind.as_str() {
-                    "hands_pong" => {
-                        let protocol_version = take_typed(&mut fields, "protocol_version")?;
-                        Ok(HandsReply::Pong { protocol_version })
-                    }
-                    "hands_status" => {
-                        let available = take_typed(&mut fields, "available")?;
-                        let helper_version = take_opt_string(&mut fields, "helper_version")?;
-                        let granted_apps = take_typed(&mut fields, "granted_apps")?;
-                        Ok(HandsReply::Status {
-                            available,
-                            helper_version,
-                            granted_apps,
-                        })
-                    }
-                    "hands_capabilities" => {
-                        let protocol_version = take_typed(&mut fields, "protocol_version")?;
-                        let ops = take_typed(&mut fields, "ops")?;
-                        let target = take_opt_string(&mut fields, "target")?;
-                        let supported = take_typed(&mut fields, "supported")?;
-                        Ok(HandsReply::Capabilities {
-                            protocol_version,
-                            ops,
-                            target,
-                            supported,
-                        })
-                    }
+                    "hands_pong" => Ok(HandsReply::Pong {
+                        protocol_version: take_typed(&mut fields, "protocol_version")?,
+                    }),
+                    "hands_status" => Ok(HandsReply::Status {
+                        available: take_typed(&mut fields, "available")?,
+                        helper_version: take_opt_string(&mut fields, "helper_version")?,
+                        granted_apps: take_typed(&mut fields, "granted_apps")?,
+                    }),
+                    "hands_capabilities" => Ok(HandsReply::Capabilities {
+                        protocol_version: take_typed(&mut fields, "protocol_version")?,
+                        ops: take_typed(&mut fields, "ops")?,
+                        target: take_opt_string(&mut fields, "target")?,
+                        supported: take_typed(&mut fields, "supported")?,
+                    }),
+                    "hands_tcc_check" => Ok(HandsReply::TccCheck {
+                        warning: take_typed(&mut fields, "warning")?,
+                        held: take_typed(&mut fields, "held")?,
+                        grants: take_typed(&mut fields, "grants")?,
+                    }),
+                    "hands_job" => Ok(HandsReply::HelperJob {
+                        job: match fields.remove("job") {
+                            None | Some(Value::Null) => None,
+                            Some(v) => Some(v),
+                        },
+                    }),
+                    "hands_ack" => Ok(HandsReply::Ack),
+                    "hands_bridge_result" => Ok(HandsReply::BridgeResult {
+                        op: take_typed(&mut fields, "op")?,
+                        data: take_typed(&mut fields, "data")?,
+                    }),
+                    "hands_bridge_staged" => Ok(HandsReply::BridgeStaged {
+                        card_id: take_typed(&mut fields, "card_id")?,
+                        effect_id: take_typed(&mut fields, "effect_id")?,
+                        op: take_typed(&mut fields, "op")?,
+                        args_hash: take_typed(&mut fields, "args_hash")?,
+                    }),
+                    "hands_shortcut_allowlist" => Ok(HandsReply::ShortcutAllowlist {
+                        entries: take_typed(&mut fields, "entries")?,
+                    }),
                     _ => {
                         let mut raw_obj = JsonMap::with_capacity(fields.len() + 1);
                         raw_obj.insert("type".into(), Value::String(kind.clone()));
@@ -355,6 +894,10 @@ pub enum HandsRefusalCode {
     PermissionDenied,
     AppNotAllowed,
     UnsupportedOp,
+    ReachDenied,
+    ShortcutRevoked,
+    EffectBlocked,
+    PeerUntrusted,
     Unknown { kind: String, raw: Value },
 }
 
@@ -365,6 +908,10 @@ impl HandsRefusalCode {
         "hands_permission_denied",
         "hands_app_not_allowed",
         "hands_unsupported_op",
+        "hands_reach_denied",
+        "hands_shortcut_revoked",
+        "hands_effect_blocked",
+        "hands_peer_untrusted",
     ];
 
     pub fn as_str(&self) -> &str {
@@ -374,6 +921,10 @@ impl HandsRefusalCode {
             Self::PermissionDenied => "hands_permission_denied",
             Self::AppNotAllowed => "hands_app_not_allowed",
             Self::UnsupportedOp => "hands_unsupported_op",
+            Self::ReachDenied => "hands_reach_denied",
+            Self::ShortcutRevoked => "hands_shortcut_revoked",
+            Self::EffectBlocked => "hands_effect_blocked",
+            Self::PeerUntrusted => "hands_peer_untrusted",
             Self::Unknown { kind, .. } => kind.as_str(),
         }
     }
@@ -396,6 +947,10 @@ impl HandsRefusalCode {
             ("hands_permission_denied", Self::PermissionDenied),
             ("hands_app_not_allowed", Self::AppNotAllowed),
             ("hands_unsupported_op", Self::UnsupportedOp),
+            ("hands_reach_denied", Self::ReachDenied),
+            ("hands_shortcut_revoked", Self::ShortcutRevoked),
+            ("hands_effect_blocked", Self::EffectBlocked),
+            ("hands_peer_untrusted", Self::PeerUntrusted),
         ];
         for (prefix, code) in candidates {
             if err.starts_with(prefix) && err[prefix.len()..].starts_with(": ") {
@@ -412,6 +967,10 @@ impl HandsRefusalCode {
             "hands_permission_denied" => Some(Self::PermissionDenied),
             "hands_app_not_allowed" => Some(Self::AppNotAllowed),
             "hands_unsupported_op" => Some(Self::UnsupportedOp),
+            "hands_reach_denied" => Some(Self::ReachDenied),
+            "hands_shortcut_revoked" => Some(Self::ShortcutRevoked),
+            "hands_effect_blocked" => Some(Self::EffectBlocked),
+            "hands_peer_untrusted" => Some(Self::PeerUntrusted),
             _ => None,
         }
     }
@@ -488,6 +1047,7 @@ mod schema_impl {
     use super::{HandsRefusalCode, HandsReply, HandsReq};
     use schemars::{JsonSchema, Schema, SchemaGenerator};
     use serde::Serialize;
+    use serde_json::Value;
     use std::borrow::Cow;
 
     #[derive(Serialize, JsonSchema)]
@@ -503,6 +1063,78 @@ mod schema_impl {
             #[serde(skip_serializing_if = "Option::is_none")]
             target: Option<String>,
         },
+        #[serde(rename = "hands_tcc_check")]
+        TccCheck,
+        #[serde(rename = "hands_next")]
+        HelperNext {
+            #[serde(skip_serializing_if = "Option::is_none")]
+            helper_version: Option<String>,
+            granted_apps: Vec<String>,
+        },
+        #[serde(rename = "hands_done")]
+        HelperDone {
+            id: u64,
+            ok: bool,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            result: Option<Value>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            error: Option<String>,
+        },
+        #[serde(rename = "hands_calendar_list")]
+        CalendarList {
+            #[serde(skip_serializing_if = "Option::is_none")]
+            from: Option<String>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            to: Option<String>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            calendar: Option<String>,
+        },
+        #[serde(rename = "hands_calendar_get")]
+        CalendarGet {
+            event_id: String,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            calendar: Option<String>,
+        },
+        #[serde(rename = "hands_reminders_list")]
+        RemindersList {
+            #[serde(skip_serializing_if = "Option::is_none")]
+            list: Option<String>,
+            include_completed: bool,
+        },
+        #[serde(rename = "hands_notes_search")]
+        NotesSearch {
+            query: String,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            limit: Option<u32>,
+        },
+        #[serde(rename = "hands_notes_read")]
+        NotesRead { note_id: String },
+        #[serde(rename = "hands_shortcut_list")]
+        ShortcutList,
+        #[serde(rename = "hands_bridge_stage")]
+        BridgeStage {
+            bridge_op: String,
+            args: Value,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            source: Option<String>,
+        },
+        #[serde(rename = "hands_bridge_execute")]
+        BridgeExecute {
+            effect_id: String,
+            bridge_op: String,
+            args: Value,
+        },
+        #[serde(rename = "hands_bridge_reconcile")]
+        BridgeReconcile { effect_id: String, applied: bool },
+        #[serde(rename = "hands_shortcut_allow")]
+        ShortcutAllow {
+            name: String,
+            content_sha256: String,
+        },
+        #[serde(rename = "hands_shortcut_revoke")]
+        ShortcutRevoke { name: String },
+        #[serde(rename = "hands_shortcut_allowlist")]
+        ShortcutAllowlist,
     }
 
     #[derive(Serialize, JsonSchema)]
@@ -526,6 +1158,30 @@ mod schema_impl {
             target: Option<String>,
             supported: bool,
         },
+        #[serde(rename = "hands_tcc_check")]
+        TccCheck {
+            warning: bool,
+            held: Vec<String>,
+            grants: Value,
+        },
+        #[serde(rename = "hands_job")]
+        HelperJob {
+            #[serde(skip_serializing_if = "Option::is_none")]
+            job: Option<Value>,
+        },
+        #[serde(rename = "hands_ack")]
+        Ack,
+        #[serde(rename = "hands_bridge_result")]
+        BridgeResult { op: String, data: Value },
+        #[serde(rename = "hands_bridge_staged")]
+        BridgeStaged {
+            card_id: String,
+            effect_id: String,
+            op: String,
+            args_hash: String,
+        },
+        #[serde(rename = "hands_shortcut_allowlist")]
+        ShortcutAllowlist { entries: Vec<Value> },
     }
 
     #[derive(Serialize, JsonSchema)]
@@ -541,6 +1197,14 @@ mod schema_impl {
         AppNotAllowed,
         #[serde(rename = "hands_unsupported_op")]
         UnsupportedOp,
+        #[serde(rename = "hands_reach_denied")]
+        ReachDenied,
+        #[serde(rename = "hands_shortcut_revoked")]
+        ShortcutRevoked,
+        #[serde(rename = "hands_effect_blocked")]
+        EffectBlocked,
+        #[serde(rename = "hands_peer_untrusted")]
+        PeerUntrusted,
     }
 
     impl JsonSchema for HandsReq {

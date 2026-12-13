@@ -2,7 +2,7 @@
 # Numbers may only fall; split long functions and tighten entries when they shrink.
 1111 crates/nunchiro-core/src/ledger/ops.rs::serve
 876 crates/nunchiro-core/src/http/mod.rs::serve
-823 crates/nunchiro-core/src/server.rs::connection
+819 crates/nunchiro-core/src/server.rs::connection
 821 crates/nunchiro-core/src/sessions/answer.rs::Sessions::answer_inner
 682 crates/nunchiro-core/src/sessions.rs::Sessions::handle
 593 crates/nunchiro-core/src/sessions/spawn.rs::Sessions::spawn

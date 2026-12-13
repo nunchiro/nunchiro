@@ -67,7 +67,7 @@ pub struct EffectStore {
 }
 
 impl EffectStore {
-    fn open(home: &Path) -> Result<Self, String> {
+    pub fn open(home: &Path) -> Result<Self, String> {
         let path = home.join(EFFECTS_FILE);
         let bytes = match crate::store::read_regular(&path) {
             Ok(bytes) => bytes,

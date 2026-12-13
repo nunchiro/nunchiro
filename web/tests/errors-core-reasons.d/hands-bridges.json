@@ -1,0 +1,23 @@
+{
+  "unknown or timed-out hands job id": "cli: returned over core.sock only to Nunchiro Hands.app on hands_done for an expired or unknown job id; no window request calls hands_done",
+  "shortcut name must be 1..=300 visible characters": "cli: validation error on `nunchiro life shortcut allow|run` via core.sock; no window request calls it",
+  "shortcut name has control or hidden characters": "cli: validation error on `nunchiro life shortcut allow|run` via core.sock; no window request calls it",
+  "content_sha256 must be a 64-character lowercase SHA-256 hex digest": "cli: validation error on `nunchiro life shortcut allow|run` via core.sock; no window request calls it",
+  "shortcut store unreadable: {}": "guard: I/O error reading `<home>/hands-shortcuts.json` on core.sock Layer 1 shortcut ops; no window request reads it",
+  "shortcut store malformed: {}": "guard: JSON parse error reading `<home>/hands-shortcuts.json` on core.sock Layer 1 shortcut ops; no window request reads it",
+  "shortcut store has an unsupported version": "guard: version check on `<home>/hands-shortcuts.json` on core.sock Layer 1 shortcut ops; no window request reads it",
+  "ditto launch failed: {}": "internal: LaunchServices helper staging error when copying Nunchiro Hands.app to Application Support; no window request returns it directly",
+  "ditto failed: {}": "internal: LaunchServices helper staging error when ditto exits non-zero; no window request returns it directly",
+  "codesign verify launch failed: {}": "internal: LaunchServices helper staging error when invoking codesign --verify; no window request returns it directly",
+  "codesign --verify --deep --strict failed: {}": "internal: LaunchServices helper staging error when staged bundle signature fails strict verification; no window request returns it directly",
+  "refused: {} is a symlink": "guard: symlink rejection during atomic Nunchiro Hands.app staging; no window request returns it directly",
+  "source helper bundle missing Info.plist: {}": "guard: source bundle validation during Nunchiro Hands.app staging; no window request returns it directly",
+  "staged destination has no parent directory": "guard: destination path validation during Nunchiro Hands.app staging; no window request returns it directly",
+  "create staging parent: {}": "internal: filesystem error creating Application Support staging directory for Nunchiro Hands.app; no window request returns it directly",
+  "move previous staged helper aside: {}": "internal: filesystem error rotating previous staged Nunchiro Hands.app during atomic swap; no window request returns it directly",
+  "atomic swap of staged helper failed: {}": "internal: filesystem error swapping newly staged Nunchiro Hands.app into place; no window request returns it directly",
+  "launch staged helper failed: {}": "internal: LaunchServices open launch failure for staged Nunchiro Hands.app; no window request returns it directly",
+  "LaunchServices open failed: {}": "internal: LaunchServices open non-zero exit for staged Nunchiro Hands.app; no window request returns it directly",
+  "shortcut_run requires `name`": "cli: argument validation for `shortcut_run` on core.sock Layer 1 bridge calls; no window request sends it directly",
+  "shortcut_run requires `content_sha256`": "cli: argument validation for `shortcut_run` on core.sock Layer 1 bridge calls; no window request sends it directly"
+}

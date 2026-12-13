@@ -1,0 +1,176 @@
+//! Off-lock job broker between `nunchiro-core` and `Nunchiro Hands.app`.
+//!
+//! Mirrors `browser::Broker`: the verified helper long-polls `hands_next` and answers via
+//! `hands_done`. Bridge reads and approved writes wait off the session registry lock.
+use nunchiro_wire::HandsRefusalCode;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+pub const POLL_WAIT: Duration = Duration::from_secs(10);
+pub const BRIDGE_WAIT: Duration = Duration::from_secs(12);
+const ATTACHED: Duration = Duration::from_secs(15);
+const QUEUE_MAX: usize = 8;
+
+pub const NOT_STARTED: &str = "Nunchiro Hands did not pick up this job in time; nothing ran";
+pub const MAY_HAVE_RUN: &str =
+    "Nunchiro Hands took this job but did not reply in time; outcome is unknown";
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HandsJob {
+    pub id: u64,
+    pub op: String,
+    pub args: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HelperStatus {
+    pub available: bool,
+    pub helper_version: Option<String>,
+    pub granted_apps: Vec<String>,
+}
+
+#[derive(Default)]
+struct State {
+    next_id: u64,
+    queue: VecDeque<HandsJob>,
+    taken: HashMap<u64, Instant>,
+    done: HashMap<u64, Result<Value, String>>,
+    polled: Option<Instant>,
+    helper_version: Option<String>,
+    granted_apps: Vec<String>,
+}
+
+#[derive(Default)]
+pub struct Broker {
+    state: Mutex<State>,
+    wake: Condvar,
+}
+
+/// Returns the per-home hands broker (isolated per `NUNCHIRO_HOME`).
+pub fn for_home(home: &Path) -> Arc<Broker> {
+    static ALL: OnceLock<Mutex<HashMap<PathBuf, Arc<Broker>>>> = OnceLock::new();
+    let mut all = ALL
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    all.entry(home.to_path_buf()).or_default().clone()
+}
+
+impl Broker {
+    pub fn status(&self) -> HelperStatus {
+        let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let available = s.polled.is_some_and(|t| t.elapsed() < ATTACHED);
+        HelperStatus {
+            available,
+            helper_version: available.then(|| s.helper_version.clone()).flatten(),
+            granted_apps: if available {
+                s.granted_apps.clone()
+            } else {
+                Vec::new()
+            },
+        }
+    }
+
+    /// Helper long-poll: updates heartbeat and waits up to `wait` for the next queued job.
+    pub fn next(
+        &self,
+        helper_version: Option<String>,
+        granted_apps: Vec<String>,
+        wait: Duration,
+    ) -> Option<HandsJob> {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.polled = Some(Instant::now());
+        if helper_version.is_some() {
+            s.helper_version = helper_version;
+        }
+        s.granted_apps = granted_apps;
+        let deadline = Instant::now() + wait;
+        loop {
+            if let Some(job) = s.queue.pop_front() {
+                s.taken.insert(job.id, Instant::now());
+                return Some(job);
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return None;
+            }
+            s = self
+                .wake
+                .wait_timeout(s, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+    }
+
+    /// Helper completion report for job `id`.
+    pub fn done(&self, id: u64, result: Result<Value, String>) -> Result<(), String> {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.polled = Some(Instant::now());
+        if s.taken.remove(&id).is_none() {
+            return Err("unknown or timed-out hands job id".into());
+        }
+        s.done.insert(id, result);
+        self.wake.notify_all();
+        Ok(())
+    }
+
+    /// Queues a bridge job and waits up to `wait` for the helper's reply.
+    /// Returns `(started, Result)` so callers (Effect State Machine) can distinguish
+    /// `NOT_STARTED` (clean refusal) from `MAY_HAVE_RUN` (`Unknown`, hold resource blocked).
+    pub fn run_detailed(
+        &self,
+        op: &str,
+        args: Value,
+        wait: Duration,
+    ) -> (bool, Result<Value, String>) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !s.polled.is_some_and(|t| t.elapsed() < ATTACHED) {
+            return (
+                false,
+                Err(HandsRefusalCode::HelperOffline.format("Nunchiro Hands helper is not running")),
+            );
+        }
+        if s.queue.len() + s.taken.len() >= QUEUE_MAX {
+            return (
+                false,
+                Err(HandsRefusalCode::EffectBlocked.format("Nunchiro Hands queue is busy")),
+            );
+        }
+        s.next_id += 1;
+        let id = s.next_id;
+        s.queue.push_back(HandsJob {
+            id,
+            op: op.to_string(),
+            args,
+        });
+        self.wake.notify_all();
+        let deadline = Instant::now() + wait;
+        loop {
+            if let Some(res) = s.done.remove(&id) {
+                return (true, res);
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                let still_queued = s.queue.iter().any(|j| j.id == id);
+                s.queue.retain(|j| j.id != id);
+                if still_queued {
+                    return (false, Err(NOT_STARTED.into()));
+                }
+                return (true, Err(MAY_HAVE_RUN.into()));
+            }
+            s = self
+                .wake
+                .wait_timeout(s, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+    }
+
+    pub fn run(&self, op: &str, args: Value, wait: Duration) -> Result<Value, String> {
+        self.run_detailed(op, args, wait).1
+    }
+}

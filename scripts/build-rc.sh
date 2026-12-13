@@ -97,6 +97,8 @@ rm -rf "$app"
 cp -R "$built" "$app"
 # The window prefers the CLI next to it; one found on PATH would be the owner's install.
 cp "$CARGO_TARGET_DIR/release/nunchiro" "$app/Contents/MacOS/nunchiro"
+mkdir -p "$app/Contents/Helpers"
+sh "$root/helper/build-helper.sh" --out "$app/Contents/Helpers" --channel rc --version "$version" --build "$stamp" >&2 || die "could not build RC Nunchiro Hands.app"
 scripts/local-signing.sh sign "$app" >&2
 verify "$app"
 if [ -z "$publish" ]; then

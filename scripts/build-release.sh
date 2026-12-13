@@ -174,17 +174,34 @@ if [ -z "$finish" ]; then
   rm -rf "${sbom_stage:?}"
   cp -R "$built" "$app"
   cp "$CARGO_TARGET_DIR/release/nunchiro" "$app/Contents/MacOS/nunchiro"
+  # Build nested Nunchiro Hands.app helper bundle (own bundle ID, LSUIElement, minimal entitlements).
+  mkdir -p "$app/Contents/Helpers"
+  sh "$root/helper/build-helper.sh" --out "$app/Contents/Helpers" --channel release --version "$version" --build "$stamp" >&2 || die "could not build Nunchiro Hands.app"
   # owner 11-21: a release ships its licence texts (tauri.conf.json bundle.resources puts them there); never signed without.
   for f in LICENSE THIRD_PARTY_NOTICES.md; do
     [ -s "$app/Contents/Resources/$f" ] || die "refused: $f is missing or empty in $app/Contents/Resources"
   done
 
-  # Inside out: each executable, then the bundle. Hardened runtime and a secure timestamp are what notarization asks for.
+  # Strict inside-out signing (never `codesign --deep` for signing):
+  # helper binary -> helper bundle (Hands.entitlements) -> outer binaries -> outer app (0 entitlements).
+  helper="$app/Contents/Helpers/Nunchiro Hands.app"
+  entitlements="$root/helper/Hands.entitlements"
+  [ -f "$entitlements" ] || die "refused: missing $entitlements"
+  for exe in "$helper"/Contents/MacOS/*; do
+    codesign --force --options runtime --timestamp --entitlements "$entitlements" -s "$IDENTITY" "$exe" >&2 || die "codesign of $exe failed"
+  done
+  codesign --force --options runtime --timestamp --entitlements "$entitlements" -s "$IDENTITY" "$helper" >&2 || die "codesign of $helper failed"
   for exe in "$app"/Contents/MacOS/*; do
     codesign --force --options runtime --timestamp -s "$IDENTITY" "$exe" >&2 || die "codesign of $exe failed"
   done
   codesign --force --options runtime --timestamp -s "$IDENTITY" "$app" >&2 || die "codesign of $app failed"
   codesign --verify --deep --strict "$app" >&2 || die "the signed app does not verify"
+  # Outer Nunchiro.app must carry zero entitlements and zero Calendar/Reminders/AppleEvents TCC usage keys.
+  outer_ent=$(codesign -d --entitlements - --xml "$app" 2>/dev/null || true)
+  [ -z "$outer_ent" ] || die "refused: outer Nunchiro.app carries unexpected entitlements"
+  if grep -Eq 'NS(Calendars|Reminders|AppleEvents)' "$app/Contents/Info.plist"; then
+    die "refused: outer Info.plist must not contain Calendar, Reminders, or AppleEvents usage keys"
+  fi
 
   ditto -c -k --keepParent "$app" "$dest/notarize.zip"
   xcrun notarytool submit "$dest/notarize.zip" --keychain-profile "$PROFILE" > "$dest/notarize.log" 2>&1 || { cat "$dest/notarize.log" >&2; die "notarytool submit failed"; }

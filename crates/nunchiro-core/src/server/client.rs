@@ -58,6 +58,46 @@ pub(crate) fn call_with_token(home: &Path, token: &str, request: Request) -> Res
     let stream = UnixStream::connect(home.join("core.sock")).map_err(|e| e.to_string())?;
     call_on(stream, token, request, None)
 }
+/// Local-only typed client for `nunchiro_wire::HandsReq` over `core.sock`.
+pub fn call_hands(
+    home: &Path,
+    request: nunchiro_wire::HandsReq,
+) -> nunchiro_wire::WireResponse<nunchiro_wire::HandsReply> {
+    if std::env::var_os("NUNCHIRO_MACHINE").is_some() {
+        return Err(nunchiro_wire::HandsRefusalCode::LocalOnly
+            .format("hands and Layer 1 bridge calls are local-only"));
+    }
+    let token = std::env::var("NUNCHIRO_TOKEN")
+        .or_else(|_| fs::read_to_string(home.join("core.token")))
+        .map_err(|e| e.to_string())?;
+    call_hands_with_token(home, &token, request)
+}
+/// Local-only typed client for `nunchiro_wire::HandsReq` with an explicit caller token.
+pub fn call_hands_with_token(
+    home: &Path,
+    token: &str,
+    request: nunchiro_wire::HandsReq,
+) -> nunchiro_wire::WireResponse<nunchiro_wire::HandsReply> {
+    let mut stream = UnixStream::connect(home.join("core.sock")).map_err(|e| e.to_string())?;
+    let wait = Duration::from_secs(15);
+    let _ = stream.set_read_timeout(Some(wait));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    let env = nunchiro_wire::WireEnvelope {
+        token: token.into(),
+        request,
+    };
+    let mut bytes = serde_json::to_vec(&env).map_err(|e| e.to_string())?;
+    if bytes.len() as u64 >= FRAME_BYTES {
+        return Err("request exceeds frame limit".into());
+    }
+    bytes.push(b'\n');
+    stream.write_all(&bytes).map_err(|e| e.to_string())?;
+    let mut line = String::new();
+    BufReader::new(stream.take(8 * 1024 * 1024))
+        .read_line(&mut line)
+        .map_err(|e| e.to_string())?;
+    serde_json::from_str(&line).map_err(|e| e.to_string())?
+}
 /// One request and its reply over a connected socket (apart from `connect`, so a test can let the core answer and
 /// close before the first call here).
 pub(super) fn call_on(

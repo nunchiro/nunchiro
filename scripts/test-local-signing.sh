@@ -64,9 +64,15 @@ done_case() { rm -rf "$t"; }
 
 install_signs_with_local_identity_when_present() {
   mk
+  mkdir -p "$t/App.app/Contents/MacOS"
+  : > "$t/App.app/Contents/MacOS/nunchiro-app"
+  : > "$t/App.app/Contents/MacOS/nunchiro"
   run STUB_LISTED=1 sh "$script" sign "$t/App.app"
   [ $rc -eq 0 ] || fail "exit $rc: $(cat "$t/out")"
-  grep -qF "codesign --force --deep --options runtime -s $ID $t/App.app" "$log" || fail "codesign not called with the identity: $(cat "$log")"
+  grep -qE '^codesign --force .*--deep' "$log" && fail "must never use codesign --deep for signing: $(cat "$log")"
+  grep -qF "codesign --force --options runtime -s $ID $t/App.app/Contents/MacOS/nunchiro-app" "$log" || fail "outer binary not signed: $(cat "$log")"
+  grep -qF "codesign --force --options runtime -s $ID $t/App.app" "$log" || fail "outer bundle not signed with the identity: $(cat "$log")"
+  grep -qF "codesign --verify --deep --strict $t/App.app" "$log" || fail "verify step missing: $(cat "$log")"
   grep -q 'codesign .* -s - ' "$log" && fail "also signed ad hoc"
   grep -qF "$ID" "$t/out" || fail "output does not say which identity signed: $(cat "$t/out")"
   done_case
@@ -74,10 +80,39 @@ install_signs_with_local_identity_when_present() {
 
 install_signs_ad_hoc_without_identity() {
   mk
+  mkdir -p "$t/App.app/Contents/MacOS"
+  : > "$t/App.app/Contents/MacOS/nunchiro-app"
   run sh "$script" sign "$t/App.app"
   [ $rc -eq 0 ] || fail "exit $rc: $(cat "$t/out")"
-  grep -qF "codesign --force --deep --options runtime -s - $t/App.app" "$log" || fail "codesign not called ad hoc: $(cat "$log")"
+  grep -qE '^codesign --force .*--deep' "$log" && fail "must never use codesign --deep for ad-hoc signing: $(cat "$log")"
+  grep -qF "codesign --force --options runtime -s - $t/App.app" "$log" || fail "outer bundle not signed ad hoc: $(cat "$log")"
+  grep -qF "codesign --verify --deep --strict $t/App.app" "$log" || fail "verify step missing: $(cat "$log")"
   grep -qi 'ad hoc' "$t/out" || fail "output does not say it signed ad hoc: $(cat "$t/out")"
+  done_case
+}
+
+install_signs_nested_helper_inside_out_with_entitlements() {
+  mk
+  mkdir -p "$t/App.app/Contents/MacOS" "$t/App.app/Contents/Helpers/Nunchiro Hands.app/Contents/MacOS"
+  : > "$t/App.app/Contents/MacOS/nunchiro-app"
+  : > "$t/App.app/Contents/MacOS/nunchiro"
+  : > "$t/App.app/Contents/Helpers/Nunchiro Hands.app/Contents/Info.plist"
+  : > "$t/App.app/Contents/Helpers/Nunchiro Hands.app/Contents/MacOS/Nunchiro Hands"
+  run STUB_LISTED=1 sh "$script" sign "$t/App.app"
+  [ $rc -eq 0 ] || fail "exit $rc: $(cat "$t/out")"
+  grep -qE '^codesign --force .*--deep' "$log" && fail "used --deep for signing: $(cat "$log")"
+  helper_bin_line=$(grep -nF -- "--entitlements $root/helper/Hands.entitlements -s $ID $t/App.app/Contents/Helpers/Nunchiro Hands.app/Contents/MacOS/Nunchiro Hands" "$log" | head -1 | cut -d: -f1)
+  helper_app_line=$(grep -nF -- "--entitlements $root/helper/Hands.entitlements -s $ID $t/App.app/Contents/Helpers/Nunchiro Hands.app" "$log" | grep -v '/Contents/MacOS/' | head -1 | cut -d: -f1)
+  outer_bin_line=$(grep -nF -- "codesign --force --options runtime -s $ID $t/App.app/Contents/MacOS/nunchiro-app" "$log" | head -1 | cut -d: -f1)
+  outer_app_line=$(grep -nE -- "^codesign --force --options runtime -s $ID $t/App\.app$" "$log" | head -1 | cut -d: -f1)
+  verify_line=$(grep -nF -- "codesign --verify --deep --strict $t/App.app" "$log" | head -1 | cut -d: -f1)
+  [ -n "$helper_bin_line" ] || fail "helper binary not signed with Hands.entitlements: $(cat "$log")"
+  [ -n "$helper_app_line" ] || fail "helper bundle not signed with Hands.entitlements: $(cat "$log")"
+  [ -n "$outer_bin_line" ] || fail "outer binary not signed with 0 entitlements: $(cat "$log")"
+  [ -n "$outer_app_line" ] || fail "outer bundle not signed with 0 entitlements: $(cat "$log")"
+  [ -n "$verify_line" ] || fail "missing --verify --deep --strict: $(cat "$log")"
+  [ "$helper_bin_line" -lt "$helper_app_line" ] && [ "$helper_app_line" -lt "$outer_bin_line" ] && [ "$outer_bin_line" -lt "$outer_app_line" ] && [ "$outer_app_line" -lt "$verify_line" ] ||
+    fail "wrong inside-out order (helper_bin=$helper_bin_line helper_app=$helper_app_line outer_bin=$outer_bin_line outer_app=$outer_app_line verify=$verify_line): $(cat "$log")"
   done_case
 }
 
@@ -158,7 +193,7 @@ create_cleans_up_when_a_step_fails() {
   done_case
 }
 
-all="install_signs_with_local_identity_when_present install_signs_ad_hoc_without_identity install_fails_when_identity_signing_fails install_fails_when_identity_lookup_fails sign_rejects_a_missing_app_folder create_script_idempotent_and_leaves_no_key_file create_passes_no_password_argv sign_refuses_non_bundle create_cleans_up_when_a_step_fails"
+all="install_signs_with_local_identity_when_present install_signs_ad_hoc_without_identity install_signs_nested_helper_inside_out_with_entitlements install_fails_when_identity_signing_fails install_fails_when_identity_lookup_fails sign_rejects_a_missing_app_folder create_script_idempotent_and_leaves_no_key_file create_passes_no_password_argv sign_refuses_non_bundle create_cleans_up_when_a_step_fails"
 if [ $# -gt 0 ]; then list=$*; else list=$all; fi
 for case in $list; do
   before=$fails

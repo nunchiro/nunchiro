@@ -15,7 +15,7 @@ const withState = (b: Record<string, unknown>, session: string, state: string) =
 const laneNames = (app: Page) => app.locator('.board .blh .blname').allInnerTexts();
 const shownTitles = async (app: Page) => (await app.locator('.board .bcard .btt').allInnerTexts()).sort();
 
-test('board_edit_fields_filters_lane_key: hidden fields leave the cards, lane key regroups, Your turn only and role narrow and clear', async ({ app, core }) => {
+test('board_edit_fields_filters_lane_key: hidden fields leave the cards, lane key regroups, Needs you only and role narrow and clear', async ({ app, core }) => {
   const p = core.project('demo');
   const [opus, sonnet] = ['Opus', 'Sonnet'].map((l) => core.shell(p, l));
   seed(core, [
@@ -72,11 +72,11 @@ test('board_edit_fields_filters_lane_key: hidden fields leave the cards, lane ke
   // The header strip shows the same choice: one view.
   await expect(app.locator('.board .bstrip').getByRole('button', { name: 'role' })).toHaveAttribute('aria-pressed', 'true');
 
-  // Filters: Your turn only narrows to the card whose agent asks; role narrows by role; each clears.
+  // Filters: Needs you only narrows to the card whose agent asks; role narrows by role; each clears.
   const filters = panel.getByRole('group', { name: 'Filters' });
-  await filters.getByRole('button', { name: 'Your turn only' }).click();
+  await filters.getByRole('button', { name: 'Needs you only' }).click();
   await expect.poll(() => shownTitles(app)).toEqual(['Waiter']);
-  await filters.getByRole('button', { name: 'Your turn only' }).click();
+  await filters.getByRole('button', { name: 'Needs you only' }).click();
   await expect.poll(() => shownTitles(app)).toEqual(['Fields card', 'Shipped', 'Waiter']);
   await filters.getByRole('button', { name: 'role: build' }).click();
   await expect.poll(() => shownTitles(app)).toEqual(['Fields card', 'Shipped']);
@@ -144,7 +144,7 @@ test('board_two_views_independent edge: storage that throws or holds garbage ren
   await other.close();
 });
 
-test('board_two_views_independent: views are kept per zone; the right bar defaults to Your turn only · one-line list · no lanes', () => {
+test('board_two_views_independent: views are kept per zone; the right bar defaults to Needs you only · one-line list · no lanes', () => {
   // Pure: the stored view of one zone never reads another's, and a broken value falls back per value.
   expect(defaultView(RIGHT)).toEqual({ mode: 'columns', watchLanes: 'auto', showIdle: false, lane: 'none', filters: { you: true, role: [], stale: false, missing: false, hideIdle: false }, fields: { ref: true, role: true, waits: true, pr: true, receipt: true, project: false }, density: 'list' });
   expect(defaultView('centre')).toMatchObject({ lane: 'group', density: 'cards', filters: { you: false } });
@@ -156,7 +156,7 @@ test('board_two_views_independent: views are kept per zone; the right bar defaul
 });
 
 // V2.5-38 (draft B second band): the board placed on the right bar is a narrow widget with its own saved view.
-test('board_right_bar_widget: placed on the right bar from its visible icon it shows Your turn only · one-line list · no lanes; removing it forgets that view', async ({ app, core }) => {
+test('board_right_bar_widget: placed on the right bar from its visible icon it shows Needs you only · one-line list · no lanes; removing it forgets that view', async ({ app, core }) => {
   const p = core.project('demo');
   const asker = core.shell(p, 'Asker');
   seed(core, [
@@ -176,20 +176,20 @@ test('board_right_bar_widget: placed on the right bar from its visible icon it s
   await endEdit(app);
   const right = sidebar(app, 'right').locator('.board');
   await expect(right).toHaveAttribute('data-zone', 'right');
-  await expect(right.locator('.bepfoot')).toHaveText('Saved view: Your turn only · one-line list · no lanes');
+  await expect(right.locator('.bepfoot')).toHaveText('Saved view: Needs you only · one-line list · no lanes');
   await expect(right.locator('.bli .bltt')).toHaveText(['Asks you']);
-  await expect(right.locator('.bhead .bfc')).toHaveText(['Your turn only']);
+  await expect(right.locator('.bhead .bfc')).toHaveText(['Needs you only']);
   // The two views are independent: changing the modal's lane key leaves the right bar's view alone, after reload too.
   await boardCommand();
   await centreBoard.locator('.bstrip').getByRole('button', { name: 'none' }).click();
   await app.reload();
-  await expect(sidebar(app, 'right').locator('.board .bepfoot')).toHaveText('Saved view: Your turn only · one-line list · no lanes');
+  await expect(sidebar(app, 'right').locator('.board .bepfoot')).toHaveText('Saved view: Needs you only · one-line list · no lanes');
   await expect(centreBoard.locator('.blh')).toHaveCount(0); // the reload keeps the modal open
   await expect(centreBoard.locator('.bcard')).toHaveCount(2);
   await app.keyboard.press('Escape');
   // A right-bar view change sticks to the right bar only.
   await sidebar(app, 'right').locator('.board').getByRole('button', { name: 'Edit board widget' }).click();
-  await sidebar(app, 'right').getByRole('dialog', { name: 'Edit board widget' }).getByRole('group', { name: 'Filters' }).getByRole('button', { name: 'Your turn only' }).click();
+  await sidebar(app, 'right').getByRole('dialog', { name: 'Edit board widget' }).getByRole('group', { name: 'Filters' }).getByRole('button', { name: 'Needs you only' }).click();
   await sidebar(app, 'right').getByRole('dialog', { name: 'Edit board widget' }).getByRole('button', { name: 'Done', exact: true }).click();
   await expect(sidebar(app, 'right').locator('.board .bepfoot')).toHaveText('Saved view: one-line list · no lanes');
   await boardCommand();
@@ -204,7 +204,7 @@ test('board_right_bar_widget: placed on the right bar from its visible icon it s
   expect(await app.evaluate(() => localStorage.getItem('nunchiro.board.view.right'))).toBeNull();
   await drag(app, card(app, 'board'), await barEnd(app, 'right'));
   await endEdit(app);
-  await expect(sidebar(app, 'right').locator('.board .bepfoot')).toHaveText('Saved view: Your turn only · one-line list · no lanes');
+  await expect(sidebar(app, 'right').locator('.board .bepfoot')).toHaveText('Saved view: Needs you only · one-line list · no lanes');
 });
 
 // Round 3 (ticket 289): the first role item takes focus when the menu opened before any role existed and the roles arrive
@@ -291,7 +291,7 @@ test('board_column_title_fits: every column head shows its whole title in all 8 
   test.setTimeout(180_000);
   const asker = core.shell(core.project('demo'), 'one');
   seed(core, [{ id: 'y1', title: 'Asks you', column: 'needs-decision', attachments: [{ session_id: asker.id, role: 'build' }] }]);
-  await overlay(app, { board: (b) => withState(b, asker.id, 'needs_decision') }); // the right bar shows Your turn only
+  await overlay(app, { board: (b) => withState(b, asker.id, 'needs_decision') }); // the right bar shows Needs you only
   // v25f: the Board icon opens a modal now, so the zone this spec sizes is placed by hand: a Board zone beside the terminal.
   fs.writeFileSync(
     path.join(core.home, 'layout.toml'),

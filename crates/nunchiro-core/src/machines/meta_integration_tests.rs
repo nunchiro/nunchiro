@@ -55,6 +55,75 @@ fn task_req(op: &str, text: &str, project: PathBuf) -> Request {
     }
 }
 
+/// Map `project` to a folder on `alias`, as `Settings > Projects` does.
+fn map_folder(registry: &Mutex<Sessions>, home: &Path, alias: &str, project: &Path) {
+    crate::sessions::machine_links::dispatch_policy(
+        home,
+        true,
+        "",
+        crate::machines::policy::Action::FolderSet {
+            machine: alias.into(),
+            project: project.to_path_buf(),
+            remote_path: Some(PathBuf::from("/remote/repo")),
+        },
+        || registry.lock().map_err(|_| "lock".into()),
+    )
+    .unwrap();
+}
+
+#[test]
+fn default_machine_without_folder_is_refused() {
+    let home = TempHome::new("default-machine-no-folder");
+    let proj = home.path().join("alpha");
+    fs::create_dir_all(&proj).unwrap();
+    let canon = fs::canonicalize(&proj).unwrap();
+    let mut core = Sessions::open(home.path()).unwrap();
+    core.handle_heard(Request::AddMachine {
+        alias: "macbook".into(),
+        host: "macbook.local".into(),
+        user: None,
+        port: None,
+        replace: false,
+    })
+    .unwrap();
+    let registry = Mutex::new(core);
+
+    let err = ledger::dispatch(
+        &registry,
+        None,
+        task_req("default-machine", "macbook", canon.clone()),
+    )
+    .unwrap_err();
+    assert!(err.contains("No folder on macbook"), "{err}");
+    assert_eq!(
+        Ledger::open(home.path()).place(&canon).default_machine,
+        None
+    );
+
+    // `This Mac` and clearing never need a folder.
+    ledger::dispatch(
+        &registry,
+        None,
+        task_req("default-machine", "this-mac", canon.clone()),
+    )
+    .unwrap();
+
+    map_folder(&registry, home.path(), "macbook", &canon);
+    ledger::dispatch(
+        &registry,
+        None,
+        task_req("default-machine", "macbook", canon.clone()),
+    )
+    .unwrap();
+    assert_eq!(
+        Ledger::open(home.path())
+            .place(&canon)
+            .default_machine
+            .as_deref(),
+        Some("macbook")
+    );
+}
+
 #[test]
 fn machine_meta_set_wire_tri_state_and_owner_only() {
     let home = TempHome::new("meta-wire");
@@ -322,6 +391,8 @@ fn forget_machine_clears_multi_project_default_machine_emits_one_digest_notice_a
     );
 
     // Owner sets default-machine on alpha and beta; leaves gamma on This Mac
+    map_folder(&registry, home.path(), "macbook", &canon_a);
+    map_folder(&registry, home.path(), "macbook", &canon_b);
     ledger::dispatch(
         &registry,
         None,
@@ -438,6 +509,7 @@ fn corrupt_sidecar_fails_forget_early_while_reads_still_succeed() {
     })
     .unwrap();
     let registry = Mutex::new(core);
+    map_folder(&registry, home.path(), "macbook", &canon);
     ledger::dispatch(
         &registry,
         None,
@@ -445,10 +517,10 @@ fn corrupt_sidecar_fails_forget_early_while_reads_still_succeed() {
     )
     .unwrap();
 
-    // Corrupt machine-meta.v1.json
-    fs::write(meta::path(home.path()), b"{not json").unwrap();
+    // Mapping the folder wrote machine-meta.v2.json, which is the store once it exists: corrupt that sidecar.
+    fs::write(crate::machines::policy::path_v2(home.path()), b"{not json").unwrap();
 
-    // Read-only MachineList degrades gracefully instead of breaking Environments
+    // Read-only MachineList degrades gracefully instead of breaking Machines
     let list_reply = {
         let s = registry.lock().unwrap();
         crate::machines::list_cached(&s, None).unwrap()
@@ -491,6 +563,7 @@ fn forget_machine_replay_cleans_leftover_state_and_re_removal_emits_fresh_notice
     })
     .unwrap();
     let registry = Mutex::new(core);
+    map_folder(&registry, home.path(), "macbook", &canon);
     ledger::dispatch(
         &registry,
         None,

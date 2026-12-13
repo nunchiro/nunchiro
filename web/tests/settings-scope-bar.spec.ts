@@ -245,7 +245,7 @@ test('T-8 onboarding_latch_mid_session_and_offline_provider: completing the last
   await expect(generalGroup.locator('button[data-page="onboarding"]')).toHaveCount(0);
 });
 
-test('D3 reporting_on_team_disclosures_lead_off_and_read_error: Reporting card lives on Team with collapsed disclosures, collapses on solo lead, and offers Retry on read error', async ({ app, core }) => {
+test('D3 reporting_on_notifications_disclosures_and_read_error (SET-IA-01): Reporting card lives on Notifications with collapsed disclosures and offers Retry on read error', async ({ app, core }) => {
   const alpha = core.project('alpha');
   core.shell(alpha, 'a1');
 
@@ -270,8 +270,8 @@ test('D3 reporting_on_team_disclosures_lead_off_and_read_error: Reporting card l
   await goPage(app, 'general');
   await expect(app.locator('.settings #h-digest')).toHaveCount(0);
 
-  // Team has Reporting (Card vs Digest) with read-error Retry and disabled radios while read failed.
-  await goPage(app, 'team');
+  // Notifications has Reporting (Card vs Digest) with read-error Retry and disabled radios while read failed.
+  await goPage(app, 'alerts');
   const card = app.locator('.settings section.dg-set');
   await expect(card.locator('#h-digest')).toHaveText('Reporting (Card vs Digest)');
   await expect(card.locator('.dg-err[role="alert"]')).toContainText('Could not load reporting settings.');
@@ -285,13 +285,9 @@ test('D3 reporting_on_team_disclosures_lead_off_and_read_error: Reporting card l
   await expect(card.locator('details[data-digest-disclosure="always"]')).not.toHaveAttribute('open', '');
   await expect(card.locator('details[data-digest-disclosure="by-rules"]')).not.toHaveAttribute('open', '');
 
-  // Single "Open Bots" button lives in PageActions (.stopbar .acts, not duplicated in #h-team card header).
+  // Team no longer carries the card, and keeps its single "Open Bots" button in PageActions.
+  await goPage(app, 'team');
+  await expect(app.locator('.settings section.dg-set')).toHaveCount(0);
   await expect(app.locator('.settings [data-open-bots]')).toHaveCount(1);
   await expect(app.locator('.settings .stopbar .acts [data-open-bots]')).toHaveCount(1);
-
-  // Switching project to Build only (solo) collapses Reporting card behind its Show disclosure.
-  await pickScope(app, 'alpha');
-  await app.locator('.settings .place-sec').getByRole('radio', { name: 'Build only' }).click();
-  await expect(card.locator('.dg-off')).toContainText('The lead is off for this project.');
-  await expect(card.locator('details[data-digest-disclosure="lead-off"]')).not.toHaveAttribute('open', '');
 });

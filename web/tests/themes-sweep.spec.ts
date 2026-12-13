@@ -1129,11 +1129,6 @@ test('machines: access ceiling, project folders, the four-step pair flow, Safety
   await clean(app, 'machines-pair-4-folders');
   await app.keyboard.press('Escape');
   await expect(form).toHaveCount(0);
-  // Sharing & access lists each paired machine's level beside the rule that holds at every level.
-  await goPage(app, 'browser');
-  await app.locator('#sec-paired-machines').scrollIntoViewIfNeeded();
-  await expect(app.locator('.settings [data-paired="macbook"] .machine-access')).toHaveText('Auto');
-  await clean(app, 'safety-paired-machines');
   // New tab: Run on lists This Mac and the paired machines, a machine that is not connected disabled.
   await closeSettings(app);
   await app.evaluate((project) => window.dispatchEvent(new CustomEvent('nunchiro:session.new', { detail: { project } })), local);

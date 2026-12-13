@@ -83,7 +83,7 @@ export const en = {
   'summary.itemsOn': 'Turned on',
   'summary.mcp': 'MCP servers',
   'summary.services': 'Services signed in',
-  'summary.access': 'Phone and web access',
+  'summary.access': 'Phone & web access',
   'summary.paired': 'Paired browsers',
   'summary.libraries': 'Libraries',
   'summary.history': 'Terminal history kept',

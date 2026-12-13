@@ -29,9 +29,9 @@ type Catalog = { state: 'loading' } | { state: 'error' } | ({ state: 'ok' } & Lo
 // The curated catalog is a lazy chunk: it loads when this page first opens, never at startup.
 let catalog: Promise<Loaded> | null = null;
 const loadCatalog = () =>
-  (catalog ??= Promise.all([import('../../themes/catalog/catalog.gen'), import('../../themes/catalog/NOTICES.md?raw')])
-    .then(([m, n]) => ({
-      themes: Object.entries(m.THEMES).map(([name, text]) => ({ id: `catalog:${name}`, name, colors: parseGhostty(text) })),
+  (catalog ??= Promise.all([import('../../themes/catalog/catalog.gen'), import('../../themes/catalog/NOTICES.md?raw'), import('../../themes/claude-studio')])
+    .then(([m, n, studio]) => ({
+      themes: [...Object.entries(m.THEMES).map(([name, text]) => ({ id: `catalog:${name}`, name, colors: parseGhostty(text) })), ...studio.CLAUDE_STUDIO_THEMES], // SET-IA-01: two opt-in themes, last
       licences: m.LICENCES,
       notices: n.default,
     }))

@@ -61,7 +61,7 @@ type Field = (typeof FIELDS)[number] & { label?: string };
 
 /** D3: section anchors that moved to another page keep redirecting cleanly. */
 const ANCHOR_REDIRECT: Record<string, SettingsPage> = {
-  'general#h-digest': 'team',
+  'general#h-digest': 'alerts',
 };
 
 /** The pages that predate the registry; a feature added later registers its own (features/registry.ts). */
@@ -77,7 +77,7 @@ const BUILTIN_VIEWS: Record<string, (c: PageContext) => ReactNode> = {
   appearance: ({ t, core, settings, update }) => <AppearancePage core={core} t={t} settings={settings} update={update} part="interface" />,
   terminal: ({ core, t, settings, update }) => <AppearancePage core={core} t={t} settings={settings} update={update} part="terminal" />,
   layout: ({ t, core, settings, update }) => <LayoutPage t={t} core={core} settings={settings} update={update} />,
-  alerts: ({ t, settings, update }) => <AlertsPage t={t} settings={settings} update={update} />,
+  alerts: ({ core, t, settings, update }) => <AlertsPage core={core} t={t} settings={settings} update={update} />,
   keys: ({ t, settings, commands, update }) => <KeysPage t={t} settings={settings} commands={commands} update={update} />,
   // Ticket 391: Agents and Accounts as one page; the Codex reset blocks sit in the Codex card.
   providers: ({ t, core, agent, focus, reveal, projects, sessions }) => {
@@ -109,8 +109,8 @@ const ALIAS: Partial<Record<SettingsPage, string>> = {
   terminal: 'History Scrollback Terminal history 터미널 기록',
   providers: 'Agents Accounts Sign in',
   usage: 'Tokens Cost Limits',
-  team: 'What comes to you Digest Reporting 나에게 오는 것 요약 보고',
   approvals: 'Assistants Full access Pause 비서',
+  alerts: 'What comes to you Digest Reporting 나에게 오는 것 요약 보고',
   keys: 'Keys Hints Shortcuts',
   machines: 'Machines SSH SSH machines SSH 머신 Remote',
   browser: 'Browser access Phone and web access 휴대폰과 웹 접근 Pairing',

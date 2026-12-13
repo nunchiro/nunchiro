@@ -64,7 +64,7 @@ test('machines_refresh: the SSH machines list is read again every 10 s while the
   await app.clock.install();
   await openWindow(app);
   await openSettings(app);
-  await page(app, 'Environments');
+  await page(app, 'Machines');
   await expect.poll(() => reads).toBeGreaterThanOrEqual(1);
   const before = reads;
   await app.clock.fastForward(10_500);
@@ -86,7 +86,7 @@ test('machine_one_line: an SSH machine is one line (icon, name, ssh line, chip, 
   });
   await openWindow(app);
   await openSettings(app);
-  await page(app, 'Environments');
+  await page(app, 'Machines');
   const row = app.locator('[data-machine="macbook"] .machine-row');
   await expect(app.locator('.settings .phd .ssum')).toHaveText('Machines 1 · Connected 1 · Unreachable 0');
   const parts = [row.locator('svg').first(), row.locator('.prv-name'), row.locator('.machine-line'), row.locator('.pchip'), row.locator('.sctl')];

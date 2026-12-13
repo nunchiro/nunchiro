@@ -86,7 +86,7 @@ export const en = {
   "board.watch.opt.lanesAuto": "Lanes: automatic",
   "board.watch.opt.lanesProject": "Lanes: by project",
   "board.watch.opt.lanesNone": "Lanes: none",
-  "board.watch.opt.you": "Your turn only",
+  "board.watch.opt.you": "Needs you only",
   "board.watch.opt.stale": "Only stale",
   "board.watch.opt.missing": "Only receipt missing",
   "board.watch.opt.idle": "Show idle",

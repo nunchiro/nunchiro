@@ -238,11 +238,11 @@ for (const scheme of ['light', 'dark'] as const) {
 
     // Quiet filter count badge appears when filters are active and clears when turned off.
     await expect(board.locator('.bflt-cnt')).toHaveCount(0);
-    await board.locator('.bstrip').getByRole('button', { name: /^Your turn only/ }).click();
+    await board.locator('.bstrip').getByRole('button', { name: /^Needs you only/ }).click();
     await expect(board.locator('.bflt-cnt')).toHaveText('1');
     await board.locator('.bstrip').getByRole('button', { name: /^stale/ }).click();
     await expect(board.locator('.bflt-cnt')).toHaveText('2');
-    await board.locator('.bstrip').getByRole('button', { name: /^Your turn only/ }).click();
+    await board.locator('.bstrip').getByRole('button', { name: /^Needs you only/ }).click();
     await board.locator('.bstrip').getByRole('button', { name: /^stale/ }).click();
     await expect(board.locator('.bflt-cnt')).toHaveCount(0);
     await expect(done).toBeVisible();
@@ -295,7 +295,7 @@ test('board_craft_state_glyphs_never_fold: your turn and broken show their glyph
   await expect(bad.locator('.btop .bdot[data-g="fail"] svg')).toBeVisible();
   // The your-turn words are pinned first in the chip row, never folded behind +N.
   const turn = you.locator('.bchips > .bchip-slot').first().locator('.bra');
-  await expect(turn).toHaveText('qaHaiku ◆ your turn');
+  await expect(turn).toHaveText('qaHaiku ◆ needs you');
   await expect(turn).toBeVisible();
   await expect(you.locator('.bchip-more')).not.toHaveAttribute('title', /your turn/);
 

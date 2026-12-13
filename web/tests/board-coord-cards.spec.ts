@@ -30,7 +30,7 @@ test('board_card_chips_and_ref: #id, ref link, role + assignee chips with state 
   // ref; expanding shows the other three role chips.
   const chips = c12.locator('.bra');
   await expect(chips).toHaveCount(1);
-  await expect(chips.nth(0)).toHaveText('build2Codex ◆ your turn');
+  await expect(chips.nth(0)).toHaveText('build2Codex ◆ needs you');
   await expect(chips.nth(0).locator('[data-tone]')).toHaveCSS('color', await app.evaluate(() => getComputedStyle(document.querySelector('.board')!).getPropertyValue('--you').trim()).then(hexToRgb));
   await expect(c12.getByRole('link', { name: 'docs/tickets/183.md' })).toBeVisible();
   const more = c12.locator('.bchip-more');
@@ -140,7 +140,7 @@ test('board_stale_badge: 14 min unmoved shows the yellow clock badge; 9 min none
   await expect(cardOf(app, 'Backlog').locator('.bstale')).toHaveCount(0);
   await expect(cardOf(app, 'Shipped').locator('.bstale')).toHaveCount(0);
   const key = board.getByRole('group', { name: 'State key' });
-  await expect(key).toHaveText(/your turn.*stale.*broken/);
+  await expect(key).toHaveText(/needs you.*stale.*broken/);
   const swatch = (k: string) => key.locator(`[data-k="${k}"] i`).evaluate((e) => getComputedStyle(e).color);
   const token = (n: string) => board.evaluate((e, n) => getComputedStyle(e).getPropertyValue(n).trim(), n).then(hexToRgb);
   expect(await swatch('you')).toBe(await token('--you'));

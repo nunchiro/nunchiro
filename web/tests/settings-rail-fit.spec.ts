@@ -198,7 +198,7 @@ test('T-15 shell details and S-19 top-bar actions and summary slot survival', as
   await expect(app.locator('.settings .phd .ssum')).not.toHaveText('');
 
   await goPage(app, 'machines');
-  await expect(app.locator('.settings .sbread')).toHaveText('Connections/Environments');
+  await expect(app.locator('.settings .sbread')).toHaveText('Connections/Machines');
   await expect(app.locator('.settings .stopbar .acts')).toContainText(/Add|Pair|Share this Mac/i);
   await expect(app.locator('.settings .phd .ssum')).toContainText(/Machines/i);
 

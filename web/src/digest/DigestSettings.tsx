@@ -1,4 +1,4 @@
-// D3 (L11-3): Settings > Team > Reporting (Card vs Digest), moved from General.
+// D3 (L11-3): Reporting (Card vs Digest), moved from General to Team, then (SET-IA-01) to Settings > Notifications.
 // Cards stay for what cannot be undone, goes outside or changes what the user allowed (locked rows); the rest
 // are digest groups the user may switch back to Card. The core takes the switch from the user only (an agent is
 // refused), and the same card answers when the Digest opens by itself.

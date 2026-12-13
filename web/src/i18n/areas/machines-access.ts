@@ -1,5 +1,5 @@
-// Phase 3 PR 3: each machine's access level (T3 Code's words), the 4-step pair flow, project folders, New tab's Run on and
-// Safety & Trust's Paired machines. All eight languages.
+// Phase 3 PR 3: each machine's access level (T3 Code's words), the 4-step pair flow, project folders, New tab's Run on. All eight
+// languages.
 declare module '../index' {
   interface AreaKeys {
     'machinesAccess.pair': true;
@@ -46,15 +46,11 @@ declare module '../index' {
     'machinesAccess.continue': true;
     'machinesAccess.pairGo': true;
     'machinesAccess.verifyNote': true;
-    'machinesAccess.rule': true;
     'machinesAccess.accessNote': true;
     'machinesAccess.recommended': true;
     'machinesAccess.runOn': true;
     'machinesAccess.option': true;
     'machinesAccess.optionDown': true;
-    'machinesAccess.section': true;
-    'machinesAccess.open': true;
-    'machinesAccess.none': true;
     'machinesAccess.err.older': true;
     'machinesAccess.err.capped': true;
     'machinesAccess.err.home': true;
@@ -126,15 +122,11 @@ export const en = {
   'machinesAccess.continue': 'Continue',
   'machinesAccess.pairGo': 'Pair machine',
   'machinesAccess.verifyNote': 'Test is optional; Continue works without it.',
-  'machinesAccess.rule': 'Folder trust questions and new-command approvals stay yours on every machine, at every level.',
   'machinesAccess.accessNote': 'This sets the highest access allowed on that machine. Folder trust questions and new-command approvals stay yours on every machine, at every level.',
   'machinesAccess.recommended': 'Recommended',
   'machinesAccess.runOn': 'Run on',
   'machinesAccess.option': '{alias} · {level}',
   'machinesAccess.optionDown': '{alias} · {level} (not connected)',
-  'machinesAccess.section': 'Paired machines',
-  'machinesAccess.open': 'Open {alias}',
-  'machinesAccess.none': 'No paired machines.',
   'machinesAccess.err.older': '{alias} runs an older Nunchiro that cannot keep this machine’s access level. Update Nunchiro there (Settings > Machines shows the command).',
   'machinesAccess.err.capped': 'This machine is capped below Full access, and the start’s arguments set their own permission. Remove them, or raise the machine’s access in Settings > Machines.',
   'machinesAccess.err.home': 'Home sessions start only on their own Mac, unless the machine has Full access.',
@@ -204,15 +196,11 @@ export const ko = {
   'machinesAccess.continue': '계속',
   'machinesAccess.pairGo': '머신 페어링',
   'machinesAccess.verifyNote': '테스트는 선택 사항입니다. 테스트 없이도 계속할 수 있습니다.',
-  'machinesAccess.rule': '폴더 신뢰 질문과 새 명령 승인은 어느 머신에서나, 어느 수준에서나 내가 결정합니다.',
   'machinesAccess.accessNote': '이 설정은 그 머신에서 허용되는 가장 높은 접근 수준입니다. 폴더 신뢰 질문과 새 명령 승인은 어느 머신에서나, 어느 수준에서나 내가 결정합니다.',
   'machinesAccess.recommended': '추천',
   'machinesAccess.runOn': '실행 위치',
   'machinesAccess.option': '{alias} · {level}',
   'machinesAccess.optionDown': '{alias} · {level} (연결 안 됨)',
-  'machinesAccess.section': '페어링된 머신',
-  'machinesAccess.open': '{alias} 열기',
-  'machinesAccess.none': '페어링된 머신이 없습니다.',
   'machinesAccess.err.older': '{alias}에서 실행 중인 Nunchiro가 오래되어 이 머신의 접근 수준을 유지할 수 없습니다. 그곳의 Nunchiro를 업데이트하세요(설정 > 머신에서 명령을 볼 수 있습니다).',
   'machinesAccess.err.capped': '이 머신은 전체 권한보다 낮게 제한되어 있는데, 시작 인수가 자체 권한을 지정하고 있습니다. 인수를 제거하거나 설정 > 머신에서 이 머신의 접근 수준을 높이세요.',
   'machinesAccess.err.home': 'Home 세션은 머신에 전체 권한이 없는 한 해당 Mac에서만 시작합니다.',
@@ -282,15 +270,11 @@ export const ja = {
   'machinesAccess.continue': '続ける',
   'machinesAccess.pairGo': 'マシンをペアリング',
   'machinesAccess.verifyNote': 'テストは任意です。テストしなくても続けられます。',
-  'machinesAccess.rule': 'フォルダーの信頼確認と新しいコマンドの承認は、どのマシンでも、どのレベルでも、あなたが判断します。',
   'machinesAccess.accessNote': 'これは、そのマシンで許可される最高のアクセスレベルを設定します。フォルダーの信頼確認と新しいコマンドの承認は、どのマシンでも、どのレベルでも、あなたが判断します。',
   'machinesAccess.recommended': 'おすすめ',
   'machinesAccess.runOn': '実行先',
   'machinesAccess.option': '{alias} · {level}',
   'machinesAccess.optionDown': '{alias} · {level}（未接続）',
-  'machinesAccess.section': 'ペアリング済みのマシン',
-  'machinesAccess.open': '{alias} を開く',
-  'machinesAccess.none': 'ペアリング済みのマシンはありません。',
   'machinesAccess.err.older': '{alias} で動いている Nunchiro は古く、このマシンのアクセスレベルを保持できません。そこの Nunchiro をアップデートしてください（設定 > マシンにコマンドが表示されます）。',
   'machinesAccess.err.capped': 'このマシンはフルアクセス未満に制限されていますが、起動時の引数が独自に権限を指定しています。引数を削除するか、設定 > マシンでこのマシンのアクセスレベルを上げてください。',
   'machinesAccess.err.home': 'ホームのセッションは、マシンにフルアクセスがない限り、その Mac 本体でのみ始まります。',
@@ -360,15 +344,11 @@ export const zhHans = {
   'machinesAccess.continue': '继续',
   'machinesAccess.pairGo': '配对机器',
   'machinesAccess.verifyNote': '测试是可选的；不测试也可以继续。',
-  'machinesAccess.rule': '无论哪台机器、哪个级别，文件夹信任问题和新命令批准始终由你决定。',
   'machinesAccess.accessNote': '此项设置该机器上允许的最高访问权限。无论哪台机器、哪个级别，文件夹信任问题和新命令批准始终由你决定。',
   'machinesAccess.recommended': '推荐',
   'machinesAccess.runOn': '运行于',
   'machinesAccess.option': '{alias} · {level}',
   'machinesAccess.optionDown': '{alias} · {level}（未连接）',
-  'machinesAccess.section': '已配对的机器',
-  'machinesAccess.open': '打开 {alias}',
-  'machinesAccess.none': '没有已配对的机器。',
   'machinesAccess.err.older': '{alias} 运行的 Nunchiro 版本较旧，无法保留此机器的访问级别。请在那里更新 Nunchiro（命令显示在设置 > 机器中）。',
   'machinesAccess.err.capped': '此机器的访问级别上限低于完全访问，但启动参数自行设置了权限。请移除这些参数，或在设置 > 机器中提高该机器的访问级别。',
   'machinesAccess.err.home': '主页会话只会在其所属的 Mac 上启动，除非该机器拥有完全访问权限。',
@@ -438,15 +418,11 @@ export const zhHant = {
   'machinesAccess.continue': '繼續',
   'machinesAccess.pairGo': '配對機器',
   'machinesAccess.verifyNote': '測試為選用；不測試也可以繼續。',
-  'machinesAccess.rule': '無論哪台機器、哪個等級，資料夾信任問題和新指令核准都由你決定。',
   'machinesAccess.accessNote': '此項設定該機器上允許的最高存取權限。無論哪台機器、哪個等級，資料夾信任問題和新指令核准都由你決定。',
   'machinesAccess.recommended': '建議',
   'machinesAccess.runOn': '執行於',
   'machinesAccess.option': '{alias} · {level}',
   'machinesAccess.optionDown': '{alias} · {level}（未連線）',
-  'machinesAccess.section': '已配對的機器',
-  'machinesAccess.open': '開啟 {alias}',
-  'machinesAccess.none': '沒有已配對的機器。',
   'machinesAccess.err.older': '{alias} 執行的 Nunchiro 版本較舊，無法保留這台機器的存取等級。請在那裡更新 Nunchiro（指令顯示在設定 > 機器中）。',
   'machinesAccess.err.capped': '這台機器的存取等級上限低於完整存取，但啟動引數自行設定了權限。請移除這些引數，或在設定 > 機器中提高該機器的存取等級。',
   'machinesAccess.err.home': '首頁工作階段只會在其本身的 Mac 上啟動，除非該機器擁有完整存取權限。',
@@ -516,15 +492,11 @@ export const es = {
   'machinesAccess.continue': 'Continuar',
   'machinesAccess.pairGo': 'Emparejar máquina',
   'machinesAccess.verifyNote': 'Probar es opcional; Continuar funciona sin hacerlo.',
-  'machinesAccess.rule': 'Las preguntas de confianza en carpetas y las aprobaciones de comandos nuevos son siempre tuyas, en cada máquina y en cada nivel.',
   'machinesAccess.accessNote': 'Esto fija el acceso máximo permitido en esa máquina. Las preguntas de confianza en carpetas y las aprobaciones de comandos nuevos son siempre tuyas, en cada máquina y en cada nivel.',
   'machinesAccess.recommended': 'Recomendado',
   'machinesAccess.runOn': 'Ejecutar en',
   'machinesAccess.option': '{alias} · {level}',
   'machinesAccess.optionDown': '{alias} · {level} (sin conexión)',
-  'machinesAccess.section': 'Máquinas emparejadas',
-  'machinesAccess.open': 'Abrir {alias}',
-  'machinesAccess.none': 'No hay máquinas emparejadas.',
   'machinesAccess.err.older': '{alias} ejecuta un Nunchiro anterior que no puede conservar el nivel de acceso de esta máquina. Actualiza Nunchiro allí (Ajustes > Máquinas muestra el comando).',
   'machinesAccess.err.capped': 'Esta máquina tiene un límite inferior a Acceso total, y los argumentos del inicio fijan su propio permiso. Quítalos o sube el acceso de la máquina en Ajustes > Máquinas.',
   'machinesAccess.err.home': 'Las sesiones de Inicio solo empiezan en su propio Mac, salvo que la máquina tenga Acceso total.',
@@ -594,15 +566,11 @@ export const fr = {
   'machinesAccess.continue': 'Continuer',
   'machinesAccess.pairGo': 'Appairer la machine',
   'machinesAccess.verifyNote': 'Le test est facultatif ; Continuer fonctionne sans lui.',
-  'machinesAccess.rule': 'Les questions de confiance du dossier et les approbations de nouvelles commandes restent les vôtres, sur chaque machine et à chaque niveau.',
   'machinesAccess.accessNote': 'Ceci définit l’accès maximal autorisé sur cette machine. Les questions de confiance du dossier et les approbations de nouvelles commandes restent les vôtres, sur chaque machine et à chaque niveau.',
   'machinesAccess.recommended': 'Recommandé',
   'machinesAccess.runOn': 'Exécuter sur',
   'machinesAccess.option': '{alias} · {level}',
   'machinesAccess.optionDown': '{alias} · {level} (non connecté)',
-  'machinesAccess.section': 'Machines appairées',
-  'machinesAccess.open': 'Ouvrir {alias}',
-  'machinesAccess.none': 'Aucune machine appairée.',
   'machinesAccess.err.older': '{alias} exécute une ancienne version de Nunchiro qui ne peut pas conserver le niveau d’accès de cette machine. Mettez Nunchiro à jour là-bas (Réglages > Machines affiche la commande).',
   'machinesAccess.err.capped': 'Cette machine est plafonnée sous Accès complet, et les arguments du démarrage définissent leur propre autorisation. Retirez-les, ou relevez le niveau d’accès de la machine dans Réglages > Machines.',
   'machinesAccess.err.home': 'Les sessions d’Accueil ne démarrent que sur leur propre Mac, sauf si la machine a l’Accès complet.',
@@ -672,15 +640,11 @@ export const pt = {
   'machinesAccess.continue': 'Continuar',
   'machinesAccess.pairGo': 'Parear máquina',
   'machinesAccess.verifyNote': 'Testar é opcional; Continuar funciona sem isso.',
-  'machinesAccess.rule': 'As perguntas de confiança na pasta e as aprovações de comandos novos continuam sendo suas, em todas as máquinas e em todos os níveis.',
   'machinesAccess.accessNote': 'Isto define o acesso máximo permitido naquela máquina. As perguntas de confiança na pasta e as aprovações de comandos novos continuam sendo suas, em todas as máquinas e em todos os níveis.',
   'machinesAccess.recommended': 'Recomendado',
   'machinesAccess.runOn': 'Executar em',
   'machinesAccess.option': '{alias} · {level}',
   'machinesAccess.optionDown': '{alias} · {level} (não conectado)',
-  'machinesAccess.section': 'Máquinas pareadas',
-  'machinesAccess.open': 'Abrir {alias}',
-  'machinesAccess.none': 'Nenhuma máquina pareada.',
   'machinesAccess.err.older': '{alias} executa um Nunchiro mais antigo, que não consegue manter o nível de acesso desta máquina. Atualize o Nunchiro lá (Configurações > Máquinas mostra o comando).',
   'machinesAccess.err.capped': 'Esta máquina está limitada abaixo de Acesso total, e os argumentos da inicialização definem a própria permissão. Remova-os ou aumente o acesso da máquina em Configurações > Máquinas.',
   'machinesAccess.err.home': 'As sessões do Início só começam no próprio Mac, a menos que a máquina tenha Acesso total.',

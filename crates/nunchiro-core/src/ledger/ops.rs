@@ -1569,18 +1569,17 @@ fn check_place_machine_rule(
     if !aliases.iter().any(|a| a == text) {
         return Err(format!("unknown machine {text}"));
     }
-    if op == "runs-on" {
-        let canon = std::fs::canonicalize(place).unwrap_or_else(|_| place.to_path_buf());
-        let has_folder = cfg
-            .projects
-            .keys()
-            .any(|k| k == place || std::fs::canonicalize(k).is_ok_and(|ck| ck == canon));
-        if !has_folder {
-            return Err(crate::api::RefusalCode::ProjectNotAllowed.format(&format!(
-                "No folder on {text} for {}. Set a folder in Settings > Projects first.",
-                place.display()
-            )));
-        }
+    // Both a default machine and a `Runs on` pin need a folder of this project on that machine (SET-IA-01).
+    let canon = std::fs::canonicalize(place).unwrap_or_else(|_| place.to_path_buf());
+    let has_folder = cfg
+        .projects
+        .keys()
+        .any(|k| k == place || std::fs::canonicalize(k).is_ok_and(|ck| ck == canon));
+    if !has_folder {
+        return Err(crate::api::RefusalCode::ProjectNotAllowed.format(&format!(
+            "No folder on {text} for {}. Set a folder in Settings > Projects first.",
+            place.display()
+        )));
     }
     Ok(())
 }

@@ -37,7 +37,7 @@ for (const pick of PICKS)
     await expect(key).toBeVisible();
     // The label does not name colour only (the old "Colour key" named the legend by what it no longer draws).
     expect(await key.getAttribute('aria-label')).not.toMatch(/colou?r|색|色|颜|顏|cor|couleur/i);
-    await expect(key.locator('[data-k]')).toHaveText(['your turn', 'stale', 'broken']);
+    await expect(key.locator('[data-k]')).toHaveText(['needs you', 'stale', 'broken']);
     for (const [k, glyph] of [['you', 'hand'], ['stale', 'clock'], ['bad', 'fail']] as const)
       await expect(key.locator(`[data-k="${k}"] i svg`)).toHaveAttribute('data-icon', glyph);
     if (shotsDir) {

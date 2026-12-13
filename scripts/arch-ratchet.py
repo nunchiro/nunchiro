@@ -26,7 +26,7 @@ from pathlib import Path
 INLINE_LIMIT = 50
 R1_FILE_LIMIT = 3
 
-RAW_STR = re.compile(r'b?r(#*)"')
+RAW_STR = re.compile(r'[bc]?r(#*)"')
 CHAR_LIT = re.compile(r"'(\\(x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]+\}|.)|[^\\'\n])'")
 CFG_TEST = re.compile(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]")
 PATH_ATTR = re.compile(r'#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]')
@@ -39,7 +39,8 @@ IMPL_SESSIONS = re.compile(r"\bimpl\s+Sessions\s*\{")
 SESSIONS_TESTS_REF = re.compile(r"\bsessions::tests(?:::|_)")
 TOP_FN = re.compile(r"^(?:pub(?:\s*\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+([A-Za-z_]\w*)", re.M)
 VIS_FN = re.compile(r"\bpub(?:\s*\([^)]*\))?\s+(?:async\s+)?(?:unsafe\s+)?fn\s+[A-Za-z_]\w*")
-ENUM_VARIANT = re.compile(r"^\s*([A-Z][A-Za-z0-9_]*)\s*(?:\{|\(|,|$)")
+REQUEST_ENUM_HEADER = re.compile(r"\bpub(?:\s*\([^)]*\))?\s+enum\s+Request\b")
+ENUM_VARIANT = re.compile(r"^(?:r#)?([A-Za-z_][A-Za-z0-9_]*)\b")
 
 # Fallback source/not-source patterns identical to scripts/measure/scorecard.py when scorecard is absent (e.g. self-test)
 DEFAULT_SOURCE = re.compile(r"\.(rs|ts|tsx|css|py|sh)$")
@@ -79,14 +80,14 @@ def blank_non_code(src: str) -> str:
                     j += 1
             out.append(re.sub(r"[^\n]", " ", src[i:j]))
             i = j
-        elif c in "br" and (m := RAW_STR.match(src, i)) and (i == 0 or not (src[i - 1].isalnum() or src[i - 1] == "_")):
+        elif c in "bcr" and (m := RAW_STR.match(src, i)) and (i == 0 or not (src[i - 1].isalnum() or src[i - 1] == "_")):
             close = '"' + m.group(1)
             j = src.find(close, m.end())
             j = n if j < 0 else j + len(close)
             out.append(re.sub(r"[^\n]", " ", src[i:j]))
             i = j
-        elif c == '"' or (c == "b" and src.startswith('b"', i) and (i == 0 or not (src[i - 1].isalnum() or src[i - 1] == "_"))):
-            j = i + (2 if c == "b" else 1)
+        elif c == '"' or (c in "bc" and src.startswith(c + '"', i) and (i == 0 or not (src[i - 1].isalnum() or src[i - 1] == "_"))):
+            j = i + (2 if c in "bc" else 1)
             while j < n and src[j] != '"':
                 j += 2 if src[j] == "\\" else 1
             j = min(n, j + 1)
@@ -124,14 +125,14 @@ def blank_comments_only(src: str) -> str:
                     j += 1
             out.append(re.sub(r"[^\n]", " ", src[i:j]))
             i = j
-        elif c in "br" and (m := RAW_STR.match(src, i)) and (i == 0 or not (src[i - 1].isalnum() or src[i - 1] == "_")):
+        elif c in "bcr" and (m := RAW_STR.match(src, i)) and (i == 0 or not (src[i - 1].isalnum() or src[i - 1] == "_")):
             close = '"' + m.group(1)
             j = src.find(close, m.end())
             j = n if j < 0 else j + len(close)
             out.append(src[i:j])
             i = j
-        elif c == '"' or (c == "b" and src.startswith('b"', i) and (i == 0 or not (src[i - 1].isalnum() or src[i - 1] == "_"))):
-            j = i + (2 if c == "b" else 1)
+        elif c == '"' or (c in "bc" and src.startswith(c + '"', i) and (i == 0 or not (src[i - 1].isalnum() or src[i - 1] == "_"))):
+            j = i + (2 if c in "bc" else 1)
             while j < n and src[j] != '"':
                 j += 2 if src[j] == "\\" else 1
             j = min(n, j + 1)
@@ -316,13 +317,8 @@ def scan_metrics(root: Path) -> dict[str, int]:
     core_src = root / "crates/nunchiro-core/src"
     all_rs = list_rs_files(root)
 
-    # R2: variants in legacy flat `pub enum Request` inside crates/nunchiro-core/src/api.rs
-    api_rs = core_src / "api.rs"
-    r2_legacy = (
-        len(extract_request_variants(api_rs.read_text(encoding="utf-8", errors="replace")))
-        if api_rs.is_file()
-        else 0
-    )
+    # R2: variants in top-level `pub(...) enum Request` across crates/nunchiro-core/src
+    r2_legacy = len(scan_request_variants(root, all_rs))
 
     # R3: Request:: in production code of server.rs, server/, http/, sessions.rs
     r3 = 0
@@ -475,38 +471,153 @@ def scan_metrics(root: Path) -> dict[str, int]:
     }
 
 
+def strip_leading_attrs(text: str) -> str:
+    """Strip leading balanced `#[...]` attribute trees by bracket depth."""
+    i, n = 0, len(text)
+    while True:
+        while i < n and text[i].isspace():
+            i += 1
+        if i < n and text[i] == "#":
+            j = i + 1
+            while j < n and text[j].isspace():
+                j += 1
+            if j < n and text[j] == "[":
+                depth = 0
+                while j < n:
+                    if text[j] == "[":
+                        depth += 1
+                    elif text[j] == "]":
+                        depth -= 1
+                        if depth == 0:
+                            j += 1
+                            break
+                    j += 1
+                if depth != 0:
+                    raise ValueError(f"unclosed attribute in Request enum: {text[i:i + 40]!r}")
+                i = j
+                continue
+        break
+    return text[i:].strip()
+
+
 def extract_request_variants(src: str) -> set[str]:
-    """Extract variant names from `pub enum Request { ... }` in Rust source."""
+    """Extract variant names from top-level (brace depth 0) `pub(...) enum Request` in Rust source.
+
+    Fails closed (raises ValueError) if a top-level `enum Request` has 0 parsed variants or any
+    non-empty comma-delimited entry fails to resolve to a unique variant identifier.
+    """
     prod = strip_cfg_test(src)
-    m = re.search(r"\bpub\s+enum\s+Request\s*\{", prod)
-    if not m:
-        return set()
-    body = prod[m.end():find_close_brace(prod, m.end() - 1)]
+    n = len(prod)
     variants: set[str] = set()
-    # Split body into top-level comma-separated items (ignoring nested `{...}`, `(...)`, `[...]`)
-    items: list[str] = []
-    buf: list[str] = []
-    depth = 0
-    for ch in body:
-        if ch in "{([":
-            depth += 1
-            buf.append(ch)
-        elif ch in "})]":
-            depth = max(0, depth - 1)
-            buf.append(ch)
-        elif ch == "," and depth == 0:
+    for m in REQUEST_ENUM_HEADER.finditer(prod):
+        # Require top-level (brace depth 0) to ignore nested `mod dummy { pub enum Request { ... } }`.
+        prefix = prod[:m.start()]
+        if prefix.count("{") - prefix.count("}") != 0:
+            continue
+        q = m.end()
+        while q < n and prod[q].isspace():
+            q += 1
+        # Optional generics `<...>`
+        if q < n and prod[q] == "<":
+            angle = 0
+            while q < n:
+                if prod[q:q + 2] == "->":
+                    q += 2
+                    continue
+                if prod[q] == "<":
+                    angle += 1
+                elif prod[q] == ">":
+                    angle -= 1
+                    if angle == 0:
+                        q += 1
+                        break
+                q += 1
+            if angle != 0:
+                raise ValueError("unclosed generic parameter list on `enum Request`")
+            while q < n and prod[q].isspace():
+                q += 1
+        # Optional `where ...` clause before `{`
+        if prod[q:].startswith("where") and (q + 5 == n or not (prod[q + 5].isalnum() or prod[q + 5] == "_")):
+            nest = 0
+            while q < n and (nest or prod[q] not in "{;"):
+                if prod[q:q + 2] == "->":
+                    q += 2
+                    continue
+                ch = prod[q]
+                if ch in "([<":
+                    nest += 1
+                elif ch in ")]>":
+                    nest = max(0, nest - 1)
+                q += 1
+        if q >= n or prod[q] != "{":
+            if q < n and prod[q] == ";":
+                continue
+            raise ValueError(f"expected `{{` opening `enum Request` body near: {prod[m.start():m.start() + 40]!r}")
+        close = find_close_brace(prod, q)
+        if close <= q or prod[close] != "}":
+            raise ValueError("unclosed `enum Request` body")
+        body = prod[q + 1:close]
+
+        # Split body into top-level comma-separated items (ignoring nested `{...}`, `(...)`, `[...]`)
+        items: list[str] = []
+        buf: list[str] = []
+        depth = 0
+        for ch in body:
+            if ch in "{([":
+                depth += 1
+                buf.append(ch)
+            elif ch in "})]":
+                depth = max(0, depth - 1)
+                buf.append(ch)
+            elif ch == "," and depth == 0:
+                items.append("".join(buf))
+                buf = []
+            else:
+                buf.append(ch)
+        if buf:
             items.append("".join(buf))
-            buf = []
-        else:
-            buf.append(ch)
-    if buf:
-        items.append("".join(buf))
-    for item in items:
-        # Strip leading attributes `#[...]` before the variant identifier
-        s = re.sub(r"^\s*(?:#\s*\[[^\]]*\]\s*)*", "", item).strip()
-        vm = ENUM_VARIANT.match(s)
-        if vm:
-            variants.add(vm.group(1))
+
+        enum_variants: set[str] = set()
+        for item in items:
+            if not item.strip():
+                continue
+            s = strip_leading_attrs(item)
+            if not s:
+                raise ValueError(f"Request variant entry has attributes but no identifier: {item!r}")
+            vm = ENUM_VARIANT.match(s)
+            if not vm:
+                raise ValueError(f"unparseable Request variant entry: {s!r}")
+            ident = vm.group(1)
+            rest = s[vm.end():].lstrip()
+            if rest and rest[0] not in "{(=":
+                raise ValueError(f"unexpected tokens after Request variant `{ident}`: {rest!r}")
+            if ident in enum_variants:
+                raise ValueError(f"duplicate Request variant identifier `{ident}`")
+            enum_variants.add(ident)
+        if not enum_variants:
+            raise ValueError("found top-level `enum Request` with 0 parsed variants")
+        dup = variants & enum_variants
+        if dup:
+            raise ValueError(f"duplicate top-level Request variants: {sorted(dup)}")
+        variants |= enum_variants
+    return variants
+
+
+def scan_request_variants(root: Path, all_rs: list[str] | None = None) -> set[str]:
+    """Scan all production .rs files in crates/nunchiro-core/src for top-level `enum Request` variants."""
+    files = all_rs if all_rs is not None else list_rs_files(root)
+    variants: set[str] = set()
+    for rel in files:
+        if not rel.startswith("crates/nunchiro-core/src/"):
+            continue
+        name = Path(rel).name
+        if name == "tests.rs" or name.endswith("_tests.rs") or name.startswith("tests_") or "/tests/" in rel:
+            continue
+        found = extract_request_variants((root / rel).read_text(encoding="utf-8", errors="replace"))
+        dup = variants & found
+        if dup:
+            raise ValueError(f"duplicate top-level Request variants across files: {sorted(dup)}")
+        variants |= found
     return variants
 
 
@@ -840,6 +951,52 @@ def self_test() -> None:
         warns = r1_warnings(root, base_api, DEFAULT_SOURCE, DEFAULT_NOT_SOURCE)
         assert len(warns) == 1 and "Request::NewOp" in warns[0], warns
 
+        # Unknown baseline metric keys (from newer HEAD scripts) are tolerated cleanly by evaluate_all
+        with_unknown = dict(met_base)
+        with_unknown["future_metric_not_in_scanner"] = 999
+        assert evaluate_all(inl, inl, inl_base, inl_base, paths, paths, path_base, path_base, metrics, metrics, met_base, with_unknown) == []
+        assert evaluate_all(inl, inl, inl_base, inl_base, paths, paths, path_base, path_base, metrics, metrics, with_unknown, None) == []
+
+        # R2 parser hardening: raw idents, leading underscore, lowercase, discriminants, nested `[...]` attrs,
+        # c"..." / cr#"..."# literals, nested `mod dummy { pub enum Request }`, and `pub(crate) enum Request<'a>`
+        assert extract_request_variants("pub enum Request { Ping, r#Type }") == {"Ping", "Type"}
+        assert extract_request_variants("pub enum Request { Ping, _Hidden }") == {"Ping", "_Hidden"}
+        assert extract_request_variants("pub enum Request { Ping, sneaky }") == {"Ping", "sneaky"}
+        assert extract_request_variants("pub enum Request { Ping = 1, Pong = 2 }") == {"Ping", "Pong"}
+        assert extract_request_variants(
+            'pub enum Request { Ping, #[doc(alias = ["x"])] #[schemars(extend("x" = [1, 2]))] Hidden { a: u8 } }'
+        ) == {"Ping", "Hidden"}
+        assert extract_request_variants(
+            'const C1: &std::ffi::CStr = c"}\\"" ;\nconst C2: &std::ffi::CStr = cr#""}"#;\npub enum Request { Ping, Pong }'
+        ) == {"Ping", "Pong"}
+        assert extract_request_variants(
+            "mod dummy { pub enum Request { Fake } }\npub enum Request { Real1, Real2 }"
+        ) == {"Real1", "Real2"}
+        assert extract_request_variants(
+            "pub(crate) enum Request<'a> { Ping(&'a str), Pong }"
+        ) == {"Ping", "Pong"}
+
+        # R2 scans all files under crates/nunchiro-core/src, not only api.rs
+        (core / "api.rs").write_text("pub enum Request { Ping, Pong }\n")
+        (core / "other/extra_req.rs").write_text("pub(crate) enum Request<'a> { Extra(&'a str) }\n")
+        assert scan_request_variants(root) == {"Ping", "Pong", "Extra"}
+        (core / "other/extra_req.rs").unlink()
+
+        # Fail closed on 0-variant Request enum or unparseable/duplicate entries
+        for bad_src in [
+            "pub enum Request { }",
+            "pub enum Request { Ping, #[doc = \"x\"], }",
+            "pub enum Request { Ping, 123Bad }",
+            "pub enum Request { Ping, Foo Bar }",
+            "pub enum Request { Ping, Ping }",
+        ]:
+            raised = False
+            try:
+                extract_request_variants(bad_src)
+            except ValueError:
+                raised = True
+            assert raised, f"expected fail-closed ValueError for: {bad_src!r}"
+
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Check or dump architecture ratchets (inline tests, #[path], metrics, R1).")
@@ -861,7 +1018,11 @@ def main() -> int:
 
     head_inline = scan_inline_tests(root, source_re, not_source_re)
     head_paths = scan_path_attrs(root)
-    head_metrics = scan_metrics(root)
+    try:
+        head_metrics = scan_metrics(root)
+    except ValueError as exc:
+        print(f"arch-ratchet: {exc}", file=sys.stderr)
+        return 2
 
     if args.dump_all:
         arch = root / "architecture"

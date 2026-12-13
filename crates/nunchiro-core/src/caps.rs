@@ -47,7 +47,8 @@ pub(crate) const DEPTH_KEY: &str = "orch.depth";
 use nunchiro_safety::caps::{
     CapsCore, CapsCoreAsk, CapsCoreRefusal, DEPTH_RANGE, Limits as SafetyLimits, clamp_core,
 };
-pub use nunchiro_safety::caps::{DEPTH_DEFAULT, ceiling, meet, name, rank, resolve, step_down};
+pub use nunchiro_safety::caps::{DEPTH_DEFAULT, ceiling, name, rank, resolve};
+pub(crate) use nunchiro_safety::caps::{meet, step_down};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]

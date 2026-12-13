@@ -17,12 +17,9 @@ export type HandsReq =
   | { readonly op: 'hands_status' }
   | { readonly op: 'hands_capabilities'; readonly target?: string | null };
 
-export interface UnknownWireVariant {
-  readonly kind: string;
-  readonly raw: unknown;
-}
+export type KnownHandsReplyType = 'hands_pong' | 'hands_status' | 'hands_capabilities';
 
-export type HandsReply =
+export type KnownHandsReply =
   | {
       readonly type: 'hands_pong';
       readonly protocol_version: number;
@@ -39,11 +36,16 @@ export type HandsReply =
       readonly ops: readonly string[];
       readonly target?: string | null;
       readonly supported: boolean;
-    }
-  | {
-      readonly type: string;
-      readonly [key: string]: unknown;
     };
+
+declare const unknownHandsReplyType: unique symbol;
+
+export type UnknownHandsReply = {
+  readonly type: typeof unknownHandsReplyType;
+  readonly [key: string]: unknown;
+};
+
+export type HandsReply = KnownHandsReply | UnknownHandsReply;
 
 export type KnownHandsRefusalCode =
   | 'hands_helper_offline'
@@ -52,6 +54,4 @@ export type KnownHandsRefusalCode =
   | 'hands_app_not_allowed'
   | 'hands_unsupported_op';
 
-export type HandsRefusalCode =
-  | KnownHandsRefusalCode
-  | { readonly kind: string; readonly raw: unknown };
+export type HandsRefusalCode = KnownHandsRefusalCode | (string & {});

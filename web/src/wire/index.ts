@@ -6,5 +6,7 @@ export {
   type HandsReply,
   type HandsReq,
   type KnownHandsRefusalCode,
-  type UnknownWireVariant,
+  type KnownHandsReply,
+  type KnownHandsReplyType,
+  type UnknownHandsReply,
 } from './hands.gen';

@@ -12,11 +12,12 @@ use serde_json::Value;
 #[path = "outward_home_tests.rs"]
 mod outward_home_tests;
 
+pub use nunchiro_safety::outward::{CALENDAR, Kind, MAIL, publishes_in_home};
 #[allow(unused_imports)]
-pub use nunchiro_safety::outward::{
-    CALENDAR, Kind, MAIL, OutwardFacts, OutwardPermit, OutwardRefusal, OutwardSink, OutwardTarget,
+pub(crate) use nunchiro_safety::outward::{
+    OutwardApproval, OutwardFacts, OutwardPermit, OutwardRefusal, OutwardSink, OutwardTarget,
     SHELL_RESERVED, classify_tool, classify_tool_in_home, decide_outward, is_env_assignment,
-    publishes, publishes_in_home, tokenize_statements,
+    publishes, tokenize_statements,
 };
 
 /// Is this call (the hook's `tool_name` and `tool_input`) outward, and of which kind.

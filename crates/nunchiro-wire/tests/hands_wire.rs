@@ -54,12 +54,9 @@ export type HandsReq =
   | {{ readonly op: 'hands_status' }}
   | {{ readonly op: 'hands_capabilities'; readonly target?: string | null }};
 
-export interface UnknownWireVariant {{
-  readonly kind: string;
-  readonly raw: unknown;
-}}
+export type KnownHandsReplyType = 'hands_pong' | 'hands_status' | 'hands_capabilities';
 
-export type HandsReply =
+export type KnownHandsReply =
   | {{
       readonly type: 'hands_pong';
       readonly protocol_version: number;
@@ -76,18 +73,21 @@ export type HandsReply =
       readonly ops: readonly string[];
       readonly target?: string | null;
       readonly supported: boolean;
-    }}
-  | {{
-      readonly type: string;
-      readonly [key: string]: unknown;
     }};
+
+declare const unknownHandsReplyType: unique symbol;
+
+export type UnknownHandsReply = {{
+  readonly type: typeof unknownHandsReplyType;
+  readonly [key: string]: unknown;
+}};
+
+export type HandsReply = KnownHandsReply | UnknownHandsReply;
 
 export type KnownHandsRefusalCode =
 {refusal_union};
 
-export type HandsRefusalCode =
-  | KnownHandsRefusalCode
-  | {{ readonly kind: string; readonly raw: unknown }};
+export type HandsRefusalCode = KnownHandsRefusalCode | (string & {{}});
 "#
     )
 }
@@ -157,18 +157,15 @@ fn hands_req_and_reply_round_trip_every_variant() {
 
 #[test]
 fn hands_req_unknown_op_preserves_exact_serde_unknown_variant_wording() {
-    let err = serde_json::from_str::<HandsReq>(r#"{"op":"hands_click"}"#).unwrap_err();
-    let msg = err.to_string();
+    let expected = "unknown variant `nope`, expected one of `hands_ping`, `hands_status`, `hands_capabilities`";
+    let err_val = serde_json::from_value::<HandsReq>(json!({"op": "nope"})).unwrap_err();
+    assert_eq!(err_val.to_string(), expected);
+
+    let err_str = serde_json::from_str::<HandsReq>(r#"{"op":"nope"}"#).unwrap_err();
     assert!(
-        msg.contains("unknown variant `hands_click`"),
-        "expected exact serde unknown_variant wording, got: {msg}"
+        err_str.to_string().starts_with(expected),
+        "expected exact serde unknown_variant wording prefix, got: {err_str}"
     );
-    for op in HANDS_ALL_OPS {
-        assert!(
-            msg.contains(&format!("`{op}`")),
-            "expected `{op}` in ALL_OPS error wording, got: {msg}"
-        );
-    }
 }
 
 #[test]
@@ -289,6 +286,86 @@ fn hands_reply_and_refusal_code_decode_unknown_variants_forward_compatibly() {
 }
 
 #[test]
+fn hands_reply_ignores_unknown_fields_and_blocks_unknown_impersonation() {
+    // Forward-compat (ADR 0004): newly added reply fields on known variants must be ignored.
+    let pong_with_extra: HandsReply =
+        serde_json::from_str(r#"{"type":"hands_pong","protocol_version":1,"helper_pid":7}"#)
+            .expect("known HandsReply::Pong must ignore forward-compat extra fields");
+    assert_eq!(
+        pong_with_extra,
+        HandsReply::Pong {
+            protocol_version: 1
+        }
+    );
+
+    let status_with_extra: HandsReply = serde_json::from_str(
+        r#"{"type":"hands_status","available":true,"granted_apps":[],"helper_pid":7}"#,
+    )
+    .expect("known HandsReply::Status must ignore forward-compat extra fields");
+    assert_eq!(
+        status_with_extra,
+        HandsReply::Status {
+            available: true,
+            helper_version: None,
+            granted_apps: vec![],
+        }
+    );
+
+    let caps_with_extra: HandsReply = serde_json::from_str(
+        r#"{"type":"hands_capabilities","protocol_version":1,"ops":["hands_ping"],"supported":true,"extra_flag":true}"#,
+    )
+    .expect("known HandsReply::Capabilities must ignore forward-compat extra fields");
+    assert_eq!(
+        caps_with_extra,
+        HandsReply::Capabilities {
+            protocol_version: 1,
+            ops: vec!["hands_ping".into()],
+            target: None,
+            supported: true,
+        }
+    );
+
+    // Unknown carrying a known reply type must not serialize/impersonate known variants.
+    for known_kind in ["hands_pong", "hands_status", "hands_capabilities"] {
+        let spoof = HandsReply::Unknown(UnknownVariant {
+            kind: known_kind.into(),
+            raw: json!({"type": known_kind, "protocol_version": 99}),
+        });
+        assert!(
+            serde_json::to_string(&spoof).is_err(),
+            "HandsReply::Unknown with known kind `{known_kind}` must refuse serialization"
+        );
+    }
+
+    // Unknown with raw object lacking `"type"` serializes cleanly with exact map length.
+    let no_type_raw = HandsReply::Unknown(UnknownVariant {
+        kind: "hands_future_probe".into(),
+        raw: json!({"k": 1}),
+    });
+    assert_eq!(
+        serde_json::to_value(&no_type_raw).unwrap(),
+        json!({"type": "hands_future_probe", "k": 1})
+    );
+}
+
+#[test]
+fn hands_refusal_code_rejects_non_string_non_object_and_duplicate_keys() {
+    for bad in ["null", "42", "true", "false", "[]", "[1,2]"] {
+        assert!(
+            serde_json::from_str::<HandsRefusalCode>(bad).is_err(),
+            "HandsRefusalCode must reject `{bad}`"
+        );
+    }
+    let dup = serde_json::from_str::<HandsRefusalCode>(r#"{"kind":"hands_a","kind":"hands_b"}"#)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        dup.contains("duplicate field `kind`"),
+        "expected duplicate field error, got: {dup}"
+    );
+}
+
+#[test]
 fn hands_req_access_is_exhaustive_and_default_deny() {
     let all_variants = [
         HandsReq::Ping,
@@ -327,6 +404,41 @@ fn hands_ts_is_current() {
     assert_eq!(
         committed, generated,
         "web/src/wire/hands.gen.ts is stale; run NUNCHIRO_UPDATE_WIRE_TS=1 cargo test -p nunchiro-wire hands_ts_is_current"
+    );
+}
+
+fn render_hands_access_snapshot() -> String {
+    let mut rows: Vec<(&'static str, HandsReq)> = vec![
+        ("Capabilities", HandsReq::Capabilities { target: None }),
+        ("Ping", HandsReq::Ping),
+        ("Status", HandsReq::Status),
+    ];
+    rows.sort_by_key(|(label, _)| *label);
+    let mut lines = vec![
+        "# Hands domain access table snapshot (generated by nunchiro-wire hands_wire; ADR 0002)."
+            .to_string(),
+        "# Do not hand-edit. Regenerate with: NUNCHIRO_UPDATE_ACCESS_SNAPSHOT=1 cargo test -p nunchiro-wire hands_access_snapshot_is_current".to_string(),
+        "#".to_string(),
+        "# Canonical variants (sorted, 100% exhaustive):".to_string(),
+    ];
+    for (label, req) in rows {
+        lines.push(req.access().format_snapshot(label));
+    }
+    lines.join("\n") + "\n"
+}
+
+#[test]
+fn hands_access_snapshot_is_current() {
+    let target = repo_root().join("docs/api/access/hands.snap");
+    let generated = render_hands_access_snapshot();
+    if std::env::var_os("NUNCHIRO_UPDATE_ACCESS_SNAPSHOT").is_some() {
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(&target, &generated).unwrap();
+    }
+    let committed = std::fs::read_to_string(&target).unwrap_or_default();
+    assert_eq!(
+        committed, generated,
+        "docs/api/access/hands.snap is stale; run NUNCHIRO_UPDATE_ACCESS_SNAPSHOT=1 cargo test -p nunchiro-wire hands_access_snapshot_is_current"
     );
 }
 

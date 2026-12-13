@@ -24,11 +24,13 @@ pub use crate::outbox::{COMMAND, bound};
 pub use crate::outward::{CALENDAR, MAIL};
 #[cfg(test)]
 use nunchiro_safety::home_lock::GATED;
-#[allow(unused_imports)]
 pub use nunchiro_safety::home_lock::{
-    ASK_SHELL, Decision, HomeLockFacts, HomeLockPermit, HomeLockRefusal, MODE_NAMES, Mode, NO_CARD,
-    NO_MCP_FLAG, args, decide_facts, decide_verdict, deny_arg, deny_servers, effective, locked,
-    name, named, nunchiro_line, reads, stage_line,
+    ASK_SHELL, Decision, Mode, NO_CARD, NO_MCP_FLAG, name, named, nunchiro_line, stage_line,
+};
+#[allow(unused_imports)]
+pub(crate) use nunchiro_safety::home_lock::{
+    HomeLockFacts, HomeLockPermit, HomeLockRefusal, MODE_NAMES, args, decide_facts, decide_verdict,
+    deny_arg, deny_servers, effective, locked, reads,
 };
 
 pub(crate) fn mode(stored: Option<&Value>) -> Mode {

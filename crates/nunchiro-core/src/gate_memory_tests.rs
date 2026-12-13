@@ -37,6 +37,7 @@ const GATES: &[&str] = &[
     "folder_grant.rs",
     "folder_trust.rs",
     "../../nunchiro/src/hook.rs",
+    "../../nunchiro-safety/src",
 ];
 /// What reads a bot's memory.
 const MEMORY: &[&str] = &[

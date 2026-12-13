@@ -1,7 +1,7 @@
 //! Pure request authorization, non-`Clone` `Authorized<R>` token, and local-only seat rules (ADR 0002, ADR 0003).
 use nunchiro_vocab::{
-    AccessRow, AgentAccess, BrowserAccess, HomeLockedAccess, OwnerAccess, PeerAccess, SeatClass,
-    TokenAccess,
+    AccessRow, AgentAccess, BrowserAccess, ClassifiedRequest, HomeLockedAccess, OwnerAccess,
+    PeerAccess, SeatClass, TokenAccess,
 };
 use std::fmt;
 
@@ -116,6 +116,7 @@ impl From<AuthRefusal> for String {
 ///
 /// Intentionally non-`Clone`, non-`Copy`, and non-`Deserialize`, with a private constructor so no
 /// caller outside `nunchiro_safety::authorize` can forge or duplicate an authorization witness.
+#[must_use = "an Authorized witness must be consumed by the authorized handler"]
 #[derive(Debug, PartialEq, Eq)]
 pub struct Authorized<R> {
     request: R,
@@ -159,7 +160,10 @@ fn check_owner(owner: OwnerAccess, caller: CallerClass) -> Result<(), AuthRefusa
         (OwnerAccess::Any, _) => Ok(()),
         (OwnerAccess::WindowOnly, CallerClass::OwnerWindow) => Ok(()),
         (OwnerAccess::WindowOnly, _) => Err(AuthRefusal::WindowOnly),
-        (OwnerAccess::SocketOnly, CallerClass::OwnerSocket | CallerClass::OwnerApp) => Ok(()),
+        (
+            OwnerAccess::SocketOnly,
+            CallerClass::OwnerSocket | CallerClass::OwnerApp | CallerClass::VerifiedRelay,
+        ) => Ok(()),
         (OwnerAccess::SocketOnly, _) => Err(AuthRefusal::SocketOnly),
         (OwnerAccess::AppOnly, CallerClass::OwnerApp) => Ok(()),
         (OwnerAccess::AppOnly, _) => Err(AuthRefusal::AppOnly),
@@ -240,13 +244,13 @@ pub fn check_access(row: AccessRow, caller: CallerClass) -> Result<(), AuthRefus
     }
 }
 
-/// Authorize a request under its static `AccessRow`, returning a non-`Clone` `Authorized<R>`
-/// witness on success.
-pub fn authorize<R>(
+/// Authorize a classified request under its own static `AccessRow`, returning a non-`Clone`
+/// `Authorized<R>` witness on success.
+pub fn authorize<R: ClassifiedRequest>(
     request: R,
-    row: AccessRow,
     caller: CallerClass,
 ) -> Result<Authorized<R>, AuthRefusal> {
+    let row = request.access();
     check_access(row, caller)?;
     Ok(Authorized::new(request, row, caller))
 }

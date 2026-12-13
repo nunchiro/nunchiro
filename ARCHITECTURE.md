@@ -63,7 +63,7 @@ Generated surfaces (never hand-edited once generated):
 | Memory is context, never permission (safety gates cannot elevate authority from memory content) | `crates/nunchiro-core/src/gate_memory_tests.rs` (retired per gate only after pure `nunchiro-safety` proof) |
 | Refusal messages stay typed and mapped without uncoded regressions | `web/tests/errors-core-reasons.spec.ts` (with `web/tests/core-reasons.ts`; CI page-free `lint` + `web`) |
 | Pure `nunchiro-safety` crate cannot perform filesystem, process, network, env, or wall-clock I/O | `#![forbid(unsafe_code)]`, `crates/nunchiro-safety/clippy.toml` (`disallowed-methods`/`disallowed-types`), `crates/nunchiro-safety/tests/safety.rs` (dependency-closure & purity proofs) |
-| Every outward sink (seat text write, outbox emit, subprocess spawn) consumes a target-bound, non-`Clone` permit from `nunchiro-safety` | `crates/nunchiro-safety/src/{authorize,outward}.rs` (`Authorized<R>`, `OutwardPermit`) + `crates/nunchiro-safety/tests/safety.rs` (core sink migration in progress) |
+| Every outward sink (seat text write, outbox emit, subprocess spawn) consumes a target-bound, non-`Clone` permit from `nunchiro-safety` | unenforced (permit types landed in `crates/nunchiro-safety`; 0 core sinks consume them yet) |
 | Exhaustive default-deny `Access` rows cover every `Request` variant with no `_` wildcard and fresh `docs/api/access/*.snap` | `crates/nunchiro-core/src/access/{table,corpus_tests,oracle_tests,transport_tests}.rs` + `docs/api/access/requests.snap` ([ADR 0002](docs/adr/0002-default-deny-request-access.md)) |
 
 ## Where Does X Go?

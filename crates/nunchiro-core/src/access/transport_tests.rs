@@ -348,3 +348,36 @@ fn paired_browser_role_enforces_watch_answer_reply_and_owner_card_isolation() {
         Err("answer this on the Mac".into())
     );
 }
+
+#[test]
+fn authorize_binds_classified_request_for_core_and_hands_wire_enums() {
+    let authed_req =
+        authorize(Request::List, CallerClass::OwnerSocket).expect("owner socket allowed on List");
+    assert_eq!(authed_req.access(), access_row(&Request::List));
+    assert!(matches!(authed_req.into_request(), Request::List));
+
+    assert_eq!(
+        authorize(
+            Request::TokenList,
+            CallerClass::SessionAgent { home_locked: false }
+        )
+        .unwrap_err(),
+        AuthRefusal::AgentDenied
+    );
+
+    let authed_hands = authorize(nunchiro_wire::HandsReq::Ping, CallerClass::OwnerWindow)
+        .expect("owner window allowed on HandsReq::Ping");
+    assert_eq!(
+        authed_hands.access(),
+        nunchiro_wire::HandsReq::Ping.access()
+    );
+    assert_eq!(authed_hands.into_request(), nunchiro_wire::HandsReq::Ping);
+
+    assert_eq!(
+        authorize(
+            nunchiro_wire::HandsReq::Status,
+            CallerClass::SessionAgent { home_locked: false }
+        ),
+        Err(AuthRefusal::AgentDenied)
+    );
+}

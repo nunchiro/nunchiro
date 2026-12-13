@@ -18,6 +18,9 @@ pub const HANDS_PROTOCOL_VERSION: u32 = 1;
 /// Exact list of valid `op` discriminator values for `HandsReq`.
 pub const HANDS_ALL_OPS: &[&str] = &["hands_ping", "hands_status", "hands_capabilities"];
 
+/// Exact list of known `type` discriminator values for `HandsReply`.
+const HANDS_REPLY_TYPES: &[&str] = &["hands_pong", "hands_status", "hands_capabilities"];
+
 /// Read-only, local-only pilot request sub-enum for the hands domain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HandsReq {
@@ -65,6 +68,12 @@ impl HandsReq {
                 ..HUMAN_ONLY
             },
         }
+    }
+}
+
+impl nunchiro_vocab::ClassifiedRequest for HandsReq {
+    fn access(&self) -> AccessRow {
+        HandsReq::access(self)
     }
 }
 
@@ -230,8 +239,15 @@ impl Serialize for HandsReply {
                 map.end()
             }
             Self::Unknown(u) => {
+                if HANDS_REPLY_TYPES.contains(&u.kind.as_str()) {
+                    return Err(serde::ser::Error::custom(format!(
+                        "HandsReply::Unknown cannot serialize known reply type `{}`",
+                        u.kind
+                    )));
+                }
                 if let Value::Object(obj) = &u.raw {
-                    let mut map = serializer.serialize_map(Some(obj.len() + 1))?;
+                    let len = obj.len() + usize::from(!obj.contains_key("type"));
+                    let mut map = serializer.serialize_map(Some(len))?;
                     map.serialize_entry("type", &u.kind)?;
                     for (k, v) in obj {
                         if k != "type" {
@@ -289,24 +305,12 @@ impl<'de> Deserialize<'de> for HandsReply {
                 match kind.as_str() {
                     "hands_pong" => {
                         let protocol_version = take_typed(&mut fields, "protocol_version")?;
-                        if let Some(extra) = fields.keys().next() {
-                            return Err(de::Error::unknown_field(
-                                extra,
-                                &["type", "protocol_version"],
-                            ));
-                        }
                         Ok(HandsReply::Pong { protocol_version })
                     }
                     "hands_status" => {
                         let available = take_typed(&mut fields, "available")?;
                         let helper_version = take_opt_string(&mut fields, "helper_version")?;
                         let granted_apps = take_typed(&mut fields, "granted_apps")?;
-                        if let Some(extra) = fields.keys().next() {
-                            return Err(de::Error::unknown_field(
-                                extra,
-                                &["type", "available", "helper_version", "granted_apps"],
-                            ));
-                        }
                         Ok(HandsReply::Status {
                             available,
                             helper_version,
@@ -318,12 +322,6 @@ impl<'de> Deserialize<'de> for HandsReply {
                         let ops = take_typed(&mut fields, "ops")?;
                         let target = take_opt_string(&mut fields, "target")?;
                         let supported = take_typed(&mut fields, "supported")?;
-                        if let Some(extra) = fields.keys().next() {
-                            return Err(de::Error::unknown_field(
-                                extra,
-                                &["type", "protocol_version", "ops", "target", "supported"],
-                            ));
-                        }
                         Ok(HandsReply::Capabilities {
                             protocol_version,
                             ops,
@@ -430,23 +428,58 @@ impl Serialize for HandsRefusalCode {
 
 impl<'de> Deserialize<'de> for HandsRefusalCode {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let raw = Value::deserialize(deserializer)?;
-        if let Value::String(ref s) = raw {
-            if let Some(known) = Self::from_known_str(s) {
-                return Ok(known);
+        struct HandsRefusalCodeVisitor;
+
+        impl<'de> Visitor<'de> for HandsRefusalCodeVisitor {
+            type Value = HandsRefusalCode;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a hands refusal code string or JSON object")
             }
-            return Ok(Self::Unknown {
-                kind: s.clone(),
-                raw,
-            });
+
+            fn visit_str<E: de::Error>(self, s: &str) -> Result<Self::Value, E> {
+                if let Some(known) = HandsRefusalCode::from_known_str(s) {
+                    return Ok(known);
+                }
+                Ok(HandsRefusalCode::Unknown {
+                    kind: s.to_string(),
+                    raw: Value::String(s.to_string()),
+                })
+            }
+
+            fn visit_string<E: de::Error>(self, s: String) -> Result<Self::Value, E> {
+                if let Some(known) = HandsRefusalCode::from_known_str(&s) {
+                    return Ok(known);
+                }
+                Ok(HandsRefusalCode::Unknown {
+                    kind: s.clone(),
+                    raw: Value::String(s),
+                })
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut fields = JsonMap::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    if fields.contains_key(&key) {
+                        return Err(de::Error::custom(format!("duplicate field `{key}`")));
+                    }
+                    let val = map.next_value::<Value>()?;
+                    fields.insert(key, val);
+                }
+                let kind = fields
+                    .get("kind")
+                    .or_else(|| fields.get("code"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown")
+                    .to_string();
+                Ok(HandsRefusalCode::Unknown {
+                    kind,
+                    raw: Value::Object(fields),
+                })
+            }
         }
-        let kind = raw
-            .get("kind")
-            .or_else(|| raw.get("code"))
-            .and_then(Value::as_str)
-            .unwrap_or("unknown")
-            .to_string();
-        Ok(Self::Unknown { kind, raw })
+
+        deserializer.deserialize_any(HandsRefusalCodeVisitor)
     }
 }
 
@@ -458,9 +491,9 @@ mod schema_impl {
     use std::borrow::Cow;
 
     #[derive(Serialize, JsonSchema)]
-    #[serde(tag = "op")]
+    #[serde(tag = "op", deny_unknown_fields)]
     #[allow(dead_code)]
-    enum HandsReqMirror {
+    pub(super) enum HandsReqMirror {
         #[serde(rename = "hands_ping")]
         Ping,
         #[serde(rename = "hands_status")]
@@ -475,7 +508,7 @@ mod schema_impl {
     #[derive(Serialize, JsonSchema)]
     #[serde(tag = "type")]
     #[allow(dead_code)]
-    enum HandsReplyMirror {
+    pub(super) enum HandsReplyMirror {
         #[serde(rename = "hands_pong")]
         Pong { protocol_version: u32 },
         #[serde(rename = "hands_status")]
@@ -497,7 +530,7 @@ mod schema_impl {
 
     #[derive(Serialize, JsonSchema)]
     #[allow(dead_code)]
-    enum HandsRefusalCodeMirror {
+    pub(super) enum HandsRefusalCodeMirror {
         #[serde(rename = "hands_helper_offline")]
         HelperOffline,
         #[serde(rename = "hands_local_only")]
@@ -540,3 +573,8 @@ mod schema_impl {
         }
     }
 }
+
+#[cfg(feature = "schema")]
+#[cfg(test)]
+#[path = "hands_schema_tests.rs"]
+mod hands_schema_tests;

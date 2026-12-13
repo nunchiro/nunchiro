@@ -299,16 +299,19 @@ fn decide_builtin(facts: &HomeLockFacts<'_>, full: bool) -> Decision {
 
 /// Non-`Clone` witness minted exclusively by `decide_verdict()` when a Home-locked tool call is
 /// allowed to proceed (or defer to Claude's own mode).
+#[must_use = "a HomeLockPermit must be consumed when executing the permitted tool call"]
 #[derive(Debug, PartialEq, Eq)]
 pub struct HomeLockPermit {
     tool: String,
+    command: Option<String>,
     decision: Decision,
 }
 
 impl HomeLockPermit {
-    fn new(tool: &str, decision: Decision) -> Self {
+    fn new(tool: &str, command: Option<&str>, decision: Decision) -> Self {
         Self {
             tool: tool.to_string(),
+            command: command.map(str::to_string),
             decision,
         }
     }
@@ -317,8 +320,17 @@ impl HomeLockPermit {
         &self.tool
     }
 
+    pub fn command(&self) -> Option<&str> {
+        self.command.as_deref()
+    }
+
     pub const fn decision(&self) -> Decision {
         self.decision
+    }
+
+    /// Consume the permit at the execution boundary, returning the bound `(tool, command, decision)`.
+    pub fn consume(self) -> (String, Option<String>, Decision) {
+        (self.tool, self.command, self.decision)
     }
 }
 
@@ -354,7 +366,9 @@ impl fmt::Display for HomeLockRefusal {
 /// and `Err(HomeLockRefusal)` for `Ask`, `Spend`, and `Deny`.
 pub fn decide_verdict(facts: &HomeLockFacts<'_>) -> Result<HomeLockPermit, HomeLockRefusal> {
     match decide_facts(facts) {
-        d @ (Decision::Allow(_) | Decision::Mode) => Ok(HomeLockPermit::new(facts.tool, d)),
+        d @ (Decision::Allow(_) | Decision::Mode) => {
+            Ok(HomeLockPermit::new(facts.tool, facts.command, d))
+        }
         Decision::Ask(reason) => Err(HomeLockRefusal::Ask(reason)),
         Decision::Spend => Err(HomeLockRefusal::Spend),
         Decision::Deny(reason) => Err(HomeLockRefusal::Deny(reason)),

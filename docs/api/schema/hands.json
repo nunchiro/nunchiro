@@ -99,6 +99,7 @@
     "HandsReq": {
       "oneOf": [
         {
+          "additionalProperties": false,
           "properties": {
             "op": {
               "const": "hands_ping",
@@ -111,6 +112,7 @@
           "type": "object"
         },
         {
+          "additionalProperties": false,
           "properties": {
             "op": {
               "const": "hands_status",
@@ -123,6 +125,7 @@
           "type": "object"
         },
         {
+          "additionalProperties": false,
           "properties": {
             "op": {
               "const": "hands_capabilities",

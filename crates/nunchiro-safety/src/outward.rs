@@ -76,6 +76,18 @@ pub struct OutwardTarget {
     pub payload_fingerprint: String,
 }
 
+/// Explicit approval proof bound inside an `OutwardPermit`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OutwardApproval {
+    /// Local non-outward sink call (`SeatTextWrite` / `SubprocessSpawn`) that needed no owner card.
+    NotRequired,
+    /// Owner explicitly approved the exact bound payload fingerprint.
+    OwnerApproved,
+}
+
+const OUTBOX_APPROVAL_REASON: &str =
+    "Outbox emit: Nunchiro requires exact owner approval before emitting an outbox payload";
+
 /// Closed pure facts passed to `decide_outward()`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutwardFacts<'a> {
@@ -85,26 +97,45 @@ pub struct OutwardFacts<'a> {
     pub target: OutwardTarget,
     /// Exact payload fingerprint approved by the owner for this outward call, if any.
     pub owner_approved_fingerprint: Option<&'a str>,
-    /// When true, any call classified as outward requires an exact matching owner approval.
-    pub requires_approval_when_outward: bool,
 }
 
 /// Target-bound, consuming permit minted exclusively by `decide_outward()`.
 ///
 /// Intentionally non-`Clone`, non-`Copy`, and non-`Deserialize`, with a private constructor so a
-/// sink cannot duplicate or forge a permit for another target or payload.
+/// sink cannot duplicate or forge a permit for another target, command, or payload.
+#[must_use = "an OutwardPermit must be consumed by its bound outward sink"]
 #[derive(Debug, PartialEq, Eq)]
 pub struct OutwardPermit {
+    tool: String,
+    command: Option<String>,
     target: OutwardTarget,
     classification: Option<Kind>,
+    approval: OutwardApproval,
 }
 
 impl OutwardPermit {
-    fn new(target: OutwardTarget, classification: Option<Kind>) -> Self {
+    fn new(
+        tool: String,
+        command: Option<String>,
+        target: OutwardTarget,
+        classification: Option<Kind>,
+        approval: OutwardApproval,
+    ) -> Self {
         Self {
+            tool,
+            command,
             target,
             classification,
+            approval,
         }
+    }
+
+    pub fn tool(&self) -> &str {
+        &self.tool
+    }
+
+    pub fn command(&self) -> Option<&str> {
+        self.command.as_deref()
     }
 
     pub fn target(&self) -> &OutwardTarget {
@@ -113,6 +144,10 @@ impl OutwardPermit {
 
     pub const fn classification(&self) -> Option<Kind> {
         self.classification
+    }
+
+    pub const fn approval(&self) -> OutwardApproval {
+        self.approval
     }
 
     /// Consume the permit at the sink boundary, returning the bound target.
@@ -125,14 +160,21 @@ impl OutwardPermit {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum OutwardRefusal {
     EmptyTarget,
-    ApprovalRequired { kind: Kind, reason: &'static str },
-    TargetMismatch { kind: Kind },
+    EmptyPayloadFingerprint,
+    ApprovalRequired {
+        kind: Option<Kind>,
+        reason: &'static str,
+    },
+    TargetMismatch {
+        kind: Option<Kind>,
+    },
 }
 
 impl OutwardRefusal {
     pub const fn code(self) -> &'static str {
         match self {
             Self::EmptyTarget => "outward_empty_target",
+            Self::EmptyPayloadFingerprint => "outward_empty_payload_fingerprint",
             Self::ApprovalRequired { .. } => "outward_approval_required",
             Self::TargetMismatch { .. } => "outward_target_mismatch",
         }
@@ -143,12 +185,19 @@ impl fmt::Display for OutwardRefusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::EmptyTarget => write!(f, "{}: outward target id cannot be empty", self.code()),
+            Self::EmptyPayloadFingerprint => {
+                write!(
+                    f,
+                    "{}: outward payload fingerprint cannot be empty",
+                    self.code()
+                )
+            }
             Self::ApprovalRequired { reason, .. } => write!(f, "{}: {reason}", self.code()),
             Self::TargetMismatch { kind } => write!(
                 f,
                 "{}: owner approval fingerprint does not match this {} payload",
                 self.code(),
-                kind.name()
+                kind.map_or("outbox", Kind::name)
             ),
         }
     }
@@ -161,36 +210,52 @@ impl From<OutwardRefusal> for String {
 }
 
 /// Pure outward gate: classifies the call and mints a target-bound, non-`Clone` `OutwardPermit`
-/// only when either the call is non-outward or an exact matching owner approval fingerprint is
-/// presented.
+/// only when the target and payload fingerprint are non-empty and either the call is a non-outward
+/// local sink call or an exact matching owner approval fingerprint is presented.
 pub fn decide_outward(facts: &OutwardFacts<'_>) -> Result<OutwardPermit, OutwardRefusal> {
     if facts.target.target_id.trim().is_empty() {
         return Err(OutwardRefusal::EmptyTarget);
+    }
+    let payload_fp = facts.target.payload_fingerprint.trim();
+    if payload_fp.is_empty() {
+        return Err(OutwardRefusal::EmptyPayloadFingerprint);
     }
     let classification = if facts.in_home {
         classify_tool_in_home(facts.tool, facts.command)
     } else {
         classify_tool(facts.tool, facts.command)
     };
-    if let Some(kind) = classification
-        && facts.requires_approval_when_outward
-    {
+    let needs_approval = classification.is_some() || facts.target.sink == OutwardSink::OutboxEmit;
+    let approval = if needs_approval {
+        let reason = classification.map_or(OUTBOX_APPROVAL_REASON, Kind::reason);
         match facts.owner_approved_fingerprint {
             None => {
                 return Err(OutwardRefusal::ApprovalRequired {
-                    kind,
-                    reason: kind.reason(),
+                    kind: classification,
+                    reason,
                 });
             }
             Some(approved)
-                if approved.is_empty() || approved != facts.target.payload_fingerprint =>
+                if approved.trim().is_empty()
+                    || approved.trim() != payload_fp
+                    || approved != facts.target.payload_fingerprint =>
             {
-                return Err(OutwardRefusal::TargetMismatch { kind });
+                return Err(OutwardRefusal::TargetMismatch {
+                    kind: classification,
+                });
             }
-            Some(_) => {}
+            Some(_) => OutwardApproval::OwnerApproved,
         }
-    }
-    Ok(OutwardPermit::new(facts.target.clone(), classification))
+    } else {
+        OutwardApproval::NotRequired
+    };
+    Ok(OutwardPermit::new(
+        facts.tool.to_string(),
+        facts.command.map(str::to_string),
+        facts.target.clone(),
+        classification,
+        approval,
+    ))
 }
 
 /// Classify a tool call (`tool` + optional Bash `command` text) as outward or not.

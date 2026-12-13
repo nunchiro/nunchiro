@@ -355,3 +355,12 @@ impl AccessRow {
         )
     }
 }
+
+/// Implemented only by concrete request value enums whose static `AccessRow` is derived
+/// exhaustively from the request itself (ADR 0002, ADR 0003).
+///
+/// Binding `nunchiro_safety::authorize::authorize()` to `ClassifiedRequest` prevents callers from
+/// spoofing an `AccessRow` independently of the request value.
+pub trait ClassifiedRequest {
+    fn access(&self) -> AccessRow;
+}

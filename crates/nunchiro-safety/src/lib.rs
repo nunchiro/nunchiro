@@ -1,10 +1,18 @@
 //! Pure safety decision kernel for Nunchiro (ADR 0003).
 //!
-//! Depends only on `nunchiro-vocab` and `std`, with `#![forbid(unsafe_code)]` and Clippy I/O,
+//! Depends only on `nunchiro-vocab` and `std`, with `#![forbid(unsafe_code, ...)]` and Clippy I/O,
 //! process, network, environment, and clock bans enforced in `clippy.toml`. Every decision takes
 //! closed facts and returns a typed verdict or non-`Clone` consuming permit with a private
 //! constructor. OS and disk fact loaders stay in `nunchiro-core`.
-#![forbid(unsafe_code)]
+#![forbid(
+    unsafe_code,
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    clippy::disallowed_macros,
+    clippy::print_stdout,
+    clippy::print_stderr,
+    clippy::dbg_macro
+)]
 
 pub mod authorize;
 pub mod caps;
@@ -26,6 +34,7 @@ pub use home_lock::{
     decide_verdict as decide_home_lock,
 };
 pub use outward::{
-    CALENDAR, Kind as OutwardKind, MAIL, OutwardFacts, OutwardPermit, OutwardRefusal, OutwardSink,
-    OutwardTarget, classify_tool, classify_tool_in_home, decide_outward, publishes_in_home,
+    CALENDAR, Kind as OutwardKind, MAIL, OutwardApproval, OutwardFacts, OutwardPermit,
+    OutwardRefusal, OutwardSink, OutwardTarget, classify_tool, classify_tool_in_home,
+    decide_outward, publishes_in_home,
 };

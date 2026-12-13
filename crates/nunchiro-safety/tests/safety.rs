@@ -13,26 +13,61 @@ use nunchiro_safety::home_lock::{
     stage_line,
 };
 use nunchiro_safety::outward::{
-    CALENDAR, Kind, MAIL, OutwardFacts, OutwardRefusal, OutwardSink, OutwardTarget, classify_tool,
-    classify_tool_in_home, decide_outward, publishes_in_home,
+    CALENDAR, Kind, MAIL, OutwardApproval, OutwardFacts, OutwardRefusal, OutwardSink,
+    OutwardTarget, classify_tool, classify_tool_in_home, decide_outward, publishes_in_home,
 };
 use nunchiro_vocab::{
-    AccessRow, AgentAccess, AgentKind, BrowserAccess, HUMAN_ONLY, HomeLockedAccess, OwnerAccess,
-    PeerAccess, PermissionChoice, SeatClass, TokenAccess,
+    AccessRow, AgentAccess, AgentKind, BrowserAccess, ClassifiedRequest, HUMAN_ONLY,
+    HomeLockedAccess, OwnerAccess, PeerAccess, PermissionChoice, SeatClass, TokenAccess,
 };
 use std::path::{Path, PathBuf};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SampleReq {
+    Status,
+    SocketOp,
+    RelayOp,
+}
+
+impl ClassifiedRequest for SampleReq {
+    fn access(&self) -> AccessRow {
+        match self {
+            Self::Status => HUMAN_ONLY,
+            Self::SocketOp => AccessRow {
+                owner: OwnerAccess::SocketOnly,
+                ..HUMAN_ONLY
+            },
+            Self::RelayOp => AccessRow {
+                owner: OwnerAccess::RelayOnly,
+                ..HUMAN_ONLY
+            },
+        }
+    }
+}
+
 #[test]
 fn authorize_enforces_human_only_default_deny_and_mints_witness() {
-    let authed: Authorized<&str> = authorize("status", HUMAN_ONLY, CallerClass::OwnerWindow)
+    let authed: Authorized<SampleReq> = authorize(SampleReq::Status, CallerClass::OwnerWindow)
         .expect("owner window allowed on HUMAN_ONLY");
-    assert_eq!(*authed.request(), "status");
+    assert_eq!(*authed.request(), SampleReq::Status);
     assert_eq!(authed.access(), HUMAN_ONLY);
     assert_eq!(authed.caller(), CallerClass::OwnerWindow);
-    assert_eq!(authed.into_request(), "status");
+    assert_eq!(authed.into_request(), SampleReq::Status);
 
-    assert!(authorize("status", HUMAN_ONLY, CallerClass::OwnerSocket).is_ok());
-    assert!(authorize("status", HUMAN_ONLY, CallerClass::OwnerApp).is_ok());
+    let _ = authorize(SampleReq::Status, CallerClass::OwnerSocket)
+        .expect("owner socket allowed on HUMAN_ONLY");
+    let _ = authorize(SampleReq::Status, CallerClass::OwnerApp)
+        .expect("owner app allowed on HUMAN_ONLY");
+    let _ = authorize(SampleReq::Status, CallerClass::VerifiedRelay)
+        .expect("verified relay allowed on HUMAN_ONLY");
+    let _ = authorize(SampleReq::SocketOp, CallerClass::VerifiedRelay)
+        .expect("verified relay allowed on SocketOnly");
+    let _ = authorize(SampleReq::RelayOp, CallerClass::VerifiedRelay)
+        .expect("verified relay allowed on RelayOnly");
+    assert_eq!(
+        authorize(SampleReq::RelayOp, CallerClass::OwnerSocket),
+        Err(AuthRefusal::RelayOnly)
+    );
 
     assert_eq!(
         check_access(HUMAN_ONLY, CallerClass::SessionAgent { home_locked: false }),
@@ -63,6 +98,61 @@ fn authorize_enforces_human_only_default_deny_and_mints_witness() {
     assert_eq!(
         check_access(HUMAN_ONLY, CallerClass::PeerMachine { read_only: false }),
         Err(AuthRefusal::LocalOnly)
+    );
+}
+
+#[test]
+fn verified_relay_owner_access_matrix() {
+    let cases = [
+        (OwnerAccess::Any, Ok(())),
+        (OwnerAccess::SocketOnly, Ok(())),
+        (OwnerAccess::RelayOnly, Ok(())),
+        (OwnerAccess::WindowOnly, Err(AuthRefusal::WindowOnly)),
+        (OwnerAccess::AppOnly, Err(AuthRefusal::AppOnly)),
+        (OwnerAccess::SessionOnly, Err(AuthRefusal::SessionOnly)),
+    ];
+    for (owner, expected) in cases {
+        let row = AccessRow {
+            owner,
+            ..HUMAN_ONLY
+        };
+        assert_eq!(
+            check_access(row, CallerClass::VerifiedRelay),
+            expected,
+            "VerifiedRelay on OwnerAccess::{owner:?}"
+        );
+    }
+
+    let socket_only = AccessRow {
+        owner: OwnerAccess::SocketOnly,
+        ..HUMAN_ONLY
+    };
+    assert_eq!(check_access(socket_only, CallerClass::OwnerSocket), Ok(()));
+    assert_eq!(check_access(socket_only, CallerClass::OwnerApp), Ok(()));
+    assert_eq!(
+        check_access(socket_only, CallerClass::VerifiedRelay),
+        Ok(())
+    );
+    assert_eq!(
+        check_access(socket_only, CallerClass::OwnerWindow),
+        Err(AuthRefusal::SocketOnly)
+    );
+
+    let relay_only = AccessRow {
+        owner: OwnerAccess::RelayOnly,
+        ..HUMAN_ONLY
+    };
+    assert_eq!(
+        check_access(relay_only, CallerClass::OwnerWindow),
+        Err(AuthRefusal::RelayOnly)
+    );
+    assert_eq!(
+        check_access(relay_only, CallerClass::OwnerSocket),
+        Err(AuthRefusal::RelayOnly)
+    );
+    assert_eq!(
+        check_access(relay_only, CallerClass::OwnerApp),
+        Err(AuthRefusal::RelayOnly)
     );
 }
 
@@ -364,7 +454,26 @@ fn home_lock_pure_decisions_fail_closed_over_facts() {
     assert_eq!(decide_facts(&base), Decision::Mode);
     let permit = decide_verdict(&base).expect("Read defers to Mode");
     assert_eq!(permit.tool(), "Read");
+    assert_eq!(permit.command(), None);
     assert_eq!(permit.decision(), Decision::Mode);
+    assert_eq!(permit.consume(), ("Read".to_string(), None, Decision::Mode));
+
+    // Bash command bound into HomeLockPermit and returned by consume().
+    let stage_facts = HomeLockFacts {
+        tool: "Bash",
+        command: Some("nunchiro outbox stage --tool t"),
+        ..base
+    };
+    let stage_permit = decide_verdict(&stage_facts).expect("outbox stage allowed");
+    assert_eq!(stage_permit.tool(), "Bash");
+    assert_eq!(
+        stage_permit.command(),
+        Some("nunchiro outbox stage --tool t")
+    );
+    let (tool, cmd, dec) = stage_permit.consume();
+    assert_eq!(tool, "Bash");
+    assert_eq!(cmd.as_deref(), Some("nunchiro outbox stage --tool t"));
+    assert!(matches!(dec, Decision::Allow(_)));
 
     // Gated send tool requires Spend.
     let send_tool = format!("mcp__{MAIL}__send_message");
@@ -443,9 +552,14 @@ fn outward_decisions_mint_target_bound_consuming_permits() {
         Some(Kind::Publish)
     );
 
-    let target = OutwardTarget {
+    let outbox_target = OutwardTarget {
         sink: OutwardSink::OutboxEmit,
         target_id: "card-42".into(),
+        payload_fingerprint: "sha256:abcd".into(),
+    };
+    let local_target = OutwardTarget {
+        sink: OutwardSink::SubprocessSpawn,
+        target_id: "proc-7".into(),
         payload_fingerprint: "sha256:abcd".into(),
     };
 
@@ -456,47 +570,47 @@ fn outward_decisions_mint_target_bound_consuming_permits() {
         in_home: false,
         target: OutwardTarget {
             target_id: "   ".into(),
-            ..target.clone()
+            ..local_target.clone()
         },
         owner_approved_fingerprint: None,
-        requires_approval_when_outward: true,
     };
     assert_eq!(
         decide_outward(&empty_target),
         Err(OutwardRefusal::EmptyTarget)
     );
 
-    // Non-outward command mints a permit without owner approval.
+    // Non-outward local sink command mints a permit without owner approval, recording NotRequired.
     let safe_facts = OutwardFacts {
         tool: "Bash",
         command: Some("git status"),
         in_home: false,
-        target: target.clone(),
+        target: local_target.clone(),
         owner_approved_fingerprint: None,
-        requires_approval_when_outward: true,
     };
-    let permit = decide_outward(&safe_facts).expect("safe command permitted");
+    let permit = decide_outward(&safe_facts).expect("safe local command permitted");
+    assert_eq!(permit.tool(), "Bash");
+    assert_eq!(permit.command(), Some("git status"));
     assert_eq!(permit.classification(), None);
-    assert_eq!(permit.consume(), target);
+    assert_eq!(permit.approval(), OutwardApproval::NotRequired);
+    assert_eq!(permit.consume(), local_target);
 
     // Outward call without owner approval is refused.
     let unapproved = OutwardFacts {
         tool: "Bash",
         command: Some("cargo publish"),
         in_home: false,
-        target: target.clone(),
+        target: outbox_target.clone(),
         owner_approved_fingerprint: None,
-        requires_approval_when_outward: true,
     };
     assert_eq!(
         decide_outward(&unapproved),
         Err(OutwardRefusal::ApprovalRequired {
-            kind: Kind::Publish,
+            kind: Some(Kind::Publish),
             reason: Kind::Publish.reason(),
         })
     );
 
-    // Mismatched fingerprint is refused.
+    // Mismatched or whitespace-only fingerprint is refused.
     let mismatched = OutwardFacts {
         owner_approved_fingerprint: Some("sha256:other"),
         ..unapproved.clone()
@@ -504,28 +618,97 @@ fn outward_decisions_mint_target_bound_consuming_permits() {
     assert_eq!(
         decide_outward(&mismatched),
         Err(OutwardRefusal::TargetMismatch {
-            kind: Kind::Publish
+            kind: Some(Kind::Publish),
+        })
+    );
+    let blank_approval = OutwardFacts {
+        owner_approved_fingerprint: Some("   "),
+        ..unapproved.clone()
+    };
+    assert_eq!(
+        decide_outward(&blank_approval),
+        Err(OutwardRefusal::TargetMismatch {
+            kind: Some(Kind::Publish),
         })
     );
 
-    // Exact matching fingerprint mints a target-bound consuming permit.
+    // Exact matching fingerprint mints a target-and-command-bound consuming permit.
     let approved = OutwardFacts {
         owner_approved_fingerprint: Some("sha256:abcd"),
         ..unapproved
     };
     let permit = decide_outward(&approved).expect("exact fingerprint permitted");
+    assert_eq!(permit.tool(), "Bash");
+    assert_eq!(permit.command(), Some("cargo publish"));
     assert_eq!(permit.classification(), Some(Kind::Publish));
+    assert_eq!(permit.approval(), OutwardApproval::OwnerApproved);
     assert_eq!(permit.target().target_id, "card-42");
     let consumed = permit.consume();
     assert_eq!(consumed.payload_fingerprint, "sha256:abcd");
 }
 
-#[allow(clippy::disallowed_methods, clippy::disallowed_types)]
+#[test]
+fn outward_rejects_blank_fingerprint_and_unapproved_outbox_emit() {
+    let whitespace_fp = OutwardFacts {
+        tool: "Bash",
+        command: Some("cargo publish"),
+        in_home: false,
+        target: OutwardTarget {
+            sink: OutwardSink::OutboxEmit,
+            target_id: "card-99".into(),
+            payload_fingerprint: "   ".into(),
+        },
+        owner_approved_fingerprint: Some("   "),
+    };
+    assert_eq!(
+        decide_outward(&whitespace_fp),
+        Err(OutwardRefusal::EmptyPayloadFingerprint),
+        "whitespace-only payload_fingerprint must be rejected"
+    );
+
+    let unapproved_outbox = OutwardFacts {
+        tool: "Bash",
+        command: Some("git status"),
+        in_home: false,
+        target: OutwardTarget {
+            sink: OutwardSink::OutboxEmit,
+            target_id: "card-100".into(),
+            payload_fingerprint: "sha256:1234".into(),
+        },
+        owner_approved_fingerprint: None,
+    };
+    assert!(
+        matches!(
+            decide_outward(&unapproved_outbox),
+            Err(OutwardRefusal::ApprovalRequired { kind: None, .. })
+        ),
+        "OutboxEmit must unconditionally require owner approval even if tool is unclassified"
+    );
+
+    let approved_outbox = OutwardFacts {
+        owner_approved_fingerprint: Some("sha256:1234"),
+        ..unapproved_outbox
+    };
+    let permit = decide_outward(&approved_outbox).expect("approved outbox emit permitted");
+    assert_eq!(permit.approval(), OutwardApproval::OwnerApproved);
+    assert_eq!(permit.classification(), None);
+    assert_eq!(permit.consume().target_id, "card-100");
+}
+
+#[allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    clippy::disallowed_macros
+)]
 fn crate_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-#[allow(clippy::disallowed_methods, clippy::disallowed_types)]
+#[allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    clippy::disallowed_macros
+)]
 fn workspace_root() -> PathBuf {
     crate_root()
         .parent()
@@ -534,115 +717,475 @@ fn workspace_root() -> PathBuf {
         .to_path_buf()
 }
 
-#[test]
-#[allow(clippy::disallowed_methods, clippy::disallowed_types)]
-fn dependency_closure_allows_only_vocab() {
-    let manifest = std::fs::read_to_string(crate_root().join("Cargo.toml"))
-        .expect("read nunchiro-safety Cargo.toml");
+fn strip_comments_and_strings(src: &str) -> String {
+    let b = src.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let mut i = 0;
+    while i < b.len() {
+        let rest = &b[i..];
+        if rest.starts_with(b"//") {
+            while i < b.len() && b[i] != b'\n' {
+                out.push(b' ');
+                i += 1;
+            }
+        } else if rest.starts_with(b"/*") {
+            let mut depth = 0usize;
+            while i < b.len() {
+                if b[i..].starts_with(b"/*") {
+                    depth += 1;
+                    out.extend_from_slice(b"  ");
+                    i += 2;
+                } else if b[i..].starts_with(b"*/") {
+                    depth -= 1;
+                    out.extend_from_slice(b"  ");
+                    i += 2;
+                    if depth == 0 {
+                        break;
+                    }
+                } else {
+                    out.push(if b[i] == b'\n' { b'\n' } else { b' ' });
+                    i += 1;
+                }
+            }
+        } else if (b[i] == b'r' || ((b[i] == b'b' || b[i] == b'c') && b.get(i + 1) == Some(&b'r')))
+            && (i == 0 || !ident(b[i - 1]))
+            && let Some(r_pos) = Some(if b[i] == b'r' { i } else { i + 1 })
+            && let Some(hashes) = b[r_pos + 1..].iter().position(|&c| c != b'#')
+            && b.get(r_pos + 1 + hashes) == Some(&b'"')
+        {
+            let mut close = Vec::with_capacity(1 + hashes);
+            close.push(b'"');
+            close.resize(1 + hashes, b'#');
+            let start = r_pos + 2 + hashes;
+            let end = b[start..]
+                .windows(close.len())
+                .position(|w| w == close.as_slice())
+                .map_or(b.len(), |p| start + p + close.len());
+            for &c in &b[i..end] {
+                out.push(if c == b'\n' { b'\n' } else { b' ' });
+            }
+            i = end;
+        } else if b[i] == b'"'
+            || ((b[i] == b'b' || b[i] == b'c')
+                && b.get(i + 1) == Some(&b'"')
+                && (i == 0 || !ident(b[i - 1])))
+        {
+            let start = if b[i] == b'"' { i + 1 } else { i + 2 };
+            out.resize(out.len() + (start - i), b' ');
+            i = start;
+            while i < b.len() && b[i] != b'"' {
+                let step = if b[i] == b'\\' { 2 } else { 1 };
+                for &c in &b[i..(i + step).min(b.len())] {
+                    out.push(if c == b'\n' { b'\n' } else { b' ' });
+                }
+                i = (i + step).min(b.len());
+            }
+            if i < b.len() {
+                out.push(b' ');
+                i += 1;
+            }
+        } else if b[i] == b'\''
+            && let Some(ch) = src[i + 1..].chars().next()
+            && (ch == '\\' || src[i + 1 + ch.len_utf8()..].starts_with('\''))
+        {
+            let from = i + 1 + ch.len_utf8() + usize::from(ch == '\\');
+            let end = b[from..]
+                .iter()
+                .position(|&q| q == b'\'')
+                .map_or(b.len(), |p| from + p + 1);
+            out.resize(out.len() + (end - i), b' ');
+            i = end;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).expect("utf-8 preserved")
+}
 
-    // Extract [dependencies] section keys and verify ONLY `nunchiro-vocab` is declared.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Tok {
+    Ident(String),
+    ColonColon,
+    Punct(char),
+}
+
+fn tokenize_rust(code: &str) -> Vec<Tok> {
+    let b = code.as_bytes();
+    let mut toks = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i].is_ascii_whitespace() {
+            i += 1;
+        } else if b[i].is_ascii_alphabetic() || b[i] == b'_' {
+            let start = i;
+            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+                i += 1;
+            }
+            toks.push(Tok::Ident(code[start..i].to_string()));
+        } else if b[i..].starts_with(b"::") {
+            toks.push(Tok::ColonColon);
+            i += 2;
+        } else {
+            toks.push(Tok::Punct(b[i] as char));
+            i += 1;
+        }
+    }
+    toks
+}
+
+fn parse_manifest_sections(manifest: &str) -> (Vec<(String, String)>, Vec<String>, Vec<String>) {
     let mut section = String::new();
     let mut deps = Vec::new();
     let mut dev_deps = Vec::new();
+    let mut build_deps = Vec::new();
     for line in manifest.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
+        let trimmed = line.split('#').next().unwrap_or("").trim();
+        if trimmed.is_empty() {
             continue;
         }
         if trimmed.starts_with('[') && trimmed.ends_with(']') {
             section = trimmed.to_string();
+            if let Some(sub) = section
+                .strip_prefix("[dependencies.")
+                .and_then(|s| s.strip_suffix(']'))
+            {
+                deps.push((sub.to_string(), String::new()));
+            } else if let Some(sub) = section
+                .strip_prefix("[dev-dependencies.")
+                .and_then(|s| s.strip_suffix(']'))
+            {
+                dev_deps.push(sub.to_string());
+            } else if let Some(sub) = section
+                .strip_prefix("[build-dependencies.")
+                .and_then(|s| s.strip_suffix(']'))
+            {
+                build_deps.push(sub.to_string());
+            }
             continue;
         }
-        if let Some((key, _)) = trimmed.split_once('=') {
-            let k = key.trim().to_string();
+        if let Some((key, val)) = trimmed.split_once('=') {
+            let base_key = key.trim().split('.').next().unwrap_or("").to_string();
+            let v = val.trim().to_string();
             if section == "[dependencies]" {
-                deps.push(k);
+                deps.push((base_key, v));
             } else if section == "[dev-dependencies]" {
-                dev_deps.push(k);
+                dev_deps.push(base_key);
+            } else if section == "[build-dependencies]" {
+                build_deps.push(base_key);
             }
         }
     }
+    (deps, dev_deps, build_deps)
+}
+
+#[test]
+#[allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    clippy::disallowed_macros
+)]
+fn dependency_closure_allows_only_vocab() {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    // Neither nunchiro-safety nor nunchiro-vocab may carry a build.rs script.
+    assert!(
+        !crate_root().join("build.rs").exists(),
+        "nunchiro-safety must not have a build.rs"
+    );
+    assert!(
+        !workspace_root()
+            .join("crates/nunchiro-vocab/build.rs")
+            .exists(),
+        "nunchiro-vocab must not have a build.rs"
+    );
+
+    let manifest = std::fs::read_to_string(crate_root().join("Cargo.toml"))
+        .expect("read nunchiro-safety Cargo.toml");
+    let (deps, dev_deps, build_deps) = parse_manifest_sections(&manifest);
+    let dep_names: Vec<&str> = deps.iter().map(|(k, _)| k.as_str()).collect();
     assert_eq!(
-        deps,
+        dep_names,
         vec!["nunchiro-vocab"],
         "nunchiro-safety must depend ONLY on nunchiro-vocab"
+    );
+    assert!(
+        !deps[0].1.contains("schema"),
+        "nunchiro-safety must not enable optional schema feature on nunchiro-vocab: {}",
+        deps[0].1
     );
     assert!(
         dev_deps.is_empty(),
         "nunchiro-safety should not declare dev-dependencies: {dev_deps:?}"
     );
-    let manifest_non_comments: String = manifest
-        .lines()
-        .map(|l| l.split('#').next().unwrap_or(""))
-        .collect::<Vec<_>>()
-        .join("\n");
+    assert!(
+        build_deps.is_empty(),
+        "nunchiro-safety must not declare build-dependencies: {build_deps:?}"
+    );
+
+    // Verify nunchiro-vocab itself only requires serde (schemars strictly optional) and has no build-deps.
+    let vocab_manifest =
+        std::fs::read_to_string(workspace_root().join("crates/nunchiro-vocab/Cargo.toml"))
+            .expect("read nunchiro-vocab Cargo.toml");
+    let (vocab_deps, _vocab_dev, vocab_build) = parse_manifest_sections(&vocab_manifest);
+    assert!(
+        vocab_build.is_empty(),
+        "nunchiro-vocab must not declare build-dependencies: {vocab_build:?}"
+    );
+    let mut vocab_required = Vec::new();
+    let mut vocab_optional = Vec::new();
+    for (k, v) in &vocab_deps {
+        if v.contains("optional = true") {
+            vocab_optional.push(k.as_str());
+        } else {
+            vocab_required.push(k.as_str());
+        }
+    }
+    assert_eq!(
+        vocab_required,
+        vec!["serde"],
+        "nunchiro-vocab required dependencies must be solely serde"
+    );
+    assert!(
+        vocab_optional.iter().all(|k| *k == "schemars"),
+        "unexpected optional dependency in nunchiro-vocab: {vocab_optional:?}"
+    );
+
+    // Parse full Cargo.lock dependency graph and walk the FULL transitive closure of nunchiro-safety.
+    let lock = std::fs::read_to_string(workspace_root().join("Cargo.lock"))
+        .expect("read workspace Cargo.lock");
+    let mut graph: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for block in lock.split("[[package]]").skip(1) {
+        let Some(name_line) = block.lines().find(|l| l.trim().starts_with("name = ")) else {
+            continue;
+        };
+        let pkg_name = name_line
+            .trim()
+            .trim_start_matches("name = ")
+            .trim_matches('"')
+            .to_string();
+        let entry = graph.entry(pkg_name).or_default();
+        if let Some(dep_list) = block
+            .split("dependencies = [")
+            .nth(1)
+            .and_then(|rest| rest.split(']').next())
+        {
+            for line in dep_list.lines() {
+                let raw = line.trim().trim_end_matches(',').trim_matches('"');
+                if !raw.is_empty()
+                    && let Some(dep_name) = raw.split_whitespace().next()
+                {
+                    entry.insert(dep_name.to_string());
+                }
+            }
+        }
+    }
+
+    let direct_lock_deps: Vec<&str> = graph
+        .get("nunchiro-safety")
+        .expect("nunchiro-safety present in Cargo.lock")
+        .iter()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        direct_lock_deps,
+        vec!["nunchiro-vocab"],
+        "Cargo.lock direct dependencies for nunchiro-safety must be solely nunchiro-vocab"
+    );
+
+    // Active runtime transitive closure (excluding nunchiro-vocab's verified-optional `schemars` edge):
+    // must contain ONLY nunchiro-safety, nunchiro-vocab, serde, serde_core, serde_derive, and proc-macro helpers.
+    let mut active_closure: BTreeSet<String> = BTreeSet::new();
+    let mut stack = vec!["nunchiro-safety".to_string()];
+    while let Some(cur) = stack.pop() {
+        if !active_closure.insert(cur.clone()) {
+            continue;
+        }
+        if let Some(children) = graph.get(&cur) {
+            for dep in children {
+                if cur == "nunchiro-vocab" && dep == "schemars" {
+                    continue;
+                }
+                stack.push(dep.clone());
+            }
+        }
+    }
+    let allowed_active: BTreeSet<&str> = [
+        "nunchiro-safety",
+        "nunchiro-vocab",
+        "serde",
+        "serde_core",
+        "serde_derive",
+        "proc-macro2",
+        "quote",
+        "syn",
+        "unicode-ident",
+    ]
+    .into_iter()
+    .collect();
+    let unexpected: Vec<&str> = active_closure
+        .iter()
+        .map(String::as_str)
+        .filter(|name| !allowed_active.contains(name))
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "unexpected transitive dependencies in nunchiro-safety closure: {unexpected:?} (full active: {active_closure:?})"
+    );
+
+    // Even the full Cargo.lock closure (including optional `schemars`) must contain ZERO I/O, OS,
+    // network, process, or runtime crates.
+    let mut full_closure: BTreeSet<String> = BTreeSet::new();
+    let mut full_stack = vec!["nunchiro-safety".to_string()];
+    while let Some(cur) = full_stack.pop() {
+        if !full_closure.insert(cur.clone()) {
+            continue;
+        }
+        if let Some(children) = graph.get(&cur) {
+            for dep in children {
+                full_stack.push(dep.clone());
+            }
+        }
+    }
     for forbidden in [
         "nunchiro-wire",
         "nunchiro-core",
-        "serde_json",
         "tokio",
         "tungstenite",
         "portable-pty",
         "libc",
+        "mio",
+        "socket2",
+        "reqwest",
+        "hyper",
+        "rustix",
+        "nix",
+        "cc",
         "sha2",
         "toml",
         "ignore",
+        "walkdir",
+        "tempfile",
+        "dirs",
     ] {
         assert!(
-            !manifest_non_comments.contains(forbidden),
-            "forbidden crate `{forbidden}` found in nunchiro-safety/Cargo.toml"
+            !full_closure.contains(forbidden),
+            "forbidden crate `{forbidden}` found in nunchiro-safety Cargo.lock closure: {full_closure:?}"
         );
     }
-
-    // Also verify the resolved Cargo.lock entry for `nunchiro-safety` lists ONLY `nunchiro-vocab`.
-    let lock = std::fs::read_to_string(workspace_root().join("Cargo.lock"))
-        .expect("read workspace Cargo.lock");
-    let block = lock
-        .split("[[package]]")
-        .find(|pkg| pkg.contains("name = \"nunchiro-safety\""))
-        .expect("nunchiro-safety present in Cargo.lock");
-    let dep_list = block
-        .split("dependencies = [")
-        .nth(1)
-        .and_then(|rest| rest.split(']').next())
-        .expect("dependencies array in Cargo.lock for nunchiro-safety");
-    let lock_deps: Vec<&str> = dep_list
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .map(|l| l.trim_end_matches(',').trim_matches('"'))
-        .collect();
-    assert_eq!(
-        lock_deps,
-        vec!["nunchiro-vocab"],
-        "Cargo.lock dependency closure for nunchiro-safety must be solely nunchiro-vocab"
-    );
 }
 
 #[test]
-#[allow(clippy::disallowed_methods, clippy::disallowed_types)]
+#[allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    clippy::disallowed_macros
+)]
 fn purity_proof_bans_unsafe_and_io() {
     let root = crate_root();
     let lib_rs = std::fs::read_to_string(root.join("src/lib.rs")).expect("read src/lib.rs");
-    assert!(
-        lib_rs.contains("#![forbid(unsafe_code)]"),
-        "nunchiro-safety/src/lib.rs must contain #![forbid(unsafe_code)]"
-    );
+    let lib_code = strip_comments_and_strings(&lib_rs);
+    let lib_toks = tokenize_rust(&lib_code);
+
+    // Locate `#![forbid(...)]` in stripped lib.rs tokens and collect all forbidden lints.
+    let mut forbid_lints: Vec<String> = Vec::new();
+    let mut forbid_token_ranges: Vec<(usize, usize)> = Vec::new();
+    let mut idx = 0;
+    while idx + 4 < lib_toks.len() {
+        if lib_toks[idx] == Tok::Punct('#')
+            && lib_toks[idx + 1] == Tok::Punct('!')
+            && lib_toks[idx + 2] == Tok::Punct('[')
+            && lib_toks[idx + 3] == Tok::Ident("forbid".into())
+            && lib_toks[idx + 4] == Tok::Punct('(')
+        {
+            let start = idx;
+            let mut j = idx + 5;
+            let mut cur = String::new();
+            while j < lib_toks.len() && lib_toks[j] != Tok::Punct(')') {
+                match &lib_toks[j] {
+                    Tok::Ident(id) => cur.push_str(id),
+                    Tok::ColonColon => cur.push_str("::"),
+                    Tok::Punct(',') if !cur.is_empty() => {
+                        forbid_lints.push(std::mem::take(&mut cur));
+                    }
+                    _ => {}
+                }
+                j += 1;
+            }
+            if !cur.is_empty() {
+                forbid_lints.push(cur);
+            }
+            if j + 1 < lib_toks.len() && lib_toks[j + 1] == Tok::Punct(']') {
+                forbid_token_ranges.push((start, j + 1));
+            }
+            idx = j + 1;
+        } else {
+            idx += 1;
+        }
+    }
+    for required_forbid in [
+        "unsafe_code",
+        "clippy::disallowed_methods",
+        "clippy::disallowed_types",
+        "clippy::disallowed_macros",
+        "clippy::print_stdout",
+        "clippy::print_stderr",
+        "clippy::dbg_macro",
+    ] {
+        assert!(
+            forbid_lints.iter().any(|l| l == required_forbid),
+            "nunchiro-safety/src/lib.rs must contain `{required_forbid}` inside #![forbid(...)]; found: {forbid_lints:?}"
+        );
+    }
 
     let clippy_toml = std::fs::read_to_string(root.join("clippy.toml")).expect("read clippy.toml");
     for required_ban in [
         "std::fs::File",
         "std::fs::read",
         "std::fs::write",
+        "std::fs::read_link",
+        "std::fs::hard_link",
+        "std::fs::set_permissions",
+        "std::os::unix::fs::symlink",
+        "std::os::unix::net::UnixDatagram",
         "std::process::Command",
+        "std::process::exit",
+        "std::process::abort",
+        "std::process::id",
         "std::net::TcpStream",
         "std::net::UdpSocket",
+        "std::net::ToSocketAddrs::to_socket_addrs",
         "std::env::var",
         "std::env::var_os",
         "std::env::vars",
         "std::env::current_dir",
+        "std::env::args",
+        "std::env::args_os",
+        "std::env::temp_dir",
+        "std::env::home_dir",
+        "std::env::set_current_dir",
+        "std::io::stdin",
+        "std::io::stdout",
+        "std::io::stderr",
         "std::time::SystemTime::now",
+        "std::time::SystemTime::elapsed",
         "std::time::Instant::now",
+        "std::time::Instant::elapsed",
+        "std::path::Path::exists",
+        "std::path::Path::try_exists",
+        "std::path::Path::is_symlink",
+        "std::path::Path::read_link",
+        "std::include_str",
+        "std::include_bytes",
+        "std::include",
+        "std::env",
+        "std::option_env",
+        "std::println",
+        "std::eprintln",
+        "std::print",
+        "std::eprint",
+        "std::dbg",
     ] {
         assert!(
             clippy_toml.contains(required_ban),
@@ -650,8 +1193,9 @@ fn purity_proof_bans_unsafe_and_io() {
         );
     }
 
-    // Walk every production file in crates/nunchiro-safety/src/ and forbid any I/O, clock,
-    // unsafe block, or clippy disallowed_* escape hatch.
+    // Strict allowlist of the ONLY std modules `crates/nunchiro-safety/src/` may reference.
+    const ALLOWED_STD_MODULES: &[&str] = &["fmt", "mem", "ops"];
+
     let mut stack = vec![root.join("src")];
     let mut checked = 0usize;
     while let Some(dir) = stack.pop() {
@@ -665,36 +1209,126 @@ fn purity_proof_bans_unsafe_and_io() {
                 continue;
             }
             checked += 1;
+            let is_lib_rs = path == root.join("src/lib.rs");
             let text = std::fs::read_to_string(&path).expect("read rs source");
-            let code_lines: Vec<&str> = text
-                .lines()
-                .filter(|line| !line.trim_start().starts_with("//"))
-                .collect();
-            let code = code_lines.join("\n");
-            for forbidden in [
-                "std::fs",
-                "std::process",
-                "std::net",
-                "std::os::unix::net",
-                "std::env::",
-                "SystemTime::now",
-                "Instant::now",
-                "disallowed_methods",
-                "disallowed_types",
-            ] {
-                assert!(
-                    !code.contains(forbidden),
-                    "forbidden impure reference `{forbidden}` in {}",
-                    path.display()
-                );
-            }
-            for line in &code_lines {
-                if line.contains("unsafe") {
+            let code = strip_comments_and_strings(&text);
+            let toks = tokenize_rust(&code);
+
+            // 1. Forbid ANY `#[allow(` or `#![allow(` attribute anywhere in `src/`.
+            for w in 0..toks.len() {
+                if toks[w] == Tok::Punct('#') {
+                    let next = if toks.get(w + 1) == Some(&Tok::Punct('!')) {
+                        w + 2
+                    } else {
+                        w + 1
+                    };
                     assert!(
-                        line.contains("#![forbid(unsafe_code)]"),
-                        "unexpected `unsafe` token in {}: {line}",
+                        !(toks.get(next) == Some(&Tok::Punct('['))
+                            && toks.get(next + 1) == Some(&Tok::Ident("allow".into()))
+                            && toks.get(next + 2) == Some(&Tok::Punct('('))),
+                        "forbidden #[allow(...)] / #![allow(...)] attribute in {}",
                         path.display()
                     );
+                }
+            }
+
+            // 2. Strict `std::` module allowlist (handles `std::x`, `::std::x`, and `use std::{a, b::c}`).
+            for t in 0..toks.len() {
+                if toks[t] == Tok::Ident("std".into()) && toks.get(t + 1) == Some(&Tok::ColonColon)
+                {
+                    match toks.get(t + 2) {
+                        Some(Tok::Ident(mod_name)) => {
+                            assert!(
+                                ALLOWED_STD_MODULES.contains(&mod_name.as_str()),
+                                "disallowed `std::{mod_name}` in {} (allowed: {ALLOWED_STD_MODULES:?})",
+                                path.display()
+                            );
+                        }
+                        Some(Tok::Punct('{')) => {
+                            let mut k = t + 3;
+                            let mut depth = 1usize;
+                            let mut expect_head = true;
+                            while k < toks.len() && depth > 0 {
+                                match &toks[k] {
+                                    Tok::Punct('{') => depth += 1,
+                                    Tok::Punct('}') => depth -= 1,
+                                    Tok::Punct(',') if depth == 1 => expect_head = true,
+                                    Tok::Ident(mod_name) if depth == 1 && expect_head => {
+                                        assert!(
+                                            ALLOWED_STD_MODULES.contains(&mod_name.as_str()),
+                                            "disallowed `std::{{{mod_name}}}` in {} (allowed: {ALLOWED_STD_MODULES:?})",
+                                            path.display()
+                                        );
+                                        expect_head = false;
+                                    }
+                                    other if depth == 1 && expect_head => {
+                                        panic!(
+                                            "disallowed std group import token {other:?} in {}",
+                                            path.display()
+                                        );
+                                    }
+                                    _ => {}
+                                }
+                                k += 1;
+                            }
+                        }
+                        other => panic!(
+                            "unexpected token after `std::`: {other:?} in {}",
+                            path.display()
+                        ),
+                    }
+                }
+            }
+
+            // 3. Token-scan for forbidden methods, macros, unsafe, and lint escape hatches.
+            let in_lib_forbid = |pos: usize| {
+                is_lib_rs
+                    && forbid_token_ranges
+                        .iter()
+                        .any(|&(a, b)| pos >= a && pos <= b)
+            };
+            for (pos, tok) in toks.iter().enumerate() {
+                if let Tok::Ident(id) = tok {
+                    for banned in [
+                        "read_link",
+                        "is_symlink",
+                        "try_exists",
+                        "include_str",
+                        "include_bytes",
+                        "include",
+                        "option_env",
+                        "unsafe",
+                    ] {
+                        assert!(
+                            id != banned,
+                            "forbidden impure token `{banned}` in {}",
+                            path.display()
+                        );
+                    }
+                    if !in_lib_forbid(pos) {
+                        for banned_lint in [
+                            "unsafe_code",
+                            "disallowed_methods",
+                            "disallowed_types",
+                            "disallowed_macros",
+                        ] {
+                            assert!(
+                                id != banned_lint,
+                                "unexpected lint token `{banned_lint}` outside #![forbid(...)] in {}",
+                                path.display()
+                            );
+                        }
+                    }
+                    if toks.get(pos + 1) == Some(&Tok::Punct('!')) {
+                        for banned_macro in ["env", "println", "eprintln", "print", "eprint", "dbg"]
+                        {
+                            assert!(
+                                id != banned_macro,
+                                "forbidden impure macro `{banned_macro}!` in {}",
+                                path.display()
+                            );
+                        }
+                    }
                 }
             }
         }

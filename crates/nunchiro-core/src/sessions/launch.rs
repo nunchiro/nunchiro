@@ -186,7 +186,10 @@ impl Launch {
     }
     /// A start another Mac's owner sent with that machine's access (`machine_start`); `prepare` keeps it under it.
     pub(crate) fn on_machine(mut self, access: Option<crate::machines::MachineAccess>) -> Self {
-        self.machine = access;
+        self.machine = match (self.machine, access) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
         self
     }
     /// Ticket 322: a login or logout tab the core starts for an account; the window files it on Settings > Accounts.
@@ -531,7 +534,7 @@ impl Launch {
         }
         if self.home_lock {
             self.prepare_home_lock(limits)?;
-        } else if self.owner || self.machine.is_some() {
+        } else if self.permission.is_empty() && (self.owner || self.machine.is_some()) {
             self.apply_permission(limits)?;
         }
         self.settle_no_mcp(limits)?;
@@ -728,6 +731,9 @@ impl Launch {
             return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
         }
         let supports_skip = crate::acp::supports_skip_permissions_for_name(&self.home, acp_agent);
+        if choice == PermissionChoice::FullAccess && !supports_skip {
+            choice = PermissionChoice::Auto;
+        }
         self.permission = crate::agent_permission::acp_launch_args(choice, &[], supports_skip);
         self.ran_mode = crate::agent_permission::acp_mode_name(choice).map(String::from);
         Ok(())

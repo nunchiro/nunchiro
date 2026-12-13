@@ -105,7 +105,7 @@ fn mode_state_distinguishes_live_launch_only_legacy_and_ceilings() {
         "availableModes": [{"id": "request-review"}, {"id": "plan"}]
     });
     current.apply_ready(&modes, &json!([]), PermissionChoice::FullAccess, true);
-    let state = current.mode_state(PermissionChoice::FullAccess, true, true);
+    let state = current.mode_state(PermissionChoice::FullAccess, true, true, false);
     assert_eq!(state.skip, SkipPermissions::Available);
     let by = |c| state.available.iter().find(|o| o.canonical == c).cloned();
     assert!(by(CanonicalMode::Manual).unwrap().live);
@@ -118,7 +118,7 @@ fn mode_state_distinguishes_live_launch_only_legacy_and_ceilings() {
     assert!(by(CanonicalMode::FullAccess).unwrap().applies_after_restart);
 
     // Non-owner / capped / remote seat (`launch_only_allowed = false`): zero launch-only rows.
-    let no_launch = current.mode_state(PermissionChoice::FullAccess, true, false);
+    let no_launch = current.mode_state(PermissionChoice::FullAccess, true, false, false);
     assert!(
         no_launch
             .available
@@ -129,12 +129,12 @@ fn mode_state_distinguishes_live_launch_only_legacy_and_ceilings() {
 
     // Allow Full access OFF -> Locked and pending FullAccess restart cleared from view.
     current.mark_pending_restart(CanonicalMode::FullAccess);
-    let locked = current.mode_state(PermissionChoice::FullAccess, false, true);
+    let locked = current.mode_state(PermissionChoice::FullAccess, false, true, false);
     assert_eq!(locked.skip, SkipPermissions::Locked);
     assert_eq!(locked.pending_restart_mode, None);
 
     // Home seat ceiling (`AcceptEdits`) hides Auto and marks FullAccess Unavailable.
-    let home = current.mode_state(PermissionChoice::AcceptEdits, true, false);
+    let home = current.mode_state(PermissionChoice::AcceptEdits, true, false, false);
     assert_eq!(home.skip, SkipPermissions::Unavailable);
     assert!(
         home.available
@@ -146,7 +146,7 @@ fn mode_state_distinguishes_live_launch_only_legacy_and_ceilings() {
     // Legacy 1.4.1 (`supports_skip = false`) without `turbo` in availableModes: FullAccess unavailable.
     let mut legacy = ModeTracker::new(false);
     legacy.apply_ready(&modes, &json!([]), PermissionChoice::FullAccess, true);
-    let legacy_state = legacy.mode_state(PermissionChoice::FullAccess, true, true);
+    let legacy_state = legacy.mode_state(PermissionChoice::FullAccess, true, true, false);
     assert_eq!(legacy_state.skip, SkipPermissions::Unavailable);
     assert!(
         legacy_state
@@ -174,31 +174,49 @@ fn spoofed_updates_reply_ceiling_recheck_error_sanitization_and_timeout() {
     );
     assert_eq!(t.current(), Some("request-review"));
 
-    // Fable S5: Allow Full access turned off while FullAccess switch was in flight -> refused on reply.
+    // Fable S5: Allow Full access turned off while FullAccess switch was in flight -> refused on reply with revert.
     t.begin_switch(CanonicalMode::FullAccess, "turbo".into());
-    let (_, outcome) = t
+    let (_, outcome, revert) = t
         .finish_switch(Ok(None), PermissionChoice::Auto, false)
         .unwrap();
     assert_eq!(outcome.unwrap_err(), crate::caps::ALLOW_FULL_ACCESS_REFUSAL);
+    assert_eq!(revert, Some(CanonicalMode::Manual));
+    assert_eq!(t.current(), Some("request-review"));
+    assert!(t.dropped_over_ceiling());
+
+    // Fable B1: Peer replying wider mode (`auto`) than requested (`request-review`) is refused with revert.
+    t.begin_switch(CanonicalMode::Manual, "request-review".into());
+    let (_, b1_out, b1_revert) = t
+        .finish_switch(Ok(Some("auto".into())), PermissionChoice::FullAccess, true)
+        .unwrap();
+    assert!(
+        b1_out.unwrap_err().contains("caps_escalation_denied"),
+        "B1 widening reply must be refused"
+    );
+    assert_eq!(b1_revert, Some(CanonicalMode::Manual));
     assert_eq!(t.current(), Some("request-review"));
 
     // Fable N3: Huge multi-line control-char peer error is sanitized and bounded.
     t.begin_switch(CanonicalMode::Auto, "auto".into());
     let huge = format!("\x1b[31m{}\nsecond-line\x07", "X".repeat(100_000));
-    let (_, err_out) = t
+    let (_, err_out, err_revert) = t
         .finish_switch(Err(huge), PermissionChoice::FullAccess, true)
         .unwrap();
+    assert_eq!(err_revert, None);
     let msg = err_out.unwrap_err();
     assert!(msg.chars().count() <= MODE_ERROR_MAX);
     assert!(!msg.chars().any(char::is_control));
 
-    // Fable S3: Silent peer timeout clears in_flight and surfaces timeout error.
+    // Fable S3 + S-d: Silent peer widening timeout clears in_flight, surfaces timeout error, and requests revert.
     t.begin_switch(CanonicalMode::Auto, "auto".into());
     assert!(t.in_flight());
     t.backdate_in_flight(MODE_SWITCH_TIMEOUT + Duration::from_secs(1));
     assert!(!t.in_flight());
-    assert_eq!(t.expire_in_flight(), Some(CanonicalMode::Auto));
-    let state = t.mode_state(PermissionChoice::FullAccess, true, true);
+    assert_eq!(
+        t.expire_in_flight(PermissionChoice::FullAccess, true),
+        Some((CanonicalMode::Auto, Some(CanonicalMode::Manual)))
+    );
+    let state = t.mode_state(PermissionChoice::FullAccess, true, true, false);
     assert_eq!(
         state.walk.unwrap().error.as_deref(),
         Some("mode switch timed out")

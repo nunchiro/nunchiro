@@ -892,7 +892,7 @@ impl Sessions {
             account_tab: false,
             owner: false,
             owner_terminal: false,
-            machine: None,
+            machine: meta.machine_access,
             home_lock,
             home_mode: None,
             no_mcp: meta.no_mcp, // Codex keeps its flags in `permission`; Claude's are added back above

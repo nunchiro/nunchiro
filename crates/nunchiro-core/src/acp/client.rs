@@ -289,24 +289,30 @@ impl Client {
         sent
     }
     /// Live `session/set_mode` / mode `session/set_config_option`, guarded by `caps::check_acp_mode_option`.
+    /// When `track` is false (best-effort revert), `mode_setting` is left untouched.
     pub(super) fn send_mode_rpc(
         &mut self,
         method: &str,
         value: &str,
         params: Value,
         ceiling: crate::api::PermissionChoice,
+        track: bool,
     ) -> Result<(), String> {
         crate::caps::check_acp_mode_option(ceiling, value)?;
         let id = self.next;
         self.next += 1;
-        self.mode_setting.store(id, Ordering::SeqCst);
+        if track {
+            self.mode_setting.store(id, Ordering::SeqCst);
+        }
         let sent = self.send(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}));
-        if sent.is_err() {
+        if track && sent.is_err() {
             self.mode_setting.store(0, Ordering::SeqCst);
         }
         sent
     }
-    /// Clears the in-flight mode RPC id after a timeout so a late reply from a silent peer is ignored.
+    pub(super) fn clear_setting(&self) {
+        self.setting.store(0, Ordering::SeqCst);
+    }
     pub(super) fn clear_mode_setting(&self) {
         self.mode_setting.store(0, Ordering::SeqCst);
     }

@@ -187,6 +187,10 @@ impl Sessions {
             })
             .owner_start();
         launch.teammate = meta.teammate.clone();
+        launch.machine = match (launch.machine, meta.machine_access) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
         launch.home_lock |= meta.home_lock;
         launch.no_mcp |= meta.no_mcp;
         if meta.home_lock {
@@ -276,6 +280,19 @@ fn launch_granted_folders(launch: &Launch) -> Vec<PathBuf> {
         .daily_sandbox
         .as_ref()
         .map_or_else(Vec::new, |s| s.granted_folders.clone())
+}
+
+fn acp_machine_access(
+    entries: &BTreeMap<String, Entry>,
+    launch: &Launch,
+    prior: &[String],
+) -> Option<crate::machines::MachineAccess> {
+    launch
+        .capped()
+        .or(launch.machine)
+        .into_iter()
+        .chain(super::start::prior_machine_access(entries, prior))
+        .min()
 }
 
 fn acp_entry(meta: Session, token: String, launch: &Launch, acp: crate::acp::Acp) -> Entry {
@@ -449,12 +466,7 @@ impl Sessions {
             home_mode: None,
             start_receipt: None,
             remote_worker: false,
-            machine_access: launch
-                .capped()
-                .or(launch.machine)
-                .into_iter()
-                .chain(super::start::prior_machine_access(&self.entries, &prior))
-                .min(),
+            machine_access: acp_machine_access(&self.entries, launch, &prior),
             permission_mode: None,
             canonical_mode: None,
             starting: false,

@@ -53,6 +53,7 @@ impl Sessions {
             || (!prior_runs.is_empty()
                 && crate::ledger::Ledger::open(&self.home).seats_read_only(&prior_runs));
         let inherited_folders = prior.map(|e| e.meta.folders.clone()).unwrap_or_default();
+        let machine = prior_machine_access(&self.entries, &prior_runs);
         Launch {
             home: self.home.clone(),
             settings: self.settings.clone(),
@@ -91,7 +92,7 @@ impl Sessions {
             account_tab: false,
             owner: false,
             owner_terminal: false,
-            machine: None,
+            machine,
             home_lock,
             home_mode: None,
             no_mcp,
@@ -337,7 +338,10 @@ impl Sessions {
         let Some(entry) = self.entries.get_mut(id) else {
             return;
         };
-        let next = match (entry.meta.machine_access, launch.capped().or(launch.machine)) {
+        let next = match (
+            entry.meta.machine_access,
+            launch.capped().or(launch.machine),
+        ) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };

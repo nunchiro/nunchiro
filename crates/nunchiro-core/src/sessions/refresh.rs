@@ -1,18 +1,24 @@
 //! The per-tick refresh: which sessions still run, and an ended agent's marker and card.
 use super::*;
 impl Sessions {
-    /// Computes `(allow_full, per-session ceiling)` once per tick for live ACP entries using a single `Ledger::open`.
-    fn acp_pump_caps(&self) -> (bool, BTreeMap<String, PermissionChoice>) {
+    /// Computes `(allow_full, per-session ceiling, parsed ledger snapshot)` once per tick for live ACP entries.
+    fn acp_pump_caps(
+        &self,
+    ) -> (
+        bool,
+        BTreeMap<String, PermissionChoice>,
+        Option<crate::ledger::LedgerSnapshot>,
+    ) {
         let live_acp: Vec<&Entry> = self
             .entries
             .values()
             .filter(|e| e.meta.state == SessionState::Running && e.acp.is_some())
             .collect();
         if live_acp.is_empty() {
-            return (false, BTreeMap::new());
+            return (false, BTreeMap::new(), None);
         }
         let allow_full = super::settings::allow_full_access(&self.settings, &self.home);
-        let ledger = crate::ledger::Ledger::open(&self.home);
+        let ledger = crate::ledger::Ledger::open(&self.home).load_snapshot();
         let caps = live_acp
             .into_iter()
             .map(|e| {
@@ -24,7 +30,7 @@ impl Sessions {
                 )
             })
             .collect();
-        (allow_full, caps)
+        (allow_full, caps, Some(ledger))
     }
     /// Renews the decision queue's 3 s window-presence lease in-process while an open window WebSocket stays alive.
     pub(crate) fn refresh_queue_client(&mut self) {
@@ -54,7 +60,7 @@ impl Sessions {
         let mut saves = vec![];
         let mut finished_workers = vec![];
         let mut acp_settled = vec![]; // ticket 1130 round 3: resumed ACP sessions whose load ended, and how
-        let (acp_allow_full, acp_caps) = self.acp_pump_caps();
+        let (acp_allow_full, acp_caps, acp_ledger) = self.acp_pump_caps();
         for entry in self.entries.values_mut() {
             // V1A-89: a probe that outlived Start's wait; a failed or hung one reads as a failed `--version` does.
             let answer = entry
@@ -160,6 +166,7 @@ impl Sessions {
                     &mut acp_settled,
                     cap,
                     acp_allow_full,
+                    acp_ledger.as_ref(),
                 )?;
                 continue;
             }
@@ -532,13 +539,14 @@ fn pump_acp_entry(
     acp_settled: &mut Vec<(String, bool)>,
     cap: PermissionChoice,
     allow_full: bool,
+    ledger: Option<&crate::ledger::LedgerSnapshot>,
 ) -> Result<bool, String> {
     let Some(acp) = entry.acp.as_mut() else {
         return Ok(false);
     };
     let before = acp_meta_key(&entry.meta);
     let linked = entry.linked.as_deref();
-    let auto_allow = acp_answers_permissions(settings, home, &entry.meta, linked);
+    let auto_allow = acp_answers_permissions_with(settings, home, &entry.meta, linked, cap, ledger);
     let state = match acp.pump(&mut entry.meta, queue, auto_allow, cap, allow_full)? {
         Ok(true) => {
             if acp.handshaken() && acp_loading.contains_key(&entry.meta.id) {
@@ -596,24 +604,56 @@ pub(super) fn acp_auto_allow(
     settings.acp_auto_on(project, linked) && !crate::home_lock::in_home(home, project)
 }
 
-/// `acp_auto_allow` for a seat: never for a locked seat either, which runs at Accept edits or lower, nor for one marked
-/// as having read outside content (`seat_marked_outside`: the core marks what the seat's own tool calls read, and the
-/// pump asks again before each ask it would allow, so a read mid-session stops it at once).
+/// `acp_auto_allow` for a seat: never for a locked seat either, which runs at Accept edits or lower, nor for one
+/// whose effective ceiling is below `Auto`, nor for one marked as having read outside content (`seat_marked_outside`:
+/// the core marks what the seat's own tool calls read, and the pump asks again before each ask it would allow, so a
+/// read mid-session stops it at once).
 /// Also honors an owner-configured ACP startup mode of `Auto` (`ran_mode == Some("auto")`) on non-Home, untainted seats.
+/// Shared by both `pump_acp_entry` and `effective_acp_mode` so displayed mode and core auto-answer never disagree.
+pub(super) fn acp_answers_permissions_with(
+    settings: &Settings,
+    home: &Path,
+    meta: &Session,
+    linked: Option<&Path>,
+    cap: PermissionChoice,
+    ledger: Option<&crate::ledger::LedgerSnapshot>,
+) -> bool {
+    if meta.read_only || meta.home_lock {
+        return false;
+    }
+    let cap_rank = crate::caps::rank(crate::caps::resolve(cap, None)).unwrap_or(0);
+    if crate::acp::modes::mode_rank(crate::api::CanonicalMode::Auto) > cap_rank {
+        return false;
+    }
+    // `ran_mode` is the stored (capped) choice, never raised by entry arguments (`acp_capped_ran_mode`).
+    let by_mode =
+        meta.ran_mode.as_deref() == Some("auto") && !crate::home_lock::in_home(home, &meta.project);
+    if !(acp_auto_allow(settings, home, &meta.project, linked) || by_mode) {
+        return false;
+    }
+    if super::memory::seat_marked_outside(home, meta).is_some() {
+        return false;
+    }
+    let ro = match ledger {
+        Some(snap) => snap.seats_read_only(std::slice::from_ref(&meta.id)),
+        None => crate::ledger::Ledger::open(home).seats_read_only(std::slice::from_ref(&meta.id)),
+    };
+    !ro
+}
+
+#[cfg(test)]
 pub(super) fn acp_answers_permissions(
     settings: &Settings,
     home: &Path,
     meta: &Session,
     linked: Option<&Path>,
 ) -> bool {
-    if meta.read_only || meta.home_lock {
-        return false;
-    }
-    // `ran_mode` is the stored (capped) choice, never raised by entry arguments (`acp_capped_ran_mode`).
-    let by_mode =
-        meta.ran_mode.as_deref() == Some("auto") && !crate::home_lock::in_home(home, &meta.project);
-    // The cheap checks first: the seat ledger is read only when the answer would otherwise be yes.
-    (acp_auto_allow(settings, home, &meta.project, linked) || by_mode)
-        && super::memory::seat_marked_outside(home, meta).is_none()
-        && !crate::ledger::Ledger::open(home).seats_read_only(std::slice::from_ref(&meta.id))
+    acp_answers_permissions_with(
+        settings,
+        home,
+        meta,
+        linked,
+        PermissionChoice::FullAccess,
+        None,
+    )
 }

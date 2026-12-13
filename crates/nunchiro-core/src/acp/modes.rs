@@ -33,6 +33,7 @@ pub(crate) struct AdvertisedMode {
 struct InFlightMode {
     canonical: CanonicalMode,
     native_id: String,
+    prior: Option<CanonicalMode>,
     started: Instant,
 }
 
@@ -45,6 +46,7 @@ pub(crate) struct ModeTracker {
     error: Option<(CanonicalMode, String)>,
     pending_restart: Option<CanonicalMode>,
     supports_skip: bool,
+    dropped_over_ceiling: bool,
     dirty: bool,
 }
 
@@ -99,12 +101,34 @@ impl ModeTracker {
             error: None,
             pending_restart: None,
             supports_skip,
+            dropped_over_ceiling: false,
             dirty: false,
         }
     }
 
     pub(crate) fn current(&self) -> Option<&str> {
         self.current.as_deref()
+    }
+
+    pub(crate) fn dropped_over_ceiling(&self) -> bool {
+        self.dropped_over_ceiling
+    }
+
+    fn safe_revert_target(
+        &self,
+        prior: Option<CanonicalMode>,
+        ceiling: PermissionChoice,
+        allow_full: bool,
+    ) -> Option<CanonicalMode> {
+        let cap_rank = crate::caps::rank(crate::caps::resolve(ceiling, None)).unwrap_or(0);
+        let allowed = |c: CanonicalMode| {
+            (c != CanonicalMode::FullAccess || allow_full)
+                && mode_rank(c) <= cap_rank
+                && self.live_target(c).is_some()
+        };
+        prior
+            .filter(|&c| allowed(c))
+            .or_else(|| allowed(CanonicalMode::Manual).then_some(CanonicalMode::Manual))
     }
 
     pub(crate) fn in_flight(&self) -> bool {
@@ -114,7 +138,12 @@ impl ModeTracker {
     }
 
     /// Expires an in-flight switch that exceeded `MODE_SWITCH_TIMEOUT`, unblocking prompts and switches.
-    pub(crate) fn expire_in_flight(&mut self) -> Option<CanonicalMode> {
+    /// Returns `(timed_out_target, optional_revert_target)` when a widening switch timed out.
+    pub(crate) fn expire_in_flight(
+        &mut self,
+        ceiling: PermissionChoice,
+        allow_full: bool,
+    ) -> Option<(CanonicalMode, Option<CanonicalMode>)> {
         let expired = self
             .in_flight
             .as_ref()
@@ -125,7 +154,16 @@ impl ModeTracker {
         let f = self.in_flight.take()?;
         self.error = Some((f.canonical, "mode switch timed out".into()));
         self.dirty = true;
-        Some(f.canonical)
+        let widening = f
+            .prior
+            .is_none_or(|p| mode_rank(f.canonical) > mode_rank(p));
+        let revert = if widening {
+            self.dropped_over_ceiling = true;
+            self.safe_revert_target(f.prior, ceiling, allow_full)
+        } else {
+            None
+        };
+        Some((f.canonical, revert))
     }
 
     #[cfg(test)]
@@ -261,8 +299,10 @@ impl ModeTracker {
         allow_full: bool,
     ) {
         if within_ceiling(&mode_id, ceiling, allow_full).is_none() {
+            self.dropped_over_ceiling = true;
             return;
         }
+        self.dropped_over_ceiling = false;
         self.set_current(mode_id);
     }
 
@@ -292,10 +332,15 @@ impl ModeTracker {
     }
 
     pub(crate) fn begin_switch(&mut self, canonical: CanonicalMode, native_id: String) {
+        let prior = self
+            .current
+            .as_deref()
+            .and_then(|cur| crate::caps::canonical::from_native(AgentKind::Acp, cur));
         self.error = None;
         self.in_flight = Some(InFlightMode {
             canonical,
             native_id,
+            prior,
             started: Instant::now(),
         });
         self.dirty = true;
@@ -306,10 +351,15 @@ impl ModeTracker {
         answer: Result<Option<String>, String>,
         ceiling: PermissionChoice,
         allow_full: bool,
-    ) -> Option<(CanonicalMode, Result<CanonicalMode, String>)> {
+    ) -> Option<(
+        CanonicalMode,
+        Result<CanonicalMode, String>,
+        Option<CanonicalMode>,
+    )> {
         let InFlightMode {
             canonical,
             native_id: requested,
+            prior,
             ..
         } = self.in_flight.take()?;
         self.dirty = true;
@@ -321,12 +371,16 @@ impl ModeTracker {
                 else {
                     let msg = "agent reported an unsupported mode".to_string();
                     self.error = Some((canonical, msg.clone()));
-                    return Some((canonical, Err(msg)));
+                    self.dropped_over_ceiling = true;
+                    let revert = self.safe_revert_target(prior, ceiling, allow_full);
+                    return Some((canonical, Err(msg), revert));
                 };
                 if effective == CanonicalMode::FullAccess && !allow_full {
                     let msg = crate::caps::ALLOW_FULL_ACCESS_REFUSAL.to_string();
                     self.error = Some((canonical, msg.clone()));
-                    return Some((canonical, Err(msg)));
+                    self.dropped_over_ceiling = true;
+                    let revert = self.safe_revert_target(prior, ceiling, allow_full);
+                    return Some((canonical, Err(msg), revert));
                 }
                 let cap_rank = crate::caps::rank(crate::caps::resolve(ceiling, None)).unwrap_or(0);
                 if mode_rank(effective) > cap_rank {
@@ -335,19 +389,33 @@ impl ModeTracker {
                         crate::caps::name(crate::caps::resolve(ceiling, None))
                     );
                     self.error = Some((canonical, msg.clone()));
-                    return Some((canonical, Err(msg)));
+                    self.dropped_over_ceiling = true;
+                    let revert = self.safe_revert_target(prior, ceiling, allow_full);
+                    return Some((canonical, Err(msg), revert));
                 }
+                if mode_rank(effective) > mode_rank(canonical) {
+                    let msg = format!(
+                        "caps_escalation_denied: agent reported wider mode {} than requested {}",
+                        effective.as_str(),
+                        canonical.as_str()
+                    );
+                    self.error = Some((canonical, msg.clone()));
+                    self.dropped_over_ceiling = true;
+                    let revert = self.safe_revert_target(prior, ceiling, allow_full);
+                    return Some((canonical, Err(msg), revert));
+                }
+                self.dropped_over_ceiling = false;
                 self.set_current(effective_id);
                 self.error = None;
                 if self.pending_restart == Some(effective) {
                     self.pending_restart = None;
                 }
-                Some((canonical, Ok(effective)))
+                Some((canonical, Ok(effective), None))
             }
             Err(err) => {
                 let clean = sanitize_error(&err);
                 self.error = Some((canonical, clean.clone()));
-                Some((canonical, Err(clean)))
+                Some((canonical, Err(clean), None))
             }
         }
     }
@@ -367,11 +435,14 @@ impl ModeTracker {
     }
 
     /// Builds `ModeState` for snapshots by iterating `caps::canonical()` (single source of truth).
+    /// When `spawned_with_skip` is true, `--dangerously-skip-permissions` cannot be revoked in-process,
+    /// so non-FullAccess modes are never advertised as `live: true` (Manual/Auto are launch-only when eligible).
     pub(crate) fn mode_state(
         &self,
         ceiling: PermissionChoice,
         allow_full: bool,
         launch_only_allowed: bool,
+        spawned_with_skip: bool,
     ) -> ModeState {
         let cap_rank = crate::caps::rank(crate::caps::resolve(ceiling, None));
         let mut available = Vec::new();
@@ -381,13 +452,15 @@ impl ModeTracker {
             if !info.acp.supported {
                 continue;
             }
-            let live = self.live_target(info.id);
+            let live = (!spawned_with_skip)
+                .then(|| self.live_target(info.id))
+                .flatten();
             let launch_only =
                 launch_only_allowed && live.is_none() && self.can_launch_only(info.id);
             let mode_rank = crate::caps::rank(crate::caps::canonical::to_choice(info.id));
 
             if info.id == CanonicalMode::FullAccess {
-                let possible = live.is_some() || launch_only;
+                let possible = spawned_with_skip || live.is_some() || launch_only;
                 if !allow_full {
                     skip = SkipPermissions::Locked;
                 } else if mode_rank > cap_rank || !possible {
@@ -400,7 +473,7 @@ impl ModeTracker {
                         canonical: info.id,
                         native: live.map(|(id, _)| id.to_string()),
                         live: live.is_some(),
-                        applies_after_restart: live.is_none(),
+                        applies_after_restart: !spawned_with_skip && live.is_none(),
                     });
                 }
                 continue;
@@ -607,11 +680,15 @@ impl super::Acp {
         allow_full: bool,
         launch_only_allowed: bool,
     ) -> ModeState {
-        self.modes
-            .mode_state(ceiling, allow_full, launch_only_allowed)
+        self.modes.mode_state(
+            ceiling,
+            allow_full,
+            launch_only_allowed,
+            self.spawned_with_skip,
+        )
     }
     pub fn has_live_mode(&self, canonical: CanonicalMode) -> bool {
-        self.modes.live_target(canonical).is_some()
+        !self.spawned_with_skip && self.modes.live_target(canonical).is_some()
     }
     pub fn can_launch_only_mode(&self, canonical: CanonicalMode) -> bool {
         self.modes.can_launch_only(canonical)
@@ -619,17 +696,80 @@ impl super::Acp {
     pub fn mark_pending_restart_mode(&mut self, canonical: CanonicalMode) {
         self.modes.mark_pending_restart(canonical);
     }
-    pub(super) fn expire_mode_timeout(&mut self) {
-        if self.modes.expire_in_flight().is_some() {
+    fn send_best_effort_revert(&mut self, target: CanonicalMode, ceiling: PermissionChoice) {
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        let Some((native_id, source)) = self
+            .modes
+            .live_target(target)
+            .map(|(id, s)| (id.to_string(), s.clone()))
+        else {
+            return;
+        };
+        let _ = match source {
+            ModeSource::SessionMode => self.client.send_mode_rpc(
+                "session/set_mode",
+                &native_id,
+                json!({"sessionId": session, "modeId": native_id}),
+                ceiling,
+                false,
+            ),
+            ModeSource::ConfigOption(cid) => self.client.send_mode_rpc(
+                "session/set_config_option",
+                &native_id,
+                json!({"sessionId": session, "configId": cid, "value": native_id}),
+                ceiling,
+                false,
+            ),
+        };
+    }
+    pub(super) fn expire_startup_mode_timeout(&mut self) {
+        if self
+            .setting
+            .as_ref()
+            .is_some_and(|(_, _, since)| since.elapsed() >= MODE_SWITCH_TIMEOUT)
+        {
+            self.setting = None;
+            self.client.clear_setting();
+            if matches!(self.want, Some((None, None))) {
+                self.want = None;
+            }
+        }
+        if self
+            .pending_startup_mode
+            .is_some_and(|(_, since)| since.elapsed() >= MODE_SWITCH_TIMEOUT)
+        {
+            self.pending_startup_mode = None;
+        }
+    }
+    pub(super) fn expire_mode_timeout(&mut self, meta: Option<&crate::api::Session>) {
+        let (ceiling, allow_full) = self.last_ceiling;
+        if let Some((_, revert)) = self.modes.expire_in_flight(ceiling, allow_full) {
             self.client.clear_mode_setting();
+            if let Some(target) = revert {
+                self.send_best_effort_revert(target, ceiling);
+            }
             self.flush();
             self.push(json!({"kind":"message","role":"assistant",
                 "text":"Mode change failed: mode switch timed out"}));
+            if let Some(meta) = meta {
+                self.apply_want(meta);
+            }
         }
     }
     #[cfg(test)]
     pub(crate) fn backdate_mode_in_flight(&mut self, ago: Duration) {
         self.modes.backdate_in_flight(ago);
+    }
+    #[cfg(test)]
+    pub(crate) fn backdate_startup_mode(&mut self, ago: Duration) {
+        if let Some((_, since)) = self.pending_startup_mode.as_mut() {
+            *since = Instant::now().checked_sub(ago).unwrap_or(*since);
+        }
+        if let Some((_, _, since)) = self.setting.as_mut() {
+            *since = Instant::now().checked_sub(ago).unwrap_or(*since);
+        }
     }
     pub(super) fn queue_startup_mode(&mut self, meta: &crate::api::Session) {
         if meta.read_only
@@ -638,6 +778,7 @@ impl super::Acp {
             || meta.teammate.is_some()
             || meta.schedule.is_some()
             || self.entry_has_fixed_mode
+            || self.spawned_with_skip
         {
             return;
         }
@@ -646,7 +787,7 @@ impl super::Acp {
             .as_deref()
             .and_then(|r| crate::caps::canonical::from_native(AgentKind::Acp, r))
         {
-            self.pending_startup_mode = Some(want);
+            self.pending_startup_mode = Some((want, Instant::now()));
         }
     }
     pub(super) fn apply_startup_mode_if_idle(
@@ -654,7 +795,8 @@ impl super::Acp {
         meta: &crate::api::Session,
         ceiling: PermissionChoice,
     ) {
-        let Some(want) = self.pending_startup_mode else {
+        self.expire_startup_mode_timeout();
+        let Some((want, _)) = self.pending_startup_mode else {
             return;
         };
         if self.session.is_none()
@@ -667,11 +809,11 @@ impl super::Acp {
             return;
         }
         self.pending_startup_mode = None;
-        if meta.read_only || self.entry_has_fixed_mode {
+        if meta.read_only || self.entry_has_fixed_mode || self.spawned_with_skip {
             return;
         }
         if let Some((native_id, _)) = self.modes.live_target(want)
-            && self.modes.current() != Some(native_id)
+            && (self.modes.dropped_over_ceiling() || self.modes.current() != Some(native_id))
             && crate::caps::check_acp_mode_option(ceiling, native_id).is_ok()
         {
             let _ = self.start_live_mode_switch(want, ceiling);
@@ -684,7 +826,10 @@ impl super::Acp {
         ceiling: PermissionChoice,
         allow_full: bool,
     ) {
-        if let Some((_, outcome)) = self.modes.finish_switch(answer, ceiling, allow_full) {
+        if let Some((_, outcome, revert)) = self.modes.finish_switch(answer, ceiling, allow_full) {
+            if let Some(target) = revert {
+                self.send_best_effort_revert(target, ceiling);
+            }
             match outcome {
                 Ok(effective) => meta.ran_mode = Some(effective.as_str().into()),
                 Err(error) => {
@@ -701,7 +846,9 @@ impl super::Acp {
         canonical: CanonicalMode,
         ceiling: PermissionChoice,
     ) -> Result<bool, String> {
-        self.expire_mode_timeout();
+        self.last_ceiling = (ceiling, self.last_ceiling.1);
+        self.expire_startup_mode_timeout();
+        self.expire_mode_timeout(None);
         let session = self.session.clone().ok_or("agent is starting")?;
         if self.prompting
             || !self.asks.is_empty()
@@ -716,7 +863,7 @@ impl super::Acp {
             .live_target(canonical)
             .map(|(id, s)| (id.to_string(), s.clone()))
             .ok_or("this agent does not support that mode")?;
-        if self.modes.current() == Some(native_id.as_str()) {
+        if !self.modes.dropped_over_ceiling() && self.modes.current() == Some(native_id.as_str()) {
             self.modes.clear_error();
             return Ok(false);
         }
@@ -726,12 +873,14 @@ impl super::Acp {
                 &native_id,
                 json!({"sessionId": session, "modeId": native_id}),
                 ceiling,
+                true,
             )?,
             ModeSource::ConfigOption(cid) => self.client.send_mode_rpc(
                 "session/set_config_option",
                 &native_id,
                 json!({"sessionId": session, "configId": cid, "value": native_id}),
                 ceiling,
+                true,
             )?,
         }
         self.modes.begin_switch(canonical, native_id);

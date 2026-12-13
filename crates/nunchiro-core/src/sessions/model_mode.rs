@@ -410,7 +410,7 @@ impl Sessions {
         }
         // ORCH-2 K3 step 5: a session the core or another session started stays under its place's ceiling, a
         // read-only one (its launch or its seat) under `Ask`, and a child under its parent's mode.
-        let ledger = crate::ledger::Ledger::open(&self.home);
+        let ledger = crate::ledger::Ledger::open(&self.home).load_snapshot();
         let read_only = self.launched_read_only(id) || ledger.seats_read_only(&[id.to_string()]);
         if meta.parent.is_some() || meta.no_mcp || read_only {
             let place = ledger.place(&meta.project);
@@ -545,7 +545,7 @@ impl Sessions {
         if canonical == CanonicalMode::FullAccess && !allow_full {
             return Err(crate::caps::ALLOW_FULL_ACCESS_REFUSAL.into());
         }
-        let ledger = crate::ledger::Ledger::open(&self.home);
+        let ledger = crate::ledger::Ledger::open(&self.home).load_snapshot();
         let ceiling = acp_mode_ceiling_with(self, &ledger, id, meta, allow_full);
         let check_val =
             crate::caps::canonical::to_native(AgentKind::Acp, canonical).unwrap_or("turbo");
@@ -918,14 +918,25 @@ impl Sessions {
     }
 }
 
-/// Dispatches an owner socket request, checking `is_relay` lazily only for `Request::SetMode` so
-/// relayed mode switches never mutate Destination's local `agents.permission`.
+/// True when `request` is `Request::SetMode` (kept in domain layer for transport relay checks).
+pub(crate) fn is_set_mode_request(request: &Request) -> bool {
+    matches!(request, Request::SetMode { .. })
+}
+
+/// Dispatches an owner socket request with the eagerly-computed fail-closed `from_relay` flag,
+/// preserving `Sessions::handle`'s `self.left` and `self.changed()` invariants.
 pub(crate) fn handle_heard_with_relay(
     sessions: &mut Sessions,
     request: Request,
-    is_relay: impl FnOnce() -> bool,
+    from_relay: bool,
 ) -> Response {
-    if matches!(request, Request::SetMode { .. }) && is_relay() {
+    if from_relay && matches!(request, Request::SetMode { .. }) {
+        if !crate::access::access_row(&request).idle_read {
+            sessions.changed();
+        }
+        if sessions.left {
+            return Err("core is stopping".into());
+        }
         let Request::SetMode { id, mode } = request else {
             unreachable!();
         };
@@ -935,11 +946,11 @@ pub(crate) fn handle_heard_with_relay(
 }
 
 /// Effective ceiling for a live ACP session: `Ask` when read-only, `AcceptEdits` on a Home seat
-/// (`DL-A7`), `machine_access` cap for relayed starts, parent/place/ledger/schedule ceiling for child or
-/// staffed seats, and `Auto` while `Allow Full access` is off.
+/// (`DL-A7`), `machine_access` cap for relayed starts below `FullAccess`, parent/place/ledger/schedule
+/// ceiling for child or staffed seats, and `Auto` while `Allow Full access` is off.
 pub(super) fn acp_mode_ceiling_with(
     sessions: &Sessions,
-    ledger: &crate::ledger::Ledger,
+    ledger: &crate::ledger::LedgerSnapshot,
     id: &str,
     meta: &Session,
     allow_full: bool,
@@ -956,7 +967,9 @@ pub(super) fn acp_mode_ceiling_with(
     } else {
         PermissionChoice::Auto
     };
-    if let Some(access) = meta.machine_access {
+    if let Some(access) = meta.machine_access
+        && access < crate::machines::MachineAccess::FullAccess
+    {
         let mcap = crate::agent_permission::capped_choice(access, PermissionChoice::FullAccess);
         cap = crate::caps::meet(cap, mcap);
     }
@@ -978,7 +991,7 @@ pub(super) fn acp_mode_ceiling_with(
         });
         let seat_cap = crate::caps::session_ceiling(&place.seats, false, parent);
         cap = crate::caps::meet(cap, seat_cap);
-        if let Some(task) = &ledger_task
+        if let Some(task) = ledger_task
             && let Some(seat) = task.seats.iter().find(|s| s.session == id)
         {
             if !seat.writes {
@@ -995,7 +1008,7 @@ pub(super) fn acp_mode_ceiling_with(
 /// whose `agents.toml` entry does not hardcode an explicit `--mode` or skip/bypass flag.
 pub(super) fn acp_launch_only_allowed(
     sessions: &Sessions,
-    ledger: &crate::ledger::Ledger,
+    ledger: &crate::ledger::LedgerSnapshot,
     id: &str,
     meta: &Session,
     acp: &crate::acp::Acp,

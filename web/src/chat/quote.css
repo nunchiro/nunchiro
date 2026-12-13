@@ -18,9 +18,20 @@
 .qadd:focus-visible {
   opacity: 1;
 }
+/* The range button's anchor: no size, so it never makes a line taller or wider. It floats to the end of the range's last
+   line and sticks to the scroller's edge, so a long line or a sideways scroll never takes the button out of view. */
+.qend {
+  float: right;
+  position: sticky;
+  right: 0;
+  width: 0;
+  height: 0;
+}
 .qrange {
+  position: absolute;
+  top: 0;
+  right: var(--sp-4);
   height: 17px;
-  margin-inline-start: var(--sp-8);
   padding: 0 var(--sp-6);
   border: 0;
   border-radius: var(--r-4);
@@ -33,13 +44,9 @@
   user-select: none;
   cursor: pointer;
 }
-/* Out of flow, so it never makes its line taller: at the Diff's right edge, level with the range's last line. */
+/* The + is placed against the scrolled box, so that it scrolls with its line. */
 .diff .dcode {
   position: relative;
-}
-.diff .dl .qrange {
-  position: absolute;
-  right: var(--sp-4);
 }
 /* Over the sign column, between the numbers and the code. */
 .diff .dl td.c .qadd {

@@ -38,7 +38,15 @@ export function useQuoteHost({ open, composer, setComposerHidden, ...window_ }: 
       },
     };
     subs.forEach((f) => f());
-  });
+  }, [window_.sessions, window_.current, window_.connected, window_.termComposer, open, composer, setComposerHidden]);
+  // A window that is gone takes no quote.
+  useEffect(
+    () => () => {
+      host = null;
+      subs.forEach((f) => f());
+    },
+    [],
+  );
 }
 
 /** Quotes lines `from` to `to` of `path` in `root`; undefined while no session can take it. */

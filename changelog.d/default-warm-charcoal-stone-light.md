@@ -1,0 +1,2 @@
+- Warm Charcoal is now the default dark theme and Stone Light the default light theme. Settings > Appearance shows both first, next to Nunchiro Light and Nunchiro Dark; Catppuccin Latte and Mocha are under Show all.
+- A theme you already have saved stays, including Nunchiro Light and Nunchiro Dark. To change to the new defaults, use the reset button beside "When light" or "When dark".

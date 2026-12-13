@@ -5,6 +5,7 @@
 // - PlanStrip arcspin animation kept and halted under prefers-reduced-motion
 import { expect, openWindow, test } from './fixtures';
 import { append, openChat, rec, test as chatTest } from './fixtures/chat/harness';
+import { pickNunchiro } from './theme-harness';
 
 chatTest('native_selection_cursor_and_chat_copy: chrome is non-selectable with default cursor; prose, code and composer select cleanly', async ({ page, chatCore: core }) => {
   const s = core.chat('demo');
@@ -61,6 +62,7 @@ test('tab_close_hit_area_and_v05_tokens: .tabw > .x is >= 20x20, .title stays 36
   core.shell(p, 'alpha');
   core.shell(p, 'beta');
   await app.emulateMedia({ colorScheme: 'dark' });
+  await pickNunchiro(app); // the v0.5 tokens are the Nunchiro Dark ones
   await openWindow(app);
 
   const tab = app.locator('.tabw').first();

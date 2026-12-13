@@ -11,7 +11,7 @@ import { parse } from '../src/settings';
 import { deriveTokens } from '../src/themes/derive';
 import { parseGhostty } from '../src/themes/ghostty';
 import { expect, openWindow, test, type Core } from './fixtures';
-import { card, harness, openTheme } from './theme-harness';
+import { card, harness, openTheme, pickNunchiro } from './theme-harness';
 import { openQuiet } from './tree-seed';
 import { mockup } from './visual/mockups';
 import { windowTokens } from './window-tokens';
@@ -57,8 +57,9 @@ async function tree(app: Page, core: Core, name = 'lumen', main = false) {
 const ROLES: Record<string, string> = { '--page': '--bg', '--panel': '--pbg', '--text': '--fg', '--muted': '--mut', '--line': '--line', '--hover': '--hov', '--you': '--you', '--bad': '--bad', '--run': '--run', '--ok': '--ok', '--done': '--done' };
 
 // The design book (book-tokens.css) replaced the hiderows-r6 values; the roles are the stylesheets' own (window-tokens.ts).
-test('tokens_match_mockup: the default theme computes the design book values, light and dark; the R8 names follow', async ({ app, core }) => {
+test('tokens_match_mockup: the Nunchiro themes compute the design book values, light and dark; the R8 names follow', async ({ app, core }) => {
   core.shell(core.project('demo'), 'a');
+  await pickNunchiro(app);
   await openWindow(app);
   for (const [scheme, pick] of [['light', LIGHT_PICK], ['dark', DARK_PICK]] as const) {
     const want = windowTokens(pick.colors);

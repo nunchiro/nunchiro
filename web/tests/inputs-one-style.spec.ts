@@ -14,6 +14,7 @@ import { icon } from './d5b';
 import { cardOf, seed } from './fixtures/board/coord';
 import { fakes, gitRepo, PERMISSION, show } from './decision-rows-seed';
 import { goPage } from './settings-nav';
+import { pickNunchiro } from './theme-harness';
 
 const SCHEMES = ['dark', 'light'] as const;
 
@@ -124,6 +125,7 @@ for (const scheme of SCHEMES)
     core.shell(core.project('demo'), 'one');
     seed(core, [{ id: 'c1', title: 'A card', column: 'todo' }]);
     await app.emulateMedia({ colorScheme: scheme });
+    await pickNunchiro(app); // the paired phone page applies no theme: it paints the Nunchiro tokens, so the window does too
     await openWindow(app);
     const found: string[] = [];
     const want = await settingsPages(app, found);
@@ -326,6 +328,7 @@ for (const scheme of SCHEMES)
     test.setTimeout(120_000);
     core.shell(core.project('demo'), 'one');
     await app.emulateMedia({ colorScheme: scheme });
+    await pickNunchiro(app); // the paired phone page applies no theme: it paints the Nunchiro tokens, so the window does too
     await openWindow(app);
     const want = await settingsPages(app, []);
     const found: string[] = [];

@@ -5,7 +5,7 @@ import { expect, openWindow, test } from './fixtures';
 import { card, cards, colors, harness, menu, openTheme, PIN, rgb, search, stored, token, type Entry } from './theme-harness';
 import { luminance } from '../src/themes/derive';
 import { parseGhostty } from '../src/themes/ghostty';
-import { DARK_PICK, LIGHT_PICK } from '../src/themes/nunchiro';
+import { STONE_LIGHT_PICK, WARM_CHARCOAL_PICK } from '../src/themes/claude-studio';
 import { goPage } from './settings-nav';
 
 const XSS = '"><img src=x onerror="window.__xss=1">';
@@ -65,11 +65,11 @@ test('gallery-filter-chips: Dark, Light and Installed show the right cards by ba
   await expect(card(app, 'Mid Above')).toBeVisible();
   await chip('Dark').check();
   await expect(chip('Dark')).toBeChecked();
-  await expect.poll(() => names(app)).toEqual(['Nunchiro Dark', 'Catppuccin Mocha', 'Warm Charcoal', 'Fake Dusk', 'Mid Below', XSS]);
+  await expect.poll(() => names(app)).toEqual(['Warm Charcoal', 'Nunchiro Dark', 'Catppuccin Mocha', 'Fake Dusk', 'Mid Below', XSS]);
   await chip('Light').check();
-  await expect.poll(() => names(app)).toEqual(['Nunchiro Light', 'Catppuccin Latte', 'Stone Light', 'Fake Dawn', 'Mid Above']);
+  await expect.poll(() => names(app)).toEqual(['Stone Light', 'Nunchiro Light', 'Catppuccin Latte', 'Fake Dawn', 'Mid Above']);
   await chip('Installed').check();
-  await expect.poll(() => names(app)).toEqual(['Nunchiro Light', 'Nunchiro Dark', 'Catppuccin Mocha', 'Catppuccin Latte', 'Warm Charcoal', 'Stone Light']);
+  await expect.poll(() => names(app)).toEqual(['Stone Light', 'Warm Charcoal', 'Nunchiro Light', 'Nunchiro Dark', 'Catppuccin Mocha', 'Catppuccin Latte']);
   await chip('All').check();
   await expect(cards(app)).toHaveCount(6 + 5);
 });
@@ -82,7 +82,7 @@ test('gallery-live-preview: hover and arrow focus recolour the window and an ope
   await expect(app.locator(`.term[data-session="${a.id}"] .xterm-rows`)).toContainText('REDTEXT');
   await openTheme(app);
   const before = await stored(app);
-  expect(await token(app, '--bg')).toBe('#fafaf9'); // Nunchiro Light paints book-tokens.css (--stone-25)
+  expect(await token(app, '--bg')).toBe('#fafbf9'); // Stone Light, the saved light theme
 
   await card(app, 'Catppuccin Mocha').locator('.tpick').hover();
   await expect.poll(() => token(app, '--bg')).toBe('#1e1e2e');
@@ -91,14 +91,14 @@ test('gallery-live-preview: hover and arrow focus recolour the window and an ope
   expect(await stored(app)).toBe(before);
   // The pointer leaving the grid without a pick reverts.
   await app.mouse.move(1, 1);
-  await expect.poll(() => token(app, '--bg')).toBe('#fafaf9'); // Nunchiro Light paints book-tokens.css (--stone-25)
-  await expect.poll(() => termBg(app, a.id)).toBe(rgb('#fafaf9')); // Nunchiro Light's terminal background
+  await expect.poll(() => token(app, '--bg')).toBe('#fafbf9'); // Stone Light, the saved light theme
+  await expect.poll(() => termBg(app, a.id)).toBe(rgb('#fafbf9')); // Stone Light's terminal background
 
   // An online card previews too, and preview never installs it.
   await card(app, 'Fake Dusk').locator('.tpick').hover();
   await expect.poll(() => token(app, '--bg')).toBe('#2a1b3d');
   await app.keyboard.press('Escape');
-  await expect.poll(() => token(app, '--bg')).toBe('#fafaf9'); // Nunchiro Light paints book-tokens.css (--stone-25)
+  await expect.poll(() => token(app, '--bg')).toBe('#fafbf9'); // Stone Light, the saved light theme
   expect(await stored(app)).toBe(before);
   await expect(app.getByRole('dialog', { name: 'Settings' })).toBeVisible(); // v25f: the Esc that ended the preview leaves the Settings modal open
 
@@ -112,7 +112,7 @@ test('gallery-live-preview: hover and arrow focus recolour the window and an ope
   await expect(card(app, 'Catppuccin Mocha').locator('.tpick')).toBeFocused();
   await expect.poll(() => token(app, '--bg')).toBe('#1e1e2e');
   await app.keyboard.press('Escape');
-  await expect.poll(() => token(app, '--bg')).toBe('#fafaf9'); // Nunchiro Light paints book-tokens.css (--stone-25)
+  await expect.poll(() => token(app, '--bg')).toBe('#fafbf9'); // Stone Light, the saved light theme
   expect(await stored(app)).toBe(before);
 
   // Enter applies and saves; leaving no longer reverts.
@@ -219,6 +219,7 @@ test('gallery-hide-builtin: Hide removes a built-in from the grid, it has no Rem
   await expect(app.getByRole('status').filter({ hasText: /^Connected$/ })).toBeVisible();
   await expect(app.getByRole('dialog', { name: 'Settings' })).toBeVisible(); // v25f: the reload keeps the Settings modal open
   await goPage(app, 'Appearance');
+  await app.getByRole('button', { name: 'Show all', exact: true }).click();
   await expect(card(app, 'Catppuccin Mocha')).toBeVisible();
   await expect(card(app, 'Catppuccin Latte')).toHaveCount(0);
   await show.click();
@@ -235,8 +236,8 @@ test('gallery-slots: Use for light and Use for dark set the slots; the OS appear
   await openTheme(app);
   const light = app.getByRole('combobox', { name: 'When light' });
   const dark = app.getByRole('combobox', { name: 'When dark' });
-  await expect(light).toHaveValue(LIGHT_PICK.id);
-  await expect(dark).toHaveValue(DARK_PICK.id);
+  await expect(light).toHaveValue(STONE_LIGHT_PICK.id);
+  await expect(dark).toHaveValue(WARM_CHARCOAL_PICK.id);
   await expect(app.getByRole('radiogroup', { name: 'Choosing the theme for' })).toHaveCount(0);
   await menu(app, 'Catppuccin Mocha', 'Use for dark');
   await expect(card(app, 'Fake Dawn').locator('.tpick')).toBeEnabled();
@@ -299,16 +300,16 @@ test('gallery-slot-target: a card goes to the selected Fills target, Undo stays 
   await pick('Catppuccin Mocha');
   await expect(select('When dark')).toHaveValue('catalog:Catppuccin Mocha');
   await expect.poll(async () => (await saved()).themeDark?.id).toBe('catalog:Catppuccin Mocha');
-  expect((await saved()).themeLight.id).toBe(LIGHT_PICK.id);
+  expect((await saved()).themeLight.id).toBe(STONE_LIGHT_PICK.id);
   await app.mouse.move(1, 1);
-  expect(await token(app, '--bg')).toBe('#fafaf9');
+  expect(await token(app, '--bg')).toBe('#fafbf9');
 
   // 3. In use follows the selected Fills target.
   await expect(card(app, 'Catppuccin Mocha')).toContainText('In use');
-  await expect(card(app, 'Nunchiro Light')).not.toContainText('In use');
+  await expect(card(app, 'Stone Light')).not.toContainText('In use');
   await lightOpt.check();
   await marks(true, false);
-  await expect(card(app, 'Nunchiro Light')).toContainText('In use');
+  await expect(card(app, 'Stone Light')).toContainText('In use');
   await expect(card(app, 'Catppuccin Mocha')).not.toContainText('In use');
 
   // 4. An online theme installs into the selected slot; Undo takes back that slot and the install.
@@ -321,7 +322,7 @@ test('gallery-slot-target: a card goes to the selected Fills target, Undo stays 
   await expect(select('When dark')).toHaveValue('catalog:Catppuccin Mocha');
   await expect.poll(async () => (await saved()).themesImported).toEqual([]);
   expect((await saved()).themeDark.id).toBe('catalog:Catppuccin Mocha');
-  expect((await saved()).themeLight.id).toBe(LIGHT_PICK.id);
+  expect((await saved()).themeLight.id).toBe(STONE_LIGHT_PICK.id);
 
   // 5. One theme: the leftover selection is ignored and Fills Seg is hidden.
   const before = await saved();
@@ -576,13 +577,13 @@ test('gallery catalog load failure: bundled themes never show as online cards to
   await app.keyboard.press('Meta+Comma');
   await goPage(app, 'Appearance');
   await expect(app.getByRole('alert').filter({ hasText: 'The built-in themes did not load.' })).toBeVisible();
+  await app.getByRole('button', { name: 'Show all', exact: true }).click(); // ticket 162: online cards are behind it
   await app.waitForTimeout(500);
   await expect(card(app, 'Catppuccin Mocha')).toHaveCount(0);
   expect(h.files()).not.toContain('Catppuccin Mocha');
   await app.unroute(/catalog\.gen-[^/]*\.js$/);
   await app.getByRole('button', { name: 'Try again' }).click();
   await expect(card(app, 'Catppuccin Mocha')).toHaveAttribute('data-theme-id', 'catalog:Catppuccin Mocha');
-  await app.getByRole('button', { name: 'Show all', exact: true }).click(); // ticket 162: online cards are behind it
   await expect(card(app, 'Fake Dusk')).toBeVisible();
   expect(h.files()).not.toContain('Catppuccin Mocha');
 });
@@ -609,5 +610,5 @@ test('gallery menu a11y: named per card; Esc closes it and returns focus to its 
   await menu(app, 'Mine', 'Remove');
   await expect(card(app, 'Last').locator('.tpick')).toBeFocused();
   await menu(app, 'Last', 'Remove');
-  await expect(card(app, 'Stone Light').locator('.tpick')).toBeFocused(); // the last bundled card: SET-IA-01's two themes come after Latte
+  await expect(card(app, 'Catppuccin Latte').locator('.tpick')).toBeFocused(); // the card before it: the last bundled one
 });

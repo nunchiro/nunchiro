@@ -10,12 +10,12 @@ import type { Session } from '../src/types';
 import { addRef, dropRef, MAX_REFS, refsOf, withRefs } from '../src/chat/contextRefs';
 import { panelCommand } from '../src/chat/panelCommands';
 import { agentsToml, fakeAcp, owner, ownerOk, tomlEntry } from './acp-fakes';
-import { fakes, gitRepo, noFront, pending, PERMISSION, proxy, show } from './decision-rows-seed';
+import { fakes, gitRepo, noFront, pending, PERMISSION, proxy, show, asking } from './decision-rows-seed';
 import { icon, sidebar } from './d5b';
 import { type Core, expect, openWindow, test } from './fixtures';
 
 type Agent = { id: string; cwd: string };
-const line = (app: Page, a: Agent) => app.locator(`.q[data-line="${a.id}"]`);
+const line = (app: Page, a: Agent) => asking(app, a.id);
 const side = (app: Page) => sidebar(app, 'right');
 
 /** One risky permission in the Decisions widget, no session in front. */

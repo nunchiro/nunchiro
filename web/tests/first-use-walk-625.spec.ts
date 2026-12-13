@@ -1,29 +1,6 @@
 // Ticket 625 (first-use walk 6, F10): dead ends a fresh walk found, each fixed with its test here.
-import fs from 'node:fs';
-import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test } from './fixtures';
-
-// The row's Deny on a dialog Nunchiro cannot answer ("Answer it in the agent's terminal"), then the answer typed in the
-// terminal: the line and its error must leave. Before the fix the "Just deny" button unmounted with focus and fired no
-// blur, so the tree stayed frozen for good and showed "✓ answered" with the stale error under an idle session.
-test('deny_then_terminal_answer_unfreezes_tree: the answered line and its error leave once the pointer is out', async ({ app, core }) => {
-  const p = core.project('demo');
-  const a = core.agent(p, 'a', 'go');
-  await openWindow(app);
-  fs.writeFileSync(path.join(a.cwd, 'go'), ''); // the fake agent shows its "Do you want to proceed?" dialog now
-  const line = app.locator(`.tree .q[data-line="${a.id}"]`);
-  await expect(line).toBeVisible({ timeout: 8000 });
-  await line.locator('[data-act="deny"]').click();
-  await app.getByRole('button', { name: 'Just deny' }).click();
-  // Ticket 611: the fake now redraws after the tab's resize, so this deny goes through (Esc, which the fake ignores); the
-  // walk's "Answer it in the agent" error came from the fake's blank screen.
-  await app.mouse.move(900, 400); // the pointer leaves the tree, as it does on the way to the terminal
-  core.run(['session', 'send-keys', a.id, '2', 'enter']); // lane w102: send-text waits out a start question
-  await expect(app.locator('aside.dock.l')).toHaveAttribute('data-held', 'false');
-  await expect(line).toHaveCount(0, { timeout: 8000 });
-  await expect(app.locator('.tree .qerr')).toHaveCount(0);
-});
 
 /** Opens the window, then switches it to Korean (openWindow waits for the English "Connected"). */
 async function korean(app: Page) {

@@ -46,8 +46,8 @@ test('same_first_message_names_are_numbered_1017: two "ASK" sessions asking at o
   for (const t of ['go-a', 'go-b']) fs.writeFileSync(path.join(dir, t), QUESTION);
   await expect(app.locator('#waiting-strip .qmore')).toHaveText('+1', { timeout: 10_000 });
   await app.locator('#waiting-strip').screenshot({ path: shot('strip') });
-  // Both askers read apart in the strip: each tree line is brought into the strip in turn (as 473's spec does).
-  const items = await app.locator('.tree .q[data-item]').evaluateAll((qs) => qs.map((q) => q.getAttribute('data-item')!));
+  // Both askers read apart in the strip: each item is brought into the strip in turn (as 473's spec does).
+  const items = (core.cli('snapshot', '--json').sessions as { pending: { id: string }[] }[]).flatMap((s) => s.pending.map((d) => d.id));
   expect(items).toHaveLength(2);
   const whos = new Set<string>();
   for (const id of items) {

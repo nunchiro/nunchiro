@@ -30,7 +30,7 @@ for (const scheme of ['light', 'dark'] as const) {
     await app.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
     await openWindow(app);
     await app.mouse.move(900, 600);
-    await expect(app.locator('.grp[data-project="lumen"] .q')).toHaveCount(2);
+    await expect(app.locator('.grp[data-project="lumen"] button.row.wt2[data-mark="need"]').first()).toBeVisible();
     // The whole pane is a reference picture for owner, not a gate: the window frame around it has no mockup yet (FRAME).
     const r = await measureMockup(app, 'hiderows-r6.html', '.pane', app.locator('.grp[data-project="lumen"]'), { name: 'tree-pane' });
     expect(r).toBeGreaterThanOrEqual(0);

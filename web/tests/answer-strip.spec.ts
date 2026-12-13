@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, openWindow, REPO, test, type Core, stripOnTop } from './fixtures';
+import { icon } from './d5b';
 import { append, chat, openChat, rec, test as chatTest } from './fixtures/chat/harness';
 
 test.beforeEach(({ core }) => stripOnTop(core));
@@ -203,7 +204,7 @@ for (const mode of ['off', 'signal'] as const)
     expect(arrived.composer).toEqual(before.composer);
     await expect(app.locator('#waiting-strip .qcard')).toHaveCount(1);
     if (mode === 'off') {
-      await app.locator('.tree .q').first().click();
+      await icon(app, 'right', 'Decisions').click();
       await expect(app.locator('aside.sbar[data-side="right"] .deccard')).toHaveCount(1);
     }
     const g = await geo(app);
@@ -240,10 +241,8 @@ test('answer-strip-oldest-again: when focus leaves an item brought into the line
   await expect(line).toContainText('asks-a', { timeout: 15_000 });
   arrive(b);
   await expect(app.locator('#waiting-strip .qmore')).toHaveText('+1', { timeout: 15_000 });
-  // V2-8e: a tree row opens the panel card now; `queue.focus` (a notification click, waiting.next) brings b in.
-  // needs 92 (TREEROWS, 02be66ec): the session name is on the row and the decision line under it carries the question
-  // only, so the line is found through its row, not by the name.
-  const b_item = await app.locator('.tree .sess').filter({ hasText: 'asks-b' }).locator('.q').getAttribute('data-item');
+  // V2-8e: the tree draws no line; `queue.focus` (a notification click, waiting.next) brings b in.
+  const b_item = (core.cli('snapshot', '--json').sessions as { id: string; pending: { id: string }[] }[]).find((s) => s.id === b.id)!.pending[0].id;
   await app.evaluate((id) => window.dispatchEvent(new CustomEvent('nunchiro:queue.focus', { detail: { id } })), b_item);
   await expect(line.filter({ hasText: 'asks-b' })).toBeFocused();
   await app.locator('#composer').click();

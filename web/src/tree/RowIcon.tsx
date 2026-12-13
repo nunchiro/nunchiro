@@ -166,7 +166,7 @@ export function HeadName({ name, path, children, ...rest }: { name: string; path
 
 /** The row's lead mark: the agent's logo (a shell's terminal, a bare worktree's branch). The left bar carries the state,
  *  so no second dot sits on it. */
-function Provider({ s }: { s?: Session }) {
+export function Provider({ s }: { s?: Session }) {
   if (!s) return <Icon name="git-branch" size={13} />;
   if (s.kind === 'shell') return <Icon name="terminal" size={13} />;
   return <AgentLogo kind={s.kind} name={s.acp_agent ?? undefined} size={13} />;
@@ -190,12 +190,20 @@ export function WtRow({ name, pre, state, sessionId, selected, sub, count, onOpe
   // a button cannot hold a button.
   const cp = useRef<HTMLSpanElement>(null);
   const hit = useRef<HTMLButtonElement>(null);
+  // Placed when the pill or its neighbours change size, not on every render. The offsets are read against `.wtwrap`
+  // (position: relative), so rows arriving above do not move it.
   useLayoutEffect(() => {
     const [a, b, r] = [cp.current, hit.current, row.current];
     if (!a || !b || !r) return;
-    const [x, y] = [a.getBoundingClientRect(), r.getBoundingClientRect()];
-    Object.assign(b.style, { left: `${r.offsetLeft + x.left - y.left}px`, top: `${r.offsetTop + x.top - y.top}px`, width: `${x.width}px`, height: `${x.height}px` });
-  });
+    const place = () => {
+      const [x, y] = [a.getBoundingClientRect(), r.getBoundingClientRect()];
+      Object.assign(b.style, { left: `${r.offsetLeft + x.left - y.left}px`, top: `${r.offsetTop + x.top - y.top}px`, width: `${x.width}px`, height: `${x.height}px` });
+    };
+    const ro = new ResizeObserver(place);
+    for (const el of [r, a, ...(a.parentElement ? [a.parentElement, ...a.parentElement.children] : [])]) ro.observe(el);
+    place();
+    return () => ro.disconnect();
+  }, [pill?.n, name, !!machine]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!tap) return;
     const away = (e: PointerEvent) => !row.current?.contains(e.target as Node) && setTap(false);

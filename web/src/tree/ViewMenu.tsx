@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { StateDot, dotOf } from '../machines/MachinePill';
 import type { FleetMachine } from '../machines/fleet';
 import type { T } from './state';
+import { PLAIN } from '../plainText';
 
 export type TreeView = { kids: boolean; groupBy: 'project' | 'machine'; machine: string | null };
 const KEY = 'nunchiro.treeView';
@@ -114,6 +115,8 @@ export type MachineLoad = { need: number; active: number };
 export function MachineFilter({ machines, value, load, elsewhere, onPick, t }: { machines: FleetMachine[]; value: string | null; load: (id: string) => MachineLoad; elsewhere: boolean; onPick: (id: string | null) => void; t: T }) {
   const all = t('treeView.allMachines', { n: machines.length });
   const named = machines.find((m) => m.id === value);
+  const [query, setQuery] = useState('');
+  const found = machines.filter((m) => m.name.toLowerCase().includes(query.trim().toLowerCase()));
   const say = (m: FleetMachine) => {
     const l = load(m.id);
     if (!m.online) return t('treeView.offline');
@@ -123,7 +126,7 @@ export function MachineFilter({ machines, value, load, elsewhere, onPick, t }: {
     <Menu
       label={t('treeView.machines')}
       button={(open, toggle) => (
-        <button type="button" className="mfilter" aria-haspopup="menu" aria-expanded={open} onClick={toggle} title={elsewhere ? t('treeView.elsewhere') : undefined}>
+        <button type="button" className="mfilter" aria-haspopup="menu" aria-expanded={open} onClick={() => (setQuery(''), toggle())} title={elsewhere ? t('treeView.elsewhere') : undefined}>
           <span>{named ? named.name : all}</span>
           {elsewhere && <i className="mfdot" role="img" aria-label={t('treeView.elsewhere')} />}
           <span aria-hidden>▾</span>
@@ -132,11 +135,12 @@ export function MachineFilter({ machines, value, load, elsewhere, onPick, t }: {
     >
       {(close) => (
         <>
+          {machines.length > 8 && <input {...PLAIN} type="search" className="tvsearch" aria-label={t('treeView.search')} placeholder={t('treeView.search')} value={query} onChange={(e) => setQuery(e.target.value)} />}
           <button type="button" role="menuitemradio" aria-checked={!value} className="tvitem" onClick={() => (onPick(null), close())}>
             <Check on={!value} />
             {all}
           </button>
-          {machines.map((m) => (
+          {found.map((m) => (
             <button key={m.id} type="button" role="menuitemradio" aria-checked={value === m.id} className="tvitem" onClick={() => (onPick(m.id), close())}>
               <Check on={value === m.id} />
               <StateDot state={dotOf(m)} />

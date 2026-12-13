@@ -1,6 +1,5 @@
 // fix-qline (needs 130, fidelity bar rows 02/14): the only remaining live visual 못함 on the owner-check page.
-// (1) at the default sidebar width the waiting row's sample question is not ellipsized, as ko/hiderows-r6.html shows it;
-// (2) the elapsed time on the row goes through the catalogue, so 한국어 reads "2분" like the mockup.
+// The elapsed time on the row's tip goes through the catalogue, so 한국어 reads "2분" like the mockup.
 import type { Page } from '@playwright/test';
 import { expect, test, type Core } from './fixtures';
 import { riskPatches } from './fixtures/fid-tree';
@@ -33,25 +32,10 @@ const korean = async (app: Page) => {
   await expect(side).toBeVisible();
 };
 
-// scrollWidth does not reveal a cut on an `overflow: hidden` box, so the text's own range width is measured against the
-// box it is clipped to. Before the fix the box was 92px for 104px of text (the row lost 14px to the project wrapper's
-// dead rail gutter), which is the "npm test 실행 …" of the owner-check shot.
-test('question_fits', { tag: '@chromium' }, async ({ app, core }) => {
-  await simple(app, core);
-  const [text, box, side] = await app.locator('.sess .q .qt').evaluate((e) => {
-    const r = document.createRange();
-    r.selectNodeContents(e);
-    return [Math.round(r.getBoundingClientRect().width), (e as HTMLElement).clientWidth, Math.round(document.querySelector('.sbar.l')!.getBoundingClientRect().width)];
-  });
-  expect(text, `the question needs ${text}px in a ${box}px box at the ${side}px sidebar width`).toBeLessThanOrEqual(box + 1);
-  // and the words are the mockup's whole question, not a prefix of it.
-  await expect(app.locator('.sess .q .qt')).toHaveText(QUESTION);
-});
-
 test('time_localized', { tag: '@chromium' }, async ({ app, core }) => {
   await simple(app, core);
   // Ticket 1041: a your-turn row's age moved into its tip (the row shows "needs you"); it is still localized there.
-  const tm = app.locator('.sess .row.wt2 .tip');
+  const tm = app.locator('.tree button.row.wt2[data-mark="need"] .tip');
   // The patched item was observed 2 min ago (fixtures/fid-tree.ts); hiderows-r6 draws "2분".
   await expect(tm).toContainText('2 min');
   await korean(app);

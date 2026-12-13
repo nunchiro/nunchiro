@@ -8,7 +8,7 @@ import { EN, makeT } from './i18n-tables';
 
 const src = path.resolve(import.meta.dirname, '../src');
 const read = (f: string) => fs.readFileSync(path.join(src, f), 'utf8');
-const OWN = ['tree/kids.tsx', 'tree/Tidy.tsx', 'tree/worktrees.tsx', 'tree/Dialogs.tsx', 'tree/SubViews.tsx', 'tree/RowIcon.tsx', 'tree/commands.ts', 'tree/state.ts', 'tree/KidPeek.tsx', 'Sidebar.tsx', 'tree/dragProject.ts'];
+const OWN = ['tree/kids.tsx', 'tree/Tidy.tsx', 'tree/worktrees.tsx', 'tree/Dialogs.tsx', 'tree/SubViews.tsx', 'tree/RowIcon.tsx', 'tree/commands.ts', 'tree/state.ts', 'tree/KidPeek.tsx', 'Sidebar.tsx', 'tree/dragProject.ts', 'tree/HeadBars.tsx', 'tree/ViewMenu.tsx', 'tree/marks.ts'];
 
 const mine = (k: string) => k.startsWith('tree.') || k.startsWith('dialog.');
 
@@ -373,7 +373,7 @@ test('no_catalogue_collision: new keys start with tree., dialog. or projects.new
 const RETIRED = [
   'tree.mergedRemove', 'tree.mergedRemoveLabel', 'tree.pillWaiting', 'tree.pillFailed',
   'tree.strip.open', 'tree.strip.next', 'tree.strip.above', 'tree.strip.below', 'tree.strip.scrollUp', 'tree.strip.scrollDown',
-  'tree.subagents.count', 'tree.subagents.expand', 'tree.subagents.collapse', 'tree.subagents.open',
+  'tree.subagents.count', 'tree.subagents.expand', 'tree.subagents.collapse',
   'tree.cleanup.summary', 'tree.cleanup.action', 'tree.needYou', 'tree.workers.badge', 'tree.workers.more', 'tree.workers.moreIdle',
 ];
 

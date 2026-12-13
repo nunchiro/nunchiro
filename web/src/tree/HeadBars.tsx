@@ -2,12 +2,12 @@
 // order. Each counts every seat of the project, the children the sidebar hides included, so a child that waits or fails
 // always reaches its head. 0 draws nothing, 1 a bare bar, 2 or more the bar and its number. One working, waiting or
 // failed item jumps to its session; more, and any done item, open a popover in the shared row grammar.
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { sessionName } from '../sessionNames';
 import type { Session } from '../types';
 import { BAR_TONES, barOrder, barTone, sessionSlot, type BarTone } from './marks';
-import { RowSlot } from './RowIcon';
+import { Provider, RowSlot } from './RowIcon';
 import type { T } from './state';
 
 const WORD: Record<BarTone, 'treeView.bar.work' | 'treeView.bar.need' | 'treeView.bar.fail' | 'treeView.bar.done'> = { work: 'treeView.bar.work', need: 'treeView.bar.need', fail: 'treeView.bar.fail', done: 'treeView.bar.done' };
@@ -21,8 +21,10 @@ export interface HeadBarsProps {
   merged: number;
   /** Child → its owning Lead's id: a popover row of a child sits under its Lead. */
   owners: ReadonlyMap<string, string>;
-  /** Live children of a Level 1 session, for the Lead's `· N` in the working popover. */
-  kidsOf: (id: string) => number;
+  /** A Lead's face and its `· N`, which opens its Lineage; null for any other session. */
+  leadOf: (s: Session) => { face: ReactNode; n: number; label: string; onOpen: () => void } | null;
+  /** The pill of a row on another machine (the popover reads against This Mac). */
+  machineOf: (s: Session) => ReactNode;
   /** Expanded: the bars dim so the rows below lead. */
   dim: boolean;
   name: string;
@@ -97,7 +99,11 @@ function BarPop({ tone, anchor, list, onClose, ...p }: HeadBarsProps & { tone: B
   useLayoutEffect(() => {
     const r = anchor.getBoundingClientRect();
     const w = box.current?.offsetWidth ?? 0;
-    setAt({ left: Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)), top: r.bottom + 4 });
+    const h = box.current?.offsetHeight ?? 0;
+    // Under the bar; with no room there, above it; never past either edge of the window.
+    const below = r.bottom + 4;
+    const top = below + h <= window.innerHeight - 8 ? below : Math.max(8, Math.min(r.top - h - 4, window.innerHeight - h - 8));
+    setAt({ left: Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)), top });
     box.current?.querySelector<HTMLElement>('button')?.focus();
   }, [anchor]);
   useEffect(() => {
@@ -108,6 +114,7 @@ function BarPop({ tone, anchor, list, onClose, ...p }: HeadBarsProps & { tone: B
     return () => (document.removeEventListener('pointerdown', away, true), document.removeEventListener('keydown', esc, true));
   }, [anchor, onClose]);
   const now = Date.now();
+  const uid = useId();
   // Working and done list Level 1 rows only: a Lead carries its count pill, its finished children are in Lineage.
   const level1 = tone === 'work' || tone === 'done';
   const shown = tone === 'done' ? [...list].sort((a, b) => (b.ended_at ?? b.closed_at ?? 0) - (a.ended_at ?? a.closed_at ?? 0)) : barOrder(tone, list);
@@ -118,15 +125,38 @@ function BarPop({ tone, anchor, list, onClose, ...p }: HeadBarsProps & { tone: B
       <div className="hpop-h">{head}</div>
       {rows.map(({ s, child, lead }) => {
         const slot = sessionSlot(s, now);
-        const kids = tone === 'work' && !child ? p.kidsOf(s.id) : 0;
+        const info = child ? null : p.leadOf(s);
+        const [nameId, slotId] = [`${uid}-n-${s.id}`, `${uid}-s-${s.id}`];
         return (
-          <button key={s.id} type="button" className="hpop-row" data-row={s.id} data-menu="treerow" data-menu-session={s.id} data-menu-title={sessionName(s)} data-child={child || undefined} data-lead-group={lead || undefined} data-mark={lead ? undefined : slot.mark} onClick={() => (onClose(false), p.onJump(s, tone))}>
+          // The row's button lies under its words, so the Lead's count can be a button of its own right after the name.
+          <div key={s.id} className="hpop-row" data-row={s.id} data-menu="treerow" data-menu-session={s.id} data-menu-title={sessionName(s)} data-child={child || undefined} data-lead-group={lead || undefined} data-mark={lead ? undefined : slot.mark}>
+            <button type="button" className="hpop-go" aria-labelledby={lead ? nameId : `${nameId} ${slotId}`} onClick={() => (onClose(false), p.onJump(s, tone))} />
+            {info ? (
+              <span className="lface" aria-hidden>
+                {info.face}
+              </span>
+            ) : (
+              <span className="pm" aria-hidden>
+                <Provider s={s} />
+              </span>
+            )}
             <span className="hpop-n">
-              <span className="hpop-nm">{sessionName(s)}</span>
-              {kids > 0 && <span className="cpill">· {kids}</span>}
+              <span className="hpop-nm" id={nameId}>
+                {sessionName(s)}
+              </span>
+              {info && info.n > 0 && (
+                <button type="button" className="cpill hpop-kids" aria-label={info.label} title={info.label} onClick={() => (onClose(false), info.onOpen())}>
+                  · {info.n}
+                </button>
+              )}
+              {p.machineOf(s)}
             </span>
-            {!lead && <RowSlot state={slot.mark} ms={slot.ms} asks={slot.asks} t={p.t} />}
-          </button>
+            {!lead && (
+              <span id={slotId} className="hpop-slot">
+                <RowSlot state={slot.mark} ms={slot.ms} asks={slot.asks} t={p.t} />
+              </span>
+            )}
+          </div>
         );
       })}
       {tone === 'done' && (

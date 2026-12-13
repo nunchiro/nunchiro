@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, openWindow, REPO, test, showComposer } from './fixtures';
+import { asking } from './decision-rows-seed';
 
 test('composer_text_sends_seen', async ({ app, core }) => {
   fs.writeFileSync(
@@ -30,7 +31,7 @@ test('composer_text_sends_seen', async ({ app, core }) => {
   }[]).find((s) => s.id === session.id)!.pending.map((p) => p.id);
   await expect.poll(() => pending().length).toBe(1);
   const ids = pending();
-  await expect(app.locator(`.tree [data-item="${ids[0]}"]`)).toBeVisible();
+  await expect(asking(app, session.id)).toBeVisible();
   await textarea.fill('second');
   await app.locator('.composer .send').click();
   await expect.poll(() => sent.filter((r) => r.op === 'send_keys').length).toBe(2);

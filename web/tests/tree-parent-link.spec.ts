@@ -74,10 +74,10 @@ while [ ! -f end ]; do sleep 0.05; done
 exit 3
 `;
 
-// Ticket 286 r5, then two levels: a worker whose agent ended leaves the running children (its Lead's pill and Level 2);
-// it is in Lineage's previous agents, and never comes back as a Level 1 row. Only a failed worker keeps its shell (a clean
-// end closes it: agent_exit_shell.rs), so the fake agent fails.
-test('ended_worker_reads_done: an ended worker leaves its Lead\'s pill and Level 2, and gets no row of its own', async ({ app, core }) => {
+// Ticket 286 r5, then two levels: a worker whose agent failed stays with its Lead (the red pill and Level 2) while it counts
+// on the red bar, and never comes back as a Level 1 row. Only a failed worker keeps its shell (a clean end closes it:
+// agent_exit_shell.rs), so the fake agent fails.
+test('failed_worker_stays_with_its_lead: a failed worker keeps its place on the Lead\'s pill and Level 2, and gets no row of its own', async ({ app, core }) => {
   openQuiet(core);
   fs.writeFileSync(path.join(core.home, 'bin/claude'), ENDING, { mode: 0o700 });
   const coordinator = await start(core, core.project('orch'), 'coordinator');
@@ -89,8 +89,9 @@ test('ended_worker_reads_done: an ended worker leaves its Lead\'s pill and Level
   await expect(kidRows(app, coordinator.id)).toHaveCount(1);
   await expect(count(app, coordinator.id)).toHaveText('· 1');
   fs.writeFileSync(path.join(folder, 'end'), '');
-  await expect(kidRows(app, coordinator.id)).toHaveCount(0, { timeout: 15_000 });
-  await expect(count(app, coordinator.id)).toHaveCount(0);
+  await expect(kidRows(app, coordinator.id)).toHaveAttribute('data-mark', 'fail', { timeout: 15_000 });
+  await expect(count(app, coordinator.id)).toHaveAttribute('data-tone', 'fail');
+  await showKids(app, false);
   await expect(rowOf(app, worker)).toHaveCount(0);
   const now = (core.cli('snapshot', '--json').sessions as { id: string; state: string; agent_ended?: boolean }[]).find((x) => x.id === worker);
   expect(now).toMatchObject({ state: 'running', agent_ended: true });

@@ -5,7 +5,7 @@
 // focus + Enter only (needs 128). A real core and fake agents; the window's socket is proxied to record answers.
 import type { Page } from '@playwright/test';
 import { expect, openWindow, test, type Core } from './fixtures';
-import { fakes, gitRepo, pending, PERMISSION, proxy, QUESTION, show } from './decision-rows-seed';
+import { fakes, gitRepo, pending, PERMISSION, proxy, QUESTION, show, asking } from './decision-rows-seed';
 import { icon, sidebar } from './d5b';
 
 const TRUST = ' Do you trust this folder?\r\n ❯ 1. Yes, I trust this folder\r\n   2. No, exit\r\n';
@@ -24,7 +24,7 @@ async function setup(app: Page, core: Core) {
 /** The prompt on screen, then the Decisions widget open on it. */
 async function ask(app: Page, core: Core, a: Agent, screen: string) {
   show(a.cwd, 'go-a', screen);
-  await expect(app.locator(`.q[data-line="${a.id}"]`)).toBeVisible({ timeout: 8000 });
+  await expect(asking(app, a.id)).toBeVisible({ timeout: 8000 });
   await icon(app, 'right', 'Decisions').click();
   const card = sidebar(app, 'right').locator('.dc-item');
   await expect(card).toHaveCount(1);

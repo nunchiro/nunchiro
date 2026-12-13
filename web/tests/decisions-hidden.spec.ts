@@ -5,7 +5,7 @@
 import type { Page } from '@playwright/test';
 import path from 'node:path';
 import { expect, openWindow, test, type Core } from './fixtures';
-import { behind, fakes, gitRepo, pending, PERMISSION, proxy, QUESTION, show } from './decision-rows-seed';
+import { behind, fakes, gitRepo, pending, PERMISSION, proxy, QUESTION, show, asking } from './decision-rows-seed';
 import { icon, sidebar } from './d5b';
 
 // U+202E right-to-left override, U+200B zero-width space, U+E0041 tag letter A.
@@ -27,7 +27,7 @@ async function setupItem(app: Page, core: Core, screen: string, edit: (d: Item) 
   await openWindow(app);
   await behind(app, a.id);
   show(a.cwd, 'go-a', screen);
-  const line = app.locator(`.q[data-line="${a.id}"]`);
+  const line = asking(app, a.id);
   await expect(line).toBeVisible({ timeout: 8000 });
   return { a, px, line };
 }
@@ -53,21 +53,6 @@ test('decision_card_hides_hidden_characters: the card shows the prompt text with
   await expect(item.locator('.dc-what')).toContainText('touch out-a');
   await expect(item.locator('.dc-code')).toContainText('touch out-a');
   for (const sel of ['.dc-what', '.dc-why', '.dc-code']) expect(await item.locator(sel).textContent()).not.toMatch(HIDDEN);
-});
-
-test('decision_line_hides_hidden_characters: the tree row decision line and its title show the item without them', async ({ app, core }) => {
-  const { line } = await setup(app, core, 'touch out-a', dirty);
-  const qt = line.locator('.qt');
-  await expect(qt).toContainText('touch out-a');
-  expect(await qt.textContent()).not.toMatch(HIDDEN);
-  const title = (await qt.getAttribute('title')) ?? '';
-  expect(title).toContain('touch out-a');
-  expect(title).not.toMatch(HIDDEN);
-  await line.locator('[data-act="peek"]').click();
-  const peek = app.locator('.peek code');
-  await expect(peek).toContainText('touch out-a');
-  expect(await peek.textContent()).not.toMatch(HIDDEN);
-  expect(await peek.getAttribute('title')).not.toMatch(HIDDEN);
 });
 
 test('hidden_text_item_answer_frame_unchanged: answering an item with hidden characters sends the plain-text frame for that item', async ({ app, core }) => {
@@ -105,9 +90,7 @@ test('decision_text_keeps_visible_text: Korean and an emoji with ZWJ keep every 
   // order; Korean, a plain emoji and a variation selector are untouched.
   const sent = 'touch 파일-👩\u200d💻-❤\ufe0f-🎉';
   const shown = 'touch 파일-👩💻-❤\ufe0f-🎉';
-  const { line } = await setup(app, core, 'touch out-a', (t) => t.replace('touch out-a', sent));
-  await expect(line.locator('.qt')).toHaveText(`Run ${shown}`); // B20 (ticket 991): the line names the ask
-  expect(await line.locator('.qt').getAttribute('title')).toContain(shown);
+  await setup(app, core, 'touch out-a', (t) => t.replace('touch out-a', sent));
   const item = await card(app, core);
   await expect(item.locator('.dc-what')).toContainText(shown);
   await expect(item.locator('.dc-code')).toContainText(shown);
@@ -130,16 +113,6 @@ test('decision_card_choice_labels_plain: card option labels show without U+202E 
   for (const t of await options.allTextContents()) expect(t).not.toMatch(HIDDEN);
   await options.nth(0).click();
   await expect.poll(() => px.sent.map((s) => s.answer)).toEqual([{ type: 'choose', index: 0 }]);
-});
-
-test('decision_line_choice_labels_plain: the row choose menu shows labels without them; picking one sends its own index', async ({ app, core }) => {
-  const { line, px } = await setupItem(app, core, QUESTION, labels);
-  await line.locator('[data-act="choose"]').click();
-  const menu = line.getByRole('menuitem');
-  await expect(menu).toHaveText(PLAIN_LABELS.slice(0, 2));
-  for (const t of await menu.allTextContents()) expect(t).not.toMatch(HIDDEN);
-  await menu.nth(1).click();
-  await expect.poll(() => px.sent.map((s) => s.answer)).toEqual([{ type: 'choose', index: 1 }]);
 });
 
 test('decision_card_allow_always_tip_plain: the "don\'t ask again" tip names the option without hidden characters; a click sends allow_always', async ({ app, core }) => {

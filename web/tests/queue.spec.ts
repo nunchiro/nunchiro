@@ -1,6 +1,6 @@
 // Ticket 08: the answer strip, the strip-off answer card, OS notifications per session level and stale
 // flags, against a real core with fake agents (real agents: scripts/scenario/matrix.sh).
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -114,9 +114,22 @@ async function answer(page: Page, label: string, name: RegExp, opts: { timeout?:
   await card(page, label).getByRole('button', { name }).click(opts);
 }
 const card = (page: Page, label: string) => page.locator('#waiting-strip .qcard').filter({ hasText: label });
-/** V2.5-67 (c18c420e): a decision line under a session's own tree row carries no session name (the name shows only under a
- *  project head, DecisionLine.tsx), so the line is picked through its session block: the `.sess` holding the row "name, …". */
-const lineOf = (page: Page, name: string) => page.locator('.tree .sess').filter({ has: page.getByRole('button', { name: new RegExp(`^${name}, `) }) }).locator('.q');
+/** The session's tree row once it wears the needs-you mark: the sidebar says an ask on the row, with no line under it. */
+const askingRow = (page: Page, name: string) => page.locator('.tree button.row.wt2[data-mark="need"]').and(page.getByRole('button', { name: new RegExp(`^${name}, `) }));
+/** The id of the item the core holds for one session. */
+const itemOf = async (core: Core, session: string) => {
+  const find = () => (core.cli('snapshot', '--json').sessions as { id: string; pending: { id: string }[] }[]).find((s) => s.id === session)?.pending[0]?.id;
+  await expect.poll(find, { timeout: 8000 }).toBeTruthy();
+  return find()!;
+};
+/** Opens the Decisions widget and puts the keyboard on `target`, a button of one of its cards. */
+const openOn = async (page: Page, target: Locator) => {
+  await page.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: 'Decisions' }).click();
+  await expect(async () => {
+    await target.focus();
+    await expect(target).toBeFocused({ timeout: 100 });
+  }).toPass();
+};
 /** V2.5-67 (1511f61f, needs 130): the notification level is a button (`.qlevel-btn`) opening a menu, not a combobox. */
 const LEVEL = { all: 'notify: all', waiting: 'notify: waiting only', muted: 'notify: muted' };
 const levelButton = (page: Page, name: string) => page.getByRole('button', { name: `Notifications for ${name}` });
@@ -231,8 +244,9 @@ test('strip and tree show exactly the items in snapshot --json', async ({ app, c
   const seen = async () => {
     const ids = pending(core).sort();
     const line = await app.locator('#waiting-strip .qcard').getAttribute('data-item');
-    const tree = await app.locator('.tree .q').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.item).sort());
-    return { line: ids.includes(line ?? ''), tree: JSON.stringify(tree) === JSON.stringify(ids) };
+    const rows = await app.locator('.tree button.row.wt2[data-mark="need"]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.menuSession).sort());
+    const asking = (core.cli('snapshot', '--json').sessions as { id: string; pending: unknown[] }[]).filter((s) => s.pending.length).map((s) => s.id).sort();
+    return { line: ids.includes(line ?? ''), tree: JSON.stringify(rows) === JSON.stringify(asking) };
   };
   await expect.poll(seen).toEqual({ line: true, tree: true });
 });
@@ -256,7 +270,8 @@ test('answering from the strip resolves the item in the agent', async ({ app, co
   // A question it answers in place (brought into the strip's one line as a notification click does).
   const q = core.agent(p, 'agent-q', 'go-q');
   show(p, 'go-q', QUESTION);
-  const qItem = await lineOf(app, 'agent-q').getAttribute('data-item', { timeout: 8000 });
+  const qItem = await itemOf(core, q.id);
+  await expect(askingRow(app, 'agent-q')).toBeVisible();
   await app.evaluate((id) => window.dispatchEvent(new CustomEvent('nunchiro:queue.focus', { detail: { id } })), qItem);
   await answer(app, 'agent-q', /1 red/);
   await expect.poll(() => core.read(q.id)).toContain('answered 1');
@@ -280,7 +295,7 @@ test('a hook-sourced permission is answered through the hook while the window is
   await expect.poll(() => pending(core)).toEqual([]);
 });
 
-test('keyboard: a tree row opens its panel card; answer keys act only while the card has focus', async ({ app, core }) => {
+test('keyboard: answer keys act only while the Decisions card has focus', async ({ app, core }) => {
   fakes(core);
   const p = core.project('nunchiro');
   const writer = core.shell(p, 'writer');
@@ -299,9 +314,7 @@ test('keyboard: a tree row opens its panel card; answer keys act only while the 
   await app.keyboard.type('1');
   await expect(app.locator('.cbox textarea')).toHaveValue('1');
   await app.mouse.move(900, 200);
-  // V2-8e (HIDEROWS): the row opens the session's panel card, its first answer focused.
-  await lineOf(app, 'agent-a').locator('.qt').click(); // V2.5-67 (c18c420e): no .who under a session's own row
-  await expect(app.locator('.deccard [data-act="choose"]').first()).toBeFocused();
+  await openOn(app, app.locator('.deccard [data-act="choose"]').first());
   await settledCard(app, core);
   await app.keyboard.press('Digit2');
   await expect.poll(() => core.read(a.id)).toContain('answered 2');
@@ -414,10 +427,9 @@ test('options that persist to user config are text with "answer in the terminal"
   await expect(perm).toContainText('answer in the terminal');
   show(p, 'go-q', QUESTION);
   await expect.poll(() => pending(core).length, { timeout: 5000 }).toBe(2); // both waiting; which card the strip shows is not promised
-  // V2-8e (HIDEROWS): a tree row opens its panel card; the persistent option is text there too.
-  await lineOf(app, 'agent-q').locator('.qt').click(); // V2.5-67 (c18c420e): no .who under a session's own row
+  // The persistent option is text on the Decisions card too.
   const q = app.locator('.deccard').filter({ hasText: 'agent-q' }); // the Decisions widget lists every session's card
-  await expect(q.locator('[data-act="choose"]').first()).toBeFocused();
+  await openOn(app, q.locator('[data-act="choose"]').first());
   await expect(q.locator('.dc-btns').getByRole('button')).toHaveText([/red/, /blue/, /Cancel/]);
   // Ticket 294 item 3: every option is listed; ticket 991 B4: the persistent one as text, never a button that does nothing.
   await expect(q.locator('.dc-btns [data-act="option"]')).toHaveText(/Always pick red/);
@@ -446,7 +458,6 @@ test('items restored after a core restart show as checking until proved again', 
   await expect(c).toBeVisible({ timeout: 5000 });
   await expect(c).toContainText('checking · restored after a restart');
   await expect(c).toHaveAttribute('data-checking', 'true');
-  await expect(app.locator(`.q[data-item="${before}"]`)).toContainText('checking');
   // Not answerable while checking: the plan is pinned in chat-diff-card-model.spec.ts and the core refuses it
   // (sessions/reattach_tests.rs); any resize the window makes may prove it again at once, so no click here.
   // The window opened the session (its terminal is fitted): a resize makes the agent redraw, which proves the request
@@ -485,7 +496,7 @@ test('a restored item not proved again within 10 s offers Open terminal', async 
   expect(pending(core).length).toBe(1);
 });
 
-test('legacy strip off migrates to always-reserved tray and tree row still opens panel card', async ({ app, core }) => {
+test('legacy strip off migrates to always-reserved tray; the Decisions card still answers', async ({ app, core }) => {
   fakes(core);
   await app.addInitScript(() => localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ strip: 'off' })));
   const p = core.project('nunchiro');
@@ -494,15 +505,14 @@ test('legacy strip off migrates to always-reserved tray and tree row still opens
   await openWindow(app);
   show(p, 'go-a', PERMISSION('touch out-a'));
   show(p, 'go-b', PERMISSION('touch out-b'));
-  await expect(app.locator('.tree .q')).toHaveCount(2, { timeout: 5000 });
+  await expect(app.locator('.tree button.row.wt2[data-mark="need"]')).toHaveCount(2, { timeout: 5000 });
   await expect(app.locator('#waiting-strip .qcard')).toHaveCount(1);
   const pane = await app.locator('.pane').boundingBox();
-  // Tree row opens the Decisions widget on that session while the tray stays reserved.
-  await lineOf(app, 'agent-a').click(); // V2.5-67 (c18c420e): picked through its session row
-  await expect(app.locator('#waiting-strip .qcard')).toHaveCount(1);
+  // The Decisions widget opens while the tray stays reserved. A screen-only request is risky (the core cannot read its
+  // tool): allow is focus, then Enter.
   const cardOf = (name: string) => deccard(app, name);
-  // A screen-only request is risky (the core cannot read its tool): deny takes focus; allow is focus, then Enter.
-  await expect(cardOf('agent-a').locator('[data-act="deny"]')).toBeFocused();
+  await openOn(app, cardOf('agent-a').locator('[data-act="deny"]'));
+  await expect(app.locator('#waiting-strip .qcard')).toHaveCount(1);
   await settledCard(app, core);
   // The widget lives in the right sidebar: the chat keeps its room. The core keeps the item's id through the redraw
   // (v1a-71 grace) and the card reads the live item.
@@ -514,8 +524,7 @@ test('legacy strip off migrates to always-reserved tray and tree row still opens
   // The right sidebar narrows the main zone below the minimum columns, so V1A-60 folds the tree: close the widget to bring it back.
   await app.getByRole('navigation', { name: 'Right bar' }).getByRole('button', { name: 'Decisions' }).click();
   // Escape in an opened widget answers nothing.
-  await lineOf(app, 'agent-b').click(); // V2.5-67 (c18c420e): picked through its session row
-  await expect(cardOf('agent-b').locator('[data-act="deny"]')).toBeFocused();
+  await openOn(app, cardOf('agent-b').locator('[data-act="deny"]'));
   await settledCard(app, core);
   await app.keyboard.press('Escape');
   await expect(cardOf('agent-b')).toHaveCount(1);
@@ -531,9 +540,8 @@ test('answer_waits_on_settled_card: a refit right before the Enter re-keys the i
   await openWindow(app);
   show(p, 'go-a', PERMISSION('touch out-a'));
   show(p, 'go-b', PERMISSION('touch out-b'));
-  await expect(app.locator('.tree .q')).toHaveCount(2, { timeout: 15_000 });
-  await lineOf(app, 'agent-a').click();
-  await expect(deccard(app, 'agent-a').locator('[data-act="deny"]')).toBeFocused();
+  await expect(app.locator('.tree button.row.wt2[data-mark="need"]')).toHaveCount(2, { timeout: 15_000 });
+  await openOn(app, deccard(app, 'agent-a').locator('[data-act="deny"]'));
   await settledCard(app, core);
   // The window resizes the terminal; the fake redraws on the resize and the core files the prompt under a new item id.
   await app.setViewportSize({ width: 1380, height: 880 });
@@ -542,7 +550,7 @@ test('answer_waits_on_settled_card: a refit right before the Enter re-keys the i
   expect(pending(core).length).toBe(1);
 });
 
-test('legacy signal only migrates cleanly to always-reserved tray and tree lines', async ({ app, core }) => {
+test('legacy signal only migrates cleanly to always-reserved tray and tree marks', async ({ app, core }) => {
   fakes(core);
   await app.addInitScript(() => localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ strip: 'signal' })));
   const p = core.project('nunchiro');
@@ -550,7 +558,7 @@ test('legacy signal only migrates cleanly to always-reserved tray and tree lines
   await openWindow(app);
   show(p, 'go-a', PERMISSION('touch out-a'));
   await expect(app.locator('.grp[data-project="nunchiro"]')).toHaveAttribute('data-urgency', 'waiting');
-  await expect(app.locator('.tree .q')).toHaveCount(1);
+  await expect(app.locator('.tree button.row.wt2[data-mark="need"]')).toHaveCount(1);
   await expect(app.locator('#waiting-strip .qcard')).toHaveCount(1);
 });
 
@@ -572,8 +580,8 @@ test('notifications: each new item raises one; muting stops them but not the que
   // The older item holds the strip's line (V1A-60b): a, then b as +1.
   await expect(card(app, 'agent-a')).toBeVisible({ timeout: 5000 });
   show(p, 'go-b', PERMISSION('touch out-b'));
-  await expect(lineOf(app, 'agent-a')).toBeVisible({ timeout: 5000 }); // V2.5-67 (c18c420e): picked through its session row
-  await expect(lineOf(app, 'agent-b')).toBeVisible();
+  await expect(askingRow(app, 'agent-a')).toBeVisible({ timeout: 5000 });
+  await expect(askingRow(app, 'agent-b')).toBeVisible();
   await expect(app.locator('#waiting-strip .qmore')).toHaveText('+1');
   await expect.poll(() => notes(app)).toHaveLength(1);
   expect((await notes(app))[0].title).toContain('agent-a');
@@ -643,7 +651,6 @@ test('stale: a quiet session is flagged in the tree row and strip; "waiting only
   await setLevel(app, 'quiet', 'waiting');
   await expect(app.locator(`button.row.wt2[data-menu-session="${quiet.id}"]`)).toHaveAttribute('data-kind', 'stale', { timeout: 8000 });
   await expect(app.locator(`button.row.wt2[data-menu-session="${loud.id}"]`)).toHaveAttribute('data-kind', 'stale', { timeout: 8000 });
-  await expect(app.locator('.tree .q').first()).toContainText('stale');
   await expect(card(app, 'quiet')).toContainText('stale');
   // Stale is a flag, not a question: the card opens the session and has no answer buttons.
   await card(app, 'quiet').locator('.what').click();

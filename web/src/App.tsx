@@ -44,7 +44,7 @@ import { count, LayoutStore } from './layout/store';
 import { orderSessions, sessionName, Tree } from './Sidebar';
 import { setNameScope } from './sessionNames';
 import { buildTree, withNames, withoutClosedHeads } from './tree'; // V2-9a
-import { alsoInDecisions, asks, hasCard, scopeToPlace, withMerges, withoutFront } from './tree/decisions';
+import { asks, hasCard, scopeToPlace, withMerges, withoutFront } from './tree/decisions';
 import { ProjectDialogs } from './tree/Dialogs';
 import { useWorktrees, WorktreeLayer } from './tree/worktrees'; // V2-8a
 import { leadSeatMate, useTeam } from './lead/lead'; // ticket 990
@@ -416,7 +416,7 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
   }, [copied]);
   // v1a-42: copy mode ends when its session closes or another tab is shown (it swallows every key).
   useEffect(() => void (copyId && current?.id !== copyId && (fromSink(), setCopyId(null))), [copyId, current?.id]);
-  const { onAction, onDetails, jump, setJump, back, showDecisions } = useDecisionJump({ open, active, tabs, setActive, sessions }); // V2-8e
+  const { onAction, jump, setJump, back, showDecisions } = useDecisionJump({ open, active, tabs, setActive, sessions }); // V2-8e
   // V2-8e: every answer from a decision row, its peek or the card: one per item (answerOnce); an Outbox card's Undo is its second.
   const onAnswer: OnAnswer = useCallback(
     (d, a, confirmed) =>
@@ -494,12 +494,8 @@ function Shell({ core, boot }: { core: CoreClient; boot: Boot }) {
           selected={pj.selected}
           keyOf={(project) => ((i) => (i >= 0 && i < 9 ? jumpChip(bindings, 'project.jump', i + 1) : ''))(projectPaths.indexOf(project))}
           tabKeyOf={(id) => ((i) => (i >= 0 && i < 9 ? jumpChip(bindings, 'session.jump', i + 1) : ''))(pj.visible.indexOf(id))} // ticket 377: only a session open in the visible project's first nine tabs
-          onAction={onAction}
-          onAnswer={onAnswer} // V2-8e
-          onDetails={(d) => void (d.session_id === front && !alsoInDecisions(d) && focusCard(document.querySelector('.composer .deccard.docked')) || onDetails(d))} // V2-8e; ticket 1030: the session in front's card is above its composer
           // N25 (look 1117 v3): a board card whose task waits on a merge card names that merge in the tree, as the card does.
           board={treeItems} // v1b-18
-          needYou={{ sessions: deciding, owner: ownerList }} // ticket 1067: the lead row's pill says the Team view's number
           projects={pt} // V2-9a
           wt={wt} // V2-8a
           subviews={nest.subviews /* layout-b */}

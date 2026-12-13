@@ -175,6 +175,8 @@ export interface Session {
   side_chat?: boolean;
   side_parent?: string;
   side_split?: string;
+  /** The core's count of a session's live descendants; absent until the core sends it. */
+  children?: { total?: number; by_machine?: Record<string, number> };
   id: string;
   kind: AgentKind;
   project: string;

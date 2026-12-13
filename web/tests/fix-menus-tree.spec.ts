@@ -14,7 +14,7 @@ test('waiting_row_shows_elapsed_time_from_the_mockup', async ({ app, core }) => 
   openQuiet(core);
   await riskPatches(app, { 'build-fix': { waiting: 'permission', text: 'npm test 실행 허용?' } });
   await show(app, 'light');
-  const row = app.locator('.sess .row.wt2').first();
+  const row = app.locator('.tree button.row.wt2[data-mark="need"]').first();
   await expect(row).toBeVisible();
   // Ticket 1041 (mockup polish-1121): the row shows its word, not its age; the age (observed 2 min ago) is in the tip.
   await expect(row.locator('.tm')).toHaveCount(0);
@@ -23,42 +23,6 @@ test('waiting_row_shows_elapsed_time_from_the_mockup', async ({ app, core }) => 
   await expect(row.locator('.tip')).toContainText('2 min');
   // Design book: the dot and the word say it; no glyph follows the word.
   await expect(row.locator('.ic')).toHaveCount(0);
-});
-
-/** How much of the question itself paints inside its own box, chip excluded: 0 means the chip ate the whole line. */
-const questionPainted = (el: HTMLElement) => {
-  const qt = el.querySelector<HTMLElement>('.qt')!;
-  const clip = qt.getBoundingClientRect().right;
-  const range = document.createRange();
-  const dot = qt.querySelector('.warn'); // V2.5-34: under a project head the dot leads the line, outside the question
-  if (dot) range.setStartAfter(dot);
-  else range.setStart(qt, 0);
-  range.setEnd(qt, qt.childNodes.length);
-  return [...range.getClientRects()].reduce((w, r) => w + Math.max(0, Math.min(r.right, clip) - r.left), 0);
-};
-
-test('question_stays_one_line_and_the_caution_chip_keeps_it', async ({ app, core }) => {
-  const p = repo(core, 'lumen');
-  worktree(core, p, 'feature-x');
-  worktree(core, p, 'sizing-v2');
-  // A shell session's risky line (audit row 02); since RC gap 3 it sits under the session's own row.
-  core.shell(p, 'build-fix');
-  openQuiet(core);
-  await riskPatches(app, { 'build-fix': { waiting: 'permission', text: 'build/ 삭제 실행 허용?', risky: true } });
-  await show(app, 'light');
-  const line = app.locator('.sess:not(.hl) .q[data-risky]'); // RC gap 3: the line sits under build-fix's own row
-  await expect(line).toBeVisible();
-  // One line, as the session row above it: the mockup's .q is 29px tall at its 30 px rows, one less than the row (ticket
-  // 1041 lane 1 made rows 32 by default, so the line is 31).
-  const rowH = (await app.locator('.sess:not(.hl) .row.wt2').first().boundingBox())!.height;
-  expect((await line.boundingBox())!.height).toBeLessThanOrEqual(rowH - 1);
-  // The chip rides inside the question's span, so it cannot push the question out of the line.
-  const [chip, qt] = [await line.locator('.warn').boundingBox(), await line.locator('.qt').boundingBox()];
-  expect(chip!.x + chip!.width).toBeLessThanOrEqual(qt!.x + qt!.width);
-  // The question paints, not just its box: before this lane the box was 54px, all of it the chip, and no word of the
-  // question showed (audit row 02, "주의 칩 뒤 질문이 보이지 않고").
-  expect(await line.evaluate(questionPainted)).toBeGreaterThan(40);
-  await expect(line.locator('.warn')).toHaveText('Caution');
 });
 
 // The narrow-sidebar half of rows 09/13/14: at the 256px the brief names, the head holds "3 projects", the strip and

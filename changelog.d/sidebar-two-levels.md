@@ -3,3 +3,4 @@
 - A project header now shows up to four bars: working, needs you, failed and done. A bar with one item opens it at once; a bar with more opens a short list. The done list has a `Clean N merged` button that replaces the old "Ready to clean up" line.
 - With a second machine linked, the sidebar can filter by machine and group by machine. Rows on another machine carry its name. With one Mac, nothing changes.
 - The floating pill that pointed at urgent rows above or below the visible part of the sidebar is gone, so it never covers the last row.
+- A waiting row no longer shows the command and its buttons under it. Answer on the card above the message box or in Decisions.

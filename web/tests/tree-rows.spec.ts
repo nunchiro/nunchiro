@@ -255,33 +255,11 @@ test('strip_on_every_head: an open project shows the bars too (needs 196), dimme
   await expect.poll(() => strip(head)).toBe('work1 need2 fail1');
   await expect(head.locator('.hbars')).toHaveAttribute('data-dim', 'true');
   await grp.getByRole('button', { name: 'Collapse repo' }).click();
-  // V2-8e (HIDEROWS, needs 95): folding hides only quiet rows; the two your-turn rows (perm, asks) stay.
-  await expect(rowsOf(app)).toHaveCount(2);
+  // A folded project shows its head alone; the bars carry the asks.
+  await expect(rowsOf(app)).toHaveCount(0);
   // 5 worktree sessions and the main folder's idle shell.
   expect(await strip(head)).toBe('work1 need2 fail1');
   await expect(head.locator('.hbars')).not.toHaveAttribute('data-dim', /.*/);
-});
-
-test('decision_rows_stay_under_folded_headers: a folded project keeps its answerable rows; 3 waiting show 2 rows and +1', async ({ app, core }) => {
-  const p = gitRepo(core, 'repo');
-  for (const l of ['a', 'b', 'c']) wtSession(core, p, l);
-  const patch = await patchSnapshots(app);
-  await openWindow(app);
-  for (const l of ['a', 'b', 'c']) patch.set(l, { waiting: 'permission' });
-  const grp = app.locator('.grp[data-project="repo"]');
-  // V2-8e (HIDEROWS): open, each your-turn worktree row carries its own line; folded, two show and "+1 waiting".
-  await expect(grp.locator('.q')).toHaveCount(3);
-  await grp.getByRole('button', { name: 'Collapse repo' }).click();
-  await expect(grp.locator('.q')).toHaveCount(2);
-  await expect(grp.locator('.more')).toHaveText('+1 waiting');
-  await app.evaluate(() => {
-    (window as unknown as { focused: unknown[] }).focused = [];
-    window.addEventListener('nunchiro:queue.focus', (e) => (window as unknown as { focused: unknown[] }).focused.push((e as CustomEvent).detail));
-  });
-  // DECISIONW: the row opens the Decisions widget (right sidebar; it lists every session's card) instead of the strip card.
-  await grp.locator('.q').first().click();
-  expect(await app.evaluate(() => (window as unknown as { focused: unknown[] }).focused)).toHaveLength(0);
-  await expect(app.locator('aside.sbar[data-side="right"] .deccard').first()).toBeVisible();
 });
 
 test('group_fold_keeps_urgent_rows: a folded group keeps split counts, the merged bar and broken/waiting rows without project headers', async ({ app, core }) => {
@@ -305,9 +283,9 @@ test('group_fold_keeps_urgent_rows: a folded group keeps split counts, the merge
   // needs 130 (FIDELITY BAR, 2026-10-29), mockup ③, supersedes TREEROWS G2 here: the folded group head carries its
   // projects' bars summed.
   await expect(group.locator('.ghead .hbars .hb')).not.toHaveCount(0);
-  // The waiting row keeps its project context and decision line without a project header.
-  await expect(group.locator('.grp[data-project="repo"] .q')).toHaveCount(1);
-  await expect(group.locator(':scope > .sess')).toHaveCount(0);
+  // The waiting row keeps its project context without a project header, and draws no line under it.
+  await expect(group.locator('.grp[data-project="repo"] button.row.wt2[data-mark="need"]')).toHaveCount(1);
+  await expect(group.locator('.q')).toHaveCount(0);
 });
 
 test('cleanup_line_counts_only: absent in the live tree (no facts exist on main)', async ({ app, core }) => {

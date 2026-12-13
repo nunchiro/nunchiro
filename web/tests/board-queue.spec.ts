@@ -1,24 +1,10 @@
 // v1b-18: needs-decision board cards in the strip and the tree action rows, against a real core with a file
 // integration source (no agent).
-import type { Page } from '@playwright/test';
 import fs from 'node:fs';
-import net from 'node:net';
 import path from 'node:path';
 import { boxes, expect, HANGUL, openWindow, stripOnTop, test, unmoved, type Core } from './fixtures';
 import { board, card, cards, flag } from './board-queue-seed';
 
-/** One owner request over the core's unix socket (what the CLI and the board widget send). */
-function owner(core: Core, request: object): Promise<{ Ok?: Record<string, unknown>; Err?: string }> {
-  const token = fs.readFileSync(path.join(core.home, 'core.token'), 'utf8').trim();
-  return new Promise((resolve, reject) => {
-    const s = net.createConnection(path.join(core.home, 'core.sock'));
-    let data = '';
-    s.on('data', (b) => (data += b.toString('utf8')));
-    s.on('end', () => resolve(JSON.parse(data)));
-    s.on('error', reject);
-    s.write(JSON.stringify({ token, request }) + '\n');
-  });
-}
 const resolved = (core: Core) => {
   try {
     return JSON.parse(fs.readFileSync(path.join(core.home, 'board.json'), 'utf8')).resolved ?? null;
@@ -26,12 +12,11 @@ const resolved = (core: Core) => {
     return null;
   }
 };
-const row = (page: Page, id: string) => page.locator(`.tree .q[data-item="${id}"]`);
 
 // needs 107 (ticket 180): the strip is not drawn above the composer; this spec is about the strip, so it sits under it.
 test.beforeEach(({ core }) => stripOnTop(core, { below: true }));
 
-test('a flagged card shows in the strip and its project’s tree slot; an unknown project in the strip only', async ({ app, core }) => {
+test('a flagged card shows in the strip; the tree draws no line for it', async ({ app, core }) => {
   board(core);
   const p = core.project('alpha');
   core.shell(p, 'alpha shell');
@@ -40,30 +25,10 @@ test('a flagged card shows in the strip and its project’s tree slot; an unknow
   // V1A-60b: the oldest holds the strip's one line; the other two are its +2.
   await expect(card(app, 'integration:roadmap:known@1')).toBeVisible();
   await expect(app.locator('#waiting-strip .qmore')).toHaveText('+2');
-  await expect(row(app, 'integration:roadmap:known@1')).toBeVisible();
-  await expect(app.locator('.tree .q[data-item*="lost"], .tree .q[data-item*="none"]')).toHaveCount(0);
+  await expect(app.locator('.tree .q')).toHaveCount(0);
   // The global count holds every item, wherever it sits.
   await expect(app.locator('.qstrip .sh')).toContainText('· 3 ·');
-  await expect(row(app, 'integration:roadmap:known@1')).toContainText('roadmap');
-  await expect(row(app, 'integration:roadmap:known@1')).toHaveAttribute('aria-label', /board decision/);
   await expect(card(app, 'integration:roadmap:known@1').locator('.dim')).toHaveText('alpha');
-  // V2-8e (HIDEROWS, needs 95, superseding needs 40 here): folding hides only quiet rows; a project-level decision
-  // stays right under the header.
-  await app.getByRole('button', { name: 'Collapse alpha' }).click();
-  await expect(row(app, 'integration:roadmap:known@1')).toHaveCount(1);
-  await expect(card(app, 'integration:roadmap:known@1')).toBeVisible();
-});
-
-test('a manual card moved into the needs-decision column shows under its linked session’s project', async ({ app, core }) => {
-  board(core);
-  const s = core.shell(core.project('beta'), 'beta shell');
-  await openWindow(app);
-  const put = await owner(core, { op: 'board_put', id: null, title: 'Pick a name', session_id: s.id, column: 'working' });
-  const id = ((put.Ok!.board as { cards: { id: string; source: string }[] }).cards.find((c) => c.source === 'manual')!).id;
-  const moved = await owner(core, { op: 'board_move', source: 'manual', id, column: 'ask' });
-  const at = ((moved.Ok!.board as { cards: { id: string; updated_at: number }[] }).cards.find((c) => c.id === id)!).updated_at;
-  await expect(card(app, `manual:${id}@${at}`)).toContainText('Pick a name');
-  await expect(row(app, `manual:${id}@${at}`)).toBeVisible();
 });
 
 test('Resolved marks the card resolved by identity and updated_at; a newer updated_at raises it again', async ({ app, core }) => {
@@ -160,7 +125,7 @@ test('a Hangul 64 KiB question ellipsises in the strip, shows whole on expand, a
   await expect(full).toBeHidden();
 });
 
-test('500 flagged cards are all counted; the strip shows 1 and "+499", the tree 2 and its "+N"', async ({ app, core }) => {
+test('500 flagged cards are all counted; the strip shows 1 and "+499", the tree draws none', async ({ app, core }) => {
   board(core);
   const p = core.project('many');
   core.shell(p, 'many shell');
@@ -169,8 +134,7 @@ test('500 flagged cards are all counted; the strip shows 1 and "+499", the tree 
   await expect(app.locator('.qstrip .sh')).toContainText('· 500 ·');
   await expect(app.locator('.qcard[data-kind="board"]')).toHaveCount(1);
   await expect(app.locator('.qmore')).toHaveText('+499');
-  await expect(app.locator('.tree .q')).toHaveCount(2);
-  await expect(app.locator('.tree .more')).toHaveAttribute('data-more', '498');
+  await expect(app.locator('.tree .q, .tree .more')).toHaveCount(0);
 });
 
 test('a new board decision notifies with kind, source and project only, never the question', async ({ app, core }) => {
@@ -281,7 +245,7 @@ test('notify_menu_positioned_everywhere: the menu opens against its button in th
   expect(Math.abs(head.m.x + head.m.width - (head.b.x + head.b.width))).toBeLessThanOrEqual(8);
 });
 
-test('screenshot: a board decision in the strip and its tree row (R8 comparison)', async ({ app, core }, info) => {
+test('screenshot: a board decision in the strip (R8 comparison)', async ({ app, core }, info) => {
   board(core);
   const p = core.project('nunchiro');
   core.shell(p, 'main shell');
@@ -289,7 +253,6 @@ test('screenshot: a board decision in the strip and its tree row (R8 comparison)
   cards(core, [flag('NUN-42', '배포 전에 마이그레이션을 먼저 돌릴까요?', { project: p, url: 'https://example.com/NUN-42' })]);
   const c = card(app, 'integration:roadmap:NUN-42@1');
   await expect(c).toBeVisible();
-  await expect(row(app, 'integration:roadmap:NUN-42@1')).toBeVisible();
   const dir = path.join(import.meta.dirname, '../../.scratch/board-queue-shots');
   fs.mkdirSync(dir, { recursive: true });
   await app.screenshot({ path: path.join(dir, `window-${info.project.name}.png`) });

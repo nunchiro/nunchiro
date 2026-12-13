@@ -52,7 +52,6 @@ for (const strip of ['on', 'off'] as const)
     await expect(app.locator('#waiting-strip[data-needs-you-tray]')).toHaveCount(1);
     // Leaving the sidebar shows the items in the reserved slots.
     await app.mouse.move(900, 300);
-    await expect(app.locator('.grp[data-project="nunchiro"] .q')).toHaveCount(2);
-    await expect(app.locator('.grp[data-project="nunchiro"] .more')).toHaveText('+1');
+    await expect(app.locator('.grp[data-project="nunchiro"] button.row.wt2[data-mark="need"]')).toHaveCount(3);
     expect(core.read(writer.id)).not.toContain('답장');
   });

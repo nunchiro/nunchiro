@@ -425,8 +425,8 @@ for (const how of ['composer', 'terminal'] as const)
     await expect.poll(() => (core.cli('snapshot', '--json').sessions as { id: string; attention: { waiting: boolean } }[]).filter((s) => agents.includes(s.id) && s.attention.waiting).length, { timeout: 5000 }).toBe(3); // the tree is not drawn in edit mode
     // needs 107 (ticket 180): the strip fills its own zone beside the terminal, which keeps its size.
     await expect(app.locator('#waiting-strip .qcard')).toHaveCount(1);
-    // Always-reserved tray never shifts on arrival, so only the newly-expanded tree rows move.
-    expect(unmoved(before, await boxes(app))).toEqual(['tree-4', 'tree-5', 'tree-6']);
+    // Always-reserved tray never shifts on arrival, and an ask draws no line under its row, so nothing moves.
+    expect(unmoved(before, await boxes(app))).toEqual([]);
     expect(unmoved(zonesBefore, await zoneBoxes()).sort()).toEqual([]); // no zone, its label or the terminal moves
     expect(await target.evaluate((el) => el === document.activeElement)).toBe(true);
     if (cdp) {

@@ -149,8 +149,8 @@ test('strip: three arrivals mid-composition show as one card and +2, and move no
   // Session, project and the question, on one line.
   await expect(c).toContainText('nunchiro');
   await expect(c).toContainText(/touch out-[abc]/);
-  // V1A-60b (needs 77): the strip appears above the composer; nothing else moves.
-  expect(unmoved(before, await boxes(app))).toEqual(['strip']);
+  // Always-reserved tray: arrivals change content only and move nothing at all (not even the strip).
+  expect(unmoved(before, await boxes(app))).toEqual([]);
   expect(await app.evaluate(() => document.activeElement?.id)).toBe('composer');
   if (cdp) {
     await cdp.send('Input.insertText', { text: '눈' });
@@ -485,7 +485,7 @@ test('a restored item not proved again within 10 s offers Open terminal', async 
   expect(pending(core).length).toBe(1);
 });
 
-test('strip off: a tree row opens the panel card, never the strip; the card takes room under the output', async ({ app, core }) => {
+test('legacy strip off migrates to always-reserved tray and tree row still opens panel card', async ({ app, core }) => {
   fakes(core);
   await app.addInitScript(() => localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ strip: 'off' })));
   const p = core.project('nunchiro');
@@ -495,11 +495,11 @@ test('strip off: a tree row opens the panel card, never the strip; the card take
   show(p, 'go-a', PERMISSION('touch out-a'));
   show(p, 'go-b', PERMISSION('touch out-b'));
   await expect(app.locator('.tree .q')).toHaveCount(2, { timeout: 5000 });
-  await expect(app.locator('#waiting-strip .qcard')).toHaveCount(0);
+  await expect(app.locator('#waiting-strip .qcard')).toHaveCount(1);
   const pane = await app.locator('.pane').boundingBox();
-  // V2-8e (DECISIONW): the row opens the Decisions widget on that session (the strip stays off).
+  // Tree row opens the Decisions widget on that session while the tray stays reserved.
   await lineOf(app, 'agent-a').click(); // V2.5-67 (c18c420e): picked through its session row
-  await expect(app.locator('#waiting-strip .qcard')).toHaveCount(0);
+  await expect(app.locator('#waiting-strip .qcard')).toHaveCount(1);
   const cardOf = (name: string) => deccard(app, name);
   // A screen-only request is risky (the core cannot read its tool): deny takes focus; allow is focus, then Enter.
   await expect(cardOf('agent-a').locator('[data-act="deny"]')).toBeFocused();
@@ -542,7 +542,7 @@ test('answer_waits_on_settled_card: a refit right before the Enter re-keys the i
   expect(pending(core).length).toBe(1);
 });
 
-test('signal only: the tree shows the group bar and counts, no item text', async ({ app, core }) => {
+test('legacy signal only migrates cleanly to always-reserved tray and tree lines', async ({ app, core }) => {
   fakes(core);
   await app.addInitScript(() => localStorage.setItem('nunchiro.settings.v1', JSON.stringify({ strip: 'signal' })));
   const p = core.project('nunchiro');
@@ -550,8 +550,8 @@ test('signal only: the tree shows the group bar and counts, no item text', async
   await openWindow(app);
   show(p, 'go-a', PERMISSION('touch out-a'));
   await expect(app.locator('.grp[data-project="nunchiro"]')).toHaveAttribute('data-urgency', 'waiting');
-  await expect(app.locator('.tree .q')).toHaveCount(0);
-  await expect(app.locator('#waiting-strip .qcard')).toHaveCount(0);
+  await expect(app.locator('.tree .q')).toHaveCount(1);
+  await expect(app.locator('#waiting-strip .qcard')).toHaveCount(1);
 });
 
 test('notifications: each new item raises one; muting stops them but not the queue; a click focuses the session', async ({ app, core }) => {

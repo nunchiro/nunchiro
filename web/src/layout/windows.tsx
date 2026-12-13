@@ -70,7 +70,7 @@ interface At {
 
 const WINDOWS: Record<Kind, (c: WindowCtx, at: At) => ReactNode> = {
   tree: (c) => c.tree(),
-  waiting: (c, at) => c.strip(at.first),
+  needs_you: (c, at) => c.strip(at.first),
   terminal: (c, at) => c.terminal(Boolean(at.hostChat), at.pin),
   composer: (c, at) => c.composer(at.first, at.pin),
   // v1b-11: a placed Diff follows the focused session, or its pinned one.

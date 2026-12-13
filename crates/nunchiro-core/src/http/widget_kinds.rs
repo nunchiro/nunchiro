@@ -5,7 +5,7 @@
 /// fail when they drift).
 pub const WIDGET_KINDS: &[&str] = &[
     "tree",
-    "waiting",
+    "needs_you",
     "terminal",
     "composer",
     "diff",

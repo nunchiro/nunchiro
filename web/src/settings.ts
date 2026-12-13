@@ -15,8 +15,6 @@ import { FEATURE_PAGES, MOVED_PAGES, MOVED_PAGE_ANCHORS } from './features/built
 import type { Level } from './queue/notify';
 
 export type Density = 'compact' | 'comfortable' | 'spacious';
-/** Waiting alerts: the answer strip where the user placed it (default), off (row opens a card), signal only (needs 31). */
-export type Strip = 'on' | 'off' | 'signal';
 /** System follows the OS between the light and dark picks (Ghostty `theme = light:X,dark:Y`); fixed uses one theme. */
 export type ThemeMode = 'system' | 'fixed';
 /** v1a-35: what an OSC 52 clipboard write from terminal output does. */
@@ -42,7 +40,6 @@ export interface Settings {
   tabFont: number;
   /** v25-chat-calm (needs 144): the chat body and composer max width, percent of the 700px default. */
   chatWidth: number;
-  strip: Strip;
   themeMode: ThemeMode;
   themeLight: ThemePick;
   themeDark: ThemePick;
@@ -111,7 +108,6 @@ export const DEFAULTS: Settings = {
   rowHeight: null,
   tabFont: 13, // ticket 1041 (owner 15.1 item 7): the A+B+C body size, docs/design/polish-1121/index.html .tab (was 11.5)
   chatWidth: 100,
-  strip: 'on',
   themeMode: 'system',
   themeLight: LIGHT_PICK,
   themeDark: DARK_PICK,
@@ -170,7 +166,6 @@ export const ROW_TITLE: Record<string, string> = {
   lifetime: 'settings.row.close',
   osc52: 'settings.clip.osc52',
   newSplit: 'settings.layout.newSplit',
-  strip: 'settingsReset.strip',
   soundDone: 'settings.alerts.done',
   soundWaiting: 'settings.alerts.waiting',
   prefixHelpDelay: 'settings.row.helpDelay',
@@ -355,6 +350,8 @@ export function parse(
   const movedPage = Object.hasOwn(MOVED_PAGES, rawPage) ? MOVED_PAGES[rawPage]! : null;
   const movedAnchor: MovedAnchor | null =
     movedPage && Object.hasOwn(MOVED_PAGE_ANCHORS, rawPage) ? { page: movedPage, selector: MOVED_PAGE_ANCHORS[rawPage]! } : null;
+  // Retired strip setting ('on' | 'off' | 'signal'): migrate legacy stored values cleanly to the always-reserved tray.
+  if (v.strip !== undefined && !['on', 'off', 'signal'].includes(v.strip as string)) clean = false;
   const settings: Settings = {
     version: STORE_VERSION,
     density: pick(['compact', 'comfortable', 'spacious'].includes(v.density as string), v.density, DEFAULTS.density),
@@ -362,7 +359,6 @@ export function parse(
     rowHeight: pick(v.rowHeight === null || isRowHeight(v.rowHeight), v.rowHeight, null),
     tabFont: pick(typeof v.tabFont === 'number' && v.tabFont >= 10 && v.tabFont <= 15, v.tabFont, DEFAULTS.tabFont),
     chatWidth: pick(typeof v.chatWidth === 'number' && v.chatWidth >= 60 && v.chatWidth <= 160, v.chatWidth, DEFAULTS.chatWidth),
-    strip: pick(['on', 'off', 'signal'].includes(v.strip as string), v.strip, DEFAULTS.strip),
     // Before V1A-34 the theme was `system`, `light` or `dark`: light and dark mean the Nunchiro theme, fixed.
     themeMode:
       v.themeMode === undefined && v.theme !== undefined
@@ -492,8 +488,8 @@ export function load(): Settings {
       // Unreadable: nothing stored to keep.
     }
     standIn = validBindings(stored.bindings) ? null : settings.bindings;
-    // Q9 zh-hant-J13-3: a newer build's fields this build does not know are written back as they were.
-    extra = Object.fromEntries(Object.entries(stored).filter(([k]) => !Object.hasOwn(settings, k)));
+    // Q9 zh-hant-J13-3: a newer build's fields this build does not know are written back as they were (retired `strip` is migrated out).
+    extra = Object.fromEntries(Object.entries(stored).filter(([k]) => !Object.hasOwn(settings, k) && k !== 'strip'));
     // Keep what was rejected, byte for byte, before the defaults are saved over it.
     // Q9 zh-hant-J13-1: a backup that cannot be written (quota) loses only the backup, never the fields that parsed.
     if (!clean && raw !== null)

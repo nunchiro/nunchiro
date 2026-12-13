@@ -299,6 +299,10 @@
   padding-bottom: 6px;
   max-height: var(--dock-max, none);
 }
+/* When the Needs you tray is hosted directly above the composer in .sview, float the docked card above the tray. */
+.sview:has(> .strip) .composer > .dock {
+  bottom: calc(100% + 28px);
+}
 .composer > .dock[data-over] {
   overflow-y: auto;
 }

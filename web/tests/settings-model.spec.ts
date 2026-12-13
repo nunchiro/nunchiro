@@ -28,7 +28,7 @@ test('old store with theme: dark loads as fixed Nunchiro Dark; light as fixed Nu
 });
 
 test('broken new fields fall back one by one and mark the store unclean', () => {
-  const bad = (patch: Record<string, unknown>) => parse(JSON.stringify({ strip: 'off', ...patch }));
+  const bad = (patch: Record<string, unknown>) => parse(JSON.stringify({ density: 'spacious', ...patch }));
   for (const patch of [
     { themeMode: 'auto' },
     { themeLight: { ...mocha, colors: { ...mocha.colors, background: 'red;}' } } },
@@ -50,7 +50,11 @@ test('broken new fields fall back one by one and mark the store unclean', () => 
     const key = Object.keys(patch)[0] as keyof typeof DEFAULTS;
     expect(clean, key).toBe(false);
     expect(settings[key], key).toEqual(DEFAULTS[key]);
-    expect(settings.strip).toBe('off');
+    expect(settings.density).toBe('spacious');
+  }
+  // Retired strip values ('on' | 'off' | 'signal') migrate cleanly without marking the store unclean.
+  for (const strip of ['on', 'off', 'signal']) {
+    expect(parse(JSON.stringify({ strip })).clean, strip).toBe(true);
   }
   // A broken old theme value is dropped like any other.
   expect(parse(JSON.stringify({ theme: 'sepia' }))).toMatchObject({ settings: { themeMode: 'system' }, clean: false });

@@ -14,7 +14,7 @@ const OCTICON: Record<string, IconName> = {
   artifacts: 'package',
   terminal: 'terminal',
   composer: 'pencil',
-  waiting: 'list-unordered',
+  needs_you: 'list-unordered',
   layout: 'apps',
   settings: 'gear',
   team: 'people',

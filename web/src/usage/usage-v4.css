@@ -100,6 +100,7 @@
   align-items: center;
   gap: 4px;
   max-width: 100%;
+  min-height: var(--hit);
   padding: 4px 10px;
   border: 1px solid transparent;
   border-radius: var(--r-6);
@@ -477,6 +478,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  min-height: var(--hit);
   padding: 3px 7px;
   border: 1px solid transparent;
   border-radius: var(--r-pill);
@@ -1316,19 +1318,19 @@
   color: var(--muted);
 }
 
-.usage4 .u5-fleet-pill.cached {
+.usage4 .u5-fleet-pill-cached {
   background: color-mix(in srgb, var(--light-warn) 14%, transparent);
   border-color: color-mix(in srgb, var(--light-warn) 34%, var(--line));
   color: var(--warn-text);
 }
 
-.usage4 .u5-fleet-pill.offline,
-.usage4 .u5-fleet-pill.loading {
+.usage4 .u5-fleet-pill-offline,
+.usage4 .u5-fleet-pill-loading {
   background: var(--tint-1);
   color: var(--muted);
 }
 
-.usage4 .u5-fleet-pill.error {
+.usage4 .u5-fleet-pill-error {
   background: color-mix(in srgb, var(--light-bad, var(--light-warn)) 14%, transparent);
   border-color: color-mix(in srgb, var(--light-bad, var(--light-warn)) 34%, var(--line));
   color: var(--warn-text);
